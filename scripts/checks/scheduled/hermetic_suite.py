@@ -37,27 +37,18 @@ def compare_canary(before, after):
         raise ValueError('FAIL scheduled hermeticity: canary repository changed')
 
 
-class Results(unittest.TextTestResult):
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.outcomes = []
-
-    def addSuccess(self, test):
-        super().addSuccess(test)
-        self.outcomes.append([test.id(), 'PASS'])
-
-    def addSkip(self, test, reason):
-        super().addSkip(test, reason)
-        self.outcomes.append([test.id(), 'SKIP', reason])
-
-
 def child(destination):
+    from suite_adapter import check_module
     if sys.stdin.buffer.read() != b'':
         raise ValueError('FAIL scheduled process stdin: unexpected payload')
-    suite = unittest.defaultTestLoader.discover(str(ROOT), pattern='test_*.py')
-    result = unittest.TextTestRunner(resultclass=Results).run(suite)
-    Path(destination).write_text(json.dumps(sorted(result.outcomes)))
-    return int(not result.wasSuccessful())
+    outcomes = []
+    modules = sorted(path for path in ROOT.glob('test_*.py') if path.name != 'test_support.py')
+    if not modules:
+        raise ValueError('FAIL scheduled inventory: zero modules')
+    for path in modules:
+        outcomes.extend(check_module(path, dict(os.environ)))
+    Path(destination).write_text(json.dumps(sorted(outcomes)))
+    return 0
 
 
 def main(environment):

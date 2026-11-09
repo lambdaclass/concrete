@@ -355,3 +355,8 @@ class ProcessClock(unittest.TestCase):
              patch.object(bounded_exec.time, 'monotonic', side_effect=lambda: ticks[0]):
             self.assertEqual(bounded_exec.supervise(['true'], 10, 0, deadline=110, on_started=started), 'exit 0')
         child.wait.assert_called_once_with(timeout=0)
+
+
+if __name__ == '__main__':
+    from suite_adapter import direct_main
+    direct_main()

@@ -46,5 +46,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("path: result-index/", text)
         self.assertEqual(text.count("if: always()"), 2)
 
-if __name__ == "__main__":
-    unittest.main()
+
+if __name__ == '__main__':
+    from suite_adapter import direct_main
+    direct_main()

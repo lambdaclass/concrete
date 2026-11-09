@@ -131,5 +131,7 @@ echo inherited-slot
             result = run.call(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True, env=clean_env(dict(os.environ)))
             self.assertRegex(result.stdout.strip(), r"^[0-9a-f]{40}$")
 
-if __name__ == "__main__":
-    unittest.main()
+
+if __name__ == '__main__':
+    from suite_adapter import direct_main
+    direct_main()
