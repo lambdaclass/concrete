@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Dependency drift must be complete, actionable, and validated by required CI."""
+import copy
 import json
 from pathlib import Path
 import yaml
@@ -18,7 +19,19 @@ def check_ci(workflow, required):
     if len(steps) != 1 or 'if' in steps[0] or steps[0].get('continue-on-error', False):
         raise ValueError('inventory gate must run unconditionally in Spec build')
     events = workflow.get('on', workflow.get(True))
-    if events['push'] != {'branches': ['main']} or events.get('pull_request', 'missing') not in (None, {}) or 'workflow_dispatch' not in events:
+    push = events.get('push', 'missing')
+    main_covered = push is None
+    if isinstance(push, dict):
+        branches = push.get('branches')
+        # GitHub tag-only filters do not trigger branch pushes:
+        # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+        main_covered = (not any(k in push for k in ('tags', 'tags-ignore')) if branches is None
+                        else any(b in branches for b in ('main', '*', '**')))
+        # Positive additional branches and tag triggers do not narrow main coverage.
+        # Ordered negative branch patterns require explicit coverage analysis.
+        main_covered &= not any(b.startswith('!') for b in (branches or []))
+        main_covered &= not any(k in push for k in ('paths', 'paths-ignore', 'branches-ignore'))
+    if not main_covered or events.get('pull_request', 'missing') not in (None, {}) or 'workflow_dispatch' not in events:
         raise ValueError('inventory must validate every main, PR and train change')
     if spec['if'] != "${{ !cancelled() && needs.landing-record.outputs.recorded != 'true' }}":
         raise ValueError('inventory job may skip only a recorded exact-SHA landing')
@@ -53,8 +66,13 @@ def main():
     workflow = yaml.safe_load((root/'.github/workflows/lean_action_ci.yml').read_text())
     required = (root/'required-checks.txt').read_text()
     check_ci(workflow, required)
-    import copy
-    for mutation in ('remove', 'conditional', 'allowed-failure', 'not-required', 'path-filter', 'pr-path-filter', 'job-allowed-failure'):
+    expanded = copy.deepcopy(workflow)
+    expanded.get('on', expanded.get(True))['push']['branches'].append('ci/*')
+    check_ci(expanded, required)
+    for push in (None, {}, {'branches': ['**']}, {'branches': ['main'], 'tags': ['v*']}):
+        expanded.get('on', expanded.get(True))['push'] = push
+        check_ci(expanded, required)
+    for mutation in ('remove', 'conditional', 'allowed-failure', 'not-required', 'path-filter', 'pr-path-filter', 'job-allowed-failure', 'main-excluded', 'tags-only'):
         bad = copy.deepcopy(workflow)
         step = next(s for s in bad['jobs']['spec']['steps'] if 'landing_inventory.sh' in s.get('run', ''))
         req = required
@@ -64,7 +82,9 @@ def main():
         elif mutation == 'not-required': req = req.replace('Spec build\n', '')
         elif mutation == 'path-filter': bad.get('on', bad.get(True))['push']['paths'] = ['ConcreteSpec/**']
         elif mutation == 'pr-path-filter': bad.get('on', bad.get(True))['pull_request'] = {'paths': ['ConcreteSpec/**']}
-        else: bad['jobs']['spec']['continue-on-error'] = True
+        elif mutation == 'job-allowed-failure': bad['jobs']['spec']['continue-on-error'] = True
+        elif mutation == 'main-excluded': bad.get('on', bad.get(True))['push']['branches'] = ['main', '!main']
+        else: bad.get('on', bad.get(True))['push'] = {'tags': ['v*']}
         try: check_ci(bad, req)
         except ValueError: pass
         else: raise ValueError('CI guard accepted '+mutation)
