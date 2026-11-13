@@ -1,6 +1,27 @@
 # Piece P validation
 
-## Round 8 (current)
+## Round 16 (2026-11-13)
+
+Writer checkout HEAD: `4ccfdb8bc0c88c46121cbe947681a8557ad26db6`.
+Merged main: `74eb63c65c3094aec19d17d81b75a21660477590`.
+The merge conflict in the primary ISSUES.tsv ledger retains main's updated authority
+records and the branch's allocated ISS-0067 record. No generated view was hand-merged.
+The harness owns the branch merge commit and push; this writer makes neither.
+
+[DEPENDENCY_DRIFT.md](DEPENDENCY_DRIFT.md) classifies every dependency mismatch.
+[toolchain-drift.json](toolchain-drift.json) records every additional term/population delta.
+Fresh source censuses with the same exporter under Lean 4.34.1 and 4.35.0 prove the
+old manifest matches 4.34.1 exactly. Holds and assignments are preserved; no new
+spec rule or owner decision is chosen.
+
+Working-tree validation under `nix develop -c`: `lake build` passes (45 jobs),
+`scripts/checks/run.sh` passes (all 17 checks). Root checks include the hook's full
+selected check set. Inventory unit seeds are 0, 1, 2, 3. Full inventory and seed
+validation results for a disposable committed merge candidate are recorded below
+after completion; final harness-commit qualification remains the harness's responsibility.
+No branch review tool or branch review note is used.
+
+## Round 8 (historical)
 
 2026-11-12 UTC. Checked HEAD: `08f9d88ce53cceca31216caf418315b8e3609735`.
 Writer changes are uncommitted for the harness; exact final-commit qualification remains the
