@@ -3,7 +3,7 @@
 # commit carries BOTH notes, published on origin:
 #
 #   refs/notes/concrete-review   verdict: clean|findings|blocked   rounds: N   reviewer: codex   utc: ...
-#                                base: <sha>   pieces: N   (format owned by scripts/review/review.sh and
+#                                base: <sha>   pieces: N   read-evidence: v1   patch-coverage: v1   (format owned by scripts/review/review.sh and
 #                                checked by scripts/review/verify.sh)
 #   refs/notes/concrete-gates    gates: pass|fail          selected: N                   utc: ...
 #
@@ -20,6 +20,7 @@
 # Writers: scripts/review/review.sh (review) and scripts/land/ready.sh (gates).
 # `put` never force-pushes: it rewrites on top of the remote's notes tip and retries on a race.
 set -euo pipefail
+export GIT_NO_REPLACE_OBJECTS=1
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REMOTE=origin
 DRY="${LAND_NOTES_DRY:-0}"

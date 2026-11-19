@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # R-0544 — one review procedure for every agent. See docs/REVIEW.md.
 #
 #   scripts/review/review.sh [--base <ref>] [--head <ref>] [--max-rounds 5]
@@ -40,11 +40,16 @@
 #   REVIEW_PIECE_BYTES  size limit of one piece in bytes (default: 60000)
 
 set -euo pipefail
+# Load the PATH check with builtins only, before any executable lookup.
+script=${BASH_SOURCE[0]}
+case "$script" in */*) ;; *) script="./$script" ;; esac
+source "${script%/*}/runtime.sh" || exit 2
+review_require_absolute_path "${PATH-}" || exit 2
+export GIT_NO_REPLACE_OBJECTS=1
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(CDPATH= cd -- "${script%/*}/" && pwd)"
 source "$SCRIPT_DIR/../checks/lib/has_match.sh" || exit 2  # bug 283: never a pipe into grep -q
 ROOT="$(git rev-parse --show-toplevel)"
-cd "$ROOT"
 
 CODEX_BIN="${REVIEW_CODEX_BIN:-codex}"
 REMOTE=origin
@@ -76,15 +81,29 @@ while [ $# -gt 0 ]; do
 done
 [[ "$MAX_ROUNDS" =~ ^[1-9][0-9]*$ ]] || die "--max-rounds must be a positive integer"
 [[ "$PIECES" == auto || "$PIECES" =~ ^[1-9][0-9]*$ ]] || die "--pieces must be auto or a positive integer"
+PYTHON="$(review_executable python3)" || die "python3 executable not found"
+"$PYTHON" -I "$SCRIPT_DIR/supervise.py" --check || exit 2
+CODEX_BIN="$(review_executable "$CODEX_BIN")" || die "reviewer executable not found: ${REVIEW_CODEX_BIN:-codex}"
+cd "$ROOT"
 if [ -n "${WANT_HEAD:-}" ]; then
   want="$(git rev-parse -q --verify "$WANT_HEAD^{commit}")" || die "--head $WANT_HEAD is not a commit"
   [ "$want" = "$(git rev-parse HEAD)" ] || die "--head $WANT_HEAD is ${want:0:12}, but the checkout is at $(git rev-parse --short=12 HEAD)"
 fi
 [[ "$PIECE_BYTES" =~ ^[1-9][0-9]*$ ]] || die "REVIEW_PIECE_BYTES must be a positive integer"
-command -v "$CODEX_BIN" >/dev/null 2>&1 || die "reviewer binary not found: $CODEX_BIN"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+runner=
+cancel_review() {
+  trap '' HUP INT TERM
+  if [ -n "$runner" ]; then
+    kill -TERM "$runner" 2>/dev/null || true
+    wait "$runner" 2>/dev/null || true
+  fi
+  exit 2
+}
+trap cancel_review HUP INT TERM
 
 # ---------------------------------------------------------------- notes sync
 # Fetch the remote notes refs and merge them into the local ones. On a conflict
@@ -172,9 +191,10 @@ PREV_FINDINGS=""
 COVERING_REVIEWS=""
 while read -r c; do
   [ -n "$c" ] || continue
-  # Schema first: malformed notes supply neither rounds nor review evidence.
+  # Historical notes count toward the cap and preserve findings.
+  # Only notes with current read evidence and patch coverage qualify below.
   vrc=0
-  bash "$SCRIPT_DIR/verify.sh" "$c" >/dev/null 2>&1 || vrc=$?
+  bash "$SCRIPT_DIR/verify.sh" --round-history "$c" >/dev/null 2>&1 || vrc=$?
   [ "$vrc" -le 1 ] || continue
   n="$(git notes --ref="$NOTES_REF" show "$c")"
   v="$(note_field "$n" verdict)"
@@ -237,7 +257,24 @@ if [ "$INSUFFICIENT_RANGE" = 1 ] ||
   FULL_REVIEW=1
   echo "review: prior review does not cover current branch scope; reviewing full base..HEAD diff (round $ROUND)" >&2
 fi
-git diff --no-color --no-ext-diff -M "$FROM" "$HEAD_SHA" >"$WORK/full.diff"
+# Compare the original objects in a bare repository with no worktree, index,
+# attribute source, or inherited Git configuration. The empty template also
+# rules out injected info/attributes. Git's built-in binary detection keeps
+# binary payloads out of the prompt while still emitting their named changes.
+object_format="$(git rev-parse --show-object-format)"
+object_directory="$(git rev-parse --path-format=absolute --git-path objects)"
+object_alternates="${GIT_ALTERNATE_OBJECT_DIRECTORIES-}"
+(
+  source "$SCRIPT_DIR/../checks/lib/git_sandbox.sh" || exit 2
+  git_sandbox /dev/null || exit 2
+  unset GIT_ATTR_SOURCE
+  export GIT_ATTR_NOSYSTEM=1
+  git init -q --bare --template= --object-format="$object_format" "$WORK/diff.git"
+  # Keep the current directory so relative paths in the object alternates still resolve.
+  GIT_OBJECT_DIRECTORY="$object_directory" GIT_ALTERNATE_OBJECT_DIRECTORIES="$object_alternates" \
+    git --git-dir="$WORK/diff.git" -c core.attributesFile=/dev/null \
+      diff --no-color --no-ext-diff --no-textconv -M "$FROM" "$HEAD_SHA"
+) >"$WORK/full.diff"
 if [ ! -s "$WORK/full.diff" ]; then
   echo "review: nothing to review: no changes between $FROM and HEAD" >&2
   exit 4
@@ -245,7 +282,7 @@ fi
 
 # ---------------------------------------------------------------- split
 TOTAL="$(wc -c <"$WORK/full.diff" | tr -d ' ')"
-split_at() { rm -rf "$WORK/pieces"; python3 "$SCRIPT_DIR/split_diff.py" "$WORK/full.diff" "$WORK/pieces" "$1"; }
+split_at() { rm -rf "$WORK/pieces"; "$PYTHON" -I "$SCRIPT_DIR/split_diff.py" "$WORK/full.diff" "$WORK/pieces" "$1"; }
 if [ "$PIECES" = auto ]; then
   K="$(split_at "$PIECE_BYTES")"
 else
@@ -274,7 +311,7 @@ prompt_for() { # prompt_for <standard|neutral> <piece label> <group> <paths>
   [ -n "$REVIEWED_SHA" ] && [ "$FULL_REVIEW" = 0 ] && scope="$SCOPE_DELTA"
   if [ "$1" = standard ]; then
     cat <<EOF
-You are reviewing a patch to Concrete, a compiler for a small systems programming language. The compiler is written in Lean 4; the repository also holds its standard library, test programs, test scripts and documentation. The repository is checked out read-only in the working directory, and you may open any file in it for context.
+You are reviewing a patch to Concrete, a compiler for a small systems programming language. The compiler is written in Lean 4; the repository also holds its standard library, test programs, test scripts and documentation. Read repository files in the working directory for context; this is a read-only review.
 
 This is review round $ROUND. $scope
 This is $2 (file group: $3; files: $4).
@@ -304,39 +341,51 @@ EOF
   printf '\n%s\n' "$VERDICT_RULE"
 }
 
-# A refusal is recognized only when there is no verdict line: a real review that
-# merely discusses content filters (as a review of this tool does) still parses.
-REFUSAL_RE="(I can.?t|I cannot|I won.?t|I.?m (not able|unable)|unable to) (help|assist|comply|review|continue|provide)|cyber ?security|content (filter|policy)|usage polic|safety (system|filter|policy)|flagged (as|for)|potentially (harmful|malicious)|invalid_prompt|violat(es|ion of) .*polic"
-
 LAST_RESULT=""
 LAST_BODY=""
+LAST_FINDINGS=""
 RUN_N=0
 # run_one <prompt-kind> <piece-file> <label> <group> <paths>; sets LAST_RESULT to
-# clean|findings|refused|noverdict|error and LAST_BODY to the reviewer's message.
+# clean|findings|refused|noverdict, LAST_BODY to the full reply and LAST_FINDINGS
+# to the findings text without the final verdict.
 run_one() {
-  local kind="$1" piece="$2" label="$3" group="$4" paths="$5" rc=0 msg last
+  local kind="$1" piece="$2" label="$3" group="$4" paths="$5" rc=0
   RUN_N=$((RUN_N + 1))
+  LAST_FINDINGS=""
   local out="$WORK/out.$RUN_N.txt" log="$WORK/log.$RUN_N.txt"
   : >"$out"
-  # GIT_OPTIONAL_LOCKS=0 (bug 209): the reviewer runs git in the caller's worktree, and its sandbox
-  # does not stop `git status` from taking .git's index.lock to refresh the index. A command it
-  # stops mid-refresh left that lock behind, 0 bytes, and the next commit in the worktree failed.
-  # Without optional locks a status reads the index and writes nothing.
-  GIT_OPTIONAL_LOCKS=0 "$CODEX_BIN" exec --sandbox read-only --ephemeral --color never -C "$ROOT" -o "$out" \
-    "$(prompt_for "$kind" "$label" "$group" "$paths")" <"$piece" >"$log" 2>&1 || rc=$?
-  msg="$(cat "$out")"
-  [ -n "$msg" ] || [ "$rc" -ne 0 ] || msg="$(cat "$log")"
-  LAST_BODY="$msg"
-  last="$(printf '%s\n' "$msg" | sed -e 's/[`*]//g' -e 's/[[:space:]]*$//' | awk 'NF { l = $0 } END { print l }')"
-  if [ "$rc" -eq 0 ] && [ "$last" = "VERDICT: clean" ]; then LAST_RESULT=clean
-  elif [ "$rc" -eq 0 ] && [ "$last" = "VERDICT: findings" ]; then LAST_RESULT=findings
-  elif { printf '%s\n' "$msg"; cat "$log"; } | has_match -iE "$REFUSAL_RE"; then LAST_RESULT=refused
+  local prompt="$RAW_DIR/$HEAD_SHA-$ROUND-invocation-$RUN_N.prompt.txt"
+  local evidence="$RAW_DIR/$HEAD_SHA-$ROUND-invocation-$RUN_N"
+  cp "$piece" "$evidence.patch.diff"
+  prompt_for "$kind" "$label" "$group" "$paths" >"$prompt"
+  : >"$log"
+  local cancelled=0
+  trap 'cancelled=1' HUP INT TERM
+  bash "$SCRIPT_DIR/invoke.sh" "$ROOT" "$HEAD_SHA" "$prompt" "$evidence.patch.diff" "$out" "$log" "$CODEX_BIN" "$PYTHON" \
+    >"$WORK/result.$RUN_N" 2>"$evidence.stderr.txt" &
+  runner=$!
+  trap cancel_review HUP INT TERM
+  [ "$cancelled" = 0 ] || cancel_review
+  wait "$runner" || rc=$?
+  runner=
+  cp "$out" "$evidence.output.txt"
+  cp "$log" "$evidence.events.jsonl"
+  if [ -s "$evidence.stderr.txt" ]; then
+    { echo; echo "### Runner stderr ($label, invocation $RUN_N)"; echo; cat "$evidence.stderr.txt"; } >>"$RAW"
+  fi
+  if [ "$rc" -eq 3 ]; then
+    LAST_RESULT=refused
+    if [ -s "$out" ]; then LAST_BODY="$(cat "$out")"; else LAST_BODY="$(cat "$log")"; fi
+    return
   elif [ "$rc" -ne 0 ]; then
-    LAST_RESULT=error
-    LAST_BODY="$msg
-(reviewer exited $rc; last lines of its log:)
-$(tail -n 20 "$log")"
-  else LAST_RESULT=noverdict
+    { echo; echo "## $label: error (invocation $RUN_N)"; cat "$out" "$log"; } >>"$RAW"
+    cat "$evidence.stderr.txt" >&2
+    die "reviewer execution or repository-read evidence failed; see $evidence.* (no note recorded)"
+  fi
+  LAST_BODY="$(cat "$out")"
+  IFS= read -r LAST_RESULT <"$WORK/result.$RUN_N"
+  if [ "$LAST_RESULT" = findings ]; then
+    LAST_FINDINGS="$(tail -n +2 "$WORK/result.$RUN_N")"
   fi
 }
 
@@ -358,17 +407,17 @@ while IFS=$'\t' read -r name group bytes paths; do
   label="piece $i of $K"
   echo "review: round $ROUND, $label ($group, $bytes bytes)" >&2
   run_one standard "$WORK/pieces/$name" "$label" "$group" "$paths"
-  result="$LAST_RESULT" body="$LAST_BODY"
+  result="$LAST_RESULT" details="$LAST_FINDINGS"
   {
     echo; echo "## $label: $group ($bytes bytes): $result"; echo; echo "files: $paths"; echo
-    echo "$body"
+    echo "$LAST_BODY"
   } >>"$RAW"
-  if [ "$result" = refused ] || [ "$result" = noverdict ] || [ "$result" = error ]; then
+  if [ "$result" = refused ] || [ "$result" = noverdict ]; then
     # Retry once: smaller pieces (the piece halved) and a more neutral prompt.
     half_dir="$WORK/half-$i"
     half_limit=$(( (bytes + 1) / 2 ))
-    python3 "$SCRIPT_DIR/split_diff.py" "$WORK/pieces/$name" "$half_dir" "$half_limit" --no-groups >/dev/null
-    result=clean body=""
+    "$PYTHON" -I "$SCRIPT_DIR/split_diff.py" "$WORK/pieces/$name" "$half_dir" "$half_limit" --no-groups >/dev/null
+    result=clean details=""
     j=0
     while IFS=$'\t' read -r hname _hgroup hbytes hpaths; do
       j=$((j + 1))
@@ -378,25 +427,24 @@ while IFS=$'\t' read -r name group bytes paths; do
       { echo; echo "### retry, $hlabel ($hbytes bytes): $LAST_RESULT"; echo; echo "$LAST_BODY"; } >>"$RAW"
       case "$LAST_RESULT" in
         clean) ;;
-        findings) [ "$result" = blocked ] || result=findings; body="$body
-$LAST_BODY" ;;
+        findings) [ "$result" = blocked ] || result=findings; details="$details
+$LAST_FINDINGS" ;;
         *) result=blocked ;;
       esac
     done <"$half_dir/manifest.tsv"
   fi
-  stripped="$(printf '%s\n' "$body" | grep -vE '^[`*[:space:]]*VERDICT:' || true)"
   case "$result" in
     findings)
       N_FINDINGS=$((N_FINDINGS + 1))
       FINDINGS_TEXT="$FINDINGS_TEXT
 [$label: $group]
-$stripped"
+$details"
       ;;
     blocked)
       N_BLOCKED=$((N_BLOCKED + 1))
       FINDINGS_TEXT="$FINDINGS_TEXT
 [$label: $group] blocked: the reviewer refused or gave no verdict, also after one neutral retry. Files: $paths
-$stripped"
+$details"
       ;;
   esac
 done <"$WORK/pieces/manifest.tsv"
@@ -421,6 +469,8 @@ reviewer: $REVIEWER
 utc: $UTC
 base: $BASE_SHA
 pieces: $K
+read-evidence: v1
+patch-coverage: v1
 EOF
 git notes --ref="$NOTES_REF" add -f -F "$WORK/note" "$HEAD_SHA"
 if [ "$VERDICT" = blocked ] && [ -n "$PREV_FINDINGS" ]; then

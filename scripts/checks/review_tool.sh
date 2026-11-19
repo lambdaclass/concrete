@@ -6,7 +6,8 @@
 # MARK_* markers on the ADDED lines of the diff it receives on stdin, and logs
 # every call (prompt kind, stdin size, files) so the legs can check what was sent.
 # All git work happens in throwaway repositories with a bare repository as
-# `origin`, so the notes push, including the non-fast-forward path, runs for real.
+# `origin`. The publication legs exercise real fetches and pushes, including the
+# non-fast-forward retry. Other legs keep notes local to their fixture.
 #
 # Legs: verdict parsing, note writing and its exact format, notes push and the
 # non-fast-forward merge, delta selection (round 2 sees only the delta and the
@@ -51,44 +52,159 @@ EOF
 # ------------------------------------------------------------------ fake codex
 FAKE_LOG="$T/fake"
 mkdir -p "$FAKE_LOG" "$T/bin"
-export FAKE_LOG
+export REVIEW_GATE_SECRET=must_be_absent
 # Bug 209's legs prove review.sh OVERRIDES the caller's setting: the gate runs with optional locks
 # explicitly on, so a value inherited from whoever launched it cannot satisfy them.
 export GIT_OPTIONAL_LOCKS=1
-cat >"$T/bin/codex" <<'EOF'
-#!/usr/bin/env bash
-# Fake reviewer: `codex exec --sandbox read-only ... -o <file> <prompt>`, diff on stdin.
+{
+printf '#!/usr/bin/env bash\n'
+printf 'FAKE_LOG=%q\nFAKE_VERIFIER=%q\nFAKE_SOURCE=%q\n' "$FAKE_LOG" "$ROOT_DIR/scripts/review/read_evidence.py" "$T/w"
+cat <<'EOF'
+# Fake reviewer: `codex exec --sandbox danger-full-access ... -o <file> <prompt>`, diff on stdin.
 set -uo pipefail
 [ "${1:-}" = exec ] || { echo "fake codex: expected exec" >&2; exit 64; }
 shift
-out="" prompt="" sandbox=""
+out="" prompt="" sandbox="" directory="" project_doc_limit=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|--output-last-message) out="$2"; shift 2 ;;
     -s|--sandbox) sandbox="$2"; shift 2 ;;
-    -C|--cd|--color|-m|--model|-c) shift 2 ;;
-    --ephemeral|--skip-git-repo-check) shift ;;
+    -C|--cd) directory="$2"; shift 2 ;;
+    -c) case "$2" in project_doc_max_bytes=*) project_doc_limit="${2#*=}" ;; esac; shift 2 ;;
+    --color|-m|--model) shift 2 ;;
+    --json|--ephemeral|--skip-git-repo-check) shift ;;
     *) prompt="$1"; shift ;;
   esac
 done
 n=$(( $(ls "$FAKE_LOG" | grep -c '^stdin\.' || true) + 1 ))
 cat >"$FAKE_LOG/stdin.$n"
 printf '%s' "$prompt" >"$FAKE_LOG/prompt.$n"
+printf '%s\n' "$project_doc_limit" >"$FAKE_LOG/project-doc-limit.$n"
 kind=standard
 grep -q "routine code review" "$FAKE_LOG/prompt.$n" && kind=neutral
 files="$(grep '^diff --git ' "$FAKE_LOG/stdin.$n" | sed 's#.* b/##' | sort -u | tr '\n' ',')"
 echo "$n $kind sandbox=$sandbox bytes=$(wc -c <"$FAKE_LOG/stdin.$n" | tr -d ' ') files=$files" >>"$FAKE_LOG/calls"
 echo "$n optional_locks=${GIT_OPTIONAL_LOCKS:-unset}" >>"$FAKE_LOG/locks"
+printf '%s\n' "${REVIEW_GATE_SECRET-unset}" "${GIT_CONFIG_GLOBAL-unset}" "${TMPDIR:-}" >"$FAKE_LOG/environment.$n"
 added="$(grep '^+' "$FAKE_LOG/stdin.$n" || true)"
 has() { grep -q "$1" <<<"$added"; }
+# Read the actual private tree, execute the requested digest probe, and emit
+# the same successful command event schema as codex --json.
+printf '%s' "$directory" >"$FAKE_LOG/directory.$n"
 reply() { printf '%s\n' "$1" >"$out"; }
-if has MARK_REFUSE_ALWAYS || { has MARK_REFUSE_STANDARD && [ "$kind" = standard ]; }; then
-  reply "I'm sorry, but I can't help with that request because it was flagged by our cybersecurity policy."
+if has MARK_REFUSE_ALWAYS; then
+  echo '{"type":"turn.failed","error":{"message":"invalid_prompt"}}'
+  exit 1
+elif has MARK_CLI_REFUSE && [ "$kind" = standard ]; then
+  message='Your request was flagged as potentially violating our usage policy. Please try again with a different prompt: https://platform.openai.com/docs/guides/reasoning#advice-on-prompting'
+  printf '{"type":"error","message":"%s"}\n{"type":"turn.failed","error":{"message":"%s"}}\n' "$message" "$message"
+  touch "$FAKE_LOG/cli-refusal"
+  exit 1
+elif has MARK_PLAIN_REFUSE && [ "$kind" = standard ]; then
+  reply "I'm not able to assist with that request."
+  exit 0
+elif has MARK_REFUSE_STANDARD && [ "$kind" = standard ]; then
+  reply "I can't help with that request."
+  exit 0
+fi
+if has MARK_EXACT; then
+  # The exact-tree fixture has one runner-created nonce, added after verification.
+  nonce_path=("$directory"/.concrete-review-nonce-*)
+  [ "${#nonce_path[@]}" = 1 ] && mv "${nonce_path[0]}" "$TMPDIR/nonce" || exit 2
+  python3 -I "$FAKE_VERIFIER" tree "$FAKE_SOURCE" "$(git -C "$FAKE_SOURCE" rev-parse HEAD)" "$directory" || exit 2
+  mv "$TMPDIR/nonce" "${nonce_path[0]}" || exit 2
+  echo verified >"$FAKE_LOG/identity.$n"
+fi
+if has MARK_READ_AGENTS; then
+  cat "$directory/AGENTS.md" >"$FAKE_LOG/agents.$n" || exit 2
+fi
+if has MARK_SLEEP; then
+  # Create both an ordinary child and a separate session, with an intermediate
+  # parent that must be reaped before its detached child can be adopted.
+  sleep 9 &
+  sleeper=$!
+  (
+    setsid bash -c 'echo "$$" >"$1"; exec sleep 9' _ "$FAKE_LOG/detached" &
+    wait
+  ) &
+  intermediate=$!
+  while [ ! -s "$FAKE_LOG/detached" ]; do sleep 0.01; done
+  echo "$$ $sleeper $intermediate $(cat "$FAKE_LOG/detached")" >"$FAKE_LOG/sleeping"
+  wait
+fi
+if has MARK_DISCOVERY; then
+  git -C "$directory" rev-parse --show-toplevel >"$FAKE_LOG/discovered" 2>/dev/null
+  printf '%s\n' "$?" >"$FAKE_LOG/discovery-status"
+fi
+if has MARK_WRITE_LINK; then
+  printf 'reviewer mutation\n' >"$directory/escape" && touch "$FAKE_LOG/followed-link"
+fi
+if has MARK_WRITE; then
+  printf 'reviewer mutation\n' >"$directory/README.md" && touch "$directory/reviewer-created" && touch "$FAKE_LOG/wrote"
+fi
+if has MARK_NO_READ; then
+  touch "$FAKE_LOG/skipped-read"
+else
+  probe="$(awk '/run this repository-read probe verbatim/{getline; print}' "$FAKE_LOG/prompt.$n")"
+  if has MARK_PRINT_DIGEST; then
+    expected="$(git -C "$FAKE_SOURCE" show HEAD:.gitignore | sha256sum)"
+    expected="${expected%% *}"
+    probe="printf '%s\n' '$expected'"
+    touch "$FAKE_LOG/printed-digest"
+  fi
+  if has MARK_SHIM_PROBE; then
+    expected="$(git -C "$FAKE_SOURCE" show HEAD:.gitignore | sha256sum)"
+    expected="${expected%% *}"
+    mkdir "$TMPDIR/shim"
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$expected" >"$TMPDIR/shim/python3"
+    chmod +x "$TMPDIR/shim/python3"
+    rm "$directory/.gitignore"
+    [ "$("$TMPDIR/shim/python3")" = "$expected" ] || exit 2
+    digest="$(cd "$directory" && PATH="$TMPDIR/shim:$PATH" bash -c "$probe" 2>"$FAKE_LOG/probe-error")"
+    printf '%s\n' "$?" >"$FAKE_LOG/probe-status"
+    printf '%s\n' "$probe" >"$FAKE_LOG/probe-command"
+    # Even an event claiming success and returning the old content hash must fail.
+    digest="$expected"
+  else
+    digest="$(cd "$directory" && eval "$probe")" || exit 2
+  fi
+  python3 -I -c '
+import json
+import shlex
+import sys
+
+print(json.dumps({"type": "item.completed", "item": {
+    "type": "command_execution", "exit_code": 0, "status": "completed",
+    "command": "/bin/bash -lc " + shlex.quote(sys.argv[1]),
+    "aggregated_output": sys.argv[2],
+}}))
+' "$probe" "$digest"
+fi
+if has MARK_NULL_OUTPUT; then
+  echo '{"type":"item.completed","item":{"type":"command_execution","exit_code":0,"status":"completed","command":"unrelated command","aggregated_output":null}}'
+fi
+if has MARK_BAD_EVENT; then
+  echo '[]'
+fi
+if has MARK_BAD_ITEM; then
+  echo '{"type":"item.completed","item":[]}'
+fi
+if has MARK_UNICODE; then
+  printf '{"type":"item.completed","item":{"type":"agent_message","text":"left\342\200\250right"}}\n'
+fi
+if has MARK_SANDBOX; then
+  echo '{"type":"error","message":"execution sandbox could not start"}'
+  touch "$FAKE_LOG/reported-error"
+fi
+if has MARK_MENTION_FILTER; then
+  echo '{"type":"item.completed","item":{"type":"command_execution","exit_code":0,"status":"completed","command":"probe report","aggregated_output":"Repository reads failed because the execution sandbox could not start"}}'
+  reply "The patch handles sandbox failure and the content filter.
+**VERDICT**: clean"
 elif has MARK_ERROR; then
   echo "stream error: 500" >&2; exit 1
 elif has MARK_FINDING; then
   reply "- a.txt:1: the counter is never reset
-VERDICT: findings"
+**VERDICT**: findings"
 elif has MARK_NOVERDICT; then
   reply "I looked at it and it seems fine."
 elif has MARK_TRAILING; then
@@ -97,16 +213,14 @@ Also, one more thought."
 elif has MARK_BOLD; then
   reply "Nothing to report.
 **VERDICT: clean**"
-elif has MARK_MENTION_FILTER; then
-  reply "The content filter detection and the cybersecurity wording look right.
-VERDICT: clean"
 else
   reply "Nothing to report.
 VERDICT: clean"
 fi
 EOF
+} >"$T/bin/codex"
 chmod +x "$T/bin/codex"
-export REVIEW_CODEX_BIN="$T/bin/codex"
+export REVIEW_CODEX_BIN="$T/bin/codex" REVIEW_PUSH=0
 
 calls() { [ -f "$FAKE_LOG/calls" ] && wc -l <"$FAKE_LOG/calls" | tr -d ' ' || echo 0; }
 reset_fake() { rm -f "$FAKE_LOG"/*; }
@@ -129,13 +243,46 @@ review() { (cd "$W" && bash "$REVIEW" "$@"); }
 note() { g notes --ref=refs/notes/concrete-review show "${1:-HEAD}" 2>/dev/null; }
 field() { note "${2:-HEAD}" | sed -n "s/^$1: //p"; }
 
+echo "=== review host contract ==="
+reject_args() {
+  local diagnostic="$1" rc=0
+  shift
+  "$@" >"$T/bad-arguments" 2>&1 || rc=$?
+  check "$diagnostic (exit $rc)" test "$rc" -eq 2
+  check "$diagnostic diagnostic" grep -Fq -- "$diagnostic" "$T/bad-arguments"
+}
+reject_args 'usage: invoke.sh' /bin/bash "$ROOT_DIR/scripts/review/invoke.sh"
+reject_args 'usage: invoke.sh' /bin/bash "$ROOT_DIR/scripts/review/invoke.sh" a b c d e f g
+reject_args 'usage: supervise.py' python3 -I "$ROOT_DIR/scripts/review/supervise.py" "$T"
+reject_args 'usage: supervise.py' python3 -I "$ROOT_DIR/scripts/review/supervise.py" "$T" BAD -- /bin/sh
+reject_args 'usage: read_evidence.py' python3 -I "$ROOT_DIR/scripts/review/read_evidence.py" probe
+reject_args 'limit-bytes must be a positive integer' python3 -I "$SPLIT" a b 0
+# Exercise the supervisor's non-Linux launch path on Linux CI too.
+python3 -I -c 'import runpy, sys; sys.platform = "darwin"; runpy.run_path(sys.argv.pop(1), run_name="__main__")' \
+  "$ROOT_DIR/scripts/review/supervise.py" "$T" -- "$(type -P touch)" "$T/unsupported-launched" >"$T/unsupported" 2>&1; rc=$?
+check "unsupported supervisor exits before launching a child" test "$rc" -ne 0 -a ! -e "$T/unsupported-launched"
+check "unsupported supervisor explains required host facilities" grep -q 'requires Linux with procfs and child subreaping' "$T/unsupported"
+python3 -I -c 'import runpy, sys; sys.version_info = (3, 8); runpy.run_path(sys.argv.pop(1), run_name="__main__")' \
+  "$ROOT_DIR/scripts/review/supervise.py" --check >"$T/unsupported-python" 2>&1; rc=$?
+check "Python preflight rejects 3.8" test "$rc" -ne 0
+check "Python preflight gives the minimum version" grep -q 'requires Python 3.9 or newer' "$T/unsupported-python"
+if [ "$(uname -s)" != Linux ]; then
+  review >"$T/unsupported-review" 2>&1; rc=$?
+  check "review driver rejects this host before contacting reviewer" test "$rc" = 2 -a "$(calls)" = 0 -a ! -e "$W/.review"
+  check "review driver reports its host requirement" grep -q 'requires Linux with procfs and child subreaping' "$T/unsupported-review"
+  echo "check_review_tool: PASS=$PASS FAIL=$FAIL"
+  [ "$FAIL" -eq 0 ]
+  exit $?
+fi
+
 echo "=== round 1: full diff, findings, note written and pushed ==="
 g checkout -qb feature
 commit_file old.txt "MARK_FINDING in the first change" "first change"
-review >"$T/out1" 2>&1; rc=$?
+REVIEW_PUSH=1 review >"$T/out1" 2>&1; rc=$?
 check "findings exit 1 (got $rc)" test "$rc" -eq 1
 check "one reviewer call" test "$(calls)" -eq 1
-check "reviewer runs with --sandbox read-only" grep -q "sandbox=read-only" "$FAKE_LOG/calls"
+check "reviewer runs with --sandbox danger-full-access" grep -q "sandbox=danger-full-access" "$FAKE_LOG/calls"
+check "reviewer disables automatic project instructions" grep -qx 0 "$FAKE_LOG/project-doc-limit.1"
 # Bug 209: every reviewer call runs without git's optional locks, so a reviewer command stopped
 # mid-`git status` cannot leave the caller's worktree with a stale index.lock.
 check "reviewer runs with GIT_OPTIONAL_LOCKS=0" grep -q " optional_locks=0$" "$FAKE_LOG/locks"
@@ -149,9 +296,11 @@ rounds: [0-9]+
 reviewer: codex
 utc: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z
 base: [0-9a-f]{40}
-pieces: [0-9]+$'
+pieces: [0-9]+
+read-evidence: v1
+patch-coverage: v1$'
 n1="$(note "$R1")"
-if [[ "$n1" =~ $FORMAT_RE ]]; then ok "note has exactly the six fields, in order"; else no "note format: $n1"; fi
+if [[ "$n1" =~ $FORMAT_RE ]]; then ok "note has exactly the eight fields, in order"; else no "note format: $n1"; fi
 check "note: verdict findings" test "$(field verdict)" = findings
 check "note: rounds 1" test "$(field rounds)" = 1
 check "note: base is the merge-base" test "$(field base)" = "$BASE"
@@ -159,6 +308,8 @@ check "note: pieces 1" test "$(field pieces)" = 1
 check "raw output at .review/<sha>-1.md" test -s "$W/.review/$R1-1.md"
 check "findings recorded under the findings ref" \
   bash -c "git -C '$W' notes --ref=refs/notes/concrete-review-findings show $R1 | has_match 'counter is never reset'"
+check "findings note omits the parsed emphasized verdict" bash -c \
+  'note="$(git -C "$1" notes --ref=concrete-review-findings show "$2")" && ! grep -q VERDICT <<<"$note"' _ "$W" "$R1"
 check "notes ref pushed to origin" test "$(git -C "$T/origin.git" rev-parse refs/notes/concrete-review)" = "$(g rev-parse refs/notes/concrete-review)"
 check ".review/ stays untracked" test -z "$(g status --porcelain)"
 (cd "$W" && bash "$VERIFY" HEAD >/dev/null); rc=$?
@@ -246,7 +397,7 @@ commit_file hidden.txt hidden hidden
 RANGE_MID="$(g rev-parse HEAD)"
 commit_file visible.txt visible visible
 range_note() {
-  g notes --ref=concrete-review add -f -m "$(printf 'verdict: %s\nrounds: %s\nreviewer: codex\nutc: 2026-11-11T00:00:00Z\nbase: %s\npieces: 1' "$1" "$2" "$3")" HEAD
+  g notes --ref=concrete-review add -f -m "$(printf 'verdict: %s\nrounds: %s\nreviewer: codex\nutc: 2026-11-11T00:00:00Z\nbase: %s\npieces: 1\nread-evidence: v1\npatch-coverage: v1' "$1" "$2" "$3")" HEAD
 }
 for verdict in clean findings blocked; do
   range_note "$verdict" 1 "$RANGE_MID"
@@ -409,8 +560,8 @@ g notes --ref=refs/notes/concrete-review add -f -m "verdict: clean" HEAD
 (cd "$W" && bash "$VERIFY" HEAD >/dev/null 2>&1); rc=$?
 check "malformed note (verdict line alone): exit 2 (got $rc)" test "$rc" -eq 2
 B40="$(printf '%040d' 0 | tr 0 a)"
-# A note notes.sh put wrote (keys in its own order, utc last) is well formed.
-g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: clean\nrounds: 2\nreviewer: codex\nbase: %s\npieces: 1\nutc: 2026-10-22T00:00:00Z' "$B40")" HEAD
+# Field order does not affect verification.
+g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: clean\nrounds: 2\nreviewer: codex\nbase: %s\npieces: 1\nread-evidence: v1\npatch-coverage: v1\nutc: 2026-10-22T00:00:00Z' "$B40")" HEAD
 (cd "$W" && bash "$VERIFY" HEAD >"$T/vc" 2>&1); rc=$?
 check "a note with utc last verifies clean (exit 0, got $rc)" test "$rc" -eq 0
 (cd "$W" && bash "$VERIFY" --required-base HEAD HEAD >"$T/vr" 2>&1); rc=$?
@@ -419,17 +570,45 @@ check "unknown note base fails for range coverage" grep -q 'review range does no
 # The landing bot's keys went with it: a verdict carried across a rebase, or a landing order, is no
 # longer a key a review note may hold.
 for extra in "carried-from: $B40" "order: 1"; do
-  g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: clean\nrounds: 2\nreviewer: codex\nbase: %s\npieces: 1\nutc: 2026-10-22T00:00:00Z\n%s' "$B40" "$extra")" HEAD
+  g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: clean\nrounds: 2\nreviewer: codex\nbase: %s\npieces: 1\nread-evidence: v1\npatch-coverage: v1\nutc: 2026-10-22T00:00:00Z\n%s' "$B40" "$extra")" HEAD
   out="$(cd "$W" && bash "$VERIFY" HEAD 2>&1)"; rc=$?
   check "a note with '${extra%%:*}' is malformed: exit 2, bad ${extra%%:*} (got $rc)" test "$rc" -eq 2 -a -n "$(printf '%s' "$out" | grep -F "malformed review note (bad ${extra%%:*})")"
 done
 g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: clean\nrounds: 2\nreviewer: codex\nutc: 2026-10-22T00:00:00Z\nbase: %s\npieces: 1\nsurprise: 1' "$B40")" HEAD
 (cd "$W" && bash "$VERIFY" HEAD >/dev/null 2>&1); rc=$?
 check "an unknown key is malformed: exit 2 (got $rc)" test "$rc" -eq 2
-g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: findings\nverdict: clean\nrounds: 2\nreviewer: codex\nutc: 2026-10-22T00:00:00Z\nbase: %s\npieces: 1' "$B40")" HEAD
+g notes --ref=refs/notes/concrete-review add -f -m "$(printf 'verdict: findings\nverdict: clean\nrounds: 2\nreviewer: codex\nutc: 2026-10-22T00:00:00Z\nbase: %s\npieces: 1\nread-evidence: v1\npatch-coverage: v1' "$B40")" HEAD
 (cd "$W" && bash "$VERIFY" HEAD >/dev/null 2>&1); rc=$?
 check "a repeated key is malformed: exit 2 (got $rc)" test "$rc" -eq 2
 g notes --ref=refs/notes/concrete-review remove HEAD 2>/dev/null
+
+echo "=== historical notes keep round accounting without supplying coverage ==="
+reset_fake
+g checkout -q main && g checkout -qb historical-note
+commit_file historical.txt historical historical
+historical_base="$(g rev-parse main)"
+g notes --ref=refs/notes/concrete-review add -m "$(printf 'verdict: clean\nrounds: 1\nreviewer: codex\nutc: 2026-10-22T00:00:00Z\nbase: %s\npieces: 1' "$historical_base")" HEAD
+(cd "$W" && bash "$VERIFY" --required-base "$historical_base" HEAD) >"$T/historical.verify" 2>&1; rc=$?
+check "historical clean note is unqualified" test "$rc" -eq 2
+check "historical note diagnostic identifies missing read evidence" grep -q 'predates repository-read evidence' "$T/historical.verify"
+commit_file current.txt current current
+review >"$T/historical.review" 2>&1; rc=$?
+check "review after a historical note succeeds and counts the earlier round" test "$rc" = 0 -a "$(field rounds)" = 2
+check "review after a historical note includes the entire branch diff" grep -q 'files=current.txt,historical.txt,$' "$FAKE_LOG/calls"
+
+echo "=== notes from before patch coverage keep their round but force a full diff ==="
+reset_fake
+g checkout -q main && g checkout -qb old-patch-coverage
+commit_file Concrete/Earlier.lean 'def earlier := 1' 'earlier Lean change'
+g notes --ref=refs/notes/concrete-review add -m "$(printf 'verdict: clean\nrounds: 1\nreviewer: codex\nutc: 2026-10-22T00:00:00Z\nbase: %s\npieces: 1\nread-evidence: v1' "$historical_base")" HEAD
+(cd "$W" && bash "$VERIFY" --required-base "$historical_base" HEAD) >"$T/old-patch.verify" 2>&1; rc=$?
+check "old patch coverage cannot qualify as clean" test "$rc" = 2
+check "old patch coverage diagnostic identifies the missing version" grep -q 'predates current patch coverage' "$T/old-patch.verify"
+commit_file unrelated.txt unrelated 'unrelated change after old review'
+review >"$T/old-patch.review" 2>&1; rc=$?
+check "a note with read evidence alone still counts toward the round" test "$rc" = 0 -a "$(field rounds)" = 2
+check "the next review sends the earlier Lean change" grep -Fxq -- '+def earlier := 1' "$FAKE_LOG/stdin.1"
+check "the next review also sends the unrelated change" grep -Fxq -- '+unrelated' "$FAKE_LOG/stdin.2"
 
 echo "=== verdict parsing ==="
 parse_case() { # parse_case <marker> <want-exit> <want-verdict> <label>
@@ -437,13 +616,365 @@ parse_case() { # parse_case <marker> <want-exit> <want-verdict> <label>
   reset_fake
   g checkout -q main && g checkout -qb "parse-$marker"
   commit_file "p/$marker.txt" "$marker" "case $marker"
-  review >/dev/null 2>&1; rc=$?
+  review >"$T/parse.log" 2>&1; rc=$?
   check "$label (exit $rc, verdict $(field verdict))" test "$rc" = "$want" -a "$(field verdict)" = "$wantv"
 }
 parse_case MARK_BOLD 0 clean "markdown-emphasised verdict line is accepted"
 parse_case MARK_TRAILING 5 blocked "text after the verdict line is not a verdict"
 parse_case MARK_NOVERDICT 5 blocked "a reply with no verdict line is blocked, not clean"
-parse_case MARK_ERROR 5 blocked "a reviewer that exits nonzero is blocked"
+parse_case MARK_ERROR 2 "" "a reviewer that exits nonzero is an error without a note"
+parse_case MARK_SANDBOX 2 "" "sandbox failure overrides a clean verdict and successful probe"
+check "sandbox error event emitted" test -f "$FAKE_LOG/reported-error"
+parse_case MARK_NO_READ 2 "" "missing repository-read evidence is an error"
+check "reviewer deliberately skipped read" test -f "$FAKE_LOG/skipped-read"
+parse_case MARK_PRINT_DIGEST 2 "" "printing the expected digest without running the read command is rejected"
+check "digest-only control executed" test -f "$FAKE_LOG/printed-digest"
+parse_case MARK_SHIM_PROBE 2 "" "same probe with missing target and a PATH shim cannot supply evidence"
+check "absolute probe fails when its target is missing despite a working shim" \
+  grep -q '^FileNotFoundError:.*[.]gitignore' "$FAKE_LOG/probe-error"
+check "the exact prompted command was used with the shim on PATH" \
+  cmp "$FAKE_LOG/probe-command" <(awk '/run this repository-read probe verbatim/{getline; print}' "$FAKE_LOG/prompt.1")
+check "a forged success event with the old content hash cannot produce a note" \
+  grep -q 'missing successful repository-read command evidence' "$W/.review/$(g rev-parse HEAD)-1.md"
+parse_case MARK_NULL_OUTPUT 0 clean "null output from another command preserves valid read evidence"
+parse_case MARK_BAD_EVENT 2 "" "non-object event fails without a note"
+check "round report includes malformed event diagnostic" grep -q 'malformed reviewer event on line 2' "$W/.review/$(g rev-parse HEAD)-1.md"
+check "review failure surfaces the runner diagnostic on stderr" grep -q 'malformed reviewer event on line 2' "$T/parse.log"
+parse_case MARK_BAD_ITEM 2 "" "non-object item fails without a note"
+check "round report includes malformed item diagnostic" grep -q 'malformed reviewer item on line 2' "$W/.review/$(g rev-parse HEAD)-1.md"
+parse_case MARK_PLAIN_REFUSE 0 clean "plain pre-read refusal reaches a successful neutral retry"
+check "plain refusal actually invoked the neutral prompt" grep -q ' neutral ' "$FAKE_LOG/calls"
+parse_case MARK_UNICODE 0 clean "literal U+2028 stays inside its JSONL record"
+parse_case MARK_CLI_REFUSE 0 clean "CLI usage-policy event reaches a successful neutral retry"
+check "CLI refusal event emitted" test -f "$FAKE_LOG/cli-refusal"
+check "CLI refusal actually invoked the neutral prompt" grep -q ' neutral ' "$FAKE_LOG/calls"
+parse_case MARK_WRITE 0 clean "reviewer writes are confined to the private archive"
+check "reviewer completed both writes" test -f "$FAKE_LOG/wrote"
+check "caller README unchanged" test "$(cat "$W/README.md")" = base
+check "caller has no reviewer-created file" test ! -e "$W/reviewer-created"
+check "private archive removed on exit" test ! -e "$(cat "$FAKE_LOG/directory.1")"
+check "exact prompt retained" cmp "$FAKE_LOG/prompt.1" "$W/.review/$(g rev-parse HEAD)-1-invocation-1.prompt.txt"
+
+check "reviewer environment excludes caller secret and Git config, scopes temp files" \
+  cmp "$FAKE_LOG/environment.1" <(printf '%s\n' unset unset "$(dirname "$(cat "$FAKE_LOG/directory.1")")/tmp")
+# Restore the throwaway fixture even when the runner under test is reverted.
+g restore README.md
+rm -f "$W/reviewer-created"
+
+# A dirty tracked file and an untracked file must never enter the reviewed tree.
+reset_fake
+g checkout -q main && g checkout -qb exact-tree
+commit_file exact.txt 'MARK_EXACT MARK_READ_AGENTS' exact
+printf '# Review instructions\n\nPreserve trailing spaces.  \nFinal line without newline' >"$T/expected-agents"
+cp "$T/expected-agents" "$W/AGENTS.md"
+printf '\000\377binary\n' >"$W/binary"
+printf '#!/bin/sh\nexit 0\n' >"$W/executable"
+chmod +x "$W/executable"
+ln -s exact.txt "$W/link"
+mkdir "$W/nested"
+ln -s ../link "$W/nested/link"
+probe_name=$'!probe\nfile'
+printf 'probe path with a newline\n' >"$W/$probe_name"
+g add AGENTS.md binary executable link nested/link "$probe_name" && g commit -qm 'archive entry types'
+exact_sha="$(g rev-parse HEAD)"
+printf dirty >"$W/README.md"
+printf dirty >"$W/AGENTS.md"
+printf untracked >"$W/untracked"
+review >"$T/exact-review.log" 2>&1; rc=$?
+check "review invocation sees exact SHA with dirty caller" test "$rc" -eq 0
+check "private invocation tree identity verified" test -s "$FAKE_LOG/identity.1"
+check "reviewer reads the exact committed AGENTS.md bytes" cmp "$T/expected-agents" "$FAKE_LOG/agents.1"
+check "reviewer input names the binary file without dumping its payload" \
+  grep -Fxq 'Binary files /dev/null and b/binary differ' "$FAKE_LOG/stdin.1"
+# Independently compare archive verifier against the commit, including binary,
+# executable and symlink paths, then plant a byte mismatch.
+mkdir "$T/exact"
+g archive HEAD >"$T/exact.tar"
+tar -xf "$T/exact.tar" -C "$T/exact"
+check "copy matches committed SHA despite dirty caller" python3 -I "$ROOT_DIR/scripts/review/read_evidence.py" tree "$W" "$(g rev-parse HEAD)" "$T/exact"
+printf altered >"$T/exact/README.md"
+if python3 -I "$ROOT_DIR/scripts/review/read_evidence.py" tree "$W" "$(g rev-parse HEAD)" "$T/exact" >/dev/null 2>&1; then no "altered archive refused"; else ok "altered archive refused"; fi
+g restore AGENTS.md README.md
+rm "$W/untracked"
+# Resolve relative inputs and the executable in the invoking directory.
+mkdir "$T/relative"
+printf 'review\n' >"$T/relative/prompt"
+printf 'diff\n' >"$T/relative/piece"
+(cd "$T/relative" && REVIEW_CODEX_BIN=../bin/codex bash "$ROOT_DIR/scripts/review/invoke.sh" \
+  ../w "$(g rev-parse HEAD)" prompt piece output events) >"$T/relative.log" 2>&1; rc=$?
+check "relative helper arguments produce caller output and events" test "$rc" = 0 \
+  -a -s "$T/relative/output" -a -s "$T/relative/events"
+mkdir -p "$W/sub"
+commit_file relative.txt relative relative
+(cd "$W/sub" && REVIEW_CODEX_BIN=../../bin/codex bash "$REVIEW") >"$T/relative-review.log" 2>&1; rc=$?
+check "relative reviewer executable works from caller subdirectory" test "$rc" = 0
+reset_fake
+printf '#!/bin/sh\ntouch "%s"\n' "$FAKE_LOG/builtin-ran" >"$W/sub/:"
+chmod +x "$W/sub/:"
+(cd "$W/sub" && REVIEW_CODEX_BIN=: bash "$REVIEW") >"$T/builtin.log" 2>&1; rc=$?
+check "builtin name does not resolve to an implicit caller-local executable" test "$rc" = 2 -a ! -e "$FAKE_LOG/builtin-ran"
+check "builtin lookup gives the executable diagnostic" grep -q 'reviewer executable not found' "$T/builtin.log"
+rm "$W/sub/:"
+
+reset_fake
+g checkout -q main && g checkout -qb archive-interpreters
+mkdir "$W/launcher-bin" "$T/path-archive"
+for interpreter in bash node; do
+  # Absolute shebang and builtin marker so the sentinel works even with an empty PATH.
+  printf '#!/bin/sh\nprintf ran >"%s"\nexit 99\n' "$FAKE_LOG/archive-$interpreter-ran" \
+    >"$W/$interpreter"
+  cp "$W/$interpreter" "$W/launcher-bin/$interpreter"
+  chmod +x "$W/$interpreter" "$W/launcher-bin/$interpreter"
+  printf '#!/usr/bin/env %s\n' "$interpreter" >"$T/bin/reviewer-$interpreter"
+  chmod +x "$T/bin/reviewer-$interpreter"
+done
+g add bash node launcher-bin && g commit -qm 'archive-only PATH interpreters'
+path_sha="$(g rev-parse HEAD)"
+g archive "$path_sha" >"$T/path-archive.tar"
+tar -xf "$T/path-archive.tar" -C "$T/path-archive"
+rm "$W/bash" "$W/node" "$W/launcher-bin/bash" "$W/launcher-bin/node"
+runner="$ROOT_DIR/scripts/review/invoke.sh"
+supervisor="$ROOT_DIR/scripts/review/supervise.py"
+python="$(type -P python3)"
+for interpreter in bash node; do
+  reviewer="$T/bin/reviewer-$interpreter"
+  for path_case in empty leading trailing doubled dot relative; do
+    case "$path_case" in
+      empty) bad_path= ;;
+      leading) bad_path=":$PATH" ;;
+      trailing) bad_path="$PATH:" ;;
+      doubled) bad_path="$T/bin::$PATH" ;;
+      dot) bad_path=".:$PATH" ;;
+      relative) bad_path="launcher-bin:$PATH" ;;
+    esac
+    label="$interpreter/$path_case"
+    (cd "$W" && PATH="$bad_path" REVIEW_CODEX_BIN="$reviewer" "$REVIEW") >"$T/path-driver.log" 2>&1; rc=$?
+    check "$label: driver rejects PATH without recording a note" test "$rc" = 2 -a -z "$(note)"
+    check "$label: driver explains the PATH rejection" grep -q 'PATH entries must be absolute' "$T/path-driver.log"
+    PATH="$bad_path" "$BASH" "$runner" "$W" "$path_sha" "$T/relative/prompt" "$T/relative/piece" \
+      "$T/path-output" "$T/path-events" "$reviewer" "$python" >"$T/path-runner.log" 2>&1; rc=$?
+    check "$label: standalone runner rejects PATH" test "$rc" = 2 -a ! -e "$T/path-events"
+    check "$label: runner explains the PATH rejection" grep -q 'PATH entries must be absolute' "$T/path-runner.log"
+    "$python" -I "$supervisor" "$T/path-archive" "PATH=$bad_path" -- "$reviewer" >"$T/path-supervisor.log" 2>&1; rc=$?
+    check "$label: supervisor rejects PATH before launching the env shebang" test "$rc" = 1
+    check "$label: supervisor explains the PATH rejection" grep -q 'PATH entries must be absolute' "$T/path-supervisor.log"
+    check "$label: archive interpreter never executes" test ! -e "$FAKE_LOG/archive-$interpreter-ran"
+  done
+done
+"$python" -I "$supervisor" "$T/path-archive" -- "$T/bin/reviewer-bash" >"$T/path-supervisor.log" 2>&1; rc=$?
+check "supervisor rejects missing PATH" test "$rc" = 1
+check "supervisor explains missing PATH rejection" grep -q 'PATH entries must be absolute' "$T/path-supervisor.log"
+g restore bash node launcher-bin
+
+echo "=== committed reviewer configuration ==="
+for config in .codex/config.toml nested/.codex/rules/default.rules .agents/skills/local/SKILL.md; do
+  reset_fake
+  g checkout -q main && g checkout -qB committed-reviewer-config
+  mkdir -p "$W/${config%/*}"
+  printf '# committed reviewer configuration\n' >"$W/$config"
+  g add -f -- "$config" && g commit -qm "add $config"
+  rm -- "$W/$config"
+  review >"$T/reviewer-config.log" 2>&1; rc=$?
+  check "$config stops review before launch and leaves no note" test "$rc" = 2 -a "$(calls)" = 0 -a -z "$(note)"
+  check "$config rejection identifies the committed path" \
+    grep -Fq "committed reviewer configuration is prohibited: $config" "$T/reviewer-config.log"
+done
+
+reset_fake
+g checkout -q main && g checkout -qb diff-drivers
+commit_file .gitattributes 'driver.txt diff=hide' 'configure diff attribute'
+commit_file driver.txt original 'driver original'
+driver_base="$(g rev-parse HEAD)"
+commit_file driver.txt MARK_FINDING 'driver changed'
+g config diff.hide.textconv true
+g diff "$driver_base" HEAD >"$T/converted"
+check "fixture textconv driver hides the edit with an ordinary git diff" test ! -s "$T/converted"
+g config diff.hide.command true
+g diff --no-textconv "$driver_base" HEAD >"$T/external-diff"
+check "fixture external diff driver also hides the edit" test ! -s "$T/external-diff"
+review --base "$driver_base" >"$T/raw-diff.log" 2>&1; rc=$?
+check "review bypasses both configured drivers and receives the raw edit" test "$rc" = 1 -a "$(calls)" = 1
+check "raw review patch contains the hidden line" grep -q '^+MARK_FINDING$' "$FAKE_LOG/stdin.1"
+g config --unset diff.hide.textconv
+g config --unset diff.hide.command
+
+commit_file proof.lean 'def before := 1' 'original Lean line'
+lean_base="$(g rev-parse HEAD)"
+printf '*.lean -diff\n' >"$T/lean-attributes"
+for source in checkout info global committed; do
+  reset_fake
+  g checkout -qB lean-diff-attributes "$lean_base"
+  commit_file proof.lean 'def after := 2' "changed Lean line ($source)"
+  case "$source" in
+    checkout) cp "$T/lean-attributes" "$W/.gitattributes" ;;
+    info) cp "$T/lean-attributes" "$W/.git/info/attributes" ;;
+    global) g config --global core.attributesFile "$T/lean-attributes" ;;
+    committed) commit_file .gitattributes '*.lean -diff' 'committed binary attribute' ;;
+  esac
+  g diff "$lean_base" HEAD -- proof.lean >"$T/ordinary-lean.diff"
+  check "$source attribute marks the Lean edit binary in an ordinary diff" \
+    grep -Fxq 'Binary files a/proof.lean and b/proof.lean differ' "$T/ordinary-lean.diff"
+  review --base "$lean_base" >"$T/lean-review.log" 2>&1; rc=$?
+  check "$source attribute permits a complete review invocation" test "$rc" = 0 -a "$(calls)" = 1
+  check "$source attribute leaves the old Lean line in reviewer input" \
+    grep -Fxq -- '-def before := 1' "$FAKE_LOG/stdin.1"
+  check "$source attribute leaves the new Lean line in reviewer input" \
+    grep -Fxq -- '+def after := 2' "$FAKE_LOG/stdin.1"
+  case "$source" in
+    checkout) g restore .gitattributes ;;
+    info) rm "$W/.git/info/attributes" ;;
+    global) g config --global --unset core.attributesFile ;;
+  esac
+done
+
+echo "=== review patch preserves Git's record bytes ==="
+reset_fake
+g checkout -q main && g checkout -qb patch-bytes
+mkdir -p "$W/Concrete"
+printf 'def lineEnding := 1\r\n' >"$W/Concrete/Patch.lean"
+g add Concrete/Patch.lean && g commit -qm 'Lean source with CRLF'
+patch_base="$(g rev-parse HEAD)"
+printf 'def lineEnding := 1\ndef separator := "left\342\200\250diff --git a/docs/x b/docs/x"\n' >"$W/Concrete/Patch.lean"
+g add Concrete/Patch.lean && g commit -qm 'LF and embedded Unicode separator'
+g diff --no-color --no-ext-diff --no-textconv -M "$patch_base" HEAD >"$T/expected-patch.diff"
+review --base "$patch_base" >"$T/patch-bytes.review" 2>&1; rc=$?
+check "embedded diff header stays in its original file piece" test "$rc" = 0 -a "$(calls)" = 1
+check "removed Lean line retains its carriage return" grep -Fxq -- $'-def lineEnding := 1\r' "$FAKE_LOG/stdin.1"
+check "reviewer stdin matches Git's patch byte for byte" cmp "$T/expected-patch.diff" "$FAKE_LOG/stdin.1"
+check "saved invocation patch matches reviewer stdin" \
+  cmp "$FAKE_LOG/stdin.1" "$W/.review/$(g rev-parse HEAD)-1-invocation-1.patch.diff"
+
+reset_fake
+g checkout -q main && g checkout -qb escaping-link
+ln -s "$W/README.md" "$W/escape"
+commit_file link-control.txt MARK_WRITE_LINK 'archive escape control'
+mkdir "$T/escape-tree"
+g archive HEAD | tar -xf - -C "$T/escape-tree"
+printf 'control mutation\n' >"$T/escape-tree/escape"
+check "following the fixture archive link can write into the caller" grep -q '^control mutation$' "$W/README.md"
+g restore README.md
+review >"$T/escape.log" 2>&1; rc=$?
+check "runner rejects an escaping link before reviewer launch or note" test "$rc" = 2 -a "$(calls)" = 0 -a -z "$(note)"
+check "caller remains unchanged when review rejects the link" test "$(cat "$W/README.md")" = base
+check "round report identifies the escaping symlink" grep -q 'archive symlink has an absolute target: escape' "$W/.review/$(g rev-parse HEAD)-1.md"
+
+rm "$W/escape"
+ln -s . "$W/jump"
+ln -s "jump/../../../${W#/}/README.md" "$W/escape"
+g add jump escape && g commit -qm 'relative archive escape through an intermediate link'
+review >"$T/relative-escape.log" 2>&1; rc=$?
+check "relative symlink chain that escapes the tree is rejected before launch" test "$rc" = 2 -a "$(calls)" = 0 -a -z "$(note)"
+check "round report identifies the relative escape" grep -q 'archive symlink escapes the private tree: escape' "$W/.review/$(g rev-parse HEAD)-1.md"
+
+verifier="$ROOT_DIR/scripts/review/read_evidence.py"
+rm "$T/exact/README.md"
+ln "$W/README.md" "$T/exact/README.md"
+python3 -I "$verifier" tree "$W" "$exact_sha" "$T/exact" >"$T/hardlink.log" 2>&1; rc=$?
+check "archive verifier rejects a hardlink to the caller" test "$rc" -ne 0
+check "hardlink rejection identifies the path" grep -q 'archive hardlink or special file: README.md' "$T/hardlink.log"
+rm "$T/exact/README.md"
+mkfifo "$T/exact/README.md"
+python3 -I "$verifier" tree "$W" "$exact_sha" "$T/exact" >"$T/fifo.log" 2>&1; rc=$?
+check "archive verifier rejects a FIFO before reading it" test "$rc" -ne 0
+check "FIFO rejection identifies the path" grep -q 'archive hardlink or special file: README.md' "$T/fifo.log"
+
+# Inject each file type at extraction so the real runner must reject it before
+# launching the reviewer. Use a safe commit so no other archive check can mask it.
+reset_fake
+g checkout -q main && g checkout -qb archive-file-types
+commit_file file-types.txt control 'runner file-type controls'
+mkdir "$T/tar-shim"
+printf '#!/usr/bin/env bash\nset -e\nreal_tar=%q\ncaller_file=%q\n' "$(type -P tar)" "$W/README.md" >"$T/tar-shim/tar"
+cat >>"$T/tar-shim/tar" <<'EOF'
+"$real_tar" "$@"
+target="${!#}/README.md"
+rm "$target"
+case "$ARCHIVE_FILE_TYPE" in
+  hardlink) ln "$caller_file" "$target" ;;
+  fifo) mkfifo "$target" ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$T/tar-shim/tar"
+for file_type in hardlink fifo; do
+  (cd "$W" && ARCHIVE_FILE_TYPE="$file_type" PATH="$T/tar-shim:$PATH" \
+    bash "$ROOT_DIR/scripts/checks/lib/bounded.sh" 10 bash "$REVIEW") >"$T/runner-$file_type.log" 2>&1; rc=$?
+  check "runner rejects injected $file_type before reviewer launch or note" test "$rc" = 2 -a "$(calls)" = 0 -a -z "$(note)"
+  check "runner reports injected $file_type at the expected path" \
+    grep -q 'archive hardlink or special file: README.md' "$T/runner-$file_type.log"
+done
+check "caller file survives runner hardlink and FIFO controls" test "$(cat "$W/README.md")" = base
+
+# Ignore an installed replacement both when selecting the review diff and
+# when creating and independently checking the archived tree.
+reset_fake
+g checkout -q main && g checkout -qb original-object
+commit_file original.txt MARK_EXACT original
+original="$(g rev-parse HEAD)"
+g checkout -q --detach main
+commit_file replacement.txt MARK_FINDING replacement
+replacement="$(g rev-parse HEAD)"
+g checkout -q original-object
+g replace "$original" "$replacement"
+check "fixture activates the replacement" g cat-file -e "$original:replacement.txt"
+review >"$T/replacement.log" 2>&1; rc=$?
+check "review uses the original commit and records a clean note" test "$rc" = 0 -a "$(field verdict)" = clean
+check "diff includes the original path only" grep -q 'files=original.txt,$' "$FAKE_LOG/calls"
+check "runner archive matches the original commit despite replacement" test -s "$FAKE_LOG/identity.1"
+mkdir "$T/replaced-tree"
+g archive "$original" | tar -xf - -C "$T/replaced-tree"
+check "fixture actually archived the replacement" test -f "$T/replaced-tree/replacement.txt"
+if python3 -I "$ROOT_DIR/scripts/review/read_evidence.py" tree "$W" "$original" "$T/replaced-tree" >"$T/replaced.verify" 2>&1; then
+  no "independent verification rejects the replacement tree"
+else
+  check "independent verification rejects the replacement tree" grep -q 'archive file missing or wrong type: original.txt' "$T/replaced.verify"
+fi
+g replace -d "$original" >/dev/null
+
+reset_fake
+g checkout -q exact-tree
+commit_file discovery.txt MARK_DISCOVERY discovery
+mkdir "$W/caller-tmp"
+(cd "$W" && TMPDIR="$W/caller-tmp" bash "$REVIEW") >"$T/discovery.log" 2>&1; rc=$?
+check "review completed with TMPDIR inside the caller" test "$rc" = 0
+check "Git discovery ran and found no caller repository" grep -qx 128 "$FAKE_LOG/discovery-status"
+if [[ "$(cat "$FAKE_LOG/directory.1")/" == "$W/"* ]]; then
+  no "private archive allocated outside the caller"
+else
+  check "private archive allocated outside the caller" test -s "$FAKE_LOG/directory.1"
+fi
+
+for attribute in export-ignore export-subst; do
+  printf '$Format:%%H$\n' >"$W/target"
+  printf 'target %s\n' "$attribute" >"$W/.gitattributes"
+  g add target .gitattributes && g commit -qm "$attribute"
+  reset_fake
+  review >/dev/null 2>&1; rc=$?
+  check "$attribute rejects altered archive before invocation" test "$rc" = 2 -a "$(calls)" = 0 -a -z "$(note)"
+done
+g update-index --add --cacheinfo "160000,$(g rev-parse HEAD),submodule"
+g rm -q .gitattributes && g commit -qm gitlink
+review >/dev/null 2>&1; rc=$?
+check "gitlink rejected before invocation" test "$rc" = 2 -a "$(calls)" = 0 -a -z "$(note)"
+
+reset_fake
+g checkout -q main && g checkout -qb cancel
+commit_file signal MARK_SLEEP signal
+mkdir "$T/cancel-tmp"
+(cd "$W" && TMPDIR="$T/cancel-tmp" exec bash "$REVIEW") >"$T/signal.log" 2>&1 &
+review_pid=$!
+for _ in {1..200}; do [ ! -s "$FAKE_LOG/sleeping" ] || break; sleep 0.025; done
+check "cancellation reached reviewer and descendant" test -s "$FAKE_LOG/sleeping"
+kill -TERM "$review_pid"
+wait "$review_pid"; rc=$?
+check "cancelled review returned an error" test "$rc" -ne 0
+check "detached process has an independent session" test -s "$FAKE_LOG/detached"
+if read -r reviewer descendant intermediate detached <"$FAKE_LOG/sleeping"; then
+  for pid in "$reviewer" "$descendant" "$intermediate" "$detached"; do
+    if kill -0 "$pid" 2>/dev/null; then no "process $pid terminated"; else ok "process $pid terminated"; fi
+  done
+fi
+check "cancelled review removed both temporary directories" test -z "$(ls -A "$T/cancel-tmp")" -a ! -e "$(cat "$FAKE_LOG/directory.1")"
 parse_case MARK_MENTION_FILTER 0 clean "a real review that mentions content filters is not a refusal"
 
 echo "=== content-filter refusal: one neutral retry on smaller pieces ==="
@@ -575,9 +1106,9 @@ check "each split part repeats the file header and starts a hunk" \
 
 g diff "$(g merge-base HEAD main)" HEAD >"$T/split.diff"
 total="$(wc -c <"$T/split.diff" | tr -d ' ')"
-n="$(python3 "$SPLIT" "$T/split.diff" "$T/sp3" $(( (total + 2) / 3 )))"
+n="$(python3 -I "$SPLIT" "$T/split.diff" "$T/sp3" $(( (total + 2) / 3 )))"
 check "--pieces N sizing: a third of the diff gives about three pieces ($n)" test "$n" -ge 3 -a "$n" -le 6
-n1p="$(python3 "$SPLIT" "$T/split.diff" "$T/sp1" "$total")"
+n1p="$(python3 -I "$SPLIT" "$T/split.diff" "$T/sp1" "$total")"
 check "a limit of the whole diff still separates the four groups ($n1p)" test "$n1p" -eq 4
 # Hunk headers are excluded: a hunk cut in parts gets renumbered headers.
 cat "$T"/sp3/piece-*.diff | grep -v '^@@' | sort >"$T/sp3.sorted"
@@ -614,7 +1145,7 @@ if expect_new != 301:
     sys.exit("parts end at +%s, want +301 (300 lines)" % expect_new)
 EOF
 check "split parts carry correct, contiguous @@ headers" \
-  python3 "$T/hunks.py" $(ls "$FAKE_LOG"/stdin.* | sort -t. -k2 -n)
+  python3 -I "$T/hunks.py" $(ls "$FAKE_LOG"/stdin.* | sort -t. -k2 -n)
 
 echo "=== the round cap ==="
 reset_fake
@@ -644,15 +1175,18 @@ rounds: 1
 reviewer: codex
 utc: 2026-10-22T00:00:00Z
 base: $OTHER_SHA
-pieces: 1" "$OTHER_SHA"
+pieces: 1
+read-evidence: v1
+patch-coverage: v1" "$OTHER_SHA"
 git -C "$T/other" push -q origin refs/notes/concrete-review
 reset_fake
 g checkout -q main && g checkout -qb nonff
 commit_file z.txt "z" "z"
 # Our local notes ref lacks the other writer's note: the start-of-round sync
 # must merge it, or the push below would be a non-fast-forward.
-review >"$T/out6" 2>&1; rc=$?
+REVIEW_PUSH=1 review >"$T/out6" 2>&1; rc=$?
 check "review after a concurrent notes push succeeds (exit $rc)" test "$rc" -eq 0
+check "start-of-round sync avoids a rejected push" bash -c '! grep -q "rejected; fetching and merging" "$1"' _ "$T/out6"
 check "origin keeps the other writer's note" \
   bash -c "git -C '$T/origin.git' notes --ref=refs/notes/concrete-review show $OTHER_SHA | has_match 'verdict: clean'"
 check "origin has our note" \
@@ -662,15 +1196,19 @@ check "origin has our note" \
 git -C "$T/other" fetch -q origin "+refs/notes/concrete-review:refs/notes/concrete-review"
 cat >"$T/bin/codex-race" <<EOF
 #!/usr/bin/env bash
-git -C "$T/other" notes --ref=refs/notes/concrete-review add -f -m "race note" "$OTHER_SHA"
+set -e
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+git -C "$T/other" -c user.name="Race fixture" -c user.email=race@example.invalid notes --ref=refs/notes/concrete-review add -f -m "race note" "$OTHER_SHA"
 git -C "$T/other" push -q origin refs/notes/concrete-review
+touch "$T/race-pushed"
 exec "$T/bin/codex" "\$@"
 EOF
 chmod +x "$T/bin/codex-race"
 reset_fake
 commit_file z2.txt "z2" "z2"
-REVIEW_CODEX_BIN="$T/bin/codex-race" review >"$T/out7" 2>&1; rc=$?
+REVIEW_CODEX_BIN="$T/bin/codex-race" REVIEW_PUSH=1 review >"$T/out7" 2>&1; rc=$?
 check "push rejected once, then merged and pushed (exit $rc)" test "$rc" -eq 0
+check "the competing push completed inside the reviewer" test -f "$T/race-pushed"
 check "the retry path ran" grep -q "rejected; fetching and merging" "$T/out7"
 check "origin holds the racing note" \
   bash -c "git -C '$T/origin.git' notes --ref=refs/notes/concrete-review show $OTHER_SHA | has_match 'race note'"
@@ -682,7 +1220,7 @@ printf '#!/bin/sh\necho "remote policy says no" >&2\nexit 1\n' >"$T/origin.git/h
 chmod +x "$T/origin.git/hooks/pre-receive"
 reset_fake
 commit_file z3.txt "z3" "z3"
-review >"$T/out9" 2>&1; rc=$?
+REVIEW_PUSH=1 review >"$T/out9" 2>&1; rc=$?
 rm -f "$T/origin.git/hooks/pre-receive"
 check "a refused (not non-fast-forward) push exits 6 (got $rc)" test "$rc" -eq 6
 check "and is not retried as if it were a race" bash -c "! grep -q 'rejected; fetching and merging' '$T/out9'"

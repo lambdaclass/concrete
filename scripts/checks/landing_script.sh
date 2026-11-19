@@ -103,8 +103,8 @@ esac
 GH
 chmod +x "$TMP/fake-gh"
 
-# A review note as scripts/review/review.sh writes it (scripts/review/verify.sh's six keys), published
-# to origin. put-review <sha> <clean|findings|blocked|malformed|none>[@rounds] [base]; none removes the note.
+# A review note as scripts/review/review.sh writes it (scripts/review/verify.sh's eight keys), published
+# to origin. put-review <sha> <clean|findings|blocked|historical|malformed|none>[@rounds] [base]; none removes the note.
 cat > "$TMP/put-review" <<'EOF'
 #!/usr/bin/env bash
 set -e
@@ -113,12 +113,16 @@ git fetch -q origin "+$R:$R" 2>/dev/null || true
 case "$2" in
   none) git notes --ref=$R remove --ignore-missing "$sha" 2>/dev/null ;;
   malformed) git notes --ref=$R add -f -m "verdict: clean" "$sha" ;;
-  *) git notes --ref=$R add -f -m "verdict: ${2%@*}
+  *)
+    verdict="${2%@*}"
+    evidence=$'\nread-evidence: v1\npatch-coverage: v1'
+    if [ "$verdict" = historical ]; then verdict=clean; evidence=; fi
+    git notes --ref=$R add -f -m "verdict: $verdict
 rounds: $(case "$2" in *@*) echo "${2#*@}" ;; *) echo 1 ;; esac)
 reviewer: codex
 utc: 2026-11-06T00:00:00Z
 base: $(git rev-parse "${3:-origin/main}")
-pieces: 1" "$sha" ;;
+pieces: 1$evidence" "$sha" ;;
 esac
 git show-ref -q --verify $R || exit 0
 CONCRETE_SKIP_GATES=1 git push -q origin $R
@@ -1168,7 +1172,7 @@ git update-ref -d "$R/$sha" 2>/dev/null || true
 CONCRETE_SKIP_GATES=1 git push -q origin ":$R/$sha" 2>/dev/null || true
 [ "$mode" = none ] && exit 0
 # The member's own review.sh note: the rounds it used (any verdict), which the cap is judged against.
-bash "$(dirname "$0")/put-review" "$sha" "findings@$rounds" "${SO_NOTE_BASE:-$base}"
+bash "$(dirname "$0")/put-review" "$sha" "${SO_NOTE_VERDICT:-findings}@$rounds" "${SO_NOTE_BASE:-$base}"
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
 for r in codex kimi agy; do
@@ -1275,6 +1279,8 @@ for m in malformed blocked findings; do
 done
 prov_leg "an unreviewed head with one member unreviewed" none clean none refuse "member brv2:"
 prov_leg "an unreviewed head whose every member is clean at its exact SHA" none clean clean pass "every member (2) carries a clean one"
+prov_leg "a historical clean head note" historical clean clean refuse "predates repository-read evidence"
+prov_leg "a historical clean member note" none clean historical refuse "predates repository-read evidence"
 prov_leg "a clean head note" clean none none pass "the head ${HR:0:10} carries a clean review note"
 # ISS-0019: R1 is an unlanded intermediate base, reachable from the train head.
 # A syntactically clean note must fail specifically for its insufficient range.
@@ -1299,6 +1305,12 @@ so_leg(){ # label mode expect(refuse|pass) text
   prov_leg "$1" none clean "$( [ "$2" = none ] && echo none || echo findings@5)" "$3" "$4"
 }
 so_leg "a member with a valid owner sign-off and a clean merge" valid pass "owner sign-off (1) at its exact SHA, and the head is their clean merge"
+if SO_NOTE_VERDICT=historical bash "$TMP/put-signoff" "$R2" valid "$R1"; then
+  prov_leg "a valid owner sign-off counts historical rounds at the cap" none clean historical@5 pass \
+    "owner sign-off (1) at its exact SHA, and the head is their clean merge"
+else
+  no "recording owner sign-off using historical rounds"
+fi
 so_leg "a sign-off recorded for another commit" othersha refuse "the record is for $R1, not $R2"
 so_leg "a sign-off whose verdict file was changed after recording" tampered refuse "the sha256 of kimi.txt is"
 so_leg "a sign-off whose kimi request body names another commit" otherreview refuse "the kimi request body does not name ${R2:0:10}"
