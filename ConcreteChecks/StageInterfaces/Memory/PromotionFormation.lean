@@ -1,4 +1,5 @@
 import Concrete.Memory.Lowering
+import Concrete.Memory.Promotion
 
 /-! Formation and definite-binding controls for Memory-to-SSA promotion. -/
 namespace ConcreteChecks.PromotionFormation
@@ -104,5 +105,37 @@ theorem lifetime_end_removes_binding :
     ¬ (program [block 0 [.bind p1 (bytes [42]), .endLifetime ⟨1⟩, residual]
       (ret (.copy p0))]).DefinitelyBound (language := language) :=
   unbound _ (by with_unfolding_all decide)
+
+private abbrev physical : MemoryPlace EarlyTy u8 := ⟨p0.logical, .materialized⟩
+private abbrev load (n : Nat) : LocatedOp (SSAInst low) := ⟨origin, .load ⟨n⟩ physical.logical⟩
+
+/-- Two uses of the same physical place require two matching results, in operand order. -/
+theorem repeated_physical_operand_loads :
+    let operands : List (Sigma (MemoryRead EarlyTy low.literal)) :=
+      [⟨u8, .copy physical⟩, ⟨u8, .move physical⟩]
+    let images : List (Sigma (SSARead EarlyTy low.literal)) := [⟨u8, .value ⟨5⟩⟩, ⟨u8, .value ⟨6⟩⟩]
+    OperandLoads SSAEnv.empty operands images [load 5, load 6] ∧
+    ¬ OperandLoads SSAEnv.empty operands images [load 6, load 5] ∧
+    ¬ OperandLoads SSAEnv.empty operands images [load 5] := by
+  dsimp only
+  refine ⟨.load rfl (.load rfl .nil), ?_, ?_⟩
+  · intro h
+    cases h with
+    | direct img _ => obtain ⟨_, _, _, mem, _⟩ := img; cases mem
+  · intro h
+    cases h with
+    | direct img _ => obtain ⟨_, _, _, mem, _⟩ := img; cases mem
+    | load _ tail =>
+      cases tail with
+      | direct img _ => obtain ⟨_, _, _, mem, _⟩ := img; cases mem
+
+/-- A literal return cannot introduce a load, even when the extra place is declared. -/
+theorem literal_return_rejects_stray_load (mg : MemoryGraph low) (sg : SSAGraph low) :
+    ¬ TermLowers mg sg id (fun _ => SSAEnv.empty) SSAEnv.empty [load 5]
+      (ret (bytes [42])) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)) := by
+  rintro ⟨_, loads, _⟩
+  cases loads with
+  | direct _ tail => cases tail
+  | load src _ => cases src
 
 end ConcreteChecks.PromotionFormation
