@@ -716,14 +716,16 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan Conc
 /-- Validate SSA at its frozen boundary using `RegisterFormation` and the shared Memory handoff check. -/
 def checkHandoff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ssa : Interfaces.SSA lang profile) : Bool :=
+  letI := language.typeDecidableEq
   ssa.checkRegisterFormation (language := language) &&
-    @Memory.checkHandoff _ language.typeDecidableEq _ _ (ssa.memoryView (language := language))
+    Memory.checkHandoff (language := language) (ssa.memoryView (language := language))
 
 theorem checkHandoff_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (ssa : Interfaces.SSA lang profile) :
     checkHandoff (language := language) ssa = true ↔ ssa.WF (language := language) := by
+  letI := language.typeDecidableEq
   simp only [checkHandoff, Bool.and_eq_true, Interfaces.SSA.checkRegisterFormation_eq_true_iff,
-    @Memory.checkHandoff_iff _ language.typeDecidableEq _ _ (ssa.memoryView (language := language)),
+    Memory.checkHandoff_iff (language := language) (ssa.memoryView (language := language)),
     Interfaces.SSA.WF]
 
 private abbrev controlLanguage := sliceLoweringLanguage slice0

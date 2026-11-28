@@ -1,3 +1,4 @@
+import Concrete.Memory
 import Concrete.BIR.Build
 
 /-!
@@ -192,7 +193,13 @@ private theorem returnSSA_wf (value : UInt8) (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((returnSSA value profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  refine ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp hReg, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
+      unfold Concrete.Memory.checkLayoutsMatch
+      rw [hFns, hStor, hLay, hDecl]
+      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+    SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -250,7 +257,13 @@ private theorem checkedAddSSA_wf (a b : UInt8) (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((checkedAddSSA a b profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  refine ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp hReg, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
+      unfold Concrete.Memory.checkLayoutsMatch
+      rw [hFns, hStor, hLay, hDecl]
+      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+    SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -331,7 +344,13 @@ private theorem twoSiteSSA_wf (a b c : UInt8) (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((twoSiteSSA a b c profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  refine ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp hReg, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
+      unfold Concrete.Memory.checkLayoutsMatch
+      rw [hFns, hStor, hLay, hDecl]
+      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+    SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -416,7 +435,13 @@ private theorem zeroSlotLoopSSA_wf (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((zeroSlotLoopSSA profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  refine ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp hReg, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
+      unfold Concrete.Memory.checkLayoutsMatch
+      rw [hFns, hStor, hLay, hDecl]
+      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+    SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -469,7 +494,13 @@ private theorem mutableLocalSSA_wf (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((mutableLocalSSA profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  refine ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp hReg, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
+      unfold Concrete.Memory.checkLayoutsMatch
+      rw [hFns, hStor, hLay, hDecl]
+      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+    SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; simp,
       ?_, ?_, ?_⟩
     · intro fn cls h
@@ -937,7 +968,13 @@ private theorem multiFnSSA_wf (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((multiFnSSA profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  refine ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp hReg, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
+      unfold Concrete.Memory.checkLayoutsMatch
+      rw [hFns, hStor, hLay, hDecl]
+      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+    SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; decide, by rw [hSig]; decide, by rw [hStor]; decide, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h

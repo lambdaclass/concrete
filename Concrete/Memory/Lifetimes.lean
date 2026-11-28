@@ -379,14 +379,14 @@ structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory 
   layouts : LayoutsMatch language.layout memory
   promotion : PromotionSound (language := language) mir memory
   retainedRoots : RetainsTypedRoots mir memory
-  handoff : memory.HandoffWF
+  handoff : memory.HandoffWF (language := language)
   placement : ∃ prepared, prepareGraph (language := language) mir = .ok prepared ∧
     ∀ fn locals graph, (fn, locals, graph) ∈ prepared.functions →
       ∃ placed, (fn, locals, placed) ∈ memory.functions ∧ PlacedGraph locals graph placed
 
 theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (source : mir.logicalView.HandoffWF) : GraphHandoff (language := language) mir memory := by
+    (source : mir.logicalView.HandoffWF (language := language)) : GraphHandoff (language := language) mir memory := by
   unfold lowerGraph at ok
   cases prep : prepareGraph (language := language) mir with
   | error err => simp [prep, Except.mapError, bind, Except.bind] at ok
@@ -468,12 +468,18 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
       · refine ⟨⟨fnKeys ▸ source.1.1, source.1.2.1, storageKeys ▸ source.1.1,
             layoutKeys ▸ source.1.1, storage, slots, ?_⟩,
           fnKeys ▸ source.2.1, fun o h => source.2.2.1 o ((origins o).mp h), geometry,
-          source.declarationsWF, hMut⟩
-        intro fn locals graph hm
-        obtain ⟨⟨oldFn, oldLocals, src⟩, hs, rel⟩ := walk.backward _ hm
-        obtain ⟨rfl, rfl, placement⟩ := shape rel
-        obtain ⟨unique, cfg, sig⟩ := valid oldFn oldLocals src hs
-        exact ⟨unique, placement.wf cfg, placement.signature rfl sig⟩
+          source.declarationsWF, hMut, layouts, ?_⟩
+        · intro fn locals graph hm
+          obtain ⟨⟨oldFn, oldLocals, src⟩, hs, rel⟩ := walk.backward _ hm
+          obtain ⟨rfl, rfl, placement⟩ := shape rel
+          obtain ⟨unique, cfg, sig⟩ := valid oldFn oldLocals src hs
+          exact ⟨unique, placement.wf cfg, placement.signature rfl sig⟩
+        · intro entry he block hb
+          obtain ⟨src, hs, rel⟩ := walk.backward _ he
+          obtain ⟨old, ho, placed⟩ := (shape rel).2.2.blocks.backward _ hb
+          exact placed.body.forall (fun inst => inst.opSignatureOk (language := language)
+            mir.declarations profile.memoryTarget = true) (fun _ => rfl)
+            (prepareGraph_opSignatures prep source.opSignaturesWF _ hs _ ho)
       · refine ⟨graphs, prep, ?_⟩
         intro fn locals graph h
         obtain ⟨⟨_, _, placed⟩, hm, rel⟩ := walk.forward _ h

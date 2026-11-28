@@ -1,3 +1,4 @@
+import Concrete.Memory
 import Concrete.IntegratedCore
 import Concrete.Admission
 import Concrete.Parse
@@ -769,7 +770,9 @@ private theorem overflowWF : overflowCore.WF := by
     · exact ⟨⟨⟨0⟩, 31, 32, by decide, 1, 32, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
 
 private theorem overflowHandoff : overflowMIR.HandoffWF (language := sliceLanguage slice0) := by
-  refine ⟨⟨?_, List.mem_singleton_self _, ?_, nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩⟩, ?_⟩
+  refine ⟨⟨?_, List.mem_singleton_self _, ?_, nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
+        (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+        (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, ?_⟩
   · with_unfolding_all
       refine ⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩
       · intro fn classes member

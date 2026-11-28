@@ -1,3 +1,4 @@
+import Concrete.Memory
 import Concrete.Interfaces.Pipeline
 
 /-!
@@ -1748,13 +1749,15 @@ private theorem birSingleAdd_WF (p : Profile)
         [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
         [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩ := by
     with_unfolding_all rfl
-  have hMemWF : ((birSingleAdd p).memoryView (language := s0Core)).HandoffWF := by
+  have hMemWF : ((birSingleAdd p).memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
     rw [hView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
     have hNodupB0 : ([⟨0⟩] : List BlockId).Nodup := by decide
     refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_⟩
+      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
       · intro fn cls hmem
         obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
@@ -1921,12 +1924,14 @@ theorem registerFormation_controls :
         [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩)],
         [], [(ctrlMain, [])], [], []⟩ := by
     with_unfolding_all rfl
-  have hZeroMemWF : (zeroLoop.memoryView (language := s0Core)).HandoffWF := by
+  have hZeroMemWF : (zeroLoop.memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
     rw [hZeroView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     refine ⟨?_, List.mem_cons_self, (fun _ h => nomatch h), (fun _ h => nomatch h),
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩,
-      ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩⟩
+      ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩,
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil,
       (fun _ _ h => by obtain ⟨rfl, rfl⟩ := mem_singleton_pair h; exact List.nodup_nil),
       (fun _ _ h => nomatch h), ?_⟩

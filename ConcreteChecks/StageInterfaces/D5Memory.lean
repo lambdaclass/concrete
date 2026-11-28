@@ -1,5 +1,7 @@
 import Concrete.Memory.Validate
 import Concrete.Memory.Controls
+import Concrete.SSA
+import ConcreteChecks.StageInterfaces.Refinement
 
 /-!
 # D5 MIR-to-Memory lowering witnesses, ISS-0125/U02 controls, and wrong-compiler mutants
@@ -14,8 +16,7 @@ pass through the registered `(registry passes).lowerMemory` stage:
      and `ZeroUnbacked` via `lowerMemory_reachable_represents_resident`),
    - checked addition `20 + 22` and residual overflow `20 + 250` (exit 42 and trap 134 with
      exact `trapDiagnostic` stderr),
-   - escaped materialized `u8` local (`.materialized`, layout `.scalar 1 1`, non-escaping
-     local `.virtual`),
+   - a signed unary byte read and the escape classifier for its rejected nullary predecessor,
    - zero-byte materialized empty linear nominal (`constructEmpty` + `destructure`, layout
      `.scalar 0 1`),
    - non-empty `mutableLocals` preserved across `lowerMemory`,
@@ -154,7 +155,7 @@ private theorem materializable_all_u8 {mir : MIR s0Low lcbProfile}
   exact u8_layout_ok mir.declarations
 
 private theorem mir_handoffWF_of_u8 {mir : MIR s0Low lcbProfile}
-    (hLog : (mir.logicalView (language := s0Lang)).HandoffWF)
+    (hLog : (mir.logicalView (language := s0Lang)).HandoffWF (language := s0Lang))
     (hOnly : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
       ∀ r ty, (r, ty) ∈ locals → ty = u8Ty) :
     mir.HandoffWF (language := s0Lang) :=
@@ -258,20 +259,57 @@ example :
       ⟨startState, ⟨startState, by with_unfolding_all rfl, .nil _⟩, by with_unfolding_all rfl⟩,
       ⟨_, ⟨startState, hInitTrap, .cons hStepTrap (.nil _)⟩, hResTrap⟩⟩⟩
 
--- Witness 3: escaped materialized `u8` local (`.materialized` + `.scalar 1 1`) alongside
--- a virtual non-escaping `u8` local.
-private def escapedU8MIR : MIR s0Low lcbProfile :=
+-- Witness 3: a unary read with two virtual roots, adjacent to the former nullary escape witness.
+private def readMIR (read : MIRInst s0Low) : MIR s0Low lcbProfile :=
   let b0 : MBlock :=
     ⟨⟨0⟩, [], [⟨orig, .bind p0 (.literal ⟨[42]⟩)⟩], .ret (some ⟨u8Ty, .copy p0⟩), []⟩
   let b1 : MBlock :=
-    ⟨⟨1⟩, [], [⟨orig, .op (opcode := .read) (types := []) p1 () .nil [] [⟨u8Ty, p0⟩]⟩],
+    ⟨⟨1⟩, [], [⟨orig, read⟩],
       .trap .abort orig, []⟩
   { base with functions := [(mainFn, [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)], ⟨⟨0⟩, #[b0, b1]⟩)] }
 
-private theorem escapedU8MIR_wf : escapedU8MIR.HandoffWF (language := s0Lang) := by
+private def unaryReadMIR := readMIR (.op (opcode := .read) p1 () (.cons (.copy p0) .nil) [] [])
+private def escapedU8MIR := readMIR (.op (opcode := .read) p1 () .nil [] [⟨u8Ty, p0⟩])
+
+/-- The original nullary read still forces physical classification, but fails the handoff. -/
+theorem nullary_read_rejected :
+    storageClass (language := s0Lang) escapedU8MIR mainFn ⟨0⟩ u8Ty = .materialized ∧
+    ¬ escapedU8MIR.HandoffWF (language := s0Lang) := by
+  refine ⟨by with_unfolding_all rfl, fun wf => ?_⟩
+  exact Bool.noConfusion (show false = true by with_unfolding_all
+    exact (checkOpSignatures_iff _).mpr wf.logicalView.opSignaturesWF)
+
+private def physicalReadMemory (read : MemoryInst s0Low) : M :=
+  let stored : MemoryPlace _ u8Ty := ⟨p0, .materialized⟩
+  let entry : MemoryBlock s0Low := ⟨⟨0⟩, [],
+    [⟨orig, .beginLifetime ⟨0⟩⟩, ⟨orig, .bind stored (.literal ⟨[42]⟩)⟩],
+    .ret (some ⟨u8Ty, .copy stored⟩), []⟩
+  let dead : MemoryBlock s0Low := ⟨⟨1⟩, [], [⟨orig, .beginLifetime ⟨1⟩⟩, ⟨orig, read⟩], .trap .abort orig, []⟩
+  { project := base.project, entry := mainFn, signatures := base.signatures
+    functions := [(mainFn, [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)], ⟨⟨0⟩, #[entry, dead]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .virtual)])]
+    layouts := [(mainFn, [(⟨0⟩, .scalar 1 1)])] }
+
+/-- The classifier's physical byte and virtual destination survive unchanged in
+a well-signed Memory input. Only the dead read differs from P3's raw output. -/
+theorem signed_materialized_read_handoff :
+    let stored : MemoryPlace _ u8Ty := ⟨p0, .materialized⟩
+    let dst : MemoryPlace _ u8Ty := ⟨p1, .virtual⟩
+    let original := physicalReadMemory (.op (opcode := .read) dst () .nil [] [⟨u8Ty, stored⟩])
+    let nullary := physicalReadMemory (.op (opcode := .read) dst () .nil [] [])
+    let signed := physicalReadMemory (.op (opcode := .read) dst () (.cons (.copy stored) .nil) [] [])
+    lowerMemory escapedU8MIR = .ok original ∧
+      signed.storage = original.storage ∧ signed.layouts = original.layouts ∧
+      ¬ nullary.HandoffWF (language := s0Lang) ∧ signed.HandoffWF (language := s0Lang) := by
+  letI := s0Lang.typeDecidableEq
+  refine ⟨by with_unfolding_all rfl, rfl, rfl, fun wf => ?_, (checkHandoff_iff _).mp (by with_unfolding_all decide)⟩
+  exact Bool.noConfusion (show false = true by with_unfolding_all
+    exact (checkOpSignatures_iff _).mpr wf.opSignaturesWF)
+
+private theorem unaryReadMIR_wf : unaryReadMIR.HandoffWF (language := s0Lang) := by
   letI := s0Lang.typeDecidableEq
   refine mir_handoffWF_of_u8
-    ((checkHandoff_iff (escapedU8MIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+    ((checkHandoff_iff (unaryReadMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
   intro fn locals graph hm r ty hloc
   cases List.mem_singleton.mp hm
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hloc
@@ -280,30 +318,30 @@ private theorem escapedU8MIR_wf : escapedU8MIR.HandoffWF (language := s0Lang) :=
 example :
     let edge := (registry (prodPasses lcbProfile)).lowerMemory
     ∃ mem,
-      edge.inputInvariant escapedU8MIR ∧
-      edge.run escapedU8MIR = .ok mem ∧
+      edge.inputInvariant unaryReadMIR ∧
+      edge.run unaryReadMIR = .ok mem ∧
       edge.outputInvariant mem ∧
-      edge.success escapedU8MIR mem ∧
-      RetainsTypedRoots escapedU8MIR mem ∧
-      mem.storage = [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .virtual)])] ∧
-      mem.layouts = [(mainFn, [(⟨0⟩, .scalar 1 1)])] := by
+      edge.success unaryReadMIR mem ∧
+      RetainsTypedRoots unaryReadMIR mem ∧
+      mem.storage = [(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])] ∧
+      mem.layouts = [(mainFn, [])] := by
   intro edge
   have hVal := lowerMemory_validated (prodPasses lcbProfile) rfl
-  have hGraphOk : (lowerGraph (language := s0Lang) escapedU8MIR).isOk = true := by
+  have hGraphOk : (lowerGraph (language := s0Lang) unaryReadMIR).isOk = true := by
     with_unfolding_all decide
-  cases hG : lowerGraph (language := s0Lang) escapedU8MIR with
+  cases hG : lowerGraph (language := s0Lang) unaryReadMIR with
   | error e => rw [hG] at hGraphOk; cases hGraphOk
   | ok mem =>
-    have hRun : edge.run escapedU8MIR = .ok mem := lowerMemory_eq_lowerGraph_of_ok hG
-    obtain ⟨hOutWF, hLow, hMut⟩ := hVal.1 escapedU8MIR mem escapedU8MIR_wf hRun
-    have hsl : ((lowerGraph (language := s0Lang) escapedU8MIR).toOption.map
+    have hRun : edge.run unaryReadMIR = .ok mem := lowerMemory_eq_lowerGraph_of_ok hG
+    obtain ⟨hOutWF, hLow, hMut⟩ := hVal.1 unaryReadMIR mem unaryReadMIR_wf hRun
+    have hsl : ((lowerGraph (language := s0Lang) unaryReadMIR).toOption.map
         fun x => (x.storage, x.layouts)) =
-        some ([(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .virtual)])],
-          [(mainFn, [(⟨0⟩, .scalar 1 1)])]) := by
+        some ([(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
+          [(mainFn, [])]) := by
       with_unfolding_all rfl
     rw [hG] at hsl
     simp only [Except.toOption, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsl
-    exact ⟨mem, escapedU8MIR_wf, hRun, hOutWF, ⟨hLow, hMut⟩, hLow.retainsTypedRoots, hsl.1, hsl.2⟩
+    exact ⟨mem, unaryReadMIR_wf, hRun, hOutWF, ⟨hLow, hMut⟩, hLow.retainsTypedRoots, hsl.1, hsl.2⟩
 
 -- Witness 4: zero-byte materialized empty linear nominal (`constructEmpty` + `destructure`).
 private def emptyNominalMIR : MIR s0Low lcbProfile :=
@@ -317,6 +355,14 @@ private def emptyNominalMIR : MIR s0Low lcbProfile :=
     declarations := emptyDecls
     functions := [(mainFn, [(⟨0⟩, emptyTy)], ⟨⟨0⟩, #[b0]⟩)] }
 
+private theorem emptyNominalMIR_wf : emptyNominalMIR.HandoffWF (language := s0Lang) := by
+  letI := s0Lang.typeDecidableEq
+  refine ⟨(checkHandoff_iff (emptyNominalMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide), ?_⟩
+  intro fn locals graph hm r ty hloc _
+  cases List.mem_singleton.mp hm
+  cases List.mem_singleton.mp hloc
+  exact empty_layout_ok
+
 example :
     let edge := (registry (prodPasses lcbProfile)).lowerMemory
     ∃ mem,
@@ -329,12 +375,7 @@ example :
       mem.layouts = [(mainFn, [(⟨0⟩, .scalar 0 1)])] := by
   intro edge
   letI := s0Lang.typeDecidableEq
-  have hWF : emptyNominalMIR.HandoffWF (language := s0Lang) := by
-    refine ⟨(checkHandoff_iff (emptyNominalMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide), ?_⟩
-    intro fn locals graph hm r ty hloc _
-    cases List.mem_singleton.mp hm
-    cases List.mem_singleton.mp hloc
-    exact empty_layout_ok
+  have hWF := emptyNominalMIR_wf
   have hVal := lowerMemory_validated (prodPasses lcbProfile) rfl
   have hGraphOk : (lowerGraph (language := s0Lang) emptyNominalMIR).isOk = true := by
     with_unfolding_all decide
@@ -377,6 +418,95 @@ example :
   obtain ⟨mem, hRun⟩ := lowerMemory_ok_of_wf mutableLocalMIR_wf
   obtain ⟨hOutWF, hLow, hMut⟩ := hVal.1 mutableLocalMIR mem mutableLocalMIR_wf hRun
   exact ⟨mem, mutableLocalMIR_wf, hRun, hOutWF, ⟨hLow, hMut⟩, hMut⟩
+
+/-! ### IR1 controls at the Memory-to-SSA boundary -/
+
+private def mutableMemory : M :=
+  let root : MemoryPlace _ u8Ty := ⟨p0, .virtual⟩
+  { project := base.project, entry := mainFn, signatures := base.signatures
+    functions := [(mainFn, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [⟨orig, .beginLifetime ⟨0⟩⟩, ⟨orig, .bind root (.literal ⟨[42]⟩)⟩],
+      .ret (some ⟨u8Ty, .copy root⟩), []⟩]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .virtual)])], layouts := [(mainFn, [])]
+    mutableLocals := [(mainFn, [⟨0⟩])] }
+
+private def promotedReturn : Interfaces.SSA s0Low lcbProfile :=
+  { project := base.project, entry := mainFn, signatures := base.signatures
+    functions := [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩),
+      [orig, orig]⟩]⟩)]
+    layouts := [(mainFn, [])], mutableLocals := [(mainFn, [])] }
+
+/-- P3's mutable, virtual byte promotes to a literal return. The function row
+survives projection and the exact registered success includes behavior refinement. -/
+theorem mutable_virtual_ssa_success (passes : Passes slice0 lcbProfile) :
+    lowerMemory mutableLocalMIR = .ok mutableMemory ∧
+    mutableMemory.mutableLocals = [(mainFn, [⟨0⟩])] ∧
+    mutableMemory.storage = [(mainFn, [(⟨0⟩, .virtual)])] ∧
+    (registry passes).buildSSA.inputInvariant mutableMemory ∧
+    ∃ ssa, (registry passes).buildSSA.outputInvariant ssa ∧
+      (registry passes).buildSSA.success mutableMemory ssa := by
+  have lowered : lowerMemory mutableLocalMIR = .ok mutableMemory := by with_unfolding_all rfl
+  refine ⟨lowered, by with_unfolding_all rfl, by with_unfolding_all rfl,
+    (lowerMemory_handoff mutableLocalMIR_wf lowered).1, promotedReturn,
+    (Concrete.SSA.checkHandoff_iff _).mp (by with_unfolding_all rfl), ?_, by with_unfolding_all rfl⟩
+  have origins : mutableMemory.origins = [orig, orig] := by with_unfolding_all rfl
+  have kept : promotedReturn.origins = [orig, orig] := by with_unfolding_all rfl
+  refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by rw [origins, kept]; exact ⟨fun _ h => h, fun _ h => h⟩,
+    ?_, ?_⟩
+  · constructor
+    · intro fn ls g hf ⟨b, hb, op, hop, marked⟩
+      cases List.mem_singleton.mp hf
+      cases List.mem_singleton.mp hb
+      rcases List.mem_cons.mp hop with rfl | tail
+      · exact marked.elim
+      · cases List.mem_singleton.mp tail
+        exact marked.elim
+    · intro fn ls g hf b hb op hop
+      cases List.mem_singleton.mp hf
+      cases List.mem_singleton.mp hb
+      cases hop
+  · let opened : State := {startState with live := [⟨0⟩]}
+    let finished : State := {opened with instruction := 2, initialized := [⟨0⟩], virtualValues := [(⟨0⟩, val42)]}
+    have reach : Dst.finite mutableMemory finished := by
+      refine ⟨startState, by with_unfolding_all rfl, .cons (b := opened.advance) ?_ (.cons ?_ (.nil _))⟩
+      · with_unfolding_all exact ⟨rfl, ⟨_, rfl, opened, ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩, rfl⟩, [], rfl⟩
+      · with_unfolding_all exact ⟨rfl, ⟨_, rfl, val42, opened.advance, _, rfl,
+          ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩, rfl⟩, [], rfl⟩
+    apply refinesToTerminal Dst (Interfaces.SSA.Execution (language := s0Lang)) finished startState
+      (.returned 42 ByteArray.empty) reach
+    · with_unfolding_all rfl
+    · with_unfolding_all rfl
+    · intro x hx; with_unfolding_all exact hx
+    · intro o ho; with_unfolding_all exact (Option.some.inj ho).symm
+    · with_unfolding_all rfl
+
+private def nullaryAddMemory : M :=
+  let op : MIRInst s0Low := .op (opcode := .arithmetic (.plain .add)) p0 () .nil [⟨0, .overflow, .residual⟩] []
+  let mir : MIR s0Low lcbProfile := {base with functions := [(mainFn, [(⟨0⟩, u8Ty)],
+    ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨orig, op⟩], .ret (some ⟨u8Ty, .copy p0⟩), []⟩]⟩)]}
+  (lowerMemory mir).toOption.get (by with_unfolding_all rfl)
+
+theorem nullary_residual_add_rejected : ¬ nullaryAddMemory.HandoffWF (language := s0Lang) := by
+  intro wf
+  exact Bool.noConfusion (show false = true by with_unfolding_all
+    exact (checkOpSignatures_iff _).mpr wf.opSignaturesWF)
+
+theorem materialized_mutable_without_slot_rejected :
+    let missing : M := {mutableMemory with storage := [(mainFn, [(⟨0⟩, .materialized)])]}
+    missing.materializedMutableLocals = [(mainFn, [⟨0⟩])] ∧ ¬ missing.HandoffWF (language := s0Lang) := by
+  refine ⟨by with_unfolding_all rfl, fun wf => ?_⟩
+  exact Bool.noConfusion (show false = true by with_unfolding_all
+    exact (checkLayoutsMatch_iff _ _).mpr wf.layoutsMatch)
+
+/-- Filtering follows the mutability rows and their root order, even when storage
+lists the roots in another order and a function loses every mutable root. -/
+example :
+    let m : M := {mutableMemory with
+      storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .virtual), (⟨2⟩, .materialized)]),
+        (helperFn, [(⟨0⟩, .virtual)])]
+      mutableLocals := [(helperFn, [⟨0⟩]), (mainFn, [⟨2⟩, ⟨1⟩, ⟨0⟩])]}
+    m.materializedMutableLocals = [(helperFn, []), (mainFn, [⟨2⟩, ⟨0⟩])] := by
+  with_unfolding_all rfl
 
 -- Witness 6: interprocedural `call`/`ret` exercising `lowerMemory_reachable_return_exhausted_iff`
 -- (U02 `ReturnAt.exhausted_iff` + suspended caller `ResidentHandles`).
@@ -706,7 +836,7 @@ example :
     | error _ => rw [hSp] at hRun'; cases hRun'
     | ok m' => rw [hSp] at hRun'; cases Except.ok.inj hRun'; rfl
   letI := s0Lang.typeDecidableEq
-  have hSpecWF : (badJoinSpecMIR.logicalView (language := s0Lang)).HandoffWF :=
+  have hSpecWF : (badJoinSpecMIR.logicalView (language := s0Lang)).HandoffWF (language := s0Lang) :=
     (checkHandoff_iff (badJoinSpecMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)
   have hSpecHand := lowerGraph_handoff hSpecOk hSpecWF
   let specBlk0 : MemoryBlock s0Low :=
@@ -996,7 +1126,7 @@ example :
   obtain ⟨⟨_, _⟩, _, hPair⟩ := hIn
   cases hPair
 
--- Mutant 5: promotes escaping `u8` root `⟨0⟩` to `.virtual`, violating `PromotionSound`.
+-- Mutant 5: promotes nominal root `⟨0⟩` to `.virtual`, violating `PromotionSound`.
 example :
     let mutant := passesWithLowerMemory lcbProfile fun mir =>
       (lowerMemory mir).map fun mem =>
@@ -1004,16 +1134,16 @@ example :
             (fn, List.map (fun (r, _) => (r, .virtual)) cls)) mem.storage }
     ¬ (registry mutant).lowerMemory.Validated := by
   intro mutant hVal
-  obtain ⟨mem, hOk⟩ := lowerMemory_ok_of_wf escapedU8MIR_wf
+  obtain ⟨mem, hOk⟩ := lowerMemory_ok_of_wf emptyNominalMIR_wf
   let bad : M :=
     { mem with storage := List.map (fun (fn, cls) =>
         (fn, List.map (fun (r, _) => (r, .virtual)) cls)) mem.storage }
-  have hRun : (registry mutant).lowerMemory.run escapedU8MIR = .ok bad := by
+  have hRun : (registry mutant).lowerMemory.run emptyNominalMIR = .ok bad := by
     dsimp only [registry, passesWithLowerMemory, mutant]
     rw [hOk]; rfl
-  have hProm := (hVal.1 escapedU8MIR bad escapedU8MIR_wf hRun).2.1.2.2.2.2.2.1
+  have hProm := (hVal.1 emptyNominalMIR bad emptyNominalMIR_wf hRun).2.1.2.2.2.2.2.1
   obtain ⟨cls, st, hLuFn, hLuR, hIff⟩ :=
-    hProm.1 mainFn [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)] _ List.mem_cons_self ⟨0⟩ u8Ty List.mem_cons_self
+    hProm.1 mainFn [(⟨0⟩, emptyTy)] _ List.mem_cons_self ⟨0⟩ emptyTy List.mem_cons_self
   have hVirt : st = .virtual := by
     have hMemFn := AList.lookup_mem hLuFn
     simp only [bad, List.mem_map] at hMemFn
@@ -1024,10 +1154,7 @@ example :
     obtain ⟨⟨_, _⟩, _, hrEq⟩ := hMemR
     cases hrEq
     rfl
-  have hNoEsc : ¬ escapedU8MIR.Escapes (language := s0Lang) mainFn ⟨0⟩ := (hIff.mp hVirt).2
-  have hEsc : escapedU8MIR.Escapes (language := s0Lang) mainFn ⟨0⟩ := by
-    exact (escapes_iff escapedU8MIR mainFn ⟨0⟩).mp (by with_unfolding_all decide)
-  exact hNoEsc hEsc
+  exact Bool.noConfusion (show false = true from (hIff.mp hVirt).1)
 
 -- Mutant 6: drops `memory.mutableLocals` to `[]` on `mutableLocalMIR`.
 example :
@@ -1106,7 +1233,7 @@ example :
     rw [hRaw]
   exact hVal.2 badJoinMIR (.invalidInput invalidMIRRule) badJoinMIR_wf hErr
 
--- Mutant 10: corrupts materialized root layout from `.scalar 1 1` to `.scalar 4 4` on `escapedU8MIR`,
+-- Mutant 10: corrupts materialized root layout from `.scalar 0 1` to `.scalar 4 4` on `emptyNominalMIR`,
 -- violating `LayoutsMatch`.
 example :
     let mutant := passesWithLowerMemory lcbProfile fun mir =>
@@ -1115,25 +1242,25 @@ example :
             (fn, List.map (fun (r, _) => (r, .scalar 4 4)) ls)) mem.layouts }
     ¬ (registry mutant).lowerMemory.Validated := by
   intro mutant hVal
-  have hGraphOk : (lowerGraph (language := s0Lang) escapedU8MIR).isOk = true := by
+  have hGraphOk : (lowerGraph (language := s0Lang) emptyNominalMIR).isOk = true := by
     with_unfolding_all decide
-  cases hG : lowerGraph (language := s0Lang) escapedU8MIR with
+  cases hG : lowerGraph (language := s0Lang) emptyNominalMIR with
   | error _ => rw [hG] at hGraphOk; cases hGraphOk
   | ok mem =>
-    have hOk : lowerMemory escapedU8MIR = .ok mem := lowerMemory_eq_lowerGraph_of_ok hG
+    have hOk : lowerMemory emptyNominalMIR = .ok mem := lowerMemory_eq_lowerGraph_of_ok hG
     let bad : M :=
       { mem with layouts := List.map (fun (fn, ls) =>
           (fn, List.map (fun (r, _) => (r, .scalar 4 4)) ls)) mem.layouts }
-    have hRun : (registry mutant).lowerMemory.run escapedU8MIR = .ok bad := by
+    have hRun : (registry mutant).lowerMemory.run emptyNominalMIR = .ok bad := by
       dsimp only [registry, passesWithLowerMemory, mutant]
       rw [hOk]; rfl
-    have hLayMatch := (hVal.1 escapedU8MIR bad escapedU8MIR_wf hRun).2.1.2.2.2.1
-    have hRet := (hVal.1 escapedU8MIR bad escapedU8MIR_wf hRun).2.1.retainsTypedRoots
-    have hLayEq : ((lowerGraph (language := s0Lang) escapedU8MIR).toOption.map (·.layouts)) =
-        some [(mainFn, [(⟨0⟩, .scalar 1 1)])] := by
+    have hLayMatch := (hVal.1 emptyNominalMIR bad emptyNominalMIR_wf hRun).2.1.2.2.2.1
+    have hRet := (hVal.1 emptyNominalMIR bad emptyNominalMIR_wf hRun).2.1.retainsTypedRoots
+    have hLayEq : ((lowerGraph (language := s0Lang) emptyNominalMIR).toOption.map (·.layouts)) =
+        some [(mainFn, [(⟨0⟩, .scalar 0 1)])] := by
       with_unfolding_all rfl
     rw [hG] at hLayEq
-    have hMemLay : mem.layouts = [(mainFn, [(⟨0⟩, .scalar 1 1)])] := Option.some.inj hLayEq
+    have hMemLay : mem.layouts = [(mainFn, [(⟨0⟩, .scalar 0 1)])] := Option.some.inj hLayEq
     have hLayIn : (mainFn, [(⟨0⟩, Layout.scalar 4 4)]) ∈ bad.layouts := by
       simp only [bad, hMemLay, List.map_cons, List.map_nil]
       exact List.mem_cons_self
@@ -1141,15 +1268,13 @@ example :
       hLayMatch.2 mainFn [(⟨0⟩, Layout.scalar 4 4)] (⟨0⟩ : PlaceId) (Layout.scalar 4 4) hLayIn List.mem_cons_self
     obtain ⟨srcLocs, _, hMemSrc, hIff⟩ := hRet.2.2.2.2.2 mainFn dstLocs dstGraph hMemFn
     cases List.mem_singleton.mp hMemSrc
-    have hInSrc : ((⟨0⟩ : PlaceId), ty) ∈ [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)] := (hIff ⟨0⟩ ty).mp hRootTy
-    have hTyEq : ty = u8Ty := by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hInSrc
-      rcases hInSrc with h | h
-      · exact (Prod.mk.inj h).2
-      · exact False.elim (by cases (Prod.mk.inj h).1)
-    subst hTyEq
-    have hTrue : s0Lang.layout bad.declarations lcbProfile.memoryTarget u8Ty = some (.scalar 1 1) := by
-      with_unfolding_all rfl
+    have hInSrc : ((⟨0⟩ : PlaceId), ty) ∈ [(⟨0⟩, emptyTy)] := (hIff ⟨0⟩ ty).mp hRootTy
+    cases List.mem_singleton.mp hInSrc
+    have hDecl : bad.declarations = emptyNominalMIR.declarations :=
+      (hVal.1 emptyNominalMIR bad emptyNominalMIR_wf hRun).2.1.2.2.2.2.1.2
+    have hTrue : s0Lang.layout bad.declarations lcbProfile.memoryTarget emptyTy = some (.scalar 0 1) := by
+      rw [hDecl]
+      rfl
     rw [hTrue] at hBadMatch
     cases Option.some.inj hBadMatch
 

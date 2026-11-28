@@ -47,7 +47,7 @@ private abbrev language (s : Scenario) (fixed : Bool) : CoreLanguage := {baseLan
   layout := fun env target ty =>
     if ty == aggregateTy then some (description s fixed)
     else if ty == backingTy then some (.scalar s.backingSize 1) else baseLang.layout env target ty
-  literal := fun ty bs => if (ty == aggregateTy || ty == backingTy) && bs == [42] then some aggregateValue
+  literal := fun ty bs => if (ty == aggregateTy || ty == backingTy) && bs.map UInt8.toNat == [42] then some aggregateValue
     else baseLang.literal ty bs
   fieldType := fun ty f => if ty == aggregateTy && f == fld then some u32 else none
   field := fun _ path => if path == [fld] then some word else none
@@ -104,7 +104,7 @@ private theorem geometry_required {m : Interfaces.Memory lowering profile} (h : 
 
 theorem malformed_refused (s : Scenario) :
     lowerGraph (language := language s false) source = .error (.layout ⟨mir.entry, dst.logical.root, aggregateTy⟩) ∧
-    ¬ (memory s false).HandoffWF ∧ ¬ (ssa s false).WF (language := language s false) ∧
+    ¬ (memory s false).HandoffWF (language := language s false) ∧ ¬ (ssa s false).WF (language := language s false) ∧
     ¬ (bir s false).WF (language := language s false) := by
   have bad : ¬ (description s false).WellFormed profile.memoryTarget := by cases s <;> decide
   refine ⟨by cases s <;> with_unfolding_all rfl, ?_, ?_, ?_⟩
@@ -153,15 +153,15 @@ private theorem jump (s : Scenario) :
     (memory s true).JumpAt (language := language s true) (atJump s) (atJump s) dest edge vals := by
   cases s <;> with_unfolding_all exact ⟨rfl, ⟨entry, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
 
-private theorem handoff (s : Scenario) : (memory s true).HandoffWF :=
+private theorem handoff (s : Scenario) : (memory s true).HandoffWF (language := language s true) :=
   (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
 
 theorem padded_lowering (s : Scenario) :
     lowerGraph (language := language s true) source = .ok (memory s true) ∧
-    (memory s true).HandoffWF ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
-  have hSsaView : ((ssa s true).memoryView (language := language s true)).HandoffWF :=
+    (memory s true).HandoffWF (language := language s true) ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
+  have hSsaView : ((ssa s true).memoryView (language := language s true)).HandoffWF (language := language s true) :=
     (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
-  have hBirView : ((bir s true).memoryView (language := language s true)).HandoffWF :=
+  have hBirView : ((bir s true).memoryView (language := language s true)).HandoffWF (language := language s true) :=
     (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
   refine ⟨by cases s <;> with_unfolding_all rfl, handoff s,
     ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide), hSsaView⟩,
@@ -257,7 +257,7 @@ example :
     overlap.WellFormed profile.memoryTarget = false ∧
     adjacent.WellFormed profile.memoryTarget = true ∧
     lowerGraph (language := overlapLang) source = .error (.layout ⟨mir.entry, dst.logical.root, aggregateTy⟩) ∧
-    ¬ overlapMem.HandoffWF := by
+    ¬ overlapMem.HandoffWF (language := overlapLang) := by
   refine ⟨by decide, by decide, by with_unfolding_all rfl, ?_⟩
   intro h
   exact (by decide : ¬ (Layout.mk 8 4 (.cons fld 0 (.scalar 4 4) (.cons ⟨.struct decl, ⟨"word2"⟩⟩ 2 (.scalar 4 2) .nil))).WellFormed profile.memoryTarget)

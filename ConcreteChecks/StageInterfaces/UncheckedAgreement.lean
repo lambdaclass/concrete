@@ -1,3 +1,4 @@
+import Concrete.Memory
 import ConcreteSpec.Proofs.Memory
 import ConcreteChecks.StageInterfaces.Core.Ownership
 import ConcreteChecks.StageInterfaces.LiteralPipeline
@@ -225,9 +226,11 @@ private theorem literalTables : literalMemory.TablesWF := by
         exact ⟨rfl, fun _ h => nomatch h⟩
 
 set_option maxRecDepth 4096 in
-private theorem literalHandoff : literalMemory.HandoffWF := by
+private theorem literalHandoff : literalMemory.HandoffWF (language := earlyFixtureLanguage) := by
   refine ⟨literalTables, List.mem_singleton_self _, ?_, nofun,
-    ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩⟩
+    ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
+    (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+    (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
   intro origin present
   have member : origin ∈ [literalOrigin] := by with_unfolding_all exact present
   obtain rfl := List.mem_singleton.mp member

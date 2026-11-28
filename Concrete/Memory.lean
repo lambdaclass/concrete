@@ -228,9 +228,63 @@ private theorem checkMutableLocals_iff {Ty G : Type} (functions : AList FnId (Lo
     obtain ⟨ty, hlocMem⟩ := hroots root hroot
     exact ⟨(root, ty), hlocMem, rfl⟩
 
+/-- Check both directions of the physical inventory. Reverse membership searches
+all matching function and local rows, as required by `LayoutsMatch`. -/
+def checkLayoutsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (layout : LayoutOf Ty) (memory : Interfaces.Memory lang profile) : Bool :=
+  let rootOk := fun fn (root : PlaceId) ty =>
+    (AList.lookup memory.storage fn).any fun classes =>
+      AList.lookup classes root == some .virtual ||
+      (AList.lookup classes root == some .materialized &&
+        (AList.lookup memory.layouts fn).any fun slots =>
+          (AList.lookup slots root).any fun d => layout memory.declarations profile.memoryTarget ty == some d)
+  let slotOk := fun fn (root : PlaceId) d =>
+    memory.functions.any fun (key, locals, _) =>
+      key == fn && locals.any fun (place, ty) =>
+        place == root && (AList.lookup memory.storage fn).any fun classes =>
+          AList.lookup classes root == some .materialized && layout memory.declarations profile.memoryTarget ty == some d
+  memory.functions.all (fun (fn, locals, _) => locals.all fun (root, ty) => rootOk fn root ty) &&
+    memory.layouts.all (fun (fn, slots) => slots.all fun (root, d) => slotOk fn root d)
+
+theorem checkLayoutsMatch_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (layout : LayoutOf Ty) (memory : Interfaces.Memory lang profile) :
+    checkLayoutsMatch layout memory = true ↔ LayoutsMatch layout memory := by
+  simp only [checkLayoutsMatch, LayoutsMatch, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+    List.all_eq_true, Prod.forall, Option.any_eq_true, List.any_eq_true, Prod.exists]
+  constructor
+  · rintro ⟨roots, slots⟩
+    refine ⟨?_, ?_⟩
+    · intro fn ls g hf p ty hp
+      obtain ⟨cs, hc, hv | ⟨hm, ss, hs, d, hd, hl⟩⟩ := roots fn ls g hf p ty hp
+      · exact ⟨cs, hc, Or.inl hv⟩
+      · exact ⟨cs, hc, Or.inr ⟨hm, ss, d, hs, hd, hl⟩⟩
+    · intro fn ss p d hf hp
+      obtain ⟨_, ls, g, hg, rfl, _, ty, ht, rfl, cs, hc, hm, hl⟩ := slots fn ss hf p d hp
+      exact ⟨ls, g, ty, cs, hg, ht, hc, hm, hl⟩
+  · rintro ⟨roots, slots⟩
+    refine ⟨?_, ?_⟩
+    · intro fn ls g hf p ty hp
+      obtain ⟨cs, hc, hv | ⟨hm, ss, d, hs, hd, hl⟩⟩ := roots fn ls g hf p ty hp
+      · exact ⟨cs, hc, Or.inl hv⟩
+      · exact ⟨cs, hc, Or.inr ⟨hm, ss, hs, d, hd, hl⟩⟩
+    · intro fn ss hf p d hp
+      obtain ⟨ls, g, ty, cs, hg, ht, hc, hm, hl⟩ := slots fn ss p d hf hp
+      exact ⟨fn, ls, g, hg, rfl, p, ty, ht, rfl, cs, hc, hm, hl⟩
+
+def checkOpSignatures {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
+  memory.functions.all fun fn => fn.2.2.blocks.toList.all fun block =>
+    block.body.all fun op => op.instruction.opSignatureOk (language := language) memory.declarations profile.memoryTarget
+
+theorem checkOpSignatures_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Interfaces.Memory lang profile) :
+    checkOpSignatures (language := language) memory = true ↔ memory.OpSignaturesWF (language := language) := by
+  simp only [checkOpSignatures, Interfaces.Memory.OpSignaturesWF, List.all_eq_true]
+
 /-- Check the shared Memory boundary, also used by the frozen SSA contract
 through its Memory view. -/
-def checkHandoff {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
   decide ((List.map Prod.fst memory.functions).Nodup ∧ (List.map Prod.fst memory.signatures).Nodup ∧
     (List.map Prod.fst memory.storage).Nodup ∧ (List.map Prod.fst memory.layouts).Nodup) &&
@@ -243,11 +297,13 @@ def checkHandoff {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
   memory.origins.all (fun origin => Concrete.CFG.checkSpan memory.project origin.lexical) &&
   memory.layouts.all (fun table => table.2.all (fun slot => slot.2.WellFormed profile.memoryTarget)) &&
   checkDeclarations memory.declarations &&
-  checkMutableLocals memory.functions memory.mutableLocals
+  (checkMutableLocals memory.functions memory.mutableLocals &&
+    (checkLayoutsMatch language.layout memory && checkOpSignatures (language := language) memory))
 
-theorem checkHandoff_iff {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operands.Ty]
+    {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) :
-    checkHandoff memory = true ↔ memory.HandoffWF := by
+    checkHandoff (language := language) memory = true ↔ memory.HandoffWF (language := language) := by
   have valid {fn : FnId} {graph : MemoryGraph lang} (h : memory.SignatureMatches fn graph) :
       ∀ block ∈ graph.blocks.toList, block.ending ≠ .invalid := by
     obtain ⟨_, _, _, hs⟩ := h
@@ -256,7 +312,7 @@ theorem checkHandoff_iff {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage T
     simp [invalid] at hb
   simp only [checkHandoff, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     Concrete.CFG.check_iff, checkSignature_iff, Concrete.CFG.checkSpan_iff,
-    checkDeclarations_iff, checkMutableLocals_iff,
+    checkDeclarations_iff, checkMutableLocals_iff, checkLayoutsMatch_iff, checkOpSignatures_iff,
     Interfaces.Memory.HandoffWF, Interfaces.Memory.LayoutsWF, Interfaces.Memory.TablesWF, Prod.forall]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨⟨keys, storage⟩, layouts⟩, graphs⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts⟩

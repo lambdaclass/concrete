@@ -77,7 +77,7 @@ private def completed : State :=
   ((program false).writeValue (language := Language) openWord word wordValue).getD arriving
 private def forced := (reserved jumping byte.logical.root 2 1 1).advance
 
-private theorem handoff (preopen : Bool) : (program preopen).HandoffWF := by
+private theorem handoff (preopen : Bool) : (program preopen).HandoffWF (language := Language) := by
   letI := Language.typeDecidableEq
   cases preopen <;> exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
 
@@ -190,7 +190,7 @@ private theorem joint_space : (program false).ParamSpaceFits (language := Langua
 /-- A bad prefix really can strand the u16 here. The legal joint placement
 commits, and the same reachable jump admits no exhausted successor. -/
 theorem fitting_transfer :
-    (program false).HandoffWF ∧ exec.finite (program false) jumping ∧
+    (program false).HandoffWF (language := Language) ∧ exec.finite (program false) jumping ∧
     (program false).Begins (language := Language) arriving byte.logical.root (openByte 2) ∧
     (program false).Writes (language := Language) (openByte 2) byte byteValue (writtenByte 2) ∧
     (program false).BeginExhausted (language := Language) (writtenByte 2) word.logical.root ∧
@@ -234,7 +234,7 @@ private theorem blocked_transfer : (program true).ParamOutcome (language := Lang
 fails for every placement. Execution terminates at the original jump with the
 entire register state restored, including the bytes written by that prefix. -/
 theorem rollback_after_write :
-    (program true).HandoffWF ∧ exec.finite (program true) forced ∧
+    (program true).HandoffWF (language := Language) ∧ exec.finite (program true) forced ∧
     (writtenByte 2).bytes ≠ forced.bytes ∧
     exec.step (program true) forced {forced with resourceExhausted := true} ∧
     exec.result (program true) {forced with resourceExhausted := true} .resourceExhausted ∧
@@ -345,9 +345,9 @@ private def first (fault : Fault) : MemoryBlock Lowering :=
 private def dest (fault : Fault) : MemoryBlock Lowering :=
   ⟨⟨1⟩, params ++ [lastParam fault], [], .ret (some ⟨u8Ty, .copy virtualLocal⟩), []⟩
 
--- The unreachable address operands force materialization of both scalar roots.
-private def addressed : MIRInst Lowering := .op (opcode := .read) byte.logical ()
-  (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] [⟨u8Ty, byte.logical⟩, ⟨u16Ty, word.logical⟩]
+-- Keep a signed unary read in the unreachable block.
+private def deadRead : MIRInst Lowering := .op (opcode := .read) byte.logical ()
+  (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] []
 private def sourceMir : MIR Lowering profile :=
   {mir with mutableLocals := [(mir.entry, [virtualLocal.logical.root])]
             functions := [(mir.entry, declarations, ⟨⟨0⟩, #[
@@ -356,11 +356,11 @@ private def sourceMir : MIR Lowering profile :=
                   ⟨u8Ty, .literal ⟨[99]⟩⟩]⟩, []⟩,
               ⟨⟨1⟩, [⟨u8Ty, byte.logical⟩, ⟨u16Ty, word.logical⟩, ⟨u8Ty, virtualLocal.logical⟩],
                 [], .ret (some ⟨u8Ty, .copy virtualLocal.logical⟩), []⟩,
-              ⟨⟨2⟩, [], [⟨origin, addressed⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩]⟩)]}
+              ⟨⟨2⟩, [], [⟨origin, deadRead⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩]⟩)]}
 
 private def physical (fault : Fault) : M :=
   let dead : MemoryBlock Lowering := ⟨⟨2⟩, [], [⟨origin, .op (opcode := .read) byte ()
-    (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] [⟨u8Ty, byte⟩, ⟨u16Ty, word⟩]⟩],
+    (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] []⟩],
     .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
   {program false with
     mutableLocals := if fault = .immutable then [] else sourceMir.mutableLocals
@@ -377,7 +377,7 @@ private def atJump : State := {openedLocal.advance with
   initialized := [virtualLocal.logical.root], virtualValues := [(virtualLocal.logical.root, zero)]}
 private def checkpoint : State := {atJump with block := ⟨1⟩, instruction := 0}
 
-private theorem reaches (fault : Fault) : (physical fault).HandoffWF ∧ exec.finite (physical fault) atJump := by
+private theorem reaches (fault : Fault) : (physical fault).HandoffWF (language := Language) ∧ exec.finite (physical fault) atJump := by
   constructor
   · letI := Language.typeDecidableEq
     cases fault <;> exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
@@ -441,7 +441,7 @@ private theorem rejected_annotation (fault : Fault) (bad : fault = .type ∨ fau
   exact Bool.noConfusion ((invalid started).symm.trans write.1.1)
 
 /-- The last edge argument and parameter both say u16, but its virtual root is declared u8. -/
-theorem mixed_type_stuck : (physical .type).HandoffWF ∧ exec.stuck (physical .type) atJump :=
+theorem mixed_type_stuck : (physical .type).HandoffWF (language := Language) ∧ exec.stuck (physical .type) atJump :=
   ⟨(reaches .type).1, stuck_of_rejected .type (rejected_annotation .type (.inl rfl))⟩
 
 -- Starting a nonempty materialized parameter changes only its live entry,
@@ -498,7 +498,7 @@ private theorem immutable_rejected (s : State) :
   contradiction
 
 /-- Both reservations fit, but replacing the initialized immutable u8 is refused. -/
-theorem immutable_stuck : (physical .immutable).HandoffWF ∧ exec.stuck (physical .immutable) atJump :=
+theorem immutable_stuck : (physical .immutable).HandoffWF (language := Language) ∧ exec.stuck (physical .immutable) atJump :=
   ⟨(reaches .immutable).1, stuck_of_rejected .immutable immutable_rejected⟩
 
 private abbrev source := Interfaces.MIR.Execution (language := Language) (lang := Lowering) (profile := profile)
@@ -614,7 +614,7 @@ private theorem source_safe : ProgramSafe source sourceMir := by
 check. The MIR returns 99, but the reachable stuck jump violates target safety
 in the behavior clause of the frozen lowering contract. -/
 theorem corrupted_tag_rejected :
-    sourceMir.logicalView.HandoffWF ∧ (physical .tag).HandoffWF ∧
+    sourceMir.logicalView.HandoffWF (language := Language) ∧ (physical .tag).HandoffWF (language := Language) ∧
     (physical .tag).mutableLocals = sourceMir.mutableLocals ∧ ProgramSafe source sourceMir ∧
     source.observes sourceMir (.returned 99 ByteArray.empty) ∧
     exec.stuck (physical .tag) atJump ∧ ¬ LowersMemory (language := Language) sourceMir (physical .tag) := by
@@ -745,7 +745,7 @@ private theorem suffix_valid : (suffixProgram .materialized).ParamsValid (langua
 /-- At the same exhausted rollback checkpoint the correct final parameter
 exhausts. Corrupting just its tag leaves the reachable jump stuck. -/
 theorem invalid_suffix_at_exhaustion :
-    (suffixProgram .virtual).HandoffWF ∧
+    (suffixProgram .virtual).HandoffWF (language := Language) ∧
     ¬ (suffixProgram .virtual).ParamSpaceFits (language := Language) (suffixDest .virtual).params (openByte 2) ∧
     exec.stuck (suffixProgram .virtual) forced ∧
     exec.observes (suffixProgram .materialized) .resourceExhausted := by
@@ -810,7 +810,7 @@ private theorem at_jump (p : MemoryPlace _ u8Ty) : exec.finite (threeBytes p) ju
 /-- Three free bytes suffice for the real u8. Redirecting its parameter to a
 declared u32 passes handoff, but the reachable jump has no successor or result. -/
 theorem wrong_u32_root :
-    (threeBytes wrong).HandoffWF ∧ exec.stuck (threeBytes wrong) jumping ∧
+    (threeBytes wrong).HandoffWF (language := Language) ∧ exec.stuck (threeBytes wrong) jumping ∧
     (threeBytes byte).ParamSpaceFits (language := Language) [⟨u8Ty, byte⟩] arriving ∧
     exec.observes (threeBytes byte) (.returned 42 ByteArray.empty) := by
   letI := Language.typeDecidableEq
@@ -850,10 +850,10 @@ private theorem no_begin (ceiling : Nat) (next : MemoryRegisters Plain profile) 
 
 /-- Both the standalone handoff and execution reject the malformed layout. -/
 theorem alignment_three_stuck :
-    ¬ (misaligned 3).HandoffWF ∧ (Interfaces.Memory.Execution (language := Plain)).stuck (misaligned 3) start ∧
+    ¬ (misaligned 3).HandoffWF (language := Plain) ∧ (Interfaces.Memory.Execution (language := Plain)).stuck (misaligned 3) start ∧
     ¬ (misaligned 3).BeginExhausted atParam byte.logical.root := by
   letI := Plain.typeDecidableEq
-  refine ⟨fun h => (by with_unfolding_all decide : checkHandoff (misaligned 3) ≠ true) ((checkHandoff_iff _).mpr h), ?_, ?_⟩
+  refine ⟨fun h => (by with_unfolding_all decide : checkHandoff (language := Plain) (misaligned 3) ≠ true) ((checkHandoff_iff _).mpr h), ?_, ?_⟩
   · apply stuck_at_jump (language := Plain) (m := misaligned 3) (q := start)
       (edge := jump) (entry := first []) (dst := last byte) (values := [byteValue])
       ⟨start, by with_unfolding_all rfl, .nil _⟩ (by with_unfolding_all rfl) (by rfl) rfl
@@ -867,10 +867,10 @@ theorem alignment_three_stuck :
 
 /-- A one-byte object cannot have alignment 2^64, even at a handoff
 whose jump would otherwise be able to widen the address space. -/
-theorem alignment_ceiling_refused : ¬ (misaligned (2^64)).HandoffWF := by
+theorem alignment_ceiling_refused : ¬ (misaligned (2^64)).HandoffWF (language := Plain) := by
   letI := Plain.typeDecidableEq
   intro h
-  exact (by with_unfolding_all decide : checkHandoff (misaligned (2^64)) ≠ true) ((checkHandoff_iff _).mpr h)
+  exact (by with_unfolding_all decide : checkHandoff (language := Plain) (misaligned (2^64)) ≠ true) ((checkHandoff_iff _).mpr h)
 
 -- The unused local has a legal layout that cannot be placed in empty target
 -- memory. Both source and healthy target return 42 from a one-byte parameter.
@@ -886,21 +886,16 @@ private abbrev target := Interfaces.Memory.Execution (language := Huge) (lang :=
 private abbrev registers := MemoryRegisters Huge profile
 private def unused : MemoryPlace _ u8Ty := ⟨⟨⟨1⟩, []⟩, .materialized⟩
 private def decls : LocalTypes Huge.operands.Ty := [(byte.logical.root, u8Ty), (unused.logical.root, hugeTy)]
-private def addressByte : MIRInst Lowering := .op (opcode := .read) byte.logical ()
-  (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] [⟨u8Ty, byte.logical⟩]
+private def virtualByte : MemoryPlace _ u8Ty := {byte with storage := .virtual}
 private def sourceMir : MIR Lowering profile :=
   {mir with functions := [(mir.entry, decls, ⟨⟨0⟩, #[
     ⟨⟨0⟩, [], [], .jump ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[42]⟩⟩]⟩, []⟩,
-    ⟨⟨1⟩, [⟨u8Ty, byte.logical⟩], [], .ret (some ⟨u8Ty, .copy byte.logical⟩), []⟩,
-    ⟨⟨2⟩, [], [⟨origin, addressByte⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩]⟩)]}
+    ⟨⟨1⟩, [⟨u8Ty, byte.logical⟩], [], .ret (some ⟨u8Ty, .copy byte.logical⟩), []⟩]⟩)]}
 private def hugeTarget (p : MemoryPlace _ u8Ty) : M :=
-  let op : MemoryInst Lowering := .op (opcode := .read) byte ()
-    (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] [⟨u8Ty, byte⟩]
-  let dead : MemoryBlock Lowering := ⟨⟨2⟩, [], [⟨origin, .beginLifetime byte.logical.root⟩, ⟨origin, op⟩],
-    .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-  {program false with functions := [(mir.entry, decls, ⟨⟨0⟩, #[first [], last p, dead]⟩)]
-                      storage := [(mir.entry, [(byte.logical.root, .materialized), (unused.logical.root, .materialized)])]
-                      layouts := [(mir.entry, [(byte.logical.root, ⟨1, 1, .nil⟩), (unused.logical.root, ⟨2^64 - 1, 1, .nil⟩)])]}
+  let dest := {last p with ending := .ret (some ⟨u8Ty, .copy virtualByte⟩)}
+  {program false with functions := [(mir.entry, decls, ⟨⟨0⟩, #[first [], dest]⟩)]
+                      storage := [(mir.entry, [(byte.logical.root, .virtual), (unused.logical.root, .materialized)])]
+                      layouts := [(mir.entry, [(unused.logical.root, ⟨2^64 - 1, 1, .nil⟩)])]}
 
 private def entering : registers := {start with block := jump.target}
 private def bound : registers := {entering with live := [⟨0⟩], initialized := [⟨0⟩], virtualValues := [(⟨0⟩, byteValue)]}
@@ -952,34 +947,24 @@ Redirecting only the destination to the unused root produces a reachable stuck
 state, violating the target-safety clause of the full lowering contract. -/
 theorem corrupted_target_rejected :
     ProgramSafe source sourceMir ∧ source.observes sourceMir (.returned 42 ByteArray.empty) ∧
-    lowerGraph (language := Huge) sourceMir = .ok (hugeTarget byte) ∧
-    target.observes (hugeTarget byte) (.returned 42 ByteArray.empty) ∧
-    (hugeTarget unused).HandoffWF ∧ target.stuck (hugeTarget unused) start ∧
+    lowerGraph (language := Huge) sourceMir = .ok (hugeTarget virtualByte) ∧
+    target.observes (hugeTarget virtualByte) (.returned 42 ByteArray.empty) ∧
+    (hugeTarget unused).HandoffWF (language := Huge) ∧ target.stuck (hugeTarget unused) start ∧
     ¬ LowersMemory (language := Huge) sourceMir (hugeTarget unused) := by
   letI := Huge.typeDecidableEq
   have stuck : target.stuck (hugeTarget unused) start := by
     apply stuck_at_jump (language := Huge) (m := hugeTarget unused) (q := start)
-      (edge := jump) (entry := first []) (dst := last unused) (values := [byteValue])
+      (edge := jump) (entry := first []) (dst := {last unused with ending := .ret (some ⟨u8Ty, .copy virtualByte⟩)}) (values := [byteValue])
       ⟨start, by with_unfolding_all rfl, .nil _⟩ (by with_unfolding_all rfl) (by rfl) rfl
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) _ (by with_unfolding_all rfl)
     exact invalid_root (by with_unfolding_all rfl)
   refine ⟨safe, ⟨bound, ⟨start, by with_unfolding_all rfl, .cons ((source_jump _).mpr rfl) (.nil _)⟩,
     by with_unfolding_all rfl⟩, by with_unfolding_all rfl, ?_,
     (checkHandoff_iff _).mp (by with_unfolding_all decide), stuck, ?_⟩
-  · let opened : registers := reserved entering byte.logical.root 1 1 1
-    let doneState := ((hugeTarget byte).writeValue (language := Huge) opened byte byteValue).getD entering
-    have write : (hugeTarget byte).Writes (language := Huge) opened byte byteValue doneState := by
-      with_unfolding_all
-        refine ⟨⟨rfl, nofun⟩, fun _ => ⟨_, rfl, nofun, nofun⟩, rfl, rfl,
-          fun _ => .inr ⟨_, [(0, [.init 42 none])], rfl, rfl, fun _ => ⟨0, _, .head _, by decide⟩, ?_⟩⟩
-        intro offset bytes member
-        cases List.mem_singleton.mp member
-        exact ⟨by decide, by decide, rfl⟩
-    have bindings : (hugeTarget byte).WriteParams (language := Huge) [⟨u8Ty, byte⟩] [byteValue] entering doneState := by
-      refine Interfaces.Memory.WriteParams.cons (language := Huge) (started := opened) ?_ write (.nil _)
-      with_unfolding_all exact ⟨nofun, .inr ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩
-    refine ⟨doneState, ⟨start, by with_unfolding_all rfl, .cons ?_ (.nil _)⟩, by with_unfolding_all rfl⟩
-    with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, _, _, _, rfl, rfl, rfl, bindings⟩, [], rfl⟩
+  · refine ⟨bound, ⟨start, by with_unfolding_all rfl, .cons ?_ (.nil _)⟩, by with_unfolding_all rfl⟩
+    with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, _, _, _, rfl, rfl, rfl,
+      .cons (started := {entering with live := [⟨0⟩]}) ⟨nofun, .inl ⟨rfl, rfl⟩⟩
+        ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)⟩, [], rfl⟩
   · intro contract
     obtain ⟨_, _, _, _, _, _, _, _, _, _, refinement, _⟩ := contract
     exact (refinement safe).2.2 start stuck
