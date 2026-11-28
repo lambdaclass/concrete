@@ -934,6 +934,7 @@ private partial def isSSACorrespondenceType (origin : Name) (ty : Expr)
   let ssaOrigins : List Name :=
     [``Concrete.Interfaces.SSAGraph.LowersFrom,
       ``Concrete.Interfaces.SSAGraph.InstsLower,
+      ``Concrete.Interfaces.SSAGraph.InstsLowerTrace,
       ``Concrete.Interfaces.WriteDest,
       ``Concrete.Interfaces.WriteBindings,
       ``Concrete.Interfaces.EdgeLowers,

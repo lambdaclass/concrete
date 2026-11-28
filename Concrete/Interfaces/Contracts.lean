@@ -3894,51 +3894,57 @@ def SSAGraph.GuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
   ∃ block ∈ graph.blocks.toList, ∃ dst flag,
     graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no contBlock contVal
 
+abbrev AddOccurrences {Ty : Type} (lang : LoweringLanguage Ty) :=
+  List (SSABlock lang × LocatedOp (SSAInst lang))
+
 /-- Structural lowering of a Memory block tail `(mBody, mEnding)` into `sGraph` starting
 from SSA block `sBlock`, remaining SSA instructions `sRem`, and virtual renaming `env`,
-recording every emitted `(guardBlock, addWithOverflowOp)` occurrence in `emitted`. -/
-inductive SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
+recording overflow instructions and non-residual plain adds in separate occurrence lists. -/
+inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
     (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
     (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang) :
     SSABlock lang → SSAEnv Ty lang →
     List (LocatedOp (MemoryInst lang)) → MemoryTerm lang →
     List (LocatedOp (SSAInst lang)) →
-    List (SSABlock lang × LocatedOp (SSAInst lang)) → Prop where
+    AddOccurrences lang → AddOccurrences lang → Prop where
   | nil {sBlock env mEnding sRem} :
       TermLowers mGraph sGraph blockMap envAt env sRem mEnding sBlock.ending →
-      InstsLower mGraph sGraph blockMap envAt sBlock env [] mEnding sRem []
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env [] mEnding sRem [] []
   | bind {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
       {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
-      {env env' emitted} :
+      {env env' emitted plain} :
       AllLoads opLoads →
       ReadImage env opLoads mSrc sRead →
       WriteDest mOrigin mDst sRead env env' stores →
-      InstsLower mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
-        (⟨mOrigin, .bind mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .bind mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted plain
   | assign {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
       {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
-      {env env' emitted} :
+      {env env' emitted plain} :
       AllLoads opLoads →
       ReadImage env opLoads mSrc sRead →
       WriteDest mOrigin mDst sRead env env' stores →
-      InstsLower mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
-        (⟨mOrigin, .assign mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .assign mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted plain
   | op {mOrigin opcode types ty} {mDst : MemoryPlace Ty ty}
       {op : lang.operation opcode types ty} {mArgs : Args (MemoryRead Ty lang.literal) types}
       {checks addresses mPost mEnding sBlock opLoads stores sRest}
       {sDst : SSAValue Ty ty} {sArgs : Args (SSARead Ty lang.literal) types}
-      {env env' emitted} :
+      {env env' emitted plain} :
       ¬ (MemoryInst.op (opcode := opcode) mDst op mArgs checks addresses).HasResidualAdd →
       AllLoads opLoads →
       ArgsImage env opLoads mArgs sArgs →
       WriteDest mOrigin mDst (.value sDst) env env' stores →
-      InstsLower mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .op mDst op mArgs checks addresses⟩ :: mPost) mEnding
         (opLoads ++ [⟨mOrigin, .op sDst op sArgs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩] ++
           stores ++ sRest) emitted
+        (if opcode = .arithmetic (.plain .add) then
+          (sBlock, ⟨mOrigin, .op sDst op sArgs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩) :: plain
+         else plain)
   | residualAdd {mOrigin t} {mDst : MemoryPlace Ty (lang.intTy t)}
       {mLhs mRhs : MemoryRead Ty lang.literal (lang.intTy t)} {mInst : MemoryInst lang}
       {mPost mEnding sBlock contBlock opLoads contStores restContBody}
@@ -3946,7 +3952,7 @@ inductive SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
       {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
       {no : CFGEdge (Sigma (SSARead Ty lang.literal))}
       {contVal : SSAValue Ty (lang.intTy t)}
-      {env envAfter envCont emitted} :
+      {env envAfter envCont emitted plain} :
       mInst.ResidualPlainAdd t mDst mLhs mRhs →
       AllLoads opLoads →
       ReadImage env opLoads mLhs sLhs →
@@ -3964,58 +3970,58 @@ inductive SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
          EdgeTransfersEnv envAfter no contBlock envCont ∧
          contStores = [⟨mOrigin, .store mDst.logical (.value contVal)⟩]) →
       contBlock.body = contStores ++ restContBody →
-      InstsLower mGraph sGraph blockMap envAt contBlock envCont mPost mEnding restContBody emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
+      InstsLowerTrace mGraph sGraph blockMap envAt contBlock envCont mPost mEnding restContBody emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, mInst⟩ :: mPost) mEnding
         (opLoads ++ [⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩])
-        ((sBlock, ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) :: emitted)
+        ((sBlock, ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) :: emitted) plain
   | addWithOverflow {mOrigin t} {mDst : MemoryPlace Ty (lang.intTy t)}
       {mFlag : MemoryPlace Ty lang.bool}
       {mLhs mRhs : MemoryRead Ty lang.literal (lang.intTy t)}
       {mPost mEnding sBlock opLoads dstStores flagStores sRest}
       {sDst : SSAValue Ty (lang.intTy t)} {sFlag : SSAValue Ty lang.bool}
       {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
-      {env envMid env' emitted} :
+      {env envMid env' emitted plain} :
       sDst.id ≠ sFlag.id →
       AllLoads opLoads →
       ReadImage env opLoads mLhs sLhs →
       ReadImage env opLoads mRhs sRhs →
       WriteDest mOrigin mDst (.value sDst) env envMid dstStores →
       WriteDest mOrigin mFlag (.value sFlag) envMid env' flagStores →
-      InstsLower mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .addWithOverflow t mDst mFlag mLhs mRhs⟩ :: mPost) mEnding
         (opLoads ++ [⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩] ++
           dstStores ++ flagStores ++ sRest)
-        ((sBlock, ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) :: emitted)
-  | beginLifetime {mOrigin place mPost mEnding sBlock sPrefix sRest env emitted} :
+        ((sBlock, ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) :: emitted) plain
+  | beginLifetime {mOrigin place mPost mEnding sBlock sPrefix sRest env emitted plain} :
       (sPrefix = [] ∨ sPrefix = [⟨mOrigin, .beginLifetime place⟩]) →
-      InstsLower mGraph sGraph blockMap envAt sBlock env mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
-        (⟨mOrigin, .beginLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted
-  | endLifetime {mOrigin place mPost mEnding sBlock sPrefix sRest env emitted} :
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .beginLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted plain
+  | endLifetime {mOrigin place mPost mEnding sBlock sPrefix sRest env emitted plain} :
       (sPrefix = [] ∨ sPrefix = [⟨mOrigin, .endLifetime place⟩]) →
-      InstsLower mGraph sGraph blockMap envAt sBlock
-        (fun p => if p = place then none else env p) mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
-        (⟨mOrigin, .endLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock
+        (fun p => if p = place then none else env p) mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .endLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted plain
   | destructure {mOrigin ty} {mSrc : MemoryPlace Ty ty}
       {mBindings : List (FieldId × Sigma (MemoryPlace Ty))}
       {sAgg : SSAAggregate Ty ty} {sBindings : List (FieldId × Sigma (SSAValue Ty))}
-      {mPost mEnding sBlock stores sRest env env' emitted} :
+      {mPost mEnding sBlock stores sRest env env' emitted plain} :
       (match mSrc.storage with
        | .virtual =>
          mSrc.logical.path = [] ∧
          ∃ v, env mSrc.logical.root = some ⟨ty, .value v⟩ ∧ sAgg = .register v
        | .materialized => sAgg = .materialized mSrc.logical) →
       WriteBindings mOrigin mBindings sBindings env env' stores →
-      InstsLower mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .destructure mSrc mBindings⟩ :: mPost) mEnding
-        (⟨mOrigin, .destructure sAgg sBindings⟩ :: (stores ++ sRest)) emitted
+        (⟨mOrigin, .destructure sAgg sBindings⟩ :: (stores ++ sRest)) emitted plain
   | call {mOrigin callee mDst mArgs checks mPost mEnding sBlock opLoads stores sRest}
       {sDst : Option (Sigma (SSAValue Ty))} {sArgs : List (Sigma (SSARead Ty lang.literal))}
-      {env env' emitted} :
+      {env env' emitted plain} :
       AllLoads opLoads →
       OperandsImage env opLoads mArgs sArgs →
       (match mDst with
@@ -4023,10 +4029,18 @@ inductive SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
        | some ⟨ty, dstPlace⟩ =>
          ∃ sVal : SSAValue Ty ty, sDst = some ⟨ty, sVal⟩ ∧
            WriteDest mOrigin dstPlace (.value sVal) env env' stores) →
-      InstsLower mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted →
-      InstsLower mGraph sGraph blockMap envAt sBlock env
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .call callee mDst mArgs checks⟩ :: mPost) mEnding
-        (opLoads ++ [⟨mOrigin, .call callee sDst sArgs⟩] ++ stores ++ sRest) emitted
+        (opLoads ++ [⟨mOrigin, .call callee sDst sArgs⟩] ++ stores ++ sRest) emitted plain
+
+/-- Instruction lowering with the plain-add occurrence list existentially hidden. -/
+def SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (bm : BlockId → BlockId)
+    (ea : BlockId → SSAEnv Ty lang) (sb : SSABlock lang) (env : SSAEnv Ty lang)
+    (body : List (LocatedOp (MemoryInst lang))) (ending : MemoryTerm lang)
+    (rest : List (LocatedOp (SSAInst lang))) (emitted : AddOccurrences lang) : Prop :=
+  ∃ plain, InstsLowerTrace mg sg bm ea sb env body ending rest emitted plain
 
 /-- Every residual plain addition in `mBody` lowered by `InstsLower` produces a matching
 guarded `addWithOverflow` block in `sGraph` on the SSA images of its operands, supplying
@@ -4051,7 +4065,8 @@ theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLang
       guardBlock ∈ sGraph.blocks.toList ∧
       sGraph.BlockGuardsAddWithOverflow guardBlock t mOp.origin sDst sFlag sLhs sRhs no contBlock contVal ∧
       (guardBlock, ⟨mOp.origin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) ∈ emitted := by
-  induction hLower with
+  obtain ⟨_, trace⟩ := hLower
+  induction trace with
   | nil _ => cases hMem
   | bind _ _ _ _ ih =>
     cases hMem with
@@ -4067,7 +4082,7 @@ theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLang
     | tail _ hTail => exact ih hSBlock hTail
   | @residualAdd mOrigin t mDst mLhs mRhs mInst mPost mEnding sBlock' contBlock
       opLoads contStores restContBody sDst sFlag sLhs sRhs no contVal env' envAfter envCont
-      emitted' hPlain hLoads hLhsImg hRhsImg hGuard _ _ _ ih =>
+      emitted' _ hPlain hLoads hLhsImg hRhsImg hGuard _ _ _ ih =>
     cases hMem with
     | head =>
       exact ⟨t, mDst, mLhs, mRhs, sBlock', sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
@@ -4133,7 +4148,8 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
           AllLoads opLoads ∧
           ReadImage envHere opLoads mLhs sLhs ∧
           ReadImage envHere opLoads mRhs sRhs)) := by
-  induction hLower with
+  obtain ⟨_, trace⟩ := hLower
+  induction trace with
   | nil _ => cases hEm
   | bind _ _ _ _ ih =>
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
@@ -4146,7 +4162,7 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
   | @residualAdd mOrigin t mDst mLhs mRhs mInst mPost mEnding sBlock' contBlock
       opLoads contStores restContBody sDst sFlag sLhs sRhs no contVal env' envAfter envCont
-      emitted' hPlain hLoads hLhsImg hRhsImg hGuard _ _ _ ih =>
+      emitted' _ hPlain hLoads hLhsImg hRhsImg hGuard _ _ _ ih =>
     cases hEm with
     | head =>
       exact ⟨t, sDst, sFlag, sLhs, sRhs, ⟨mOrigin, mInst⟩, List.mem_cons_self, rfl, hGuard.1,
@@ -4156,7 +4172,7 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
       obtain ⟨t', sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hTail
       exact ⟨t', sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
   | @addWithOverflow mOrigin t mDst mFlag mLhs mRhs mPost mEnding sBlock' opLoads
-      dstStores flagStores sRest sDst sFlag sLhs sRhs env' envMid env'' emitted'
+      dstStores flagStores sRest sDst sFlag sLhs sRhs env' envMid env'' emitted' _
       hNe hLoads hLhsImg hRhsImg _ _ _ ih =>
     cases hEm with
     | head =>
@@ -4179,17 +4195,49 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
 
+def MemoryInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang → Prop
+  | .op (opcode := code) .. => code = .arithmetic (.plain .add)
+  | _ => False
+
+def SSAInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → Prop
+  | .op (opcode := code) .. => code = .arithmetic (.plain .add)
+  | _ => False
+
+/-- Membership in the plain-add trace identifies a non-residual Memory source. -/
+theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm ea sb env body ending rest emitted plain}
+    (trace : InstsLowerTrace mg sg bm ea sb env body ending rest emitted plain)
+    {block op} (member : (block, op) ∈ plain) :
+    ∃ m ∈ body, m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
+  induction trace with
+  | nil => cases member
+  | op noResidual _ _ _ _ ih =>
+    split at member
+    next plainAdd =>
+      rcases List.mem_cons.mp member with eq | tail
+      · cases eq
+        exact ⟨_, .head _, rfl, plainAdd, noResidual⟩
+      · obtain ⟨m, hm, source⟩ := ih tail
+        exact ⟨m, .tail _ hm, source⟩
+    next => obtain ⟨m, hm, source⟩ := ih member; exact ⟨m, .tail _ hm, source⟩
+  | bind | assign | residualAdd | addWithOverflow | beginLifetime | endLifetime | destructure | call =>
+    rename_i ih
+    obtain ⟨m, hm, source⟩ := ih member
+    exact ⟨m, .tail _ hm, source⟩
+
 /-- Full CFG lowering correspondence for a function containing residual plain additions:
 every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
 renaming `envAt` (initialized from `mGraph.entry`'s parameters and propagated across every
 CFG edge via `EdgeTransfersEnv`), lowering every residual plain addition to a guarded
 `addWithOverflow` on the SSA images of its operands whose false edge supplies the wrapped
 value to the continuation lowering the remainder of the Memory block, and accounting for
-every `SSAInst.addWithOverflow` anywhere in `sGraph`. -/
+every overflow instruction and every plain SSA add. This contract covers all stored blocks.
+A pass that creates dead blocks must keep them well-bound or delete them and park their origins
+in `boundaryOrigins`. -/
 def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
     (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang) : Prop :=
   ∃ (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
-    (emittedBy : BlockId → List (SSABlock lang × LocatedOp (SSAInst lang))),
+    (emittedBy plainBy : BlockId → AddOccurrences lang),
     blockMap mGraph.entry = sGraph.entry ∧
     (∀ mBlock ∈ mGraph.blocks.toList,
       ∃ sBlock ∈ sGraph.blocks.toList, sBlock.id = blockMap mBlock.id ∧
@@ -4201,8 +4249,8 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
           ∃ entryStores restBody,
             ParamStores mBlock.params (sBlock.params.map fun p => ⟨p.1, .value p.2⟩) entryStores ∧
             sBlock.body = entryStores ++ restBody ∧
-            SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
-              mBlock.body mBlock.ending restBody (emittedBy mBlock.id)) ∧
+            SSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
+              mBlock.body mBlock.ending restBody (emittedBy mBlock.id) (plainBy mBlock.id)) ∧
         (mBlock.id ≠ mGraph.entry →
           (∃ slot : Nat → Nat,
             (∀ i j, i < mBlock.params.length → j < mBlock.params.length → slot i = slot j → i = j) ∧
@@ -4214,13 +4262,15 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
           ((∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mBlock.id) →
             ∀ root val, envAt mBlock.id root = some val →
               ∃ p ∈ mBlock.params, p.2.storage = .virtual ∧ p.2.logical.root = root) ∧
-          SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
-            mBlock.body mBlock.ending sBlock.body (emittedBy mBlock.id))) ∧
+          SSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
+            mBlock.body mBlock.ending sBlock.body (emittedBy mBlock.id) (plainBy mBlock.id))) ∧
     (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
       match sOp.instruction with
       | .addWithOverflow .. =>
         ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ emittedBy mBlock.id
-      | _ => True)
+      | _ => True) ∧
+    (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body, sOp.instruction.IsPlainAdd →
+      ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id)
 
 theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
     {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
@@ -4234,14 +4284,14 @@ theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLang
       ReadImage envHere opLoads mLhs sLhs ∧
       ReadImage envHere opLoads mRhs sRhs ∧
       sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal := by
-  obtain ⟨blockMap, envAt, emittedBy, _, hBlocks, _⟩ := hLower
+  obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, _⟩ := hLower
   obtain ⟨sBlock, hSBlock, _, hEntry, hNonEntry⟩ := hBlocks mBlock hMBlock
   have hInst : ∃ sRem, SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
       mBlock.body mBlock.ending sRem (emittedBy mBlock.id) := by
     by_cases hEq : mBlock.id = mGraph.entry
     · obtain ⟨_, _, _, restBody, _, _, hIL⟩ := hEntry hEq
-      exact ⟨restBody, hIL⟩
-    · exact ⟨sBlock.body, (hNonEntry hEq).2.2⟩
+      exact ⟨restBody, _, hIL⟩
+    · exact ⟨sBlock.body, _, (hNonEntry hEq).2.2⟩
   obtain ⟨sRem, hIL⟩ := hInst
   obtain ⟨t, mDst, mLhs, mRhs, guardBlock, sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
     envHere, opLoads, hPlain, hLoads, hLhsImg, hRhsImg, hGuardMem, hGuard, _⟩ :=
@@ -4272,7 +4322,7 @@ theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : Loweri
           AllLoads opLoads ∧
           ReadImage envHere opLoads mLhs lhs ∧
           ReadImage envHere opLoads mRhs rhs)) := by
-  obtain ⟨blockMap, envAt, emittedBy, _, hBlocks, hAccounted⟩ := hLower
+  obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, hAccounted, _⟩ := hLower
   obtain ⟨mBlock, hMBlock, hInEm⟩ :=
     hAccounted sBlock hSBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hSOp
   obtain ⟨sEntry, _, _, hEntry, hNonEntry⟩ := hBlocks mBlock hMBlock
@@ -4280,8 +4330,8 @@ theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : Loweri
       mBlock.body mBlock.ending sRem (emittedBy mBlock.id) := by
     by_cases hEq : mBlock.id = mGraph.entry
     · obtain ⟨_, _, _, restBody, _, _, hIL⟩ := hEntry hEq
-      exact ⟨restBody, hIL⟩
-    · exact ⟨sEntry.body, (hNonEntry hEq).2.2⟩
+      exact ⟨restBody, _, hIL⟩
+    · exact ⟨sEntry.body, _, (hNonEntry hEq).2.2⟩
   obtain ⟨sRem, hIL⟩ := hInst
   obtain ⟨t', sDst', sFlag', sLhs', sRhs', mOp, hMOp, hOpEq, hNe, hCase⟩ :=
     hIL.emitted_sound hInEm
@@ -4292,6 +4342,21 @@ theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : Loweri
   cases hInstEq
   exact ⟨hNe, mBlock, hMBlock, mOp, hMOp, rfl, hCase⟩
 
+/-- Backward coverage uses the same derivation as forward lowering. -/
+theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : SSAGraph lang} (lower : sg.LowersFrom mg)
+    {sb op} (hb : sb ∈ sg.blocks.toList) (ho : op ∈ sb.body) (plain : op.instruction.IsPlainAdd) :
+    ∃ mb ∈ mg.blocks.toList, ∃ m ∈ mb.body,
+      m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
+  obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage⟩ := lower
+  obtain ⟨mb, hm, member⟩ := coverage _ hb _ ho plain
+  obtain ⟨head, _, _, entry, other⟩ := blocks mb hm
+  refine ⟨mb, hm, ?_⟩
+  by_cases isEntry : mb.id = mg.entry
+  · obtain ⟨_, _, _, _, _, _, trace⟩ := entry isEntry
+    exact trace.plain_sound member
+  · exact (other isEntry).2.2.plain_sound member
+
 /-- Every residual plain addition in `memory` lowers in the same function of `ssa` through
 a structural SSA correspondence (`SSAGraph.LowersFrom`):
 - the guard block's last instruction is an `addWithOverflow` at the exact same origin and
@@ -4299,7 +4364,7 @@ a structural SSA correspondence (`SSAGraph.LowersFrom`):
 - the true edge branches with no arguments to an empty `.trap .overflow` block at that origin;
 - the false edge supplies the wrapped value to the continuation block, which lowers the
   remaining instructions and terminator of the Memory block;
-- no unguarded plain `SSAInst.op (.arithmetic (.plain .add))` appears at that origin; and
+- every plain SSA add in the graph traces to a non-residual Memory add; and
 - every `SSAInst.addWithOverflow` in `ssa` has distinct destinations and traces either to
   that guarded lowering of a residual plain addition or to an existing `MemoryInst.addWithOverflow`
   of the same width at the same origin in `memory` (preventing spurious runtime overflow guards
@@ -4309,14 +4374,7 @@ def ResidualAddsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profil
   (∀ fn mLocals mGraph, (fn, mLocals, mGraph) ∈ memory.functions →
     mGraph.HasResidualAdd →
       ∃ sLocals sGraph, (fn, sLocals, sGraph) ∈ ssa.functions ∧
-        sGraph.LowersFrom mGraph ∧
-        ∀ mBlock ∈ mGraph.blocks.toList, ∀ mOp ∈ mBlock.body,
-          mOp.instruction.HasResidualAdd →
-            ∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
-              sOp.origin = mOp.origin →
-                match sOp.instruction with
-                | @SSAInst.op _ _ (.arithmetic (.plain .add)) .. => False
-                | _ => True) ∧
+        sGraph.LowersFrom mGraph) ∧
   ∀ fn sLocals sGraph, (fn, sLocals, sGraph) ∈ ssa.functions →
     ∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
       match sOp.instruction with
@@ -4349,18 +4407,18 @@ theorem ResidualAddsMatch.guards_of_residualAdd {Ty : Type} {lang : LoweringLang
       ReadImage envHere opLoads mRhs sRhs ∧
       sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal ∧
       ∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
-        sOp.origin = mOp.origin →
-          match sOp.instruction with
-          | @SSAInst.op _ _ (.arithmetic (.plain .add)) .. => False
-          | _ => True := by
-  obtain ⟨sLocals, sGraph, hSFn, hLower, hNoPlain⟩ :=
+        sOp.instruction.IsPlainAdd →
+          ∃ sourceBlock ∈ mGraph.blocks.toList, ∃ source ∈ sourceBlock.body,
+            source.origin = sOp.origin ∧ source.instruction.IsPlainAdd ∧
+              ¬ source.instruction.HasResidualAdd := by
+  obtain ⟨sLocals, sGraph, hSFn, hLower⟩ :=
     hMatch.1 fn mLocals mGraph hFn ⟨mBlock, hMBlock, mOp, hMOp, hRes⟩
   obtain ⟨t, mDst, mLhs, mRhs, sLhs, sRhs, no, contBlock, contVal, envHere, opLoads,
     hPlain, hLoads, hLhsImg, hRhsImg, hGuard⟩ :=
     hLower.residualAdd_guarded hMBlock hMOp hRes
   exact ⟨t, mDst, mLhs, mRhs, sLocals, sGraph, sLhs, sRhs, no, contBlock, contVal,
     envHere, opLoads, hPlain, hSFn, hLoads, hLhsImg, hRhsImg, hGuard,
-    hNoPlain mBlock hMBlock mOp hMOp hRes⟩
+    fun _ hb _ ho plain => hLower.plainAdd_accounted hb ho plain⟩
 
 /-- Every `SSAInst.addWithOverflow` in an SSA graph satisfying `ResidualAddsMatch` has
 distinct result and overflow-flag destinations. -/
