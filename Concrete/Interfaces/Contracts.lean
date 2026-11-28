@@ -3748,6 +3748,81 @@ inductive OperandsImage {Ty : Type} {lang : LoweringLanguage Ty}
       OperandsImage env opLoads mRest sRest →
       OperandsImage env opLoads (⟨ty, mArg⟩ :: mRest) (⟨ty, sArg⟩ :: sRest)
 
+/-- The materialized source of a read, when the operand needs a load. -/
+def MemoryRead.loadSource {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
+    MemoryRead Ty Lit ty → Option (Place Ty ty)
+  | .literal _ => none
+  | .copy p | .move p => if p.storage = .materialized then some p.logical else none
+
+/-- Read preparations consume operands in evaluation order. Each physical occurrence
+consumes one load with its exact source and result. Direct reads consume no instructions.
+The origin of a preparation is tracked separately by module origin preservation. -/
+inductive OperandLoads {Ty : Type} {lang : LoweringLanguage Ty} (env : SSAEnv Ty lang) :
+    List (Sigma (MemoryRead Ty lang.literal)) → List (Sigma (SSARead Ty lang.literal)) →
+    List (LocatedOp (SSAInst lang)) → Prop where
+  | nil : OperandLoads env [] [] []
+  | direct {ty} {m : MemoryRead Ty lang.literal ty} {s : SSARead Ty lang.literal ty}
+      {ms ss loads} : ReadImage env [] m s → OperandLoads env ms ss loads →
+      OperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, s⟩ :: ss) loads
+  | load {ty} {m : MemoryRead Ty lang.literal ty} {p : Place Ty ty} {v : SSAValue Ty ty}
+      {origin ms ss loads} : m.loadSource = some p → OperandLoads env ms ss loads →
+      OperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, .value v⟩ :: ss) (⟨origin, .load v p⟩ :: loads)
+
+def Args.memoryReads {Ty : Type} {Lit : Ty → Type} :
+    {tys : List Ty} → Args (MemoryRead Ty Lit) tys → List (Sigma (MemoryRead Ty Lit))
+  | _, .nil => []
+  | _, .cons read rest => ⟨_, read⟩ :: rest.memoryReads
+
+theorem OperandLoads.allLoads {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ss loads} (h : OperandLoads env ms ss loads) : AllLoads loads := by
+  induction h with
+  | nil => trivial
+  | direct _ _ ih => exact ih
+  | load _ _ ih => exact ⟨⟨_, _, _, rfl⟩, ih⟩
+
+private theorem ReadImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ns : List (LocatedOp (SSAInst lang))} {ty} {m : MemoryRead Ty lang.literal ty} {s}
+    (h : ReadImage env ms m s) (sub : ∀ op ∈ ms, op ∈ ns) : ReadImage env ns m s := by
+  cases m with
+  | literal => exact h
+  | copy p | move p =>
+    cases p with | mk place storage =>
+      cases storage with
+      | virtual => exact h
+      | materialized =>
+        obtain ⟨v, rfl, op, ho, eq⟩ := h
+        exact ⟨v, rfl, op, sub op ho, eq⟩
+
+private theorem OperandsImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ns : List (LocatedOp (SSAInst lang))} {as bs}
+    (h : OperandsImage env ms as bs) (sub : ∀ op ∈ ms, op ∈ ns) :
+    OperandsImage env ns as bs := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons (h.mono sub) ih
+
+theorem OperandLoads.images {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ss loads} (h : OperandLoads env ms ss loads) : OperandsImage env loads ms ss := by
+  induction h with
+  | nil => exact .nil
+  | direct h _ ih => exact .cons (h.mono (by simp)) ih
+  | @load ty m p v origin _ _ _ src _ ih =>
+    refine .cons ?_ (ih.mono fun _ h => List.mem_cons_of_mem _ h)
+    cases m with
+    | literal => cases src
+    | copy q | move q =>
+      cases q with | mk place storage =>
+        cases storage <;> simp [MemoryRead.loadSource] at src
+        subst p
+        exact ⟨v, rfl, _, .head _, rfl⟩
+
+private theorem OperandLoads.pairImages {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ty₁ ty₂} {a : MemoryRead Ty lang.literal ty₁} {b : MemoryRead Ty lang.literal ty₂}
+    {x y loads} (h : OperandLoads env [⟨ty₁, a⟩, ⟨ty₂, b⟩] [⟨ty₁, x⟩, ⟨ty₂, y⟩] loads) :
+    ReadImage env loads a x ∧ ReadImage env loads b y := by
+  cases h.images with
+  | cons ha tail => cases tail with | cons hb _ => exact ⟨ha, hb⟩
+
 /-- Lowering a destination write of `sRead` into `mDst` at `origin`:
 - a virtual destination (`path = []`) updates `env` with no store;
 - a materialized destination emits `⟨origin, .store mDst.logical sRead⟩` and leaves `env` unchanged. -/
@@ -3826,8 +3901,7 @@ def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
   ∃ mTarget ∈ mGraph.blocks.toList, mTarget.id = mEdge.target ∧
     ∃ opLoads stores sArgReads,
       sPrefix = opLoads ++ stores ∧
-      AllLoads opLoads ∧
-      OperandsImage env opLoads mEdge.arguments sArgReads ∧
+      OperandLoads env mEdge.arguments sArgReads opLoads ∧
       ParamStores mTarget.params sArgReads stores ∧
       ∃ sTarget ∈ sGraph.blocks.toList, sTarget.id = blockMap mEdge.target ∧
         EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads) sEdge sTarget (envAt mEdge.target)
@@ -3843,7 +3917,7 @@ def TermLowers {Ty : Type} {lang : LoweringLanguage Ty}
   | .ret none => sRem = [] ∧ sEnding = .ret none
   | .ret (some ⟨ty, mRead⟩) =>
     ∃ (sRead : SSARead Ty lang.literal ty),
-      AllLoads sRem ∧ ReadImage env sRem mRead sRead ∧ sEnding = .ret (some ⟨ty, sRead⟩)
+      OperandLoads env [⟨ty, mRead⟩] [⟨ty, sRead⟩] sRem ∧ sEnding = .ret (some ⟨ty, sRead⟩)
   | .trap kind origin => sRem = [] ∧ sEnding = .trap kind origin
   | .invalid => sRem = [] ∧ sEnding = .invalid
   | .jump mEdge =>
@@ -3852,7 +3926,7 @@ def TermLowers {Ty : Type} {lang : LoweringLanguage Ty}
   | .branch mTest mYes mNo =>
     ∃ sTest sYes sNo testLoads yesPrefix noPrefix,
       sRem = testLoads ++ yesPrefix ++ noPrefix ∧
-      AllLoads testLoads ∧ ReadImage env testLoads mTest sTest ∧
+      OperandLoads env [⟨lang.bool, mTest⟩] [⟨lang.bool, sTest⟩] testLoads ∧
       sEnding = .branch sTest sYes sNo ∧
       EdgeLowers mGraph sGraph blockMap envAt env yesPrefix mYes sYes ∧
       EdgeLowers mGraph sGraph blockMap envAt env noPrefix mNo sNo
@@ -3913,8 +3987,7 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
   | bind {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
       {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
       {env env' emitted plain} :
-      AllLoads opLoads →
-      ReadImage env opLoads mSrc sRead →
+      OperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
       WriteDest mOrigin mDst sRead env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
@@ -3922,8 +3995,7 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
   | assign {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
       {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
       {env env' emitted plain} :
-      AllLoads opLoads →
-      ReadImage env opLoads mSrc sRead →
+      OperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
       WriteDest mOrigin mDst sRead env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
@@ -3934,8 +4006,7 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
       {sDst : SSAValue Ty ty} {sArgs : Args (SSARead Ty lang.literal) types}
       {env env' emitted plain} :
       ¬ (MemoryInst.op (opcode := opcode) mDst op mArgs checks addresses).HasResidualAdd →
-      AllLoads opLoads →
-      ArgsImage env opLoads mArgs sArgs →
+      OperandLoads env mArgs.memoryReads sArgs.toReads opLoads →
       WriteDest mOrigin mDst (.value sDst) env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
@@ -3954,9 +4025,7 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
       {contVal : SSAValue Ty (lang.intTy t)}
       {env envAfter envCont emitted plain} :
       mInst.ResidualPlainAdd t mDst mLhs mRhs →
-      AllLoads opLoads →
-      ReadImage env opLoads mLhs sLhs →
-      ReadImage env opLoads mRhs sRhs →
+      OperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
       sGraph.BlockGuardsAddWithOverflow sBlock t mOrigin sDst sFlag sLhs sRhs no contBlock contVal →
       (match mDst.storage with
        | .virtual =>
@@ -3983,9 +4052,7 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
       {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
       {env envMid env' emitted plain} :
       sDst.id ≠ sFlag.id →
-      AllLoads opLoads →
-      ReadImage env opLoads mLhs sLhs →
-      ReadImage env opLoads mRhs sRhs →
+      OperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
       WriteDest mOrigin mDst (.value sDst) env envMid dstStores →
       WriteDest mOrigin mFlag (.value sFlag) envMid env' flagStores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
@@ -4022,8 +4089,7 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
   | call {mOrigin callee mDst mArgs checks mPost mEnding sBlock opLoads stores sRest}
       {sDst : Option (Sigma (SSAValue Ty))} {sArgs : List (Sigma (SSARead Ty lang.literal))}
       {env env' emitted plain} :
-      AllLoads opLoads →
-      OperandsImage env opLoads mArgs sArgs →
+      OperandLoads env mArgs sArgs opLoads →
       (match mDst with
        | none => sDst = none ∧ stores = [] ∧ env' = env
        | some ⟨ty, dstPlace⟩ =>
@@ -4068,25 +4134,25 @@ theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLang
   obtain ⟨_, trace⟩ := hLower
   induction trace with
   | nil _ => cases hMem
-  | bind _ _ _ _ ih =>
+  | bind _ _ _ ih =>
     cases hMem with
     | head => cases hRes
     | tail _ hTail => exact ih hSBlock hTail
-  | assign _ _ _ _ ih =>
+  | assign _ _ _ ih =>
     cases hMem with
     | head => cases hRes
     | tail _ hTail => exact ih hSBlock hTail
-  | op hNoRes _ _ _ _ ih =>
+  | op hNoRes _ _ _ ih =>
     cases hMem with
     | head => exact absurd hRes hNoRes
     | tail _ hTail => exact ih hSBlock hTail
   | @residualAdd mOrigin t mDst mLhs mRhs mInst mPost mEnding sBlock' contBlock
       opLoads contStores restContBody sDst sFlag sLhs sRhs no contVal env' envAfter envCont
-      emitted' _ hPlain hLoads hLhsImg hRhsImg hGuard _ _ _ ih =>
+      emitted' _ hPlain hLoads hGuard _ _ _ ih =>
     cases hMem with
     | head =>
       exact ⟨t, mDst, mLhs, mRhs, sBlock', sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
-        env', opLoads, hPlain, hLoads, hLhsImg, hRhsImg, hSBlock, hGuard, List.mem_cons_self⟩
+        env', opLoads, hPlain, hLoads.allLoads, hLoads.pairImages.1, hLoads.pairImages.2, hSBlock, hGuard, List.mem_cons_self⟩
     | tail _ hTail =>
       have hContMem : contBlock ∈ sGraph.blocks.toList := by
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hCM, _⟩ := hGuard
@@ -4095,7 +4161,7 @@ theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLang
         hp, hl, hli, hri, hgb, hbg, hem⟩ := ih hContMem hTail
       exact ⟨t', mDst', mLhs', mRhs', gb, sd, sf, sl, sr, no', cb, cv, eh, ol,
         hp, hl, hli, hri, hgb, hbg, List.mem_cons_of_mem _ hem⟩
-  | addWithOverflow _ _ _ _ _ _ _ ih =>
+  | addWithOverflow _ _ _ _ _ ih =>
     cases hMem with
     | head => cases hRes
     | tail _ hTail =>
@@ -4115,7 +4181,7 @@ theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLang
     cases hMem with
     | head => cases hRes
     | tail _ hTail => exact ih hSBlock hTail
-  | call _ _ _ _ ih =>
+  | call _ _ _ ih =>
     cases hMem with
     | head => cases hRes
     | tail _ hTail => exact ih hSBlock hTail
@@ -4151,34 +4217,34 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
   obtain ⟨_, trace⟩ := hLower
   induction trace with
   | nil _ => cases hEm
-  | bind _ _ _ _ ih =>
+  | bind _ _ _ ih =>
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
-  | assign _ _ _ _ ih =>
+  | assign _ _ _ ih =>
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
-  | op _ _ _ _ _ ih =>
+  | op _ _ _ _ ih =>
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
   | @residualAdd mOrigin t mDst mLhs mRhs mInst mPost mEnding sBlock' contBlock
       opLoads contStores restContBody sDst sFlag sLhs sRhs no contVal env' envAfter envCont
-      emitted' _ hPlain hLoads hLhsImg hRhsImg hGuard _ _ _ ih =>
+      emitted' _ hPlain hLoads hGuard _ _ _ ih =>
     cases hEm with
     | head =>
       exact ⟨t, sDst, sFlag, sLhs, sRhs, ⟨mOrigin, mInst⟩, List.mem_cons_self, rfl, hGuard.1,
         .inl ⟨mDst, mLhs, mRhs, no, contBlock, contVal, env', opLoads,
-          hPlain, hLoads, hLhsImg, hRhsImg, hGuard⟩⟩
+          hPlain, hLoads.allLoads, hLoads.pairImages.1, hLoads.pairImages.2, hGuard⟩⟩
     | tail _ hTail =>
       obtain ⟨t', sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hTail
       exact ⟨t', sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
   | @addWithOverflow mOrigin t mDst mFlag mLhs mRhs mPost mEnding sBlock' opLoads
       dstStores flagStores sRest sDst sFlag sLhs sRhs env' envMid env'' emitted' _
-      hNe hLoads hLhsImg hRhsImg _ _ _ ih =>
+      hNe hLoads _ _ _ ih =>
     cases hEm with
     | head =>
       exact ⟨t, sDst, sFlag, sLhs, sRhs, ⟨mOrigin, .addWithOverflow t mDst mFlag mLhs mRhs⟩,
         List.mem_cons_self, rfl, hNe,
-        .inr ⟨mDst, mFlag, mLhs, mRhs, env', opLoads, rfl, hLoads, hLhsImg, hRhsImg⟩⟩
+        .inr ⟨mDst, mFlag, mLhs, mRhs, env', opLoads, rfl, hLoads.allLoads, hLoads.pairImages.1, hLoads.pairImages.2⟩⟩
     | tail _ hTail =>
       obtain ⟨t', sd, sf, sl, sr, mOp, hM, hEq, hNe', hCase⟩ := ih hTail
       exact ⟨t', sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe', hCase⟩
@@ -4191,7 +4257,7 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
   | destructure _ _ _ ih =>
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
-  | call _ _ _ _ ih =>
+  | call _ _ _ ih =>
     obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
     exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
 
@@ -4211,7 +4277,7 @@ theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguag
     ∃ m ∈ body, m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
   induction trace with
   | nil => cases member
-  | op noResidual _ _ _ _ ih =>
+  | op noResidual _ _ _ ih =>
     split at member
     next plainAdd =>
       rcases List.mem_cons.mp member with eq | tail

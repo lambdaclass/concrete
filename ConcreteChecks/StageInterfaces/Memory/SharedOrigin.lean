@@ -71,7 +71,7 @@ private theorem lowers : sg.LowersFrom mg := by
       (env := SSAEnv.empty) (checks := []) (addresses := []) (opLoads := []) (stores := []) (sRest := [checkedOp])
       (env' := firstEnv) (sDst := ⟨0⟩)
       (sArgs := .cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil))
-      (fun ⟨_, member, _⟩ => nomatch member) trivial (.cons rfl (.cons rfl .nil)) ⟨rfl, rfl, rfl⟩ ?_
+      (fun ⟨_, member, _⟩ => nomatch member) (.direct rfl (.direct rfl .nil)) ⟨rfl, rfl, rfl⟩ ?_
     have guard : sg.BlockGuardsAddWithOverflow headBlock .u8 origin ⟨1⟩ ⟨2⟩
         (.value ⟨0⟩) (.value ⟨0⟩) successEdge cont ⟨3⟩ :=
       ⟨by decide, rfl, ⟨⟨1⟩, []⟩, trapBlock, rfl, rfl, .tail _ (.head _), rfl, rfl,
@@ -88,9 +88,9 @@ private theorem lowers : sg.LowersFrom mg := by
       (env := firstEnv) (envCont := contEnv)
       (mDst := vp0) (mLhs := .copy vp1) (mRhs := .copy vp1)
       (opLoads := []) (contStores := []) (restContBody := [])
-      (.mk ⟨residual, .head _, rfl, rfl⟩) trivial ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ guard
+      (.mk ⟨residual, .head _, rfl, rfl⟩) (.direct ⟨rfl, rfl⟩ (.direct ⟨rfl, rfl⟩ .nil)) guard
       ⟨rfl, rfl, transfer, rfl, rfl⟩ rfl ?_
-    exact .nil ⟨.value ⟨3⟩, trivial, ⟨rfl, rfl⟩, rfl⟩
+    exact .nil ⟨.value ⟨3⟩, .direct ⟨rfl, rfl⟩ .nil, rfl⟩
   all_goals
     intro block hb op ho
     rcases List.mem_cons.mp hb with rfl | tail
