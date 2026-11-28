@@ -150,10 +150,11 @@ for loan exclusion. Copy reads, consuming reads, writes and lifetime ends
 use the corresponding `Own` decisions. Storage initialization and field
 liveness distinguish a fully moved destination from a partially moved destination
 with surviving fields. Replacing a live remainder requires mutable owner access
-and proof that its remaining fields can be discarded. The registered handoffs
-preserve the declared mutable roots from MIR through BIR. The SSA and BIR
+and proof that its remaining fields can be discarded. The SSA and BIR
 views also allow Copy replacement in their own synthetic register slots so
 loop iterations can define a register again.
+
+**Freeze revision IR1.** Memory retains MIR’s mutable roots. SSA promotion filters each function’s mutable roots to materialized storage, preserving row and root order, and BIR copies that table. The shared handoff checks every operation against the register opcode signature using logical addresses, including in unreachable blocks, and requires materialized roots to have the layout prescribed by the language. This admits promoted mutable scalars and rejects malformed operations and missing physical slots before SSA construction.
 
 ## SSA → BIR
 

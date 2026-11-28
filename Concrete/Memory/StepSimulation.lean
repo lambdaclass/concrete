@@ -996,7 +996,7 @@ private structure BlockCorresp (mir : MIR lang profile) (memory : Interfaces.Mem
 
 private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {fn locals srcGraph}
     (hsrc : AList.lookup mir.logicalView.functions fn = some (locals, srcGraph)) :
     ∃ physGraph, FnCorresp mir memory fn locals srcGraph physGraph := by
@@ -1032,7 +1032,7 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
 
 private theorem fnCorresp_of_dst {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {fn locals physGraph}
     (hdst : AList.lookup memory.functions fn = some (locals, physGraph)) :
     ∃ srcGraph, FnCorresp mir memory fn locals srcGraph physGraph := by
@@ -1235,7 +1235,7 @@ private theorem dst_result_iff (memory : Interfaces.Memory lang profile) (q : Me
 
 private theorem entry_no_params {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir) :
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir) :
     ∃ locals srcGraph physGraph srcEntry physEntry,
       BlockCorresp mir memory mir.entry locals srcGraph physGraph srcEntry physEntry ∧
       srcEntry.id = srcGraph.entry ∧ physEntry.id = physGraph.entry ∧
@@ -2239,7 +2239,7 @@ private theorem sourceInv_step (hl : StepLanguage language profile ValidVal)
 private theorem sourceInv_reachable (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     {p : MemoryRegisters language profile} (hfin : Src.finite mir p) :
     SourceInv mir ValidVal p := by
   obtain ⟨locals, srcGraph, _, srcEntry, _, hbc, hseId, _, _, _, hsrcInit, _⟩ :=
@@ -2909,7 +2909,7 @@ private theorem targetInv_static_sound {mir : MIR lang profile} {memory : Interf
 
 private theorem targetInv_begin_valid {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {q : MemoryRegisters language profile} {locals srcGraph physGraph srcBlock physBlock}
     (ht : TargetInv mir memory q)
     (hbc : BlockCorresp mir memory q.frame locals srcGraph physGraph srcBlock physBlock)
@@ -2944,7 +2944,7 @@ private theorem targetInv_begin_valid {mir : MIR lang profile} {memory : Interfa
 private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {q q' : MemoryRegisters language profile}
     (ht : TargetInv mir memory q) (htick : Dst.step memory q q') :
     TargetInv mir memory q' := by
@@ -3349,7 +3349,7 @@ private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
 private theorem targetInv_reachable (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     {q : MemoryRegisters language profile} (hfin : Dst.finite memory q) :
     TargetInv mir memory q := by
   obtain ⟨locals, srcGraph, physGraph, srcEntry, physEntry, hbc, _, hpeId, _, hphysEmpty, _, hdstInit⟩ :=
@@ -3499,7 +3499,7 @@ private theorem related_initializedAt_eq {mir : MIR lang profile} {memory : Inte
 
 private theorem related_ownerView_eq {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     (hrep : memory.RepresentsCheckpoint p q) (r : PlaceId) (ty : language.operands.Ty) (st : Own.Status) :
     memory.ownerView q r ty st = mir.logicalView.ownerView p r ty st := by
@@ -3514,7 +3514,7 @@ private theorem related_ownerView_eq {mir : MIR lang profile} {memory : Interfac
 private theorem related_loadValue_eq (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -3591,7 +3591,7 @@ private theorem related_backingRanges_nil {memory : Interfaces.Memory lang profi
 private theorem related_readValue (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -3857,7 +3857,7 @@ private theorem related_readValue (hl : StepLanguage language profile ValidVal)
 private theorem related_readArgs (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {types : List language.operands.Ty}
     (args : Args (MemoryRead _ lang.literal) types) (hvir : ArgsVirtual args)
     {p q : MemoryRegisters language profile}
@@ -3920,7 +3920,7 @@ private theorem related_readArgs (hl : StepLanguage language profile ValidVal)
 private theorem related_readOperands (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     (ops : List (Sigma (MemoryRead _ lang.literal))) (hvir : ∀ a ∈ ops, ReadVirtual a.2)
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
@@ -3983,7 +3983,7 @@ private theorem related_readOperands (hl : StepLanguage language profile ValidVa
 private theorem related_instructionTrap_eq (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4024,7 +4024,7 @@ private theorem related_instructionTrap_eq (hl : StepLanguage language profile V
 
 private theorem related_canEnd_eq {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4052,7 +4052,7 @@ private theorem related_canEnd_extra {mir : MIR lang profile} {memory : Interfac
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
     (hrep : memory.RepresentsCheckpoint p q) {r : PlaceId}
@@ -4078,7 +4078,7 @@ private theorem related_canEnd_extra {mir : MIR lang profile} {memory : Interfac
 
 private theorem related_all_canEnd_eq {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4367,7 +4367,7 @@ private theorem discardRemainder_of_noMoved {memory : Interfaces.Memory lang pro
 private theorem related_write_permits
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals}
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -4414,7 +4414,7 @@ private theorem related_write_permits
 private theorem writes_target_to_source (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q q' : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4906,7 +4906,7 @@ private theorem storeRuns_same_geom {tgt : Target} {c : Nat} {rg : Hybrid.Range}
 
 private theorem begins_at_ceiling {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {q : MemoryRegisters language profile} {c : Nat}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -5004,7 +5004,7 @@ private theorem begins_at_ceiling {mir : MIR lang profile} {memory : Interfaces.
 private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p p' q : MemoryRegisters language profile} {c : Nat}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -5318,7 +5318,7 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
 private theorem writeParams_target_to_source (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph}
     (srcPs : List (Sigma (MemoryPlace language.operands.Ty)))
     (hvir : ∀ a ∈ srcPs, a.2.storage = .virtual)
@@ -5406,7 +5406,7 @@ private theorem writeParams_target_to_source (hl : StepLanguage language profile
 private theorem writeParams_paramsValid (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph}
     (srcPs : List (Sigma (MemoryPlace language.operands.Ty)))
     (hvir : ∀ a ∈ srcPs, a.2.storage = .virtual)
@@ -5511,7 +5511,7 @@ private theorem writeParams_paramsValid (hl : StepLanguage language profile Vali
 
 private theorem ends_target_to_source {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q q' : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -5693,7 +5693,7 @@ private theorem ends_target_to_source {mir : MIR lang profile} {memory : Interfa
 
 private theorem ends_source_to_target {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -5883,7 +5883,7 @@ private theorem endLocals_source_of_canEnd {mir : MIR lang profile} {memory : In
 
 private theorem endLocals_target_of_canEnd {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph} {q : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (ht : TargetStateWF memory q)
@@ -5924,7 +5924,7 @@ private theorem endLocals_target_of_canEnd {mir : MIR lang profile} {memory : In
 
 private theorem endLocals_target_to_source {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph} {p q endedQ : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -5952,7 +5952,7 @@ private theorem endLocals_target_to_source {mir : MIR lang profile} {memory : In
 
 private theorem endLocals_source_to_target {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph} {p endedP q : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -6107,7 +6107,7 @@ private theorem definitionRoot_reclass {locals : LocalTypes language.operands.Ty
 private theorem observeHosted_eq (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p q : MemoryRegisters language profile}
     (hs : SourceInv mir ValidVal p) (ht : TargetInv mir memory q)
     (hr : Related memory p q) (hqNotExh : q.resourceExhausted = false)
@@ -6223,7 +6223,7 @@ private theorem observeHosted_eq (hl : StepLanguage language profile ValidVal)
 private theorem transfer_target_to_source (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph} {p q q' : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -6284,7 +6284,7 @@ private theorem transfer_target_to_source (hl : StepLanguage language profile Va
 private theorem transfer_source_to_target (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {locals srcGraph physGraph} {p p' q : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -6350,7 +6350,7 @@ private theorem transfer_source_to_target (hl : StepLanguage language profile Va
 
 private theorem correspondence_initial {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     (q : MemoryRegisters language profile) (hq : Dst.initial memory q) :
     ∃ p, Src.initial mir p ∧ Related memory p q := by
   obtain ⟨locals, srcGraph, physGraph, srcEntry, physEntry, hbc, hseId, hpeId,
@@ -6369,7 +6369,7 @@ private theorem correspondence_initial {mir : MIR lang profile} {memory : Interf
 private theorem correspondence_finish (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     (p q : MemoryRegisters language profile) (o : Concrete.Contracts.Observation)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (hmatch : memory.MatchingResult q o) :
@@ -6423,7 +6423,7 @@ private theorem callerDest_reclass (cls : PlaceId → StorageClass)
 private theorem correspondence_advance (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     (p q q' : MemoryRegisters language profile)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (htick : Dst.step memory q q')
@@ -7678,7 +7678,7 @@ private theorem src_step_decidable (hl : StepLanguage language profile ValidVal)
 private theorem correspondence_progress (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     (p q : MemoryRegisters language profile)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) :
@@ -8400,7 +8400,7 @@ private theorem computeSrcTransfer_of_transfer {mir : MIR lang profile}
 private theorem computeSourceStep_of_step (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     {p p' q q' : MemoryRegisters language profile}
     (hs : SourceInv mir ValidVal p) (hr : Related memory p q)
     (hstepP : Src.step mir p p') (hr' : Related memory p' q') :
@@ -8573,7 +8573,7 @@ private theorem computeSourceStep_of_step (hl : StepLanguage language profile Va
 private theorem correspondence_advance_begin (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     {p q q' : MemoryRegisters language profile}
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (htick : Dst.step memory q q')
@@ -8683,7 +8683,7 @@ private theorem trace_at_result_local {mir : MIR lang profile} {memory : Interfa
 private theorem correspondence_divergence (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) (safe : ProgramSafe Src mir)
     {run : Nat → MemoryRegisters language profile}
     (infinite : Dst.diverges memory run) :
     ∃ matching, Src.diverges mir matching ∧
@@ -8791,7 +8791,7 @@ theorem lowerGraph_correspondence {language : CoreLanguage} {lang : LoweringLang
     (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := language))
     (safe : ProgramSafe (Interfaces.MIR.Execution (language := language)) mir) :
     LocalCorrespondence (language := language) mir memory where
   initial := correspondence_initial ok sourceWF safe
@@ -8805,7 +8805,7 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
     (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) :
+    (sourceWF : mir.logicalView.HandoffWF (language := language)) :
     LowersMemory (language := language) mir memory := by
   have static := lowerGraph_handoff ok sourceWF
   let Src := Interfaces.MIR.Execution (language := language) (lang := lang) (profile := profile)
@@ -8879,7 +8879,7 @@ theorem slice_lowerGraph_correspondence {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (ok : lowerGraph (language := sliceLanguage slice) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.HandoffWF (language := sliceLanguage slice))
     (safe : ProgramSafe (Interfaces.MIR.Execution (language := sliceLanguage slice)) mir) :
     LocalCorrespondence (language := sliceLanguage slice) mir memory :=
   lowerGraph_correspondence (sliceLanguage_stepLanguage slice profile) ok sourceWF safe
@@ -8889,7 +8889,7 @@ theorem slice_lowerGraph_lowersMemory {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (ok : lowerGraph (language := sliceLanguage slice) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) :
+    (sourceWF : mir.logicalView.HandoffWF (language := sliceLanguage slice)) :
     LowersMemory (language := sliceLanguage slice) mir memory :=
   lowerGraph_lowersMemory (sliceLanguage_stepLanguage slice profile) ok sourceWF
 

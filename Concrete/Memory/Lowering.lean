@@ -379,6 +379,29 @@ theorem prepareGraph_tables {mir : MIR lang profile} {graphs : PreparedGraphs la
       obtain ⟨unique, wf, sig⟩ := source.2.2.2.2.2.2 _ _ _ hs
       exact ⟨unique, classifyGraph_wf _ src wf, classifyGraph_signature rfl _ _ src sig⟩
 
+/-- Classification changes storage tags while preserving logical operation addresses. -/
+theorem prepareGraph_opSignatures {mir : MIR lang profile} {graphs : PreparedGraphs lang profile}
+    (prepared : prepareGraph (language := language) mir = .ok graphs)
+    (source : mir.logicalView.OpSignaturesWF (language := language)) :
+    ∀ fn ∈ graphs.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,
+      op.instruction.opSignatureOk (language := language) mir.declarations profile.memoryTarget = true := by
+  simp only [prepareGraph, bind, Except.bind] at prepared
+  split at prepared
+  · contradiction
+  · cases prepared
+    rintro _ member
+    obtain ⟨⟨fn, ls, graph⟩, hf, rfl⟩ := List.mem_map.mp member
+    intro b hb
+    simp only [classifyGraph, Array.toList_map, List.mem_map] at hb
+    obtain ⟨block, hblock, rfl⟩ := hb
+    intro op hop
+    obtain ⟨old, hold, rfl⟩ := List.mem_map.mp hop
+    have valid := source _ hf _ hblock _ hold
+    change old.instruction.opSignatureOk (language := language) mir.declarations profile.memoryTarget = true at valid
+    cases hi : old.instruction <;> simp only [hi] at valid <;>
+      first | rfl | simpa only [classifyInst, MemoryInst.opSignatureOk, List.map_map,
+        Function.comp_def, classifyParam, classifyPlace] using valid
+
 theorem prepareGraph_origins {mir : MIR lang profile} {graphs : PreparedGraphs lang profile}
     (prepared : prepareGraph (language := language) mir = .ok graphs) :
     (graphs.functions.flatMap fun (_, _, graph) => graph.origins Terminator.origins) =

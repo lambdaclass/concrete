@@ -11,46 +11,51 @@ private abbrev mir := bindReturnControl slice0
 private abbrev Language := sliceLanguage slice0
 private abbrev Lowering := sliceLoweringLanguage slice0
 private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
-private abbrev State := MemoryRegisters Language profile
+-- A one-byte nominal cell gives every recursive activation physical storage.
+private def cellId : DeclId := ⟨mir.entry.module, ⟨"Cell"⟩⟩
+private abbrev cellTy : EarlyTy := .nominal cellId
+private abbrev CellLanguage : CoreLanguage := {Language with
+  layout := fun env target (ty : EarlyTy) => if ty == cellTy then some (.scalar 1 1) else Language.layout env target ty
+  literal := fun (ty : EarlyTy) bytes => if ty == cellTy && bytes.map UInt8.toNat == [42] then some (.other cellId) else Language.literal ty bytes
+  encodeOther := fun _ (ty : EarlyTy) (value : DeclId) => if ty == cellTy && value == cellId then some [(0, [.init 42 none])] else none
+  decodeOther := fun _ (ty : EarlyTy) bytes => if ty == cellTy && bytes == [.init 42 none] then some cellId else none}
+private abbrev State := MemoryRegisters CellLanguage profile
 private abbrev M := Interfaces.Memory Lowering profile
-private abbrev target := Interfaces.Memory.Execution (language := Language) (lang := Lowering) (profile := profile)
-private abbrev source := Interfaces.MIR.Execution (language := Language) (lang := Lowering) (profile := profile)
+private abbrev target := Interfaces.Memory.Execution (language := CellLanguage) (lang := Lowering) (profile := profile)
+private abbrev source := Interfaces.MIR.Execution (language := CellLanguage) (lang := Lowering) (profile := profile)
 
 private abbrev u8Ty : Language.operands.Ty := .scalar (.int .u8)
-private def root : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+private def cell : MemoryPlace _ cellTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 
 private def originalOp := mir.functions[0].2.2.blocks[0].body[0]
 private def start : State := ⟨⟨mir.entry, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, .empty, [], [], {}, 0, false⟩
 private def opened : State := {start with live := [⟨0⟩]}
-private def value : Language.operands.Val := .scalar (.int .u8 42)
-private def stored : State := {opened with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, value)]}
+private def cellValue : CellLanguage.operands.Val := .other cellId
+private def stored : State := {opened with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, cellValue)]}
 private abbrev finalL : State := stored.advance
-private def recurDest : Option (Sigma (Place Language.operands.Ty)) := some ⟨u8Ty, root.logical⟩
+private def recurDest : Option (Sigma (Place Language.operands.Ty)) := some ⟨cellTy, cell.logical⟩
 
-/-- The unreachable read takes the local’s address. The reachable body binds one byte
-and recurses with the caller still live. -/
+/-- Each caller retains its initialized cell across the recursive call. -/
 private def recurMIR : MIR Lowering profile :=
-  let original := mir.functions[0].2.2.blocks[0]
-  let addrOp : MIRInst Lowering := .op (opcode := .read) root.logical ()
-    (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] [⟨u8Ty, root.logical⟩]
-  {mir with functions := [(mir.entry, [(⟨0⟩, u8Ty)],
-    ⟨⟨0⟩, #[{original with body := original.body ++ [⟨originalOp.origin, .call mir.entry recurDest [] []⟩]},
-      {original with id := ⟨1⟩, body := [⟨originalOp.origin, addrOp⟩]}]⟩)]}
+  {mir with signatures := [(mir.entry, ⟨[], some cellTy⟩)]
+            functions := [(mir.entry, [(⟨0⟩, cellTy)], ⟨⟨0⟩, #[
+              ⟨⟨0⟩, [], [⟨originalOp.origin, .bind cell.logical (.literal ⟨[42]⟩)⟩,
+                ⟨originalOp.origin, .call mir.entry recurDest [] []⟩], .ret (some ⟨cellTy, .move cell.logical⟩), []⟩]⟩)]}
 
-private theorem registered : recurMIR.logicalView.HandoffWF := by
+private theorem registered : recurMIR.logicalView.HandoffWF (language := CellLanguage) := by
   letI := Language.typeDecidableEq
   exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
 
 private abbrev Stack := List (MemoryContinuation Language.operands.Ty Language.operands.Val)
 private def logicalEntry (k : Stack) : State := {start with callers := k}
 private def logicalBound (k : Stack) : State := {finalL with callers := k}
-private def pushed (k : Stack) : Stack := ⟨(logicalBound k).advance.toMemoryFrame, some ⟨u8Ty, root⟩⟩ :: k
+private def pushed (k : Stack) : Stack := ⟨(logicalBound k).advance.toMemoryFrame, some ⟨cellTy, cell⟩⟩ :: k
 
 private theorem logicalBind (k : Stack) : source.step recurMIR (logicalEntry k) (logicalBound k) := by
   with_unfolding_all
-    refine ⟨rfl, ⟨rfl, value, logicalEntry k, {stored with callers := k}, rfl, ?_, rfl⟩, [], rfl⟩
+    refine ⟨rfl, ⟨rfl, cellValue, logicalEntry k, {stored with callers := k}, rfl, ?_, rfl⟩, [], rfl⟩
     exact .cons (started := {opened with callers := k}) (stored := {stored with callers := k})
-      ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
+      ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
 
 private theorem logicalCall (k : Stack) : source.step recurMIR (logicalBound k) (logicalEntry (pushed k)) := by
   with_unfolding_all
@@ -58,9 +63,9 @@ private theorem logicalCall (k : Stack) : source.step recurMIR (logicalBound k) 
 
 private theorem logicalBindOnly (k : Stack) {q : State} (tick : source.step recurMIR (logicalEntry k) q) : q = logicalBound k := by
   have step := tick.2.1
-  change _ ∧ recurMIR.logicalView.InstructionStep (logicalEntry k) q true (.bind root (.literal ⟨[42]⟩)) at step
+  with_unfolding_all change _ ∧ recurMIR.logicalView.InstructionStep (language := CellLanguage) (logicalEntry k) q true (.bind cell (.literal ⟨[42]⟩)) at step
   obtain ⟨v, afterRead, s, read, writes, rfl⟩ := step.2
-  have e : some (value, logicalEntry k) = some (v, afterRead) := by with_unfolding_all exact read
+  have e : some (cellValue, logicalEntry k) = some (v, afterRead) := by with_unfolding_all exact read
   cases e
   cases writes with
   | cons openedHere written tail =>
@@ -74,7 +79,7 @@ private theorem logicalBindOnly (k : Stack) {q : State} (tick : source.step recu
 
 private theorem logicalCallOnly (k : Stack) {q : State} (tick : source.step recurMIR (logicalBound k) q) : q = logicalEntry (pushed k) := by
   have step := tick.2.1
-  change _ ∧ _ ∧ recurMIR.logicalView.Call mir.entry (some ⟨u8Ty, root⟩) [] (logicalBound k) q at step
+  with_unfolding_all change _ ∧ _ ∧ recurMIR.logicalView.Call (language := CellLanguage) mir.entry (some ⟨cellTy, cell⟩) [] (logicalBound k) q at step
   obtain ⟨_, _, vals, s, g, e, hr, hg, he, _, params⟩ := step
   have vr : some ([], logicalBound k) = some (vals, s) := by with_unfolding_all exact hr
   cases vr
@@ -88,8 +93,10 @@ private theorem logicalCallOnly (k : Stack) {q : State} (tick : source.step recu
   subst e
   have ep : entry.params = [] := by with_unfolding_all rfl
   rw [ep] at params
-  cases params
-  with_unfolding_all rfl
+  have nil_eq {p q : State} (h : recurMIR.logicalView.WriteParams (language := CellLanguage) [] [] p q) : q = p := by
+    cases h
+    rfl
+  exact (nil_eq params).trans (by with_unfolding_all rfl)
 
 private theorem safe : ProgramSafe source recurMIR := by
   intro q stuck
@@ -102,21 +109,18 @@ private theorem safe : ProgramSafe source recurMIR := by
   · exact stuck.2.1 _ (logicalBind k)
   · exact stuck.2.1 _ (logicalCall k)
 
-private def slot : MemoryPlace _ u8Ty := ⟨root.logical, .materialized⟩
+private def cellSlot : MemoryPlace _ cellTy := ⟨cell.logical, .materialized⟩
 private def physical : M :=
-  let bind : MemoryInst Lowering := .bind slot (.literal ⟨[42]⟩)
-  let call : MemoryInst Lowering := .call mir.entry (some ⟨u8Ty, slot⟩) [] []
-  let addr : MemoryInst Lowering := .op (opcode := .read) slot ()
-    (.cons (.literal (ty := u8Ty) ⟨[42]⟩) .nil) [] [⟨u8Ty, slot⟩]
+  let bind : MemoryInst Lowering := .bind cellSlot (.literal ⟨[42]⟩)
+  let call : MemoryInst Lowering := .call mir.entry (some ⟨cellTy, cellSlot⟩) [] []
   let body (ops : List (MemoryInst Lowering)) := ops.map fun op => ⟨originalOp.origin, op⟩
-  let ret : MemoryTerm Lowering := .ret (some ⟨u8Ty, .copy slot⟩)
-  {project := mir.project, entry := mir.entry, signatures := mir.signatures
-   functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[
-     ⟨⟨0⟩, [], body [.beginLifetime ⟨0⟩, bind, call], ret, []⟩,
-     ⟨⟨1⟩, [], body [.beginLifetime ⟨0⟩, addr], ret, []⟩]⟩)]
+  let ret : MemoryTerm Lowering := .ret (some ⟨cellTy, .move cellSlot⟩)
+  {project := mir.project, entry := mir.entry, signatures := recurMIR.signatures
+   functions := [(mir.entry, [(⟨0⟩, cellTy)], ⟨⟨0⟩, #[
+     ⟨⟨0⟩, [], body [.beginLifetime ⟨0⟩, bind, call], ret, []⟩]⟩)]
    storage := [(mir.entry, [(⟨0⟩, .materialized)])], layouts := [(mir.entry, [(⟨0⟩, ⟨1, 1, .nil⟩)])]}
 
-private theorem lowered : lowerGraph (language := Language) recurMIR = .ok physical := by with_unfolding_all rfl
+private theorem lowered : lowerGraph (language := CellLanguage) recurMIR = .ok physical := by with_unfolding_all rfl
 
 /-- Address zero is null and the last address must fit the one-past pointer. -/
 private def capacity := 2 ^ profile.memoryTarget.addrBits - 2
@@ -147,7 +151,7 @@ private def boundFrame (n : Nat) : MemoryFrame Language.operands.Val :=
   {start.toMemoryFrame with live := [⟨0⟩], materialized := [(⟨0⟩, range n)], initialized := [⟨0⟩], instruction := 2}
 private def callers : Nat → Stack
   | 0 => []
-  | n+1 => ⟨{boundFrame n with instruction := 3}, some ⟨u8Ty, slot⟩⟩ :: callers n
+  | n+1 => ⟨{boundFrame n with instruction := 3}, some ⟨cellTy, cellSlot⟩⟩ :: callers n
 
 private def entry (n : Nat) : State := {start with bytes := ⟨blocks n, n⟩, callers := callers n}
 private def allocated (n : Nat) : State :=
@@ -176,7 +180,7 @@ private theorem begin_at (n : Nat) (h : n < capacity) : target.step physical (en
     exact ite_eq_left (allocation_fits n _ (by change n < 2^64 - 2 at h; change n + 2 < 2^64; omega))
 
 private theorem writes_byte (n : Nat) :
-    physical.Writes (allocated n) slot value {bound n with instruction := 1} := by
+    physical.Writes (language := CellLanguage) (allocated n) cellSlot cellValue {bound n with instruction := 1} := by
   have access (bytes : List Mem.MByte) : (⟨(⟨n⟩, {candidate n with bytes}) :: blocks n, n+1⟩ : Mem.Memory).access
       profile.memoryTarget (range n).ptr 1 1 = some (some (⟨n⟩, 0)) := by
     simp [range, Mem.Memory.access, Mem.Memory.block, AList.lookup, candidate, Mem.candidate, Nat.mod_one]
@@ -185,19 +189,18 @@ private theorem writes_byte (n : Nat) :
     rw [show (bound n).bytes.access profile.memoryTarget (range n).ptr 1 1 = _ from access [.init 42 none]]
     simp [bound, blocks, written, Mem.Memory.block, AList.lookup]
   with_unfolding_all
-    refine ⟨⟨rfl, fun _ => rfl⟩, fun _ => ⟨⟨1, 1, .nil⟩, rfl, ⟨nofun, nofun⟩⟩, ?_, ?_,
+    refine ⟨⟨rfl, nofun⟩, fun _ => ⟨⟨1, 1, .nil⟩, rfl, ⟨nofun, nofun⟩⟩, ?_, ?_,
       fun _ => Or.inr ⟨range n, [(0, [.init 42 none])], rfl, rfl, ?_, ?_⟩⟩
-    · have encoded : Hybrid.encode profile.memoryTarget (.int .u8 42) = some [.init 42 none] := rfl
-      simp [Interfaces.Memory.writeValue, Interfaces.Memory.markWritten, Interfaces.Memory.storeRuns, Interfaces.Memory.atOffset, Interfaces.Memory.mayInitialize, Interfaces.Memory.authorizeWrite,
+    · simp [Interfaces.Memory.writeValue, Interfaces.Memory.markWritten, Interfaces.Memory.storeRuns, Interfaces.Memory.atOffset, Interfaces.Memory.mayInitialize, Interfaces.Memory.authorizeWrite,
         Interfaces.Memory.writeOwnerView, Interfaces.Memory.ownerView, Interfaces.Memory.zeroRoot,
         Interfaces.Memory.rangeAt, Interfaces.Memory.byteRuns, Interfaces.Memory.layoutAt, physical,
-        allocated, bound, entry, boundFrame, blocks, slot, root, value, written, range, candidate,
+        allocated, bound, entry, boundFrame, blocks, cellSlot, cell, cellValue, written, range, candidate,
         Mem.Memory.store, Mem.Memory.access, Mem.Memory.block, Mem.Memory.modify, AList.lookup, AList.update,
-        Mem.candidate, Nat.mod_one, start, encoded] <;> rfl
+        Mem.candidate, Nat.mod_one, start, CellLanguage, cellTy, cellId] <;> rfl
     · change (do
         let bs ← (bound n).bytes.load profile.memoryTarget (range n).ptr 1 1
-        let v ← Hybrid.decode profile.memoryTarget (.int .u8) bs
-        pure (CoreValue.scalar v : Language.operands.Val)) = some value
+        let v ← CellLanguage.decodeOther profile.memoryTarget cellTy bs
+        pure (CoreValue.other v : CellLanguage.operands.Val)) = some cellValue
       rw [loaded]
       rfl
     · exact fun _ => ⟨0, [.init 42 none], .head _, by decide⟩
@@ -208,12 +211,12 @@ private theorem writes_byte (n : Nat) :
 private theorem next_call (n : Nat) (h : n < capacity) (reached : target.finite physical (entry n)) :
     target.finite physical (entry (n+1)) := by
   have bind : target.step physical (allocated n) (bound n) := by
-    with_unfolding_all exact ⟨rfl, ⟨_, rfl, value, allocated n, _, rfl, writes_byte n, rfl⟩, [], rfl⟩
+    with_unfolding_all exact ⟨rfl, ⟨_, rfl, cellValue, allocated n, _, rfl, writes_byte n, rfl⟩, [], rfl⟩
   have call : target.step physical (bound n) (entry (n+1)) := by
     with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
   exact finite_next (finite_next (finite_next reached (begin_at n h)) bind) call
 
-private theorem full : physical.BeginExhausted (entry capacity) ⟨0⟩ := by
+private theorem full : physical.BeginExhausted (language := CellLanguage) (entry capacity) ⟨0⟩ := by
   constructor
   · with_unfolding_all
       refine ⟨{allocated capacity with instruction := 0}, nofun, .inr ⟨rfl, ⟨1, 1, .nil⟩, rfl, .inr
@@ -242,16 +245,16 @@ private theorem full : physical.BeginExhausted (entry capacity) ⟨0⟩ := by
       · contradiction
 
 /-- Each call retains its initialized byte. For this legal allocation schedule
-the next entry reaches a typed terminal after every usable u8 address is occupied. -/
-theorem recursive_exhaustion : recurMIR.logicalView.HandoffWF ∧ ProgramSafe source recurMIR ∧
-    ∃ m, lowerGraph (language := Language) recurMIR = .ok m ∧ target.observes m .resourceExhausted := by
+the next entry reaches a typed terminal after every usable byte address is occupied. -/
+theorem recursive_exhaustion : recurMIR.logicalView.HandoffWF (language := CellLanguage) ∧ ProgramSafe source recurMIR ∧
+    ∃ m, lowerGraph (language := CellLanguage) recurMIR = .ok m ∧ target.observes m .resourceExhausted := by
   have reach (n : Nat) (le : n ≤ capacity) : target.finite physical (entry n) := by
     induction n with
     | zero => exact ⟨_, by with_unfolding_all rfl, .nil _⟩
     | succ n ih => exact next_call n (by omega) (ih (by omega))
   let function := physical.functions[0]
   let first := function.2.2.blocks[0]'(by with_unfolding_all decide)
-  have progress := begin_progress (memory := physical) (q := entry capacity) (block := first)
+  have progress := begin_progress (language := CellLanguage) (memory := physical) (q := entry capacity) (block := first)
     (root := ⟨0⟩) rfl (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     full.valid
   rcases progress with ⟨s, began, _⟩ | ⟨stop, outcome⟩
@@ -265,6 +268,10 @@ and suspends waiting for its virtual call destination `regRet` while keeping its
 materialized byte live on the heap. After `capacity` suspended callers occupy
 every usable 1-byte address, the next `beginLifetime` exhausts atomically in both
 `SSA.Execution` and `BIR.Execution`, retaining all `capacity` suspended callers. -/
+
+private def root : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+private def slot : MemoryPlace _ u8Ty := ⟨root.logical, .materialized⟩
+private def value : Language.operands.Val := .scalar (.int .u8 42)
 
 private abbrev ssaProfile : Profile := ⟨.lcb, .x86_64Linux, 1, 4096⟩
 private abbrev SSAState := MemoryRegisters Language ssaProfile
@@ -905,7 +912,7 @@ private def branchMemory (full : Bool) : M :=
 with no normal successor, available memory completes normally with no exhausted step,
 and `BranchAt.progress` covers both uniformly. -/
 theorem branch_transfer_control (full : Bool) :
-    (branchMemory full).HandoffWF ∧
+    (branchMemory full).HandoffWF (language := Language full) ∧
     (exec full).finite (branchMemory full) (afterBacking full) ∧
     (∃ next, (exec full).step (branchMemory full) (afterBacking full) next) ∧
     (if full then
@@ -916,7 +923,7 @@ theorem branch_transfer_control (full : Bool) :
       ((∃ next, (exec full).step (branchMemory full) (afterBacking full) next ∧ next.resourceExhausted = false) ∧
        ¬ ((exec full).step (branchMemory full) (afterBacking full) {(afterBacking full) with resourceExhausted := true} ∧
           (exec full).result (branchMemory full) {(afterBacking full) with resourceExhausted := true} .resourceExhausted))) := by
-  have wf : (branchMemory full).HandoffWF :=
+  have wf : (branchMemory full).HandoffWF (language := Language full) :=
     (checkHandoff_iff _).mp (by cases full <;> with_unfolding_all decide)
   have reached : (exec full).finite (branchMemory full) (afterBacking full) :=
     ⟨baseStart full, by cases full <;> with_unfolding_all rfl,
@@ -973,7 +980,7 @@ private def callMemory (full : Bool) : M :=
 materialized `u8` parameter exhausts atomically when full, completes normally
 when space fits, and satisfies `CallAt.progress` in both regimes. -/
 theorem call_transfer_control (full : Bool) :
-    (callMemory full).HandoffWF ∧
+    (callMemory full).HandoffWF (language := Language full) ∧
     (exec full).finite (callMemory full) (afterBacking full) ∧
     (∃ next, (exec full).step (callMemory full) (afterBacking full) next) ∧
     (if full then
@@ -984,7 +991,7 @@ theorem call_transfer_control (full : Bool) :
       ((∃ next, (exec full).step (callMemory full) (afterBacking full) next ∧ next.resourceExhausted = false) ∧
        ¬ ((exec full).step (callMemory full) (afterBacking full) {(afterBacking full) with resourceExhausted := true} ∧
           (exec full).result (callMemory full) {(afterBacking full) with resourceExhausted := true} .resourceExhausted))) := by
-  have wf : (callMemory full).HandoffWF :=
+  have wf : (callMemory full).HandoffWF (language := Language full) :=
     (checkHandoff_iff _).mp (by cases full <;> with_unfolding_all decide)
   have reached : (exec full).finite (callMemory full) (afterBacking full) :=
     ⟨baseStart full, by cases full <;> with_unfolding_all rfl,
@@ -1071,7 +1078,7 @@ private def retEnded (full : Bool) : State full :=
   normally after `EndLocals` releases that byte and `ReturnAt.exhausted_iff` rules
   out exhaustion. -/
 theorem return_transfer_control (full : Bool) :
-    (retMemory full).HandoffWF ∧
+    (retMemory full).HandoffWF (language := Language full) ∧
     (exec full).finite (retMemory full) (retState full) ∧
     (∃ next, (exec full).step (retMemory full) (retState full) next) ∧
     (if full then
@@ -1083,7 +1090,7 @@ theorem return_transfer_control (full : Bool) :
        (∃ next, (exec full).step (retMemory full) (retState full) next ∧ next.resourceExhausted = false) ∧
        ¬ ((exec full).step (retMemory full) (retState full) {(retState full) with resourceExhausted := true} ∧
           (exec full).result (retMemory full) {(retState full) with resourceExhausted := true} .resourceExhausted))) := by
-  have wf : (retMemory full).HandoffWF :=
+  have wf : (retMemory full).HandoffWF (language := Language full) :=
     (checkHandoff_iff _).mp (by cases full <;> with_unfolding_all decide)
   have step1 : (exec full).step (retMemory full) (baseStart full) (afterBacking full) :=
     open_backing_step (by cases full <;> with_unfolding_all rfl) rfl
@@ -1188,7 +1195,7 @@ private def destrState (full : Bool) : State full :=
 aggregate into an unopened materialized `u8` local exhausts atomically when full,
 completes normally when space fits, and satisfies `DestructureAt.progress` in both regimes. -/
 theorem destructure_transfer_control (full : Bool) :
-    (destrMemory full).HandoffWF ∧
+    (destrMemory full).HandoffWF (language := Language full) ∧
     (exec full).finite (destrMemory full) (destrState full) ∧
     (∃ next, (exec full).step (destrMemory full) (destrState full) next) ∧
     (if full then
@@ -1199,7 +1206,7 @@ theorem destructure_transfer_control (full : Bool) :
       ((∃ next, (exec full).step (destrMemory full) (destrState full) next ∧ next.resourceExhausted = false) ∧
        ¬ ((exec full).step (destrMemory full) (destrState full) {(destrState full) with resourceExhausted := true} ∧
           (exec full).result (destrMemory full) {(destrState full) with resourceExhausted := true} .resourceExhausted))) := by
-  have wf : (destrMemory full).HandoffWF :=
+  have wf : (destrMemory full).HandoffWF (language := Language full) :=
     (checkHandoff_iff _).mp (by cases full <;> with_unfolding_all decide)
   have step1 : (exec full).step (destrMemory full) (baseStart full) (afterBacking full) :=
     open_backing_step (by cases full <;> with_unfolding_all rfl) rfl

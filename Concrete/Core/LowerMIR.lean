@@ -928,6 +928,23 @@ private theorem instMatchesRow_shift {slice : Slice} {p : StraightProgram}
   · simpa [Nat.add_assoc, Nat.add_comm 1 k] using hop
   · simpa [Nat.add_assoc, Nat.add_comm 1 k] using hinst
 
+private def SignedInstruction {slice : Slice} (decls : Declarations)
+    (inst : MIRInst (sliceLoweringLanguage slice)) : Prop :=
+  ∀ profile : Profile, (MIR.logicalInstruction (language := sliceLanguage slice) inst).opSignatureOk
+    (language := sliceLanguage slice) decls profile.memoryTarget = true
+
+private theorem emptyNominal_layout {slice : Slice} (profile : Profile) {decls : Declarations}
+    {name : ConcreteSpec.Name} (empty : decls.emptyLinear (nominalId name) = true) :
+    (sliceLanguage slice).layout decls profile.memoryTarget (nominalTy name) = some (.scalar 0 1) := by
+  have target : profile.memoryTarget = linuxX8664 := by
+    cases profile with | mk _ backend _ _ => cases backend <;> rfl
+  rw [target]
+  unfold sliceLanguage
+  dsimp only
+  split
+  · decide
+  · contradiction
+
 /-- Complete static specification of `lowerBindings` on a well-typed straight-line body. -/
 private structure LowerBindingsSpec {slice : Slice} (p : StraightProgram)
     (discharges : Discharges (sliceLanguage slice)) (Γ : Ctx) (pos : Nat)
@@ -942,6 +959,7 @@ private structure LowerBindingsSpec {slice : Slice} (p : StraightProgram)
   originsMatch : PreservesOrigins (List.map Prod.snd origins) (res.insts.map LocatedOp.origin ++ res.boundary)
   instSiteGe : ∀ inst ∈ res.insts, pos ≤ inst.origin.operation.id
   instSitesNodup : (res.insts.map (fun inst => inst.origin.operation)).Nodup
+  signed : ∀ inst ∈ res.insts, SignedInstruction p.decls inst.instruction
   instMatches : ∀ inst ∈ res.insts, InstMatchesRow p discharges pos rows origins inst
   addComplete : ∀ k < rows.length, ∀ row l r,
     rows[k]? = some row →
@@ -975,6 +993,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
         originsMatch := ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         instSiteGe := fun _ h => nomatch h
         instSitesNodup := .nil
+        signed := fun _ h => nomatch h
         instMatches := fun _ h => nomatch h
         addComplete := fun _ hk => nomatch hk }⟩
     | cons _ _ => cases hlen
@@ -1004,6 +1023,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
         obtain ⟨tail, htailOk, htailSpec⟩ := ih hrestBounds hctx' htailBody hlen' hsites'
         have finishOneLocal : ∀ (dst : PlaceId) (ty : EarlyTy)
             (inst : MIRInst (sliceLoweringLanguage slice))
+            (hsigned : SignedInstruction p.decls inst)
             (hhead : lowerBinding discharges p.freshBase pos orig0 row.statement =
               .ok ⟨[(dst, ty)], [⟨orig0, inst⟩], []⟩)
             (hdstInfo : (dst.id < p.freshBase ∧ AList.lookup Γ ⟨dst.id⟩ = none ∧
@@ -1016,10 +1036,10 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
                 (.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos⟩] []),
             ∃ res, lowerBindings discharges p.freshBase (row :: rest) ((⟨pos⟩, orig0) :: restOrigins) pos = .ok res ∧
               LowerBindingsSpec p discharges Γ pos (row :: rest) ((⟨pos⟩, orig0) :: restOrigins) res := by
-          intro dst ty inst hhead hdstInfo htyInfo hmatch0 hadd0
+          intro dst ty inst hsigned hhead hdstInfo htyInfo hmatch0 hadd0
           refine ⟨⟨(dst, ty) :: tail.locals, ⟨orig0, inst⟩ :: tail.insts, tail.boundary⟩, ?_, ?_⟩
           · simp [lowerBindings, hhead, htailOk, Bind.bind, Except.bind, Pure.pure, Except.pure]
-          · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+          · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
             · rw [List.map_cons, List.nodup_cons]
               refine ⟨?_, htailSpec.localsNodup⟩
               intro hm
@@ -1068,6 +1088,10 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
               rw [hi'Eq, hop0] at hge
               dsimp only at hge; omega
             · intro i hi
+              rcases List.mem_cons.mp hi with rfl | member
+              · exact hsigned
+              · exact htailSpec.signed _ member
+            · intro i hi
               rcases List.mem_cons.mp hi with rfl | hti
               · exact hmatch0
               · exact instMatchesRow_shift (htailSpec.instMatches i hti)
@@ -1097,7 +1121,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
           cases hstmt with
           | let_ _ _ _ _ =>
             exact finishOneLocal ⟨x.id⟩ byteTy (.bind (ty := byteTy) ⟨⟨x.id⟩, []⟩ (lowerAtom a))
-              (by simp [lowerBinding, hst])
+              (fun _ => rfl) (by simp [lowerBinding, hst])
               (.inl ⟨hxlt, hfresh, by cases x; simp [AList.lookup]⟩) (.inl rfl)
               ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0, trivial⟩
               (fun _ _ hex => by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1109,7 +1133,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
             exact finishOneLocal ⟨x.id⟩ byteTy
               (.op (opcode := .arithmetic (.plain .add)) (ty := byteTy) ⟨⟨x.id⟩, []⟩ ()
                 (.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos⟩] [])
-              (by simp [lowerBinding, hst])
+              (fun _ => rfl) (by simp [lowerBinding, hst])
               (.inl ⟨hxlt, hfresh, by cases x; simp [AList.lookup]⟩) (.inl rfl)
               ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0,
                 rfl, .inl ⟨l, r, by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1129,14 +1153,14 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
             cases hstmt with
             | let_ _ _ _ _ =>
               exact finishOneLocal ⟨x.id⟩ byteTy (.bind (ty := byteTy) ⟨⟨x.id⟩, []⟩ (lowerAtom a))
-                (by simp [lowerBinding, hst])
+                (fun _ => rfl) (by simp [lowerBinding, hst])
                 (.inl ⟨hxlt, hfresh, by cases x; simp [AList.lookup]⟩) (.inl rfl)
                 ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0, trivial⟩
                 (fun _ _ hex => by simp [StraightBinding.expression, StraightBinding.rhs, hst,
                   StraightExpr.integrated, earlyExpression] at hex)
           | wild =>
             exact finishOneLocal ⟨p.freshBase + pos⟩ byteTy (.bind (ty := byteTy) ⟨⟨p.freshBase + pos⟩, []⟩ (lowerAtom a))
-              (by simp [lowerBinding, hst])
+              (fun _ => rfl) (by simp [lowerBinding, hst])
               (.inr ⟨rfl, rfl⟩) (.inl rfl)
               ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0, trivial⟩
               (fun _ _ hex => by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1151,7 +1175,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
               exact finishOneLocal ⟨x.id⟩ byteTy
                 (.op (opcode := .arithmetic (.plain .add)) (ty := byteTy) ⟨⟨x.id⟩, []⟩ ()
                   (.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos⟩] [])
-                (by simp [lowerBinding, hst])
+                (fun _ => rfl) (by simp [lowerBinding, hst])
                 (.inl ⟨hxlt, hfresh, by cases x; simp [AList.lookup]⟩) (.inl rfl)
                 ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0,
                   rfl, .inl ⟨l, r, by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1167,7 +1191,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
             exact finishOneLocal ⟨p.freshBase + pos⟩ byteTy
               (.op (opcode := .arithmetic (.plain .add)) (ty := byteTy) ⟨⟨p.freshBase + pos⟩, []⟩ ()
                 (.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [addCheck discharges ⟨pos⟩] [])
-              (by simp [lowerBinding, hst])
+              (fun _ => rfl) (by simp [lowerBinding, hst])
               (.inr ⟨rfl, rfl⟩) (.inl rfl)
               ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0,
                 rfl, .inl ⟨l, r, by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1184,7 +1208,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
           cases hstmt with
           | let_ _ _ _ _ =>
             exact finishOneLocal ⟨x.id⟩ (nominalTy name) (.bind (ty := nominalTy name) ⟨⟨x.id⟩, []⟩ (.move ⟨⟨y.id⟩, []⟩))
-              (by simp [lowerBinding, hst])
+              (fun _ => rfl) (by simp [lowerBinding, hst])
               (.inl ⟨hxlt, hfresh, by cases x; simp [AList.lookup]⟩) (.inr ⟨name, rfl, hemp⟩)
               ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0, trivial⟩
               (fun _ _ hex => by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1195,7 +1219,11 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
           | let_ _ _ _ _ =>
             exact finishOneLocal ⟨x.id⟩ (nominalTy name)
               (.op (opcode := .named ⟨"constructEmpty"⟩) (ty := nominalTy name) ⟨⟨x.id⟩, []⟩ () .nil [] [])
-              (by simp [lowerBinding, hst])
+              (fun profile => by
+                change (((sliceLanguage slice).layout p.decls profile.memoryTarget (nominalTy name)).isSome &&
+                  true && true) = true
+                rw [emptyNominal_layout profile hemp]
+                rfl) (by simp [lowerBinding, hst])
               (.inl ⟨hxlt, hfresh, by cases x; simp [AList.lookup]⟩) (.inr ⟨name, rfl, hemp⟩)
               ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0,
                 rfl, .inr ⟨name, by simp [StraightBinding.expression, StraightBinding.rhs, hst,
@@ -1208,7 +1236,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
           refine ⟨⟨tail.locals, ⟨orig0, inst0⟩ :: tail.insts, tail.boundary⟩, ?_, ?_⟩
           · simp [lowerBindings, lowerBinding, hst, htailOk, inst0,
               Bind.bind, Except.bind, Pure.pure, Except.pure]
-          · refine ⟨htailSpec.localsNodup, ?_, htailSpec.localsTypes, ?_, ?_, ?_, ?_, ?_⟩
+          · refine ⟨htailSpec.localsNodup, ?_, htailSpec.localsTypes, ?_, ?_, ?_, ?_, ?_, ?_⟩
             · intro r tr hm
               rcases htailSpec.localsBound r tr hm with ⟨hlt, hnone⟩ | ⟨hge, hty⟩
               · exact .inl ⟨hlt, hmono _ hnone⟩
@@ -1236,6 +1264,10 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
               rw [hi'Eq, hop0] at hge
               dsimp only at hge; omega
             · intro i hi
+              rcases List.mem_cons.mp hi with rfl | member
+              · exact fun _ => rfl
+              · exact htailSpec.signed _ member
+            · intro i hi
               rcases List.mem_cons.mp hi with rfl | hti
               · exact ⟨0, Nat.zero_lt_succ _, row, orig0, rfl, by simp only [List.getElem?_cons_zero, Nat.add_zero], rfl, by rw [Nat.add_zero]; exact hop0, trivial⟩
               · exact instMatchesRow_shift (htailSpec.instMatches i hti)
@@ -1254,7 +1286,7 @@ private theorem lowerBindings_spec {slice : Slice} (p : StraightProgram)
           refine ⟨⟨tail.locals, tail.insts, orig0 :: tail.boundary⟩, ?_, ?_⟩
           · simp [lowerBindings, lowerBinding, hst, htailOk,
               Bind.bind, Except.bind, Pure.pure, Except.pure]
-          · refine ⟨htailSpec.localsNodup, ?_, htailSpec.localsTypes, ?_, ?_, htailSpec.instSitesNodup, ?_, ?_⟩
+          · refine ⟨htailSpec.localsNodup, ?_, htailSpec.localsTypes, ?_, ?_, htailSpec.instSitesNodup, htailSpec.signed, ?_, ?_⟩
             · intro r tr hm
               rcases htailSpec.localsBound r tr hm with ⟨hlt, hnone⟩ | ⟨hge, hty⟩
               · exact .inl ⟨hlt, hmono _ hnone⟩
@@ -1461,8 +1493,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
       rfl
   constructor
   · -- logicalView.HandoffWF
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-    · -- TablesWF
+    have tables : (mir.logicalView (language := sliceLanguage slice)).TablesWF := by
       subst hmirEq
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
       · simp [MIR.logicalView, AList.map]
@@ -1530,6 +1561,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
             | op _ _ _ _ _ => with_unfolding_all trivial
             | endLifetime _ => with_unfolding_all trivial
             | destructure _ _ => with_unfolding_all trivial
+    refine ⟨tables, ?_, ?_, ?_, ?_, ?_, mir.logicalView_layoutsMatch tables, ?_⟩
     · -- entry ∈ functions keys
       subst hmirEq; simp [MIR.logicalView, AList.map]
     · -- origins bind in project
@@ -1553,6 +1585,13 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
       have hmutEq : (mir.logicalView (language := sliceLanguage slice)).mutableLocals = [] := by
         subst hmirEq; rfl
       rw [hmutEq]; exact ⟨.nil, fun _ _ hm => nomatch hm⟩
+    · subst hmirEq
+      intro fn hf b hb op hop
+      cases List.mem_singleton.mp hf
+      simp only [Array.toList_map, List.map_cons, List.map_nil, List.mem_singleton] at hb
+      subst hb
+      obtain ⟨inst, member, rfl⟩ := List.mem_map.mp hop
+      exact hspec.signed inst member profile
   · -- Materializable
     intro fn locals graph hfnMem place ty hlocMem hneed
     have hfnEq : mir.functions = [(earlyEntry, (body.locals, { entry := ⟨0⟩, blocks := #[{
@@ -1574,18 +1613,8 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
     rcases hneed with hnonScalar | hesc
     · rcases hspec.localsTypes place ty hlocMem with rfl | ⟨name, rfl, hemp⟩
       · simp [sliceLanguage, byteTy] at hnonScalar
-      · have htarget : profile.memoryTarget = linuxX8664 := by
-          cases profile with | mk _ bt _ _ => cases bt <;> rfl
-        have hlay : (sliceLanguage slice).layout mir.declarations profile.memoryTarget (nominalTy name) =
-            some (.scalar 0 1) := by
-          rw [hmirDecls, htarget]
-          unfold sliceLanguage
-          dsimp only
-          have hprofEq : linuxX8664 = (Slice0Layout.linuxX8664Profile.withByteOrder linuxX8664.byteOrder).target := by
-            decide
-          split
-          · decide
-          · contradiction
+      · have hlay := emptyNominal_layout (slice := slice) profile hemp
+        rw [← hmirDecls] at hlay
         exact ⟨.scalar 0 1, hlay, sliceLanguage_layout_wf slice mir.declarations profile.memoryTarget
           (nominalTy name) (.scalar 0 1) hlay⟩
     · exact False.elim (hnoEsc hesc)

@@ -1,3 +1,4 @@
+import Concrete.Memory
 import Concrete.Backend.ValidateEmit
 
 /-!
@@ -464,7 +465,8 @@ private theorem bir_wf_single_simple {profile : Profile}
         [], sites, [], []⟩ : BIR s0Low profile) := by
   refine ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp hReg, hTraps, hSlots, hOrig, hSitesBind, ?_⟩
   refine ⟨⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩,
-    List.mem_singleton_self _, hMemOrig, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_⟩
+    List.mem_singleton_self _, hMemOrig, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_, ?_,
+    BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
   · intro fn cls hm
     have hEq := List.mem_singleton.mp hm
     cases congrArg Prod.fst hEq
@@ -546,6 +548,16 @@ private theorem bir_wf_single_simple {profile : Profile}
         | op _ _ _ _ | addWithOverflow _ _ _ _ _ | load _ _ | destructure _ _
         | store _ _ | beginLifetime _ | endLifetime _ => trivial
   · exact mutableLocalsWF_single mainFn _ _
+  · refine ⟨?_, nofun⟩
+    intro fn locals g hf root ty hr
+    cases List.mem_singleton.mp hf
+    refine ⟨_, by with_unfolding_all rfl, Or.inl ?_⟩
+    have virtualLookup (xs : LocalTypes s0Lang.operands.Ty) (member : (root, ty) ∈ xs) :
+        AList.lookup (xs.map fun _ => StorageClass.virtual) root = some .virtual := by
+      obtain ⟨v, hv⟩ := AList.lookup_isSome_of_mem member
+      rw [AList.lookup_map, hv]
+      rfl
+    exact virtualLookup _ hr
 
 private theorem returnBIR_wf (value : UInt8) (profile : Profile)
     (hReg : (returnBIR value profile).checkRegisterFormation (language := s0Lang) = true) :
@@ -753,7 +765,8 @@ private theorem unreachableHelperBIR_wf (profile : Profile)
       rcases h with rfl | rfl <;> exact span0_binds),
     (by intro s hs; cases hs), ?_⟩
   refine ⟨⟨hNdFns, hNdFns, hNdFns, .nil, ?_, nofun, ?_⟩,
-    List.mem_cons_self, ?_, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_⟩
+    List.mem_cons_self, ?_, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_, ?_,
+    BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
   · intro fn cls hm
     have hm' : (fn, cls) ∈ [(mainFn, []), (helperFn, [(⟨0⟩, StorageClass.virtual)])] := by
       with_unfolding_all exact hm
@@ -799,6 +812,8 @@ private theorem unreachableHelperBIR_wf (profile : Profile)
     exact ⟨_, _, List.mem_cons_of_mem _ List.mem_cons_self, fun r hr => by
       cases List.mem_singleton.mp hr
       exact ⟨u8Ty, List.mem_singleton_self _⟩⟩
+
+  · exact (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl)
 
 /-! ### Explicit emitted LCB bodies for fast constructive execution proofs -/
 

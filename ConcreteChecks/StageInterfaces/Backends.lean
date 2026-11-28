@@ -1,3 +1,4 @@
+import Concrete.Memory
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.Refinement
 
@@ -243,7 +244,9 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
     refine ⟨?_, ?_, (by decide : 0 ≤ 2), by with_unfolding_all exact nofun, nofun,
       ⟨birReturnTables project macLLVM, List.mem_singleton_self _,
         by with_unfolding_all exact nofun, nofun,
-        ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩⟩⟩
+        ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
+        (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+        (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩⟩
     · exact (BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
         (by with_unfolding_all rfl)
     · intro fn member block included slot trap

@@ -1325,8 +1325,8 @@ private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF : (src.logicalView (language := language)).HandoffWF) :
-    (dst.logicalView (language := language)).HandoffWF := by
+    (hWF : (src.logicalView (language := language)).HandoffWF (language := language)) :
+    (dst.logicalView (language := language)).HandoffWF (language := language) := by
   have hInv : List.map (fun e => (e.1, e.2.1)) dst.functions =
       List.map (fun e => (e.1, e.2.1)) src.functions := h.inventories_eq
   have hFnKeys : List.map Prod.fst (dst.logicalView (language := language)).functions =
@@ -1345,11 +1345,12 @@ private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
     have hc := congrArg (List.map fun p : FnId × LocalTypes language.operands.Ty =>
       (p.1, List.map (fun e => (e.1, StorageClass.virtual)) p.2)) hInv
     simpa only [List.map_map, Function.comp_def] using hc
-  refine ⟨⟨hFnKeys ▸ hWF.1.1, by change (List.map Prod.fst dst.signatures).Nodup; rw [h.signatures]; exact hWF.1.2.1,
-    hStorKeys ▸ hWF.1.2.2.1, hWF.1.2.2.2.1, hStorEq ▸ hWF.1.2.2.2.2.1, hWF.1.2.2.2.2.2.1, ?_⟩,
-    by change dst.entry ∈ List.map Prod.fst (dst.logicalView (language := language)).functions; rw [h.entry, hFnKeys]; exact hWF.2.1,
-    ?_, hWF.2.2.2.1, by change DeclarationsWF dst.declarations; rw [h.declarations]; exact hWF.2.2.2.2.1, ?_⟩
-  · intro fn locals g2Log hMem2
+  have blockFacts : ∀ fn locals g, (fn, locals, g) ∈ (dst.logicalView (language := language)).functions →
+      ((List.map Prod.fst locals).Nodup ∧ g.WF Terminator.successors Sigma.fst Sigma.fst ∧
+        dst.logicalView.SignatureMatches fn g) ∧
+      ∀ b ∈ g.blocks.toList, ∀ op ∈ b.body,
+        op.instruction.opSignatureOk (language := language) dst.declarations profile.memoryTarget = true := by
+    intro fn locals g2Log hMem2
     rw [toLogicalGraph_eq_logicalView] at hMem2
     simp only [AList.map, List.mem_map] at hMem2
     obtain ⟨⟨fn', locals', g2⟩, hMemDst, hEq⟩ := hMem2
@@ -1366,59 +1367,77 @@ private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
       refine ⟨src.functions[i], List.getElem_mem hi1, ?_⟩
       rcases he : src.functions[i] with ⟨f1, l1, g1⟩
       rw [he] at hfEq hlEq; exact Prod.ext hfEq.symm (Prod.ext hlEq.symm rfl)
-    obtain ⟨hLocNd, _, hSigSrc⟩ := hWF.1.2.2.2.2.2.2 _ _ _ hMemSrcLog
-    refine ⟨hLocNd, toLogicalGraph_wf.mpr hcov.dstWF, ?_⟩
-    obtain ⟨sig, hSigLu, ⟨eb1, heb1, heb1Id, heb1Params⟩, hBlksSrc⟩ := hSigSrc
-    obtain ⟨eb2, heb2, heb2Id⟩ := hcov.dstWF.2.1
-    obtain ⟨b1ForEb2, hb1ForEb2, hb1Id, hb1Params, _, _, _⟩ := hcov.forward eb2 heb2
-    have heb1Eq : toLogicalBlock b1ForEb2 = eb1 := by
-      have h1 : (toLogicalGraph src.functions[i].2.2).blocks.find? (·.id == src.functions[i].2.2.entry) = some eb1 := by
-        have hf := array_find?_of_mem_nodup (toLogicalGraph_wf.mpr hcov.srcWF).1 heb1
-        rwa [heb1Id] at hf
-      have h2 : (toLogicalGraph src.functions[i].2.2).blocks.find? (·.id == src.functions[i].2.2.entry) = some (toLogicalBlock b1ForEb2) := by
-        have hMemLog : toLogicalBlock b1ForEb2 ∈ (toLogicalGraph src.functions[i].2.2).blocks.toList := by
-          simp only [toLogicalGraph, Array.toList_map, List.mem_map]; exact ⟨b1ForEb2, hb1ForEb2, rfl⟩
-        have hf := array_find?_of_mem_nodup (toLogicalGraph_wf.mpr hcov.srcWF).1 hMemLog
-        have heqId : (toLogicalBlock b1ForEb2).id = src.functions[i].2.2.entry :=
-          hb1Id.trans ((congrArg (proj src.functions[i].1) heb2Id).trans hcov.entry)
-        rwa [heqId] at hf
-      exact Option.some.inj (h2.symm.trans h1)
-    refine ⟨sig, by change AList.lookup dst.signatures fn' = some sig; rw [h.signatures]; exact hSigLu,
-      ⟨toLogicalBlock eb2, ?_, heb2Id, ?_⟩, ?_⟩
-    · simp only [toLogicalGraph, Array.toList_map, List.mem_map]; exact ⟨eb2, heb2, rfl⟩
-    · have hp : (toLogicalBlock eb2).params.map Sigma.fst = (toLogicalBlock b1ForEb2).params.map Sigma.fst := by
-        simp [toLogicalBlock, hb1Params]
-      rw [hp, heb1Eq]
-      exact heb1Params
-    · intro blk2 hblk2
-      simp only [toLogicalGraph, Array.toList_map, List.mem_map] at hblk2
-      obtain ⟨b2, hb2, rfl⟩ := hblk2
-      obtain ⟨b1, hb1, _, _, hbd, _, hend⟩ := hcov.forward b2 hb2
-      have hb1Log : toLogicalBlock b1 ∈ (toLogicalGraph src.functions[i].2.2).blocks.toList := by
-        simp only [toLogicalGraph, Array.toList_map, List.mem_map]; exact ⟨b1, hb1, rfl⟩
-      obtain ⟨hTerm1, hCalls1⟩ := hBlksSrc (toLogicalBlock b1) hb1Log
-      constructor
-      · dsimp only [toLogicalBlock] at hTerm1 ⊢
-        cases hb2End : b2.ending with
-        | jump _ => simp [toLogicalTerm]
-        | branch _ _ _ => simp [toLogicalTerm]
-        | ret _ =>
-          rw [hb2End] at hend
-          simp only [mapTermTarget] at hend
-          rw [hend] at hTerm1
-          simpa [toLogicalTerm] using hTerm1
-        | trap _ _ => simp [toLogicalTerm]
-        | invalid =>
-          rw [hb2End] at hend
-          simp only [mapTermTarget] at hend
-          rw [hend] at hTerm1
-          exact hTerm1
-      · intro op hop
-        have hBodyEq : (toLogicalBlock b2).body = (toLogicalBlock b1).body := by
-          simp [toLogicalBlock, hbd]
-        rw [hBodyEq] at hop
-        have hc := hCalls1 op hop
-        simpa [MIR.logicalView, h.signatures] using hc
+    constructor
+    · obtain ⟨hLocNd, _, hSigSrc⟩ := hWF.1.2.2.2.2.2.2 _ _ _ hMemSrcLog
+      refine ⟨hLocNd, toLogicalGraph_wf.mpr hcov.dstWF, ?_⟩
+      obtain ⟨sig, hSigLu, ⟨eb1, heb1, heb1Id, heb1Params⟩, hBlksSrc⟩ := hSigSrc
+      obtain ⟨eb2, heb2, heb2Id⟩ := hcov.dstWF.2.1
+      obtain ⟨b1ForEb2, hb1ForEb2, hb1Id, hb1Params, _, _, _⟩ := hcov.forward eb2 heb2
+      have heb1Eq : toLogicalBlock b1ForEb2 = eb1 := by
+        have h1 : (toLogicalGraph src.functions[i].2.2).blocks.find? (·.id == src.functions[i].2.2.entry) = some eb1 := by
+          have hf := array_find?_of_mem_nodup (toLogicalGraph_wf.mpr hcov.srcWF).1 heb1
+          rwa [heb1Id] at hf
+        have h2 : (toLogicalGraph src.functions[i].2.2).blocks.find? (·.id == src.functions[i].2.2.entry) = some (toLogicalBlock b1ForEb2) := by
+          have hMemLog : toLogicalBlock b1ForEb2 ∈ (toLogicalGraph src.functions[i].2.2).blocks.toList := by
+            simp only [toLogicalGraph, Array.toList_map, List.mem_map]; exact ⟨b1ForEb2, hb1ForEb2, rfl⟩
+          have hf := array_find?_of_mem_nodup (toLogicalGraph_wf.mpr hcov.srcWF).1 hMemLog
+          have heqId : (toLogicalBlock b1ForEb2).id = src.functions[i].2.2.entry :=
+            hb1Id.trans ((congrArg (proj src.functions[i].1) heb2Id).trans hcov.entry)
+          rwa [heqId] at hf
+        exact Option.some.inj (h2.symm.trans h1)
+      refine ⟨sig, by change AList.lookup dst.signatures fn' = some sig; rw [h.signatures]; exact hSigLu,
+        ⟨toLogicalBlock eb2, ?_, heb2Id, ?_⟩, ?_⟩
+      · simp only [toLogicalGraph, Array.toList_map, List.mem_map]; exact ⟨eb2, heb2, rfl⟩
+      · have hp : (toLogicalBlock eb2).params.map Sigma.fst = (toLogicalBlock b1ForEb2).params.map Sigma.fst := by
+          simp [toLogicalBlock, hb1Params]
+        rw [hp, heb1Eq]
+        exact heb1Params
+      · intro blk2 hblk2
+        simp only [toLogicalGraph, Array.toList_map, List.mem_map] at hblk2
+        obtain ⟨b2, hb2, rfl⟩ := hblk2
+        obtain ⟨b1, hb1, _, _, hbd, _, hend⟩ := hcov.forward b2 hb2
+        have hb1Log : toLogicalBlock b1 ∈ (toLogicalGraph src.functions[i].2.2).blocks.toList := by
+          simp only [toLogicalGraph, Array.toList_map, List.mem_map]; exact ⟨b1, hb1, rfl⟩
+        obtain ⟨hTerm1, hCalls1⟩ := hBlksSrc (toLogicalBlock b1) hb1Log
+        constructor
+        · dsimp only [toLogicalBlock] at hTerm1 ⊢
+          cases hb2End : b2.ending with
+          | jump _ => simp [toLogicalTerm]
+          | branch _ _ _ => simp [toLogicalTerm]
+          | ret _ =>
+            rw [hb2End] at hend
+            simp only [mapTermTarget] at hend
+            rw [hend] at hTerm1
+            simpa [toLogicalTerm] using hTerm1
+          | trap _ _ => simp [toLogicalTerm]
+          | invalid =>
+            rw [hb2End] at hend
+            simp only [mapTermTarget] at hend
+            rw [hend] at hTerm1
+            exact hTerm1
+        · intro op hop
+          have hBodyEq : (toLogicalBlock b2).body = (toLogicalBlock b1).body := by
+            simp [toLogicalBlock, hbd]
+          rw [hBodyEq] at hop
+          have hc := hCalls1 op hop
+          simpa [MIR.logicalView, h.signatures] using hc
+    · intro blk hblk op hop
+      obtain ⟨b2, hb2, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hblk)
+      obtain ⟨b1, hb1, _, _, body, _, _⟩ := hcov.forward b2 hb2
+      have srcBlock : toLogicalBlock b1 ∈ (toLogicalGraph src.functions[i].2.2).blocks.toList := by
+        simp only [toLogicalGraph, Array.toList_map, List.mem_map]
+        exact ⟨b1, hb1, rfl⟩
+      have same : (toLogicalBlock b2).body = (toLogicalBlock b1).body := by simp [toLogicalBlock, body]
+      rw [same] at hop
+      rw [h.declarations]
+      exact hWF.opSignaturesWF _ hMemSrcLog _ srcBlock _ hop
+  have tables : (dst.logicalView (language := language)).TablesWF :=
+    ⟨hFnKeys ▸ hWF.1.1, by change (List.map Prod.fst dst.signatures).Nodup; rw [h.signatures]; exact hWF.1.2.1,
+    hStorKeys ▸ hWF.1.2.2.1, hWF.1.2.2.2.1, hStorEq ▸ hWF.1.2.2.2.2.1, hWF.1.2.2.2.2.2.1, fun f ls g hf => (blockFacts f ls g hf).1⟩
+  refine ⟨tables,
+    by change dst.entry ∈ List.map Prod.fst (dst.logicalView (language := language)).functions; rw [h.entry, hFnKeys]; exact hWF.2.1,
+    ?_, hWF.2.2.2.1, by change DeclarationsWF dst.declarations; rw [h.declarations]; exact hWF.2.2.2.2.1, ?_, dst.logicalView_layoutsMatch tables,
+    fun (f, ls, g) hf => (blockFacts f ls g hf).2⟩
   · intro o ho
     rw [logicalView_origins, h.origins_iff, ← logicalView_origins] at ho
     have hProj : (dst.logicalView (language := language)).project =
@@ -2681,7 +2700,7 @@ private theorem MIRCovering.entryState_project {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF) :
+    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language)) :
     projectState proj (entryStateOf (dst.logicalView (language := language))) =
       entryStateOf (src.logicalView (language := language)) ∧
     ValidBlocks dst (entryStateOf (dst.logicalView (language := language))) := by
@@ -3845,7 +3864,7 @@ private theorem MIRCovering.validBlocks_of_finite {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF)
+    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
     {s2 : MemoryRegisters language profile}
     (hf : (Interfaces.MIR.Execution (language := language)).finite dst s2) :
     ValidBlocks dst s2 := by
@@ -3861,7 +3880,7 @@ private theorem MIRCovering.finite_project {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF)
+    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
     {s2 : MemoryRegisters language profile}
     (hf : (Interfaces.MIR.Execution (language := language)).finite dst s2) :
     (Interfaces.MIR.Execution (language := language)).finite src (projectState proj s2) := by
@@ -3887,7 +3906,7 @@ private theorem MIRCovering.safe_preserved {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF)
+    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
     (hSafe1 : ProgramSafe (Interfaces.MIR.Execution (language := language)) src) :
     ProgramSafe (Interfaces.MIR.Execution (language := language)) dst := by
   intro s2 hStuck2
@@ -4016,9 +4035,9 @@ private theorem MIRCovering.compose_handoff {language : CoreLanguage}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     {memory : Interfaces.Memory lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF)
+    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
     (ok : lowerGraph (language := language) dst = .ok memory) :
-    memory.HandoffWF ∧ RetainsTypedRoots src memory ∧ memory.mutableLocals = src.mutableLocals := by
+    memory.HandoffWF (language := language) ∧ RetainsTypedRoots src memory ∧ memory.mutableLocals = src.mutableLocals := by
   have hWF2 := h.logicalView_handoffWF hWF1
   have hGH := lowerGraph_handoff ok hWF2
   exact ⟨hGH.handoff, h.retainsTypedRoots_of_dst hGH.retainedRoots,
@@ -4032,7 +4051,7 @@ private theorem MIRCovering.compose_lowersMemory {slice : Slice} {profile : Prof
     {src dst : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := sliceLanguage slice)).HandoffWF)
+    (hWF1 : (src.logicalView (language := sliceLanguage slice)).HandoffWF (language := sliceLanguage slice))
     (ok : lowerGraph (language := sliceLanguage slice) dst = .ok memory) :
     LowersMemory (language := sliceLanguage slice) src memory := by
   have hWF2 := h.logicalView_handoffWF hWF1
@@ -4186,7 +4205,7 @@ theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (hWF : mir.HandoffWF (language := sliceLanguage slice))
     (ok : lowerMemory mir = .ok memory) :
-    memory.HandoffWF ∧ RetainsTypedRoots mir memory ∧ memory.mutableLocals = mir.mutableLocals := by
+    memory.HandoffWF (language := sliceLanguage slice) ∧ RetainsTypedRoots mir memory ∧ memory.mutableLocals = mir.mutableLocals := by
   unfold lowerMemory at ok
   cases hFast : lowerGraph (language := sliceLanguage slice) mir with
   | ok mFast =>

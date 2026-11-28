@@ -478,47 +478,56 @@ def MutableLocalsWF {Ty G : Type} (functions : AList FnId (LocalTypes Ty × G))
     ∃ locals graph, (fn, locals, graph) ∈ functions ∧
       ∀ root ∈ roots, ∃ ty, (root, ty) ∈ locals
 
-def Memory.HandoffWF {Ty : Type} {lowering : LoweringLanguage Ty}
-    (memory : Memory lowering profile) : Prop :=
+def Memory.HandoffWF
+    (memory : Memory lang profile) : Prop :=
   memory.TablesWF ∧ memory.entry ∈ List.map Prod.fst memory.functions ∧
   (∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span) ∧
   memory.LayoutsWF ∧
   DeclarationsWF memory.declarations ∧
-  MutableLocalsWF memory.functions memory.mutableLocals
+  MutableLocalsWF memory.functions memory.mutableLocals ∧
+  LayoutsMatch language.layout memory ∧ memory.OpSignaturesWF (language := language)
 
-theorem Memory.HandoffWF.tablesWF {Ty : Type} {lowering : LoweringLanguage Ty}
-    {memory : Memory lowering profile} (h : memory.HandoffWF) : memory.TablesWF :=
+theorem Memory.HandoffWF.tablesWF
+    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.TablesWF :=
   h.1
 
-theorem Memory.HandoffWF.entry_mem {Ty : Type} {lowering : LoweringLanguage Ty}
-    {memory : Memory lowering profile} (h : memory.HandoffWF) :
+theorem Memory.HandoffWF.entry_mem
+    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     memory.entry ∈ List.map Prod.fst memory.functions :=
   h.2.1
 
-theorem Memory.HandoffWF.origins_bind {Ty : Type} {lowering : LoweringLanguage Ty}
-    {memory : Memory lowering profile} (h : memory.HandoffWF) :
+theorem Memory.HandoffWF.origins_bind
+    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span :=
   h.2.2.1
 
-theorem Memory.HandoffWF.layoutsWF {Ty : Type} {lowering : LoweringLanguage Ty}
-    {memory : Memory lowering profile} (h : memory.HandoffWF) : memory.LayoutsWF :=
+theorem Memory.HandoffWF.layoutsWF
+    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.LayoutsWF :=
   h.2.2.2.1
 
-theorem Memory.HandoffWF.declarationsWF {Ty : Type} {lowering : LoweringLanguage Ty}
-    {memory : Memory lowering profile} (h : memory.HandoffWF) :
+theorem Memory.HandoffWF.declarationsWF
+    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     DeclarationsWF memory.declarations :=
   h.2.2.2.2.1
 
-theorem Memory.HandoffWF.mutableLocalsWF {Ty : Type} {lowering : LoweringLanguage Ty}
-    {memory : Memory lowering profile} (h : memory.HandoffWF) :
+theorem Memory.HandoffWF.mutableLocalsWF
+    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     MutableLocalsWF memory.functions memory.mutableLocals :=
-  h.2.2.2.2.2
+  h.2.2.2.2.2.1
+
+theorem Memory.HandoffWF.layoutsMatch {memory : Memory lang profile}
+    (h : memory.HandoffWF (language := language)) : LayoutsMatch language.layout memory :=
+  h.2.2.2.2.2.2.1
+
+theorem Memory.HandoffWF.opSignaturesWF {memory : Memory lang profile}
+    (h : memory.HandoffWF (language := language)) : memory.OpSignaturesWF (language := language) :=
+  h.2.2.2.2.2.2.2
 
 /-- MIR handoff invariant: logical-view handoff (table uniqueness, CFG and signature
 formation, entry presence, project-bound origins, valid declarations and mutable locals)
 together with target `Materializable` on `profile`. -/
 def MIR.HandoffWF (mir : MIR lang profile) : Prop :=
-  (mir.logicalView (language := language)).HandoffWF ∧
+  (mir.logicalView (language := language)).HandoffWF (language := language) ∧
   Materializable (language := language) mir
 
 abbrev MIRHandoffWF {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -527,7 +536,7 @@ abbrev MIRHandoffWF {language : CoreLanguage} {lang : LoweringLanguage language.
 
 theorem MIR.HandoffWF.logicalView {mir : MIR lang profile}
     (h : mir.HandoffWF (language := language)) :
-    (mir.logicalView (language := language)).HandoffWF :=
+    (mir.logicalView (language := language)).HandoffWF (language := language) :=
   h.1
 
 theorem MIR.HandoffWF.materializable {mir : MIR lang profile}
@@ -542,14 +551,14 @@ theorem MIR.HandoffWF.declarationsWF {mir : MIR lang profile}
 
 def SSA.WF (ssa : SSA lang profile) : Prop :=
   ssa.RegisterFormation (language := language) ∧
-  (ssa.memoryView (language := language)).HandoffWF
+  (ssa.memoryView (language := language)).HandoffWF (language := language)
 
 theorem SSA.WF.registerFormation {ssa : SSA lang profile}
     (h : ssa.WF (language := language)) : ssa.RegisterFormation (language := language) :=
   h.1
 
 theorem SSA.WF.memoryView {ssa : SSA lang profile}
-    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).HandoffWF :=
+    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).HandoffWF (language := language) :=
   h.2
 
 theorem SSA.WF.layoutsWF {ssa : SSA lang profile}
@@ -561,7 +570,7 @@ def BIR.WF (bir : BIR lang profile) : Prop :=
   bir.TrapSlotsWF ∧ bir.frameSlots ≤ profile.maxBIRSlots ∧
   (∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span) ∧
   (∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) ∧
-  (bir.memoryView (language := language)).HandoffWF
+  (bir.memoryView (language := language)).HandoffWF (language := language)
 
 theorem BIR.WF.registerFormation {bir : BIR lang profile}
     (h : bir.WF (language := language)) : bir.RegisterFormation (language := language) :=
@@ -586,7 +595,7 @@ theorem BIR.WF.sites_bind {bir : BIR lang profile}
   h.2.2.2.2.1
 
 theorem BIR.WF.memoryView {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).HandoffWF :=
+    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).HandoffWF (language := language) :=
   h.2.2.2.2.2
 
 theorem BIR.WF.layoutsWF {bir : BIR lang profile}
@@ -619,7 +628,7 @@ def AtLang.mutableLocals {Ty : Type} {lang : LoweringLanguage Ty} {profile : Pro
 def AtLang.WF {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} : {k : IRPoint} → AtLang lang profile k → Prop
   | .mir, mir => MIR.HandoffWF (language := language) mir
-  | .memory, memory => Memory.HandoffWF memory
+  | .memory, memory => Memory.HandoffWF (language := language) memory
   | .ssa, ssa => SSA.WF (language := language) ssa
   | .bir, bir => BIR.WF (language := language) bir
 
@@ -1097,13 +1106,13 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
   lowerUnchecked := passes.lowerUncheckedEntry
   mirPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .mir)
   lowerMemory := ⟨passes.lowerMemory, .directProof, MIR.HandoffWF (language := sliceLanguage slice),
-    Memory.HandoffWF, (fun mir memory =>
+    Memory.HandoffWF (language := sliceLanguage slice), (fun mir memory =>
       LowersMemory (language := sliceLanguage slice) mir memory ∧ memory.mutableLocals = mir.mutableLocals),
     fun _ _ => False, fun _ _ => True⟩
   memoryPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .memory)
-  buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF,
+  buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
     SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
-      BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.mutableLocals),
+      BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
     fun _ _ => False, fun _ _ => True⟩
   ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
   buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
