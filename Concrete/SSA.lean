@@ -1,3 +1,4 @@
+import Concrete.SSA.Build
 import Concrete.Memory
 import Concrete.BIR
 import Std.Data.HashMap.Lemmas
