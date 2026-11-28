@@ -57,16 +57,24 @@ theorem invalid_place_rejected_by_both :
       (SSAInst.load (lang := low) ⟨1⟩ badPlace) = false := by
   exact ⟨illFormed _ (by with_unfolding_all decide), by with_unfolding_all decide⟩
 
-private def diamond (right : List (MemoryInst low)) :=
-  program [block 0 [] (.branch (.literal ⟨[1]⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩),
-    block 1 [.bind p1 (bytes [20])] (jump 3), block 2 right (jump 3),
+private def diamond (right : List (MemoryInst low)) : Interfaces.Memory low profile :=
+  let boolTy : EarlyTy := .scalar .bool
+  let condition : MemoryPlace EarlyTy boolTy := ⟨⟨⟨2⟩, []⟩, .virtual⟩
+  let entry := {block 0 [] (.branch (.copy condition) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩) with params := [⟨boolTy, condition⟩]}
+  let m := program [entry, block 1 [.bind p1 (bytes [20])] (jump 3), block 2 right (jump 3),
     block 3 [residual] (ret (.copy p0))]
+  {m with
+    signatures := [(base.entry, ⟨[boolTy], some u8⟩)]
+    functions := m.functions.map fun (locals, g) => ((⟨2⟩, boolTy) :: locals, g)
+    storage := [(base.entry, [(⟨0⟩, .virtual), (⟨1⟩, .virtual), (⟨2⟩, .virtual)])]}
 
 /-- Distinct values may reach a join. Removing the definition on just one edge fails. -/
 theorem join_needs_every_predecessor :
+    (diamond [.bind p1 (bytes [22])]).InstructionsFormed language ∧
     (diamond [.bind p1 (bytes [22])]).DefinitelyBound (language := language) ∧
     ¬ (diamond []).DefinitelyBound (language := language) := by
-  exact ⟨(Interfaces.Memory.checkDefinitelyBound_iff _).mp (by with_unfolding_all decide),
+  exact ⟨(Interfaces.Memory.checkInstructionsFormed_iff ..).mp (by with_unfolding_all decide),
+    (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by with_unfolding_all decide),
     unbound _ (by with_unfolding_all decide)⟩
 
 theorem disconnected_component_starts_empty :
