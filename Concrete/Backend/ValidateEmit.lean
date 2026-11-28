@@ -16,11 +16,13 @@ production pure LCB emitter (`Concrete.Backend.EmitLCB`) to the frozen
    and with `EmitLCB.emit` on `.lcb` (enforcing `ISS-0115` and `ISS-0117` width policy via
    `firstUnsupported` and preserving Case 4 `invalidLCBJob` classification).
 2. **Entry-only reachability theorem (`entry_no_reachable_calls`, `bir_reachable_stays_in_entry`)**:
-   proves explicitly that `bir.requiresLCBLinking = false` and `firstUnsupported = none` on a
-   well-formed LCB `BIR` exclude all `.call` (and storage/lifetime/destructure) instructions
-   from every entry-reachable block, so every reachable `BIR.Execution` state stays in
-   `bir.entry` with `callers = []`, justifying `EmitLCB.unreachableHelperBody` for non-entry
-   helper jobs in `additionalJobs`.
+   proves that `firstUnsupported = none` alone, on a well-formed LCB `BIR`, excludes all
+   `.call` (and storage/lifetime/destructure) instructions from every entry-reachable block
+   (via `lcb_reachable_inst_classify`), so every reachable `BIR.Execution` state stays in
+   `bir.entry` with `callers = []`. Together with `LCBInput.Execution` running only
+   `output.body`, this justifies `EmitLCB.unreachableHelperBody` for non-entry helper jobs.
+   The `requiresLCBLinking = false` invariant is enforced separately: `emitUnvalidated`
+   refuses linking, and `emitUnvalidated_structural` carries it into `LCBEncoding`.
 3. **Constructive LCB semantic preservation (`emitLCB_refines`)**: proves full safe-source
    backward `BehaviorRefinement` from `BIR.Execution` to pinned `LCBInput.Execution`
    (`Concrete.Backend.lcbSemanticsFor`) via `Concrete.Backend.LCBWordLemmas` (`wrap_steps`,
