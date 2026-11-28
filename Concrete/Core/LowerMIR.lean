@@ -184,6 +184,28 @@ def lowerUnchecked {slice : Slice} {profile : Profile} (input : CoreInput (slice
     Except StageFailure (MIR (sliceLoweringLanguage slice) profile) :=
   lowerWith input []
 
+/-- Every block produced by checked Core lowering has an empty parameter list. -/
+theorem lowerCore_blockParams_empty {slice : Slice} {profile : Profile}
+    {input : Admitted (sliceLanguage slice)} {mir : MIR (sliceLoweringLanguage slice) profile}
+    (ran : lowerCore input = .ok mir) :
+    ∀ fn ∈ mir.functions, ∀ b ∈ fn.2.2.blocks.toList, b.params = [] := by
+  unfold lowerCore lowerWith at ran
+  cases decoded : input.core.decode with
+  | error => rw [decoded] at ran; contradiction
+  | ok view =>
+    rw [decoded] at ran
+    unfold lowerProgram at ran
+    cases bound : lowerBindings input.discharges view.located.freshBase view.located.bindings
+        view.located.bindingOrigins 0 with
+    | error => simp [bound, bind, Except.bind] at ran
+    | ok body =>
+      simp only [bound, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ran
+      subst mir
+      intro fn hf b hb
+      cases List.mem_singleton.mp hf
+      cases List.mem_singleton.mp hb
+      rfl
+
 /-! ### Constructive list and `AList` helpers -/
 
 private theorem alist_lookup_mem {κ α : Type} [DecidableEq κ] {l : AList κ α} {k : κ} {v : α}

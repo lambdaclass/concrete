@@ -1630,6 +1630,7 @@ Concrete.Core.LowerMIR.lowerBindings.eq_1	Quot.sound propext
 Concrete.Core.LowerMIR.lowerBindings.eq_2	Quot.sound propext
 Concrete.Core.LowerMIR.lowerBindings.eq_3	Quot.sound propext
 Concrete.Core.LowerMIR.lowerBindings.eq_def	Quot.sound propext
+Concrete.Core.LowerMIR.lowerCore_blockParams_empty	Quot.sound propext
 Concrete.Core.LowerMIR.lowerCore_sound	Classical.choice Quot.sound propext
 Concrete.Core.LowerMIR.lowerCore_spec	Quot.sound propext
 Concrete.Core.LowerMIR.lowerCore_validated	Classical.choice Quot.sound propext
