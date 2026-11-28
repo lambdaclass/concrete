@@ -821,6 +821,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     List.mem_map.mpr ⟨blk, hBlk, rfl⟩
   have hLocal : instLocalOk sLang bir.declarations profile.memoryTarget bir.signatures locals inst = true :=
     ((hBlksFormed _ hNormBlk).2.2.2.2 (⟨orig, inst⟩, idx) hIdx).1
+  rw [instLocalOk_eq] at hLocal
   have hBodyLocal := (Bool.and_eq_true_iff.mp hLocal).2
   have hInstIn : ∀ c : FeatureCause profile,
       c ∈ birInstFeats (language := sLang) bir bir.entry

@@ -8,72 +8,40 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 section
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-private def classifyPlace (classify : PlaceId → StorageClass) {ty : language.operands.Ty}
-    (place : MemoryPlace _ ty) : MemoryPlace _ ty :=
-  {place with storage := classify place.logical.root}
+private theorem classifyRead_formationOperand (c : PlaceId → StorageClass) {ty}
+    (r : MemoryRead language.operands.Ty lang.literal ty) :
+    (classifyRead c r).formationOperand = r.formationOperand := by
+  cases r <;> rfl
 
-private def classifyRead (classify : PlaceId → StorageClass) {ty : language.operands.Ty} :
-    MemoryRead _ lang.literal ty → MemoryRead _ lang.literal ty
-  | .literal value => .literal value
-  | .copy place => .copy (classifyPlace classify place)
-  | .move place => .move (classifyPlace classify place)
+private theorem classifyArgs_formationOperands (c : PlaceId → StorageClass) {types}
+    (args : Args (MemoryRead language.operands.Ty lang.literal) types) :
+    (classifyArgs c args).formationOperands MemoryRead.formationOperand =
+    args.formationOperands MemoryRead.formationOperand := by
+  induction args with
+  | nil => rfl
+  | cons x xs ih => simp only [classifyArgs, Args.formationOperands, classifyRead_formationOperand, ih]
 
-private def classifyArg (classify : PlaceId → StorageClass)
-    (arg : Sigma (MemoryRead language.operands.Ty lang.literal)) :
-    Sigma (MemoryRead _ lang.literal) :=
-  ⟨arg.1, classifyRead classify arg.2⟩
+theorem classifyInst_formationFacts (c : PlaceId → StorageClass) (i : MemoryInst lang) :
+    (classifyInst c i).formationFacts = i.formationFacts := by
+  cases i <;> simp only [classifyInst, MemoryInst.formationFacts, classifyArgs_formationOperands,
+    classifyRead_formationOperand, classifyPlace, classifyParam, classifyArg, List.map_map,
+    Function.comp_def, Option.toList_map, Option.map_map]
+  all_goals rfl
 
-private def classifyParam (classify : PlaceId → StorageClass)
-    (param : Sigma (MemoryPlace language.operands.Ty)) : Sigma (MemoryPlace language.operands.Ty) :=
-  ⟨param.1, classifyPlace classify param.2⟩
+theorem classifyTerm_formationOperands (c : PlaceId → StorageClass) (t : MemoryTerm lang) :
+    (classifyTerm c t).formationOperands = t.formationOperands := by
+  cases t <;> simp [classifyTerm, MemoryTerm.formationOperands, classifyEdge,
+    classifyArg, Option.toList_map, List.map_map, Function.comp_def, classifyRead_formationOperand]
 
-private def classifyArgs (classify : PlaceId → StorageClass) : {types : List language.operands.Ty} →
-    Args (MemoryRead _ lang.literal) types → Args (MemoryRead _ lang.literal) types
-  | _, .nil => .nil
-  | _, .cons arg rest => .cons (classifyRead classify arg) (classifyArgs classify rest)
-
-private def classifyInst (classify : PlaceId → StorageClass) : MemoryInst lang → MemoryInst lang
-  | .bind dst src => .bind (classifyPlace classify dst) (classifyRead classify src)
-  | .assign dst src => .assign (classifyPlace classify dst) (classifyRead classify src)
-  | .op dst op args checks addresses =>
-    .op (classifyPlace classify dst) op (classifyArgs classify args) checks
-      (addresses.map (classifyParam classify))
-  | .addWithOverflow t dst flag lhs rhs =>
-    .addWithOverflow t (classifyPlace classify dst) (classifyPlace classify flag)
-      (classifyRead classify lhs) (classifyRead classify rhs)
-  | .beginLifetime place => .beginLifetime place
-  | .endLifetime place => .endLifetime place
-  | .destructure src bindings =>
-    .destructure (classifyPlace classify src)
-      (bindings.map fun (field, dst) => (field, classifyParam classify dst))
-  | .call callee dst args checks =>
-    .call callee (dst.map (classifyParam classify)) (args.map (classifyArg classify)) checks
-
-private def classifyEdge (classify : PlaceId → StorageClass)
-    (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) :
-    CFGEdge (Sigma (MemoryRead _ lang.literal)) :=
-  {edge with arguments := edge.arguments.map (classifyArg classify)}
-
-private def classifyTerm (classify : PlaceId → StorageClass) : MemoryTerm lang → MemoryTerm lang
-  | .jump next => .jump (classifyEdge classify next)
-  | .branch test yes no =>
-    .branch (classifyRead classify test) (classifyEdge classify yes) (classifyEdge classify no)
-  | .ret result => .ret (result.map (classifyArg classify))
-  | .trap kind origin => .trap kind origin
-  | .invalid => .invalid
-
+theorem promotionView_instructionsFormed (mir : MIR lang profile) :
+    (mir.promotionView (language := language)).InstructionsFormed language ↔
+    (mir.logicalView (language := language)).InstructionsFormed language := by
+  rw [← Interfaces.Memory.checkInstructionsFormed_iff, ← Interfaces.Memory.checkInstructionsFormed_iff]
+  simp [Interfaces.Memory.checkInstructionsFormed, MIR.promotionView, classifyGraph,
+    classifyParam, classifyPlace, classifyInst_formationFacts, classifyTerm_formationOperands]
 private theorem classifyTerm_origins (classify : PlaceId → StorageClass) (term : MemoryTerm lang) :
     (classifyTerm classify term).origins = term.origins := by
   cases term <;> rfl
-
-private def classifyGraph (classes : AList PlaceId StorageClass) (graph : MemoryGraph lang) :
-    MemoryGraph lang :=
-  let classify := fun root => (AList.lookup classes root).getD .materialized
-  {graph with blocks := graph.blocks.map fun block =>
-    {block with
-      params := block.params.map (classifyParam classify)
-      body := block.body.map fun op => {op with instruction := classifyInst classify op.instruction}
-      ending := classifyTerm classify block.ending}}
 
 private theorem classifyGraph_origins (classes : AList PlaceId StorageClass) (graph : MemoryGraph lang) :
     (classifyGraph classes graph).origins Terminator.origins = graph.origins Terminator.origins := by
@@ -95,10 +63,6 @@ private def rootLayouts (mir : MIR lang profile) (fn : FnId) (locals : LocalType
       match language.layout mir.declarations profile.memoryTarget ty with
       | some layout => if layout.WellFormed profile.memoryTarget then pure (some (root, layout)) else throw ⟨fn, root, ty⟩
       | none => throw ⟨fn, root, ty⟩
-
-private def classifyLocals (mir : MIR lang profile) (fn : FnId)
-    (locals : LocalTypes language.operands.Ty) : AList PlaceId StorageClass :=
-  List.map (fun (root, ty) => (root, storageClass (language := language) mir fn root ty)) locals
 
 private theorem classifyLocals_keys (mir : MIR lang profile) (fn : FnId)
     (locals : LocalTypes language.operands.Ty) :
@@ -203,14 +167,26 @@ structure PreparedGraphs (lang : LoweringLanguage language.operands.Ty) (profile
 def prepareGraph (mir : MIR lang profile) :
     Except (MissingLayout language.operands.Ty) (PreparedGraphs lang profile) := do
   let view := mir.logicalView
-  let classes := classifyLocals (language := language) mir
+  let promoted := mir.promotionView (language := language)
   let layouts ← view.functions.mapM fun (fn, locals, _) => do
     return (fn, ← rootLayouts mir fn locals)
   return {
-    functions := List.map (fun (fn, locals, graph) =>
-      (fn, locals, classifyGraph (classes fn locals) graph)) view.functions
-    storage := List.map (fun (fn, locals, _) => (fn, classes fn locals)) view.functions
+    functions := promoted.functions
+    storage := promoted.storage
     layouts}
+
+/-- MIR handoff and the executable lowering use the same classification, including the
+storage tag on each individual place in every function. -/
+theorem prepareGraph_promotionView {mir : MIR lang profile} {graphs : PreparedGraphs lang profile}
+    (prepared : prepareGraph (language := language) mir = .ok graphs) :
+    graphs.functions = (mir.promotionView (language := language)).functions ∧
+    graphs.storage = (mir.promotionView (language := language)).storage := by
+  unfold prepareGraph at prepared
+  simp only [bind, Except.bind] at prepared
+  split at prepared
+  · contradiction
+  · cases prepared
+    exact ⟨rfl, rfl⟩
 
 /-- The prepared layout and storage tables are exact for any placement retaining
 the ordered function/local declarations, resolving types in the source environment.
@@ -227,7 +203,7 @@ theorem prepareGraph_layouts {mir : MIR lang profile} {graphs : PreparedGraphs l
       (List.map Prod.fst memory.layouts = List.map Prod.fst mir.logicalView.functions) ∧
       (∀ fn slots, (fn, slots) ∈ memory.layouts → (List.map Prod.fst slots).Nodup) ∧
       ∀ table ∈ memory.layouts, ∀ slot ∈ table.2, slot.2.WellFormed profile.memoryTarget := by
-  unfold prepareGraph at prepared
+  unfold prepareGraph MIR.promotionView at prepared
   simp only [bind, Except.bind] at prepared
   split at prepared
   · contradiction
@@ -363,7 +339,7 @@ theorem prepareGraph_tables {mir : MIR lang profile} {graphs : PreparedGraphs la
     ∀ fn locals graph, (fn, locals, graph) ∈ graphs.functions →
       (List.map Prod.fst locals).Nodup ∧ graph.WF Terminator.successors Sigma.fst Sigma.fst ∧
       mir.logicalView.SignatureMatches fn graph := by
-  simp only [prepareGraph, bind, Except.bind] at prepared
+  simp only [prepareGraph, MIR.promotionView, bind, Except.bind] at prepared
   split at prepared
   · contradiction
   · cases prepared
@@ -385,7 +361,7 @@ theorem prepareGraph_opSignatures {mir : MIR lang profile} {graphs : PreparedGra
     (source : mir.logicalView.OpSignaturesWF (language := language)) :
     ∀ fn ∈ graphs.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,
       op.instruction.opSignatureOk (language := language) mir.declarations profile.memoryTarget = true := by
-  simp only [prepareGraph, bind, Except.bind] at prepared
+  simp only [prepareGraph, MIR.promotionView, bind, Except.bind] at prepared
   split at prepared
   · contradiction
   · cases prepared
@@ -406,7 +382,7 @@ theorem prepareGraph_origins {mir : MIR lang profile} {graphs : PreparedGraphs l
     (prepared : prepareGraph (language := language) mir = .ok graphs) :
     (graphs.functions.flatMap fun (_, _, graph) => graph.origins Terminator.origins) =
       mir.logicalView.origins := by
-  simp only [prepareGraph, bind, Except.bind] at prepared
+  simp only [prepareGraph, MIR.promotionView, bind, Except.bind] at prepared
   split at prepared
   · contradiction
   · simp only [pure, Except.pure, Except.ok.injEq] at prepared
@@ -426,7 +402,7 @@ theorem prepareGraph_promotion {mir : MIR lang profile} {graphs : PreparedGraphs
     (localsUnique : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
       (List.map Prod.fst locals).Nodup) :
     PromotionSound (language := language) mir memory := by
-  simp only [prepareGraph, bind, Except.bind] at prepared
+  simp only [prepareGraph, MIR.promotionView, bind, Except.bind] at prepared
   split at prepared
   · contradiction
   · simp only [pure, Except.pure, Except.ok.injEq] at prepared

@@ -250,11 +250,27 @@ private theorem BodyPlacement.origins {locals : LocalTypes Ty} {live : PlaceId �
     origin ∈ ys.map LocatedOp.origin ↔ origin ∈ xs.map LocatedOp.origin := by
   induction placed <;> simp_all
 
+private theorem BodyPlacement.forall_of_definition {locals : LocalTypes Ty} {live : PlaceId → Option Bool}
+    {xs ys : List (LocatedOp (MemoryInst lang))} (placed : BodyPlacement locals live xs ys)
+    (p : MemoryInst lang → Prop)
+    (beginOk : ∀ (inst : MemoryInst lang) root, definitionRoot locals inst = some root → p (.beginLifetime root))
+    (all : ∀ x ∈ xs, p x.instruction) : ∀ y ∈ ys, p y.instruction := by
+  induction placed <;> simp_all
+  exact beginOk _ _ ‹definitionRoot _ _ = some _›
+
 private theorem BodyPlacement.forall {locals : LocalTypes Ty} {live : PlaceId → Option Bool} {xs ys : List (LocatedOp (MemoryInst lang))}
     (placed : BodyPlacement locals live xs ys) (p : MemoryInst lang → Prop)
     (beginOk : ∀ root, p (.beginLifetime root)) (all : ∀ x ∈ xs, p x.instruction) :
-    ∀ y ∈ ys, p y.instruction := by
-  induction placed <;> simp_all
+    ∀ y ∈ ys, p y.instruction :=
+  placed.forall_of_definition p (fun _ root _ => beginOk root) all
+
+/-- Inserting a lifetime begin contributes no read, write or kill to the binding analysis. -/
+theorem BodyPlacement.bindingEvents {locals : LocalTypes Ty} {live : PlaceId → Option Bool}
+    {xs ys : List (LocatedOp (MemoryInst lang))} (placed : BodyPlacement locals live xs ys)
+    (isCopy : Ty → Bool) :
+    ys.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+    xs.flatMap (fun op => op.instruction.bindingEvents isCopy) := by
+  induction placed <;> simp_all [MemoryInst.bindingEvents]
 
 structure PlacedBlock (locals : LocalTypes Ty) (source : MemoryGraph lang) (a b : MemoryBlock lang) : Prop where
   id : a.id = b.id
@@ -367,6 +383,42 @@ def lowerGraph (mir : MIR lowering profile) :
     mutableLocals := mir.mutableLocals
     declarations := mir.declarations}
 
+private theorem placeFunction_shape {x y : FnId × LocalTypes Ty × MemoryGraph lang}
+    (h : placeFunction x = .ok y) :
+    x.1 = y.1 ∧ x.2.1 = y.2.1 ∧ PlacedGraph x.2.1 x.2.2 y.2.2 := by
+  unfold placeFunction at h
+  cases placed : placeGraph x.2.1 x.1 x.2.2 <;> simp [placed, bind, Except.bind, pure, Except.pure] at h
+  subst y
+  exact ⟨rfl, rfl, placeGraph_placed placed⟩
+
+/-- Every inserted lifetime begin names the declared root whose definition it precedes.
+The other instruction facts, block parameters and terminator operands are preserved. -/
+theorem lowerGraph_instructionsFormed {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (formed : (mir.promotionView (language := language)).InstructionsFormed language) :
+    memory.InstructionsFormed language := by
+  unfold lowerGraph at ok
+  cases prepared : prepareGraph (language := language) mir with
+  | error err => simp [prepared, Except.mapError, bind, Except.bind] at ok
+  | ok graphs =>
+    cases placed : graphs.functions.mapM placeFunction with
+    | error err => simp [prepared, placed, Except.mapError, bind, Except.bind] at ok
+    | ok functions =>
+      simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+      subst memory
+      rintro ⟨fn, locals, graph⟩ hf block hb
+      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+      obtain ⟨old, ho, link⟩ := placement.blocks.backward _ hb
+      rw [(prepareGraph_promotionView prepared).1] at hs
+      obtain ⟨params, body, term⟩ := formed _ hs _ ho
+      refine ⟨link.params ▸ params, ?_, link.ending ▸ term⟩
+      refine link.body.forall_of_definition (fun inst =>
+        inst.formationFacts.check language mir.declarations profile.memoryTarget mir.signatures _ = true) ?_ body
+      intro inst root selects
+      unfold definitionRoot at selects
+      exact (Option.filter_eq_some_iff.mp selects).2
+
 /-- Static part of the frozen contract on the actual result of lowering.
 The source handoff is the input invariant of the registry edge. -/
 structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop where
@@ -401,23 +453,16 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
         functions, layouts := graphs.layouts, storage := graphs.storage, mutableLocals := mir.mutableLocals
         declarations := mir.declarations }
       have walk := traversal_mapM placeFunction body
-      have shape {x y : FnId × LocalTypes language.operands.Ty × MemoryGraph lowering}
-          (h : placeFunction x = .ok y) :
-          x.1 = y.1 ∧ x.2.1 = y.2.1 ∧ PlacedGraph x.2.1 x.2.2 y.2.2 := by
-        unfold placeFunction at h
-        cases placed : placeGraph x.2.1 x.1 x.2.2 <;> simp [placed, bind, Except.bind, pure, Except.pure] at h
-        subst y
-        exact ⟨rfl, rfl, placeGraph_placed placed⟩
-      have ids := walk.keys Prod.fst Prod.fst fun _ _ h => (shape h).1
+      have ids := walk.keys Prod.fst Prod.fst fun _ _ h => (placeFunction_shape h).1
       have decls := walk.keys (fun e => (e.1, e.2.1)) (fun e => (e.1, e.2.1))
-        fun _ _ h => Prod.ext (shape h).1 (shape h).2.1
+        fun _ _ h => Prod.ext (placeFunction_shape h).1 (placeFunction_shape h).2.1
       obtain ⟨layouts, layoutKeys, slots, geometry⟩ := prepareGraph_layouts (memory := memory)
         prep rfl rfl decls.symm source.1
       obtain ⟨keys, storageKeys, storage, valid⟩ := prepareGraph_tables prep source.1
       have retained fn locals graph (h : (fn, locals, graph) ∈ graphs.functions) :
           ∃ placed, (fn, locals, placed) ∈ memory.functions := by
         obtain ⟨⟨_, _, placed⟩, hm, rel⟩ := walk.forward _ h
-        obtain ⟨rfl, rfl, _⟩ := shape rel
+        obtain ⟨rfl, rfl, _⟩ := placeFunction_shape rel
         exact ⟨placed, hm⟩
       have sourceLocals fn locals graph (h : (fn, locals, graph) ∈ mir.functions) :
           (List.map Prod.fst locals).Nodup := by
@@ -435,14 +480,14 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
         constructor
         · rintro ⟨y, hy, member⟩
           obtain ⟨x, hx, rel⟩ := walk.backward _ hy
-          exact ⟨x, hx, ((shape rel).2.2.origins o).mp member⟩
+          exact ⟨x, hx, ((placeFunction_shape rel).2.2.origins o).mp member⟩
         · rintro ⟨x, hx, member⟩
           obtain ⟨y, hy, rel⟩ := walk.forward _ hx
-          exact ⟨y, hy, ((shape rel).2.2.origins o).mpr member⟩
+          exact ⟨y, hy, ((placeFunction_shape rel).2.2.origins o).mpr member⟩
       have fnKeys := ids.symm.trans keys
       have prepDecls : List.map (fun e => (e.1, e.2.1)) graphs.functions =
           List.map (fun e => (e.1, e.2.1)) (mir.logicalView (language := language)).functions := by
-        unfold prepareGraph at prep
+        unfold prepareGraph MIR.promotionView at prep
         simp only [bind, Except.bind] at prep
         split at prep
         · cases prep
@@ -471,7 +516,7 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
           source.declarationsWF, hMut, layouts, ?_, ?_⟩
         · intro fn locals graph hm
           obtain ⟨⟨oldFn, oldLocals, src⟩, hs, rel⟩ := walk.backward _ hm
-          obtain ⟨rfl, rfl, placement⟩ := shape rel
+          obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
           obtain ⟨unique, cfg, sig⟩ := valid oldFn oldLocals src hs
           exact ⟨unique, placement.wf cfg, placement.signature rfl sig⟩
         · change memory.TablesFormed (language := language)
@@ -481,14 +526,14 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
             source.tablesFormed.functionSignatures⟩
         · intro entry he block hb
           obtain ⟨src, hs, rel⟩ := walk.backward _ he
-          obtain ⟨old, ho, placed⟩ := (shape rel).2.2.blocks.backward _ hb
+          obtain ⟨old, ho, placed⟩ := (placeFunction_shape rel).2.2.blocks.backward _ hb
           exact placed.body.forall (fun inst => inst.opSignatureOk (language := language)
             mir.declarations profile.memoryTarget = true) (fun _ => rfl)
             (prepareGraph_opSignatures prep source.opSignaturesWF _ hs _ ho)
       · refine ⟨graphs, prep, ?_⟩
         intro fn locals graph h
         obtain ⟨⟨_, _, placed⟩, hm, rel⟩ := walk.forward _ h
-        obtain ⟨rfl, rfl, certificate⟩ := shape rel
+        obtain ⟨rfl, rfl, certificate⟩ := placeFunction_shape rel
         exact ⟨placed, hm, certificate⟩
 
 section UnambiguousPlacement

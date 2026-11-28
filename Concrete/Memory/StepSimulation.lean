@@ -584,7 +584,7 @@ private theorem reclassGraph_eq_prepare {language : CoreLanguage} {lang : Loweri
     prepared.functions = List.map (fun (fn, locals, graph) =>
       let classes := List.map (fun (r, ty) => (r, storageClass (language := language) mir fn r ty)) locals
       (fn, locals, reclassGraph classes graph)) mir.logicalView.functions := by
-  unfold prepareGraph at hprep
+  unfold prepareGraph MIR.promotionView at hprep
   simp only [bind, Except.bind] at hprep
   split at hprep
   · contradiction
