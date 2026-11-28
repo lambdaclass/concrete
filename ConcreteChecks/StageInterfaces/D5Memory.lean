@@ -313,16 +313,29 @@ example :
       ⟨_, ⟨startState, hInitTrap, .cons hStepTrap (.nil _)⟩, hResTrap⟩⟩⟩
 
 -- Witness 3: a unary read with two virtual roots, adjacent to the former nullary escape witness.
-private def readMIR (read : MIRInst s0Low) : MIR s0Low lcbProfile :=
+private def readMIR (read : MIRInst s0Low) (params : List (Sigma (Place s0Lang.operands.Ty)) := []) : MIR s0Low lcbProfile :=
   let b0 : MBlock :=
     ⟨⟨0⟩, [], [⟨orig, .bind p0 (.literal ⟨[42]⟩)⟩], .ret (some ⟨u8Ty, .copy p0⟩), []⟩
   let b1 : MBlock :=
-    ⟨⟨1⟩, [], [⟨orig, read⟩],
+    ⟨⟨1⟩, params, [⟨orig, read⟩],
       .trap .abort orig, []⟩
   { base with functions := [(mainFn, [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)], ⟨⟨0⟩, #[b0, b1]⟩)] }
 
-private def unaryReadMIR := readMIR (.op (opcode := .read) p1 () (.cons (.copy p0) .nil) [] [])
+private def unaryReadMIR := readMIR (.op (opcode := .read) p1 () (.cons (.copy p0) .nil) [] []) [⟨u8Ty, p0⟩]
 private def escapedU8MIR := readMIR (.op (opcode := .read) p1 () .nil [] [⟨u8Ty, p0⟩])
+
+/-- The original disconnected read has no incoming binding for its operand. -/
+theorem parameterless_unary_read_rejected :
+    let input := readMIR (.op (opcode := .read) p1 () (.cons (.copy p0) .nil) [] [])
+    ¬ input.promotionView.DefinitelyBound (language := s0Lang) := by
+  intro input bound
+  have failed : input.promotionView.checkDefinitelyBound (language := s0Lang) = false := by decide +kernel
+  exact Bool.noConfusion (failed.symm.trans ((Interfaces.Memory.checkDefinitelyBound_iff _).mpr bound))
+
+/-- Parameter binding supplies the same operand in the migrated positive control. -/
+theorem unary_read_parameter_supplies_operand :
+    unaryReadMIR.promotionView.DefinitelyBound (language := s0Lang) :=
+  (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel)
 
 /-- The original nullary read still forces physical classification, but fails the handoff. -/
 theorem nullary_read_rejected :
