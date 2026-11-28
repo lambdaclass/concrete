@@ -824,6 +824,14 @@ def OperandFact.check (language : CoreLanguage) (locals : LocalTypes language.op
   | .place p => placeValid language locals p
   | .register => true
 
+/-- Every literal accepted by the slice decoder has a scalar source type. -/
+theorem slice_literal_scalar {slice : Slice} {ty : EarlyTy} {bytes : List UInt8} {value : EarlyValue}
+    (decoded : (sliceLanguage slice).literal ty bytes = some value) :
+    ∃ scalar, (sliceLanguage slice).scalarType ty = some scalar := by
+  cases ty with
+  | scalar t => exact ⟨t, rfl⟩
+  | nominal _ => cases decoded
+
 def SSARead.formationOperand {Ty : Type} {ty : Ty} : SSARead Ty (Literal Ty) ty → OperandFact Ty
   | .literal lit => .literal ty lit.encoding
   | .value _ => .register
@@ -860,7 +868,7 @@ def InstructionAction.check (language : CoreLanguage) (decls : Declarations) (ta
     (language.scalarType int == some (.int t)) && (language.scalarType flag == some .bool)
   | .lifetime root => (AList.lookup locals root).isSome
   | .destructure ty fields =>
-    decide (fields.map Prod.fst).Nodup &&
+    (language.scalarType ty).isNone && decide (fields.map Prod.fst).Nodup &&
     fields.all fun (field, fieldTy) =>
       match language.fieldType ty field with
       | some actual => decide (actual = fieldTy)
@@ -989,7 +997,7 @@ theorem instLocalOk_eq (language : CoreLanguage) {lang : LoweringLanguage langua
     let srcOk := match src with
       | .register _ => true
       | .materialized place => placeValid language locals place
-    srcOk &&
+    srcOk && (language.scalarType ty).isNone &&
     decide (bindings.map Prod.fst).Nodup &&
     bindings.all fun (field, ⟨fieldTy, _⟩) =>
       match language.fieldType ty field with

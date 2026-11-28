@@ -47,6 +47,15 @@ theorem bad_return_literal_rejected :
     ¬ (program [block 0 [] (ret (bytes []))]).InstructionsFormed language :=
   illFormed _ (by with_unfolding_all decide)
 
+/-- A virtual scalar bound to a literal cannot be used as a destructure source,
+even when the field list is empty. The following residual add forces structural lowering. -/
+theorem literal_destructure_rejected :
+    ¬ (program [block 0 [.bind p1 (bytes [42]), .destructure p1 [], residual]
+      (ret (.copy p0))]).InstructionsFormed language ∧
+    instLocalOk language [] profile.memoryTarget [] []
+      (SSAInst.destructure (lang := low) (ty := u8) (.register ⟨0⟩) []) = false :=
+  ⟨illFormed _ (by decide +kernel), by decide +kernel⟩
+
 private def badPlace : Place EarlyTy u8 :=
   ⟨⟨0⟩, [⟨.struct ⟨base.entry.module, ⟨"record"⟩⟩, ⟨"field"⟩⟩]⟩
 
