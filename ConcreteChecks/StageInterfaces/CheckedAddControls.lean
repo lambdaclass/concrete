@@ -707,12 +707,12 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
   have hLowers : sGraph.LowersFrom mGraph := by
     refine ⟨id, fun _ => SSAEnv.empty,
       fun _ => [(b0, ⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩)],
-      rfl, ?_, ?_⟩
+      fun _ => [], rfl, ?_, ?_, ?_⟩
     · intro mb hmb
       rcases List.mem_singleton.mp hmb with rfl
       refine ⟨b0, List.mem_cons_self, rfl, fun _ => ?_, fun hne => (hne rfl).elim⟩
       refine ⟨rfl, rfl, [], b0.body, .nil, rfl, ?_⟩
-      apply SSAGraph.InstsLower.beginLifetime (sPrefix := []) (Or.inl rfl)
+      apply SSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (Or.inl rfl)
       have hGuard : sGraph.BlockGuardsAddWithOverflow b0 .u8 orig0 ⟨0⟩ ⟨1⟩
           (.literal ⟨[a]⟩) (.literal ⟨[b]⟩) ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩ b2 ⟨2⟩ :=
         ⟨by decide, rfl, ⟨⟨1⟩, []⟩, b1, rfl, rfl,
@@ -728,7 +728,7 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
           cases Option.some.inj hlook
           exact Or.inl ⟨0, ⟨2⟩, .value ⟨0⟩, rfl, rfl, rfl, by simp [SSAEnv.set]⟩
         · cases hlook
-      refine SSAGraph.InstsLower.residualAdd
+      refine SSAGraph.InstsLowerTrace.residualAdd
         (mDst := memPlace0) (mLhs := .literal ⟨[a]⟩) (mRhs := .literal ⟨[b]⟩)
         (opLoads := []) (contStores := []) (restContBody := [])
         (.mk ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩)
@@ -741,17 +741,17 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
       · rcases List.mem_cons.mp hrest with rfl | hrest2
         · cases hsop
         · rcases List.mem_singleton.mp hrest2 with rfl; cases hsop
+    · intro sb hsb sop hsop plain
+      rcases List.mem_cons.mp hsb with rfl | hrest
+      · rcases List.mem_singleton.mp hsop with rfl; cases plain
+      · rcases List.mem_cons.mp hrest with rfl | hrest2
+        · cases hsop
+        · rcases List.mem_singleton.mp hrest2 with rfl; cases hsop
   refine ⟨?_, ?_⟩
   · intro fn ml mg hfn _
     rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨rfl, hrest⟩
     rcases Prod.mk.inj hrest with ⟨rfl, rfl⟩
-    refine ⟨[], sGraph, List.mem_cons_self, hLowers, ?_⟩
-    intro _ _ _ _ _ sb hsb sop hsop _
-    rcases List.mem_cons.mp hsb with rfl | hrest
-    · rcases List.mem_singleton.mp hsop with rfl; trivial
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hsop
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hsop
+    exact ⟨[], sGraph, List.mem_cons_self, hLowers⟩
   · intro fn sl sg hfn sb hsb sop hsop
     rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨rfl, hrest⟩
     rcases Prod.mk.inj hrest with ⟨rfl, rfl⟩
