@@ -1757,6 +1757,7 @@ private theorem birSingleAdd_WF (p : Profile)
     refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
       · intro fn cls hmem
@@ -1931,6 +1932,7 @@ theorem registerFormation_controls :
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩,
       ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil,
       (fun _ _ h => by obtain ⟨rfl, rfl⟩ := mem_singleton_pair h; exact List.nodup_nil),

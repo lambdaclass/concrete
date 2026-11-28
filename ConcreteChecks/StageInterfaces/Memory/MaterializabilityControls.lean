@@ -241,6 +241,7 @@ theorem virtual_scalar_materializable_and_retained :
       by decide, singleFn_origins_bind_of_empty [] [(p0, u8Ty)],
       (fun _ h => nomatch h), emptyDeclsWF, emptyMutableWF _,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, hMat⟩
   have hRet : RetainsTypedRoots virtualScalarMir virtualScalarMem :=
     RetainsTypedRoots.of_inventories_eq rfl (by decide)
@@ -269,6 +270,7 @@ theorem virtual_scalar_materializable_and_retained :
      by decide,
      (fun _ h => by simp [Memory.origins, virtualScalarMem, mkMem, CFG.origins, retZeroMemBlock, Terminator.origins] at h),
      hLayWF, emptyDeclsWF, emptyMutableWF _, hLayMatch,
+     (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
   exact ⟨hMat, hMirWF, hRet, hProm, hLayMatch, hLayWF, hMemWF⟩
 
@@ -349,6 +351,7 @@ theorem escaping_u8_materializable_and_retained :
      by decide,
      (fun _ h => by simp [Memory.origins, escapingU8Mem, mkMem, CFG.origins, retZeroMemBlock, Terminator.origins] at h),
      hLayWF, emptyDeclsWF, emptyMutableWF _, hLayMatch,
+     (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
   exact ⟨hEsc, hMat, hMirWF, hRet, hProm, hLayMatch, hLayWF, hMemWF⟩
 
@@ -387,6 +390,7 @@ theorem empty_nominal_materializable_and_retained :
       by decide, singleFn_origins_bind_of_empty [(emptyDeclId, emptyDecl)] [(p0, emptyNominalTy)],
       (fun _ h => nomatch h), oneEmptyDeclWF, emptyMutableWF _,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, hMat⟩
   have hRet : RetainsTypedRoots emptyNominalMir emptyNominalMem :=
     RetainsTypedRoots.of_inventories_eq rfl (by decide)
@@ -426,6 +430,7 @@ theorem empty_nominal_materializable_and_retained :
      by decide,
      (fun _ h => by simp [Memory.origins, emptyNominalMem, mkMem, CFG.origins, retZeroMemBlock, Terminator.origins] at h),
      hLayWF, oneEmptyDeclWF, emptyMutableWF _, hLayMatch,
+     (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
   exact ⟨rfl, hNomLay, hNomWF, hMat, hMirWF, hRet, hProm, hLayMatch, hLayWF, hMemWF⟩
 
