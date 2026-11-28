@@ -418,15 +418,15 @@ theorem emptyNominal_destructure_lowersMemory :
 
 /-! ### Positive Control 9: Escaped byte classification and well-signed unary read -/
 
-private def readMIR (read : MIRInst Lowering) : MIR Lowering profile :=
+private def readMIR (read : MIRInst Lowering) (params : List (Sigma (Place Language.operands.Ty)) := []) : MIR Lowering profile :=
   let b0 : MBlock :=
     ⟨⟨0⟩, [], [⟨orig, .bind p0 (.literal ⟨[42]⟩)⟩], .ret (some ⟨u8Ty, .copy p0⟩), []⟩
   let b1 : MBlock :=
-    ⟨⟨1⟩, [], [⟨orig, read⟩],
+    ⟨⟨1⟩, params, [⟨orig, read⟩],
       .trap .abort orig, []⟩
   { base with functions := [(mainFn, [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)], ⟨⟨0⟩, #[b0, b1]⟩)] }
 
-private def unaryReadMIR := readMIR (.op (opcode := .read) p1 () (.cons (.copy p0) .nil) [] [])
+private def unaryReadMIR := readMIR (.op (opcode := .read) p1 () (.cons (.copy p0) .nil) [] []) [⟨u8Ty, p0⟩]
 private def escapedU8MIR := readMIR (.op (opcode := .read) p1 () .nil [] [⟨u8Ty, p0⟩])
 
 theorem escaped_materialized_u8_lowersMemory :
