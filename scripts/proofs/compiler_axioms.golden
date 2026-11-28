@@ -1962,6 +1962,7 @@ Concrete.Interfaces.AtLang.trapIdentityOf_some_of_mem	Quot.sound propext
 Concrete.Interfaces.BIR.RegisterFormation.entry_mem	Quot.sound propext
 Concrete.Interfaces.BIR.RegisterFormation.functions_nodup	Quot.sound propext
 Concrete.Interfaces.BIR.RegisterFormation.memoryView_opSignatures	Quot.sound propext
+Concrete.Interfaces.BIR.RegisterFormation.memoryView_tablesFormed	Quot.sound propext
 Concrete.Interfaces.BIR.RegisterFormation.trapSlots_in_bounds	Quot.sound propext
 Concrete.Interfaces.BIR.WF.frameSlots_le	Quot.sound propext
 Concrete.Interfaces.BIR.WF.layoutsWF	Quot.sound propext
@@ -1973,6 +1974,7 @@ Concrete.Interfaces.BIR.WF.trapSlotsWF	Quot.sound propext
 Concrete.Interfaces.BIR.checkRegisterFormation_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.BIR.entryState.eq_1	Quot.sound propext
 Concrete.Interfaces.BIR.hostedResult.eq_1	Quot.sound propext
+Concrete.Interfaces.BIR.memoryView.eq_1	Quot.sound propext
 Concrete.Interfaces.BIR.memoryView_addWithOverflow_aliased_not_tablesWF	Quot.sound propext
 Concrete.Interfaces.BIR.mk.inj	Quot.sound propext
 Concrete.Interfaces.BIR.mk.injEq	Quot.sound propext
@@ -2283,6 +2285,7 @@ Concrete.Interfaces.Memory.HandoffWF.layoutsWF	Quot.sound propext
 Concrete.Interfaces.Memory.HandoffWF.mutableLocalsWF	Quot.sound propext
 Concrete.Interfaces.Memory.HandoffWF.opSignaturesWF	Quot.sound propext
 Concrete.Interfaces.Memory.HandoffWF.origins_bind	Quot.sound propext
+Concrete.Interfaces.Memory.HandoffWF.tablesFormed	Quot.sound propext
 Concrete.Interfaces.Memory.HandoffWF.tablesWF	Quot.sound propext
 Concrete.Interfaces.Memory.InstructionStep.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.InstructionStepWith.eq_1	Quot.sound propext
@@ -2377,6 +2380,7 @@ Concrete.Interfaces.Memory.StepOutcome.instructionAt	Quot.sound propext
 Concrete.Interfaces.Memory.StepOutcome.instructionAtWith	Quot.sound propext
 Concrete.Interfaces.Memory.StepOutcome.startDefinitions_of_false	Quot.sound propext
 Concrete.Interfaces.Memory.StepOutcome.terminatorAt	Quot.sound propext
+Concrete.Interfaces.Memory.TablesFormed.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.TablesWF.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.TransferCheckpoint.atCeiling	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParams.brecOn	Quot.sound propext
@@ -2625,6 +2629,8 @@ Concrete.Interfaces.RegisterFormation.layouts_wf	Quot.sound propext
 Concrete.Interfaces.RegisterIR.bir.inj	Quot.sound propext
 Concrete.Interfaces.RegisterIR.bir.injEq	Quot.sound propext
 Concrete.Interfaces.RegisterIR.bir.sizeOf_spec	Quot.sound propext
+Concrete.Interfaces.RegisterIR.normalize.eq_1	Quot.sound propext
+Concrete.Interfaces.RegisterIR.normalize.eq_2	Quot.sound propext
 Concrete.Interfaces.RegisterIR.ssa.inj	Quot.sound propext
 Concrete.Interfaces.RegisterIR.ssa.injEq	Quot.sound propext
 Concrete.Interfaces.RegisterIR.ssa.sizeOf_spec	Quot.sound propext
@@ -2654,12 +2660,14 @@ Concrete.Interfaces.Route.unchecked.sizeOf_spec
 Concrete.Interfaces.SSA.RegisterFormation.entry_mem	Quot.sound propext
 Concrete.Interfaces.SSA.RegisterFormation.functions_nodup	Quot.sound propext
 Concrete.Interfaces.SSA.RegisterFormation.memoryView_opSignatures	Quot.sound propext
+Concrete.Interfaces.SSA.RegisterFormation.memoryView_tablesFormed	Quot.sound propext
 Concrete.Interfaces.SSA.RegisterFormation.no_invalid_terminator	Quot.sound propext
 Concrete.Interfaces.SSA.WF.eq_1	Quot.sound propext
 Concrete.Interfaces.SSA.WF.layoutsWF	Quot.sound propext
 Concrete.Interfaces.SSA.WF.memoryView	Quot.sound propext
 Concrete.Interfaces.SSA.WF.registerFormation	Quot.sound propext
 Concrete.Interfaces.SSA.checkRegisterFormation_eq_true_iff	Quot.sound propext
+Concrete.Interfaces.SSA.memoryView.eq_1	Quot.sound propext
 Concrete.Interfaces.SSA.memoryView_addWithOverflow_aliased_not_tablesWF	Quot.sound propext
 Concrete.Interfaces.SSA.mk.inj	Quot.sound propext
 Concrete.Interfaces.SSA.mk.injEq	Quot.sound propext
@@ -2730,6 +2738,7 @@ Concrete.Interfaces.SSAValue.mk.sizeOf_spec
 Concrete.Interfaces.Stage.mk.inj	
 Concrete.Interfaces.Stage.mk.injEq	propext
 Concrete.Interfaces.Stage.mk.sizeOf_spec	
+Concrete.Interfaces.Stage.totalSuccess_iff_validated	
 Concrete.Interfaces.StageFailure.admission.inj	
 Concrete.Interfaces.StageFailure.admission.injEq	propext
 Concrete.Interfaces.StageFailure.admission.sizeOf_spec	
@@ -2752,6 +2761,9 @@ Concrete.Interfaces.StageFailure.unsupportedProfile.sizeOf_spec
 Concrete.Interfaces.StorageClass.materialized.sizeOf_spec	
 Concrete.Interfaces.StorageClass.ofNat_ctorIdx	
 Concrete.Interfaces.StorageClass.virtual.sizeOf_spec	
+Concrete.Interfaces.TablesFormed.functionSignatures	propext
+Concrete.Interfaces.TablesFormed.layoutOwners	propext
+Concrete.Interfaces.TablesFormed.signatureTypes	propext
 Concrete.Interfaces.Terminator.branch.inj	
 Concrete.Interfaces.Terminator.branch.injEq	propext
 Concrete.Interfaces.Terminator.branch.sizeOf_spec	
@@ -2807,6 +2819,9 @@ Concrete.Interfaces.checkDominates_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkEliminationJustified_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkReachable_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkRegisterFormation_eq_true_iff	Quot.sound propext
+Concrete.Interfaces.checkTablesFormed.eq_1	propext
+Concrete.Interfaces.checkTablesFormed_iff	Quot.sound propext
+Concrete.Interfaces.checkTablesFormed_iff._simp_1_2	Quot.sound propext
 Concrete.Interfaces.checked_add_no_overflow_iff	propext
 Concrete.Interfaces.checked_add_overflow_iff	propext
 Concrete.Interfaces.coreTrapDiagnostic.eq_1	Quot.sound propext
@@ -3602,8 +3617,10 @@ Concrete.Memory.begin_decreases._proof_1_1	Quot.sound propext
 Concrete.Memory.begin_progress	Quot.sound propext
 Concrete.Memory.checkHandoff.congr_simp	Quot.sound propext
 Concrete.Memory.checkHandoff.eq_1	Quot.sound propext
+Concrete.Memory.checkHandoffTables_iff	Quot.sound propext
 Concrete.Memory.checkHandoff_iff	Quot.sound propext
-Concrete.Memory.checkHandoff_iff._simp_1_13	propext
+Concrete.Memory.checkHandoff_iff._simp_1_10	Quot.sound propext
+Concrete.Memory.checkHandoff_iff._simp_1_14	propext
 Concrete.Memory.checkHandoff_iff._simp_1_2	Quot.sound propext
 Concrete.Memory.checkHandoff_iff._simp_1_3	Quot.sound propext
 Concrete.Memory.checkHandoff_iff._simp_1_4	Quot.sound propext
@@ -5949,6 +5966,13 @@ _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Pipeline.run.match_
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Pipeline.run.match_1.eq_2	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Pipeline.run.match_3.eq_1	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Pipeline.run.match_3.eq_2	
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.RegisterIR.normalize.match_5.eq_1	Quot.sound propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.RegisterIR.normalize.match_5.eq_2	Quot.sound propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSA.memoryView.match_1.eq_1	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSA.memoryView.match_1.eq_2	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSA.memoryView.match_1.eq_3	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSA.memoryView.match_1.eq_4	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSA.memoryView.match_1.eq_5	propext
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSAInst.slotCount.match_1.eq_1	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSAInst.slotCount.match_1.eq_2	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.SSAInst.slotCount.match_1.eq_3	
