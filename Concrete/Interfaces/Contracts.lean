@@ -1,4 +1,4 @@
-import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Formation
 import Concrete.Lex
 import Concrete.Interfaces.Behavior
 import Concrete.Backend.Observation
@@ -434,6 +434,13 @@ def BIR.TrapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (bir : BIR lang profile) : Prop :=
   ∀ fn ∈ bir.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ slot,
     block.ending = .trap slot → ∃ entry, bir.sites[slot.index]? = some entry
+
+/-- Mutable roots that survive promotion to SSA locals, in source table order. -/
+def Memory.materializedMutableLocals {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : AList FnId (List PlaceId) :=
+  List.map (fun (fn, roots) =>
+    let classes := (AList.lookup memory.storage fn).getD []
+    (fn, roots.filter fun root => AList.lookup classes root == some .materialized)) memory.mutableLocals
 
 /-- Every materialized root gets the spec layout. Virtual roots need no byte allocation. -/
 def LayoutsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
@@ -2094,7 +2101,8 @@ private def logicalArgs : {types : List language.operands.Ty} →
   | _, .nil => .nil
   | _, .cons read rest => .cons (logicalRead read) (logicalArgs rest)
 
-private def logicalInstruction : MIRInst lang → MemoryInst lang
+/-- Project a MIR instruction into the all-virtual logical Memory view. -/
+def logicalInstruction : MIRInst lang → MemoryInst lang
   | .bind dst src => .bind (logicalPlace dst) (logicalRead src)
   | .assign dst src => .assign (logicalPlace dst) (logicalRead src)
   | .op dst op args checks addresses =>
@@ -2134,6 +2142,22 @@ def logicalView (mir : MIR lang profile) : Memory lang profile where
   mutableLocals := mir.mutableLocals
   storage := mir.functions.map fun (locals, _) =>
     locals.map fun _ => .virtual
+
+/-- Logical evaluation classifies every declared root as virtual. -/
+theorem logicalView_layoutsMatch (mir : MIR lang profile)
+    (tables : (mir.logicalView (language := language)).TablesWF) :
+    LayoutsMatch language.layout (mir.logicalView (language := language)) := by
+  refine ⟨?_, fun _ _ _ _ h => nomatch h⟩
+  intro fn locals graph member place ty localMem
+  obtain ⟨⟨key, ls, g⟩, src, eq⟩ := List.mem_map.mp member
+  cases eq
+  let classes := locals.map fun _ => StorageClass.virtual
+  have row : (key, classes) ∈ mir.logicalView.storage :=
+    List.mem_map_of_mem (f := fun e => (e.1, List.map (fun l => (l.1, StorageClass.virtual)) e.2.1)) src
+  refine ⟨classes, alist_lookup_of_mem_local tables.2.2.1 row, Or.inl ?_⟩
+  apply alist_lookup_of_mem_local
+  · exact tables.2.2.2.2.1 _ _ row
+  · exact List.mem_map_of_mem (f := fun l => (l.1, StorageClass.virtual)) localMem
 
 private def instructionAt (mir : MIR lang profile) (state : MemoryRegisters language profile) :
     Option (LocatedOp (MIRInst lang)) := do
@@ -2609,6 +2633,18 @@ private def LCBInput.runtimeResult (project : Project) (output : LCBInput profil
 def LCBInput.Execution (E : Type) (project : Project) : Semantics (LCBInput profile) E :=
   Backend.lcbSemanticsFor LCBInput.body (LCBInput.runtimeResult project)
 
+/-- Check an operation at its indexed operand and result types. Storage tags do
+not change the logical addresses supplied to register formation. -/
+def MemoryInst.opSignatureOk (decls : Declarations) (target : Target) : MemoryInst lang → Bool
+  | @MemoryInst.op _ _ code tys ty _ _ _ _ addresses =>
+    opcodeSignatureOk language decls target code tys ty (addresses.map fun p => ⟨p.1, p.2.logical⟩)
+  | _ => true
+
+/-- Opcode signatures hold throughout the stored CFG, including unreachable blocks. -/
+def Memory.OpSignaturesWF (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+    op.instruction.opSignatureOk (language := language) memory.declarations profile.memoryTarget = true
+
 namespace BIR
 
 private def register (base : Nat) {ty : language.operands.Ty}
@@ -2735,6 +2771,31 @@ private def registerView {T : Type} (project : Project) (entry : FnId)
     if registers.isEmpty then table
     else (fn, registers ++ (AList.lookup table fn).getD []) :: AList.erase table fn) mutableLocals
   ⟨project, entry, signatures, views.map Prod.fst, layouts, views.map (·.2.1), mutableLocals, declarations⟩
+
+private theorem registerView_opSignatures {T : Type} {project entry signatures functions layouts mutableLocals
+    declarations} {lowerTerm : Nat → T → MemoryTerm lang}
+    (formed : ∀ fn ∈ functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,
+      instLocalOk language declarations profile.memoryTarget signatures fn.2.1 op.instruction = true) :
+    (registerView project entry signatures functions layouts mutableLocals declarations lowerTerm).OpSignaturesWF
+      (language := language) (profile := profile) := by
+  intro fn hf b hb op hop
+  unfold registerView at hf
+  simp only [List.map_map, List.mem_map] at hf
+  obtain ⟨⟨key, ls, g⟩, hg, rfl⟩ := hf
+  change b ∈ (g.blocks.map _).toList at hb
+  simp only [Array.toList_map, List.mem_map] at hb
+  obtain ⟨block, hblock, rfl⟩ := hb
+  obtain ⟨old, hold, rfl⟩ := List.mem_map.mp hop
+  have ok := formed _ hg _ hblock _ hold
+  cases hi : old.instruction <;> first | rfl | skip
+  simp only [instLocalOk, hi, Bool.and_eq_true] at ok
+  have projectAddresses (xs : List (Sigma (Place language.operands.Ty))) :
+      xs.map (fun p => ⟨p.1, p.2⟩) = xs := by
+    induction xs with
+    | nil => rfl
+    | cons p rest ih => cases p; simp only [List.map_cons, ih]
+  simpa only [instruction, hi, MemoryInst.opSignatureOk, List.map_map, Function.comp_def,
+    materialized, projectAddresses, registerView] using ok.2.1
 
 private theorem registerView_addWithOverflow_aliased_not_tablesWF {T : Type}
     {project : Project} {entry : FnId}
@@ -3099,6 +3160,29 @@ def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
         ⟨no.target, no.arguments.map (BIR.operand base)⟩
     | .trap kind origin => .trap kind origin
     | .invalid => .invalid
+
+private theorem formed_instLocalOk {ir : RegisterIR lang profile}
+    (formed : RegisterFormation (language := language) ir)
+    {fn ls g} (hf : (fn, ls, g) ∈ ir.normalize.functions)
+    {b} (hb : b ∈ g.blocks) {op} (ho : op ∈ b.body) :
+    instLocalOk language ir.normalize.declarations profile.memoryTarget ir.normalize.signatures ls op.instruction = true := by
+  obtain ⟨_, _, _, _, _, blocks⟩ := (formed.2.2.2.2.2.2.2.2.2.2 _ hf).2.2.2
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
+  exact ((blocks _ hb).2.2.2.2 (op, i) (List.mem_zipIdx_iff_getElem?.mpr hi)).1
+
+theorem SSA.RegisterFormation.memoryView_opSignatures {ir : SSA lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
+  apply BIR.registerView_opSignatures
+  intro ⟨fn, ls, g⟩ hf block hb op ho
+  apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
+
+theorem BIR.RegisterFormation.memoryView_opSignatures {ir : BIR lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
+  apply BIR.registerView_opSignatures
+  intro ⟨fn, ls, g⟩ hf block hb op ho
+  apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
 
 /-- An aliased two-result `addWithOverflow` (`dst.id = flag.id`) breaks `TablesWF` in
 the decoded `SSA.memoryView`. -/
