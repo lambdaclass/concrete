@@ -246,6 +246,7 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
         by with_unfolding_all exact nofun, nofun,
         ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
         (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+        (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
         (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩⟩
     · exact (BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
         (by with_unfolding_all rfl)

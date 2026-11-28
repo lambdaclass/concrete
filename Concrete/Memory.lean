@@ -271,6 +271,13 @@ theorem checkLayoutsMatch_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile 
       obtain ⟨ls, g, ty, cs, hg, ht, hc, hm, hl⟩ := slots fn ss p d hf hp
       exact ⟨fn, ls, g, hg, rfl, p, ty, ht, rfl, cs, hc, hm, hl⟩
 
+theorem checkHandoffTables_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Interfaces.Memory lang profile) :
+    checkTablesFormed language memory.declarations profile.memoryTarget memory.signatures
+        (List.map Prod.fst memory.functions) (List.map Prod.fst memory.layouts) = true ↔
+      memory.TablesFormed (language := language) :=
+  checkTablesFormed_iff ..
+
 def checkOpSignatures {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
   memory.functions.all fun fn => fn.2.2.blocks.toList.all fun block =>
@@ -298,7 +305,10 @@ def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
   memory.layouts.all (fun table => table.2.all (fun slot => slot.2.WellFormed profile.memoryTarget)) &&
   checkDeclarations memory.declarations &&
   (checkMutableLocals memory.functions memory.mutableLocals &&
-    (checkLayoutsMatch language.layout memory && checkOpSignatures (language := language) memory))
+    (checkLayoutsMatch language.layout memory &&
+      (checkTablesFormed language memory.declarations profile.memoryTarget memory.signatures
+        (List.map Prod.fst memory.functions) (List.map Prod.fst memory.layouts) &&
+        checkOpSignatures (language := language) memory)))
 
 theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operands.Ty]
     {lang : LoweringLanguage language.operands.Ty}
@@ -313,6 +323,7 @@ theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operand
   simp only [checkHandoff, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     Concrete.CFG.check_iff, checkSignature_iff, Concrete.CFG.checkSpan_iff,
     checkDeclarations_iff, checkMutableLocals_iff, checkLayoutsMatch_iff, checkOpSignatures_iff,
+    checkTablesFormed_iff, Interfaces.Memory.TablesFormed,
     Interfaces.Memory.HandoffWF, Interfaces.Memory.LayoutsWF, Interfaces.Memory.TablesWF, Prod.forall]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨⟨keys, storage⟩, layouts⟩, graphs⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts⟩

@@ -1561,7 +1561,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
             | op _ _ _ _ _ => with_unfolding_all trivial
             | endLifetime _ => with_unfolding_all trivial
             | destructure _ _ => with_unfolding_all trivial
-    refine ⟨tables, ?_, ?_, ?_, ?_, ?_, mir.logicalView_layoutsMatch tables, ?_⟩
+    refine ⟨tables, ?_, ?_, ?_, ?_, ?_, mir.logicalView_layoutsMatch tables, ?_, ?_⟩
     · -- entry ∈ functions keys
       subst hmirEq; simp [MIR.logicalView, AList.map]
     · -- origins bind in project
@@ -1585,6 +1585,9 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
       have hmutEq : (mir.logicalView (language := sliceLanguage slice)).mutableLocals = [] := by
         subst hmirEq; rfl
       rw [hmutEq]; exact ⟨.nil, fun _ _ hm => nomatch hm⟩
+    · subst hmirEq
+      apply (checkTablesFormed_iff ..).mp
+      with_unfolding_all rfl
     · subst hmirEq
       intro fn hf b hb op hop
       cases List.mem_singleton.mp hf

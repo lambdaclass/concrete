@@ -468,12 +468,17 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
       · refine ⟨⟨fnKeys ▸ source.1.1, source.1.2.1, storageKeys ▸ source.1.1,
             layoutKeys ▸ source.1.1, storage, slots, ?_⟩,
           fnKeys ▸ source.2.1, fun o h => source.2.2.1 o ((origins o).mp h), geometry,
-          source.declarationsWF, hMut, layouts, ?_⟩
+          source.declarationsWF, hMut, layouts, ?_, ?_⟩
         · intro fn locals graph hm
           obtain ⟨⟨oldFn, oldLocals, src⟩, hs, rel⟩ := walk.backward _ hm
           obtain ⟨rfl, rfl, placement⟩ := shape rel
           obtain ⟨unique, cfg, sig⟩ := valid oldFn oldLocals src hs
           exact ⟨unique, placement.wf cfg, placement.signature rfl sig⟩
+        · change memory.TablesFormed (language := language)
+          unfold Interfaces.Memory.TablesFormed
+          rw [fnKeys, layoutKeys]
+          exact ⟨source.tablesFormed.signatureTypes, fun _ h => h,
+            source.tablesFormed.functionSignatures⟩
         · intro entry he block hb
           obtain ⟨src, hs, rel⟩ := walk.backward _ he
           obtain ⟨old, ho, placed⟩ := (shape rel).2.2.blocks.backward _ hb

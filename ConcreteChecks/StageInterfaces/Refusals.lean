@@ -114,7 +114,8 @@ private theorem singletonTrapWF (sites : TrapTable) (slot : TrapIndex)
   refine ⟨hreg, ?_, Nat.zero_le _, horig, locations,
     ?_, List.mem_singleton_self _, hmemOrig, nofun,
     ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), BIR.RegisterFormation.memoryView_opSignatures hreg⟩
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), BIR.RegisterFormation.memoryView_tablesFormed hreg,
+      BIR.RegisterFormation.memoryView_opSignatures hreg⟩
   · intro fn member block inside index trapped
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp inside
@@ -240,13 +241,15 @@ example :
     ⟨ssaReg, tables, List.mem_singleton_self _,
       (fun _ h => by with_unfolding_all exact nomatch h), nofun,
       ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), SSA.RegisterFormation.memoryView_opSignatures ssaReg⟩,
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), SSA.RegisterFormation.memoryView_tablesFormed ssaReg,
+      SSA.RegisterFormation.memoryView_opSignatures ssaReg⟩,
     ⟨birReg, noTrap, by decide,
       (fun _ h => by with_unfolding_all exact nomatch h), nofun,
       (by with_unfolding_all exact tables), List.mem_singleton_self _,
       (fun _ h => by with_unfolding_all exact nomatch h),
       nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), BIR.RegisterFormation.memoryView_opSignatures birReg⟩,
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), BIR.RegisterFormation.memoryView_tablesFormed birReg,
+      BIR.RegisterFormation.memoryView_opSignatures birReg⟩,
     rfl,
     ⟨rfl, noTrap, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩, ?_⟩, rfl⟩
   · intro fn present block inside kind site trap
@@ -296,7 +299,8 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) :
       ?_, (by decide : 0 ≤ 3), by with_unfolding_all exact nofun, nofun,
       ⟨birReturnTables tabProject testProfile, List.mem_singleton_self _,
         by with_unfolding_all exact nofun, nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp (by with_unfolding_all rfl))⟩⟩
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), BIR.RegisterFormation.memoryView_tablesFormed ((BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp (by with_unfolding_all rfl)),
+      BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp (by with_unfolding_all rfl))⟩⟩
     intro fn member block included slot trap
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp included

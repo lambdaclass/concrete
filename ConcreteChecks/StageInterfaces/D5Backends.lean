@@ -466,7 +466,8 @@ private theorem bir_wf_single_simple {profile : Profile}
   refine ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp hReg, hTraps, hSlots, hOrig, hSitesBind, ?_⟩
   refine ⟨⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩,
     List.mem_singleton_self _, hMemOrig, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_, ?_,
-    BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
+    BIR.RegisterFormation.memoryView_tablesFormed ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg),
+      BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
   · intro fn cls hm
     have hEq := List.mem_singleton.mp hm
     cases congrArg Prod.fst hEq
@@ -766,7 +767,8 @@ private theorem unreachableHelperBIR_wf (profile : Profile)
     (by intro s hs; cases hs), ?_⟩
   refine ⟨⟨hNdFns, hNdFns, hNdFns, .nil, ?_, nofun, ?_⟩,
     List.mem_cons_self, ?_, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_, ?_,
-    BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
+    BIR.RegisterFormation.memoryView_tablesFormed ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg),
+      BIR.RegisterFormation.memoryView_opSignatures ((BIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
   · intro fn cls hm
     have hm' : (fn, cls) ∈ [(mainFn, []), (helperFn, [(⟨0⟩, StorageClass.virtual)])] := by
       with_unfolding_all exact hm

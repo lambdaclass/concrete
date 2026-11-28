@@ -1062,6 +1062,7 @@ private theorem memBlock_handoffWF (b : Nat) : (memBlock b).HandoffWF (language 
     ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩,
     ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
   · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil,
       (fun _ _ h => by obtain ⟨rfl, rfl⟩ := mem_singleton_pair h; exact List.nodup_nil),
@@ -1526,6 +1527,7 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩,
       ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil,
         (fun _ _ h => by obtain ⟨rfl, rfl⟩ := mem_singleton_pair h; exact List.nodup_nil),
@@ -1868,6 +1870,7 @@ private theorem birTwoTrapSites_wf : (birTwoTrapSites false).WF (language := s0C
     refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
       · intro fn cls hmem; obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem; exact hNodup01
@@ -1962,6 +1965,7 @@ private theorem birSharedOriginTwoOps_wf : birSharedOriginTwoOps.WF (language :=
     refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
       · intro fn cls hmem; obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem; exact hNodup01
@@ -2175,6 +2179,7 @@ private theorem birUncalledHelper_wf (v : UInt8)
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩,
       ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup2, hNodup2, hNodup2, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
       · intro fn cls hmem
@@ -2234,6 +2239,7 @@ private theorem birCalledHelper_wf (v : UInt8)
     refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
       ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
     · refine ⟨hNodup2, hNodup2, hNodup2, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
       · intro fn cls hmem

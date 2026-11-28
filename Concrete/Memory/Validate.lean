@@ -1436,7 +1436,7 @@ private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
     hStorKeys ▸ hWF.1.2.2.1, hWF.1.2.2.2.1, hStorEq ▸ hWF.1.2.2.2.2.1, hWF.1.2.2.2.2.2.1, fun f ls g hf => (blockFacts f ls g hf).1⟩
   refine ⟨tables,
     by change dst.entry ∈ List.map Prod.fst (dst.logicalView (language := language)).functions; rw [h.entry, hFnKeys]; exact hWF.2.1,
-    ?_, hWF.2.2.2.1, by change DeclarationsWF dst.declarations; rw [h.declarations]; exact hWF.2.2.2.2.1, ?_, dst.logicalView_layoutsMatch tables,
+    ?_, hWF.2.2.2.1, by change DeclarationsWF dst.declarations; rw [h.declarations]; exact hWF.2.2.2.2.1, ?_, dst.logicalView_layoutsMatch tables, ?_,
     fun (f, ls, g) hf => (blockFacts f ls g hf).2⟩
   · intro o ho
     rw [logicalView_origins, h.origins_iff, ← logicalView_origins] at ho
@@ -1455,6 +1455,12 @@ private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
     obtain ⟨⟨fn', locals', g'⟩, hMemDst, hEq⟩ := List.mem_map.mp hPair
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
     exact ⟨locals', g', hMemDst, hRoots⟩
+
+  · unfold Interfaces.Memory.TablesFormed
+    rw [hFnKeys]
+    change TablesFormed language dst.declarations _ dst.signatures _ []
+    rw [h.declarations, h.signatures]
+    exact hWF.tablesFormed
 
 private theorem alist_lookup_of_mem_nodup {K V : Type} [DecidableEq K]
     {xs : AList K V} (hnd : (List.map Prod.fst xs).Nodup) {k : K} {v : V} (hm : (k, v) ∈ xs) :
