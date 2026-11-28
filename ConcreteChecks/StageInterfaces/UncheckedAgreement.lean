@@ -230,6 +230,7 @@ private theorem literalHandoff : literalMemory.HandoffWF (language := earlyFixtu
   refine ⟨literalTables, List.mem_singleton_self _, ?_, nofun,
     ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+    (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
   intro origin present
   have member : origin ∈ [literalOrigin] := by with_unfolding_all exact present

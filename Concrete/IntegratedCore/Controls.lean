@@ -772,6 +772,7 @@ private theorem overflowWF : overflowCore.WF := by
 private theorem overflowHandoff : overflowMIR.HandoffWF (language := sliceLanguage slice0) := by
   refine ⟨⟨?_, List.mem_singleton_self _, ?_, nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
         (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+        (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
         (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, ?_⟩
   · with_unfolding_all
       refine ⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩

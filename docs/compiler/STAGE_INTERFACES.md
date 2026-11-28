@@ -154,7 +154,7 @@ and proof that its remaining fields can be discarded. The SSA and BIR
 views also allow Copy replacement in their own synthetic register slots so
 loop iterations can define a register again.
 
-**Freeze revision IR1.** Memory retains MIR’s mutable roots. SSA promotion filters each function’s mutable roots to materialized storage, preserving row and root order, and BIR copies that table. The shared handoff checks every operation against the register opcode signature using logical addresses, including in unreachable blocks, and requires materialized roots to have the layout prescribed by the language. This admits promoted mutable scalars and rejects malformed operations and missing physical slots before SSA construction.
+**Freeze revision IR1.** Memory retains MIR’s mutable roots. SSA promotion filters each function’s mutable roots to materialized storage, preserving row and root order, and BIR copies that table. The shared handoff checks every operation against the register opcode signature using logical addresses, including in unreachable blocks, and requires materialized roots to have the layout prescribed by the language. Memory and register formation also share `TablesFormed`. It validates every parameter and result type in the signature table, requires a signature for every defined function, and requires a defined owner for every layout row. A signature-only declaration is legal, and an empty layout row on a defined function is legal. This admits promoted mutable scalars and rejects malformed operations and missing physical slots before SSA construction.
 
 ## SSA → BIR
 

@@ -169,6 +169,59 @@ private theorem base_wf : base.HandoffWF (language := s0Lang) := by
   cases List.mem_singleton.mp hloc
   rfl
 
+/-! ### Copied tables at the Memory and SSA boundaries -/
+
+private def spareFn : FnId := ⟨mainFn.module, ⟨"unused"⟩⟩
+private def spareSig (ty : EarlyTy) : FunctionSignature EarlyTy := ⟨[ty], none⟩
+private def missingTy : EarlyTy := .nominal ⟨mainFn.module, ⟨"Missing"⟩⟩
+
+private def tableMemory (ty : EarlyTy) (owner : FnId) : M :=
+  { base.logicalView (language := s0Lang) with
+    signatures := (spareFn, spareSig ty) :: base.signatures, layouts := [(owner, [])] }
+
+/-- An unused signature is checked even when no instruction mentions it. -/
+theorem invalid_unused_signature_rejected :
+    ¬ (tableMemory missingTy mainFn).HandoffWF (language := s0Lang) := by
+  intro wf
+  have h := (checkHandoffTables_iff _).mpr wf.tablesFormed
+  exact Bool.noConfusion (show false = true by with_unfolding_all exact h)
+
+/-- An empty layout row still requires a body. Here its owner even has a valid signature. -/
+theorem orphan_layout_row_rejected :
+    ¬ (tableMemory u8Ty spareFn).HandoffWF (language := s0Lang) := by
+  intro wf
+  have h := (checkHandoffTables_iff _).mpr wf.tablesFormed
+  exact Bool.noConfusion (show false = true by with_unfolding_all exact h)
+
+/-- The review's row also has no signature. The row itself fails table formation. -/
+theorem unknown_layout_row_rejected :
+    let memory : M := {base.logicalView (language := s0Lang) with layouts := [(spareFn, [])]}
+    ¬ memory.HandoffWF (language := s0Lang) := by
+  intro memory wf
+  have h := (checkHandoffTables_iff _).mpr wf.tablesFormed
+  exact Bool.noConfusion (show false = true by with_unfolding_all exact h)
+
+theorem valid_unused_signature_and_empty_row :
+    (tableMemory u8Ty mainFn).HandoffWF (language := s0Lang) := by
+  letI := s0Lang.typeDecidableEq
+  exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
+
+/-- On identical tables the two boundaries reject the same invalid unused declaration.
+Changing just its parameter type gives a formed register program. -/
+theorem copied_signature_formation_agrees :
+    let ssa (ty : EarlyTy) : SSA s0Low lcbProfile :=
+      { project := base.project, entry := mainFn, signatures := (tableMemory ty mainFn).signatures,
+        layouts := [(mainFn, [])], functions := [(mainFn, [],
+          ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩]⟩)] }
+    ¬ (tableMemory missingTy mainFn).HandoffWF (language := s0Lang) ∧
+    ¬ (ssa missingTy).RegisterFormation (language := s0Lang) ∧
+    (ssa u8Ty).RegisterFormation (language := s0Lang) := by
+  intro ssa
+  refine ⟨invalid_unused_signature_rejected, fun formed => ?_,
+    (SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide)⟩
+  have h := (checkHandoffTables_iff _).mpr formed.memoryView_tablesFormed
+  exact Bool.noConfusion (show false = true by with_unfolding_all exact h)
+
 /-! ### 2. Reachable whole-program witnesses through `(registry (prodPasses p)).lowerMemory` -/
 
 -- Witness 1: `bindReturnControl` (`return 42`), fast-path `lowerGraph`, exit 42,

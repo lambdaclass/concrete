@@ -485,7 +485,8 @@ def Memory.HandoffWF
   memory.LayoutsWF ∧
   DeclarationsWF memory.declarations ∧
   MutableLocalsWF memory.functions memory.mutableLocals ∧
-  LayoutsMatch language.layout memory ∧ memory.OpSignaturesWF (language := language)
+  LayoutsMatch language.layout memory ∧ memory.TablesFormed (language := language) ∧
+  memory.OpSignaturesWF (language := language)
 
 theorem Memory.HandoffWF.tablesWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.TablesWF :=
@@ -519,9 +520,13 @@ theorem Memory.HandoffWF.layoutsMatch {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : LayoutsMatch language.layout memory :=
   h.2.2.2.2.2.2.1
 
+theorem Memory.HandoffWF.tablesFormed {memory : Memory lang profile}
+    (h : memory.HandoffWF (language := language)) : memory.TablesFormed (language := language) :=
+  h.2.2.2.2.2.2.2.1
+
 theorem Memory.HandoffWF.opSignaturesWF {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : memory.OpSignaturesWF (language := language) :=
-  h.2.2.2.2.2.2.2
+  h.2.2.2.2.2.2.2.2
 
 /-- MIR handoff invariant: logical-view handoff (table uniqueness, CFG and signature
 formation, entry presence, project-bound origins, valid declarations and mutable locals)

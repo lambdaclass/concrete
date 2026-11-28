@@ -59,6 +59,29 @@ def Stage.Validated {A R B : Type} (edge : Stage A R B) : Prop :=
     edge.outputInvariant b ∧ edge.success a b) ∧
   (∀ a r, edge.inputInvariant a → edge.run a = .error r → edge.refusal a r)
 
+/-- The registered run returns a witness to its entire success postcondition on each input
+in its domain. -/
+def Stage.TotalSuccess {A R B : Type} (edge : Stage A R B) : Prop :=
+  ∀ a, edge.inputInvariant a →
+    ∃ b, edge.run a = .ok b ∧ edge.outputInvariant b ∧ edge.success a b
+
+theorem Stage.totalSuccess_iff_validated {A R B : Type} (edge : Stage A R B)
+    (noRefusal : ∀ a r, edge.inputInvariant a → ¬ edge.refusal a r) :
+    edge.TotalSuccess ↔ edge.Validated := by
+  constructor
+  · intro total
+    constructor
+    · intro a b ha ran
+      obtain ⟨out, ok, post⟩ := total a ha
+      exact Except.ok.inj (ok.symm.trans ran) ▸ post
+    · intro a r ha refused
+      obtain ⟨_, ok, _⟩ := total a ha
+      cases ok.symm.trans refused
+  · intro valid a ha
+    cases ran : edge.run a with
+    | ok b => exact ⟨b, rfl, valid.1 a b ha ran⟩
+    | error r => exact (noRefusal a r ha (valid.2 a r ha ran)).elim
+
 def Stage.Checks {A R B : Type} (edge : Stage A R B) : Prop :=
   edge.Validated ∧ edge.Trusted
 
@@ -2633,6 +2656,10 @@ private def LCBInput.runtimeResult (project : Project) (output : LCBInput profil
 def LCBInput.Execution (E : Type) (project : Project) : Semantics (LCBInput profile) E :=
   Backend.lcbSemanticsFor LCBInput.body (LCBInput.runtimeResult project)
 
+def Memory.TablesFormed (memory : Memory lang profile) : Prop :=
+  Interfaces.TablesFormed language memory.declarations profile.memoryTarget memory.signatures
+    (List.map Prod.fst memory.functions) (List.map Prod.fst memory.layouts)
+
 /-- Check an operation at its indexed operand and result types. Storage tags do
 not change the logical addresses supplied to register formation. -/
 def MemoryInst.opSignatureOk (decls : Declarations) (target : Target) : MemoryInst lang → Bool
@@ -3170,12 +3197,26 @@ private theorem formed_instLocalOk {ir : RegisterIR lang profile}
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
   exact ((blocks _ hb).2.2.2.2 (op, i) (List.mem_zipIdx_iff_getElem?.mpr hi)).1
 
+theorem SSA.RegisterFormation.memoryView_tablesFormed {ir : SSA lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).TablesFormed (language := language) := by
+  have tables := formed.2.2.2.2.2.2.1
+  simpa only [Memory.TablesFormed, SSA.memoryView, BIR.registerView, RegisterIR.normalize,
+    List.map_map, Function.comp_def] using tables
+
 theorem SSA.RegisterFormation.memoryView_opSignatures {ir : SSA lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
   apply BIR.registerView_opSignatures
   intro ⟨fn, ls, g⟩ hf block hb op ho
   apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
+
+theorem BIR.RegisterFormation.memoryView_tablesFormed {ir : BIR lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).TablesFormed (language := language) := by
+  have tables := formed.2.2.2.2.2.2.1
+  simpa only [Memory.TablesFormed, BIR.memoryView, BIR.registerView, RegisterIR.normalize,
+    List.map_map, Function.comp_def] using tables
 
 theorem BIR.RegisterFormation.memoryView_opSignatures {ir : BIR lang profile}
     (formed : ir.RegisterFormation (language := language)) :

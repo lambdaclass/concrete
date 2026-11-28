@@ -889,6 +889,32 @@ def FunctionRegisterFormed (language : CoreLanguage) {lang : LoweringLanguage la
           ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
             defSite.DominatesUse nodes edges graph.entry ⟨blk.id, .inst pair.2⟩)
 
+/-- Formation facts for the tables copied by promotion. Signature-only declarations are
+allowed. A layout row, even an empty one, belongs to a defined function. -/
+structure TablesFormed (language : CoreLanguage) (decls : Declarations) (target : Target)
+    (signatures : AList FnId (FunctionSignature language.operands.Ty))
+    (functions layouts : List FnId) : Prop where
+  signatureTypes : ∀ s ∈ signatures,
+    (∀ p ∈ s.2.parameters, typeValid language decls target p = true) ∧
+    (∀ r ∈ s.2.result.toList, typeValid language decls target r = true)
+  layoutOwners : ∀ fn ∈ layouts, fn ∈ functions
+  functionSignatures : ∀ fn ∈ functions, (AList.lookup signatures fn).isSome = true
+
+def checkTablesFormed (language : CoreLanguage) (decls : Declarations) (target : Target)
+    (signatures : AList FnId (FunctionSignature language.operands.Ty))
+    (functions layouts : List FnId) : Bool :=
+  signatures.all (fun s => s.2.parameters.all (typeValid language decls target) &&
+    s.2.result.toList.all (typeValid language decls target)) &&
+  layouts.all (fun fn => decide (fn ∈ functions)) &&
+  functions.all (fun fn => (AList.lookup signatures fn).isSome)
+
+theorem checkTablesFormed_iff (language : CoreLanguage) (decls : Declarations) (target : Target)
+    (signatures : AList FnId (FunctionSignature language.operands.Ty)) (functions layouts : List FnId) :
+    checkTablesFormed language decls target signatures functions layouts = true ↔
+      TablesFormed language decls target signatures functions layouts := by
+  simp only [checkTablesFormed, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
+  exact ⟨fun ⟨⟨s, l⟩, f⟩ => ⟨s, l, f⟩, fun h => ⟨⟨h.signatureTypes, h.layoutOwners⟩, h.functionSignatures⟩⟩
+
 /-- Declarative well-formedness of a normalized register program (`SSA` or `BIR`). -/
 def NormalizedRegProgram.Formed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (prog : NormalizedRegProgram lang profile) : Prop :=
@@ -898,9 +924,8 @@ def NormalizedRegProgram.Formed (language : CoreLanguage) {lang : LoweringLangua
   (List.map Prod.fst prog.mutableLocals).Nodup ∧
   (List.map Prod.fst prog.declarations).Nodup ∧
   (AList.lookup prog.functions prog.entry).isSome = true ∧
-  (∀ s ∈ prog.signatures,
-    (∀ p ∈ s.2.parameters, typeValid language prog.declarations profile.memoryTarget p = true) ∧
-    (∀ r ∈ s.2.result.toList, typeValid language prog.declarations profile.memoryTarget r = true)) ∧
+  TablesFormed language prog.declarations profile.memoryTarget prog.signatures
+    (List.map Prod.fst prog.functions) (List.map Prod.fst prog.layouts) ∧
   (∀ fnEntry ∈ prog.functions,
     ∀ localEntry ∈ fnEntry.2.1,
       ∃ fnLayouts layout,
@@ -1104,7 +1129,18 @@ private theorem NormalizedRegProgram.checkFormed_eq_true_iff (language : CoreLan
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfnNd, hsigNd⟩, hlayNd⟩, hmutNd⟩, hdeclNd⟩, hentry⟩, hsigTy⟩, hfnLay⟩, hlayInv⟩, hmutInv⟩, hfns⟩
-    refine ⟨hfnNd, hsigNd, hlayNd, hmutNd, hdeclNd, hentry, hsigTy, ?_, ?_, ?_, ?_⟩
+    refine ⟨hfnNd, hsigNd, hlayNd, hmutNd, hdeclNd, hentry, ⟨hsigTy, ?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+    · intro fn hfn
+      obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hfn
+      have owners := (hlayInv row hrow).2
+      cases found : AList.lookup prog.functions row.1 with
+      | none => simp [found] at owners
+      | some val => exact List.mem_map.mpr ⟨_, alist_lookup_mem found, rfl⟩
+    · intro fn hfn
+      obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hfn
+      obtain ⟨sig, hs, _⟩ :=
+        ((checkFunctionRegisterFormed_eq_true_iff language prog _ _ _).mp (hfns row hrow)).2.2.2
+      simp [hs]
     · intro fnEntry hfn localEntry hloc
       have h := hfnLay fnEntry hfn localEntry hloc
       cases hl1 : AList.lookup prog.layouts fnEntry.1 with
@@ -1142,7 +1178,7 @@ private theorem NormalizedRegProgram.checkFormed_eq_true_iff (language : CoreLan
     · intro fnEntry hfn
       exact (checkFunctionRegisterFormed_eq_true_iff language prog _ _ _).mp (hfns fnEntry hfn)
   · rintro ⟨hfnNd, hsigNd, hlayNd, hmutNd, hdeclNd, hentry, hsigTy, hfnLay, hlayInv, hmutInv, hfns⟩
-    refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfnNd, hsigNd⟩, hlayNd⟩, hmutNd⟩, hdeclNd⟩, hentry⟩, hsigTy⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+    refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfnNd, hsigNd⟩, hlayNd⟩, hmutNd⟩, hdeclNd⟩, hentry⟩, hsigTy.signatureTypes⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
     · intro fnEntry hfn localEntry hloc
       obtain ⟨fnLayouts, layout, hl1, hl2, hmatch, hwf⟩ := hfnLay fnEntry hfn localEntry hloc
       simp [hl1, hl2, hmatch, hwf]
