@@ -1125,7 +1125,7 @@ example (t : ConcreteSpec.Surface0.TokenValue) (integer : t.kind = .integer) : �
 
 -- The certified `sliceParser slice0` never exhausts fuel (`sliceParser_nonExhausted`)
 -- and every accepted Slice 0 CST decodes (`earlyParser_slice0_decodes`), so the driver's
--- `.error none` fallback branch (`Parse.lean:58-59`) is unreachable on every Slice 0 stream.
+-- `.error none` fallback branch in `Parse.parseStreamFor` is unreachable on every Slice 0 stream.
 open ConcreteSpec.StageGrammar ConcreteSpec.StageInterface in
 example (stream : TokenStream) (hslice : stream.source.slice = slice0) :
     Parse.parseStreamWithRefusal stream ≠ .error none ∧
@@ -1582,9 +1582,9 @@ private theorem assembleMacOS {f : Source.Function} {stack : StackMIR.Function}
   have body : (LCB.job f).code.body = f := rfl
   have layout : (LCB.job f).code.layout = planFrame f := rfl
   have symbol : (LCB.job f).code.symbol = LCB.bodySymbol := rfl
-  simp only [LCB.assemble, compileFunction, compileFunctionWithWork, checked, bind, Except.bind,
-    Except.mapError, requested, Bool.false_eq_true, ite_false, body, layout, lower, stackOK,
-    select, asmOK, symbol, render]
+  simp only [LCB.assemble, Backend.EmitLCB.assembleFunction, compileFunction, compileFunctionWithWork,
+    checked, bind, Except.bind, Except.mapError, requested, Bool.false_eq_true, ite_false, body,
+    layout, lower, stackOK, select, asmOK, symbol, render]
   rfl
 
 
