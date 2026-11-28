@@ -1,0 +1,88 @@
+import Concrete.Memory.Lowering
+
+/-! Formation and definite-binding controls for Memory-to-SSA promotion. -/
+namespace ConcreteChecks.PromotionFormation
+open Concrete Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+private abbrev language := sliceLanguage slice0
+private abbrev low := sliceLoweringLanguage slice0
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev u8 : EarlyTy := .scalar (.int .u8)
+private abbrev base : MIR low profile := bindReturnControl slice0
+private abbrev p0 : MemoryPlace EarlyTy u8 := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+private abbrev p1 : MemoryPlace EarlyTy u8 := ⟨⟨⟨1⟩, []⟩, .virtual⟩
+private def origin : Origin := base.functions[0].2.2.blocks[0].body[0].origin
+
+private def program (blocks : List (MemoryBlock low)) : Interfaces.Memory low profile :=
+  {project := base.project, entry := base.entry, signatures := base.signatures
+   functions := [(base.entry, [(⟨0⟩, u8), (⟨1⟩, u8)], ⟨⟨0⟩, blocks.toArray⟩)]
+   storage := [(base.entry, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])], layouts := [(base.entry, [])]}
+
+private def block (id : Nat) (instructions : List (MemoryInst low)) (term : MemoryTerm low) :
+    MemoryBlock low := ⟨⟨id⟩, [], instructions.map (⟨origin, ·⟩), term, []⟩
+private def bytes (bs : List UInt8) : MemoryRead EarlyTy low.literal u8 := .literal ⟨bs⟩
+private def ret (v : MemoryRead EarlyTy low.literal u8) : MemoryTerm low := .ret (some ⟨u8, v⟩)
+private def jump (id : Nat) : MemoryTerm low := .jump ⟨⟨id⟩, []⟩
+private def residual : MemoryInst low :=
+  .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) p0 ()
+    (.cons (.copy p1) (.cons (.copy p1) .nil)) [⟨0, .overflow, .residual⟩] []
+
+private theorem illFormed (m : Interfaces.Memory low profile)
+    (failed : m.checkInstructionsFormed language = false) : ¬ m.InstructionsFormed language :=
+  fun formed => by rw [(Interfaces.Memory.checkInstructionsFormed_iff ..).mpr formed] at failed; contradiction
+private theorem unbound (m : Interfaces.Memory low profile)
+    (failed : m.checkDefinitelyBound (language := language) = false) : ¬ m.DefinitelyBound (language := language) :=
+  fun bound => by rw [(Interfaces.Memory.checkDefinitelyBound_iff ..).mpr bound] at failed; contradiction
+
+/-- Both occurrences read root 1 before it has any definition, as in the review witness. -/
+theorem residual_read_before_definition_rejected :
+    ¬ (program [block 0 [residual] (ret (.copy p0))]).DefinitelyBound (language := language) :=
+  unbound _ (by with_unfolding_all decide)
+
+theorem bad_instruction_literal_rejected :
+    ¬ (program [block 0 [.bind p1 (bytes [])] (ret (.copy p1))]).InstructionsFormed language :=
+  illFormed _ (by with_unfolding_all decide)
+
+theorem bad_return_literal_rejected :
+    ¬ (program [block 0 [] (ret (bytes []))]).InstructionsFormed language :=
+  illFormed _ (by with_unfolding_all decide)
+
+private def badPlace : Place EarlyTy u8 :=
+  ⟨⟨0⟩, [⟨.struct ⟨base.entry.module, ⟨"record"⟩⟩, ⟨"field"⟩⟩]⟩
+
+/-- A field projection on a declared scalar root fails on each side of promotion. -/
+theorem invalid_place_rejected_by_both :
+    ¬ (program [block 0 [] (ret (.copy ⟨badPlace, .materialized⟩))]).InstructionsFormed language ∧
+    instLocalOk language [] profile.memoryTarget [] [(⟨0⟩, u8)]
+      (SSAInst.load (lang := low) ⟨1⟩ badPlace) = false := by
+  exact ⟨illFormed _ (by with_unfolding_all decide), by with_unfolding_all decide⟩
+
+private def diamond (right : List (MemoryInst low)) :=
+  program [block 0 [] (.branch (.literal ⟨[1]⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩),
+    block 1 [.bind p1 (bytes [20])] (jump 3), block 2 right (jump 3),
+    block 3 [residual] (ret (.copy p0))]
+
+/-- Distinct values may reach a join. Removing the definition on just one edge fails. -/
+theorem join_needs_every_predecessor :
+    (diamond [.bind p1 (bytes [22])]).DefinitelyBound (language := language) ∧
+    ¬ (diamond []).DefinitelyBound (language := language) := by
+  exact ⟨(Interfaces.Memory.checkDefinitelyBound_iff _).mp (by with_unfolding_all decide),
+    unbound _ (by with_unfolding_all decide)⟩
+
+theorem disconnected_component_starts_empty :
+    ¬ (program [block 0 [.bind p1 (bytes [42])] (ret (bytes [42])),
+      block 1 [] (jump 2), block 2 [residual] (jump 1)]).DefinitelyBound (language := language) :=
+  unbound _ (by with_unfolding_all decide)
+
+theorem orphan_parameter_supplies_read :
+    (program [block 0 [] (ret (bytes [42])),
+      {block 1 [residual] (ret (.copy p0)) with params := [⟨u8, p1⟩]}]).DefinitelyBound
+        (language := language) :=
+  (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by with_unfolding_all decide)
+
+theorem lifetime_end_removes_binding :
+    ¬ (program [block 0 [.bind p1 (bytes [42]), .endLifetime ⟨1⟩, residual]
+      (ret (.copy p0))]).DefinitelyBound (language := language) :=
+  unbound _ (by with_unfolding_all decide)
+
+end ConcreteChecks.PromotionFormation

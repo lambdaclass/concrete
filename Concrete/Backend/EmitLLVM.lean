@@ -986,7 +986,7 @@ private theorem decodeLiteralArg_some_of_ok {language : CoreLanguage}
     {lit : Literal language.operands.Ty ty}
     (hOk : readLiteralOk language (lang := lang) ⟨ty, .literal lit⟩ = true) :
     ∃ arg, decodeLiteralArg language lit = some arg := by
-  simp only [readLiteralOk] at hOk
+  change (language.literal ty lit.encoding).isSome = true at hOk
   cases hl : language.literal ty lit.encoding with
   | none => rw [hl] at hOk; cases hOk
   | some v => exact ⟨_, by unfold decodeLiteralArg; rw [hl]; rfl⟩
@@ -1105,6 +1105,7 @@ private theorem emitInst_ok_of_supported {language : CoreLanguage}
     (hAllSup : ∀ cause ∈ bir.featureCandidates (language := language),
       BackendPolicy.FeatureSupported profile.policyProfile cause.feature) :
     ∃ items, emitInst language op.instruction = .ok items := by
+  rw [instLocalOk_eq] at hLocal
   have hReads : ∀ r ∈ op.instruction.reads, readLiteralOk language r = true := by
     have h := (Bool.and_eq_true_iff.mp hLocal).1
     exact List.all_eq_true.mp h

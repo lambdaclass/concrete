@@ -1217,7 +1217,7 @@ private theorem decodeLiteralWord_some_of_ok {language : CoreLanguage}
     {lit : Literal language.operands.Ty ty}
     (hOk : readLiteralOk language (lang := lang) ⟨ty, .literal lit⟩ = true) :
     ∃ val, decodeLiteralWord language lit = some val := by
-  simp only [readLiteralOk] at hOk
+  change (language.literal ty lit.encoding).isSome = true at hOk
   cases hl : language.literal ty lit.encoding with
   | none => rw [hl] at hOk; cases hOk
   | some v => exact ⟨_, by unfold decodeLiteralWord; rw [hl]; rfl⟩
@@ -1332,6 +1332,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
     (∀ norm base,
       (∀ r ∈ op.instruction.reads, ∃ opnd, emitRead language norm r.2 = .ok opnd) →
       ∃ insts, emitInst language norm base op.instruction = .ok insts) := by
+  rw [instLocalOk_eq] at hLocal
   have hBodyLocal := (Bool.and_eq_true_iff.mp hLocal).2
   have hER : (bir.reachableFunctions.contains fn && (BIR.reachableBlocks graph).contains blk.id) = true := by
     simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq]
@@ -1982,7 +1983,9 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     rcases r with ⟨rty, read⟩
     cases read with
     | literal lit =>
-      have hLitAll := List.all_eq_true.mp (Bool.and_eq_true_iff.mp hOpSpec.1).1
+      have hLocal := hOpSpec.1
+      rw [instLocalOk_eq] at hLocal
+      have hLitAll := List.all_eq_true.mp (Bool.and_eq_true_iff.mp hLocal).1
       obtain ⟨val, hVal⟩ := decodeLiteralWord_some_of_ok (hLitAll _ hInReads)
       exact ⟨.literal val, by simp [emitRead, hVal]⟩
     | value v =>
