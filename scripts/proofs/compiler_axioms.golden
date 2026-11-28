@@ -2783,10 +2783,12 @@ Concrete.Interfaces.SSAAggregate.materialized.sizeOf_spec
 Concrete.Interfaces.SSAAggregate.register.inj	
 Concrete.Interfaces.SSAAggregate.register.injEq	propext
 Concrete.Interfaces.SSAAggregate.register.sizeOf_spec	
-Concrete.Interfaces.SSAGraph.InstsLower.brecOn	propext
 Concrete.Interfaces.SSAGraph.InstsLower.emitted_sound	propext
 Concrete.Interfaces.SSAGraph.InstsLower.residualAdd_guarded	propext
+Concrete.Interfaces.SSAGraph.InstsLowerTrace.brecOn	propext
+Concrete.Interfaces.SSAGraph.InstsLowerTrace.plain_sound	propext
 Concrete.Interfaces.SSAGraph.LowersFrom.addWithOverflow_accounted	propext
+Concrete.Interfaces.SSAGraph.LowersFrom.plainAdd_accounted	propext
 Concrete.Interfaces.SSAGraph.LowersFrom.residualAdd_guarded	propext
 Concrete.Interfaces.SSAInst.addWithOverflow.inj	
 Concrete.Interfaces.SSAInst.addWithOverflow.injEq	propext
@@ -3195,6 +3197,7 @@ Concrete.Interfaces.sliceLoweringLanguage_intTy_injective	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage_intTy_isCopy	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage_intTy_ne_bool	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage_intTy_scalar	Quot.sound propext
+Concrete.Interfaces.slice_literal_scalar	Quot.sound propext
 Concrete.Interfaces.trapDiagnostic.eq_1	Quot.sound propext
 Concrete.Interfaces.trapDiagnostic_origin	Quot.sound propext
 Concrete.Interfaces.typingEntry_validated_of_render	Quot.sound propext
