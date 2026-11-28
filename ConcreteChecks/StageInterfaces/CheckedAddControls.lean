@@ -732,8 +732,8 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
         (mDst := memPlace0) (mLhs := .literal ⟨[a]⟩) (mRhs := .literal ⟨[b]⟩)
         (opLoads := []) (contStores := []) (restContBody := [])
         (.mk ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩)
-        trivial rfl rfl hGuard ⟨rfl, rfl, hEdge, by simp [SSAEnv.set, memPlace0], rfl⟩ rfl ?_
-      exact .nil ⟨.value ⟨2⟩, trivial, ⟨rfl, by simp [SSAEnv.set, memPlace0]⟩, rfl⟩
+        (.direct rfl (.direct rfl .nil)) hGuard ⟨rfl, rfl, hEdge, by simp [SSAEnv.set, memPlace0], rfl⟩ rfl ?_
+      exact .nil ⟨.value ⟨2⟩, .direct ⟨rfl, by simp [SSAEnv.set, memPlace0]⟩ .nil, rfl⟩
     · intro sb hsb sop hsop
       rcases List.mem_cons.mp hsb with rfl | hrest
       · rcases List.mem_singleton.mp hsop with rfl
