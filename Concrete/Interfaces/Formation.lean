@@ -801,13 +801,6 @@ def placeValid (language : CoreLanguage) (locals : LocalTypes language.operands.
     | none => false
     | some resolvedTy => decide (resolvedTy = ty)
 
-/-- Decidable literal decoding check for a single typed read. -/
-def readLiteralOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (read : Sigma (SSARead language.operands.Ty lang.literal)) : Bool :=
-  match read with
-  | ⟨ty, .literal lit⟩ => (language.literal ty lit.encoding).isSome
-  | ⟨_, .value _⟩ => true
-
 /-- Collect every register definition `(regId, (ty, defSite))` in a normalized function CFG
 in stored block/parameter/instruction order. -/
 def functionDefTable {Ty : Type} {lang : LoweringLanguage Ty}
@@ -818,12 +811,168 @@ def functionDefTable {Ty : Type} {lang : LoweringLanguage Ty}
     (blk.body.zipIdx.flatMap fun (op, idx) =>
       op.instruction.defs.map fun (id, ty) => (id, (ty, ⟨blk.id, .inst idx⟩)))
 
-/-- Local structural formation check on a single `SSAInst` (opcode/signature, place validity,
-destructure field typing, lifetime roots, call signature, and literal decoding). -/
+/-- Formation inspects the bytes of a literal and the root/path of a place. A register
+operand has no local check here. Its declaration and dominance are checked in the CFG. -/
+inductive OperandFact (Ty : Type) where
+  | literal (ty : Ty) (bytes : List UInt8)
+  | place {ty : Ty} (p : Place Ty ty)
+  | register
+
+def OperandFact.check (language : CoreLanguage) (locals : LocalTypes language.operands.Ty) :
+    OperandFact language.operands.Ty → Bool
+  | .literal ty bytes => (language.literal ty bytes).isSome
+  | .place p => placeValid language locals p
+  | .register => true
+
+def SSARead.formationOperand {Ty : Type} {ty : Ty} : SSARead Ty (Literal Ty) ty → OperandFact Ty
+  | .literal lit => .literal ty lit.encoding
+  | .value _ => .register
+
+def MemoryRead.formationOperand {Ty : Type} {ty : Ty} : MemoryRead Ty (Literal Ty) ty → OperandFact Ty
+  | .literal lit => .literal ty lit.encoding
+  | .copy place | .move place => .place place.logical
+
+/-- A register read contributes only its literal decoding obligation. -/
+def readLiteralOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (read : Sigma (SSARead language.operands.Ty lang.literal)) : Bool :=
+  read.2.formationOperand.check language []
+
+/-- All local formation information carried by an instruction in either representation.
+The operation cases retain indexed types, including the types of address operands. -/
+inductive InstructionAction (Ty : Type) where
+  | transfer
+  | op (opcode : Operator) (types : List Ty) (result : Ty) (addresses : List (Sigma (Place Ty)))
+  | overflow (width : IntTy) (integer flag : Ty)
+  | lifetime (root : PlaceId)
+  | destructure (aggregate : Ty) (fields : List (FieldId × Ty))
+  | call (callee : FnId) (params : List Ty) (result : Option Ty)
+
+def InstructionAction.check (language : CoreLanguage) (decls : Declarations) (target : Target)
+    (sigs : AList FnId (FunctionSignature language.operands.Ty)) (locals : LocalTypes language.operands.Ty) :
+    InstructionAction language.operands.Ty → Bool :=
+  letI := language.typeDecidableEq
+  fun
+  | .transfer => true
+  | .op code tys ty addresses =>
+    opcodeSignatureOk language decls target code tys ty addresses &&
+    addresses.all fun p => placeValid language locals p.2
+  | .overflow t int flag =>
+    (language.scalarType int == some (.int t)) && (language.scalarType flag == some .bool)
+  | .lifetime root => (AList.lookup locals root).isSome
+  | .destructure ty fields =>
+    decide (fields.map Prod.fst).Nodup &&
+    fields.all fun (field, fieldTy) =>
+      match language.fieldType ty field with
+      | some actual => decide (actual = fieldTy)
+      | none => false
+  | .call callee params result =>
+    match AList.lookup sigs callee with
+    | none => false
+    | some sig => decide (params = sig.parameters) && decide (result = sig.result)
+
+structure InstructionFacts (Ty : Type) where
+  operands : List (OperandFact Ty)
+  action : InstructionAction Ty
+
+def InstructionFacts.check (language : CoreLanguage) (decls : Declarations) (target : Target)
+    (sigs : AList FnId (FunctionSignature language.operands.Ty)) (locals : LocalTypes language.operands.Ty)
+    (facts : InstructionFacts language.operands.Ty) : Bool :=
+  facts.operands.all (OperandFact.check language locals) && facts.action.check language decls target sigs locals
+
+def Args.formationOperands {Ty : Type} {F : Ty → Type}
+    (project : ∀ {ty}, F ty → OperandFact Ty) : {tys : List Ty} → Args F tys → List (OperandFact Ty)
+  | _, .nil => []
+  | _, .cons x xs => project x :: xs.formationOperands project
+
+def SSAInst.formationFacts {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → InstructionFacts Ty
+  | .op (opcode := code) (types := tys) (ty := ty) _ _ args addresses =>
+    ⟨args.formationOperands SSARead.formationOperand, .op code tys ty addresses⟩
+  | .addWithOverflow t _ _ l r =>
+    ⟨[l.formationOperand, r.formationOperand], .overflow t (lang.intTy t) lang.bool⟩
+  | .load _ place => ⟨[.place place], .transfer⟩
+  | .store place src => ⟨[src.formationOperand, .place place], .transfer⟩
+  | .beginLifetime root | .endLifetime root => ⟨[], .lifetime root⟩
+  | .destructure (ty := ty) src bindings =>
+    ⟨match src with | .register _ => [] | .materialized p => [.place p],
+     .destructure ty (bindings.map fun (field, v) => (field, v.1))⟩
+  | .call fn dst args =>
+    ⟨args.map (fun a => a.2.formationOperand), .call fn (args.map Sigma.fst) (dst.map Sigma.fst)⟩
+
+def MemoryInst.formationFacts {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang → InstructionFacts Ty
+  | .bind dst src | .assign dst src => ⟨[src.formationOperand, .place dst.logical], .transfer⟩
+  | .op (opcode := code) (types := tys) (ty := ty) dst _ args _ addresses =>
+    ⟨.place dst.logical :: args.formationOperands MemoryRead.formationOperand,
+     .op code tys ty (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩
+  | .addWithOverflow t dst flag l r =>
+    ⟨[l.formationOperand, r.formationOperand, .place dst.logical, .place flag.logical],
+     .overflow t (lang.intTy t) lang.bool⟩
+  | .beginLifetime root | .endLifetime root => ⟨[], .lifetime root⟩
+  | .destructure (ty := ty) src bindings =>
+    ⟨.place src.logical :: bindings.map (fun p => .place p.2.2.logical),
+     .destructure ty (bindings.map fun (field, dst) => (field, dst.1))⟩
+  | .call fn dst args _ =>
+    ⟨args.map (fun a => a.2.formationOperand) ++ dst.toList.map (fun p => .place p.2.logical),
+     .call fn (args.map Sigma.fst) (dst.map Sigma.fst)⟩
+
+def MemoryTerm.formationOperands {Ty : Type} {lang : LoweringLanguage Ty} :
+    MemoryTerm lang → List (OperandFact Ty)
+  | .ret arg => arg.toList.map fun a => a.2.formationOperand
+  | .jump edge => edge.arguments.map fun a => a.2.formationOperand
+  | .branch test yes no =>
+    test.formationOperand :: (yes.arguments ++ no.arguments).map (fun a => a.2.formationOperand)
+  | .trap .. | .invalid => []
+
+/-- These checks include instruction destinations, block parameters and terminators, whose
+operands do not all occur in an opcode's argument list. They inspect every stored block. -/
+def Memory.InstructionsFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList,
+    (∀ param ∈ b.params, placeValid language fn.2.1 param.2.logical = true) ∧
+    (∀ op ∈ b.body, op.instruction.formationFacts.check language memory.declarations
+      profile.memoryTarget memory.signatures fn.2.1 = true) ∧
+    ∀ operand ∈ MemoryTerm.formationOperands b.ending, operand.check language fn.2.1 = true
+
+def Memory.checkInstructionsFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Memory lang profile) : Bool :=
+  memory.functions.all fun fn => fn.2.2.blocks.toList.all fun b =>
+    b.params.all (fun p => placeValid language fn.2.1 p.2.logical) &&
+    (b.body.all (fun op => op.instruction.formationFacts.check language memory.declarations
+      profile.memoryTarget memory.signatures fn.2.1) &&
+     (MemoryTerm.formationOperands b.ending).all (OperandFact.check language fn.2.1))
+
+theorem Memory.checkInstructionsFormed_iff (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Memory lang profile) :
+    memory.checkInstructionsFormed language = true ↔ memory.InstructionsFormed language := by
+  simp only [checkInstructionsFormed, InstructionsFormed, List.all_eq_true, Bool.and_eq_true]
+
+private theorem registerOperand_check (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (locals : LocalTypes language.operands.Ty) (a : Sigma (SSARead _ lang.literal)) :
+    a.2.formationOperand.check language locals = readLiteralOk language a := by
+  obtain ⟨_, r⟩ := a
+  cases r <;> rfl
+
+private theorem registerArgs_check (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (locals : LocalTypes language.operands.Ty) {tys}
+    (args : Args (SSARead _ lang.literal) tys) :
+    (args.formationOperands SSARead.formationOperand).all (OperandFact.check language locals) =
+      args.toReads.all (readLiteralOk language) := by
+  induction args with
+  | nil => rfl
+  | cons r rs ih => simp only [Args.formationOperands, Args.toReads, List.all_cons, ih,
+      registerOperand_check language locals ⟨_, r⟩]
+
+/-- Local structural formation on a register instruction. -/
 def instLocalOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (declarations : Declarations) (target : Target)
-    (signatures : AList FnId (FunctionSignature language.operands.Ty))
+    (decls : Declarations) (target : Target) (sigs : AList FnId (FunctionSignature language.operands.Ty))
     (locals : LocalTypes language.operands.Ty) (inst : SSAInst lang) : Bool :=
+  inst.formationFacts.check language decls target sigs locals
+
+/-- Equivalence to the original register-local clauses. This lets existing consumers project
+literal, opcode, place, destructure and call facts without depending on the shared representation. -/
+theorem instLocalOk_eq (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (declarations : Declarations) (target : Target) (signatures : AList FnId (FunctionSignature language.operands.Ty))
+    (locals : LocalTypes language.operands.Ty) (inst : SSAInst lang) :
+    instLocalOk language declarations target signatures locals inst = (
   letI := language.typeDecidableEq
   inst.reads.all (readLiteralOk language) &&
   match inst with
@@ -851,7 +1000,23 @@ def instLocalOk (language : CoreLanguage) {lang : LoweringLanguage language.oper
     | none => false
     | some calleeSig =>
       decide (args.map Sigma.fst = calleeSig.parameters) &&
-      decide (dst.map Sigma.fst = calleeSig.result)
+      decide (dst.map Sigma.fst = calleeSig.result)) := by
+  letI := language.typeDecidableEq
+  cases inst <;> simp only [SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check, instLocalOk,
+    SSAInst.reads, List.all_nil, List.all_cons, Bool.true_and, Bool.and_true, OperandFact.check,
+    List.map_map, Function.comp_def, List.all_map, registerArgs_check]
+  case addWithOverflow t dst flag l r => cases l <;> cases r <;> rfl
+  case store p r => cases r <;> rfl
+  case destructure src fields =>
+    cases src <;> simp [List.all_cons, OperandFact.check, Bool.and_assoc] <;> rfl
+  case call fn dst args =>
+    congr 1
+    induction args with
+    | nil => rfl
+    | cons x xs ih =>
+      simp only [List.all_cons, ih]
+      exact congrArg (fun valid => valid && xs.all (readLiteralOk language)) (registerOperand_check language locals x)
+
 
 /-- Declarative well-formedness of one normalized register function CFG. -/
 def FunctionRegisterFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}

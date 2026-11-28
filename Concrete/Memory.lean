@@ -73,53 +73,6 @@ namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
-/-- Inspect the operand inventory of typed MIR. An address of any projection
-requires materializing its entire root. -/
-def takesAddress {Ty : Type} (operands : List (Ty × OperandRead)) (root : PlaceId) : Bool :=
-  operands.any fun (_, read) => match read with
-    | .address place _ => place == root
-    | _ => false
-
-private theorem takesAddress_iff {Ty : Type} (operands : List (Ty × OperandRead)) (root : PlaceId) :
-    takesAddress operands root = true ↔
-      ∃ ty path, (ty, .address root path) ∈ operands := by
-  rw [takesAddress, List.any_eq_true]
-  constructor
-  · rintro ⟨⟨ty, read⟩, member, found⟩
-    cases read <;> simp_all
-    case address place path => exact ⟨ty, path, member⟩
-  · rintro ⟨ty, path, member⟩
-    exact ⟨(ty, .address root path), member, by simp⟩
-
-def escapes {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (mir : MIR lang profile) (fn : FnId) (root : PlaceId) : Bool :=
-  mir.operations.any fun op => op.fn == fn && takesAddress op.operands root
-
-theorem escapes_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (mir : MIR lang profile) (fn : FnId) (root : PlaceId) :
-    escapes (language := language) mir fn root = true ↔ mir.Escapes fn root := by
-  simp [escapes, MIR.Escapes, List.any_eq_true, Bool.and_eq_true, takesAddress_iff]
-
-/-- A virtual local is scalar and has no address uses in its function. -/
-def storageClass {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (mir : MIR lang profile) (fn : FnId) (root : PlaceId)
-    (ty : language.operands.Ty) : StorageClass :=
-  if (language.scalarType ty).isSome && !escapes (language := language) mir fn root then .virtual
-  else .materialized
-
-theorem storageClass_virtual_iff {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (mir : MIR lang profile) (fn : FnId) (root : PlaceId) (ty : language.operands.Ty) :
-    storageClass (language := language) mir fn root ty = .virtual ↔
-      (language.scalarType ty).isSome ∧ ¬ mir.Escapes fn root := by
-  unfold storageClass
-  cases hsc : (language.scalarType ty).isSome <;> cases hesc : escapes (language := language) mir fn root
-  · exact ⟨fun h => StorageClass.noConfusion h, fun h => Bool.noConfusion h.1⟩
-  · exact ⟨fun h => StorageClass.noConfusion h, fun h => Bool.noConfusion h.1⟩
-  · exact ⟨fun _ => ⟨rfl, fun h => Bool.noConfusion (hesc.symm.trans ((escapes_iff mir fn root).mpr h))⟩,
-      fun _ => rfl⟩
-  · exact ⟨fun h => StorageClass.noConfusion h, fun h => (h.2 ((escapes_iff mir fn root).mp hesc)).elim⟩
-
 private def checkSignature {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) (fn : FnId)
     (graph : MemoryGraph lang) : Bool :=

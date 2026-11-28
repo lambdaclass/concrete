@@ -69,7 +69,7 @@ theorem prepareGraph_ok_of_materializable {language : CoreLanguage}
     {mir : MIR lang profile}
     (hMat : Materializable (language := language) mir) :
     ∃ prepared, prepareGraph (language := language) mir = .ok prepared := by
-  unfold prepareGraph
+  unfold prepareGraph MIR.promotionView
   refine bind_ok_of_ok ?_ (fun _ => ⟨_, rfl⟩)
   apply mapM_ok_of_forall
   rintro ⟨fn, locals, graph⟩ hmem
@@ -1057,7 +1057,7 @@ private theorem storageShapeEq_of_prepareGraph {language : CoreLanguage}
                   | .trap k o => .trap k o
                   | .invalid => .invalid } }))
         (mir.logicalView (language := language)).functions := by
-    unfold prepareGraph at hprep
+    unfold prepareGraph MIR.promotionView at hprep
     simp only [bind, Except.bind] at hprep
     split at hprep
     · cases hprep
@@ -1321,6 +1321,42 @@ private theorem MIRCovering.materializable {language : CoreLanguage}
   rw [h.declarations]
   exact hMat fn locals src.functions[i].2.2 hMem1 place ty hLoc hNeed1
 
+private theorem toLogicalTerm_facts_mapTarget {Ty : Type} {lang : LoweringLanguage Ty}
+    (f : BlockId → BlockId) (t : Terminator (Sigma (Read Ty lang.literal)) (Read Ty lang.literal lang.bool)) :
+    (toLogicalTerm (lang := lang) (mapTermTarget f t)).formationOperands =
+    (toLogicalTerm (lang := lang) t).formationOperands := by
+  cases t <;> rfl
+
+/-- Cloning blocks and redirecting edges preserves the formation information of each
+parameter, instruction and terminator, including the code in orphan blocks. -/
+theorem MIRCovering.instructionsFormed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
+    (cover : MIRCovering proj src dst) (formed : src.promotionView.InstructionsFormed language) :
+    dst.promotionView.InstructionsFormed language := by
+  apply (promotionView_instructionsFormed dst).mpr
+  have source := (promotionView_instructionsFormed src).mp formed
+  intro fn hf b hb
+  rw [toLogicalGraph_eq_logicalView] at hf
+  obtain ⟨⟨fname, locals, g2⟩, hm, rfl⟩ := List.mem_map.mp hf
+  obtain ⟨i, hi, atIdx⟩ := List.getElem_of_mem hm
+  have hi1 : i < src.functions.length := cover.fnsLen ▸ hi
+  obtain ⟨k, l, graphs⟩ := cover.fns i src.functions[i] (fname, locals, g2)
+    (List.getElem?_eq_getElem hi1) (by rw [List.getElem?_eq_getElem hi, atIdx])
+  have hs : (fname, locals, toLogicalGraph src.functions[i].2.2) ∈
+      (src.logicalView (language := language)).functions := by
+    rw [toLogicalGraph_eq_logicalView]
+    exact List.mem_map.mpr ⟨src.functions[i], List.getElem_mem hi1, Prod.ext k.symm (Prod.ext l.symm rfl)⟩
+  obtain ⟨b2, h2, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hb)
+  obtain ⟨b1, h1, _, params, body, _, ending⟩ := graphs.forward b2 h2
+  have h1log : toLogicalBlock b1 ∈ (toLogicalGraph src.functions[i].2.2).blocks.toList :=
+    Array.toList_map .. ▸ List.mem_map.mpr ⟨b1, h1, rfl⟩
+  have fields := source _ hs _ h1log
+  dsimp only [toLogicalBlock, MIR.logicalView] at fields ⊢
+  rw [← params, ← body, cover.declarations, cover.signatures]
+  rw [ending, toLogicalTerm_facts_mapTarget] at fields
+  exact fields
+
 private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
@@ -1562,7 +1598,7 @@ theorem lowerGraph_specializeMIR_ok {language : CoreLanguage}
     -- Compare `(fn, locals)` at index `i` between `prepared.functions` and `(specializeMIR mir).functions`.
     have hPrepInv : List.map (fun e => (e.1, e.2.1)) prepared.functions =
         List.map (fun e => (e.1, e.2.1)) (specializeMIR mir).functions := by
-      unfold prepareGraph at hPrep
+      unfold prepareGraph MIR.promotionView at hPrep
       simp only [bind, Except.bind] at hPrep
       split at hPrep
       · cases hPrep
@@ -4173,6 +4209,23 @@ def lowerMemory {slice : Slice} {profile : Profile}
     match lowerGraph (language := sliceLanguage slice) (specializeMIR mir) with
     | .ok memory => .ok memory
     | .error _ => .error (.invalidInput invalidMIRRule)
+
+/-- Transport the full instruction formation check through either production path. -/
+theorem lowerMemory_instructionsFormed {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (wf : mir.HandoffWF (language := sliceLanguage slice))
+    (formed : mir.promotionView.InstructionsFormed (sliceLanguage slice))
+    (ok : lowerMemory mir = .ok memory) : memory.InstructionsFormed (sliceLanguage slice) := by
+  unfold lowerMemory at ok
+  split at ok
+  · cases ok
+    exact lowerGraph_instructionsFormed ‹_› formed
+  · split at ok
+    · cases ok
+      obtain ⟨_, cover⟩ := MIRCovering.of_handoffWF wf
+      exact lowerGraph_instructionsFormed ‹_› (cover.instructionsFormed formed)
+    · contradiction
 
 /-- Fast path: whenever `lowerGraph` succeeds directly, `lowerMemory` returns its exact output. -/
 theorem lowerMemory_eq_lowerGraph_of_ok {slice : Slice} {profile : Profile}
