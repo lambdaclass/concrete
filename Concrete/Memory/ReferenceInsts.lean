@@ -256,7 +256,7 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
 
 /-- Total lowering at every original block, including predecessorless components
 and continuations created by checked arithmetic. -/
-theorem regularSegments_formed {slice : Slice} {m : EarlyMem slice profile}
+theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn,ls,g) ∈ m.functions)
     {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (nr nb first : Nat) :
     ∃ seg, lowerInsts ((AList.lookup m.storage fn).getD []) g (computeBlockPlans g).1 (some origin)
@@ -311,7 +311,7 @@ theorem regularSegments_formed {slice : Slice} {m : EarlyMem slice profile}
   exact total b.body (fun _ => id) _ _
     ⟨makePlan_available wf hf hb first, makePlan_stored wf hf hb, makePlan_literalsFormed g b first⟩ (makePlan_envFormed wf hf hb first) ready term nr nb
 
-theorem regularBodiesTotal {slice : Slice} {m : EarlyMem slice profile}
+theorem regularBodiesTotal {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := sliceLanguage slice)) : RegularBodiesTotal m := by
   intro fn ls g hf b hb origin nr nb first
   obtain ⟨seg,done,_⟩ := regularSegments_formed wf hf hb origin nr nb first

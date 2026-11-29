@@ -8,6 +8,8 @@ namespace Concrete.Memory.ReferenceSSA
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
+variable {slice : Slice}
+
 abbrev Facts := PlaceId → EarlyTy → Prop
 
 structure Available (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice) (facts : Facts) : Prop where

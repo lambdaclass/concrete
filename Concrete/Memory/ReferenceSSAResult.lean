@@ -6,7 +6,7 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
 /-- Forward residual guards and backward checked-add accounting hold for the
 function table returned by the constructor. -/
-theorem candidate_residualAddsMatch {slice : Slice} {m : EarlyMem slice profile}
+theorem candidate_residualAddsMatch {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := sliceLanguage slice)) {rows}
     (run : lowerFunctions m.storage m.origins.head? m.functions = .ok rows) :
     ResidualAddsMatch m (candidate m rows) := by
