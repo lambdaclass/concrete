@@ -3646,6 +3646,38 @@ theorem jumpReads_types : ∀ (base : Nat) (js : List (JumpSlot language.operand
   | _, [] => rfl
   | base, j :: rest => by simp [jumpReads, jumpParams, jumpReads_types base rest]
 
+/-- The parameter registers are fresh for the restricted ghost `rho`: an initialized virtual
+root aliased to a parameter register would be a re-pointed parameter root (the corrected
+side condition), and those are aliased to their capture registers. -/
+theorem jump_params_fresh {mem : Memory lang profile}
+    {rho : Rho language.operands.Ty lang.literal} {n : MemoryRegisters language profile}
+    (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    (hNodupN : n.initialized.Nodup)
+    (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
+    (hPC : ∀ j ∈ js, ∀ j' ∈ js, j'.c.id ≠ j.p.id)
+    (hPFresh : ∀ j ∈ js, ∀ z ∈ n.initialized, mem.classAt n.frame z = some .virtual →
+      ∀ tz (r : SSAValue language.operands.Ty tz), rho z = some ⟨tz, .value r⟩ → r.id = j.p.id →
+        z ∈ jumpXs js) :
+    ∀ j ∈ js, ∀ z sr, rhoLive mem (ghostState n js).frame (ghostState n js).initialized
+        (ghostRho rho js) z = some sr →
+      match sr.2 with | .value v => v.id ≠ j.p.id | .literal _ => True := by
+  intro j hj z sr hZ
+  obtain ⟨hZC, hZI, hZR⟩ := rhoLive_some hZ
+  obtain ⟨tz, srz⟩ := sr
+  cases srz with
+  | literal _ => trivial
+  | value r =>
+    intro hId
+    have hZR0 := ghostRho_some js rho z _ hZR
+    have hZn := ((ghostState_init js n hNodupN z).mp hZI).1
+    have hZX := hPFresh j hj z hZn ((ghostState_frame js n).1 ▸ hZC) tz r hZR0 hId
+    obtain ⟨jz, hjz, rfl⟩ := mem_jumpXs_iff.mp hZX
+    have hE : (⟨tz, .value r⟩ : Sigma (SSARead language.operands.Ty lang.literal)) =
+        ⟨jz.ty, .value jz.c⟩ := Option.some.inj (hZR0.symm.trans (hRho jz hjz))
+    cases hE
+    exact hPC j hj jz hjz hId
+
+
 /-- **Edge step 3 (the register jump) simulates a `Memory` stutter.** At the register jump
 of the split block (after the `Memory` edge `Transfer` of step 2, so `Memory` is already at
 the target), each virtual parameter root `x` is aliased to its capture register `c`. If the
@@ -3709,21 +3741,7 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
       rw [hGF]; exact hPVirt j hj)
     (fun e he z sr hZ => by
       obtain ⟨j, hj, rfl⟩ := mem_jumpPend he
-      obtain ⟨hZC, hZI, hZR⟩ := rhoLive_some hZ
-      obtain ⟨tz, srz⟩ := sr
-      cases srz with
-      | literal _ => trivial
-      | value r =>
-        intro hId
-        have hZR0 := ghostRho_some js rho z _ hZR
-        have hZn := ((hGInit z).mp hZI).1
-        have hZX := hPFresh j hj z hZn (hGF ▸ hZC) tz r hZR0 hId
-        -- `z` is a parameter root, so `rho z` is its capture register, not `p`
-        obtain ⟨jz, hjz, rfl⟩ := mem_jumpXs_iff.mp hZX
-        have hE : (⟨tz, .value r⟩ : Sigma (SSARead language.operands.Ty lang.literal)) =
-            ⟨jz.ty, .value jz.c⟩ := Option.some.inj (hZR0.symm.trans (hRho jz hjz))
-        cases hE
-        exact hPC j hj jz hjz hId)
+      exact jump_params_fresh js hRel.initNodupMem hRho hPC hPFresh j hj z sr hZ)
     (fun _ _ _ h => nomatch h)
     (by rw [jumpPend_ids]; exact hPNodup) hWP
   rw [List.nil_append] at hRelW
@@ -3770,6 +3788,129 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
     fun j hj _ hEq => hzX (hEq ▸ mem_jumpXs hj)
   rw [rhoJump_ne js _ z hzX, rhoLive_eq (hGF ▸ hzC) ((hGInit z).mpr ⟨hzI, hNe⟩),
     ghostRho_eq js rho z hNe]
+
+/-- **Ghost capture-read progress.** Each capture register holds its root's value, so the
+register jump's reads succeed and return the slot values. -/
+theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} (site : CFGSite) :
+    ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+      {rho : Rho language.operands.Ty lang.literal}
+      {pend : Pending language.operands.Ty language.operands.Val}
+      {g q' : MemoryRegisters language profile},
+      FrameCompat mem rv g.frame base →
+      StateRel mem rv base rho pend g q' →
+      (∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩) →
+      (∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
+        j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v) →
+      (jumpXs js).Nodup →
+      ∃ qr', rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (jumpVals js, qr')
+  | [], _, _, _, q', _, _, _, _, _ => ⟨q', rfl⟩
+  | j :: rest, rho, pend, g, q', hC, hRel, hRho, hX, hNd => by
+    obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
+    obtain ⟨sr, hRhoX, hMatch⟩ := hRel.virtAgree j.x j.ty hCls hTy hInit
+    rw [hRho j List.mem_cons_self] at hRhoX
+    cases Option.some.inj hRhoX
+    obtain ⟨hCTy, hCLive, hCInit, hCVal⟩ := hMatch
+    obtain ⟨s1', hr⟩ := readValue_register_progress hC hRel hCTy hCLive hCInit (hCVal.trans hVal)
+    have hRead1 : rv.metaView.readOperands (jumpReads (lang := lang) base [j]) q' =
+        some ([j.v], s1') := by
+      simp [jumpReads, Memory.readOperands, hr]
+    obtain ⟨-, hRel1⟩ := ghost_jump_reads site [j] hC hRel (fun j' hj' => by
+        rw [List.mem_singleton.mp hj']; exact hRho j List.mem_cons_self)
+      (fun j' hj' => by rw [List.mem_singleton.mp hj']; exact hX j List.mem_cons_self)
+      (by simp [jumpXs]) hRead1
+    simp only [jumpXs, List.nodup_cons] at hNd
+    have hXRest : ∀ j' ∈ rest, ∀ j0 ∈ [j], language.operands.isCopy j0.ty = false → j'.x ≠ j0.x :=
+      fun j' hj' j0 hj0 _ hEq => by
+        rw [List.mem_singleton.mp hj0] at hEq
+        exact hNd.1 (by rw [← hEq]; exact mem_jumpXs hj')
+    have hGF := ghostState_frame [j] g
+    obtain ⟨qr', ht⟩ := ghost_jump_reads_progress site rest (g := ghostState g [j])
+      (hGF.1 ▸ hC) hRel1
+      (fun j' hj' => by
+        rw [ghostRho_eq [j] rho j'.x (hXRest j' hj')]
+        exact hRho j' (List.mem_cons_of_mem _ hj'))
+      (fun j' hj' => by
+        obtain ⟨h1, h2, h3, h4, h5⟩ := hX j' (List.mem_cons_of_mem _ hj')
+        refine ⟨hGF.1 ▸ h1, hGF.1 ▸ h2, hGF.2 ▸ h3,
+          (ghostState_init [j] g hRel.initNodupMem j'.x).mpr ⟨h4, hXRest j' hj'⟩, ?_⟩
+        rw [ghostState_vv [j] g j'.x (hXRest j' hj')]; exact h5)
+      hNd.2
+    refine ⟨qr', ?_⟩
+    simp only [jumpReads, jumpVals, Memory.readOperands, bind, Option.bind, hr, ht, pure]
+
+/-- The parameter registers of the slots, as `Sigma` registers. -/
+def jumpRegs : List (JumpSlot language.operands.Ty language.operands.Val) →
+    List (Sigma (SSAValue language.operands.Ty))
+  | [] => []
+  | j :: rest => ⟨j.ty, j.p⟩ :: jumpRegs rest
+
+theorem jumpRegs_params (base : Nat) : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+    (jumpRegs js).map (fun c => (⟨c.1, BIR.register base c.2⟩ : Sigma (MemoryPlace _))) =
+      jumpParams base js
+  | [] => rfl
+  | j :: rest => by simp [jumpRegs, jumpParams, jumpRegs_params base rest]
+
+theorem mem_jumpRegs : ∀ {js : List (JumpSlot language.operands.Ty language.operands.Val)}
+    {c : Sigma (SSAValue language.operands.Ty)}, c ∈ jumpRegs js → ∃ j ∈ js, c = ⟨j.ty, j.p⟩
+  | [], _, h => nomatch h
+  | j :: rest, c, h => by
+    rcases List.mem_cons.mp h with rfl | h'
+    · exact ⟨j, List.mem_cons_self, rfl⟩
+    · obtain ⟨j', hj', rfl⟩ := mem_jumpRegs h'
+      exact ⟨j', List.mem_cons_of_mem _ hj', rfl⟩
+
+theorem jumpRegs_ids : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+    (jumpRegs js).map (fun c => c.2.id) = js.map (fun j => j.p.id)
+  | [] => rfl
+  | j :: rest => by simp [jumpRegs, jumpRegs_ids rest]
+
+theorem jumpRegs_length : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+    (jumpRegs js).length = (jumpVals js).length
+  | [] => rfl
+  | j :: rest => by simp [jumpRegs, jumpVals, jumpRegs_length rest]
+
+/-- **Edge step 3 progress.** Under the step-3 side conditions (with the parameter registers
+typed by the register view), the `RegView` takes the register jump. -/
+theorem register_jump_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {n n' : MemoryRegisters language profile} {T : BlockId} {blkT : MemoryBlock lang}
+    (site : CFGSite)
+    (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    (hCompat : FrameCompat mem rv n.frame base)
+    (hRel : StateRel mem rv base rho [] n n')
+    (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
+    (hX : ∀ j ∈ js, mem.classAt n.frame j.x = some .virtual ∧ mem.rootType n.frame j.x = some j.ty ∧
+      j.x ∈ n.live ∧ j.x ∈ n.initialized)
+    (hXNodup : (jumpXs js).Nodup)
+    (hVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v)
+    (hPTy : ∀ j ∈ js, rv.metaView.rootType n.frame ⟨base + j.p.id⟩ = some j.ty)
+    (hPNodup : (js.map fun j => j.p.id).Nodup)
+    (hPC : ∀ j ∈ js, ∀ j' ∈ js, j'.c.id ≠ j.p.id)
+    (hPFresh : ∀ j ∈ js, ∀ z ∈ n.initialized, mem.classAt n.frame z = some .virtual →
+      ∀ tz (r : SSAValue language.operands.Ty tz), rho z = some ⟨tz, .value r⟩ → r.id = j.p.id →
+        z ∈ jumpXs js)
+    (hBlockT : rv.metaView.blockAt { n' with block := T } = some blkT)
+    (hParamsT : blkT.params = jumpParams base js) :
+    ∃ n'', rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ n' n'' false := by
+  have hXV := fun j hj => (⟨(hX j hj).1, (hX j hj).2.1, (hX j hj).2.2.1, (hX j hj).2.2.2,
+    hVals j hj⟩ : _ ∧ _ ∧ _ ∧ _ ∧ _)
+  obtain ⟨qr', hRead'⟩ := ghost_jump_reads_progress site js hCompat hRel hRho hXV hXNodup
+  obtain ⟨-, hRelG⟩ := ghost_jump_reads site js hCompat hRel hRho hXV hXNodup hRead'
+  have hGF := ghostState_frame js n
+  have hRelL := (hRelG.restrict_live).reg_at_point T 0
+  obtain ⟨n'', hWP⟩ := writeParams_registers_progress (hGF.1 ▸ hCompat) (jumpRegs js) (jumpVals js)
+    hRelL (jumpRegs_length js)
+    (fun c hc => by obtain ⟨j, hj, rfl⟩ := mem_jumpRegs hc; rw [hGF.1]; exact hPTy j hj)
+    (fun c hc z sr hZ => by
+      obtain ⟨j, hj, rfl⟩ := mem_jumpRegs hc
+      exact jump_params_fresh js hRel.initNodupMem hRho hPC hPFresh j hj z sr hZ)
+    (fun _ _ _ h => nomatch h)
+    (by rw [jumpRegs_ids]; exact hPNodup)
+  refine ⟨n'', jumpVals js, qr', blkT, hRead', hBlockT, ?_, ?_⟩
+  · rw [hParamsT, jumpReads_types]
+  · show rv.metaView.WriteParams blkT.params (jumpVals js) _ n'' false
+    rw [hParamsT, ← jumpRegs_params]; exact hWP
 
 end Edge
 
