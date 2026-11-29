@@ -306,4 +306,146 @@ theorem lowerParamStores_total (origin : Origin) (beginLife : Bool)
       obtain ⟨stores, tail⟩ := ih as tailTypes
       cases cls <;> simp [lowerParamStores, tail, bind, Except.bind, pure, Except.pure]
 
+def termRoutes (ending : MemoryTerm (EarlyLowering slice)) :
+    List (List (BindingEvent EarlyTy) × Option BlockId) :=
+  let args := fun (edge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) =>
+    edge.arguments.flatMap fun p => p.2.bindingEvents
+  match ending with
+  | .ret opt => [(opt.toList.flatMap (fun p => p.2.bindingEvents), none)]
+  | .jump e => [(args e, some e.target)]
+  | .branch test yes no =>
+    [(test.bindingEvents ++ args yes, some yes.target), (test.bindingEvents ++ args no, some no.target)]
+  | .trap .. | .invalid => [([], none)]
+
+def TermReady (g : EarlyMemGraph slice) (facts : PlaceId → EarlyTy → Prop)
+    (ending : MemoryTerm (EarlyLowering slice)) : Prop :=
+  ∀ route ∈ termRoutes ending, BindingEvent.Ready facts route.1 ∧
+    ∀ dst, route.2 = some dst → ∀ r t,
+      (r,t) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy dst →
+      BindingEvent.after facts route.1 r t
+
+theorem block_binding_ready {g : EarlyMemGraph slice}
+    (bound : g.DefinitelyBound (sliceLanguage slice).operands.isCopy)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) :
+    let incoming := fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy b.id
+    let input := BindingEvent.after incoming (b.params.reverse.flatMap fun p => p.2.bindingWrites)
+    let body : List (BindingEvent EarlyTy) := b.body.flatMap fun op => op.instruction.bindingEvents (sliceLanguage slice).operands.isCopy
+    BindingEvent.Ready input body ∧ TermReady g (BindingEvent.after input body) b.ending := by
+  let start := fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy b.id
+  let params := b.params.reverse.flatMap fun p => p.2.bindingWrites
+  let body : List (BindingEvent EarlyTy) := b.body.flatMap fun op => op.instruction.bindingEvents (sliceLanguage slice).operands.isCopy
+  have mapped {es target} (route : (es,target) ∈ termRoutes b.ending) :
+      ((params ++ body) ++ es, target) ∈ MemoryBlock.bindingRoutes b (sliceLanguage slice).operands.isCopy := by
+    cases e : b.ending <;> simp only [termRoutes, e, List.mem_cons, List.not_mem_nil, or_false] at route
+    all_goals first | rcases route with (eq | eq) <;> cases eq | cases route
+    all_goals simp [MemoryBlock.bindingRoutes, e, params, body, List.append_assoc]
+  have present : ∃ route, route ∈ termRoutes b.ending := by
+    cases e : b.ending <;> exact ⟨_, .head _⟩
+  obtain ⟨⟨ev, dst⟩, member⟩ := present
+  obtain ⟨ready, _⟩ := bound.route hb (mapped member)
+  constructor
+  · exact ((BindingEvent.ready_append ..).mp ((BindingEvent.ready_append ..).mp ready).1).2
+  · intro ⟨ev, dst⟩ hr
+    obtain ⟨ready, supplies⟩ := bound.route hb (mapped hr)
+    simpa only [BindingEvent.ready_append, BindingEvent.after_append] using And.intro
+      ((BindingEvent.ready_append ..).mp ready).2 supplies
+
+private theorem Covers.after_reads {env : EarlySSAEnv slice} {facts : PlaceId → EarlyTy → Prop}
+    (covers : Covers env facts) (xs : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) :
+    Covers env (BindingEvent.after facts (xs.flatMap fun a => a.2.bindingEvents)) := by
+  induction xs generalizing facts with
+  | nil => exact covers
+  | cons x xs ih =>
+    simp only [List.flatMap_cons, BindingEvent.after_append]
+    exact ih (covers.after_read x.2)
+
+private theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) profile}
+    (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (env : EarlySSAEnv slice)
+    (e : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) (he : e ∈ b.ending.successors)
+    (next : Nat) (facts : PlaceId → EarlyTy → Prop) (covers : Covers env facts)
+    (ready : BindingEvent.Ready facts (e.arguments.flatMap fun a => a.2.bindingEvents))
+    (paths : WholeVirtual (e.arguments.flatMap fun a => a.2.promotionPlaces))
+    (supplies : ∀ r t, (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy e.target →
+      BindingEvent.after facts (e.arguments.flatMap fun a => a.2.bindingEvents) r t) :
+    ∃ ops edge nr, lowerEdge g (computeBlockPlans g).1 (some origin) env e next = .ok (ops,edge,nr) := by
+  have cfg : g.WF Terminator.successors (fun p : Sigma (MemoryPlace EarlyTy) => p.1) Sigma.fst := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.1
+  obtain ⟨target, ht, id, types⟩ := cfg.2.2 b hb e he
+  have atTarget := findBlock_of_mem cfg.1 ht
+  rw [id] at atTarget
+  obtain ⟨start, plan⟩ := lookupPlan_buildBlockPlansAux (g := g) cfg.1 ht 0
+  rw [id] at plan
+  obtain ⟨ls, args, nr, reads, readTypes⟩ := lowerOperands_total env origin _ next facts covers ready paths
+  have types := readTypes.trans types
+  obtain ⟨stores, stored⟩ := lowerParamStores_total origin false target.params args types.symm
+  unfold lowerEdge
+  simp only [computeBlockPlans, atTarget, plan, reads, stored, bind, Except.bind]
+  by_cases entry : e.target = g.entry
+  · have tp : (makePlan g target start).1.params.map Sigma.fst = target.params.map Sigma.fst := by
+      simp [makePlan, id.trans entry, allocFreshParams_types]
+    simp [entry, tp, types, pure, Except.pure]
+  · have other : target.id ≠ g.entry := fun eq => entry (id.symm.trans eq)
+    have slots : (makePlan g target start).1.virtSlots = incomingSlots g target := by simp [makePlan, other]
+    have source : Covers env (fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy target.id) :=
+      fun r t hin => covers.after_reads e.arguments r t (supplies r t (id ▸ hin))
+    obtain ⟨send, gathered⟩ := gatherSlotArgs_total (SSAEnv.bindParams env target.params args) (incomingSlots g target)
+      (fun f h => bindParams_available source _ _ types.symm f.1 f.2 ((incomingSlots_iff wf hf ht _ _).mp h))
+    simp [entry, slots, gathered, pure, Except.pure]
+
+theorem lowerTerm_total {m : Interfaces.Memory (EarlyLowering slice) profile}
+    (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (env : EarlySSAEnv slice)
+    (facts : PlaceId → EarlyTy → Prop) (covers : Covers env facts) (ready : TermReady g facts b.ending)
+    (next : Nat) :
+    ∃ ops ending nr, lowerTerm g (computeBlockPlans g).1 (some origin) env b.ending next = .ok (ops, ending, nr) := by
+  have paths : WholeVirtual b.ending.promotionPlaces :=
+    fun p h => (wf.2.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1
+  have sig := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.2
+  cases eq : b.ending with
+  | invalid =>
+    obtain ⟨_, _, _, terms⟩ := sig
+    have h := (terms b hb).1
+    rw [eq] at h
+    exact h.elim
+  | trap k o => exact ⟨[], .trap k o, next, rfl⟩
+  | ret arg =>
+    rw [eq] at ready paths
+    cases arg with
+    | none => exact ⟨[], .ret none, next, rfl⟩
+    | some a =>
+      obtain ⟨ty, x⟩ := a
+      have ok := ready _ (.head _)
+      have can : BindingEvent.Ready facts x.bindingEvents := by
+        simpa [termRoutes] using ok.1
+      have whole : WholeVirtual x.promotionPlaces := by simpa [MemoryTerm.promotionPlaces] using paths
+      obtain ⟨ops, sr, nr, done⟩ := lowerRead_total env facts origin x next covers can whole
+      exact ⟨ops, .ret (some ⟨ty,sr⟩), nr, by simp [lowerTerm, done, bind, Except.bind, pure, Except.pure]⟩
+  | jump e =>
+    rw [eq] at ready paths
+    have ok := ready _ (.head _)
+    obtain ⟨ops, edge, nr, done⟩ := lowerEdge_total wf hf hb origin env e (by simp [eq, Terminator.successors])
+      next facts covers ok.1 paths (ok.2 _ rfl)
+    exact ⟨ops, .jump edge, nr, by simp [lowerTerm, done, bind, Except.bind, pure, Except.pure]⟩
+  | branch test yes no =>
+    rw [eq] at ready paths
+    have y := ready _ (.head _)
+    have n := ready _ (.tail _ (.head _))
+    have ry := (BindingEvent.ready_append ..).mp y.1
+    have rn := (BindingEvent.ready_append ..).mp n.1
+    simp only [MemoryTerm.promotionPlaces, List.flatMap_append] at paths
+    obtain ⟨ls, cond, nr, testDone⟩ := lowerRead_total env facts origin test next covers ry.1
+      (fun p hp => paths p (List.mem_append_left _ hp))
+    obtain ⟨ys, e1, nr', yesDone⟩ := lowerEdge_total wf hf hb origin env yes (by simp [eq, Terminator.successors])
+      nr _ (covers.after_read test) ry.2 (fun p hp => paths p (List.mem_append_right _ (List.mem_append_left _ hp)))
+      (fun r t h => by
+        rw [← BindingEvent.after_append]
+        exact y.2 _ rfl r t h)
+    obtain ⟨ns, e2, fin, noDone⟩ := lowerEdge_total wf hf hb origin env no (by simp [eq, Terminator.successors])
+      nr' _ (covers.after_read test) rn.2 (fun p hp => paths p (List.mem_append_right _ (List.mem_append_right _ hp)))
+      (fun r t h => by
+        rw [← BindingEvent.after_append]
+        exact n.2 _ rfl r t h)
+    exact ⟨ls ++ ys ++ ns, .branch cond e1 e2, fin, by simp [lowerTerm, testDone, yesDone, noDone,
+      bind, Except.bind, pure, Except.pure]⟩
+
 end Concrete.Memory.ReferenceSSA
