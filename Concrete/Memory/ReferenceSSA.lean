@@ -412,6 +412,31 @@ structure LoweredSegment (slice : Slice) where
   nextReg : Nat
   nextBlock : Nat
 
+/-- A continuation receives its wrapped value in the first slot. All other renamed
+roots travel through explicit block arguments, so its uses have local definitions. -/
+structure ContinuationPlan (slice : Slice) where
+  params : List (Sigma (SSAValue EarlyTy))
+  arguments : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))
+  env : EarlySSAEnv slice
+  nextReg : Nat
+
+def carryBindings {slice : Slice} (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
+    (skip : Option PlaceId) : List (PlaceId × Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) :=
+  classes.filterMap fun (root, _) =>
+    if skip == some root then none else (env root).map (root, ·)
+
+def continuationPlan {slice : Slice} (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
+    {ty : EarlyTy} (dst : MemoryPlace EarlyTy ty) (wrapped : SSAValue EarlyTy ty) (first : Nat) :
+    ContinuationPlan slice :=
+  let skip := if dst.storage = .virtual then some dst.logical.root else none
+  let carried := carryBindings classes env skip
+  let slots := carried.map fun (r, v) => (r, v.1)
+  let extra := allocFreshParams (slots.map Prod.snd) (first + 1)
+  let restEnv := envFromSlots slots extra.1
+  let contVal : SSAValue EarlyTy ty := ⟨first⟩
+  let contEnv := if dst.storage = .virtual then restEnv.set dst.logical.root ⟨ty, .value contVal⟩ else restEnv
+  ⟨⟨ty, contVal⟩ :: extra.1, ⟨ty, .value wrapped⟩ :: carried.map Prod.snd, contEnv, extra.2⟩
+
 /-- Structural lowering of a Memory block tail `(mBody, mEnding)` matching `SSAGraph.InstsLower`
 by construction. -/
 def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
@@ -438,26 +463,24 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
         let contVal : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2 + 2⟩
         let trapId : BlockId := ⟨nextBlock⟩
         let contId : BlockId := ⟨nextBlock + 1⟩
-        let (contStores, envCont) ←
+        let cont := continuationPlan classes env mDst sDst (nr2 + 2)
+        let contStores ←
           match mDst.storage with
           | .virtual =>
-            if !mDst.logical.path.isEmpty then
-              throw (.invalidInput invalidMemoryRule)
-            else
-              pure ([], env.set mDst.logical.root ⟨.scalar (.int t), .value contVal⟩)
-          | .materialized =>
-            pure ([⟨mOrigin, .store mDst.logical (.value contVal)⟩], env)
-        let contSeg ← lowerInsts classes mGraph plans fallbackOrigin envCont mPost mEnding
-          (nr2 + 3) (nextBlock + 2)
+            if !mDst.logical.path.isEmpty then throw (.invalidInput invalidMemoryRule)
+            else pure []
+          | .materialized => pure [⟨mOrigin, .store mDst.logical (.value contVal)⟩]
+        let contSeg ← lowerInsts classes mGraph plans fallbackOrigin cont.env mPost mEnding
+          cont.nextReg (nextBlock + 2)
         let trapBlock : EarlySSABlock slice :=
           ⟨trapId, [], [], .trap .overflow mOrigin, []⟩
         let contBlock : EarlySSABlock slice :=
-          ⟨contId, [⟨.scalar (.int t), contVal⟩],
+          ⟨contId, cont.params,
             contStores ++ contSeg.body, contSeg.ending, contSeg.boundaryOrigins⟩
         let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
           ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩
         let guardTerm : EarlySSATerm slice :=
-          .branch (.value sFlag) ⟨trapId, []⟩ ⟨contId, [⟨.scalar (.int t), .value sDst⟩]⟩
+          .branch (.value sFlag) ⟨trapId, []⟩ ⟨contId, cont.arguments⟩
         return ⟨opLoads ++ [addOp], guardTerm, [],
           trapBlock :: contBlock :: contSeg.extraBlocks, contSeg.nextReg, contSeg.nextBlock⟩
     | .other _ =>
@@ -853,13 +876,18 @@ theorem lowerOperands_sound {slice : Slice} {fallbackOrigin : Option Origin}
         rcases h with ⟨rfl, rfl, _⟩
         exact lowerRead_sound h1 (ih h2)
 
+/-- Auxiliary preparations cannot contribute an operator to either add trace. -/
+def Auxiliary {slice : Slice} : SSAInst (EarlyLowering slice) → Prop
+  | .op .. | .addWithOverflow .. => False
+  | _ => True
+
 theorem lowerWrite_sound {slice : Slice} {origin : Origin} {env : EarlySSAEnv slice}
     {ty : EarlyTy} {mDst : MemoryPlace EarlyTy ty}
     {sRead : SSARead EarlyTy (EarlyLowering slice).literal ty}
     {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))} {env' : EarlySSAEnv slice}
     (h : lowerWrite origin env mDst sRead = .ok (stores, env')) :
     WriteDest origin mDst sRead env env' stores ∧
-    ∀ op ∈ stores, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+    ∀ op ∈ stores, Auxiliary op.instruction := by
   unfold lowerWrite at h
   cases hst : mDst.storage with
   | virtual =>
@@ -887,7 +915,7 @@ theorem lowerDestructureBindings_sound {slice : Slice} {origin : Origin}
     {nextReg' : Nat}
     (h : lowerDestructureBindings origin env bindings nextReg = .ok (sBindings, stores, env', nextReg')) :
     WriteBindings origin bindings sBindings env env' stores ∧
-    ∀ op ∈ stores, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+    ∀ op ∈ stores, Auxiliary op.instruction := by
   induction bindings generalizing env nextReg sBindings stores env' nextReg' with
   | nil =>
     simp only [lowerDestructureBindings] at h
@@ -922,7 +950,7 @@ theorem lowerParamStores_sound {slice : Slice} {fallbackOrigin : Option Origin}
     {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))}
     (h : lowerParamStores fallbackOrigin beginLife mParams sArgs = .ok stores) :
     ParamStores mParams sArgs stores ∧
-    ∀ op ∈ stores, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+    ∀ op ∈ stores, Auxiliary op.instruction := by
   induction mParams generalizing fallbackOrigin sArgs stores with
   | nil =>
     cases sArgs with

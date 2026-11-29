@@ -431,21 +431,21 @@ private theorem lowerInsts_origins {slice : Slice}
         | ok rr =>
           rcases rr with ⟨rhsLoads, sRhs, nr2⟩
           simp only [hr] at h
-          have hContRes : ∃ (contStores : List (LocatedOp (SSAInst (EarlyLowering slice))))
-              (envCont : EarlySSAEnv slice),
+          let cont := continuationPlan classes env mDst ⟨nr2⟩ (nr2 + 2)
+          have hContRes : ∃ (contStores : List (LocatedOp (SSAInst (EarlyLowering slice)))),
               (∀ x ∈ contStores, x.origin = mOrigin) ∧
               (do
-                let contSeg ← lowerInsts classes mGraph plans fallbackOrigin envCont mPost mEnding
-                  (nr2 + 3) (nextBlock + 2)
+                let contSeg ← lowerInsts classes mGraph plans fallbackOrigin cont.env mPost mEnding
+                  cont.nextReg (nextBlock + 2)
                 let trapBlock : EarlySSABlock slice :=
                   ⟨⟨nextBlock⟩, [], [], .trap .overflow mOrigin, []⟩
                 let contBlock : EarlySSABlock slice :=
-                  ⟨⟨nextBlock + 1⟩, [⟨.scalar (.int t), ⟨nr2 + 2⟩⟩],
+                  ⟨⟨nextBlock + 1⟩, cont.params,
                     contStores ++ contSeg.body, contSeg.ending, contSeg.boundaryOrigins⟩
                 let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
                   ⟨mOrigin, .addWithOverflow t ⟨nr2⟩ ⟨nr2 + 1⟩ sLhs sRhs⟩
                 let guardTerm : EarlySSATerm slice :=
-                  .branch (.value ⟨nr2 + 1⟩) ⟨⟨nextBlock⟩, []⟩ ⟨⟨nextBlock + 1⟩, [⟨.scalar (.int t), .value ⟨nr2⟩⟩]⟩
+                  .branch (.value ⟨nr2 + 1⟩) ⟨⟨nextBlock⟩, []⟩ ⟨⟨nextBlock + 1⟩, cont.arguments⟩
                 return (⟨lhsLoads ++ rhsLoads ++ [addOp], guardTerm, [],
                   trapBlock :: contBlock :: contSeg.extraBlocks, contSeg.nextReg, contSeg.nextBlock⟩ : LoweredSegment slice)) = .ok seg := by
             cases hst : mDst.storage with
@@ -453,16 +453,16 @@ private theorem lowerInsts_origins {slice : Slice}
               simp only [hst] at h
               split at h
               · cases h
-              · exact ⟨[], env.set mDst.logical.root ⟨.scalar (.int t), .value ⟨nr2 + 2⟩⟩,
+              · exact ⟨[],
                   fun _ hm => (List.not_mem_nil hm).elim, h⟩
             | materialized =>
               simp only [hst] at h
-              exact ⟨[⟨mOrigin, .store mDst.logical (.value ⟨nr2 + 2⟩)⟩], env,
+              exact ⟨[⟨mOrigin, .store mDst.logical (.value ⟨nr2 + 2⟩)⟩],
                 fun x hx => by rcases List.mem_singleton.mp hx with rfl; rfl, h⟩
-          obtain ⟨contStores, envCont, hContStoreOrig, h⟩ := hContRes
+          obtain ⟨contStores, hContStoreOrig, h⟩ := hContRes
           simp only [bind, Except.bind] at h
-          cases hSeg : lowerInsts classes mGraph plans fallbackOrigin envCont mPost mEnding
-              (nr2 + 3) (nextBlock + 2) with
+          cases hSeg : lowerInsts classes mGraph plans fallbackOrigin cont.env mPost mEnding
+              cont.nextReg (nextBlock + 2) with
           | error e => simp [hSeg] at h
           | ok contSeg =>
             simp only [hSeg, pure, Except.pure, Except.ok.injEq] at h
