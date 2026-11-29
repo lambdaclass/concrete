@@ -342,7 +342,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
                 obtain ⟨idx, v, _, hSlGet, _⟩ := envFromSlots_some hParTy hEnvVal
                 rw [hSlotsEq, hNoPred hNone, List.append_nil] at hSlGet
                 have hMemVP := List.mem_of_getElem? hSlGet
-                
+
                 obtain ⟨⟨pty, p⟩, hPMem, hCond⟩ := List.mem_filterMap.mp hMemVP
                 cases hst : p.storage with
                 | virtual =>

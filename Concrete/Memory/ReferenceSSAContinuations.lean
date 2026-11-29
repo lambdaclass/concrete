@@ -42,7 +42,7 @@ theorem continuation_transfer {slice : Slice} (classes : AList PlaceId StorageCl
   let slots := carried.map (fun (r, v) => (r, v.1))
   let extra := (allocFreshParams (slots.map Prod.snd) (first + 1)).1
   let restEnv : EarlySSAEnv slice := envFromSlots slots extra
-  have tyEq : extra.map Sigma.fst = slots.map Prod.snd := allocFreshParams_types .. 
+  have tyEq : extra.map Sigma.fst = slots.map Prod.snd := allocFreshParams_types ..
   change (if dst.storage = .virtual then restEnv.set dst.logical.root ⟨ty, .value ⟨first⟩⟩ else restEnv)
       root = some ⟨resultTy, targetRead⟩ at found
   have tail (inRest : restEnv root = some ⟨resultTy, targetRead⟩) :
