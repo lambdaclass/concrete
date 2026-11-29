@@ -156,7 +156,33 @@ loop iterations can define a register again.
 
 **Freeze revision IR1.** Memory retains MIR’s mutable roots. SSA promotion filters each function’s mutable roots to materialized storage, preserving row and root order, and BIR copies that table. The shared handoff checks every operation against the register opcode signature using logical addresses, including in unreachable blocks, and requires materialized roots to have the layout prescribed by the language. Memory and register formation also share `TablesFormed`. It validates every parameter and result type in the signature table, requires a signature for every defined function, and requires a defined owner for every layout row. A signature-only declaration is legal, and an empty layout row on a defined function is legal. This admits promoted mutable scalars and rejects malformed operations and missing physical slots before SSA construction.
 
-The open second round factors register instruction formation through `InstructionFacts.check`. Its Memory projection also covers block parameters, destinations and terminator reads. `Memory.checkDefinitelyBound` checks a finite set of typed incoming bindings for each block. `MIR.promotionView` supplies the same storage classification as `prepareGraph`. Given instruction formation on this view, `lowerMemory_instructionsFormed` proves it on either production lowering path. The current registered handoff still enforces the opcode and copied-table checks. Structural realizability and the revised plain-add guarantee remain open under ISS-0120.
+MIR’s storage-erased `logicalView` satisfies `Memory.ViewWF` for execution. MIR also
+establishes `Materializable` and proves `Memory.PromotionWF` on `promotionView`, which
+classifies roots exactly as lowering does. The Memory handoff requires both `ViewWF` and
+`PromotionWF`. SSA and BIR require `ViewWF` on their decoded Memory views. A projected
+field read inside a residual addition exercises the distinction. Erasing storage leaves
+the virtual field read without a register image. Classifying the root as materialized
+lets the reference builder load that field and pass its value to the overflow guard.
+[Handoff definitions](../../Concrete/Interfaces/Pipeline.lean) · [Field-read control](../../ConcreteChecks/StageInterfaces/Memory/FieldRead.lean)
+
+Promotion requires instruction formation, distinct whole-root virtual parameter
+destinations, definite binding in every stored block, and agreement between typed place
+uses and the storage table. The Core prefix invariant tracks binding types and moves
+through the ending on both production routes. Memory specialization starts at the entry
+and each disconnected source component, follows liveness along edges, and preserves
+block coverage, origins in both directions, and the binding certificate.
+[Core prefix proof](../../Concrete/Core/LowerMIR.lean) · [Memory validation](../../Concrete/Memory/Validate.lean)
+
+For every registered slice, profile, and Memory input satisfying the handoff,
+`buildSSA_structural` proves that the executable reference builder returns an SSA
+program with `SSA.WF`, every structural clause of `BuildsSSA`, and the exact
+`materializedMutableLocals` table. `buildSSA_structurallySatisfiable` exposes the
+existence result. The builder uses typed incoming bindings as block arguments,
+inserts the exact operand loads in order, and carries the live virtual values across
+residual-add continuations. The contract accounts for each emitted checked addition
+in its source function, including when two source operations share an origin. ISS-0120
+remains open for behavioral refinement and the production cutover coordinated by fix (a).
+[Structural theorem](../../Concrete/Memory/ReferenceSSAValidation.lean) · [Lowering contract](../../Concrete/Interfaces/Contracts.lean)
 
 ## SSA → BIR
 
@@ -281,12 +307,12 @@ current source grammar cannot produce.
 - **(a), unchecked typing.** The registered typing handoff is validated. It
   refuses out-of-range literals and ownership or freshness violations, passes
   eligible Core unchanged, and accepts arithmetic that traps at runtime.
-- **(b), lowering and SSA.** Establish the registered handoff invariants
-  through SSA, including a designated entry, project-bound origins
-  and exclusion of invalid terminators. A malformed terminator cannot
-  enter BIR formation through the validated SSA handoff. The shared
-  execution must also enforce whole-root loan exclusion for owner
-  writes and for owner copies under a mutable loan.
+- **(b), lowering and SSA.** The Core and Memory producers establish their
+  registered handoffs. The reference SSA builder preserves the designated
+  entry and project-bound origins and excludes invalid terminators.
+  The remaining SSA obligation is behavioral refinement on safe inputs,
+  including whole-root loan exclusion for owner writes and for owner
+  copies under a mutable loan.
 - **(a), BIR formation and LCB emission.** Accept well-formed SSA within
   the frame-slot budget, including a one-block self-loop with zero frame
   slots, and preserve its entry graph. Establish unique BIR function IDs,
