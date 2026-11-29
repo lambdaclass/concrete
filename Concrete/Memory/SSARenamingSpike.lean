@@ -331,6 +331,51 @@ theorem alist_mem_erase_of_mem {κ α : Type} [DecidableEq κ]
       · rw [hEq]; exact List.mem_cons_self
       · exact List.mem_cons_of_mem _ (ih hTail)
 
+/-- Choice-free `List.mem_erase_of_ne` (the core lemma depends on `Classical.choice`,
+which the slice-0 trusted base forbids). -/
+theorem cf_mem_erase_of_ne {α : Type} [BEq α] [LawfulBEq α] {a b : α} {l : List α}
+    (h : a ≠ b) : a ∈ l.erase b ↔ a ∈ l := by
+  induction l with
+  | nil => exact Iff.rfl
+  | cons x xs ih =>
+    rw [List.erase_cons]
+    cases hx : (x == b) with
+    | true =>
+      have hxb : x = b := eq_of_beq hx
+      subst hxb
+      refine ⟨List.Mem.tail _, fun hm => ?_⟩
+      cases hm with
+      | head => exact absurd rfl h
+      | tail _ hm => exact hm
+    | false =>
+      refine ⟨fun hm => ?_, fun hm => ?_⟩
+      · cases hm with
+        | head => exact List.Mem.head _
+        | tail _ hm => exact List.Mem.tail _ (ih.mp hm)
+      · cases hm with
+        | head => exact List.Mem.head _
+        | tail _ hm => exact List.Mem.tail _ (ih.mpr hm)
+
+/-- Choice-free `List.Nodup.not_mem_erase`. -/
+theorem cf_nodup_not_mem_erase {α : Type} [BEq α] [LawfulBEq α] {a : α} {l : List α}
+    (h : l.Nodup) : a ∉ l.erase a := by
+  induction l with
+  | nil => exact fun hm => nomatch hm
+  | cons x xs ih =>
+    rw [List.erase_cons]
+    cases h with
+    | cons hx hxs =>
+      cases hb : (x == a) with
+      | true =>
+        have hxa : x = a := eq_of_beq hb
+        subst hxa
+        exact fun hm => hx x hm rfl
+      | false =>
+        intro hm
+        cases hm with
+        | head => rw [beq_self_eq_true] at hb; cases hb
+        | tail _ hm => exact ih hxs hm
+
 theorem alist_erase_eq_self {κ α : Type} [DecidableEq κ]
     {l : AList κ α} {k : κ} (hAbsent : ∀ v, (k, v) ∉ l) :
     AList.erase l k = l := by
@@ -1814,13 +1859,13 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             matInitAgree := fun r hr => by
               by_cases hEq : r = p.root
               · subst hEq
-                simp [List.Nodup.not_mem_erase hRel.initNodupReg,
-                  List.Nodup.not_mem_erase hRel.initNodupMem]
-              · simp [List.mem_erase_of_ne hEq, hRel.matInitAgree r hr]
+                simp [cf_nodup_not_mem_erase hRel.initNodupReg,
+                  cf_nodup_not_mem_erase hRel.initNodupMem]
+              · simp [cf_mem_erase_of_ne hEq, hRel.matInitAgree r hr]
             regLiveValid := hRel.regLiveValid
             virtAgree := fun x xTy hx hTy hxInit => by
               have hNe : x ≠ p.root := hPNeVirt x hx
-              have hxInit0 : x ∈ q.initialized := (List.mem_erase_of_ne hNe).mp hxInit
+              have hxInit0 : x ∈ q.initialized := (cf_mem_erase_of_ne hNe).mp hxInit
               obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy hxInit0
               refine ⟨sr, hRho, ?_⟩
               cases sr with
@@ -1830,14 +1875,14 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
                 obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
                 have hRegNe : (⟨base + reg.id⟩ : PlaceId) ≠ p.root :=
                   hPNeReg ⟨base + reg.id⟩ (hRel.frameEq ▸ (hCompat.regVirtual reg.id xTy (hRel.frameEq ▸ hRTy)).1)
-                refine ⟨hRTy, hRLive, (List.mem_erase_of_ne hRegNe).mpr hRInit, ?_⟩
+                refine ⟨hRTy, hRLive, (cf_mem_erase_of_ne hRegNe).mpr hRInit, ?_⟩
                 rw [alist_lookup_erase_ne hRegNe.symm, alist_lookup_erase_ne hNe.symm]
                 exact hRVal
             pendingAgree := fun e he => by
               obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hRel.pendingAgree e he
               have hRegNe : (⟨base + e.2.1.id⟩ : PlaceId) ≠ p.root :=
                 hPNeReg ⟨base + e.2.1.id⟩ (hRel.frameEq ▸ (hCompat.regVirtual e.2.1.id e.1 (hRel.frameEq ▸ hRTy)).1)
-              refine ⟨hRTy, hRLive, (List.mem_erase_of_ne hRegNe).mpr hRInit, ?_⟩
+              refine ⟨hRTy, hRLive, (cf_mem_erase_of_ne hRegNe).mpr hRInit, ?_⟩
               rw [alist_lookup_erase_ne hRegNe.symm]
               exact hRVal
             pendingNodup := hRel.pendingNodup
@@ -1845,12 +1890,12 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             linearOwned := fun w wTy hwTy hwLin hwInit => by
               have hRegNe : (⟨base + w⟩ : PlaceId) ≠ p.root :=
                 hPNeReg ⟨base + w⟩ (hRel.frameEq ▸ (hCompat.regVirtual w wTy (hRel.frameEq ▸ hwTy)).1)
-              have hwInit0 := (List.mem_erase_of_ne hRegNe).mp hwInit
+              have hwInit0 := (cf_mem_erase_of_ne hRegNe).mp hwInit
               rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with hPend | ⟨x, hXCls, hXTy, hXInit, hXRho⟩
               · exact Or.inl hPend
-              · exact Or.inr ⟨x, hXCls, hXTy, (List.mem_erase_of_ne (hPNeVirt x hXCls)).mpr hXInit, hXRho⟩
+              · exact Or.inr ⟨x, hXCls, hXTy, (cf_mem_erase_of_ne (hPNeVirt x hXCls)).mpr hXInit, hXRho⟩
             linearRhoUnique := hRel.linearRhoUnique.mono fun y hyC hyI =>
-              (List.mem_erase_of_ne (hPNeVirt y hyC)).mp hyI }
+              (cf_mem_erase_of_ne (hPNeVirt y hyC)).mp hyI }
         · simp only [hPath, Bool.not_false, ↓reduceIte, pure, Option.some.injEq, Prod.mk.injEq] at hRead' ⊢
           obtain ⟨rfl, rfl⟩ := hRead'
           refine ⟨_, ⟨rfl, rfl⟩, ?_⟩
@@ -2442,12 +2487,12 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
           noVirtZeroReg := hRel.noVirtZeroReg
           matLiveAgree := hRel.matLiveAgree
           matInitAgree := fun p hp => by
-            rw [List.mem_erase_of_ne (hXNotMat p hp)]
+            rw [cf_mem_erase_of_ne (hXNotMat p hp)]
             exact hRel.matInitAgree p hp
           regLiveValid := hRel.regLiveValid
           virtAgree := fun y yTy hy hTy hyInit => by
-            have hNe : y ≠ x := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
-            have hyInit0 := (List.mem_erase_of_ne hNe).mp hyInit
+            have hNe : y ≠ x := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
+            have hyInit0 := (cf_mem_erase_of_ne hNe).mp hyInit
             obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0
             refine ⟨srY, by simp [updateRho, hNe, hRhoY], ?_⟩
             cases srY with
@@ -2470,10 +2515,10 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
                 have hInj := Option.some.inj (hRho.symm.trans hYRho)
                 cases Sigma.mk.inj hInj |>.1
                 cases eq_of_heq (Sigma.mk.inj hInj).2
-              exact Or.inr ⟨y, hYCls, hYTy, (List.mem_erase_of_ne hNe).mpr hYInit,
+              exact Or.inr ⟨y, hYCls, hYTy, (cf_mem_erase_of_ne hNe).mpr hYInit,
                 by simp [updateRho, hNe, hYRho]⟩
           linearRhoUnique := hRel.linearRhoUnique.update_none
-            fun _ _ hyI hNe => (List.mem_erase_of_ne hNe).mp hyI }
+            fun _ _ hyI hNe => (cf_mem_erase_of_ne hNe).mp hyI }
     | value v =>
       obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
       let r : PlaceId := ⟨base + v.id⟩
@@ -2565,12 +2610,12 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             noVirtZeroReg := hRel.noVirtZeroReg
             matLiveAgree := hRel.matLiveAgree
             matInitAgree := fun p hp => by
-              rw [List.mem_erase_of_ne (hRNotMat p hp), List.mem_erase_of_ne (hXNotMat p hp)]
+              rw [cf_mem_erase_of_ne (hRNotMat p hp), cf_mem_erase_of_ne (hXNotMat p hp)]
               exact hRel.matInitAgree p hp
             regLiveValid := hRel.regLiveValid
             virtAgree := fun y yTy hy hTy hyInit => by
-              have hYNeX : y ≠ x := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
-              have hyInit0 := (List.mem_erase_of_ne hYNeX).mp hyInit
+              have hYNeX : y ≠ x := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
+              have hyInit0 := (cf_mem_erase_of_ne hYNeX).mp hyInit
               obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0
               refine ⟨srY, by simp [updateRho, hYNeX, hRhoY], ?_⟩
               cases srY with
@@ -2585,7 +2630,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
                     hRhoY hRho hEq)
                 have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
                   intro hEq; exact hRegNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-                refine ⟨h1, h2, (List.mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
+                refine ⟨h1, h2, (cf_mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
                 rw [alist_lookup_erase_ne hPlaceNe.symm, alist_lookup_erase_ne hYNeX.symm]
                 exact h4
             pendingAgree := fun e he => by
@@ -2593,7 +2638,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
               have hIdNe : v.id ≠ e.2.1.id := hRel.pendingDisjointRho e he x ⟨ty, .value v⟩ hRho
               have hPlaceNe : (⟨base + e.2.1.id⟩ : PlaceId) ≠ r := by
                 intro hEq; exact hIdNe (Nat.add_left_cancel (PlaceId.mk.inj hEq)).symm
-              refine ⟨h1, h2, (List.mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
+              refine ⟨h1, h2, (cf_mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
               rw [alist_lookup_erase_ne hPlaceNe.symm]
               exact h4
             pendingNodup := hRel.pendingNodup
@@ -2605,10 +2650,10 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             linearOwned := fun w wTy hwTy hwLin hwInit => by
               have hWNeV : w ≠ v.id := by
                 intro hEq; subst hEq
-                exact List.Nodup.not_mem_erase hRel.initNodupReg hwInit
+                exact cf_nodup_not_mem_erase hRel.initNodupReg hwInit
               have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
                 intro hEq; exact hWNeV (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-              have hwInit0 := (List.mem_erase_of_ne hPlaceNe).mp hwInit
+              have hwInit0 := (cf_mem_erase_of_ne hPlaceNe).mp hwInit
               rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with hPend | ⟨y, hYCls, hYTy, hYInit, hYRho⟩
               · exact Or.inl hPend
               · have hYNeX : y ≠ x := by
@@ -2618,9 +2663,9 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
                   have hVeq := SSAValue.mk.inj (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hInj).2))
                   exact hWNeV hVeq.symm
                 exact Or.inr ⟨y, hYCls, hYTy,
-                  (List.mem_erase_of_ne hYNeX).mpr hYInit, by simp [updateRho, hYNeX, hYRho]⟩
+                  (cf_mem_erase_of_ne hYNeX).mpr hYInit, by simp [updateRho, hYNeX, hYRho]⟩
             linearRhoUnique := hRel.linearRhoUnique.update_none
-              fun _ _ hyI hNe => (List.mem_erase_of_ne hNe).mp hyI }
+              fun _ _ hyI hNe => (cf_mem_erase_of_ne hNe).mp hyI }
 
 /-- Consume a pending pre-loaded register `⟨ty, v, val⟩` from anywhere in
 `pending = pendL ++ ⟨ty, v, val⟩ :: pendR`, preserving `StateRel` with `pendL ++ pendR`
@@ -2782,7 +2827,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
         noVirtZeroReg := hRel.noVirtZeroReg
         matLiveAgree := hRel.matLiveAgree
         matInitAgree := fun p hp => by
-          rw [List.mem_erase_of_ne (hRNotMat p hp)]
+          rw [cf_mem_erase_of_ne (hRNotMat p hp)]
           exact hRel.matInitAgree p hp
         regLiveValid := hRel.regLiveValid
         virtAgree := fun y yTy hy hTy hyInit => by
@@ -2795,7 +2840,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
             have hRegNe : reg.id ≠ v.id := hRel.pendingDisjointRho _ hInPend y ⟨yTy, .value reg⟩ hRhoY
             have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
               intro hEq; exact hRegNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-            refine ⟨h1, h2, (List.mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
+            refine ⟨h1, h2, (cf_mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
             rw [alist_lookup_erase_ne hPlaceNe.symm]
             exact h4
         pendingAgree := fun e he => by
@@ -2807,7 +2852,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
           have hIdNe : e.2.1.id ≠ v.id := hNodupSplit.2 e he
           have hPlaceNe : (⟨base + e.2.1.id⟩ : PlaceId) ≠ r := by
             intro hEq; exact hIdNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-          refine ⟨h1, h2, (List.mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
+          refine ⟨h1, h2, (cf_mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
           rw [alist_lookup_erase_ne hPlaceNe.symm]
           exact h4
         pendingNodup := hNodupSplit.1
@@ -2819,10 +2864,10 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
         linearOwned := fun w wTy hwTy hwLin hwInit => by
           have hWNeV : w ≠ v.id := by
             intro hEq; subst hEq
-            exact List.Nodup.not_mem_erase hRel.initNodupReg hwInit
+            exact cf_nodup_not_mem_erase hRel.initNodupReg hwInit
           have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
             intro hEq; exact hWNeV (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-          have hwInit0 := (List.mem_erase_of_ne hPlaceNe).mp hwInit
+          have hwInit0 := (cf_mem_erase_of_ne hPlaceNe).mp hwInit
           rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with ⟨v0, hp⟩ | hOwn
           · rcases List.mem_append.mp hp with hL | hR
             · exact Or.inl ⟨v0, List.mem_append_left _ hL⟩
@@ -2903,7 +2948,7 @@ theorem MemMicroInv.of_mat_read {mem : Memory lang profile} {s0 s1 : MemoryRegis
           exact ⟨⟨hInv.initNodup.erase _, commitOwner_idsBounded hInv.ownBounded, hInv.noVirtAddr,
               hInv.noVirtMoved, fun root val0 hm => hInv.noVirtZero root val0 (alist_mem_erase_of_mem hm)⟩,
             rfl, rfl, fun x hx =>
-              ⟨List.mem_erase_of_ne (hNeVirt x hx), alist_lookup_erase_ne (hNeVirt x hx).symm⟩⟩
+              ⟨cf_mem_erase_of_ne (hNeVirt x hx), alist_lookup_erase_ne (hNeVirt x hx).symm⟩⟩
         · simp only [hEmpty, Bool.not_false, ↓reduceIte, pure,
             Option.some.injEq, Prod.mk.injEq] at hRead
           obtain ⟨_, rfl⟩ := hRead
@@ -3113,10 +3158,10 @@ theorem readValue_commute_mat_virt {mem : Memory lang profile}
                 cases h2 : s0.initialized.contains mp.logical.root
                 · rfl
                 · have hm : mp.logical.root ∈ s1'.initialized :=
-                    (List.mem_erase_of_ne hNeMP).mpr (List.contains_iff_mem.mp h2)
+                    (cf_mem_erase_of_ne hNeMP).mpr (List.contains_iff_mem.mp h2)
                   rw [List.contains_iff_mem.mpr hm] at h1; cases h1
                 · have hm : mp.logical.root ∈ s0.initialized :=
-                    (List.mem_erase_of_ne hNeMP).mp (List.contains_iff_mem.mp h1)
+                    (cf_mem_erase_of_ne hNeMP).mp (List.contains_iff_mem.mp h1)
                   rw [List.contains_iff_mem.mpr hm] at h2; cases h2
                 · rfl
               obtain ⟨hMCopy, hMOA, hMLoad, hS1Eq⟩ := (Memory.copyRead_iff ..).mp hReadM
@@ -3142,10 +3187,10 @@ theorem readValue_commute_mat_virt {mem : Memory lang profile}
                 cases h2 : s0.initialized.contains mp.logical.root
                 · rfl
                 · have hm : mp.logical.root ∈ s1'.initialized :=
-                    (List.mem_erase_of_ne hNeMP).mpr (List.contains_iff_mem.mp h2)
+                    (cf_mem_erase_of_ne hNeMP).mpr (List.contains_iff_mem.mp h2)
                   rw [List.contains_iff_mem.mpr hm] at h1; cases h1
                 · have hm : mp.logical.root ∈ s0.initialized :=
-                    (List.mem_erase_of_ne hNeMP).mp (List.contains_iff_mem.mp h1)
+                    (cf_mem_erase_of_ne hNeMP).mp (List.contains_iff_mem.mp h1)
                   rw [List.contains_iff_mem.mpr hm] at h2; cases h2
                 · rfl
               have hMLoadEq : mem.loadValue s1' mp = mem.loadValue s0 mp := by
@@ -4013,7 +4058,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         matLiveAgree := hRel.matLiveAgree
         matInitAgree := fun p hp => by
           change p ∈ q'.initialized ↔ p ∈ stored.initialized
-          rw [hStoredInitEq, List.mem_cons, List.mem_erase_of_ne (hYNotMat p hp)]
+          rw [hStoredInitEq, List.mem_cons, cf_mem_erase_of_ne (hYNotMat p hp)]
           simp only [hXNotMat p hp, false_or, hRel.matInitAgree p hp]
         regLiveValid := hRel.regLiveValid
         virtAgree := fun z zTy hz hTy hzInit => by
@@ -4035,8 +4080,8 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               rw [alist_lookup_cons_eq, ← hValY]; exact h4
           · rcases List.mem_cons.mp hzInit with hEq | hTail
             · exact absurd hEq hZX
-            · have hZNeY : z ≠ y := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hTail)
-              have hzInit0 := (List.mem_erase_of_ne hZNeY).mp hTail
+            · have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hTail)
+              have hzInit0 := (cf_mem_erase_of_ne hZNeY).mp hTail
               obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
               refine ⟨srZ, by simp [updateRho, hZX, hZNeY, hRhoZ], ?_⟩
               cases srZ with
@@ -4069,7 +4114,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               have hZStored : z ∈ stored.advance.initialized := by
                 change z ∈ stored.initialized
                 rw [hStoredInitEq]
-                exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne hZNeY).mpr hZInit)
+                exact List.mem_cons_of_mem _ ((cf_mem_erase_of_ne hZNeY).mpr hZInit)
               exact Or.inr ⟨z, hZCls, hZTy, hZStored, by simp [updateRho, hZNeX, hZNeY, hZRho]⟩
             | value v =>
               by_cases hWV : w = v.id
@@ -4087,12 +4132,12 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                 have hZStored : z ∈ stored.advance.initialized := by
                   change z ∈ stored.initialized
                   rw [hStoredInitEq]
-                  exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne hZNeY).mpr hZInit)
+                  exact List.mem_cons_of_mem _ ((cf_mem_erase_of_ne hZNeY).mpr hZInit)
                 exact Or.inr ⟨z, hZCls, hZTy, hZStored,
                   by simp [updateRho, hZNeX, hZNeY, hZRho]⟩
         linearRhoUnique := by
           have h1 := hRel.linearRhoUnique.update_none (x := y) (init' := q.initialized.erase y)
-            fun _ _ hI hNe => (List.mem_erase_of_ne hNe).mp hI
+            fun _ _ hI hNe => (cf_mem_erase_of_ne hNe).mp hI
           have hI : ∀ z, mem.classAt q.frame z = some .virtual → z ∈ stored.advance.initialized →
               z ≠ x → z ∈ q.initialized.erase y := fun z _ hZInit hZX => by
             change z ∈ stored.initialized at hZInit
@@ -4107,10 +4152,10 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
             obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
             cases SSARead.value.inj (eq_of_heq hV)
             have hZ0 := hI z hZC hZInit hZX
-            have hZNeY : z ≠ y := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hZ0)
+            have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hZ0)
             simp only [updateRho, hZNeY, ↓reduceIte] at hZRho
             exact hZNeY (hRel.rho_linear_injective hZC hYCls hZT hYTy hZL hLin
-              ((List.mem_erase_of_ne hZNeY).mp hZ0) hYInit hZRho hRhoY hRV) }
+              ((cf_mem_erase_of_ne hZNeY).mp hZ0) hYInit hZRho hRhoY hRV) }
   | materializedLoad mode p v hFreshRho =>
     cases pending with
     | nil => cases hPendMatch

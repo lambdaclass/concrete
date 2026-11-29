@@ -1610,6 +1610,88 @@ theorem synthetic_load_progress {mem : Memory lang profile}
     (fun h => hFS ▸ hPermA (hIS ▸ h))
   exact ⟨_, val, afterRead', _, hRead', .cons hBeg hW (.nil _), rfl⟩
 
+/-- **Definition re-entry is safe.** At a checkpoint, if a virtual root `x` is defined
+non-interferingly as register `v` and `Memory` may write `x`, then whenever `v` is still
+initialized in the `RegView` its type is `Copy`: a linear `v` would be owned by its unique
+`rho` alias, which `DefNonInterfering` forces to be `x`, and `x` initialized and linear
+is refused by `Memory`. -/
+theorem def_register_reinit_copy {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho [] q q')
+    {ty : language.operands.Ty} {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    (hXWritePerm : x ∈ q.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
+    (hNonInt : DefNonInterfering rho x v.id)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty) :
+    (⟨base + v.id⟩ : PlaceId) ∈ q'.initialized → language.operands.isCopy ty = true := by
+  intro hInit
+  cases hC : language.operands.isCopy ty with
+  | true => rfl
+  | false =>
+    rcases hRel.linearOwned v.id ty hRegTy hC hInit with ⟨_, hp⟩ | ⟨z, _, _, hZInit, hZRho⟩
+    · cases hp
+    · by_cases hZX : z = x
+      · subst hZX
+        rw [(hXWritePerm hZInit).1] at hC; cases hC
+      · exact absurd rfl (hNonInt z _ hZX hZRho)
+
+/-- **Virtual definition write progress.** The `RegView` write of the defining register
+succeeds whenever `Memory` may write the virtual destination, and `StateRel` relates the
+results (via `write_virtual_simulates`). -/
+theorem write_virtual_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho [] q q')
+    {ty : language.operands.Ty} {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    {val : language.operands.Val}
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hXLive : x ∈ q.live)
+    (hXWritePerm : x ∈ q.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hNonInt : DefNonInterfering rho x v.id) :
+    ∃ stored stored',
+      rv.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' stored' false ∧
+      mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ∧
+      StateRel mem rv base (updateRho rho x (some ⟨ty, .value v⟩)) [] stored stored' := by
+  let r : PlaceId := ⟨base + v.id⟩
+  have hRegVirt : rv.metaView.classAt q'.frame r = some .virtual :=
+    hRel.frameEq ▸ (hCompat.regVirtual v.id ty (hRel.frameEq ▸ hRegTy)).1
+  have hPerm : r ∈ q'.initialized → language.operands.isCopy ty = true ∧
+      ((AList.lookup rv.metaView.mutableLocals q'.frame).getD []).contains r = true :=
+    fun h => ⟨def_register_reinit_copy hRel hXWritePerm hNonInt hRegTy h, by
+      rw [hRel.frameEq]
+      exact (hCompat.regVirtual v.id ty (by rw [← hRel.frameEq]; exact hRegTy)).2.2⟩
+  have hBegin : ∃ started, (if q'.live.contains r then started = q'
+        else rv.metaView.Begins q' r started) ∧
+      started.frame = q'.frame ∧ started.initialized = q'.initialized ∧
+      started.addressIds = q'.addressIds ∧ started.movedFields = q'.movedFields ∧
+      started.ownership = q'.ownership ∧ r ∈ started.live := by
+    by_cases hc : q'.live.contains r = true
+    · exact ⟨q', by simp only [hc, ↓reduceIte], rfl, rfl, rfl, rfl, rfl,
+        List.contains_iff_mem.mp hc⟩
+    · refine ⟨{ q' with live := r :: q'.live }, ?_, rfl, rfl, rfl, rfl, rfl, List.mem_cons_self⟩
+      simp only [hc, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hRegVirt, rfl⟩⟩
+  obtain ⟨started, hBeg, hFS, hIS, hAS, hMS, hOS, hLS⟩ := hBegin
+  have hW := mem_write_virtual_only (mem := rv.metaView) (q := started) (x := r) (val := val)
+    (hFS ▸ hRegVirt) (hFS ▸ hRegTy) hLS
+    (by rw [hAS]; exact hRel.noVirtAddrReg r hRegVirt)
+    (fun path h => hRel.noVirtMovedReg r path hRegVirt (hMS ▸ h))
+    (by rw [hOS, hRel.ownershipEq]; exact hRel.ownBounded)
+    (fun h => hFS ▸ hPerm (hIS ▸ h))
+  have hParam : rv.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' _ false :=
+    .cons hBeg hW (.nil _)
+  obtain ⟨stored, hWrites, hRelS, -, -⟩ :=
+    write_virtual_simulates hCompat hRel hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hParam
+  exact ⟨stored, _, hParam, hWrites, hRelS⟩
+
 end Edge
 
 end Concrete.Memory.SSARenamingSpike
