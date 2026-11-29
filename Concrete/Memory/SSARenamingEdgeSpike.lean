@@ -2617,6 +2617,102 @@ theorem op_with_loads_progress {mem : Memory lang profile}
     op_with_loads_simulates hPresOwn hCompat hR0 hLoadsWF hArgsRen hArgsReady hMatAddrs
       hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hExec hOpStep⟩
 
+/-! ## Register jump `S → T`: re-pointing a parameter alias to the target register -/
+
+/-- **Copy re-point (zero `Memory` instructions).** A pending register `p` that holds the
+value of an initialized `Copy` virtual root `x` becomes `x`'s alias: `rho x := p`, and `p`
+leaves `pending`. A `Copy` root never owns a register, so linear ownership is unaffected. -/
+theorem StateRel.repoint_copy {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {rest : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {p : SSAValue language.operands.Ty ty} {val : language.operands.Val}
+    (hRel : StateRel mem rv base rho (⟨ty, p, val⟩ :: rest) q q')
+    {x : PlaceId}
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hCopy : language.operands.isCopy ty = true)
+    (hXVal : AList.lookup q.virtualValues x = some val) :
+    StateRel mem rv base (updateRho rho x (some ⟨ty, .value p⟩)) rest q q' := by
+  obtain ⟨hPTy, hPLive, hPInit, hPVal⟩ := hRel.pendingAgree _ List.mem_cons_self
+  have hNodupP := hRel.pendingNodup
+  simp only [List.map_cons, List.nodup_cons] at hNodupP
+  obtain ⟨hPNotRest, hRestNodup⟩ := hNodupP
+  refine { hRel with
+    virtAgree := fun y yTy hy hTy hyInit => ?_
+    pendingAgree := fun e he => hRel.pendingAgree e (List.mem_cons_of_mem _ he)
+    pendingNodup := hRestNodup
+    pendingDisjointRho := fun e he z sr hZ => ?_
+    linearOwned := fun w wTy hwTy hwLin hwInit => ?_
+    linearRhoUnique := hRel.linearRhoUnique.update_copy hXTy hCopy (fun _ _ h _ => h) }
+  · by_cases hEq : y = x
+    · subst hEq
+      cases Option.some.inj (hXTy.symm.trans hTy)
+      exact ⟨.value p, by simp [updateRho], hPTy, hPLive, hPInit, by rw [hPVal, hXVal]⟩
+    · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree y yTy hy hTy hyInit
+      exact ⟨sr, by simp [updateRho, hEq, hRho], hMatch⟩
+  · by_cases hEq : z = x
+    · subst hEq
+      simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZ
+      subst hZ
+      intro hId
+      exact hPNotRest (hId ▸ List.mem_map.mpr ⟨e, he, rfl⟩)
+    · simp only [updateRho, hEq, ↓reduceIte] at hZ
+      exact hRel.pendingDisjointRho e (List.mem_cons_of_mem _ he) z sr hZ
+  · rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨v0, hv0⟩ | ⟨z, hZCls, hZTy, hZInit, hZRho⟩
+    · rcases List.mem_cons.mp hv0 with hHd | hTl
+      · cases (Sigma.mk.inj hHd).1
+        rw [hCopy] at hwLin; cases hwLin
+      · exact Or.inl ⟨v0, hTl⟩
+    · by_cases hEq : z = x
+      · subst hEq
+        cases Option.some.inj (hXTy.symm.trans hZTy)
+        rw [hCopy] at hwLin; cases hwLin
+      · exact Or.inr ⟨z, hZCls, hZTy, hZInit, by simp [updateRho, hEq, hZRho]⟩
+
+/-- **Capture-register writes (target-only).** A `RegView` parameter write of fresh,
+pairwise distinct registers (the capture jump's split-block parameters, or the register
+jump's target parameters) leaves `Memory` unchanged and appends the registers to
+`pending`, one `StateRel.write_pending_register` per parameter. -/
+theorem writeParams_pending_registers {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal}
+    {q : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base) :
+    ∀ (caps : Pending language.operands.Ty language.operands.Val)
+      {pend : Pending language.operands.Ty language.operands.Val}
+      {q0 n : MemoryRegisters language profile},
+      StateRel mem rv base rho pend q q0 →
+      (∀ e ∈ caps, rv.metaView.classAt q.frame ⟨base + e.2.1.id⟩ = some .virtual) →
+      (∀ e ∈ caps, ∀ x sr, rho x = some sr →
+        match sr.2 with | .value v => v.id ≠ e.2.1.id | .literal _ => True) →
+      (∀ e ∈ caps, ∀ e' ∈ pend, e'.2.1.id ≠ e.2.1.id) →
+      (caps.map fun e => e.2.1.id).Nodup →
+      rv.metaView.WriteParams (caps.map fun e => ⟨e.1, BIR.register base e.2.1⟩)
+        (caps.map fun e => e.2.2) q0 n false →
+      StateRel mem rv base rho (pend ++ caps) q n
+  | [], pend, q0, n, hRel, _, _, _, _, hWP => by
+    cases hWP
+    simpa using hRel
+  | ⟨ty, c, v⟩ :: rest, pend, q0, n, hRel, hVirt, hFreshRho, hFreshPend, hNodup, hWP => by
+    cases hWP with
+    | cons hBeg hW hRest =>
+      have hSingle : rv.metaView.ParamOutcome [⟨ty, BIR.register base c⟩] [v] q0 _ false :=
+        .cons hBeg hW (.nil _)
+      have hRel1 := StateRel.write_pending_register (dst := c) hCompat hRel
+        (hRel.frameEq ▸ hVirt _ List.mem_cons_self) (hFreshRho _ List.mem_cons_self)
+        (hFreshPend _ List.mem_cons_self) hSingle
+      simp only [List.map_cons, List.nodup_cons] at hNodup
+      have hRest' := writeParams_pending_registers hCompat rest hRel1
+        (fun e he => hVirt e (List.mem_cons_of_mem _ he))
+        (fun e he => hFreshRho e (List.mem_cons_of_mem _ he))
+        (fun e he e' he' => by
+          rcases List.mem_append.mp he' with hOld | hNew
+          · exact hFreshPend e (List.mem_cons_of_mem _ he) e' hOld
+          · rw [List.mem_singleton.mp hNew]
+            exact fun hEq => hNodup.1 (hEq ▸ List.mem_map.mpr ⟨e, he, rfl⟩))
+        hNodup.2 hRest
+      simpa using hRest'
+
 end Edge
 
 end Concrete.Memory.SSARenamingSpike

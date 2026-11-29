@@ -2047,6 +2047,172 @@ theorem paramOutcome_single_virtual_reg {rv : SpikeRegView lang profile}
       rw [hEq]
       simp only [Bool.false_eq_true, ↓reduceIte]
 
+/-- **Pending register write (target-only).** Writing a register that is fresh from `rho`
+and from `pending` (one single-register `ParamOutcome`, begun if not live) leaves `Memory`
+unchanged and adds the register to `pending`. Shared by the synthetic load and by the edge
+capture and register-jump writes. -/
+theorem StateRel.write_pending_register {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q0' stored : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : SSAValue language.operands.Ty ty}
+    {val : language.operands.Val}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho pending q q0')
+    (hRegVirt : rv.metaView.classAt q0'.frame ⟨base + dst.id⟩ = some .virtual)
+    (hDstFreshRho : ∀ x sr, rho x = some sr →
+      match sr.2 with | .value v => v.id ≠ dst.id | .literal _ => True)
+    (hDstFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id)
+    (hParam : rv.metaView.ParamOutcome [⟨ty, BIR.register base dst⟩] [val] q0' stored false) :
+    StateRel mem rv base rho (pending ++ [⟨ty, dst, val⟩]) q stored := by
+  have hNoMoved : ∀ path, (⟨base + dst.id⟩, path) ∉ q0'.movedFields :=
+    fun path => hRel.noVirtMovedReg ⟨base + dst.id⟩ path hRegVirt
+  obtain ⟨hDstTy, hStoredEq⟩ :=
+    paramOutcome_single_virtual_reg hRegVirt hRel.noVirtAddrReg hNoMoved hParam
+  let r : PlaceId := ⟨base + dst.id⟩
+  have hRNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ r := by
+    intro p hp hEq
+    have hLt := hCompat.memMatClassBelowBase p hp
+    rw [hEq] at hLt
+    dsimp only [r] at hLt
+    omega
+  subst hStoredEq
+  refine {
+    frameEq := hRel.frameEq
+    bytesEq := hRel.bytesEq
+    zeroValuesEq := hRel.zeroValuesEq
+    materializedEq := hRel.materializedEq
+    addressIdsEq := hRel.addressIdsEq
+    nextAddressIdEq := hRel.nextAddressIdEq
+    ownershipEq := hRel.ownershipEq
+    movedFieldsEq := hRel.movedFieldsEq
+    effectsEq := hRel.effectsEq
+    exhaustedEq := hRel.exhaustedEq
+    callersAddressedEq := hRel.callersAddressedEq
+    matKeysMat := hRel.matKeysMat
+    initNodupMem := hRel.initNodupMem
+    initNodupReg := by
+      dsimp only
+      split
+      · exact hRel.initNodupReg
+      · rename_i hNotCont
+        have hNotMem : r ∉ q0'.initialized :=
+          fun hm => hNotCont (List.contains_iff_mem.mpr hm)
+        exact List.nodup_cons.mpr ⟨hNotMem, hRel.initNodupReg⟩
+    ownBounded := hRel.ownBounded
+    noVirtAddrMem := hRel.noVirtAddrMem
+    noVirtAddrReg := hRel.noVirtAddrReg
+    noVirtMovedMem := hRel.noVirtMovedMem
+    noVirtMovedReg := hRel.noVirtMovedReg
+    noVirtZeroMem := hRel.noVirtZeroMem
+    noVirtZeroReg := hRel.noVirtZeroReg
+    matLiveAgree := fun p hp => by
+      have hNe : p ≠ ⟨base + dst.id⟩ := hRNotMat p hp
+      dsimp only
+      split
+      · exact hRel.matLiveAgree p hp
+      · simp only [List.mem_cons, hNe, false_or, hRel.matLiveAgree p hp]
+    matInitAgree := fun p hp => by
+      have hNe : p ≠ ⟨base + dst.id⟩ := hRNotMat p hp
+      dsimp only
+      split
+      · exact hRel.matInitAgree p hp
+      · simp only [List.mem_cons, hNe, false_or, hRel.matInitAgree p hp]
+    regLiveValid := fun p hp => by
+      dsimp only at hp
+      split at hp
+      · exact hRel.regLiveValid p hp
+      · rcases List.mem_cons.mp hp with rfl | hTail
+        · exact Or.inr ⟨Nat.le_add_right base dst.id, hRegVirt⟩
+        · exact hRel.regLiveValid p hTail
+    virtAgree := fun x xTy hx hTy hxInit => by
+      obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy hxInit
+      refine ⟨sr, hRho, ?_⟩
+      cases sr with
+      | literal lit => exact hMatch
+      | value reg =>
+        obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
+        have hIdNe : reg.id ≠ dst.id := hDstFreshRho x ⟨xTy, .value reg⟩ hRho
+        have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
+          intro hEq; exact hIdNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
+        refine ⟨hRTy, ?_, ?_, ?_⟩
+        · dsimp only
+          split
+          · exact hRLive
+          · exact List.mem_cons_of_mem _ hRLive
+        · dsimp only
+          split
+          · exact hRInit
+          · exact List.mem_cons_of_mem _ hRInit
+        · dsimp only
+          rw [alist_lookup_cons_ne hPlaceNe.symm, alist_lookup_erase_ne hPlaceNe.symm]
+          exact hRVal
+    pendingAgree := fun e he => by
+      rcases List.mem_append.mp he with hOld | hNew
+      · obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hRel.pendingAgree e hOld
+        have hIdNe : e.2.1.id ≠ dst.id := hDstFreshPend e hOld
+        have hPlaceNe : (⟨base + e.2.1.id⟩ : PlaceId) ≠ r := by
+          intro hEq; exact hIdNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
+        refine ⟨hRTy, ?_, ?_, ?_⟩
+        · dsimp only
+          split
+          · exact hRLive
+          · exact List.mem_cons_of_mem _ hRLive
+        · dsimp only
+          split
+          · exact hRInit
+          · exact List.mem_cons_of_mem _ hRInit
+        · dsimp only
+          rw [alist_lookup_cons_ne hPlaceNe.symm, alist_lookup_erase_ne hPlaceNe.symm]
+          exact hRVal
+      · have hEq := List.mem_singleton.mp hNew
+        subst hEq
+        refine ⟨hDstTy, ?_, ?_, ?_⟩
+        · dsimp only
+          split
+          · rename_i hc; exact List.contains_iff_mem.mp hc
+          · exact List.mem_cons_self
+        · dsimp only
+          split
+          · rename_i hc; exact List.contains_iff_mem.mp hc
+          · exact List.mem_cons_self
+        · dsimp only
+          exact alist_lookup_cons_eq
+    pendingNodup := by
+      rw [List.map_append, List.map_singleton, List.nodup_append]
+      refine ⟨hRel.pendingNodup, List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩, ?_⟩
+      intro a ha b hb
+      have hbEq := List.mem_singleton.mp hb
+      subst hbEq
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp ha
+      exact hDstFreshPend e he
+    pendingDisjointRho := fun e he x sr hRho => by
+      rcases List.mem_append.mp he with hOld | hNew
+      · exact hRel.pendingDisjointRho e hOld x sr hRho
+      · have hEq := List.mem_singleton.mp hNew
+        subst hEq
+        exact hDstFreshRho x sr hRho
+    linearOwned := fun w wTy hwTy hwLin hwInit => by
+      by_cases hW : w = dst.id
+      · subst hW
+        have hTyEq : ty = wTy := Option.some.inj (hDstTy.symm.trans hwTy)
+        subst hTyEq
+        exact Or.inl ⟨val, List.mem_append_right _ List.mem_cons_self⟩
+      · have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
+          intro hEq; exact hW (Nat.add_left_cancel (PlaceId.mk.inj hEq))
+        have hwInit0 : ⟨base + w⟩ ∈ q0'.initialized := by
+          dsimp only at hwInit
+          split at hwInit
+          · exact hwInit
+          · rcases List.mem_cons.mp hwInit with hEq | hTail
+            · exact absurd hEq hPlaceNe
+            · exact hTail
+        rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with ⟨v0, hv0⟩ | hOwn
+        · exact Or.inl ⟨v0, List.mem_append_left _ hv0⟩
+        · exact Or.inr hOwn
+    linearRhoUnique := hRel.linearRhoUnique }
+
 /-- **Theorem 1 (Synthetic `load` stutter case — BOTH `.copy` and `.move`, whole-root AND
 projected fields, fresh AND loop re-entry)**:
 Executing `.synthetic site (.load mode dst src)` in `RegView` stutters `Memory` at `q`,
@@ -2092,154 +2258,13 @@ theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
     fun path => hRelAfter.noVirtMovedReg ⟨base + dst.id⟩ path hRegVirtAfter
   obtain ⟨hDstTy, hStoredEq⟩ :=
     paramOutcome_single_virtual_reg hRegVirtAfter hRelAfter.noVirtAddrReg hNoMovedAfter hParam
-  let r : PlaceId := ⟨base + dst.id⟩
   have hFrameMid' : qMid'.frame = qMid.frame := (readValue_frame_effects_inst hReadMid).1
   have hCompatMid' : FrameCompat mem rv qMid'.frame base := hFrameMid' ▸ hCompatMid
-  have hRNotMat : ∀ p, mem.classAt qMid'.frame p = some .materialized → p ≠ r := by
-    intro p hp hEq
-    have hLt := hCompatMid'.memMatClassBelowBase p hp
-    rw [hEq] at hLt
-    dsimp only [r] at hLt
-    omega
-  refine ⟨val, ?_, ?_, ?_, rfl⟩
-  · refine ⟨qMid', preVals ++ [val], ?_, ?_, ?_⟩
-    · exact readOperands_append hPre (by simp [Memory.readOperands, hReadMid])
-    · simp [hVals]
-    · subst hStoredEq
-      refine {
-        frameEq := hRelAfter.frameEq
-        bytesEq := hRelAfter.bytesEq
-        zeroValuesEq := hRelAfter.zeroValuesEq
-        materializedEq := hRelAfter.materializedEq
-        addressIdsEq := hRelAfter.addressIdsEq
-        nextAddressIdEq := hRelAfter.nextAddressIdEq
-        ownershipEq := hRelAfter.ownershipEq
-        movedFieldsEq := hRelAfter.movedFieldsEq
-        effectsEq := hRelAfter.effectsEq
-        exhaustedEq := hRelAfter.exhaustedEq
-        callersAddressedEq := hRelAfter.callersAddressedEq
-        matKeysMat := hRelAfter.matKeysMat
-        initNodupMem := hRelAfter.initNodupMem
-        initNodupReg := by
-          dsimp only [MemoryRegisters.advance]
-          split
-          · exact hRelAfter.initNodupReg
-          · rename_i hNotCont
-            have hNotMem : r ∉ afterRead'.initialized :=
-              fun hm => hNotCont (List.contains_iff_mem.mpr hm)
-            exact List.nodup_cons.mpr ⟨hNotMem, hRelAfter.initNodupReg⟩
-        ownBounded := hRelAfter.ownBounded
-        noVirtAddrMem := hRelAfter.noVirtAddrMem
-        noVirtAddrReg := hRelAfter.noVirtAddrReg
-        noVirtMovedMem := hRelAfter.noVirtMovedMem
-        noVirtMovedReg := hRelAfter.noVirtMovedReg
-        noVirtZeroMem := hRelAfter.noVirtZeroMem
-        noVirtZeroReg := hRelAfter.noVirtZeroReg
-        matLiveAgree := fun p hp => by
-          have hNe : p ≠ ⟨base + dst.id⟩ := hRNotMat p hp
-          dsimp only [MemoryRegisters.advance]
-          split
-          · exact hRelAfter.matLiveAgree p hp
-          · simp only [List.mem_cons, hNe, false_or, hRelAfter.matLiveAgree p hp]
-        matInitAgree := fun p hp => by
-          have hNe : p ≠ ⟨base + dst.id⟩ := hRNotMat p hp
-          dsimp only [MemoryRegisters.advance]
-          split
-          · exact hRelAfter.matInitAgree p hp
-          · simp only [List.mem_cons, hNe, false_or, hRelAfter.matInitAgree p hp]
-        regLiveValid := fun p hp => by
-          dsimp only [MemoryRegisters.advance] at hp
-          split at hp
-          · exact hRelAfter.regLiveValid p hp
-          · rcases List.mem_cons.mp hp with rfl | hTail
-            · exact Or.inr ⟨Nat.le_add_right base dst.id, hRegVirtAfter⟩
-            · exact hRelAfter.regLiveValid p hTail
-        virtAgree := fun x xTy hx hTy hxInit => by
-          obtain ⟨sr, hRho, hMatch⟩ := hRelAfter.virtAgree x xTy hx hTy hxInit
-          refine ⟨sr, hRho, ?_⟩
-          cases sr with
-          | literal lit => exact hMatch
-          | value reg =>
-            obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
-            have hIdNe : reg.id ≠ dst.id := hDstFreshRho x ⟨xTy, .value reg⟩ hRho
-            have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
-              intro hEq; exact hIdNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-            refine ⟨hRTy, ?_, ?_, ?_⟩
-            · dsimp only [MemoryRegisters.advance]
-              split
-              · exact hRLive
-              · exact List.mem_cons_of_mem _ hRLive
-            · dsimp only [MemoryRegisters.advance]
-              split
-              · exact hRInit
-              · exact List.mem_cons_of_mem _ hRInit
-            · dsimp only [MemoryRegisters.advance]
-              rw [alist_lookup_cons_ne hPlaceNe.symm, alist_lookup_erase_ne hPlaceNe.symm]
-              exact hRVal
-        pendingAgree := fun e he => by
-          rcases List.mem_append.mp he with hOld | hNew
-          · obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hRelAfter.pendingAgree e hOld
-            have hIdNe : e.2.1.id ≠ dst.id := hDstFreshPend e hOld
-            have hPlaceNe : (⟨base + e.2.1.id⟩ : PlaceId) ≠ r := by
-              intro hEq; exact hIdNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-            refine ⟨hRTy, ?_, ?_, ?_⟩
-            · dsimp only [MemoryRegisters.advance]
-              split
-              · exact hRLive
-              · exact List.mem_cons_of_mem _ hRLive
-            · dsimp only [MemoryRegisters.advance]
-              split
-              · exact hRInit
-              · exact List.mem_cons_of_mem _ hRInit
-            · dsimp only [MemoryRegisters.advance]
-              rw [alist_lookup_cons_ne hPlaceNe.symm, alist_lookup_erase_ne hPlaceNe.symm]
-              exact hRVal
-          · have hEq := List.mem_singleton.mp hNew
-            subst hEq
-            refine ⟨hDstTy, ?_, ?_, ?_⟩
-            · dsimp only [MemoryRegisters.advance]
-              split
-              · rename_i hc; exact List.contains_iff_mem.mp hc
-              · exact List.mem_cons_self
-            · dsimp only [MemoryRegisters.advance]
-              split
-              · rename_i hc; exact List.contains_iff_mem.mp hc
-              · exact List.mem_cons_self
-            · dsimp only [MemoryRegisters.advance]
-              exact alist_lookup_cons_eq
-        pendingNodup := by
-          rw [List.map_append, List.map_singleton, List.nodup_append]
-          refine ⟨hRelAfter.pendingNodup, List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩, ?_⟩
-          intro a ha b hb
-          have hbEq := List.mem_singleton.mp hb
-          subst hbEq
-          obtain ⟨e, he, rfl⟩ := List.mem_map.mp ha
-          exact hDstFreshPend e he
-        pendingDisjointRho := fun e he x sr hRho => by
-          rcases List.mem_append.mp he with hOld | hNew
-          · exact hRelAfter.pendingDisjointRho e hOld x sr hRho
-          · have hEq := List.mem_singleton.mp hNew
-            subst hEq
-            exact hDstFreshRho x sr hRho
-        linearOwned := fun w wTy hwTy hwLin hwInit => by
-          by_cases hW : w = dst.id
-          · subst hW
-            have hTyEq : ty = wTy := Option.some.inj (hDstTy.symm.trans hwTy)
-            subst hTyEq
-            exact Or.inl ⟨val, List.mem_append_right _ List.mem_cons_self⟩
-          · have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
-              intro hEq; exact hW (Nat.add_left_cancel (PlaceId.mk.inj hEq))
-            have hwInit0 : ⟨base + w⟩ ∈ afterRead'.initialized := by
-              dsimp only [MemoryRegisters.advance] at hwInit
-              split at hwInit
-              · exact hwInit
-              · rcases List.mem_cons.mp hwInit with hEq | hTail
-                · exact absurd hEq hPlaceNe
-                · exact hTail
-            rcases hRelAfter.linearOwned w wTy hwTy hwLin hwInit0 with ⟨v0, hv0⟩ | hOwn
-            · exact Or.inl ⟨v0, List.mem_append_left _ hv0⟩
-            · exact Or.inr hOwn
-        linearRhoUnique := hRelAfter.linearRhoUnique }
+  have hRelW := StateRel.write_pending_register hCompatMid' hRelAfter hRegVirtAfter
+    hDstFreshRho hDstFreshPend hParam
+  refine ⟨val, ⟨qMid', preVals ++ [val],
+    readOperands_append hPre (by simp [Memory.readOperands, hReadMid]), by simp [hVals],
+    hRelW.with_pc qMid'.block qMid'.instruction stored.block (stored.instruction + 1)⟩, ?_, ?_, rfl⟩
   · subst hStoredEq; exact hEffAfter'
   · subst hStoredEq; simp [MemoryRegisters.advance, hInstAfter']
 
