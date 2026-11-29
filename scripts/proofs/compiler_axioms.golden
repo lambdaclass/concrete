@@ -3780,9 +3780,17 @@ Concrete.Memory.GraphFormation.promotion	Quot.sound propext
 Concrete.Memory.GraphFormation.retainedRoots	Quot.sound propext
 Concrete.Memory.GraphFormation.signatures	Quot.sound propext
 Concrete.Memory.GraphFormation.viewWF	Quot.sound propext
+Concrete.Memory.GraphHandoff.declarations	Quot.sound propext
+Concrete.Memory.GraphHandoff.entry	Quot.sound propext
 Concrete.Memory.GraphHandoff.handoff	Quot.sound propext
-Concrete.Memory.GraphHandoff.promotionWF	Quot.sound propext
-Concrete.Memory.GraphHandoff.toGraphFormation	Quot.sound propext
+Concrete.Memory.GraphHandoff.layouts	Quot.sound propext
+Concrete.Memory.GraphHandoff.mutability	Quot.sound propext
+Concrete.Memory.GraphHandoff.origins	Quot.sound propext
+Concrete.Memory.GraphHandoff.placement	Quot.sound propext
+Concrete.Memory.GraphHandoff.project	Quot.sound propext
+Concrete.Memory.GraphHandoff.promotion	Quot.sound propext
+Concrete.Memory.GraphHandoff.retainedRoots	Quot.sound propext
+Concrete.Memory.GraphHandoff.signatures	Quot.sound propext
 Concrete.Memory.LifetimeJoin.mk.inj	
 Concrete.Memory.LifetimeJoin.mk.injEq	propext
 Concrete.Memory.LifetimeJoin.mk.sizeOf_spec	
