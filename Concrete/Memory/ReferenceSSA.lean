@@ -617,30 +617,30 @@ edges, tests, or returns. The registered slice languages have no field paths.
 We can therefore forward whole roots through block parameters without emitting
 loads or stores that would require an invented source location. -/
 
-private abbrev TypedRead (slice : Slice) := Sigma (SSARead EarlyTy (EarlyLowering slice).literal)
+abbrev TypedRead (slice : Slice) := Sigma (SSARead EarlyTy (EarlyLowering slice).literal)
 
-private def terminatorReads {slice : Slice} :
+def terminatorReads {slice : Slice} :
     MemoryTerm (EarlyLowering slice) → List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))
   | .jump e => e.arguments
   | .branch t y n => ⟨_, t⟩ :: (y.arguments ++ n.arguments)
   | .ret r => r.toList
   | .trap .. | .invalid => []
 
-private def literalSource {slice : Slice} :
+def literalSource {slice : Slice} :
     Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal) → Option (TypedRead slice)
   | ⟨_, .literal l⟩ => some ⟨_, .literal l⟩
   | _ => none
 
-private def wholeRootRead {slice : Slice} (env : EarlySSAEnv slice) {ty : EarlyTy} :
+def wholeRootRead {slice : Slice} (env : EarlySSAEnv slice) {ty : EarlyTy} :
     MemoryRead EarlyTy (EarlyLowering slice).literal ty → Option (SSARead EarlyTy (EarlyLowering slice).literal ty)
   | .literal lit => some (.literal lit)
   | .copy place | .move place => lookupTyped env place.logical.root ty
 
-private def bindWholeRoots {slice : Slice} (env : EarlySSAEnv slice)
+def bindWholeRoots {slice : Slice} (env : EarlySSAEnv slice)
     (params : List (Sigma (MemoryPlace EarlyTy))) (args : List (TypedRead slice)) : EarlySSAEnv slice :=
   (params.zip args).foldl (fun acc (param, arg) => acc.set param.2.logical.root arg) env
 
-private def originlessEdge {slice : Slice} (graph : EarlyMemGraph slice)
+def originlessEdge {slice : Slice} (graph : EarlyMemGraph slice)
     (roots : List (PlaceId × EarlyTy)) (env : EarlySSAEnv slice)
     (edge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) :
     Option (CFGEdge (TypedRead slice)) := do
@@ -666,30 +666,35 @@ def originlessTerm {slice : Slice} (graph : EarlyMemGraph slice)
     | none => .jump unbound
   | .trap .. | .invalid => .jump unbound
 
+def originlessSeeds {slice : Slice} (graph : EarlyMemGraph slice) (locals : LocalTypes EarlyTy)
+    (args : List (TypedRead slice)) : List (PlaceId × TypedRead slice) :=
+  let sources := args ++ (graph.blocks.toList.flatMap fun b => terminatorReads b.ending).filterMap literalSource
+  -- If a source read would be stuck, a value of its type may fill the unused
+  -- slot. Every reachable initialization replaces it.
+  locals.filterMap fun (root, ty) =>
+    (sources.find? (fun p => p.1 == ty)).map fun v => (root, v)
+
+def originlessHead {slice : Slice} (graph : EarlyMemGraph slice) (roots : List (PlaceId × EarlyTy))
+    (first : Nat) (sink : CFGEdge (TypedRead slice)) (item : EarlyMemBlock slice × Nat) : EarlySSABlock slice :=
+  let params := (allocFreshParams (roots.map Prod.snd) (first + item.2 * roots.length)).1
+  ⟨⟨item.1.id.id + 1⟩, params, [], originlessTerm graph roots (envFromSlots roots params) sink item.1.ending, []⟩
+
 def originlessGraph {slice : Slice} (graph : EarlyMemGraph slice)
     (locals : LocalTypes EarlyTy) (entry : EarlyMemBlock slice) : EarlySSAGraph slice :=
   let blocks := graph.blocks.toList
   let (entryParams, first) := allocFreshParams (entry.params.map Sigma.fst) 0
   let args : List (TypedRead slice) := entryParams.map fun p => ⟨p.1, .value p.2⟩
-  let sources := args ++ (blocks.flatMap fun b => terminatorReads b.ending).filterMap literalSource
-  -- When a source read of an uninitialized root would be stuck, a value of its
-  -- type may fill the unused slot. Every reachable initialization replaces it.
-  let seeds := locals.filterMap fun (root, ty) =>
-    (sources.find? (fun p => p.1 == ty)).map fun v => (root, v)
+  let seeds := originlessSeeds graph locals args
   let roots := seeds.map fun (root, v) => (root, v.1)
-  let initial : EarlySSAEnv slice := fun root => AList.lookup seeds root
-  let initial := bindWholeRoots initial entry.params args
-  let entryArgs := seeds.map fun (root, fallback) => (initial root).getD fallback
+  let initial := bindWholeRoots (fun root => AList.lookup seeds root) entry.params args
+  let entryArgs : List (TypedRead slice) := seeds.map fun (root, fallback) =>
+    ⟨fallback.1, (lookupTyped initial root fallback.1).getD fallback.2⟩
   let begin : EarlySSABlock slice :=
     ⟨⟨0⟩, entryParams, [], .jump ⟨⟨graph.entry.id + 1⟩, entryArgs⟩, []⟩
   let sinkId : BlockId := ⟨blocks.foldl (fun n b => max n (b.id.id + 2)) 1⟩
   let sink : CFGEdge (TypedRead slice) := ⟨sinkId, []⟩
-  let heads := blocks.zipIdx.map fun (b, index) =>
-    let params := (allocFreshParams (roots.map Prod.snd) (first + index * roots.length)).1
-    let ending := originlessTerm graph roots (envFromSlots roots params) sink b.ending
-    (⟨⟨b.id.id + 1⟩, params, [], ending, []⟩ : EarlySSABlock slice)
+  let heads := blocks.zipIdx.map (originlessHead graph roots first sink)
   -- An edge reading an uninhabited local has no defined source successor.
-  -- Its destination needs no values and needs no instruction origin.
   let exit : List (EarlySSABlock slice) :=
     if heads.any (fun b => b.ending.successors.any (·.target == sinkId)) then
       [⟨sinkId, [], [], .jump sink, []⟩]
