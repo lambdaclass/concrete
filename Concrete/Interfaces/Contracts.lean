@@ -4338,6 +4338,13 @@ def Args.memoryReads {Ty : Type} {Lit : Ty → Type} :
   | _, .nil => []
   | _, .cons read rest => ⟨_, read⟩ :: rest.memoryReads
 
+theorem Args.bindingEvents_eq {Ty : Type} {Lit : Ty → Type} {tys}
+    (args : Args (MemoryRead Ty Lit) tys) :
+    args.bindingEvents = args.memoryReads.flatMap fun p => p.2.bindingEvents := by
+  induction args with
+  | nil => rfl
+  | cons x xs ih => simp only [bindingEvents, memoryReads, List.flatMap_cons, ih]
+
 theorem OperandLoads.allLoads {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
     {ms ss loads} (h : OperandLoads env ms ss loads) : AllLoads loads := by
   induction h with

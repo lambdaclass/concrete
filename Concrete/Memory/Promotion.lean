@@ -58,7 +58,7 @@ private theorem read_check_locals (ls : LocalTypes language.operands.Ty) {ty}
     s.formationOperand.check language ls = s.formationOperand.check language [] := by
   cases s <;> rfl
 
-private theorem SSAEnv.LiteralsFormed.set {env : SSAEnv _ lang}
+theorem SSAEnv.LiteralsFormed.set {env : SSAEnv _ lang}
     (he : env.LiteralsFormed (language := language)) {r ty} {s : SSARead _ lang.literal ty}
     (hs : s.formationOperand.check language [] = true) :
     (env.set r ⟨ty, s⟩).LiteralsFormed (language := language) := by
@@ -69,7 +69,7 @@ private theorem SSAEnv.LiteralsFormed.set {env : SSAEnv _ lang}
     exact hs
   · exact he _ _ _ h
 
-private theorem ReadImage.check {env : SSAEnv _ lang} {ls : LocalTypes language.operands.Ty}
+theorem ReadImage.check {env : SSAEnv _ lang} {ls : LocalTypes language.operands.Ty}
     {ty} {m : MemoryRead _ lang.literal ty} {s} {loads}
     (h : ReadImage env loads m s) (he : env.LiteralsFormed (language := language))
     (hm : m.formationOperand.check language ls = true) :
@@ -139,7 +139,7 @@ private theorem store_formed {ty} (p : Place _ ty) (s : SSARead _ lang.literal t
   rw [read_check_locals, hp, hs]
   rfl
 
-private theorem WriteDest.forms {env env' : SSAEnv _ lang} {ty} {d : MemoryPlace _ ty}
+theorem WriteDest.forms {env env' : SSAEnv _ lang} {ty} {d : MemoryPlace _ ty}
     {s origin stores} (h : WriteDest origin d s env env' stores)
     (he : env.LiteralsFormed (language := language))
     (hd : placeValid language ls d.logical = true)
@@ -155,7 +155,7 @@ private theorem WriteDest.forms {env env' : SSAEnv _ lang} {ty} {d : MemoryPlace
       cases List.mem_singleton.mp hop
       exact store_formed decls target sigs ls place s hd hs
 
-private theorem WriteBindings.forms {env env' : SSAEnv _ lang} {origin mb sb stores}
+theorem WriteBindings.forms {env env' : SSAEnv _ lang} {origin mb sb stores}
     (h : WriteBindings origin mb sb env env' stores) (he : env.LiteralsFormed (language := language))
     (hd : ∀ p ∈ mb, placeValid language ls p.2.2.logical = true) :
     FormedOps decls target sigs ls stores ∧ env'.LiteralsFormed (language := language) ∧
