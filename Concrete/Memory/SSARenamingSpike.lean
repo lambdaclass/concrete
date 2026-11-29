@@ -5341,7 +5341,7 @@ end Semantics
    back-edge. -/
 section Round2Witnesses
 
-private abbrev r2Language : CoreLanguage :=
+abbrev r2Language : CoreLanguage :=
   { sliceLanguage slice0 with
     operation := fun _ op inputs output values _ addresses before result effects after =>
       ((op = .named ⟨"mixToToken"⟩ ∧
@@ -5358,13 +5358,13 @@ private abbrev r2Language : CoreLanguage :=
       rcases h with ⟨_, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ <;>
         exact ⟨hwf, Nat.le_refl _, fun _ _ hb hl => ⟨_, hb, hl, rfl, rfl, rfl, rfl⟩⟩ }
 
-private theorem r2Language_preservesOwnIdsBounded : PreservesOwnIdsBounded r2Language := by
+theorem r2Language_preservesOwnIdsBounded : PreservesOwnIdsBounded r2Language := by
   intro _ _ _ _ _ _ _ before _ _ after h hB
   rcases h with ⟨_, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ <;> exact hB
 
-private def r2Base : Nat := 10
+def r2Base : Nat := 10
 
-private def r2MixMem : Memory witnessLowering witnessProfile where
+def r2MixMem : Memory witnessLowering witnessProfile where
   project := witnessProject
   entry := witnessFn
   signatures := [(witnessFn, ⟨[], some witnessU8Ty⟩)]
@@ -5377,7 +5377,7 @@ private def r2MixMem : Memory witnessLowering witnessProfile where
   mutableLocals := [(witnessFn, [])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-private def r2MixRV : SpikeRegView witnessLowering witnessProfile where
+def r2MixRV : SpikeRegView witnessLowering witnessProfile where
   metaView := {
     project := witnessProject
     entry := witnessFn
@@ -5394,7 +5394,7 @@ private def r2MixRV : SpikeRegView witnessLowering witnessProfile where
     declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)] }
   bodies := []
 
-private theorem r2MixCompat : FrameCompat (language := r2Language) r2MixMem r2MixRV witnessFn r2Base where
+theorem r2MixCompat : FrameCompat (language := r2Language) r2MixMem r2MixRV witnessFn r2Base where
   declsEq := rfl
   matClass := fun p hp => by
     unfold Memory.classAt r2MixMem at hp
@@ -5521,7 +5521,13 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
         (.op (ty := witnessLinTy) ⟨⟨⟨0⟩, []⟩, .virtual⟩ (opcode := .named ⟨"mixToToken"⟩) () mArgs [] []) false ∧
       R (language := r2Language) r2MixMem r2MixRV r2Base
         (updateRho rho0 ⟨0⟩ (some ⟨witnessLinTy, .value v3⟩))
-        [] [] q1 q'' := by
+        [] [] q1 q'' ∧
+      R (language := r2Language) r2MixMem r2MixRV r2Base rho0 [] [] q0 q0' ∧
+      LoadsWellFormed (language := r2Language) r2MixMem r2MixRV witnessFn r2Base rho0 loads [] ∧
+      ArgsRename (language := r2Language) (lang := witnessLowering)
+        witnessFn ⟨0⟩ 0 0 rho0 mArgs loads sArgs rho0 ∧
+      MixedArgsReady (language := r2Language) r2MixMem q0 mArgs ∧
+      DefNonInterfering (language := r2Language) (lang := witnessLowering) rho0 ⟨0⟩ v3.id := by
   let v0 : SSAValue EarlyTy witnessU8Ty := ⟨0⟩
   let v1 : SSAValue EarlyTy witnessU8Ty := ⟨1⟩
   let v2 : SSAValue EarlyTy witnessLinTy := ⟨2⟩
@@ -5733,7 +5739,8 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
       (addrs := []) r2Language_preservesOwnIdsBounded r2MixCompat hR0 hLoadsWF hArgsRen hArgsReady
       (fun _ h => nomatch h) rfl rfl (by decide) (fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
-  exact ⟨rfl, rfl, by decide, qLoaded', q'', q1, hExecLoads, hOpStep, hMemStep, hR1⟩
+  exact ⟨rfl, rfl, by decide, qLoaded', q'', q1, hExecLoads, hOpStep, hMemStep, hR1,
+    hR0, hLoadsWF, hArgsRen, hArgsReady, hNonInt⟩
 
 /-- **Concrete Positive Witness #2 (Item 2a & Item 8 soundness)**:
 Non-vacuously executes `bind_virtual_zero_simulates` on an immutable linear virtual move
