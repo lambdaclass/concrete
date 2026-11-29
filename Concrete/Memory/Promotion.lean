@@ -194,22 +194,11 @@ private theorem ParamStores.forms {ms} {ss : List (Sigma (SSARead _ lang.literal
         · exact store_formed decls target sigs ls p.logical s dest src
     · exact tail op last
 
-private theorem EdgeLowers.forms {mg sg bm ea env preparation edge targetEdge}
-    (h : EdgeLowers (lang := lang) mg sg bm ea env preparation edge targetEdge)
-    (he : env.LiteralsFormed (language := language))
-    (hm : ∀ p ∈ edge.arguments, p.2.formationOperand.check language ls = true)
-    (hp : ∀ b ∈ mg.blocks.toList, ∀ p ∈ b.params, placeValid language ls p.2.logical = true) :
-    FormedOps decls target sigs ls preparation := by
-  obtain ⟨b, hb, _, _, _, _, rfl, loads, stores, _⟩ := h
-  obtain ⟨hl, hs⟩ := loads.forms decls target sigs ls he hm
-  have hw := stores.forms decls target sigs ls (hp b hb) hs
-  exact fun op hop => (List.mem_append.mp hop).elim (hl op) (hw op)
-
 private theorem TermLowers.forms {mg sg bm ea env rest ending se}
     (h : TermLowers (lang := lang) mg sg bm ea env rest ending se)
     (he : env.LiteralsFormed (language := language))
     (hm : ∀ o ∈ ending.formationOperands, o.check language ls = true)
-    (hp : ∀ b ∈ mg.blocks.toList, ∀ p ∈ b.params, placeValid language ls p.2.logical = true) :
+    (_hp : ∀ b ∈ mg.blocks.toList, ∀ p ∈ b.params, placeValid language ls p.2.logical = true) :
     FormedOps decls target sigs ls rest := by
   cases ending with
   | invalid | trap => obtain ⟨rfl, _⟩ := h; exact nofun
@@ -220,22 +209,12 @@ private theorem TermLowers.forms {mg sg bm ea env rest ending se}
       obtain ⟨s, loads, _⟩ := h
       exact (loads.forms decls target sigs ls he (by
         intro p mem; cases List.mem_singleton.mp mem; exact hm _ (.head _))).1
-  | jump e =>
-    obtain ⟨_, _, jump⟩ := h
-    exact jump.forms decls target sigs ls he
-      (fun p hm' => hm _ (List.mem_map_of_mem (f := fun p => p.2.formationOperand) hm')) hp
+  | jump => obtain ⟨rfl, _⟩ := h; exact nofun
   | branch test yes no =>
-    obtain ⟨_, _, _, _, _, _, rfl, loads, _, left, right⟩ := h
-    have ht := (loads.forms decls target sigs ls he (by
+    obtain ⟨_, _, _, loads, _⟩ := h
+    exact (loads.forms decls target sigs ls he (by
       intro p mem; cases List.mem_singleton.mp mem; exact hm _ (.head _))).1
-    have args (p) (mem : p ∈ yes.arguments ++ no.arguments) :=
-      hm _ (.tail _ (List.mem_map_of_mem (f := fun p => p.2.formationOperand) mem))
-    have hy := left.forms decls target sigs ls he (fun p mem => args p (List.mem_append_left _ mem)) hp
-    have hn := right.forms decls target sigs ls he (fun p mem => args p (List.mem_append_right _ mem)) hp
-    intro op hop
-    rcases List.mem_append.mp hop with pre | last
-    · exact (List.mem_append.mp pre).elim (ht op) (hy op)
-    · exact hn op last
+
 
 private theorem args_memFacts {tys} (args : Args (MemoryRead language.operands.Ty lang.literal) tys) :
     args.formationOperands MemoryRead.formationOperand = args.memoryReads.map (fun r => r.2.formationOperand) := by

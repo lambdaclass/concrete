@@ -7,20 +7,6 @@ namespace Concrete.Memory.ReferenceSSA
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-theorem carryBindings_mem {slice : Slice} {classes : AList PlaceId StorageClass} {env : EarlySSAEnv slice}
-    {skip : Option PlaceId} {r v} (h : (r,v) ∈ carryBindings classes env skip) :
-    skip ≠ some r ∧ env r = some v := by
-  obtain ⟨⟨root, cls⟩, _, eq⟩ := List.mem_filterMap.mp h
-  dsimp only at eq
-  split at eq <;> try contradiction
-  rename_i ne
-  cases got : env root with
-  | none => simp [got] at eq
-  | some val =>
-    simp only [got, Option.map_some, Option.some.injEq, Prod.mk.injEq] at eq
-    rcases eq with ⟨rfl,rfl⟩
-    exact ⟨fun e => ne (beq_iff_eq.mpr e), got⟩
-
 theorem continuation_types {slice : Slice} (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
     {ty} (dst : MemoryPlace EarlyTy ty) (w : SSAValue EarlyTy ty) (first : Nat) :
     let c := continuationPlan classes env dst w first
