@@ -60,7 +60,9 @@ private def firstEnv : SSAEnv EarlyTy low := SSAEnv.empty.set ⟨1⟩ ⟨u8, .va
 
 private theorem lowers : sg.LowersFrom mg := by
   refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, checkedOp)],
-    fun _ => [(headBlock, plainOp)], rfl, ?_, ?_, ?_⟩
+    fun _ => [(headBlock, plainOp)], rfl, ?_, ?_, ?_, by
+      change ([⟨0⟩,⟨1⟩,⟨2⟩] : List BlockId).Perm [⟨0⟩,⟨1⟩,⟨2⟩]
+      exact List.Perm.refl _⟩
   · intro mb hm
     obtain rfl := List.mem_singleton.mp hm
     refine ⟨headBlock, .head _, rfl, fun _ => ?_, fun ne => (ne rfl).elim⟩

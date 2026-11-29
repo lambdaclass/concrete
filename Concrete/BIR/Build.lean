@@ -768,7 +768,7 @@ theorem buildBIR_memoryView_eq {language : CoreLanguage}
       | exact False.elim hTerm
       | (rcases hTerm with rfl; rfl)
       | (rcases hTerm with ⟨rfl, rfl, rfl⟩; rfl)
-      | (unfold TermLowers at hTerm; dsimp only; conv => rhs; whnf; rw [hTerm])
+      | (unfold TermLowers at hTerm; dsimp only [SSA.viewTerm]; conv => rhs; whnf; rw [hTerm])
 
 /-- The decoded `SSA.memoryView` preserves the exact origin list of `ssa`. -/
 theorem ssa_memoryView_origins_eq {language : CoreLanguage}

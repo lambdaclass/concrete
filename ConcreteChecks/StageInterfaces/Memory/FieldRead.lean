@@ -92,7 +92,9 @@ private def ssa : Interfaces.SSA low profile := {
   functions := [(base.entry, [(root.root, record)], sg)], layouts := memory.layouts}
 
 private theorem lowers : sg.LowersFrom mg := by
-  refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], rfl, ?_, ?_, ?_⟩
+  refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], rfl, ?_, ?_, ?_, by
+      change ([⟨0⟩,⟨1⟩,⟨2⟩] : List BlockId).Perm [⟨0⟩,⟨1⟩,⟨2⟩]
+      exact List.Perm.refl _⟩
   · intro mb hm
     obtain rfl := List.mem_singleton.mp hm
     refine ⟨headBlock, .head _, rfl, fun _ => ?_, fun ne => (ne rfl).elim⟩
