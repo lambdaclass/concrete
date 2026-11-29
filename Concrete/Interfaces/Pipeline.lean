@@ -540,43 +540,43 @@ def Memory.HandoffWF (memory : Memory lang profile) : Prop :=
 
 theorem Memory.HandoffWF.tablesWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.TablesWF :=
-  h.1.1
+  h.1.tablesWF
 
 theorem Memory.HandoffWF.entry_mem
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     memory.entry ∈ List.map Prod.fst memory.functions :=
-  h.1.2.1
+  h.1.entry_mem
 
 theorem Memory.HandoffWF.origins_bind
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span :=
-  h.1.2.2.1
+  h.1.origins_bind
 
 theorem Memory.HandoffWF.layoutsWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.LayoutsWF :=
-  h.1.2.2.2.1
+  h.1.layoutsWF
 
 theorem Memory.HandoffWF.declarationsWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     DeclarationsWF memory.declarations :=
-  h.1.2.2.2.2.1
+  h.1.declarationsWF
 
 theorem Memory.HandoffWF.mutableLocalsWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     MutableLocalsWF memory.functions memory.mutableLocals :=
-  h.1.2.2.2.2.2.1
+  h.1.mutableLocalsWF
 
 theorem Memory.HandoffWF.layoutsMatch {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : LayoutsMatch language.layout memory :=
-  h.1.2.2.2.2.2.2.1
+  h.1.layoutsMatch
 
 theorem Memory.HandoffWF.tablesFormed {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : memory.TablesFormed (language := language) :=
-  h.1.2.2.2.2.2.2.2.1
+  h.1.tablesFormed
 
 theorem Memory.HandoffWF.opSignaturesWF {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : memory.OpSignaturesWF (language := language) :=
-  h.1.2.2.2.2.2.2.2.2
+  h.1.opSignaturesWF
 
 /-- The logical view supports execution. The storage classification used by `lowerMemory`
 selects which places must be promoted and which remain addressable. -/
