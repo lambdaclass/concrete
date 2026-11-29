@@ -158,6 +158,80 @@ private theorem recorded_aux_false {slice : Slice} (k) {i : SSAInst (EarlyLoweri
     (aux : Auxiliary i) : recorded k i = false := by
   cases i <;> first | rfl | exact aux.elim
 
+private def targets {A B : Type} (t : Terminator A B) := t.successors.map CFGEdge.target
+
+private theorem edgeBlock_targets {slice : Slice} {cs g ps o} {env : EarlySSAEnv slice} {e n k out}
+    (run : lowerEdgeBlock cs g ps o env e n k = .ok out) :
+    out.incoming.target = out.block.id ∧ targets out.block.ending = [e.target] := by
+  obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result run
+  refine ⟨rfl,?_⟩
+  suffices outgoing.target = e.target by exact congrArg (fun id => [id]) this
+  simp only [lowerEdge,bind,Except.bind,pure,Except.pure] at body
+  repeat' first | contradiction | split at body
+  all_goals cases body; rfl
+
+private theorem segment_targets {slice : Slice} {cs g plans o} {env : EarlySSAEnv slice} {ops term nr nb seg}
+    (run : lowerInsts cs g plans o env ops term nr nb = .ok seg) (id : BlockId) :
+    (targets seg.ending).count id + (seg.extraBlocks.flatMap fun b => targets b.ending).count id =
+      (seg.extraBlocks.map Block.id).count id + (targets term).count id := by
+  induction ops generalizing env nr nb seg with
+  | nil =>
+    cases lowerTerm_emits run with
+    | ret | void | trap => simp [targets,Terminator.successors]
+    | @jump e out he =>
+      obtain ⟨i,t⟩ := edgeBlock_targets he
+      change [out.incoming.target].count id + (targets out.block.ending ++ []).count id =
+        [out.block.id].count id + [e.target].count id
+      rw [i,t,List.append_nil]
+    | @branch _ y n _ _ _ yes no _ hy hn =>
+      obtain ⟨iy,ty⟩ := edgeBlock_targets hy
+      obtain ⟨in',tn⟩ := edgeBlock_targets hn
+      change [yes.incoming.target,no.incoming.target].count id +
+          (targets yes.block.ending ++ (targets no.block.ending ++ [])).count id =
+        [yes.block.id,no.block.id].count id + [y.target,n.target].count id
+      rw [iy,in',ty,tn]; rfl
+  | cons op rest ih =>
+    obtain ⟨origin,inst⟩ := op
+    simp only [lowerInsts] at run
+    cases c : classifyResidualAdd inst with
+    | malformed => rw [c] at run; cases run
+    | residual t dst lhs rhs op checks addresses check =>
+      rw [c] at run
+      cases ds : dst.storage <;> simp only [ds,bind,Except.bind,pure,Except.pure] at run
+      all_goals
+        repeat' first | contradiction | split at run
+        all_goals
+          cases Except.ok.inj run
+          have tail := ih (by assumption)
+          simp only [targets,Terminator.successors,List.map_cons,List.map_nil,List.flatMap_cons,
+            List.nil_append,List.count_append,List.count_cons,List.count_nil] at tail ⊢
+          omega
+    | other =>
+      rw [c] at run
+      cases inst <;> simp only [bind,Except.bind,pure,Except.pure] at run
+      all_goals
+        repeat' first | contradiction | split at run
+        all_goals
+          cases Except.ok.inj run
+          have tail := ih (by assumption)
+          exact tail
+
+private theorem lowerBlocks_targets {slice : Slice} {cs g plans o} {src : List (EarlyMemBlock slice)}
+    {nr nb dst nr' nb'} (run : lowerBlocks cs g plans o src nr nb = .ok (dst,nr',nb')) (id : BlockId) :
+    (src.map Block.id).count id + (dst.flatMap fun b => targets b.ending).count id =
+      (dst.map Block.id).count id + (src.flatMap fun b => targets b.ending).count id := by
+  induction src generalizing nr nb dst with
+  | nil => cases run; rfl
+  | cons b bs ih =>
+    simp only [lowerBlocks,bind,Except.bind,pure,Except.pure] at run
+    repeat' first | contradiction | split at run
+    all_goals
+      cases Except.ok.inj run
+      have seg := segment_targets (by assumption) id
+      have rest := ih (by assumption)
+      simp only [List.map_cons,List.map_append,List.flatMap_cons,List.flatMap_append,List.count_cons,List.count_append] at *
+      omega
+
 theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     (wf : memory.HandoffWF (language := sliceLanguage slice))
     {fn mLocals mGraph} (hf : (fn,mLocals,mGraph) ∈ memory.functions)
@@ -379,7 +453,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
   obtain ⟨table,_,byBlock,cover⟩ :=
     hBlksLowers mGraph.blocks.toList nReg0 nBlk0 blocks nr nb hNd (fun _ h => h) (fun _ h => by simpa [sGraph] using h) hb
   refine ⟨id,envAt,fun b => ((AList.lookup table b).getD (fun _ => [])) .overflow,
-    fun b => ((AList.lookup table b).getD (fun _ => [])) .plain,rfl,?_,?_,?_⟩
+    fun b => ((AList.lookup table b).getD (fun _ => [])) .plain,rfl,?_,?_,?_,?_⟩
   · intro b h
     obtain ⟨sb,hm,eq,h1,h2⟩ := byBlock b h
     exact ⟨sb,by simpa [sGraph] using hm,eq,h1,h2⟩
@@ -392,6 +466,9 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
     cases eq : op.instruction with
     | op => simpa [eq,recorded,SSAInst.IsPlainAdd] using p
     | _ => rw [eq] at p; exact False.elim p
+  · apply List.perm_iff_count.mpr
+    intro id
+    simpa only [List.count_append,List.toList_toArray,id_eq,targets] using lowerBlocks_targets hb id
 
 private theorem body_empty_of_origins_empty {P I T : Type} (g : CFG P (LocatedOp I) T)
     (terms : T → List Origin) (empty : g.origins terms = []) {b} (hb : b ∈ g.blocks.toList) :

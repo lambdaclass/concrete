@@ -4861,6 +4861,16 @@ theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguag
     obtain ⟨m, hm, source⟩ := ih member
     exact ⟨m, .tail _ hm, source⟩
 
+/-- Subdividing a source edge preserves the incoming-edge multiplicity at its
+mapped destination and adds one incoming occurrence at each synthetic block.
+Occurrences include both arms of a branch even when they share a destination. -/
+def SSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (blockMap : BlockId → BlockId) : Prop :=
+  ((mg.blocks.toList.map fun b => blockMap b.id) ++
+    sg.blocks.toList.flatMap (fun b => b.ending.successors.map CFGEdge.target)).Perm
+  ((sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
+    (fun b => b.ending.successors.map fun e => blockMap e.target))
+
 /-- Full CFG lowering correspondence for a function containing residual plain additions:
 every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
 renaming `envAt` (initialized from `mGraph.entry`'s parameters and propagated across every
@@ -4908,7 +4918,8 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
         ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ emittedBy mBlock.id
       | _ => True) ∧
     (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body, sOp.instruction.IsPlainAdd →
-      ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id)
+      ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id) ∧
+    sGraph.EdgeCoverage mGraph blockMap
 
 theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
     {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
@@ -4986,7 +4997,7 @@ theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLangu
     {sb op} (hb : sb ∈ sg.blocks.toList) (ho : op ∈ sb.body) (plain : op.instruction.IsPlainAdd) :
     ∃ mb ∈ mg.blocks.toList, ∃ m ∈ mb.body,
       m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
-  obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage⟩ := lower
+  obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage, _⟩ := lower
   obtain ⟨mb, hm, member⟩ := coverage _ hb _ ho plain
   obtain ⟨head, _, _, entry, other⟩ := blocks mb hm
   refine ⟨mb, hm, ?_⟩

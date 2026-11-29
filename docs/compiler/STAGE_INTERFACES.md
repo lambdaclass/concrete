@@ -177,15 +177,28 @@ For every registered slice, profile, and Memory input satisfying the handoff,
 `buildSSA_structural` proves that the executable reference builder returns an SSA
 program with `SSA.WF`, every structural clause of `BuildsSSA`, and the exact
 `materializedMutableLocals` table. `buildSSA_structurallySatisfiable` exposes the
-existence result. The builder uses typed incoming bindings as block arguments,
-inserts the exact operand loads in order, and carries the live virtual values across
-residual-add continuations. The contract accounts for each emitted checked addition
-in its source function, including when two source operations share an origin. ISS-0120
-remains open for behavioral refinement and the production cutover coordinated by fix (a).
-The reference builder currently prepares both outgoing branches in the predecessor.
-A safe Memory function can return 42 while a physical load needed only by the untaken
-edge makes the generated SSA program get stuck.
-[Structural theorem](../../Concrete/Memory/ReferenceSSAValidation.lean) · [Lowering contract](../../Concrete/Interfaces/Contracts.lean)
+existence result. The builder uses typed incoming bindings as block arguments and
+carries live virtual values across residual-add continuations. The contract accounts
+for each emitted checked addition in its source function, including when two operations
+share an origin. [Structural theorems](../../Concrete/Memory/ReferenceSSAValidation.lean)
+
+Under `TermLowers`, a branch predecessor evaluates only its test. Each source successor,
+including an unconditional jump or an arm with no preparation, enters its own fresh
+SSA edge block. The regular builder forwards virtual roots read by that edge or needed
+at its destination. The block evaluates the edge operands in order, performs the
+destination parameter stores, then jumps to the mapped Memory block. `LowersFrom`
+counts incoming edge occurrences across all stored blocks, including both arms of a
+branch with a common destination. Each fresh block has one incoming occurrence.
+Predecessorless Memory blocks retain their original binding rule. Edge instructions
+are covered by the same origin checks as the rest of the graph.
+[Lowering contract](../../Concrete/Interfaces/Contracts.lean) · [Origin proof](../../Concrete/Memory/ReferenceSSAOrigins.lean)
+
+Two executable controls branch past a load from a materialized slot whose lifetime
+has never begun. One also executes a guarded residual addition on the taken arm.
+For both inputs, the Memory program and the actual reference output return 42,
+and Lean proves target safety and full behavioral refinement. ISS-0120 remains
+open for general behavioral refinement and the production cutover coordinated by fix (a).
+[Conditional-edge controls](../../ConcreteChecks/StageInterfaces/Memory/ConditionalEdges.lean)
 
 ## SSA → BIR
 
