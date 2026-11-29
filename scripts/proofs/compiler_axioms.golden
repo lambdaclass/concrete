@@ -4230,6 +4230,55 @@ Concrete.Memory.SSARenamingSpike.EdgeSlot.value.eq_2
 Concrete.Memory.SSARenamingSpike.EdgeSlot.virt.inj	
 Concrete.Memory.SSARenamingSpike.EdgeSlot.virt.injEq	propext
 Concrete.Memory.SSARenamingSpike.EdgeSlot.virt.sizeOf_spec	
+Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge._simp_1_4	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge._simp_1_5	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge_exhaustion	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge_exhaustion._simp_1_4	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge_exhaustion._simp_1_5	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eBegins1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eBeginsX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_11	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_12	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_13	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_14	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_15	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_16	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eCompat._proof_1_19	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eHeap2._proof_1	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eMem.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eN.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eNoSpace	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eNoSpace._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eNoSpace._proof_1_2	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eNoSpace._proof_1_3	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eQ'.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eQ.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eQX'.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eQX.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eR0	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eR0._proof_1_17	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eR0._simp_1_14	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eR0._simp_1_15	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRV.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRV_blockAt	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRX._proof_1_19	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRX._simp_1_15	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRX._simp_1_16	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eRho0.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eSlots.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eStarted2.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eStored.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eTransfer	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eTransferX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eTransferX._proof_1_3	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eWPX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eWrites1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eWrites1._simp_1_1	propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eWritesX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWitness.eWritesX._simp_1_1	propext
 Concrete.Memory.SSARenamingSpike.ExecSyntheticLoads.brecOn	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameCompat.declsEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameCompat.matClass	Quot.sound propext
