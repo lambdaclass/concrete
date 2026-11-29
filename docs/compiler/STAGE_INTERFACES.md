@@ -182,6 +182,9 @@ inserts the exact operand loads in order, and carries the live virtual values ac
 residual-add continuations. The contract accounts for each emitted checked addition
 in its source function, including when two source operations share an origin. ISS-0120
 remains open for behavioral refinement and the production cutover coordinated by fix (a).
+The reference builder currently prepares both outgoing branches in the predecessor.
+A safe Memory function can return 42 while a physical load needed only by the untaken
+edge makes the generated SSA program get stuck.
 [Structural theorem](../../Concrete/Memory/ReferenceSSAValidation.lean) · [Lowering contract](../../Concrete/Interfaces/Contracts.lean)
 
 ## SSA → BIR
