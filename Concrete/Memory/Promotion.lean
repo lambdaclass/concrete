@@ -83,12 +83,11 @@ theorem ReadImage.check {env : SSAEnv _ lang} {ls : LocalTypes language.operands
       | materialized => obtain ⟨v, rfl, _⟩ := h; rfl
 
 private theorem EdgeTransfersEnv.literalsFormed {before after : SSAEnv _ lang} {edge block}
-    (h : EdgeTransfersEnv before edge block after) (he : before.LiteralsFormed (language := language)) :
+    (h : EdgeTransfersEnv before edge block after) (_he : before.LiteralsFormed (language := language)) :
     after.LiteralsFormed (language := language) := by
   intro r t read lookup
-  rcases h.2.2 r t read lookup with ⟨_, _, _, rfl, _⟩ | kept
-  · rfl
-  · exact he _ _ _ kept
+  obtain ⟨_, _, _, rfl, _⟩ := h.2.2 r t read lookup
+  rfl
 
 variable (decls : Declarations) (target : Target)
     (sigs : AList FnId (FunctionSignature language.operands.Ty)) (ls : LocalTypes language.operands.Ty)
