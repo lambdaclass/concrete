@@ -1155,6 +1155,110 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     rw [hParams, ← hVals, EdgeSlot.allCaps_values]
     exact hValid.exhausted_of_no_space hNoFit
 
+/-! ## Target progress: the synthetic load never gets stuck -/
+
+/-- `Memory` and `RegView` reads of a materialized place on related states agree (the
+reverse direction of `readValue_materialized_simulates`): if `Memory` can read, `RegView`
+can read the same value. -/
+theorem readValue_materialized_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' afterRead : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (mode : ReadMode) (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized)
+    {val : language.operands.Val}
+    (hRead : mem.readValue q (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead)) :
+    ∃ afterRead', rv.metaView.readValue q' (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead') := by
+  cases mode with
+  | copy =>
+    simp only [ReadMode.toMemoryRead, Memory.readValue] at hRead ⊢
+    rw [ownerView_mat_agree hCompat hRel p.root ty .owned hMat,
+      loadValue_mat_agree hCompat hRel p hMat]
+    split at hRead
+    · cases hRead
+    · rename_i hNotFail
+      simp only [hNotFail, Bool.false_eq_true, ↓reduceIte]
+      simp only [bind, Option.bind, pure] at hRead ⊢
+      cases hLoad : mem.loadValue q ⟨p, .materialized⟩ with
+      | none => simp [hLoad] at hRead
+      | some v =>
+        simp only [hLoad, Option.some.injEq, Prod.mk.injEq] at hRead ⊢
+        exact ⟨q', hRead.1, rfl⟩
+  | move =>
+    simp only [ReadMode.toMemoryRead, Memory.readValue] at hRead ⊢
+    rw [ownerView_mat_agree hCompat hRel p.root ty .owned hMat,
+      loadValue_mat_agree hCompat hRel p hMat]
+    simp only [bind, Option.bind] at hRead ⊢
+    cases hOwn : Own.move (mem.ownerView q p.root ty .owned).1 (mem.ownerView q p.root ty .owned).2 with
+    | none => simp [hOwn] at hRead
+    | some owners =>
+      simp only [hOwn] at hRead ⊢
+      cases hLoad : mem.loadValue q ⟨p, .materialized⟩ with
+      | none => simp [hLoad] at hRead
+      | some v =>
+        simp only [hLoad] at hRead ⊢
+        have hv : v = val := by
+          split at hRead <;> simp only [pure, Option.some.injEq, Prod.mk.injEq] at hRead <;>
+            exact hRead.1
+        subst hv
+        split <;> exact ⟨_, rfl⟩
+
+/-- **Progress for the synthetic load.** Under `R`, if `Memory` can perform the source read
+that the load mirrors (from the pre-read state `qMid`), then `RegView` can execute the
+synthetic `load` into its fresh register: the target is never stuck at a load. -/
+theorem synthetic_load_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {qMid q' afterRead : MemoryRegisters language profile}
+    {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
+    {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
+    (hCompat : FrameCompat mem rv qMid.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending qMid q')
+    (hMat : mem.classAt qMid.frame src.root = some .materialized)
+    (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
+    (hFresh : (⟨base + dst.id⟩ : PlaceId) ∉ q'.initialized)
+    {val : language.operands.Val}
+    (hRead : mem.readValue qMid (mode.toMemoryRead ⟨src, .materialized⟩) = some (val, afterRead)) :
+    ∃ q'', rv.opStep q' q''
+      (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false := by
+  obtain ⟨afterRead', hRead'⟩ := readValue_materialized_progress hCompat hRel mode src hMat hRead
+  obtain ⟨_, _, hRelA⟩ := readValue_materialized_simulates hCompat hRel mode src hMat hRead'
+  have hOps : rv.metaView.readOperands [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩] q' =
+      some ([val], afterRead') := by
+    simp [Memory.readOperands, hRead', bind, Option.bind, pure]
+  have hFA : afterRead'.frame = q'.frame := readOperands_frame hOps
+  have hInitA := (readOperands_initialized_subset hOps).1
+  let r : PlaceId := ⟨base + dst.id⟩
+  have hRVirtA : rv.metaView.classAt afterRead'.frame r = some .virtual := hFA ▸ hRegVirt
+  have hRTyA : rv.metaView.rootType afterRead'.frame r = some ty := hFA ▸ hRegTy
+  have hNotInitA : r ∉ afterRead'.initialized := fun h => hFresh (hInitA r h)
+  -- begin the register if needed
+  have hBegin : ∃ started, (if afterRead'.live.contains r then started = afterRead'
+        else rv.metaView.Begins afterRead' r started) ∧
+      started.frame = afterRead'.frame ∧ started.initialized = afterRead'.initialized ∧
+      started.addressIds = afterRead'.addressIds ∧ started.movedFields = afterRead'.movedFields ∧
+      started.ownership = afterRead'.ownership ∧ r ∈ started.live := by
+    by_cases hc : afterRead'.live.contains r = true
+    · exact ⟨afterRead', by simp only [hc, ↓reduceIte], rfl, rfl, rfl, rfl, rfl,
+        List.contains_iff_mem.mp hc⟩
+    · refine ⟨{ afterRead' with live := r :: afterRead'.live }, ?_, rfl, rfl, rfl, rfl, rfl,
+        List.mem_cons_self⟩
+      simp only [hc, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hRVirtA, rfl⟩⟩
+  obtain ⟨started, hBeg, hFS, hIS, hAS, hMS, hOS, hLS⟩ := hBegin
+  have hW := mem_write_virtual_only (mem := rv.metaView) (q := started) (x := r) (val := val)
+    (hFS ▸ hRVirtA) (hFS ▸ hRTyA) hLS
+    (by rw [hAS]; exact hRelA.noVirtAddrReg r hRVirtA)
+    (fun path h => hRelA.noVirtMovedReg r path hRVirtA (hMS ▸ h))
+    (by rw [hOS, hRelA.ownershipEq]; exact hRelA.ownBounded)
+    (fun h => absurd (hIS ▸ h) hNotInitA)
+  exact ⟨_, val, afterRead', _, hRead', .cons hBeg hW (.nil _), rfl⟩
+
 end Edge
 
 end Concrete.Memory.SSARenamingSpike
