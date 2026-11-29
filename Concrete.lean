@@ -45,3 +45,4 @@ import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 
 import Concrete.Memory.ReferenceSSAValidation
+import Concrete.Memory.SSARenamingSpike
