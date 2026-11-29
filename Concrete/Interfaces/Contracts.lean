@@ -3680,6 +3680,12 @@ def Terminator.redirect {A C : Type} (f : BlockId → BlockId) : Terminator A C 
   | .trap k o => .trap k o
   | .invalid => .invalid
 
+/-- The least set of typed incoming demands at a block, before its parameters are bound. -/
+def MemoryGraph.incomingBindings {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) (block : BlockId) : List (PlaceId × Ty) :=
+  (graph.readFacts isCopy).filter fun fact =>
+    (bindingClosure (graph.bindingRequirements isCopy graph.bindingStarts fact.1 fact.2)).contains (.block block)
+
 private def BindingRequirement.rename (f : BlockId → BlockId) : BindingRequirement → BindingRequirement
   | .need b => .need (f b)
   | .forbid b => .forbid (f b)
