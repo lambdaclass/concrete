@@ -201,24 +201,30 @@ def envFromSlots {slice : Slice} :
   | (root, _) :: rRest, ⟨ty, v⟩ :: vRest =>
     (envFromSlots rRest vRest).set root ⟨ty, .value v⟩
 
+def incomingSlots {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice) :
+    List (PlaceId × EarlyTy) :=
+  let params := virtualParamsOf b.params
+  let incoming := MemoryGraph.incomingBindings graph (sliceLanguage slice).operands.isCopy b.id
+  params ++ incoming.filter fun fact => !(params.any (·.1 == fact.1))
+
+def makePlan {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice)
+    (nextReg : Nat) : BlockPlan slice × Nat :=
+  if b.id = graph.entry then
+    let (params, nr) := allocFreshParams (b.params.map Sigma.fst) nextReg
+    let env := SSAEnv.bindParams SSAEnv.empty b.params (params.map fun p => ⟨p.1, .value p.2⟩)
+    (⟨b.id, params, [], env⟩, nr)
+  else
+    let slots := incomingSlots graph b
+    let (params, nr) := allocFreshParams (slots.map Prod.snd) nextReg
+    (⟨b.id, params, slots, envFromSlots slots params⟩, nr)
+
 def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
     List (EarlyMemBlock slice) → Nat → List (BlockPlan slice) × Nat
   | [], nextReg => ([], nextReg)
   | blk :: rest, nextReg =>
-    let (plan, nextReg₁) :=
-      if blk.id == graph.entry then
-        let (params, nr) := allocFreshParams (blk.params.map Sigma.fst) nextReg
-        let env := SSAEnv.bindParams SSAEnv.empty blk.params
-          (params.map fun p => ⟨p.1, .value p.2⟩)
-        (⟨blk.id, params, [], env⟩, nr)
-      else
-        let paramVirts := virtualParamsOf blk.params
-        let incoming := MemoryGraph.incomingBindings graph (sliceLanguage slice).operands.isCopy blk.id
-        let slots := paramVirts ++ incoming.filter (fun fact => !(paramVirts.any (·.1 == fact.1)))
-        let (params, nr) := allocFreshParams (slots.map Prod.snd) nextReg
-        (⟨blk.id, params, slots, envFromSlots slots params⟩, nr)
-    let (restPlans, nextReg₂) := buildBlockPlansAux graph rest nextReg₁
-    (plan :: restPlans, nextReg₂)
+    let plan := makePlan graph blk nextReg
+    let tail := buildBlockPlansAux graph rest plan.2
+    (plan.1 :: tail.1, tail.2)
 
 def computeBlockPlans {slice : Slice} (graph : EarlyMemGraph slice) : List (BlockPlan slice) × Nat :=
   buildBlockPlansAux graph graph.blocks.toList 0
