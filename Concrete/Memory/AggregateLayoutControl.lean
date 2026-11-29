@@ -164,10 +164,10 @@ theorem padded_virtualParamsWF (s : Scenario) :
 theorem padded_lowering (s : Scenario) :
     lowerGraph (language := language s true) source = .ok (memory s true) ∧
     (memory s true).HandoffWF (language := language s true) ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
-  have hSsaView : ((ssa s true).memoryView (language := language s true)).HandoffWF (language := language s true) :=
-    (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
-  have hBirView : ((bir s true).memoryView (language := language s true)).HandoffWF (language := language s true) :=
-    (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
+  have hSsaView : ((ssa s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
+    (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
+  have hBirView : ((bir s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
+    (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
   refine ⟨by cases s <;> with_unfolding_all rfl, handoff s,
     ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide), hSsaView⟩,
     ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide),
