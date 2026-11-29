@@ -3586,7 +3586,7 @@ def MemoryRead.bindingEvents {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
   | .copy p => virtualEvents p [.read p.logical.root ty]
   | .move p => virtualEvents p [.read p.logical.root ty, .forget p.logical.root]
 
-private def writeEvents {Ty : Type} {ty : Ty} (p : MemoryPlace Ty ty) : List (BindingEvent Ty) :=
+def MemoryPlace.bindingWrites {Ty : Type} {ty : Ty} (p : MemoryPlace Ty ty) : List (BindingEvent Ty) :=
   virtualEvents p [.write p.logical.root ty]
 
 private def Args.bindingEvents {Ty : Type} {Lit : Ty → Type} :
@@ -3595,16 +3595,16 @@ private def Args.bindingEvents {Ty : Type} {Lit : Ty → Type} :
   | _, .cons r rs => r.bindingEvents ++ rs.bindingEvents
 
 def MemoryInst.bindingEvents {Ty : Type} {lang : LoweringLanguage Ty} (isCopy : Ty → Bool) : MemoryInst lang → List (BindingEvent Ty)
-  | .bind dst src | .assign dst src => src.bindingEvents ++ writeEvents dst
-  | .op dst _ args _ _ => args.bindingEvents ++ writeEvents dst
+  | .bind dst src | .assign dst src => src.bindingEvents ++ MemoryPlace.bindingWrites dst
+  | .op dst _ args _ _ => args.bindingEvents ++ MemoryPlace.bindingWrites dst
   | .addWithOverflow _ dst flag lhs rhs =>
-    lhs.bindingEvents ++ rhs.bindingEvents ++ writeEvents dst ++ writeEvents flag
-  | .call _ dst args _ => args.flatMap (fun p => p.2.bindingEvents) ++ dst.toList.flatMap (fun d => writeEvents d.2)
+    lhs.bindingEvents ++ rhs.bindingEvents ++ MemoryPlace.bindingWrites dst ++ MemoryPlace.bindingWrites flag
+  | .call _ dst args _ => args.flatMap (fun p => p.2.bindingEvents) ++ dst.toList.flatMap (fun d => MemoryPlace.bindingWrites d.2)
   | .beginLifetime _ => []
   | .endLifetime root => [.forget root]
   | .destructure (ty := ty) src bindings =>
     (if isCopy ty then MemoryRead.copy src else (MemoryRead.move src : MemoryRead Ty lang.literal ty)).bindingEvents ++
-      bindings.flatMap fun binding => writeEvents binding.2.2
+      bindings.flatMap fun binding => MemoryPlace.bindingWrites binding.2.2
 
 private inductive BindingSource where
   | inherited | present | absent
@@ -3634,7 +3634,7 @@ private def scanBindings {Ty : Type} [DecidableEq Ty] (id : BlockId) (root : Pla
 private def MemoryBlock.requirements {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (isCopy : Ty → Bool) (block : MemoryBlock lang) (root : PlaceId) (ty : Ty) : List BindingRequirement :=
   let scan := scanBindings block.id root ty
-  let (bodyOut, bodyNeeds) := scan (block.params.reverse.flatMap (fun p => writeEvents p.2) ++
+  let (bodyOut, bodyNeeds) := scan (block.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
     block.body.flatMap (fun op => op.instruction.bindingEvents isCopy)) .inherited
   let edgeNeeds := fun (out : BindingSource) (e : CFGEdge (Sigma (MemoryRead Ty lang.literal))) =>
     let (argOut, needs) := scan (e.arguments.flatMap fun p => p.2.bindingEvents) out
@@ -3829,7 +3829,7 @@ def BindingEvent.Ready {Ty : Type} [DecidableEq Ty] (incoming : PlaceId → Ty �
 successor. Opposite arms of a branch have independent edge argument evaluations. -/
 def MemoryBlock.bindingRoutes {Ty : Type} {lang : LoweringLanguage Ty}
     (block : MemoryBlock lang) (isCopy : Ty → Bool) : List (List (BindingEvent Ty) × Option BlockId) :=
-  let body := block.params.reverse.flatMap (fun p => writeEvents p.2) ++
+  let body := block.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
     block.body.flatMap (fun op => op.instruction.bindingEvents isCopy)
   let args := fun (e : CFGEdge (Sigma (MemoryRead Ty lang.literal))) =>
     e.arguments.flatMap fun p => p.2.bindingEvents
@@ -3914,7 +3914,7 @@ private theorem blockRules_route {Ty : Type} [DecidableEq Ty] {lang : LoweringLa
     {es target} (route : (es, target) ∈ MemoryBlock.bindingRoutes b isCopy) :
     let scan := BindingEvent.scanFact root ty es (b.id ∈ bs)
     scan.2 ∧ ∀ dst, target = some dst → dst ∈ bs → scan.1 := by
-  let body := b.params.reverse.flatMap (fun p => writeEvents p.2) ++
+  let body := b.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
     b.body.flatMap (fun op => op.instruction.bindingEvents isCopy)
   let bodyScan := scanBindings b.id root ty body .inherited
   have scanned : BindingEvent.scanFact root ty body (b.id ∈ bs) =
@@ -3952,10 +3952,10 @@ private theorem observed_read_of_route {Ty : Type} {lang : LoweringLanguage Ty}
     (b : MemoryBlock lang) (isCopy : Ty → Bool) {root : PlaceId} {ty : Ty} {es target}
     (route : (es, target) ∈ MemoryBlock.bindingRoutes b isCopy) (event : BindingEvent.read root ty ∈ es) :
     BindingEvent.read root ty ∈ MemoryBlock.observedEvents b isCopy := by
-  have noParamRead : BindingEvent.read root ty ∉ b.params.reverse.flatMap (fun p => writeEvents p.2) := by
+  have noParamRead : BindingEvent.read root ty ∉ b.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) := by
     intro h
     obtain ⟨⟨_, ⟨p, cls⟩⟩, _, member⟩ := List.mem_flatMap.mp h
-    cases cls <;> simp [writeEvents, virtualEvents] at member
+    cases cls <;> simp [MemoryPlace.bindingWrites, virtualEvents] at member
   cases e : b.ending <;>
     simp only [MemoryBlock.bindingRoutes, e, List.mem_cons, List.not_mem_nil, or_false] at route
   all_goals first | rcases route with (eq | eq) <;> cases eq | cases route
@@ -4008,6 +4008,116 @@ theorem MemoryGraph.DefinitelyBound.route {Ty : Type} [DecidableEq Ty] {lang : L
     · exact BindingEvent.ready_of_no_read _ _ read _
   · intro dst ht r t atTarget
     exact (evaluated r t (List.mem_filter.mp atTarget).1).2 dst ht atTarget
+
+private abbrev VirtualReadIn {Ty : Type} (r : PlaceId) (t : Ty) (places : List (Sigma (MemoryPlace Ty))) : Prop :=
+  ∃ p : MemoryPlace Ty t, ⟨t, p⟩ ∈ places ∧ p.storage = .virtual ∧ p.logical.root = r
+
+private theorem VirtualReadIn.mono {Ty : Type} {r : PlaceId} {t : Ty} {a b : List (Sigma (MemoryPlace Ty))}
+    (h : VirtualReadIn r t a) (subset : ∀ p ∈ a, p ∈ b) : VirtualReadIn r t b := by
+  obtain ⟨p, hp, cls, eq⟩ := h
+  exact ⟨p, subset _ hp, cls, eq⟩
+
+private theorem MemoryRead.virtualReadIn {Ty : Type} {Lit : Ty → Type} {ty} (read : MemoryRead Ty Lit ty)
+    {r t} (h : BindingEvent.read r t ∈ read.bindingEvents) : VirtualReadIn r t read.promotionPlaces := by
+  cases read with
+  | literal => cases h
+  | copy p | move p =>
+    obtain ⟨logical, cls⟩ := p
+    cases cls <;> simp [MemoryRead.bindingEvents, virtualEvents] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, .head _, rfl, rfl⟩
+
+private theorem Args.virtualReadIn {Ty : Type} {Lit : Ty → Type} {tys}
+    (args : Args (MemoryRead Ty Lit) tys) {r t} (h : BindingEvent.read r t ∈ args.bindingEvents) :
+    VirtualReadIn r t args.promotionPlaces := by
+  induction args with
+  | nil => cases h
+  | cons read rest ih =>
+    rcases List.mem_append.mp h with first | later
+    · exact (read.virtualReadIn first).mono fun _ hm => List.mem_append_left _ hm
+    · exact (ih later).mono fun _ hm => List.mem_append_right _ hm
+
+private theorem noRead_MemoryPlace.bindingWrites {Ty : Type} {ty} (p : MemoryPlace Ty ty) (r t) :
+    BindingEvent.read r t ∉ MemoryPlace.bindingWrites p := by
+  obtain ⟨logical, cls⟩ := p
+  cases cls <;> simp [MemoryPlace.bindingWrites, virtualEvents]
+
+private theorem MemoryInst.virtualReadIn {Ty : Type} {lang : LoweringLanguage Ty} (i : MemoryInst lang) (isCopy : Ty → Bool)
+    {r t} (h : BindingEvent.read r t ∈ i.bindingEvents isCopy) : VirtualReadIn r t i.promotionPlaces := by
+  cases i <;> simp only [MemoryInst.bindingEvents, MemoryInst.promotionPlaces, List.mem_append,
+    noRead_MemoryPlace.bindingWrites, or_false, List.mem_flatMap] at *
+  case bind d read | assign d read =>
+    exact (read.virtualReadIn h).mono fun _ h => .tail _ h
+  case op d _ args _ _ =>
+    exact (args.virtualReadIn h).mono fun _ h => .tail _ (List.mem_append_left _ h)
+  case addWithOverflow _ d f lhs rhs =>
+    rcases h with hl | hr
+    · exact (lhs.virtualReadIn hl).mono fun _ x => .tail _ (.tail _ (List.mem_append_left _ x))
+    · exact (rhs.virtualReadIn hr).mono fun _ x => .tail _ (.tail _ (List.mem_append_right _ x))
+  case beginLifetime => cases h
+  case endLifetime => simp at h
+  case destructure ty src bindings =>
+    rcases h with read | ⟨_, _, bad⟩
+    · have hh := MemoryRead.virtualReadIn _ read
+      split at hh <;> exact hh.mono fun _ x => List.mem_cons.mpr (.inl (List.mem_singleton.mp x))
+    · exact bad.elim
+  case call fn dst args checks =>
+    rcases h with ⟨arg, ha, ev⟩ | ⟨_, _, bad⟩
+    · exact (arg.2.virtualReadIn ev).mono fun _ x => List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, ha, x⟩)
+    · exact bad.elim
+
+/-- A slot allocated by the binding analysis has a source occurrence at its exact
+type. This ties the certificate to the formation check on classified places. -/
+theorem MemoryGraph.incomingBindings_source {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    {g : MemoryGraph lang} {isCopy : Ty → Bool} {id r t} (h : (r,t) ∈ g.incomingBindings isCopy id) :
+    ∃ b ∈ g.blocks.toList, ∃ p : MemoryPlace Ty t,
+      ⟨t,p⟩ ∈ MemoryBlock.promotionPlaces b ∧ p.storage = .virtual ∧ p.logical.root = r := by
+  have read := List.mem_eraseDups.mp (List.mem_filter.mp h).1
+  obtain ⟨event, he, eq⟩ := List.mem_filterMap.mp read
+  cases event <;> cases eq
+  obtain ⟨b, hb, he⟩ := List.mem_flatMap.mp he
+  refine ⟨b, hb, ?_⟩
+  rcases List.mem_append.mp he with inBlock | edge
+  · rcases List.mem_append.mp inBlock with body | term
+    · obtain ⟨op, hop, hread⟩ := List.mem_flatMap.mp body
+      exact (op.instruction.virtualReadIn isCopy hread).mono fun _ hp =>
+        List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨op, hop, hp⟩))
+    · apply VirtualReadIn.mono (b := MemoryBlock.promotionPlaces b) (a := b.ending.promotionPlaces) (subset := fun _ hm => List.mem_append_right _ hm)
+      cases e : b.ending <;> simp only [e] at term
+      case ret a =>
+        obtain ⟨arg, ha, ev⟩ := List.mem_flatMap.mp term
+        exact (arg.2.virtualReadIn ev).mono fun _ hm => List.mem_flatMap.mpr ⟨_, ha, hm⟩
+      case branch test yes no => exact (test.virtualReadIn term).mono fun _ hm => List.mem_append_left _ hm
+      all_goals cases term
+  · obtain ⟨e, he, args⟩ := List.mem_flatMap.mp edge
+    obtain ⟨p, hp, ev⟩ := List.mem_flatMap.mp args
+    apply (p.2.virtualReadIn ev).mono
+    intro _ hm
+    apply List.mem_append_right
+    cases hEnd : b.ending <;> simp [hEnd, Terminator.successors] at he
+    case jump e' =>
+      cases he
+      exact List.mem_flatMap.mpr ⟨p, hp, hm⟩
+    case branch test yes no =>
+      apply List.mem_append_right
+      rcases he with rfl | rfl
+      · exact List.mem_flatMap.mpr ⟨p, List.mem_append_left _ hp, hm⟩
+      · exact List.mem_flatMap.mpr ⟨p, List.mem_append_right _ hp, hm⟩
+
+theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (g : MemoryGraph lang) (isCopy : Ty → Bool) (id : BlockId) : (g.incomingBindings isCopy id).Nodup := by
+  let rec unique (xs : List (PlaceId × Ty)) : xs.eraseDups.Nodup := by
+    cases xs with
+    | nil => simp
+    | cons f rest =>
+      rw [List.eraseDups_cons, List.nodup_cons]
+      refine ⟨?_, unique _⟩
+      intro h
+      have hm := (List.mem_filter.mp (List.mem_eraseDups.mp h)).2
+      simp at hm
+  termination_by xs.length
+  decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
+  exact (List.filter_sublist).nodup (unique _)
 
 private def BindingRequirement.rename (f : BlockId → BlockId) : BindingRequirement → BindingRequirement
   | .need b => .need (f b)
