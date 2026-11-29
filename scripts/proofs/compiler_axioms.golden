@@ -4356,6 +4356,7 @@ Concrete.Memory.SSARenamingSpike.SyntheticInst.transfer.inj
 Concrete.Memory.SSARenamingSpike.SyntheticInst.transfer.injEq	propext
 Concrete.Memory.SSARenamingSpike.SyntheticInst.transfer.sizeOf_spec	
 Concrete.Memory.SSARenamingSpike.WriteParams.cons_inv	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.WriteParams.length_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.alist_erase_comm	propext
 Concrete.Memory.SSARenamingSpike.alist_erase_eq_self	propext
 Concrete.Memory.SSARenamingSpike.alist_lookup_cons_eq	propext
@@ -4371,6 +4372,11 @@ Concrete.Memory.SSARenamingSpike.begins_virtual_reg	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.bind_virtual_zero_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.canEnd_initialized_linear_virtual_false	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.canEnd_uninitialized_or_copy_virtual_true	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.capsOf.eq_1	propext
+Concrete.Memory.SSARenamingSpike.capsOf_params	propext
+Concrete.Memory.SSARenamingSpike.capsOf_regs	propext
+Concrete.Memory.SSARenamingSpike.capsOf_vals	propext
+Concrete.Memory.SSARenamingSpike.capture_split_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.cf_mem_erase_of_ne	propext
 Concrete.Memory.SSARenamingSpike.cf_nodup_not_mem_erase	propext
 Concrete.Memory.SSARenamingSpike.commitOwner_idsBounded	Quot.sound propext
@@ -4489,6 +4495,7 @@ Concrete.Memory.SSARenamingSpike.r2MixCompat._proof_1_21	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.r2MixMem.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.r2MixRV.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.rangeAt_mat_agree	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.readArgs_eq_readOperands	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_head_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_head_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_initialized_subset	Quot.sound propext
@@ -4538,6 +4545,7 @@ Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_progress	Quot.sound prop
 Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_progress._simp_1_4	propext
 Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_simulates._simp_1_5	propext
+Concrete.Memory.SSARenamingSpike.transfer_nil_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.transfer_reads_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.transfer_reads_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.unaddressed_own_move_some	Quot.sound propext

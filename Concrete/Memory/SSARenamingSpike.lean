@@ -1237,7 +1237,7 @@ theorem DefNonInterfering.linearRhoUnique {mem : Memory lang profile} {fn : FnId
 /-- Readable inductive relation matching a single `MemoryRead` to an optional synthetic
 `load` plus an `SSARead`. Materialized reads emit `.synthetic (.instOperand ...) (.load mode v p)`
 with exact `ReadMode` and fresh `v`. -/
-inductive ReadRenames (fn : FnId) (blk : BlockId) (instIdx opIdx : Nat)
+inductive ReadRenames (site : CFGSite)
     (rho : Rho language.operands.Ty lang.literal) :
     {ty : language.operands.Ty} →
     MemoryRead language.operands.Ty lang.literal ty →
@@ -1246,29 +1246,29 @@ inductive ReadRenames (fn : FnId) (blk : BlockId) (instIdx opIdx : Nat)
     Rho language.operands.Ty lang.literal →
     Prop where
   | literal {ty : language.operands.Ty} (lit : lang.literal ty) :
-      ReadRenames fn blk instIdx opIdx rho (.literal lit) [] (.literal lit) rho
+      ReadRenames site rho (.literal lit) [] (.literal lit) rho
   | virtualCopy {ty : language.operands.Ty} (x : PlaceId)
       (sr : SSARead language.operands.Ty lang.literal ty) :
       rho x = some ⟨ty, sr⟩ →
-      ReadRenames fn blk instIdx opIdx rho
+      ReadRenames site rho
         (.copy ⟨⟨x, []⟩, .virtual⟩) [] sr rho
   | virtualMove {ty : language.operands.Ty} (x : PlaceId)
       (sr : SSARead language.operands.Ty lang.literal ty) :
       rho x = some ⟨ty, sr⟩ →
-      ReadRenames fn blk instIdx opIdx rho
+      ReadRenames site rho
         (.move ⟨⟨x, []⟩, .virtual⟩) [] sr
         (updateRho rho x none)
   | materializedLoad {ty : language.operands.Ty} (mode : ReadMode)
       (p : Place language.operands.Ty ty) (v : SSAValue language.operands.Ty ty) :
       (∀ z sr, rho z = some sr → match sr.2 with | .value r => r.id ≠ v.id | .literal _ => True) →
-      ReadRenames fn blk instIdx opIdx rho
+      ReadRenames site rho
         (mode.toMemoryRead ⟨p, .materialized⟩)
-        [.synthetic (.instOperand fn blk instIdx opIdx) (.load mode v p)]
+        [.synthetic site (.load mode v p)]
         (.value v) rho
 
 /-- Left-to-right operand list renaming: enforces that synthetic pre-loads occur in the
 exact operand evaluation order of `Memory.readArgs`. -/
-inductive ArgsRename (fn : FnId) (blk : BlockId) (instIdx : Nat) :
+inductive ArgsRename (siteOf : Nat → CFGSite) :
     Nat →
     Rho language.operands.Ty lang.literal →
     {tys : List language.operands.Ty} →
@@ -1277,7 +1277,7 @@ inductive ArgsRename (fn : FnId) (blk : BlockId) (instIdx : Nat) :
     Args (SSARead language.operands.Ty lang.literal) tys →
     Rho language.operands.Ty lang.literal → Prop where
   | nil {opIdx : Nat} {rho : Rho language.operands.Ty lang.literal} :
-      ArgsRename fn blk instIdx opIdx rho .nil [] .nil rho
+      ArgsRename siteOf opIdx rho .nil [] .nil rho
   | cons {opIdx : Nat} {ty : language.operands.Ty} {tys : List language.operands.Ty}
       {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
       {mArg : MemoryRead language.operands.Ty lang.literal ty}
@@ -1285,9 +1285,9 @@ inductive ArgsRename (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {lHead lTail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sArg : SSARead language.operands.Ty lang.literal ty}
       {sRest : Args (SSARead language.operands.Ty lang.literal) tys} :
-      ReadRenames fn blk instIdx opIdx rho0 mArg lHead sArg rho1 →
-      ArgsRename fn blk instIdx (opIdx + 1) rho1 mRest lTail sRest rho2 →
-      ArgsRename fn blk instIdx opIdx rho0 (.cons mArg mRest) (lHead ++ lTail) (.cons sArg sRest) rho2
+      ReadRenames (siteOf opIdx) rho0 mArg lHead sArg rho1 →
+      ArgsRename siteOf (opIdx + 1) rho1 mRest lTail sRest rho2 →
+      ArgsRename siteOf opIdx rho0 (.cons mArg mRest) (lHead ++ lTail) (.cons sArg sRest) rho2
 
 /-- Destination renaming: virtual root → fresh/non-interfering `.reg v`;
 materialized place → `.place p`. -/
@@ -1319,7 +1319,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
       InstRenames fn blk instIdx rho0
         ⟨orig, .bind ⟨⟨x, []⟩, .virtual⟩ mSrc⟩ loads [orig]
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
@@ -1329,7 +1329,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
       InstRenames fn blk instIdx rho0
         ⟨orig, .bind ⟨p, .materialized⟩ mSrc⟩
         (loads ++ [.located orig (.assign p sSrc)]) [] rho1
@@ -1339,7 +1339,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
       InstRenames fn blk instIdx rho0
         ⟨orig, .assign ⟨⟨x, []⟩, .virtual⟩ mSrc⟩ loads [orig]
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
@@ -1349,7 +1349,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
       InstRenames fn blk instIdx rho0
         ⟨orig, .assign ⟨p, .materialized⟩ mSrc⟩
         (loads ++ [.located orig (.assign p sSrc)]) [] rho1
@@ -1363,7 +1363,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
       {sDst : SSADest language.operands.Ty ty} :
-      ArgsRename fn blk instIdx 0 rho0 mArgs loads sArgs rho1 →
+      ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1 →
       DestRenames rho1 mDst sDst rho2 →
       InstRenames fn blk instIdx rho0
         ⟨orig, .op mDst fop mArgs checks (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)⟩
@@ -2397,8 +2397,8 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
     {mRead : MemoryRead language.operands.Ty lang.literal ty}
     {sRead : SSARead language.operands.Ty lang.literal ty}
     {rho1 : Rho language.operands.Ty lang.literal}
-    {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
-    (hRen : ReadRenames fn blk instIdx opIdx rho mRead [] sRead rho1)
+    {site : CFGSite}
+    (hRen : ReadRenames site rho mRead [] sRead rho1)
     (hReady : VirtualReadReady mem q mRead)
     {val : language.operands.Val}
     (hRead' : rv.metaView.readValue q' (BIR.registerRead base sRead) = some (val, afterRead')) :
@@ -3758,7 +3758,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
     {pending : Pending language.operands.Ty language.operands.Val}
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hReadRen : ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1)
+    (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
     (hDef : SourceReadDefined mem q mSrc)
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -4349,7 +4349,7 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
     {pending : Pending language.operands.Ty language.operands.Val}
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hReadRen : ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1)
+    (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
     (hDef : SourceReadDefined mem q mSrc)
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -4381,7 +4381,7 @@ theorem assign_virtual_zero_simulates {mem : Memory lang profile}
     {pending : Pending language.operands.Ty language.operands.Val}
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hReadRen : ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1)
+    (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
     (hDef : SourceReadDefined mem q mSrc)
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -4627,7 +4627,7 @@ value, and `R` holds for the tail of the load prefix and of `pending`. This is t
 per-operand step shared by `readArgs_mixed_simulates` and the reverse (progress) walk. -/
 theorem readArgs_head_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
+    {site : CFGSite}
     {ty : language.operands.Ty}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {mArg : MemoryRead language.operands.Ty lang.literal ty}
@@ -4643,7 +4643,7 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
     (hR : R mem rv base rho0 (extractLoadPreOps lHead ++ extractLoadPreOps lTail)
       (pHead ++ pTail) q q')
     (hPMHead : PendingMatchesLoads lHead pHead)
-    (hHead : ReadRenames fn blk instIdx opIdx rho0 mArg lHead sArg rho1)
+    (hHead : ReadRenames site rho0 mArg lHead sArg rho1)
     (hReady : OperandReady mem q mArg)
     (hr : rv.metaView.readValue q' (BIR.registerRead base sArg) = some (v, s1')) :
     ∃ q1,
@@ -4662,7 +4662,7 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       simp only [extractLoadPreOps, List.nil_append] at hPre hRel
       have hFMid : qMid.frame = q.frame := readOperands_frame hPre
       obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
-        readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
+        readValue_virtual_simulates (site := site)
           (hFMid ▸ hCompat) hRel (.literal lit) trivial hr
       obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
         readOperands_commute_virt (vRead := .literal lit) hInv0 hMatTail trivial hPre hReadMid
@@ -4681,7 +4681,7 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       have hReadyHead : VirtualReadReady mem q (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) := hReady
       have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
       obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
-        readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
+        readValue_virtual_simulates (site := site)
           (hFMid ▸ hCompat) hRel (.virtualCopy x sArg hRho) hVReadyMid hr
       have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) :=
         ⟨rfl, rfl, hReadyHead.1⟩
@@ -4700,7 +4700,7 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       have hReadyHead : VirtualReadReady mem q (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) := hReady
       have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
       obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
-        readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
+        readValue_virtual_simulates (site := site)
           (hFMid ▸ hCompat) hRel (.virtualMove x sArg hRho) hVReadyMid hr
       have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) :=
         ⟨rfl, rfl, hReadyHead.1⟩
@@ -4751,7 +4751,7 @@ interleaved virtual/literal reads (in ANY order!), draining `pending` to `[]` vi
 `readArgs_head_simulates` (one operand at a time). -/
 theorem readArgs_mixed_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
+    {siteOf : Nat → CFGSite} {opIdx : Nat}
     {tys : List language.operands.Ty}
     {rho0 rhoEnd : Rho language.operands.Ty lang.literal}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
@@ -4765,7 +4765,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hRen : ArgsRename fn blk instIdx opIdx rho0 mArgs loads sArgs rhoEnd)
+    (hRen : ArgsRename siteOf opIdx rho0 mArgs loads sArgs rhoEnd)
     (hReady : MixedArgsReady mem q mArgs)
     (hRead' : rv.metaView.readArgs (decodeArgs base sArgs) q' = some (values, afterReads')) :
     ∃ afterReads,
@@ -5190,7 +5190,7 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hArgsRen : ArgsRename fn blk instIdx 0 rho0 mArgs loads sArgs rho1)
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -5289,7 +5289,7 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hR0 : R mem rv base rho0 [] [] q q')
     (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
-    (hArgsRen : ArgsRename fn blk instIdx 0 rho0 mArgs loads sArgs rho1)
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -5525,7 +5525,7 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
       R (language := r2Language) r2MixMem r2MixRV r2Base rho0 [] [] q0 q0' ∧
       LoadsWellFormed (language := r2Language) r2MixMem r2MixRV witnessFn r2Base rho0 loads [] ∧
       ArgsRename (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 0 rho0 mArgs loads sArgs rho0 ∧
+        (.instOperand witnessFn ⟨0⟩ 0) 0 rho0 mArgs loads sArgs rho0 ∧
       MixedArgsReady (language := r2Language) r2MixMem q0 mArgs ∧
       DefNonInterfering (language := r2Language) (lang := witnessLowering) rho0 ⟨0⟩ v3.id := by
   let v0 : SSAValue EarlyTy witnessU8Ty := ⟨0⟩
@@ -5682,14 +5682,14 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
           ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
         (.nil _)
   have hArgsRen : ArgsRename (language := r2Language) (lang := witnessLowering)
-      witnessFn ⟨0⟩ 0 0 rho0 mArgs loads sArgs rho0 := by
+      (.instOperand witnessFn ⟨0⟩ 0) 0 rho0 mArgs loads sArgs rho0 := by
     dsimp only [mArgs, loads, sArgs]
     have hR1 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 0 rho0 (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) [] (.value v0) rho0 :=
+        (.instOperand witnessFn ⟨0⟩ 0 0) rho0 (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) [] (.value v0) rho0 :=
       ReadRenames.virtualCopy (language := r2Language) (lang := witnessLowering) (rho := rho0)
-        (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (opIdx := 0) ⟨1⟩ (.value v0) rfl
+        (site := .instOperand witnessFn ⟨0⟩ 0 0) ⟨1⟩ (.value v0) rfl
     have hR2 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 1 rho0 (ReadMode.copy.toMemoryRead ⟨⟨⟨2⟩, []⟩, .materialized⟩)
+        (.instOperand witnessFn ⟨0⟩ 0 1) rho0 (ReadMode.copy.toMemoryRead ⟨⟨⟨2⟩, []⟩, .materialized⟩)
         [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩)] (.value v1) rho0 := by
       refine ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
         (rho := rho0) .copy ⟨⟨2⟩, []⟩ v1 ?_
@@ -5699,10 +5699,10 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
         obtain rfl := Option.some.inj hz.symm; decide
       · simp [rho0, h1] at hz
     have hR3 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 2 rho0 (.literal (ty := witnessU8Ty) ⟨[30]⟩) [] (.literal ⟨[30]⟩) rho0 :=
+        (.instOperand witnessFn ⟨0⟩ 0 2) rho0 (.literal (ty := witnessU8Ty) ⟨[30]⟩) [] (.literal ⟨[30]⟩) rho0 :=
       .literal ⟨[30]⟩
     have hR4 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 3 rho0 (ReadMode.move.toMemoryRead ⟨⟨⟨3⟩, []⟩, .materialized⟩)
+        (.instOperand witnessFn ⟨0⟩ 0 3) rho0 (ReadMode.move.toMemoryRead ⟨⟨⟨3⟩, []⟩, .materialized⟩)
         [.synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)] (.value v2) rho0 := by
       refine ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
         (rho := rho0) .move ⟨⟨3⟩, []⟩ v2 ?_
