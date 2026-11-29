@@ -291,14 +291,14 @@ theorem checkView_iff {language : CoreLanguage} [DecidableEq language.operands.T
 def checkPromotion {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
   memory.checkInstructionsFormed language && (memory.checkVirtualParams &&
-    memory.checkDefinitelyBound (language := language))
+    (memory.checkDefinitelyBound (language := language) && memory.checkPromotionPlaces language))
 
 theorem checkPromotion_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) :
     checkPromotion (language := language) memory = true ↔ memory.PromotionWF (language := language) := by
   simp only [checkPromotion, Interfaces.Memory.PromotionWF, Bool.and_eq_true,
     Interfaces.Memory.checkInstructionsFormed_iff, Interfaces.Memory.checkVirtualParams_iff,
-    Interfaces.Memory.checkDefinitelyBound_iff]
+    Interfaces.Memory.checkDefinitelyBound_iff, Interfaces.Memory.checkPromotionPlaces_iff]
 
 def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
