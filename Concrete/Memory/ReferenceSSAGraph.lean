@@ -160,8 +160,8 @@ private theorem recorded_aux_false {slice : Slice} (k) {i : SSAInst (EarlyLoweri
 
 private def targets {A B : Type} (t : Terminator A B) := t.successors.map CFGEdge.target
 
-private theorem edgeBlock_targets {slice : Slice} {cs g ps o} {env : EarlySSAEnv slice} {e n k out}
-    (run : lowerEdgeBlock cs g ps o env e n k = .ok out) :
+private theorem edgeBlock_targets {slice : Slice} {g ps o} {env : EarlySSAEnv slice} {e n k out}
+    (run : lowerEdgeBlock g ps o env e n k = .ok out) :
     out.incoming.target = out.block.id ∧ targets out.block.ending = [e.target] := by
   obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result run
   refine ⟨rfl,?_⟩
@@ -384,7 +384,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
             · intro hNe
               let extraVirts := (MemoryGraph.incomingBindings mGraph (sliceLanguage slice).operands.isCopy mb.id).filter
                 fun f => !((virtualParamsOf mb.params).any (·.1 == f.1))
-              have slots : plan.virtSlots = incomingSlots mGraph mb := by simp [planEq,makePlan,hNe]
+              have slots : plan.virtSlots = incomingSlots mGraph mb := by simp [planEq,makePlan,hNe,incomingSlots]
               have hSlotsEq : plan.virtSlots = virtualParamsOf mb.params ++ extraVirts := slots
               have hSlotsNd := slots ▸ incomingSlots_keys wf hf hMIn
               have hParTy : plan.params.map Sigma.fst = plan.virtSlots.map Prod.snd := by

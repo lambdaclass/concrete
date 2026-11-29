@@ -255,11 +255,11 @@ private def segmentOrigins {slice : Slice} (seg : LoweredSegment slice) : List O
     seg.extraBlocks.flatMap fun blk =>
       blk.body.map LocatedOp.origin ++ blk.boundaryOrigins ++ blk.ending.origins
 
-private theorem lowerTerm_origins {slice : Slice} {g : EarlyMemGraph slice} {cs plans fb env term nr nb seg}
-    (run : lowerTerm cs g plans fb env term nr nb = .ok seg) :
+private theorem lowerTerm_origins {slice : Slice} {g : EarlyMemGraph slice} {plans fb env term nr nb seg}
+    (run : lowerTerm g plans fb env term nr nb = .ok seg) :
     (∀ o ∈ segmentOrigins seg, o ∈ term.origins ∨ fb = some o) ∧
     ∀ o ∈ term.origins, o ∈ segmentOrigins seg := by
-  have edge {edge nr nb e} (h : lowerEdgeBlock cs g plans fb env edge nr nb = .ok e) :
+  have edge {edge nr nb e} (h : lowerEdgeBlock g plans fb env edge nr nb = .ok e) :
       ∀ o ∈ e.block.body.map LocatedOp.origin ++ e.block.boundaryOrigins ++ e.block.ending.origins, fb = some o := by
     obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result h
     intro o m

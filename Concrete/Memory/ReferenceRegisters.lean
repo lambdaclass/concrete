@@ -580,23 +580,23 @@ private theorem Emission.readsEnv {slice : Slice} {a ops lo hi env} (_ : Emissio
 private def fieldDefs (fields : List (FieldId × Sigma (SSAValue EarlyTy))) : List Fact :=
   fields.map fun f => (f.2.2.id, f.2.1)
 
-private theorem edgeBlock_scope {slice : Slice} {cs g plans fb} {env : EarlySSAEnv slice}
-    {edge nr nb e a} (inside : EnvIn env a) (run : lowerEdgeBlock cs g plans fb env edge nr nb = .ok e) :
+private theorem edgeBlock_scope {slice : Slice} {g plans fb} {env : EarlySSAEnv slice}
+    {edge nr nb e a} (inside : EnvIn env a) (run : lowerEdgeBlock g plans fb env edge nr nb = .ok e) :
     blockScoped e.block ∧ ReadListIn a e.incoming.arguments ∧
     Allocated nr ((allBlockDefs e.block).map Prod.fst) e.nextReg ∧ nb ≤ e.block.id.id := by
   obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result run
-  let p := edgePlan cs (edgeEnvironment g edge env) nr
+  let p := edgePlan (edgeInputs plans edge) env nr
   have insidePlan : EnvIn p.env (paramDefs p.params) := envFromSlots_in _ _
   obtain ⟨opsOk,argsOk⟩ := lowerEdge_emission insidePlan body
   have params : Allocated nr ((paramDefs p.params).map Prod.fst) p.nextReg := allocFreshParams_allocated _ _
   refine ⟨⟨opsOk.availableUses,argsOk⟩,?_,?_,(inputBlock_bound _ nb).1⟩
   · intro arg hm
     obtain ⟨pair,member,rfl⟩ := List.mem_map.mp hm
-    exact inside _ _ _ (edgeEnvironment_lookup (carryBindings_mem member).2)
+    exact inside _ _ _ (captureBindings_mem.mp member).2
   · simpa only [LoweredEdge.mkBlock,allBlockDefs,List.map_append,p] using params.append opsOk.allocated
 
-private theorem lowerTerm_scope {slice : Slice} {cs g plans fb} {env : EarlySSAEnv slice}
-    {a nr nb term seg} (inside : EnvIn env a) (run : lowerTerm cs g plans fb env term nr nb = .ok seg) :
+private theorem lowerTerm_scope {slice : Slice} {g plans fb} {env : EarlySSAEnv slice}
+    {a nr nb term seg} (inside : EnvIn env a) (run : lowerTerm g plans fb env term nr nb = .ok seg) :
     SegmentScope a nr nb seg := by
   cases lowerTerm_emits run with
   | void | trap => exact ⟨.nil _,nofun,nofun,.nil _,.nil _⟩
