@@ -1239,7 +1239,7 @@ theorem control_handoffWF_undeclared_nominal (profile : Profile) :
     obtain ⟨rfl, htyEq⟩ := hlocB
     exact ⟨locals, graph, hfnMem, htyEq ▸ hlocMem⟩
   obtain ⟨locals, graph, hfnMem, hlocMem⟩ := hlocal
-  obtain ⟨d, hdLayout, _⟩ := hmat earlyEntry locals graph hfnMem ⟨0⟩
+  obtain ⟨d, hdLayout, _⟩ := hmat.1 earlyEntry locals graph hfnMem ⟨0⟩
     (Concrete.Core.LowerMIR.nominalTy tokenName) hlocMem (.inl rfl)
   simp [sliceLanguage, Declarations.emptyLinear] at hdLayout
 
