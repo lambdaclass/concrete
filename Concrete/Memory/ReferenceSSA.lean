@@ -171,7 +171,7 @@ def classifyResidualAdd {slice : Slice} :
   | .destructure .. => .other (by intro h; exact h)
   | .call .. => .other (by intro h; exact h)
 
-private def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
+def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
     List (PlaceId × EarlyTy) :=
   params.filterMap fun ⟨ty, p⟩ =>
     match p.storage with
@@ -186,7 +186,7 @@ structure BlockPlan (slice : Slice) where
   virtSlots : List (PlaceId × EarlyTy)
   env : EarlySSAEnv slice
 
-private def allocFreshParams (types : List EarlyTy) (nextReg : Nat) :
+def allocFreshParams (types : List EarlyTy) (nextReg : Nat) :
     List (Sigma (SSAValue EarlyTy)) × Nat :=
   match types with
   | [] => ([], nextReg)
@@ -194,14 +194,14 @@ private def allocFreshParams (types : List EarlyTy) (nextReg : Nat) :
     let (tail, next') := allocFreshParams rest (nextReg + 1)
     (⟨ty, ⟨nextReg⟩⟩ :: tail, next')
 
-private def envFromSlots {slice : Slice} :
+def envFromSlots {slice : Slice} :
     List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → EarlySSAEnv slice
   | [], _ => SSAEnv.empty
   | _, [] => SSAEnv.empty
   | (root, _) :: rRest, ⟨ty, v⟩ :: vRest =>
     (envFromSlots rRest vRest).set root ⟨ty, .value v⟩
 
-private def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
+def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
     List (EarlyMemBlock slice) → Nat → List (BlockPlan slice) × Nat
   | [], nextReg => ([], nextReg)
   | blk :: rest, nextReg =>
@@ -223,7 +223,7 @@ private def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
 def computeBlockPlans {slice : Slice} (graph : EarlyMemGraph slice) : List (BlockPlan slice) × Nat :=
   buildBlockPlansAux graph graph.blocks.toList 0
 
-private def lookupPlan {slice : Slice} (plans : List (BlockPlan slice)) (id : BlockId) :
+def lookupPlan {slice : Slice} (plans : List (BlockPlan slice)) (id : BlockId) :
     Option (BlockPlan slice) :=
   plans.find? fun p => p.blockId == id
 
@@ -621,7 +621,7 @@ private def originlessEdge {slice : Slice} (graph : EarlyMemGraph slice)
   let forwarded ← roots.mapM fun (root, ty) => return ⟨ty, ← lookupTyped updated root ty⟩
   return ⟨⟨edge.target.id + 1⟩, forwarded⟩
 
-private def originlessTerm {slice : Slice} (graph : EarlyMemGraph slice)
+def originlessTerm {slice : Slice} (graph : EarlyMemGraph slice)
     (roots : List (PlaceId × EarlyTy)) (env : EarlySSAEnv slice) (unbound : CFGEdge (TypedRead slice)) :
     MemoryTerm (EarlyLowering slice) → EarlySSATerm slice
   | .jump edge => .jump ((originlessEdge graph roots env edge).getD unbound)
@@ -637,8 +637,8 @@ private def originlessTerm {slice : Slice} (graph : EarlyMemGraph slice)
     | none => .jump unbound
   | .trap .. | .invalid => .jump unbound
 
-private def originlessGraph {slice : Slice} (graph : EarlyMemGraph slice)
-    (locals : LocalTypes EarlyTy) (entry : EarlyMemBlock slice) : EarlySSAGraph slice := Id.run do
+def originlessGraph {slice : Slice} (graph : EarlyMemGraph slice)
+    (locals : LocalTypes EarlyTy) (entry : EarlyMemBlock slice) : EarlySSAGraph slice :=
   let blocks := graph.blocks.toList
   let (entryParams, first) := allocFreshParams (entry.params.map Sigma.fst) 0
   let args : List (TypedRead slice) := entryParams.map fun p => ⟨p.1, .value p.2⟩
@@ -655,18 +655,17 @@ private def originlessGraph {slice : Slice} (graph : EarlyMemGraph slice)
     ⟨⟨0⟩, entryParams, [], .jump ⟨⟨graph.entry.id + 1⟩, entryArgs⟩, []⟩
   let sinkId : BlockId := ⟨blocks.foldl (fun n b => max n (b.id.id + 2)) 1⟩
   let sink : CFGEdge (TypedRead slice) := ⟨sinkId, []⟩
-  let mut out := #[begin]
-  let mut nextReg := first
-  for b in blocks do
-    let (params, next) := allocFreshParams (roots.map Prod.snd) nextReg
+  let heads := blocks.zipIdx.map fun (b, index) =>
+    let params := (allocFreshParams (roots.map Prod.snd) (first + index * roots.length)).1
     let ending := originlessTerm graph roots (envFromSlots roots params) sink b.ending
-    out := out.push ⟨⟨b.id.id + 1⟩, params, [], ending, []⟩
-    nextReg := next
+    (⟨⟨b.id.id + 1⟩, params, [], ending, []⟩ : EarlySSABlock slice)
   -- An edge reading an uninhabited local has no defined source successor.
   -- Its destination needs no values and needs no instruction origin.
-  if out.any (fun b => b.ending.successors.any (·.target == sinkId)) then
-    out := out.push ⟨sinkId, [], [], .jump sink, []⟩
-  return ⟨⟨0⟩, out⟩
+  let exit : List (EarlySSABlock slice) :=
+    if heads.any (fun b => b.ending.successors.any (·.target == sinkId)) then
+      [⟨sinkId, [], [], .jump sink, []⟩]
+    else []
+  ⟨⟨0⟩, (begin :: (heads ++ exit)).toArray⟩
 
 /-- Lower one function `(fn, mLocals, mGraph)` into `(fn, materializedLocals, sGraph)`. -/
 def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))
@@ -678,15 +677,15 @@ def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageCl
   let matLocals := mLocals.filter fun (place, _) =>
     AList.lookup classes place == some .materialized
   if globalFallback.isNone && (mGraph.origins Terminator.origins).isEmpty then
-    let some entry := mGraph.blocks.find? (·.id == mGraph.entry)
-      | throw (.invalidInput invalidMemoryRule)
-    return (fn, matLocals, originlessGraph mGraph mLocals entry)
-  let (plans, nextReg0) := computeBlockPlans mGraph
-  let nextBlock0 := mGraph.blocks.toList.foldl (fun acc b => max acc (b.id.id + 1)) 0
-  let fnFallback := (mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)
-  let (blocks, _, _) ← lowerBlocks classes mGraph plans fnFallback mGraph.blocks.toList nextReg0 nextBlock0
-  let sGraph : EarlySSAGraph slice := ⟨mGraph.entry, blocks.toArray⟩
-  return (fn, matLocals, sGraph)
+    match mGraph.blocks.find? (·.id == mGraph.entry) with
+    | some entry => return (fn, matLocals, originlessGraph mGraph mLocals entry)
+    | none => throw (.invalidInput invalidMemoryRule)
+  else
+    let plans := computeBlockPlans mGraph
+    let nextBlock0 := mGraph.blocks.toList.foldl (fun acc b => max acc (b.id.id + 1)) 0
+    let fnFallback := (mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)
+    let (blocks, _, _) ← lowerBlocks classes mGraph plans.1 fnFallback mGraph.blocks.toList plans.2 nextBlock0
+    return (fn, matLocals, ⟨mGraph.entry, blocks.toArray⟩)
 
 /-- Lower an entire Memory function table into an SSA function table. -/
 def lowerFunctions {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))
@@ -751,7 +750,7 @@ theorem buildSSA_metadata {slice : Slice} {profile : Profile}
 /-- A successful read prepends exactly the load associated with its source. The
 tail parameter lets argument and operand-list proofs compose without weakening
 the order or multiplicity of the emitted loads. -/
-private theorem lowerRead_sound {slice : Slice} {fallbackOrigin : Option Origin}
+theorem lowerRead_sound {slice : Slice} {fallbackOrigin : Option Origin}
     {env : EarlySSAEnv slice} {ty : EarlyTy}
     {mRead : MemoryRead EarlyTy (EarlyLowering slice).literal ty} {nextReg : Nat}
     {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))}
@@ -791,7 +790,7 @@ private theorem lowerRead_sound {slice : Slice} {fallbackOrigin : Option Origin}
         simp only [hfb, Except.ok.injEq, Prod.mk.injEq] at h
         rcases h with ⟨rfl, rfl, _⟩
         exact .load (by simp [MemoryRead.loadSource, hst]) tailOK
-private theorem lowerArgs_sound {slice : Slice} {origin : Origin}
+theorem lowerArgs_sound {slice : Slice} {origin : Origin}
     {env : EarlySSAEnv slice} {types : List EarlyTy}
     {mArgs : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types} {nextReg : Nat}
     {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))}
@@ -819,7 +818,7 @@ private theorem lowerArgs_sound {slice : Slice} {origin : Origin}
         rcases h with ⟨rfl, rfl, _⟩
         exact lowerRead_sound h1 (ih h2)
 
-private theorem lowerOperands_sound {slice : Slice} {fallbackOrigin : Option Origin}
+theorem lowerOperands_sound {slice : Slice} {fallbackOrigin : Option Origin}
     {env : EarlySSAEnv slice}
     {mArgs : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))} {nextReg : Nat}
     {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))}
@@ -848,7 +847,7 @@ private theorem lowerOperands_sound {slice : Slice} {fallbackOrigin : Option Ori
         rcases h with ⟨rfl, rfl, _⟩
         exact lowerRead_sound h1 (ih h2)
 
-private theorem lowerWrite_sound {slice : Slice} {origin : Origin} {env : EarlySSAEnv slice}
+theorem lowerWrite_sound {slice : Slice} {origin : Origin} {env : EarlySSAEnv slice}
     {ty : EarlyTy} {mDst : MemoryPlace EarlyTy ty}
     {sRead : SSARead EarlyTy (EarlyLowering slice).literal ty}
     {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))} {env' : EarlySSAEnv slice}
@@ -875,7 +874,7 @@ private theorem lowerWrite_sound {slice : Slice} {origin : Origin} {env : EarlyS
     rcases List.mem_singleton.mp hm with rfl
     trivial
 
-private theorem lowerDestructureBindings_sound {slice : Slice} {origin : Origin}
+theorem lowerDestructureBindings_sound {slice : Slice} {origin : Origin}
     {env : EarlySSAEnv slice} {bindings : List (FieldId × Sigma (MemoryPlace EarlyTy))}
     {nextReg : Nat} {sBindings : List (FieldId × Sigma (SSAValue EarlyTy))}
     {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))} {env' : EarlySSAEnv slice}
@@ -911,7 +910,7 @@ private theorem lowerDestructureBindings_sound {slice : Slice} {origin : Origin}
         · exact hna1 op hL
         · exact hna2 op hR
 
-private theorem lowerParamStores_sound {slice : Slice} {fallbackOrigin : Option Origin}
+theorem lowerParamStores_sound {slice : Slice} {fallbackOrigin : Option Origin}
     {beginLife : Bool} {mParams : List (Sigma (MemoryPlace EarlyTy))}
     {sArgs : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))}
     {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))}
