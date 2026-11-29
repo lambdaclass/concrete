@@ -565,4 +565,387 @@ private theorem continuation_argsIn {slice : Slice} (classes : AList PlaceId Sto
         exact found
     exact inside _ _ _ (source h)
 
+
+private def allBlockDefs {slice : Slice} (b : EarlySSABlock slice) : List Fact :=
+  paramDefs b.params ++ bodyDefs b.body
+
+private def blockScoped {slice : Slice} (b : EarlySSABlock slice) : Prop :=
+  ScopedBody (paramDefs b.params) b.body ∧
+    ReadListIn (allBlockDefs b) (RegTerminator.ofSSA b.ending).reads
+
+private structure SegmentScope {slice : Slice} (a : List Fact) (lo blockLo : Nat)
+    (s : LoweredSegment slice) : Prop where
+  headUses : ScopedBody a s.body
+  endingUses : ReadListIn (a ++ bodyDefs s.body) (RegTerminator.ofSSA s.ending).reads
+  extraUses : ∀ b ∈ s.extraBlocks, blockScoped b
+  registers : Allocated lo ((bodyDefs s.body ++ s.extraBlocks.flatMap allBlockDefs).map Prod.fst) s.nextReg
+  blocks : Allocated blockLo (s.extraBlocks.map fun b => b.id.id) s.nextBlock
+
+private theorem SegmentScope.prepend {slice : Slice} {a} {front : List (Instr slice)} {lo mid blockLo s origins}
+    (emit : Emission a front lo mid) (tail : SegmentScope (a ++ bodyDefs front) mid blockLo s) :
+    SegmentScope a lo blockLo {s with body := front ++ s.body, boundaryOrigins := origins} := by
+  refine ⟨emit.availableUses.append tail.headUses, ?_, tail.extraUses, ?_, tail.blocks⟩
+  · simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using tail.endingUses
+  · simpa only [bodyDefs, List.flatMap_append, List.map_append, List.append_assoc] using
+      emit.allocated.append tail.registers
+
+private theorem StoresIn.emission {slice : Slice} {a} {ops : List (Instr slice)}
+    (h : StoresIn a ops) (next : Nat) : Emission a ops next next :=
+  ⟨h.uses, by rw [h.noDefs]; exact .nil _⟩
+
+private theorem Emission.stores {slice : Slice} {a xs ys lo mid} (x : Emission (slice := slice) a xs lo mid)
+    (y : StoresIn (a ++ bodyDefs xs) ys) : Emission a (xs ++ ys) lo mid := x.append (y.emission mid)
+
+private theorem Emission.single {slice : Slice} {a : List Fact} {o} {inst : SSAInst (EarlyLowering slice)} {lo hi}
+    (uses : ∀ f ∈ inst.regUses, f ∈ a) (defs : Allocated lo (inst.defs.map Prod.fst) hi) :
+    Emission a [⟨o, inst⟩] lo hi :=
+  ⟨.cons uses (.nil _), by simpa only [bodyDefs, List.flatMap_cons, List.flatMap_nil, List.append_nil] using defs⟩
+
+private theorem StoresIn.afterEnv {slice : Slice} {a} {ops : List (Instr slice)} {env}
+    (h : StoresIn a ops) (inside : EnvIn (slice := slice) env a) : EnvIn env (a ++ bodyDefs ops) := by
+  rw [h.noDefs, List.append_nil]; exact inside
+
+private theorem Emission.readsEnv {slice : Slice} {a ops lo hi env} (_ : Emission (slice := slice) a ops lo hi)
+    (inside : EnvIn (slice := slice) env a) : EnvIn env (a ++ bodyDefs ops) :=
+  inside.weaken fun _ m => List.mem_append_left _ m
+
+private def fieldDefs (fields : List (FieldId × Sigma (SSAValue EarlyTy))) : List Fact :=
+  fields.map fun f => (f.2.2.id, f.2.1)
+
+private theorem destructure_scoped {slice : Slice} {o : Origin} {env : EarlySSAEnv slice} {a}
+    {ms lo fs ops after hi} (inside : EnvIn env a)
+    (ok : lowerDestructureBindings o env ms lo = .ok (fs, ops, after, hi)) :
+    Allocated lo ((fieldDefs fs).map Prod.fst) hi ∧
+    StoresIn (a ++ fieldDefs fs) ops ∧ EnvIn after (a ++ fieldDefs fs) := by
+  induction ms generalizing env a lo fs ops after hi with
+  | nil =>
+    cases Except.ok.inj ok
+    exact ⟨.nil _, .empty _, by simpa [fieldDefs] using inside⟩
+  | cons b rest ih =>
+    obtain ⟨f, ty, dest⟩ := b
+    unfold lowerDestructureBindings at ok
+    cases w : lowerWrite o env dest (.value ⟨lo⟩) with
+    | error => simp [w, bind, Except.bind] at ok
+    | ok q =>
+      obtain ⟨pre, en⟩ := q
+      cases t : lowerDestructureBindings o en rest (lo + 1) with
+      | error => simp [w, t, bind, Except.bind] at ok
+      | ok q =>
+        obtain ⟨fields, tail, finalEnv, next⟩ := q
+        simp only [w, t, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+        cases ok
+        let a' : List Fact := a ++ [(lo, ty)]
+        have inA : EnvIn env a' := inside.weaken fun _ m => List.mem_append_left _ m
+        have known : ReadIn a' (.value (⟨lo⟩ : SSAValue EarlyTy ty)) := List.mem_append_right _ List.mem_cons_self
+        have ⟨front, new⟩ := lowerWrite_scoped inA known w
+        have ⟨fresh, later, nextEnv⟩ := ih new t
+        refine ⟨.cons fresh, ?_, ?_⟩
+        · have allStores := (front.weaken fun _ m => List.mem_append_left (fieldDefs fields) m).append later
+          simpa only [fieldDefs, List.map_cons, a', List.append_assoc, List.cons_append, List.nil_append] using allStores
+        · simpa only [fieldDefs, List.map_cons, a', List.append_assoc, List.cons_append, List.nil_append] using nextEnv
+
+private theorem readPair_emission {slice : Slice} {env : EarlySSAEnv slice} {a ty fallback}
+    {left right : MemoryRead EarlyTy (EarlyLowering slice).literal ty} {ls rs l r n0 n1 n2}
+    (inside : EnvIn env a) (hl : lowerRead fallback env left n0 = .ok (ls, l, n1))
+    (hr : lowerRead fallback env right n1 = .ok (rs, r, n2)) :
+    Emission a (ls ++ rs) n0 n2 ∧
+      ReadIn (a ++ bodyDefs (ls ++ rs)) l ∧ ReadIn (a ++ bodyDefs (ls ++ rs)) r := by
+  obtain ⟨el, useL⟩ := lowerRead_emission inside hl
+  obtain ⟨er, useR⟩ := lowerRead_emission (el.readsEnv inside) hr
+  refine ⟨el.append er, useL.weaken ?_, useR.weaken ?_⟩
+  · intro f hf
+    simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using List.mem_append_left (bodyDefs rs) hf
+  · intro f hf; simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using hf
+
+private theorem overflow_emission {slice : Slice} (a : List Fact) (o : Origin) (t : IntTy)
+    {l r : SRead (.scalar (.int t))} (lhs : ReadIn a l) (rhs : ReadIn a r) (next : Nat) :
+    Emission (slice := slice) a [⟨o, .addWithOverflow t ⟨next⟩ ⟨next + 1⟩ l r⟩] next (next + 2) := by
+  apply Emission.single _ (.cons (.cons (.nil _)))
+  apply readUses_in
+  · intro _ m
+    rcases List.mem_cons.mp m with rfl | m
+    · exact lhs
+    · cases List.mem_singleton.mp m; exact rhs
+  · intro _ _ _ m; cases m
+
+private theorem bind_ok {E α β : Type} (m : Except E α) (f : α → Except E β) (b : β) :
+    (m >>= f) = .ok b ↔ ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m <;> simp [bind, Except.bind]
+
+private theorem Emission.stores_env {slice : Slice} {a xs ys lo mid} {env : EarlySSAEnv slice}
+    (_ : Emission (slice := slice) a xs lo mid) (stores : StoresIn (a ++ bodyDefs xs) ys)
+    (inside : EnvIn env (a ++ bodyDefs xs)) : EnvIn env (a ++ bodyDefs (xs ++ ys)) := by
+  rw [show bodyDefs (xs ++ ys) = bodyDefs xs ++ bodyDefs ys from List.flatMap_append,
+    stores.noDefs, List.append_nil]; exact inside
+
+private theorem EnvIn.forget {slice : Slice} {env : EarlySSAEnv slice} {a} (h : EnvIn env a) (root : PlaceId) :
+    EnvIn (fun r => if r = root then none else env r) a := by
+  intro x ty r m
+  dsimp only at m
+  split at m
+  · cases m
+  · exact h _ _ _ m
+
+private theorem SegmentScope.boundary {slice : Slice} {a lo blockLo} {s : LoweredSegment slice}
+    (h : SegmentScope a lo blockLo s) (origins) : SegmentScope a lo blockLo {s with boundaryOrigins := origins} :=
+  ⟨h.headUses, h.endingUses, h.extraUses, h.registers, h.blocks⟩
+
+private theorem SegmentScope.mark {slice : Slice} {a lo blockLo} {s : LoweredSegment slice}
+    (h : SegmentScope a lo blockLo s) {op : Instr slice} (writes : StoresIn a [op]) :
+    SegmentScope a lo blockLo {s with body := op :: s.body} := by
+  have h' : SegmentScope (a ++ bodyDefs [op]) lo blockLo s := by rw [writes.noDefs, List.append_nil]; exact h
+  exact SegmentScope.prepend (writes.emission lo) h'
+
+private theorem lowerInsts_scope {slice : Slice}
+    {classes : AList PlaceId StorageClass} {mGraph : EarlyMemGraph slice} {plans : List (BlockPlan slice)}
+    {fallbackOrigin : Option Origin} {env : EarlySSAEnv slice} {a : List Fact}
+    {mBody : List (LocatedOp (MemoryInst (EarlyLowering slice)))} {mEnding : MemoryTerm (EarlyLowering slice)}
+    {nextReg nextBlock : Nat} {seg : LoweredSegment slice}
+    (inside : EnvIn env a)
+    (ok : lowerInsts classes mGraph plans fallbackOrigin env mBody mEnding nextReg nextBlock = .ok seg) :
+    SegmentScope a nextReg nextBlock seg := by
+  induction mBody generalizing env a nextReg nextBlock seg with
+  | nil =>
+    rw [lowerInsts, bind_ok] at ok
+    obtain ⟨⟨ops, term, next⟩, ht, eq⟩ := ok
+    cases Except.ok.inj eq
+    obtain ⟨emit, reads⟩ := lowerTerm_emission inside ht
+    exact ⟨emit.availableUses, reads, (fun _ h => nomatch h),
+      by simpa only [List.flatMap_nil, List.append_nil] using emit.allocated, .nil _⟩
+  | cons head mPost ih =>
+    obtain ⟨mOrigin, mInst⟩ := head
+    simp only [lowerInsts] at ok
+    cases cls : classifyResidualAdd mInst with
+    | malformed => rw [cls] at ok; cases ok
+    | residual t dst lhs rhs _ _ _ _ =>
+      rw [cls] at ok
+      dsimp only at ok
+      rw [bind_ok] at ok
+      obtain ⟨⟨ls, l, n1⟩, hl, ok⟩ := ok
+      rw [bind_ok] at ok
+      obtain ⟨⟨rs, r, n2⟩, hr, ok⟩ := ok
+      let cont := continuationPlan classes env dst ⟨n2⟩ (n2 + 2)
+      have hContRes : ∃ (contStores : List (LocatedOp (SSAInst (EarlyLowering slice)))),
+          StoresIn (paramDefs cont.params) contStores ∧
+          (do
+            let contSeg ← lowerInsts classes mGraph plans fallbackOrigin cont.env mPost mEnding
+              cont.nextReg (nextBlock + 2)
+            let trapBlock : EarlySSABlock slice :=
+              ⟨⟨nextBlock⟩, [], [], .trap .overflow mOrigin, []⟩
+            let contBlock : EarlySSABlock slice :=
+              ⟨⟨nextBlock + 1⟩, cont.params,
+                contStores ++ contSeg.body, contSeg.ending, contSeg.boundaryOrigins⟩
+            let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+              ⟨mOrigin, .addWithOverflow t ⟨n2⟩ ⟨n2 + 1⟩ l r⟩
+            let guardTerm : EarlySSATerm slice :=
+              .branch (.value ⟨n2 + 1⟩) ⟨⟨nextBlock⟩, []⟩ ⟨⟨nextBlock + 1⟩, cont.arguments⟩
+            return (⟨ls ++ rs ++ [addOp], guardTerm, [],
+              trapBlock :: contBlock :: contSeg.extraBlocks, contSeg.nextReg, contSeg.nextBlock⟩ : LoweredSegment slice)) = .ok seg := by
+        cases hst : dst.storage with
+        | virtual =>
+          simp only [hst] at ok
+          split at ok
+          · cases ok
+          · exact ⟨[],
+              StoresIn.empty _, ok⟩
+        | materialized =>
+          simp only [hst] at ok
+          exact ⟨[⟨mOrigin, .store dst.logical (.value ⟨n2 + 2⟩)⟩],
+            .store List.mem_cons_self _, ok⟩
+      obtain ⟨stores, sStore, ok⟩ := hContRes
+      rw [bind_ok] at ok
+      obtain ⟨tail, ht, eq⟩ := ok
+      cases Except.ok.inj eq
+      let loads := ls ++ rs
+      let add : Instr slice := ⟨mOrigin, .addWithOverflow t ⟨n2⟩ ⟨n2+1⟩ l r⟩
+      have ⟨eload, rl, rr⟩ := readPair_emission inside hl hr
+      have eadd := overflow_emission (slice := slice) (a ++ bodyDefs loads) mOrigin t rl rr n2
+      have emitted : Emission a (loads ++ [add]) nextReg (n2+2) := eload.append eadd
+      have params := continuation_allocated classes env dst ⟨n2⟩ (n2+2)
+      have inCont := continuation_envIn classes env dst ⟨n2⟩ (n2+2)
+      have scope := ih inCont ht
+      refine ⟨emitted.availableUses, ?_, ?_, ?_, ?_⟩
+      · let scopeFacts := a ++ bodyDefs (loads ++ [add])
+        have wrapped : (n2, .scalar (.int t)) ∈ scopeFacts := by
+          exact List.mem_append_right _ (List.mem_flatMap.mpr
+            ⟨add, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
+        have flag : (n2+1, .scalar .bool) ∈ scopeFacts := by
+          exact List.mem_append_right _ (List.mem_flatMap.mpr
+            ⟨add, List.mem_append_right _ List.mem_cons_self, .tail _ List.mem_cons_self⟩)
+        have forwarded := continuation_argsIn classes env dst (⟨n2⟩ : SSAValue EarlyTy (.scalar (.int t)))
+          (n2+2) (emitted.readsEnv inside) wrapped
+        intro p h
+        rcases List.mem_cons.mp h with rfl | rest
+        · exact flag
+        · exact forwarded _ rest
+      · intro b m
+        rcases List.mem_cons.mp m with rfl | m
+        · exact ⟨.nil _, (fun _ member => nomatch member)⟩
+        rcases List.mem_cons.mp m with rfl | m
+        · constructor
+          · exact sStore.uses.append (by rw [sStore.noDefs, List.append_nil]; exact scope.headUses)
+          · change ReadListIn (paramDefs cont.params ++ bodyDefs (stores ++ tail.body)) _
+            rw [show bodyDefs (stores ++ tail.body) = bodyDefs stores ++ bodyDefs tail.body from List.flatMap_append,
+              sStore.noDefs, List.nil_append]
+            exact scope.endingUses
+        · exact scope.extraUses _ m
+      · have eq : bodyDefs (stores ++ tail.body) = bodyDefs tail.body := by
+          rw [show bodyDefs (stores ++ tail.body) = bodyDefs stores ++ bodyDefs tail.body from List.flatMap_append,
+            sStore.noDefs, List.nil_append]
+        change Allocated nextReg ((bodyDefs (loads ++ [add]) ++
+          (([] ++ []) ++ ((paramDefs cont.params ++ bodyDefs (stores ++ tail.body)) ++
+            tail.extraBlocks.flatMap allBlockDefs))).map Prod.fst) _
+        simpa only [eq, List.nil_append, List.map_append, List.append_assoc] using
+          emitted.allocated.append (params.append scope.registers)
+      · exact .cons (.cons scope.blocks)
+    | other hNot =>
+      rw [cls] at ok; dsimp only at ok
+      cases mInst with
+      | bind dst src | assign dst src =>
+        rw [bind_ok] at ok
+        obtain ⟨⟨loads, r, mid⟩, hr, ok⟩ := ok
+        rw [bind_ok] at ok
+        obtain ⟨⟨stores, after⟩, hw, ok⟩ := ok
+        rw [bind_ok] at ok
+        obtain ⟨tail, ht, eq⟩ := ok
+        cases Except.ok.inj eq
+        have ⟨e, read⟩ := lowerRead_emission inside hr
+        have ⟨s, afterIn⟩ := lowerWrite_scoped (e.readsEnv inside) read hw
+        exact SegmentScope.prepend (e.stores s) (ih (e.stores_env s afterIn) ht)
+      | op dst opcode args checks addresses =>
+        rw [bind_ok] at ok
+        obtain ⟨⟨loads, rs, mid⟩, ha, ok⟩ := ok
+        rw [bind_ok] at ok
+        obtain ⟨⟨stores, after⟩, hw, ok⟩ := ok
+        rw [bind_ok] at ok
+        obtain ⟨tail, ht, eq⟩ := ok
+        cases Except.ok.inj eq
+        have ⟨e, reads⟩ := lowerArgs_emission inside ha
+        let sOp : Instr slice := ⟨mOrigin, .op ⟨mid⟩ opcode rs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩
+        have added : Emission (a ++ bodyDefs loads) [sOp] mid (mid + 1) :=
+          Emission.single (readUses_in _ reads (by intros; contradiction)) (.cons (.nil _))
+        have front := e.append added
+        have dstIn : ReadIn (a ++ bodyDefs (loads ++ [sOp])) (.value (⟨mid⟩ : SSAValue EarlyTy _)) :=
+          List.mem_append_right _ (List.mem_flatMap.mpr ⟨sOp, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
+        have ⟨s, afterIn⟩ := lowerWrite_scoped (front.readsEnv inside) dstIn hw
+        exact SegmentScope.prepend (front.stores s) (ih (front.stores_env s afterIn) ht)
+      | beginLifetime place =>
+        cases hcls : AList.lookup classes place with
+        | none => simp [hcls] at ok
+        | some c =>
+          simp only [hcls] at ok
+          rw [bind_ok] at ok; obtain ⟨tail, ht, eq⟩ := ok
+          cases c <;> cases Except.ok.inj eq
+          · exact (ih inside ht).boundary _
+          · exact (ih inside ht).mark (.single (fun _ m => nomatch m) rfl)
+      | endLifetime place =>
+        cases hcls : AList.lookup classes place with
+        | none => simp [hcls] at ok
+        | some c =>
+          simp only [hcls] at ok
+          rw [bind_ok] at ok; obtain ⟨tail, ht, eq⟩ := ok
+          cases c <;> cases Except.ok.inj eq
+          · exact (ih (inside.forget place) ht).boundary _
+          · exact (ih (inside.forget place) ht).mark (.single (fun _ m => nomatch m) rfl)
+
+      | addWithOverflow t dst flag lhs rhs =>
+        rw [bind_ok] at ok; obtain ⟨⟨ls, l, n1⟩, hl, ok⟩ := ok
+        rw [bind_ok] at ok; obtain ⟨⟨rs, r, n2⟩, hr, ok⟩ := ok
+        rw [bind_ok] at ok; obtain ⟨⟨ws, e1⟩, hw, ok⟩ := ok
+        rw [bind_ok] at ok; obtain ⟨⟨fs, e2⟩, hf, ok⟩ := ok
+        rw [bind_ok] at ok; obtain ⟨tail, ht, eq⟩ := ok
+        cases Except.ok.inj eq
+        let add : Instr slice := ⟨mOrigin, .addWithOverflow t ⟨n2⟩ ⟨n2+1⟩ l r⟩
+        obtain ⟨loads, rl, rr⟩ := readPair_emission inside hl hr
+        have e := loads.append (overflow_emission (slice := slice) _ mOrigin t rl rr n2)
+        let a' := a ++ bodyDefs (ls ++ rs ++ [add])
+        have useDst : ReadIn a' (.value (⟨n2⟩ : SSAValue EarlyTy (.scalar (.int t)))) :=
+          List.mem_append_right _ (List.mem_flatMap.mpr
+            ⟨add, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
+        have useFlag : ReadIn a' (.value (⟨n2+1⟩ : SSAValue EarlyTy (.scalar .bool))) :=
+          List.mem_append_right _ (List.mem_flatMap.mpr
+            ⟨add, List.mem_append_right _ List.mem_cons_self, .tail _ List.mem_cons_self⟩)
+        obtain ⟨writes, in1⟩ := lowerWrite_scoped (e.readsEnv inside) useDst hw
+        obtain ⟨flags, in2⟩ := lowerWrite_scoped in1 useFlag hf
+        have stores := writes.append flags
+        have ready := ih (e.stores_env stores in2) ht
+        have eqBody : ls ++ rs ++ [add] ++ ws ++ fs ++ tail.body =
+            ((ls ++ rs ++ [add]) ++ (ws ++ fs)) ++ tail.body := by simp only [List.append_assoc]
+        change SegmentScope a nextReg nextBlock {tail with body := ls ++ rs ++ [add] ++ ws ++ fs ++ tail.body}
+        rw [eqBody]
+        exact SegmentScope.prepend (e.stores stores) ready
+      | @destructure ty src bindings =>
+        have finish (agg : SSAAggregate EarlyTy ty) (known : ∀ v, agg = .register v → (v.id, ty) ∈ a)
+            (h : (do
+              let (fields, stores, en, nr) ← lowerDestructureBindings mOrigin env bindings nextReg
+              let tail ← lowerInsts classes mGraph plans fallbackOrigin en mPost mEnding nr nextBlock
+              return (⟨⟨mOrigin, .destructure agg fields⟩ :: (stores ++ tail.body),
+                tail.ending, tail.boundaryOrigins, tail.extraBlocks, tail.nextReg, tail.nextBlock⟩ : LoweredSegment slice)) = .ok seg) :
+            SegmentScope a nextReg nextBlock seg := by
+          rw [bind_ok] at h; obtain ⟨⟨fields, stores, en, nr⟩, hd, h⟩ := h
+          rw [bind_ok] at h; obtain ⟨tail, ht, eq⟩ := h; cases Except.ok.inj eq
+          obtain ⟨fresh, writes, afterIn⟩ := destructure_scoped inside hd
+          let inst : Instr slice := ⟨mOrigin, .destructure agg fields⟩
+          have em : Emission a [inst] nextReg nr := by
+            apply Emission.single _ fresh
+            cases agg with
+            | materialized p => intro _ m; cases m
+            | register v => intro _ m; cases List.mem_singleton.mp m; exact known _ rfl
+          have eq : bodyDefs [inst] = fieldDefs fields := List.append_nil _
+          rw [← eq] at writes afterIn
+          exact SegmentScope.prepend (em.stores writes) (ih (em.stores_env writes afterIn) ht)
+        cases hs : src.storage with
+        | virtual =>
+          simp only [hs] at ok
+          split at ok
+          · cases ok
+          · cases lu : lookupTyped env src.logical.root ty with
+            | none => simp only [lu] at ok; cases ok
+            | some r =>
+              cases r with
+              | literal lit => simp only [lu] at ok; cases ok
+              | value v =>
+                simp only [lu] at ok
+                exact finish (.register v) (fun _ e => by cases e; exact inside _ _ _ (lookupTyped_eq_some_iff.mp lu)) ok
+        | materialized =>
+          simp only [hs] at ok
+          exact finish (.materialized _) (fun _ e => nomatch e) ok
+      | call callee dst args checks =>
+        rw [bind_ok] at ok
+        obtain ⟨⟨loads, rs, mid⟩, hr, ok⟩ := ok
+        obtain ⟨e, reads⟩ := lowerOperands_emission inside hr
+        cases dst with
+        | none =>
+          dsimp only [bind, Except.bind, pure, Except.pure] at ok
+          split at ok
+          · cases ok
+          · rename_i tail ht
+            cases Except.ok.inj ok
+            let call : Instr slice := ⟨mOrigin, .call callee none rs⟩
+            have emitted : Emission (a ++ bodyDefs loads) [call] mid mid :=
+              Emission.single (readUses_in _ reads (by intros; contradiction)) (.nil _)
+            have front := e.append emitted
+            have tailProof := ih (front.readsEnv inside) ht
+            simpa only [List.append_nil] using SegmentScope.prepend front tailProof (origins := tail.boundaryOrigins)
+        | some dst =>
+          obtain ⟨ty, dest⟩ := dst
+          cases w : lowerWrite mOrigin env dest (.value ⟨mid⟩) with
+          | error => simp [w, bind, Except.bind] at ok
+          | ok q =>
+            obtain ⟨stores, after⟩ := q
+            simp only [w, bind, Except.bind, pure, Except.pure] at ok
+            split at ok
+            · cases ok
+            · rename_i tail ht
+              cases Except.ok.inj ok
+              let call : Instr slice := ⟨mOrigin, .call callee (some ⟨ty, ⟨mid⟩⟩) rs⟩
+              have emitted : Emission (a ++ bodyDefs loads) [call] mid (mid + 1) :=
+                Emission.single (readUses_in _ reads (by intros; contradiction)) (.cons (.nil _))
+              have front := e.append emitted
+              have result : ReadIn (a ++ bodyDefs (loads ++ [call])) (.value (⟨mid⟩ : SSAValue EarlyTy ty)) :=
+                List.mem_append_right _ (List.mem_flatMap.mpr
+                  ⟨call, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
+              have ⟨writes, new⟩ := lowerWrite_scoped (front.readsEnv inside) result w
+              exact SegmentScope.prepend (front.stores writes) (ih (front.stores_env writes new) ht)
+
 end Concrete.Memory.ReferenceSSA
