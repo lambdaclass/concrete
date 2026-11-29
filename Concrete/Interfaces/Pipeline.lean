@@ -478,7 +478,8 @@ def MutableLocalsWF {Ty G : Type} (functions : AList FnId (LocalTypes Ty × G))
     ∃ locals graph, (fn, locals, graph) ∈ functions ∧
       ∀ root ∈ roots, ∃ ty, (root, ty) ∈ locals
 
-def Memory.HandoffWF
+/-- Shared formation for a Memory execution view, including decoded register programs. -/
+def Memory.ViewWF
     (memory : Memory lang profile) : Prop :=
   memory.TablesWF ∧ memory.entry ∈ List.map Prod.fst memory.functions ∧
   (∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span) ∧
@@ -488,52 +489,101 @@ def Memory.HandoffWF
   LayoutsMatch language.layout memory ∧ memory.TablesFormed (language := language) ∧
   memory.OpSignaturesWF (language := language)
 
+theorem Memory.ViewWF.tablesWF
+    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) : memory.TablesWF :=
+  h.1
+
+theorem Memory.ViewWF.entry_mem
+    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
+    memory.entry ∈ List.map Prod.fst memory.functions :=
+  h.2.1
+
+theorem Memory.ViewWF.origins_bind
+    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
+    ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span :=
+  h.2.2.1
+
+theorem Memory.ViewWF.layoutsWF
+    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) : memory.LayoutsWF :=
+  h.2.2.2.1
+
+theorem Memory.ViewWF.declarationsWF
+    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
+    DeclarationsWF memory.declarations :=
+  h.2.2.2.2.1
+
+theorem Memory.ViewWF.mutableLocalsWF
+    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
+    MutableLocalsWF memory.functions memory.mutableLocals :=
+  h.2.2.2.2.2.1
+
+theorem Memory.ViewWF.layoutsMatch {memory : Memory lang profile}
+    (h : memory.ViewWF (language := language)) : LayoutsMatch language.layout memory :=
+  h.2.2.2.2.2.2.1
+
+theorem Memory.ViewWF.tablesFormed {memory : Memory lang profile}
+    (h : memory.ViewWF (language := language)) : memory.TablesFormed (language := language) :=
+  h.2.2.2.2.2.2.2.1
+
+theorem Memory.ViewWF.opSignaturesWF {memory : Memory lang profile}
+    (h : memory.ViewWF (language := language)) : memory.OpSignaturesWF (language := language) :=
+  h.2.2.2.2.2.2.2.2
+
+/-- The classified input obligations used by SSA promotion. -/
+def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
+  memory.InstructionsFormed language ∧ memory.VirtualParamsWF ∧
+    memory.DefinitelyBound (language := language)
+
+/-- The Memory producer establishes execution formation and promotion readiness. -/
+def Memory.HandoffWF (memory : Memory lang profile) : Prop :=
+  memory.ViewWF (language := language) ∧ memory.PromotionWF (language := language)
+
 theorem Memory.HandoffWF.tablesWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.TablesWF :=
-  h.1
+  h.1.1
 
 theorem Memory.HandoffWF.entry_mem
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     memory.entry ∈ List.map Prod.fst memory.functions :=
-  h.2.1
+  h.1.2.1
 
 theorem Memory.HandoffWF.origins_bind
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span :=
-  h.2.2.1
+  h.1.2.2.1
 
 theorem Memory.HandoffWF.layoutsWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.LayoutsWF :=
-  h.2.2.2.1
+  h.1.2.2.2.1
 
 theorem Memory.HandoffWF.declarationsWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     DeclarationsWF memory.declarations :=
-  h.2.2.2.2.1
+  h.1.2.2.2.2.1
 
 theorem Memory.HandoffWF.mutableLocalsWF
     {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
     MutableLocalsWF memory.functions memory.mutableLocals :=
-  h.2.2.2.2.2.1
+  h.1.2.2.2.2.2.1
 
 theorem Memory.HandoffWF.layoutsMatch {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : LayoutsMatch language.layout memory :=
-  h.2.2.2.2.2.2.1
+  h.1.2.2.2.2.2.2.1
 
 theorem Memory.HandoffWF.tablesFormed {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : memory.TablesFormed (language := language) :=
-  h.2.2.2.2.2.2.2.1
+  h.1.2.2.2.2.2.2.2.1
 
 theorem Memory.HandoffWF.opSignaturesWF {memory : Memory lang profile}
     (h : memory.HandoffWF (language := language)) : memory.OpSignaturesWF (language := language) :=
-  h.2.2.2.2.2.2.2.2
+  h.1.2.2.2.2.2.2.2.2
 
-/-- MIR handoff invariant: logical-view handoff (table uniqueness, CFG and signature
-formation, entry presence, project-bound origins, valid declarations and mutable locals)
-together with target `Materializable` on `profile`. -/
+/-- The logical view supports execution. The storage classification used by `lowerMemory`
+selects which places must be promoted and which remain addressable. -/
 def MIR.HandoffWF (mir : MIR lang profile) : Prop :=
-  (mir.logicalView (language := language)).HandoffWF (language := language) ∧
-  Materializable (language := language) mir
+  (mir.logicalView (language := language)).ViewWF (language := language) ∧
+  Materializable (language := language) mir ∧
+  (mir.promotionView (language := language)).PromotionWF (language := language)
 
 abbrev MIRHandoffWF {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (mir : MIR lang profile) : Prop :=
@@ -541,13 +591,18 @@ abbrev MIRHandoffWF {language : CoreLanguage} {lang : LoweringLanguage language.
 
 theorem MIR.HandoffWF.logicalView {mir : MIR lang profile}
     (h : mir.HandoffWF (language := language)) :
-    (mir.logicalView (language := language)).HandoffWF (language := language) :=
+    (mir.logicalView (language := language)).ViewWF (language := language) :=
   h.1
 
 theorem MIR.HandoffWF.materializable {mir : MIR lang profile}
     (h : mir.HandoffWF (language := language)) :
     Materializable (language := language) mir :=
-  h.2
+  h.2.1
+
+theorem MIR.HandoffWF.promotionWF {mir : MIR lang profile}
+    (h : mir.HandoffWF (language := language)) :
+    (mir.promotionView (language := language)).PromotionWF (language := language) :=
+  h.2.2
 
 theorem MIR.HandoffWF.declarationsWF {mir : MIR lang profile}
     (h : mir.HandoffWF (language := language)) :
@@ -556,14 +611,14 @@ theorem MIR.HandoffWF.declarationsWF {mir : MIR lang profile}
 
 def SSA.WF (ssa : SSA lang profile) : Prop :=
   ssa.RegisterFormation (language := language) ∧
-  (ssa.memoryView (language := language)).HandoffWF (language := language)
+  (ssa.memoryView (language := language)).ViewWF (language := language)
 
 theorem SSA.WF.registerFormation {ssa : SSA lang profile}
     (h : ssa.WF (language := language)) : ssa.RegisterFormation (language := language) :=
   h.1
 
 theorem SSA.WF.memoryView {ssa : SSA lang profile}
-    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).HandoffWF (language := language) :=
+    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).ViewWF (language := language) :=
   h.2
 
 theorem SSA.WF.layoutsWF {ssa : SSA lang profile}
@@ -575,7 +630,7 @@ def BIR.WF (bir : BIR lang profile) : Prop :=
   bir.TrapSlotsWF ∧ bir.frameSlots ≤ profile.maxBIRSlots ∧
   (∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span) ∧
   (∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) ∧
-  (bir.memoryView (language := language)).HandoffWF (language := language)
+  (bir.memoryView (language := language)).ViewWF (language := language)
 
 theorem BIR.WF.registerFormation {bir : BIR lang profile}
     (h : bir.WF (language := language)) : bir.RegisterFormation (language := language) :=
@@ -600,7 +655,7 @@ theorem BIR.WF.sites_bind {bir : BIR lang profile}
   h.2.2.2.2.1
 
 theorem BIR.WF.memoryView {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).HandoffWF (language := language) :=
+    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).ViewWF (language := language) :=
   h.2.2.2.2.2
 
 theorem BIR.WF.layoutsWF {bir : BIR lang profile}
