@@ -34,11 +34,11 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 virtual values, frames and address tables are unchanged on both sides, the shared
 materialized fields stay equal, and `live`/`initialized` change only at `p` (in agreement). -/
 theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n n' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
     (hFrame : n.frame = q.frame) (hFrame' : n'.frame = q'.frame)
     (hVV : n.virtualValues = q.virtualValues) (hVV' : n'.virtualValues = q'.virtualValues)
@@ -59,7 +59,7 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
     (hPLive : p ∈ n'.live ↔ p ∈ n.live) (hPInit : p ∈ n'.initialized ↔ p ∈ n.initialized)
     (hNodup : n.initialized.Nodup) (hNodup' : n'.initialized.Nodup)
     (hKeysSub : ∀ e ∈ n.materialized, e ∈ q.materialized ∨ e.1 = p) :
-    StateRel mem rv base rho ownerOf pending n n' := by
+    StateRel mem rv base rho pending n n' := by
   have hPNeVirt : ∀ x, mem.classAt q.frame x = some .virtual → x ≠ p := by
     intro x hx hEq; rw [hEq, hMatP] at hx; cases hx
   have hPNeReg : ∀ r, rv.metaView.classAt q'.frame r = some .virtual → r ≠ p := by
@@ -156,26 +156,25 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
       rw [hFrame'] at hwTy
       have hRN := hRegNe w wTy hwTy
       rcases hRel.linearOwned w wTy hwTy hwLin ((hInit' _ hRN).mp hwInit) with hP |
-          ⟨x, hOwnX, hXCls, hXTy, hXInit, hXRho⟩
+          ⟨x, hXCls, hXTy, hXInit, hXRho⟩
       · exact Or.inl hP
-      · exact Or.inr ⟨x, hOwnX, hFrame ▸ hXCls, hFrame ▸ hXTy,
+      · exact Or.inr ⟨x, hFrame ▸ hXCls, hFrame ▸ hXTy,
           (hInit x (hPNeVirt x hXCls)).mpr hXInit, hXRho⟩
-    linearRhoOwner := fun x xTy reg hXCls hXTy hXLin hXInit hXRho => by
-      rw [hFrame] at hXCls hXTy
-      exact hRel.linearRhoOwner x xTy reg hXCls hXTy hXLin
-        ((hInit x (hPNeVirt x hXCls)).mp hXInit) hXRho }
+    linearRhoUnique := by
+      rw [hFrame]
+      exact hRel.linearRhoUnique.mono fun x hX hXI => (hInit x (hPNeVirt x hX)).mp hXI }
 
 /-- `Begins` of a materialized root on the `RegView` side is matched by the same `Begins`
 (same layout, same allocation) on the `Memory` side. -/
 theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
     (hBeg : rv.metaView.Begins q' p n' ceiling) :
-    ∃ n, mem.Begins q p n ceiling ∧ StateRel mem rv base rho ownerOf pending n n' ∧
+    ∃ n, mem.Begins q p n ceiling ∧ StateRel mem rv base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction := by
   obtain ⟨hNL', hCase⟩ := hBeg
@@ -218,18 +217,18 @@ theorem contains_agree {l l' : List PlaceId} {x : PlaceId} (h : x ∈ l' ↔ x �
 section MatAgree
 
 variable {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
 
-theorem initializedAt_mat_agree (hRel : StateRel mem rv base rho ownerOf pending q q')
+theorem initializedAt_mat_agree (hRel : StateRel mem rv base rho pending q q')
     {root : PlaceId} (path : List FieldId) (hMat : mem.classAt q.frame root = some .materialized) :
     Memory.initializedAt q' root path = Memory.initializedAt q root path := by
   unfold Memory.initializedAt
   rw [contains_agree (hRel.matInitAgree root hMat), hRel.movedFieldsEq]
 
 theorem loadBacking_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
     rv.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling =
@@ -240,7 +239,7 @@ theorem loadBacking_mat_agree (hCompat : FrameCompat mem rv q.frame base)
     hRel.bytesEq]
 
 theorem discardRemainder_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (allowCopy : Bool) (ceiling : Nat) :
     rv.metaView.discardRemainder q' ⟨p, .materialized⟩ allowCopy ceiling =
@@ -266,7 +265,7 @@ theorem discardRemainder_mat_agree (hCompat : FrameCompat mem rv q.frame base)
        rw [hRel.movedFieldsEq])
 
 theorem mayInitialize_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
     rv.metaView.mayInitialize q' ⟨p, .materialized⟩ ceiling =
@@ -277,7 +276,7 @@ theorem mayInitialize_mat_agree (hCompat : FrameCompat mem rv q.frame base)
     hRel.movedFieldsEq, discardRemainder_mat_agree hCompat hRel p hMat]
 
 theorem authorizeWrite_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
     rv.metaView.authorizeWrite q' ⟨p, .materialized⟩ ceiling =
@@ -289,7 +288,7 @@ theorem authorizeWrite_mat_agree (hCompat : FrameCompat mem rv q.frame base)
     ownerView_mat_agree hCompat hRel p.root ty _ hMat]
 
 theorem zeroRoot_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {root : PlaceId} (hMat : mem.classAt q.frame root = some .materialized) :
     rv.metaView.zeroRoot q'.frame root = mem.zeroRoot q.frame root := by
   unfold Memory.zeroRoot
@@ -300,10 +299,10 @@ end MatAgree
 /-- `markWritten` of a materialized place on related states: shared fields stay equal and
 the invariant hypotheses of `StateRel.mat_root_update` hold. -/
 theorem markWritten_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty) (owners : Own.State) :
     let M := Memory.markWritten q ⟨p, .materialized⟩ owners
     let M' := Memory.markWritten q' ⟨p, .materialized⟩ owners
@@ -366,16 +365,16 @@ theorem replaceLocal_mem {table t : AList PlaceId language.operands.Val} {ty : l
   · exact Or.inr (alist_mem_erase_of_mem h)
 
 theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
     (hW' : rv.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling = some n') :
     ∃ n, mem.writeValue q ⟨p, .materialized⟩ val ceiling = some n ∧
-      StateRel mem rv base rho ownerOf pending n n' ∧
+      StateRel mem rv base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
       (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
@@ -471,11 +470,11 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
               (fun e he => Or.inl (hMTq ▸ he))
 
 theorem loadValue_mat_agree_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
     rv.metaView.loadValue q' ⟨p, .materialized⟩ ceiling = mem.loadValue q ⟨p, .materialized⟩ ceiling := by
@@ -493,11 +492,11 @@ theorem rangeAt_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang pr
   rw [hMatT, hF', hF, hCompat.matLayout p.root hMat]
 
 theorem storesValue_mat_transfer {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {n n' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv n.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending n n')
+    (hRel : StateRel mem rv base rho pending n n')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt n.frame p.root = some .materialized) {val : language.operands.Val}
     {ceiling : Nat}
@@ -516,16 +515,16 @@ theorem storesValue_mat_transfer {mem : Memory lang profile} {rv : SpikeRegView 
 /-- A materialized `Writes` on the `RegView` side is matched by the same `Writes` on the
 `Memory` side (any path, any ceiling, initialized or not). -/
 theorem writes_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
     (hW : rv.metaView.Writes q' ⟨p, .materialized⟩ val n' ceiling) :
     ∃ n, mem.Writes q ⟨p, .materialized⟩ val n ceiling ∧
-      StateRel mem rv base rho ownerOf pending n n' ∧
+      StateRel mem rv base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
       (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
@@ -545,12 +544,12 @@ theorem writes_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
 
 /-- Beginning a virtual source root on the `Memory` side only (the register already exists). -/
 theorem StateRel.mem_live_virtual {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {x : PlaceId} (hXCls : mem.classAt q.frame x = some .virtual) :
-    StateRel mem rv base rho ownerOf pending { q with live := x :: q.live } q' := by
+    StateRel mem rv base rho pending { q with live := x :: q.live } q' := by
   have hNe : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ x := by
     intro p hp hEq; rw [hEq, hXCls] at hp; cases hp
   exact {
@@ -575,16 +574,16 @@ theorem StateRel.mem_live_virtual {mem : Memory lang profile} {rv : SpikeRegView
       · exact Or.inr h
     virtAgree := hRel.virtAgree, pendingAgree := hRel.pendingAgree
     pendingNodup := hRel.pendingNodup, pendingDisjointRho := hRel.pendingDisjointRho
-    linearOwned := hRel.linearOwned, linearRhoOwner := hRel.linearRhoOwner }
+    linearOwned := hRel.linearOwned, linearRhoUnique := hRel.linearRhoUnique }
 
 /-- A virtual target parameter `x` written on the `Memory` side from the value captured in
-the pending register `c`: no `RegView` instruction; `rho x := c`, `ownerOf c := x`. -/
+the pending register `c`: no `RegView` instruction; `rho x := c` (so `x` owns `c`). -/
 theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {rest : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {c : SSAValue language.operands.Ty ty} {val : language.operands.Val}
-    (hRel : StateRel mem rv base rho ownerOf (⟨ty, c, val⟩ :: rest) q q')
+    (hRel : StateRel mem rv base rho (⟨ty, c, val⟩ :: rest) q q')
     {x : PlaceId}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -597,8 +596,7 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
       initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
       virtualValues := (x, val) :: AList.erase q.virtualValues x }
     mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ceiling ∧
-      StateRel mem rv base (updateRho rho x (some ⟨ty, .value c⟩))
-        (updateOwner ownerOf c.id (some x)) rest stored q' := by
+      StateRel mem rv base (updateRho rho x (some ⟨ty, .value c⟩)) rest stored q' := by
   intro stored
   have hWrites := mem_write_virtual_only (mem := mem) (val := val) hXCls hXTy hXLive
     (hRel.noVirtAddrMem x hXCls) (hRel.noVirtMovedMem x · hXCls) hRel.ownBounded hXWritePerm ceiling
@@ -692,43 +690,28 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
       · simp only [updateRho, hZX, ↓reduceIte] at hz
         exact hRel.pendingDisjointRho e (List.mem_cons_of_mem _ he) z sr hz
     linearOwned := fun w wTy hwTy hwLin hwInit => by
-      rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨pv, hp⟩ | ⟨z, hOwnZ, hZCls, hZTy, hZInit, hZRho⟩
+      rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨pv, hp⟩ | ⟨z, hZCls, hZTy, hZInit, hZRho⟩
       · rcases List.mem_cons.mp hp with hEq | hTail
         · -- the captured register itself: now owned by `x`
           have h1 := (Sigma.mk.inj hEq).1
           subst h1
           have h2 := (Prod.mk.inj (eq_of_heq (Sigma.mk.inj hEq).2)).1
           subst h2
-          refine Or.inr ⟨x, by simp [updateOwner], hXCls, hXTy, hXInitStored, by simp [updateRho]⟩
+          refine Or.inr ⟨x, hXCls, hXTy, hXInitStored, by simp [updateRho]⟩
         · exact Or.inl ⟨pv, hTail⟩
       · have hZNeX : z ≠ x := by
           intro hEq; subst hEq
           have hTyEq : ty = wTy := Option.some.inj (hXTy.symm.trans hZTy)
           subst hTyEq
           rw [(hXWritePerm hZInit).1] at hwLin; cases hwLin
-        have hWNeC : w ≠ c.id := by
-          intro hEq
-          have := hDisjC z _ hZRho
-          simp only at this
-          exact this hEq
-        refine Or.inr ⟨z, by simp [updateOwner, hWNeC, hOwnZ], hZCls, hZTy,
+        exact Or.inr ⟨z, hZCls, hZTy,
           (hInitStored z).mpr (Or.inr hZInit), by simp [updateRho, hZNeX, hZRho]⟩
-    linearRhoOwner := fun z zTy v hZCls hZTy hZLin hZInit hZRho => by
-      by_cases hZX : z = x
-      · subst hZX
-        simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZRho
-        have h1 := (Sigma.mk.inj hZRho).1
-        subst h1
-        have h2 : SSARead.value c = SSARead.value v := eq_of_heq (Sigma.mk.inj hZRho).2
-        cases h2
-        simp [updateOwner]
-      · simp only [updateRho, hZX, ↓reduceIte] at hZRho
-        have hzInit0 : z ∈ q.initialized := ((hInitStored z).mp hZInit).resolve_left hZX
-        have hVNeC : v.id ≠ c.id := by
-          have := hDisjC z _ hZRho
-          simpa using this
-        simp only [updateOwner, hVNeC, ↓reduceIte]
-        exact hRel.linearRhoOwner z zTy v hZCls hZTy hZLin hzInit0 hZRho }
+    linearRhoUnique := hRel.linearRhoUnique.update
+      (fun z _ hZInit hZX => ((hInitStored z).mp hZInit).resolve_left hZX)
+      (fun _ _ hEq z tz r _ _ _ _ _ hZRho => by
+        obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
+        cases SSARead.value.inj (eq_of_heq hV)
+        exact hDisjC z ⟨tz, .value r⟩ hZRho) }
 
 /-! ## The interleaved parameter writes of one edge -/
 
@@ -795,11 +778,6 @@ theorem memParam_types : ∀ (slots : List (EdgeSlot Ty Val)),
   | .mat .. :: rest => by simp [allCaps, memParam, memParam_types rest]
   | .virt .. :: rest => by simp [allCaps, memParam, memParam_types rest]
 
-def ownAfter (ownerOf : OwnerMap) : List (EdgeSlot Ty Val) → OwnerMap
-  | [] => ownerOf
-  | .mat .. :: rest => ownAfter ownerOf rest
-  | .virt _ x c _ :: rest => ownAfter (updateOwner ownerOf c.id (some x)) rest
-
 end EdgeSlot
 
 /-- Static and write-permission side conditions of the slots, on the state at the write. -/
@@ -838,30 +816,30 @@ theorem SlotsOK.mono_sub {mem : Memory lang profile} {q n : MemoryRegisters lang
 /-- **Edge parameter writes.** The `RegView` `transfer` writes the materialized parameters
 (`matDests`, in order, each begun if not live); the virtual parameters are already captured
 in pending registers. Then `Memory` writes the complete interleaved parameter list in its
-own order, at the same ceiling, and `StateRel` holds afterwards with `rho` (and `ownerOf`)
+own order, at the same ceiling, and `StateRel` holds afterwards with `rho`
 re-pointed from each virtual parameter to its capture register. Generic in the number,
 order and liveness of the parameters and in the ceiling. -/
 theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {ceiling : Nat} :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
-      {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+      {rho : Rho language.operands.Ty lang.literal}
       {q q' n' : MemoryRegisters language profile},
       FrameCompat mem rv q.frame base →
-      StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) q q' →
+      StateRel mem rv base rho (EdgeSlot.captures slots) q q' →
       SlotsOK mem q slots →
       rv.metaView.WriteParams ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
         (EdgeSlot.matVals slots) q' n' false ceiling →
       ∃ n, mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) q n false ceiling ∧
-        StateRel mem rv base (EdgeSlot.rhoAfter rho slots) (EdgeSlot.ownAfter ownerOf slots) [] n n' ∧
+        StateRel mem rv base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
         n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction
-  | [], rho, ownerOf, q, q', n', _, hRel, _, hW' => by
+  | [], rho, q, q', n', _, hRel, _, hW' => by
     cases hW'
     exact ⟨q, .nil q, hRel, rfl, rfl, rfl⟩
-  | .mat ty p _ v :: rest, rho, ownerOf, q, q', n', hCompat, hRel, ⟨hMat, hNot, hOK⟩, hW' => by
+  | .mat ty p _ v :: rest, rho, q, q', n', hCompat, hRel, ⟨hMat, hNot, hOK⟩, hW' => by
     obtain ⟨started', stored', hBeg', hWr', hRest'⟩ := WriteParams.cons_inv hW'
     have hBegin : ∃ started, (if q.live.contains p.root then started = q
           else mem.Begins q p.root started ceiling) ∧
-        StateRel mem rv base rho ownerOf (EdgeSlot.captures rest) started started' ∧
+        StateRel mem rv base rho (EdgeSlot.captures rest) started started' ∧
         started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
         started.initialized = q.initialized := by
       have eL := contains_agree (hRel.matLiveAgree p.root hMat)
@@ -888,10 +866,10 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
       writeParams_edge_simulates rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hOK' hRest'
     exact ⟨n, .cons hBeg hWr hWP, hRelN, hFN.trans (hFW.trans hFS), hBN.trans (hBW.trans hBS),
       hIN.trans (hIW.trans hIS)⟩
-  | .virt ty x c v :: rest, rho, ownerOf, q, q', n', hCompat, hRel, ⟨hXCls, hXTy, hPerm, hNot, hOK⟩, hW' => by
+  | .virt ty x c v :: rest, rho, q, q', n', hCompat, hRel, ⟨hXCls, hXTy, hPerm, hNot, hOK⟩, hW' => by
     have hBegin : ∃ started, (if q.live.contains x then started = q
           else mem.Begins q x started ceiling) ∧
-        StateRel mem rv base rho ownerOf (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
+        StateRel mem rv base rho (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
         started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
         started.initialized = q.initialized ∧ x ∈ started.live := by
       by_cases hc : q.live.contains x = true
@@ -931,15 +909,15 @@ def EdgeSlot.capReads (base : Nat) :
 /-- The `transfer` reads of the materialized captures are `RegView`-only: they consume the
 materialized entries of `pending` and return exactly the materialized parameter values. -/
 theorem transfer_reads_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base) :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       (pendL : Pending language.operands.Ty language.operands.Val)
       {q' q'a : MemoryRegisters language profile} {vs : List language.operands.Val},
-      StateRel mem rv base rho ownerOf (pendL ++ EdgeSlot.allCaps slots) q q' →
+      StateRel mem rv base rho (pendL ++ EdgeSlot.allCaps slots) q q' →
       rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a) →
       vs = EdgeSlot.matVals slots ∧
-        StateRel mem rv base rho ownerOf (pendL ++ EdgeSlot.captures slots) q q'a
+        StateRel mem rv base rho (pendL ++ EdgeSlot.captures slots) q q'a
   | [], pendL, q', q'a, vs, hRel, h => by
     simp only [EdgeSlot.capReads, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -963,18 +941,18 @@ theorem transfer_reads_simulates {mem : Memory lang profile} {rv : SpikeRegView 
         exact ⟨by rw [hv, hvt]; rfl, hRel2⟩
   | .virt ty x c v :: rest, pendL, q', q'a, vs, hRel, h => by
     simp only [EdgeSlot.capReads] at h
-    have hRel' : StateRel mem rv base rho ownerOf ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
+    have hRel' : StateRel mem rv base rho ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
       simpa [EdgeSlot.allCaps] using hRel
     obtain ⟨hv, hRel2⟩ := transfer_reads_simulates hCompat rest (pendL ++ [⟨ty, c, v⟩]) hRel' h
     exact ⟨hv, by simpa [EdgeSlot.captures] using hRel2⟩
 
 /-- `StateRel` ignores the `Memory` program point (block and instruction). -/
 theorem StateRel.at_point {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q') (b : BlockId) (i : Nat) :
-    StateRel mem rv base rho ownerOf pending { q with block := b, instruction := i } q' :=
+    (hRel : StateRel mem rv base rho pending q q') (b : BlockId) (i : Nat) :
+    StateRel mem rv base rho pending { q with block := b, instruction := i } q' :=
   { hRel with }
 
 /-- **The `Memory` edge step from the split `transfer`.** At the `transfer` of the split
@@ -984,7 +962,7 @@ block, every source argument has been read into a capture register (`R` with
 (without exhaustion), `Memory` performs its whole `Transfer` along the source edge, and
 `StateRel` holds afterwards with each virtual parameter renamed to its capture register. -/
 theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q qMid q' q'a n' : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
@@ -992,7 +970,7 @@ theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView l
     (hCompat : FrameCompat mem rv q.frame base)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hRel : StateRel mem rv base rho ownerOf (EdgeSlot.allCaps slots) qMid q')
+    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
@@ -1001,16 +979,16 @@ theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView l
     (hW' : rv.metaView.ParamOutcome
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' false) :
     ∃ n, mem.Transfer edge q n false ∧
-      StateRel mem rv base (EdgeSlot.rhoAfter rho slots) (EdgeSlot.ownAfter ownerOf slots) [] n n' ∧
+      StateRel mem rv base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
       n.frame = q.frame ∧ n.block = edge.target ∧ n.instruction = 0 := by
   have hFM := readOperands_frame hRead
   have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
   obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hCompatM slots [] (by simpa using hRel) hRead'
   subst hvs
   let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
-  have hRelA0 : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qMid q'a := by
+  have hRelA0 : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a := by
     simpa using hRelA
-  have hRelT : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qT q'a :=
+  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
     hRelA0.at_point _ _
   have hFT : qT.frame = q.frame := hFM
   have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
@@ -1065,11 +1043,11 @@ theorem freshLayouts_edge {mem : Memory lang profile} {rv : SpikeRegView lang pr
       exact freshLayouts_edge hCompat rest _ _ hOK hAgree'
 
 theorem resident_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     (key : PlaceId) (r : Hybrid.Range) (hk : mem.classAt q.frame key = some .materialized) :
     rv.metaView.resident q' key r = mem.resident q key r := by
   unfold Memory.resident
@@ -1082,7 +1060,7 @@ have no layout (`freshLayouts_edge`); validity transfers through the generic int
 write simulation at the transfer ceiling. -/
 theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q qMid q' q'a n' : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
@@ -1090,7 +1068,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hRel : StateRel mem rv base rho ownerOf (EdgeSlot.allCaps slots) qMid q')
+    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
@@ -1104,9 +1082,9 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
   obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hCompatM slots [] (by simpa using hRel) hRead'
   subst hvs
   let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
-  have hRelA0 : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qMid q'a := by
+  have hRelA0 : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a := by
     simpa using hRelA
-  have hRelT : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qT q'a :=
+  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
     hRelA0.at_point _ _
   have hFT : qT.frame = q.frame := hFM
   have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
@@ -1162,11 +1140,11 @@ reverse direction of `readValue_materialized_simulates`): if `Memory` can read, 
 can read the same value. -/
 theorem readValue_materialized_progress {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterRead : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (mode : ReadMode) (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized)
     {val : language.operands.Val}
@@ -1213,13 +1191,13 @@ initialized (registers are never ended in the SSA view; re-writing requires Copy
 as `Memory` does for an initialized destination): the target is never stuck at a load. -/
 theorem synthetic_load_progress {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {qMid q' afterRead : MemoryRegisters language profile}
     {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
     {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
     (hCompat : FrameCompat mem rv qMid.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending qMid q')
+    (hRel : StateRel mem rv base rho pending qMid q')
     (hMat : mem.classAt qMid.frame src.root = some .materialized)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)

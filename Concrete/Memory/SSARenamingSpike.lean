@@ -921,10 +921,6 @@ initialized `Memory` virtual root to either a literal or a live SSA register. -/
 abbrev Rho (Ty : Type) (Literal : Ty → Type) :=
   PlaceId → Option (Sigma (SSARead Ty Literal))
 
-/-- Per-point linear register owner map: tracks which `Memory` virtual root currently
-owns a non-`Copy` SSA register id. -/
-abbrev OwnerMap := Nat → Option PlaceId
-
 /-- Pending pre-loaded values produced by a synthetic `load` prefix before the matched
 instruction consumes them. -/
 abbrev Pending (Ty Val : Type) :=
@@ -957,12 +953,29 @@ structure FrameCompat (mem : Memory lang profile) (rv : SpikeRegView lang profil
     ((AList.lookup rv.metaView.mutableLocals fn).getD []).contains ⟨base + v⟩ = true
   regClassAboveBase : ∀ p, rv.metaView.classAt fn p = some .virtual → base ≤ p.id
 
+/-- At most one initialized linear virtual root renames to a given register. -/
+def LinearRhoUnique (mem : Memory lang profile) (fn : FnId) (init : List PlaceId)
+    (rho : Rho language.operands.Ty lang.literal) : Prop :=
+  ∀ x z tx tz (vx : SSAValue language.operands.Ty tx) (vz : SSAValue language.operands.Ty tz),
+    mem.classAt fn x = some .virtual → mem.classAt fn z = some .virtual →
+    mem.rootType fn x = some tx → mem.rootType fn z = some tz →
+    language.operands.isCopy tx = false → language.operands.isCopy tz = false →
+    x ∈ init → z ∈ init →
+    rho x = some ⟨tx, .value vx⟩ → rho z = some ⟨tz, .value vz⟩ →
+    vx.id = vz.id → x = z
+
+theorem LinearRhoUnique.mono {mem : Memory lang profile} {fn : FnId} {init init' : List PlaceId}
+    {rho : Rho language.operands.Ty lang.literal} (h : LinearRhoUnique mem fn init rho)
+    (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ∈ init) :
+    LinearRhoUnique mem fn init' rho :=
+  fun x z tx tz vx vz hxC hzC hxT hzT hxL hzL hxI hzI =>
+    h x z tx tz vx vz hxC hzC hxT hzT hxL hzL (hI x hxC hxI) (hI z hzC hzI)
+
 /-- Pointwise state relation between a (post-pre-read) `Memory` state `q` and a `RegView`
-state `q'` under renaming `rho`, linear owner map `ownerOf`, and pending synthetic-load
+state `q'` under renaming `rho` and pending synthetic-load
 registers `pending`. -/
 structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
-    (base : Nat) (rho : Rho language.operands.Ty lang.literal)
-    (ownerOf : OwnerMap) (pending : Pending language.operands.Ty language.operands.Val)
+    (base : Nat) (rho : Rho language.operands.Ty lang.literal) (pending : Pending language.operands.Ty language.operands.Val)
     (q q' : MemoryRegisters language profile) : Prop where
   frameEq : q'.frame = q.frame
   bytesEq : q'.bytes = q.bytes
@@ -1027,18 +1040,13 @@ structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     language.operands.isCopy ty = false →
     ⟨base + v⟩ ∈ q'.initialized →
     (∃ val, ⟨ty, ⟨v⟩, val⟩ ∈ pending) ∨
-    (∃ x, ownerOf v = some x ∧
-      mem.classAt q.frame x = some .virtual ∧
+    (∃ x, mem.classAt q.frame x = some .virtual ∧
       mem.rootType q.frame x = some ty ∧
       x ∈ q.initialized ∧
       rho x = some ⟨ty, .value ⟨v⟩⟩)
-  linearRhoOwner : ∀ x ty v,
-    mem.classAt q.frame x = some .virtual →
-    mem.rootType q.frame x = some ty →
-    language.operands.isCopy ty = false →
-    x ∈ q.initialized →
-    rho x = some ⟨ty, .value v⟩ →
-    ownerOf v.id = some x
+  /-- Linear ownership is unique: at most one initialized linear virtual root renames to a
+  given register. This replaces a separate owner map, which `rho` determines. -/
+  linearRhoUnique : LinearRhoUnique mem q.frame q.initialized rho
 
 /-- Full simulation invariant `R`: relates `Memory` state `q` (which has not yet stepped
 through the current instruction's synthetic-load prefix `preOps`) to `RegView` state `q'`
@@ -1047,45 +1055,42 @@ read state `qMid`. At every instruction checkpoint (`preOps = []`, `pending = []
 `qMid = q` and `R` reduces directly to `StateRel`. -/
 def R (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     (base : Nat) (rho : Rho language.operands.Ty lang.literal)
-    (ownerOf : OwnerMap)
     (preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal)))
     (pending : Pending language.operands.Ty language.operands.Val)
     (q q' : MemoryRegisters language profile) : Prop :=
   ∃ qMid preVals,
     mem.readOperands preOps q = some (preVals, qMid) ∧
     pending.map (fun e => e.2.2) = preVals ∧
-    StateRel mem rv base rho ownerOf pending qMid q'
+    StateRel mem rv base rho pending qMid q'
 
 theorem R.of_checkpoint {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf [] q q') :
-    R mem rv base rho ownerOf [] [] q q' :=
+    (hRel : StateRel mem rv base rho [] q q') :
+    R mem rv base rho [] [] q q' :=
   ⟨q, [], rfl, rfl, hRel⟩
 
 theorem R.to_checkpoint {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hR : R mem rv base rho ownerOf [] [] q q') :
-    StateRel mem rv base rho ownerOf [] q q' := by
+    (hR : R mem rv base rho [] [] q q') :
+    StateRel mem rv base rho [] q q' := by
   obtain ⟨qMid, preVals, hPre, _, hRel⟩ := hR
   simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hPre
   obtain ⟨_, rfl⟩ := hPre
   exact hRel
 
-/-! ### Item 8: the owner map is determined by `rho`
+/-! ### Item 8: ownership is the `rho` alias
 
-`StateRel` forces `ownerOf` to be the inverse of `rho` on initialized linear virtual roots.
-So `rho` is injective there, and any two owner maps that satisfy `StateRel` with the same
-`rho` agree on every initialized linear register that is not a pending load. Ownership
-transfer on a zero-instruction linear move is therefore the `rho` update itself; the
-`OwnerMap` component adds no information. -/
+There is no separate owner map: a linear register is owned by the unique initialized linear
+virtual root that `rho` renames to it (`linearOwned` + `linearRhoUnique`). Ownership transfer
+on a zero-instruction linear move is the `rho` update itself. -/
 
 theorem StateRel.rho_linear_injective {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {x z : PlaceId} {tx tz : language.operands.Ty}
     {vx : SSAValue language.operands.Ty tx} {vz : SSAValue language.operands.Ty tz}
     (hxCls : mem.classAt q.frame x = some .virtual) (hzCls : mem.classAt q.frame z = some .virtual)
@@ -1093,182 +1098,218 @@ theorem StateRel.rho_linear_injective {mem : Memory lang profile} {rv : SpikeReg
     (hxLin : language.operands.isCopy tx = false) (hzLin : language.operands.isCopy tz = false)
     (hxInit : x ∈ q.initialized) (hzInit : z ∈ q.initialized)
     (hxRho : rho x = some ⟨tx, .value vx⟩) (hzRho : rho z = some ⟨tz, .value vz⟩)
-    (hSame : vx.id = vz.id) : x = z := by
-  have h1 := hRel.linearRhoOwner x tx vx hxCls hxTy hxLin hxInit hxRho
-  have h2 := hRel.linearRhoOwner z tz vz hzCls hzTy hzLin hzInit hzRho
-  rw [hSame, h2] at h1
-  exact (Option.some.inj h1).symm
-
-theorem StateRel.ownerOf_determined {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {own1 own2 : OwnerMap}
-    {pending : Pending language.operands.Ty language.operands.Val}
-    {q q' : MemoryRegisters language profile}
-    (h1 : StateRel mem rv base rho own1 pending q q')
-    (h2 : StateRel mem rv base rho own2 pending q q')
-    {v : Nat} {ty : language.operands.Ty}
-    (hTy : rv.metaView.rootType q'.frame ⟨base + v⟩ = some ty)
-    (hLin : language.operands.isCopy ty = false)
-    (hInit : (⟨base + v⟩ : PlaceId) ∈ q'.initialized)
-    (hNotPending : ∀ val, (⟨ty, ⟨v⟩, val⟩ : Sigma fun ty => SSAValue _ ty × _) ∉ pending) :
-    own1 v = own2 v := by
-  rcases h1.linearOwned v ty hTy hLin hInit with ⟨val, hPend⟩ | ⟨x, hOwn, hCls, hXTy, hXInit, hRho⟩
-  · exact absurd hPend (hNotPending val)
-  · rw [hOwn, h2.linearRhoOwner x ty ⟨v⟩ hCls hXTy hLin hXInit hRho]
-
-/-! ## 4. Shape of Readable Inductive `RenamingOf` (Local to Spike) -/
-
-/-- Non-interference condition at a register definition `v` for virtual root `dst`:
-no other root `z ≠ dst` in `rho` may alias `v`, and for linear registers no other root
-`z ≠ dst` may own `v` in `ownerOf`. Prevents both loop lost-copy clobbering and linear
-loop re-entry stalls. -/
-def DefNonInterfering (rho : Rho language.operands.Ty lang.literal) (ownerOf : OwnerMap)
-    (dst : PlaceId) (v : Nat) : Prop :=
-  (∀ z sr, z ≠ dst → rho z = some sr →
-    match sr.2 with
-    | .value reg => reg.id ≠ v
-    | .literal _ => True) ∧
-  (∀ z, ownerOf v = some z → z = dst)
+    (hSame : vx.id = vz.id) : x = z :=
+  hRel.linearRhoUnique x z tx tz vx vz hxCls hzCls hxTy hzTy hxLin hzLin hxInit hzInit
+    hxRho hzRho hSame
 
 def updateRho {Ty : Type} {Literal : Ty → Type}
     (rho : Rho Ty Literal) (x : PlaceId) (val : Option (Sigma (SSARead Ty Literal))) :
     Rho Ty Literal :=
   fun y => if y = x then val else rho y
 
-def updateOwner (ownerOf : OwnerMap) (v : Nat) (x : Option PlaceId) : OwnerMap :=
-  fun w => if w = v then x else ownerOf w
+/-- Updating `rho` at `x` keeps uniqueness when the new value is non-interfering (no other
+root aliases a new register) and initialization outside `x` only shrinks. -/
+theorem LinearRhoUnique.update {mem : Memory lang profile} {fn : FnId} {init init' : List PlaceId}
+    {rho : Rho language.operands.Ty lang.literal} (h : LinearRhoUnique mem fn init rho)
+    {x : PlaceId} {val : Option (Sigma (SSARead language.operands.Ty lang.literal))}
+    (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ≠ x → y ∈ init)
+    (hFresh : ∀ ty (v : SSAValue language.operands.Ty ty), val = some ⟨ty, .value v⟩ →
+      ∀ z tz (r : SSAValue language.operands.Ty tz), z ≠ x →
+        mem.classAt fn z = some .virtual → mem.rootType fn z = some tz →
+        language.operands.isCopy tz = false → z ∈ init' →
+        rho z = some ⟨tz, .value r⟩ → r.id ≠ v.id) :
+    LinearRhoUnique mem fn init' (updateRho rho x val) := by
+  intro y z ty tz vy vz hyC hzC hyT hzT hyL hzL hyI hzI hyR hzR hS
+  by_cases hy : y = x <;> by_cases hz : z = x
+  · exact hy.trans hz.symm
+  · simp only [updateRho, hy, hz, ↓reduceIte] at hyR hzR
+    exact absurd hS (Ne.symm (hFresh ty vy hyR z tz vz hz hzC hzT hzL hzI hzR))
+  · simp only [updateRho, hy, hz, ↓reduceIte] at hyR hzR
+    exact absurd hS (hFresh tz vz hzR y ty vy hy hyC hyT hyL hyI hyR)
+  · simp only [updateRho, hy, hz, ↓reduceIte] at hyR hzR
+    exact h y z ty tz vy vz hyC hzC hyT hzT hyL hzL (hI y hyC hyI hy) (hI z hzC hzI hz) hyR hzR hS
+
+/-! ## 4. Shape of Readable Inductive `RenamingOf` (Local to Spike) -/
+
+/-- Non-interference condition at a register definition `v` for virtual root `dst`:
+no other root `z ≠ dst` in `rho` may alias `v`. Prevents both loop lost-copy clobbering
+and linear loop re-entry stalls (a linear register's owner is its unique `rho` alias). -/
+def DefNonInterfering (rho : Rho language.operands.Ty lang.literal)
+    (dst : PlaceId) (v : Nat) : Prop :=
+  (∀ z sr, z ≠ dst → rho z = some sr →
+    match sr.2 with
+    | .value reg => reg.id ≠ v
+    | .literal _ => True)
+
+theorem LinearRhoUnique.update_literal {mem : Memory lang profile} {fn : FnId}
+    {init init' : List PlaceId} {rho : Rho language.operands.Ty lang.literal}
+    (h : LinearRhoUnique mem fn init rho) {x : PlaceId} {ty : language.operands.Ty}
+    (lit : lang.literal ty)
+    (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ≠ x → y ∈ init) :
+    LinearRhoUnique mem fn init' (updateRho rho x (some ⟨ty, .literal lit⟩)) :=
+  h.update hI fun _ _ hEq => by
+    cases (Sigma.mk.inj (Option.some.inj hEq)).1
+    cases eq_of_heq (Sigma.mk.inj (Option.some.inj hEq)).2
+
+theorem LinearRhoUnique.update_none {mem : Memory lang profile} {fn : FnId}
+    {init init' : List PlaceId} {rho : Rho language.operands.Ty lang.literal}
+    (h : LinearRhoUnique mem fn init rho) {x : PlaceId}
+    (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ≠ x → y ∈ init) :
+    LinearRhoUnique mem fn init' (updateRho rho x none) :=
+  h.update hI fun _ _ hEq => nomatch hEq
+
+/-- A `Copy` root never owns a register, so any update at it keeps uniqueness. -/
+theorem LinearRhoUnique.update_copy {mem : Memory lang profile} {fn : FnId}
+    {init init' : List PlaceId} {rho : Rho language.operands.Ty lang.literal}
+    (h : LinearRhoUnique mem fn init rho) {x : PlaceId} {ty : language.operands.Ty}
+    {val : Option (Sigma (SSARead language.operands.Ty lang.literal))}
+    (hTy : mem.rootType fn x = some ty) (hCopy : language.operands.isCopy ty = true)
+    (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ≠ x → y ∈ init) :
+    LinearRhoUnique mem fn init' (updateRho rho x val) := by
+  intro y z ty' tz vy vz hyC hzC hyT hzT hyL hzL hyI hzI hyR hzR hS
+  have notX : ∀ {w tw}, mem.rootType fn w = some tw → language.operands.isCopy tw = false →
+      w ≠ x := fun hw hl hEq => by
+    subst hEq
+    cases Option.some.inj (hTy.symm.trans hw)
+    rw [hCopy] at hl; cases hl
+  have hy := notX hyT hyL
+  have hz := notX hzT hzL
+  simp only [updateRho, hy, hz, ↓reduceIte] at hyR hzR
+  exact h y z ty' tz vy vz hyC hzC hyT hzT hyL hzL (hI y hyC hyI hy) (hI z hzC hzI hz) hyR hzR hS
+
+/-- A non-interfering definition of `x` as register `v` keeps linear ownership unique. -/
+theorem DefNonInterfering.linearRhoUnique {mem : Memory lang profile} {fn : FnId}
+    {init init' : List PlaceId} {rho : Rho language.operands.Ty lang.literal}
+    {x : PlaceId} {ty : language.operands.Ty} {v : SSAValue language.operands.Ty ty}
+    (hNonInt : DefNonInterfering rho x v.id) (h : LinearRhoUnique mem fn init rho)
+    (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ≠ x → y ∈ init) :
+    LinearRhoUnique mem fn init' (updateRho rho x (some ⟨ty, .value v⟩)) :=
+  h.update hI fun _ _ hEq z _ _ hz _ _ _ _ hr => by
+    obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
+    cases SSARead.value.inj (eq_of_heq hV)
+    exact hNonInt z _ hz hr
 
 /-- Readable inductive relation matching a single `MemoryRead` to an optional synthetic
 `load` plus an `SSARead`. Materialized reads emit `.synthetic (.instOperand ...) (.load mode v p)`
 with exact `ReadMode` and fresh `v`. -/
 inductive ReadRenames (fn : FnId) (blk : BlockId) (instIdx opIdx : Nat)
-    (rho : Rho language.operands.Ty lang.literal) (ownerOf : OwnerMap) :
+    (rho : Rho language.operands.Ty lang.literal) :
     {ty : language.operands.Ty} →
     MemoryRead language.operands.Ty lang.literal ty →
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
     SSARead language.operands.Ty lang.literal ty →
     Rho language.operands.Ty lang.literal →
-    OwnerMap → Prop where
+    Prop where
   | literal {ty : language.operands.Ty} (lit : lang.literal ty) :
-      ReadRenames fn blk instIdx opIdx rho ownerOf (.literal lit) [] (.literal lit) rho ownerOf
+      ReadRenames fn blk instIdx opIdx rho (.literal lit) [] (.literal lit) rho
   | virtualCopy {ty : language.operands.Ty} (x : PlaceId)
       (sr : SSARead language.operands.Ty lang.literal ty) :
       rho x = some ⟨ty, sr⟩ →
-      ReadRenames fn blk instIdx opIdx rho ownerOf
-        (.copy ⟨⟨x, []⟩, .virtual⟩) [] sr rho ownerOf
+      ReadRenames fn blk instIdx opIdx rho
+        (.copy ⟨⟨x, []⟩, .virtual⟩) [] sr rho
   | virtualMove {ty : language.operands.Ty} (x : PlaceId)
       (sr : SSARead language.operands.Ty lang.literal ty) :
       rho x = some ⟨ty, sr⟩ →
-      ReadRenames fn blk instIdx opIdx rho ownerOf
+      ReadRenames fn blk instIdx opIdx rho
         (.move ⟨⟨x, []⟩, .virtual⟩) [] sr
         (updateRho rho x none)
-        (match sr with
-         | .value v => updateOwner ownerOf v.id none
-         | .literal _ => ownerOf)
   | materializedLoad {ty : language.operands.Ty} (mode : ReadMode)
       (p : Place language.operands.Ty ty) (v : SSAValue language.operands.Ty ty) :
       (∀ z sr, rho z = some sr → match sr.2 with | .value r => r.id ≠ v.id | .literal _ => True) →
-      ownerOf v.id = none →
-      ReadRenames fn blk instIdx opIdx rho ownerOf
+      ReadRenames fn blk instIdx opIdx rho
         (mode.toMemoryRead ⟨p, .materialized⟩)
         [.synthetic (.instOperand fn blk instIdx opIdx) (.load mode v p)]
-        (.value v) rho ownerOf
+        (.value v) rho
 
 /-- Left-to-right operand list renaming: enforces that synthetic pre-loads occur in the
 exact operand evaluation order of `Memory.readArgs`. -/
 inductive ArgsRename (fn : FnId) (blk : BlockId) (instIdx : Nat) :
     Nat →
-    Rho language.operands.Ty lang.literal → OwnerMap →
+    Rho language.operands.Ty lang.literal →
     {tys : List language.operands.Ty} →
     Args (MemoryRead language.operands.Ty lang.literal) tys →
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
     Args (SSARead language.operands.Ty lang.literal) tys →
-    Rho language.operands.Ty lang.literal → OwnerMap → Prop where
-  | nil {opIdx : Nat} {rho : Rho language.operands.Ty lang.literal} {own : OwnerMap} :
-      ArgsRename fn blk instIdx opIdx rho own .nil [] .nil rho own
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {opIdx : Nat} {rho : Rho language.operands.Ty lang.literal} :
+      ArgsRename fn blk instIdx opIdx rho .nil [] .nil rho
   | cons {opIdx : Nat} {ty : language.operands.Ty} {tys : List language.operands.Ty}
-      {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal} {own0 own1 own2 : OwnerMap}
+      {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
       {mArg : MemoryRead language.operands.Ty lang.literal ty}
       {mRest : Args (MemoryRead language.operands.Ty lang.literal) tys}
       {lHead lTail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sArg : SSARead language.operands.Ty lang.literal ty}
       {sRest : Args (SSARead language.operands.Ty lang.literal) tys} :
-      ReadRenames fn blk instIdx opIdx rho0 own0 mArg lHead sArg rho1 own1 →
-      ArgsRename fn blk instIdx (opIdx + 1) rho1 own1 mRest lTail sRest rho2 own2 →
-      ArgsRename fn blk instIdx opIdx rho0 own0 (.cons mArg mRest) (lHead ++ lTail) (.cons sArg sRest) rho2 own2
+      ReadRenames fn blk instIdx opIdx rho0 mArg lHead sArg rho1 →
+      ArgsRename fn blk instIdx (opIdx + 1) rho1 mRest lTail sRest rho2 →
+      ArgsRename fn blk instIdx opIdx rho0 (.cons mArg mRest) (lHead ++ lTail) (.cons sArg sRest) rho2
 
 /-- Destination renaming: virtual root → fresh/non-interfering `.reg v`;
 materialized place → `.place p`. -/
-inductive DestRenames (rho : Rho language.operands.Ty lang.literal) (ownerOf : OwnerMap) :
+inductive DestRenames (rho : Rho language.operands.Ty lang.literal) :
     {ty : language.operands.Ty} →
     MemoryPlace language.operands.Ty ty →
     SSADest language.operands.Ty ty →
-    Rho language.operands.Ty lang.literal → OwnerMap → Prop where
+    Rho language.operands.Ty lang.literal → Prop where
   | virtual {ty : language.operands.Ty} (x : PlaceId) (v : SSAValue language.operands.Ty ty) :
-      DefNonInterfering rho ownerOf x v.id →
-      DestRenames rho ownerOf ⟨⟨x, []⟩, .virtual⟩ (.reg v)
+      DefNonInterfering rho x v.id →
+      DestRenames rho ⟨⟨x, []⟩, .virtual⟩ (.reg v)
         (updateRho rho x (some ⟨ty, .value v⟩))
-        (updateOwner ownerOf v.id (some x))
   | materialized {ty : language.operands.Ty} (p : Place language.operands.Ty ty) :
-      DestRenames rho ownerOf ⟨p, .materialized⟩ (.place p) rho ownerOf
+      DestRenames rho ⟨p, .materialized⟩ (.place p) rho
 
 /-- Readable inductive relation for a single `MemoryInst` lowering to `RegOp`s plus
 boundary origins (for 0-instruction virtual renames / virtual lifetime erasures).
 Virtual `bind`/`assign` are zero-instruction renamings (`bindVirtual`/`assignVirtual`, a
 source-only stutter); this is the only form (Item 8, decided: ownership transfer by alias). -/
 inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
-    Rho language.operands.Ty lang.literal → OwnerMap →
+    Rho language.operands.Ty lang.literal →
     LocatedOp (MemoryInst lang) →
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
     List Origin →
-    Rho language.operands.Ty lang.literal → OwnerMap → Prop where
+    Rho language.operands.Ty lang.literal → Prop where
   | bindVirtual {ty : language.operands.Ty}
-      {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+      {rho0 rho1 : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId}
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1 →
-      InstRenames fn blk instIdx rho0 own0
+      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      InstRenames fn blk instIdx rho0
         ⟨orig, .bind ⟨⟨x, []⟩, .virtual⟩ mSrc⟩ loads [orig]
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
-        (match sSrc with
-         | .value v => updateOwner own1 v.id (some x)
-         | .literal _ => own1)
   | bindMaterialized {ty : language.operands.Ty}
-      {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+      {rho0 rho1 : Rho language.operands.Ty lang.literal}
       {orig : Origin} {p : Place language.operands.Ty ty}
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1 →
-      InstRenames fn blk instIdx rho0 own0
+      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      InstRenames fn blk instIdx rho0
         ⟨orig, .bind ⟨p, .materialized⟩ mSrc⟩
-        (loads ++ [.located orig (.assign p sSrc)]) [] rho1 own1
+        (loads ++ [.located orig (.assign p sSrc)]) [] rho1
   | assignVirtual {ty : language.operands.Ty}
-      {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+      {rho0 rho1 : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId}
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1 →
-      InstRenames fn blk instIdx rho0 own0
+      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      InstRenames fn blk instIdx rho0
         ⟨orig, .assign ⟨⟨x, []⟩, .virtual⟩ mSrc⟩ loads [orig]
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
-        (match sSrc with
-         | .value v => updateOwner own1 v.id (some x)
-         | .literal _ => own1)
   | assignMaterialized {ty : language.operands.Ty}
-      {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+      {rho0 rho1 : Rho language.operands.Ty lang.literal}
       {orig : Origin} {p : Place language.operands.Ty ty}
       {mSrc : MemoryRead language.operands.Ty lang.literal ty}
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
-      ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1 →
-      InstRenames fn blk instIdx rho0 own0
+      ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1 →
+      InstRenames fn blk instIdx rho0
         ⟨orig, .assign ⟨p, .materialized⟩ mSrc⟩
-        (loads ++ [.located orig (.assign p sSrc)]) [] rho1 own1
+        (loads ++ [.located orig (.assign p sSrc)]) [] rho1
   | op {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
-      {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal} {own0 own1 own2 : OwnerMap}
+      {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
       {orig : Origin} {mDst : MemoryPlace language.operands.Ty ty}
       {fop : lang.operation opcode types ty}
       {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
@@ -1277,77 +1318,75 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
       {sDst : SSADest language.operands.Ty ty} :
-      ArgsRename fn blk instIdx 0 rho0 own0 mArgs loads sArgs rho1 own1 →
-      DestRenames rho1 own1 mDst sDst rho2 own2 →
-      InstRenames fn blk instIdx rho0 own0
+      ArgsRename fn blk instIdx 0 rho0 mArgs loads sArgs rho1 →
+      DestRenames rho1 mDst sDst rho2 →
+      InstRenames fn blk instIdx rho0
         ⟨orig, .op mDst fop mArgs checks (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)⟩
-        (loads ++ [.located orig (.op sDst fop sArgs checks mAddrs)]) [] rho2 own2
-  | beginVirtual {rho : Rho language.operands.Ty lang.literal} {own : OwnerMap}
+        (loads ++ [.located orig (.op sDst fop sArgs checks mAddrs)]) [] rho2
+  | beginVirtual {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho own ⟨orig, .beginLifetime x⟩ [] [orig] rho own
-  | beginMaterialized {rho : Rho language.operands.Ty lang.literal} {own : OwnerMap}
+      InstRenames fn blk instIdx rho ⟨orig, .beginLifetime x⟩ [] [orig] rho
+  | beginMaterialized {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho own ⟨orig, .beginLifetime x⟩
-        [.located orig (.beginLifetime x)] [] rho own
-  | endVirtual {rho : Rho language.operands.Ty lang.literal} {own : OwnerMap}
+      InstRenames fn blk instIdx rho ⟨orig, .beginLifetime x⟩
+        [.located orig (.beginLifetime x)] [] rho
+  | endVirtual {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho own ⟨orig, .endLifetime x⟩ [] [orig]
-        (updateRho rho x none) own
-  | endMaterialized {rho : Rho language.operands.Ty lang.literal} {own : OwnerMap}
+      InstRenames fn blk instIdx rho ⟨orig, .endLifetime x⟩ [] [orig]
+        (updateRho rho x none)
+  | endMaterialized {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho own ⟨orig, .endLifetime x⟩
-        [.located orig (.endLifetime x)] [] rho own
+      InstRenames fn blk instIdx rho ⟨orig, .endLifetime x⟩
+        [.located orig (.endLifetime x)] [] rho
 
 /-- Sequence of instruction renamings along a basic block. -/
 inductive InstsRename (fn : FnId) (blk : BlockId) :
-    Nat → Rho language.operands.Ty lang.literal → OwnerMap →
+    Nat → Rho language.operands.Ty lang.literal →
     List (LocatedOp (MemoryInst lang)) →
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
     List Origin →
-    Rho language.operands.Ty lang.literal → OwnerMap → Prop where
-  | nil {idx : Nat} {rho : Rho language.operands.Ty lang.literal} {own : OwnerMap} :
-      InstsRename fn blk idx rho own [] [] [] rho own
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {idx : Nat} {rho : Rho language.operands.Ty lang.literal} :
+      InstsRename fn blk idx rho [] [] [] rho
   | cons {idx : Nat} {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
-      {own0 own1 own2 : OwnerMap}
       {op : LocatedOp (MemoryInst lang)} {rest : List (LocatedOp (MemoryInst lang))}
       {ops1 ops2 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {b1 b2 : List Origin} :
-      InstRenames fn blk idx rho0 own0 op ops1 b1 rho1 own1 →
-      InstsRename fn blk (idx + 1) rho1 own1 rest ops2 b2 rho2 own2 →
-      InstsRename fn blk idx rho0 own0 (op :: rest) (ops1 ++ ops2) (b1 ++ b2) rho2 own2
+      InstRenames fn blk idx rho0 op ops1 b1 rho1 →
+      InstsRename fn blk (idx + 1) rho1 rest ops2 b2 rho2 →
+      InstsRename fn blk idx rho0 (op :: rest) (ops1 ++ ops2) (b1 ++ b2) rho2
 
 /-- Finite per-function renaming witness audited by `RenamingOf` (and checked by
 `checkRenaming` in Phase 3). -/
 structure RenamingWitness (Ty : Type) (Literal : Ty → Type) where
   blockMap : BlockId → Option BlockId
   entryRho : BlockId → Rho Ty Literal
-  entryOwner : BlockId → OwnerMap
 
 /-- Shape of the function-level declarative `RenamingOf` relation: each source block maps
-to a target block whose body satisfies `InstsRename` from the witness's entry `(rho, ownerOf)`
+to a target block whose body satisfies `InstsRename` from the witness's entry `rho`
 (split-edge transfer blocks and terminator matching extend this directly in Phase 3). -/
 structure RenamingOf (fn : FnId) (mGraph : MemoryGraph lang)
     (sBlocks : AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin))
     (w : RenamingWitness language.operands.Ty lang.literal) : Prop where
   entryMapped : w.blockMap mGraph.entry ≠ none
   blocksRename : ∀ mBlk ∈ mGraph.blocks.toList,
-    ∃ sBlkId sBody sBoundary rhoEnd ownEnd,
+    ∃ sBlkId sBody sBoundary rhoEnd,
       w.blockMap mBlk.id = some sBlkId ∧
       AList.lookup sBlocks sBlkId = some (sBody, sBoundary) ∧
-      InstsRename fn mBlk.id 0 (w.entryRho mBlk.id) (w.entryOwner mBlk.id)
-        mBlk.body sBody sBoundary rhoEnd ownEnd
+      InstsRename fn mBlk.id 0 (w.entryRho mBlk.id)
+        mBlk.body sBody sBoundary rhoEnd
 
 /-! ## 5. Shared Step-Preservation Helpers & Fully Proved Step Cases -/
 
 /-- Convenience helper: `StateRel` is invariant under changing `block`/`instruction` (which
 are tracked externally by the CFG correspondence, not inside `StateRel`). -/
 theorem StateRel.with_pc {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     (b₁ : BlockId) (pc₁ : Nat) (b₂ : BlockId) (pc₂ : Nat) :
-    StateRel mem rv base rho ownerOf pending
+    StateRel mem rv base rho pending
       { q with block := b₁, instruction := pc₁ }
       { q' with block := b₂, instruction := pc₂ } :=
   { frameEq := hRel.frameEq
@@ -1379,31 +1418,31 @@ theorem StateRel.with_pc {mem : Memory lang profile} {rv : SpikeRegView lang pro
     pendingNodup := hRel.pendingNodup
     pendingDisjointRho := hRel.pendingDisjointRho
     linearOwned := hRel.linearOwned
-    linearRhoOwner := hRel.linearRhoOwner }
+    linearRhoUnique := hRel.linearRhoUnique }
 
 theorem StateRel.advance_both {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q') :
-    StateRel mem rv base rho ownerOf pending q.advance q'.advance :=
+    (hRel : StateRel mem rv base rho pending q q') :
+    StateRel mem rv base rho pending q.advance q'.advance :=
   hRel.with_pc q.block (q.instruction + 1) q'.block (q'.instruction + 1)
 
 theorem StateRel.advance_mem {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q') :
-    StateRel mem rv base rho ownerOf pending q.advance q' :=
+    (hRel : StateRel mem rv base rho pending q q') :
+    StateRel mem rv base rho pending q.advance q' :=
   hRel.with_pc q.block (q.instruction + 1) q'.block q'.instruction
 
 theorem StateRel.append_effects {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     (eff : List language.operands.Event) :
-    StateRel mem rv base rho ownerOf pending
+    StateRel mem rv base rho pending
       { q with effects := q.effects ++ eff }
       { q' with effects := q'.effects ++ eff } :=
   { frameEq := hRel.frameEq
@@ -1435,7 +1474,7 @@ theorem StateRel.append_effects {mem : Memory lang profile} {rv : SpikeRegView l
     pendingNodup := hRel.pendingNodup
     pendingDisjointRho := hRel.pendingDisjointRho
     linearOwned := hRel.linearOwned
-    linearRhoOwner := hRel.linearRhoOwner }
+    linearRhoUnique := hRel.linearRhoUnique }
 
 /-- Extract the materialized `MemoryRead` sequence corresponding to a synthetic `.load`
 prefix emitted by `ReadRenames` / `ArgsRename`. -/
@@ -1628,11 +1667,11 @@ theorem initializedAt_false_of_not_mem {state : MemoryRegisters language profile
   rfl
 
 theorem validPlace_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) :
     rv.metaView.validPlace q' ⟨p, .materialized⟩ = mem.validPlace q ⟨p, .materialized⟩ := by
@@ -1642,11 +1681,11 @@ theorem validPlace_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang
   rw [hRel.frameEq, hCompat.matClass p.root hMat, hCompat.matRootType p.root hMat, hMat]
 
 theorem loadValue_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) :
     rv.metaView.loadValue q' ⟨p, .materialized⟩ = mem.loadValue q ⟨p, .materialized⟩ := by
@@ -1673,11 +1712,11 @@ theorem loadValue_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang 
     hRel.bytesEq]
 
 theorem ownerView_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     (root : PlaceId) (ty : language.operands.Ty) (status : Own.Status)
     (hMat : mem.classAt q.frame root = some .materialized) :
     rv.metaView.ownerView q' root ty status = mem.ownerView q root ty status := by
@@ -1690,18 +1729,18 @@ projections): if `rv` reads a materialized place from `q'`, then `mem` performs 
 same read from `q` and preserves `StateRel`. -/
 theorem readValue_materialized_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterRead' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty} (mode : ReadMode) (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized)
     {val : language.operands.Val}
     (hRead' : rv.metaView.readValue q' (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead')) :
     ∃ afterRead,
       mem.readValue q (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead) ∧
-      StateRel mem rv base rho ownerOf pending afterRead afterRead' := by
+      StateRel mem rv base rho pending afterRead afterRead' := by
   cases mode with
   | copy =>
     simp only [ReadMode.toMemoryRead, Memory.readValue] at hRead' ⊢
@@ -1807,12 +1846,11 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
               have hRegNe : (⟨base + w⟩ : PlaceId) ≠ p.root :=
                 hPNeReg ⟨base + w⟩ (hRel.frameEq ▸ (hCompat.regVirtual w wTy (hRel.frameEq ▸ hwTy)).1)
               have hwInit0 := (List.mem_erase_of_ne hRegNe).mp hwInit
-              rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with hPend | ⟨x, hOwnX, hXCls, hXTy, hXInit, hXRho⟩
+              rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with hPend | ⟨x, hXCls, hXTy, hXInit, hXRho⟩
               · exact Or.inl hPend
-              · exact Or.inr ⟨x, hOwnX, hXCls, hXTy, (List.mem_erase_of_ne (hPNeVirt x hXCls)).mpr hXInit, hXRho⟩
-            linearRhoOwner := fun x xTy reg hXCls hXTy hXLin hXInit hXRho =>
-              hRel.linearRhoOwner x xTy reg hXCls hXTy hXLin
-                ((List.mem_erase_of_ne (hPNeVirt x hXCls)).mp hXInit) hXRho }
+              · exact Or.inr ⟨x, hXCls, hXTy, (List.mem_erase_of_ne (hPNeVirt x hXCls)).mpr hXInit, hXRho⟩
+            linearRhoUnique := hRel.linearRhoUnique.mono fun y hyC hyI =>
+              (List.mem_erase_of_ne (hPNeVirt y hyC)).mp hyI }
         · simp only [hPath, Bool.not_false, ↓reduceIte, pure, Option.some.injEq, Prod.mk.injEq] at hRead' ⊢
           obtain ⟨rfl, rfl⟩ := hRead'
           refine ⟨_, ⟨rfl, rfl⟩, ?_⟩
@@ -1856,7 +1894,7 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             pendingNodup := hRel.pendingNodup
             pendingDisjointRho := hRel.pendingDisjointRho
             linearOwned := hRel.linearOwned
-            linearRhoOwner := hRel.linearRhoOwner }
+            linearRhoUnique := hRel.linearRhoUnique }
 
 theorem begins_virtual_reg {memory : Memory lang profile}
     {state started : MemoryRegisters language profile}
@@ -1968,19 +2006,19 @@ theorem paramOutcome_single_virtual_reg {rv : SpikeRegView lang profile}
 projected fields, fresh AND loop re-entry)**:
 Executing `.synthetic site (.load mode dst src)` in `RegView` stutters `Memory` at `q`,
 advances the pre-read witness `(preOps, pending)` by `src`, preserves the full `R`
-invariant (`StateRel`, `NoVirtualAddressIds`, `OwnIdsBounded`, `linearOwned`/`ownerOf`),
+invariant (`StateRel`, `NoVirtualAddressIds`, `OwnIdsBounded`, `linearOwned`/`linearRhoUnique`),
 emits zero effects, advances `q'.instruction` by 1 (strictly reducing stutter rank), and
 cannot trap. -/
 theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' q'' : MemoryRegisters language profile}
     {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
     {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hR : R mem rv base rho ownerOf preOps pending q q')
+    (hR : R mem rv base rho preOps pending q q')
     (hMat : mem.classAt q.frame src.root = some .materialized)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
     (hDstFreshRho : ∀ x sr, rho x = some sr →
@@ -1988,7 +2026,7 @@ theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
     (hDstFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id)
     (hStep : rv.opStep q' q'' (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false) :
     ∃ val,
-      R mem rv base rho ownerOf
+      R mem rv base rho
         (preOps ++ [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩])
         (pending ++ [⟨ty, dst, val⟩])
         q q'' ∧
@@ -2156,7 +2194,7 @@ theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
             rcases hRelAfter.linearOwned w wTy hwTy hwLin hwInit0 with ⟨v0, hv0⟩ | hOwn
             · exact Or.inl ⟨v0, List.mem_append_left _ hv0⟩
             · exact Or.inr hOwn
-        linearRhoOwner := hRelAfter.linearRhoOwner }
+        linearRhoUnique := hRelAfter.linearRhoUnique }
   · subst hStoredEq; exact hEffAfter'
   · subst hStoredEq; simp [MemoryRegisters.advance, hInstAfter']
 
@@ -2280,23 +2318,23 @@ theorem unaddressed_own_reinitialize_some {memory : Memory lang profile}
 virtual `.copy`, and virtual `.move` reads, even while synthetic pre-loads sit in `pending`). -/
 theorem readValue_virtual_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterRead' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (hRel : StateRel mem rv base rho pending q q')
     {ty : language.operands.Ty}
     {mRead : MemoryRead language.operands.Ty lang.literal ty}
     {sRead : SSARead language.operands.Ty lang.literal ty}
-    {rho1 : Rho language.operands.Ty lang.literal} {own1 : OwnerMap}
+    {rho1 : Rho language.operands.Ty lang.literal}
     {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
-    (hRen : ReadRenames fn blk instIdx opIdx rho ownerOf mRead [] sRead rho1 own1)
+    (hRen : ReadRenames fn blk instIdx opIdx rho mRead [] sRead rho1)
     (hReady : VirtualReadReady mem q mRead)
     {val : language.operands.Val}
     (hRead' : rv.metaView.readValue q' (BIR.registerRead base sRead) = some (val, afterRead')) :
     ∃ afterRead,
       mem.readValue q mRead = some (val, afterRead) ∧
-      StateRel mem rv base rho1 own1 pending afterRead afterRead' ∧
+      StateRel mem rv base rho1 pending afterRead afterRead' ∧
       afterRead.frame = q.frame ∧ afterRead.effects = q.effects ∧
       afterRead'.frame = q'.frame ∧ afterRead'.effects = q'.effects ∧
       afterRead'.instruction = q'.instruction ∧
@@ -2425,20 +2463,17 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             · simp only [updateRho, hEq, ↓reduceIte] at hZ
               exact hRel.pendingDisjointRho e he z sr hZ
           linearOwned := fun w wTy hwTy hwLin hwInit => by
-            rcases hRel.linearOwned w wTy hwTy hwLin hwInit with hPend | ⟨y, hOwnY, hYCls, hYTy, hYInit, hYRho⟩
+            rcases hRel.linearOwned w wTy hwTy hwLin hwInit with hPend | ⟨y, hYCls, hYTy, hYInit, hYRho⟩
             · exact Or.inl hPend
             · have hNe : y ≠ x := by
                 intro hEq; subst hEq
                 have hInj := Option.some.inj (hRho.symm.trans hYRho)
                 cases Sigma.mk.inj hInj |>.1
                 cases eq_of_heq (Sigma.mk.inj hInj).2
-              exact Or.inr ⟨y, hOwnY, hYCls, hYTy, (List.mem_erase_of_ne hNe).mpr hYInit,
+              exact Or.inr ⟨y, hYCls, hYTy, (List.mem_erase_of_ne hNe).mpr hYInit,
                 by simp [updateRho, hNe, hYRho]⟩
-          linearRhoOwner := fun y yTy reg hYCls hYTy hYLin hYInit hYRho => by
-            have hNe : y ≠ x := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hYInit)
-            simp only [updateRho, hNe, ↓reduceIte] at hYRho
-            exact hRel.linearRhoOwner y yTy reg hYCls hYTy hYLin
-              ((List.mem_erase_of_ne hNe).mp hYInit) hYRho }
+          linearRhoUnique := hRel.linearRhoUnique.update_none
+            fun _ _ hyI hNe => (List.mem_erase_of_ne hNe).mp hyI }
     | value v =>
       obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
       let r : PlaceId := ⟨base + v.id⟩
@@ -2504,8 +2539,6 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             rw [hEq] at hLt
             dsimp only [r] at hLt
             omega
-          have hOwnVIsX : ownerOf v.id = some x :=
-            hRel.linearRhoOwner x ty v hXCls hXTy hLin hXInit hRho
           subst hAfter'
           refine ⟨_, hReadMem, ?_, rfl, rfl, rfl, rfl, rfl, fun _ => Iff.rfl⟩
           refine {
@@ -2548,9 +2581,8 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
                   intro hEq
                   have hTyEq : yTy = ty := Option.some.inj ((hEq ▸ h1).symm.trans hRTy)
                   subst hTyEq
-                  have hOwnY : ownerOf v.id = some y :=
-                    hEq ▸ hRel.linearRhoOwner y yTy reg hy hTy hLin hyInit0 hRhoY
-                  exact hYNeX (Option.some.inj (hOwnY.symm.trans hOwnVIsX))
+                  exact hYNeX (hRel.rho_linear_injective hy hXCls hTy hXTy hLin hLin hyInit0 hXInit
+                    hRhoY hRho hEq)
                 have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
                   intro hEq; exact hRegNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
                 refine ⟨h1, h2, (List.mem_erase_of_ne hPlaceNe).mpr h3, ?_⟩
@@ -2577,7 +2609,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
               have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
                 intro hEq; exact hWNeV (Nat.add_left_cancel (PlaceId.mk.inj hEq))
               have hwInit0 := (List.mem_erase_of_ne hPlaceNe).mp hwInit
-              rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with hPend | ⟨y, hOwnY, hYCls, hYTy, hYInit, hYRho⟩
+              rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with hPend | ⟨y, hYCls, hYTy, hYInit, hYRho⟩
               · exact Or.inl hPend
               · have hYNeX : y ≠ x := by
                   intro hEq; subst hEq
@@ -2585,17 +2617,10 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
                   cases Sigma.mk.inj hInj |>.1
                   have hVeq := SSAValue.mk.inj (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hInj).2))
                   exact hWNeV hVeq.symm
-                exact Or.inr ⟨y, by simp [updateOwner, hWNeV, hOwnY], hYCls, hYTy,
+                exact Or.inr ⟨y, hYCls, hYTy,
                   (List.mem_erase_of_ne hYNeX).mpr hYInit, by simp [updateRho, hYNeX, hYRho]⟩
-            linearRhoOwner := fun y yTy reg hYCls hYTy hYLin hYInit hYRho => by
-              have hYNeX : y ≠ x := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hYInit)
-              simp only [updateRho, hYNeX, ↓reduceIte] at hYRho
-              have hOwnY := hRel.linearRhoOwner y yTy reg hYCls hYTy hYLin
-                ((List.mem_erase_of_ne hYNeX).mp hYInit) hYRho
-              have hRegNe : reg.id ≠ v.id := by
-                intro hEq
-                exact hYNeX (Option.some.inj (hOwnY.symm.trans (hEq ▸ hOwnVIsX)))
-              simp [updateOwner, hRegNe, hOwnY] }
+            linearRhoUnique := hRel.linearRhoUnique.update_none
+              fun _ _ hyI hNe => (List.mem_erase_of_ne hNe).mp hyI }
 
 /-- Consume a pending pre-loaded register `⟨ty, v, val⟩` from anywhere in
 `pending = pendL ++ ⟨ty, v, val⟩ :: pendR`, preserving `StateRel` with `pendL ++ pendR`
@@ -2603,16 +2628,16 @@ and returning the exact pre-loaded value `val`. Covers both `Copy` (`.copy`) and
 (`.move`, erasing `⟨base + v.id⟩` from `q'.initialized`) registers. -/
 theorem readValue_pending_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {pendL pendR : Pending language.operands.Ty language.operands.Val}
     {q q' afterRead' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {v : SSAValue language.operands.Ty ty}
     {val val' : language.operands.Val}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf (pendL ++ ⟨ty, v, val⟩ :: pendR) q q')
+    (hRel : StateRel mem rv base rho (pendL ++ ⟨ty, v, val⟩ :: pendR) q q')
     (hRead' : rv.metaView.readValue q' (BIR.registerRead base (.value v)) = some (val', afterRead')) :
     val' = val ∧
-    StateRel mem rv base rho ownerOf (pendL ++ pendR) q afterRead' ∧
+    StateRel mem rv base rho (pendL ++ pendR) q afterRead' ∧
     afterRead'.frame = q'.frame ∧ afterRead'.effects = q'.effects ∧
     afterRead'.instruction = q'.instruction := by
   have hInPend : (⟨ty, v, val⟩ : Sigma fun t => SSAValue _ t × _) ∈ pendL ++ ⟨ty, v, val⟩ :: pendR :=
@@ -2693,7 +2718,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
               rw [hCopy] at hwLin; cases hwLin
             · exact Or.inl ⟨v0, List.mem_append_right _ hTail⟩
         · exact Or.inr hOwn
-      linearRhoOwner := hRel.linearRhoOwner }
+      linearRhoUnique := hRel.linearRhoUnique }
   | false =>
     have hNoAddrR : AList.lookup q'.addressIds r = none := hRel.noVirtAddrReg r hRVirt
     have hLoadR := virtual_loadValue_eq (memory := rv.metaView) hRVirt hRTy hRLive hRInit
@@ -2809,7 +2834,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
                 exact absurd hIdEq hWNeV
               · exact Or.inl ⟨v0, List.mem_append_right _ hTail⟩
           · exact Or.inr hOwn
-        linearRhoOwner := hRel.linearRhoOwner }
+        linearRhoUnique := hRel.linearRhoUnique }
 
 /-! ### Exact Commutation of Materialized and Virtual `Memory.readValue` -/
 
@@ -2823,10 +2848,10 @@ structure MemMicroInv (mem : Memory lang profile) (q : MemoryRegisters language 
   noVirtZero : ∀ root val, (root, val) ∈ q.zeroValues → mem.classAt q.frame root ≠ some .virtual
 
 theorem StateRel.memMicroInv {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf pending q q') :
+    (hRel : StateRel mem rv base rho pending q q') :
     MemMicroInv mem q :=
   ⟨hRel.initNodupMem, hRel.ownBounded, hRel.noVirtAddrMem, hRel.noVirtMovedMem, hRel.noVirtZeroMem⟩
 
@@ -3244,10 +3269,10 @@ both `Copy` and linear destinations, and both fresh `r ∉ q'.live` and loop re-
 `r ∈ q'.live`). -/
 theorem write_virtual_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {q q' stored' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf [] q q')
+    (hRel : StateRel mem rv base rho [] q q')
     {ty : language.operands.Ty} {x : PlaceId} {v : SSAValue language.operands.Ty ty}
     {val : language.operands.Val}
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -3257,13 +3282,12 @@ theorem write_virtual_simulates {mem : Memory lang profile}
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
-    (hNonInt : DefNonInterfering rho ownerOf x v.id)
+    (hNonInt : DefNonInterfering rho x v.id)
     (hParam : rv.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' stored' false) :
     ∃ stored,
       mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ∧
       StateRel mem rv base
         (updateRho rho x (some ⟨ty, .value v⟩))
-        (updateOwner ownerOf v.id (some x))
         [] stored stored' ∧
       stored.effects = q.effects ∧ stored'.effects = q'.effects := by
   letI := language.typeDecidableEq
@@ -3456,7 +3480,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
           exact hMatchY
         | value reg =>
           obtain ⟨h1, h2, h3, h4⟩ := hMatchY
-          have hRegNe : reg.id ≠ v.id := hNonInt.1 y ⟨yTy, .value reg⟩ hYX hRhoY
+          have hRegNe : reg.id ≠ v.id := hNonInt y ⟨yTy, .value reg⟩ hYX hRhoY
           have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
             intro hEq; exact hRegNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
           refine ⟨h1, ?_, ?_, ?_⟩
@@ -3480,7 +3504,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
       · subst hWV
         have hTyEq : ty = wTy := Option.some.inj (hRTy.symm.trans hwTy)
         subst hTyEq
-        exact Or.inr ⟨x, by simp [updateOwner], hXCls, hXTy, hStoredInitX, by simp [updateRho]⟩
+        exact Or.inr ⟨x, hXCls, hXTy, hStoredInitX, by simp [updateRho]⟩
       · have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
           intro hEq; exact hWV (Nat.add_left_cancel (PlaceId.mk.inj hEq))
         have hwInit0 : ⟨base + w⟩ ∈ q'.initialized := by
@@ -3490,7 +3514,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
           · rcases List.mem_cons.mp hwInit with hEq | hTail
             · exact absurd hEq hPlaceNe
             · exact hTail
-        rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with ⟨_, hp⟩ | ⟨y, hOwnY, hYCls, hYTy, hYInit, hYRho⟩
+        rcases hRel.linearOwned w wTy hwTy hwLin hwInit0 with ⟨_, hp⟩ | ⟨y, hYCls, hYTy, hYInit, hYRho⟩
         · cases hp
         · have hYNeX : y ≠ x := by
             intro hEq; subst hEq
@@ -3503,27 +3527,15 @@ theorem write_virtual_simulates {mem : Memory lang profile}
             split
             · exact hYInit
             · exact List.mem_cons_of_mem _ hYInit
-          exact Or.inr ⟨y, by simp [updateOwner, hWV, hOwnY], hYCls, hYTy, hYStoredInit,
+          exact Or.inr ⟨y, hYCls, hYTy, hYStoredInit,
             by simp [updateRho, hYNeX, hYRho]⟩
-    linearRhoOwner := fun y yTy reg hYCls hYTy hYLin hYInit hYRho => by
-      by_cases hYX : y = x
-      · subst hYX
-        simp only [updateRho, ↓reduceIte, Option.some.injEq] at hYRho
-        have hTyEq : ty = yTy := (Sigma.mk.inj hYRho).1
-        subst hTyEq
-        have hRegEq : reg = v := (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hYRho).2)).symm
-        subst hRegEq
-        simp [updateOwner]
-      · simp only [updateRho, hYX, ↓reduceIte] at hYRho
-        have hyInit0 : y ∈ q.initialized := by
-          dsimp only [stored] at hYInit
-          split at hYInit
-          · exact hYInit
-          · rcases List.mem_cons.mp hYInit with hEq | hTail
-            · exact absurd hEq hYX
-            · exact hTail
-        have hRegNe : reg.id ≠ v.id := hNonInt.1 y ⟨yTy, .value reg⟩ hYX hYRho
-        simp [updateOwner, hRegNe, hRel.linearRhoOwner y yTy reg hYCls hYTy hYLin hyInit0 hYRho] }
+    linearRhoUnique := hNonInt.linearRhoUnique hRel.linearRhoUnique fun y _ hYInit hYX => by
+      dsimp only [stored] at hYInit
+      split at hYInit
+      · exact hYInit
+      · rcases List.mem_cons.mp hYInit with hEq | hTail
+        · exact absurd hEq hYX
+        · exact hTail }
 
 /-! ### Memory-Only Virtual Write Helper and Zero-Instruction `bindVirtual`/`assignVirtual` Stutters -/
 
@@ -3661,12 +3673,12 @@ source-only stutters: `Memory` reads `mSrc` and writes virtual root `x` while `R
 **zero additional steps** (leaving `q'` unchanged!). Covers ALL 4 `ReadRenames` cases:
 - `literal` (`loads = []`, pure source stutter),
 - `virtualCopy` (`loads = []`, pure source stutter),
-- `virtualMove` (`loads = []`, pure source stutter with per-point `ownerOf` transfer — Item 8),
+- `virtualMove` (`loads = []`, pure source stutter; ownership moves with the `rho` alias — Item 8),
 - `materializedLoad` (`loads = [synthetic load]`, drains the single pending load to checkpoint `[]`).
 Takes actual-state `hXWritePerm : x ∈ q.initialized → Copy ∧ mutable` (Item 1). -/
 theorem virtual_zero_write_core {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
     {ty : language.operands.Ty} {x : PlaceId}
@@ -3674,9 +3686,9 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {pending : Pending language.operands.Ty language.operands.Val}
-    (hR : R mem rv base rho0 own0 (extractLoadPreOps loads) pending q q')
+    (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hReadRen : ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1)
+    (hReadRen : ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1)
     (hDef : SourceReadDefined mem q mSrc)
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -3689,9 +3701,6 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
       mem.Writes afterRead (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ∧
       R mem rv base
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
-        (match sSrc with
-         | .value v => updateOwner own1 v.id (some x)
-         | .literal _ => own1)
         [] [] stored.advance q' ∧
       stored.advance.effects = q'.effects := by
   have hXNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ x := by
@@ -3782,7 +3791,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         pendingNodup := List.nodup_nil
         pendingDisjointRho := fun _ h => nomatch h
         linearOwned := fun w wTy hwTy hwLin hwInit => by
-          rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨_, hp⟩ | ⟨z, hOwnZ, hZCls, hZTy, hZInit, hZRho⟩
+          rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨_, hp⟩ | ⟨z, hZCls, hZTy, hZInit, hZRho⟩
           · cases hp
           · have hZNeX : z ≠ x := by
               intro hEq; subst hEq
@@ -3795,22 +3804,14 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               split
               · exact hZInit
               · exact List.mem_cons_of_mem _ hZInit
-            exact Or.inr ⟨z, hOwnZ, hZCls, hZTy, hZStoredInit, by simp [updateRho, hZNeX, hZRho]⟩
-        linearRhoOwner := fun z zTy reg hZCls hZTy hZLin hZInit hZRho => by
-          by_cases hZX : z = x
-          · subst hZX
-            simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZRho
-            cases (Sigma.mk.inj hZRho).1
-            cases eq_of_heq (Sigma.mk.inj hZRho).2
-          · simp only [updateRho, hZX, ↓reduceIte] at hZRho
-            have hzInit0 : z ∈ q.initialized := by
-              dsimp only [stored, MemoryRegisters.advance] at hZInit
-              split at hZInit
-              · exact hZInit
-              · rcases List.mem_cons.mp hZInit with hEq | hTail
-                · exact absurd hEq hZX
-                · exact hTail
-            exact hRel.linearRhoOwner z zTy reg hZCls hZTy hZLin hzInit0 hZRho }
+            exact Or.inr ⟨z, hZCls, hZTy, hZStoredInit, by simp [updateRho, hZNeX, hZRho]⟩
+        linearRhoUnique := hRel.linearRhoUnique.update_literal _ fun z _ hZInit hZX => by
+          dsimp only [stored, MemoryRegisters.advance] at hZInit
+          split at hZInit
+          · exact hZInit
+          · rcases List.mem_cons.mp hZInit with hEq | hTail
+            · exact absurd hEq hZX
+            · exact hTail }
   | virtualCopy y _ hRhoY =>
     cases pending with
     | cons _ _ => cases hPendMatch
@@ -3909,7 +3910,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         pendingNodup := List.nodup_nil
         pendingDisjointRho := fun _ h => nomatch h
         linearOwned := fun w wTy hwTy hwLin hwInit => by
-          rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨_, hp⟩ | ⟨z, hOwnZ, hZCls, hZTy, hZInit, hZRho⟩
+          rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨_, hp⟩ | ⟨z, hZCls, hZTy, hZInit, hZRho⟩
           · cases hp
           · have hZNeX : z ≠ x := by
               intro hEq; subst hEq
@@ -3921,44 +3922,14 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               split
               · exact hZInit
               · exact List.mem_cons_of_mem _ hZInit
-            refine Or.inr ⟨z, ?_, hZCls, hZTy, hZStoredInit, by simp [updateRho, hZNeX, hZRho]⟩
-            cases sSrc with
-            | literal _ => exact hOwnZ
-            | value v =>
-              have hWNeV : w ≠ v.id := by
-                intro hEq; subst hEq
-                have hTyEq : ty = wTy := Option.some.inj (hMatchY.1.symm.trans hwTy)
-                subst hTyEq
-                rw [hCopy] at hwLin; cases hwLin
-              simp [updateOwner, hWNeV, hOwnZ]
-        linearRhoOwner := fun z zTy reg hZCls hZTy hZLin hZInit hZRho => by
-          have hZNeX : z ≠ x := by
-            intro hEq; subst hEq
-            have hTyEq : ty = zTy := Option.some.inj (hXTy.symm.trans hZTy)
-            subst hTyEq
-            rw [hCopy] at hZLin; cases hZLin
-          simp only [updateRho, hZNeX, ↓reduceIte] at hZRho
-          have hzInit0 : z ∈ q.initialized := by
-            dsimp only [stored, MemoryRegisters.advance] at hZInit
-            split at hZInit
-            · exact hZInit
-            · rcases List.mem_cons.mp hZInit with hEq | hTail
-              · exact absurd hEq hZNeX
-              · exact hTail
-          have hOwnZ := hRel.linearRhoOwner z zTy reg hZCls hZTy hZLin hzInit0 hZRho
-          cases sSrc with
-          | literal _ => exact hOwnZ
-          | value v =>
-            obtain ⟨srZ, hRhoZ', hMatchZ⟩ := hRel.virtAgree z zTy hZCls hZTy hzInit0
-            have hEqSr : SSARead.value reg = srZ :=
-              eq_of_heq (Sigma.mk.inj (Option.some.inj (hZRho.symm.trans hRhoZ'))).2
-            subst hEqSr
-            have hRegNeV : reg.id ≠ v.id := by
-              intro hEq
-              have hTyEq : zTy = ty := Option.some.inj ((hEq ▸ hMatchZ.1).symm.trans hMatchY.1)
-              subst hTyEq
-              rw [hCopy] at hZLin; cases hZLin
-            simp [updateOwner, hRegNeV, hOwnZ] }
+            exact Or.inr ⟨z, hZCls, hZTy, hZStoredInit, by simp [updateRho, hZNeX, hZRho]⟩
+        linearRhoUnique := hRel.linearRhoUnique.update_copy hXTy hCopy fun z _ hZInit hZX => by
+          dsimp only [stored, MemoryRegisters.advance] at hZInit
+          split at hZInit
+          · exact hZInit
+          · rcases List.mem_cons.mp hZInit with hEq | hTail
+            · exact absurd hEq hZX
+            · exact hTail }
   | virtualMove y _ hRhoY =>
     cases pending with
     | cons _ _ => cases hPendMatch
@@ -4085,7 +4056,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         pendingNodup := List.nodup_nil
         pendingDisjointRho := fun _ h => nomatch h
         linearOwned := fun w wTy hwTy hwLin hwInit => by
-          rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨_, hp⟩ | ⟨z, hOwnZ, hZCls, hZTy, hZInit, hZRho⟩
+          rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨_, hp⟩ | ⟨z, hZCls, hZTy, hZInit, hZRho⟩
           · cases hp
           · cases sSrc with
             | literal l =>
@@ -4099,13 +4070,13 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                 change z ∈ stored.initialized
                 rw [hStoredInitEq]
                 exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne hZNeY).mpr hZInit)
-              exact Or.inr ⟨z, hOwnZ, hZCls, hZTy, hZStored, by simp [updateRho, hZNeX, hZNeY, hZRho]⟩
+              exact Or.inr ⟨z, hZCls, hZTy, hZStored, by simp [updateRho, hZNeX, hZNeY, hZRho]⟩
             | value v =>
               by_cases hWV : w = v.id
               · subst hWV
                 have hTyEq : ty = wTy := Option.some.inj (hMatchY.1.symm.trans hwTy)
                 subst hTyEq
-                exact Or.inr ⟨x, by simp [updateOwner], hXCls, hXTy, hStoredInitX, by simp [updateRho]⟩
+                exact Or.inr ⟨x, hXCls, hXTy, hStoredInitX, by simp [updateRho]⟩
               · have hZNeY : z ≠ y := by
                   intro hEq; subst hEq
                   have hInj := Option.some.inj (hRhoY.symm.trans hZRho)
@@ -4117,44 +4088,30 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                   change z ∈ stored.initialized
                   rw [hStoredInitEq]
                   exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne hZNeY).mpr hZInit)
-                exact Or.inr ⟨z, by simp [updateOwner, hWV, hOwnZ], hZCls, hZTy, hZStored,
+                exact Or.inr ⟨z, hZCls, hZTy, hZStored,
                   by simp [updateRho, hZNeX, hZNeY, hZRho]⟩
-        linearRhoOwner := fun z zTy reg hZCls hZTy hZLin hZInit hZRho => by
-          change z ∈ stored.initialized at hZInit
-          rw [hStoredInitEq] at hZInit
+        linearRhoUnique := by
+          have h1 := hRel.linearRhoUnique.update_none (x := y) (init' := q.initialized.erase y)
+            fun _ _ hI hNe => (List.mem_erase_of_ne hNe).mp hI
+          have hI : ∀ z, mem.classAt q.frame z = some .virtual → z ∈ stored.advance.initialized →
+              z ≠ x → z ∈ q.initialized.erase y := fun z _ hZInit hZX => by
+            change z ∈ stored.initialized at hZInit
+            rw [hStoredInitEq] at hZInit
+            rcases List.mem_cons.mp hZInit with hEq | hTail
+            · exact absurd hEq hZX
+            · exact hTail
           cases sSrc with
-          | literal l =>
-            by_cases hZX : z = x
-            · subst hZX
-              simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZRho
-              cases (Sigma.mk.inj hZRho).1
-              cases eq_of_heq (Sigma.mk.inj hZRho).2
-            · rcases List.mem_cons.mp hZInit with hEq | hTail
-              · exact absurd hEq hZX
-              · have hZNeY : z ≠ y := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hTail)
-                simp only [updateRho, hZX, hZNeY, ↓reduceIte] at hZRho
-                exact hRel.linearRhoOwner z zTy reg hZCls hZTy hZLin
-                  ((List.mem_erase_of_ne hZNeY).mp hTail) hZRho
+          | literal l => exact h1.update_literal l hI
           | value v =>
-            by_cases hZX : z = x
-            · subst hZX
-              simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZRho
-              have hTyEq : ty = zTy := (Sigma.mk.inj hZRho).1
-              subst hTyEq
-              have hRegEq : reg = v := (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hZRho).2)).symm
-              subst hRegEq
-              simp [updateOwner]
-            · rcases List.mem_cons.mp hZInit with hEq | hTail
-              · exact absurd hEq hZX
-              · have hZNeY : z ≠ y := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hTail)
-                simp only [updateRho, hZX, hZNeY, ↓reduceIte] at hZRho
-                have hOwnZ := hRel.linearRhoOwner z zTy reg hZCls hZTy hZLin
-                  ((List.mem_erase_of_ne hZNeY).mp hTail) hZRho
-                have hOwnV := hRel.linearRhoOwner y ty v hYCls hYTy hLin hYInit hRhoY
-                have hRegNeV : reg.id ≠ v.id := fun hEq =>
-                  hZNeY (Option.some.inj (hOwnZ.symm.trans (hEq ▸ hOwnV)))
-                simp [updateOwner, hRegNeV, hOwnZ] }
-  | materializedLoad mode p v hFreshRho hFreshOwn =>
+            refine h1.update hI fun _ _ hEq z tz r hZX hZC hZT hZL hZInit hZRho hRV => ?_
+            obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
+            cases SSARead.value.inj (eq_of_heq hV)
+            have hZ0 := hI z hZC hZInit hZX
+            have hZNeY : z ≠ y := fun hEq => List.Nodup.not_mem_erase hRel.initNodupMem (hEq ▸ hZ0)
+            simp only [updateRho, hZNeY, ↓reduceIte] at hZRho
+            exact hZNeY (hRel.rho_linear_injective hZC hYCls hZT hYTy hZL hLin
+              ((List.mem_erase_of_ne hZNeY).mp hZ0) hYInit hZRho hRhoY hRV) }
+  | materializedLoad mode p v hFreshRho =>
     cases pending with
     | nil => cases hPendMatch
     | cons e pRest =>
@@ -4272,9 +4229,9 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                 · subst hWV
                   have hTyEq : eTy = wTy := Option.some.inj (hVTy.symm.trans hwTy)
                   subst hTyEq
-                  exact Or.inr ⟨x, by simp [updateOwner], hXClsAfter, hXTyAfter, hStoredInitX,
+                  exact Or.inr ⟨x, hXClsAfter, hXTyAfter, hStoredInitX,
                     by simp [updateRho]⟩
-                · rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨v0, hp⟩ | ⟨z, hOwnZ, hZCls, hZTy, hZInit, hZRho⟩
+                · rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨v0, hp⟩ | ⟨z, hZCls, hZTy, hZInit, hZRho⟩
                   · have hEq := List.mem_singleton.mp hp
                     have hTyEq : wTy = eTy := (Sigma.mk.inj hEq).1
                     subst hTyEq
@@ -4291,28 +4248,20 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                       split
                       · exact hZInit
                       · exact List.mem_cons_of_mem _ hZInit
-                    exact Or.inr ⟨z, by simp [updateOwner, hWV, hOwnZ], hZCls, hZTy, hZStoredInit,
+                    exact Or.inr ⟨z, hZCls, hZTy, hZStoredInit,
                       by simp [updateRho, hZNeX, hZRho]⟩
-              linearRhoOwner := fun z zTy reg hZCls hZTy hZLin hZInit hZRho => by
-                by_cases hZX : z = x
-                · subst hZX
-                  simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZRho
-                  have hTyEq : eTy = zTy := (Sigma.mk.inj hZRho).1
-                  subst hTyEq
-                  have hRegEq : reg = eV := (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hZRho).2)).symm
-                  subst hRegEq
-                  simp [updateOwner]
-                · simp only [updateRho, hZX, ↓reduceIte] at hZRho
-                  have hzInit0 : z ∈ afterRead.initialized := by
-                    dsimp only [stored, MemoryRegisters.advance] at hZInit
-                    split at hZInit
-                    · exact hZInit
-                    · rcases List.mem_cons.mp hZInit with hEq | hTail
-                      · exact absurd hEq hZX
-                      · exact hTail
-                  have hRegNe : reg.id ≠ eV.id :=
-                    hRel.pendingDisjointRho ⟨eTy, eV, eVal⟩ List.mem_cons_self z ⟨zTy, .value reg⟩ hZRho
-                  simp [updateOwner, hRegNe, hRel.linearRhoOwner z zTy reg hZCls hZTy hZLin hzInit0 hZRho] }
+              linearRhoUnique := hRel.linearRhoUnique.update
+                (fun z _ hZInit hZX => by
+                  dsimp only [stored, MemoryRegisters.advance] at hZInit
+                  split at hZInit
+                  · exact hZInit
+                  · rcases List.mem_cons.mp hZInit with hEq | hTail
+                    · exact absurd hEq hZX
+                    · exact hTail)
+                (fun _ _ hEq z tz reg _ _ _ _ _ hZRho => by
+                  obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
+                  cases SSARead.value.inj (eq_of_heq hV)
+                  exact hRel.pendingDisjointRho ⟨_, _, eVal⟩ List.mem_cons_self z ⟨tz, .value reg⟩ hZRho) }
 
 /-- **Theorem 2a (Zero-instruction `InstRenames.bindVirtual` source-only stutter)**:
 `Memory` executes `.bind ⟨⟨x, []⟩, .virtual⟩ mSrc` while `RegView` takes **zero additional
@@ -4320,7 +4269,7 @@ instructions** (pure source stutter for `literal`/`virtualCopy`/`virtualMove`, o
 a single pending synthetic `.load` stutter for `materializedLoad`). -/
 theorem bind_virtual_zero_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
     {ty : language.operands.Ty} {x : PlaceId}
@@ -4328,9 +4277,9 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {pending : Pending language.operands.Ty language.operands.Val}
-    (hR : R mem rv base rho0 own0 (extractLoadPreOps loads) pending q q')
+    (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hReadRen : ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1)
+    (hReadRen : ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1)
     (hDef : SourceReadDefined mem q mSrc)
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -4342,9 +4291,6 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
       mem.InstructionStepWith q q₁ false false (.bind ⟨⟨x, []⟩, .virtual⟩ mSrc) false ∧
       R mem rv base
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
-        (match sSrc with
-         | .value v => updateOwner own1 v.id (some x)
-         | .literal _ => own1)
         [] [] q₁ q' ∧
       q₁.effects = q'.effects := by
   obtain ⟨val, afterRead, stored, hReadMem, hWrites, hR', hEff⟩ :=
@@ -4355,7 +4301,7 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
 same as `bind_virtual_zero_simulates` for `.assign ⟨⟨x, []⟩, .virtual⟩ mSrc`. -/
 theorem assign_virtual_zero_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
     {ty : language.operands.Ty} {x : PlaceId}
@@ -4363,9 +4309,9 @@ theorem assign_virtual_zero_simulates {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {pending : Pending language.operands.Ty language.operands.Val}
-    (hR : R mem rv base rho0 own0 (extractLoadPreOps loads) pending q q')
+    (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hReadRen : ReadRenames fn blk instIdx 0 rho0 own0 mSrc loads sSrc rho1 own1)
+    (hReadRen : ReadRenames fn blk instIdx 0 rho0 mSrc loads sSrc rho1)
     (hDef : SourceReadDefined mem q mSrc)
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
@@ -4377,9 +4323,6 @@ theorem assign_virtual_zero_simulates {mem : Memory lang profile}
       mem.InstructionStepWith q q₁ false false (.assign ⟨⟨x, []⟩, .virtual⟩ mSrc) false ∧
       R mem rv base
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
-        (match sSrc with
-         | .value v => updateOwner own1 v.id (some x)
-         | .literal _ => own1)
         [] [] q₁ q' ∧
       q₁.effects = q'.effects := by
   obtain ⟨val, afterRead, stored, hReadMem, hWrites, hR', hEff⟩ :=
@@ -4455,17 +4398,17 @@ theorem loadsWellFormed_isMatRead {mem : Memory lang profile} {rv : SpikeRegView
 stutters at `q`, accumulating `extractLoadPreOps loads` and `pendNew` into `R`. -/
 theorem synthetic_loads_prefix_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {pending : Pending language.operands.Ty language.operands.Val}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {q q' q'' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hR : R mem rv base rho ownerOf preOps pending q q')
+    (hR : R mem rv base rho preOps pending q q')
     (hWF : LoadsWellFormed mem rv q.frame base rho loads (pending.map fun e => e.2.1.id))
     (hExec : ExecSyntheticLoads rv base loads q' q'') :
     ∃ pendNew,
-      R mem rv base rho ownerOf
+      R mem rv base rho
         (preOps ++ extractLoadPreOps loads)
         (pending ++ pendNew)
         q q'' ∧
@@ -4612,7 +4555,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
     {tys : List language.operands.Ty}
-    {rho0 rhoEnd : Rho language.operands.Ty lang.literal} {own0 ownEnd : OwnerMap}
+    {rho0 rhoEnd : Rho language.operands.Ty lang.literal}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
@@ -4622,14 +4565,14 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hInv0 : MemMicroInv mem q)
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
-    (hR : R mem rv base rho0 own0 (extractLoadPreOps loads) pending q q')
+    (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hRen : ArgsRename fn blk instIdx opIdx rho0 own0 mArgs loads sArgs rhoEnd ownEnd)
+    (hRen : ArgsRename fn blk instIdx opIdx rho0 mArgs loads sArgs rhoEnd)
     (hReady : MixedArgsReady mem q mArgs)
     (hRead' : rv.metaView.readArgs (decodeArgs base sArgs) q' = some (values, afterReads')) :
     ∃ afterReads,
       mem.readArgs mArgs q = some (values, afterReads) ∧
-      StateRel mem rv base rhoEnd ownEnd [] afterReads afterReads' ∧
+      StateRel mem rv base rhoEnd [] afterReads afterReads' ∧
       afterReads.frame = q.frame ∧ afterReads'.frame = q'.frame ∧
       (∀ r, r ∈ afterReads.live ↔ r ∈ q.live) := by
   induction hRen generalizing q q' pending values with
@@ -4641,7 +4584,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
       simp only [decodeArgs, Memory.readArgs, Option.some.injEq, Prod.mk.injEq] at hRead' ⊢
       obtain ⟨rfl, rfl⟩ := hRead'
       exact ⟨q, ⟨rfl, rfl⟩, hRel, rfl, rfl, fun _ => Iff.rfl⟩
-  | @cons opIdx ty tys rho0 rho1 rho2 own0 own1 own2 mArg mRest lHead lTail sArg sRest hHead hTail ih =>
+  | @cons opIdx ty tys rho0 rho1 rho2 mArg mRest lHead lTail sArg sRest hHead hTail ih =>
     obtain ⟨pHead, pTail, rfl, hPMHead, hPMTail⟩ := PendingMatchesLoads.split_append hPendMatch
     rw [extractLoadPreOps_append] at hMatLoads hR
     have hMatTail : ∀ op ∈ extractLoadPreOps lTail, IsMatRead mem q.frame op :=
@@ -4671,7 +4614,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
                 (hFMid ▸ hCompat) hRel (.literal lit) trivial hr
             obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
               readOperands_commute_virt (vRead := .literal lit) hInv0 hMatTail trivial hPre hReadMid
-            have hR1 : R mem rv base rho0 own0 (extractLoadPreOps lTail) pTail q1 s1' :=
+            have hR1 : R mem rv base rho0 (extractLoadPreOps lTail) pTail q1 s1' :=
               ⟨qMid', preVals, hPre1, hVals, hRel1⟩
             have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
               simp only [Memory.readValue] at hRead1
@@ -4698,7 +4641,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
               ⟨rfl, rfl, hReadyHead.1⟩
             obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
               readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
-            have hR1 : R mem rv base rho0 own0 (extractLoadPreOps lTail) pTail q1 s1' :=
+            have hR1 : R mem rv base rho0 (extractLoadPreOps lTail) pTail q1 s1' :=
               ⟨qMid', preVals, hPre1, hVals, hRel1⟩
             have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
               obtain rfl := ((Memory.copyRead_iff ..).mp hRead1).2.2.2; exact fun _ => Iff.rfl
@@ -4723,7 +4666,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
               ⟨rfl, rfl, hReadyHead.1⟩
             obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
               readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
-            have hR1 : R mem rv base _ _ (extractLoadPreOps lTail) pTail q1 s1' :=
+            have hR1 : R mem rv base _ (extractLoadPreOps lTail) pTail q1 s1' :=
               ⟨qMid', preVals, hPre1, hVals, hRel1⟩
             have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := fun r => by
               rw [(readValue_initialized_subset hRead1).2.1]
@@ -4732,7 +4675,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
                 hR1 hPMTail (hReady.2 v q1 hRead1) ht
             refine ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
               hFEnd.trans hF1, hFEnd'.trans hF1', fun r => (hLiveEnd r).trans (hLive1 r)⟩
-        | materializedLoad mode pSrc vTmp hFreshRho hFreshOwn =>
+        | materializedLoad mode pSrc vTmp hFreshRho =>
           cases pHead with
           | nil => cases hPMHead
           | cons e pHeadRest =>
@@ -4766,7 +4709,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
                   have hMatHead : IsMatRead mem q.frame ⟨e.1, mode.toMemoryRead ⟨pSrc, .materialized⟩⟩ :=
                     hMatLoads _ (List.mem_append_left _ List.mem_cons_self)
                   obtain ⟨hInv1, hF1, hL1, _⟩ := hInv0.of_mat_read hMatHead hRead1
-                  have hR1 : R mem rv base rho0 own0 (extractLoadPreOps lTail) pTail q1 s1' :=
+                  have hR1 : R mem rv base rho0 (extractLoadPreOps lTail) pTail q1 s1' :=
                     ⟨qEnd, vsTail, hPreTail, hVsTailEq, hRel1⟩
                   obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
                     ih (hF1 ▸ hCompat) hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
@@ -4776,14 +4719,14 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
 
 private theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf [] q q')
+    (hRel : StateRel mem rv base rho [] q q')
     (addrs : List (Sigma (Place language.operands.Ty)))
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized) :
     let mAddrs := addrs.map fun p => (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace _))
-    StateRel mem rv base rho ownerOf []
+    StateRel mem rv base rho []
       (Memory.prepareAddresses q mAddrs) (Memory.prepareAddresses q' mAddrs) ∧
     (Memory.prepareAddresses q mAddrs).frame = q.frame ∧
     (Memory.prepareAddresses q' mAddrs).frame = q'.frame ∧
@@ -4930,15 +4873,15 @@ private theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     pendingNodup := List.nodup_nil
     pendingDisjointRho := fun _ h => nomatch h
     linearOwned := by rw [hFq, hFq', hIq, hIq']; exact hRel.linearOwned
-    linearRhoOwner := by rw [hFq, hIq]; exact hRel.linearRhoOwner },
+    linearRhoUnique := by rw [hFq, hIq]; exact hRel.linearRhoUnique },
     hFq, hFq', (fun r => by rw [hLq]), hIq⟩
 
 private theorem resolveAddress_mat_agree {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf [] q q')
+    (hRel : StateRel mem rv base rho [] q q')
     (p : Sigma (Place language.operands.Ty))
     (hMat : mem.classAt q.frame p.2.root = some .materialized) :
     rv.metaView.resolveAddress q' false ⟨p.1, ⟨p.2, .materialized⟩⟩ =
@@ -4967,10 +4910,10 @@ private theorem resolveAddress_mat_agree {mem : Memory lang profile}
 
 private theorem mapM_resolveAddress_agree {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho ownerOf [] q q')
+    (hRel : StateRel mem rv base rho [] q q')
     (addrs : List (Sigma (Place language.operands.Ty)))
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized) :
     (addrs.map fun p => (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace _))).mapM
@@ -4986,9 +4929,9 @@ private theorem mapM_resolveAddress_agree {mem : Memory lang profile}
 
 private theorem operationStore_eq_of_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf [] q q') :
+    (hRel : StateRel mem rv base rho [] q q') :
     Memory.operationStore q' false = Memory.operationStore q false := by
   unfold Memory.operationStore
   have hCallers :
@@ -5038,12 +4981,12 @@ private theorem operationStore_eq_of_stateRel {mem : Memory lang profile}
 
 private theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho ownerOf [] q q')
+    (hRel : StateRel mem rv base rho [] q q')
     (changed : OperationStore language.operands.Val)
     (hOwnChanged : Own.OwnIdsBounded changed.ownership) :
-    StateRel mem rv base rho ownerOf []
+    StateRel mem rv base rho []
       (Memory.applyOperation q false changed) (Memory.applyOperation q' false changed) := by
   have hZeroUpd : (Memory.applyOperation q' false changed).zeroValues =
       (Memory.applyOperation q false changed).zeroValues := by
@@ -5129,7 +5072,7 @@ private theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
     pendingNodup := List.nodup_nil
     pendingDisjointRho := fun _ h => nomatch h
     linearOwned := hRel.linearOwned
-    linearRhoOwner := hRel.linearRhoOwner }
+    linearRhoUnique := hRel.linearRhoUnique }
 
 /-- **Theorem 3a (Full `.op` consume step with mixed virtual/materialized/literal operands
 and pending synthetic loads)**:
@@ -5140,7 +5083,7 @@ destinations!), arbitrary materialized `addrs`, and `PreservesOwnIdsBounded`, re
 checkpoint `R ... [] [] q₁ q''`. -/
 theorem op_virtual_step_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'' : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat} {orig : Origin}
     {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
@@ -5156,9 +5099,9 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hInv0 : MemMicroInv mem q)
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
-    (hR : R mem rv base rho0 own0 (extractLoadPreOps loads) pending q q')
+    (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
-    (hArgsRen : ArgsRename fn blk instIdx 0 rho0 own0 mArgs loads sArgs rho1 own1)
+    (hArgsRen : ArgsRename fn blk instIdx 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -5168,7 +5111,7 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
-    (hNonInt : DefNonInterfering rho1 own1 x v.id)
+    (hNonInt : DefNonInterfering rho1 x v.id)
     (hStep : rv.opStep q' q''
       (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))) false) :
@@ -5178,7 +5121,6 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
       R mem rv base
         (updateRho rho1 x (some ⟨ty, .value v⟩))
-        (updateOwner own1 v.id (some x))
         [] [] q₁ q'' ∧
       q₁.effects = q''.effects := by
   obtain ⟨values, afterReads', operands, result, effects, changed, stored',
@@ -5243,7 +5185,7 @@ the consuming `.located orig (.op ...)` step (`q'_loaded → q''`), simulating t
 `Memory` `.op` step (`q → q₁`) with mixed virtual, materialized, and literal operands! -/
 theorem op_with_loads_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
-    {rho0 rho1 : Rho language.operands.Ty lang.literal} {own0 own1 : OwnerMap}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'_loaded q'' : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat} {orig : Origin}
     {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
@@ -5256,9 +5198,9 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
     (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 own0 [] [] q q')
+    (hR0 : R mem rv base rho0 [] [] q q')
     (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
-    (hArgsRen : ArgsRename fn blk instIdx 0 rho0 own0 mArgs loads sArgs rho1 own1)
+    (hArgsRen : ArgsRename fn blk instIdx 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -5268,7 +5210,7 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
-    (hNonInt : DefNonInterfering rho1 own1 x v.id)
+    (hNonInt : DefNonInterfering rho1 x v.id)
     (hLoadsExec : ExecSyntheticLoads rv base loads q' q'_loaded)
     (hOpStep : rv.opStep q'_loaded q''
       (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
@@ -5279,7 +5221,6 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
       R mem rv base
         (updateRho rho1 x (some ⟨ty, .value v⟩))
-        (updateOwner own1 v.id (some x))
         [] [] q₁ q'' ∧
       q₁.effects = q''.effects := by
   have hInv0 : MemMicroInv mem q := (R.to_checkpoint hR0).memMicroInv
@@ -5300,8 +5241,8 @@ end Semantics
    `[virtual .copy, materialized .copy, literal, materialized .move]` preceded by 2 synthetic
    `.load` stutters executed via `ExecSyntheticLoads` (Item 2b).
 2. `concrete_zero_linear_move_step`: non-vacuously instantiates `bind_virtual_zero_simulates`
-   on an immutable linear move `bind x (.move y)` (Item 2a + Item 8 soundness of per-point
-   `ownerOf` transfer).
+   on an immutable linear move `bind x (.move y)` (Item 2a + Item 8 soundness of ownership
+   transfer by `rho` alias).
 3. `linear_loop_zero_move_stuck`: a step-local fact
    on a loop back-edge. If `bind x (.move y)` aliases `x` to `y`'s header-parameter register
    `v_y` and `x` stays initialized across the back-edge, the parameter write interferes:
@@ -5455,7 +5396,6 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
     let v3 : SSAValue EarlyTy witnessLinTy := ⟨3⟩
     let rho0 : Rho EarlyTy witnessLowering.literal :=
       fun p => if p = ⟨1⟩ then some ⟨witnessU8Ty, .value v0⟩ else none
-    let own0 : OwnerMap := fun _ => none
     let q0 : MemoryRegisters r2Language witnessProfile :=
       ⟨⟨witnessFn, ⟨0⟩, 0,
         [(⟨1⟩, .scalar (.int .u8 10))], [],
@@ -5492,7 +5432,6 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
         (.op (ty := witnessLinTy) ⟨⟨⟨0⟩, []⟩, .virtual⟩ (opcode := .named ⟨"mixToToken"⟩) () mArgs [] []) false ∧
       R (language := r2Language) r2MixMem r2MixRV r2Base
         (updateRho rho0 ⟨0⟩ (some ⟨witnessLinTy, .value v3⟩))
-        (updateOwner own0 v3.id (some ⟨0⟩))
         [] [] q1 q'' := by
   let v0 : SSAValue EarlyTy witnessU8Ty := ⟨0⟩
   let v1 : SSAValue EarlyTy witnessU8Ty := ⟨1⟩
@@ -5500,7 +5439,6 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
   let v3 : SSAValue EarlyTy witnessLinTy := ⟨3⟩
   let rho0 : Rho EarlyTy witnessLowering.literal :=
     fun p => if p = ⟨1⟩ then some ⟨witnessU8Ty, .value v0⟩ else none
-  let own0 : OwnerMap := fun _ => none
   let q0 : MemoryRegisters r2Language witnessProfile :=
     ⟨⟨witnessFn, ⟨0⟩, 0,
       [(⟨1⟩, .scalar (.int .u8 10))], [],
@@ -5550,7 +5488,7 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
   let loads : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering)) :=
     [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩),
      .synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)]
-  have hR0 : R (language := r2Language) r2MixMem r2MixRV r2Base rho0 own0 [] [] q0 q0' :=
+  have hR0 : R (language := r2Language) r2MixMem r2MixRV r2Base rho0 [] [] q0 q0' :=
     R.of_checkpoint {
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -5598,7 +5536,7 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
           subst hEqTy; cases hwLin
         · have := PlaceId.mk.inj hEq; dsimp [r2Base] at this; omega
         · have := PlaceId.mk.inj hEq; dsimp [r2Base] at this; omega
-      linearRhoOwner := fun x xTy reg _ hTy hLin hxInit hRho => by
+      linearRhoUnique := fun x _ xTy _ _ _ _ _ hTy _ hLin _ _ _ hRho _ _ => by
         by_cases h1 : x = ⟨1⟩
         · subst h1
           have hEqTy : witnessU8Ty = xTy := Option.some.inj hTy
@@ -5649,30 +5587,30 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
           ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
         (.nil _)
   have hArgsRen : ArgsRename (language := r2Language) (lang := witnessLowering)
-      witnessFn ⟨0⟩ 0 0 rho0 own0 mArgs loads sArgs rho0 own0 := by
+      witnessFn ⟨0⟩ 0 0 rho0 mArgs loads sArgs rho0 := by
     dsimp only [mArgs, loads, sArgs]
     have hR1 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 0 rho0 own0 (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) [] (.value v0) rho0 own0 :=
+        witnessFn ⟨0⟩ 0 0 rho0 (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) [] (.value v0) rho0 :=
       ReadRenames.virtualCopy (language := r2Language) (lang := witnessLowering) (rho := rho0)
-        (ownerOf := own0) (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (opIdx := 0) ⟨1⟩ (.value v0) rfl
+        (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (opIdx := 0) ⟨1⟩ (.value v0) rfl
     have hR2 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 1 rho0 own0 (ReadMode.copy.toMemoryRead ⟨⟨⟨2⟩, []⟩, .materialized⟩)
-        [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩)] (.value v1) rho0 own0 := by
+        witnessFn ⟨0⟩ 0 1 rho0 (ReadMode.copy.toMemoryRead ⟨⟨⟨2⟩, []⟩, .materialized⟩)
+        [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩)] (.value v1) rho0 := by
       refine ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
-        (rho := rho0) (ownerOf := own0) .copy ⟨⟨2⟩, []⟩ v1 ?_ rfl
+        (rho := rho0) .copy ⟨⟨2⟩, []⟩ v1 ?_
       intro z sr hz
       by_cases h1 : z = ⟨1⟩
       · subst h1; simp only [rho0, ↓reduceIte] at hz
         obtain rfl := Option.some.inj hz.symm; decide
       · simp [rho0, h1] at hz
     have hR3 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 2 rho0 own0 (.literal (ty := witnessU8Ty) ⟨[30]⟩) [] (.literal ⟨[30]⟩) rho0 own0 :=
+        witnessFn ⟨0⟩ 0 2 rho0 (.literal (ty := witnessU8Ty) ⟨[30]⟩) [] (.literal ⟨[30]⟩) rho0 :=
       .literal ⟨[30]⟩
     have hR4 : ReadRenames (language := r2Language) (lang := witnessLowering)
-        witnessFn ⟨0⟩ 0 3 rho0 own0 (ReadMode.move.toMemoryRead ⟨⟨⟨3⟩, []⟩, .materialized⟩)
-        [.synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)] (.value v2) rho0 own0 := by
+        witnessFn ⟨0⟩ 0 3 rho0 (ReadMode.move.toMemoryRead ⟨⟨⟨3⟩, []⟩, .materialized⟩)
+        [.synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)] (.value v2) rho0 := by
       refine ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
-        (rho := rho0) (ownerOf := own0) .move ⟨⟨3⟩, []⟩ v2 ?_ rfl
+        (rho := rho0) .move ⟨⟨3⟩, []⟩ v2 ?_
       intro z sr hz
       by_cases h1 : z = ⟨1⟩
       · subst h1; simp only [rho0, ↓reduceIte] at hz
@@ -5697,8 +5635,8 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
     refine ⟨trivial, fun _ qC h3 => ?_⟩
     have hF3 : qC.frame = witnessFn := (readValue_frame_effects_inst h3).1.trans hF2
     exact ⟨by change r2MixMem.classAt qC.frame ⟨3⟩ = some .materialized; rw [hF3]; rfl, fun _ _ _ => trivial⟩
-  have hNonInt : DefNonInterfering (language := r2Language) (lang := witnessLowering) rho0 own0 ⟨0⟩ v3.id := by
-    refine ⟨fun z sr _ hz => ?_, fun _ h => by cases h⟩
+  have hNonInt : DefNonInterfering (language := r2Language) (lang := witnessLowering) rho0 ⟨0⟩ v3.id := by
+    intro z sr _ hz
     by_cases h1 : z = ⟨1⟩
     · subst h1; simp only [rho0, ↓reduceIte] at hz; obtain rfl := Option.some.inj hz.symm; decide
     · simp [rho0, h1] at hz
@@ -5711,13 +5649,12 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
 /-- **Concrete Positive Witness #2 (Item 2a & Item 8 soundness)**:
 Non-vacuously executes `bind_virtual_zero_simulates` on an immutable linear virtual move
 `bind x (.move y)` (`isCopy = false`, `mutableLocals = []`): `RegView` takes **zero steps**
-(`q'` unchanged!), `Memory` moves `y` to `x`, and `ownerOf` transfers ownership of `v_y` from
-`y` to `x` inside `R`. -/
+(`q'` unchanged!), `Memory` moves `y` to `x`, and ownership of `v_y` transfers from `y` to `x`
+as the `rho` alias inside `R`. -/
 theorem concrete_zero_linear_move_step :
     let vY : SSAValue EarlyTy witnessLinTy := ⟨2⟩
     let rho0 : Rho EarlyTy witnessLowering.literal :=
       fun p => if p = ⟨3⟩ then some ⟨witnessLinTy, .value vY⟩ else none
-    let own0 : OwnerMap := fun w => if w = 2 then some ⟨3⟩ else none
     let mem : Memory witnessLowering witnessProfile := {
       r2MixMem with
       layouts := [(witnessFn, [])]
@@ -5734,12 +5671,10 @@ theorem concrete_zero_linear_move_step :
         (.bind (ty := witnessLinTy) ⟨⟨⟨0⟩, []⟩, .virtual⟩ (.move ⟨⟨⟨3⟩, []⟩, .virtual⟩)) false ∧
       R (language := r2Language) mem rv r2Base
         (updateRho (updateRho rho0 ⟨3⟩ none) ⟨0⟩ (some ⟨witnessLinTy, .value vY⟩))
-        (updateOwner (updateOwner own0 vY.id none) vY.id (some ⟨0⟩))
         [] [] q1 q0' := by
   let vY : SSAValue EarlyTy witnessLinTy := ⟨2⟩
   let rho0 : Rho EarlyTy witnessLowering.literal :=
     fun p => if p = ⟨3⟩ then some ⟨witnessLinTy, .value vY⟩ else none
-  let own0 : OwnerMap := fun w => if w = 2 then some ⟨3⟩ else none
   let mem : Memory witnessLowering witnessProfile := {
     r2MixMem with
     layouts := [(witnessFn, [])]
@@ -5750,7 +5685,7 @@ theorem concrete_zero_linear_move_step :
   let q0' : MemoryRegisters r2Language witnessProfile :=
     ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨12⟩, .other witnessLinDecl)], [], [⟨12⟩], [⟨12⟩], [], [], []⟩,
       Mem.Memory.empty, [], [], {}, 0, false⟩
-  have hR0 : R (language := r2Language) mem r2MixRV r2Base rho0 own0 [] [] q0 q0' :=
+  have hR0 : R (language := r2Language) mem r2MixRV r2Base rho0 [] [] q0 q0' :=
     R.of_checkpoint {
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -5781,16 +5716,13 @@ theorem concrete_zero_linear_move_step :
         have hw2 : w = 2 := by have := PlaceId.mk.inj hEq; dsimp [r2Base] at this; omega
         subst hw2
         have hEqTy : witnessLinTy = wTy := Option.some.inj hwTy; subst hEqTy
-        exact Or.inr ⟨⟨3⟩, rfl, rfl, rfl, List.mem_cons_self, rfl⟩
-      linearRhoOwner := fun x xTy reg _ hTy _ _ hRho => by
-        by_cases h3 : x = ⟨3⟩
-        · subst h3
-          simp only [rho0, ↓reduceIte] at hRho
-          have hInj := Option.some.inj hRho
-          have hTyEq : witnessLinTy = xTy := (Sigma.mk.inj hInj).1; subst hTyEq
-          have hRegEq : reg = vY := (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hInj).2)).symm
-          subst hRegEq; rfl
-        · simp [rho0, h3] at hRho }
+        exact Or.inr ⟨⟨3⟩, rfl, rfl, List.mem_cons_self, rfl⟩
+      linearRhoUnique := fun x z _ _ _ _ _ _ _ _ _ _ _ _ hxR hzR _ => by
+        by_cases h3 : x = ⟨3⟩ <;> by_cases h3' : z = ⟨3⟩
+        · exact h3.trans h3'.symm
+        · simp [rho0, h3'] at hzR
+        · simp [rho0, h3] at hxR
+        · simp [rho0, h3] at hxR }
   obtain ⟨q1, hStep, hR1, _⟩ :=
     bind_virtual_zero_simulates (language := r2Language) (lang := witnessLowering)
       (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨0⟩) (loads := []) (pending := [])
@@ -5819,7 +5751,7 @@ Below we prove all three mathematical facts:
 1. `linear_loop_memory_backedge_succeeds`: in `Memory`, `B_store`'s `bind x (.move y)`,
    `makeTok()`, and back-edge `Transfer` to `B1(first := 0, y := move w)` all succeed cleanly!
 2. `linear_loop_zero_move_stuck`: under zero-instruction copy-propagation of non-Copy
-   `bind x (.move y)` (`rho x = v_y`, `ownerOf v_y = some x`), `v_y` remains initialized at the
+   `bind x (.move y)` (`rho x = v_y`, so `x` owns `v_y`), `v_y` remains initialized at the
    back-edge `B_store → B1`, causing BOTH `¬ DefNonInterfering` AND `¬ ∃ qNext, Transfer ...`
    in `RegView`. The model elides the loop exit, so its source is not a safe program. -/
 
@@ -5984,11 +5916,11 @@ theorem linear_loop_memory_backedge_succeeds :
 
 /-- **Item 8 Witness B (Zero-instruction non-Copy move is STUCK at loop back-edge)**:
 Under zero-instruction copy-propagation of `bind x (.move y)`:
-- `rho_back` maps `x ↦ v_y` (`⟨1⟩`), `ownerOf_back` maps `1 ↦ some x`, and in `RegView`'s
+- `rho_back` maps `x ↦ v_y` (`⟨1⟩`), so `x` owns `v_y`, and in `RegView`'s
   state `qBack'` right after `w = makeTok()`, register `v_y` (`⟨11⟩`) is STILL initialized!
 - Consequently:
-  1. `¬ DefNonInterfering rho_back own_back y v_y.id` (the renaming witness rejects `B1`'s
-     param `y ← v_y` because `x ≠ y` still owns `v_y`); AND
+  1. `¬ DefNonInterfering rho_back y v_y.id` (the renaming witness rejects `B1`'s
+     param `y ← v_y` because `x ≠ y` still aliases `v_y`); AND
   2. **`¬ ∃ qNext, linLoopRV.metaView.Transfer backEdgeRV qBack' qNext false`** — `RegView`
      gets unconditionally stuck because `ParamOutcome` refuses to overwrite initialized linear
      register `⟨11⟩` (`isCopy witnessLinTy = false`)! -/
@@ -6002,8 +5934,6 @@ theorem linear_loop_zero_move_stuck :
         else if p = ⟨2⟩ then some ⟨witnessU8Ty, .value vFirst⟩
         else if p = ⟨3⟩ then some ⟨witnessLinTy, .value vW⟩
         else none
-    let ownBack : OwnerMap :=
-      fun w => if w = 1 then some ⟨0⟩ else if w = 2 then some ⟨3⟩ else none
     let qBack' : MemoryRegisters r2Language witnessProfile :=
       ⟨⟨witnessFn, ⟨2⟩, 1,
         [(⟨12⟩, .other witnessLinDecl), (⟨10⟩, .scalar (.int .u8 1)), (⟨11⟩, .other witnessLinDecl)], [],
@@ -6011,7 +5941,7 @@ theorem linear_loop_zero_move_stuck :
         Mem.Memory.empty, [], [], {}, 0, false⟩
     let backEdgeRV : CFGEdge (Sigma (MemoryRead EarlyTy witnessLowering.literal)) :=
       ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .move ⟨⟨⟨12⟩, []⟩, .virtual⟩⟩]⟩
-    ¬ DefNonInterfering (language := r2Language) (lang := witnessLowering) rhoBack ownBack ⟨1⟩ vY.id ∧
+    ¬ DefNonInterfering (language := r2Language) (lang := witnessLowering) rhoBack ⟨1⟩ vY.id ∧
     ¬ ∃ qNext, linLoopRV.metaView.Transfer (language := r2Language) backEdgeRV qBack' qNext false := by
   let vFirst : SSAValue EarlyTy witnessU8Ty := ⟨0⟩
   let vY : SSAValue EarlyTy witnessLinTy := ⟨1⟩
@@ -6022,8 +5952,6 @@ theorem linear_loop_zero_move_stuck :
       else if p = ⟨2⟩ then some ⟨witnessU8Ty, .value vFirst⟩
       else if p = ⟨3⟩ then some ⟨witnessLinTy, .value vW⟩
       else none
-  let ownBack : OwnerMap :=
-    fun w => if w = 1 then some ⟨0⟩ else if w = 2 then some ⟨3⟩ else none
   let qBack' : MemoryRegisters r2Language witnessProfile :=
     ⟨⟨witnessFn, ⟨2⟩, 1,
       [(⟨12⟩, .other witnessLinDecl), (⟨10⟩, .scalar (.int .u8 1)), (⟨11⟩, .other witnessLinDecl)], [],
@@ -6033,8 +5961,7 @@ theorem linear_loop_zero_move_stuck :
     ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .move ⟨⟨⟨12⟩, []⟩, .virtual⟩⟩]⟩
   refine ⟨?_, ?_⟩
   · intro hNI
-    have hEq : (⟨0⟩ : PlaceId) = ⟨1⟩ := hNI.2 ⟨0⟩ rfl
-    cases hEq
+    exact hNI ⟨0⟩ _ (by decide) rfl rfl
   · rintro ⟨qNext, values, afterRead, blk, hRead, hBlk, _, hPO⟩
     let qAfterR : MemoryRegisters r2Language witnessProfile :=
       { qBack' with
