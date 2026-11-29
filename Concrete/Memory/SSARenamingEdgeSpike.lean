@@ -2913,6 +2913,173 @@ theorem capture_split_simulates {mem : Memory lang profile}
   · rw [← readArgs_eq_readOperands]; exact hReadMem
   · simpa using hRelW
 
+theorem readArgs_length {memory : Memory lang profile} :
+    ∀ {tys : List language.operands.Ty} (a : Args (MemoryRead language.operands.Ty lang.literal) tys)
+      {q n : MemoryRegisters language profile} {vs : List language.operands.Val},
+      memory.readArgs a q = some (vs, n) → tys.length = vs.length
+  | _, .nil, _, _, _, h => by
+    simp only [Memory.readArgs, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h; rfl
+  | _, .cons r rest, q, _, _, h => by
+    simp only [Memory.readArgs, bind, Option.bind] at h
+    cases h1 : memory.readValue q r with
+    | none => simp [h1] at h
+    | some p =>
+      obtain ⟨v, q1⟩ := p
+      simp only [h1] at h
+      cases h2 : memory.readArgs rest q1 with
+      | none => simp [h2] at h
+      | some p2 =>
+        obtain ⟨vt, qe⟩ := p2
+        simp only [h2, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, -⟩ := h
+        simp [readArgs_length rest h2]
+
+theorem Args.memoryReads_types {Ty : Type} {Lit : Ty → Type} :
+    ∀ {tys : List Ty} (a : Args (MemoryRead Ty Lit) tys), a.memoryReads.map Sigma.fst = tys
+  | _, .nil => rfl
+  | _, .cons _ rest => by simp [Args.memoryReads, Args.memoryReads_types rest]
+
+
+/-- **Fresh register writes make progress.** Registers typed by the register view, fresh from
+`rho` and from `pending`, and pairwise distinct can all be written (each begun if not live):
+a fresh register that is still initialized is never linear (`load_register_reinit_copy`). -/
+theorem writeParams_registers_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal}
+    {q : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base) :
+    ∀ (regs : List (Sigma (SSAValue language.operands.Ty))) (vals : List language.operands.Val)
+      {pend : Pending language.operands.Ty language.operands.Val}
+      {q0 : MemoryRegisters language profile},
+      StateRel mem rv base rho pend q q0 →
+      regs.length = vals.length →
+      (∀ c ∈ regs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1) →
+      (∀ c ∈ regs, ∀ x sr, rho x = some sr →
+        match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True) →
+      (∀ c ∈ regs, ∀ e ∈ pend, e.2.1.id ≠ c.2.id) →
+      (regs.map fun c => c.2.id).Nodup →
+      ∃ n, rv.metaView.WriteParams (regs.map fun c => ⟨c.1, BIR.register base c.2⟩) vals q0 n false
+  | [], [], _, q0, _, _, _, _, _, _ => ⟨q0, .nil q0⟩
+  | ⟨ty, c⟩ :: rs, v :: vs, pend, q0, hRel, hLen, hTy, hFreshRho, hFreshPend, hNodup => by
+    let r : PlaceId := ⟨base + c.id⟩
+    have hRTy : rv.metaView.rootType q0.frame r = some ty := hRel.frameEq ▸ hTy _ List.mem_cons_self
+    have hRegVirt : rv.metaView.classAt q0.frame r = some .virtual :=
+      hRel.frameEq ▸ (hCompat.regVirtual c.id ty (hTy _ List.mem_cons_self)).1
+    have hPerm : r ∈ q0.initialized → language.operands.isCopy ty = true ∧
+        ((AList.lookup rv.metaView.mutableLocals q0.frame).getD []).contains r = true :=
+      fun h => ⟨load_register_reinit_copy hRel (hFreshRho _ List.mem_cons_self)
+          (hFreshPend _ List.mem_cons_self) hRTy h, by
+        rw [hRel.frameEq]; exact (hCompat.regVirtual c.id ty (hTy _ List.mem_cons_self)).2.2⟩
+    have hBegin : ∃ started, (if q0.live.contains r then started = q0
+          else rv.metaView.Begins q0 r started) ∧
+        started.frame = q0.frame ∧ started.initialized = q0.initialized ∧
+        started.addressIds = q0.addressIds ∧ started.movedFields = q0.movedFields ∧
+        started.ownership = q0.ownership ∧ r ∈ started.live := by
+      by_cases hc : q0.live.contains r = true
+      · exact ⟨q0, by simp only [hc, ↓reduceIte], rfl, rfl, rfl, rfl, rfl,
+          List.contains_iff_mem.mp hc⟩
+      · refine ⟨{ q0 with live := r :: q0.live }, ?_, rfl, rfl, rfl, rfl, rfl, List.mem_cons_self⟩
+        simp only [hc, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hRegVirt, rfl⟩⟩
+    obtain ⟨started, hBeg, hFS, hIS, hAS, hMS, hOS, hLS⟩ := hBegin
+    have hW := mem_write_virtual_only (mem := rv.metaView) (q := started) (x := r) (val := v)
+      (hFS ▸ hRegVirt) (hFS ▸ hRTy) hLS
+      (by rw [hAS]; exact hRel.noVirtAddrReg r hRegVirt)
+      (fun path h => hRel.noVirtMovedReg r path hRegVirt (hMS ▸ h))
+      (by rw [hOS, hRel.ownershipEq]; exact hRel.ownBounded)
+      (fun h => hFS ▸ hPerm (hIS ▸ h))
+    have hSingle : rv.metaView.ParamOutcome [⟨ty, BIR.register base c⟩] [v] q0 _ false :=
+      .cons hBeg hW (.nil _)
+    have hRel1 := StateRel.write_pending_register (dst := c) hCompat hRel hRegVirt
+      (hFreshRho _ List.mem_cons_self) (hFreshPend _ List.mem_cons_self) hSingle
+    simp only [List.map_cons, List.nodup_cons] at hNodup
+    obtain ⟨n, hRest⟩ := writeParams_registers_progress hCompat rs vs hRel1 (by simpa using hLen)
+      (fun c' hc' => hTy c' (List.mem_cons_of_mem _ hc'))
+      (fun c' hc' => hFreshRho c' (List.mem_cons_of_mem _ hc'))
+      (fun c' hc' e he => by
+        rcases List.mem_append.mp he with hOld | hNew
+        · exact hFreshPend c' (List.mem_cons_of_mem _ hc') e hOld
+        · rw [List.mem_singleton.mp hNew]
+          exact fun hEq => hNodup.1 (hEq ▸ List.mem_map.mpr ⟨c', hc', rfl⟩))
+      hNodup.2
+    exact ⟨n, .cons hBeg hW hRest⟩
+
+/-- **Edge step 1 progress.** If `Memory` can read the source edge arguments, the `RegView`
+enters the split block, runs its loads, and takes the capture jump (given the split and
+capture blocks with their parameters and register types). -/
+theorem capture_split_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' qM : MemoryRegisters language profile}
+    {siteOf : Nat → CFGSite} {S C : BlockId}
+    {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {vals : List language.operands.Val}
+    {blkS blkC : MemoryBlock lang}
+    (capRegs : List (Sigma (SSAValue language.operands.Ty)))
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    (hCapTy : ∀ c ∈ capRegs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1)
+    (hCapFresh : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
+      match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True)
+    (hCapNodup : (capRegs.map fun c => c.2.id).Nodup)
+    (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := S } = some blkS)
+    (hParamsS : blkS.params = [])
+    (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := C } = some blkC)
+    (hParamsC : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩)
+    (hTysC : tys = capRegs.map Sigma.fst)
+    (hMemRead : mem.readArgs mArgs q = some (vals, qM)) :
+    ∃ qS' qL' qC',
+      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads rv base loads qS' qL' ∧
+      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false := by
+  have hRel0 := R.to_checkpoint hR0
+  have hInv0 : MemMicroInv mem q := hRel0.memMicroInv
+  have hF' : q'.frame = q.frame := hRel0.frameEq
+  -- enter `S`
+  have hEnter : rv.metaView.Transfer ⟨S, []⟩ q' { q' with block := S, instruction := 0 } false := by
+    refine ⟨[], q', blkS, rfl, hBlockS q' hF', by simp [hParamsS], ?_⟩
+    show rv.metaView.WriteParams blkS.params [] _ _ false
+    rw [hParamsS]; exact .nil _
+  have hRS : R mem rv base rho0 [] [] q { q' with block := S, instruction := 0 } :=
+    R.of_checkpoint (hRel0.with_pc q.block q.instruction S 0)
+  -- the loads
+  obtain ⟨vsL, qLm, hLoadReads⟩ :=
+    readArgs_loads_readable hInv0 (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hMemRead
+  obtain ⟨qL', hExec⟩ := synthetic_loads_prefix_progress loads (preOps := []) (pending := [])
+    hCompat hRS hLoadsWF (by simpa using hLoadReads)
+  obtain ⟨pendNew, hRL, hPM, _, hFL⟩ :=
+    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hCompat hRS hLoadsWF hExec
+  simp only [List.nil_append] at hRL
+  -- the capture reads
+  obtain ⟨afterRead', hRead'⟩ :=
+    readArgs_mixed_progress (values := vals) hCompat hInv0 (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
+      hArgsReady hMemRead
+  obtain ⟨afterReads, -, hRelReads, hFReads, hFReads', _⟩ :=
+    readArgs_mixed_simulates hCompat hInv0 (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
+      hArgsReady hRead'
+  have hFA' : afterRead'.frame = q.frame := hFReads'.trans (hFL.trans hF')
+  -- the capture writes
+  have hLen : capRegs.length = vals.length := by
+    have h := readArgs_length _ hRead'
+    rw [hTysC, List.length_map] at h; exact h
+  obtain ⟨n, hWP⟩ := writeParams_registers_progress (hFReads ▸ hCompat) capRegs vals
+    (hRelReads.with_pc afterReads.block afterReads.instruction C 0) hLen
+    (fun c hc => hFReads ▸ hCapTy c hc) hCapFresh (fun _ _ _ h => nomatch h) hCapNodup
+  refine ⟨_, qL', n, hEnter, hExec, vals, afterRead', blkC, ?_, hBlockC qL' (hFL.trans hF'), ?_, ?_⟩
+  · rw [← readArgs_eq_readOperands]; exact hRead'
+  · rw [Args.memoryReads_types, hParamsC, hTysC]; simp
+  · show rv.metaView.WriteParams blkC.params vals _ n false
+    rw [hParamsC]; exact hWP
+
 end Edge
 
 /-! ## Concrete op progress instance -/

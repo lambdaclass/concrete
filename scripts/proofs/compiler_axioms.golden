@@ -4159,6 +4159,7 @@ Concrete.Memory.ResidentHandles.provsNodup	Quot.sound propext
 Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint	Quot.sound propext
 Concrete.Memory.ResidentHandles.rootRange	Quot.sound propext
 Concrete.Memory.ResidentHandles.transferCheckpoint	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.Args.memoryReads_types	propext
 Concrete.Memory.SSARenamingSpike.ArgsRename.brecOn	propext
 Concrete.Memory.SSARenamingSpike.CFGSite.branchCond.inj	
 Concrete.Memory.SSARenamingSpike.CFGSite.branchCond.injEq	propext
@@ -4376,6 +4377,7 @@ Concrete.Memory.SSARenamingSpike.capsOf.eq_1	propext
 Concrete.Memory.SSARenamingSpike.capsOf_params	propext
 Concrete.Memory.SSARenamingSpike.capsOf_regs	propext
 Concrete.Memory.SSARenamingSpike.capsOf_vals	propext
+Concrete.Memory.SSARenamingSpike.capture_split_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.capture_split_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.cf_mem_erase_of_ne	propext
 Concrete.Memory.SSARenamingSpike.cf_nodup_not_mem_erase	propext
@@ -4499,6 +4501,7 @@ Concrete.Memory.SSARenamingSpike.readArgs_eq_readOperands	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_head_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_head_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_initialized_subset	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.readArgs_length	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_loads_readable	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_mixed_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_mixed_simulates	Quot.sound propext
@@ -4566,6 +4569,8 @@ Concrete.Memory.SSARenamingSpike.writeParams_edge_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeParams_edge_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeParams_pending_registers	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeParams_pending_registers._simp_1_3	propext
+Concrete.Memory.SSARenamingSpike.writeParams_registers_progress	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.writeParams_registers_progress._simp_1_3	propext
 Concrete.Memory.SSARenamingSpike.writeValue_mat_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_mat_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_virtual_reg_step	Quot.sound propext
