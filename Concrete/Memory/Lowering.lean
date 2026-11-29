@@ -111,6 +111,18 @@ private theorem placeValid_lookup {ls : LocalTypes language.operands.Ty} {ty} (p
   rename_i t resolved
   exact ⟨_, found, of_decide_eq_true h ▸ resolved⟩
 
+/-- Shared instruction formation checks every root and path used by promotion. -/
+theorem promotionPlace_valid {m : Interfaces.Memory lang profile} (formed : m.InstructionsFormed language)
+    {fn ls g} (hf : (fn, ls, g) ∈ m.functions) {b : MemoryBlock lang} (hb : b ∈ g.blocks.toList)
+    {p} (hp : p ∈ MemoryBlock.promotionPlaces b) : placeValid language ls p.2.logical = true := by
+  obtain ⟨params, body, term⟩ := formed _ hf _ hb
+  rcases List.mem_append.mp hp with h | h
+  · rcases List.mem_append.mp h with h | h
+    · exact params _ h
+    · obtain ⟨op, ho, h⟩ := List.mem_flatMap.mp h
+      exact inst_places_valid ls _ (body _ ho) _ h
+  · exact term_places_valid ls _ term _ h
+
 private theorem slice_place_lookup {slice : Slice} {ls : LocalTypes EarlyTy} {ty}
     (p : Place EarlyTy ty) (valid : placeValid (sliceLanguage slice) ls p = true) :
     p.path = [] ∧ AList.lookup ls p.root = some ty := by
@@ -149,15 +161,7 @@ theorem promotionView_promotionPlacesWF {slice : Slice} {low : LoweringLanguage 
     have allPlaces := classified_block_places (language := lang) (c := c) old
     have fromOld : p ∈ (MemoryBlock.promotionPlaces old).map (classifyParam c) := allPlaces ▸ hp
     obtain ⟨original, member, rfl⟩ := List.mem_map.mp fromOld
-    have blockFormation := logFormed (fn, ls, graph) hm old ho
-    obtain ⟨arg, body, term⟩ := blockFormation
-    have valid : placeValid lang ls original.2.logical = true := by
-      rcases List.mem_append.mp member with inBody | inTerm
-      · rcases List.mem_append.mp inBody with inParams | inOps
-        · exact arg original inParams
-        · obtain ⟨op, hop, hp⟩ := List.mem_flatMap.mp inOps
-          exact inst_places_valid ls _ (body op hop) _ hp
-      · exact term_places_valid ls _ term _ inTerm
+    have valid := promotionPlace_valid logFormed hm ho member
     obtain ⟨path, found⟩ := slice_place_lookup _ valid
     have hl := AList.lookup_mem found
     have hcn : (List.map Prod.fst classes).Nodup := by
