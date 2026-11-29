@@ -294,7 +294,7 @@ theorem ssa_exhaustion : ssa.WF (language := Language) ∧ ssaExec.finite ssa at
   refine ⟨?_, ?_, ?_, by with_unfolding_all rfl⟩
   · letI := Language.typeDecidableEq
     exact ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
-      (checkHandoff_iff _).mp (by with_unfolding_all decide)⟩
+      (checkView_iff _).mp (by with_unfolding_all decide)⟩
   · refine ⟨start, by with_unfolding_all rfl,
       .cons (b := jumping) ?_ (.cons (b := forced) ?_ (.cons ?_ (.nil _)))⟩
     · with_unfolding_all exact ⟨rfl, ⟨_, rfl, _, ⟨nofun, .inr ⟨rfl, _, rfl, .inr
@@ -377,10 +377,10 @@ private def atJump : State := {openedLocal.advance with
   initialized := [virtualLocal.logical.root], virtualValues := [(virtualLocal.logical.root, zero)]}
 private def checkpoint : State := {atJump with block := ⟨1⟩, instruction := 0}
 
-private theorem reaches (fault : Fault) : (physical fault).HandoffWF (language := Language) ∧ exec.finite (physical fault) atJump := by
+private theorem reaches (fault : Fault) : (physical fault).ViewWF (language := Language) ∧ exec.finite (physical fault) atJump := by
   constructor
   · letI := Language.typeDecidableEq
-    cases fault <;> exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
+    cases fault <;> exact (checkView_iff _).mp (by with_unfolding_all decide)
   · refine ⟨start, by cases fault <;> with_unfolding_all rfl,
       .cons (b := jumping) ?_ (.cons (b := openedLocal) ?_ (.cons ?_ (.nil _)))⟩
     · cases fault <;> with_unfolding_all exact ⟨rfl, ⟨_, rfl, _, ⟨nofun, .inr ⟨rfl, _, rfl, .inr
@@ -388,6 +388,11 @@ private theorem reaches (fault : Fault) : (physical fault).HandoffWF (language :
     · cases fault <;> with_unfolding_all exact ⟨rfl, ⟨_, rfl, _, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩, [], rfl⟩
     · cases fault <;> with_unfolding_all exact ⟨rfl, ⟨_, rfl, zero, openedLocal, _, rfl,
         ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩, rfl⟩, [], rfl⟩
+
+private theorem handoff_rejected {language : CoreLanguage} [DecidableEq language.operands.Ty]
+    {lang : LoweringLanguage language.operands.Ty} {p : Profile} {m : Interfaces.Memory lang p}
+    (rejected : checkHandoff (language := language) m = false) : ¬ m.HandoffWF (language := language) :=
+  fun wf => Bool.noConfusion (rejected.symm.trans ((checkHandoff_iff _).mpr wf))
 
 private theorem outcome (fault : Fault) {s : State} {mode}
     (raw : (physical fault).StepOutcome (language := Language) atJump s mode) :
@@ -441,8 +446,10 @@ private theorem rejected_annotation (fault : Fault) (bad : fault = .type ∨ fau
   exact Bool.noConfusion ((invalid started).symm.trans write.1.1)
 
 /-- The last edge argument and parameter both say u16, but its virtual root is declared u8. -/
-theorem mixed_type_stuck : (physical .type).HandoffWF (language := Language) ∧ exec.stuck (physical .type) atJump :=
-  ⟨(reaches .type).1, stuck_of_rejected .type (rejected_annotation .type (.inl rfl))⟩
+theorem mixed_type_stuck : (physical .type).ViewWF (language := Language) ∧
+    ¬ (physical .type).HandoffWF (language := Language) ∧ exec.stuck (physical .type) atJump := by
+  letI := Language.typeDecidableEq
+  exact ⟨(reaches .type).1, handoff_rejected (by decide +kernel), stuck_of_rejected .type (rejected_annotation .type (.inl rfl))⟩
 
 -- Starting a nonempty materialized parameter changes only its live entry,
 -- backing range and allocator state. The chosen address can remain arbitrary.
@@ -498,8 +505,9 @@ private theorem immutable_rejected (s : State) :
   contradiction
 
 /-- Both reservations fit, but replacing the initialized immutable u8 is refused. -/
-theorem immutable_stuck : (physical .immutable).HandoffWF (language := Language) ∧ exec.stuck (physical .immutable) atJump :=
-  ⟨(reaches .immutable).1, stuck_of_rejected .immutable immutable_rejected⟩
+theorem immutable_stuck : (physical .immutable).HandoffWF (language := Language) ∧ exec.stuck (physical .immutable) atJump := by
+  letI := Language.typeDecidableEq
+  exact ⟨(checkHandoff_iff _).mp (by decide +kernel), stuck_of_rejected .immutable immutable_rejected⟩
 
 private abbrev source := Interfaces.MIR.Execution (language := Language) (lang := Lowering) (profile := profile)
 private abbrev logical := sourceMir.logicalView (language := Language)
@@ -610,17 +618,17 @@ private theorem source_safe : ProgramSafe source sourceMir := by
   · exact stuck.2.1 _ ((jump_iff _).mpr rfl)
   · exact stuck.2.2 _ result
 
-/-- Corrupting the mutable virtual parameter's storage tag passes the handoff
-check. The MIR returns 99, but the reachable stuck jump violates target safety
+/-- Corrupting the mutable virtual parameter's storage tag passes execution formation and fails the promotion handoff. The MIR returns 99, but the reachable stuck jump violates target safety
 in the behavior clause of the frozen lowering contract. -/
 theorem corrupted_tag_rejected :
-    sourceMir.logicalView.HandoffWF (language := Language) ∧ (physical .tag).HandoffWF (language := Language) ∧
+    sourceMir.logicalView.ViewWF (language := Language) ∧ (physical .tag).ViewWF (language := Language) ∧
+    ¬ (physical .tag).HandoffWF (language := Language) ∧
     (physical .tag).mutableLocals = sourceMir.mutableLocals ∧ ProgramSafe source sourceMir ∧
     source.observes sourceMir (.returned 99 ByteArray.empty) ∧
     exec.stuck (physical .tag) atJump ∧ ¬ LowersMemory (language := Language) sourceMir (physical .tag) := by
   letI := Language.typeDecidableEq
   have stuck := stuck_of_rejected .tag (rejected_annotation .tag (.inr rfl))
-  refine ⟨(checkHandoff_iff _).mp (by with_unfolding_all decide), (reaches .tag).1, rfl, source_safe,
+  refine ⟨(checkView_iff _).mp (by with_unfolding_all decide), (reaches .tag).1, handoff_rejected (by decide +kernel), rfl, source_safe,
     ⟨returned, ⟨start, by with_unfolding_all rfl,
       .cons ((bind_iff _).mpr rfl) (.cons ((jump_iff _).mpr rfl) (.nil _))⟩, by with_unfolding_all rfl⟩,
     stuck, ?_⟩
@@ -745,12 +753,13 @@ private theorem suffix_valid : (suffixProgram .materialized).ParamsValid (langua
 /-- At the same exhausted rollback checkpoint the correct final parameter
 exhausts. Corrupting just its tag leaves the reachable jump stuck. -/
 theorem invalid_suffix_at_exhaustion :
-    (suffixProgram .virtual).HandoffWF (language := Language) ∧
+    (suffixProgram .virtual).ViewWF (language := Language) ∧
+    ¬ (suffixProgram .virtual).HandoffWF (language := Language) ∧
     ¬ (suffixProgram .virtual).ParamSpaceFits (language := Language) (suffixDest .virtual).params (openByte 2) ∧
     exec.stuck (suffixProgram .virtual) forced ∧
     exec.observes (suffixProgram .materialized) .resourceExhausted := by
   letI := Language.typeDecidableEq
-  refine ⟨(checkHandoff_iff _).mp (by with_unfolding_all decide), suffix_no_space _, ?_, ?_⟩
+  refine ⟨(checkView_iff _).mp (by with_unfolding_all decide), TrailingParam.handoff_rejected (by decide +kernel), suffix_no_space _, ?_, ?_⟩
   · apply stuck_at_jump (language := Language) (m := suffixProgram .virtual) (q := forced)
       (edge := suffixEdge) (entry := suffixEntry) (dst := suffixDest .virtual)
       (values := suffixValues) (reach_suffix _) (by with_unfolding_all rfl)
@@ -808,13 +817,14 @@ private theorem at_jump (p : MemoryPlace _ u8Ty) : exec.finite (threeBytes p) ju
     ⟨by decide, ⟨0⟩, 4, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
 
 /-- Three free bytes suffice for the real u8. Redirecting its parameter to a
-declared u32 passes handoff, but the reachable jump has no successor or result. -/
+declared u32 fails promotion formation and leaves the reachable jump stuck. -/
 theorem wrong_u32_root :
-    (threeBytes wrong).HandoffWF (language := Language) ∧ exec.stuck (threeBytes wrong) jumping ∧
+    (threeBytes wrong).ViewWF (language := Language) ∧
+    ¬ (threeBytes wrong).HandoffWF (language := Language) ∧ exec.stuck (threeBytes wrong) jumping ∧
     (threeBytes byte).ParamSpaceFits (language := Language) [⟨u8Ty, byte⟩] arriving ∧
     exec.observes (threeBytes byte) (.returned 42 ByteArray.empty) := by
   letI := Language.typeDecidableEq
-  refine ⟨(checkHandoff_iff _).mp (by with_unfolding_all decide), ?_,
+  refine ⟨(checkView_iff _).mp (by with_unfolding_all decide), TrailingParam.handoff_rejected (by decide +kernel), ?_,
     by with_unfolding_all exact ⟨⟨0⟩, 1, ⟨1⟩, _, rfl, trivial⟩, ?_⟩
   · apply stuck_at_jump (language := Language) (m := threeBytes wrong) (q := jumping)
       (edge := jump) (entry := first opening) (dst := last wrong) (values := [byteValue])
@@ -949,7 +959,8 @@ theorem corrupted_target_rejected :
     ProgramSafe source sourceMir ∧ source.observes sourceMir (.returned 42 ByteArray.empty) ∧
     lowerGraph (language := Huge) sourceMir = .ok (hugeTarget virtualByte) ∧
     target.observes (hugeTarget virtualByte) (.returned 42 ByteArray.empty) ∧
-    (hugeTarget unused).HandoffWF (language := Huge) ∧ target.stuck (hugeTarget unused) start ∧
+    (hugeTarget unused).ViewWF (language := Huge) ∧
+    ¬ (hugeTarget unused).HandoffWF (language := Huge) ∧ target.stuck (hugeTarget unused) start ∧
     ¬ LowersMemory (language := Huge) sourceMir (hugeTarget unused) := by
   letI := Huge.typeDecidableEq
   have stuck : target.stuck (hugeTarget unused) start := by
@@ -960,7 +971,7 @@ theorem corrupted_target_rejected :
     exact invalid_root (by with_unfolding_all rfl)
   refine ⟨safe, ⟨bound, ⟨start, by with_unfolding_all rfl, .cons ((source_jump _).mpr rfl) (.nil _)⟩,
     by with_unfolding_all rfl⟩, by with_unfolding_all rfl, ?_,
-    (checkHandoff_iff _).mp (by with_unfolding_all decide), stuck, ?_⟩
+    (checkView_iff _).mp (by with_unfolding_all decide), TrailingParam.handoff_rejected (by decide +kernel), stuck, ?_⟩
   · refine ⟨bound, ⟨start, by with_unfolding_all rfl, .cons ?_ (.nil _)⟩, by with_unfolding_all rfl⟩
     with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, _, _, _, rfl, rfl, rfl,
       .cons (started := {entering with live := [⟨0⟩]}) ⟨nofun, .inl ⟨rfl, rfl⟩⟩

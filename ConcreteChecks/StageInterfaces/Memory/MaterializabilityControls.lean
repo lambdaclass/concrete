@@ -242,7 +242,7 @@ theorem virtual_scalar_materializable_and_retained :
       (fun _ h => nomatch h), emptyDeclsWF, emptyMutableWF _,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, hMat⟩
+      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, hMat, (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   have hRet : RetainsTypedRoots virtualScalarMir virtualScalarMem :=
     RetainsTypedRoots.of_inventories_eq rfl (by decide)
       (fun fn locs graph hfn => by cases List.mem_singleton.mp hfn; decide)
@@ -265,13 +265,14 @@ theorem virtual_scalar_materializable_and_retained :
     exact ⟨[(p0, .virtual)], by decide, Or.inl (by decide)⟩
   have hLayWF : virtualScalarMem.LayoutsWF := fun _ h => nomatch h
   have hMemWF : Memory.HandoffWF (language := lang0) virtualScalarMem :=
-    ⟨singleFn_mem_tablesWF [] [(p0, u8Ty)] [(p0, .virtual)] [] (by decide) (by decide)
+    ⟨⟨singleFn_mem_tablesWF [] [(p0, u8Ty)] [(p0, .virtual)] [] (by decide) (by decide)
        List.nodup_nil (fun _ _ h => nomatch h),
      by decide,
      (fun _ h => by simp [Memory.origins, virtualScalarMem, mkMem, CFG.origins, retZeroMemBlock, Terminator.origins] at h),
      hLayWF, emptyDeclsWF, emptyMutableWF _, hLayMatch,
      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
+     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩,
+     (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   exact ⟨hMat, hMirWF, hRet, hProm, hLayMatch, hLayWF, hMemWF⟩
 
 -- 1b. Escaping scalar (`u8`, address-taken): materialized with `Layout.scalar 1 1` (proved well-formed
@@ -346,13 +347,14 @@ theorem escaping_u8_materializable_and_retained :
     cases List.mem_singleton.mp hs
     exact hU8WF
   have hMemWF : Memory.HandoffWF (language := lang0) escapingU8Mem :=
-    ⟨singleFn_mem_tablesWF [] [(p0, u8Ty)] [(p0, .materialized)] [(mainFn, [(p0, Layout.scalar 1 1)])]
+    ⟨⟨singleFn_mem_tablesWF [] [(p0, u8Ty)] [(p0, .materialized)] [(mainFn, [(p0, Layout.scalar 1 1)])]
        (by decide) (by decide) (by decide) (fun fn slots h => by cases List.mem_singleton.mp h; decide),
      by decide,
      (fun _ h => by simp [Memory.origins, escapingU8Mem, mkMem, CFG.origins, retZeroMemBlock, Terminator.origins] at h),
      hLayWF, emptyDeclsWF, emptyMutableWF _, hLayMatch,
      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
+     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩,
+     (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   exact ⟨hEsc, hMat, hMirWF, hRet, hProm, hLayMatch, hLayWF, hMemWF⟩
 
 -- 1c. Declared empty nominal (`struct Empty {}`): non-scalar (must materialize even without
@@ -391,7 +393,7 @@ theorem empty_nominal_materializable_and_retained :
       (fun _ h => nomatch h), oneEmptyDeclWF, emptyMutableWF _,
       (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
       (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, hMat⟩
+      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, hMat, (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   have hRet : RetainsTypedRoots emptyNominalMir emptyNominalMem :=
     RetainsTypedRoots.of_inventories_eq rfl (by decide)
       (fun fn locs graph hfn => by cases List.mem_singleton.mp hfn; decide)
@@ -424,14 +426,15 @@ theorem empty_nominal_materializable_and_retained :
     cases List.mem_singleton.mp hs
     exact hNomWF
   have hMemWF : Memory.HandoffWF (language := lang1) emptyNominalMem :=
-    ⟨singleFn_mem_tablesWF [(emptyDeclId, emptyDecl)] [(p0, emptyNominalTy)]
+    ⟨⟨singleFn_mem_tablesWF [(emptyDeclId, emptyDecl)] [(p0, emptyNominalTy)]
        [(p0, .materialized)] [(mainFn, [(p0, Layout.scalar 0 1)])]
        (by decide) (by decide) (by decide) (fun fn slots h => by cases List.mem_singleton.mp h; decide),
      by decide,
      (fun _ h => by simp [Memory.origins, emptyNominalMem, mkMem, CFG.origins, retZeroMemBlock, Terminator.origins] at h),
      hLayWF, oneEmptyDeclWF, emptyMutableWF _, hLayMatch,
      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
+     (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩,
+     (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   exact ⟨rfl, hNomLay, hNomWF, hMat, hMirWF, hRet, hProm, hLayMatch, hLayWF, hMemWF⟩
 
 /-! ## 2. Materializability refusal mutants: escaping unit & unused undeclared nominal -/

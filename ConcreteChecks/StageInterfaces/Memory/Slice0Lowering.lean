@@ -48,7 +48,7 @@ private def abortTrapObs : Concrete.Contracts.Observation :=
 
 private theorem lowers_of_checks {mir : MIR Lowering profile}
     (hok : (lowerGraph (language := Language) mir).isOk = true)
-    (hwf : mir.logicalView.HandoffWF (language := Language)) :
+    (hwf : mir.logicalView.ViewWF (language := Language)) :
     ∃ m, lowerGraph (language := Language) mir = .ok m ∧
       LowersMemory (language := Language) mir m := by
   cases h : lowerGraph (language := Language) mir with
@@ -62,7 +62,7 @@ theorem bindReturn_lowersMemory :
       LowersMemory (language := Language) base m ∧
       LocalCorrespondence (language := Language) base m := by
   letI := Language.typeDecidableEq
-  have hwf : base.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : base.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   obtain ⟨m, hok, hsafe, _, _, _⟩ := Concrete.Memory.BindReturn.refines_42
   exact ⟨m, hok, slice_lowerGraph_lowersMemory hok hwf, slice_lowerGraph_correspondence hok hwf hsafe⟩
 
@@ -84,7 +84,7 @@ theorem checkedAdd_lowersMemory :
       LowersMemory (language := Language) checkedAddMIR m ∧
       (m.functions.head?.bind fun f => f.2.2.blocks[0]?.map (·.body.length)) = some 6 := by
   letI := Language.typeDecidableEq
-  have hwf : checkedAddMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : checkedAddMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : (lowerGraph (language := Language) checkedAddMIR).isOk = true := by with_unfolding_all decide
   cases h : lowerGraph (language := Language) checkedAddMIR with
   | error e => rw [h] at hok; cases hok
@@ -112,8 +112,8 @@ theorem checkedAdd_declared_trap_lowersMemory :
       Src.observes (checkedAddTrapMIR true) overflowTrapObs ∧
       Dst.observes m overflowTrapObs := by
   letI := Language.typeDecidableEq
-  have hwf : (checkedAddTrapMIR true).logicalView.HandoffWF (language := Language) :=
-    (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : (checkedAddTrapMIR true).logicalView.ViewWF (language := Language) :=
+    (checkView_iff _).mp (by with_unfolding_all decide)
   obtain ⟨m, hok, hinit, hstep, hres⟩ := Concrete.Memory.BindReturn.declared_add_traps
   refine ⟨m, hok, slice_lowerGraph_lowersMemory hok hwf,
     ⟨startState, ⟨startState, by with_unfolding_all rfl, .nil _⟩, by with_unfolding_all rfl⟩,
@@ -134,8 +134,8 @@ theorem checkedAdd_undeclared_trap_lowersMemory :
       Src.observes (checkedAddTrapMIR false) overflowTrapObs ∧
       Dst.observes m overflowTrapObs := by
   letI := Language.typeDecidableEq
-  have hwf : (checkedAddTrapMIR false).logicalView.HandoffWF (language := Language) :=
-    (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : (checkedAddTrapMIR false).logicalView.ViewWF (language := Language) :=
+    (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : lowerGraph (language := Language) (checkedAddTrapMIR false) = .ok undeclaredTrapMemory := by
     with_unfolding_all rfl
   exact ⟨undeclaredTrapMemory, hok, slice_lowerGraph_lowersMemory hok hwf,
@@ -159,7 +159,7 @@ theorem assign_endLifetime_rebind_lowersMemory :
       LowersMemory (language := Language) assignEndRebindMIR m ∧
       (m.functions.head?.bind fun f => f.2.2.blocks[0]?.map (·.body.length)) = some 6 := by
   letI := Language.typeDecidableEq
-  have hwf : assignEndRebindMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : assignEndRebindMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : (lowerGraph (language := Language) assignEndRebindMIR).isOk = true := by with_unfolding_all decide
   cases h : lowerGraph (language := Language) assignEndRebindMIR with
   | error e => rw [h] at hok; cases hok
@@ -307,7 +307,7 @@ theorem branch_blockParams_lowersMemory :
       Dst.observes m (.returned 42 ByteArray.empty) := by
   letI := Language.typeDecidableEq
   let mem := transferControlMemory (.ret (some ⟨u8Ty, .copy ⟨p1, .virtual⟩⟩))
-  have hwf : branchParamsMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : branchParamsMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : lowerGraph (language := Language) branchParamsMIR = .ok mem := by with_unfolding_all rfl
   have hresS : Src.result branchParamsMIR transferArrived (.returned 42 ByteArray.empty) := by with_unfolding_all rfl
   have hsafe := transferControl_safe _ _ hresS
@@ -333,7 +333,7 @@ theorem blockParams_trap_lowersMemory :
       Dst.observes m abortTrapObs := by
   letI := Language.typeDecidableEq
   let mem := transferControlMemory (.trap .abort orig)
-  have hwf : branchTrapParamsMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : branchTrapParamsMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : lowerGraph (language := Language) branchTrapParamsMIR = .ok mem := by with_unfolding_all rfl
   have hresS : Src.result branchTrapParamsMIR transferArrived abortTrapObs := by with_unfolding_all rfl
   have hsafe := transferControl_safe _ _ hresS
@@ -369,7 +369,7 @@ theorem call_ret_lowersMemory :
     ∃ m, lowerGraph (language := Language) callRetMIR = .ok m ∧
       LowersMemory (language := Language) callRetMIR m := by
   letI := Language.typeDecidableEq
-  exact lowers_of_checks (by with_unfolding_all decide) ((checkHandoff_iff _).mp (by with_unfolding_all decide))
+  exact lowers_of_checks (by with_unfolding_all decide) ((checkView_iff _).mp (by with_unfolding_all decide))
 
 /-! ### Positive Control 7: Diverging control-flow loop (`jump` back-edge) -/
 
@@ -382,7 +382,7 @@ theorem loop_divergence_lowersMemory :
     ∃ m, lowerGraph (language := Language) loopDivergeMIR = .ok m ∧
       LowersMemory (language := Language) loopDivergeMIR m := by
   letI := Language.typeDecidableEq
-  exact lowers_of_checks (by with_unfolding_all decide) ((checkHandoff_iff _).mp (by with_unfolding_all decide))
+  exact lowers_of_checks (by with_unfolding_all decide) ((checkView_iff _).mp (by with_unfolding_all decide))
 
 /-! ### Positive Control 8: Zero-byte materialized empty linear nominal (`constructEmpty` + `destructure`) -/
 
@@ -403,7 +403,7 @@ theorem emptyNominal_destructure_lowersMemory :
       m.storage = [(mainFn, [(⟨0⟩, .materialized)])] ∧
       m.layouts = [(mainFn, [(⟨0⟩, .scalar 0 1)])] := by
   letI := Language.typeDecidableEq
-  have hwf : emptyNominalMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : emptyNominalMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : (lowerGraph (language := Language) emptyNominalMIR).isOk = true := by with_unfolding_all decide
   cases h : lowerGraph (language := Language) emptyNominalMIR with
   | error e => rw [h] at hok; cases hok
@@ -438,7 +438,7 @@ theorem escaped_materialized_u8_lowersMemory :
       m.layouts = [(mainFn, [])] := by
   refine ⟨by with_unfolding_all rfl, ?_⟩
   letI := Language.typeDecidableEq
-  have hwf : unaryReadMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have hwf : unaryReadMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   have hok : (lowerGraph (language := Language) unaryReadMIR).isOk = true := by with_unfolding_all decide
   cases h : lowerGraph (language := Language) unaryReadMIR with
   | error e => rw [h] at hok; cases hok
@@ -557,8 +557,8 @@ theorem ambiguousJoin_rejected_by_lowerGraph :
       · cases h
   | ok m =>
     letI := Language.typeDecidableEq
-    have hwf : badJoinMIR.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
-    obtain ⟨graphs, hprep, hplaced⟩ := (lowerGraph_handoff h hwf).placement
+    have hwf : badJoinMIR.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
+    obtain ⟨graphs, hprep, hplaced⟩ := (lowerGraph_formation h hwf).placement
     cases Except.ok.inj (hprep.symm.trans hprepExact)
     obtain ⟨placed, _, hpg⟩ := hplaced mainFn [(⟨0⟩, u8Ty)] badJoinGraph (.head _)
     obtain ⟨pb0, _, hblk⟩ := hpg.blocks.forward badJoinBlock (.head _)

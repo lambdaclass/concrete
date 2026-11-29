@@ -155,15 +155,18 @@ private theorem materializable_all_u8 {mir : MIR s0Low lcbProfile}
   exact u8_layout_ok mir.declarations
 
 private theorem mir_handoffWF_of_u8 {mir : MIR s0Low lcbProfile}
-    (hLog : (mir.logicalView (language := s0Lang)).HandoffWF (language := s0Lang))
+    (promotion : mir.promotionView.PromotionWF (language := s0Lang))
+    (hLog : (mir.logicalView (language := s0Lang)).ViewWF (language := s0Lang))
     (hOnly : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
       ∀ r ty, (r, ty) ∈ locals → ty = u8Ty) :
     mir.HandoffWF (language := s0Lang) :=
-  ⟨hLog, materializable_all_u8 hOnly⟩
+  ⟨hLog, materializable_all_u8 hOnly, promotion⟩
 
 private theorem base_wf : base.HandoffWF (language := s0Lang) := by
   letI := s0Lang.typeDecidableEq
-  refine mir_handoffWF_of_u8 ((checkHandoff_iff (base.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+  refine mir_handoffWF_of_u8
+    ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+    ((checkView_iff (base.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
   intro fn locals graph hm r ty hloc
   cases List.mem_singleton.mp hm
   cases List.mem_singleton.mp hloc
@@ -290,14 +293,16 @@ example :
   have hVal := lowerMemory_validated (prodPasses lcbProfile) rfl
   have hAddWF : checkedAddMIR.HandoffWF (language := s0Lang) := by
     refine mir_handoffWF_of_u8
-      ((checkHandoff_iff (checkedAddMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+      ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+      ((checkView_iff (checkedAddMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
     intro fn locals graph hm r ty hloc
     cases List.mem_singleton.mp hm
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hloc
     rcases hloc with h | h | h <;> cases h <;> rfl
   have hTrapWF : checkedAddTrapMIR.HandoffWF (language := s0Lang) := by
     refine mir_handoffWF_of_u8
-      ((checkHandoff_iff (checkedAddTrapMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+      ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+      ((checkView_iff (checkedAddTrapMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
     intro fn locals graph hm r ty hloc
     cases List.mem_singleton.mp hm
     cases List.mem_singleton.mp hloc
@@ -375,7 +380,8 @@ theorem signed_materialized_read_handoff :
 private theorem unaryReadMIR_wf : unaryReadMIR.HandoffWF (language := s0Lang) := by
   letI := s0Lang.typeDecidableEq
   refine mir_handoffWF_of_u8
-    ((checkHandoff_iff (unaryReadMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+    ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+    ((checkView_iff (unaryReadMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
   intro fn locals graph hm r ty hloc
   cases List.mem_singleton.mp hm
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hloc
@@ -423,7 +429,8 @@ private def emptyNominalMIR : MIR s0Low lcbProfile :=
 
 private theorem emptyNominalMIR_wf : emptyNominalMIR.HandoffWF (language := s0Lang) := by
   letI := s0Lang.typeDecidableEq
-  refine ⟨(checkHandoff_iff (emptyNominalMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide), ?_⟩
+  refine ⟨(checkView_iff (emptyNominalMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide), ?_,
+    (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   intro fn locals graph hm r ty hloc _
   cases List.mem_singleton.mp hm
   cases List.mem_singleton.mp hloc
@@ -465,7 +472,8 @@ private def mutableLocalMIR : MIR s0Low lcbProfile :=
 private theorem mutableLocalMIR_wf : mutableLocalMIR.HandoffWF (language := s0Lang) := by
   letI := s0Lang.typeDecidableEq
   refine mir_handoffWF_of_u8
-    ((checkHandoff_iff (mutableLocalMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+    ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+    ((checkView_iff (mutableLocalMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
   intro fn locals graph hm r ty hloc
   cases List.mem_singleton.mp hm
   cases List.mem_singleton.mp hloc
@@ -698,7 +706,8 @@ example :
   letI := s0Lang.typeDecidableEq
   have hWF : callRetSimpleMIR.HandoffWF (language := s0Lang) := by
     refine mir_handoffWF_of_u8
-      ((checkHandoff_iff (callRetSimpleMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+      ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+      ((checkView_iff (callRetSimpleMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
     intro fn locals graph hm r ty hloc
     simp only [callRetSimpleMIR, List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with h | h
@@ -743,7 +752,8 @@ private def badJoinPrepared : PreparedGraphs s0Low lcbProfile :=
 private theorem badJoinMIR_wf : badJoinMIR.HandoffWF (language := s0Lang) := by
   letI := s0Lang.typeDecidableEq
   refine mir_handoffWF_of_u8
-    ((checkHandoff_iff (badJoinMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+    ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+    ((checkView_iff (badJoinMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
   intro fn locals graph hm r ty hloc
   cases List.mem_singleton.mp hm
   cases List.mem_singleton.mp hloc
@@ -768,7 +778,7 @@ private theorem badJoinMIR_raw_lowerGraph_err :
         · cases hinner
       · cases h
   | ok m =>
-    obtain ⟨graphs, hprep, hplaced⟩ := (lowerGraph_handoff h badJoinMIR_wf.1).placement
+    obtain ⟨graphs, hprep, hplaced⟩ := (lowerGraph_formation h badJoinMIR_wf.1).placement
     cases Except.ok.inj (hprep.symm.trans hprepExact)
     obtain ⟨placed, _, hpg⟩ := hplaced mainFn [(⟨0⟩, u8Ty)] badJoinGraph (.head _)
     obtain ⟨pb0, _, hblk⟩ := hpg.blocks.forward badJoinBlock (.head _)
@@ -891,7 +901,7 @@ example :
       · have hnext : (k + 1) % 2 = 0 := by omega
         simp only [hmod, ↓reduceIte, hnext]
         exact hRebind
-  -- Identify `mem = badJoinSpecMem` directly from `lowerGraph_handoff`'s `PlacedGraph`.
+  -- Identify `mem = badJoinSpecMem` directly from `lowerGraph_formation`'s `PlacedGraph`.
   have hSpecOk : lowerGraph (language := s0Lang) badJoinSpecMIR = .ok mem := by
     have hRun' := hRun
     change lowerMemory badJoinMIR = .ok mem at hRun'
@@ -902,9 +912,9 @@ example :
     | error _ => rw [hSp] at hRun'; cases hRun'
     | ok m' => rw [hSp] at hRun'; cases Except.ok.inj hRun'; rfl
   letI := s0Lang.typeDecidableEq
-  have hSpecWF : (badJoinSpecMIR.logicalView (language := s0Lang)).HandoffWF (language := s0Lang) :=
-    (checkHandoff_iff (badJoinSpecMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)
-  have hSpecHand := lowerGraph_handoff hSpecOk hSpecWF
+  have hSpecWF : (badJoinSpecMIR.logicalView (language := s0Lang)).ViewWF (language := s0Lang) :=
+    (checkView_iff (badJoinSpecMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)
+  have hSpecHand := lowerGraph_formation hSpecOk hSpecWF
   let specBlk0 : MemoryBlock s0Low :=
     ⟨⟨0⟩, [], [⟨orig, .bind ⟨p0, .virtual⟩ (.literal ⟨[42]⟩)⟩], .jump ⟨⟨1⟩, []⟩, []⟩
   let specBlk1 : MemoryBlock s0Low :=
@@ -1265,7 +1275,8 @@ example :
   letI := s0Lang.typeDecidableEq
   have hDeadWF : deadOriginMIR.HandoffWF (language := s0Lang) := by
     refine mir_handoffWF_of_u8
-      ((checkHandoff_iff (deadOriginMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
+      ((Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl))
+      ((checkView_iff (deadOriginMIR.logicalView (language := s0Lang))).mp (by with_unfolding_all decide)) ?_
     intro fn locals graph hm r ty hloc
     cases List.mem_singleton.mp hm
     cases List.mem_singleton.mp hloc

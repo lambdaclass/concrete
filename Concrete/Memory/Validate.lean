@@ -20,7 +20,7 @@ universally across every slice and compilation profile.
 3. `MIRCovering` proves an exact 1-to-1 bisimulation between `mir` and `specializeMIR mir`,
    composing constructively (zero `Classical.choice`, zero `sorry`) with U03's
    `slice_lowerGraph_lowersMemory` / `slice_lowerGraph_correspondence`, F7's
-   `lowerGraph_handoff` (`RetainsTypedRoots`, `Memory.HandoffWF`), and `ISS-0125`'s
+   `lowerGraph_formation` (`RetainsTypedRoots`, `Memory.HandoffWF`), and `ISS-0125`'s
    `ResidentHandles` / U02 `TransferProgress` bridges in `Concrete/Memory/Refinement.lean`.
 -/
 
@@ -395,25 +395,8 @@ private theorem GraphCovering.trans {Ty : Type} {lang : LoweringLanguage Ty}
 private theorem array_find?_of_mem_nodup {P I T : Type} {blocks : Array (Block P I T)}
     (hnd : (blocks.toList.map Block.id).Nodup) {b : Block P I T}
     (hmem : b ∈ blocks.toList) :
-    blocks.find? (·.id == b.id) = some b := by
-  rw [← Array.find?_toList]
-  have aux : ∀ (xs : List (Block P I T)), (xs.map Block.id).Nodup → b ∈ xs →
-      xs.find? (·.id == b.id) = some b := by
-    intro xs hnd' hm
-    induction xs with
-    | nil => cases hm
-    | cons a rest ih =>
-      obtain ⟨hnot, hrest⟩ := List.nodup_cons.mp hnd'
-      rcases List.mem_cons.mp hm with rfl | htail
-      · simp
-      · have hne : (a.id == b.id) = false := by
-          cases hbeq : (a.id == b.id) with
-          | false => rfl
-          | true =>
-            exact (hnot (List.mem_map.mpr ⟨b, htail, (eq_of_beq hbeq).symm⟩)).elim
-        simp only [List.find?_cons, hne]
-        exact ih hrest htail
-  exact aux blocks.toList hnd hmem
+    blocks.find? (·.id == b.id) = some b :=
+  findBlock_of_mem hnd hmem
 
 private theorem stateDomain_mem {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
     {id : BlockId} (h : id ∈ mirNodes g) (inc : Bool) : (id, inc) ∈ stateDomain g := by
@@ -1581,12 +1564,12 @@ theorem MIRCovering.instructionsFormed {language : CoreLanguage}
   rw [ending, toLogicalTerm_facts_mapTarget] at fields
   exact fields
 
-private theorem MIRCovering.logicalView_handoffWF {language : CoreLanguage}
+private theorem MIRCovering.logicalView_viewWF {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF : (src.logicalView (language := language)).HandoffWF (language := language)) :
-    (dst.logicalView (language := language)).HandoffWF (language := language) := by
+    (hWF : (src.logicalView (language := language)).ViewWF (language := language)) :
+    (dst.logicalView (language := language)).ViewWF (language := language) := by
   have hInv : List.map (fun e => (e.1, e.2.1)) dst.functions =
       List.map (fun e => (e.1, e.2.1)) src.functions := h.inventories_eq
   have hFnKeys : List.map Prod.fst (dst.logicalView (language := language)).functions =
@@ -1785,7 +1768,7 @@ theorem lowerGraph_specializeMIR_ok {language : CoreLanguage}
     {mir : MIR lang profile}
     (hWF : mir.HandoffWF (language := language)) :
     ∃ memory, lowerGraph (language := language) (specializeMIR mir) = .ok memory := by
-  obtain ⟨hLog, hMat⟩ := hWF
+  obtain ⟨hLog, hMat, _⟩ := hWF
   have hNd : (List.map Prod.fst mir.functions).Nodup := by
     have h1 := hLog.1.1
     have hKeys : List.map Prod.fst (mir.logicalView (language := language)).functions =
@@ -2966,7 +2949,7 @@ private theorem MIRCovering.entryState_project {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language)) :
+    (hWF1 : (src.logicalView (language := language)).ViewWF (language := language)) :
     projectState proj (entryStateOf (dst.logicalView (language := language))) =
       entryStateOf (src.logicalView (language := language)) ∧
     ValidBlocks dst (entryStateOf (dst.logicalView (language := language))) := by
@@ -4130,7 +4113,7 @@ private theorem MIRCovering.validBlocks_of_finite {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
+    (hWF1 : (src.logicalView (language := language)).ViewWF (language := language))
     {s2 : MemoryRegisters language profile}
     (hf : (Interfaces.MIR.Execution (language := language)).finite dst s2) :
     ValidBlocks dst s2 := by
@@ -4146,7 +4129,7 @@ private theorem MIRCovering.finite_project {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
+    (hWF1 : (src.logicalView (language := language)).ViewWF (language := language))
     {s2 : MemoryRegisters language profile}
     (hf : (Interfaces.MIR.Execution (language := language)).finite dst s2) :
     (Interfaces.MIR.Execution (language := language)).finite src (projectState proj s2) := by
@@ -4172,7 +4155,7 @@ private theorem MIRCovering.safe_preserved {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
+    (hWF1 : (src.logicalView (language := language)).ViewWF (language := language))
     (hSafe1 : ProgramSafe (Interfaces.MIR.Execution (language := language)) src) :
     ProgramSafe (Interfaces.MIR.Execution (language := language)) dst := by
   intro s2 hStuck2
@@ -4296,17 +4279,17 @@ private theorem MIRCovering.retainsTypedRoots_of_dst {Ty : Type}
       rw [he] at hfEq hlEq hm; dsimp only at hfEq hlEq; rw [← hfEq, ← hlEq] at hm; exact hm
     exact ⟨srcLocs, src.functions[i].2.2, hMem1, hIff⟩
 
-private theorem MIRCovering.compose_handoff {language : CoreLanguage}
+private theorem MIRCovering.compose_formation {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     {memory : Interfaces.Memory lang profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := language)).HandoffWF (language := language))
+    (hWF1 : (src.logicalView (language := language)).ViewWF (language := language))
     (ok : lowerGraph (language := language) dst = .ok memory) :
-    memory.HandoffWF (language := language) ∧ RetainsTypedRoots src memory ∧ memory.mutableLocals = src.mutableLocals := by
-  have hWF2 := h.logicalView_handoffWF hWF1
-  have hGH := lowerGraph_handoff ok hWF2
-  exact ⟨hGH.handoff, h.retainsTypedRoots_of_dst hGH.retainedRoots,
+    memory.ViewWF (language := language) ∧ RetainsTypedRoots src memory ∧ memory.mutableLocals = src.mutableLocals := by
+  have hWF2 := h.logicalView_viewWF hWF1
+  have hGH := lowerGraph_formation ok hWF2
+  exact ⟨hGH.viewWF, h.retainsTypedRoots_of_dst hGH.retainedRoots,
     hGH.mutability.trans h.mutableLocals⟩
 
 /-- Constructively transport `LowersMemory` across a `MIRCovering` from `dst` back to `src`
@@ -4317,10 +4300,10 @@ private theorem MIRCovering.compose_lowersMemory {slice : Slice} {profile : Prof
     {src dst : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (h : MIRCovering proj src dst)
-    (hWF1 : (src.logicalView (language := sliceLanguage slice)).HandoffWF (language := sliceLanguage slice))
+    (hWF1 : (src.logicalView (language := sliceLanguage slice)).ViewWF (language := sliceLanguage slice))
     (ok : lowerGraph (language := sliceLanguage slice) dst = .ok memory) :
     LowersMemory (language := sliceLanguage slice) src memory := by
-  have hWF2 := h.logicalView_handoffWF hWF1
+  have hWF2 := h.logicalView_viewWF hWF1
   have hLow2 := slice_lowerGraph_lowersMemory ok hWF2
   obtain ⟨hProj2, hEnt2, hOrig2, hLay2, ⟨hSig2, hDecl2⟩, hProm2, hRet2, hLayWF2, hTabWF2, _, hRef2, _⟩ := hLow2
   refine ⟨hProj2.trans h.project, hEnt2.trans h.entry, ?_, hLay2,
@@ -4517,6 +4500,23 @@ theorem lowerMemory_definitelyBound {slice : Slice} {profile : Profile}
       exact lowerGraph_definitelyBound ‹_› (specializeMIR_definitelyBound wf bound)
     · contradiction
 
+/-- Specialization reclassifies a copy of each source block. Both placement paths
+therefore retain the storage tags, whole virtual roots and valid promoted types. -/
+theorem lowerMemory_promotionPlacesWF {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile} {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (wf : mir.HandoffWF (language := sliceLanguage slice)) (ok : lowerMemory mir = .ok memory) :
+    memory.PromotionPlacesWF (sliceLanguage slice) := by
+  unfold lowerMemory at ok
+  split at ok
+  · cases ok; exact lowerGraph_promotionPlacesWF ‹_› wf.promotionWF.2.2.2
+  · split at ok
+    · cases ok
+      obtain ⟨_, cover⟩ := MIRCovering.of_handoffWF wf
+      apply lowerGraph_promotionPlacesWF ‹_›
+      exact promotionView_promotionPlacesWF _ (cover.logicalView_viewWF wf.1).tablesWF
+        (cover.materializable wf.materializable) (cover.instructionsFormed wf.promotionWF.1)
+    · contradiction
+
 /-- Fast path: whenever `lowerGraph` succeeds directly, `lowerMemory` returns its exact output. -/
 theorem lowerMemory_eq_lowerGraph_of_ok {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
@@ -4555,13 +4555,17 @@ theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
     (hWF : mir.HandoffWF (language := sliceLanguage slice))
     (ok : lowerMemory mir = .ok memory) :
     memory.HandoffWF (language := sliceLanguage slice) ∧ RetainsTypedRoots mir memory ∧ memory.mutableLocals = mir.mutableLocals := by
+  have promotion : memory.PromotionWF (language := sliceLanguage slice) :=
+    ⟨lowerMemory_instructionsFormed hWF hWF.promotionWF.1 ok,
+     lowerMemory_virtualParamsWF hWF hWF.promotionWF.2.1 ok,
+     lowerMemory_definitelyBound hWF hWF.promotionWF.2.2.1 ok, lowerMemory_promotionPlacesWF hWF ok⟩
   unfold lowerMemory at ok
   cases hFast : lowerGraph (language := sliceLanguage slice) mir with
   | ok mFast =>
     rw [hFast] at ok
     cases Except.ok.inj ok
-    have hGH := lowerGraph_handoff hFast hWF.1
-    exact ⟨hGH.handoff, hGH.retainedRoots, hGH.mutability⟩
+    have hGH := lowerGraph_formation hFast hWF.1
+    exact ⟨⟨hGH.viewWF, promotion⟩, hGH.retainedRoots, hGH.mutability⟩
   | error _ =>
     rw [hFast] at ok
     cases hSpec : lowerGraph (language := sliceLanguage slice) (specializeMIR mir) with
@@ -4570,7 +4574,8 @@ theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
       rw [hSpec] at ok
       cases Except.ok.inj ok
       obtain ⟨proj, hCov⟩ := MIRCovering.of_handoffWF hWF
-      exact hCov.compose_handoff hWF.1 hSpec
+      obtain ⟨view, roots, muts⟩ := hCov.compose_formation hWF.1 hSpec
+      exact ⟨⟨view, promotion⟩, roots, muts⟩
 
 /-- Full `LowersMemory` refinement and step-correspondence contract (`ISS-0119`, `ISS-0125`)
 for every `MIR.HandoffWF` program lowered by `lowerMemory`. -/
