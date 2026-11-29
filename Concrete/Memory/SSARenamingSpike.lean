@@ -1176,15 +1176,36 @@ theorem LinearRhoUnique.update {mem : Memory lang profile} {fn : FnId} {init ini
 
 /-! ## 4. Shape of Readable Inductive `RenamingOf` (Local to Spike) -/
 
-/-- Non-interference condition at a register definition `v` for virtual root `dst`:
-no other root `z ≠ dst` in `rho` may alias `v`. Prevents both loop lost-copy clobbering
-and linear loop re-entry stalls (a linear register's owner is its unique `rho` alias). -/
+/-- **Set-valued non-interference.** No root outside the re-pointed set `X` is aliased in
+`rho` to a register in `P`. At a register definition `X = [dst]`, `P = [v]`
+(`DefNonInterfering`). At an edge, `X` is the target's re-pointed roots (its virtual
+parameters and carried roots) and `P` their header registers (`entryRho T '' X`). This
+rules out loop lost-copy clobbering and linear loop re-entry stalls: a linear register's
+owner is its unique `rho` alias. -/
+def RootsNonInterfering (rho : Rho language.operands.Ty lang.literal)
+    (X : List PlaceId) (P : List Nat) : Prop :=
+  ∀ z sr, z ∉ X → rho z = some sr →
+    match sr.2 with
+    | .value reg => reg.id ∉ P
+    | .literal _ => True
+
+/-- Non-interference at a register definition `v` for virtual root `dst`: the case
+`X = [dst]`, `P = [v]` of `RootsNonInterfering`. -/
 def DefNonInterfering (rho : Rho language.operands.Ty lang.literal)
     (dst : PlaceId) (v : Nat) : Prop :=
-  (∀ z sr, z ≠ dst → rho z = some sr →
+  RootsNonInterfering rho [dst] [v]
+
+theorem DefNonInterfering.apply {rho : Rho language.operands.Ty lang.literal} {dst : PlaceId}
+    {v : Nat} (h : DefNonInterfering rho dst v) (z : PlaceId)
+    (sr : Sigma (SSARead language.operands.Ty lang.literal)) (hz : z ≠ dst) (hr : rho z = some sr) :
     match sr.2 with
     | .value reg => reg.id ≠ v
-    | .literal _ => True)
+    | .literal _ => True := by
+  have h' := h z sr (by simpa using hz) hr
+  obtain ⟨_, sr2⟩ := sr
+  cases sr2 with
+  | literal => trivial
+  | value reg => simpa using h'
 
 theorem LinearRhoUnique.update_literal {mem : Memory lang profile} {fn : FnId}
     {init init' : List PlaceId} {rho : Rho language.operands.Ty lang.literal}
@@ -1232,7 +1253,7 @@ theorem DefNonInterfering.linearRhoUnique {mem : Memory lang profile} {fn : FnId
   h.update hI fun _ _ hEq z _ _ hz _ _ _ _ hr => by
     obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
     cases SSARead.value.inj (eq_of_heq hV)
-    exact hNonInt z _ hz hr
+    exact hNonInt.apply z _ hz hr
 
 /-- Readable inductive relation matching a single `MemoryRead` to an optional synthetic
 `load` plus an `SSARead`. Materialized reads emit `.synthetic (.instOperand ...) (.load mode v p)`
@@ -3550,7 +3571,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
           exact hMatchY
         | value reg =>
           obtain ⟨h1, h2, h3, h4⟩ := hMatchY
-          have hRegNe : reg.id ≠ v.id := hNonInt y ⟨yTy, .value reg⟩ hYX hRhoY
+          have hRegNe : reg.id ≠ v.id := hNonInt.apply y ⟨yTy, .value reg⟩ hYX hRhoY
           have hPlaceNe : (⟨base + reg.id⟩ : PlaceId) ≠ r := by
             intro hEq; exact hRegNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
           refine ⟨h1, ?_, ?_, ?_⟩
@@ -6057,7 +6078,7 @@ theorem linear_loop_zero_move_stuck :
     ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .move ⟨⟨⟨12⟩, []⟩, .virtual⟩⟩]⟩
   refine ⟨?_, ?_⟩
   · intro hNI
-    exact hNI ⟨0⟩ _ (by decide) rfl rfl
+    exact hNI.apply ⟨0⟩ _ (by decide) rfl rfl
   · rintro ⟨qNext, values, afterRead, blk, hRead, hBlk, _, hPO⟩
     let qAfterR : MemoryRegisters r2Language witnessProfile :=
       { qBack' with

@@ -2423,7 +2423,7 @@ theorem def_register_reinit_copy {mem : Memory lang profile} {rv : SpikeRegView 
     · by_cases hZX : z = x
       · subst hZX
         rw [(hXWritePerm hZInit).1] at hC; cases hC
-      · exact absurd rfl (hNonInt z _ hZX hZRho)
+      · exact absurd rfl (hNonInt.apply z _ hZX hZRho)
 
 /-- **Virtual definition write progress.** The `RegView` write of the defining register
 succeeds whenever `Memory` may write the virtual destination, and `StateRel` relates the
