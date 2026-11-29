@@ -66,22 +66,22 @@ theorem ScopedBody.append {slice : Slice} {a : List Fact} {xs ys : List (Instr s
     apply ScopedBody.cons uses (ih ?_)
     simpa [bodyDefs, List.append_assoc] using right
 
-private def ReadIn (available : List Fact) {ty : EarlyTy} : SRead ty → Prop
+def ReadIn (available : List Fact) {ty : EarlyTy} : SRead ty → Prop
   | .literal _ => True
   | .value v => (v.id, ty) ∈ available
 
-private def EnvIn {slice : Slice} (env : EarlySSAEnv slice) (available : List Fact) : Prop :=
+def EnvIn {slice : Slice} (env : EarlySSAEnv slice) (available : List Fact) : Prop :=
   ∀ root ty r, env root = some ⟨ty, r⟩ → ReadIn available r
 
-private theorem ReadIn.weaken {a b : List Fact} {ty} {r : SRead ty} (h : ReadIn a r)
+theorem ReadIn.weaken {a b : List Fact} {ty} {r : SRead ty} (h : ReadIn a r)
     (more : ∀ f ∈ a, f ∈ b) : ReadIn b r := by
   cases r with | literal => trivial | value v => exact more _ h
 
-private theorem EnvIn.weaken {slice : Slice} {env : EarlySSAEnv slice} {a b}
+theorem EnvIn.weaken {slice : Slice} {env : EarlySSAEnv slice} {a b}
     (h : EnvIn env a) (more : ∀ f ∈ a, f ∈ b) : EnvIn env b :=
   fun root ty r m => (h root ty r m).weaken more
 
-private theorem EnvIn.set {slice : Slice} {env : EarlySSAEnv slice} {a root ty} {r : SRead ty}
+theorem EnvIn.set {slice : Slice} {env : EarlySSAEnv slice} {a root ty} {r : SRead ty}
     (h : EnvIn env a) (rd : ReadIn a r) : EnvIn (env.set root ⟨ty, r⟩) a := by
   intro x t q member
   unfold SSAEnv.set at member
@@ -89,7 +89,7 @@ private theorem EnvIn.set {slice : Slice} {env : EarlySSAEnv slice} {a root ty} 
   · cases Option.some.inj member; exact rd
   · exact h _ _ _ member
 
-private def paramDefs (ps : List (Sigma (SSAValue EarlyTy))) : List Fact :=
+def paramDefs (ps : List (Sigma (SSAValue EarlyTy))) : List Fact :=
   ps.map fun v => (v.2.id, v.1)
 
 theorem allocFreshParams_allocated (types : List EarlyTy) (next : Nat) :
@@ -99,7 +99,7 @@ theorem allocFreshParams_allocated (types : List EarlyTy) (next : Nat) :
   | nil => exact .nil _
   | cons ty ts ih => exact .cons (ih (next + 1))
 
-private theorem envFromSlots_in {slice : Slice} (slots : List (PlaceId × EarlyTy))
+theorem envFromSlots_in {slice : Slice} (slots : List (PlaceId × EarlyTy))
     (params : List (Sigma (SSAValue EarlyTy))) :
     EnvIn (envFromSlots (slice := slice) slots params) (paramDefs params) := by
   induction slots generalizing params with
@@ -329,7 +329,7 @@ theorem term_dominance {slice : Slice} (g : NormalizedCFG (EarlyLowering slice))
     exact ⟨_, lookup (.inst i) (instDef_mem b get hd), by simp [DefSite.DominatesUse, DefPoint.strictlyBefore]⟩
 
 
-private def ReadListIn (a : List Fact) (reads : List (Sigma SRead)) : Prop :=
+def ReadListIn (a : List Fact) (reads : List (Sigma SRead)) : Prop :=
   ∀ p ∈ reads, ReadIn a p.2
 
 private theorem readUses_in {slice : Slice} {a : List Fact} (inst : SSAInst (EarlyLowering slice))
@@ -349,7 +349,7 @@ private theorem readUses_in {slice : Slice} {a : List Fact} (inst : SSAInst (Ear
     | literal => cases eq
     | value v => cases eq; exact reads _ member
 
-private theorem termUses_in {slice : Slice} {a : List Fact} (term : RegTerminator (EarlyLowering slice))
+theorem termUses_in {slice : Slice} {a : List Fact} (term : RegTerminator (EarlyLowering slice))
     (reads : ReadListIn a term.reads) : ∀ f ∈ term.regUses, f ∈ a := by
   intro f m
   obtain ⟨⟨ty, r⟩, member, eq⟩ := List.mem_filterMap.mp m
@@ -566,10 +566,10 @@ private theorem continuation_argsIn {slice : Slice} (classes : AList PlaceId Sto
     exact inside _ _ _ (source h)
 
 
-private def allBlockDefs {slice : Slice} (b : EarlySSABlock slice) : List Fact :=
+def allBlockDefs {slice : Slice} (b : EarlySSABlock slice) : List Fact :=
   paramDefs b.params ++ bodyDefs b.body
 
-private def blockScoped {slice : Slice} (b : EarlySSABlock slice) : Prop :=
+def blockScoped {slice : Slice} (b : EarlySSABlock slice) : Prop :=
   ScopedBody (paramDefs b.params) b.body ∧
     ReadListIn (allBlockDefs b) (RegTerminator.ofSSA b.ending).reads
 
@@ -947,5 +947,53 @@ private theorem lowerInsts_scope {slice : Slice}
                   ⟨call, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
               have ⟨writes, new⟩ := lowerWrite_scoped (front.readsEnv inside) result w
               exact SegmentScope.prepend (front.stores writes) (ih (front.stores_env writes new) ht)
+
+/-- The block view used by the declarative register formation judgment. -/
+def normalizedBlocks {slice : Slice} (entry : BlockId) (blocks : List (EarlySSABlock slice)) :
+    NormalizedCFG (EarlyLowering slice) :=
+  ⟨entry, blocks.map fun b => ⟨b.id, b.params, b.body, RegTerminator.ofSSA b.ending, b.boundaryOrigins⟩⟩
+
+/-- The uniqueness and register-use obligations for a single normalized SSA graph. -/
+structure GraphRegisterScope {slice : Slice} (g : NormalizedCFG (EarlyLowering slice)) : Prop where
+  nodes : (g.blocks.map Block.id).Nodup
+  definitions : (List.map Prod.fst (functionDefTable g)).Nodup
+  endingUses : ∀ b ∈ g.blocks, ∀ use ∈ b.ending.regUses,
+    ∃ site, AList.lookup (functionDefTable g) use.1 = some (use.2, site) ∧
+      site.DominatesUse (g.blocks.map Block.id)
+        (g.blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)) g.entry ⟨b.id, .term⟩
+  bodyUses : ∀ b ∈ g.blocks, ∀ p ∈ b.body.zipIdx, ∀ use ∈ p.1.instruction.regUses,
+    ∃ site, AList.lookup (functionDefTable g) use.1 = some (use.2, site) ∧
+      site.DominatesUse (g.blocks.map Block.id)
+        (g.blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)) g.entry ⟨b.id, .inst p.2⟩
+
+theorem normalizedBlocks_registerIds {slice : Slice} (entry : BlockId) (blocks : List (EarlySSABlock slice)) :
+    List.map Prod.fst (functionDefTable (normalizedBlocks entry blocks)) =
+      (blocks.flatMap allBlockDefs).map Prod.fst := by
+  have zip (body : List (Instr slice)) (i : Nat) :
+      (body.zipIdx i).flatMap (fun p => p.1.instruction.defs.map Prod.fst) = (bodyDefs body).map Prod.fst := by
+    induction body generalizing i with
+    | nil => rfl
+    | cons op ops ih =>
+      simp only [List.zipIdx_cons, List.flatMap_cons, bodyDefs, List.map_append]
+      rw [ih]
+      rfl
+  simp only [functionDefTable, normalizedBlocks, List.map_flatMap, List.flatMap_map, List.map_append]
+  congr 1
+  funext b
+  simp only [allBlockDefs, paramDefs, List.map_append, List.map_map, Function.comp_def]
+  exact congrArg (_ ++ ·) (zip b.body 0)
+
+theorem registerScope_of_blocks {slice : Slice} (entry : BlockId) (blocks : List (EarlySSABlock slice))
+    (nodes : (blocks.map Block.id).Nodup) (ids : ((blocks.flatMap allBlockDefs).map Prod.fst).Nodup)
+    (uses : ∀ b ∈ blocks, blockScoped b) : GraphRegisterScope (normalizedBlocks entry blocks) := by
+  refine ⟨by simpa [normalizedBlocks, List.map_map, Function.comp_def] using nodes, ?_, ?_, ?_⟩
+  · rwa [normalizedBlocks_registerIds]
+  · intro b hb use used
+    obtain ⟨blk, mem, rfl⟩ := List.mem_map.mp hb
+    exact term_dominance _ (by rwa [normalizedBlocks_registerIds]) _ hb (termUses_in _ (uses _ mem).2 _ used)
+  · intro b hb p get use used
+    obtain ⟨blk, mem, rfl⟩ := List.mem_map.mp hb
+    exact instruction_dominance _ (by rwa [normalizedBlocks_registerIds]) _ hb (uses _ mem).1
+      (List.mem_zipIdx_iff_getElem?.mp get) used
 
 end Concrete.Memory.ReferenceSSA
