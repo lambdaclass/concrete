@@ -106,6 +106,20 @@ theorem lifetime_end_removes_binding :
       (ret (.copy p0))]).DefinitelyBound (language := language) :=
   unbound _ (by with_unfolding_all decide)
 
+/-- Duplicate virtual parameter destinations cannot recover both SSA parameters
+through one root-indexed lookup. Two distinct destinations remain admissible. -/
+theorem virtual_parameter_destinations :
+    let b := block 1 [residual] (ret (.copy p0))
+    let e := block 0 [] (.jump ⟨⟨1⟩, [⟨u8, bytes [1]⟩, ⟨u8, bytes [2]⟩]⟩)
+    ¬ (program [e, {b with params := [⟨u8, p1⟩, ⟨u8, p1⟩]}]).VirtualParamsWF ∧
+      (program [e, {b with params := [⟨u8, p1⟩, ⟨u8, p0⟩]}]).VirtualParamsWF := by
+  intro b e
+  constructor
+  · intro h
+    have bad := (Interfaces.Memory.checkVirtualParams_iff _).mpr h
+    contradiction
+  · exact (Interfaces.Memory.checkVirtualParams_iff _).mp (by decide +kernel)
+
 private abbrev physical : MemoryPlace EarlyTy u8 := ⟨p0.logical, .materialized⟩
 private abbrev load (n : Nat) : LocatedOp (SSAInst low) := ⟨origin, .load ⟨n⟩ physical.logical⟩
 

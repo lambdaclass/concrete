@@ -1,4 +1,6 @@
 import Concrete.Memory.StepSimulation
+import Concrete.Memory.BindingStarts
+import Concrete.Memory.Promotion
 import Concrete.Interfaces.Pipeline
 
 /-!
@@ -192,11 +194,34 @@ def splitBlock {Ty : Type} {lang : LoweringLanguage Ty} (r : PlaceId)
     id := encodeBlockId b.id incoming
     ending := mapTermTarget (fun tid => encodeBlockId tid outLive) b.ending }
 
-/-- Split every block of `graph` into `(false, true)` copies tracking root `r`'s entry liveness. -/
+private def mirNodes {Ty : Type} {lang : LoweringLanguage Ty} (g : MIRGraph lang) :=
+  g.blocks.toList.map Block.id
+
+private def mirEdges {Ty : Type} {lang : LoweringLanguage Ty} (g : MIRGraph lang) :=
+  g.blocks.toList.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)
+
+private def stateDomain {Ty : Type} {lang : LoweringLanguage Ty} (g : MIRGraph lang) :=
+  g.blocks.toList.flatMap fun b => [(b.id, false), (b.id, true)]
+
+private def stateNext {Ty : Type} {lang : LoweringLanguage Ty} (r : PlaceId)
+    (g : MIRGraph lang) (state : BlockId × Bool) : List (BlockId × Bool) :=
+  match g.blocks.find? (·.id == state.1) with
+  | none => []
+  | some b => b.ending.successors.map fun e => (e.target, mirBlockOut b r state.2)
+
+private def splitStates {Ty : Type} {lang : LoweringLanguage Ty} (r : PlaceId)
+    (g : MIRGraph lang) : List (BlockId × Bool) :=
+  walkEntries (stateNext r g) (stateDomain g)
+    ((cfgBindingStarts (mirNodes g) (mirEdges g) g.entry).map fun b => (b, false))
+
+/-- Start with an empty lifetime at the entry and in each disconnected source component.
+Only instantiate a block copy if some path from a binding start reaches that state. -/
 def splitGraphForRoot {Ty : Type} {lang : LoweringLanguage Ty} (r : PlaceId)
-    (graph : MIRGraph lang) : MIRGraph lang :=
-  { entry := encodeBlockId graph.entry false
-    blocks := (graph.blocks.toList.flatMap fun b => [splitBlock r b false, splitBlock r b true]).toArray }
+    (g : MIRGraph lang) : MIRGraph lang :=
+  let states := splitStates r g
+  {entry := encodeBlockId g.entry false
+   blocks := (g.blocks.toList.flatMap fun b =>
+     ([false, true].filter fun live => states.contains (b.id, live)).map (splitBlock r b)).toArray}
 
 /-- Iteratively split `graph` across a list of ambiguous roots. -/
 def splitGraphForRoots {Ty : Type} {lang : LoweringLanguage Ty}
@@ -367,54 +392,216 @@ private theorem GraphCovering.trans {Ty : Type} {lang : LoweringLanguage Ty}
     exact ⟨b3, hb3, hid1.trans (congrArg p1 hid2), hp1.trans hp2, hbd1.trans hbd2,
       hbo1.trans hbo2, hend1.trans ((congrArg (mapTermTarget p1) hend2).trans (mapTermTarget_comp p1 p2 _).symm)⟩
 
+private theorem array_find?_of_mem_nodup {P I T : Type} {blocks : Array (Block P I T)}
+    (hnd : (blocks.toList.map Block.id).Nodup) {b : Block P I T}
+    (hmem : b ∈ blocks.toList) :
+    blocks.find? (·.id == b.id) = some b := by
+  rw [← Array.find?_toList]
+  have aux : ∀ (xs : List (Block P I T)), (xs.map Block.id).Nodup → b ∈ xs →
+      xs.find? (·.id == b.id) = some b := by
+    intro xs hnd' hm
+    induction xs with
+    | nil => cases hm
+    | cons a rest ih =>
+      obtain ⟨hnot, hrest⟩ := List.nodup_cons.mp hnd'
+      rcases List.mem_cons.mp hm with rfl | htail
+      · simp
+      · have hne : (a.id == b.id) = false := by
+          cases hbeq : (a.id == b.id) with
+          | false => rfl
+          | true =>
+            exact (hnot (List.mem_map.mpr ⟨b, htail, (eq_of_beq hbeq).symm⟩)).elim
+        simp only [List.find?_cons, hne]
+        exact ih hrest htail
+  exact aux blocks.toList hnd hmem
+
+private theorem stateDomain_mem {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    {id : BlockId} (h : id ∈ mirNodes g) (inc : Bool) : (id, inc) ∈ stateDomain g := by
+  obtain ⟨b, hb, rfl⟩ := List.mem_map.mp h
+  exact List.mem_flatMap.mpr ⟨b, hb, by cases inc <;> simp⟩
+
+private theorem splitStates_start {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    (r : PlaceId) {id : BlockId} (h : id ∈ mirNodes g)
+    (start : id ∈ cfgBindingStarts (mirNodes g) (mirEdges g) g.entry) :
+    (id, false) ∈ splitStates r g :=
+  (walkEntries_closed ..).1 _ (List.mem_map_of_mem (f := fun b => (b, false)) start) (stateDomain_mem h _)
+
+private theorem splitStates_step {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    (r : PlaceId) (wf : g.WF Terminator.successors Sigma.fst Sigma.fst)
+    {b : MIRBlock lang} (hb : b ∈ g.blocks.toList) {live} (h : (b.id, live) ∈ splitStates r g)
+    {e} (edge : e ∈ b.ending.successors) :
+    (e.target, mirBlockOut b r live) ∈ splitStates r g := by
+  obtain ⟨t, ht, eq, _⟩ := wf.2.2 b hb e edge
+  apply (walkEntries_closed ..).2 _ h _ _ (stateDomain_mem (eq ▸ List.mem_map_of_mem ht) _)
+  unfold stateNext
+  rw [array_find?_of_mem_nodup wf.1 hb]
+  exact List.mem_map_of_mem (f := fun e => (e.target, mirBlockOut b r live)) edge
+
+private theorem splitStates_cover {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    (r : PlaceId) (wf : g.WF Terminator.successors Sigma.fst Sigma.fst)
+    {b : MIRBlock lang} (hb : b ∈ g.blocks.toList) : ∃ inc, (b.id, inc) ∈ splitStates r g := by
+  obtain ⟨eb, heb, eid⟩ := wf.2.1
+  have he : g.entry ∈ mirNodes g := eid ▸ List.mem_map_of_mem heb
+  obtain ⟨start, hs, path⟩ := cfgBindingStarts_cover (mirNodes g) (mirEdges g) g.entry b.id he (List.mem_map_of_mem hb)
+  generalize b.id = dest at path ⊢
+  induction path with
+  | refl member _ => exact ⟨false, splitStates_start r member hs⟩
+  | snoc _ edge _ _ ih =>
+    obtain ⟨prev, hp, hes⟩ := List.mem_flatMap.mp edge
+    obtain ⟨e, hedge, eq⟩ := List.mem_map.mp hes
+    cases eq
+    obtain ⟨inc, hi⟩ := ih
+    exact ⟨_, splitStates_step r wf hp hi hedge⟩
+
+private theorem mem_splitGraph {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    {r b} : b ∈ (splitGraphForRoot r g).blocks.toList ↔
+    ∃ src ∈ g.blocks.toList, ∃ live, (src.id, live) ∈ splitStates r g ∧ splitBlock r src live = b := by
+  simp only [splitGraphForRoot, List.toList_toArray, List.mem_flatMap, List.mem_map,
+    List.mem_filter, List.mem_cons, List.not_mem_nil, or_false, List.contains_iff_mem]
+  constructor
+  · rintro ⟨src, hs, live, ⟨_, hl⟩, eq⟩; exact ⟨src, hs, live, hl, eq⟩
+  · rintro ⟨src, hs, live, hl, eq⟩; exact ⟨src, hs, live, ⟨by cases live <;> simp, hl⟩, eq⟩
+
 private theorem splitGraphForRoot_wf {Ty : Type} {lang : LoweringLanguage Ty}
     (r : PlaceId) {g : MIRGraph lang}
     (hWF : g.WF Terminator.successors Sigma.fst Sigma.fst) :
     (splitGraphForRoot r g).WF Terminator.successors Sigma.fst Sigma.fst := by
-  obtain ⟨hIds, ⟨eb, heb, heid⟩, hEdges⟩ := hWF
+  obtain ⟨eb, heb, heid⟩ := hWF.2.1
+  have he : g.entry ∈ mirNodes g := heid ▸ List.mem_map_of_mem heb
   refine ⟨?_, ?_, ?_⟩
-  · have hMap : (splitGraphForRoot r g).blocks.toList.map Block.id =
-        g.blocks.toList.flatMap fun b => [encodeBlockId b.id false, encodeBlockId b.id true] := by
-      simp only [splitGraphForRoot, toList_toArray, List.map_flatMap]
-      rfl
-    rw [hMap]
-    have hFnd : (g.blocks.toList.map fun b => encodeBlockId b.id false).Nodup := by
+  · have hFnd : (g.blocks.toList.map fun b => encodeBlockId b.id false).Nodup := by
       rw [show (g.blocks.toList.map fun b => encodeBlockId b.id false) =
-          (g.blocks.toList.map Block.id).map (fun id => encodeBlockId id false) by
-        rw [List.map_map]; rfl]
-      exact nodup_map_inj (fun _ _ h => (encodeBlockId_inj h).1) hIds
-    exact nodup_flatMap_pair hFnd
+          (g.blocks.toList.map Block.id).map (fun id => encodeBlockId id false) by rw [List.map_map]; rfl]
+      exact nodup_map_inj (fun _ _ h => (encodeBlockId_inj h).1) hWF.1
+    apply List.Nodup.sublist _ (nodup_flatMap_pair (g := fun b => encodeBlockId b.id true) hFnd
       (fun x y h => Bool.noConfusion (encodeBlockId_inj h).2)
-      (fun x y h => congrArg (fun id => encodeBlockId id false) (encodeBlockId_inj h).1)
-  · refine ⟨splitBlock r eb false, ?_, by simp [splitBlock, splitGraphForRoot, heid]⟩
-    simp only [splitGraphForRoot, toList_toArray, List.mem_flatMap]
-    exact ⟨eb, heb, .head _⟩
+      (fun x y h => congrArg (fun id => encodeBlockId id false) (encodeBlockId_inj h).1))
+    simp only [splitGraphForRoot, List.toList_toArray, List.map_flatMap, List.map_map]
+    generalize g.blocks.toList = bs
+    induction bs with
+    | nil => exact .slnil
+    | cons b bs ih =>
+      exact ((List.filter_sublist ..).map (fun i => encodeBlockId b.id i)).append ih
+  · refine ⟨splitBlock r eb false, mem_splitGraph.mpr ⟨eb, heb, false, ?_, rfl⟩, congrArg (encodeBlockId · false) heid⟩
+    rw [heid]; exact splitStates_start r he ((cfgBindingStarts_iff he).mpr (.inl rfl))
   · intro b2 hb2 edge hedge
-    simp only [splitGraphForRoot, toList_toArray, List.mem_flatMap] at hb2
-    obtain ⟨b1, hb1, hmem⟩ := hb2
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-    have hEdgeCase : ∀ (inc : Bool),
-        edge ∈ (splitBlock r b1 inc).ending.successors →
-        ∃ next ∈ (splitGraphForRoot r g).blocks.toList,
-          next.id = edge.target ∧
-          edge.arguments.map Sigma.fst = next.params.map Sigma.fst := by
-      intro inc he
-      have hsucc := mapTermTarget_successors (fun tid => encodeBlockId tid (mirBlockOut b1 r inc)) b1.ending
-      rw [splitBlock] at he
-      dsimp only at he
-      rw [hsucc] at he
-      obtain ⟨e1, he1, rfl⟩ := List.mem_map.mp he
-      obtain ⟨next1, hnext1, hnid, htypes⟩ := hEdges b1 hb1 e1 he1
-      refine ⟨splitBlock r next1 (mirBlockOut b1 r inc), ?_, ?_, htypes⟩
-      · simp only [splitGraphForRoot, toList_toArray, List.mem_flatMap]
-        refine ⟨next1, hnext1, ?_⟩
-        cases mirBlockOut b1 r inc <;> simp
-      · simp only [splitBlock, hnid]
-    rcases hmem with rfl | rfl
-    · exact hEdgeCase false hedge
-    · exact hEdgeCase true hedge
+    obtain ⟨b, hb, inc, state, rfl⟩ := mem_splitGraph.mp hb2
+    rw [splitBlock, mapTermTarget_successors] at hedge
+    obtain ⟨oldEdge, ho, rfl⟩ := List.mem_map.mp hedge
+    obtain ⟨dest, hd, hid, types⟩ := hWF.2.2 b hb oldEdge ho
+    exact ⟨splitBlock r dest (mirBlockOut b r inc), mem_splitGraph.mpr
+      ⟨dest, hd, _, hid ▸ splitStates_step r hWF hb state ho, rfl⟩,
+      congrArg (encodeBlockId · _) hid, types⟩
 
-private theorem GraphCovering.of_splitGraphForRoot {Ty : Type} {lang : LoweringLanguage Ty}
+private theorem splitBlock_project {Ty : Type} {lang : LoweringLanguage Ty}
+    (r : PlaceId) (b : MIRBlock lang) (inc : Bool) :
+    b.ending = mapTermTarget decodeBlockId (splitBlock r b inc).ending := by
+  simp only [splitBlock, ← mapTermTarget_comp]
+  have eq : decodeBlockId ∘ (fun tid => encodeBlockId tid (mirBlockOut b r inc)) = id := by
+    funext tid; exact decodeBlockId_encode tid _
+  rw [eq, mapTermTarget_id]
+
+private theorem splitStates_paths {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    (r : PlaceId)
+    (x : BlockId × Bool) (hx : x ∈ splitStates r g) :
+    ∃ start ∈ cfgBindingStarts (mirNodes g) (mirEdges g) g.entry,
+      Reachable (mirNodes (splitGraphForRoot r g)) (mirEdges (splitGraphForRoot r g))
+        (encodeBlockId start false) (encodeBlockId x.1 x.2) := by
+  let dst := splitGraphForRoot r g
+  let P := fun x : BlockId × Bool => x ∈ splitStates r g ∧
+    ∃ start ∈ cfgBindingStarts (mirNodes g) (mirEdges g) g.entry,
+      Reachable (mirNodes dst) (mirEdges dst) (encodeBlockId start false) (encodeBlockId x.1 x.2)
+  have node {id : BlockId} {inc} (hd : (id, inc) ∈ stateDomain g)
+      (state : (id, inc) ∈ splitStates r g) : encodeBlockId id inc ∈ mirNodes dst := by
+    obtain ⟨b, hb, member⟩ := List.mem_flatMap.mp hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at member
+    have eq := member.elim And.left And.left
+    subst id
+    exact List.mem_map.mpr ⟨_, mem_splitGraph.mpr ⟨b, hb, inc, state, rfl⟩, rfl⟩
+  have inv : ∀ x ∈ splitStates r g, P x := by
+    apply walkEntries_invariant _ (stateDomain g) P _ _ _ (fun _ h => h)
+    · rintro ⟨id, inc⟩ member dom
+      obtain ⟨b, hs, eq⟩ := List.mem_map.mp member
+      cases eq
+      have selected : (id, false) ∈ splitStates r g := (walkEntries_closed ..).1 _ member dom
+      exact ⟨selected, id, hs, .refl (node dom selected) nofun⟩
+    · rintro ⟨id, inc⟩ ⟨selected, start, hs, path⟩ y next dom
+      have selected' := (walkEntries_closed ..).2 _ selected _ next dom
+      refine ⟨selected', start, hs, .snoc path ?_ (node dom selected') nofun⟩
+      unfold stateNext at next
+      split at next
+      · contradiction
+      · rename_i b found
+        have hb := Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some found)
+        have test := Array.find?_some (p := fun k : MIRBlock lang => k.id == id) found
+        have hid : b.id = id := eq_of_beq test
+        subst id
+        obtain ⟨e, hedge, rfl⟩ := List.mem_map.mp next
+        apply List.mem_flatMap.mpr
+        refine ⟨_, mem_splitGraph.mpr ⟨b, hb, inc, selected, rfl⟩, ?_⟩
+        simp only [splitBlock, mapTermTarget_successors, List.map_map]
+        exact List.mem_map_of_mem (f := fun e => (encodeBlockId b.id inc,
+          encodeBlockId e.target (mirBlockOut b r inc))) hedge
+  exact (inv x hx).2
+
+private theorem project_split_path {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    {r : PlaceId} {a b} (p : Reachable (mirNodes (splitGraphForRoot r g))
+      (mirEdges (splitGraphForRoot r g)) a b) :
+    Reachable (mirNodes g) (mirEdges g) (decodeBlockId a) (decodeBlockId b) := by
+  have node {n} (h : n ∈ mirNodes (splitGraphForRoot r g)) : decodeBlockId n ∈ mirNodes g := by
+    obtain ⟨blk, hb, rfl⟩ := List.mem_map.mp h
+    obtain ⟨orig, ho, inc, _, rfl⟩ := mem_splitGraph.mp hb
+    simpa only [splitBlock, decodeBlockId_encode, mirNodes] using List.mem_map_of_mem (f := Block.id) ho
+  induction p with
+  | refl h _ => exact .refl (node h) nofun
+  | snoc _ edge hb _ ih =>
+    apply GraphPath.snoc ih _ (node hb) nofun
+    obtain ⟨blk, hm, es⟩ := List.mem_flatMap.mp edge
+    obtain ⟨orig, ho, inc, _, rfl⟩ := mem_splitGraph.mp hm
+    simp only [splitBlock, mapTermTarget_successors, List.map_map] at es
+    obtain ⟨e, he, eq⟩ := List.mem_map.mp es
+    cases eq
+    simp only [decodeBlockId_encode]
+    exact List.mem_flatMap.mpr ⟨orig, ho, List.mem_map_of_mem (f := fun e => (orig.id, e.target)) he⟩
+
+private theorem splitGraph_starts {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
+    (r : PlaceId) (wf : g.WF Terminator.successors Sigma.fst Sigma.fst)
+    (id : BlockId) (hs : id ∈ cfgBindingStarts (mirNodes (splitGraphForRoot r g))
+      (mirEdges (splitGraphForRoot r g)) (splitGraphForRoot r g).entry) :
+    decodeBlockId id ∈ cfgBindingStarts (mirNodes g) (mirEdges g) g.entry := by
+  let dst := splitGraphForRoot r g
+  have wd := splitGraphForRoot_wf r wf
+  obtain ⟨eb, heb, heq⟩ := wf.2.1
+  have he : g.entry ∈ mirNodes g := heq ▸ List.mem_map_of_mem heb
+  obtain ⟨ed, hed, heqd⟩ := wd.2.1
+  have hd : dst.entry ∈ mirNodes dst := heqd ▸ List.mem_map_of_mem hed
+  have mem : id ∈ mirNodes dst := by
+    unfold cfgBindingStarts at hs
+    dsimp only at hs
+    split at hs
+    · exact List.mem_singleton.mp hs ▸ hd
+    · exact (List.mem_filter.mp hs).1
+  rcases (cfgBindingStarts_iff mem).mp hs with eq | ⟨ne, least⟩
+  · rw [eq, show decodeBlockId dst.entry = g.entry from decodeBlockId_encode ..]
+    exact (cfgBindingStarts_iff he).mpr (.inl rfl)
+  obtain ⟨stored, hb, rfl⟩ := List.mem_map.mp mem
+  obtain ⟨orig, ho, inc, state, rfl⟩ := mem_splitGraph.mp hb
+  obtain ⟨s, start, path⟩ := splitStates_paths r _ state
+  have sn : encodeBlockId s false ∈ mirNodes dst := by
+    exact path.start_mem
+  obtain ⟨back, le⟩ := least _ sn path
+  have os := project_split_path back
+  change Reachable _ _ (decodeBlockId (encodeBlockId orig.id inc)) (decodeBlockId (encodeBlockId s false)) at os
+  simp only [decodeBlockId_encode] at os
+  have sm : s ∈ mirNodes g := os.end_mem
+  rcases (cfgBindingStarts_iff sm).mp start with rfl | ⟨_, min⟩
+  · exact (ne path).elim
+  have lo := (min _ (List.mem_map_of_mem ho) os).2
+  change 2 * orig.id.id + (if inc then 1 else 0) ≤ 2 * s.id + 0 at le
+  have eq : orig.id = s := congrArg BlockId.mk (show orig.id.id = s.id by omega)
+  simpa only [splitBlock, decodeBlockId_encode, eq] using start
+
+theorem GraphCovering.of_splitGraphForRoot {Ty : Type} {lang : LoweringLanguage Ty}
     (r : PlaceId) {g : MIRGraph lang}
     (hWF : g.WF Terminator.successors Sigma.fst Sigma.fst) :
     GraphCovering decodeBlockId g (splitGraphForRoot r g) where
@@ -422,28 +609,12 @@ private theorem GraphCovering.of_splitGraphForRoot {Ty : Type} {lang : LoweringL
   srcWF := hWF
   dstWF := splitGraphForRoot_wf r hWF
   forward b2 hb2 := by
-    simp only [splitGraphForRoot, toList_toArray, List.mem_flatMap] at hb2
-    obtain ⟨b1, hb1, hmem⟩ := hb2
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-    rcases hmem with rfl | rfl
-    · refine ⟨b1, hb1, (decodeBlockId_encode b1.id false).symm, rfl, rfl, rfl, ?_⟩
-      simp only [splitBlock, ← mapTermTarget_comp]
-      have hcomp : decodeBlockId ∘ (fun tid => encodeBlockId tid (mirBlockOut b1 r false)) = id := by
-        funext tid; exact decodeBlockId_encode tid _
-      rw [hcomp, mapTermTarget_id]
-    · refine ⟨b1, hb1, (decodeBlockId_encode b1.id true).symm, rfl, rfl, rfl, ?_⟩
-      simp only [splitBlock, ← mapTermTarget_comp]
-      have hcomp : decodeBlockId ∘ (fun tid => encodeBlockId tid (mirBlockOut b1 r true)) = id := by
-        funext tid; exact decodeBlockId_encode tid _
-      rw [hcomp, mapTermTarget_id]
-  surjective b1 hb1 := by
-    refine ⟨splitBlock r b1 false, ?_, (decodeBlockId_encode b1.id false).symm, rfl, rfl, rfl, ?_⟩
-    · simp only [splitGraphForRoot, toList_toArray, List.mem_flatMap]
-      exact ⟨b1, hb1, .head _⟩
-    · simp only [splitBlock, ← mapTermTarget_comp]
-      have hcomp : decodeBlockId ∘ (fun tid => encodeBlockId tid (mirBlockOut b1 r false)) = id := by
-        funext tid; exact decodeBlockId_encode tid _
-      rw [hcomp, mapTermTarget_id]
+    obtain ⟨src, hs, inc, _, rfl⟩ := mem_splitGraph.mp hb2
+    exact ⟨src, hs, (decodeBlockId_encode ..).symm, rfl, rfl, rfl, splitBlock_project ..⟩
+  surjective b hb := by
+    obtain ⟨inc, h⟩ := splitStates_cover r hWF hb
+    exact ⟨splitBlock r b inc, mem_splitGraph.mpr ⟨b, hb, inc, h, rfl⟩,
+      (decodeBlockId_encode ..).symm, rfl, rfl, rfl, splitBlock_project ..⟩
 
 private theorem GraphCovering.of_splitGraphForRoots {Ty : Type} {lang : LoweringLanguage Ty}
     (rs : List PlaceId) {g : MIRGraph lang}
@@ -603,29 +774,6 @@ private theorem toLogicalTerm_mapTarget {Ty : Type} {lang : LoweringLanguage Ty}
       (toLogicalTerm t).successors.map (fun e => { e with target := f e.target }) := by
   cases t <;> rfl
 
-private theorem array_find?_of_mem_nodup {P I T : Type} {blocks : Array (Block P I T)}
-    (hnd : (blocks.toList.map Block.id).Nodup) {b : Block P I T}
-    (hmem : b ∈ blocks.toList) :
-    blocks.find? (·.id == b.id) = some b := by
-  rw [← Array.find?_toList]
-  have aux : ∀ (xs : List (Block P I T)), (xs.map Block.id).Nodup → b ∈ xs →
-      xs.find? (·.id == b.id) = some b := by
-    intro xs hnd' hm
-    induction xs with
-    | nil => cases hm
-    | cons a rest ih =>
-      obtain ⟨hnot, hrest⟩ := List.nodup_cons.mp hnd'
-      rcases List.mem_cons.mp hm with rfl | htail
-      · simp
-      · have hne : (a.id == b.id) = false := by
-          cases hbeq : (a.id == b.id) with
-          | false => rfl
-          | true =>
-            exact (hnot (List.mem_map.mpr ⟨b, htail, (eq_of_beq hbeq).symm⟩)).elim
-        simp only [List.find?_cons, hne]
-        exact ih hrest htail
-  exact aux blocks.toList hnd hmem
-
 /-- Every `EntryPath` for `r` in `splitGraphForRoot r g` tracks `r`'s liveness in the
 encoded block ID's parity bit. -/
 private theorem entryPath_splitGraphForRoot_self {Ty : Type} {lang : LoweringLanguage Ty}
@@ -638,11 +786,9 @@ private theorem entryPath_splitGraphForRoot_self {Ty : Type} {lang : LoweringLan
   obtain ⟨origSrc, hSrcId⟩ := ih
   have hSrcMem : src ∈ (toLogicalGraph (splitGraphForRoot r g)).blocks.toList :=
     Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hfind)
-  simp only [toLogicalGraph, splitGraphForRoot, Array.toList_map,
-    List.mem_map, List.mem_flatMap] at hSrcMem
-  obtain ⟨b2, ⟨b1, _, hb2Mem⟩, rfl⟩ := hSrcMem
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hb2Mem
-  rcases hb2Mem with rfl | rfl
+  simp only [toLogicalGraph, Array.toList_map, List.mem_map, mem_splitGraph] at hSrcMem
+  obtain ⟨_, ⟨b1, _, selected, _, rfl⟩, rfl⟩ := hSrcMem
+  cases selected
   · have hprev : prev = false := (encodeBlockId_inj hSrcId).2.symm
     subst hprev
     have hsucc : (toLogicalBlock (splitBlock r b1 false)).ending.successors =
@@ -691,9 +837,8 @@ private theorem entryPath_splitGraphForRoot_proj {Ty : Type} {lang : LoweringLan
   · intro src prev edge hfind _ ih hedge
     have hSrcMem : src ∈ (toLogicalGraph (splitGraphForRoot r g)).blocks.toList :=
       Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hfind)
-    simp only [toLogicalGraph, splitGraphForRoot, Array.toList_map,
-      List.mem_map, List.mem_flatMap] at hSrcMem
-    obtain ⟨b2, ⟨b1, hb1, hb2Mem⟩, rfl⟩ := hSrcMem
+    simp only [toLogicalGraph, Array.toList_map, List.mem_map, mem_splitGraph] at hSrcMem
+    obtain ⟨_, ⟨b1, hb1, selected, _, rfl⟩, rfl⟩ := hSrcMem
     have hLogB1 : toLogicalBlock b1 ∈ (toLogicalGraph g).blocks.toList := by
       simp only [toLogicalGraph, Array.toList_map, List.mem_map]
       exact ⟨b1, hb1, rfl⟩
@@ -723,8 +868,7 @@ private theorem entryPath_splitGraphForRoot_proj {Ty : Type} {lang : LoweringLan
       change EntryPath (toLogicalGraph g) q (decodeBlockId (encodeBlockId e1.target (mirBlockOut b1 r inc)), _)
       rw [decodeBlockId_encode, ← hdstId]
       exact EntryPath.mk_edge (src := toLogicalBlock b1) ih' hFindB1 he1 hdst1 hdstId
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb2Mem
-    rcases hb2Mem with rfl | rfl
+    cases selected
     · exact hStepCase false ih hedge
     · exact hStepCase true ih hedge
 
@@ -746,9 +890,8 @@ private theorem rootUnambiguousAt_splitGraphForRoot_preserve {Ty : Type} {lang :
     (hPrev : ∀ b ∈ (toLogicalGraph g).blocks.toList, RootUnambiguousAt (toLogicalGraph g) b q)
     {blk : MemoryBlock lang} (hblk : blk ∈ (toLogicalGraph (splitGraphForRoot r g)).blocks.toList) :
     RootUnambiguousAt (toLogicalGraph (splitGraphForRoot r g)) blk q := by
-  simp only [toLogicalGraph, splitGraphForRoot, Array.toList_map,
-    List.mem_map, List.mem_flatMap] at hblk
-  obtain ⟨b2, ⟨b1, hb1, hb2Mem⟩, rfl⟩ := hblk
+  simp only [toLogicalGraph, Array.toList_map, List.mem_map, mem_splitGraph] at hblk
+  obtain ⟨_, ⟨b1, hb1, selected, _, rfl⟩, rfl⟩ := hblk
   have hLogB1 : toLogicalBlock b1 ∈ (toLogicalGraph g).blocks.toList := by
     simp only [toLogicalGraph, Array.toList_map, List.mem_map]
     exact ⟨b1, hb1, rfl⟩
@@ -766,9 +909,8 @@ private theorem rootUnambiguousAt_splitGraphForRoot_preserve {Ty : Type} {lang :
         obtain ⟨src, hsrcMem, hedge⟩ := Array.any_eq_true'.mp hAny
         have hsrcList : src ∈ (toLogicalGraph (splitGraphForRoot r g)).blocks.toList :=
           Array.mem_toList_iff.mpr hsrcMem
-        simp only [toLogicalGraph, splitGraphForRoot, Array.toList_map,
-          List.mem_map, List.mem_flatMap] at hsrcList
-        obtain ⟨sb2, ⟨sb1, hsb1, hsb2Mem⟩, rfl⟩ := hsrcList
+        simp only [toLogicalGraph, Array.toList_map, List.mem_map, mem_splitGraph] at hsrcList
+        obtain ⟨_, ⟨sb1, hsb1, selected, _, rfl⟩, rfl⟩ := hsrcList
         obtain ⟨e, he, hbeq⟩ := List.any_eq_true.mp hedge
         have htgtEq : e.target = (toLogicalBlock (splitBlock r b1 inc)).id := eq_of_beq hbeq
         have hSbCase : ∀ (sinc : Bool),
@@ -786,8 +928,7 @@ private theorem rootUnambiguousAt_splitGraphForRoot_preserve {Ty : Type} {lang :
               List.any_eq_true.mpr ⟨e0, he0, by simp [horigEq]⟩⟩
           rw [hNoPred] at hexists
           cases hexists
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hsb2Mem
-        rcases hsb2Mem with rfl | rfl
+        cases selected
         · exact (hSbCase false he).elim
         · exact (hSbCase true he).elim
     · refine .inr (.inr ?_)
@@ -798,8 +939,7 @@ private theorem rootUnambiguousAt_splitGraphForRoot_preserve {Ty : Type} {lang :
       change EntryPath (toLogicalGraph g) q (decodeBlockId (encodeBlockId b1.id inc), false) at hf'
       rw [decodeBlockId_encode] at ht' hf'
       exact hNotBoth ⟨ht', hf'⟩
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hb2Mem
-  rcases hb2Mem with rfl | rfl
+  cases selected
   · exact hCase false
   · exact hCase true
 
@@ -1297,6 +1437,90 @@ private theorem MIRCovering.escapes_iff {language : CoreLanguage}
     refine ⟨{ op with block := b2.id }, ⟨dst.functions[i], List.getElem_mem hi2, b2, hb2, ?_⟩, hfn, ty, path, haddr⟩
     refine List.mem_filterMap.mpr ⟨(idx, locOp), hmemZip, ?_⟩
     cases hinst : idx.instruction <;> simp [hinst] at hEq ⊢ <;> cases hEq <;> simp [hfEq]
+
+private theorem MIRCovering.classifyLocals_eq {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
+    (cover : MIRCovering proj src dst) (fn : FnId) (ls : LocalTypes language.operands.Ty) :
+    classifyLocals (language := language) dst fn ls = classifyLocals (language := language) src fn ls := by
+  apply List.map_congr_left
+  rintro ⟨root, ty⟩ _
+  have eq := (Concrete.Memory.escapes_iff (language := language) dst fn root).trans
+    ((cover.escapes_iff fn root).trans (Concrete.Memory.escapes_iff (language := language) src fn root).symm)
+  simp only [storageClass, Bool.eq_iff_iff.mpr eq]
+
+theorem MIRCovering.virtualParamsWF {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
+    (cover : MIRCovering proj src dst) (formed : (src.promotionView (language := language)).VirtualParamsWF) :
+    (dst.promotionView (language := language)).VirtualParamsWF := by
+  apply (MIR.promotionView_virtualParamsWF_iff dst).mpr
+  intro fn hf b hb
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hf
+  have hi' : i < src.functions.length := cover.fnsLen ▸ hi
+  obtain ⟨key, locals, graph⟩ := cover.fns i _ _ (List.getElem?_eq_getElem hi') (List.getElem?_eq_getElem hi)
+  obtain ⟨old, ho, _, params, _⟩ := graph.forward b hb
+  rw [key, locals, ← params, cover.classifyLocals_eq]
+  exact (MIR.promotionView_virtualParamsWF_iff src).mp formed _ (List.getElem_mem hi') old ho
+
+private theorem classified_starts {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} (classes : AList PlaceId StorageClass) (g : MIRGraph lang) :
+    (classifyGraph (language := language) classes (toLogicalGraph g)).bindingStarts =
+      cfgBindingStarts (mirNodes g) (mirEdges g) g.entry := by
+  unfold MemoryGraph.bindingStarts classifyGraph toLogicalGraph mirNodes mirEdges
+  simp only [Array.toList_map, List.map_map, List.flatMap_map, Function.comp_def]
+  congr 1
+  rw [List.flatMap_def, List.flatMap_def]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro b _
+  dsimp only [toLogicalBlock]
+  cases b.ending <;> rfl
+
+private theorem GraphCovering.bindingProjection {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {proj : BlockId → BlockId} {src dst : MIRGraph lang}
+    (cover : GraphCovering proj src dst) (classes : AList PlaceId StorageClass)
+    (starts : ∀ b ∈ cfgBindingStarts (mirNodes dst) (mirEdges dst) dst.entry,
+      proj b ∈ cfgBindingStarts (mirNodes src) (mirEdges src) src.entry) :
+    MemoryGraph.BindingProjection language.operands.isCopy proj
+      (classifyGraph classes (toLogicalGraph src)) (classifyGraph classes (toLogicalGraph dst)) := by
+  constructor
+  · rw [classified_starts, classified_starts]
+    exact starts
+  · intro b hb
+    simp only [classifyGraph, toLogicalGraph, Array.toList_map, List.map_map, List.mem_map] at hb ⊢
+    obtain ⟨old, ho, rfl⟩ := hb
+    obtain ⟨a, ha, id, params, body, _, ending⟩ := cover.forward old ho
+    refine ⟨_, ⟨a, ha, rfl⟩, id, ?_, ?_, ?_⟩
+    · dsimp only [Function.comp_apply, toLogicalBlock]
+      rw [params]
+    · dsimp only [Function.comp_apply, toLogicalBlock]
+      rw [body]
+    · dsimp only [Function.comp_apply, toLogicalBlock]
+      rw [ending]
+      cases old.ending <;> rfl
+
+private theorem promotionView_definitelyBound_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (mir : MIR lang profile) :
+    (mir.promotionView (language := language)).DefinitelyBound (language := language) ↔
+      letI := language.typeDecidableEq
+      ∀ e ∈ mir.functions, (classifyGraph (classifyLocals (language := language) mir e.1 e.2.1)
+        (toLogicalGraph e.2.2)).DefinitelyBound language.operands.isCopy := by
+  simp only [Interfaces.Memory.DefinitelyBound, MIR.promotionView, toLogicalGraph_eq_logicalView, AList.map, List.forall_mem_map]
+
+private theorem splitGraphForRoots_definitelyBound {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} (classes : AList PlaceId StorageClass)
+    (roots : List PlaceId) (g : MIRGraph lang) (wf : g.WF Terminator.successors Sigma.fst Sigma.fst) :
+    letI := language.typeDecidableEq
+    (classifyGraph classes (toLogicalGraph g)).DefinitelyBound language.operands.isCopy →
+    (classifyGraph classes (toLogicalGraph (splitGraphForRoots roots g))).DefinitelyBound language.operands.isCopy := by
+  letI := language.typeDecidableEq
+  intro bound
+  induction roots generalizing g with
+  | nil => exact bound
+  | cons r rest ih =>
+    have cover := GraphCovering.of_splitGraphForRoot r wf
+    exact ih _ cover.dstWF ((cover.bindingProjection classes (splitGraph_starts r wf)).definitelyBound bound)
 
 private theorem MIRCovering.materializable {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -4193,6 +4417,43 @@ private theorem MIRCovering.of_handoffWF {language : CoreLanguage}
     exact toLogicalGraph_wf.mp (hLog.1.2.2.2.2.2.2 fn locals (toLogicalGraph graph) hmLog).2.1
   exact MIRCovering.of_specializeMIR hNd hGraphWF
 
+/-- All stored source blocks, including those outside entry reachability, have a
+specialized representative; the projection preserves origins in both directions. -/
+theorem specializeMIR_cover {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {mir : MIR lang profile} (wf : mir.HandoffWF (language := language)) :
+    (∃ proj, MIRCovering proj mir (specializeMIR mir)) ∧ PreservesOrigins mir.origins (specializeMIR mir).origins := by
+  obtain ⟨proj, cover⟩ := MIRCovering.of_handoffWF wf
+  exact ⟨⟨proj, cover⟩, fun o => (cover.origins_iff o).mp, fun o => (cover.origins_iff o).mpr⟩
+
+private theorem handoffGraphWF {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {mir : MIR lang profile} (wf : mir.HandoffWF (language := language))
+    {fn locals g} (member : (fn, locals, g) ∈ mir.functions) : g.WF Terminator.successors Sigma.fst Sigma.fst := by
+  have hm : (fn, locals, toLogicalGraph g) ∈ (mir.logicalView (language := language)).functions := by
+    rw [toLogicalGraph_eq_logicalView]
+    exact List.mem_map.mpr ⟨(fn, locals, g), member, rfl⟩
+  exact toLogicalGraph_wf.mp (wf.logicalView.1.2.2.2.2.2.2 fn locals (toLogicalGraph g) hm).2.1
+
+private theorem specializeMIR_bound_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (mir : MIR lang profile) :
+    (specializeMIR mir).promotionView.DefinitelyBound (language := language) ↔
+    letI := language.typeDecidableEq
+    ∀ e ∈ mir.functions, (classifyGraph (language := language) (classifyLocals (language := language)
+        (specializeMIR mir) e.1 e.2.1) (toLogicalGraph (splitGraphForRoots
+          (ambiguousRoots e.2.1 e.2.2) e.2.2))).DefinitelyBound language.operands.isCopy := by
+  rw [promotionView_definitelyBound_iff (specializeMIR mir)]
+  simp only [specializeMIR, AList.map, List.forall_mem_map]
+
+theorem specializeMIR_definitelyBound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {mir : MIR lang profile} (wf : mir.HandoffWF (language := language))
+    (bound : mir.promotionView.DefinitelyBound (language := language)) :
+    (specializeMIR mir).promotionView.DefinitelyBound (language := language) := by
+  obtain ⟨proj, cover⟩ := MIRCovering.of_handoffWF wf
+  apply (specializeMIR_bound_iff (language := language) mir).mpr
+  rintro ⟨fn, locals, graph⟩ member
+  rw [cover.classifyLocals_eq fn locals]
+  exact splitGraphForRoots_definitelyBound (language := language) _ _ graph (handoffGraphWF wf member)
+    ((promotionView_definitelyBound_iff (language := language) mir).mp bound (fn, locals, graph) member)
+
 /-- Rule reported only when `lowerMemory` is invoked outside the `MIR.HandoffWF` domain. -/
 def invalidMIRRule : RuleId :=
   ⟨``MIR.HandoffWF, 1⟩
@@ -4225,6 +4486,35 @@ theorem lowerMemory_instructionsFormed {slice : Slice} {profile : Profile}
     · cases ok
       obtain ⟨_, cover⟩ := MIRCovering.of_handoffWF wf
       exact lowerGraph_instructionsFormed ‹_› (cover.instructionsFormed formed)
+    · contradiction
+
+/-- Both lowering paths retain distinct whole-root virtual parameter destinations. -/
+theorem lowerMemory_virtualParamsWF {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile} {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (wf : mir.HandoffWF (language := sliceLanguage slice))
+    (formed : (mir.promotionView (language := sliceLanguage slice)).VirtualParamsWF)
+    (ok : lowerMemory mir = .ok memory) : memory.VirtualParamsWF := by
+  unfold lowerMemory at ok
+  split at ok
+  · cases ok; exact lowerGraph_virtualParamsWF ‹_› formed
+  · split at ok
+    · cases ok
+      obtain ⟨_, cover⟩ := MIRCovering.of_handoffWF wf
+      exact lowerGraph_virtualParamsWF ‹_› (cover.virtualParamsWF formed)
+    · contradiction
+
+/-- Transport definite binding through both production paths. -/
+theorem lowerMemory_definitelyBound {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile} {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (wf : mir.HandoffWF (language := sliceLanguage slice))
+    (bound : mir.promotionView.DefinitelyBound (language := sliceLanguage slice))
+    (ok : lowerMemory mir = .ok memory) : memory.DefinitelyBound (language := sliceLanguage slice) := by
+  unfold lowerMemory at ok
+  split at ok
+  · cases ok; exact lowerGraph_definitelyBound ‹_› bound
+  · split at ok
+    · cases ok
+      exact lowerGraph_definitelyBound ‹_› (specializeMIR_definitelyBound wf bound)
     · contradiction
 
 /-- Fast path: whenever `lowerGraph` succeeds directly, `lowerMemory` returns its exact output. -/

@@ -66,18 +66,21 @@ private theorem mem_erase_of_ne_constructive {α : Type} [BEq α] [LawfulBEq α]
 /-- Follow both branch successors. For one queried root there are at most two
 distinct entry facts per block, including on back edges. Each expansion removes
 one fact from the remaining domain. -/
-private def reachableEntries (graph : MemoryGraph lang) (root : PlaceId)
+def walkEntries (next : Entry → List Entry)
     (remaining pending : List Entry) : List Entry :=
   match pending with
   | [] => []
   | key :: rest =>
     if _h : key ∈ remaining then
-      key :: reachableEntries graph root (remaining.erase key) (nextEntries graph root key ++ rest)
-    else reachableEntries graph root remaining rest
+      key :: walkEntries next (remaining.erase key) (next key ++ rest)
+    else walkEntries next remaining rest
 termination_by (remaining.length, pending.length)
 decreasing_by
   · exact Prod.Lex.left _ _ (length_erase_lt_of_mem _h)
   · exact Prod.Lex.right _ (Nat.lt_succ_self _)
+
+private abbrev reachableEntries (graph : MemoryGraph lang) (root : PlaceId) :=
+  walkEntries (nextEntries graph root)
 
 /-- A definition at a join may need to start a lifetime on just some incoming
 edges. Report that block and root until those edges are specialized. -/
@@ -103,17 +106,17 @@ private def entryLifetime (graph : MemoryGraph lang) (block : MemoryBlock lang) 
 
 /-- The worklist contains every pending fact and is closed under the actual
 transfer function within its remaining domain. -/
-private theorem reachableEntries_closed (graph : MemoryGraph lang) (root : PlaceId)
+theorem walkEntries_closed (next : Entry → List Entry)
     (remaining pending : List Entry) :
-    let reached := reachableEntries graph root remaining pending
+    let reached := walkEntries next remaining pending
     (∀ x ∈ pending, x ∈ remaining → x ∈ reached) ∧
-    ∀ x ∈ reached, ∀ y ∈ nextEntries graph root x, y ∈ remaining → y ∈ reached := by
-  fun_induction reachableEntries with
+    ∀ x ∈ reached, ∀ y ∈ next x, y ∈ remaining → y ∈ reached := by
+  fun_induction walkEntries with
   | case1 => simp
   | case2 remaining key rest member ih =>
     obtain ⟨pending', closed⟩ := ih
-    have cover {x} (hx : x ∈ remaining) (h : x ∈ nextEntries graph root key ++ rest) :
-        x ∈ key :: reachableEntries graph root (remaining.erase key) (nextEntries graph root key ++ rest) := by
+    have cover {x} (hx : x ∈ remaining) (h : x ∈ next key ++ rest) :
+        x ∈ key :: walkEntries next (remaining.erase key) (next key ++ rest) := by
       by_cases eq : x = key
       · exact List.mem_cons.mpr (.inl eq)
       · exact .tail _ (pending' x h (mem_erase_of_ne_constructive eq hx))
@@ -133,6 +136,13 @@ private theorem reachableEntries_closed (graph : MemoryGraph lang) (root : Place
       rcases List.mem_cons.mp hx with rfl | h
       · exact (absent hr).elim
       · exact h) hr, ih.2⟩
+
+private theorem reachableEntries_closed (graph : MemoryGraph lang) (root : PlaceId)
+    (remaining pending : List Entry) :
+    let reached := reachableEntries graph root remaining pending
+    (∀ x ∈ pending, x ∈ remaining → x ∈ reached) ∧
+    ∀ x ∈ reached, ∀ y ∈ nextEntries graph root x, y ∈ remaining → y ∈ reached :=
+  walkEntries_closed (nextEntries graph root) remaining pending
 
 /-- A syntactic path follows the same transfer used in the worklist. Keeping the
 root as an index distinguishes the value on a back edge from activation entry. -/
@@ -419,6 +429,66 @@ theorem lowerGraph_instructionsFormed {mir : MIR lowering profile} {memory : Int
       unfold definitionRoot at selects
       exact (Option.filter_eq_some_iff.mp selects).2
 
+/-- Lifetime placement preserves the physically classified parameter destinations. -/
+theorem lowerGraph_virtualParamsWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (formed : (mir.promotionView (language := language)).VirtualParamsWF) :
+    memory.VirtualParamsWF := by
+  unfold lowerGraph at ok
+  cases prepared : prepareGraph (language := language) mir with
+  | error err => simp [prepared, Except.mapError, bind, Except.bind] at ok
+  | ok graphs =>
+    cases placed : graphs.functions.mapM placeFunction with
+    | error err => simp [prepared, placed, Except.mapError, bind, Except.bind] at ok
+    | ok functions =>
+      simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+      subst memory
+      rintro ⟨fn, locals, graph⟩ hf block hb
+      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+      obtain ⟨old, ho, link⟩ := placement.blocks.backward _ hb
+      rw [(prepareGraph_promotionView prepared).1] at hs
+      exact link.params ▸ formed _ hs _ ho
+
+private theorem PlacedGraph.bindingProjection {locals : LocalTypes Ty} {a b : MemoryGraph lang}
+    (placed : PlacedGraph locals a b) (isCopy : Ty → Bool) :
+    MemoryGraph.BindingProjection isCopy id a b := by
+  constructor
+  · have ids := placed.blocks.keys _ _ fun _ _ => PlacedBlock.id
+    let edges (block : MemoryBlock lang) := block.ending.successors.map fun e => (block.id, e.target)
+    have edgeLists := placed.blocks.keys edges edges fun _ _ rel => by simp only [edges, rel.ending, rel.id]
+    have eq : a.bindingStarts = b.bindingStarts := by
+      unfold MemoryGraph.bindingStarts
+      change cfgBindingStarts _ (a.blocks.toList.flatMap edges) _ = cfgBindingStarts _ (b.blocks.toList.flatMap edges) _
+      rw [List.flatMap_def, List.flatMap_def, ids, edgeLists, placed.entry]
+    exact fun _ h => eq ▸ h
+  · intro block hb
+    obtain ⟨old, ho, rel⟩ := placed.blocks.backward _ hb
+    refine ⟨old, ho, rel.id, rel.params, (rel.body.bindingEvents isCopy).symm, ?_⟩
+    rw [rel.ending]
+    cases block.ending <;> rfl
+
+/-- Both the ordered operand events and the empty binding starts survive insertion of lifetime markers. -/
+theorem lowerGraph_definitelyBound {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (bound : mir.promotionView.DefinitelyBound (language := language)) :
+    memory.DefinitelyBound (language := language) := by
+  unfold lowerGraph at ok
+  cases prepared : prepareGraph (language := language) mir with
+  | error err => simp [prepared, Except.mapError, bind, Except.bind] at ok
+  | ok graphs =>
+    cases placed : graphs.functions.mapM placeFunction with
+    | error err => simp [prepared, placed, Except.mapError, bind, Except.bind] at ok
+    | ok functions =>
+      simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+      subst memory
+      rintro ⟨fn, locals, graph⟩ hf
+      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+      rw [(prepareGraph_promotionView prepared).1] at hs
+      letI := language.typeDecidableEq
+      exact (placement.bindingProjection _).definitelyBound (bound _ hs)
+
 /-- Static part of the frozen contract on the actual result of lowering.
 The source handoff is the input invariant of the registry edge. -/
 structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop where
@@ -553,25 +623,35 @@ private theorem mem_of_mem_erase_constructive {α : Type} [BEq α] [LawfulBEq α
     · rw [hay] at h
       exact .tail _ h
 
-private theorem reachableEntries_sound (graph : MemoryGraph lang) (root : PlaceId)
+/-- Induction over a multi-source lifetime worklist. The step only needs to cover
+states in its finite domain. -/
+theorem walkEntries_invariant (next : Entry → List Entry) (domain : List Entry) (P : Entry → Prop)
+    (step : ∀ x, P x → ∀ y ∈ next x, y ∈ domain → P y)
     (remaining pending : List Entry)
-    (hrem : ∀ x ∈ remaining, x ∈ entryDomain graph)
-    (hpend : ∀ x ∈ pending, x ∈ entryDomain graph → EntryPath graph root x) :
-    ∀ x ∈ reachableEntries graph root remaining pending, EntryPath graph root x := by
-  fun_induction reachableEntries with
+    (hrem : ∀ x ∈ remaining, x ∈ domain)
+    (hpend : ∀ x ∈ pending, x ∈ domain → P x) :
+    ∀ x ∈ walkEntries next remaining pending, P x := by
+  fun_induction walkEntries with
   | case1 => intro _ h; cases h
   | case2 remaining key rest member ih =>
     intro x hx
-    have hkey : EntryPath graph root key := hpend key (.head _) (hrem key member)
+    have hkey : P key := hpend key (.head _) (hrem key member)
     rcases List.mem_cons.mp hx with rfl | hx
     · exact hkey
     · refine ih (fun y hy => hrem y (mem_of_mem_erase_constructive hy)) ?_ x hx
       intro y hy hdom
       rcases List.mem_append.mp hy with hnext | hrest
-      · exact .edge hkey hnext hdom
+      · exact step key hkey y hnext hdom
       · exact hpend y (.tail _ hrest) hdom
   | case3 remaining key rest _ ih =>
     exact ih hrem (fun y hy hdom => hpend y (.tail _ hy) hdom)
+
+private theorem reachableEntries_sound (graph : MemoryGraph lang) (root : PlaceId)
+    (remaining pending : List Entry)
+    (hrem : ∀ x ∈ remaining, x ∈ entryDomain graph)
+    (hpend : ∀ x ∈ pending, x ∈ entryDomain graph → EntryPath graph root x) :
+    ∀ x ∈ reachableEntries graph root remaining pending, EntryPath graph root x := by
+  exact walkEntries_invariant _ _ _ (fun _ path _ h d => .edge path h d) _ _ hrem hpend
 
 /-- Exact condition under which `entryLifetime graph block root` succeeds (`some _`). -/
 def RootUnambiguousAt (graph : MemoryGraph lang) (block : MemoryBlock lang) (root : PlaceId) : Prop :=
