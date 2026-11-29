@@ -5,6 +5,47 @@ import Concrete.Interfaces.Contracts
 namespace Concrete.Interfaces
 open ConcreteSpec ConcreteSpec.Core ConcreteSpec.StageInterface
 
+section
+
+variable {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+
+private theorem ReadImage.direct_unique {ty} {m : MemoryRead Ty lang.literal ty} {a b : SSARead Ty lang.literal ty}
+    (x : ReadImage env [] m a) (y : ReadImage env [] m b) : a = b := by
+  cases m with
+  | literal => exact x.trans y.symm
+  | copy p | move p =>
+    cases p with | mk loc s =>
+      cases s with
+      | virtual => cases x.2.symm.trans y.2; rfl
+      | materialized => obtain ⟨_, _, _, bad, _⟩ := x; cases bad
+
+private theorem ReadImage.direct_no_load {ty} {m : MemoryRead Ty lang.literal ty} {a : SSARead Ty lang.literal ty}
+    (x : ReadImage env [] m a) : m.loadSource = none := by
+  cases m with
+  | literal => rfl
+  | copy p | move p =>
+    cases p with | mk loc s =>
+      cases s with
+      | virtual => rfl
+      | materialized => obtain ⟨_, _, _, bad, _⟩ := x; cases bad
+
+/-- Fixing the incoming environment, source operands and load sequence uniquely determines
+the SSA operand list, including repeated reads of one materialized place. -/
+theorem OperandLoads.images_unique {ms ss tt ls}
+    (left : OperandLoads env ms ss ls) (right : OperandLoads env ms tt ls) : ss = tt := by
+  induction left generalizing tt with
+  | nil => cases right; rfl
+  | direct img _ ih =>
+    cases right with
+    | direct img' tail => rw [ReadImage.direct_unique img img', ih tail]
+    | load src _ => rw [ReadImage.direct_no_load img] at src; cases src
+  | load src _ ih =>
+    cases right with
+    | direct img _ => rw [ReadImage.direct_no_load img] at src; cases src
+    | load _ tail => rw [ih tail]
+
+end
+
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
 
 /-- A virtual renaming may carry literals from earlier instructions. Their decodings
