@@ -57,7 +57,8 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
     (hInit : ∀ r, r ≠ p → (r ∈ n.initialized ↔ r ∈ q.initialized))
     (hInit' : ∀ r, r ≠ p → (r ∈ n'.initialized ↔ r ∈ q'.initialized))
     (hPLive : p ∈ n'.live ↔ p ∈ n.live) (hPInit : p ∈ n'.initialized ↔ p ∈ n.initialized)
-    (hNodup : n.initialized.Nodup) (hNodup' : n'.initialized.Nodup) :
+    (hNodup : n.initialized.Nodup) (hNodup' : n'.initialized.Nodup)
+    (hKeysSub : ∀ e ∈ n.materialized, e ∈ q.materialized ∨ e.1 = p) :
     StateRel mem rv base rho ownerOf pending n n' := by
   have hPNeVirt : ∀ x, mem.classAt q.frame x = some .virtual → x ≠ p := by
     intro x hx hEq; rw [hEq, hMatP] at hx; cases hx
@@ -82,6 +83,11 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
     effectsEq := hEff
     exhaustedEq := hExh
     callersAddressedEq := hCallers
+    matKeysMat := fun e he => by
+      rw [hFrame]
+      rcases hKeysSub e he with h | h
+      · exact hRel.matKeysMat e h
+      · rw [h]; exact hMatP
     initNodupMem := hNodup
     initNodupReg := hNodup'
     ownBounded := hOwnB
@@ -188,7 +194,7 @@ theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
         hRel.ownBounded hRel.movedFieldsEq (fun e h => Or.inl h) (fun e h => Or.inl h)
         hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
         (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
-        (by simp) (hRel.matInitAgree p hMatP) hRel.initNodupMem hNodup'
+        (by simp) (hRel.matInitAgree p hMatP) hRel.initNodupMem hNodup' (fun e h => Or.inl h)
     · rw [hRel.bytesEq] at hAlloc
       refine ⟨{ q with live := p :: q.live, bytes := bytes, materialized :=
           (p, ⟨⟨space, b0, some block⟩, layout.size, layout.align⟩) :: q.materialized },
@@ -200,6 +206,10 @@ theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
         hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
         (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
         (by simp) (hRel.matInitAgree p hMatP) hRel.initNodupMem hNodup'
+        (fun e h => by
+          rcases List.mem_cons.mp h with h | h
+          · exact Or.inr (by rw [h])
+          · exact Or.inl h)
 
 theorem contains_agree {l l' : List PlaceId} {x : PlaceId} (h : x ∈ l' ↔ x ∈ l) :
     l'.contains x = l.contains x := by
@@ -404,6 +414,7 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
     have hMA' : M'.addressIds = q'.addressIds := by rw [← hM'def]; rfl
     have hMZ : M'.zeroValues = M.zeroValues := by rw [← hMdef, ← hM'def]; exact hRel.zeroValuesEq
     have hMZq : M.zeroValues = q.zeroValues := by rw [← hMdef]; rfl
+    have hMTq : M.materialized = q.materialized := by rw [← hMdef]; rfl
     have hMT : M'.materialized = M.materialized := by
       rw [← hMdef, ← hM'def]; exact hRel.materializedEq
     have hMBy : M'.bytes = M.bytes := by rw [← hMdef, ← hM'def]; exact hRel.bytesEq
@@ -442,6 +453,7 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
               (fun e he => Or.inl (hMZq ▸ he)) hME hMX hMC
               (fun r _ => by rw [hML]) (fun r _ => by rw [hML']) hIn hIn'
               (by rw [hML, hML']; exact hRel.matLiveAgree p.root hMat) hPInit hNd hNd'
+              (fun e he => Or.inl (hMTq ▸ he))
     · simp only [hz, ↓reduceIte] at hW' ⊢
       cases hRL : Memory.replaceLocal (language := language) M.zeroValues p val with
       | none => simp [hRL] at hW'
@@ -456,6 +468,7 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
           hTab hME hMX hMC
           (fun r _ => by rw [hML]) (fun r _ => by rw [hML']) hIn hIn'
           (by rw [hML, hML']; exact hRel.matLiveAgree p.root hMat) hPInit hNd hNd'
+              (fun e he => Or.inl (hMTq ▸ he))
 
 theorem loadValue_mat_agree_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
@@ -546,6 +559,7 @@ theorem StateRel.mem_live_virtual {mem : Memory lang profile} {rv : SpikeRegView
     nextAddressIdEq := hRel.nextAddressIdEq, ownershipEq := hRel.ownershipEq
     movedFieldsEq := hRel.movedFieldsEq, effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq, callersAddressedEq := hRel.callersAddressedEq
+    matKeysMat := hRel.matKeysMat
     initNodupMem := hRel.initNodupMem, initNodupReg := hRel.initNodupReg
     ownBounded := hRel.ownBounded, noVirtAddrMem := hRel.noVirtAddrMem
     noVirtAddrReg := hRel.noVirtAddrReg, noVirtMovedMem := hRel.noVirtMovedMem
@@ -623,6 +637,7 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
+    matKeysMat := hRel.matKeysMat
     initNodupMem := by
       show (if q.initialized.contains x then q.initialized else x :: q.initialized).Nodup
       split
@@ -1080,7 +1095,6 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
     (hOK : SlotsOK mem q slots)
-    (hKeys : ∀ e ∈ qMid.materialized, mem.classAt q.frame e.1 = some .materialized)
     (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
     (hW' : rv.metaView.ParamOutcome
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' true) :
@@ -1124,7 +1138,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
   have hCk : ∀ c, rv.metaView.TransferCheckpoint q'a c → mem.TransferCheckpoint qT c := by
     intro c ⟨hRes, hIns⟩
     refine ⟨fun e he => ?_, by rw [← hRelT.bytesEq]; exact hIns⟩
-    have hk : mem.classAt qT.frame e.1 = some .materialized := hFT ▸ hKeys e he
+    have hk : mem.classAt qT.frame e.1 = some .materialized := hRelT.matKeysMat e he
     rw [← resident_mat_agree hCompatT hRelT e.1 e.2 hk]
     exact hRes e (by rw [hRelT.materializedEq]; exact he)
   -- Validity at the common transfer ceiling.

@@ -979,6 +979,9 @@ structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
   callersAddressedEq :
     q'.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
       q.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues))
+  /-- Every backing handle names a materialized root (needed to transfer the allocation
+  checkpoint, which reads layouts of the handle keys, between the two frames). -/
+  matKeysMat : ∀ e ∈ q.materialized, mem.classAt q.frame e.1 = some .materialized
   initNodupMem : q.initialized.Nodup
   initNodupReg : q'.initialized.Nodup
   ownBounded : Own.OwnIdsBounded q.ownership
@@ -1387,6 +1390,7 @@ theorem StateRel.with_pc {mem : Memory lang profile} {rv : SpikeRegView lang pro
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
+    matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
     initNodupMem := hRel.initNodupMem
     initNodupReg := hRel.initNodupReg
     ownBounded := hRel.ownBounded
@@ -1442,6 +1446,7 @@ theorem StateRel.append_effects {mem : Memory lang profile} {rv : SpikeRegView l
     effectsEq := by simp [hRel.effectsEq]
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
+    matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
     initNodupMem := hRel.initNodupMem
     initNodupReg := hRel.initNodupReg
     ownBounded := hRel.ownBounded
@@ -1783,6 +1788,7 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             effectsEq := hRel.effectsEq
             exhaustedEq := hRel.exhaustedEq
             callersAddressedEq := hRel.callersAddressedEq
+            matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
             initNodupMem := hRel.initNodupMem.erase p.root
             initNodupReg := hRel.initNodupReg.erase p.root
             ownBounded := commitOwner_idsBounded hRel.ownBounded
@@ -1851,6 +1857,7 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             effectsEq := hRel.effectsEq
             exhaustedEq := hRel.exhaustedEq
             callersAddressedEq := hRel.callersAddressedEq
+            matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
             initNodupMem := hRel.initNodupMem
             initNodupReg := hRel.initNodupReg
             ownBounded := hRel.ownBounded
@@ -2057,6 +2064,7 @@ theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
         effectsEq := hRelAfter.effectsEq
         exhaustedEq := hRelAfter.exhaustedEq
         callersAddressedEq := hRelAfter.callersAddressedEq
+        matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
         initNodupMem := hRelAfter.initNodupMem
         initNodupReg := by
           dsimp only [MemoryRegisters.advance]
@@ -2413,6 +2421,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
           effectsEq := hRel.effectsEq
           exhaustedEq := hRel.exhaustedEq
           callersAddressedEq := hRel.callersAddressedEq
+          matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
           initNodupMem := hRel.initNodupMem.erase x
           initNodupReg := hRel.initNodupReg
           ownBounded := hRel.ownBounded
@@ -2540,6 +2549,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             effectsEq := hRel.effectsEq
             exhaustedEq := hRel.exhaustedEq
             callersAddressedEq := hRel.callersAddressedEq
+            matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
             initNodupMem := hRel.initNodupMem.erase x
             initNodupReg := hRel.initNodupReg.erase r
             ownBounded := hRel.ownBounded
@@ -2677,6 +2687,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
       effectsEq := hRel.effectsEq
       exhaustedEq := hRel.exhaustedEq
       callersAddressedEq := hRel.callersAddressedEq
+      matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
       initNodupMem := hRel.initNodupMem
       initNodupReg := hRel.initNodupReg
       ownBounded := hRel.ownBounded
@@ -2763,6 +2774,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
+        matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
         initNodupMem := hRel.initNodupMem
         initNodupReg := hRel.initNodupReg.erase r
         ownBounded := hRel.ownBounded
@@ -3403,6 +3415,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
+    matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
     initNodupMem := by
       dsimp only [stored]
       split
@@ -3743,6 +3756,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
+        matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
         initNodupMem := by
           dsimp only [stored, MemoryRegisters.advance]
           split
@@ -3862,6 +3876,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
+        matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
         initNodupMem := by
           dsimp only [stored, MemoryRegisters.advance]
           split
@@ -4040,6 +4055,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
+        matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
         initNodupMem := by
           change stored.initialized.Nodup
           rw [hStoredInitEq]
@@ -4226,6 +4242,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               effectsEq := hRel.effectsEq
               exhaustedEq := hRel.exhaustedEq
               callersAddressedEq := hRel.callersAddressedEq
+              matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
               initNodupMem := by
                 dsimp only [stored, MemoryRegisters.advance]
                 split
@@ -5082,6 +5099,7 @@ private theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     effectsEq := by rw [hEq', hEq, hRel.effectsEq]
     exhaustedEq := by rw [hExq', hExq, hRel.exhaustedEq]
     callersAddressedEq := by rw [hCq', hCq]; exact hRel.callersAddressedEq
+    matKeysMat := fun e he => by rw [hFq]; exact hRel.matKeysMat e (hMq ▸ he)
     initNodupMem := hIq ▸ hRel.initNodupMem
     initNodupReg := hIq' ▸ hRel.initNodupReg
     ownBounded := hOq ▸ hRel.ownBounded
@@ -5272,6 +5290,7 @@ private theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hCallersUpd
+    matKeysMat := by first | exact hRel.matKeysMat | exact hRelAfter.matKeysMat | (intro e he; cases he) | (intro e he; simp_all)
     initNodupMem := hRel.initNodupMem
     initNodupReg := hRel.initNodupReg
     ownBounded := hOwnChanged
@@ -5723,6 +5742,7 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
       effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
+      matKeysMat := (fun _ he => by cases he),
       initNodupMem := by decide, initNodupReg := by decide,
       ownBounded := Own.OwnIdsBounded.empty,
       noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
@@ -5922,6 +5942,7 @@ theorem concrete_zero_linear_move_step :
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
       effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
+      matKeysMat := (fun _ he => by cases he),
       initNodupMem := by decide, initNodupReg := by decide,
       ownBounded := Own.OwnIdsBounded.empty,
       noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
@@ -6357,6 +6378,7 @@ theorem linear_loop_explicit_bind_succeeds (orig1 orig2 : Origin) :
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
       effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
+      matKeysMat := (fun _ he => by cases he),
       initNodupMem := by decide, initNodupReg := by decide,
       ownBounded := Own.OwnIdsBounded.empty,
       noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,

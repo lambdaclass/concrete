@@ -4312,6 +4312,7 @@ Concrete.Memory.SSARenamingSpike.StateRel.initNodupReg	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.linearOwned	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.linearRhoOwner	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.matInitAgree	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.StateRel.matKeysMat	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.matLiveAgree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.mat_root_update	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.mat_root_update._proof_1_1	Quot.sound propext
