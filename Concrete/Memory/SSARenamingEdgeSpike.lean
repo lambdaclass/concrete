@@ -2867,7 +2867,8 @@ theorem capture_split_simulates {mem : Memory lang profile}
     (hEnter : rv.metaView.Transfer ⟨S, []⟩ q' qS' false)
     (hLoads : ExecSyntheticLoads rv base loads qS' qL')
     (hCap : rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false)
-    (hBlockC : rv.metaView.blockAt { qL' with block := C } = some blkC)
+    (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := C } = some blkC)
     (hParamsC : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩) :
     ∃ caps : Pending language.operands.Ty language.operands.Val,
       caps.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty))) = capRegs ∧
@@ -2884,7 +2885,7 @@ theorem capture_split_simulates {mem : Memory lang profile}
   simp only [List.nil_append] at hRL
   -- the capture reads
   obtain ⟨vals, afterRead', blk, hRead', hBlk, _, hParam⟩ := hCap
-  rw [hBlockC] at hBlk
+  rw [hBlockC qL' (by rw [hFL, transfer_nil_eq hEnter]; exact hRel0.frameEq)] at hBlk
   cases Option.some.inj hBlk
   rw [← readArgs_eq_readOperands] at hRead'
   obtain ⟨afterReads, hReadMem, hRelReads, hFReads, hFReads', _⟩ :=
@@ -3911,6 +3912,476 @@ theorem register_jump_progress {mem : Memory lang profile} {rv : SpikeRegView la
   · rw [hParamsT, jumpReads_types]
   · show rv.metaView.WriteParams blkT.params (jumpVals js) _ n'' false
     rw [hParamsT, ← jumpRegs_params]; exact hWP
+
+/-! ## The whole mixed edge: capture split, `transfer`, register jump
+
+Composing the three edge steps: from a checkpoint `R` at the source terminator, a `Memory`
+edge `Transfer` is matched by the `RegView` split-block run, and `R` holds again at the
+target. First, the `Memory` facts the register jump needs about the virtual parameters
+after the `Memory` parameter writes. -/
+
+theorem replaceLocal_eq {table t : AList PlaceId language.operands.Val} {ty : language.operands.Ty}
+    {place : Place language.operands.Ty ty} {v : language.operands.Val}
+    (h : Memory.replaceLocal (language := language) table place v = some t) :
+    ∃ stored, t = (place.root, stored) :: AList.erase table place.root ∧
+      (place.path = [] → stored = v) := by
+  unfold Memory.replaceLocal at h
+  simp only [bind, Option.bind, pure] at h
+  split at h
+  · rename_i hp
+    refine ⟨v, (Option.some.inj h).symm, fun _ => rfl⟩
+  · rename_i hp
+    split at h
+    · cases h
+    · dsimp only at h
+      split at h
+      · cases h
+      · rename_i stored _
+        exact ⟨stored, (Option.some.inj h).symm, fun h0 => absurd (by simp [h0]) hp⟩
+
+/-- What a `Memory` write does to liveness, initialization and the virtual values. -/
+theorem writeValue_facts {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ty : language.operands.Ty} (pl : Place language.operands.Ty ty) (st : StorageClass)
+    {val : language.operands.Val} {ceiling : Nat}
+    (h : memory.writeValue s ⟨pl, st⟩ val ceiling = some n) :
+    n.live = s.live ∧ (∀ y, y ∈ n.initialized ↔ y = pl.root ∨ y ∈ s.initialized) ∧
+    (∀ y, y ≠ pl.root → AList.lookup n.virtualValues y = AList.lookup s.virtualValues y) ∧
+    (st = .virtual → pl.path = [] → AList.lookup n.virtualValues pl.root = some val) := by
+  unfold Memory.writeValue at h
+  dsimp only at h
+  by_cases hG : (!s.live.contains pl.root || !memory.mayInitialize s ⟨pl, st⟩ ceiling) = true
+  · simp only [hG, ↓reduceIte] at h; cases h
+  have hG' := Bool.eq_false_iff.mpr hG
+  simp only [hG', Bool.false_eq_true, ↓reduceIte] at h
+  cases hA : memory.authorizeWrite s ⟨pl, st⟩ ceiling with
+  | none => rw [hA] at h; cases h
+  | some owners =>
+    rw [hA] at h
+    simp only [bind, Option.bind] at h
+    generalize hMdef : Memory.markWritten s ⟨pl, st⟩ owners = M at h
+    have hML : M.live = s.live := by rw [← hMdef]; rfl
+    have hMV : M.virtualValues = s.virtualValues := by rw [← hMdef]; rfl
+    have hMI : ∀ y, y ∈ M.initialized ↔ y = pl.root ∨ y ∈ s.initialized := by
+      intro y; rw [← hMdef]
+      show y ∈ (if s.initialized.contains pl.root then s.initialized else pl.root :: s.initialized) ↔ _
+      split
+      · rename_i hc
+        exact ⟨Or.inr, fun h => h.elim (fun e => e ▸ List.contains_iff_mem.mp hc) id⟩
+      · simp
+    cases st with
+    | virtual =>
+      dsimp only at h
+      cases hR : Memory.replaceLocal (language := language) M.virtualValues pl val with
+      | none => rw [hR] at h; cases h
+      | some t =>
+        rw [hR] at h
+        simp only [pure, Option.some.injEq] at h
+        subst h
+        obtain ⟨stored, rfl, hSt⟩ := replaceLocal_eq hR
+        refine ⟨hML, hMI, fun y hy => ?_, fun _ hp => ?_⟩
+        · show AList.lookup ((pl.root, stored) :: AList.erase M.virtualValues pl.root) y = _
+          rw [alist_lookup_cons_ne (Ne.symm hy), alist_lookup_erase_ne (Ne.symm hy), hMV]
+        · show AList.lookup ((pl.root, stored) :: AList.erase M.virtualValues pl.root) pl.root = _
+          rw [alist_lookup_cons_eq, hSt hp]
+    | materialized =>
+      dsimp only at h
+      split at h
+      · cases hR : Memory.replaceLocal (language := language) M.zeroValues pl val with
+        | none => rw [hR] at h; cases h
+        | some t =>
+          rw [hR] at h
+          simp only [pure, Option.some.injEq] at h
+          subst h
+          exact ⟨hML, hMI, fun y _ => by rw [← hMV], fun h => nomatch h⟩
+      · cases hRg : memory.rangeAt M pl with
+        | none => rw [hRg] at h; cases h
+        | some range =>
+          rw [hRg] at h
+          simp only at h
+          cases hRu : Memory.byteRuns (language := language) profile.memoryTarget ty val with
+          | none => rw [hRu] at h; cases h
+          | some runs =>
+            rw [hRu] at h
+            simp only at h
+            cases hSt : Memory.storeRuns profile.memoryTarget ceiling range runs M.bytes with
+            | none => rw [hSt] at h; cases h
+            | some bytes =>
+              rw [hSt] at h
+              simp only [pure, Option.some.injEq] at h
+              subst h
+              exact ⟨hML, hMI, fun y _ => by rw [← hMV], fun h => nomatch h⟩
+
+/-- What a `Memory` begin does to liveness, initialization and the virtual values. -/
+theorem begins_facts {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {r : PlaceId} {ceiling : Nat} (h : memory.Begins s r n ceiling) :
+    n.initialized = s.initialized ∧ n.virtualValues = s.virtualValues ∧
+    (∀ y, y ∈ s.live → y ∈ n.live) ∧ r ∈ n.live := by
+  obtain ⟨-, hCase⟩ := h
+  rcases hCase with ⟨_, rfl⟩ | ⟨_, layout, _, hSz⟩
+  · exact ⟨rfl, rfl, fun y hy => List.mem_cons_of_mem _ hy, List.mem_cons_self⟩
+  · rcases hSz with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩
+    · exact ⟨rfl, rfl, fun y hy => List.mem_cons_of_mem _ hy, List.mem_cons_self⟩
+    · exact ⟨rfl, rfl, fun y hy => List.mem_cons_of_mem _ hy, List.mem_cons_self⟩
+
+/-- One parameter write (begin if not live, then write). -/
+theorem param_write_facts {memory : Memory lang profile} {s started stored : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace language.operands.Ty ty}
+    {val : language.operands.Val} {ceiling : Nat}
+    (hBeg : if s.live.contains place.logical.root then started = s
+      else memory.Begins s place.logical.root started ceiling)
+    (hWr : memory.Writes started place val stored ceiling) :
+    (∀ y, y ∈ s.live → y ∈ stored.live) ∧ place.logical.root ∈ stored.live ∧
+    (∀ y, y ∈ stored.initialized ↔ y = place.logical.root ∨ y ∈ s.initialized) ∧
+    (∀ y, y ≠ place.logical.root →
+      AList.lookup stored.virtualValues y = AList.lookup s.virtualValues y) ∧
+    (place.storage = .virtual → place.logical.path = [] →
+      AList.lookup stored.virtualValues place.logical.root = some val) := by
+  have hB : started.initialized = s.initialized ∧ started.virtualValues = s.virtualValues ∧
+      (∀ y, y ∈ s.live → y ∈ started.live) ∧ place.logical.root ∈ started.live := by
+    split at hBeg
+    · rename_i hc; subst hBeg; exact ⟨rfl, rfl, fun _ h => h, List.contains_iff_mem.mp hc⟩
+    · exact begins_facts hBeg
+  obtain ⟨hBI, hBV, hBL, hBR⟩ := hB
+  obtain ⟨pl, st⟩ := place
+  obtain ⟨hL, hI, hV, hVR⟩ := writeValue_facts pl st hWr.2.2.1
+  refine ⟨fun y hy => hL ▸ hBL y hy, hL ▸ hBR, fun y => ?_, fun y hy => ?_, hVR⟩
+  · rw [hI y, hBI]
+  · rw [hV y hy, hBV]
+
+theorem writeParams_other_facts {memory : Memory lang profile} {ceiling : Nat} (x : PlaceId) :
+    ∀ (params : List (Sigma (MemoryPlace language.operands.Ty))) (vals : List language.operands.Val)
+      {s n : MemoryRegisters language profile},
+      memory.WriteParams params vals s n false ceiling →
+      (∀ p ∈ params, p.2.logical.root ≠ x) →
+      (x ∈ s.live → x ∈ n.live) ∧ (x ∈ s.initialized → x ∈ n.initialized) ∧
+      AList.lookup n.virtualValues x = AList.lookup s.virtualValues x
+  | [], _, _, _, h, _ => by cases h; exact ⟨id, id, rfl⟩
+  | ⟨_, _⟩ :: _, [], _, _, h, _ => by cases h
+  | ⟨ty, place⟩ :: rest, v :: vs, s, n, h, hx => by
+    obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv h
+    have hxr : place.logical.root ≠ x := hx _ List.mem_cons_self
+    obtain ⟨hL, -, hI, hV, -⟩ := param_write_facts hBeg hWr
+    obtain ⟨hL2, hI2, hV2⟩ := writeParams_other_facts x rest vs hRest
+      (fun p hp => hx p (List.mem_cons_of_mem _ hp))
+    exact ⟨fun h => hL2 (hL x h), fun h => hI2 ((hI x).mpr (Or.inr h)),
+      by rw [hV2, hV x (Ne.symm hxr)]⟩
+
+theorem SlotsOK.nodup {mem : Memory lang profile} {q : MemoryRegisters language profile} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
+      SlotsOK mem q slots → (slots.map EdgeSlot.root).Nodup
+  | [], _ => List.nodup_nil
+  | .mat _ p _ _ :: rest, ⟨_, hNot, hOK⟩ =>
+    List.nodup_cons.mpr ⟨fun h => by
+      obtain ⟨s, hs, hEq⟩ := List.mem_map.mp h
+      exact hNot s hs hEq, SlotsOK.nodup rest hOK⟩
+  | .virt _ x _ _ :: rest, ⟨_, _, _, hNot, hOK⟩ =>
+    List.nodup_cons.mpr ⟨fun h => by
+      obtain ⟨s, hs, hEq⟩ := List.mem_map.mp h
+      exact hNot s hs hEq, SlotsOK.nodup rest hOK⟩
+
+/-- **The virtual parameters after the `Memory` parameter writes** are live, initialized and
+hold their slot values (the roots are pairwise distinct, so no later write disturbs them). -/
+theorem writeParams_virt_facts {memory : Memory lang profile} {ceiling : Nat} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+      {s n : MemoryRegisters language profile},
+      memory.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) s n false ceiling →
+      (slots.map EdgeSlot.root).Nodup →
+      ∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
+        x ∈ n.live ∧ x ∈ n.initialized ∧ AList.lookup n.virtualValues x = some v
+  | [], _, _, _, _, _, _, _, _, h => nomatch h
+  | sl :: rest, s, n, h, hNd, ty, x, c, v, hMem => by
+    simp only [List.map_cons, List.nodup_cons] at hNd h
+    obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv h
+    rcases List.mem_cons.mp hMem with hEq | hMem'
+    · subst hEq
+      obtain ⟨-, hR, hI, -, hVR⟩ := param_write_facts hBeg hWr
+      have hOther : ∀ p ∈ rest.map EdgeSlot.memParam, p.2.logical.root ≠ x := by
+        intro p hp hpx
+        obtain ⟨s', hs', rfl⟩ := List.mem_map.mp hp
+        apply hNd.1
+        refine List.mem_map.mpr ⟨s', hs', ?_⟩
+        cases s' <;> exact hpx
+      obtain ⟨hL2, hI2, hV2⟩ := writeParams_other_facts x _ _ hRest hOther
+      exact ⟨hL2 hR, hI2 ((hI x).mpr (Or.inl rfl)), by rw [hV2]; exact hVR rfl rfl⟩
+    · exact writeParams_virt_facts rest hRest hNd.2 ty x c v hMem'
+
+theorem rhoAfter_ne {Ty Val : Type} {Literal : Ty → Type} :
+    ∀ (rho : Rho Ty Literal) (slots : List (EdgeSlot Ty Val)) (z : PlaceId),
+      (∀ ty x (c : SSAValue Ty ty) v, EdgeSlot.virt ty x c v ∈ slots → x ≠ z) →
+      EdgeSlot.rhoAfter rho slots z = rho z
+  | _, [], _, _ => rfl
+  | rho, .mat .. :: rest, z, h => rhoAfter_ne rho rest z
+      (fun ty x c v hm => h ty x c v (List.mem_cons_of_mem _ hm))
+  | rho, .virt ty x c v :: rest, z, h => by
+    simp only [EdgeSlot.rhoAfter]
+    rw [rhoAfter_ne _ rest z (fun ty' x' c' v' hm => h ty' x' c' v' (List.mem_cons_of_mem _ hm))]
+    simp [updateRho, Ne.symm (h ty x c v List.mem_cons_self)]
+
+theorem rhoAfter_virt {Ty Val : Type} {Literal : Ty → Type} :
+    ∀ (rho : Rho Ty Literal) (slots : List (EdgeSlot Ty Val)),
+      (slots.map EdgeSlot.root).Nodup →
+      ∀ ty x (c : SSAValue Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
+        EdgeSlot.rhoAfter rho slots x = some ⟨ty, .value c⟩
+  | _, [], _, _, _, _, _, h => nomatch h
+  | rho, sl :: rest, hNd, ty, x, c, v, hMem => by
+    simp only [List.map_cons, List.nodup_cons] at hNd
+    rcases List.mem_cons.mp hMem with hEq | hMem'
+    · subst hEq
+      simp only [EdgeSlot.rhoAfter]
+      rw [rhoAfter_ne _ rest x (fun ty' x' c' v' hm hx => hNd.1
+        (List.mem_map.mpr ⟨_, hm, hx⟩))]
+      simp [updateRho]
+    · cases sl with
+      | mat => exact rhoAfter_virt rho rest hNd.2 ty x c v hMem'
+      | virt => exact rhoAfter_virt _ rest hNd.2 ty x c v hMem'
+
+theorem pending_ext : ∀ (a b : Pending language.operands.Ty language.operands.Val),
+    a.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty))) =
+      b.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty))) →
+    a.map (fun e => e.2.2) = b.map (fun e => e.2.2) → a = b
+  | [], [], _, _ => rfl
+  | [], _ :: _, h, _ => nomatch h
+  | _ :: _, [], h, _ => nomatch h
+  | ⟨t1, c1, v1⟩ :: as, ⟨t2, c2, v2⟩ :: bs, h1, h2 => by
+    simp only [List.map_cons, List.cons.injEq] at h1 h2
+    obtain ⟨hh, ht⟩ := h1
+    obtain ⟨hv, hvt⟩ := h2
+    cases hh
+    subst hv
+    rw [pending_ext as bs ht hvt]
+
+theorem SlotsOK.virt_mem {mem : Memory lang profile} {q : MemoryRegisters language profile} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
+      SlotsOK mem q slots →
+      ∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
+        mem.classAt q.frame x = some .virtual ∧ mem.rootType q.frame x = some ty
+  | [], _, _, _, _, _, h => nomatch h
+  | .mat .. :: rest, ⟨_, _, hOK⟩, ty, x, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · exact SlotsOK.virt_mem rest hOK ty x c v h
+  | .virt .. :: rest, ⟨hC, hT, _, _, hOK⟩, ty, x, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h; exact ⟨hC, hT⟩
+    · exact SlotsOK.virt_mem rest hOK ty x c v h
+
+/-- **The mixed edge, from checkpoint to checkpoint.** If `Memory` takes the source edge
+(reading the source arguments and writing the target parameters, materialized and virtual
+alike, without exhaustion), the `RegView` runs the per-edge split: it enters the split block,
+runs the `jumpArg` loads, takes the register-only capture jump, runs the materialized
+`transfer`, and takes the register jump to the target. `R` holds again at the target
+checkpoint, with each virtual target parameter aliased to its parameter register and every
+other initialized virtual root aliased as after the `Memory` edge. -/
+theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' qMid n : MemoryRegisters language profile}
+    {siteOf : Nat → CFGSite} (jumpSite : CFGSite) {S C T : BlockId}
+    {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {vals : List language.operands.Val}
+    {blkS blkC blkT : MemoryBlock lang} {blkM : MemoryBlock lang}
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    -- the source arguments and their split-block loads
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    -- the capture registers (the split block's parameters, one per target parameter)
+    (hCapTy : ∀ e ∈ EdgeSlot.allCaps slots,
+      rv.metaView.rootType q.frame ⟨base + e.2.1.id⟩ = some e.1)
+    (hCapFresh : ∀ e ∈ EdgeSlot.allCaps slots, ∀ x sr, rho1 x = some sr →
+      match sr.2 with | .value v => v.id ≠ e.2.1.id | .literal _ => True)
+    (hCapNodup : ((EdgeSlot.allCaps slots).map fun e => e.2.1.id).Nodup)
+    (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := S } = some blkS)
+    (hParamsS : blkS.params = [])
+    (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := C } = some blkC)
+    (hParamsC : blkC.params =
+      (EdgeSlot.allCaps slots).map fun e => ⟨e.1, BIR.register base e.2.1⟩)
+    (hTys : tys = (EdgeSlot.allCaps slots).map Sigma.fst)
+    -- the `Memory` edge
+    (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hBlockM : mem.blockAt { q with block := T } = some blkM)
+    (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
+    (hOK : SlotsOK mem q slots)
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
+    -- the register jump to the target parameter registers
+    (hJs : ∀ j ∈ js, EdgeSlot.virt j.ty j.x j.c j.v ∈ slots)
+    (hXNodup : (jumpXs js).Nodup)
+    (hPTy : ∀ j ∈ js, rv.metaView.rootType q.frame ⟨base + j.p.id⟩ = some j.ty)
+    (hPNodup : (js.map fun j => j.p.id).Nodup)
+    (hPC : ∀ j ∈ js, ∀ j' ∈ js, j'.c.id ≠ j.p.id)
+    (hPFresh : ∀ j ∈ js, ∀ z ∈ n.initialized, mem.classAt q.frame z = some .virtual →
+      ∀ tz (r : SSAValue language.operands.Ty tz),
+        EdgeSlot.rhoAfter rho1 slots z = some ⟨tz, .value r⟩ → r.id = j.p.id → z ∈ jumpXs js)
+    (hBlockT : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := T } = some blkT)
+    (hParamsT : blkT.params = jumpParams base js) :
+    ∃ qS' qL' qC' qa qt n'' vs,
+      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads rv base loads qS' qL' ∧
+      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false ∧
+      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
+      rv.metaView.ParamOutcome
+        ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
+      rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ qt n'' false ∧
+      ∃ rho' : Rho language.operands.Ty lang.literal,
+        R mem rv base rho' [] [] n n'' ∧
+        (∀ j ∈ js, rho' j.x = some ⟨j.ty, .value j.p⟩) ∧
+        (∀ z, mem.classAt n.frame z = some .virtual → z ∈ n.initialized → z ∉ jumpXs js →
+          rho' z = EdgeSlot.rhoAfter rho1 slots z) := by
+  let capRegs : List (Sigma (SSAValue language.operands.Ty)) :=
+    (EdgeSlot.allCaps slots).map fun e => ⟨e.1, e.2.1⟩
+  have hMemCap : ∀ c ∈ capRegs, ∃ e ∈ EdgeSlot.allCaps slots, c = ⟨e.1, e.2.1⟩ :=
+    fun c hc => by obtain ⟨e, he, rfl⟩ := List.mem_map.mp hc; exact ⟨e, he, rfl⟩
+  have hParamsC' : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩ := by
+    rw [hParamsC]; simp [capRegs]
+  have hCapTy' : ∀ c ∈ capRegs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1 := by
+    intro c hc; obtain ⟨e, he, rfl⟩ := hMemCap c hc; exact hCapTy e he
+  have hCapFresh' : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
+      match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True := by
+    intro c hc; obtain ⟨e, he, rfl⟩ := hMemCap c hc; exact hCapFresh e he
+  have hCapNodup' : (capRegs.map fun c => c.2.id).Nodup := by
+    simp only [capRegs, List.map_map]; exact hCapNodup
+  have hTysC : tys = capRegs.map Sigma.fst := by rw [hTys]; simp [capRegs]
+  have hMemRead : mem.readArgs mArgs q = some (vals, qMid) := by
+    rw [readArgs_eq_readOperands]; exact hRead
+  -- step 1: the capture split
+  obtain ⟨qS', qL', qC', hEnter, hLoads, hCap⟩ :=
+    capture_split_progress capRegs hCompat hR0 hLoadsWF hArgsRen hArgsReady hCapTy' hCapFresh'
+      hCapNodup' hBlockS hParamsS hBlockC hParamsC' hTysC hMemRead
+  obtain ⟨caps, hRegs, hR1⟩ :=
+    capture_split_simulates capRegs hCompat hR0 hLoadsWF hArgsRen hArgsReady
+      (fun c hc => (hCompat.regVirtual c.2.id c.1 (hCapTy' c hc)).1) hCapFresh' hCapNodup'
+      hEnter hLoads hCap hBlockC hParamsC'
+  obtain ⟨qMid1, preVals, hRead1, hPV, hRel1⟩ := hR1
+  rw [hRead] at hRead1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
+  have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
+  subst hCaps
+  -- step 2: the materialized `transfer` (the `Memory` edge)
+  obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
+    edge_transfer_progress (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hCompat hRead hVals hRel1
+      hBlockM hParamsM hOK hT
+  -- the virtual parameters after the `Memory` parameter writes
+  have hNd := SlotsOK.nodup slots hOK
+  have hWPM : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value)
+      { qMid with block := T, instruction := 0 } n false := by
+    obtain ⟨vals2, qMid2, blk2, hRead2, hBlock2, _, hPO⟩ := hT
+    rw [hRead] at hRead2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead2)
+    rw [hBlockM] at hBlock2
+    cases Option.some.inj hBlock2
+    have h : mem.WriteParams blkM.params vals _ n false := hPO
+    rw [hParamsM, ← hVals, EdgeSlot.allCaps_values] at h
+    exact h
+  have hVirt := writeParams_virt_facts slots hWPM hNd
+  -- step 3: the register jump
+  have hCompatN : FrameCompat mem rv n.frame base := hFN ▸ hCompat
+  have hQT : qt.frame = q.frame := hRel2.frameEq.trans hFN
+  have hRho2 : ∀ j ∈ js, EdgeSlot.rhoAfter rho1 slots j.x = some ⟨j.ty, .value j.c⟩ :=
+    fun j hj => rhoAfter_virt rho1 slots hNd j.ty j.x j.c j.v (hJs j hj)
+  have hX : ∀ j ∈ js, mem.classAt n.frame j.x = some .virtual ∧
+      mem.rootType n.frame j.x = some j.ty ∧ j.x ∈ n.live ∧ j.x ∈ n.initialized := by
+    intro j hj
+    obtain ⟨hC, hTy⟩ := SlotsOK.virt_mem slots hOK j.ty j.x j.c j.v (hJs j hj)
+    obtain ⟨hL, hI, -⟩ := hVirt j.ty j.x j.c j.v (hJs j hj)
+    exact ⟨hFN ▸ hC, hFN ▸ hTy, hL, hI⟩
+  have hXVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v :=
+    fun j hj => (hVirt j.ty j.x j.c j.v (hJs j hj)).2.2
+  obtain ⟨n'', hJump⟩ := register_jump_progress jumpSite js hCompatN hRel2 hRho2 hX hXNodup hXVals
+    (fun j hj => hFN ▸ hPTy j hj) hPNodup hPC (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC))
+    (hBlockT qt hQT) hParamsT
+  obtain ⟨rho', hRelF, hAt, hOther⟩ := register_jump_simulates jumpSite js hCompatN hRel2 hRho2 hX
+    hXNodup hXVals (fun j hj => (hCompatN.regVirtual j.p.id j.ty (hFN ▸ hPTy j hj)).1) hPNodup hPC
+    (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC)) hJump (hBlockT qt hQT) hParamsT
+  exact ⟨qS', qL', qC', qa, qt, n'', vs, hEnter, hLoads, hCap, hReadT, hPOT, hJump,
+    rho', R.of_checkpoint hRelF, hAt, hOther⟩
+
+/-- **The mixed edge under exhaustion.** If the `Memory` edge exhausts (a valid transfer
+with no joint placement for its fresh materialized parameters), the `RegView` runs the
+split block up to its `transfer`, which exhausts too: both runs end in the exhaustion
+outcome, and the capture split and loads before it never commit a source effect. -/
+theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' qMid nX : MemoryRegisters language profile}
+    {siteOf : Nat → CFGSite} {S C T : BlockId}
+    {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {vals : List language.operands.Val}
+    {blkS blkC : MemoryBlock lang} {blkM : MemoryBlock lang}
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    (hCapTy : ∀ e ∈ EdgeSlot.allCaps slots,
+      rv.metaView.rootType q.frame ⟨base + e.2.1.id⟩ = some e.1)
+    (hCapFresh : ∀ e ∈ EdgeSlot.allCaps slots, ∀ x sr, rho1 x = some sr →
+      match sr.2 with | .value v => v.id ≠ e.2.1.id | .literal _ => True)
+    (hCapNodup : ((EdgeSlot.allCaps slots).map fun e => e.2.1.id).Nodup)
+    (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := S } = some blkS)
+    (hParamsS : blkS.params = [])
+    (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
+      rv.metaView.blockAt { s with block := C } = some blkC)
+    (hParamsC : blkC.params =
+      (EdgeSlot.allCaps slots).map fun e => ⟨e.1, BIR.register base e.2.1⟩)
+    (hTys : tys = (EdgeSlot.allCaps slots).map Sigma.fst)
+    (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hBlockM : mem.blockAt { q with block := T } = some blkM)
+    (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
+    (hOK : SlotsOK mem q slots)
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q nX true) :
+    ∃ qS' qL' qC' qa vs,
+      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads rv base loads qS' qL' ∧
+      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false ∧
+      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
+      rv.metaView.ParamOutcome
+        ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qa true := by
+  let capRegs : List (Sigma (SSAValue language.operands.Ty)) :=
+    (EdgeSlot.allCaps slots).map fun e => ⟨e.1, e.2.1⟩
+  have hMemCap : ∀ c ∈ capRegs, ∃ e ∈ EdgeSlot.allCaps slots, c = ⟨e.1, e.2.1⟩ :=
+    fun c hc => by obtain ⟨e, he, rfl⟩ := List.mem_map.mp hc; exact ⟨e, he, rfl⟩
+  have hParamsC' : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩ := by
+    rw [hParamsC]; simp [capRegs]
+  have hCapTy' : ∀ c ∈ capRegs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1 := by
+    intro c hc; obtain ⟨e, he, rfl⟩ := hMemCap c hc; exact hCapTy e he
+  have hCapFresh' : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
+      match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True := by
+    intro c hc; obtain ⟨e, he, rfl⟩ := hMemCap c hc; exact hCapFresh e he
+  have hCapNodup' : (capRegs.map fun c => c.2.id).Nodup := by
+    simp only [capRegs, List.map_map]; exact hCapNodup
+  have hTysC : tys = capRegs.map Sigma.fst := by rw [hTys]; simp [capRegs]
+  have hMemRead : mem.readArgs mArgs q = some (vals, qMid) := by
+    rw [readArgs_eq_readOperands]; exact hRead
+  obtain ⟨qS', qL', qC', hEnter, hLoads, hCap⟩ :=
+    capture_split_progress capRegs hCompat hR0 hLoadsWF hArgsRen hArgsReady hCapTy' hCapFresh'
+      hCapNodup' hBlockS hParamsS hBlockC hParamsC' hTysC hMemRead
+  obtain ⟨caps, hRegs, hR1⟩ :=
+    capture_split_simulates capRegs hCompat hR0 hLoadsWF hArgsRen hArgsReady
+      (fun c hc => (hCompat.regVirtual c.2.id c.1 (hCapTy' c hc)).1) hCapFresh' hCapNodup'
+      hEnter hLoads hCap hBlockC hParamsC'
+  obtain ⟨qMid1, preVals, hRead1, hPV, hRel1⟩ := hR1
+  rw [hRead] at hRead1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
+  have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
+  subst hCaps
+  obtain ⟨vs, qa, hReadT, hPOT⟩ :=
+    edge_transfer_exhaustion_progress (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hCompat hRead
+      hVals hRel1 hBlockM hParamsM hOK hT
+  exact ⟨qS', qL', qC', qa, vs, hEnter, hLoads, hCap, hReadT, hPOT⟩
 
 end Edge
 
