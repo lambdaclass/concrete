@@ -460,12 +460,12 @@ theorem LocalCorrespondence.divergence {mir : MIR lang profile} {memory : Interf
 trace and divergence clauses follow for the exact programs that lowerGraph relates. -/
 theorem lowerGraph_refines {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (source : mir.logicalView.HandoffWF (language := language))
+    (source : mir.logicalView.ViewWF (language := language))
     (steps : ProgramSafe Src mir → LocalCorrespondence (language := language) mir memory) :
     LowersMemory (language := language) mir memory := by
-  have static := lowerGraph_handoff ok source
+  have static := lowerGraph_formation ok source
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.retainedRoots, static.handoff.layoutsWF, static.handoff.1, source.1, ?_, ?_⟩
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, source.1, ?_, ?_⟩
   · intro safe
     have corr := steps safe
     refine ⟨?_, fun _ run => corr.divergence run, ?_⟩

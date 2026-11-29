@@ -42,9 +42,9 @@ private def recurMIR : MIR Lowering profile :=
               ⟨⟨0⟩, [], [⟨originalOp.origin, .bind cell.logical (.literal ⟨[42]⟩)⟩,
                 ⟨originalOp.origin, .call mir.entry recurDest [] []⟩], .ret (some ⟨cellTy, .move cell.logical⟩), []⟩]⟩)]}
 
-private theorem registered : recurMIR.logicalView.HandoffWF (language := CellLanguage) := by
+private theorem registered : recurMIR.logicalView.ViewWF (language := CellLanguage) := by
   letI := Language.typeDecidableEq
-  exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  exact (checkView_iff _).mp (by with_unfolding_all decide)
 
 private abbrev Stack := List (MemoryContinuation Language.operands.Ty Language.operands.Val)
 private def logicalEntry (k : Stack) : State := {start with callers := k}
@@ -246,7 +246,7 @@ private theorem full : physical.BeginExhausted (language := CellLanguage) (entry
 
 /-- Each call retains its initialized byte. For this legal allocation schedule
 the next entry reaches a typed terminal after every usable byte address is occupied. -/
-theorem recursive_exhaustion : recurMIR.logicalView.HandoffWF (language := CellLanguage) ∧ ProgramSafe source recurMIR ∧
+theorem recursive_exhaustion : recurMIR.logicalView.ViewWF (language := CellLanguage) ∧ ProgramSafe source recurMIR ∧
     ∃ m, lowerGraph (language := CellLanguage) recurMIR = .ok m ∧ target.observes m .resourceExhausted := by
   have reach (n : Nat) (le : n ≤ capacity) : target.finite physical (entry n) := by
     induction n with
@@ -343,7 +343,7 @@ private def ssaBound (n : Nat) : SSAState :=
 private theorem ssa_wf : recurSSA.WF (language := Language) := by
   letI := Language.typeDecidableEq
   exact ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
-    (checkHandoff_iff _).mp (by with_unfolding_all decide)⟩
+    (checkView_iff _).mp (by with_unfolding_all decide)⟩
 
 private theorem bir_wf : recurBIR.WF (language := Language) := by
   refine ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),

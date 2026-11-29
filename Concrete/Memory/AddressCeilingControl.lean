@@ -351,6 +351,6 @@ theorem trailing_empty_run_refines :
     .cons ((bind_iff _).mpr rfl) (.cons ((jump_iff _).mpr rfl) (.nil _))⟩, by with_unfolding_all rfl⟩,
     lowered, ⟨halted, ⟨start, by with_unfolding_all rfl,
       .cons openStep (.cons bindStep (.cons exhausts.1 (.nil _)))⟩, exhausts.2⟩,
-    lowerGraph_refines lowered ((checkHandoff_iff _).mp (by with_unfolding_all decide)) (fun _ => correspondence)⟩
+    lowerGraph_refines lowered ((checkView_iff _).mp (by with_unfolding_all decide)) (fun _ => correspondence)⟩
 
 end Concrete.Memory.AddressCeilingControl
