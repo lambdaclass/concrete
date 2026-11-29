@@ -63,21 +63,21 @@ theorem makePlan_envFormed {m : EarlyMem slice profile} (wf : m.HandoffWF (langu
     {fn ls g} (hf : (fn,ls,g) ∈ m.functions) {b} (hb : b ∈ g.blocks.toList) (first : Nat) :
     (functionFrame m fn ls).env (makePlan g b first).1.env := (makePlan_formed wf hf hb first).2
 
-theorem LocalFrame.edgePlan (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
+theorem LocalFrame.edgePlan (roots : List PlaceId) (env : EarlySSAEnv slice)
     (first : Nat) (he : f.env env) :
-    let p := ReferenceSSA.edgePlan classes env first
+    let p := ReferenceSSA.edgePlan roots env first
     (∀ v ∈ p.params, f.valid v.1) ∧ LocalFrame.reads p.arguments ∧ f.env p.env := by
-  let carried := carryBindings classes env none
+  let carried := captureBindings roots env
   let slots := carried.map fun p => (p.1,p.2.1)
   have valid (t) (h : t ∈ slots.map Prod.snd) : f.valid t := by
     obtain ⟨pair,member,rfl⟩ := List.mem_map.mp h
     obtain ⟨p,hp,rfl⟩ := List.mem_map.mp member
-    exact he.2 _ _ _ (carryBindings_mem (show p ∈ carried from hp)).2
+    exact he.2 _ _ _ (captureBindings_mem.mp (show p ∈ carried from hp)).2
   have typed := fresh_typed (first := first) f valid
   refine ⟨typed, ?_, fromSlots_typed f (allocFreshParams_types _ first) typed⟩
   intro a h
   obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
-  exact he.1 _ _ _ (carryBindings_mem hp).2
+  exact he.1 _ _ _ (captureBindings_mem.mp hp).2
 
 theorem LocalFrame.continuation (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
     {t} (dst : MemoryPlace EarlyTy t) (wrapped : SSAValue EarlyTy t) (first : Nat)

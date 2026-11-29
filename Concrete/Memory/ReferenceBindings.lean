@@ -73,7 +73,7 @@ theorem incomingSlots_keys {m : Interfaces.Memory (EarlyLowering slice) profile}
     exact (wf.2.2.1 _ hf _ hb).1
   have inNd := typedKeys_nodup ls (MemoryGraph.incomingBindings_nodup g _ b.id)
       (fun f h => incoming_fact_lookup wf hf h)
-  unfold incomingSlots
+  change (List.map Prod.fst (params ++ input.filter (fun fact => !(params.any (·.1 == fact.1))))).Nodup
   rw [List.map_append]
   apply List.nodup_append.mpr
   refine ⟨pn, (List.filter_sublist.map Prod.fst).nodup inNd, ?_⟩
@@ -81,7 +81,7 @@ theorem incomingSlots_keys {m : Interfaces.Memory (EarlyLowering slice) profile}
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hr
   obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hs
   have no := (List.mem_filter.mp ha).2
-  have has : (virtualParamsOf b.params).any (·.1 == a.1) = true :=
+  have has : params.any (·.1 == a.1) = true :=
     List.any_eq_true.mpr ⟨f, hf, beq_iff_eq.mpr eq⟩
   simp [has] at no
 
@@ -385,7 +385,7 @@ theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) profile}
       simp [makePlan, id.trans entry, allocFreshParams_types]
     simp [entry, tp, types, pure, Except.pure]
   · have other : target.id ≠ g.entry := fun eq => entry (id.symm.trans eq)
-    have slots : (makePlan g target start).1.virtSlots = incomingSlots g target := by simp [makePlan, other]
+    have slots : (makePlan g target start).1.virtSlots = incomingSlots g target := by simp [makePlan, other, incomingSlots]
     have source : Covers env (fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy target.id) :=
       fun r t hin => covers.after_reads e.arguments r t (supplies r t (id ▸ hin))
     obtain ⟨send, gathered⟩ := gatherSlotArgs_total (SSAEnv.bindParams env target.params args) (incomingSlots g target)

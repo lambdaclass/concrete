@@ -84,18 +84,17 @@ theorem LocalFrame.lowerRead {env : EarlySSAEnv slice} {t fb first} {mr : Memory
     (by intro x h; cases List.mem_singleton.mp h; exact places)
   exact ⟨by simpa only [List.append_nil] using formed, reads _ (.head _)⟩
 
-theorem LocalFrame.lowerTerm {g : EarlyMemGraph slice} {cs plans fb env e first nb seg}
-    (run : lowerTerm cs g plans fb env e first nb = .ok seg) (he : f.env env)
+theorem LocalFrame.lowerTerm {g : EarlyMemGraph slice} {plans fb env e first nb seg}
+    (run : lowerTerm g plans fb env e first nb = .ok seg) (he : f.env env)
     (params : ∀ b ∈ g.blocks.toList, ∀ p ∈ b.params, f.place p.2)
     (reads : ∀ o ∈ e.formationOperands, o.check (sliceLanguage slice) f.source = true)
     (places : ∀ p ∈ e.promotionPlaces, f.place p.2) : f.segment seg := by
-  have edge {e n k result} (h : lowerEdgeBlock cs g plans fb env e n k = .ok result)
+  have edge {e n k result} (h : lowerEdgeBlock g plans fb env e n k = .ok result)
       (argR : ∀ r ∈ e.arguments, r.2.formationOperand.check (sliceLanguage slice) f.source = true)
       (argP : ∀ r ∈ e.arguments, ∀ p ∈ r.2.promotionPlaces, f.place p.2) :
       LocalFrame.reads result.incoming.arguments ∧ f.block result.block := by
     obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result h
-    obtain ⟨ps,args,formed⟩ := f.edgePlan cs (edgeEnvironment g e env) n
-      ⟨fun _ _ _ m => he.1 _ _ _ (edgeEnvironment_lookup m), fun _ _ _ m => he.2 _ _ _ (edgeEnvironment_lookup m)⟩
+    obtain ⟨ps,args,formed⟩ := f.edgePlan (edgeInputs plans e) env n he
     obtain ⟨ok,rs⟩ := f.lowerEdge body formed.1 params argR argP
     exact ⟨args,ps,ok,rs⟩
   cases lowerTerm_emits run with

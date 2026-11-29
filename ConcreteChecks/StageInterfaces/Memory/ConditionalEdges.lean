@@ -37,7 +37,7 @@ private def taken (withAdd : Bool) : EarlyMemBlock slice0 :=
 private def untaken : EarlyMemBlock slice0 :=
   ⟨⟨2⟩,[⟨u8,virtual 1 u8⟩],[],.ret (some ⟨u8,readByte 0⟩),[]⟩
 
-private def src (withAdd : Bool) : EarlyMem slice0 profile :=
+def sourceProgram (withAdd : Bool) : EarlyMem slice0 profile :=
   let places : List (Sigma (MemoryPlace EarlyTy)) := [⟨u8,mat⟩,⟨u8,virtual 1 u8⟩,⟨u8,sum⟩,⟨_,flag⟩] ++
     (if withAdd then [⟨u8,residual⟩] else [])
   {project := base.project, entry := base.entry, declarations := base.declarations, signatures := base.signatures
@@ -48,7 +48,7 @@ private def src (withAdd : Bool) : EarlyMem slice0 profile :=
 private abbrev retByte (n : UInt8) : EarlySSATerm slice0 := .ret (some ⟨u8,.literal ⟨[n]⟩⟩)
 private abbrev jump (id : Nat) : EarlySSATerm slice0 := .jump ⟨⟨id⟩,[]⟩
 
-private def dst (withAdd : Bool) : EarlySSA slice0 profile :=
+def referenceProgram (withAdd : Bool) : EarlySSA slice0 profile :=
   let first : EarlySSABlock slice0 := ⟨⟨0⟩,[],
     [⟨origin,.addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
     .branch (.value ⟨2⟩) ⟨⟨3⟩,[]⟩ ⟨⟨4⟩,[]⟩,[origin,origin]⟩
@@ -61,20 +61,20 @@ private def dst (withAdd : Bool) : EarlySSA slice0 profile :=
      ⟨⟨5⟩,[],[],.trap .overflow origin,[]⟩, ⟨⟨6⟩,[⟨u8,⟨6⟩⟩],[],retByte 42,[]⟩]
     else [⟨⟨1⟩,[],[],retByte 42,[]⟩]
   let other : EarlySSABlock slice0 := ⟨⟨2⟩,[⟨u8,⟨0⟩⟩],[],retByte 0,[]⟩
-  candidate (src withAdd) [(base.entry,[(mat.logical.root,u8)],
+  candidate (sourceProgram withAdd) [(base.entry,[(mat.logical.root,u8)],
     ⟨⟨0⟩,([first,yesBlock,noBlock] ++ success ++ [other]).toArray⟩)]
 
-private theorem admitted (b : Bool) : (src b).HandoffWF (language := L) := by
+private theorem admitted (b : Bool) : (sourceProgram b).HandoffWF (language := L) := by
   letI := L.typeDecidableEq
   apply (Concrete.Memory.checkHandoff_iff (language := L) _).mp
   cases b <;> decide +kernel
 
-private theorem constructed (b : Bool) : buildSSA (src b) = .ok (dst b) := by cases b <;> rfl
+private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> rfl
 
 private abbrev source := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
 private abbrev target := SSA.Execution (lang := low) (language := L) (profile := profile)
 private abbrev S := MemoryRegisters L profile
-private abbrev view (b : Bool) := (dst b).memoryView (language := L)
+private abbrev view (b : Bool) := (referenceProgram b).memoryView (language := L)
 private abbrev obs := Concrete.Contracts.Observation.returned 42 ByteArray.empty
 private abbrev M := EarlyMem slice0 profile
 private def initial : S := ⟨⟨base.entry,⟨0⟩,0,[],[],[],[],[],[],[]⟩,Mem.Memory.empty,[],[],{},0,false⟩
@@ -100,30 +100,30 @@ private def sResidual := (opened sTaken residual.logical.root).advance
 private def sReturn := (setReg sResidual residual.logical.root (byte 3)).advance
 
 private theorem sourceTrace (b : Bool) :
-    source.finite (src b) (if b then sReturn else sTaken) := by
-  have beginSum : source.step (src b) initial sFlag := by
+    source.finite (sourceProgram b) (if b then sReturn else sTaken) := by
+  have beginSum : source.step (sourceProgram b) initial sFlag := by
     cases b <;> with_unfolding_all exact ⟨rfl,⟨entry,rfl,opened initial sum.logical.root,
       ⟨by decide,.inl ⟨rfl,rfl⟩⟩,rfl⟩,[],rfl⟩
-  have beginFlag : source.step (src b) sFlag sAdd := by
+  have beginFlag : source.step (sourceProgram b) sFlag sAdd := by
     cases b <;> with_unfolding_all exact ⟨rfl,⟨entry,rfl,opened sFlag flag.logical.root,
       ⟨by decide,.inl ⟨rfl,rfl⟩⟩,rfl⟩,[],rfl⟩
-  have arithmetic : source.step (src b) sAdd sBranch := by
+  have arithmetic : source.step (sourceProgram b) sAdd sBranch := by
     cases b <;> with_unfolding_all
       refine ⟨rfl,⟨entry,rfl,rfl,rfl,.inl (by decide),_,sAdd,_,sAdd,255,1,_,rfl,rfl,rfl,rfl,?_,rfl⟩,[],rfl⟩
       exact ⟨setReg sAdd sum.logical.root (byte 0),
         ⟨⟨rfl,fun _ => rfl⟩,nofun,rfl,rfl,nofun⟩,
         ⟨⟨rfl,fun _ => rfl⟩,nofun,rfl,rfl,nofun⟩⟩
-  have branch : source.step (src b) sBranch sTaken := by
+  have branch : source.step (sourceProgram b) sBranch sTaken := by
     cases b <;> with_unfolding_all exact ⟨rfl,⟨entry,rfl,rfl,truth true,sBranch,true,rfl,rfl,
       [],sBranch,taken _,rfl,rfl,rfl,.nil _⟩,[],rfl⟩
   refine ⟨initial,by cases b <;> rfl,.cons beginSum (.cons beginFlag (.cons arithmetic (.cons branch ?_)))⟩
   cases b with
   | false => exact .nil _
   | true =>
-    have beginResult : source.step (src true) sTaken sResidual := by
+    have beginResult : source.step (sourceProgram true) sTaken sResidual := by
       with_unfolding_all exact ⟨rfl,⟨taken true,rfl,opened sTaken residual.logical.root,
         ⟨by decide,.inl ⟨rfl,rfl⟩⟩,rfl⟩,[],rfl⟩
-    have add : source.step (src true) sResidual sReturn := by
+    have add : source.step (sourceProgram true) sResidual sReturn := by
       with_unfolding_all
         refine ⟨rfl,⟨taken true,rfl,[byte 1,byte 2],sResidual,[],byte 3,[],⟨Mem.Memory.empty,{},[]⟩,
           setReg sResidual residual.logical.root (byte 3),rfl,rfl,rfl,⟨rfl,rfl,rfl,rfl⟩,rfl,?_,rfl⟩,[],rfl⟩
@@ -236,9 +236,9 @@ private theorem atEnd {m : M} {s q : S} {block}
 private theorem exactHosted {b : Bool} {s q : S}
     (h : Exact (fun next ex => (view b).StepOutcome (language := L) s next ex true) q)
     (running : s.resourceExhausted = false) (normal : q.resourceExhausted = false)
-    (ready : ∀ o, ¬ target.result (dst b) s o)
-    (trace : target.trace (dst b) s = target.trace (dst b) q) :
-    target.step (dst b) s q ∧ ∀ other, target.step (dst b) s other → other = q := by
+    (ready : ∀ o, ¬ target.result (referenceProgram b) s o)
+    (trace : target.trace (referenceProgram b) s = target.trace (referenceProgram b) q) :
+    target.step (referenceProgram b) s q ∧ ∀ other, target.step (referenceProgram b) s other → other = q := by
   refine ⟨⟨?_,?_,[],by rw [List.append_nil]; with_unfolding_all exact trace⟩,?_⟩
   · apply Option.eq_none_iff_forall_ne_some.mpr ready
   · change (view b).Step (language := L) s q true
@@ -262,7 +262,7 @@ local macro "placeRegisters" : tactic => `(tactic|
    · exact trivial))
 
 private theorem targetPrefix (b : Bool) :
-    DetChain (target.step (dst b)) initial tTaken := by
+    DetChain (target.step (referenceProgram b)) initial tTaken := by
   have first : Exact (fun next ex => (view b).StepOutcome (language := L) initial next ex true) tBranch := by
     cases b with
     | false => with_unfolding_all
@@ -303,7 +303,7 @@ private theorem targetPrefix (b : Bool) :
     (by cases b <;> with_unfolding_all rfl)
   exact .cons firstTick.1 firstTick.2 (.cons secondTick.1 secondTick.2 (.cons thirdTick.1 thirdTick.2 (.nil _)))
 
-private theorem targetSuffix : DetChain (target.step (dst true)) tTaken tReturn := by
+private theorem targetSuffix : DetChain (target.step (referenceProgram true)) tTaken tReturn := by
   have checkedStep : Exact (fun next ex => (view true).StepOutcome (language := L) tTaken next ex true) tGuard := by
     with_unfolding_all
       apply atInst (m := view true) (s := tTaken) (block := fetched true tTaken) (op := addOp 5 6 1 2) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
@@ -329,23 +329,23 @@ private theorem appendChain {step : S → S → Prop} {p q r : S}
 
 /-- The input is admitted and its exact reference output safely refines the return of 42. -/
 def ReferenceRefines (b : Bool) : Prop :=
-    (src b).HandoffWF (language := L) ∧ buildSSA (src b) = .ok (dst b) ∧
-    source.observes (src b) obs ∧ target.observes (dst b) obs ∧ ProgramSafe target (dst b) ∧
-    BehaviorRefinement source target source.result target.result (src b) (dst b)
+    (sourceProgram b).HandoffWF (language := L) ∧ buildSSA (sourceProgram b) = .ok (referenceProgram b) ∧
+    source.observes (sourceProgram b) obs ∧ target.observes (referenceProgram b) obs ∧ ProgramSafe target (referenceProgram b) ∧
+    BehaviorRefinement source target source.result target.result (sourceProgram b) (referenceProgram b)
 
 private theorem control (b : Bool) : ReferenceRefines b := by
   let p := if b then sReturn else sTaken
   let q := if b then tReturn else tTaken
   have hp := sourceTrace b
-  have result : source.result (src b) p obs := by cases b <;> with_unfolding_all rfl
-  have chain : DetChain (target.step (dst b)) initial q := by
+  have result : source.result (sourceProgram b) p obs := by cases b <;> with_unfolding_all rfl
+  have chain : DetChain (target.step (referenceProgram b)) initial q := by
     cases b with
     | false => exact targetPrefix false
     | true => exact appendChain (targetPrefix true) targetSuffix
-  have finish : target.result (dst b) q obs := by cases b <;> with_unfolding_all rfl
-  have only : ∀ o, target.result (dst b) q o ↔ o = obs :=
+  have finish : target.result (referenceProgram b) q obs := by cases b <;> with_unfolding_all rfl
+  have only : ∀ o, target.result (referenceProgram b) q o ↔ o = obs :=
     fun _ => ⟨fun hr => (Option.some.inj (finish.symm.trans hr)).symm,fun eq => eq ▸ finish⟩
-  have start : ∀ s, target.initial (dst b) s → s = initial := by cases b <;> with_unfolding_all exact fun _ h => h
+  have start : ∀ s, target.initial (referenceProgram b) s → s = initial := by cases b <;> with_unfolding_all exact fun _ h => h
   refine ⟨admitted b,constructed b,⟨p,hp,result⟩,⟨q,⟨initial,?_,chain.toSteps⟩,finish⟩,
     chain.safe start finish,DetChain.refines hp result start chain only ?_⟩
   · cases b <;> with_unfolding_all rfl

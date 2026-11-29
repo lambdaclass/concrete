@@ -48,7 +48,7 @@ private theorem bind_ok {E α β : Type} (m : Except E α) (f : α → Except E 
 
 private theorem segment_termFormation {slice : Slice} {g : EarlyMemGraph slice} {sg : EarlySSAGraph slice}
     {plans classes fallback} {result} {srcTerm : MemoryTerm (EarlyLowering slice)}
-    (direct : ∀ env nr nb seg, lowerTerm classes g plans fallback env srcTerm nr nb = .ok seg →
+    (direct : ∀ env nr nb seg, lowerTerm g plans fallback env srcTerm nr nb = .ok seg →
       (∀ b ∈ seg.extraBlocks, b ∈ sg.blocks.toList) →
       targetTerm sg.blocks.toList result seg.ending ∧ ∀ b ∈ seg.extraBlocks, targetTerm sg.blocks.toList result b.ending)
     {env instructions nr nb seg}
@@ -122,7 +122,7 @@ private theorem segment_termFormation {slice : Slice} {g : EarlyMemGraph slice} 
 private theorem lowerBlocks_termFormation {slice : Slice} {g : EarlyMemGraph slice} {sg : EarlySSAGraph slice}
     {classes plans fallback result}
     (directValid : ∀ b ∈ g.blocks.toList, ∀ env nr nb seg,
-      lowerTerm classes g plans (blockFallbackOrigin fallback b) env b.ending nr nb = .ok seg →
+      lowerTerm g plans (blockFallbackOrigin fallback b) env b.ending nr nb = .ok seg →
       (∀ sb ∈ seg.extraBlocks, sb ∈ sg.blocks.toList) →
       targetTerm sg.blocks.toList result seg.ending ∧ ∀ sb ∈ seg.extraBlocks, targetTerm sg.blocks.toList result sb.ending)
     {src : List (EarlyMemBlock slice)} {dst : List (EarlySSABlock slice)} {r0 b0 r1 b1}
