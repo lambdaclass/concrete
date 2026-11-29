@@ -9,6 +9,12 @@ inductive DetChain {S : Type} (step : S → S → Prop) : S → S → Prop where
   | nil (s : S) : DetChain step s s
   | cons {a b c : S} : step a b → (∀ x, step a x → x = b) → DetChain step b c → DetChain step a c
 
+theorem DetChain.append {S : Type} {step : S → S → Prop} {p q r : S}
+    (a : DetChain step p q) (b : DetChain step q r) : DetChain step p r := by
+  induction a with
+  | nil => exact b
+  | cons go uniq _ ih => exact .cons go uniq (ih b)
+
 theorem DetChain.toSteps {S : Type} {step : S → S → Prop} {a b : S}
     (h : DetChain step a b) : Steps step a b := by
   induction h with

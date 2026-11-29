@@ -1170,12 +1170,7 @@ private theorem birTwoSite_second_chain :
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hro.symm : (vs, ar2) = ([], s3))
       have htgtEq : tgt = twoSiteB3View := by with_unfolding_all exact Option.some.inj hba.symm
       subst htgtEq; cases hwp; rfl
-  have appendDet : ∀ {a b c : (BIR.Execution (language := s0Core) (lang := s0Lang) (profile := p)).State},
-      DetChain ((BIR.Execution (language := s0Core)).step secondTraps) a b →
-      DetChain ((BIR.Execution (language := s0Core)).step secondTraps) b c →
-      DetChain ((BIR.Execution (language := s0Core)).step secondTraps) a c := by
-    intro a b c h1 h2; induction h1 with | nil => exact h2 | cons h hu _ ih => exact .cons h hu (ih h2)
-  refine ⟨appendDet (birTwoSite_prefix_chain 250) (.cons step23 step23u (.cons step34 step34u (.nil s4))), fun o => ?_⟩
+  refine ⟨(birTwoSite_prefix_chain 250).append (.cons step23 step23u (.cons step34 step34u (.nil s4))), fun o => ?_⟩
   have hr : (BIR.Execution (language := s0Core)).result secondTraps s4 trapObs1 := by
     with_unfolding_all rfl
   exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩
