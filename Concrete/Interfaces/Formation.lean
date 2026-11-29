@@ -930,6 +930,27 @@ def MemoryTerm.formationOperands {Ty : Type} {lang : LoweringLanguage Ty} :
     test.formationOperand :: (yes.arguments ++ no.arguments).map (fun a => a.2.formationOperand)
   | .trap .. | .invalid => []
 
+/-- Each virtual block parameter names a distinct whole root in the renaming environment.
+Materialized destinations are written in order and may overlap. -/
+def VirtualParamDestinations {Ty : Type} (params : List (Sigma (MemoryPlace Ty))) : Prop :=
+  let ps := params.filter fun p => p.2.storage == .virtual
+  (ps.map (fun p => p.2.logical.root)).Nodup ∧ ∀ p ∈ ps, p.2.logical.path = []
+
+def Memory.VirtualParamsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, VirtualParamDestinations b.params
+
+def Memory.checkVirtualParams {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : Bool :=
+  memory.functions.all fun fn => fn.2.2.blocks.toList.all fun b =>
+    let ps := b.params.filter (fun p => p.2.storage == .virtual)
+    decide (ps.map (fun p => p.2.logical.root)).Nodup && ps.all (fun p => p.2.logical.path.isEmpty)
+
+theorem Memory.checkVirtualParams_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : memory.checkVirtualParams = true ↔ memory.VirtualParamsWF := by
+  simp only [checkVirtualParams, VirtualParamsWF, VirtualParamDestinations, List.all_eq_true, Bool.and_eq_true,
+    decide_eq_true_eq, List.isEmpty_iff]
+
 /-- These checks include instruction destinations, block parameters and terminators, whose
 operands do not all occur in an opcode's argument list. They inspect every stored block. -/
 def Memory.InstructionsFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}

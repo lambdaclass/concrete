@@ -156,6 +156,11 @@ private theorem jump (s : Scenario) :
 private theorem handoff (s : Scenario) : (memory s true).HandoffWF (language := language s true) :=
   (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
 
+/-- Whole-aggregate and field writes share a physical root on the same edge. -/
+theorem padded_virtualParamsWF (s : Scenario) :
+    (source.promotionView (language := language s true)).VirtualParamsWF ∧ (memory s true).VirtualParamsWF := by
+  cases s <;> constructor <;> apply (Interfaces.Memory.checkVirtualParams_iff _).mp <;> decide +kernel
+
 theorem padded_lowering (s : Scenario) :
     lowerGraph (language := language s true) source = .ok (memory s true) ∧
     (memory s true).HandoffWF (language := language s true) ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by

@@ -830,7 +830,7 @@ private theorem specializeMIR_badJoin_eq :
     with_unfolding_all rfl
   have hSplit : splitGraphForRoots [⟨0⟩] (badJoinMIR.functions[0].2.2) =
       badJoinSpecMIR.functions[0].2.2 := by
-    with_unfolding_all rfl
+    cbv
   show { badJoinMIR with
     functions := [(mainFn, [(⟨0⟩, u8Ty)],
       splitGraphForRoots (ambiguousRoots [(⟨0⟩, u8Ty)] (badJoinMIR.functions[0].2.2))
