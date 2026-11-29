@@ -48,3 +48,4 @@ import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.SSARenamingSpike
 import Concrete.Memory.SSARenamingEdgeSpike
 import Concrete.Memory.SSARenamingEdgeWitness
+import Concrete.Memory.SSARenamingLoopWitness
