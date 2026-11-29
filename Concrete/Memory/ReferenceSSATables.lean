@@ -8,6 +8,17 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 def physicalLocals (storage : AList FnId (AList PlaceId StorageClass)) (fn : FnId) (ls : LocalTypes EarlyTy) :=
   ls.filter fun p => AList.lookup ((AList.lookup storage fn).getD []) p.1 == some .materialized
 
+theorem physicalLocals_formed {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
+    (wf : m.HandoffWF (language := EarlyLang slice)) {fn ls g} (hm : (fn,ls,g) ∈ m.functions) :
+    (List.map Prod.fst (physicalLocals m.storage fn ls)).Nodup ∧
+    ∀ p ∈ physicalLocals m.storage fn ls, typeValid (EarlyLang slice) m.declarations profile.memoryTarget p.2 = true := by
+  refine ⟨(wf.tablesWF.2.2.2.2.2.2 _ _ _ hm).1.sublist ((List.filter_sublist ..).map Prod.fst), ?_⟩
+  intro p hp
+  obtain ⟨old, mat⟩ := List.mem_filter.mp hp
+  obtain ⟨classes, hc, virt | ⟨_, _, _, _, _, actual⟩⟩ := wf.layoutsMatch.1 fn ls g hm p.1 p.2 old
+  · simp [hc, virt] at mat
+  · simp [typeValid, actual]
+
 theorem lowerFunction_tables {slice : Slice} {storage fallback} {src dst}
     (run : lowerFunction (slice := slice) storage fallback src = .ok dst) :
     dst.1 = src.1 ∧ dst.2.1 = physicalLocals storage src.1 src.2.1 := by
