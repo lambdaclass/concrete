@@ -32,46 +32,16 @@ private theorem lowerBlocks_formed {m : EarlyMem slice profile} (wf : m.HandoffW
       cases b.boundaryOrigins.head? <;> cases b.body.head? <;> cases b.ending.origins.head? <;> exact ⟨_,rfl⟩
     obtain ⟨seg, lowered, facts⟩ := bodies _ _ _ hf b hb origin nr nb first
     have header := (makePlan_formed wf hf hb first).1
-    let regs := (makePlan g b first).1.params
-    let args := regs.map (fun p => (⟨p.1,.value p.2⟩ : Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
-    have prepared : ∃ pre, (if b.id == g.entry then lowerParamStores (some origin) true b.params args else pure []) = .ok pre ∧ f.ops pre := by
-      by_cases entry : b.id = g.entry
-      · have types : b.params.map Sigma.fst = args.map Sigma.fst := by
-          simp [args,regs,makePlan,entry,List.map_map,Function.comp_def,allocFreshParams_types]
-        obtain ⟨pre,go⟩ := lowerParamStores_total origin true _ _ types
-        have store := f.paramStores (lowerParamStores_sound go).1
-          (fun p hp => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_left _ hp)))
-          (by intro p hp; obtain ⟨v,_,rfl⟩ := List.mem_map.mp hp; rfl)
-        exact ⟨pre,by simpa only [beq_iff_eq.mpr entry,↓reduceIte] using go,store⟩
-      · exact ⟨[],by simp only [beq_false_of_ne entry,Bool.false_eq_true,↓reduceIte]; rfl,nofun⟩
-    obtain ⟨pre,go,preOk⟩ := prepared
-    dsimp only [args,regs] at go
-    cases tail : lowerBlocks ((AList.lookup m.storage fn).getD []) g (computeBlockPlans g).1 (some o) rest seg.nextReg seg.nextBlock with
-    | error =>
-      by_cases entry : (b.id == g.entry) = true
-      · simp only [entry,↓reduceIte] at go
-        simp only [lowerBlocks,lookup,fb,entry,↓reduceIte,go,lowered,tail,bind,Except.bind] at run
-        cases run
-      · simp only [lowerBlocks,lookup,fb,entry,Bool.false_eq_true,↓reduceIte,lowered,tail,bind,Except.bind,pure,Except.pure] at run
-        cases run
-    | ok result =>
-      obtain ⟨restBlocks, nextR, nextB⟩ := result
-      have shape : output = (⟨b.id,regs,pre ++ seg.body,seg.ending,b.boundaryOrigins ++ seg.boundaryOrigins⟩ : EarlySSABlock slice) ::
-          (seg.extraBlocks ++ restBlocks) := by
-        by_cases entry : (b.id == g.entry) = true
-        · simp only [entry,↓reduceIte] at go
-          simp only [lowerBlocks,lookup,fb,entry,↓reduceIte,go,lowered,tail,bind,Except.bind,pure,Except.pure] at run
-          cases run; rfl
-        · simp only [entry,Bool.false_eq_true,↓reduceIte,pure,Except.pure,Except.ok.injEq] at go
-          subst pre
-          simp only [lowerBlocks,lookup,fb,entry,Bool.false_eq_true,↓reduceIte,lowered,tail,bind,Except.bind,pure,Except.pure] at run
-          cases run; rfl
-      rw [shape]
-      intro block h
-      rcases List.mem_cons.mp h with rfl | h
-      · exact ⟨header,f.ops_append preOk facts.1,facts.2.1⟩
-      · exact (List.mem_append.mp h).elim (facts.2.2 block)
-          (ih (fun r hr => members r (.tail _ hr)) tail block)
+    simp only [lowerBlocks,lookup,fb,lowered,bind,Except.bind,pure,Except.pure] at run
+    split at run <;> try contradiction
+    rename_i result tail
+    obtain ⟨others,r,k⟩ := result
+    cases Except.ok.inj run
+    intro block h
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨header,facts.1,facts.2.1⟩
+    · exact (List.mem_append.mp h).elim (facts.2.2 block)
+        (ih (fun r hr => members r (.tail _ hr)) tail block)
 
 theorem regularGraph_local {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
     (bodies : RegularSegmentsFormed m) {fn ls g} (hf : (fn,ls,g) ∈ m.functions)
@@ -84,5 +54,29 @@ theorem regularGraph_local {m : EarlyMem slice profile} (wf : m.HandoffWF (langu
     cases eq : g.origins Terminator.origins <;> cases fallback <;> simp_all
   rw [ho] at run
   exact lowerBlocks_formed wf bodies hf (fun _ => id) run
+
+theorem prologue_local {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
+    {fn ls g entry pro fb nr nb} (hf : (fn,ls,g) ∈ m.functions) (mem : entry ∈ g.blocks.toList)
+    (pr : lowerPrologue entry fb nr nb = .ok pro) : (functionFrame m fn ls).block pro := by
+  let f := functionFrame m fn ls
+  obtain ⟨_,pars,store,jump,_⟩ := lowerPrologue_result pr
+  have good := fun p hp => functionFrame_place wf hf mem (List.mem_append_left _ (List.mem_append_left _ (a := p) hp))
+  have reads : LocalFrame.reads (paramReads (slice := slice) pro.params) := by
+    intro x hx
+    obtain ⟨p,_,rfl⟩ := List.mem_map.mp hx
+    rfl
+  refine ⟨?_,f.paramStores (lowerParamStores_sound store).1 good reads,?_⟩
+  · intro p hp
+    have hit := List.mem_map_of_mem (f := Sigma.fst) hp
+    rw [pars,allocFreshParams_types] at hit
+    obtain ⟨q,hq,eq⟩ := List.mem_map.mp hit
+    exact eq ▸ (good q hq).1
+  · rw [jump]
+    intro x hx
+    obtain ⟨⟨p,a⟩,mem,eq⟩ := List.mem_filterMap.mp hx
+    change (if p.2.storage == .virtual then some a else none) = some x at eq
+    split at eq <;> try contradiction
+    cases Option.some.inj eq
+    exact reads _ (List.of_mem_zip mem).2
 
 end Concrete.Memory.ReferenceSSA

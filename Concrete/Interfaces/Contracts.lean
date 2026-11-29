@@ -4434,8 +4434,8 @@ inductive ParamStores {Ty : Type} {lang : LoweringLanguage Ty} :
 
 /-- An SSA CFG edge `sEdge` to `sTarget` transfers virtual environment `envAfter` into
 `envTarget`: argument types match `sTarget.params`, and every root bound in `envTarget`
-either comes from a matching `(sEdge.arguments[idx], sTarget.params[idx])` transfer slot
-whose edge argument matches `envAfter`, or stays unchanged from `envAfter`. -/
+comes from a matching `(sEdge.arguments[idx], sTarget.params[idx])` transfer slot
+whose edge argument matches `envAfter`. -/
 def EdgeTransfersEnv {Ty : Type} {lang : LoweringLanguage Ty}
     (envAfter : SSAEnv Ty lang)
     (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal)))
@@ -4444,12 +4444,11 @@ def EdgeTransfersEnv {Ty : Type} {lang : LoweringLanguage Ty}
   sTarget.id = sEdge.target ∧
   sEdge.arguments.map Sigma.fst = sTarget.params.map Sigma.fst ∧
   ∀ root ty targetRead, envTarget root = some ⟨ty, targetRead⟩ →
-    (∃ (idx : Nat) (paramVal : SSAValue Ty ty) (argRead : SSARead Ty lang.literal ty),
+    ∃ (idx : Nat) (paramVal : SSAValue Ty ty) (argRead : SSARead Ty lang.literal ty),
       targetRead = .value paramVal ∧
       sTarget.params[idx]? = some (⟨ty, paramVal⟩ : Sigma (SSAValue Ty)) ∧
       sEdge.arguments[idx]? = some (⟨ty, argRead⟩ : Sigma (SSARead Ty lang.literal)) ∧
-      envAfter root = some ⟨ty, argRead⟩) ∨
-    envAfter root = some ⟨ty, targetRead⟩
+      envAfter root = some ⟨ty, argRead⟩
 
 /-- Exact work and outgoing transfer of a selected Memory edge. -/
 def EdgeBodyLowers {Ty : Type} {lang : LoweringLanguage Ty}
@@ -4473,6 +4472,7 @@ def EdgeCaptures {Ty : Type} {lang : LoweringLanguage Ty} (before after dest : S
     (b : SSABlock lang) : Prop :=
   ∃ captured : List (PlaceId × Sigma (SSARead Ty lang.literal)),
     (captured.map Prod.fst).Nodup ∧ captured.map Prod.snd = incoming.arguments ∧
+    (∀ root, (after root).isSome → root ∈ captured.map Prod.fst) ∧
     ∀ (i : Nat) (root : PlaceId) (ty : Ty) (read : SSARead Ty lang.literal ty), captured[i]? = some (root,⟨ty,read⟩) →
       before root = some ⟨ty,read⟩ ∧
       ((∃ t, BindingEvent.read root t ∈ edge.arguments.flatMap (fun a => a.2.bindingEvents)) ∨ (dest root).isSome) ∧
@@ -4881,13 +4881,12 @@ mapped destination and adds one incoming occurrence at each synthetic block.
 Occurrences include both arms of a branch even when they share a destination. -/
 def SSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
     (mg : MemoryGraph lang) (sg : SSAGraph lang) (blockMap : BlockId → BlockId) : Prop :=
-  ((mg.blocks.toList.map fun b => blockMap b.id) ++
+  (sg.entry :: (mg.blocks.toList.map fun b => blockMap b.id) ++
     sg.blocks.toList.flatMap (fun b => b.ending.successors.map CFGEdge.target)).Perm
-  ((sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
+  (blockMap mg.entry :: (sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
     (fun b => b.ending.successors.map fun e => blockMap e.target))
 
-/-- In a formed graph, every stored block outside the image of source heads
-has exactly one incoming edge occurrence, including in disconnected components. -/
+/-- Every fresh block has one arrival. The call supplies the prologue's arrival. -/
 theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguage Ty}
     {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm : BlockId → BlockId}
     (coverage : sg.EdgeCoverage mg bm)
@@ -4895,9 +4894,9 @@ theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguag
     (unique : (sg.blocks.toList.map Block.id).Nodup)
     {b : SSABlock lang} (stored : b ∈ sg.blocks.toList)
     (fresh : ∀ m ∈ mg.blocks.toList, b.id ≠ bm m.id) :
-    (sg.blocks.toList.flatMap (fun p => p.ending.successors.map CFGEdge.target)).count b.id = 1 := by
+    (sg.entry :: sg.blocks.toList.flatMap (fun p => p.ending.successors.map CFGEdge.target)).count b.id = 1 := by
   have noHead : b.id ∉ mg.blocks.toList.map (fun p => bm p.id) := by
-    intro h
+    rintro h
     obtain ⟨m,hm,eq⟩ := List.mem_map.mp h
     exact fresh m hm eq.symm
   have noTarget : b.id ∉ mg.blocks.toList.flatMap (fun p => p.ending.successors.map (fun e => bm e.target)) := by
@@ -4906,9 +4905,28 @@ theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguag
     obtain ⟨e,he,eq⟩ := List.mem_map.mp h
     obtain ⟨dst,hd,id,_⟩ := closed.2.2 m hm e he
     exact fresh dst hd (id ▸ eq.symm)
-  simpa only [List.count_append,List.count_eq_zero.mpr noHead,List.count_eq_zero.mpr noTarget,
-    unique.count_of_mem (List.mem_map_of_mem (f := Block.id) stored),Nat.zero_add,Nat.add_zero] using
+  obtain ⟨entry, member, eid⟩ := closed.2.1
+  have ne : bm mg.entry ≠ b.id := (eid ▸ fresh entry member).symm
+  simpa [List.count_cons,List.count_append, List.count_eq_zero.mpr noHead,List.count_eq_zero.mpr noTarget,
+    unique.count_of_mem (List.mem_map_of_mem (f := Block.id) stored),ne] using
     (List.perm_iff_count.mp coverage b.id)
+
+/-- The call initializes the materialized parameters once. Only virtual argument
+values continue to the ordinary entry head, in declaration order. -/
+def SSAGraph.EntryPrologue {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (bm : BlockId → BlockId)
+    (envAt : BlockId → SSAEnv Ty lang) : Prop :=
+  ∃ entry ∈ mg.blocks.toList, entry.id = mg.entry ∧
+    ∃ pro ∈ sg.blocks.toList, pro.id = sg.entry ∧ (∀ m ∈ mg.blocks.toList, pro.id ≠ bm m.id) ∧
+      pro.params.map Sigma.fst = entry.params.map Sigma.fst ∧
+      let args := pro.params.map fun p => (⟨p.1,.value p.2⟩ : Sigma (SSARead Ty lang.literal))
+      ParamStores entry.params args pro.body ∧
+      ∃ head ∈ sg.blocks.toList, head.id = bm mg.entry ∧
+        let outgoing := (entry.params.zip args).filterMap fun (p,a) =>
+          if p.2.storage == .virtual then some a else none
+        let edge := (⟨bm mg.entry, outgoing⟩ : CFGEdge (Sigma (SSARead Ty lang.literal)))
+        pro.ending = .jump edge ∧
+        EdgeTransfersEnv (SSAEnv.bindParams SSAEnv.empty entry.params args) edge head (envAt mg.entry)
 
 /-- Full CFG lowering correspondence for a function containing residual plain additions:
 every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
@@ -4925,20 +4943,9 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
     (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang) : Prop :=
   ∃ (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
     (emittedBy plainBy : BlockId → AddOccurrences lang),
-    blockMap mGraph.entry = sGraph.entry ∧
+    sGraph.EntryPrologue mGraph blockMap envAt ∧
     (∀ mBlock ∈ mGraph.blocks.toList,
       ∃ sBlock ∈ sGraph.blocks.toList, sBlock.id = blockMap mBlock.id ∧
-        (mBlock.id = mGraph.entry →
-          mBlock.params.map Sigma.fst = sBlock.params.map Sigma.fst ∧
-          envAt mBlock.id =
-            SSAEnv.bindParams SSAEnv.empty mBlock.params
-              (sBlock.params.map fun p => ⟨p.1, .value p.2⟩) ∧
-          ∃ entryStores restBody,
-            ParamStores mBlock.params (sBlock.params.map fun p => ⟨p.1, .value p.2⟩) entryStores ∧
-            sBlock.body = entryStores ++ restBody ∧
-            SSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
-              mBlock.body mBlock.ending restBody (emittedBy mBlock.id) (plainBy mBlock.id)) ∧
-        (mBlock.id ≠ mGraph.entry →
           (∃ slot : Nat → Nat,
             (∀ i j, i < mBlock.params.length → j < mBlock.params.length → slot i = slot j → i = j) ∧
             ∀ i ty (mParam : MemoryPlace Ty ty),
@@ -4950,7 +4957,7 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
             ∀ root val, envAt mBlock.id root = some val →
               ∃ p ∈ mBlock.params, p.2.storage = .virtual ∧ p.2.logical.root = root) ∧
           SSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
-            mBlock.body mBlock.ending sBlock.body (emittedBy mBlock.id) (plainBy mBlock.id))) ∧
+            mBlock.body mBlock.ending sBlock.body (emittedBy mBlock.id) (plainBy mBlock.id)) ∧
     (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
       match sOp.instruction with
       | .addWithOverflow .. =>
@@ -4973,17 +4980,10 @@ theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLang
       ReadImage envHere opLoads mRhs sRhs ∧
       sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal := by
   obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, _⟩ := hLower
-  obtain ⟨sBlock, hSBlock, _, hEntry, hNonEntry⟩ := hBlocks mBlock hMBlock
-  have hInst : ∃ sRem, SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
-      mBlock.body mBlock.ending sRem (emittedBy mBlock.id) := by
-    by_cases hEq : mBlock.id = mGraph.entry
-    · obtain ⟨_, _, _, restBody, _, _, hIL⟩ := hEntry hEq
-      exact ⟨restBody, _, hIL⟩
-    · exact ⟨sBlock.body, _, (hNonEntry hEq).2.2⟩
-  obtain ⟨sRem, hIL⟩ := hInst
+  obtain ⟨sBlock, hSBlock, _, _, _, hIL⟩ := hBlocks mBlock hMBlock
   obtain ⟨t, mDst, mLhs, mRhs, guardBlock, sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
     envHere, opLoads, hPlain, hLoads, hLhsImg, hRhsImg, hGuardMem, hGuard, _⟩ :=
-    hIL.residualAdd_guarded hSBlock hMOp hRes
+    (show SSAGraph.InstsLower _ _ _ _ _ _ _ _ _ _ from ⟨_,hIL⟩).residualAdd_guarded hSBlock hMOp hRes
   exact ⟨t, mDst, mLhs, mRhs, sLhs, sRhs, no, contBlock, contVal, envHere, opLoads,
     hPlain, hLoads, hLhsImg, hRhsImg, ⟨guardBlock, hGuardMem, sDst, sFlag, hGuard⟩⟩
 
@@ -5013,14 +5013,9 @@ theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : Loweri
   obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, hAccounted, _⟩ := hLower
   obtain ⟨mBlock, hMBlock, hInEm⟩ :=
     hAccounted sBlock hSBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hSOp
-  obtain ⟨sEntry, _, _, hEntry, hNonEntry⟩ := hBlocks mBlock hMBlock
-  have hInst : ∃ sRem, SSAGraph.InstsLower mGraph sGraph blockMap envAt sEntry (envAt mBlock.id)
-      mBlock.body mBlock.ending sRem (emittedBy mBlock.id) := by
-    by_cases hEq : mBlock.id = mGraph.entry
-    · obtain ⟨_, _, _, restBody, _, _, hIL⟩ := hEntry hEq
-      exact ⟨restBody, _, hIL⟩
-    · exact ⟨sEntry.body, _, (hNonEntry hEq).2.2⟩
-  obtain ⟨sRem, hIL⟩ := hInst
+  obtain ⟨sEntry, _, _, _, _, trace⟩ := hBlocks mBlock hMBlock
+  have hIL : SSAGraph.InstsLower mGraph sGraph blockMap envAt sEntry (envAt mBlock.id)
+      mBlock.body mBlock.ending sEntry.body (emittedBy mBlock.id) := ⟨_,trace⟩
   obtain ⟨t', sDst', sFlag', sLhs', sRhs', mOp, hMOp, hOpEq, hNe, hCase⟩ :=
     hIL.emitted_sound hInEm
   have hParts := LocatedOp.mk.inj hOpEq
@@ -5038,12 +5033,8 @@ theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLangu
       m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
   obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage, _⟩ := lower
   obtain ⟨mb, hm, member⟩ := coverage _ hb _ ho plain
-  obtain ⟨head, _, _, entry, other⟩ := blocks mb hm
-  refine ⟨mb, hm, ?_⟩
-  by_cases isEntry : mb.id = mg.entry
-  · obtain ⟨_, _, _, _, _, _, trace⟩ := entry isEntry
-    exact trace.plain_sound member
-  · exact (other isEntry).2.2.plain_sound member
+  obtain ⟨_, _, _, _, _, trace⟩ := blocks mb hm
+  exact ⟨mb, hm, trace.plain_sound member⟩
 
 /-- Every residual plain addition in `memory` lowers in the same function of `ssa` through
 a structural SSA correspondence (`SSAGraph.LowersFrom`):

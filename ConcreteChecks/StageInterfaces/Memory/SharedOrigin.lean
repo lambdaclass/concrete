@@ -50,7 +50,8 @@ private def headBlock : SSABlock low := ⟨⟨0⟩, [], [plainOp, checkedOp],
 private def trapBlock : SSABlock low := ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩
 private def cont : SSABlock low :=
   ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩
-private abbrev sg : SSAGraph low := ⟨⟨0⟩, #[headBlock, trapBlock, cont]⟩
+private def pro : SSABlock low := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩
+private abbrev sg : SSAGraph low := ⟨pro.id, #[headBlock, trapBlock, cont, pro]⟩
 private def ssa : Interfaces.SSA low profile :=
   {project := memory.project, entry := mainFn, signatures := memory.signatures,
    functions := [(mainFn, [], sg)], layouts := memory.layouts}
@@ -60,13 +61,14 @@ private def firstEnv : SSAEnv EarlyTy low := SSAEnv.empty.set ⟨1⟩ ⟨u8, .va
 
 private theorem lowers : sg.LowersFrom mg := by
   refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, checkedOp)],
-    fun _ => [(headBlock, plainOp)], rfl, ?_, ?_, ?_, by
-      change ([⟨0⟩,⟨1⟩,⟨2⟩] : List BlockId).Perm [⟨0⟩,⟨1⟩,⟨2⟩]
-      exact List.Perm.refl _⟩
+    fun _ => [(headBlock, plainOp)], ?_, ?_, ?_, ?_, by unfold SSAGraph.EdgeCoverage; decide +kernel⟩
+  · exact ⟨mBlock,.head _,rfl,pro,.tail _ (.tail _ (.tail _ (.head _))),rfl,
+      (by intro m hm; cases List.mem_singleton.mp hm; decide),rfl,.nil,headBlock,.head _,rfl,rfl,
+      rfl,rfl,fun _ _ _ h => nomatch h⟩
   · intro mb hm
     obtain rfl := List.mem_singleton.mp hm
-    refine ⟨headBlock, .head _, rfl, fun _ => ?_, fun ne => (ne rfl).elim⟩
-    refine ⟨rfl, rfl, [], headBlock.body, .nil, rfl, ?_⟩
+    refine ⟨headBlock,.head _,rfl,⟨id,fun _ _ _ _ eq => eq,?_⟩,(fun _ _ _ h => nomatch h),?_⟩
+    · intro i _ _ h; change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at h; simp at h
     refine SSAGraph.InstsLowerTrace.op (lang := low) (opcode := .arithmetic (.plain .add))
       (mOrigin := origin) (mDst := vp1) (op := ())
       (mArgs := .cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil))
@@ -84,7 +86,7 @@ private theorem lowers : sg.LowersFrom mg := by
       split at lookup
       · rename_i hr; subst hr
         cases Option.some.inj lookup
-        exact .inl ⟨0, ⟨3⟩, .value ⟨1⟩, rfl, rfl, rfl, rfl⟩
+        exact ⟨0, ⟨3⟩, .value ⟨1⟩, rfl, rfl, rfl, rfl⟩
       · cases lookup
     refine SSAGraph.InstsLowerTrace.residualAdd (lang := low) (t := .u8) (mInst := add2)
       (env := firstEnv) (envCont := contEnv)
@@ -102,8 +104,9 @@ private theorem lowers : sg.LowersFrom mg := by
         first | exact ⟨mBlock, .head _, .head _⟩ | exact False.elim
     · rcases List.mem_cons.mp tail with rfl | last
       · cases ho
-      · obtain rfl := List.mem_singleton.mp last
-        cases ho
+      · rcases List.mem_cons.mp last with rfl | last
+        · cases ho
+        · cases List.mem_singleton.mp last; cases ho
 
 private theorem matched : ResidualAddsMatch memory ssa := by
   constructor
@@ -120,8 +123,9 @@ private theorem matched : ResidualAddsMatch memory ssa := by
           ⟨residual, .head _, rfl, rfl⟩⟩, lowers⟩⟩
     · rcases List.mem_cons.mp tail with rfl | last
       · cases ho
-      · obtain rfl := List.mem_singleton.mp last
-        cases ho
+      · rcases List.mem_cons.mp last with rfl | last
+        · cases ho
+        · cases List.mem_singleton.mp last; cases ho
 
 theorem shared_origin_has_structural_output :
     memory.HandoffWF (language := language) ∧ memory.InstructionsFormed language ∧

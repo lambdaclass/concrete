@@ -225,7 +225,7 @@ theorem lowerTerm_total {profile : Profile} {m : Interfaces.Memory (EarlyLowerin
         apply List.mem_filter.mpr
         refine ⟨?_,by simp [image]⟩
         have member := List.mem_map_of_mem (f := Prod.fst) hin
-        unfold makePlan; split <;> exact member
+        exact member
       simpa only [BindingEvent.after,fs',hit,and_true] using supplies r t h
     let p := edgePlan needed env n
     obtain ⟨ops,outgoing,nr,ok⟩ := lowerEdge_total wf hf hb origin p.env e he p.nextReg fs'

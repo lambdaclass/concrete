@@ -1,3 +1,4 @@
+import Concrete.Memory.ReferenceBindings
 import Concrete.Memory.ReferenceRegisters
 import Concrete.Memory.ReferenceSSATables
 
@@ -137,17 +138,11 @@ private theorem lowerBlocks_termFormation {slice : Slice} {g : EarlyMemGraph sli
     | none => simp only [hp] at run; cases run
     | some plan =>
       simp only [hp] at run
-      have step : ∃ (stores : List (LocatedOp (SSAInst (EarlyLowering slice)))) (seg : LoweredSegment slice) (others : List (EarlySSABlock slice)),
-          lowerInsts classes g plans (blockFallbackOrigin fallback b) plan.env b.body b.ending r0 b0 = .ok seg ∧
-          lowerBlocks classes g plans fallback rest seg.nextReg seg.nextBlock = .ok (others,r1,b1) ∧
-          dst = ⟨b.id, plan.params, stores ++ seg.body, seg.ending, b.boundaryOrigins ++ seg.boundaryOrigins⟩ ::
-            (seg.extraBlocks ++ others) := by
-        split at run <;>
-          rw [bind_ok] at run <;> obtain ⟨stores, hs, run⟩ := run <;>
-          rw [bind_ok] at run <;> obtain ⟨seg, he, run⟩ := run <;>
-          rw [bind_ok] at run <;> obtain ⟨⟨others, rf, bf⟩, hr, eq⟩ := run <;>
-          cases Except.ok.inj eq <;> exact ⟨stores,seg,others,he,hr,rfl⟩
-      obtain ⟨stores,seg,others,he,hr,rfl⟩ := step
+      rw [bind_ok] at run
+      obtain ⟨seg,he,run⟩ := run
+      rw [bind_ok] at run
+      obtain ⟨⟨others,rf,bf⟩,hr,eq⟩ := run
+      cases Except.ok.inj eq
       have fromSeg := segment_termFormation (directValid b (srcMem _ List.mem_cons_self)) he
         (fun b m => dstMem _ (.tail _ (List.mem_append_left _ m)))
       have fromRest := ih (fun b m => srcMem b (.tail _ m)) (fun b m => dstMem b (.tail _ (List.mem_append_right _ m))) hr
@@ -167,24 +162,54 @@ theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : Ea
     (wf : m.HandoffWF (language := EarlyLang slice)) {fn ls g} (hm : (fn,ls,g) ∈ m.functions)
     (prog : NormalizedRegProgram (EarlyLowering slice) profile)
     (decls : prog.declarations = m.declarations) (sigs : prog.signatures = m.signatures)
-    {fallback blocks nr nb}
+    {fallback blocks nr nb pro entry}
+    (found : g.blocks.find? (·.id == g.entry) = some entry)
     (run : lowerBlocks (AList.lookup m.storage fn |>.getD []) g (computeBlockPlans g).1 fallback g.blocks.toList
       (computeBlockPlans g).2 (g.blocks.toList.foldl (fun n b => max n (b.id.id + 1)) 0) = .ok (blocks,nr,nb))
-    (localFacts : ∀ b ∈ blocks,
+    (pr : lowerPrologue entry fallback nr nb = .ok pro)
+    (localFacts : ∀ b ∈ pro :: blocks,
       (∀ p ∈ b.params, typeValid (EarlyLang slice) m.declarations profile.memoryTarget p.1 = true) ∧
       (∀ op ∈ b.body, instLocalOk (EarlyLang slice) m.declarations profile.memoryTarget m.signatures
         (physicalLocals m.storage fn ls) op.instruction = true ∧
         ∀ d ∈ op.instruction.defs, typeValid (EarlyLang slice) m.declarations profile.memoryTarget d.2 = true) ∧
       (∀ r ∈ (RegTerminator.ofSSA b.ending).reads, readLiteralOk (EarlyLang slice) r = true)) :
-    FunctionRegisterFormed (EarlyLang slice) prog fn (physicalLocals m.storage fn ls) (normalizedBlocks g.entry blocks) := by
-  let sg : EarlySSAGraph slice := ⟨g.entry, blocks.toArray⟩
+    FunctionRegisterFormed (EarlyLang slice) prog fn (physicalLocals m.storage fn ls) (normalizedBlocks pro.id (pro :: blocks)) := by
+  let sg : EarlySSAGraph slice := ⟨pro.id, (pro :: blocks).toArray⟩
   obtain ⟨_, cfg, sig, hs, ⟨ent, mem, id, params⟩, all⟩ := wf.tablesWF.2.2.2.2.2.2 _ _ _ hm
-  have scope := registerScope_of_lowerBlocks cfg.1 run
+  have scope := (prologueScope cfg.1 run pr).1
+  obtain ⟨_,pars,_,jump,_⟩ := lowerPrologue_result pr
+  have entryMem := Array.mem_def.mp (Array.mem_of_find?_eq_some found)
+  have entryMatches := Array.find?_some found
+  have eid : entry.id = g.entry := eq_of_beq entryMatches
+  have same := findBlock_of_mem cfg.1 mem
+  rw [id] at same
+  cases Option.some.inj (found.symm.trans same)
   have heads := lowerBlocks_has_heads run
-  have terms : ∀ b ∈ blocks, targetTerm blocks sig.result b.ending := by
+  have terms : ∀ b ∈ pro :: blocks, targetTerm (pro :: blocks) sig.result b.ending := by
+    intro x member
+    rcases List.mem_cons.mp member with rfl | member
+    · rw [jump]
+      obtain ⟨p,head,hit,mem,i,hp⟩ := heads entry entryMem
+      obtain ⟨first,h⟩ := lookupPlan_buildBlockPlansAux (g := g) cfg.1 entryMem 0
+      change lookupPlan (computeBlockPlans g).1 entry.id = _ at h
+      cases Option.some.inj (hit.symm.trans h)
+      have slots := entrySlots (wf.2.2.2.1 _ hm) entryMem eid
+      have nd := incomingSlots_keys wf hm entryMem
+      rw [slots] at nd
+      have argsTy : (paramReads (slice := slice) x.params).map Sigma.fst = entry.params.map Sigma.fst := by
+        rw [pars]; simp [paramReads,List.map_map,Function.comp_def,allocFreshParams_types]
+      have types := (forwardedParams_slots _ _ nd argsTy).1
+      refine ⟨fun e he => ?_,trivial⟩
+      cases List.mem_singleton.mp he
+      exact ⟨head,List.mem_cons_of_mem _ mem,i,by rw [hp]; simpa only [makePlan,slots,allocFreshParams_types] using types⟩
     apply lowerBlocks_termFormation (sg := sg) (fun b hb env n nb seg ht mem => ?_) (fun _ h => h)
-      (fun _ h => h) run
-    obtain ⟨term,_,extras⟩ := lowerTerm_sound (sGraph := sg) rfl cfg.1 heads ht mem
+      (fun _ h => List.mem_cons_of_mem _ h) run x member
+    have heads' : ∀ b ∈ g.blocks.toList, ∃ p s, lookupPlan (computeBlockPlans g).1 b.id = some p ∧
+        s ∈ sg.blocks.toList ∧ s.id = b.id ∧ s.params = p.params := by
+      intro b hb
+      obtain ⟨p,s,hit,mem,i,params⟩ := heads b hb
+      exact ⟨p,s,hit,List.mem_cons_of_mem _ mem,i,params⟩
+    obtain ⟨term,_,extras⟩ := lowerTerm_sound (sGraph := sg) rfl cfg.1 heads' ht mem
     constructor
     · apply termLower_formed (lowered := term)
       have ret := (all b hb).1
@@ -195,15 +220,10 @@ theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : Ea
       exact ⟨fun _ h => by cases List.mem_singleton.mp h; exact ⟨dst,hd,i,args⟩,trivial⟩
   have locals := physicalLocals_formed wf hm
   refine ⟨locals.1, (decls ▸ locals.2), scope.nodes, sig, (sigs ▸ hs), ?_, scope.definitions, ?_, ?_⟩
-  · obtain ⟨plan, b, found, mb, bid, bp⟩ := heads ent mem
-    obtain ⟨first, look⟩ := lookupPlan_buildBlockPlansAux (g := g) cfg.1 mem 0
-    rw [show lookupPlan (buildBlockPlansAux g g.blocks.toList 0).1 ent.id = some plan from found] at look
-    cases Option.some.inj look
-    refine ⟨_, List.mem_map_of_mem mb, bid.trans id, ?_⟩
-    change b.params.map Sigma.fst = sig.parameters
-    rw [bp]
-    simp only [makePlan, id]
-    exact (allocFreshParams_types _ _).trans params
+  · refine ⟨_,List.mem_map_of_mem (List.mem_cons_self (a := pro) (l := blocks)),rfl,?_⟩
+    change pro.params.map Sigma.fst = sig.parameters
+    rw [pars,allocFreshParams_types]
+    exact params
   · intro d md
     obtain ⟨blk, mb, hd⟩ := List.mem_flatMap.mp md
     obtain ⟨b, mem, rfl⟩ := List.mem_map.mp mb

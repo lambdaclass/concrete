@@ -31,29 +31,11 @@ theorem makePlan_stored {m : EarlyMem slice profile} (wf : m.HandoffWF (language
     AList.lookup ((AList.lookup m.storage fn).getD []) r = some .virtual :=
   (incomingSlot_valid wf hf hb ((incomingSlots_iff wf hf hb r t).mpr need)).1
 
-private theorem bindParams_literalsFormed (params : List (Sigma (MemoryPlace EarlyTy)))
-    (values : List (Sigma (SSAValue EarlyTy))) :
-    (SSAEnv.bindParams (SSAEnv.empty : EarlySSAEnv slice) params (values.map fun v => ⟨v.1,.value v.2⟩)).LiteralsFormed
-      (language := sliceLanguage slice) := by
-  induction params generalizing values with
-  | nil => exact fun _ _ _ h => by cases h
-  | cons p ps ih =>
-    cases values with
-    | nil => exact fun _ _ _ h => by cases h
-    | cons v vs =>
-      obtain ⟨ty,⟨pl, cls⟩⟩ := p
-      cases cls with
-      | materialized => exact ih vs
-      | virtual => exact (ih vs).set (s := .value v.2) rfl
-
 theorem makePlan_literalsFormed (g : EarlyMemGraph slice) (b : EarlyMemBlock slice) (first : Nat) :
     (makePlan g b first).1.env.LiteralsFormed (language := sliceLanguage slice) := by
-  unfold makePlan
-  split
-  · exact bindParams_literalsFormed _ _
-  · intro r t v h
-    obtain ⟨_, _, rfl, _, _⟩ := envFromSlots_some (allocFreshParams_types _ _) h
-    rfl
+  intro r t v h
+  obtain ⟨_, _, rfl, _, _⟩ := envFromSlots_some (allocFreshParams_types _ _) h
+  rfl
 
 /-- The block-body constructor accepts each production block plan and any fresh
 register and block counters. -/
@@ -82,36 +64,43 @@ theorem lowerBlocks_total {m : EarlyMem slice profile} (wf : m.HandoffWF (langua
     obtain ⟨o, fb⟩ := fallback_some fallback b
     obtain ⟨seg, ran⟩ := bodies _ _ _ hf b hb o nr nb first
     obtain ⟨⟨bs, nr', nb'⟩, tail⟩ := ih (fun b h => members b (.tail _ h)) seg.nextReg seg.nextBlock
-    by_cases entry : b.id = g.entry
-    · have types : b.params.map Sigma.fst =
-          ((makePlan g b first).1.params.map (fun p => (⟨p.1, .value p.2⟩ : Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))).map Sigma.fst := by
-        simp [makePlan, entry, allocFreshParams_types, List.map_map, Function.comp_def]
-      obtain ⟨stores, stored⟩ := lowerParamStores_total o true _ _ types
-      simp only [lowerBlocks, show lookupPlan (computeBlockPlans g).1 b.id = _ from lookup, fb,
-        beq_iff_eq.mpr entry, ↓reduceIte, stored, ran, tail, bind, Except.bind, pure, Except.pure]
-      exact ⟨_, rfl⟩
-    · simp only [lowerBlocks, show lookupPlan (computeBlockPlans g).1 b.id = _ from lookup, fb,
-        beq_false_of_ne entry, Bool.false_eq_true, ↓reduceIte, ran, tail, bind, Except.bind, pure, Except.pure]
-      exact ⟨_, rfl⟩
+    simp only [lowerBlocks, show lookupPlan (computeBlockPlans g).1 b.id = _ from lookup, fb,
+      ran, tail, bind, Except.bind, pure, Except.pure]
+    exact ⟨_, rfl⟩
+
+private theorem prologue_total (entry : EarlyMemBlock slice) (o : Origin) (nr nb : Nat) :
+    ∃ pro, lowerPrologue entry (some o) nr nb = .ok pro := by
+  obtain ⟨loc,hloc⟩ := fallback_some o entry
+  let regs := (allocFreshParams (entry.params.map Sigma.fst) nr).1
+  obtain ⟨ops,hs⟩ := lowerParamStores_total (slice := slice) loc true entry.params (paramReads regs)
+    (by simp [paramReads,regs,List.map_map,Function.comp_def,allocFreshParams_types])
+  unfold lowerPrologue
+  dsimp only
+  rw [hloc]
+  change ∃ _, (lowerParamStores (some loc) true entry.params (paramReads regs) >>= _) = _
+  rw [hs]
+  exact ⟨_,rfl⟩
 
 theorem lowerFunction_total {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
     (bodies : RegularBodiesTotal m) {fn ls g} (hf : (fn,ls,g) ∈ m.functions)
     (fallback : Option Origin) : ∃ output, lowerFunction m.storage fallback (fn,ls,g) = .ok output := by
   simp only [lowerFunction]
-  split
-  · obtain ⟨b, hb, id⟩ := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.1.2.1
-    have nd : (g.blocks.toList.map Block.id).Nodup := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.1.1
-    have lookup : g.blocks.find? (·.id == g.entry) = some b := id ▸ findBlock_of_mem nd hb
-    rw [lookup]
-    exact ⟨_, rfl⟩
-  · rename_i regular
+  obtain ⟨b,hb,eid⟩ := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.1.2.1
+  have nd := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.1.1
+  have lookup : g.blocks.find? (·.id == g.entry) = some b := eid ▸ findBlock_of_mem nd hb
+  simp only [lookup]
+  by_cases mode : (fallback.isNone && (g.origins Terminator.origins).isEmpty) = true
+  · simp [mode, pure, Except.pure]
+  · simp only [Bool.not_eq_true] at mode
+    simp only [mode,Bool.false_eq_true,↓reduceIte]
     have hasOrigin : ∃ o, (g.origins Terminator.origins).head?.orElse (fun _ => fallback) = some o := by
       cases h : g.origins Terminator.origins <;> cases fallback <;> simp_all
     obtain ⟨o, ho⟩ := hasOrigin
     obtain ⟨⟨blocks, nr, nb⟩, ran⟩ := lowerBlocks_total wf bodies hf g.blocks.toList (fun _ => id) o
       (computeBlockPlans g).2 (g.blocks.toList.foldl (fun n b => max n (b.id.id + 1)) 0)
-    simp only [ho, ran, bind, Except.bind, pure, Except.pure]
-    exact ⟨_, rfl⟩
+    obtain ⟨pro,hpro⟩ := prologue_total b o nr nb
+    simp only [ho,ran,hpro,bind,Except.bind,pure,Except.pure]
+    exact ⟨_,rfl⟩
 
 theorem lowerFunctions_total {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
     (bodies : RegularBodiesTotal m) (fallback : Option Origin) :

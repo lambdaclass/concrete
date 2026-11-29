@@ -182,15 +182,23 @@ carries live virtual values across residual-add continuations. The contract acco
 for each emitted checked addition in its source function, including when two operations
 share an origin. [Structural theorems](../../Concrete/Memory/ReferenceSSAValidation.lean)
 
+The regular builder gives every function a fresh call-entry block. Its parameters have
+the Memory entry signature. It initializes the materialized parameters and forwards
+the virtual parameters in declaration order to the mapped entry head. All Memory
+edges targeting the entry jump to that head through their own edge blocks. The
+entry head follows the same instruction and environment rules as any other head.
+[Entry prologue and graph correspondence](../../Concrete/Interfaces/Contracts.lean)
+
 Under `TermLowers`, a branch predecessor evaluates only its test. Each source successor,
 including an unconditional jump or an arm with no preparation, enters its own fresh
-SSA edge block. Each captured root must be read by the edge or bound at the destination.
+SSA edge block. Every predecessor root used by the edge block must occupy a capture slot. Each capture
+must be read by the edge or bound at the destination.
 It travels once, through the argument and local parameter at the same index. The regular
 builder computes incoming demands when it plans the blocks. The edge block evaluates
 its operands in order, performs the destination parameter stores, then jumps to the
 mapped Memory block. `LowersFrom`
 counts incoming edge occurrences across all stored blocks, including both arms of a
-branch with a common destination. Each fresh block has one incoming occurrence.
+branch with a common destination. Each fresh block has one arrival, counting the call as the prologue’s arrival.
 Predecessorless Memory blocks retain their original binding rule. Edge instructions
 are covered by the same origin checks as the rest of the graph. Programs with an empty
 origin inventory use the existing instruction-free construction, whose terminators
@@ -203,6 +211,17 @@ For both inputs, the Memory program and the actual reference output return 42,
 and Lean proves target safety and full behavioral refinement. ISS-0120 remains
 open for general behavioral refinement and the production cutover coordinated by fix (a).
 [Conditional-edge controls](../../ConcreteChecks/StageInterfaces/Memory/ConditionalEdges.lean)
+
+A second control calls a helper that loops back to its materialized, mutable entry
+parameter. The actual reference output enters its prologue once, stores 7 on every
+back edge, and diverges silently. The control proves target safety and full behavioral
+refinement for every reachable allocation choice. An ordinary edge that encounters its
+destination parameter dead on its first visit and live on a later one still obstructs
+general behavioral refinement. The current `ParamStores` fixes the same instruction
+sequence for both visits.
+A terminating variant tests overflow of `p + 255`, re-enters with 0, and returns
+to main. Lean checks complete source and target executions returning 42.
+[Entry re-entry control](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean) · [Terminating variant](../../ConcreteChecks/StageInterfaces/Memory/EntryReentryTerminating.lean)
 
 ## SSA → BIR
 

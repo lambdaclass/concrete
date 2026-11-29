@@ -20,7 +20,7 @@ theorem lowerFunction_tables {slice : Slice} {storage fallback} {src dst}
     dst.1 = src.1 ∧ dst.2.1 = physicalLocals storage src.1 src.2.1 := by
   obtain ⟨fn, ls, g⟩ := src
   simp only [lowerFunction, bind, Except.bind, pure, Except.pure] at run
-  split at run <;> split at run <;> try contradiction
+  repeat' first | contradiction | split at run
   all_goals cases run; exact ⟨rfl, rfl⟩
 
 private theorem functions_correspond {slice : Slice} {storage fallback} {sources targets}

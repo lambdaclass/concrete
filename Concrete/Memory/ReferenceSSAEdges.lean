@@ -129,7 +129,6 @@ theorem bindParams_entry_transfer {slice : Slice}
   refine ⟨hId, by rw [hPar]; exact hArgTypes, ?_⟩
   rw [hPar]
   intro root ty targetRead hLook
-  left
   have hAux : ∀ (mp : List (Sigma (MemoryPlace EarlyTy)))
       (sp : List (Sigma (SSAValue EarlyTy)))
       (sa : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))),
@@ -180,7 +179,7 @@ theorem bindParams_entry_transfer {slice : Slice}
   exact hAux mParams sParams sArgReads hParTypes hArgTypes hLook
 
 theorem makePlan_id {slice : Slice} (g : EarlyMemGraph slice) (b : EarlyMemBlock slice) (n : Nat) :
-    (makePlan g b n).1.blockId = b.id := by simp [makePlan]; split <;> rfl
+    (makePlan g b n).1.blockId = b.id := rfl
 
 theorem lookupPlan_buildBlockPlansAux {slice : Slice} {g : EarlyMemGraph slice}
     {blocks : List (EarlyMemBlock slice)} (nd : (blocks.map Block.id).Nodup) {b} (hb : b ∈ blocks)
@@ -211,47 +210,20 @@ theorem lowerBlocks_has_heads {slice : Slice}
   induction mBlocks generalizing nextReg nextBlock sBlocks nr nb with
   | nil => intro _ hm; cases hm
   | cons hd rest ih =>
-    simp only [lowerBlocks, bind, Except.bind] at h
-    cases hp : lookupPlan plans hd.id with
-    | none => simp [hp] at h
-    | some plan =>
-      simp only [hp] at h
-      have hStep : ∃ (entryStores : List (LocatedOp (SSAInst (EarlyLowering slice))))
-          (seg : LoweredSegment slice) (restBlocks : List (EarlySSABlock slice)),
-          sBlocks = ⟨hd.id, plan.params, entryStores ++ seg.body, seg.ending,
-            hd.boundaryOrigins ++ seg.boundaryOrigins⟩ :: (seg.extraBlocks ++ restBlocks) ∧
-          lowerBlocks classes mGraph plans globalFallback rest seg.nextReg seg.nextBlock = .ok (restBlocks, nr, nb) := by
-        split at h
-        · split at h
-          · cases h
-          · rename_i _ entryStores _
-            split at h
-            · cases h
-            · rename_i _ seg _
-              split at h
-              · cases h
-              · rename_i _ restRes hRest
-                rcases restRes with ⟨restBlocks, nrF, nbF⟩
-                simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-                rcases h with ⟨rfl, rfl, rfl⟩
-                exact ⟨entryStores, seg, restBlocks, rfl, hRest⟩
-        · simp only [pure, Except.pure] at h
-          split at h
-          · cases h
-          · rename_i _ seg _
-            split at h
-            · cases h
-            · rename_i _ restRes hRest
-              rcases restRes with ⟨restBlocks, nrF, nbF⟩
-              simp only [Except.ok.injEq, Prod.mk.injEq] at h
-              rcases h with ⟨rfl, rfl, rfl⟩
-              exact ⟨[], seg, restBlocks, rfl, hRest⟩
-      obtain ⟨entryStores, seg, restBlocks, rfl, hRest⟩ := hStep
-      intro mBlock hMem
-      rcases List.mem_cons.mp hMem with rfl | hTail
-      · exact ⟨plan, _, hp, List.mem_cons_self, rfl, rfl⟩
-      · obtain ⟨plan', sb', hp', hsb', hid', hpar'⟩ := ih hRest mBlock hTail
-        exact ⟨plan', sb', hp', List.mem_cons_of_mem _ (List.mem_append_right _ hsb'), hid', hpar'⟩
+    simp only [lowerBlocks,bind,Except.bind,pure,Except.pure] at h
+    split at h <;> try contradiction
+    rename_i plan hp
+    split at h <;> try contradiction
+    rename_i seg hs
+    split at h <;> try contradiction
+    rename_i result hRest
+    obtain ⟨restBlocks, nrF, nbF⟩ := result
+    cases Except.ok.inj h
+    intro mBlock hMem
+    rcases List.mem_cons.mp hMem with rfl | hTail
+    · exact ⟨plan, _, hp, List.mem_cons_self, rfl, rfl⟩
+    · obtain ⟨plan', sb', hp', hsb', hid', hpar'⟩ := ih hRest mBlock hTail
+      exact ⟨plan', sb', hp', List.mem_cons_of_mem _ (List.mem_append_right _ hsb'), hid', hpar'⟩
 
 theorem allLoads_auxiliary {slice : Slice}
     {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))} (h : AllLoads ops)
@@ -315,62 +287,33 @@ theorem lowerEdge_sound {slice : Slice}
           obtain ⟨first, hLook2⟩ := lookupPlan_buildBlockPlansAux (g := mGraph) hNd hTgtMem 0
           rw [← hPlans, hTgtId, hPlan] at hLook2
           have planEq := Option.some.inj hLook2
-          by_cases hIsEntry : mEdge.target = mGraph.entry
-          · simp only [hIsEntry, beq_self_eq_true, ↓reduceIte] at h
-            split at h
-            · rename_i hTypesEq
-              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-              rcases h with ⟨rfl, rfl, _⟩
-              have hParTy : targetPlan.params.map Sigma.fst = mTarget.params.map Sigma.fst := by
-                simp [planEq, makePlan, hTgtId.trans hIsEntry, allocFreshParams_types]
-              have hEnvEq : targetPlan.env = SSAEnv.bindParams SSAEnv.empty mTarget.params
-                  (targetPlan.params.map fun p => ⟨p.1, .value p.2⟩) := by
-                simp [planEq, makePlan, hTgtId.trans hIsEntry]
-              have hTrans : EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads)
-                  ⟨mEdge.target, sArgReads⟩ sTarget targetPlan.env := by
-                rw [hEnvEq]
-                exact bindParams_entry_transfer hParTy (eq_of_beq hTypesEq)
-                  (hSTgtId.trans hTgtId) hSTgtParams
-              refine ⟨⟨mTarget, hTgtMem, hTgtId, opLoads, stores, sArgReads,
-                rfl, hOpsImg, hPSt, sTarget, hSTgtMem, hSTgtId.trans hTgtId, ?_⟩, ?_⟩
-              · dsimp only
-                rw [hPlan, ← hIsEntry]
-                exact hTrans
-              · intro op hm
-                rcases List.mem_append.mp hm with hL | hR
-                · exact allLoads_auxiliary hAllL hL
-                · exact hStNoAdd op hR
-            · cases h
-          · have hBeq : (mEdge.target == mGraph.entry) = false := beq_false_of_ne hIsEntry
-            simp only [hBeq, Bool.false_eq_true, ↓reduceIte] at h
-            cases hG : gatherSlotArgs (SSAEnv.bindParams env mTarget.params sArgReads) targetPlan.virtSlots with
-            | error e => simp [hG] at h
-            | ok sEdgeArgs =>
-              simp only [hG, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-              rcases h with ⟨rfl, rfl, _⟩
-              have notEntry : mTarget.id ≠ mGraph.entry := fun eq => hIsEntry (hTgtId.symm.trans eq)
-              have hParTy : targetPlan.params.map Sigma.fst = targetPlan.virtSlots.map Prod.snd := by
-                simp [planEq, makePlan, notEntry, allocFreshParams_types]
-              have hEnvEq : targetPlan.env = envFromSlots targetPlan.virtSlots targetPlan.params := by
-                simp [planEq, makePlan, notEntry]
-              obtain ⟨hArgTy, hArgElem⟩ := gatherSlotArgs_sound hG
-              have hTrans : EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads)
-                  ⟨mEdge.target, sEdgeArgs⟩ sTarget targetPlan.env := by
-                refine ⟨hSTgtId.trans hTgtId, by rw [hSTgtParams, hArgTy, hParTy], ?_⟩
-                intro root ty targetRead hLookEnv
-                rw [hEnvEq] at hLookEnv
-                obtain ⟨idx, v, hsr, hsGet, hpGet⟩ := envFromSlots_some hParTy hLookEnv
-                obtain ⟨argRead, haGet, hEnvAfter⟩ := hArgElem idx root ty hsGet
-                exact .inl ⟨idx, v, argRead, hsr, hSTgtParams.symm ▸ hpGet, haGet, hEnvAfter⟩
-              refine ⟨⟨mTarget, hTgtMem, hTgtId, opLoads, stores, sArgReads,
-                rfl, hOpsImg, hPSt, sTarget, hSTgtMem, hSTgtId.trans hTgtId, ?_⟩, ?_⟩
-              · dsimp only
-                rw [hPlan]
-                exact hTrans
-              · intro op hm
-                rcases List.mem_append.mp hm with hL | hR
-                · exact allLoads_auxiliary hAllL hL
-                · exact hStNoAdd op hR
+          cases hG : gatherSlotArgs (SSAEnv.bindParams env mTarget.params sArgReads) targetPlan.virtSlots with
+          | error e => simp [hG] at h
+          | ok sEdgeArgs =>
+            simp only [hG, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+            rcases h with ⟨rfl, rfl, _⟩
+            have hParTy : targetPlan.params.map Sigma.fst = targetPlan.virtSlots.map Prod.snd := by
+              simp [planEq, makePlan, allocFreshParams_types]
+            have hEnvEq : targetPlan.env = envFromSlots targetPlan.virtSlots targetPlan.params := by
+              simp [planEq, makePlan]
+            obtain ⟨hArgTy, hArgElem⟩ := gatherSlotArgs_sound hG
+            have hTrans : EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads)
+                ⟨mEdge.target, sEdgeArgs⟩ sTarget targetPlan.env := by
+              refine ⟨hSTgtId.trans hTgtId, by rw [hSTgtParams, hArgTy, hParTy], ?_⟩
+              intro root ty targetRead hLookEnv
+              rw [hEnvEq] at hLookEnv
+              obtain ⟨idx, v, hsr, hsGet, hpGet⟩ := envFromSlots_some hParTy hLookEnv
+              obtain ⟨argRead, haGet, hEnvAfter⟩ := hArgElem idx root ty hsGet
+              exact ⟨idx, v, argRead, hsr, hSTgtParams.symm ▸ hpGet, haGet, hEnvAfter⟩
+            refine ⟨⟨mTarget, hTgtMem, hTgtId, opLoads, stores, sArgReads,
+              rfl, hOpsImg, hPSt, sTarget, hSTgtMem, hSTgtId.trans hTgtId, ?_⟩, ?_⟩
+            · dsimp only
+              rw [hPlan]
+              exact hTrans
+            · intro op hm
+              rcases List.mem_append.mp hm with hL | hR
+              · exact allLoads_auxiliary hAllL hL
+              · exact hStNoAdd op hR
 
 theorem carryBindings_mem {slice : Slice} {classes : AList PlaceId StorageClass} {env : EarlySSAEnv slice}
     {skip : Option PlaceId} {r v} (h : (r,v) ∈ carryBindings classes env skip) :
@@ -437,7 +380,7 @@ theorem edgePlan_transfer {slice : Slice} (plans) (env : EarlySSAEnv slice) (edg
   let slots := carried.map (fun (r,v) => (r,v.1))
   have types := allocFreshParams_types (slots.map Prod.snd) nr
   have keys := captureBindings_unique roots env
-  refine ⟨⟨rfl, ?_, ?_⟩,carried,keys,rfl,?_⟩
+  refine ⟨⟨rfl, ?_, ?_⟩,carried,keys,rfl,?_,?_⟩
   · simp [LoweredEdge.mkBlock, edgePlan, allocFreshParams_types, List.map_map, Function.comp_def]
   · intro root ty r hit
     obtain ⟨i,v,rfl,hs,hp⟩ := envFromSlots_some types hit
@@ -449,8 +392,16 @@ theorem edgePlan_transfer {slice : Slice} (plans) (env : EarlySSAEnv slice) (edg
       obtain ⟨k,t,a⟩ := pair
       simp only [found, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hs
       obtain ⟨rfl,rfl⟩ := hs
-      exact .inl ⟨i,v,a,rfl,hp,by change (carried.map Prod.snd)[i]? = _; simp [found],
+      exact ⟨i,v,a,rfl,hp,by change (carried.map Prod.snd)[i]? = _; simp [found],
         (captureBindings_mem.mp (List.mem_of_getElem? found)).2⟩
+  · intro root present
+    obtain ⟨⟨ty,read⟩,hit⟩ := Option.isSome_iff_exists.mp present
+    obtain ⟨i,v,_,slot,_⟩ := envFromSlots_some types hit
+    have member := List.mem_of_getElem? slot
+    exact List.mem_map.mpr (by
+      obtain ⟨⟨k,t,a⟩,mem,eq⟩ := List.mem_map.mp member
+      cases eq
+      exact ⟨_,mem,rfl⟩)
   · intro i root ty read found
     obtain ⟨needed,hit⟩ := captureBindings_mem.mp (List.mem_of_getElem? found)
     have slot : slots[i]? = some (root,ty) := by simp [slots,found]
