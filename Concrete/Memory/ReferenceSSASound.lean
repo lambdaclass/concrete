@@ -6,7 +6,7 @@ namespace Concrete.Memory.ReferenceSSA
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-theorem buildSSA_of_functionsFormed {slice : Slice} {m : EarlyMem slice profile}
+theorem buildSSA_of_functionsFormed {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := sliceLanguage slice))
     (formed : ∀ rows, lowerFunctions m.storage m.origins.head? m.functions = .ok rows →
       ∀ r ∈ (RegisterIR.ssa (candidate m rows)).normalize.functions,
