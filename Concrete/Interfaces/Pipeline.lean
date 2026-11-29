@@ -532,7 +532,7 @@ theorem Memory.ViewWF.opSignaturesWF {memory : Memory lang profile}
 /-- The classified input obligations used by SSA promotion. -/
 def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
   memory.InstructionsFormed language ∧ memory.VirtualParamsWF ∧
-    memory.DefinitelyBound (language := language)
+    memory.DefinitelyBound (language := language) ∧ memory.PromotionPlacesWF language
 
 /-- The Memory producer establishes execution formation and promotion readiness. -/
 def Memory.HandoffWF (memory : Memory lang profile) : Prop :=

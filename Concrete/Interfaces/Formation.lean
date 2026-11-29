@@ -930,6 +930,63 @@ def MemoryTerm.formationOperands {Ty : Type} {lang : LoweringLanguage Ty} :
     test.formationOperand :: (yes.arguments ++ no.arguments).map (fun a => a.2.formationOperand)
   | .trap .. | .invalid => []
 
+/-- Places whose reads, writes or addresses are translated during promotion. -/
+def MemoryRead.promotionPlaces {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
+    MemoryRead Ty Lit ty → List (Sigma (MemoryPlace Ty))
+  | .literal _ => []
+  | .copy p | .move p => [⟨ty, p⟩]
+
+def Args.promotionPlaces {Ty : Type} {Lit : Ty → Type} :
+    {tys : List Ty} → Args (MemoryRead Ty Lit) tys → List (Sigma (MemoryPlace Ty))
+  | _, .nil => []
+  | _, .cons read rest => read.promotionPlaces ++ rest.promotionPlaces
+
+def MemoryInst.promotionPlaces {Ty : Type} {lang : LoweringLanguage Ty} :
+    MemoryInst lang → List (Sigma (MemoryPlace Ty))
+  | .bind d r | .assign d r => ⟨_, d⟩ :: r.promotionPlaces
+  | .op d _ args _ addresses => ⟨_, d⟩ :: (args.promotionPlaces ++ addresses)
+  | .addWithOverflow _ d f l r => ⟨_, d⟩ :: ⟨_, f⟩ :: (l.promotionPlaces ++ r.promotionPlaces)
+  | .beginLifetime _ | .endLifetime _ => []
+  | .destructure src bindings => ⟨_, src⟩ :: bindings.map Prod.snd
+  | .call _ dst args _ => dst.toList ++ args.flatMap fun a => a.2.promotionPlaces
+
+def MemoryTerm.promotionPlaces {Ty : Type} {lang : LoweringLanguage Ty} :
+    MemoryTerm lang → List (Sigma (MemoryPlace Ty))
+  | .ret arg => arg.toList.flatMap fun a => a.2.promotionPlaces
+  | .jump edge => edge.arguments.flatMap fun a => a.2.promotionPlaces
+  | .branch test yes no =>
+    test.promotionPlaces ++ (yes.arguments ++ no.arguments).flatMap fun a => a.2.promotionPlaces
+  | .trap .. | .invalid => []
+
+def MemoryBlock.promotionPlaces {Ty : Type} {lang : LoweringLanguage Ty} (block : MemoryBlock lang) :
+    List (Sigma (MemoryPlace Ty)) :=
+  block.params ++ block.body.flatMap (fun op => op.instruction.promotionPlaces) ++ block.ending.promotionPlaces
+
+/-- Each promoted place agrees with the classification that selects physical locals.
+A virtual place denotes a whole register value. Every place type must be suitable
+for an SSA definition, including the result of loading a projected field. -/
+def Memory.PromotionPlacesWF (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ p ∈ MemoryBlock.promotionPlaces b,
+    AList.lookup ((AList.lookup memory.storage fn.1).getD []) p.2.logical.root = some p.2.storage ∧
+    (p.2.storage = .virtual → p.2.logical.path = []) ∧
+    typeValid language memory.declarations profile.memoryTarget p.1 = true
+
+def Memory.checkPromotionPlaces (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Memory lang profile) : Bool :=
+  memory.functions.all fun fn =>
+    let classes := (AList.lookup memory.storage fn.1).getD []
+    fn.2.2.blocks.toList.all fun b => (MemoryBlock.promotionPlaces b).all fun p =>
+      (AList.lookup classes p.2.logical.root == some p.2.storage) &&
+      (decide (p.2.storage = .virtual → p.2.logical.path = []) &&
+       typeValid language memory.declarations profile.memoryTarget p.1)
+
+theorem Memory.checkPromotionPlaces_iff (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Memory lang profile) :
+    memory.checkPromotionPlaces language = true ↔ memory.PromotionPlacesWF language := by
+  simp only [checkPromotionPlaces, PromotionPlacesWF, List.all_eq_true, Bool.and_eq_true,
+    beq_iff_eq, decide_eq_true_eq]
+
 /-- Each virtual block parameter names a distinct whole root in the renaming environment.
 Materialized destinations are written in order and may overlap. -/
 def VirtualParamDestinations {Ty : Type} (params : List (Sigma (MemoryPlace Ty))) : Prop :=
