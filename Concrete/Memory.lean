@@ -241,9 +241,8 @@ theorem checkOpSignatures_iff {language : CoreLanguage} {lang : LoweringLanguage
     checkOpSignatures (language := language) memory = true ↔ memory.OpSignaturesWF (language := language) := by
   simp only [checkOpSignatures, Interfaces.Memory.OpSignaturesWF, List.all_eq_true]
 
-/-- Check the shared Memory boundary, also used by the frozen SSA contract
-through its Memory view. -/
-def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
+/-- Check shared execution-view formation, including decoded SSA and BIR views. -/
+def checkView {language : CoreLanguage} [DecidableEq language.operands.Ty]
     {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
   decide ((List.map Prod.fst memory.functions).Nodup ∧ (List.map Prod.fst memory.signatures).Nodup ∧
@@ -263,21 +262,21 @@ def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
         (List.map Prod.fst memory.functions) (List.map Prod.fst memory.layouts) &&
         checkOpSignatures (language := language) memory)))
 
-theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operands.Ty]
+theorem checkView_iff {language : CoreLanguage} [DecidableEq language.operands.Ty]
     {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) :
-    checkHandoff (language := language) memory = true ↔ memory.HandoffWF (language := language) := by
+    checkView (language := language) memory = true ↔ memory.ViewWF (language := language) := by
   have valid {fn : FnId} {graph : MemoryGraph lang} (h : memory.SignatureMatches fn graph) :
       ∀ block ∈ graph.blocks.toList, block.ending ≠ .invalid := by
     obtain ⟨_, _, _, hs⟩ := h
     intro block member invalid
     have hb := (hs block member).1
     simp [invalid] at hb
-  simp only [checkHandoff, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+  simp only [checkView, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     Concrete.CFG.check_iff, checkSignature_iff, Concrete.CFG.checkSpan_iff,
     checkDeclarations_iff, checkMutableLocals_iff, checkLayoutsMatch_iff, checkOpSignatures_iff,
     checkTablesFormed_iff, Interfaces.Memory.TablesFormed,
-    Interfaces.Memory.HandoffWF, Interfaces.Memory.LayoutsWF, Interfaces.Memory.TablesWF, Prod.forall]
+    Interfaces.Memory.ViewWF, Interfaces.Memory.LayoutsWF, Interfaces.Memory.TablesWF, Prod.forall]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨⟨keys, storage⟩, layouts⟩, graphs⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts⟩
     exact ⟨⟨keys.1, keys.2.1, keys.2.2.1, keys.2.2.2, storage, layouts, fun fn locals graph h =>
@@ -287,6 +286,30 @@ theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operand
     exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨fns, sigs, classes, slots⟩, storage⟩, layouts⟩, fun fn locals graph h =>
       let ⟨unique, cfg, sig⟩ := graphs fn locals graph h
       ⟨⟨unique, cfg, valid sig⟩, sig⟩⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts⟩
+
+/-- Check the obligations specific to the input to SSA promotion. -/
+def checkPromotion {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
+  memory.checkInstructionsFormed language && (memory.checkVirtualParams &&
+    memory.checkDefinitelyBound (language := language))
+
+theorem checkPromotion_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Interfaces.Memory lang profile) :
+    checkPromotion (language := language) memory = true ↔ memory.PromotionWF (language := language) := by
+  simp only [checkPromotion, Interfaces.Memory.PromotionWF, Bool.and_eq_true,
+    Interfaces.Memory.checkInstructionsFormed_iff, Interfaces.Memory.checkVirtualParams_iff,
+    Interfaces.Memory.checkDefinitelyBound_iff]
+
+def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (memory : Interfaces.Memory lang profile) : Bool :=
+  checkView (language := language) memory && checkPromotion (language := language) memory
+
+theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operands.Ty]
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (memory : Interfaces.Memory lang profile) :
+    checkHandoff (language := language) memory = true ↔ memory.HandoffWF (language := language) := by
+  simp only [checkHandoff, Interfaces.Memory.HandoffWF, Bool.and_eq_true, checkView_iff, checkPromotion_iff]
 
 private theorem ownerAccess_without_conflict (owners : Own.State) (id : Hybrid.Place)
     (mode : Own.Mode) (loan : Own.Loan) (active : loan ∈ owners.loans)
