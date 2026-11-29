@@ -74,43 +74,48 @@ theorem residual_field_read :
   cases t <;> cases plain
   exact (List.cons_ne_nil field []) img.1
 
-private abbrev loadByte : LocatedOp (SSAInst low) := ⟨origin, .load ⟨1⟩ byte⟩
+private abbrev loadByte : LocatedOp (SSAInst low) := ⟨origin, .load ⟨0⟩ byte⟩
 private abbrev guarded : LocatedOp (SSAInst low) :=
-  ⟨origin, .addWithOverflow .u8 ⟨2⟩ ⟨3⟩ (.value ⟨1⟩) (.literal ⟨[1]⟩)⟩
-private abbrev onSuccess : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨2⟩, [⟨u8, .value ⟨2⟩⟩]⟩
+  ⟨origin, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.literal ⟨[1]⟩)⟩
+private abbrev onSuccess : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩]⟩
 private def entryStores : List (LocatedOp (SSAInst low)) :=
-  [⟨origin, .beginLifetime root.root⟩, ⟨origin, .store root (.value ⟨0⟩)⟩]
-private def headBlock : SSABlock low := ⟨⟨0⟩, [⟨record, ⟨0⟩⟩], entryStores ++ [loadByte, guarded],
-  .branch (.value ⟨3⟩) ⟨⟨1⟩, []⟩ onSuccess, [origin]⟩
+  [⟨origin, .beginLifetime root.root⟩, ⟨origin, .store root (.value ⟨4⟩)⟩]
+private def pro : SSABlock low := ⟨⟨3⟩,[⟨record, ⟨4⟩⟩],entryStores,.jump ⟨⟨0⟩,[]⟩,[]⟩
+private def headBlock : SSABlock low := ⟨⟨0⟩, [], [loadByte, guarded],
+  .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ onSuccess, [origin]⟩
 private def trapBlock : SSABlock low := ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩
-private def cont : SSABlock low := ⟨⟨2⟩, [⟨u8, ⟨4⟩⟩], [], .ret (some ⟨u8, .value ⟨4⟩⟩), []⟩
-private abbrev sg : SSAGraph low := ⟨⟨0⟩, #[headBlock, trapBlock, cont]⟩
+private def cont : SSABlock low := ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩
+private abbrev sg : SSAGraph low := ⟨pro.id, #[pro,headBlock,trapBlock,cont]⟩
 private abbrev mg : MemoryGraph low := ⟨⟨0⟩, #[block]⟩
-private def afterGuard : SSAEnv EarlyTy low := SSAEnv.empty.set dst.root ⟨u8, .value ⟨4⟩⟩
+private def afterGuard : SSAEnv EarlyTy low := SSAEnv.empty.set dst.root ⟨u8, .value ⟨3⟩⟩
 private def ssa : Interfaces.SSA low profile := {
   project := memory.project, entry := memory.entry, signatures := memory.signatures, declarations := memory.declarations
   functions := [(base.entry, [(root.root, record)], sg)], layouts := memory.layouts}
 
 private theorem lowers : sg.LowersFrom mg := by
-  refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], rfl, ?_, ?_, ?_, by
-      change ([⟨0⟩,⟨1⟩,⟨2⟩] : List BlockId).Perm [⟨0⟩,⟨1⟩,⟨2⟩]
-      exact List.Perm.refl _⟩
+  refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], ?_, ?_, ?_, ?_, by unfold SSAGraph.EdgeCoverage; decide +kernel⟩
+  · exact ⟨block,.head _,rfl,pro,.head _,rfl,(by intro m hm; cases List.mem_singleton.mp hm; decide),
+      rfl,.consMaterialized rfl (.inr rfl) .nil,headBlock,.tail _ (.head _),rfl,rfl,
+      rfl,rfl,fun _ _ _ h => nomatch h⟩
   · intro mb hm
     obtain rfl := List.mem_singleton.mp hm
-    refine ⟨headBlock, .head _, rfl, fun _ => ?_, fun ne => (ne rfl).elim⟩
-    refine ⟨rfl, rfl, entryStores, [loadByte, guarded], .consMaterialized rfl (.inr rfl) .nil, rfl, ?_⟩
+    refine ⟨headBlock,.tail _ (.head _),rfl,⟨id,fun _ _ _ _ eq => eq,?_⟩,(fun _ _ _ h => nomatch h),?_⟩
+    · intro i ty p hp virtual
+      cases i with
+      | zero => cases Option.some.inj hp; cases virtual
+      | succ i => change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at hp; simp at hp
     apply SSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (.inl rfl)
-    have guard : sg.BlockGuardsAddWithOverflow headBlock .u8 origin ⟨2⟩ ⟨3⟩
-        (.value ⟨1⟩) (.literal ⟨[1]⟩) onSuccess cont ⟨4⟩ :=
-      ⟨by decide, rfl, ⟨⟨1⟩, []⟩, trapBlock, rfl, rfl, .tail _ (.head _), rfl, rfl, rfl, rfl,
-       .tail _ (.tail _ (.head _)), rfl, by decide, rfl, 0, rfl, rfl⟩
-    have transfer : EdgeTransfersEnv (SSAEnv.empty.set dst.root ⟨u8, .value ⟨2⟩⟩) onSuccess cont afterGuard := by
+    have guard : sg.BlockGuardsAddWithOverflow headBlock .u8 origin ⟨1⟩ ⟨2⟩
+        (.value ⟨0⟩) (.literal ⟨[1]⟩) onSuccess cont ⟨3⟩ :=
+      ⟨by decide, rfl, ⟨⟨1⟩, []⟩, trapBlock, rfl, rfl, .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
+       .tail _ (.tail _ (.tail _ (.head _))), rfl, by decide, rfl, 0, rfl, rfl⟩
+    have transfer : EdgeTransfersEnv (SSAEnv.empty.set dst.root ⟨u8, .value ⟨1⟩⟩) onSuccess cont afterGuard := by
       refine ⟨rfl, rfl, fun place ty read h => ?_⟩
       unfold afterGuard SSAEnv.set SSAEnv.empty at h
       split at h
       · rename_i eq; subst eq
         cases Option.some.inj h
-        exact .inl ⟨0, ⟨4⟩, .value ⟨2⟩, rfl, rfl, rfl, rfl⟩
+        exact ⟨0, ⟨3⟩, .value ⟨1⟩, rfl, rfl, rfl, rfl⟩
       · cases h
     refine SSAGraph.InstsLowerTrace.residualAdd (lang := low) (t := .u8) (mInst := add .materialized)
       (env := SSAEnv.empty) (envCont := afterGuard) (mDst := resultPlace)
@@ -118,13 +123,17 @@ private theorem lowers : sg.LowersFrom mg := by
       (opLoads := [loadByte]) (contStores := []) (restContBody := [])
       (.mk ⟨check, .head _, rfl, rfl⟩) (.load rfl (.direct rfl .nil)) guard
       ⟨rfl, rfl, transfer, rfl, rfl⟩ rfl ?_
-    exact .nil ⟨.value ⟨4⟩, .direct ⟨rfl, rfl⟩ .nil, rfl⟩
+    exact .nil ⟨.value ⟨3⟩, .direct ⟨rfl, rfl⟩ .nil, rfl⟩
   all_goals
     intro b hb op ho
     rcases List.mem_cons.mp hb with rfl | tail
-    · change op ∈ [_, _, _, _] at ho
+    · rcases List.mem_cons.mp ho with rfl | ho
+      · first | trivial | exact False.elim
+      · cases List.mem_singleton.mp ho; first | trivial | exact False.elim
+    rcases List.mem_cons.mp tail with rfl | tail
+    · change op ∈ [_, _] at ho
       simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-      rcases ho with rfl | rfl | rfl | rfl <;> first
+      rcases ho with rfl | rfl <;> first
         | exact True.intro
         | exact ⟨block, .head _, .head _⟩
         | exact False.elim
@@ -154,9 +163,13 @@ theorem classified_field_has_structural_output :
   · intro fn ls g hf b hb op ho
     cases List.mem_singleton.mp hf
     rcases List.mem_cons.mp hb with rfl | tail
-    · change op ∈ [_, _, _, _] at ho
+    · rcases List.mem_cons.mp ho with rfl | ho
+      · first | trivial | exact False.elim
+      · cases List.mem_singleton.mp ho; first | trivial | exact False.elim
+    rcases List.mem_cons.mp tail with rfl | tail
+    · change op ∈ [_, _] at ho
       simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-      rcases ho with rfl | rfl | rfl | rfl <;> first
+      rcases ho with rfl | rfl <;> first
         | exact True.intro
         | exact ⟨by decide, locals, mg, .head _, .inl ⟨residual, lowers⟩⟩
     · rcases List.mem_cons.mp tail with rfl | last

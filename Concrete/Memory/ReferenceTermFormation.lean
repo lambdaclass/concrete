@@ -63,13 +63,9 @@ theorem LocalFrame.lowerEdge {g : EarlyMemGraph slice} {plans fb env e first pre
         simp only [hs] at run
         have out := f.operandLoads (lowerOperands_sound hr) he reads places
         have ops := f.ops_append out.1 (f.paramStores (lowerParamStores_sound hs).1 (params _ hm) out.2)
-        split at run
-        · split at run <;> try contradiction
-          cases run
-          exact ⟨ops,out.2⟩
-        · cases hg : gatherSlotArgs (SSAEnv.bindParams env target.params args) plan.virtSlots with
-          | error => simp [hg] at run
-          | ok vals =>
+        cases hg : gatherSlotArgs (SSAEnv.bindParams env target.params args) plan.virtSlots with
+        | error => simp [hg] at run
+        | ok vals =>
             simp only [hg] at run
             cases run
             exact ⟨ops,gatherFormed (bindsFormed he _ _ out.2) hg⟩

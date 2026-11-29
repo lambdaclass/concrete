@@ -54,13 +54,13 @@ theorem continuation_transfer {slice : Slice} (classes : AList PlaceId StorageCl
     · subst root
       simp only [SSAEnv.set, ↓reduceIte, Option.some.injEq] at found
       cases found
-      exact .inl ⟨0,⟨first⟩, .value w,rfl,rfl,rfl, by simp [SSAEnv.set]⟩
+      exact ⟨0,⟨first⟩, .value w,rfl,rfl,rfl, by simp [SSAEnv.set]⟩
     · simp only [SSAEnv.set,eq,↓reduceIte] at found
       obtain ⟨i,p,a,hp,hpi,hai,has,_⟩ := tail found
-      exact .inl ⟨i+1,p,a,hp,hpi,hai,by simpa [SSAEnv.set,eq] using has⟩
+      exact ⟨i+1,p,a,hp,hpi,hai,by simpa [SSAEnv.set,eq] using has⟩
   | materialized =>
     simp only [hst, reduceCtorEq, ↓reduceIte] at found ⊢
     obtain ⟨i,p,a,hp,hpi,hai,has,_⟩ := tail found
-    exact .inl ⟨i+1,p,a,hp,hpi,hai,has⟩
+    exact ⟨i+1,p,a,hp,hpi,hai,has⟩
 
 end Concrete.Memory.ReferenceSSA

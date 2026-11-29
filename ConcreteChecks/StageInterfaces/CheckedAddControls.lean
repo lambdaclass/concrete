@@ -1,4 +1,4 @@
-import ConcreteChecks.StageInterfaces.DetChain
+import ConcreteChecks.StageInterfaces.EmptyJump
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
 
@@ -155,11 +155,13 @@ private def ssaAddB1 (trapOrig : Origin := orig0) : SSABlock s0Lang :=
 private def ssaAddB2 : SSABlock s0Lang :=
   ⟨⟨2⟩, [⟨u8Ty, ⟨2⟩⟩], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
 
+private def ssaAddEntry : SSABlock s0Lang := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩
+
 /-- Canonical SSA lowering of `memAdd`: two-result `addWithOverflow` branching on `flag`
 to empty trap block `b1` (`.trap .overflow orig0`) or continuation `b2` receiving wrapped `sum`. -/
 private def ssaAdd (profile : Profile) (a b : UInt8) : SSA s0Lang profile :=
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [], ⟨⟨0⟩, #[ssaAddB0 a b, ssaAddB1, ssaAddB2]⟩)], [], [], []⟩
+    [(ctrlMain, [], ⟨ssaAddEntry.id, #[ssaAddB0 a b, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
 
 /-- Canonical BIR lowering of `ssaAdd` with `sites := #[⟨.overflow, orig0⟩]`. -/
 private def birAdd (profile : Profile) (a b : UInt8) (sites : TrapTable := #[⟨.overflow, orig0⟩]) :
@@ -170,8 +172,9 @@ private def birAdd (profile : Profile) (a b : UInt8) (sites : TrapTable := #[⟨
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
   let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
   let b2 : Block _ _ _ := ⟨⟨2⟩, [⟨u8Ty, ⟨2⟩⟩], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
+  let pro : Block _ _ _ := ⟨⟨3⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [], sites, [], []⟩
+    [(ctrlMain, [], ⟨pro.id, #[b0, b1, b2, pro]⟩)], [], sites, [], []⟩
 
 private def ssaAddB0View (a b : UInt8) : MemoryBlock s0Lang :=
   ⟨⟨0⟩, [],
@@ -179,6 +182,15 @@ private def ssaAddB0View (a b : UInt8) : MemoryBlock s0Lang :=
       (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
     .branch (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) ⟨⟨1⟩, []⟩
       ⟨⟨2⟩, [⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩]⟩, []⟩
+
+private theorem entryJump (profile : Profile) (a b : UInt8) :
+    let step := (SSA.Execution (language := s0Core)).step (ssaAdd profile a b)
+    let pro := mkRegState profile 3 0 [] [] []
+    let head := mkRegState profile 0 0 [] [] []
+    step pro head ∧ ∀ q, step pro q → q = head := by
+  apply emptyJump (s := mkRegState profile 3 0 [] [] []) (id := ⟨0⟩)
+    (src := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩) (dst := ssaAddB0View a b)
+  all_goals first | with_unfolding_all rfl | with_unfolding_all exact fun _ h => nomatch h
 
 private theorem ssaAdd_20_22_step0 (profile : Profile) :
     let ssa := ssaAdd profile 20 22
@@ -592,20 +604,23 @@ private theorem memAdd_255_1_chain (profile : Profile) :
 private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8) :
     ResidualAddsMatch (memAdd profile a b) (ssaAdd profile a b) := by
   let mGraph : MemoryGraph s0Lang := ⟨⟨0⟩, #[memAddBlock a b]⟩
-  let sGraph : SSAGraph s0Lang := ⟨⟨0⟩, #[ssaAddB0 a b, ssaAddB1, ssaAddB2]⟩
+  let sGraph : SSAGraph s0Lang := ⟨ssaAddEntry.id, #[ssaAddB0 a b, ssaAddB1, ssaAddB2, ssaAddEntry]⟩
   let b0 := ssaAddB0 a b
   let b1 := ssaAddB1
   let b2 := ssaAddB2
   have hLowers : sGraph.LowersFrom mGraph := by
     refine ⟨id, fun _ => SSAEnv.empty,
       fun _ => [(b0, ⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩)],
-      fun _ => [], rfl, ?_, ?_, ?_, by
-        change ([⟨0⟩,⟨1⟩,⟨2⟩] : List BlockId).Perm [⟨0⟩,⟨1⟩,⟨2⟩]
-        exact List.Perm.refl _⟩
+      fun _ => [], ?_, ?_, ?_, ?_, by
+        change ([⟨3⟩,⟨0⟩,⟨1⟩,⟨2⟩,⟨0⟩] : List BlockId).Perm [⟨0⟩,⟨0⟩,⟨1⟩,⟨2⟩,⟨3⟩]
+        decide⟩
+    · exact ⟨memAddBlock a b,.head _,rfl,ssaAddEntry,.tail _ (.tail _ (.tail _ (.head _))),rfl,
+        (by intro m hm; cases List.mem_singleton.mp hm; exact (by decide : (⟨3⟩ : BlockId) ≠ ⟨0⟩)),rfl,.nil,b0,.head _,rfl,rfl,
+        rfl,rfl,fun _ _ _ h => nomatch h⟩
     · intro mb hmb
       rcases List.mem_singleton.mp hmb with rfl
-      refine ⟨b0, List.mem_cons_self, rfl, fun _ => ?_, fun hne => (hne rfl).elim⟩
-      refine ⟨rfl, rfl, [], b0.body, .nil, rfl, ?_⟩
+      refine ⟨b0,.head _,rfl,⟨id,fun _ _ _ _ eq => eq,?_⟩,(fun _ _ _ h => nomatch h),?_⟩
+      · intro i _ _ h; change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at h; simp at h
       apply SSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (Or.inl rfl)
       have hGuard : sGraph.BlockGuardsAddWithOverflow b0 .u8 orig0 ⟨0⟩ ⟨1⟩
           (.literal ⟨[a]⟩) (.literal ⟨[b]⟩) ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩ b2 ⟨2⟩ :=
@@ -620,7 +635,7 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
         split at hlook
         · rename_i heq; subst heq
           cases Option.some.inj hlook
-          exact Or.inl ⟨0, ⟨2⟩, .value ⟨0⟩, rfl, rfl, rfl, by simp [SSAEnv.set]⟩
+          exact ⟨0, ⟨2⟩, .value ⟨0⟩, rfl, rfl, rfl, by simp [SSAEnv.set]⟩
         · cases hlook
       refine SSAGraph.InstsLowerTrace.residualAdd
         (mDst := memPlace0) (mLhs := .literal ⟨[a]⟩) (mRhs := .literal ⟨[b]⟩)
@@ -634,13 +649,17 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
         exact ⟨memAddBlock a b, List.mem_cons_self, List.mem_cons_self⟩
       · rcases List.mem_cons.mp hrest with rfl | hrest2
         · cases hsop
-        · rcases List.mem_singleton.mp hrest2 with rfl; cases hsop
+        · rcases List.mem_cons.mp hrest2 with rfl | last
+          · cases hsop
+          · cases List.mem_singleton.mp last; cases hsop
     · intro sb hsb sop hsop plain
       rcases List.mem_cons.mp hsb with rfl | hrest
       · rcases List.mem_singleton.mp hsop with rfl; cases plain
       · rcases List.mem_cons.mp hrest with rfl | hrest2
         · cases hsop
-        · rcases List.mem_singleton.mp hrest2 with rfl; cases hsop
+        · rcases List.mem_cons.mp hrest2 with rfl | last
+          · cases hsop
+          · cases List.mem_singleton.mp last; cases hsop
   refine ⟨?_, ?_⟩
   · intro fn ml mg hfn _
     rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨rfl, hrest⟩
@@ -657,7 +676,9 @@ private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8
           ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩⟩, hLowers⟩⟩
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases hsop
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hsop
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases hsop
+        · cases List.mem_singleton.mp last; cases hsop
 
 private theorem preservesOrigins_memAdd_ssaAdd (profile : Profile) (a b : UInt8) :
     PreservesOrigins (memAdd profile a b).origins (ssaAdd profile a b).origins := by
@@ -680,7 +701,9 @@ private theorem buildsBIR_ssaAdd_birAdd (profile : Profile) (hSlots : 3 ≤ prof
     · cases htrap
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases BIRTerm.trap.inj htrap; exact ⟨⟨.overflow, orig0⟩, rfl⟩
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases htrap
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases htrap
+        · cases List.mem_singleton.mp last; cases htrap
   · intro fn hfn blk hblk kind orig htrap
     rcases List.mem_singleton.mp hfn with rfl
     rcases List.mem_cons.mp hblk with rfl | hrest
@@ -689,7 +712,9 @@ private theorem buildsBIR_ssaAdd_birAdd (profile : Profile) (hSlots : 3 ≤ prof
       · rcases Terminator.trap.inj htrap with ⟨rfl, rfl⟩
         exact ⟨_, List.mem_cons_self, rfl, _, List.mem_cons_of_mem _ List.mem_cons_self, rfl,
           ⟨0⟩, rfl, ⟨.overflow, orig0⟩, rfl, rfl, rfl⟩
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases htrap
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases htrap
+        · cases List.mem_singleton.mp last; cases htrap
 
 private theorem bir_observes_of_ssa_view {profile : Profile} {ssa : SSA s0Lang profile}
     {bir : BIR s0Lang profile} {obs : Concrete.Contracts.Observation}
@@ -729,7 +754,9 @@ theorem checkedAdd_20_22_returns_42 :
     BuildsBIR (language := s0Core) (ssaAdd p 20 22) (birAdd p 20 22) := by
   let p := lcbProfile
   obtain ⟨hmC, hmEnd⟩ := memAdd_20_22_chain p
-  obtain ⟨hsC, hsEnd⟩ := ssaAdd_20_22_chain p
+  obtain ⟨body, hsEnd⟩ := ssaAdd_20_22_chain p
+  obtain ⟨go, only⟩ := entryJump p 20 22
+  have hsC := DetChain.cons go only body
   have hView : (ssaAdd p 20 22).memoryView (language := s0Core) =
       (birAdd p 20 22).memoryView (language := s0Core) := by with_unfolding_all rfl
   have hmObs : (Memory.Execution (language := s0Core)).observes (memAdd p 20 22) (retObs 42) :=
@@ -761,7 +788,9 @@ theorem checkedAdd_255_1_traps_134_exact_stderr :
     BuildsBIR (language := s0Core) (ssaAdd p 255 1) (birAdd p 255 1) := by
   let p := lcbProfile
   obtain ⟨hmC, hmEnd⟩ := memAdd_255_1_chain p
-  obtain ⟨hsC, hsEnd⟩ := ssaAdd_255_1_chain p
+  obtain ⟨body, hsEnd⟩ := ssaAdd_255_1_chain p
+  obtain ⟨go, only⟩ := entryJump p 255 1
+  have hsC := DetChain.cons go only body
   have hView : (ssaAdd p 255 1).memoryView (language := s0Core) =
       (birAdd p 255 1).memoryView (language := s0Core) := by with_unfolding_all rfl
   have hmObs := (hmC.observes_iff (by with_unfolding_all rfl) (fun _ h => h) hmEnd trapObs0).mpr rfl
@@ -1360,7 +1389,7 @@ theorem checkedAdd_mutants_rejected :
            ⟨orig0, .addWithOverflow .u8 ⟨3⟩ ⟨4⟩ (.literal ⟨[0]⟩) (.literal ⟨[0]⟩)⟩],
           .branch (.value ⟨4⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, ssaAddB1, ssaAddB2]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
     -- 2a(ii): Constant true flag on `20 + 22` (computed from `255 + 1`, so `RegisterFormation` passes!)
     let constTrueSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
@@ -1369,7 +1398,7 @@ theorem checkedAdd_mutants_rejected :
            ⟨orig0, .addWithOverflow .u8 ⟨3⟩ ⟨4⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
           .branch (.value ⟨4⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, ssaAddB1, ssaAddB2]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
     -- 2b: Inverted flag on `20 + 22` (swaps `yes` and `no` edges of `.branch`).
     let invertedSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
@@ -1377,7 +1406,7 @@ theorem checkedAdd_mutants_rejected :
           [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
           .branch (.value ⟨1⟩) ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩ ⟨⟨1⟩, []⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, ssaAddB1, ssaAddB2]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
     -- 2c: Wrong continuation value (passes literal `0` instead of `.value ⟨0⟩` on `20 + 22`).
     let wrongContSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
@@ -1385,7 +1414,7 @@ theorem checkedAdd_mutants_rejected :
           [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
           .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .literal ⟨[0]⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, ssaAddB1, ssaAddB2]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
     -- 2d: Aliased `dst`/`flag` (`dst.id = flag.id = 0`).
     let aliasedSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
@@ -1393,7 +1422,7 @@ theorem checkedAdd_mutants_rejected :
           [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨0⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
           .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddEntry]⟩)], [], [], []⟩
     -- 2e(i): Wrapped-on-overflow (jumps straight to continuation using wrapped sum, ignoring flag).
     let wrappedJumpSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
@@ -1401,7 +1430,7 @@ theorem checkedAdd_mutants_rejected :
           [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
           .jump ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, ssaAddB2]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
     -- 2e(ii): Unguarded plain add left in SSA at `orig0`.
     let unguardedPlainSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
@@ -1410,11 +1439,11 @@ theorem checkedAdd_mutants_rejected :
             ⟨0⟩ () (.cons (.literal ⟨[20]⟩) (.cons (.literal ⟨[22]⟩) .nil))⟩],
           .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddEntry]⟩)], [], [], []⟩
     -- 2f: Substituted trap origin (`orig1` on trap block `b1` / `bir.sites[0]`).
     let substOrigSSA : SSA s0Lang p :=
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[ssaAddB0 255 1, ssaAddB1 orig1, ssaAddB2]⟩)], [], [], []⟩
+        [(ctrlMain, [], ⟨ssaAddEntry.id, #[ssaAddB0 255 1, ssaAddB1 orig1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
     let substOrigBIR := birAdd p 255 1 #[⟨.overflow, orig1⟩]
     -- Assertions:
     constFalseSSA.RegisterFormation (language := s0Core) ∧
@@ -1472,7 +1501,9 @@ theorem checkedAdd_mutants_rejected :
     · cases hLast
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases hLast
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hLast
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases hLast
+        · cases List.mem_singleton.mp last; cases hLast
   -- 2a(ii): `constTrueSSA` last instruction has operands `255, 1`, not `20, 22`.
   have hNoConstTrue : ¬ ResidualAddsMatch (memAdd p 20 22) constTrueSSA := by
     intro hM
@@ -1486,7 +1517,9 @@ theorem checkedAdd_mutants_rejected :
     · cases hLast
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases hLast
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hLast
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases hLast
+        · cases List.mem_singleton.mp last; cases hLast
   -- 2b: `invertedSSA` has `yes.arguments = [⟨u8Ty, .value ⟨0⟩⟩] ≠ []`.
   have hNoInverted : ¬ ResidualAddsMatch (memAdd p 20 22) invertedSSA := by
     intro hM
@@ -1498,7 +1531,9 @@ theorem checkedAdd_mutants_rejected :
     · cases hBr; cases hYesArgs
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases hLast
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hLast
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases hLast
+        · cases List.mem_singleton.mp last; cases hLast
   -- 2c: `wrongContSSA` passes `.literal ⟨[0]⟩` instead of `.value dst` on `no`.
   have hNoWrongCont : ¬ ResidualAddsMatch (memAdd p 20 22) wrongContSSA := by
     intro hM
@@ -1514,7 +1549,9 @@ theorem checkedAdd_mutants_rejected :
       | succ k => cases hArg
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases hLast
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hLast
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases hLast
+        · cases List.mem_singleton.mp last; cases hLast
   -- 2d: `aliasedSSA` fails `TablesWF` and `ResidualAddsMatch`.
   have hNoAliasedTables : ¬ (aliasedSSA.memoryView (language := s0Core)).TablesWF :=
     SSA.memoryView_addWithOverflow_aliased_not_tablesWF List.mem_cons_self List.mem_cons_self
@@ -1532,7 +1569,9 @@ theorem checkedAdd_mutants_rejected :
     rcases Prod.mk.inj hEq with ⟨_, rfl⟩
     rcases List.mem_cons.mp hgb with rfl | hrest
     · cases hBr
-    · rcases List.mem_singleton.mp hrest with rfl; cases hLast
+    · rcases List.mem_cons.mp hrest with rfl | last
+      · cases hLast
+      · cases List.mem_singleton.mp last; cases hLast
   -- 2e(ii): `unguardedPlainSSA` leaves plain `.add` at `orig0`.
   have hNoUnguarded : ¬ ResidualAddsMatch (memAdd p 20 22) unguardedPlainSSA := by
     intro hM
@@ -1540,8 +1579,9 @@ theorem checkedAdd_mutants_rejected :
       extractGuard 20 22 unguardedPlainSSA hM
     rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
     rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    rcases List.mem_singleton.mp hgb with rfl
-    cases hLast
+    rcases List.mem_cons.mp hgb with rfl | last
+    · cases hLast
+    · cases List.mem_singleton.mp last; cases hLast
   -- 2f: `substOrigSSA` has `.trap .overflow orig1` instead of `orig0`, and `substOrigBIR` has `orig1` in `sites[0]`.
   have hNoSubstOrigSSA : ¬ ResidualAddsMatch (memAdd p 255 1) substOrigSSA := by
     intro hM
@@ -1556,14 +1596,18 @@ theorem checkedAdd_mutants_rejected :
       · cases htbId
       · rcases List.mem_cons.mp ht1 with rfl | ht2
         · cases htbEnd
-        · rcases List.mem_singleton.mp ht2 with rfl; cases htbId
+        · rcases List.mem_cons.mp ht2 with rfl | last
+          · cases htbId
+          · cases List.mem_singleton.mp last; cases htbId
     · rcases List.mem_cons.mp hrest with rfl | hrest2
       · cases hLast
-      · rcases List.mem_singleton.mp hrest2 with rfl; cases hLast
+      · rcases List.mem_cons.mp hrest2 with rfl | last
+        · cases hLast
+        · cases List.mem_singleton.mp last; cases hLast
   have hNoSubstOrigBIR : ¬ BuildsBIR (language := s0Core) (ssaAdd p 255 1) substOrigBIR := by
     intro hB
     obtain ⟨_, hFnMem, hFnEq, _, hBlkMem, hBlkEq, slot, hEnd, entry, hEntry, _, hOrigEq⟩ :=
-      hB.2.2.1 (ctrlMain, [], ⟨⟨0⟩, #[ssaAddB0 255 1, ssaAddB1, ssaAddB2]⟩) List.mem_cons_self
+      hB.2.2.1 (ctrlMain, [], ⟨ssaAddEntry.id, #[ssaAddB0 255 1, ssaAddB1, ssaAddB2, ssaAddEntry]⟩) List.mem_cons_self
         ssaAddB1 (List.mem_cons_of_mem _ List.mem_cons_self) .overflow orig0 rfl
     rcases List.mem_singleton.mp hFnMem with rfl
     rcases List.mem_cons.mp hBlkMem with rfl | hb1
@@ -1572,7 +1616,9 @@ theorem checkedAdd_mutants_rejected :
       · cases BIRTerm.trap.inj hEnd
         cases Option.some.inj hEntry
         exact (by decide : orig1 ≠ orig0) hOrigEq
-      · rcases List.mem_singleton.mp hb2 with rfl; cases hBlkEq
+      · rcases List.mem_cons.mp hb2 with rfl | last
+        · cases hBlkEq
+        · cases List.mem_singleton.mp last; cases hBlkEq
   exact ⟨by decide, hNoConstFalse, fun h => hNoConstFalse h.residualAddsMatch,
     by decide, hNoConstTrue, fun h => hNoConstTrue h.residualAddsMatch,
     hNoInverted, fun h => hNoInverted h.residualAddsMatch,

@@ -187,29 +187,10 @@ theorem makePlan_available {m : Interfaces.Memory (EarlyLowering slice) profile}
     (need : BindingEvent.after (fun k u => (k,u) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy b.id)
       (b.params.reverse.flatMap fun p => p.2.bindingWrites) r t) :
     ∃ v, (makePlan g b nextReg).1.env r = some ⟨t,v⟩ := by
-  unfold makePlan
-  by_cases entry : b.id = g.entry
-  · rw [ite_eq_left entry]
-    apply bindParams_available (incoming := fun k u =>
-      (k,u) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy b.id) _ _ _ _ _ _ need
-    · have start : b.id ∈ MemoryGraph.bindingStarts g := by
-        unfold MemoryGraph.bindingStarts cfgBindingStarts
-        dsimp only
-        split
-        · simp [entry]
-        · apply List.mem_filter.mpr
-          exact ⟨List.mem_map.mpr ⟨b, hb, rfl⟩, by simp [entry]⟩
-      have bound : MemoryGraph.DefinitelyBound g (sliceLanguage slice).operands.isCopy := wf.2.2.2.1 _ hf
-      have empty := bound.start_empty start
-      intro k u h
-      exact (List.not_mem_nil (empty ▸ h)).elim
-    · simp [List.map_map, Function.comp_def, allocFreshParams_types]
-  · rw [ite_eq_right entry]
-    have inSlots := (incomingSlots_iff wf hf hb r t).mpr need
-    obtain ⟨i, idx⟩ := List.mem_iff_getElem?.mp inSlots
-    obtain ⟨v, _, he⟩ := envFromSlots_getElem (slice := slice) (incomingSlots_keys wf hf hb)
-      (allocFreshParams_types _ nextReg) idx
-    exact ⟨.value v, he⟩
+  obtain ⟨i, idx⟩ := List.mem_iff_getElem?.mp ((incomingSlots_iff wf hf hb r t).mpr need)
+  obtain ⟨v, _, he⟩ := envFromSlots_getElem (slice := slice) (incomingSlots_keys wf hf hb)
+    (allocFreshParams_types _ nextReg) idx
+  exact ⟨.value v, he⟩
 
 theorem gatherSlotArgs_total (env : EarlySSAEnv slice) (slots : List (PlaceId × EarlyTy))
     (covers : ∀ fact ∈ slots, ∃ v, env fact.1 = some ⟨fact.2, v⟩) :
@@ -380,16 +361,66 @@ theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) profile}
   obtain ⟨stores, stored⟩ := lowerParamStores_total origin false target.params args types.symm
   unfold lowerEdge
   simp only [computeBlockPlans, atTarget, plan, reads, stored, bind, Except.bind]
-  by_cases entry : e.target = g.entry
-  · have tp : (makePlan g target start).1.params.map Sigma.fst = target.params.map Sigma.fst := by
-      simp [makePlan, id.trans entry, allocFreshParams_types]
-    simp [entry, tp, types, pure, Except.pure]
-  · have other : target.id ≠ g.entry := fun eq => entry (id.symm.trans eq)
-    have slots : (makePlan g target start).1.virtSlots = incomingSlots g target := by simp [makePlan, other, incomingSlots]
-    have source : Covers env (fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy target.id) :=
-      fun r t hin => covers.after_reads e.arguments r t (supplies r t (id ▸ hin))
-    obtain ⟨send, gathered⟩ := gatherSlotArgs_total (SSAEnv.bindParams env target.params args) (incomingSlots g target)
-      (fun f h => bindParams_available source _ _ types.symm f.1 f.2 ((incomingSlots_iff wf hf ht _ _).mp h))
-    simp [entry, slots, gathered, pure, Except.pure]
+  have slots : (makePlan g target start).1.virtSlots = incomingSlots g target := rfl
+  have source : Covers env (fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy target.id) :=
+    fun r t hin => covers.after_reads e.arguments r t (supplies r t (id ▸ hin))
+  obtain ⟨send, gathered⟩ := gatherSlotArgs_total (SSAEnv.bindParams env target.params args) (incomingSlots g target)
+    (fun f h => bindParams_available source _ _ types.symm f.1 f.2 ((incomingSlots_iff wf hf ht _ _).mp h))
+  simp [slots, gathered, pure, Except.pure]
+
+
+theorem entrySlots {g : EarlyMemGraph slice} (bound : g.DefinitelyBound (sliceLanguage slice).operands.isCopy)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (entry : b.id = g.entry) :
+    incomingSlots g b = virtualParamsOf b.params := by
+  have start : b.id ∈ MemoryGraph.bindingStarts g := by
+    unfold MemoryGraph.bindingStarts cfgBindingStarts
+    dsimp only
+    split
+    · simp [entry]
+    · exact List.mem_filter.mpr ⟨List.mem_map.mpr ⟨b,hb,rfl⟩, by simp [entry]⟩
+  have empty := bound.start_empty start
+  change MemoryGraph.incomingBindings g _ b.id = [] at empty
+  unfold incomingSlots
+  rw [empty]
+  exact List.append_nil _
+
+/-- Each forwarded entry argument corresponds to the same virtual root in the
+call environment. Distinct source destinations make this true at every index. -/
+theorem forwardedParams_slots (ps : List (Sigma (MemoryPlace EarlyTy))) (args : List (TypedRead slice))
+    (nd : ((virtualParamsOf ps).map Prod.fst).Nodup) (types : args.map Sigma.fst = ps.map Sigma.fst) :
+    (forwardedParams ps args).map Sigma.fst = (virtualParamsOf ps).map Prod.snd ∧
+      ∀ (i : Nat) r t, (virtualParamsOf ps)[i]? = some (r,t) →
+        ∃ v : SSARead EarlyTy (EarlyLowering slice).literal t, (forwardedParams ps args)[i]? = some (⟨t,v⟩ : TypedRead slice) ∧
+          SSAEnv.bindParams SSAEnv.empty ps args r = some ⟨t,v⟩ := by
+  induction ps generalizing args with
+  | nil => cases args <;> simp_all [virtualParamsOf,forwardedParams]
+  | cons p ps ih =>
+    cases args with
+    | nil => cases types
+    | cons x xs =>
+      obtain ⟨t,⟨pl,cls⟩⟩ := p
+      obtain ⟨u,x⟩ := x
+      simp only [List.map_cons,List.cons.injEq] at types
+      obtain ⟨rfl,ts⟩ := types
+      cases cls with
+      | materialized =>
+        exact ih xs nd ts
+      | virtual =>
+        change (pl.root :: (virtualParamsOf ps).map Prod.fst).Nodup at nd
+        obtain ⟨absent,unique⟩ := List.nodup_cons.mp nd
+        obtain ⟨tail,elems⟩ := ih xs unique ts
+        refine ⟨congrArg (_ :: ·) tail,?_⟩
+        intro i r ty idx
+        cases i with
+        | zero =>
+          cases Option.some.inj idx
+          exact ⟨x,rfl,by simp [SSAEnv.bindParams,SSAEnv.set]⟩
+        | succ k =>
+          change (virtualParamsOf ps)[k]? = some (r,ty) at idx
+          obtain ⟨v,atArg,hit⟩ := elems k r ty idx
+          have ne : r ≠ pl.root := by
+            rintro rfl
+            exact absent (List.mem_map_of_mem (f := Prod.fst) (List.mem_of_getElem? idx))
+          exact ⟨v,atArg,by simpa [SSAEnv.bindParams,SSAEnv.set,ne] using hit⟩
 
 end Concrete.Memory.ReferenceSSA
