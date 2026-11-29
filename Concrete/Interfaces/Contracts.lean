@@ -2838,20 +2838,20 @@ theorem Memory.InstructionsFormed.opSignaturesWF {memory : Memory lang profile}
 
 namespace BIR
 
-private def register (base : Nat) {ty : language.operands.Ty}
+def register (base : Nat) {ty : language.operands.Ty}
     (value : SSAValue _ ty) : MemoryPlace _ ty :=
   ⟨⟨⟨base + value.id⟩, []⟩, .virtual⟩
 
 private def materialized {ty : language.operands.Ty} (place : Place _ ty) : MemoryPlace _ ty :=
   ⟨place, .materialized⟩
 
-private def registerRead (base : Nat) {ty : language.operands.Ty} :
+def registerRead (base : Nat) {ty : language.operands.Ty} :
     SSARead _ lang.literal ty → MemoryRead _ lang.literal ty
   | .literal literal => .literal literal
   | .value value =>
     if language.operands.isCopy ty then .copy (register base value) else .move (register base value)
 
-private def operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
+def operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
     Sigma (MemoryRead language.operands.Ty lang.literal) :=
   ⟨arg.1, registerRead base arg.2⟩
 
@@ -2860,7 +2860,7 @@ private def arguments (base : Nat) : {types : List language.operands.Ty} →
   | _, .nil => .nil
   | _, .cons arg rest => .cons (registerRead base arg) (arguments base rest)
 
-private def instruction (base : Nat) : SSAInst lang → MemoryInst lang
+def instruction (base : Nat) : SSAInst lang → MemoryInst lang
   | .op dst op args addresses =>
     .op (register base dst) op (arguments base args) [] (addresses.map fun p => ⟨p.1, materialized p.2⟩)
   | .addWithOverflow t dst flag lhs rhs =>
@@ -2880,7 +2880,7 @@ private def instruction (base : Nat) : SSAInst lang → MemoryInst lang
   | .call fn dst args => .call fn (dst.map fun p => ⟨p.1, register base p.2⟩)
       (args.map (operand base)) []
 
-private def registerDeclarations (base : Nat) : SSAInst lang → LocalTypes language.operands.Ty
+def registerDeclarations (base : Nat) : SSAInst lang → LocalTypes language.operands.Ty
   | .op (ty := ty) dst .. | .load (ty := ty) dst .. => [((register base dst).logical.root, ty)]
   | .addWithOverflow t dst flag .. =>
     [((register base dst).logical.root, lang.intTy t),
@@ -2928,34 +2928,48 @@ private def terminator (bir : BIR lang profile) (base : Nat) :
     | some entry => .trap entry.kind entry.origin
     | none => .invalid
 
+abbrev RegisterGraph {Ty : Type} (lang : LoweringLanguage Ty) (T : Type) :=
+  CFG (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang)) T
+
+/-- Reserve a disjoint namespace for synthetic register roots, including physical lifetime operands. -/
+def registerBase {Ty T : Type} {low : LoweringLanguage Ty} (locals : LocalTypes Ty) (graph : RegisterGraph low T) : Nat :=
+  let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
+  graph.blocks.foldl (fun limit block => block.body.foldl (fun limit op =>
+    match op.instruction with
+    | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
+    | _ => limit) limit) declaredLimit
+
+def registerLocals {T : Type} (base : Nat) (graph : RegisterGraph lang T) : LocalTypes language.operands.Ty :=
+  graph.blocks.toList.flatMap fun block =>
+    (block.params.map fun p => ((register base p.2).logical.root, p.1)) ++
+    (block.body.flatMap fun op => registerDeclarations base op.instruction)
+
+def viewBlock {T : Type} (base : Nat) (lowerTerm : Nat → T → MemoryTerm lang)
+    (block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T) : MemoryBlock lang :=
+  ⟨block.id, block.params.map (fun p => ⟨p.1, register base p.2⟩),
+   block.body.map (fun op => ⟨op.origin, instruction base op.instruction⟩),
+   lowerTerm base block.ending, block.boundaryOrigins⟩
+
+def viewRow {T : Type} (lowerTerm : Nat → T → MemoryTerm lang)
+    (entry : FnId × LocalTypes language.operands.Ty × RegisterGraph lang T) :=
+  let (fn, locals, graph) := entry
+  let base := registerBase locals graph
+  let regs := registerLocals (language := language) base graph
+  let body : MemoryGraph lang := ⟨graph.entry, graph.blocks.map (viewBlock base lowerTerm)⟩
+  ((fn, locals ++ regs, body),
+   (fn, List.map (fun (p : PlaceId × language.operands.Ty) => (p.1, StorageClass.materialized)) locals ++ List.map (fun (p : PlaceId × language.operands.Ty) => (p.1, StorageClass.virtual)) regs),
+   (fn, List.map Prod.fst regs))
+
 /-- Interpret the exact BIR graph with the shared CFG rules. Register IDs and
 byte-backed roots occupy disjoint namespaces. Trap slots resolve in this graph's table. -/
-private def registerView {T : Type} (project : Project) (entry : FnId)
+def registerView {T : Type} (project : Project) (entry : FnId)
     (signatures : AList FnId (FunctionSignature language.operands.Ty))
     (functions : AList FnId (LocalTypes language.operands.Ty ×
       CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T))
     (layouts : AList FnId (AList PlaceId Layout)) (mutableLocals : AList FnId (List PlaceId))
     (declarations : Declarations) (lowerTerm : Nat → T → MemoryTerm lang) :
     Memory lang profile :=
-  let views := List.map (fun (fn, locals, graph) =>
-    let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
-    -- Even an undeclared physical lifetime operand must not alias a virtual register.
-    let base := graph.blocks.foldl (fun limit block =>
-      block.body.foldl (fun limit op =>
-        match op.instruction with
-        | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
-        | _ => limit) limit) declaredLimit
-    let registers := graph.blocks.toList.flatMap fun block =>
-      (block.params.map fun p => ((register base p.2).logical.root, p.1)) ++
-      (block.body.flatMap fun op => registerDeclarations base op.instruction)
-    let body : MemoryGraph lang := ⟨graph.entry, graph.blocks.map fun block =>
-      ⟨block.id, block.params.map (fun p => ⟨p.1, register base p.2⟩),
-        block.body.map (fun op => ⟨op.origin, instruction base op.instruction⟩),
-        lowerTerm base block.ending, block.boundaryOrigins⟩⟩
-    ((fn, locals ++ registers, body),
-      (fn, List.map (fun p => (p.1, StorageClass.materialized)) locals ++
-        List.map (fun p => (p.1, StorageClass.virtual)) registers),
-      (fn, registers.map Prod.fst))) functions
+  let views := List.map (viewRow (language := language) lowerTerm) functions
   -- Register definitions recur on loop iterations. Their synthetic backing
   -- slots permit replacement of Copy values without granting source mutation.
   let mutableLocals := views.foldl (fun table (_, _, fn, registers) =>
@@ -3341,16 +3355,20 @@ theorem LLVMMetadataMatches.launcherMatches {Ty : Type} {lang : LoweringLanguage
     (h : LLVMMetadataMatches bir output) : LauncherMatches bir output :=
   h.2.2
 
-def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
-  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations fun base ending =>
-    match ending with
-    | .ret value => .ret (value.map (BIR.operand base))
-    | .jump edge => .jump ⟨edge.target, edge.arguments.map (BIR.operand base)⟩
-    | .branch test yes no => .branch (BIR.registerRead base test)
+def SSA.viewTerm (base : Nat)
+    (ending : Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) : MemoryTerm lang :=
+  match ending with
+  | .ret value => .ret (value.map (BIR.operand base))
+  | .jump edge => .jump ⟨edge.target, edge.arguments.map (BIR.operand base)⟩
+  | .branch test yes no => .branch (BIR.registerRead base test)
         ⟨yes.target, yes.arguments.map (BIR.operand base)⟩
         ⟨no.target, no.arguments.map (BIR.operand base)⟩
-    | .trap kind origin => .trap kind origin
-    | .invalid => .invalid
+  | .trap kind origin => .trap kind origin
+  | .invalid => .invalid
+
+def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
+  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations
+    (SSA.viewTerm (language := language))
 
 private theorem formed_instLocalOk {ir : RegisterIR lang profile}
     (formed : RegisterFormation (language := language) ir)
@@ -3365,7 +3383,7 @@ theorem SSA.RegisterFormation.memoryView_tablesFormed {ir : SSA lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).TablesFormed (language := language) := by
   have tables := formed.2.2.2.2.2.2.1
-  simpa only [Memory.TablesFormed, SSA.memoryView, BIR.registerView, RegisterIR.normalize,
+  simpa only [Memory.TablesFormed, SSA.memoryView, BIR.registerView, BIR.viewRow, RegisterIR.normalize,
     List.map_map, Function.comp_def] using tables
 
 theorem SSA.RegisterFormation.memoryView_opSignatures {ir : SSA lang profile}
@@ -3379,7 +3397,7 @@ theorem BIR.RegisterFormation.memoryView_tablesFormed {ir : BIR lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).TablesFormed (language := language) := by
   have tables := formed.2.2.2.2.2.2.1
-  simpa only [Memory.TablesFormed, BIR.memoryView, BIR.registerView, RegisterIR.normalize,
+  simpa only [Memory.TablesFormed, BIR.memoryView, BIR.registerView, BIR.viewRow, RegisterIR.normalize,
     List.map_map, Function.comp_def] using tables
 
 theorem BIR.RegisterFormation.memoryView_opSignatures {ir : BIR lang profile}
