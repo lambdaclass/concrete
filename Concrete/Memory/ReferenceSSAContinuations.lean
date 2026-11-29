@@ -7,7 +7,7 @@ namespace Concrete.Memory.ReferenceSSA
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-private theorem carryBindings_mem {slice : Slice} {classes : AList PlaceId StorageClass} {env : EarlySSAEnv slice}
+theorem carryBindings_mem {slice : Slice} {classes : AList PlaceId StorageClass} {env : EarlySSAEnv slice}
     {skip : Option PlaceId} {r v} (h : (r,v) ∈ carryBindings classes env skip) :
     skip ≠ some r ∧ env r = some v := by
   obtain ⟨⟨root, cls⟩, _, eq⟩ := List.mem_filterMap.mp h
