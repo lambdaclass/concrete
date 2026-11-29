@@ -3353,15 +3353,7 @@ def SSA.viewTerm (base : Nat)
   | .invalid => .invalid
 
 def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
-  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations fun base ending =>
-    match ending with
-    | .ret value => .ret (value.map (BIR.operand base))
-    | .jump edge => .jump ⟨edge.target, edge.arguments.map (BIR.operand base)⟩
-    | .branch test yes no => .branch (BIR.registerRead base test)
-        ⟨yes.target, yes.arguments.map (BIR.operand base)⟩
-        ⟨no.target, no.arguments.map (BIR.operand base)⟩
-    | .trap kind origin => .trap kind origin
-    | .invalid => .invalid
+  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations SSA.viewTerm
 
 private theorem formed_instLocalOk {ir : RegisterIR lang profile}
     (formed : RegisterFormation (language := language) ir)
@@ -3889,7 +3881,7 @@ private theorem scanFact_requirements {Ty : Type} [DecidableEq Ty] (bs : List Bl
         simpa [BindingEvent.scanFact, scanBindings, hr, BindingSource.available] using
           ih (if r = root then .absent else src)
 
-private theorem BindingEvent.ready_of_no_read {Ty : Type} [DecidableEq Ty] (root : PlaceId) (ty : Ty)
+theorem BindingEvent.ready_of_no_read {Ty : Type} [DecidableEq Ty] (root : PlaceId) (ty : Ty)
     {es : List (BindingEvent Ty)} (h : BindingEvent.read root ty ∉ es) (incoming : Prop) :
     (scanFact root ty es incoming).2 := by
   induction es generalizing incoming with
@@ -4456,8 +4448,8 @@ def EdgeTransfersEnv {Ty : Type} {lang : LoweringLanguage Ty}
       envAfter root = some ⟨ty, argRead⟩) ∨
     envAfter root = some ⟨ty, targetRead⟩
 
-/-- Lowering a Memory CFG edge `mEdge` to an SSA edge `sEdge` under `blockMap` and `envAt`. -/
-def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
+/-- Exact work and outgoing transfer of a selected Memory edge. -/
+def EdgeBodyLowers {Ty : Type} {lang : LoweringLanguage Ty}
     (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
     (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
     (env : SSAEnv Ty lang) (sPrefix : List (LocatedOp (SSAInst lang)))
@@ -4470,6 +4462,20 @@ def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
       ParamStores mTarget.params sArgReads stores ∧
       ∃ sTarget ∈ sGraph.blocks.toList, sTarget.id = blockMap mEdge.target ∧
         EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads) sEdge sTarget (envAt mEdge.target)
+
+/-- Each source successor enters a fresh SSA edge block. Its parameters carry
+rooted predecessor values and its entire body evaluates the selected arguments
+before writing the destination parameters. Only its jump enters the mapped head. -/
+def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
+    (env : SSAEnv Ty lang) (mEdge : CFGEdge (Sigma (MemoryRead Ty lang.literal)))
+    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal))) : Prop :=
+  ∃ b ∈ sGraph.blocks.toList, (∀ m ∈ mGraph.blocks.toList, b.id ≠ blockMap m.id) ∧
+    ∃ localEnv outgoing, EdgeTransfersEnv env sEdge b localEnv ∧
+      (∀ arg ∈ sEdge.arguments, ∃ root, env root = some arg) ∧
+      b.ending = .jump outgoing ∧
+      EdgeBodyLowers mGraph sGraph blockMap envAt localEnv b.body mEdge outgoing
 
 /-- Lowering a Memory block terminator `mEnding` at the end of an SSA block segment. -/
 def TermLowers {Ty : Type} {lang : LoweringLanguage Ty}
@@ -4486,15 +4492,14 @@ def TermLowers {Ty : Type} {lang : LoweringLanguage Ty}
   | .trap kind origin => sRem = [] ∧ sEnding = .trap kind origin
   | .invalid => sRem = [] ∧ sEnding = .invalid
   | .jump mEdge =>
-    ∃ sEdge, sEnding = .jump sEdge ∧
-      EdgeLowers mGraph sGraph blockMap envAt env sRem mEdge sEdge
+    sRem = [] ∧ ∃ sEdge, sEnding = .jump sEdge ∧
+      EdgeLowers mGraph sGraph blockMap envAt env mEdge sEdge
   | .branch mTest mYes mNo =>
-    ∃ sTest sYes sNo testLoads yesPrefix noPrefix,
-      sRem = testLoads ++ yesPrefix ++ noPrefix ∧
-      OperandLoads env [⟨lang.bool, mTest⟩] [⟨lang.bool, sTest⟩] testLoads ∧
+    ∃ sTest sYes sNo,
+      OperandLoads env [⟨lang.bool, mTest⟩] [⟨lang.bool, sTest⟩] sRem ∧
       sEnding = .branch sTest sYes sNo ∧
-      EdgeLowers mGraph sGraph blockMap envAt env yesPrefix mYes sYes ∧
-      EdgeLowers mGraph sGraph blockMap envAt env noPrefix mNo sNo
+      EdgeLowers mGraph sGraph blockMap envAt env mYes sYes ∧
+      EdgeLowers mGraph sGraph blockMap envAt env mNo sNo
 
 /-- A specific SSA block `block` guards an `addWithOverflow` of width `t` at `origin`
 producing distinct `(dst, flag)` from operands `(lhs, rhs)`, branching on `flag` to an
@@ -4856,6 +4861,16 @@ theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguag
     obtain ⟨m, hm, source⟩ := ih member
     exact ⟨m, .tail _ hm, source⟩
 
+/-- Subdividing a source edge preserves the incoming-edge multiplicity at its
+mapped destination and adds one incoming occurrence at each synthetic block.
+Occurrences include both arms of a branch even when they share a destination. -/
+def SSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (blockMap : BlockId → BlockId) : Prop :=
+  ((mg.blocks.toList.map fun b => blockMap b.id) ++
+    sg.blocks.toList.flatMap (fun b => b.ending.successors.map CFGEdge.target)).Perm
+  ((sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
+    (fun b => b.ending.successors.map fun e => blockMap e.target))
+
 /-- Full CFG lowering correspondence for a function containing residual plain additions:
 every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
 renaming `envAt` (initialized from `mGraph.entry`'s parameters and propagated across every
@@ -4863,6 +4878,8 @@ CFG edge via `EdgeTransfersEnv`), lowering every residual plain addition to a gu
 `addWithOverflow` on the SSA images of its operands whose false edge supplies the wrapped
 value to the continuation lowering the remainder of the Memory block, and accounting for
 every overflow instruction and every plain SSA add. This contract covers all stored blocks.
+Each source successor grounds its fresh edge block through `EdgeLowers`; these blocks
+have incoming transfers and cannot supply bindings to a predecessorless Memory head.
 A pass that creates dead blocks must keep them well-bound or delete them and park their origins
 in `boundaryOrigins`. -/
 def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
@@ -4901,7 +4918,8 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
         ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ emittedBy mBlock.id
       | _ => True) ∧
     (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body, sOp.instruction.IsPlainAdd →
-      ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id)
+      ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id) ∧
+    sGraph.EdgeCoverage mGraph blockMap
 
 theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
     {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
@@ -4979,7 +4997,7 @@ theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLangu
     {sb op} (hb : sb ∈ sg.blocks.toList) (ho : op ∈ sb.body) (plain : op.instruction.IsPlainAdd) :
     ∃ mb ∈ mg.blocks.toList, ∃ m ∈ mb.body,
       m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
-  obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage⟩ := lower
+  obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage, _⟩ := lower
   obtain ⟨mb, hm, member⟩ := coverage _ hb _ ho plain
   obtain ⟨head, _, _, entry, other⟩ := blocks mb hm
   refine ⟨mb, hm, ?_⟩

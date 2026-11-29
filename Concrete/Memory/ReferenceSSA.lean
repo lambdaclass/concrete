@@ -379,28 +379,6 @@ def lowerEdge {slice : Slice} (mGraph : EarlyMemGraph slice) (plans : List (Bloc
       gatherSlotArgs envAfter targetPlan.virtSlots
   return (opLoads ++ stores, ⟨mEdge.target, sEdgeArgs⟩, nextReg₁)
 
-/-- Lower one Memory block terminator into `(sRem, sEnding, nextReg')`. -/
-def lowerTerm {slice : Slice} (mGraph : EarlyMemGraph slice) (plans : List (BlockPlan slice))
-    (fallbackOrigin : Option Origin) (env : EarlySSAEnv slice)
-    (mEnding : MemoryTerm (EarlyLowering slice)) (nextReg : Nat) :
-    Except StageFailure
-      (List (LocatedOp (SSAInst (EarlyLowering slice))) × EarlySSATerm slice × Nat) :=
-  match mEnding with
-  | .ret none => .ok ([], .ret none, nextReg)
-  | .ret (some ⟨ty, mRead⟩) => do
-    let (opLoads, sRead, nr) ← lowerRead fallbackOrigin env mRead nextReg
-    return (opLoads, .ret (some ⟨ty, sRead⟩), nr)
-  | .trap kind origin => .ok ([], .trap kind origin, nextReg)
-  | .invalid => .error (.invalidInput invalidTerminatorRule)
-  | .jump mEdge => do
-    let (sRem, sEdge, nr) ← lowerEdge mGraph plans fallbackOrigin env mEdge nextReg
-    return (sRem, .jump sEdge, nr)
-  | .branch mTest mYes mNo => do
-    let (testLoads, sTest, nr1) ← lowerRead fallbackOrigin env mTest nextReg
-    let (yesPrefix, sYes, nr2) ← lowerEdge mGraph plans fallbackOrigin env mYes nr1
-    let (noPrefix, sNo, nr3) ← lowerEdge mGraph plans fallbackOrigin env mNo nr2
-    return (testLoads ++ yesPrefix ++ noPrefix, .branch sTest sYes sNo, nr3)
-
 /-- Output of lowering a Memory block tail `(mBody, mEnding)` starting in the current SSA block.
 Every residual plain addition splits into a trap block and a continuation block placed in
 `extraBlocks`, leaving the current block ending with `addWithOverflow` + `.branch`. -/
@@ -437,6 +415,134 @@ def continuationPlan {slice : Slice} (classes : AList PlaceId StorageClass) (env
   let contEnv := if dst.storage = .virtual then restEnv.set dst.logical.root ⟨ty, .value contVal⟩ else restEnv
   ⟨⟨ty, contVal⟩ :: extra.1, ⟨ty, .value wrapped⟩ :: carried.map Prod.snd, contEnv, extra.2⟩
 
+/-- Capture the predecessor's rooted SSA values in fresh parameters. The edge
+body can consequently run with its own block-local register definitions. -/
+def edgePlan {slice : Slice} (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
+    (first : Nat) : ContinuationPlan slice :=
+  let carried := carryBindings classes env none
+  let slots := carried.map fun (r, v) => (r, v.1)
+  let (params, next) := allocFreshParams (slots.map Prod.snd) first
+  ⟨params, carried.map Prod.snd, envFromSlots slots params, next⟩
+
+/-- Capture a root only if this edge reads it or the destination needs its
+incoming binding. Forwarding a stale non-Copy register would itself be a move. -/
+def edgeInputs {slice : Slice} (g : EarlyMemGraph slice)
+    (edge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) : List PlaceId :=
+  let reads := edge.arguments.flatMap fun a => a.2.bindingEvents
+  reads.filterMap (fun e => match e with | .read r _ => some r | _ => none) ++
+    (g.incomingBindings (sliceLanguage slice).operands.isCopy edge.target).map Prod.fst
+
+def edgeEnvironment {slice : Slice} (g : EarlyMemGraph slice)
+    (edge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) (env : EarlySSAEnv slice) :
+    EarlySSAEnv slice :=
+  let inputs := edgeInputs g edge
+  fun r => if r ∈ inputs then env r else none
+
+theorem edgeEnvironment_lookup {slice : Slice} {g edge} {env : EarlySSAEnv slice} {r v}
+    (h : edgeEnvironment g edge env r = some v) : env r = some v := by
+  unfold edgeEnvironment at h
+  split at h <;> first | exact h | contradiction
+
+def freshEdgeId {slice : Slice} (g : EarlyMemGraph slice) (next : Nat) : BlockId :=
+  ⟨g.blocks.toList.foldl (fun n b => max n (b.id.id + 1)) next⟩
+
+structure LoweredEdge (slice : Slice) where
+  incoming : CFGEdge (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))
+  block : EarlySSABlock slice
+  nextReg : Nat
+
+def LoweredEdge.mkBlock {slice : Slice} (id : BlockId) (plan : ContinuationPlan slice)
+    (ops : List (LocatedOp (SSAInst (EarlyLowering slice))))
+    (outgoing : CFGEdge (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))) (nr : Nat) :
+    LoweredEdge slice :=
+  ⟨⟨id, plan.arguments⟩, ⟨id, plan.params, ops, .jump outgoing, []⟩, nr⟩
+
+def lowerEdgeBlock {slice : Slice} (classes : AList PlaceId StorageClass)
+    (g : EarlyMemGraph slice) (plans : List (BlockPlan slice))
+    (origin : Option Origin) (env : EarlySSAEnv slice)
+    (edge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)))
+    (nextReg nextBlock : Nat) : Except StageFailure (LoweredEdge slice) := do
+  let plan := edgePlan classes (edgeEnvironment g edge env) nextReg
+  let (ops, outgoing, nr) ← lowerEdge g plans origin plan.env edge plan.nextReg
+  let id := freshEdgeId g nextBlock
+  return .mkBlock id plan ops outgoing nr
+
+/-- End the current segment at the control decision. Each successor owns one
+edge block, including jumps and edges with empty preparation. -/
+def lowerTerm {slice : Slice} (classes : AList PlaceId StorageClass)
+    (g : EarlyMemGraph slice) (plans : List (BlockPlan slice))
+    (origin : Option Origin) (env : EarlySSAEnv slice)
+    (ending : MemoryTerm (EarlyLowering slice)) (nr nb : Nat) :
+    Except StageFailure (LoweredSegment slice) :=
+  match ending with
+  | .ret none => .ok ⟨[], .ret none, [], [], nr, nb⟩
+  | .ret (some ⟨ty, r⟩) => do
+    let (ops, read, next) ← lowerRead origin env r nr
+    return ⟨ops, .ret (some ⟨ty, read⟩), [], [], next, nb⟩
+  | .trap k o => .ok ⟨[], .trap k o, [], [], nr, nb⟩
+  | .invalid => .error (.invalidInput invalidTerminatorRule)
+  | .jump edge => do
+    let e ← lowerEdgeBlock classes g plans origin env edge nr nb
+    return ⟨[], .jump e.incoming, [], [e.block], e.nextReg, e.block.id.id + 1⟩
+  | .branch t y n => do
+    let (ops, test, next) ← lowerRead origin env t nr
+    let yes ← lowerEdgeBlock classes g plans origin env y next nb
+    let no ← lowerEdgeBlock classes g plans origin env n yes.nextReg (yes.block.id.id + 1)
+    return ⟨ops, .branch test yes.incoming no.incoming, [], [yes.block, no.block],
+      no.nextReg, no.block.id.id + 1⟩
+
+theorem lowerEdgeBlock_result {slice : Slice} {cs g plans origin} {env : EarlySSAEnv slice}
+    {edge nr nb e} (run : lowerEdgeBlock cs g plans origin env edge nr nb = .ok e) :
+    let p := edgePlan cs (edgeEnvironment g edge env) nr
+    ∃ ops outgoing next, lowerEdge g plans origin p.env edge p.nextReg = .ok (ops,outgoing,next) ∧
+      e = .mkBlock (freshEdgeId g nb) p ops outgoing next := by
+  simp only [lowerEdgeBlock, bind, Except.bind, pure, Except.pure] at run
+  split at run <;> try contradiction
+  rename_i result h
+  obtain ⟨ops, outgoing, next⟩ := result
+  exact ⟨ops,outgoing,next,h,(Except.ok.inj run).symm⟩
+
+/-- Inversion of a successful terminator emission, shared by the independent
+trace, origin, register-allocation and local-formation proofs. -/
+inductive TermEmission {slice : Slice} (cs : AList PlaceId StorageClass)
+    (g : EarlyMemGraph slice) (plans : List (BlockPlan slice)) (o : Option Origin)
+    (env : EarlySSAEnv slice) (nr nb : Nat) :
+    MemoryTerm (EarlyLowering slice) → LoweredSegment slice → Prop where
+  | void : TermEmission cs g plans o env nr nb (.ret none) ⟨[], .ret none, [], [], nr, nb⟩
+  | ret {ty r ops s next} : lowerRead o env r nr = .ok (ops,s,next) →
+      TermEmission cs g plans o env nr nb (.ret (some ⟨ty,r⟩)) ⟨ops,.ret (some ⟨ty,s⟩),[],[],next,nb⟩
+  | trap {k origin} : TermEmission cs g plans o env nr nb (.trap k origin) ⟨[],.trap k origin,[],[],nr,nb⟩
+  | jump {edge e} : lowerEdgeBlock cs g plans o env edge nr nb = .ok e →
+      TermEmission cs g plans o env nr nb (.jump edge)
+        ⟨[],.jump e.incoming,[],[e.block],e.nextReg,e.block.id.id+1⟩
+  | branch {t y n ops test next yes no} : lowerRead o env t nr = .ok (ops,test,next) →
+      lowerEdgeBlock cs g plans o env y next nb = .ok yes →
+      lowerEdgeBlock cs g plans o env n yes.nextReg (yes.block.id.id+1) = .ok no →
+      TermEmission cs g plans o env nr nb (.branch t y n)
+        ⟨ops,.branch test yes.incoming no.incoming,[],[yes.block,no.block],no.nextReg,no.block.id.id+1⟩
+
+theorem lowerTerm_emits {slice : Slice} {cs g plans o} {env : EarlySSAEnv slice}
+    {nr nb t seg} (run : lowerTerm cs g plans o env t nr nb = .ok seg) :
+    TermEmission cs g plans o env nr nb t seg := by
+  cases t with
+  | invalid => cases run
+  | trap => cases run; exact .trap
+  | ret x =>
+    cases x with
+    | none => cases run; exact .void
+    | some x =>
+      simp only [lowerTerm,bind,Except.bind,pure,Except.pure] at run
+      split at run <;> try contradiction
+      cases run; exact .ret (by assumption)
+  | jump =>
+    simp only [lowerTerm,bind,Except.bind,pure,Except.pure] at run
+    split at run <;> try contradiction
+    cases run; exact .jump (by assumption)
+  | branch =>
+    simp only [lowerTerm,bind,Except.bind,pure,Except.pure] at run
+    repeat' first | contradiction | split at run
+    cases run; exact .branch (by assumption) (by assumption) (by assumption)
+
 /-- Structural lowering of a Memory block tail `(mBody, mEnding)` matching `SSAGraph.InstsLower`
 by construction. -/
 def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
@@ -447,9 +553,7 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
     (nextReg nextBlock : Nat) :
     Except StageFailure (LoweredSegment slice) :=
   match mBody with
-  | [] => do
-    let (sRem, sEnding, nr) ← lowerTerm mGraph plans fallbackOrigin env mEnding nextReg
-    return ⟨sRem, sEnding, [], [], nr, nextBlock⟩
+  | [] => lowerTerm classes mGraph plans fallbackOrigin env mEnding nextReg nextBlock
   | ⟨mOrigin, mInst⟩ :: mPost =>
     match classifyResidualAdd mInst with
     | .malformed _ => .error (.invalidInput malformedResidualAddRule)

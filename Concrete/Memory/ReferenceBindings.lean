@@ -359,7 +359,7 @@ private theorem Covers.after_reads {env : EarlySSAEnv slice} {facts : PlaceId �
     simp only [List.flatMap_cons, BindingEvent.after_append]
     exact ih (covers.after_read x.2)
 
-private theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) profile}
+theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) profile}
     (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
     {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (env : EarlySSAEnv slice)
     (e : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))) (he : e ∈ b.ending.successors)
@@ -391,61 +391,5 @@ private theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) pro
     obtain ⟨send, gathered⟩ := gatherSlotArgs_total (SSAEnv.bindParams env target.params args) (incomingSlots g target)
       (fun f h => bindParams_available source _ _ types.symm f.1 f.2 ((incomingSlots_iff wf hf ht _ _).mp h))
     simp [entry, slots, gathered, pure, Except.pure]
-
-theorem lowerTerm_total {m : Interfaces.Memory (EarlyLowering slice) profile}
-    (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
-    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (env : EarlySSAEnv slice)
-    (facts : PlaceId → EarlyTy → Prop) (covers : Covers env facts) (ready : TermReady g facts b.ending)
-    (next : Nat) :
-    ∃ ops ending nr, lowerTerm g (computeBlockPlans g).1 (some origin) env b.ending next = .ok (ops, ending, nr) := by
-  have paths : WholeVirtual b.ending.promotionPlaces :=
-    fun p h => (wf.2.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1
-  have sig := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.2
-  cases eq : b.ending with
-  | invalid =>
-    obtain ⟨_, _, _, terms⟩ := sig
-    have h := (terms b hb).1
-    rw [eq] at h
-    exact h.elim
-  | trap k o => exact ⟨[], .trap k o, next, rfl⟩
-  | ret arg =>
-    rw [eq] at ready paths
-    cases arg with
-    | none => exact ⟨[], .ret none, next, rfl⟩
-    | some a =>
-      obtain ⟨ty, x⟩ := a
-      have ok := ready _ (.head _)
-      have can : BindingEvent.Ready facts x.bindingEvents := by
-        simpa [termRoutes] using ok.1
-      have whole : WholeVirtual x.promotionPlaces := by simpa [MemoryTerm.promotionPlaces] using paths
-      obtain ⟨ops, sr, nr, done⟩ := lowerRead_total env facts origin x next covers can whole
-      exact ⟨ops, .ret (some ⟨ty,sr⟩), nr, by simp [lowerTerm, done, bind, Except.bind, pure, Except.pure]⟩
-  | jump e =>
-    rw [eq] at ready paths
-    have ok := ready _ (.head _)
-    obtain ⟨ops, edge, nr, done⟩ := lowerEdge_total wf hf hb origin env e (by simp [eq, Terminator.successors])
-      next facts covers ok.1 paths (ok.2 _ rfl)
-    exact ⟨ops, .jump edge, nr, by simp [lowerTerm, done, bind, Except.bind, pure, Except.pure]⟩
-  | branch test yes no =>
-    rw [eq] at ready paths
-    have y := ready _ (.head _)
-    have n := ready _ (.tail _ (.head _))
-    have ry := (BindingEvent.ready_append ..).mp y.1
-    have rn := (BindingEvent.ready_append ..).mp n.1
-    simp only [MemoryTerm.promotionPlaces, List.flatMap_append] at paths
-    obtain ⟨ls, cond, nr, testDone⟩ := lowerRead_total env facts origin test next covers ry.1
-      (fun p hp => paths p (List.mem_append_left _ hp))
-    obtain ⟨ys, e1, nr', yesDone⟩ := lowerEdge_total wf hf hb origin env yes (by simp [eq, Terminator.successors])
-      nr _ (covers.after_read test) ry.2 (fun p hp => paths p (List.mem_append_right _ (List.mem_append_left _ hp)))
-      (fun r t h => by
-        rw [← BindingEvent.after_append]
-        exact y.2 _ rfl r t h)
-    obtain ⟨ns, e2, fin, noDone⟩ := lowerEdge_total wf hf hb origin env no (by simp [eq, Terminator.successors])
-      nr' _ (covers.after_read test) rn.2 (fun p hp => paths p (List.mem_append_right _ (List.mem_append_right _ hp)))
-      (fun r t h => by
-        rw [← BindingEvent.after_append]
-        exact n.2 _ rfl r t h)
-    exact ⟨ls ++ ys ++ ns, .branch cond e1 e2, fin, by simp [lowerTerm, testDone, yesDone, noDone,
-      bind, Except.bind, pure, Except.pure]⟩
 
 end Concrete.Memory.ReferenceSSA

@@ -278,7 +278,7 @@ theorem lowerEdge_sound {slice : Slice}
       lookupPlan plans mBlock.id = some plan ∧
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
     (h : lowerEdge mGraph plans fallbackOrigin env mEdge nextReg = .ok (sPrefix, sEdge, nextReg')) :
-    EdgeLowers mGraph sGraph id
+    EdgeBodyLowers mGraph sGraph id
       (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
       env sPrefix mEdge sEdge ∧
     ∀ op ∈ sPrefix, Auxiliary op.instruction := by
@@ -372,88 +372,120 @@ theorem lowerEdge_sound {slice : Slice}
                 · exact allLoads_auxiliary hAllL hL
                 · exact hStNoAdd op hR
 
-theorem lowerTerm_sound {slice : Slice}
-    {mGraph : EarlyMemGraph slice} {sGraph : EarlySSAGraph slice}
-    {plans : List (BlockPlan slice)} {fallbackOrigin : Option Origin}
-    {env : EarlySSAEnv slice} {mEnding : MemoryTerm (EarlyLowering slice)} {nextReg : Nat}
-    {sRem : List (LocatedOp (SSAInst (EarlyLowering slice)))} {sEnding : EarlySSATerm slice}
-    {nextReg' : Nat}
+theorem carryBindings_mem {slice : Slice} {classes : AList PlaceId StorageClass} {env : EarlySSAEnv slice}
+    {skip : Option PlaceId} {r v} (h : (r,v) ∈ carryBindings classes env skip) :
+    skip ≠ some r ∧ env r = some v := by
+  obtain ⟨⟨root, cls⟩, _, eq⟩ := List.mem_filterMap.mp h
+  dsimp only at eq
+  split at eq <;> try contradiction
+  rename_i ne
+  cases got : env root with
+  | none => simp [got] at eq
+  | some val =>
+    simp only [got, Option.map_some, Option.some.injEq, Prod.mk.injEq] at eq
+    rcases eq with ⟨rfl,rfl⟩
+    exact ⟨fun e => ne (beq_iff_eq.mpr e), got⟩
+
+theorem inputBlock_bound {slice : Slice} (src : List (EarlyMemBlock slice)) (initial : Nat) :
+    let finish := src.foldl (fun n b => max n (b.id.id + 1)) initial
+    initial ≤ finish ∧ ∀ b ∈ src, b.id.id < finish := by
+  induction src generalizing initial with
+  | nil => exact ⟨Nat.le_refl _, fun _ m => nomatch m⟩
+  | cons b bs ih =>
+    obtain ⟨maxLe, inside⟩ := ih (max initial (b.id.id + 1))
+    refine ⟨Nat.le_trans (Nat.le_max_left _ _) maxLe, ?_⟩
+    intro x m
+    rcases List.mem_cons.mp m with rfl | m
+    · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)) maxLe
+    · exact inside _ m
+
+theorem edgePlan_transfer {slice : Slice} (cs) (env : EarlySSAEnv slice) (nr : Nat)
+    (id : BlockId) (ops outgoing next) {before : EarlySSAEnv slice}
+    (sub : ∀ r v, env r = some v → before r = some v) :
+    let p := edgePlan cs env nr
+    let e := LoweredEdge.mkBlock id p ops outgoing next
+    EdgeTransfersEnv before e.incoming e.block p.env ∧
+      ∀ a ∈ e.incoming.arguments, ∃ root, before root = some a := by
+  let carried := carryBindings cs env none
+  let slots := carried.map (fun (r,v) => (r,v.1))
+  have types := allocFreshParams_types (slots.map Prod.snd) nr
+  refine ⟨⟨rfl, ?_, ?_⟩, ?_⟩
+  · simp [LoweredEdge.mkBlock, edgePlan, allocFreshParams_types, List.map_map, Function.comp_def]
+  · intro root ty r hit
+    obtain ⟨i,v,rfl,hs,hp⟩ := envFromSlots_some types hit
+    change (carried.map (fun (r,v) => (r,v.1)))[i]? = some (root,ty) at hs
+    rw [List.getElem?_map] at hs
+    cases found : carried[i]? with
+    | none => simp [found] at hs
+    | some pair =>
+      obtain ⟨k,t,a⟩ := pair
+      simp only [found, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hs
+      obtain ⟨rfl,rfl⟩ := hs
+      exact .inl ⟨i,v,a,rfl,hp,by change (carried.map Prod.snd)[i]? = _; simp [found],
+        sub _ _ (carryBindings_mem (List.mem_of_getElem? found)).2⟩
+  · intro a h
+    obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
+    exact ⟨p.1,sub _ _ (carryBindings_mem hp).2⟩
+
+theorem lowerEdgeBlock_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGraph : EarlySSAGraph slice}
+    {plans : List (BlockPlan slice)} {classes o} {env : EarlySSAEnv slice} {nr nb edge e}
     (hPlans : plans = (buildBlockPlansAux mGraph mGraph.blocks.toList 0).1)
     (hNd : (mGraph.blocks.toList.map Block.id).Nodup)
     (hHeads : ∀ mBlock ∈ mGraph.blocks.toList, ∃ plan sBlock,
       lookupPlan plans mBlock.id = some plan ∧
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
-    (h : lowerTerm mGraph plans fallbackOrigin env mEnding nextReg = .ok (sRem, sEnding, nextReg')) :
+    (run : lowerEdgeBlock classes mGraph plans o env edge nr nb = .ok e) (member : e.block ∈ sGraph.blocks.toList) :
+    EdgeLowers mGraph sGraph id
+      (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
+      env edge e.incoming ∧
+    (∀ op ∈ e.block.body, Auxiliary op.instruction) ∧
+    ∃ outgoing target, e.block.ending = .jump outgoing ∧ target ∈ sGraph.blocks.toList ∧
+      target.id = outgoing.target ∧ outgoing.arguments.map Sigma.fst = target.params.map Sigma.fst := by
+  obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result run
+  obtain ⟨formed,aux⟩ := lowerEdge_sound hPlans hNd hHeads body
+  obtain ⟨transfer,args⟩ := edgePlan_transfer classes (edgeEnvironment mGraph edge env) nr (freshEdgeId mGraph nb) ops outgoing next
+    (fun _ _ h => edgeEnvironment_lookup h)
+  refine ⟨⟨_,member,?_,_,outgoing,transfer,args,rfl,formed⟩,aux,?_⟩
+  · intro m hm eq
+    exact (Nat.ne_of_gt ((inputBlock_bound _ nb).2 m hm)) (congrArg BlockId.id eq)
+  · obtain ⟨_,_,_,_,_,_,_,_,_,dst,hb,_,tr⟩ := formed
+    exact ⟨_,dst,rfl,hb,tr.1,tr.2.1⟩
+
+theorem lowerTerm_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGraph : EarlySSAGraph slice}
+    {plans : List (BlockPlan slice)} {classes o} {env : EarlySSAEnv slice} {nr nb term seg}
+    (hPlans : plans = (buildBlockPlansAux mGraph mGraph.blocks.toList 0).1)
+    (hNd : (mGraph.blocks.toList.map Block.id).Nodup)
+    (hHeads : ∀ mBlock ∈ mGraph.blocks.toList, ∃ plan sBlock,
+      lookupPlan plans mBlock.id = some plan ∧
+      sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
+    (run : lowerTerm classes mGraph plans o env term nr nb = .ok seg)
+    (extra : ∀ b ∈ seg.extraBlocks, b ∈ sGraph.blocks.toList) :
     TermLowers mGraph sGraph id
       (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
-      env sRem mEnding sEnding ∧
-    ∀ op ∈ sRem, Auxiliary op.instruction := by
-  unfold lowerTerm at h
-  cases mEnding with
-  | ret opt =>
-    cases opt with
-    | none =>
-      rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
-      rcases Prod.mk.inj h2 with ⟨rfl, _⟩
-      exact ⟨⟨rfl, rfl⟩, fun _ hm => (List.not_mem_nil hm).elim⟩
-    | some p =>
-      rcases p with ⟨ty, mRead⟩
-      simp only [bind, Except.bind] at h
-      cases hr : lowerRead fallbackOrigin env mRead nextReg with
-      | error e => simp [hr] at h
-      | ok r =>
-        rcases r with ⟨opLoads, sRead, nr⟩
-        simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-        rcases h with ⟨rfl, rfl, _⟩
-        have hImg := lowerRead_sound hr .nil
-        simp only [List.append_nil] at hImg
-        have hAllL := hImg.allLoads
-        exact ⟨⟨sRead, hImg, rfl⟩, fun op hm => allLoads_auxiliary hAllL hm⟩
-  | trap kind origin =>
-    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
-    rcases Prod.mk.inj h2 with ⟨rfl, _⟩
-    exact ⟨⟨rfl, rfl⟩, fun _ hm => (List.not_mem_nil hm).elim⟩
-  | invalid => cases h
-  | jump mEdge =>
-    simp only [bind, Except.bind] at h
-    cases he : lowerEdge mGraph plans fallbackOrigin env mEdge nextReg with
-    | error e => simp [he] at h
-    | ok r =>
-      rcases r with ⟨ops, sEdge, nr⟩
-      simp only [he, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      rcases h with ⟨rfl, rfl, _⟩
-      obtain ⟨hEL, hNoAdd⟩ := lowerEdge_sound hPlans hNd hHeads he
-      exact ⟨⟨sEdge, rfl, hEL⟩, hNoAdd⟩
-  | branch mTest mYes mNo =>
-    simp only [bind, Except.bind] at h
-    cases ht : lowerRead fallbackOrigin env mTest nextReg with
-    | error e => simp [ht] at h
-    | ok rt =>
-      rcases rt with ⟨testLoads, sTest, nr1⟩
-      simp only [ht] at h
-      cases hy : lowerEdge mGraph plans fallbackOrigin env mYes nr1 with
-      | error e => simp [hy] at h
-      | ok ry =>
-        rcases ry with ⟨yesPrefix, sYes, nr2⟩
-        simp only [hy] at h
-        cases hn : lowerEdge mGraph plans fallbackOrigin env mNo nr2 with
-        | error e => simp [hn] at h
-        | ok rn =>
-          rcases rn with ⟨noPrefix, sNo, nr3⟩
-          simp only [hn, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-          rcases h with ⟨rfl, rfl, _⟩
-          have hTI := lowerRead_sound ht .nil
-          simp only [List.append_nil] at hTI
-          have hTL := hTI.allLoads
-          obtain ⟨hYL, hYNA⟩ := lowerEdge_sound hPlans hNd hHeads hy
-          obtain ⟨hNL, hNNA⟩ := lowerEdge_sound hPlans hNd hHeads hn
-          refine ⟨⟨sTest, sYes, sNo, testLoads, yesPrefix, noPrefix, rfl, hTI, rfl, hYL, hNL⟩, ?_⟩
-          intro op hm
-          rcases List.mem_append.mp hm with hTY | hN
-          · rcases List.mem_append.mp hTY with hT | hY
-            · exact allLoads_auxiliary hTL hT
-            · exact hYNA op hY
-          · exact hNNA op hN
-
+      env seg.body term seg.ending ∧
+    (∀ op ∈ seg.body, Auxiliary op.instruction) ∧
+    ∀ b ∈ seg.extraBlocks, (∀ op ∈ b.body, Auxiliary op.instruction) ∧
+      ∃ outgoing target, b.ending = .jump outgoing ∧ target ∈ sGraph.blocks.toList ∧
+        target.id = outgoing.target ∧ outgoing.arguments.map Sigma.fst = target.params.map Sigma.fst := by
+  cases lowerTerm_emits run with
+  | void | trap => exact ⟨⟨rfl,rfl⟩,nofun,nofun⟩
+  | ret h =>
+    have hl := lowerRead_sound h .nil
+    simp only [List.append_nil] at hl
+    exact ⟨⟨_,hl,rfl⟩,fun _ hop => allLoads_auxiliary hl.allLoads hop,nofun⟩
+  | jump he =>
+    have h := lowerEdgeBlock_sound hPlans hNd hHeads he (extra _ (.head _))
+    refine ⟨⟨rfl,_,rfl,h.1⟩,(fun _ m => nomatch m),?_⟩
+    intro b m; cases List.mem_singleton.mp m; exact h.2
+  | branch ht hy hn =>
+    have hl := lowerRead_sound ht .nil
+    simp only [List.append_nil] at hl
+    have y := lowerEdgeBlock_sound hPlans hNd hHeads hy (extra _ (.head _))
+    have n := lowerEdgeBlock_sound hPlans hNd hHeads hn (extra _ (.tail _ (.head _)))
+    refine ⟨⟨_,_,_,hl,rfl,y.1,n.1⟩,fun _ hop => allLoads_auxiliary hl.allLoads hop,?_⟩
+    intro b mem
+    rcases List.mem_cons.mp mem with rfl | m
+    · exact y.2
+    · cases List.mem_singleton.mp m; exact n.2
 
 end Concrete.Memory.ReferenceSSA
