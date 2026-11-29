@@ -1208,7 +1208,9 @@ theorem readValue_materialized_progress {mem : Memory lang profile}
 
 /-- **Progress for the synthetic load.** Under `R`, if `Memory` can perform the source read
 that the load mirrors (from the pre-read state `qMid`), then `RegView` can execute the
-synthetic `load` into its fresh register: the target is never stuck at a load. -/
+synthetic `load` into its register, including on loop re-entry when the register is still
+initialized (registers are never ended in the SSA view; re-writing requires Copy, exactly
+as `Memory` does for an initialized destination): the target is never stuck at a load. -/
 theorem synthetic_load_progress {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
@@ -1221,7 +1223,7 @@ theorem synthetic_load_progress {mem : Memory lang profile}
     (hMat : mem.classAt qMid.frame src.root = some .materialized)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
-    (hFresh : (⟨base + dst.id⟩ : PlaceId) ∉ q'.initialized)
+    (hReInit : (⟨base + dst.id⟩ : PlaceId) ∈ q'.initialized → language.operands.isCopy ty = true)
     {val : language.operands.Val}
     (hRead : mem.readValue qMid (mode.toMemoryRead ⟨src, .materialized⟩) = some (val, afterRead)) :
     ∃ q'', rv.opStep q' q''
@@ -1236,7 +1238,11 @@ theorem synthetic_load_progress {mem : Memory lang profile}
   let r : PlaceId := ⟨base + dst.id⟩
   have hRVirtA : rv.metaView.classAt afterRead'.frame r = some .virtual := hFA ▸ hRegVirt
   have hRTyA : rv.metaView.rootType afterRead'.frame r = some ty := hFA ▸ hRegTy
-  have hNotInitA : r ∉ afterRead'.initialized := fun h => hFresh (hInitA r h)
+  have hPermA : r ∈ afterRead'.initialized → language.operands.isCopy ty = true ∧
+      ((AList.lookup rv.metaView.mutableLocals afterRead'.frame).getD []).contains r = true :=
+    fun h => ⟨hReInit (hInitA r h), by
+      rw [hFA, hRel.frameEq]
+      exact (hCompat.regVirtual dst.id ty (by rw [← hRel.frameEq]; exact hRegTy)).2.2⟩
   -- begin the register if needed
   have hBegin : ∃ started, (if afterRead'.live.contains r then started = afterRead'
         else rv.metaView.Begins afterRead' r started) ∧
@@ -1256,7 +1262,7 @@ theorem synthetic_load_progress {mem : Memory lang profile}
     (by rw [hAS]; exact hRelA.noVirtAddrReg r hRVirtA)
     (fun path h => hRelA.noVirtMovedReg r path hRVirtA (hMS ▸ h))
     (by rw [hOS, hRelA.ownershipEq]; exact hRelA.ownBounded)
-    (fun h => absurd (hIS ▸ h) hNotInitA)
+    (fun h => hFS ▸ hPermA (hIS ▸ h))
   exact ⟨_, val, afterRead', _, hRead', .cons hBeg hW (.nil _), rfl⟩
 
 end Edge
