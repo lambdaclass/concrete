@@ -4781,7 +4781,7 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
         exact ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
           hFEnd.trans hF1, hFEnd'.trans hF1', fun r => (hLiveEnd r).trans (hLive1 r)⟩
 
-private theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
+theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
@@ -4940,7 +4940,7 @@ private theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     linearRhoUnique := by rw [hFq, hIq]; exact hRel.linearRhoUnique },
     hFq, hFq', (fun r => by rw [hLq]), hIq⟩
 
-private theorem resolveAddress_mat_agree {mem : Memory lang profile}
+theorem resolveAddress_mat_agree {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
@@ -4972,7 +4972,7 @@ private theorem resolveAddress_mat_agree {mem : Memory lang profile}
     hRel.addressIdsEq, hRel.frameEq, hCompat.matLayout p.2.root hMat,
     hRel.materializedEq, hRel.bytesEq]
 
-private theorem mapM_resolveAddress_agree {mem : Memory lang profile}
+theorem mapM_resolveAddress_agree {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
@@ -4991,7 +4991,7 @@ private theorem mapM_resolveAddress_agree {mem : Memory lang profile}
     rw [resolveAddress_mat_agree hCompat hRel p (hMatAddrs p List.mem_cons_self),
       ih (fun x hx => hMatAddrs x (List.mem_cons_of_mem _ hx))]
 
-private theorem operationStore_eq_of_stateRel {mem : Memory lang profile}
+theorem operationStore_eq_of_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
@@ -5043,7 +5043,7 @@ private theorem operationStore_eq_of_stateRel {mem : Memory lang profile}
             (AList.lookup c.caller.zeroValues root).map fun v => (id, v))
     rw [hRel.addressIdsEq, hRel.zeroValuesEq, hCallers]
 
-private theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
+theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
