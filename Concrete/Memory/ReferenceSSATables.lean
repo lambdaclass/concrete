@@ -4,10 +4,6 @@ import ConcreteSpec.Proofs.Basics
 namespace Concrete.Memory.ReferenceSSA
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-/-- Physical locals retain their source order when virtual slots leave the frame. -/
-def physicalLocals (storage : AList FnId (AList PlaceId StorageClass)) (fn : FnId) (ls : LocalTypes EarlyTy) :=
-  ls.filter fun p => AList.lookup ((AList.lookup storage fn).getD []) p.1 == some .materialized
-
 theorem physicalLocals_formed {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := EarlyLang slice)) {fn ls g} (hm : (fn,ls,g) ∈ m.functions) :
     (List.map Prod.fst (physicalLocals m.storage fn ls)).Nodup ∧
@@ -70,12 +66,6 @@ theorem lowerFunctions_forward {slice : Slice} {storage fallback} {sources targe
 theorem lowerFunctions_backward {slice : Slice} {storage fallback} {sources targets}
     (run : lowerFunctions (slice := slice) storage fallback sources = .ok targets) :
     ∀ t ∈ targets, ∃ s ∈ sources, lowerFunction storage fallback s = .ok t := (functions_correspond run).2.2
-
-/-- The register graph changes code and locals. The global tables are copied,
-with the source mutability list filtered by the same storage classification. -/
-def candidate {slice : Slice} {profile : Profile} (m : EarlyMem slice profile)
-    (functions : AList FnId (LocalTypes EarlyTy × EarlySSAGraph slice)) : EarlySSA slice profile :=
-  ⟨m.project, m.entry, m.signatures, functions, m.layouts, m.materializedMutableLocals, m.declarations⟩
 
 theorem candidate_registerFormation {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := EarlyLang slice)) {functions}

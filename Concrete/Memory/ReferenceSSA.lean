@@ -701,6 +701,10 @@ def originlessGraph {slice : Slice} (graph : EarlyMemGraph slice)
     else []
   ⟨⟨0⟩, (begin :: (heads ++ exit)).toArray⟩
 
+/-- Physical locals retain their source order when virtual slots leave the frame. -/
+def physicalLocals (storage : AList FnId (AList PlaceId StorageClass)) (fn : FnId) (ls : LocalTypes EarlyTy) :=
+  ls.filter fun p => AList.lookup ((AList.lookup storage fn).getD []) p.1 == some .materialized
+
 /-- Lower one function `(fn, mLocals, mGraph)` into `(fn, materializedLocals, sGraph)`. -/
 def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))
     (globalFallback : Option Origin)
@@ -708,8 +712,7 @@ def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageCl
     Except StageFailure (FnId × LocalTypes EarlyTy × EarlySSAGraph slice) := do
   let (fn, mLocals, mGraph) := entry
   let classes := (AList.lookup storage fn).getD []
-  let matLocals := mLocals.filter fun (place, _) =>
-    AList.lookup classes place == some .materialized
+  let matLocals := physicalLocals storage fn mLocals
   if globalFallback.isNone && (mGraph.origins Terminator.origins).isEmpty then
     match mGraph.blocks.find? (·.id == mGraph.entry) with
     | some entry => return (fn, matLocals, originlessGraph mGraph mLocals entry)
@@ -732,19 +735,18 @@ def lowerFunctions {slice : Slice} (storage : AList FnId (AList PlaceId StorageC
     let tail ← lowerFunctions storage globalFallback rest
     return lowered :: tail
 
+/-- The register graph changes code and locals. The global tables are copied,
+with the source mutability list filtered by the same storage classification. -/
+def candidate {slice : Slice} {profile : Profile} (m : EarlyMem slice profile)
+    (functions : AList FnId (LocalTypes EarlyTy × EarlySSAGraph slice)) : EarlySSA slice profile :=
+  ⟨m.project, m.entry, m.signatures, functions, m.layouts, m.materializedMutableLocals, m.declarations⟩
+
 /-- Construct a typed SSA candidate and check its register formation. -/
 def buildSSA {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (EarlySSA slice profile) := do
   let globalFallback := memory.origins.head?
   let functions ← lowerFunctions memory.storage globalFallback memory.functions
-  let ssa : EarlySSA slice profile :=
-    { project := memory.project
-      entry := memory.entry
-      signatures := memory.signatures
-      functions := functions
-      layouts := memory.layouts
-      mutableLocals := memory.materializedMutableLocals
-      declarations := memory.declarations }
+  let ssa := candidate memory functions
   if ssa.checkRegisterFormation (language := EarlyLang slice) then
     return ssa
   else
