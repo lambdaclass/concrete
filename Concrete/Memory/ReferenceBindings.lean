@@ -8,6 +8,13 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {slice : Slice} {profile : Profile}
 
+/-- Every abstractly available typed root has a concrete SSA read image. -/
+def Covers (env : EarlySSAEnv slice) (facts : PlaceId → EarlyTy → Prop) : Prop :=
+  ∀ r t, facts r t → ∃ v, env r = some ⟨t,v⟩
+
+def WholeVirtual (places : List (Sigma (MemoryPlace EarlyTy))) : Prop :=
+  ∀ p ∈ places, p.2.storage = .virtual → p.2.logical.path = []
+
 private theorem virtualParams_keys (ps : List (Sigma (MemoryPlace EarlyTy))) :
     List.map Prod.fst (virtualParamsOf ps) =
       (ps.filter fun p => p.2.storage == .virtual).map (fun p => p.2.logical.root) := by
@@ -102,6 +109,108 @@ theorem after_params (ps : List (Sigma (MemoryPlace EarlyTy))) (incoming : Place
       · simp [virtualParamsOf, AList.lookup, same]
       · simpa [virtualParamsOf, AList.lookup, same, Ne.symm same] using ih
 
+/-- Binding the ordered SSA arguments installs exactly the virtual parameter writes. -/
+theorem bindParams_available {base : EarlySSAEnv slice} {incoming : PlaceId → EarlyTy → Prop}
+    (baseOK : ∀ r t, incoming r t → ∃ v, base r = some ⟨t, v⟩)
+    (params : List (Sigma (MemoryPlace EarlyTy)))
+    (args : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
+    (types : params.map Sigma.fst = args.map Sigma.fst) (r : PlaceId) (t : EarlyTy)
+    (need : BindingEvent.after incoming (params.reverse.flatMap fun p => p.2.bindingWrites) r t) :
+    ∃ v, SSAEnv.bindParams base params args r = some ⟨t,v⟩ := by
+  have seen := (after_params params incoming r t).mp need
+  clear need
+  induction params generalizing args with
+  | nil =>
+    cases args with
+    | nil => exact baseOK r t seen
+    | cons => cases types
+  | cons p ps ih =>
+    cases args with
+    | nil => cases types
+    | cons a rest =>
+      obtain ⟨ty, ⟨pl, cls⟩⟩ := p
+      obtain ⟨atTy, arg⟩ := a
+      simp only [List.map_cons, List.cons.injEq] at types
+      obtain ⟨rfl, tps⟩ := types
+      cases cls with
+      | materialized => exact ih rest tps seen
+      | virtual =>
+        by_cases hr : r = pl.root
+        · subst r
+          have eq : ty = t := by simpa [virtualParamsOf, AList.lookup] using seen
+          subst t
+          exact ⟨arg, by simp [SSAEnv.bindParams, SSAEnv.set]⟩
+        · have tail := ih rest tps (by simpa [virtualParamsOf, AList.lookup, Ne.symm hr] using seen)
+          simpa [SSAEnv.bindParams, SSAEnv.set, hr] using tail
+
+private theorem param_absent {params : List (PlaceId × EarlyTy)} {r : PlaceId}
+    (absent : AList.lookup params r = none) : params.any (·.1 == r) = false := by
+  cases found : params.any (·.1 == r) with
+  | false => rfl
+  | true =>
+    obtain ⟨⟨k,ty⟩, h, eq⟩ := List.any_eq_true.mp found
+    have eq : k = r := beq_iff_eq.mp eq
+    subst k
+    obtain ⟨_, hit⟩ := AList.lookup_isSome_of_mem h
+    simp [absent] at hit
+
+theorem incomingSlots_iff {m : Interfaces.Memory (EarlyLowering slice) profile}
+    (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (r : PlaceId) (t : EarlyTy) :
+    (r,t) ∈ incomingSlots g b ↔
+      BindingEvent.after (fun k u => (k,u) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy b.id)
+        (b.params.reverse.flatMap fun p => p.2.bindingWrites) r t := by
+  rw [after_params]
+  let params := virtualParamsOf b.params
+  have unique : (List.map Prod.fst params).Nodup := (virtualParams_keys _).symm ▸ (wf.2.2.1 _ hf _ hb).1
+  unfold incomingSlots
+  change (r,t) ∈ params ++ ((g.incomingBindings _ b.id).filter fun fact => !(params.any (·.1 == fact.1))) ↔ _
+  rw [List.mem_append]
+  cases found : AList.lookup params r with
+  | none =>
+    have missing : (r,t) ∉ params := fun h => by
+      obtain ⟨_, hit⟩ := AList.lookup_isSome_of_mem h
+      simp [found] at hit
+    simp only [missing, false_or, List.mem_filter, param_absent found, Bool.not_false, and_true]
+  | some u =>
+    have has : params.any (·.1 == r) = true :=
+      List.any_eq_true.mpr ⟨(r,u), AList.lookup_mem found, by simp⟩
+    simp only [List.mem_filter, has, Bool.not_true, Bool.false_eq_true, and_false, or_false]
+    exact ⟨fun hit => Option.some.inj (found.symm.trans (AList.lookup_of_mem unique hit)),
+      fun eq => eq ▸ AList.lookup_mem found⟩
+
+/-- Each planned block begins with typed SSA images for every root supplied by
+the block's certified incoming environment and its parallel parameter writes. -/
+theorem makePlan_available {m : Interfaces.Memory (EarlyLowering slice) profile}
+    (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (nextReg : Nat) (r : PlaceId) (t : EarlyTy)
+    (need : BindingEvent.after (fun k u => (k,u) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy b.id)
+      (b.params.reverse.flatMap fun p => p.2.bindingWrites) r t) :
+    ∃ v, (makePlan g b nextReg).1.env r = some ⟨t,v⟩ := by
+  unfold makePlan
+  by_cases entry : b.id = g.entry
+  · rw [ite_eq_left entry]
+    apply bindParams_available (incoming := fun k u =>
+      (k,u) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy b.id) _ _ _ _ _ _ need
+    · have start : b.id ∈ MemoryGraph.bindingStarts g := by
+        unfold MemoryGraph.bindingStarts cfgBindingStarts
+        dsimp only
+        split
+        · simp [entry]
+        · apply List.mem_filter.mpr
+          exact ⟨List.mem_map.mpr ⟨b, hb, rfl⟩, by simp [entry]⟩
+      have bound : MemoryGraph.DefinitelyBound g (sliceLanguage slice).operands.isCopy := wf.2.2.2.1 _ hf
+      have empty := bound.start_empty start
+      intro k u h
+      exact (List.not_mem_nil (empty ▸ h)).elim
+    · simp [List.map_map, Function.comp_def, allocFreshParams_types]
+  · rw [ite_eq_right entry]
+    have inSlots := (incomingSlots_iff wf hf hb r t).mpr need
+    obtain ⟨i, idx⟩ := List.mem_iff_getElem?.mp inSlots
+    obtain ⟨v, _, he⟩ := envFromSlots_getElem (slice := slice) (incomingSlots_keys wf hf hb)
+      (allocFreshParams_types _ nextReg) idx
+    exact ⟨.value v, he⟩
+
 theorem gatherSlotArgs_total (env : EarlySSAEnv slice) (slots : List (PlaceId × EarlyTy))
     (covers : ∀ fact ∈ slots, ∃ v, env fact.1 = some ⟨fact.2, v⟩) :
     ∃ reads, gatherSlotArgs env slots = .ok reads := by
@@ -112,5 +221,89 @@ theorem gatherSlotArgs_total (env : EarlySSAEnv slice) (slots : List (PlaceId ×
     obtain ⟨v, h⟩ := covers _ (.head _)
     obtain ⟨tail, ht⟩ := ih (fun f h => covers f (.tail _ h))
     exact ⟨⟨t, v⟩ :: tail, by simp [gatherSlotArgs, (lookupTyped_eq_some_iff.mpr h), ht, bind, Except.bind, pure, Except.pure]⟩
+
+theorem after_read_subset {ty} (r : MemoryRead EarlyTy (EarlyLowering slice).literal ty)
+    (facts : PlaceId → EarlyTy → Prop) (k t) :
+    BindingEvent.after facts r.bindingEvents k t → facts k t := by
+  cases r with
+  | literal => exact id
+  | copy p | move p =>
+    obtain ⟨pl, cls⟩ := p
+    cases cls <;> first | exact id | (change (if pl.root = k then False else facts k t) → _; split <;> simp_all)
+
+theorem Covers.after_read {env : EarlySSAEnv slice} {facts : PlaceId → EarlyTy → Prop}
+    (covers : Covers env facts) {ty} (r : MemoryRead EarlyTy (EarlyLowering slice).literal ty) :
+    Covers env (BindingEvent.after facts r.bindingEvents) :=
+  fun k t h => covers k t (after_read_subset r facts k t h)
+
+theorem lowerRead_total (env : EarlySSAEnv slice) (facts : PlaceId → EarlyTy → Prop) (origin : Origin)
+    {t} (r : MemoryRead EarlyTy (EarlyLowering slice).literal t) (next : Nat) (covers : Covers env facts)
+    (ready : BindingEvent.Ready facts r.bindingEvents) (paths : WholeVirtual r.promotionPlaces) :
+    ∃ loads sr nr, lowerRead (some origin) env r next = .ok (loads, sr, nr) := by
+  cases r with
+  | literal l => exact ⟨[], .literal l, next, rfl⟩
+  | copy p | move p =>
+    obtain ⟨pl, cls⟩ := p
+    cases cls with
+    | materialized => exact ⟨_, _, _, rfl⟩
+    | virtual =>
+      have path := paths _ (.head _) rfl
+      have avail := ready pl.root t
+      have read : facts pl.root t := avail.1 ⟨rfl, rfl⟩
+      obtain ⟨v, found⟩ := covers _ _ read
+      exact ⟨[], v, next, by simp [lowerRead, show pl.path = [] from path, lookupTyped_eq_some_iff.mpr found]⟩
+
+theorem lowerOperands_total (env : EarlySSAEnv slice) (origin : Origin)
+    (xs : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)))
+    (next : Nat) (facts : PlaceId → EarlyTy → Prop) (covers : Covers env facts)
+    (ready : BindingEvent.Ready facts (xs.flatMap fun a => a.2.bindingEvents))
+    (paths : WholeVirtual (xs.flatMap fun a => a.2.promotionPlaces)) :
+    ∃ ops args nr, lowerOperands (some origin) env xs next = .ok (ops, args, nr) ∧
+      args.map Sigma.fst = xs.map Sigma.fst := by
+  induction xs generalizing facts next with
+  | nil => exact ⟨[], [], next, rfl, rfl⟩
+  | cons x xs ih =>
+    obtain ⟨ty, x⟩ := x
+    obtain ⟨rx, rxs⟩ := (BindingEvent.ready_append ..).mp ready
+    obtain ⟨loads, v, nr, first⟩ := lowerRead_total env facts origin x next covers rx (fun _ h => paths _ (List.mem_append_left _ h))
+    obtain ⟨rest, args, last, tail, types⟩ := ih nr _ (covers.after_read x) rxs
+      (fun _ h => paths _ (List.mem_append_right _ h))
+    exact ⟨loads ++ rest, ⟨ty,v⟩ :: args, last, by simp [lowerOperands, first, tail, bind, Except.bind, pure, Except.pure],
+      by simp [types]⟩
+
+theorem lowerArgs_total (env : EarlySSAEnv slice) (origin : Origin) {tys}
+    (xs : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) tys)
+    (next : Nat) (facts : PlaceId → EarlyTy → Prop) (covers : Covers env facts)
+    (ready : BindingEvent.Ready facts (xs.memoryReads.flatMap fun a => a.2.bindingEvents))
+    (paths : WholeVirtual xs.promotionPlaces) :
+    ∃ ops args nr, lowerArgs origin env xs next = .ok (ops, args, nr) := by
+  induction xs generalizing facts next with
+  | nil => exact ⟨[], .nil, next, rfl⟩
+  | cons x xs ih =>
+    obtain ⟨rx, rxs⟩ := (BindingEvent.ready_append ..).mp ready
+    obtain ⟨loads, v, nr, first⟩ := lowerRead_total env facts origin x next covers rx (fun _ h => paths _ (List.mem_append_left _ h))
+    obtain ⟨rest, args, last, tail⟩ := ih nr _ (covers.after_read x) rxs
+      (fun _ h => paths _ (List.mem_append_right _ h))
+    exact ⟨loads ++ rest, .cons v args, last, by simp [lowerArgs, first, tail, bind, Except.bind, pure, Except.pure]⟩
+
+theorem lowerParamStores_total (origin : Origin) (beginLife : Bool)
+    (params : List (Sigma (MemoryPlace EarlyTy)))
+    (args : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
+    (types : params.map Sigma.fst = args.map Sigma.fst) :
+    ∃ stores, lowerParamStores (some origin) beginLife params args = .ok stores := by
+  induction params generalizing args with
+  | nil => cases args with
+           | nil => exact ⟨[], rfl⟩
+           | cons => cases types
+  | cons p ps ih =>
+    cases args with
+    | nil => cases types
+    | cons a as =>
+      obtain ⟨_, ⟨pl, cls⟩⟩ := p
+      obtain ⟨_, v⟩ := a
+      simp only [List.map_cons, List.cons.injEq] at types
+      obtain ⟨rfl, tailTypes⟩ := types
+      obtain ⟨stores, tail⟩ := ih as tailTypes
+      cases cls <;> simp [lowerParamStores, tail, bind, Except.bind, pure, Except.pure]
 
 end Concrete.Memory.ReferenceSSA
