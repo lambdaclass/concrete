@@ -108,6 +108,33 @@ private theorem carried_keys {env : EarlySSAEnv slice} {skip : Option PlaceId}
       | none => simpa only [carryBindings,List.filterMap_cons,beq_false_of_ne eq,Bool.false_eq_true,↓reduceIte,found,Option.map_none,List.map_cons] using ih.cons r
       | some val => simpa only [carryBindings,List.filterMap_cons,beq_false_of_ne eq,Bool.false_eq_true,↓reduceIte,found,Option.map_some,List.map_cons] using ih.cons_cons r
 
+private theorem carried_available {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
+    (nd : (List.map Prod.fst cs).Nodup) (skip : Option PlaceId) (first : Nat) :
+    let carried := carryBindings cs env skip
+    let slots := carried.map (fun (r,v) => (r,v.1))
+    let extra := (allocFreshParams (slots.map Prod.snd) first).1
+    Available (slice := slice) cs (envFromSlots slots extra) (fun r t => facts r t ∧ skip ≠ some r) := by
+  dsimp only
+  let carried := carryBindings cs env skip
+  let slots := carried.map (fun (r,v) => (r,v.1))
+  have types := allocFreshParams_types (slots.map Prod.snd) first
+  refine ⟨?_,fun r t h => av.stored r t h.1,?_⟩
+  · intro r t h
+    obtain ⟨v,hv⟩ := av.covers r t h.1
+    have hr := AList.lookup_mem (av.stored r t h.1)
+    have member : (r,(⟨t,v⟩ : Sigma (SSARead EarlyTy (EarlyLowering slice).literal))) ∈ carried := by
+      apply List.mem_filterMap.mpr
+      exact ⟨(r,.virtual),hr,by simp [beq_false_of_ne h.2,hv]⟩
+    have inSlots : (r,t) ∈ slots := List.mem_map.mpr ⟨_,member,rfl⟩
+    obtain ⟨i,hi⟩ := List.mem_iff_getElem?.mp inSlots
+    have keys : (slots.map Prod.fst).Nodup := by
+      simpa [slots,List.map_map,Function.comp_def] using nd.sublist (carried_keys (env := env) (skip := skip) cs)
+    obtain ⟨val,_,hit⟩ := envFromSlots_getElem (slice := slice) keys types hi
+    exact ⟨.value val,hit⟩
+  · intro r t v hit
+    obtain ⟨_,pv,rfl,_,_⟩ := envFromSlots_some types hit
+    rfl
+
 theorem Available.continuation {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
     (nd : (List.map Prod.fst cs).Nodup) {ty} (d : MemoryPlace EarlyTy ty) (wrapped : SSAValue EarlyTy ty)
     (first : Nat) (stored : AList.lookup cs d.logical.root = some d.storage) :
@@ -118,24 +145,7 @@ theorem Available.continuation {cs} {env : EarlySSAEnv slice} {facts} (av : Avai
   let extra := (allocFreshParams (slots.map Prod.snd) (first+1)).1
   let rest : EarlySSAEnv slice := envFromSlots slots extra
   let live := fun r t => facts r t ∧ skip ≠ some r
-  have types : extra.map Sigma.fst = slots.map Prod.snd := allocFreshParams_types ..
-  have restOk : Available cs rest live := by
-    refine ⟨?_,fun r t h => av.stored r t h.1,?_⟩
-    · intro r t h
-      obtain ⟨v,hv⟩ := av.covers r t h.1
-      have hr := AList.lookup_mem (av.stored r t h.1)
-      have member : (r,(⟨t,v⟩ : Sigma (SSARead EarlyTy (EarlyLowering slice).literal))) ∈ carried := by
-        apply List.mem_filterMap.mpr
-        exact ⟨(r,.virtual),hr,by simp [beq_false_of_ne h.2,hv]⟩
-      have inSlots : (r,t) ∈ slots := List.mem_map.mpr ⟨_,member,rfl⟩
-      obtain ⟨i,hi⟩ := List.mem_iff_getElem?.mp inSlots
-      have keys : (slots.map Prod.fst).Nodup := by
-        simpa [slots,List.map_map,Function.comp_def] using nd.sublist (carried_keys (env := env) (skip := skip) cs)
-      obtain ⟨val,_,hit⟩ := envFromSlots_getElem (slice := slice) keys types hi
-      exact ⟨.value val,hit⟩
-    · intro r t v hit
-      obtain ⟨_,pv,rfl,_,_⟩ := envFromSlots_some types hit
-      rfl
+  have restOk : Available cs rest live := carried_available av nd skip (first+1)
   cases hs : d.storage with
   | virtual =>
     have write : d.bindingWrites = [.write d.logical.root ty] := by cases d; simp_all [MemoryPlace.bindingWrites]; rfl
@@ -151,5 +161,97 @@ theorem Available.continuation {cs} {env : EarlySSAEnv slice} {facts} (av : Avai
     change Available cs _ facts
     rw [← eq]
     simpa only [rest,extra,slots,carried,skip,continuationPlan,hs,reduceCtorEq,↓reduceIte] using restOk
+
+theorem Available.edgePlan {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
+    (nd : (List.map Prod.fst cs).Nodup) (first : Nat) :
+    Available cs (edgePlan cs env first).env facts := by
+  simpa only [ReferenceSSA.edgePlan,ne_eq,reduceCtorEq,not_false_eq_true,and_true] using
+    carried_available av nd none first
+
+theorem lowerTerm_total {profile : Profile} {m : Interfaces.Memory (EarlyLowering slice) profile}
+    (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
+    {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (env : EarlySSAEnv slice)
+    {cs facts} (av : Available cs env facts) (nd : (List.map Prod.fst cs).Nodup) (ready : TermReady g facts b.ending)
+    (next block : Nat) :
+    ∃ seg, lowerTerm cs g (computeBlockPlans g).1 (some origin) env b.ending next block = .ok seg := by
+  have edgeTotal {e} (he : e ∈ b.ending.successors) (n k : Nat) {fs} (available : Available cs env fs)
+      (args : BindingEvent.Ready fs (e.arguments.flatMap fun a => a.2.bindingEvents))
+      (paths : WholeVirtual (e.arguments.flatMap fun a => a.2.promotionPlaces))
+      (supplies : ∀ r t, (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy e.target →
+        BindingEvent.after fs (e.arguments.flatMap fun a => a.2.bindingEvents) r t) :
+      ∃ result, lowerEdgeBlock cs g (computeBlockPlans g).1 (some origin) env e n k = .ok result := by
+    let needed := edgeInputs g e
+    let captured := edgeEnvironment g e env
+    let fs' := fun r t => fs r t ∧ r ∈ needed
+    let events := e.arguments.flatMap fun a => a.2.bindingEvents
+    have avail : Available cs captured fs' := by
+      refine ⟨?_,fun r t h => available.stored r t h.1,fun _ _ _ h => available.formed _ _ _ (edgeEnvironment_lookup h)⟩
+      intro r t h
+      obtain ⟨v,hv⟩ := available.covers r t h.1
+      exact ⟨v,by simpa only [captured,edgeEnvironment,ite_eq_left (show r ∈ edgeInputs g e from h.2)] using hv⟩
+    have args' : BindingEvent.Ready fs' events := by
+      intro r t
+      by_cases hit : r ∈ needed
+      · simpa only [fs',hit,and_true] using args r t
+      · apply BindingEvent.ready_of_no_read
+        intro used
+        exact hit (List.mem_append_left _ (List.mem_filterMap.mpr ⟨.read r t,used,rfl⟩))
+    have supplies' (r t) (h : (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy e.target) :
+        BindingEvent.after fs' events r t := by
+      have hit : r ∈ needed := List.mem_append_right _ (List.mem_map_of_mem (f := Prod.fst) h)
+      simpa only [BindingEvent.after,fs',hit,and_true] using supplies r t h
+    let p := edgePlan cs captured n
+    obtain ⟨ops,outgoing,nr,ok⟩ := lowerEdge_total wf hf hb origin p.env e he p.nextReg fs'
+      (avail.edgePlan nd n).covers args' paths supplies'
+    simp only [p,captured] at ok
+    simp only [lowerEdgeBlock,ok,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
+  have paths : WholeVirtual b.ending.promotionPlaces :=
+    fun p h => (wf.2.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1
+  have sig := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.2
+  cases eq : b.ending with
+  | invalid =>
+    obtain ⟨_, _, _, terms⟩ := sig
+    have h := (terms b hb).1
+    rw [eq] at h
+    exact h.elim
+  | trap k o => exact ⟨_, rfl⟩
+  | ret arg =>
+    rw [eq] at ready paths
+    cases arg with
+    | none => exact ⟨_, rfl⟩
+    | some a =>
+      obtain ⟨ty, x⟩ := a
+      have ok := ready _ (.head _)
+      have can : BindingEvent.Ready facts x.bindingEvents := by
+        simpa [termRoutes] using ok.1
+      have whole : WholeVirtual x.promotionPlaces := by simpa [MemoryTerm.promotionPlaces] using paths
+      obtain ⟨ops, sr, nr, done⟩ := lowerRead_total env facts origin x next av.covers can whole
+      simp only [lowerTerm,done,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
+  | jump e =>
+    rw [eq] at ready paths
+    have ok := ready _ (.head _)
+    obtain ⟨edge, done⟩ := edgeTotal (e := e) (by simp [eq, Terminator.successors])
+      next block av ok.1 paths (ok.2 _ rfl)
+    simp only [lowerTerm,done,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
+  | branch test yes no =>
+    rw [eq] at ready paths
+    have y := ready _ (.head _)
+    have n := ready _ (.tail _ (.head _))
+    have ry := (BindingEvent.ready_append ..).mp y.1
+    have rn := (BindingEvent.ready_append ..).mp n.1
+    simp only [MemoryTerm.promotionPlaces, List.flatMap_append] at paths
+    obtain ⟨ls, cond, nr, testDone⟩ := lowerRead_total env facts origin test next av.covers ry.1
+      (fun p hp => paths p (List.mem_append_left _ hp))
+    obtain ⟨e1, yesDone⟩ := edgeTotal (e := yes) (by simp [eq, Terminator.successors])
+      nr block (av.after_read test) ry.2 (fun p hp => paths p (List.mem_append_right _ (List.mem_append_left _ hp)))
+      (fun r t h => by
+        rw [← BindingEvent.after_append]
+        exact y.2 _ rfl r t h)
+    obtain ⟨e2, noDone⟩ := edgeTotal (e := no) (by simp [eq, Terminator.successors])
+      e1.nextReg (e1.block.id.id+1) (av.after_read test) rn.2 (fun p hp => paths p (List.mem_append_right _ (List.mem_append_right _ hp)))
+      (fun r t h => by
+        rw [← BindingEvent.after_append]
+        exact n.2 _ rfl r t h)
+    simp only [lowerTerm,testDone,yesDone,noDone,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
 
 end Concrete.Memory.ReferenceSSA

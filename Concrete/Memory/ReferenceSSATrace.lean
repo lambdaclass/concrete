@@ -62,18 +62,12 @@ theorem lowerInsts_lowers {slice : Slice}
     fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty
   induction mBody generalizing env nextReg nextBlock seg sBlock preOps with
   | nil =>
-    simp only [lowerInsts, bind, Except.bind] at h
-    cases ht : lowerTerm mGraph plans fallbackOrigin env mEnding nextReg with
-    | error e => simp [ht] at h
-    | ok r =>
-      rcases r with ⟨sRem, sEnding, nr⟩
-      simp only [ht, pure, Except.pure, Except.ok.injEq] at h
-      subst h
-      obtain ⟨hTL, hNoAdd⟩ := lowerTerm_sound hPlans hNd hHeads ht
-      have hEmNil (k) : segmentAddOps k sBlock ⟨sRem, sEnding, [], [], nr, nextBlock⟩ = [] := by
-        simp [segmentAddOps, addOpsOfBody_eq_nil k sBlock hNoAdd]
-      rw [hEmNil .overflow,hEmNil .plain]
-      exact .nil (hEndEq.symm ▸ hTL)
+    obtain ⟨term,head,aux⟩ := lowerTerm_sound hPlans hNd hHeads h hExtraIn
+    have empty (k) : segmentAddOps k sBlock seg = [] := by
+      simp only [segmentAddOps,addOpsOfBody_eq_nil k sBlock head,List.nil_append]
+      exact List.flatMap_eq_nil_iff.mpr fun eb m => addOpsOfBody_eq_nil k eb (aux eb m).1
+    rw [empty .overflow, empty .plain]
+    exact .nil (hEndEq.symm ▸ term)
   | cons hd mPost ih =>
     rcases hd with ⟨mOrigin, mInst⟩
     simp only [lowerInsts] at h

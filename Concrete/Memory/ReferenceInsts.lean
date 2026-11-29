@@ -286,12 +286,12 @@ theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem
       ∃ seg, lowerInsts cs g (computeBlockPlans g).1 (some origin) env ops b.ending next block = .ok seg ∧ f.segment seg := by
     induction ops generalizing env facts next block with
     | nil =>
-      obtain ⟨ins,ending,last,done⟩ := lowerTerm_total wf hf hb origin env facts av.covers term next
-      have h := f.lowerTerm done he.1
+      obtain ⟨seg,done⟩ := lowerTerm_total wf hf hb origin env av nd term next block
+      have h := f.lowerTerm done he
         (fun b hb p hp => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_left _ hp)))
         ((wf.2.1 _ hf _ hb).2.2)
         (fun p hp => functionFrame_place wf hf hb (List.mem_append_right _ hp))
-      exact ⟨⟨ins,ending,[],[],last,block⟩,by simp [lowerInsts,done,bind,Except.bind,pure,Except.pure],h.1,h.2,nofun⟩
+      exact ⟨seg,done,h⟩
     | cons op post ih =>
       obtain ⟨inOrigin,inst⟩ := op
       have here := inBody _ (.head _)

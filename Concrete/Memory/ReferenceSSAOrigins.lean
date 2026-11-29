@@ -250,75 +250,45 @@ private theorem lowerEdge_origins {slice : Slice} {mGraph : EarlyMemGraph slice}
           · exact lowerOperands_origins hOps op hL
           · exact lowerParamStores_origins hSt op hR
 
-private theorem lowerTerm_origins {slice : Slice} {mGraph : EarlyMemGraph slice}
-    {plans : List (BlockPlan slice)} {fallbackOrigin : Option Origin}
-    {env : EarlySSAEnv slice} {mEnding : MemoryTerm (EarlyLowering slice)} {nextReg : Nat}
-    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))} {sEnding : EarlySSATerm slice}
-    {nextReg' : Nat}
-    (h : lowerTerm mGraph plans fallbackOrigin env mEnding nextReg = .ok (ops, sEnding, nextReg')) :
-    (∀ op ∈ ops, ∃ o, fallbackOrigin = some o ∧ op.origin = o) ∧
-    sEnding.origins = mEnding.origins := by
-  unfold lowerTerm at h
-  cases mEnding with
-  | ret opt =>
-    cases opt with
-    | none =>
-      rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
-      rcases Prod.mk.inj h2 with ⟨rfl, _⟩
-      exact ⟨fun _ hm => (List.not_mem_nil hm).elim, rfl⟩
-    | some p =>
-      rcases p with ⟨ty, mRead⟩
-      simp only [bind, Except.bind] at h
-      cases hr : lowerRead fallbackOrigin env mRead nextReg with
-      | error e => simp [hr] at h
-      | ok r =>
-        rcases r with ⟨opLoads, sRead, nr⟩
-        simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-        rcases h with ⟨rfl, rfl, _⟩
-        exact ⟨lowerRead_origins hr, rfl⟩
-  | trap kind origin =>
-    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
-    rcases Prod.mk.inj h2 with ⟨rfl, _⟩
-    exact ⟨fun _ hm => (List.not_mem_nil hm).elim, rfl⟩
-  | invalid => cases h
-  | jump mEdge =>
-    simp only [bind, Except.bind] at h
-    cases he : lowerEdge mGraph plans fallbackOrigin env mEdge nextReg with
-    | error e => simp [he] at h
-    | ok r =>
-      rcases r with ⟨sRem, sEdge, nr⟩
-      simp only [he, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      rcases h with ⟨rfl, rfl, _⟩
-      exact ⟨lowerEdge_origins he, rfl⟩
-  | branch mTest mYes mNo =>
-    simp only [bind, Except.bind] at h
-    cases ht : lowerRead fallbackOrigin env mTest nextReg with
-    | error e => simp [ht] at h
-    | ok rt =>
-      rcases rt with ⟨testLoads, sTest, nr1⟩
-      simp only [ht] at h
-      cases hy : lowerEdge mGraph plans fallbackOrigin env mYes nr1 with
-      | error e => simp [hy] at h
-      | ok ry =>
-        rcases ry with ⟨yesPrefix, sYes, nr2⟩
-        simp only [hy] at h
-        cases hn : lowerEdge mGraph plans fallbackOrigin env mNo nr2 with
-        | error e => simp [hn] at h
-        | ok rn =>
-          rcases rn with ⟨noPrefix, sNo, nr3⟩
-          simp only [hn, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-          rcases h with ⟨rfl, rfl, _⟩
-          refine ⟨fun op hm => ?_, rfl⟩
-          rcases List.mem_append.mp hm with hLY | hN
-          · rcases List.mem_append.mp hLY with hT | hY
-            · exact lowerRead_origins ht op hT
-            · exact lowerEdge_origins hy op hY
-          · exact lowerEdge_origins hn op hN
-
 private def segmentOrigins {slice : Slice} (seg : LoweredSegment slice) : List Origin :=
   seg.body.map LocatedOp.origin ++ seg.boundaryOrigins ++ seg.ending.origins ++
     seg.extraBlocks.flatMap fun blk =>
       blk.body.map LocatedOp.origin ++ blk.boundaryOrigins ++ blk.ending.origins
+
+private theorem lowerTerm_origins {slice : Slice} {g : EarlyMemGraph slice} {cs plans fb env term nr nb seg}
+    (run : lowerTerm cs g plans fb env term nr nb = .ok seg) :
+    (∀ o ∈ segmentOrigins seg, o ∈ term.origins ∨ fb = some o) ∧
+    ∀ o ∈ term.origins, o ∈ segmentOrigins seg := by
+  have edge {edge nr nb e} (h : lowerEdgeBlock cs g plans fb env edge nr nb = .ok e) :
+      ∀ o ∈ e.block.body.map LocatedOp.origin ++ e.block.boundaryOrigins ++ e.block.ending.origins, fb = some o := by
+    obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result h
+    intro o m
+    change o ∈ (ops.map LocatedOp.origin ++ []) ++ [] at m
+    simp only [List.append_nil] at m
+    obtain ⟨op,hop,rfl⟩ := List.mem_map.mp m
+    obtain ⟨_,eq,orig⟩ := lowerEdge_origins body op hop
+    exact orig.symm ▸ eq
+  have read {ty r nr ops sr next} (h : lowerRead (ty := ty) fb env r nr = .ok (ops,sr,next)) :
+      ∀ o ∈ ops.map LocatedOp.origin, fb = some o := by
+    intro o m
+    obtain ⟨op,hop,rfl⟩ := List.mem_map.mp m
+    obtain ⟨_,eq,orig⟩ := lowerRead_origins h op hop
+    exact orig.symm ▸ eq
+  cases lowerTerm_emits run with
+  | void | trap => simp [segmentOrigins,Terminator.origins]
+  | ret hr =>
+    simpa [segmentOrigins,Terminator.origins] using read hr
+  | jump he =>
+    simpa [segmentOrigins,Terminator.origins] using edge he
+  | branch ht hy hn =>
+    simp only [segmentOrigins,List.append_nil,List.flatMap_cons,List.flatMap_nil,Terminator.origins,
+      List.not_mem_nil, false_or, List.mem_append, false_implies, implies_true, and_true]
+    intro o m
+    rcases m with h | h
+    · exact read ht o h
+    · rcases h with h | h
+      · exact edge hy o (by simpa only [List.mem_append,Terminator.origins] using h)
+      · exact edge hn o (by simpa only [List.mem_append,Terminator.origins] using h)
 
 private theorem segmentOrigins_prepend {slice : Slice} {mOrigin : Origin}
     {mInst : MemoryInst (EarlyLowering slice)}
@@ -390,27 +360,8 @@ private theorem lowerInsts_origins {slice : Slice}
     (∀ o, o ∈ mBody.map LocatedOp.origin ∨ o ∈ mEnding.origins → o ∈ segmentOrigins seg) := by
   induction mBody generalizing env nextReg nextBlock seg with
   | nil =>
-    simp only [lowerInsts, bind, Except.bind] at h
-    cases ht : lowerTerm mGraph plans fallbackOrigin env mEnding nextReg with
-    | error e => simp [ht] at h
-    | ok r =>
-      rcases r with ⟨sRem, sEnding, nr⟩
-      simp only [ht, pure, Except.pure, Except.ok.injEq] at h
-      subst h
-      obtain ⟨hOps, hEnd⟩ := lowerTerm_origins ht
-      constructor
-      · intro o ho
-        simp only [segmentOrigins, List.flatMap_nil, List.append_nil, List.mem_append] at ho
-        rcases ho with hBody | hEndO
-        · obtain ⟨op, hop, rfl⟩ := List.mem_map.mp hBody
-          obtain ⟨o', hfb, heq⟩ := hOps op hop
-          exact .inr (.inr (heq ▸ hfb))
-        · exact .inr (.inl (hEnd ▸ hEndO))
-      · intro o ho
-        rcases ho with hNil | hEndO
-        · cases hNil
-        · simp only [segmentOrigins, List.flatMap_nil, List.append_nil, List.mem_append]
-          exact .inr (hEnd.symm ▸ hEndO)
+    have result := lowerTerm_origins h
+    simpa only [List.map_nil,List.not_mem_nil,false_or] using result
   | cons hd mPost ih =>
     rcases hd with ⟨mOrigin, mInst⟩
     simp only [lowerInsts] at h
