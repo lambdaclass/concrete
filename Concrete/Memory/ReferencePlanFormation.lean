@@ -22,42 +22,17 @@ private theorem fromSlots_typed {slots regs} (types : regs.map Sigma.fst = slots
     obtain ⟨_,reg,_,_,get⟩ := envFromSlots_some types h
     exact valid ⟨_,reg⟩ (List.mem_of_getElem? get)
 
-private theorem bindParams_typed {env : EarlySSAEnv slice} (he : f.env env)
-    (ps : List (Sigma (MemoryPlace EarlyTy))) (vs : List (Sigma (SSAValue EarlyTy)))
-    (valid : ∀ v ∈ vs, f.valid v.1) :
-    f.env (SSAEnv.bindParams env ps (vs.map fun v => ⟨v.1,.value v.2⟩)) := by
-  induction ps generalizing vs with
-  | nil => exact he
-  | cons p ps ih =>
-    cases vs with
-    | nil => exact he
-    | cons v vs =>
-      obtain ⟨t,⟨pl,cls⟩⟩ := p
-      have tail := ih vs (fun v h => valid v (.tail _ h))
-      cases cls with
-      | virtual => exact f.env_set tail (valid v (.head _)) rfl
-      | materialized => exact tail
-
 theorem makePlan_formed {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
     {fn ls g} (hf : (fn,ls,g) ∈ m.functions) {b} (hb : b ∈ g.blocks.toList) (first : Nat) :
     let f := functionFrame m fn ls
     (∀ p ∈ (makePlan g b first).1.params, f.valid p.1) ∧ f.env (makePlan g b first).1.env := by
   let f := functionFrame m fn ls
   change (∀ p ∈ (makePlan g b first).1.params, f.valid p.1) ∧ f.env (makePlan g b first).1.env
-  unfold makePlan
-  split
-  · have valid (t) (h : t ∈ b.params.map Sigma.fst) : f.valid t := by
-      obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
-      exact (functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_left _ hp))).1
-    have regs := fresh_typed (first := first) f valid
-    have empty : f.env SSAEnv.empty := by
-      constructor <;> intro _ _ _ impossible <;> cases impossible
-    exact ⟨regs,bindParams_typed f empty _ _ regs⟩
-  · have valid (t) (h : t ∈ (incomingSlots g b).map Prod.snd) : f.valid t := by
-      obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
-      exact (incomingSlot_valid wf hf hb hp).2
-    have regs := fresh_typed (first := first) f valid
-    exact ⟨regs,fromSlots_typed f (allocFreshParams_types _ first) regs⟩
+  have valid (t) (h : t ∈ (incomingSlots g b).map Prod.snd) : f.valid t := by
+    obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
+    exact (incomingSlot_valid wf hf hb hp).2
+  have regs := fresh_typed (first := first) f valid
+  exact ⟨regs,fromSlots_typed f (allocFreshParams_types _ first) regs⟩
 
 theorem makePlan_envFormed {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
     {fn ls g} (hf : (fn,ls,g) ∈ m.functions) {b} (hb : b ∈ g.blocks.toList) (first : Nat) :

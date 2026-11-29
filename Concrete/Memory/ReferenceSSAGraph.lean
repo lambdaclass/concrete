@@ -1,3 +1,4 @@
+import Concrete.Memory.ReferenceRegisters
 import Concrete.Memory.ReferenceSSAOrigins
 import Concrete.Memory.ReferenceSSATrace
 import Concrete.Memory.ReferenceBindings
@@ -235,19 +236,24 @@ private theorem lowerBlocks_targets {slice : Slice} {cs g plans o} {src : List (
 theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     (wf : memory.HandoffWF (language := sliceLanguage slice))
     {fn mLocals mGraph} (hf : (fn,mLocals,mGraph) ∈ memory.functions)
-    {classes globalFallback nReg0 nBlk0 blocks nr nb}
+    {classes globalFallback blocks nr nb entry pro}
+    (found : mGraph.blocks.find? (·.id == mGraph.entry) = some entry)
     (hb : lowerBlocks classes mGraph (computeBlockPlans mGraph).1
       ((mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback))
-      mGraph.blocks.toList nReg0 nBlk0 = .ok (blocks,nr,nb)) :
-    SSAGraph.LowersFrom mGraph (⟨mGraph.entry, blocks.toArray⟩ : EarlySSAGraph slice) := by
+      mGraph.blocks.toList (computeBlockPlans mGraph).2
+      (mGraph.blocks.toList.foldl (fun n b => max n (b.id.id + 1)) 0) = .ok (blocks,nr,nb))
+    (pr : lowerPrologue entry ((mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)) nr nb = .ok pro) :
+    SSAGraph.LowersFrom mGraph (⟨pro.id, (pro :: blocks).toArray⟩ : EarlySSAGraph slice) := by
   have cfg := ((wf.tablesWF.2.2.2.2.2.2 _ _ _ hf).2.1)
   have hNd := cfg.1
   let plans := (computeBlockPlans mGraph).1
-  let sGraph : EarlySSAGraph slice := ⟨mGraph.entry, blocks.toArray⟩
+  let sGraph : EarlySSAGraph slice := ⟨pro.id, (pro :: blocks).toArray⟩
   have hHeads : ∀ mBlock ∈ mGraph.blocks.toList, ∃ plan sBlock,
       lookupPlan plans mBlock.id = some plan ∧
-      sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params :=
-    lowerBlocks_has_heads hb
+      sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params := by
+    intro m hm
+    obtain ⟨pl,s,hit,mem,i,ps⟩ := lowerBlocks_has_heads hb m hm
+    exact ⟨pl,s,hit,List.mem_cons_of_mem _ mem,i,ps⟩
   let envAt : BlockId → EarlySSAEnv slice :=
     fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty
   -- Inductively build the finite `emittedTable` and verify every block and every `addWithOverflow`.
@@ -264,17 +270,6 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
           (List.map Prod.fst table = mBlocks.map Block.id) ∧
           (∀ mBlock ∈ mBlocks,
             ∃ sBlock ∈ sBlks, sBlock.id = mBlock.id ∧
-              (mBlock.id = mGraph.entry →
-                mBlock.params.map Sigma.fst = sBlock.params.map Sigma.fst ∧
-                envAt mBlock.id = SSAEnv.bindParams SSAEnv.empty mBlock.params
-                  (sBlock.params.map fun p => ⟨p.1, .value p.2⟩) ∧
-                ∃ entryStores restBody,
-                  ParamStores mBlock.params (sBlock.params.map fun p => ⟨p.1, .value p.2⟩) entryStores ∧
-                  sBlock.body = entryStores ++ restBody ∧
-                  SSAGraph.InstsLowerTrace mGraph sGraph id envAt sBlock (envAt mBlock.id)
-                    mBlock.body mBlock.ending restBody (((AList.lookup table mBlock.id).getD (fun _ => [])) .overflow)
-                          (((AList.lookup table mBlock.id).getD (fun _ => [])) .plain)) ∧
-              (mBlock.id ≠ mGraph.entry →
                 (∃ slot : Nat → Nat,
                   (∀ i j, i < mBlock.params.length → j < mBlock.params.length → slot i = slot j → i = j) ∧
                   ∀ i ty (mParam : MemoryPlace EarlyTy ty),
@@ -287,7 +282,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
                     ∃ p ∈ mBlock.params, p.2.storage = .virtual ∧ p.2.logical.root = root) ∧
                 SSAGraph.InstsLowerTrace mGraph sGraph id envAt sBlock (envAt mBlock.id)
                   mBlock.body mBlock.ending sBlock.body (((AList.lookup table mBlock.id).getD (fun _ => [])) .overflow)
-                          (((AList.lookup table mBlock.id).getD (fun _ => [])) .plain))) ∧
+                          (((AList.lookup table mBlock.id).getD (fun _ => [])) .plain)) ∧
           (∀ k sBlock, sBlock ∈ sBlks → ∀ sOp ∈ sBlock.body, recorded k sOp.instruction →
             ∃ mBlock ∈ mBlocks, (sBlock, sOp) ∈ ((AList.lookup table mBlock.id).getD (fun _ => [])) k) := by
     intro mBlocks
@@ -306,64 +301,26 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
       | none => simp [hp] at hLB
       | some plan =>
         simp only [hp] at hLB
-        have hStep : ∃ (entryStores : List (LocatedOp (SSAInst (EarlyLowering slice))))
-            (seg : LoweredSegment slice) (restBlks : List (EarlySSABlock slice)),
-            (mBlock.id = mGraph.entry →
-              ParamStores mBlock.params (plan.params.map fun p => ⟨p.1, .value p.2⟩) entryStores) ∧
-            (mBlock.id ≠ mGraph.entry → entryStores = []) ∧
-            (∀ op ∈ entryStores, Auxiliary op.instruction) ∧
-            lowerInsts classes mGraph plans
-              (blockFallbackOrigin ((mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)) mBlock)
-              plan.env mBlock.body mBlock.ending nReg nBlk = .ok seg ∧
-            lowerBlocks classes mGraph plans
-              ((mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback))
-              rest seg.nextReg seg.nextBlock = .ok (restBlks, nrF, nbF) ∧
-            sBlks = ⟨mBlock.id, plan.params, entryStores ++ seg.body, seg.ending,
-              mBlock.boundaryOrigins ++ seg.boundaryOrigins⟩ :: (seg.extraBlocks ++ restBlks) := by
-          by_cases hE : mBlock.id = mGraph.entry
-          · simp only [hE, beq_self_eq_true, ↓reduceIte] at hLB
-            split at hLB
-            · cases hLB
-            · rename_i _ entryStores hES
-              obtain ⟨hPS, hNA⟩ := lowerParamStores_sound hES
-              split at hLB
-              · cases hLB
-              · rename_i _ seg hSeg
-                split at hLB
-                · cases hLB
-                · rename_i _ restRes hRest
-                  rcases restRes with ⟨restBlks, nrF', nbF'⟩
-                  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hLB
-                  rcases hLB with ⟨rfl, rfl, rfl⟩
-                  exact ⟨entryStores, seg, restBlks, fun _ => hPS, fun hNe => absurd hE hNe, hNA, hSeg, hRest, by rw [hE]⟩
-          · have hBeq : (mBlock.id == mGraph.entry) = false := beq_false_of_ne hE
-            simp only [hBeq, Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at hLB
-            split at hLB
-            · cases hLB
-            · rename_i _ seg hSeg
-              split at hLB
-              · cases hLB
-              · rename_i _ restRes hRest
-                rcases restRes with ⟨restBlks, nrF', nbF'⟩
-                simp only [Except.ok.injEq, Prod.mk.injEq] at hLB
-                rcases hLB with ⟨rfl, rfl, rfl⟩
-                exact ⟨[], seg, restBlks, fun hEq => absurd hEq hE, fun _ => rfl,
-                  fun _ hm => (List.not_mem_nil hm).elim, hSeg, hRest, rfl⟩
-        obtain ⟨entryStores, seg, restBlks, hPSEntry, hESNonEntry, hESNoAdd, hSeg, hRest, rfl⟩ := hStep
+        split at hLB <;> try contradiction
+        rename_i seg hSeg
+        split at hLB <;> try contradiction
+        rename_i res hRest
+        obtain ⟨restBlks,nEnd,bEnd⟩ := res
+        cases Except.ok.inj hLB
         let headBlock : EarlySSABlock slice :=
-          ⟨mBlock.id, plan.params, entryStores ++ seg.body, seg.ending,
+          ⟨mBlock.id, plan.params, seg.body, seg.ending,
             mBlock.boundaryOrigins ++ seg.boundaryOrigins⟩
         have hExtraIn : ∀ eb ∈ seg.extraBlocks, eb ∈ sGraph.blocks.toList :=
           fun eb heb => hSBlksIn eb (List.mem_cons_of_mem _ (List.mem_append_left _ heb))
         have hRestIn : ∀ sb ∈ restBlks, sb ∈ sGraph.blocks.toList :=
           fun sb hsb => hSBlksIn sb (List.mem_cons_of_mem _ (List.mem_append_right _ hsb))
         obtain ⟨restTable, hRestKeys, hRestLowers, hRestAcc⟩ :=
-          ih seg.nextReg seg.nextBlock restBlks nrF nbF hSubNd.2
+          ih seg.nextReg seg.nextBlock restBlks nEnd bEnd hSubNd.2
             (fun b hb => hSubIn b (List.mem_cons_of_mem _ hb)) hRestIn hRest
         have hHeadLowers : SSAGraph.InstsLowerTrace mGraph sGraph id envAt headBlock plan.env
             mBlock.body mBlock.ending seg.body (segmentAddOps .overflow headBlock seg) (segmentAddOps .plain headBlock seg) :=
           lowerInsts_lowers rfl hNd hHeads hSeg
-            (sBlock := headBlock) (preOps := entryStores) rfl rfl hExtraIn
+            (sBlock := headBlock) (preOps := []) rfl rfl hExtraIn
         obtain ⟨first, hLook2⟩ := lookupPlan_buildBlockPlansAux (g := mGraph) hNd hMIn 0
         change lookupPlan plans mBlock.id = _ at hLook2
         rw [hp] at hLook2
@@ -372,77 +329,62 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
         refine ⟨table, by simp [table, hRestKeys], ?_, ?_⟩
         · intro mb hmb
           rcases List.mem_cons.mp hmb with rfl | hMbRest
-          · refine ⟨headBlock, List.mem_cons_self, rfl, ?_, ?_⟩
-            · intro hEq
-              have hParTy : plan.params.map Sigma.fst = mb.params.map Sigma.fst := by
-                simp [planEq, makePlan, hEq, allocFreshParams_types]
-              have hEnvEq : plan.env = SSAEnv.bindParams SSAEnv.empty mb.params
-                  (plan.params.map fun p => ⟨p.1,.value p.2⟩) := by simp [planEq,makePlan,hEq]
-              refine ⟨hParTy.symm, by simp [envAt, hp, hEnvEq, headBlock], entryStores, seg.body,
-                hPSEntry hEq, rfl, ?_⟩
-              simpa [table, AList.lookup, envAt, hp] using hHeadLowers
-            · intro hNe
-              let extraVirts := (MemoryGraph.incomingBindings mGraph (sliceLanguage slice).operands.isCopy mb.id).filter
-                fun f => !((virtualParamsOf mb.params).any (·.1 == f.1))
-              have slots : plan.virtSlots = incomingSlots mGraph mb := by simp [planEq,makePlan,hNe,incomingSlots]
-              have hSlotsEq : plan.virtSlots = virtualParamsOf mb.params ++ extraVirts := slots
-              have hSlotsNd := slots ▸ incomingSlots_keys wf hf hMIn
-              have hParTy : plan.params.map Sigma.fst = plan.virtSlots.map Prod.snd := by
-                simp [planEq, makePlan, hNe, allocFreshParams_types]
-              have hEnvEq : plan.env = envFromSlots plan.virtSlots plan.params := by simp [planEq,makePlan,hNe]
-              have hNoPred (none : ∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mb.id) :
-                  extraVirts = [] := by
-                letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
-                have empty := (wf.2.2.2.1 _ hf).start_empty (orphan_start cfg.2.1 hMIn none)
-                change MemoryGraph.incomingBindings mGraph _ mb.id = [] at empty
-                unfold extraVirts
-                rw [empty]
-                rfl
-              obtain ⟨slot, hSlotInj, hSlotGet⟩ :=
-                virtualParamSlot_exists mb.params (wf.2.2.1 _ hf _ hMIn) extraVirts
-              refine ⟨⟨slot, hSlotInj, fun i ty mParam hGet hVirt => ?_⟩, ?_, ?_⟩
-              · obtain ⟨hPath, hSlotAt⟩ := hSlotGet i ty mParam hGet hVirt
-                rw [← hSlotsEq] at hSlotAt
-                obtain ⟨v, hParGet, hEnvGet⟩ := envFromSlots_getElem hSlotsNd hParTy hSlotAt
-                refine ⟨hPath, v, hParGet, ?_⟩
-                dsimp only [envAt]
-                rw [hp]
-                dsimp only
-                rw [hEnvEq]
-                exact hEnvGet
-              · intro hNone root val hEnvVal
-                simp only [envAt, hp, hEnvEq] at hEnvVal
-                rcases val with ⟨vty, sRead⟩
-                obtain ⟨idx, v, _, hSlGet, _⟩ := envFromSlots_some hParTy hEnvVal
-                rw [hSlotsEq, hNoPred hNone, List.append_nil] at hSlGet
-                have hMemVP := List.mem_of_getElem? hSlGet
+          · let extraVirts := (MemoryGraph.incomingBindings mGraph (sliceLanguage slice).operands.isCopy mb.id).filter
+              fun f => !((virtualParamsOf mb.params).any (·.1 == f.1))
+            have slots : plan.virtSlots = incomingSlots mGraph mb := by simp [planEq,makePlan]
+            have hSlotsEq : plan.virtSlots = virtualParamsOf mb.params ++ extraVirts := slots
+            have hSlotsNd := slots ▸ incomingSlots_keys wf hf hMIn
+            have hParTy : plan.params.map Sigma.fst = plan.virtSlots.map Prod.snd := by
+              simp [planEq, makePlan, allocFreshParams_types]
+            have hEnvEq : plan.env = envFromSlots plan.virtSlots plan.params := by simp [planEq,makePlan]
+            have hNoPred (none : ∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mb.id) :
+                extraVirts = [] := by
+              letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
+              have empty := (wf.2.2.2.1 _ hf).start_empty (orphan_start cfg.2.1 hMIn none)
+              change MemoryGraph.incomingBindings mGraph _ mb.id = [] at empty
+              unfold extraVirts
+              rw [empty]
+              rfl
+            obtain ⟨slot, hSlotInj, hSlotGet⟩ :=
+              virtualParamSlot_exists mb.params (wf.2.2.1 _ hf _ hMIn) extraVirts
+            refine ⟨headBlock,List.mem_cons_self,rfl,⟨slot, hSlotInj, fun i ty mParam hGet hVirt => ?_⟩, ?_, ?_⟩
+            · obtain ⟨hPath, hSlotAt⟩ := hSlotGet i ty mParam hGet hVirt
+              rw [← hSlotsEq] at hSlotAt
+              obtain ⟨v, hParGet, hEnvGet⟩ := envFromSlots_getElem hSlotsNd hParTy hSlotAt
+              refine ⟨hPath, v, hParGet, ?_⟩
+              dsimp only [envAt]
+              rw [hp]
+              dsimp only
+              rw [hEnvEq]
+              exact hEnvGet
+            · intro hNone root val hEnvVal
+              simp only [envAt, hp, hEnvEq] at hEnvVal
+              rcases val with ⟨vty, sRead⟩
+              obtain ⟨idx, v, _, hSlGet, _⟩ := envFromSlots_some hParTy hEnvVal
+              rw [hSlotsEq, hNoPred hNone, List.append_nil] at hSlGet
+              have hMemVP := List.mem_of_getElem? hSlGet
 
-                obtain ⟨⟨pty, p⟩, hPMem, hCond⟩ := List.mem_filterMap.mp hMemVP
-                cases hst : p.storage with
-                | virtual =>
-                  simp only [hst, Option.some.injEq, Prod.mk.injEq] at hCond
-                  exact ⟨⟨pty, p⟩, hPMem, hst, hCond.1⟩
-                | materialized => simp [hst] at hCond
-              · have hESNil := hESNonEntry hNe
-                have hBodyEq : headBlock.body = seg.body := by simp [headBlock, hESNil]
-                rw [hBodyEq]
-                simpa [table, AList.lookup, envAt, hp] using hHeadLowers
-          · obtain ⟨sb, hsbMem, hsbId, hsbE, hsbNE⟩ := hRestLowers mb hMbRest
+              obtain ⟨⟨pty, p⟩, hPMem, hCond⟩ := List.mem_filterMap.mp hMemVP
+              cases hst : p.storage with
+              | virtual =>
+                simp only [hst, Option.some.injEq, Prod.mk.injEq] at hCond
+                exact ⟨⟨pty, p⟩, hPMem, hst, hCond.1⟩
+              | materialized => simp [hst] at hCond
+            · simpa [table,AList.lookup,envAt,hp] using hHeadLowers
+          · obtain ⟨sb, hsbMem, hsbId, grounded⟩ := hRestLowers mb hMbRest
             have hMbNe : mBlock.id ≠ mb.id := by
               intro heq
               exact hSubNd.1 (heq ▸ List.mem_map.mpr ⟨mb, hMbRest, rfl⟩)
             have hTblEq : AList.lookup table mb.id = AList.lookup restTable mb.id := by
               simp [table, AList.lookup, hMbNe]
-            refine ⟨sb, List.mem_cons_of_mem _ (List.mem_append_right _ hsbMem), hsbId, ?_, ?_⟩
-            · rw [hTblEq]; exact hsbE
-            · rw [hTblEq]; exact hsbNE
+            refine ⟨sb,List.mem_cons_of_mem _ (List.mem_append_right _ hsbMem),hsbId,?_⟩
+            rw [hTblEq]
+            exact grounded
         · intro k sb hsb sOp hsOp occurs
           rcases List.mem_cons.mp hsb with rfl | hSbTail
           · refine ⟨mBlock, .head _, ?_⟩
             simp only [table, AList.lookup, ↓reduceIte, Option.getD_some, segmentAddOps]
-            rcases List.mem_append.mp hsOp with hES | hSB
-            · exact False.elim (Bool.noConfusion ((recorded_aux_false k (hESNoAdd sOp hES)).symm.trans occurs))
-            · exact List.mem_append_left _ (member_recorded k headBlock hSB occurs)
+            exact List.mem_append_left _ (member_recorded k headBlock hsOp occurs)
           · rcases List.mem_append.mp hSbTail with hEx | hR
             · refine ⟨mBlock, .head _, ?_⟩
               simp only [table, AList.lookup, ↓reduceIte, Option.getD_some, segmentAddOps]
@@ -451,24 +393,67 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
               have ne : mBlock.id ≠ mb.id := fun eq => hSubNd.1 (eq ▸ List.mem_map.mpr ⟨mb,hmb,rfl⟩)
               exact ⟨mb,.tail _ hmb,by simpa [table,AList.lookup,ne] using hm⟩
   obtain ⟨table,_,byBlock,cover⟩ :=
-    hBlksLowers mGraph.blocks.toList nReg0 nBlk0 blocks nr nb hNd (fun _ h => h) (fun _ h => by simpa [sGraph] using h) hb
+    hBlksLowers mGraph.blocks.toList _ _ blocks nr nb hNd (fun _ h => h) (fun _ h => List.mem_cons_of_mem _ h) hb
+  have hm := Array.mem_def.mp (Array.mem_of_find?_eq_some found)
+  have entryMatches := Array.find?_some found
+  have eid : entry.id = mGraph.entry := eq_of_beq entryMatches
+  obtain ⟨_,pars,stores,jump,_⟩ := lowerPrologue_result pr
+  obtain ⟨pst,aux⟩ := lowerParamStores_sound stores
+  have countCover k sb (hs : sb ∈ sGraph.blocks.toList) op (ho : op ∈ sb.body) (r : recorded k op.instruction) :
+      ∃ m ∈ mGraph.blocks.toList, (sb,op) ∈ ((AList.lookup table m.id).getD (fun _ => [])) k := by
+    rcases List.mem_cons.mp hs with rfl | hs
+    · exact Bool.noConfusion ((recorded_aux_false k (aux op ho)).symm.trans r)
+    · exact cover k sb hs op ho r
   refine ⟨id,envAt,fun b => ((AList.lookup table b).getD (fun _ => [])) .overflow,
-    fun b => ((AList.lookup table b).getD (fun _ => [])) .plain,rfl,?_,?_,?_,?_⟩
+    fun b => ((AList.lookup table b).getD (fun _ => [])) .plain,?_,?_,?_,?_,?_⟩
+  · have types : pro.params.map Sigma.fst = entry.params.map Sigma.fst := pars ▸ allocFreshParams_types _ _
+    obtain ⟨plan,head,hit,mem,i,ps⟩ := hHeads entry hm
+    obtain ⟨first,hplan⟩ := lookupPlan_buildBlockPlansAux (g := mGraph) hNd hm 0
+    change lookupPlan plans entry.id = _ at hplan
+    cases Option.some.inj (hit.symm.trans hplan)
+    have slots := entrySlots (wf.2.2.2.1 _ hf) hm eid
+    have nd := incomingSlots_keys wf hf hm
+    rw [slots] at nd
+    have argsTy : (paramReads (slice := slice) pro.params).map Sigma.fst = entry.params.map Sigma.fst := by
+      simpa [paramReads,List.map_map,Function.comp_def] using types
+    obtain ⟨outTypes,send⟩ := forwardedParams_slots _ _ nd argsTy
+    refine ⟨entry,hm,eid,pro,.head _,rfl,(prologueScope hNd hb pr).2,types,pst,head,mem,i.trans eid,?_,?_⟩
+    · simpa [id_eq,← eid, forwardedParams, paramReads] using jump
+    · rw [← eid]
+      refine ⟨i,?_,?_⟩
+      · rw [ps]
+        simpa [makePlan,slots,allocFreshParams_types,forwardedParams,paramReads] using outTypes
+      · intro root ty rd has
+        simp only [envAt,hit,makePlan,slots] at has
+        obtain ⟨idx,v,rfl,slot,param⟩ := envFromSlots_some (allocFreshParams_types _ _) has
+        obtain ⟨arg,atArg,hitArg⟩ := send idx root ty slot
+        refine ⟨idx,v,arg,rfl,?_,?_,hitArg⟩
+        · simpa only [ps,makePlan,slots] using param
+        · simpa [forwardedParams,paramReads] using atArg
   · intro b h
-    obtain ⟨sb,hm,eq,h1,h2⟩ := byBlock b h
-    exact ⟨sb,by simpa [sGraph] using hm,eq,h1,h2⟩
+    obtain ⟨sb,hm,eq,ok⟩ := byBlock b h
+    exact ⟨sb,List.mem_cons_of_mem _ hm,eq,ok⟩
   · intro sb hs op ho
     cases eq : op.instruction with
-    | addWithOverflow => exact cover .overflow sb (by simpa using hs) op ho (by simp [recorded,eq])
+    | addWithOverflow => exact countCover .overflow sb hs op ho (by simp [recorded,eq])
     | _ => trivial
   · intro sb hs op ho p
-    apply cover .plain sb (by simpa using hs) op ho
+    apply countCover .plain sb hs op ho
     cases eq : op.instruction with
     | op => simpa [eq,recorded,SSAInst.IsPlainAdd] using p
     | _ => rw [eq] at p; exact False.elim p
   · apply List.perm_iff_count.mpr
-    intro id
-    simpa only [List.count_append,List.toList_toArray,id_eq,targets] using lowerBlocks_targets hb id
+    intro k
+    have counts := lowerBlocks_targets hb k
+    have one : targets pro.ending = [mGraph.entry] := by rw [jump]; exact congrArg List.singleton eid
+    change ((pro.id :: mGraph.blocks.toList.map Block.id) ++
+      ((pro :: blocks).flatMap fun b => targets b.ending)).count k =
+      ((mGraph.entry :: (pro :: blocks).map Block.id) ++
+        (mGraph.blocks.toList.flatMap fun b => targets b.ending)).count k
+    simp only [List.count_append,List.flatMap_cons,List.map_cons,one,List.singleton_append,List.count_cons]
+    have balance (a b c d x y : Nat) (eq : a + b = c + d) :
+        (a + x) + (b + y) = ((c + x) + y) + d := by omega
+    exact balance _ _ _ _ _ _ counts
 
 private theorem body_empty_of_origins_empty {P I T : Type} (g : CFG P (LocatedOp I) T)
     (terms : T → List Origin) (empty : g.origins terms = []) {b} (hb : b ∈ g.blocks.toList) :
@@ -484,9 +469,10 @@ theorem lowerFunction_correspondence {slice : Slice} {profile : Profile}
     (ok : lowerFunction m.storage fallback (fn,ls,mg) = .ok (fn',ls',sg)) :
     sg.LowersFrom mg ∨ (¬ mg.HasResidualAdd ∧ ∀ b ∈ sg.blocks.toList, b.body = []) := by
   simp only [lowerFunction, bind, Except.bind, pure, Except.pure] at ok
+  split at ok <;> try contradiction
+  rename_i entry found
   split at ok
   next h =>
-    split at ok <;> try contradiction
     injection ok with eq
     cases eq
     have empty := List.isEmpty_iff.mp (Bool.and_eq_true_iff.mp h).2
@@ -498,8 +484,9 @@ theorem lowerFunction_correspondence {slice : Slice} {profile : Profile}
     split at ok <;> try contradiction
     rename_i out hb
     rcases out with ⟨blocks, nr, nb⟩
-    injection ok with eq
-    cases eq
-    exact .inl (regularGraph_lowersFrom wf member hb)
+    split at ok <;> try contradiction
+    rename_i pro pr
+    cases Except.ok.inj ok
+    exact .inl (regularGraph_lowersFrom wf member found hb pr)
 
 end Concrete.Memory.ReferenceSSA

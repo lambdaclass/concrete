@@ -1,7 +1,7 @@
 import Concrete.Memory.Execution
 import Concrete.Memory.Lowering
 import Concrete.Memory.ReferenceSSA
-import ConcreteChecks.StageInterfaces.DetChain
+import ConcreteChecks.StageInterfaces.EmptyJump
 
 /-! Both programs return 42 on the taken arm. The other arm would load a
 materialized slot whose lifetime has never begun. In the second program a
@@ -61,8 +61,9 @@ def referenceProgram (withAdd : Bool) : EarlySSA slice0 profile :=
      ⟨⟨5⟩,[],[],.trap .overflow origin,[]⟩, ⟨⟨6⟩,[⟨u8,⟨6⟩⟩],[],retByte 42,[]⟩]
     else [⟨⟨1⟩,[],[],retByte 42,[]⟩]
   let other : EarlySSABlock slice0 := ⟨⟨2⟩,[⟨u8,⟨0⟩⟩],[],retByte 0,[]⟩
+  let pro : EarlySSABlock slice0 := ⟨⟨if withAdd then 7 else 5⟩,[],[],jump 0,[]⟩
   candidate (sourceProgram withAdd) [(base.entry,[(mat.logical.root,u8)],
-    ⟨⟨0⟩,([first,yesBlock,noBlock] ++ success ++ [other]).toArray⟩)]
+    ⟨pro.id,([pro,first,yesBlock,noBlock] ++ success ++ [other]).toArray⟩)]
 
 private theorem admitted (b : Bool) : (sourceProgram b).HandoffWF (language := L) := by
   letI := L.typeDecidableEq
@@ -80,6 +81,7 @@ private abbrev M := EarlyMem slice0 profile
 private def initial : S := ⟨⟨base.entry,⟨0⟩,0,[],[],[],[],[],[],[]⟩,Mem.Memory.empty,[],[],{},0,false⟩
 private def opened (s : S) (r : PlaceId) : S := {s with live := r :: s.live}
 private def enter (s : S) (id : Nat) : S := {s with block := ⟨id⟩, instruction := 0}
+private def callEntry (b : Bool) := enter initial (if b then 7 else 5)
 private def setReg (s : S) (r : PlaceId) (v : EarlyValue) : S :=
   {s with initialized := r :: s.initialized, virtualValues := (r,v) :: s.virtualValues}
 private def reg (s : S) (r : Nat) (v : EarlyValue) := setReg (opened s ⟨r⟩) ⟨r⟩ v
@@ -262,7 +264,12 @@ local macro "placeRegisters" : tactic => `(tactic|
    · exact trivial))
 
 private theorem targetPrefix (b : Bool) :
-    DetChain (target.step (referenceProgram b)) initial tTaken := by
+    DetChain (target.step (referenceProgram b)) (callEntry b) tTaken := by
+  have pro : target.step (referenceProgram b) (callEntry b) initial ∧
+      ∀ q, target.step (referenceProgram b) (callEntry b) q → q = initial := by
+    apply emptyJump (s := callEntry b) (id := ⟨0⟩)
+      (src := fetched b (callEntry b)) (dst := fetched b initial)
+    all_goals cases b <;> first | with_unfolding_all rfl | with_unfolding_all exact fun _ h => nomatch h
   have first : Exact (fun next ex => (view b).StepOutcome (language := L) initial next ex true) tBranch := by
     cases b with
     | false => with_unfolding_all
@@ -301,7 +308,7 @@ private theorem targetPrefix (b : Bool) :
     (by cases b <;> with_unfolding_all rfl)
   have thirdTick := exactHosted (b := b) jump rfl rfl (by cases b <;> with_unfolding_all exact fun _ h => nomatch h)
     (by cases b <;> with_unfolding_all rfl)
-  exact .cons firstTick.1 firstTick.2 (.cons secondTick.1 secondTick.2 (.cons thirdTick.1 thirdTick.2 (.nil _)))
+  exact .cons pro.1 pro.2 (.cons firstTick.1 firstTick.2 (.cons secondTick.1 secondTick.2 (.cons thirdTick.1 thirdTick.2 (.nil _))))
 
 private theorem targetSuffix : DetChain (target.step (referenceProgram true)) tTaken tReturn := by
   have checkedStep : Exact (fun next ex => (view true).StepOutcome (language := L) tTaken next ex true) tGuard := by
@@ -332,15 +339,15 @@ private theorem control (b : Bool) : ReferenceRefines b := by
   let q := if b then tReturn else tTaken
   have hp := sourceTrace b
   have result : source.result (sourceProgram b) p obs := by cases b <;> with_unfolding_all rfl
-  have chain : DetChain (target.step (referenceProgram b)) initial q := by
+  have chain : DetChain (target.step (referenceProgram b)) (callEntry b) q := by
     cases b with
     | false => exact targetPrefix false
     | true => exact (targetPrefix true).append targetSuffix
   have finish : target.result (referenceProgram b) q obs := by cases b <;> with_unfolding_all rfl
   have only : ∀ o, target.result (referenceProgram b) q o ↔ o = obs :=
     fun _ => ⟨fun hr => (Option.some.inj (finish.symm.trans hr)).symm,fun eq => eq ▸ finish⟩
-  have start : ∀ s, target.initial (referenceProgram b) s → s = initial := by cases b <;> with_unfolding_all exact fun _ h => h
-  refine ⟨admitted b,constructed b,⟨p,hp,result⟩,⟨q,⟨initial,?_,chain.toSteps⟩,finish⟩,
+  have start : ∀ s, target.initial (referenceProgram b) s → s = callEntry b := by cases b <;> with_unfolding_all exact fun _ h => h
+  refine ⟨admitted b,constructed b,⟨p,hp,result⟩,⟨q,⟨callEntry b,?_,chain.toSteps⟩,finish⟩,
     chain.safe start finish,DetChain.refines hp result start chain only ?_⟩
   · cases b <;> with_unfolding_all rfl
   · cases b <;> with_unfolding_all rfl
@@ -383,6 +390,31 @@ theorem repeated_root_captured_once :
     let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
     let plan := edgePlan (edgeInputs (computeBlockPlans memory).1 ⟨⟨1⟩,[arg,arg]⟩) env 10
     plan.arguments = [⟨u8,.value ⟨9⟩⟩] ∧ plan.params = [⟨u8,⟨10⟩⟩] := ⟨rfl,rfl⟩
+
+/-- A predecessor value in scope at both ends still needs a transfer slot. -/
+theorem uncaptured_read_rejected :
+    let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
+    let b : EarlySSABlock slice0 := ⟨⟨1⟩,[],[],retByte 42,[]⟩
+    ¬ EdgeTransfersEnv env ⟨b.id,[]⟩ b env := by
+  intro env b transfer
+  obtain ⟨i,v,rd,_,slot,_⟩ := transfer.2.2 sum.logical.root u8 (.value ⟨9⟩) (by rfl)
+  change ([] : List (Sigma (SSAValue EarlyTy)))[i]? = _ at slot
+  simp at slot
+
+/-- Two roots may name the same predecessor read. One incoming slot cannot bind both roots locally. -/
+theorem aliased_capture_rejected :
+    let bind (v : SSAValue EarlyTy u8) : EarlySSAEnv slice0 :=
+      (SSAEnv.empty.set ⟨2⟩ ⟨u8,.value v⟩).set ⟨3⟩ ⟨u8,.value v⟩
+    let b : EarlySSABlock slice0 := ⟨⟨1⟩,[⟨u8,⟨10⟩⟩],[],retByte 42,[]⟩
+    ¬ EdgeCaptures (bind ⟨9⟩) (bind ⟨10⟩) (bind ⟨10⟩) ⟨⟨1⟩,[]⟩ ⟨b.id,[⟨u8,.value ⟨9⟩⟩]⟩ b := by
+  intro bind b h
+  obtain ⟨captured,_,args,all,_⟩ := h
+  have len : captured.length = 1 := by simpa using congrArg List.length args
+  obtain ⟨item,rfl⟩ := List.length_eq_one_iff.mp len
+  have left := all ⟨2⟩ (by decide)
+  have right := all ⟨3⟩ (by decide)
+  have eq := (List.mem_singleton.mp left).trans (List.mem_singleton.mp right).symm
+  exact (by decide : (⟨2⟩ : PlaceId) ≠ ⟨3⟩) eq
 
 end SplitBlockChecks
 

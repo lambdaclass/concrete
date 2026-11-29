@@ -182,7 +182,7 @@ def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
 structure BlockPlan (slice : Slice) where
   blockId : BlockId
   params : List (Sigma (SSAValue EarlyTy))
-  /-- For non-entry blocks, the exact `(root, ty)` slot list parallel to `params`. -/
+  /-- The exact `(root, ty)` slot list parallel to `params`. -/
   virtSlots : List (PlaceId × EarlyTy)
   env : EarlySSAEnv slice
   /-- Cached live-in roots, before the destination parameters are installed. -/
@@ -206,7 +206,8 @@ def envFromSlots {slice : Slice} :
 private def mergeIncomingSlots (params live : List (PlaceId × EarlyTy)) : List (PlaceId × EarlyTy) :=
   params ++ live.filter fun fact => !(params.any (·.1 == fact.1))
 
-def incomingSlots {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice) :
+/-- Inline the slot projection so planning shares the live-in analysis with the root list. -/
+@[inline] def incomingSlots {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice) :
     List (PlaceId × EarlyTy) :=
   let params := virtualParamsOf b.params
   let incoming := MemoryGraph.incomingBindings graph (sliceLanguage slice).operands.isCopy b.id
@@ -215,15 +216,9 @@ def incomingSlots {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlo
 def makePlan {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice)
     (nextReg : Nat) : BlockPlan slice × Nat :=
   let incoming := graph.incomingBindings (sliceLanguage slice).operands.isCopy b.id
-  if b.id = graph.entry then
-    let (params, nr) := allocFreshParams (b.params.map Sigma.fst) nextReg
-    let env := SSAEnv.bindParams SSAEnv.empty b.params (params.map fun p => ⟨p.1, .value p.2⟩)
-    (⟨b.id, params, [], env, incoming.map Prod.fst⟩, nr)
-  else
-    let explicit := virtualParamsOf b.params
-    let slots := mergeIncomingSlots explicit incoming
-    let (params, nr) := allocFreshParams (slots.map Prod.snd) nextReg
-    (⟨b.id, params, slots, envFromSlots slots params, incoming.map Prod.fst⟩, nr)
+  let slots := incomingSlots graph b
+  let (params, nr) := allocFreshParams (slots.map Prod.snd) nextReg
+  (⟨b.id, params, slots, envFromSlots slots params, incoming.map Prod.fst⟩, nr)
 
 def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
     List (EarlyMemBlock slice) → Nat → List (BlockPlan slice) × Nat
@@ -375,15 +370,8 @@ def lowerEdge {slice : Slice} (mGraph : EarlyMemGraph slice) (plans : List (Bloc
     | throw (.invalidInput invalidMemoryRule)
   let (opLoads, sArgReads, nextReg₁) ← lowerOperands fallbackOrigin env mEdge.arguments nextReg
   let stores ← lowerParamStores fallbackOrigin false mTarget.params sArgReads
-  let sEdgeArgs ←
-    if mEdge.target == mGraph.entry then
-      if sArgReads.map Sigma.fst == targetPlan.params.map Sigma.fst then
-        pure sArgReads
-      else
-        throw (.invalidInput invalidMemoryRule)
-    else
-      let envAfter := SSAEnv.bindParams env mTarget.params sArgReads
-      gatherSlotArgs envAfter targetPlan.virtSlots
+  let envAfter := SSAEnv.bindParams env mTarget.params sArgReads
+  let sEdgeArgs ← gatherSlotArgs envAfter targetPlan.virtSlots
   return (opLoads ++ stores, ⟨mEdge.target, sEdgeArgs⟩, nextReg₁)
 
 /-- Output of lowering a Memory block tail `(mBody, mEnding)` starting in the current SSA block.
@@ -701,15 +689,10 @@ def lowerBlocks {slice : Slice} (classes : AList PlaceId StorageClass)
     let some plan := lookupPlan plans mBlock.id
       | throw (.invalidInput invalidMemoryRule)
     let fallback := blockFallbackOrigin globalFallback mBlock
-    let entryStores ←
-      if mBlock.id == mGraph.entry then
-        lowerParamStores fallback true mBlock.params
-          (plan.params.map fun p => ⟨p.1, .value p.2⟩)
-      else pure []
     let seg ← lowerInsts classes mGraph plans fallback plan.env
       mBlock.body mBlock.ending nextReg nextBlock
     let headBlock : EarlySSABlock slice :=
-      ⟨mBlock.id, plan.params, entryStores ++ seg.body, seg.ending,
+      ⟨mBlock.id, plan.params, seg.body, seg.ending,
         mBlock.boundaryOrigins ++ seg.boundaryOrigins⟩
     let (restBlocks, nrFinal, nbFinal) ←
       lowerBlocks classes mGraph plans globalFallback rest seg.nextReg seg.nextBlock
@@ -809,6 +792,33 @@ def originlessGraph {slice : Slice} (graph : EarlyMemGraph slice)
 def physicalLocals (storage : AList FnId (AList PlaceId StorageClass)) (fn : FnId) (ls : LocalTypes EarlyTy) :=
   ls.filter fun p => AList.lookup ((AList.lookup storage fn).getD []) p.1 == some .materialized
 
+def paramReads {slice : Slice} (ps : List (Sigma (SSAValue EarlyTy))) : List (TypedRead slice) :=
+  ps.map fun p => ⟨p.1,.value p.2⟩
+
+def forwardedParams {slice : Slice} (ps : List (Sigma (MemoryPlace EarlyTy))) (args : List (TypedRead slice)) :=
+  (ps.zip args).filterMap fun (p,a) => if p.2.storage == .virtual then some a else none
+
+/-- Reserve the call parameters after all head and instruction registers. Only
+virtual parameter values cross the jump. The materialized arguments are consumed
+by the prologue stores. -/
+def lowerPrologue {slice : Slice} (entry : EarlyMemBlock slice) (fallback : Option Origin)
+    (nr nb : Nat) : Except StageFailure (EarlySSABlock slice) := do
+  let params := (allocFreshParams (entry.params.map Sigma.fst) nr).1
+  let args := paramReads (slice := slice) params
+  let stores ← lowerParamStores (blockFallbackOrigin fallback entry) true entry.params args
+  let outgoing := forwardedParams entry.params args
+  return ⟨⟨nb⟩, params, stores, .jump ⟨entry.id, outgoing⟩, []⟩
+
+theorem lowerPrologue_result {slice : Slice} {entry : EarlyMemBlock slice} {fb nr nb pro}
+    (ok : lowerPrologue entry fb nr nb = .ok pro) :
+    pro.id = ⟨nb⟩ ∧ pro.params = (allocFreshParams (entry.params.map Sigma.fst) nr).1 ∧
+    lowerParamStores (blockFallbackOrigin fb entry) true entry.params (paramReads pro.params) = .ok pro.body ∧
+    pro.ending = .jump ⟨entry.id,forwardedParams entry.params (paramReads pro.params)⟩ ∧ pro.boundaryOrigins = [] := by
+  simp only [lowerPrologue,bind,Except.bind,pure,Except.pure] at ok
+  split at ok <;> try contradiction
+  cases Except.ok.inj ok
+  exact ⟨rfl,rfl,by assumption,rfl,rfl⟩
+
 /-- Lower one function `(fn, mLocals, mGraph)` into `(fn, materializedLocals, sGraph)`. -/
 def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))
     (globalFallback : Option Origin)
@@ -817,16 +827,17 @@ def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageCl
   let (fn, mLocals, mGraph) := entry
   let classes := (AList.lookup storage fn).getD []
   let matLocals := physicalLocals storage fn mLocals
+  let some entry := mGraph.blocks.find? (·.id == mGraph.entry)
+    | throw (.invalidInput invalidMemoryRule)
   if globalFallback.isNone && (mGraph.origins Terminator.origins).isEmpty then
-    match mGraph.blocks.find? (·.id == mGraph.entry) with
-    | some entry => return (fn, matLocals, originlessGraph mGraph mLocals entry)
-    | none => throw (.invalidInput invalidMemoryRule)
+    return (fn, matLocals, originlessGraph mGraph mLocals entry)
   else
     let plans := computeBlockPlans mGraph
     let nextBlock0 := mGraph.blocks.toList.foldl (fun acc b => max acc (b.id.id + 1)) 0
     let fnFallback := (mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)
-    let (blocks, _, _) ← lowerBlocks classes mGraph plans.1 fnFallback mGraph.blocks.toList plans.2 nextBlock0
-    return (fn, matLocals, ⟨mGraph.entry, blocks.toArray⟩)
+    let (blocks, nr, nb) ← lowerBlocks classes mGraph plans.1 fnFallback mGraph.blocks.toList plans.2 nextBlock0
+    let prologue ← lowerPrologue entry fnFallback nr nb
+    return (fn, matLocals, ⟨prologue.id, (prologue :: blocks).toArray⟩)
 
 /-- Lower an entire Memory function table into an SSA function table. -/
 def lowerFunctions {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))

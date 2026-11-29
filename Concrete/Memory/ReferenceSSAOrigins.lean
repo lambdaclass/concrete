@@ -234,14 +234,9 @@ private theorem lowerEdge_origins {slice : Slice} {mGraph : EarlyMemGraph slice}
         | ok stores =>
           simp only [hSt] at h
           have hSplit : ops = opLoads ++ stores := by
-            split at h
-            · split at h
-              · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-                exact h.1.symm
-              · cases h
-            · cases hG : gatherSlotArgs (SSAEnv.bindParams env mTarget.params sArgReads) targetPlan.virtSlots with
-              | error e => simp [hG] at h
-              | ok sEdgeArgs =>
+            cases hG : gatherSlotArgs (SSAEnv.bindParams env mTarget.params sArgReads) targetPlan.virtSlots with
+            | error e => simp [hG] at h
+            | ok sEdgeArgs =>
                 simp only [hG, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
                 exact h.1.symm
           subst hSplit
@@ -836,25 +831,6 @@ private theorem lowerBlocks_origins {slice : Slice}
     | none => simp [hp] at h
     | some plan =>
       simp only [hp] at h
-      have hEntryRes : ∃ entryStores,
-          (∀ op ∈ entryStores, ∃ o, blockFallbackOrigin globalFallback mBlock = some o ∧ op.origin = o) ∧
-          (do
-            let seg ← lowerInsts classes mGraph plans (blockFallbackOrigin globalFallback mBlock)
-              plan.env mBlock.body mBlock.ending nextReg nextBlock
-            let headBlock : EarlySSABlock slice :=
-              ⟨mBlock.id, plan.params, entryStores ++ seg.body, seg.ending,
-                mBlock.boundaryOrigins ++ seg.boundaryOrigins⟩
-            let (restBlocks, nrFinal, nbFinal) ←
-              lowerBlocks classes mGraph plans globalFallback rest seg.nextReg seg.nextBlock
-            return (headBlock :: (seg.extraBlocks ++ restBlocks), nrFinal, nbFinal)) = .ok (sBlocks, nr, nb) := by
-        split at h
-        · split at h
-          · cases h
-          · rename_i entryStores he
-            exact ⟨entryStores, lowerParamStores_origins he, h⟩
-        · exact ⟨[], fun _ hm => (List.not_mem_nil hm).elim, h⟩
-      obtain ⟨entryStores, hEntryOrig, h⟩ := hEntryRes
-      simp only [bind, Except.bind] at h
       cases hSeg : lowerInsts classes mGraph plans (blockFallbackOrigin globalFallback mBlock)
           plan.env mBlock.body mBlock.ending nextReg nextBlock with
       | error e => simp [hSeg] at h
@@ -878,26 +854,19 @@ private theorem lowerBlocks_origins {slice : Slice}
             · exact blockFallbackOrigin_mem hFb
           constructor
           · intro o ho
-            rw [List.flatMap_cons, List.flatMap_append, List.map_append] at ho
+            rw [List.flatMap_cons, List.flatMap_append] at ho
             rw [List.flatMap_cons, List.mem_append]
-            have hIn : o ∈ entryStores.map LocatedOp.origin ∨ o ∈ mBlock.boundaryOrigins ∨
-                o ∈ segmentOrigins seg ∨
+            have hIn : o ∈ mBlock.boundaryOrigins ∨ o ∈ segmentOrigins seg ∨
                 o ∈ restBlocks.flatMap (fun b => b.body.map LocatedOp.origin ++ b.boundaryOrigins ++ b.ending.origins) := by
               simp only [List.mem_append] at ho
-              rcases ho with ((((hES | hSB) | (hMBO | hSBO)) | hSEnd) | (hEx | hR))
-              · exact .inl hES
-              · exact .inr (.inr (.inl (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hSB)))))
-              · exact .inr (.inl hMBO)
-              · exact .inr (.inr (.inl (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hSBO)))))
-              · exact .inr (.inr (.inl (List.mem_append_left _ (List.mem_append_right _ hSEnd))))
-              · exact .inr (.inr (.inl (List.mem_append_right _ hEx)))
-              · exact .inr (.inr (.inr hR))
-            rcases hIn with hES | hMBO | hSegO | hR
-            · obtain ⟨op', hop', rfl⟩ := List.mem_map.mp hES
-              obtain ⟨o', hFb, hOp⟩ := hEntryOrig op' hop'
-              rcases blockFallbackOrigin_mem (hOp ▸ hFb) with hMB | hGF
-              · exact .inl (.inl hMB)
-              · exact .inr hGF
+              rcases ho with (((hSB | (hMBO | hSBO)) | hSEnd) | (hEx | hR))
+              · exact .inr (.inl (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hSB))))
+              · exact .inl hMBO
+              · exact .inr (.inl (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hSBO))))
+              · exact .inr (.inl (List.mem_append_left _ (List.mem_append_right _ hSEnd)))
+              · exact .inr (.inl (List.mem_append_right _ hEx))
+              · exact .inr (.inr hR)
+            rcases hIn with hMBO | hSegO | hR
             · exact .inl (.inl (List.mem_append_left _ (List.mem_append_right _ hMBO)))
             · rcases liftSeg o hSegO with hMB | hGF
               · exact .inl (.inl hMB)
@@ -906,12 +875,12 @@ private theorem lowerBlocks_origins {slice : Slice}
               · exact .inl (.inr hRM)
               · exact .inr hGF
           · intro o ho
-            simp only [List.flatMap_cons, List.flatMap_append, List.map_append, List.mem_append] at ho ⊢
+            simp only [List.flatMap_cons, List.flatMap_append, List.mem_append] at ho ⊢
             rcases ho with (((hMB | hMBO) | hME) | hRM)
             · have hS := segFwd o (.inl hMB)
               simp only [segmentOrigins, List.mem_append] at hS
               rcases hS with ((h1 | h2) | h3) | h4
-              · exact .inl (.inl (.inl (.inr h1)))
+              · exact .inl (.inl (.inl h1))
               · exact .inl (.inl (.inr (.inr h2)))
               · exact .inl (.inr h3)
               · exact .inr (.inl h4)
@@ -919,7 +888,7 @@ private theorem lowerBlocks_origins {slice : Slice}
             · have hS := segFwd o (.inr hME)
               simp only [segmentOrigins, List.mem_append] at hS
               rcases hS with ((h1 | h2) | h3) | h4
-              · exact .inl (.inl (.inl (.inr h1)))
+              · exact .inl (.inl (.inl h1))
               · exact .inl (.inl (.inr (.inr h2)))
               · exact .inl (.inr h3)
               · exact .inr (.inl h4)
@@ -949,37 +918,44 @@ private theorem lowerFunction_origins {slice : Slice}
       o ∈ mGraph.origins Terminator.origins ∨ globalFallback = some o) ∧
     (∀ o ∈ mGraph.origins Terminator.origins, o ∈ sGraph.origins Terminator.origins) := by
   simp only [lowerFunction, bind, Except.bind, pure, Except.pure] at h
+  split at h <;> try contradiction
+  rename_i entry found
   split at h
   next hNo =>
-    split at h <;> try contradiction
-    simp only [Except.ok.injEq, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl, rfl⟩
+    cases Except.ok.inj h
     have hEmpty := List.isEmpty_iff.mp (Bool.and_eq_true_iff.mp hNo).2
     rw [originlessGraph_origins, hEmpty]
     simp
   next =>
     split at h <;> try contradiction
-    rename_i out hb
-    rcases out with ⟨blocks, nr, nb⟩
-    simp only [Except.ok.injEq, Prod.mk.injEq] at h
-    rcases h with ⟨rfl, rfl, rfl⟩
-    obtain ⟨hBack, hFwd⟩ := lowerBlocks_origins hb
-    refine ⟨rfl, ?_, ?_⟩
-    · intro o ho
-      unfold CFG.origins at ho ⊢
-      rcases hBack o ho with hM | hFnFb
-      · exact .inl hM
-      · cases hHead : mGraph.origins Terminator.origins with
-        | nil =>
-          simp only [hHead, List.head?_nil, Option.orElse_none] at hFnFb
-          exact .inr hFnFb
-        | cons o0 _ =>
-          simp only [hHead, List.head?_cons, Option.orElse_some, Option.some.injEq] at hFnFb
-          subst hFnFb
-          exact .inl (by unfold CFG.origins at hHead; rw [hHead]; exact List.mem_cons_self)
-    · intro o ho
-      unfold CFG.origins at ho ⊢
-      exact hFwd o ho
+    rename_i result hb
+    obtain ⟨blocks,nr,nb⟩ := result
+    generalize fallbackEq : (mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback) = fb at h hb
+    split at h <;> try contradiction
+    rename_i pro run
+    obtain ⟨_,_,hs,hjump,hboundary⟩ := lowerPrologue_result run
+    cases Except.ok.inj h
+    obtain ⟨back,fwd⟩ := lowerBlocks_origins hb
+    have liftFallback {o} (eq : fb = some o) : o ∈ mGraph.origins Terminator.origins ∨ globalFallback = some o := by
+      rw [← fallbackEq] at eq
+      cases orig : mGraph.origins Terminator.origins with
+      | nil => exact .inr (by simpa [orig] using eq)
+      | cons loc rest =>
+        simp only [orig,List.head?_cons,Option.orElse_some,Option.some.injEq] at eq
+        exact .inl (eq ▸ List.mem_cons_self)
+    refine ⟨rfl,?_,?_⟩
+    · intro o member
+      change o ∈ (_ ++ pro.boundaryOrigins ++ pro.ending.origins) ++ _ at member
+      simp only [hboundary,hjump,Terminator.origins,List.append_nil,List.mem_append] at member
+      rcases member with h | h
+      · obtain ⟨op,mem,rfl⟩ := List.mem_map.mp h
+        obtain ⟨_,eq,rfl⟩ := lowerParamStores_origins hs op mem
+        rcases blockFallbackOrigin_mem eq with loc | global
+        · exact .inl (List.mem_flatMap.mpr ⟨entry,Array.mem_def.mp (Array.mem_of_find?_eq_some found),loc⟩)
+        · exact liftFallback global
+      · exact (back o h).elim Or.inl liftFallback
+    · intro o mem
+      exact List.mem_append_right _ (fwd o mem)
 
 private theorem lowerFunctions_origins {slice : Slice}
     {storage : AList FnId (AList PlaceId StorageClass)} {globalFallback : Option Origin}
