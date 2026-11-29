@@ -206,6 +206,13 @@ theorem lowerCore_blockParams_empty {slice : Slice} {profile : Profile}
       cases List.mem_singleton.mp hb
       rfl
 
+theorem lowerCore_virtualParamsWF {slice : Slice} {profile : Profile}
+    {input : Admitted (sliceLanguage slice)} {mir : MIR (sliceLoweringLanguage slice) profile}
+    (ran : lowerCore input = .ok mir) : (mir.promotionView (language := sliceLanguage slice)).VirtualParamsWF := by
+  apply (MIR.promotionView_virtualParamsWF_iff mir).mpr
+  intro fn hf b hb
+  simp [lowerCore_blockParams_empty ran fn hf b hb, VirtualParamDestinations]
+
 /-! ### Constructive list and `AList` helpers -/
 
 private theorem alist_lookup_mem {κ α : Type} [DecidableEq κ] {l : AList κ α} {k : κ} {v : α}

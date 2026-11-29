@@ -2345,6 +2345,16 @@ def MIR.promotionView {language : CoreLanguage} {lang : LoweringLanguage languag
       (fn, locals, Concrete.Memory.classifyGraph (classes fn locals) graph)) view.functions
     storage := List.map (fun (fn, locals, _) => (fn, classes fn locals)) view.functions}
 
+theorem MIR.promotionView_virtualParamsWF_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (mir : MIR lang profile) :
+    (mir.promotionView (language := language)).VirtualParamsWF ↔
+      ∀ fn ∈ mir.functions, ∀ b ∈ fn.2.2.blocks.toList,
+        VirtualParamDestinations (b.params.map fun p => ⟨p.1, ⟨p.2,
+          (AList.lookup (Concrete.Memory.classifyLocals (language := language) mir fn.1 fn.2.1)
+            p.2.root).getD .materialized⟩⟩) := by
+  simp only [Memory.VirtualParamsWF, MIR.promotionView, MIR.logicalView, AList.map,
+    List.forall_mem_map, Concrete.Memory.classifyGraph, Array.toList_map, List.map_map, Function.comp_apply] <;> rfl
+
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 private def entryStateFor (memory : Memory lang profile) (arity : Nat := 0) :
@@ -3607,28 +3617,34 @@ private def MemoryBlock.requirements {Ty : Type} [DecidableEq Ty] {lang : Loweri
 /-- In every component with no incoming path from another component, use one block as
 an empty starting environment. The function entry is always a start. For a disconnected
 cycle the least block id makes the choice independent of storage order. -/
-private def MemoryGraph.bindingStarts {Ty : Type} {lang : LoweringLanguage Ty}
-    (graph : MemoryGraph lang) : List BlockId :=
-  let blocks := graph.blocks.toList
-  let nodes := blocks.map Block.id
-  let edges := blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)
-  let fromEntry := reachGraph nodes edges none graph.entry
-  if nodes.all fromEntry.contains then [graph.entry] else
+def cfgBindingStarts (nodes : List BlockId) (edges : List (BlockId × BlockId))
+    (entry : BlockId) : List BlockId :=
+  let fromEntry := reachGraph nodes edges none entry
+  if nodes.all fromEntry.contains then [entry] else
   let reach := nodes.map fun id => (id, reachGraph nodes edges none id)
   let successors := fun id => (AList.lookup reach id).getD []
-  nodes.filter fun id => id == graph.entry ||
+  nodes.filter fun id => id == entry ||
     (!fromEntry.contains id && reach.all fun (other, seen) =>
       !seen.contains id || ((successors id).contains other && decide (id.id ≤ other.id)))
 
-private def MemoryGraph.readFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
-    (graph : MemoryGraph lang) (isCopy : Ty → Bool) : List (PlaceId × Ty) :=
-  let events := graph.blocks.toList.flatMap fun b =>
-    b.body.flatMap (fun op => op.instruction.bindingEvents isCopy) ++
+def MemoryGraph.bindingStarts {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) : List BlockId :=
+  let blocks := graph.blocks.toList
+  cfgBindingStarts (blocks.map Block.id)
+    (blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)) graph.entry
+
+private def MemoryBlock.observedEvents {Ty : Type} {lang : LoweringLanguage Ty}
+    (b : MemoryBlock lang) (isCopy : Ty → Bool) : List (BindingEvent Ty) :=
+  b.body.flatMap (fun op => op.instruction.bindingEvents isCopy) ++
     (match b.ending with
      | .ret arg => arg.toList.flatMap (fun p => p.2.bindingEvents)
      | .branch test _ _ => test.bindingEvents
      | _ => []) ++
     b.ending.successors.flatMap (fun e => e.arguments.flatMap (fun p => p.2.bindingEvents))
+
+private def MemoryGraph.readFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) : List (PlaceId × Ty) :=
+  let events := graph.blocks.toList.flatMap fun b => MemoryBlock.observedEvents b isCopy
   (events.filterMap fun
     | .read root ty => some (root, ty)
     | _ => none).eraseDups
@@ -3655,6 +3671,116 @@ theorem MemoryGraph.checkDefinitelyBound_iff {Ty : Type} [DecidableEq Ty] {lang 
     graph.checkDefinitelyBound isCopy = true ↔ graph.DefinitelyBound isCopy := by
   simp only [checkDefinitelyBound, DefinitelyBound, List.all_eq_true, Bool.not_eq_true',
     List.contains_eq_mem, decide_eq_false_iff_not, bindingClosure_iff]
+
+/-- Redirect control-flow edges without changing any operand of a terminator. -/
+def Terminator.redirect {A C : Type} (f : BlockId → BlockId) : Terminator A C → Terminator A C
+  | .jump e => .jump {e with target := f e.target}
+  | .branch t l r => .branch t {l with target := f l.target} {r with target := f r.target}
+  | .ret r => .ret r
+  | .trap k o => .trap k o
+  | .invalid => .invalid
+
+private def BindingRequirement.rename (f : BlockId → BlockId) : BindingRequirement → BindingRequirement
+  | .need b => .need (f b)
+  | .forbid b => .forbid (f b)
+  | .implies b p => .implies (f b) (f p)
+  | .impossible => .impossible
+
+private theorem scanBindings_rename {Ty : Type} [DecidableEq Ty] (f : BlockId → BlockId)
+    (id root ty) (es : List (BindingEvent Ty)) (state) :
+    scanBindings (f id) root ty es state =
+      let (out, needs) := scanBindings id root ty es state
+      (out, needs.map (BindingRequirement.rename f)) := by
+  induction es generalizing state with
+  | nil => rfl
+  | cons e es ih =>
+    cases e with
+    | write | forget => simp only [scanBindings, ih]
+    | read place t =>
+      simp only [scanBindings, ih]
+      generalize scanBindings id root ty es state = result
+      rcases result with ⟨out, reqs⟩
+      split <;> cases state <;> simp [BindingSource.demand, BindingRequirement.rename]
+
+private theorem transfer_rename (f : BlockId → BlockId) (b e) (s : BindingSource) :
+    s.transfer (f b) (f e) = (s.transfer b e).map (BindingRequirement.rename f) := by
+  cases s <;> rfl
+
+/-- A block projection transports binding whenever the heads have the same parameter
+writes, their bodies induce the same ordered events, and their control edges project.
+Lifetime placement may insert instructions whose binding-event list is empty. -/
+structure MemoryGraph.BindingProjection {Ty : Type} {lang : LoweringLanguage Ty}
+    (isCopy : Ty → Bool) (f : BlockId → BlockId) (src dst : MemoryGraph lang) : Prop where
+  starts : ∀ id ∈ dst.bindingStarts, f id ∈ src.bindingStarts
+  blocks : ∀ b ∈ dst.blocks.toList, ∃ a ∈ src.blocks.toList,
+    a.id = f b.id ∧ a.params = b.params ∧
+    a.body.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+      b.body.flatMap (fun op => op.instruction.bindingEvents isCopy) ∧
+    a.ending = b.ending.redirect f
+
+private theorem block_requirements_rename {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    {a b : MemoryBlock lang} {f : BlockId → BlockId} {isCopy : Ty → Bool}
+    (id : a.id = f b.id) (params : a.params = b.params)
+    (body : a.body.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+      b.body.flatMap (fun op => op.instruction.bindingEvents isCopy))
+    (term : a.ending = b.ending.redirect f) (root ty) :
+    MemoryBlock.requirements isCopy a root ty =
+      (MemoryBlock.requirements isCopy b root ty).map (BindingRequirement.rename f) := by
+  unfold MemoryBlock.requirements
+  simp only [id, params, body, term, scanBindings_rename]
+  generalize scanBindings b.id root ty (b.params.reverse.flatMap _ ++ b.body.flatMap _) .inherited = res
+  obtain ⟨out, needs⟩ := res
+  cases b.ending <;> simp only [Terminator.redirect, transfer_rename, List.map_append]
+  all_goals rfl
+
+private theorem block_observed_eq {Ty : Type} {lang : LoweringLanguage Ty}
+    {a b : MemoryBlock lang} {f : BlockId → BlockId} {isCopy : Ty → Bool}
+    (body : a.body.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+      b.body.flatMap (fun op => op.instruction.bindingEvents isCopy))
+    (term : a.ending = b.ending.redirect f) :
+    MemoryBlock.observedEvents a isCopy = MemoryBlock.observedEvents b isCopy := by
+  simp only [MemoryBlock.observedEvents, body, term]
+  cases b.ending <;> rfl
+
+private def BindingRequirement.ids : BindingRequirement → List BlockId
+  | .need b | .forbid b => [b]
+  | .implies b p => [b,p]
+  | .impossible => []
+
+theorem MemoryGraph.BindingProjection.definitelyBound {Ty : Type} [DecidableEq Ty]
+    {lang : LoweringLanguage Ty} {src dst : MemoryGraph lang} {f : BlockId → BlockId} {isCopy}
+    (cover : BindingProjection isCopy f src dst) (bound : src.DefinitelyBound isCopy) :
+    dst.DefinitelyBound isCopy := by
+  intro fact observed
+  have sourceRead : fact ∈ src.readFacts isCopy := by
+    unfold readFacts at observed ⊢
+    obtain ⟨ev, events, selected⟩ := List.mem_filterMap.mp (List.mem_eraseDups.mp observed)
+    obtain ⟨b, hb, member⟩ := List.mem_flatMap.mp events
+    obtain ⟨a, ha, _, _, body, ending⟩ := cover.blocks b hb
+    exact List.mem_eraseDups.mpr (List.mem_filterMap.mpr ⟨ev,
+      List.mem_flatMap.mpr ⟨a, ha, block_observed_eq body ending ▸ member⟩, selected⟩)
+  obtain ⟨incoming, good⟩ := bound fact sourceRead
+  let reqs := dst.bindingRequirements isCopy dst.bindingStarts fact.1 fact.2
+  let pulled := (reqs.flatMap BindingRequirement.ids).filter (fun b => incoming.contains (f b))
+  refine ⟨pulled, fun req hr => ?_⟩
+  have transport : req.rename f ∈ src.bindingRequirements isCopy src.bindingStarts fact.1 fact.2 := by
+    rcases List.mem_append.mp hr with start | blk
+    · obtain ⟨id, hs, rfl⟩ := List.mem_map.mp start
+      exact List.mem_append_left _ (List.mem_map_of_mem (f := BindingRequirement.forbid) (cover.starts id hs))
+    · obtain ⟨b, hb, r⟩ := List.mem_flatMap.mp blk
+      obtain ⟨a, ha, id, params, body, ending⟩ := cover.blocks b hb
+      apply List.mem_append_right _ (List.mem_flatMap.mpr ⟨a, ha, ?_⟩)
+      rw [block_requirements_rename id params body ending]
+      exact List.mem_map_of_mem r
+  have holds := good _ transport
+  have member {b} (used : b ∈ req.ids) : b ∈ pulled ↔ f b ∈ incoming := by
+    simp only [pulled, List.mem_filter, List.contains_iff_mem, List.mem_flatMap]
+    exact and_iff_right ⟨req, hr, used⟩
+  cases req with
+  | need id => exact (member (.head _)).mpr holds
+  | forbid id => exact fun h => holds ((member (.head _)).mp h)
+  | implies id pred => exact fun h => (member (.tail _ (.head _))).mpr (holds ((member (.head _)).mp h))
+  | impossible => exact holds
 
 /-- Definite binding is checked independently in each function, including its dead code. -/
 def Memory.DefinitelyBound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
