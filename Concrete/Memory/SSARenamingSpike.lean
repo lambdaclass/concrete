@@ -518,15 +518,15 @@ into a state where `Memory.canEnd` and `Memory.Ends` misbehave:
    (uninitialized) `Copy` virtual register. -/
 section OwnIdsBoundedWitnesses
 
-private def witnessProject : SourcePathSpan.Project :=
+def witnessProject : SourcePathSpan.Project :=
   SourcePathSpan.Project.load #[] (by simp [SourcePath.Project.Reference.Admitted])
 
-private def witnessProfile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
-private def witnessFn : FnId := ⟨⟨⟨⟨"spike"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"main"⟩], by decide⟩, ⟨"main"⟩⟩
-private def witnessLinDecl : DeclId := ⟨witnessFn.module, ⟨"Token"⟩⟩
-private abbrev witnessLinTy : EarlyTy := .nominal witnessLinDecl
-private abbrev witnessU8Ty : EarlyTy := .scalar (.int .u8)
-private abbrev witnessLowering : LoweringLanguage EarlyTy := sliceLoweringLanguage slice0
+def witnessProfile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
+def witnessFn : FnId := ⟨⟨⟨⟨"spike"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"main"⟩], by decide⟩, ⟨"main"⟩⟩
+def witnessLinDecl : DeclId := ⟨witnessFn.module, ⟨"Token"⟩⟩
+abbrev witnessLinTy : EarlyTy := .nominal witnessLinDecl
+abbrev witnessU8Ty : EarlyTy := .scalar (.int .u8)
+abbrev witnessLowering : LoweringLanguage EarlyTy := sliceLoweringLanguage slice0
 
 private def bogusMovedOwn : Own.State := {
   slots := [⟨⟨0⟩, 0, ⟨.unit, false, false⟩, .moved⟩]
@@ -1640,7 +1640,7 @@ theorem initializedAt_of_no_moved {state : MemoryRegisters language profile}
   · subst hEq; exact absurd he (hNoMoved moved)
   · simp [hEq]
 
-private theorem initializedAt_false_of_not_mem {state : MemoryRegisters language profile}
+theorem initializedAt_false_of_not_mem {state : MemoryRegisters language profile}
     {root : PlaceId} {path : List FieldId} (hNot : root ∉ state.initialized) :
     Memory.initializedAt state root path = false := by
   unfold Memory.initializedAt
@@ -2205,8 +2205,9 @@ theorem virtual_loadValue_eq {memory : Memory lang profile}
     (hCls : memory.classAt state.frame r = some .virtual)
     (hTy : memory.rootType state.frame r = some ty)
     (hLive : r ∈ state.live) (hInit : r ∈ state.initialized)
-    (hNoMoved : ∀ path, (r, path) ∉ state.movedFields) :
-    memory.loadValue state (ty := ty) ⟨⟨r, []⟩, .virtual⟩ =
+    (hNoMoved : ∀ path, (r, path) ∉ state.movedFields)
+    (ceiling : Nat := profile.memoryTarget.addressCeiling) :
+    memory.loadValue state (ty := ty) ⟨⟨r, []⟩, .virtual⟩ ceiling =
       AList.lookup state.virtualValues r := by
   letI := language.typeDecidableEq
   have hValid : memory.validPlace state (ty := ty) ⟨⟨r, []⟩, .virtual⟩ = true := by
@@ -3555,11 +3556,12 @@ theorem mem_write_virtual_only {mem : Memory lang profile}
     (hOwnB : Own.OwnIdsBounded q.ownership)
     (hXWritePerm : x ∈ q.initialized →
       language.operands.isCopy ty = true ∧
-      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) :
+      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
+    (ceiling : Nat := profile.memoryTarget.addressCeiling) :
     let stored : MemoryRegisters language profile := { q with
       initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
       virtualValues := (x, val) :: AList.erase q.virtualValues x }
-    mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored := by
+    mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ceiling := by
   letI := language.typeDecidableEq
   dsimp only
   let stored : MemoryRegisters language profile := { q with
@@ -3568,7 +3570,7 @@ theorem mem_write_virtual_only {mem : Memory lang profile}
   have hValidX : mem.validPlace q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ = true := by
     unfold Memory.validPlace
     exact decide_eq_true ⟨hXCls, by simp [hXTy, bind, Option.bind]⟩
-  have hMayInit : mem.mayInitialize q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ = true := by
+  have hMayInit : mem.mayInitialize q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ ceiling = true := by
     unfold Memory.mayInitialize
     dsimp only
     cases hInit : q.initialized.contains x with
@@ -3576,7 +3578,7 @@ theorem mem_write_virtual_only {mem : Memory lang profile}
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
         initializedAt_of_no_moved (List.contains_iff_mem.mp hInit) hNoMovedX]
     | false => rfl
-  have hDiscFalse : ∀ allowCopy, mem.discardRemainder q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ allowCopy = false := by
+  have hDiscFalse : ∀ allowCopy, mem.discardRemainder q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ allowCopy ceiling = false := by
     intro allowCopy
     unfold Memory.discardRemainder
     have hEmpty : (q.movedFields.filterMap fun (owner, moved) =>
@@ -3590,7 +3592,7 @@ theorem mem_write_virtual_only {mem : Memory lang profile}
     change (!((q.movedFields.filterMap fun (owner, moved) =>
         if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none).isEmpty) && _) = false
     rw [hEmpty]; rfl
-  have hAuth : ∃ owners, mem.authorizeWrite q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ = some owners := by
+  have hAuth : ∃ owners, mem.authorizeWrite q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ ceiling = some owners := by
     unfold Memory.authorizeWrite Memory.writeOwnerView
     rw [hDiscFalse true, hDiscFalse false]
     simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false]
@@ -3614,7 +3616,7 @@ theorem mem_write_virtual_only {mem : Memory lang profile}
       simp only [Bool.not_false, ↓reduceIte]
       exact unaddressed_own_reinitialize_some hNoAddrX hOwnB (Or.inl rfl)
   obtain ⟨owners, hAuthEq⟩ := hAuth
-  have hWriteVal : mem.writeValue q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val = some stored := by
+  have hWriteVal : mem.writeValue q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val ceiling = some stored := by
     unfold Memory.writeValue
     dsimp only
     rw [List.contains_iff_mem.mpr hXLive, hMayInit]
@@ -3641,9 +3643,9 @@ theorem mem_write_virtual_only {mem : Memory lang profile}
     split
     · rename_i hc; exact List.contains_iff_mem.mp hc
     · exact List.mem_cons_self
-  have hStores : mem.StoresValue stored (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val := by
+  have hStores : mem.StoresValue stored (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val ceiling := by
     refine ⟨?_, fun h => by cases h⟩
-    rw [virtual_loadValue_eq (state := stored) hXCls hXTy hXLive hStoredInitX hNoMovedX]
+    rw [virtual_loadValue_eq (state := stored) hXCls hXTy hXLive hStoredInitX hNoMovedX ceiling]
     exact alist_lookup_cons_eq
   refine ⟨⟨hValidX, ?_⟩, (fun h => by cases h), hWriteVal, hStores⟩
   intro hInitAt

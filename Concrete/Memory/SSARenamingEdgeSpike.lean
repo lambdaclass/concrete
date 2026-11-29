@@ -1,0 +1,883 @@
+import Concrete.Memory.SSARenamingSpike
+
+/-!
+# IR1 proof spike, item 3: one CFG edge with block parameters and a materialized `transfer`
+
+Unsealed. Builds on `Concrete.Memory.SSARenamingSpike` (the `StateRel` invariant).
+
+The lowering of a source edge `jump T(args)` whose target parameters mix materialized and
+virtual roots is the *capture split*:
+
+1. the source arguments are read in source order into fresh capture registers (the `R`
+   relation keeps them as `pending`, exactly as for loads);
+2. a synthetic `transfer` writes the materialized target parameters from their captures;
+3. a register-only jump writes the virtual target parameters (registers) from their captures.
+
+`Memory` performs one `Transfer`: read all arguments, then write every parameter in
+parameter order (interleaving materialized and virtual writes), with one joint
+`ParamOutcome`. This file proves the step-2 correspondence: the `RegView` transfer over the
+materialized parameters (any liveness, any number, any ceiling) is matched by the `Memory`
+parameter writes over the interleaved list, and the joint exhaustion outcome corresponds.
+-/
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+section Edge
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- Transport of `StateRel` across a change that touches one materialized root `p` only:
+virtual values, frames and address tables are unchanged on both sides, the shared
+materialized fields stay equal, and `live`/`initialized` change only at `p` (in agreement). -/
+theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' n n' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
+    (hFrame : n.frame = q.frame) (hFrame' : n'.frame = q'.frame)
+    (hVV : n.virtualValues = q.virtualValues) (hVV' : n'.virtualValues = q'.virtualValues)
+    (hAddr : n.addressIds = q.addressIds) (hAddr' : n'.addressIds = q'.addressIds)
+    (hBytes : n'.bytes = n.bytes) (hZero : n'.zeroValues = n.zeroValues)
+    (hMatT : n'.materialized = n.materialized) (hNext : n'.nextAddressId = n.nextAddressId)
+    (hOwn : n'.ownership = n.ownership) (hOwnB : Own.OwnIdsBounded n.ownership)
+    (hMoved : n'.movedFields = n.movedFields)
+    (hMovedSub : ∀ e ∈ n.movedFields, e ∈ q.movedFields ∨ e.1 = p)
+    (hZeroSub : ∀ e ∈ n.zeroValues, e ∈ q.zeroValues ∨ e.1 = p)
+    (hEff : n'.effects = n.effects) (hExh : n'.resourceExhausted = n.resourceExhausted)
+    (hCallers : n'.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
+      n.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)))
+    (hLive : ∀ r, r ≠ p → (r ∈ n.live ↔ r ∈ q.live))
+    (hLive' : ∀ r, r ≠ p → (r ∈ n'.live ↔ r ∈ q'.live))
+    (hInit : ∀ r, r ≠ p → (r ∈ n.initialized ↔ r ∈ q.initialized))
+    (hInit' : ∀ r, r ≠ p → (r ∈ n'.initialized ↔ r ∈ q'.initialized))
+    (hPLive : p ∈ n'.live ↔ p ∈ n.live) (hPInit : p ∈ n'.initialized ↔ p ∈ n.initialized)
+    (hNodup : n.initialized.Nodup) (hNodup' : n'.initialized.Nodup) :
+    StateRel mem rv base rho ownerOf pending n n' := by
+  have hPNeVirt : ∀ x, mem.classAt q.frame x = some .virtual → x ≠ p := by
+    intro x hx hEq; rw [hEq, hMatP] at hx; cases hx
+  have hPNeReg : ∀ r, rv.metaView.classAt q'.frame r = some .virtual → r ≠ p := by
+    intro r hr hEq
+    have hGe := hCompat.regClassAboveBase r (hRel.frameEq ▸ hr)
+    have hLt := hCompat.memMatClassBelowBase p hMatP
+    rw [hEq] at hGe; omega
+  have hRegNe : ∀ (v : Nat) ty, rv.metaView.rootType q'.frame ⟨base + v⟩ = some ty →
+      (⟨base + v⟩ : PlaceId) ≠ p := fun v ty h =>
+    hPNeReg _ (hRel.frameEq ▸ (hCompat.regVirtual v ty (hRel.frameEq ▸ h)).1)
+  have hFr : n'.frame = n.frame := by rw [hFrame', hFrame, hRel.frameEq]
+  refine {
+    frameEq := hFr
+    bytesEq := hBytes
+    zeroValuesEq := hZero
+    materializedEq := hMatT
+    addressIdsEq := by rw [hAddr', hAddr, hRel.addressIdsEq]
+    nextAddressIdEq := hNext
+    ownershipEq := hOwn
+    movedFieldsEq := hMoved
+    effectsEq := hEff
+    exhaustedEq := hExh
+    callersAddressedEq := hCallers
+    initNodupMem := hNodup
+    initNodupReg := hNodup'
+    ownBounded := hOwnB
+    noVirtAddrMem := fun root h => by
+      rw [hAddr]; exact hRel.noVirtAddrMem root (hFrame ▸ h)
+    noVirtAddrReg := fun root h => by
+      rw [hAddr']; exact hRel.noVirtAddrReg root (hFrame' ▸ h)
+    noVirtMovedMem := fun root path hV hM => by
+      rw [hFrame] at hV
+      rcases hMovedSub _ hM with h | h
+      · exact hRel.noVirtMovedMem root path hV h
+      · exact hPNeVirt root hV h
+    noVirtMovedReg := fun root path hV hM => by
+      rw [hFrame'] at hV
+      rw [hMoved] at hM
+      rcases hMovedSub _ hM with h | h
+      · exact hRel.noVirtMovedReg root path hV (hRel.movedFieldsEq ▸ h)
+      · exact hPNeReg root hV h
+    noVirtZeroMem := fun root val hM hV => by
+      rw [hFrame] at hV
+      rcases hZeroSub _ hM with h | h
+      · exact hRel.noVirtZeroMem root val h hV
+      · exact hPNeVirt root hV h
+    noVirtZeroReg := fun root val hM hV => by
+      rw [hFrame'] at hV
+      rw [hZero] at hM
+      rcases hZeroSub _ hM with h | h
+      · exact hRel.noVirtZeroReg root val (hRel.zeroValuesEq ▸ h) hV
+      · exact hPNeReg root hV h
+    matLiveAgree := fun r hr => by
+      rw [hFrame] at hr
+      by_cases hEq : r = p
+      · subst hEq; exact hPLive
+      · rw [hLive r hEq, hLive' r hEq]; exact hRel.matLiveAgree r hr
+    matInitAgree := fun r hr => by
+      rw [hFrame] at hr
+      by_cases hEq : r = p
+      · subst hEq; exact hPInit
+      · rw [hInit r hEq, hInit' r hEq]; exact hRel.matInitAgree r hr
+    regLiveValid := fun r hr => by
+      by_cases hEq : r = p
+      · subst hEq; exact Or.inl ⟨hFrame ▸ hMatP, hPLive.mp hr⟩
+      · rcases hRel.regLiveValid r ((hLive' r hEq).mp hr) with ⟨hM, hL⟩ | ⟨hB, hV⟩
+        · exact Or.inl ⟨hFrame ▸ hM, (hLive r hEq).mpr hL⟩
+        · exact Or.inr ⟨hB, hFrame' ▸ hV⟩
+    virtAgree := fun x xTy hx hTy hxInit => by
+      rw [hFrame] at hx hTy
+      have hNe := hPNeVirt x hx
+      obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy ((hInit x hNe).mp hxInit)
+      refine ⟨sr, hRho, ?_⟩
+      cases sr with
+      | literal lit => rw [hVV]; exact hMatch
+      | value reg =>
+        obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
+        have hRN := hRegNe reg.id xTy hRTy
+        exact ⟨hFrame' ▸ hRTy, (hLive' _ hRN).mpr hRLive, (hInit' _ hRN).mpr hRInit,
+          by rw [hVV, hVV']; exact hRVal⟩
+    pendingAgree := fun e he => by
+      obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hRel.pendingAgree e he
+      have hRN := hRegNe e.2.1.id e.1 hRTy
+      exact ⟨hFrame' ▸ hRTy, (hLive' _ hRN).mpr hRLive, (hInit' _ hRN).mpr hRInit,
+        by rw [hVV']; exact hRVal⟩
+    pendingNodup := hRel.pendingNodup
+    pendingDisjointRho := hRel.pendingDisjointRho
+    linearOwned := fun w wTy hwTy hwLin hwInit => by
+      rw [hFrame'] at hwTy
+      have hRN := hRegNe w wTy hwTy
+      rcases hRel.linearOwned w wTy hwTy hwLin ((hInit' _ hRN).mp hwInit) with hP |
+          ⟨x, hOwnX, hXCls, hXTy, hXInit, hXRho⟩
+      · exact Or.inl hP
+      · exact Or.inr ⟨x, hOwnX, hFrame ▸ hXCls, hFrame ▸ hXTy,
+          (hInit x (hPNeVirt x hXCls)).mpr hXInit, hXRho⟩
+    linearRhoOwner := fun x xTy reg hXCls hXTy hXLin hXInit hXRho => by
+      rw [hFrame] at hXCls hXTy
+      exact hRel.linearRhoOwner x xTy reg hXCls hXTy hXLin
+        ((hInit x (hPNeVirt x hXCls)).mp hXInit) hXRho }
+
+/-- `Begins` of a materialized root on the `RegView` side is matched by the same `Begins`
+(same layout, same allocation) on the `Memory` side. -/
+theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
+    (hBeg : rv.metaView.Begins q' p n' ceiling) :
+    ∃ n, mem.Begins q p n ceiling ∧ StateRel mem rv base rho ownerOf pending n n' ∧
+      n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧
+      n'.block = q'.block ∧ n'.instruction = q'.instruction := by
+  obtain ⟨hNL', hCase⟩ := hBeg
+  have hNL : p ∉ q.live := fun h => hNL' ((hRel.matLiveAgree p hMatP).mpr h)
+  have hClsR : rv.metaView.classAt q'.frame p = some .materialized := by
+    rw [hRel.frameEq]; exact hCompat.matClass p hMatP
+  rcases hCase with ⟨hV, _⟩ | ⟨_, layout, hLay, hSz⟩
+  · rw [hClsR] at hV; cases hV
+  · rw [hRel.frameEq, hCompat.matLayout p hMatP] at hLay
+    have hNodup' := hRel.initNodupReg
+    rcases hSz with ⟨hZ, rfl⟩ | ⟨hPos, space, b0, block, bytes, hAlloc, rfl⟩
+    · refine ⟨{ q with live := p :: q.live }, ⟨hNL, Or.inr ⟨hMatP, layout, hLay, Or.inl ⟨hZ, rfl⟩⟩⟩,
+        ?_, rfl, rfl, rfl, rfl, rfl⟩
+      exact StateRel.mat_root_update hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
+        hRel.bytesEq hRel.zeroValuesEq hRel.materializedEq hRel.nextAddressIdEq hRel.ownershipEq
+        hRel.ownBounded hRel.movedFieldsEq (fun e h => Or.inl h) (fun e h => Or.inl h)
+        hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
+        (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
+        (by simp) (hRel.matInitAgree p hMatP) hRel.initNodupMem hNodup'
+    · rw [hRel.bytesEq] at hAlloc
+      refine ⟨{ q with live := p :: q.live, bytes := bytes, materialized :=
+          (p, ⟨⟨space, b0, some block⟩, layout.size, layout.align⟩) :: q.materialized },
+        ⟨hNL, Or.inr ⟨hMatP, layout, hLay, Or.inr ⟨hPos, space, b0, block, bytes, hAlloc, rfl⟩⟩⟩,
+        ?_, rfl, rfl, rfl, rfl, rfl⟩
+      exact StateRel.mat_root_update hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
+        rfl hRel.zeroValuesEq (by simp [hRel.materializedEq]) hRel.nextAddressIdEq hRel.ownershipEq
+        hRel.ownBounded hRel.movedFieldsEq (fun e h => Or.inl h) (fun e h => Or.inl h)
+        hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
+        (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
+        (by simp) (hRel.matInitAgree p hMatP) hRel.initNodupMem hNodup'
+
+theorem contains_agree {l l' : List PlaceId} {x : PlaceId} (h : x ∈ l' ↔ x ∈ l) :
+    l'.contains x = l.contains x := by
+  rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem]; exact h
+
+section MatAgree
+
+variable {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+
+theorem initializedAt_mat_agree (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {root : PlaceId} (path : List FieldId) (hMat : mem.classAt q.frame root = some .materialized) :
+    Memory.initializedAt q' root path = Memory.initializedAt q root path := by
+  unfold Memory.initializedAt
+  rw [contains_agree (hRel.matInitAgree root hMat), hRel.movedFieldsEq]
+
+theorem loadBacking_mat_agree (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
+    rv.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling =
+      mem.loadBacking q ⟨p, .materialized⟩ ceiling := by
+  unfold Memory.loadBacking Memory.zeroRoot Memory.loadMaterialized Memory.rangeAt
+  rw [validPlace_mat_agree hCompat hRel p hMat, contains_agree (hRel.matLiveAgree p.root hMat),
+    hRel.frameEq, hCompat.matLayout p.root hMat, hRel.zeroValuesEq, hRel.materializedEq,
+    hRel.bytesEq]
+
+theorem discardRemainder_mat_agree (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) (allowCopy : Bool) (ceiling : Nat) :
+    rv.metaView.discardRemainder q' ⟨p, .materialized⟩ allowCopy ceiling =
+      mem.discardRemainder q ⟨p, .materialized⟩ allowCopy ceiling := by
+  unfold Memory.discardRemainder
+  change (!((q'.movedFields.filterMap fun (owner, moved) =>
+      if owner == p.root && p.path.isPrefixOf moved then some (moved.drop p.path.length) else none).isEmpty) &&
+      (rv.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling).any _) =
+    (!((q.movedFields.filterMap fun (owner, moved) =>
+      if owner == p.root && p.path.isPrefixOf moved then some (moved.drop p.path.length) else none).isEmpty) &&
+      (mem.loadBacking q ⟨p, .materialized⟩ ceiling).any _)
+  rw [hRel.movedFieldsEq, loadBacking_mat_agree hCompat hRel p hMat, hCompat.declsEq]
+  -- `movedBelow` (private) reads only `movedFields`.
+  congr 1
+  congr 1
+  funext value
+  congr 1
+  all_goals first
+    | (change List.filterMap _ q'.movedFields = List.filterMap _ q.movedFields
+       rw [hRel.movedFieldsEq])
+    | (congr 1
+       change List.filterMap _ q'.movedFields = List.filterMap _ q.movedFields
+       rw [hRel.movedFieldsEq])
+
+theorem mayInitialize_mat_agree (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
+    rv.metaView.mayInitialize q' ⟨p, .materialized⟩ ceiling =
+      mem.mayInitialize q ⟨p, .materialized⟩ ceiling := by
+  unfold Memory.mayInitialize
+  dsimp only
+  rw [contains_agree (hRel.matInitAgree p.root hMat), initializedAt_mat_agree hRel p.path hMat,
+    hRel.movedFieldsEq, discardRemainder_mat_agree hCompat hRel p hMat]
+
+theorem authorizeWrite_mat_agree (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
+    rv.metaView.authorizeWrite q' ⟨p, .materialized⟩ ceiling =
+      mem.authorizeWrite q ⟨p, .materialized⟩ ceiling := by
+  unfold Memory.authorizeWrite Memory.writeOwnerView
+  dsimp only
+  rw [contains_agree (hRel.matInitAgree p.root hMat), hRel.movedFieldsEq,
+    discardRemainder_mat_agree hCompat hRel p hMat, discardRemainder_mat_agree hCompat hRel p hMat,
+    ownerView_mat_agree hCompat hRel p.root ty _ hMat]
+
+theorem zeroRoot_mat_agree (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {root : PlaceId} (hMat : mem.classAt q.frame root = some .materialized) :
+    rv.metaView.zeroRoot q'.frame root = mem.zeroRoot q.frame root := by
+  unfold Memory.zeroRoot
+  rw [hRel.frameEq, hCompat.matLayout root hMat]
+
+end MatAgree
+
+/-- `markWritten` of a materialized place on related states: shared fields stay equal and
+the invariant hypotheses of `StateRel.mat_root_update` hold. -/
+theorem markWritten_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty) (owners : Own.State) :
+    let M := Memory.markWritten q ⟨p, .materialized⟩ owners
+    let M' := Memory.markWritten q' ⟨p, .materialized⟩ owners
+    M'.ownership = M.ownership ∧ M'.movedFields = M.movedFields ∧
+      Own.OwnIdsBounded M.ownership ∧ (∀ e ∈ M.movedFields, e ∈ q.movedFields) ∧
+      p.root ∈ M.initialized ∧ p.root ∈ M'.initialized ∧
+      (∀ r, r ≠ p.root → (r ∈ M.initialized ↔ r ∈ q.initialized)) ∧
+      (∀ r, r ≠ p.root → (r ∈ M'.initialized ↔ r ∈ q'.initialized)) ∧
+      M.initialized.Nodup ∧ M'.initialized.Nodup := by
+  intro M M'
+  have hConsIf : ∀ (l : List PlaceId) (x : PlaceId), l.Nodup →
+      let l2 := if l.contains x then l else x :: l
+      x ∈ l2 ∧ (∀ r, r ≠ x → (r ∈ l2 ↔ r ∈ l)) ∧ l2.Nodup := by
+    intro l x hN
+    dsimp only
+    split
+    · rename_i hc
+      exact ⟨List.contains_iff_mem.mp hc, fun _ _ => Iff.rfl, hN⟩
+    · rename_i hc
+      refine ⟨List.mem_cons_self, fun r hr => by simp [hr], List.nodup_cons.mpr ⟨?_, hN⟩⟩
+      intro hm; exact hc (List.contains_iff_mem.mpr hm)
+  obtain ⟨h1, h2, h3⟩ := hConsIf q.initialized p.root hRel.initNodupMem
+  obtain ⟨h1', h2', h3'⟩ := hConsIf q'.initialized p.root hRel.initNodupReg
+  refine ⟨?_, ?_, ?_, ?_, h1, h1', h2, h2', h3, h3'⟩
+  · show (if p.path.isEmpty then _ else q'.ownership) = (if p.path.isEmpty then _ else q.ownership)
+    split
+    · change (match AList.lookup q'.addressIds p.root with | none => q'.ownership | some id => _) =
+        (match AList.lookup q.addressIds p.root with | none => q.ownership | some id => _)
+      rw [hRel.addressIdsEq, hRel.ownershipEq]
+    · exact hRel.ownershipEq
+  · show List.filter _ q'.movedFields = List.filter _ q.movedFields
+    rw [hRel.movedFieldsEq]
+  · show Own.OwnIdsBounded (if p.path.isEmpty then _ else q.ownership)
+    split
+    · exact commitOwner_idsBounded hRel.ownBounded
+    · exact hRel.ownBounded
+  · intro e he
+    exact (List.mem_filter.mp he).1
+
+theorem replaceLocal_mem {table t : AList PlaceId language.operands.Val} {ty : language.operands.Ty}
+    {place : Place language.operands.Ty ty} {v : language.operands.Val}
+    (h : Memory.replaceLocal (language := language) table place v = some t) :
+    ∀ e ∈ t, e.1 = place.root ∨ e ∈ table := by
+  unfold Memory.replaceLocal at h
+  simp only [bind, Option.bind, pure] at h
+  have key : ∃ stored, t = (place.root, stored) :: AList.erase table place.root := by
+    split at h
+    · exact ⟨v, (Option.some.inj h).symm⟩
+    · split at h
+      · cases h
+      · dsimp only at h
+        split at h
+        · cases h
+        · rename_i stored _
+          exact ⟨stored, (Option.some.inj h).symm⟩
+  obtain ⟨stored, rfl⟩ := key
+  intro e he
+  rcases List.mem_cons.mp he with h | h
+  · exact Or.inl (by rw [h])
+  · exact Or.inr (alist_mem_erase_of_mem h)
+
+theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
+    (hW' : rv.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling = some n') :
+    ∃ n, mem.writeValue q ⟨p, .materialized⟩ val ceiling = some n ∧
+      StateRel mem rv base rho ownerOf pending n n' ∧
+      n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
+      n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
+      (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
+  have eL := contains_agree (hRel.matLiveAgree p.root hMat)
+  have eM := mayInitialize_mat_agree hCompat hRel p hMat ceiling
+  have eA := authorizeWrite_mat_agree hCompat hRel p hMat ceiling
+  have eZ := zeroRoot_mat_agree hCompat hRel hMat
+  have eI := contains_agree (hRel.matInitAgree p.root hMat)
+  unfold Memory.writeValue at hW' ⊢
+  dsimp only at hW' ⊢
+  rw [eL, eM, eA] at hW'
+  by_cases hG : (!q.live.contains p.root || !mem.mayInitialize q ⟨p, .materialized⟩ ceiling) = true
+  · simp only [hG, ↓reduceIte] at hW'; cases hW'
+  have hG' := Bool.eq_false_iff.mpr hG
+  simp only [hG', Bool.false_eq_true, ↓reduceIte] at hW' ⊢
+  cases hA : mem.authorizeWrite q ⟨p, .materialized⟩ ceiling with
+  | none => rw [hA] at hW'; cases hW'
+  | some owners =>
+    rw [hA] at hW'
+    simp only [bind, Option.bind] at hW' ⊢
+    obtain ⟨hOwnEq, hMovEq, hOwnB, hMovSub, hPI, hPI', hIn, hIn', hNd, hNd'⟩ :=
+      markWritten_mat_agree hRel p owners
+    generalize hMdef : Memory.markWritten q ⟨p, .materialized⟩ owners = M at *
+    generalize hM'def : Memory.markWritten q' ⟨p, .materialized⟩ owners = M' at *
+    have hMF : M.frame = q.frame := by rw [← hMdef]; rfl
+    have hMF' : M'.frame = q'.frame := by rw [← hM'def]; rfl
+    have hMB : M.block = q.block := by rw [← hMdef]; rfl
+    have hMB' : M'.block = q'.block := by rw [← hM'def]; rfl
+    have hMI : M.instruction = q.instruction := by rw [← hMdef]; rfl
+    have hMI' : M'.instruction = q'.instruction := by rw [← hM'def]; rfl
+    have hML : M.live = q.live := by rw [← hMdef]; rfl
+    have hML' : M'.live = q'.live := by rw [← hM'def]; rfl
+    have hMV : M.virtualValues = q.virtualValues := by rw [← hMdef]; rfl
+    have hMV' : M'.virtualValues = q'.virtualValues := by rw [← hM'def]; rfl
+    have hMA : M.addressIds = q.addressIds := by rw [← hMdef]; rfl
+    have hMA' : M'.addressIds = q'.addressIds := by rw [← hM'def]; rfl
+    have hMZ : M'.zeroValues = M.zeroValues := by rw [← hMdef, ← hM'def]; exact hRel.zeroValuesEq
+    have hMZq : M.zeroValues = q.zeroValues := by rw [← hMdef]; rfl
+    have hMT : M'.materialized = M.materialized := by
+      rw [← hMdef, ← hM'def]; exact hRel.materializedEq
+    have hMBy : M'.bytes = M.bytes := by rw [← hMdef, ← hM'def]; exact hRel.bytesEq
+    have hMN : M'.nextAddressId = M.nextAddressId := by
+      rw [← hMdef, ← hM'def]; exact hRel.nextAddressIdEq
+    have hME : M'.effects = M.effects := by rw [← hMdef, ← hM'def]; exact hRel.effectsEq
+    have hMX : M'.resourceExhausted = M.resourceExhausted := by
+      rw [← hMdef, ← hM'def]; exact hRel.exhaustedEq
+    have hMC : M'.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
+        M.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) := by
+      rw [← hMdef, ← hM'def]; exact hRel.callersAddressedEq
+    have hRange : rv.metaView.rangeAt M' p = mem.rangeAt M p := by
+      unfold Memory.rangeAt
+      rw [hMT, hMF', hMF, hRel.frameEq, hCompat.matLayout p.root hMat]
+    rw [hMF', eZ, ← hMF, hMZ, hRange, hMBy] at hW'
+    have hPInit : p.root ∈ M'.initialized ↔ p.root ∈ M.initialized := ⟨fun _ => hPI, fun _ => hPI'⟩
+    have hMatM : mem.classAt q.frame p.root = some .materialized := hMat
+    cases hz : mem.zeroRoot M.frame p.root
+    · simp only [hz, Bool.false_eq_true, ↓reduceIte] at hW' ⊢
+      cases hRg : mem.rangeAt M p with
+      | none => simp [hRg] at hW'
+      | some range =>
+        simp only [hRg] at hW' ⊢
+        cases hRuns : Memory.byteRuns (language := language) profile.memoryTarget ty val with
+        | none => simp [hRuns] at hW'
+        | some runs =>
+          simp only [hRuns] at hW' ⊢
+          cases hSt : Memory.storeRuns profile.memoryTarget ceiling range runs M.bytes with
+          | none => simp [hSt] at hW'
+          | some bytes =>
+            simp only [hSt, pure, Option.some.injEq] at hW' ⊢
+            subst hW'
+            refine ⟨_, rfl, ?_, hMF, hMB, hMI, hML, hMB', hMI', hML', hIn⟩
+            exact StateRel.mat_root_update hCompat hRel p.root hMat hMF (by first | rfl | exact hMF') hMV hMV' hMA hMA'
+              (by first | rfl | exact hMBy) (by first | rfl | exact hMZ) hMT hMN hOwnEq hOwnB hMovEq (fun e he => Or.inl (hMovSub e he))
+              (fun e he => Or.inl (hMZq ▸ he)) hME hMX hMC
+              (fun r _ => by rw [hML]) (fun r _ => by rw [hML']) hIn hIn'
+              (by rw [hML, hML']; exact hRel.matLiveAgree p.root hMat) hPInit hNd hNd'
+    · simp only [hz, ↓reduceIte] at hW' ⊢
+      cases hRL : Memory.replaceLocal (language := language) M.zeroValues p val with
+      | none => simp [hRL] at hW'
+      | some table =>
+        simp only [hRL, pure, Option.some.injEq] at hW' ⊢
+        subst hW'
+        refine ⟨_, rfl, ?_, hMF, hMB, hMI, hML, hMB', hMI', hML', hIn⟩
+        have hTab : ∀ e ∈ table, e ∈ q.zeroValues ∨ e.1 = p.root := fun e he =>
+          (replaceLocal_mem hRL e he).elim (fun h => Or.inr h) (fun h => Or.inl (hMZq ▸ h))
+        exact StateRel.mat_root_update hCompat hRel p.root hMat hMF (by first | rfl | exact hMF') hMV hMV' hMA hMA'
+          (by first | rfl | exact hMBy) (by first | rfl | exact hMZ) hMT hMN hOwnEq hOwnB hMovEq (fun e he => Or.inl (hMovSub e he))
+          hTab hME hMX hMC
+          (fun r _ => by rw [hML]) (fun r _ => by rw [hML']) hIn hIn'
+          (by rw [hML, hML']; exact hRel.matLiveAgree p.root hMat) hPInit hNd hNd'
+
+theorem loadValue_mat_agree_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
+    rv.metaView.loadValue q' ⟨p, .materialized⟩ ceiling = mem.loadValue q ⟨p, .materialized⟩ ceiling := by
+  unfold Memory.loadValue
+  rw [initializedAt_mat_agree hRel p.path hMat, loadBacking_mat_agree hCompat hRel p hMat]
+
+theorem rangeAt_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {fn : FnId} {s s' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv fn base) (hF : s.frame = fn) (hF' : s'.frame = fn)
+    (hMatT : s'.materialized = s.materialized)
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt fn p.root = some .materialized) :
+    rv.metaView.rangeAt s' p = mem.rangeAt s p := by
+  unfold Memory.rangeAt
+  rw [hMatT, hF', hF, hCompat.matLayout p.root hMat]
+
+theorem storesValue_mat_transfer {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {n n' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv n.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending n n')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt n.frame p.root = some .materialized) {val : language.operands.Val}
+    {ceiling : Nat}
+    (hS : rv.metaView.StoresValue n' ⟨p, .materialized⟩ val ceiling) :
+    mem.StoresValue n ⟨p, .materialized⟩ val ceiling := by
+  obtain ⟨hLoad, hBack⟩ := hS
+  refine ⟨by rw [← loadValue_mat_agree_at hCompat hRel p hMat]; exact hLoad, fun hSt => ?_⟩
+  rcases hBack hSt with hZ | ⟨range, runs, hRg, hRuns, hNonempty, hAll⟩
+  · left; rw [← zeroRoot_mat_agree hCompat hRel hMat]; exact hZ
+  · right
+    refine ⟨range, runs, ?_, hRuns, hNonempty, fun off bs hm => ?_⟩
+    · rw [← rangeAt_mat_agree hCompat rfl hRel.frameEq hRel.materializedEq p hMat]; exact hRg
+    · obtain ⟨h1, h2, h3⟩ := hAll off bs hm
+      exact ⟨h1, h2, by rw [← hRel.bytesEq]; exact h3⟩
+
+/-- A materialized `Writes` on the `RegView` side is matched by the same `Writes` on the
+`Memory` side (any path, any ceiling, initialized or not). -/
+theorem writes_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
+    (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
+    (hW : rv.metaView.Writes q' ⟨p, .materialized⟩ val n' ceiling) :
+    ∃ n, mem.Writes q ⟨p, .materialized⟩ val n ceiling ∧
+      StateRel mem rv base rho ownerOf pending n n' ∧
+      n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
+      n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
+      (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
+  obtain ⟨⟨hValid, hCopy⟩, hLay, hWV, hStores⟩ := hW
+  obtain ⟨n, hWV', hRel', hF, hB, hI, hL, hB', hI', hL', hIn⟩ :=
+    writeValue_mat_simulates hCompat hRel p hMat hWV
+  refine ⟨n, ⟨⟨?_, ?_⟩, ?_, hWV', ?_⟩, hRel', hF, hB, hI, hL, hB', hI', hL', hIn⟩
+  · rw [← validPlace_mat_agree hCompat hRel p hMat]; exact hValid
+  · intro hInit
+    exact hCopy (by rw [initializedAt_mat_agree hRel p.path hMat]; exact hInit)
+  · intro hSt
+    obtain ⟨layout, hL1, hL2⟩ := hLay hSt
+    refine ⟨layout, ?_, ?_⟩
+    · rw [hRel.frameEq, hCompat.matLayout p.root hMat] at hL1; exact hL1
+    · rw [hRel.materializedEq] at hL2; exact hL2
+  · exact storesValue_mat_transfer (hF ▸ hCompat) hRel' p (hF ▸ hMat) hStores
+
+/-- Beginning a virtual source root on the `Memory` side only (the register already exists). -/
+theorem StateRel.mem_live_virtual {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    {x : PlaceId} (hXCls : mem.classAt q.frame x = some .virtual) :
+    StateRel mem rv base rho ownerOf pending { q with live := x :: q.live } q' := by
+  have hNe : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ x := by
+    intro p hp hEq; rw [hEq, hXCls] at hp; cases hp
+  exact {
+    frameEq := hRel.frameEq, bytesEq := hRel.bytesEq, zeroValuesEq := hRel.zeroValuesEq
+    materializedEq := hRel.materializedEq, addressIdsEq := hRel.addressIdsEq
+    nextAddressIdEq := hRel.nextAddressIdEq, ownershipEq := hRel.ownershipEq
+    movedFieldsEq := hRel.movedFieldsEq, effectsEq := hRel.effectsEq
+    exhaustedEq := hRel.exhaustedEq, callersAddressedEq := hRel.callersAddressedEq
+    initNodupMem := hRel.initNodupMem, initNodupReg := hRel.initNodupReg
+    ownBounded := hRel.ownBounded, noVirtAddrMem := hRel.noVirtAddrMem
+    noVirtAddrReg := hRel.noVirtAddrReg, noVirtMovedMem := hRel.noVirtMovedMem
+    noVirtMovedReg := hRel.noVirtMovedReg, noVirtZeroMem := hRel.noVirtZeroMem
+    noVirtZeroReg := hRel.noVirtZeroReg
+    matLiveAgree := fun p hp => by
+      have := hRel.matLiveAgree p hp
+      simp only [List.mem_cons, hNe p hp, false_or]; exact this
+    matInitAgree := hRel.matInitAgree
+    regLiveValid := fun p hp => by
+      rcases hRel.regLiveValid p hp with ⟨h1, h2⟩ | h
+      · exact Or.inl ⟨h1, List.mem_cons_of_mem _ h2⟩
+      · exact Or.inr h
+    virtAgree := hRel.virtAgree, pendingAgree := hRel.pendingAgree
+    pendingNodup := hRel.pendingNodup, pendingDisjointRho := hRel.pendingDisjointRho
+    linearOwned := hRel.linearOwned, linearRhoOwner := hRel.linearRhoOwner }
+
+/-- A virtual target parameter `x` written on the `Memory` side from the value captured in
+the pending register `c`: no `RegView` instruction; `rho x := c`, `ownerOf c := x`. -/
+theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {rest : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {c : SSAValue language.operands.Ty ty} {val : language.operands.Val}
+    (hRel : StateRel mem rv base rho ownerOf (⟨ty, c, val⟩ :: rest) q q')
+    {x : PlaceId}
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hXLive : x ∈ q.live)
+    (hXWritePerm : x ∈ q.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
+    (ceiling : Nat) :
+    let stored : MemoryRegisters language profile := { q with
+      initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
+      virtualValues := (x, val) :: AList.erase q.virtualValues x }
+    mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ceiling ∧
+      StateRel mem rv base (updateRho rho x (some ⟨ty, .value c⟩))
+        (updateOwner ownerOf c.id (some x)) rest stored q' := by
+  intro stored
+  have hWrites := mem_write_virtual_only (mem := mem) (val := val) hXCls hXTy hXLive
+    (hRel.noVirtAddrMem x hXCls) (hRel.noVirtMovedMem x · hXCls) hRel.ownBounded hXWritePerm ceiling
+  refine ⟨hWrites, ?_⟩
+  have hXNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ x := by
+    intro p hp hEq; rw [hEq, hXCls] at hp; cases hp
+  have hHead := hRel.pendingAgree _ List.mem_cons_self
+  obtain ⟨hCTy, hCLive, hCInit, hCVal⟩ := hHead
+  have hNodupP := hRel.pendingNodup
+  simp only [List.map_cons, List.nodup_cons] at hNodupP
+  obtain ⟨hCNotRest, hRestNodup⟩ := hNodupP
+  have hDisjC : ∀ z sr, rho z = some sr → match sr.2 with
+      | .value v => v.id ≠ c.id | .literal _ => True :=
+    hRel.pendingDisjointRho _ List.mem_cons_self
+  have hInitStored : ∀ z, z ∈ stored.initialized ↔ z = x ∨ z ∈ q.initialized := by
+    intro z
+    show z ∈ (if q.initialized.contains x then q.initialized else x :: q.initialized) ↔ _
+    split
+    · rename_i hc
+      constructor
+      · exact Or.inr
+      · rintro (rfl | h)
+        · exact List.contains_iff_mem.mp hc
+        · exact h
+    · simp
+  have hXInitStored : x ∈ stored.initialized := (hInitStored x).mpr (Or.inl rfl)
+  exact {
+    frameEq := hRel.frameEq
+    bytesEq := hRel.bytesEq
+    zeroValuesEq := hRel.zeroValuesEq
+    materializedEq := hRel.materializedEq
+    addressIdsEq := hRel.addressIdsEq
+    nextAddressIdEq := hRel.nextAddressIdEq
+    ownershipEq := hRel.ownershipEq
+    movedFieldsEq := hRel.movedFieldsEq
+    effectsEq := hRel.effectsEq
+    exhaustedEq := hRel.exhaustedEq
+    callersAddressedEq := hRel.callersAddressedEq
+    initNodupMem := by
+      show (if q.initialized.contains x then q.initialized else x :: q.initialized).Nodup
+      split
+      · exact hRel.initNodupMem
+      · rename_i hnc
+        exact List.nodup_cons.mpr ⟨fun hm => hnc (List.contains_iff_mem.mpr hm), hRel.initNodupMem⟩
+    initNodupReg := hRel.initNodupReg
+    ownBounded := hRel.ownBounded
+    noVirtAddrMem := hRel.noVirtAddrMem
+    noVirtAddrReg := hRel.noVirtAddrReg
+    noVirtMovedMem := hRel.noVirtMovedMem
+    noVirtMovedReg := hRel.noVirtMovedReg
+    noVirtZeroMem := hRel.noVirtZeroMem
+    noVirtZeroReg := hRel.noVirtZeroReg
+    matLiveAgree := hRel.matLiveAgree
+    matInitAgree := fun p hp => by
+      rw [hInitStored p]
+      simp only [hXNotMat p hp, false_or]
+      exact hRel.matInitAgree p hp
+    regLiveValid := hRel.regLiveValid
+    virtAgree := fun z zTy hz hTy hzInit => by
+      by_cases hZX : z = x
+      · subst hZX
+        have hTyEq : ty = zTy := Option.some.inj (hXTy.symm.trans hTy)
+        subst hTyEq
+        refine ⟨.value c, by simp [updateRho], hCTy, hCLive, hCInit, ?_⟩
+        show AList.lookup q'.virtualValues _ = AList.lookup ((z, val) :: AList.erase q.virtualValues z) z
+        rw [alist_lookup_cons_eq]; exact hCVal
+      · have hzInit0 : z ∈ q.initialized := ((hInitStored z).mp hzInit).resolve_left hZX
+        obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
+        refine ⟨srZ, by simp [updateRho, hZX, hRhoZ], ?_⟩
+        cases srZ with
+        | literal l =>
+          show AList.lookup ((x, val) :: AList.erase q.virtualValues x) z = _
+          rw [alist_lookup_cons_ne (Ne.symm hZX), alist_lookup_erase_ne (Ne.symm hZX)]
+          exact hMatchZ
+        | value reg =>
+          obtain ⟨h1, h2, h3, h4⟩ := hMatchZ
+          refine ⟨h1, h2, h3, ?_⟩
+          show _ = AList.lookup ((x, val) :: AList.erase q.virtualValues x) z
+          rw [alist_lookup_cons_ne (Ne.symm hZX), alist_lookup_erase_ne (Ne.symm hZX)]
+          exact h4
+    pendingAgree := fun e he => hRel.pendingAgree e (List.mem_cons_of_mem _ he)
+    pendingNodup := hRestNodup
+    pendingDisjointRho := fun e he z sr hz => by
+      by_cases hZX : z = x
+      · subst hZX
+        simp only [updateRho, ↓reduceIte, Option.some.injEq] at hz
+        subst hz
+        intro hEq
+        exact hCNotRest (hEq ▸ List.mem_map_of_mem he)
+      · simp only [updateRho, hZX, ↓reduceIte] at hz
+        exact hRel.pendingDisjointRho e (List.mem_cons_of_mem _ he) z sr hz
+    linearOwned := fun w wTy hwTy hwLin hwInit => by
+      rcases hRel.linearOwned w wTy hwTy hwLin hwInit with ⟨pv, hp⟩ | ⟨z, hOwnZ, hZCls, hZTy, hZInit, hZRho⟩
+      · rcases List.mem_cons.mp hp with hEq | hTail
+        · -- the captured register itself: now owned by `x`
+          have h1 := (Sigma.mk.inj hEq).1
+          subst h1
+          have h2 := (Prod.mk.inj (eq_of_heq (Sigma.mk.inj hEq).2)).1
+          subst h2
+          refine Or.inr ⟨x, by simp [updateOwner], hXCls, hXTy, hXInitStored, by simp [updateRho]⟩
+        · exact Or.inl ⟨pv, hTail⟩
+      · have hZNeX : z ≠ x := by
+          intro hEq; subst hEq
+          have hTyEq : ty = wTy := Option.some.inj (hXTy.symm.trans hZTy)
+          subst hTyEq
+          rw [(hXWritePerm hZInit).1] at hwLin; cases hwLin
+        have hWNeC : w ≠ c.id := by
+          intro hEq
+          have := hDisjC z _ hZRho
+          simp only at this
+          exact this hEq
+        refine Or.inr ⟨z, by simp [updateOwner, hWNeC, hOwnZ], hZCls, hZTy,
+          (hInitStored z).mpr (Or.inr hZInit), by simp [updateRho, hZNeX, hZRho]⟩
+    linearRhoOwner := fun z zTy v hZCls hZTy hZLin hZInit hZRho => by
+      by_cases hZX : z = x
+      · subst hZX
+        simp only [updateRho, ↓reduceIte, Option.some.injEq] at hZRho
+        have h1 := (Sigma.mk.inj hZRho).1
+        subst h1
+        have h2 : SSARead.value c = SSARead.value v := eq_of_heq (Sigma.mk.inj hZRho).2
+        cases h2
+        simp [updateOwner]
+      · simp only [updateRho, hZX, ↓reduceIte] at hZRho
+        have hzInit0 : z ∈ q.initialized := ((hInitStored z).mp hZInit).resolve_left hZX
+        have hVNeC : v.id ≠ c.id := by
+          have := hDisjC z _ hZRho
+          simpa using this
+        simp only [updateOwner, hVNeC, ↓reduceIte]
+        exact hRel.linearRhoOwner z zTy v hZCls hZTy hZLin hzInit0 hZRho }
+
+/-! ## The interleaved parameter writes of one edge -/
+
+/-- One target parameter of a mixed edge: a materialized parameter (written by the `RegView`
+`transfer`) or a virtual parameter (its value already captured in a pending register). -/
+inductive EdgeSlot (Ty Val : Type) where
+  | mat (ty : Ty) (place : Place Ty ty) (val : Val)
+  | virt (ty : Ty) (x : PlaceId) (cap : SSAValue Ty ty) (val : Val)
+
+namespace EdgeSlot
+
+variable {Ty Val : Type}
+
+def root : EdgeSlot Ty Val → PlaceId
+  | .mat _ p _ => p.root
+  | .virt _ x _ _ => x
+
+def value : EdgeSlot Ty Val → Val
+  | .mat _ _ v => v
+  | .virt _ _ _ v => v
+
+/-- The `Memory` block parameter of the slot. -/
+def memParam : EdgeSlot Ty Val → Sigma (MemoryPlace Ty)
+  | .mat ty p _ => ⟨ty, ⟨p, .materialized⟩⟩
+  | .virt ty x _ _ => ⟨ty, ⟨⟨x, []⟩, .virtual⟩⟩
+
+/-- The `transfer` destinations (materialized slots, in parameter order). -/
+def matDests : List (EdgeSlot Ty Val) → List (Sigma (Place Ty))
+  | [] => []
+  | .mat ty p _ :: rest => ⟨ty, p⟩ :: matDests rest
+  | .virt .. :: rest => matDests rest
+
+def matVals : List (EdgeSlot Ty Val) → List Val
+  | [] => []
+  | .mat _ _ v :: rest => v :: matVals rest
+  | .virt .. :: rest => matVals rest
+
+/-- The pending captures still unread when `transfer` has consumed the materialized ones. -/
+def captures : List (EdgeSlot Ty Val) → List (Sigma fun ty : Ty => SSAValue Ty ty × Val)
+  | [] => []
+  | .mat .. :: rest => captures rest
+  | .virt ty _ c v :: rest => ⟨ty, c, v⟩ :: captures rest
+
+def rhoAfter {Literal : Ty → Type} (rho : Rho Ty Literal) : List (EdgeSlot Ty Val) → Rho Ty Literal
+  | [] => rho
+  | .mat .. :: rest => rhoAfter rho rest
+  | .virt ty x c _ :: rest => rhoAfter (updateRho rho x (some ⟨ty, .value c⟩)) rest
+
+def ownAfter (ownerOf : OwnerMap) : List (EdgeSlot Ty Val) → OwnerMap
+  | [] => ownerOf
+  | .mat .. :: rest => ownAfter ownerOf rest
+  | .virt _ x c _ :: rest => ownAfter (updateOwner ownerOf c.id (some x)) rest
+
+end EdgeSlot
+
+/-- Static and write-permission side conditions of the slots, on the state at the write. -/
+def SlotsOK (mem : Memory lang profile) (q : MemoryRegisters language profile) :
+    List (EdgeSlot language.operands.Ty language.operands.Val) → Prop
+  | [] => True
+  | .mat _ p _ :: rest => mem.classAt q.frame p.root = some .materialized ∧
+      (∀ s ∈ rest, s.root ≠ p.root) ∧ SlotsOK mem q rest
+  | .virt ty x _ _ :: rest => mem.classAt q.frame x = some .virtual ∧
+      mem.rootType q.frame x = some ty ∧
+      (x ∈ q.initialized → language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
+      (∀ s ∈ rest, s.root ≠ x) ∧ SlotsOK mem q rest
+
+theorem SlotsOK.mono {mem : Memory lang profile} {q n : MemoryRegisters language profile}
+    {root0 : PlaceId} (hF : n.frame = q.frame)
+    (hI : ∀ r, r ≠ root0 → r ∈ n.initialized → r ∈ q.initialized) :
+    ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},
+      (∀ s ∈ slots, s.root ≠ root0) → SlotsOK mem q slots → SlotsOK mem n slots
+  | [], _, _ => trivial
+  | .mat _ _ _ :: _, hNot, ⟨h1, h2, h3⟩ =>
+    ⟨hF ▸ h1, h2, SlotsOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h3⟩
+  | .virt _ x _ _ :: _, hNot, ⟨h1, h2, h3, h4, h5⟩ =>
+    ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x (hNot _ List.mem_cons_self) hx), h4,
+      SlotsOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h5⟩
+
+/-- **Edge parameter writes.** The `RegView` `transfer` writes the materialized parameters
+(`matDests`, in order, each begun if not live); the virtual parameters are already captured
+in pending registers. Then `Memory` writes the complete interleaved parameter list in its
+own order, at the same ceiling, and `StateRel` holds afterwards with `rho` (and `ownerOf`)
+re-pointed from each virtual parameter to its capture register. Generic in the number,
+order and liveness of the parameters and in the ceiling. -/
+theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {ceiling : Nat} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+      {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+      {q q' n' : MemoryRegisters language profile},
+      FrameCompat mem rv q.frame base →
+      StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) q q' →
+      SlotsOK mem q slots →
+      rv.metaView.WriteParams ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
+        (EdgeSlot.matVals slots) q' n' false ceiling →
+      ∃ n, mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) q n false ceiling ∧
+        StateRel mem rv base (EdgeSlot.rhoAfter rho slots) (EdgeSlot.ownAfter ownerOf slots) [] n n' ∧
+        n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction
+  | [], rho, ownerOf, q, q', n', _, hRel, _, hW' => by
+    cases hW'
+    exact ⟨q, .nil q, hRel, rfl, rfl, rfl⟩
+  | .mat ty p v :: rest, rho, ownerOf, q, q', n', hCompat, hRel, ⟨hMat, hNot, hOK⟩, hW' => by
+    obtain ⟨started', stored', hBeg', hWr', hRest'⟩ := WriteParams.cons_inv hW'
+    have hBegin : ∃ started, (if q.live.contains p.root then started = q
+          else mem.Begins q p.root started ceiling) ∧
+        StateRel mem rv base rho ownerOf (EdgeSlot.captures rest) started started' ∧
+        started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
+        started.initialized = q.initialized := by
+      have eL := contains_agree (hRel.matLiveAgree p.root hMat)
+      dsimp only at hBeg'
+      rw [eL] at hBeg'
+      split at hBeg'
+      · rename_i hc
+        subst hBeg'
+        exact ⟨q, by simp only [hc, ↓reduceIte], hRel, rfl, rfl, rfl, rfl⟩
+      · rename_i hc
+        obtain ⟨started, hB, hR, hF, hBl, hI, -, -⟩ := begins_mat_simulates hCompat hRel p.root hMat hBeg'
+        refine ⟨started, by simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact hB, hR, hF, hBl, hI, ?_⟩
+        obtain ⟨-, hCase⟩ := hB
+        rcases hCase with ⟨hV, _⟩ | ⟨_, layout, _, hSz⟩
+        · rw [hMat] at hV; cases hV
+        · rcases hSz with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> rfl
+    obtain ⟨started, hBeg, hRelS, hFS, hBS, hIS, hInitS⟩ := hBegin
+    obtain ⟨stored, hWr, hRelW, hFW, hBW, hIW, -, -, -, -, hInW⟩ :=
+      writes_mat_simulates (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr'
+    have hOK' : SlotsOK mem stored rest :=
+      SlotsOK.mono (root0 := p.root) (hFW.trans hFS)
+        (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) hNot hOK
+    obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
+      writeParams_edge_simulates rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hOK' hRest'
+    exact ⟨n, .cons hBeg hWr hWP, hRelN, hFN.trans (hFW.trans hFS), hBN.trans (hBW.trans hBS),
+      hIN.trans (hIW.trans hIS)⟩
+  | .virt ty x c v :: rest, rho, ownerOf, q, q', n', hCompat, hRel, ⟨hXCls, hXTy, hPerm, hNot, hOK⟩, hW' => by
+    have hBegin : ∃ started, (if q.live.contains x then started = q
+          else mem.Begins q x started ceiling) ∧
+        StateRel mem rv base rho ownerOf (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
+        started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
+        started.initialized = q.initialized ∧ x ∈ started.live := by
+      by_cases hc : q.live.contains x = true
+      · exact ⟨q, by simp only [hc, ↓reduceIte], hRel, rfl, rfl, rfl, rfl, List.contains_iff_mem.mp hc⟩
+      · refine ⟨{ q with live := x :: q.live }, ?_, StateRel.mem_live_virtual hRel hXCls,
+          rfl, rfl, rfl, rfl, List.mem_cons_self⟩
+        simp only [hc, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hXCls, rfl⟩⟩
+    obtain ⟨started, hBeg, hRelS, hFS, hBS, hIS, hInitS, hXLive⟩ := hBegin
+    have hW := virtual_param_from_pending (c := c) (val := v) hRelS (x := x) (hFS ▸ hXCls)
+      (hFS ▸ hXTy) hXLive (fun h => hFS ▸ hPerm (hInitS ▸ h)) ceiling
+    dsimp only at hW
+    obtain ⟨hWr, hRelW⟩ := hW
+    let stored : MemoryRegisters language profile := { started with
+        initialized := if started.initialized.contains x then started.initialized else x :: started.initialized
+        virtualValues := (x, v) :: AList.erase started.virtualValues x }
+    have hFSt : stored.frame = q.frame := hFS
+    have hOK' : SlotsOK mem stored rest := by
+      refine SlotsOK.mono (root0 := x) hFSt (fun r hr hm => ?_) hNot hOK
+      rw [← hInitS]
+      dsimp only [stored] at hm
+      split at hm
+      · exact hm
+      · exact (List.mem_cons.mp hm).resolve_left hr
+    obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
+      writeParams_edge_simulates rest (hFS.symm ▸ hCompat) hRelW hOK' hW'
+    exact ⟨n, .cons hBeg hWr hWP, hRelN, hFN.trans hFS, hBN.trans hBS, hIN.trans hIS⟩
+
+end Edge
+
+end Concrete.Memory.SSARenamingSpike
