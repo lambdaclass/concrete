@@ -1,0 +1,885 @@
+import Concrete.Interfaces.Pipeline
+
+/-!
+# Typed Memory-to-SSA construction
+
+Virtual roots become SSA values. Reads and writes of materialized roots become loads
+and stores. A residual plain add ends its block with a two-result checked add and a
+branch to either an overflow trap or a continuation taking the wrapped value.
+
+Block parameters carry the incoming facts of the all-block binding certificate.
+The constructor emits a head block for each Memory block and fresh trap and
+continuation blocks for residual additions.
+-/
+
+namespace Concrete.Memory.ReferenceSSA
+open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
+open Concrete.Interfaces
+
+/-! ### Abbreviations and failure rules -/
+
+abbrev EarlyLang (slice : Slice) : CoreLanguage := sliceLanguage slice
+abbrev EarlyLowering (slice : Slice) : LoweringLanguage EarlyTy := sliceLoweringLanguage slice
+abbrev EarlyMem (slice : Slice) (profile : Profile) := Memory (EarlyLowering slice) profile
+abbrev EarlySSA (slice : Slice) (profile : Profile) := SSA (EarlyLowering slice) profile
+abbrev EarlyMemBlock (slice : Slice) := MemoryBlock (EarlyLowering slice)
+abbrev EarlyMemGraph (slice : Slice) := MemoryGraph (EarlyLowering slice)
+abbrev EarlySSABlock (slice : Slice) := SSABlock (EarlyLowering slice)
+abbrev EarlySSAGraph (slice : Slice) := SSAGraph (EarlyLowering slice)
+abbrev EarlySSAEnv (slice : Slice) := SSAEnv EarlyTy (EarlyLowering slice)
+abbrev EarlySSATerm (slice : Slice) :=
+  Terminator (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))
+    (SSARead EarlyTy (EarlyLowering slice).literal (EarlyLowering slice).bool)
+
+/-- Rule cited when an off-domain Memory program with an `.invalid` terminator is passed. -/
+def invalidTerminatorRule : RuleId := ⟨``Terminator.invalid, 1⟩
+
+/-- Rule cited when the graph cannot be promoted or the candidate fails register formation. -/
+def invalidMemoryRule : RuleId := ⟨``Memory.HandoffWF, 1⟩
+
+/-- Rule cited when a residual plain add does not have `[intTy t, intTy t] -> intTy t` shape. -/
+def malformedResidualAddRule : RuleId := ⟨``MemoryInst.ResidualPlainAdd, 1⟩
+
+/-! ### Typed environment lookup and residual-add view -/
+
+/-- Type-checked lookup in an `SSAEnv` using `DecidableEq EarlyTy`. -/
+def lookupTyped {slice : Slice} (env : EarlySSAEnv slice) (root : PlaceId) (ty : EarlyTy) :
+    Option (SSARead EarlyTy (EarlyLowering slice).literal ty) :=
+  match env root with
+  | some ⟨ty', read⟩ =>
+    if h : ty' = ty then some (h ▸ read) else none
+  | none => none
+
+theorem lookupTyped_eq_some_iff {slice : Slice} {env : EarlySSAEnv slice}
+    {root : PlaceId} {ty : EarlyTy}
+    {read : SSARead EarlyTy (EarlyLowering slice).literal ty} :
+    lookupTyped env root ty = some read ↔ env root = some ⟨ty, read⟩ := by
+  unfold lookupTyped
+  cases h : env root with
+  | none => simp
+  | some pair =>
+    rcases pair with ⟨ty', r'⟩
+    dsimp only
+    by_cases heq : ty' = ty
+    · subst heq
+      simp only [↓reduceDIte, Option.some.injEq, Sigma.mk.injEq, heq_eq_eq, true_and]
+    · simp only [heq, ↓reduceDIte, reduceCtorEq, false_iff, Option.some.injEq, Sigma.mk.injEq]
+      intro hpair
+      exact hpair.1
+
+/-- Boolean test for whether a check list carries a residual overflow check. -/
+def hasResidualOverflow (checks : List OperationCheck) : Bool :=
+  checks.any fun c => c.disposition == .residual && c.trap == .overflow
+
+theorem hasResidualOverflow_eq_true_iff (checks : List OperationCheck) :
+    hasResidualOverflow checks = true ↔
+      ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow := by
+  unfold hasResidualOverflow
+  rw [List.any_eq_true]
+  constructor
+  · rintro ⟨c, hc, hcond⟩
+    have hb := Bool.and_eq_true_iff.mp hcond
+    exact ⟨c, hc, eq_of_beq hb.1, eq_of_beq hb.2⟩
+  · rintro ⟨c, hc, hd, ht⟩
+    exact ⟨c, hc, by simp [hd, ht]⟩
+
+/-- Boolean test matching `MemoryInst.HasResidualAdd`. -/
+def hasResidualAddBool {slice : Slice} : MemoryInst (EarlyLowering slice) → Bool
+  | @MemoryInst.op _ _ (.arithmetic (.plain .add)) _ _ _ _ _ checks _ =>
+    hasResidualOverflow checks
+  | _ => false
+
+theorem hasResidualAddBool_eq_true_iff {slice : Slice} (inst : MemoryInst (EarlyLowering slice)) :
+    hasResidualAddBool inst = true ↔ inst.HasResidualAdd := by
+  cases inst with
+  | @op opcode _ _ _ _ _ checks _ =>
+    cases opcode with
+    | read => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
+    | named _ => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
+    | arithmetic mop =>
+      cases mop with
+      | wrapping _ => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
+      | saturating _ => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
+      | plain aop =>
+        cases aop with
+        | add => exact hasResidualOverflow_eq_true_iff checks
+        | sub | mul | div | rem | shl | shr => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
+  | bind _ _ | assign _ _ | addWithOverflow _ _ _ _ _ | beginLifetime _ | endLifetime _
+  | destructure _ _ | call _ _ _ _ =>
+    simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
+
+/-- Classify residual checks by the opcode and operand signature. The malformed branch covers off-domain operation signatures. -/
+inductive ResidualPlainAddView (slice : Slice) :
+    MemoryInst (EarlyLowering slice) → Type where
+  | residual (t : IntTy)
+      (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
+      (lhs rhs : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t))
+      (op : (EarlyLowering slice).operation (.arithmetic (.plain .add))
+        [(EarlyLowering slice).intTy t, (EarlyLowering slice).intTy t]
+        ((EarlyLowering slice).intTy t))
+      (checks : List OperationCheck)
+      (addresses : List (Sigma (MemoryPlace EarlyTy)))
+      (hRes : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow) :
+      ResidualPlainAddView slice
+        (.op (opcode := .arithmetic (.plain .add))
+          (types := [(EarlyLowering slice).intTy t, (EarlyLowering slice).intTy t])
+          (ty := (EarlyLowering slice).intTy t)
+          dst op (.cons lhs (.cons rhs .nil)) checks addresses)
+  | other {inst : MemoryInst (EarlyLowering slice)}
+      (hNot : ¬ inst.HasResidualAdd) :
+      ResidualPlainAddView slice inst
+  | malformed {inst : MemoryInst (EarlyLowering slice)}
+      (hRes : inst.HasResidualAdd) :
+      ResidualPlainAddView slice inst
+
+/-- Classify a `MemoryInst` into a well-typed residual plain add, a non-residual
+instruction, or a malformed residual add. -/
+def classifyResidualAdd {slice : Slice} :
+    (inst : MemoryInst (EarlyLowering slice)) → ResidualPlainAddView slice inst
+  | @MemoryInst.op _ _ (.arithmetic (.plain .add)) types ty dst op args checks addresses =>
+    if h : hasResidualOverflow checks = true then
+      have hRes : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow :=
+        (hasResidualOverflow_eq_true_iff checks).mp h
+      match types, ty, dst, op, args with
+      | [.scalar (.int t1), .scalar (.int t2)], .scalar (.int t3), dst, op,
+          .cons lhs (.cons rhs .nil) =>
+        if h1 : t1 = t3 then
+          if h2 : t2 = t3 then
+            match t1, t2, h1, h2, op, lhs, rhs with
+            | _, _, rfl, rfl, op, lhs, rhs =>
+              .residual t3 dst lhs rhs op checks addresses hRes
+          else .malformed hRes
+        else .malformed hRes
+      | _, _, _, _, _ => .malformed hRes
+    else
+      .other (fun hRes => h ((hasResidualOverflow_eq_true_iff checks).mpr hRes))
+  | .bind .. => .other (by intro h; exact h)
+  | .assign .. => .other (by intro h; exact h)
+  | .op (opcode := .read) .. => .other (by intro h; exact h)
+  | .op (opcode := .named _) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.plain .sub)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.plain .mul)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.plain .div)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.plain .rem)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.plain .shl)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.plain .shr)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.wrapping _)) .. => .other (by intro h; exact h)
+  | .op (opcode := .arithmetic (.saturating _)) .. => .other (by intro h; exact h)
+  | .addWithOverflow .. => .other (by intro h; exact h)
+  | .beginLifetime .. => .other (by intro h; exact h)
+  | .endLifetime .. => .other (by intro h; exact h)
+  | .destructure .. => .other (by intro h; exact h)
+  | .call .. => .other (by intro h; exact h)
+
+private def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
+    List (PlaceId × EarlyTy) :=
+  params.filterMap fun ⟨ty, p⟩ =>
+    match p.storage with
+    | .virtual => some (p.logical.root, ty)
+    | .materialized => none
+
+/-- Per-block SSA parameter allocation plan computed before lowering block bodies. -/
+structure BlockPlan (slice : Slice) where
+  blockId : BlockId
+  params : List (Sigma (SSAValue EarlyTy))
+  /-- For non-entry blocks, the exact `(root, ty)` slot list parallel to `params`. -/
+  virtSlots : List (PlaceId × EarlyTy)
+  env : EarlySSAEnv slice
+
+private def allocFreshParams (types : List EarlyTy) (nextReg : Nat) :
+    List (Sigma (SSAValue EarlyTy)) × Nat :=
+  match types with
+  | [] => ([], nextReg)
+  | ty :: rest =>
+    let (tail, next') := allocFreshParams rest (nextReg + 1)
+    (⟨ty, ⟨nextReg⟩⟩ :: tail, next')
+
+private def envFromSlots {slice : Slice} :
+    List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → EarlySSAEnv slice
+  | [], _ => SSAEnv.empty
+  | _, [] => SSAEnv.empty
+  | (root, _) :: rRest, ⟨ty, v⟩ :: vRest =>
+    (envFromSlots rRest vRest).set root ⟨ty, .value v⟩
+
+private def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
+    List (EarlyMemBlock slice) → Nat → List (BlockPlan slice) × Nat
+  | [], nextReg => ([], nextReg)
+  | blk :: rest, nextReg =>
+    let (plan, nextReg₁) :=
+      if blk.id == graph.entry then
+        let (params, nr) := allocFreshParams (blk.params.map Sigma.fst) nextReg
+        let env := SSAEnv.bindParams SSAEnv.empty blk.params
+          (params.map fun p => ⟨p.1, .value p.2⟩)
+        (⟨blk.id, params, [], env⟩, nr)
+      else
+        let paramVirts := virtualParamsOf blk.params
+        let incoming := MemoryGraph.incomingBindings graph (sliceLanguage slice).operands.isCopy blk.id
+        let slots := paramVirts ++ incoming.filter (fun fact => !(paramVirts.any (·.1 == fact.1)))
+        let (params, nr) := allocFreshParams (slots.map Prod.snd) nextReg
+        (⟨blk.id, params, slots, envFromSlots slots params⟩, nr)
+    let (restPlans, nextReg₂) := buildBlockPlansAux graph rest nextReg₁
+    (plan :: restPlans, nextReg₂)
+
+def computeBlockPlans {slice : Slice} (graph : EarlyMemGraph slice) : List (BlockPlan slice) × Nat :=
+  buildBlockPlansAux graph graph.blocks.toList 0
+
+private def lookupPlan {slice : Slice} (plans : List (BlockPlan slice)) (id : BlockId) :
+    Option (BlockPlan slice) :=
+  plans.find? fun p => p.blockId == id
+
+/-! ### Instruction, terminator, and block lowering -/
+
+/-- Lower one `MemoryRead` into an immediately preceding `opLoads` list (at most one
+`SSAInst.load` when materialized) and the resulting `SSARead`. -/
+def lowerRead {slice : Slice} (fallbackOrigin : Option Origin) (env : EarlySSAEnv slice)
+    {ty : EarlyTy} (mRead : MemoryRead EarlyTy (EarlyLowering slice).literal ty)
+    (nextReg : Nat) :
+    Except StageFailure
+      (List (LocatedOp (SSAInst (EarlyLowering slice))) ×
+        SSARead EarlyTy (EarlyLowering slice).literal ty × Nat) :=
+  match mRead with
+  | .literal lit => .ok ([], .literal lit, nextReg)
+  | .copy place | .move place =>
+    match place.storage with
+    | .virtual =>
+      if !place.logical.path.isEmpty then
+        .error (.invalidInput invalidMemoryRule)
+      else
+        match lookupTyped env place.logical.root ty with
+        | some sRead => .ok ([], sRead, nextReg)
+        | none => .error (.invalidInput invalidMemoryRule)
+    | .materialized =>
+      match fallbackOrigin with
+      | none => .error (.invalidInput invalidMemoryRule)
+      | some origin =>
+        let v : SSAValue EarlyTy ty := ⟨nextReg⟩
+        .ok ([⟨origin, .load v place.logical⟩], .value v, nextReg + 1)
+
+/-- Lower typed `Args` left-to-right, collecting their operand loads in order. -/
+def lowerArgs {slice : Slice} (origin : Origin) (env : EarlySSAEnv slice) :
+    {types : List EarlyTy} →
+    Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types → Nat →
+    Except StageFailure
+      (List (LocatedOp (SSAInst (EarlyLowering slice))) ×
+        Args (SSARead EarlyTy (EarlyLowering slice).literal) types × Nat)
+  | _, .nil, nextReg => .ok ([], .nil, nextReg)
+  | _, .cons arg rest, nextReg => do
+    let (l1, sArg, nr1) ← lowerRead (some origin) env arg nextReg
+    let (l2, sRest, nr2) ← lowerArgs origin env rest nr1
+    return (l1 ++ l2, .cons sArg sRest, nr2)
+
+/-- Lower a sigma-typed operand list left-to-right, collecting their operand loads in order. -/
+def lowerOperands {slice : Slice} (fallbackOrigin : Option Origin) (env : EarlySSAEnv slice) :
+    List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)) → Nat →
+    Except StageFailure
+      (List (LocatedOp (SSAInst (EarlyLowering slice))) ×
+        List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) × Nat)
+  | [], nextReg => .ok ([], [], nextReg)
+  | ⟨ty, arg⟩ :: rest, nextReg => do
+    let (l1, sArg, nr1) ← lowerRead fallbackOrigin env arg nextReg
+    let (l2, sRest, nr2) ← lowerOperands fallbackOrigin env rest nr1
+    return (l1 ++ l2, ⟨ty, sArg⟩ :: sRest, nr2)
+
+/-- Lower one destination write into `stores` (empty for virtual, singleton `.store`
+for materialized) and the updated virtual renaming environment. -/
+def lowerWrite {slice : Slice} (origin : Origin) (env : EarlySSAEnv slice)
+    {ty : EarlyTy} (mDst : MemoryPlace EarlyTy ty)
+    (sRead : SSARead EarlyTy (EarlyLowering slice).literal ty) :
+    Except StageFailure (List (LocatedOp (SSAInst (EarlyLowering slice))) × EarlySSAEnv slice) :=
+  match mDst.storage with
+  | .virtual =>
+    if !mDst.logical.path.isEmpty then
+      .error (.invalidInput invalidMemoryRule)
+    else
+      .ok ([], env.set mDst.logical.root ⟨ty, sRead⟩)
+  | .materialized =>
+    .ok ([⟨origin, .store mDst.logical sRead⟩], env)
+
+/-- Lower destructure destination bindings in order. -/
+def lowerDestructureBindings {slice : Slice} (origin : Origin) (env : EarlySSAEnv slice) :
+    List (FieldId × Sigma (MemoryPlace EarlyTy)) → Nat →
+    Except StageFailure
+      (List (FieldId × Sigma (SSAValue EarlyTy)) ×
+        List (LocatedOp (SSAInst (EarlyLowering slice))) × EarlySSAEnv slice × Nat)
+  | [], nextReg => .ok ([], [], env, nextReg)
+  | (field, ⟨ty, mDst⟩) :: rest, nextReg => do
+    let sVal : SSAValue EarlyTy ty := ⟨nextReg⟩
+    let (s1, envMid) ← lowerWrite origin env mDst (.value sVal)
+    let (restBindings, s2, envFinal, nrFinal) ←
+      lowerDestructureBindings origin envMid rest (nextReg + 1)
+    return ((field, ⟨ty, sVal⟩) :: restBindings, s1 ++ s2, envFinal, nrFinal)
+
+/-- Lower materialized parameter writes in `ParamStores` shape.
+When `beginLife = true` (function entry), emits `[beginLifetime, store]`;
+otherwise emits `[store]`. -/
+def lowerParamStores {slice : Slice} (fallbackOrigin : Option Origin) (beginLife : Bool) :
+    List (Sigma (MemoryPlace EarlyTy)) →
+    List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) →
+    Except StageFailure (List (LocatedOp (SSAInst (EarlyLowering slice))))
+  | [], [] => .ok []
+  | ⟨ty, mParam⟩ :: mRest, ⟨ty', sArg⟩ :: sRest =>
+    if h : ty' = ty then
+      match mParam.storage with
+      | .virtual => lowerParamStores fallbackOrigin beginLife mRest sRest
+      | .materialized =>
+        match fallbackOrigin with
+        | none => .error (.invalidInput invalidMemoryRule)
+        | some origin => do
+          let sArg' : SSARead EarlyTy (EarlyLowering slice).literal ty := h ▸ sArg
+          let prefixOps : List (LocatedOp (SSAInst (EarlyLowering slice))) :=
+            if beginLife then
+              [⟨origin, .beginLifetime mParam.logical.root⟩, ⟨origin, .store mParam.logical sArg'⟩]
+            else
+              [⟨origin, .store mParam.logical sArg'⟩]
+          let restStores ← lowerParamStores fallbackOrigin beginLife mRest sRest
+          return prefixOps ++ restStores
+    else .error (.invalidInput invalidMemoryRule)
+  | _, _ => .error (.invalidInput invalidMemoryRule)
+
+/-- Collect the SSA edge arguments required by `plan.virtSlots` from `envAfter`. -/
+def gatherSlotArgs {slice : Slice} (envAfter : EarlySSAEnv slice) :
+    List (PlaceId × EarlyTy) →
+    Except StageFailure (List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
+  | [] => .ok []
+  | (root, ty) :: rest => do
+    match lookupTyped envAfter root ty with
+    | none => .error (.invalidInput invalidMemoryRule)
+    | some argRead =>
+      let tail ← gatherSlotArgs envAfter rest
+      return ⟨ty, argRead⟩ :: tail
+
+/-- Lower one Memory CFG edge `mEdge` into `(opLoads ++ paramStores, sEdge, nextReg')`. -/
+def lowerEdge {slice : Slice} (mGraph : EarlyMemGraph slice) (plans : List (BlockPlan slice))
+    (fallbackOrigin : Option Origin) (env : EarlySSAEnv slice)
+    (mEdge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)))
+    (nextReg : Nat) :
+    Except StageFailure
+      (List (LocatedOp (SSAInst (EarlyLowering slice))) ×
+        CFGEdge (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) × Nat) := do
+  let some mTarget := mGraph.blocks.find? (·.id == mEdge.target)
+    | throw (.invalidInput invalidMemoryRule)
+  let some targetPlan := lookupPlan plans mEdge.target
+    | throw (.invalidInput invalidMemoryRule)
+  let (opLoads, sArgReads, nextReg₁) ← lowerOperands fallbackOrigin env mEdge.arguments nextReg
+  let stores ← lowerParamStores fallbackOrigin false mTarget.params sArgReads
+  let sEdgeArgs ←
+    if mEdge.target == mGraph.entry then
+      if sArgReads.map Sigma.fst == targetPlan.params.map Sigma.fst then
+        pure sArgReads
+      else
+        throw (.invalidInput invalidMemoryRule)
+    else
+      let envAfter := SSAEnv.bindParams env mTarget.params sArgReads
+      gatherSlotArgs envAfter targetPlan.virtSlots
+  return (opLoads ++ stores, ⟨mEdge.target, sEdgeArgs⟩, nextReg₁)
+
+/-- Lower one Memory block terminator into `(sRem, sEnding, nextReg')`. -/
+def lowerTerm {slice : Slice} (mGraph : EarlyMemGraph slice) (plans : List (BlockPlan slice))
+    (fallbackOrigin : Option Origin) (env : EarlySSAEnv slice)
+    (mEnding : MemoryTerm (EarlyLowering slice)) (nextReg : Nat) :
+    Except StageFailure
+      (List (LocatedOp (SSAInst (EarlyLowering slice))) × EarlySSATerm slice × Nat) :=
+  match mEnding with
+  | .ret none => .ok ([], .ret none, nextReg)
+  | .ret (some ⟨ty, mRead⟩) => do
+    let (opLoads, sRead, nr) ← lowerRead fallbackOrigin env mRead nextReg
+    return (opLoads, .ret (some ⟨ty, sRead⟩), nr)
+  | .trap kind origin => .ok ([], .trap kind origin, nextReg)
+  | .invalid => .error (.invalidInput invalidTerminatorRule)
+  | .jump mEdge => do
+    let (sRem, sEdge, nr) ← lowerEdge mGraph plans fallbackOrigin env mEdge nextReg
+    return (sRem, .jump sEdge, nr)
+  | .branch mTest mYes mNo => do
+    let (testLoads, sTest, nr1) ← lowerRead fallbackOrigin env mTest nextReg
+    let (yesPrefix, sYes, nr2) ← lowerEdge mGraph plans fallbackOrigin env mYes nr1
+    let (noPrefix, sNo, nr3) ← lowerEdge mGraph plans fallbackOrigin env mNo nr2
+    return (testLoads ++ yesPrefix ++ noPrefix, .branch sTest sYes sNo, nr3)
+
+/-- Output of lowering a Memory block tail `(mBody, mEnding)` starting in the current SSA block.
+Every residual plain addition splits into a trap block and a continuation block placed in
+`extraBlocks`, leaving the current block ending with `addWithOverflow` + `.branch`. -/
+structure LoweredSegment (slice : Slice) where
+  body : List (LocatedOp (SSAInst (EarlyLowering slice)))
+  ending : EarlySSATerm slice
+  boundaryOrigins : List Origin
+  extraBlocks : List (EarlySSABlock slice)
+  nextReg : Nat
+  nextBlock : Nat
+
+/-- Structural lowering of a Memory block tail `(mBody, mEnding)` matching `SSAGraph.InstsLower`
+by construction. -/
+def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
+    (mGraph : EarlyMemGraph slice) (plans : List (BlockPlan slice))
+    (fallbackOrigin : Option Origin) (env : EarlySSAEnv slice)
+    (mBody : List (LocatedOp (MemoryInst (EarlyLowering slice))))
+    (mEnding : MemoryTerm (EarlyLowering slice))
+    (nextReg nextBlock : Nat) :
+    Except StageFailure (LoweredSegment slice) :=
+  match mBody with
+  | [] => do
+    let (sRem, sEnding, nr) ← lowerTerm mGraph plans fallbackOrigin env mEnding nextReg
+    return ⟨sRem, sEnding, [], [], nr, nextBlock⟩
+  | ⟨mOrigin, mInst⟩ :: mPost =>
+    match classifyResidualAdd mInst with
+    | .malformed _ => .error (.invalidInput malformedResidualAddRule)
+    | .residual t mDst mLhs mRhs _ _ _ _ =>
+      do
+        let (lhsLoads, sLhs, nr1) ← lowerRead (some mOrigin) env mLhs nextReg
+        let (rhsLoads, sRhs, nr2) ← lowerRead (some mOrigin) env mRhs nr1
+        let opLoads := lhsLoads ++ rhsLoads
+        let sDst : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2⟩
+        let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩
+        let contVal : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2 + 2⟩
+        let trapId : BlockId := ⟨nextBlock⟩
+        let contId : BlockId := ⟨nextBlock + 1⟩
+        let (contStores, envCont) ←
+          match mDst.storage with
+          | .virtual =>
+            if !mDst.logical.path.isEmpty then
+              throw (.invalidInput invalidMemoryRule)
+            else
+              pure ([], env.set mDst.logical.root ⟨.scalar (.int t), .value contVal⟩)
+          | .materialized =>
+            pure ([⟨mOrigin, .store mDst.logical (.value contVal)⟩], env)
+        let contSeg ← lowerInsts classes mGraph plans fallbackOrigin envCont mPost mEnding
+          (nr2 + 3) (nextBlock + 2)
+        let trapBlock : EarlySSABlock slice :=
+          ⟨trapId, [], [], .trap .overflow mOrigin, []⟩
+        let contBlock : EarlySSABlock slice :=
+          ⟨contId, [⟨.scalar (.int t), contVal⟩],
+            contStores ++ contSeg.body, contSeg.ending, contSeg.boundaryOrigins⟩
+        let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+          ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩
+        let guardTerm : EarlySSATerm slice :=
+          .branch (.value sFlag) ⟨trapId, []⟩ ⟨contId, [⟨.scalar (.int t), .value sDst⟩]⟩
+        return ⟨opLoads ++ [addOp], guardTerm, [],
+          trapBlock :: contBlock :: contSeg.extraBlocks, contSeg.nextReg, contSeg.nextBlock⟩
+    | .other _ =>
+      match mInst with
+      | .bind mDst mSrc => do
+        let (opLoads, sRead, nr1) ← lowerRead (some mOrigin) env mSrc nextReg
+        let (stores, env') ← lowerWrite mOrigin env mDst sRead
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nr1 nextBlock
+        let dropped := if opLoads.isEmpty && stores.isEmpty then [mOrigin] else []
+        return ⟨opLoads ++ stores ++ seg.body, seg.ending, dropped ++ seg.boundaryOrigins,
+          seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .assign mDst mSrc => do
+        let (opLoads, sRead, nr1) ← lowerRead (some mOrigin) env mSrc nextReg
+        let (stores, env') ← lowerWrite mOrigin env mDst sRead
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nr1 nextBlock
+        let dropped := if opLoads.isEmpty && stores.isEmpty then [mOrigin] else []
+        return ⟨opLoads ++ stores ++ seg.body, seg.ending, dropped ++ seg.boundaryOrigins,
+          seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .op (ty := ty) mDst op mArgs _ addresses => do
+        let (opLoads, sArgs, nr1) ← lowerArgs mOrigin env mArgs nextReg
+        let sDst : SSAValue EarlyTy ty := ⟨nr1⟩
+        let (stores, env') ← lowerWrite mOrigin env mDst (.value sDst)
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding (nr1 + 1) nextBlock
+        let sOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+          ⟨mOrigin, .op sDst op sArgs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩
+        return ⟨opLoads ++ [sOp] ++ stores ++ seg.body, seg.ending, seg.boundaryOrigins,
+          seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .addWithOverflow t mDst mFlag mLhs mRhs => do
+        let (lhsLoads, sLhs, nr1) ← lowerRead (some mOrigin) env mLhs nextReg
+        let (rhsLoads, sRhs, nr2) ← lowerRead (some mOrigin) env mRhs nr1
+        let sDst : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2⟩
+        let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩
+        let (dstStores, envMid) ← lowerWrite mOrigin env mDst (.value sDst)
+        let (flagStores, env') ← lowerWrite mOrigin envMid mFlag (.value sFlag)
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding (nr2 + 2) nextBlock
+        let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+          ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩
+        return ⟨lhsLoads ++ rhsLoads ++ [addOp] ++ dstStores ++ flagStores ++ seg.body,
+          seg.ending, seg.boundaryOrigins, seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .beginLifetime place => do
+        let some cls := AList.lookup classes place
+          | throw (.invalidInput invalidMemoryRule)
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env mPost mEnding nextReg nextBlock
+        match cls with
+        | .virtual =>
+          return ⟨seg.body, seg.ending, mOrigin :: seg.boundaryOrigins,
+            seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+        | .materialized =>
+          return ⟨⟨mOrigin, .beginLifetime place⟩ :: seg.body, seg.ending, seg.boundaryOrigins,
+            seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .endLifetime place => do
+        let some cls := AList.lookup classes place
+          | throw (.invalidInput invalidMemoryRule)
+        let env' : EarlySSAEnv slice := fun p => if p = place then none else env p
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nextReg nextBlock
+        match cls with
+        | .virtual =>
+          return ⟨seg.body, seg.ending, mOrigin :: seg.boundaryOrigins,
+            seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+        | .materialized =>
+          return ⟨⟨mOrigin, .endLifetime place⟩ :: seg.body, seg.ending, seg.boundaryOrigins,
+            seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .destructure (ty := ty) mSrc mBindings => do
+        let sAgg : SSAAggregate EarlyTy ty ←
+          match mSrc.storage with
+          | .virtual =>
+            if !mSrc.logical.path.isEmpty then
+              throw (.invalidInput invalidMemoryRule)
+            else
+              match lookupTyped env mSrc.logical.root ty with
+              | some (.value v) => pure (.register v)
+              | _ => throw (.invalidInput invalidMemoryRule)
+          | .materialized => pure (.materialized mSrc.logical)
+        let (sBindings, stores, env', nr1) ←
+          lowerDestructureBindings mOrigin env mBindings nextReg
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nr1 nextBlock
+        let destrOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+          ⟨mOrigin, .destructure sAgg sBindings⟩
+        return ⟨destrOp :: (stores ++ seg.body), seg.ending, seg.boundaryOrigins,
+          seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+      | .call callee mDst mArgs _ => do
+        let (opLoads, sArgs, nr1) ← lowerOperands (some mOrigin) env mArgs nextReg
+        let (sDst, stores, env', nr2) ←
+          match mDst with
+          | none => pure (none, [], env, nr1)
+          | some ⟨ty, dstPlace⟩ =>
+            let sVal : SSAValue EarlyTy ty := ⟨nr1⟩
+            let (st, envNext) ← lowerWrite mOrigin env dstPlace (.value sVal)
+            pure (some ⟨ty, sVal⟩, st, envNext, nr1 + 1)
+        let seg ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nr2 nextBlock
+        let callOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+          ⟨mOrigin, .call callee sDst sArgs⟩
+        return ⟨opLoads ++ [callOp] ++ stores ++ seg.body, seg.ending, seg.boundaryOrigins,
+          seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
+
+/-- Pick an existing origin from `block`, `graph`, or `fallback` when lowering a
+materialized entry parameter or terminator operand requires one. -/
+def blockFallbackOrigin {slice : Slice} (globalFallback : Option Origin)
+    (mBlock : EarlyMemBlock slice) : Option Origin :=
+  mBlock.boundaryOrigins.head?
+    |>.orElse (fun _ => mBlock.body.head?.map LocatedOp.origin)
+    |>.orElse (fun _ => mBlock.ending.origins.head?)
+    |>.orElse (fun _ => globalFallback)
+
+/-- Lower all blocks of a function CFG in stored order, threading fresh register
+and fresh block-ID counters. -/
+def lowerBlocks {slice : Slice} (classes : AList PlaceId StorageClass)
+    (mGraph : EarlyMemGraph slice) (plans : List (BlockPlan slice))
+    (globalFallback : Option Origin) :
+    List (EarlyMemBlock slice) → Nat → Nat →
+    Except StageFailure (List (EarlySSABlock slice) × Nat × Nat)
+  | [], nextReg, nextBlock => .ok ([], nextReg, nextBlock)
+  | mBlock :: rest, nextReg, nextBlock => do
+    let some plan := lookupPlan plans mBlock.id
+      | throw (.invalidInput invalidMemoryRule)
+    let fallback := blockFallbackOrigin globalFallback mBlock
+    let entryStores ←
+      if mBlock.id == mGraph.entry then
+        lowerParamStores fallback true mBlock.params
+          (plan.params.map fun p => ⟨p.1, .value p.2⟩)
+      else pure []
+    let seg ← lowerInsts classes mGraph plans fallback plan.env
+      mBlock.body mBlock.ending nextReg nextBlock
+    let headBlock : EarlySSABlock slice :=
+      ⟨mBlock.id, plan.params, entryStores ++ seg.body, seg.ending,
+        mBlock.boundaryOrigins ++ seg.boundaryOrigins⟩
+    let (restBlocks, nrFinal, nbFinal) ←
+      lowerBlocks classes mGraph plans globalFallback rest seg.nextReg seg.nextBlock
+    return (headBlock :: (seg.extraBlocks ++ restBlocks), nrFinal, nbFinal)
+
+/-- Lower one function `(fn, mLocals, mGraph)` into `(fn, materializedLocals, sGraph)`. -/
+def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))
+    (globalFallback : Option Origin)
+    (entry : FnId × LocalTypes EarlyTy × EarlyMemGraph slice) :
+    Except StageFailure (FnId × LocalTypes EarlyTy × EarlySSAGraph slice) := do
+  let (fn, mLocals, mGraph) := entry
+  let classes := (AList.lookup storage fn).getD []
+  let matLocals := mLocals.filter fun (place, _) =>
+    AList.lookup classes place == some .materialized
+  let (plans, nextReg0) := computeBlockPlans mGraph
+  let nextBlock0 := mGraph.blocks.toList.foldl (fun acc b => max acc (b.id.id + 1)) 0
+  let fnFallback := (mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)
+  let (blocks, _, _) ← lowerBlocks classes mGraph plans fnFallback mGraph.blocks.toList nextReg0 nextBlock0
+  let sGraph : EarlySSAGraph slice := ⟨mGraph.entry, blocks.toArray⟩
+  return (fn, matLocals, sGraph)
+
+/-- Lower an entire Memory function table into an SSA function table. -/
+def lowerFunctions {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass))
+    (globalFallback : Option Origin) :
+    AList FnId (LocalTypes EarlyTy × EarlyMemGraph slice) →
+    Except StageFailure (AList FnId (LocalTypes EarlyTy × EarlySSAGraph slice))
+  | [] => .ok []
+  | entry :: rest => do
+    let lowered ← lowerFunction storage globalFallback entry
+    let tail ← lowerFunctions storage globalFallback rest
+    return lowered :: tail
+
+/-- Construct a typed SSA candidate and check its register formation. -/
+def buildSSA {slice : Slice} {profile : Profile}
+    (memory : EarlyMem slice profile) : Except StageFailure (EarlySSA slice profile) := do
+  let globalFallback := memory.origins.head?
+  let functions ← lowerFunctions memory.storage globalFallback memory.functions
+  let ssa : EarlySSA slice profile :=
+    { project := memory.project
+      entry := memory.entry
+      signatures := memory.signatures
+      functions := functions
+      layouts := memory.layouts
+      mutableLocals := memory.materializedMutableLocals
+      declarations := memory.declarations }
+  if ssa.checkRegisterFormation (language := EarlyLang slice) then
+    return ssa
+  else
+    throw (.invalidInput invalidMemoryRule)
+
+theorem buildSSA_registerFormation {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (hOk : buildSSA memory = .ok ssa) :
+    ssa.RegisterFormation (language := sliceLanguage slice) := by
+  unfold buildSSA at hOk
+  cases hFns : lowerFunctions memory.storage memory.origins.head? memory.functions with
+  | error e => simp [hFns, bind, Except.bind] at hOk
+  | ok functions =>
+    simp only [hFns, bind, Except.bind] at hOk
+    split at hOk
+    · rename_i hCheck
+      cases Except.ok.inj hOk
+      exact (SSA.checkRegisterFormation_eq_true_iff _).mp hCheck
+    · cases hOk
+
+/-- Successful construction preserves the source tables shared across the SSA edge. -/
+theorem buildSSA_metadata {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (hOk : buildSSA memory = .ok ssa) :
+    ssa.project = memory.project ∧ ssa.entry = memory.entry ∧ ssa.layouts = memory.layouts ∧
+    ssa.signatures = memory.signatures ∧ ssa.declarations = memory.declarations ∧
+    ssa.mutableLocals = memory.materializedMutableLocals := by
+  unfold buildSSA at hOk
+  cases hFns : lowerFunctions memory.storage memory.origins.head? memory.functions with
+  | error e => simp [hFns, bind, Except.bind] at hOk
+  | ok functions =>
+    simp only [hFns, bind, Except.bind] at hOk
+    split at hOk
+    · cases Except.ok.inj hOk; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · cases hOk
+
+/-- A successful read prepends exactly the load associated with its source. The
+tail parameter lets argument and operand-list proofs compose without weakening
+the order or multiplicity of the emitted loads. -/
+private theorem lowerRead_sound {slice : Slice} {fallbackOrigin : Option Origin}
+    {env : EarlySSAEnv slice} {ty : EarlyTy}
+    {mRead : MemoryRead EarlyTy (EarlyLowering slice).literal ty} {nextReg : Nat}
+    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))}
+    {sRead : SSARead EarlyTy (EarlyLowering slice).literal ty} {nextReg' : Nat}
+    (h : lowerRead fallbackOrigin env mRead nextReg = .ok (ops, sRead, nextReg')) :
+    ∀ {ms ss tail}, OperandLoads env ms ss tail →
+      OperandLoads env (⟨ty, mRead⟩ :: ms) (⟨ty, sRead⟩ :: ss) (ops ++ tail) := by
+  intro ms ss tail tailOK
+  unfold lowerRead at h
+  cases mRead with
+  | literal lit =>
+    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
+    rcases Prod.mk.inj h2 with ⟨rfl, _⟩
+    exact .direct rfl tailOK
+  | copy p | move p =>
+    cases hst : p.storage with
+    | virtual =>
+      simp only [hst] at h
+      split at h
+      · cases h
+      · rename_i hPath
+        have hPathEmpty : p.logical.path = [] := by
+          cases hp : p.logical.path with
+          | nil => rfl
+          | cons _ _ => simp [hp] at hPath
+        cases hlk : lookupTyped env p.logical.root ty with
+        | none => simp [hlk] at h
+        | some sr =>
+          simp only [hlk, Except.ok.injEq, Prod.mk.injEq] at h
+          rcases h with ⟨rfl, rfl, _⟩
+          exact .direct (by simp [ReadImage, hst, hPathEmpty, (lookupTyped_eq_some_iff).mp hlk]) tailOK
+    | materialized =>
+      simp only [hst] at h
+      cases hfb : fallbackOrigin with
+      | none => simp [hfb] at h
+      | some o =>
+        simp only [hfb, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, _⟩
+        exact .load (by simp [MemoryRead.loadSource, hst]) tailOK
+private theorem lowerArgs_sound {slice : Slice} {origin : Origin}
+    {env : EarlySSAEnv slice} {types : List EarlyTy}
+    {mArgs : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types} {nextReg : Nat}
+    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))}
+    {sArgs : Args (SSARead EarlyTy (EarlyLowering slice).literal) types} {nextReg' : Nat}
+    (h : lowerArgs origin env mArgs nextReg = .ok (ops, sArgs, nextReg')) :
+    OperandLoads env mArgs.memoryReads sArgs.toReads ops := by
+  induction mArgs generalizing nextReg ops nextReg' with
+  | nil =>
+    simp only [lowerArgs] at h
+    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
+    rcases Prod.mk.inj h2 with ⟨rfl, _⟩
+    exact .nil
+  | cons arg rest ih =>
+    simp only [lowerArgs, bind, Except.bind] at h
+    cases h1 : lowerRead (some origin) env arg nextReg with
+    | error e => simp [h1] at h
+    | ok r1 =>
+      rcases r1 with ⟨l1, sArg, nr1⟩
+      simp only [h1] at h
+      cases h2 : lowerArgs origin env rest nr1 with
+      | error e => simp [h2] at h
+      | ok r2 =>
+        rcases r2 with ⟨l2, sRest, nr2⟩
+        simp only [h2, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, _⟩
+        exact lowerRead_sound h1 (ih h2)
+
+private theorem lowerOperands_sound {slice : Slice} {fallbackOrigin : Option Origin}
+    {env : EarlySSAEnv slice}
+    {mArgs : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))} {nextReg : Nat}
+    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))}
+    {sArgs : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))} {nextReg' : Nat}
+    (h : lowerOperands fallbackOrigin env mArgs nextReg = .ok (ops, sArgs, nextReg')) :
+    OperandLoads env mArgs sArgs ops := by
+  induction mArgs generalizing nextReg ops sArgs nextReg' with
+  | nil =>
+    simp only [lowerOperands] at h
+    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
+    rcases Prod.mk.inj h2 with ⟨rfl, _⟩
+    exact .nil
+  | cons hd rest ih =>
+    rcases hd with ⟨ty, arg⟩
+    simp only [lowerOperands, bind, Except.bind] at h
+    cases h1 : lowerRead fallbackOrigin env arg nextReg with
+    | error e => simp [h1] at h
+    | ok r1 =>
+      rcases r1 with ⟨l1, sArg, nr1⟩
+      simp only [h1] at h
+      cases h2 : lowerOperands fallbackOrigin env rest nr1 with
+      | error e => simp [h2] at h
+      | ok r2 =>
+        rcases r2 with ⟨l2, sRest, nr2⟩
+        simp only [h2, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, _⟩
+        exact lowerRead_sound h1 (ih h2)
+
+private theorem lowerWrite_sound {slice : Slice} {origin : Origin} {env : EarlySSAEnv slice}
+    {ty : EarlyTy} {mDst : MemoryPlace EarlyTy ty}
+    {sRead : SSARead EarlyTy (EarlyLowering slice).literal ty}
+    {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))} {env' : EarlySSAEnv slice}
+    (h : lowerWrite origin env mDst sRead = .ok (stores, env')) :
+    WriteDest origin mDst sRead env env' stores ∧
+    ∀ op ∈ stores, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+  unfold lowerWrite at h
+  cases hst : mDst.storage with
+  | virtual =>
+    simp only [hst] at h
+    split at h
+    · cases h
+    · rename_i hPath
+      have hPathEmpty : mDst.logical.path = [] := by
+        cases hp : mDst.logical.path with
+        | nil => rfl
+        | cons _ _ => simp [hp] at hPath
+      rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, rfl⟩
+      exact ⟨by simp [WriteDest, hst, hPathEmpty], fun _ hm => (List.not_mem_nil hm).elim⟩
+  | materialized =>
+    simp only [hst] at h
+    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, rfl⟩
+    refine ⟨by simp [WriteDest, hst], fun op hm => ?_⟩
+    rcases List.mem_singleton.mp hm with rfl
+    trivial
+
+private theorem lowerDestructureBindings_sound {slice : Slice} {origin : Origin}
+    {env : EarlySSAEnv slice} {bindings : List (FieldId × Sigma (MemoryPlace EarlyTy))}
+    {nextReg : Nat} {sBindings : List (FieldId × Sigma (SSAValue EarlyTy))}
+    {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))} {env' : EarlySSAEnv slice}
+    {nextReg' : Nat}
+    (h : lowerDestructureBindings origin env bindings nextReg = .ok (sBindings, stores, env', nextReg')) :
+    WriteBindings origin bindings sBindings env env' stores ∧
+    ∀ op ∈ stores, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+  induction bindings generalizing env nextReg sBindings stores env' nextReg' with
+  | nil =>
+    simp only [lowerDestructureBindings] at h
+    rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
+    rcases Prod.mk.inj h2 with ⟨rfl, h3⟩
+    rcases Prod.mk.inj h3 with ⟨rfl, _⟩
+    exact ⟨.nil env, fun _ hm => (List.not_mem_nil hm).elim⟩
+  | cons hd rest ih =>
+    rcases hd with ⟨field, ⟨ty, mDst⟩⟩
+    simp only [lowerDestructureBindings, bind, Except.bind] at h
+    cases h1 : lowerWrite origin env mDst (.value ⟨nextReg⟩) with
+    | error e => simp [h1] at h
+    | ok r1 =>
+      rcases r1 with ⟨s1, envMid⟩
+      simp only [h1] at h
+      cases h2 : lowerDestructureBindings origin envMid rest (nextReg + 1) with
+      | error e => simp [h2] at h
+      | ok r2 =>
+        rcases r2 with ⟨rb, s2, ef, nr⟩
+        simp only [h2, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl, rfl, _⟩
+        obtain ⟨hw1, hna1⟩ := lowerWrite_sound h1
+        obtain ⟨hw2, hna2⟩ := ih h2
+        refine ⟨.cons hw1 hw2, fun op hm => ?_⟩
+        rcases List.mem_append.mp hm with hL | hR
+        · exact hna1 op hL
+        · exact hna2 op hR
+
+private theorem lowerParamStores_sound {slice : Slice} {fallbackOrigin : Option Origin}
+    {beginLife : Bool} {mParams : List (Sigma (MemoryPlace EarlyTy))}
+    {sArgs : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))}
+    {stores : List (LocatedOp (SSAInst (EarlyLowering slice)))}
+    (h : lowerParamStores fallbackOrigin beginLife mParams sArgs = .ok stores) :
+    ParamStores mParams sArgs stores ∧
+    ∀ op ∈ stores, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+  induction mParams generalizing fallbackOrigin sArgs stores with
+  | nil =>
+    cases sArgs with
+    | nil =>
+      simp only [lowerParamStores] at h
+      cases Except.ok.inj h
+      exact ⟨.nil, fun _ hm => (List.not_mem_nil hm).elim⟩
+    | cons _ _ => simp [lowerParamStores] at h
+  | cons mp mRest ih =>
+    cases sArgs with
+    | nil => simp [lowerParamStores] at h
+    | cons sa sRest =>
+      rcases mp with ⟨ty, mParam⟩
+      rcases sa with ⟨ty', sArg⟩
+      simp only [lowerParamStores] at h
+      split at h
+      · rename_i hTyEq
+        subst hTyEq
+        cases hst : mParam.storage with
+        | virtual =>
+          simp only [hst] at h
+          obtain ⟨hps, hna⟩ := ih h
+          exact ⟨.consVirtual hst hps, hna⟩
+        | materialized =>
+          simp only [hst] at h
+          cases hfb : fallbackOrigin with
+          | none => simp [hfb] at h
+          | some o =>
+            simp only [hfb, bind, Except.bind] at h
+            cases h2 : lowerParamStores (some o) beginLife mRest sRest with
+            | error e => simp [h2] at h
+            | ok restStores =>
+              simp only [h2, pure, Except.pure, Except.ok.injEq] at h
+              subst h
+              obtain ⟨hps, hna⟩ := ih h2
+              let preOps : List (LocatedOp (SSAInst (EarlyLowering slice))) :=
+                if beginLife = true then
+                  [⟨o, .beginLifetime mParam.logical.root⟩, ⟨o, .store mParam.logical sArg⟩]
+                else [⟨o, .store mParam.logical sArg⟩]
+              have hPref : preOps = [⟨o, .store mParam.logical sArg⟩] ∨
+                  preOps = [⟨o, .beginLifetime mParam.logical.root⟩, ⟨o, .store mParam.logical sArg⟩] := by
+                cases beginLife <;> simp [preOps]
+              refine ⟨.consMaterialized hst hPref hps, fun op hm => ?_⟩
+              rcases List.mem_append.mp hm with hL | hR
+              · cases beginLife with
+                | true =>
+                  simp only [↓reduceIte, List.mem_cons, List.not_mem_nil, or_false] at hL
+                  rcases hL with rfl | rfl <;> trivial
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hL
+                  rcases hL with rfl; trivial
+              · exact hna op hR
+      · cases h
+
+end Concrete.Memory.ReferenceSSA
