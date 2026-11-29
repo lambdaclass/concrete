@@ -163,32 +163,41 @@ theorem Available.continuation {cs} {env : EarlySSAEnv slice} {facts} (av : Avai
     simpa only [rest,extra,slots,carried,skip,continuationPlan,hs,reduceCtorEq,↓reduceIte] using restOk
 
 theorem Available.edgePlan {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
-    (nd : (List.map Prod.fst cs).Nodup) (first : Nat) :
-    Available cs (edgePlan cs env first).env facts := by
-  simpa only [ReferenceSSA.edgePlan,ne_eq,reduceCtorEq,not_false_eq_true,and_true] using
-    carried_available av nd none first
+    (roots : List PlaceId) (first : Nat) :
+    Available cs (edgePlan roots env first).env (fun r t => facts r t ∧ r ∈ roots) := by
+  let carried := captureBindings roots env
+  let slots := carried.map fun (r,v) => (r,v.1)
+  have types := allocFreshParams_types (slots.map Prod.snd) first
+  refine ⟨?_,fun r t h => av.stored r t h.1,?_⟩
+  · intro r t h
+    obtain ⟨v,hit⟩ := av.covers r t h.1
+    have member := captureBindings_mem.mpr ⟨h.2,hit⟩
+    obtain ⟨i,found⟩ := List.mem_iff_getElem?.mp member
+    have slot : slots[i]? = some (r,t) := by simp [slots,carried,found]
+    have keys : (slots.map Prod.fst).Nodup := by
+      simpa [slots,carried,List.map_map,Function.comp_def] using captureBindings_unique roots env
+    obtain ⟨reg,_,localHit⟩ := envFromSlots_getElem keys types slot
+    exact ⟨.value reg,localHit⟩
+  · intro r t v h
+    obtain ⟨_,_,rfl,_,_⟩ := envFromSlots_some types h
+    rfl
 
 theorem lowerTerm_total {profile : Profile} {m : Interfaces.Memory (EarlyLowering slice) profile}
     (wf : m.HandoffWF (language := sliceLanguage slice)) {fn ls g} (hf : (fn, ls, g) ∈ m.functions)
     {b : EarlyMemBlock slice} (hb : b ∈ g.blocks.toList) (origin : Origin) (env : EarlySSAEnv slice)
-    {cs facts} (av : Available cs env facts) (nd : (List.map Prod.fst cs).Nodup) (ready : TermReady g facts b.ending)
+    {cs facts} (av : Available cs env facts) (ready : TermReady g facts b.ending)
     (next block : Nat) :
-    ∃ seg, lowerTerm cs g (computeBlockPlans g).1 (some origin) env b.ending next block = .ok seg := by
+    ∃ seg, lowerTerm g (computeBlockPlans g).1 (some origin) env b.ending next block = .ok seg := by
   have edgeTotal {e} (he : e ∈ b.ending.successors) (n k : Nat) {fs} (available : Available cs env fs)
       (args : BindingEvent.Ready fs (e.arguments.flatMap fun a => a.2.bindingEvents))
       (paths : WholeVirtual (e.arguments.flatMap fun a => a.2.promotionPlaces))
       (supplies : ∀ r t, (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy e.target →
         BindingEvent.after fs (e.arguments.flatMap fun a => a.2.bindingEvents) r t) :
-      ∃ result, lowerEdgeBlock cs g (computeBlockPlans g).1 (some origin) env e n k = .ok result := by
-    let needed := edgeInputs g e
-    let captured := edgeEnvironment g e env
+      ∃ result, lowerEdgeBlock g (computeBlockPlans g).1 (some origin) env e n k = .ok result := by
+    let plans := (computeBlockPlans g).1
+    let needed := edgeInputs plans e
     let fs' := fun r t => fs r t ∧ r ∈ needed
     let events := e.arguments.flatMap fun a => a.2.bindingEvents
-    have avail : Available cs captured fs' := by
-      refine ⟨?_,fun r t h => available.stored r t h.1,fun _ _ _ h => available.formed _ _ _ (edgeEnvironment_lookup h)⟩
-      intro r t h
-      obtain ⟨v,hv⟩ := available.covers r t h.1
-      exact ⟨v,by simpa only [captured,edgeEnvironment,ite_eq_left (show r ∈ edgeInputs g e from h.2)] using hv⟩
     have args' : BindingEvent.Ready fs' events := by
       intro r t
       by_cases hit : r ∈ needed
@@ -198,12 +207,30 @@ theorem lowerTerm_total {profile : Profile} {m : Interfaces.Memory (EarlyLowerin
         exact hit (List.mem_append_left _ (List.mem_filterMap.mpr ⟨.read r t,used,rfl⟩))
     have supplies' (r t) (h : (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy e.target) :
         BindingEvent.after fs' events r t := by
-      have hit : r ∈ needed := List.mem_append_right _ (List.mem_map_of_mem (f := Prod.fst) h)
+      have cfg := (wf.tablesWF.2.2.2.2.2.2 _ _ _ hf).2.1
+      obtain ⟨dst,hd,id,_⟩ := cfg.2.2 b hb e he
+      obtain ⟨first,found⟩ := lookupPlan_buildBlockPlansAux (g := g) cfg.1 hd 0
+      have hin : (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy dst.id := id ▸ h
+      let incoming : Facts := fun k v => (k,v) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy dst.id
+      have survives : ∃ u, BindingEvent.after incoming (dst.params.reverse.flatMap fun p => p.2.bindingWrites) r u := by
+        cases lookup : AList.lookup (virtualParamsOf dst.params) r with
+        | none => exact ⟨t,(after_params dst.params incoming r t).mpr (by rw [lookup]; exact hin)⟩
+        | some u => exact ⟨u,(after_params dst.params incoming r u).mpr (by rw [lookup])⟩
+      obtain ⟨u,afterParams⟩ := survives
+      obtain ⟨v,image⟩ := makePlan_available wf hf hd first r u afterParams
+      have hit : r ∈ needed := by
+        apply List.mem_append_right
+        have atTarget : lookupPlan plans e.target = some (makePlan g dst first).1 := id ▸ found
+        rw [atTarget]
+        apply List.mem_filter.mpr
+        refine ⟨?_,by simp [image]⟩
+        have member := List.mem_map_of_mem (f := Prod.fst) hin
+        unfold makePlan; split <;> exact member
       simpa only [BindingEvent.after,fs',hit,and_true] using supplies r t h
-    let p := edgePlan cs captured n
+    let p := edgePlan needed env n
     obtain ⟨ops,outgoing,nr,ok⟩ := lowerEdge_total wf hf hb origin p.env e he p.nextReg fs'
-      (avail.edgePlan nd n).covers args' paths supplies'
-    simp only [p,captured] at ok
+      (available.edgePlan needed n).covers args' paths supplies'
+    simp only [p,needed,plans] at ok
     simp only [lowerEdgeBlock,ok,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
   have paths : WholeVirtual b.ending.promotionPlaces :=
     fun p h => (wf.2.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1

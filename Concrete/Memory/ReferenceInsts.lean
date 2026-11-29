@@ -286,7 +286,7 @@ theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem
       ∃ seg, lowerInsts cs g (computeBlockPlans g).1 (some origin) env ops b.ending next block = .ok seg ∧ f.segment seg := by
     induction ops generalizing env facts next block with
     | nil =>
-      obtain ⟨seg,done⟩ := lowerTerm_total wf hf hb origin env av nd term next block
+      obtain ⟨seg,done⟩ := lowerTerm_total wf hf hb origin env av term next block
       have h := f.lowerTerm done he
         (fun b hb p hp => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_left _ hp)))
         ((wf.2.1 _ hf _ hb).2.2)

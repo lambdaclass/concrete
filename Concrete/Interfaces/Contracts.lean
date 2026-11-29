@@ -4089,9 +4089,8 @@ theorem MemoryGraph.incomingBindings_source {Ty : Type} [DecidableEq Ty] {lang :
       · exact List.mem_flatMap.mpr ⟨p, List.mem_append_left _ hp, hm⟩
       · exact List.mem_flatMap.mpr ⟨p, List.mem_append_right _ hp, hm⟩
 
-theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
-    (g : MemoryGraph lang) (isCopy : Ty → Bool) (id : BlockId) : (g.incomingBindings isCopy id).Nodup := by
-  let rec unique (xs : List (PlaceId × Ty)) : xs.eraseDups.Nodup := by
+theorem eraseDups_nodup {α : Type} [DecidableEq α] (roots : List α) : roots.eraseDups.Nodup := by
+  let rec unique (xs : List α) : xs.eraseDups.Nodup := by
     cases xs with
     | nil => simp
     | cons f rest =>
@@ -4102,7 +4101,11 @@ theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : 
       simp at hm
   termination_by xs.length
   decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
-  exact (List.filter_sublist).nodup (unique _)
+  exact unique roots
+
+theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (g : MemoryGraph lang) (isCopy : Ty → Bool) (id : BlockId) : (g.incomingBindings isCopy id).Nodup := by
+  exact List.filter_sublist.nodup (eraseDups_nodup _)
 
 private def BindingRequirement.rename (f : BlockId → BlockId) : BindingRequirement → BindingRequirement
   | .need b => .need (f b)
@@ -4463,6 +4466,18 @@ def EdgeBodyLowers {Ty : Type} {lang : LoweringLanguage Ty}
       ∃ sTarget ∈ sGraph.blocks.toList, sTarget.id = blockMap mEdge.target ∧
         EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads) sEdge sTarget (envAt mEdge.target)
 
+/-- A split edge captures each required predecessor root at most once. Each
+incoming argument supplies the parameter that represents that same root locally. -/
+def EdgeCaptures {Ty : Type} {lang : LoweringLanguage Ty} (before after dest : SSAEnv Ty lang)
+    (edge : CFGEdge (Sigma (MemoryRead Ty lang.literal))) (incoming : CFGEdge (Sigma (SSARead Ty lang.literal)))
+    (b : SSABlock lang) : Prop :=
+  ∃ captured : List (PlaceId × Sigma (SSARead Ty lang.literal)),
+    (captured.map Prod.fst).Nodup ∧ captured.map Prod.snd = incoming.arguments ∧
+    ∀ (i : Nat) (root : PlaceId) (ty : Ty) (read : SSARead Ty lang.literal ty), captured[i]? = some (root,⟨ty,read⟩) →
+      before root = some ⟨ty,read⟩ ∧
+      ((∃ t, BindingEvent.read root t ∈ edge.arguments.flatMap (fun a => a.2.bindingEvents)) ∨ (dest root).isSome) ∧
+      ∃ v : SSAValue Ty ty, b.params[i]? = some ⟨ty,v⟩ ∧ after root = some ⟨ty,.value v⟩
+
 /-- Each source successor enters a fresh SSA edge block. Its parameters carry
 rooted predecessor values and its entire body evaluates the selected arguments
 before writing the destination parameters. Only its jump enters the mapped head. -/
@@ -4473,7 +4488,7 @@ def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
     (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal))) : Prop :=
   ∃ b ∈ sGraph.blocks.toList, (∀ m ∈ mGraph.blocks.toList, b.id ≠ blockMap m.id) ∧
     ∃ localEnv outgoing, EdgeTransfersEnv env sEdge b localEnv ∧
-      (∀ arg ∈ sEdge.arguments, ∃ root, env root = some arg) ∧
+      EdgeCaptures env localEnv (envAt mEdge.target) mEdge sEdge b ∧
       b.ending = .jump outgoing ∧
       EdgeBodyLowers mGraph sGraph blockMap envAt localEnv b.body mEdge outgoing
 
@@ -4870,6 +4885,30 @@ def SSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
     sg.blocks.toList.flatMap (fun b => b.ending.successors.map CFGEdge.target)).Perm
   ((sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
     (fun b => b.ending.successors.map fun e => blockMap e.target))
+
+/-- In a formed graph, every stored block outside the image of source heads
+has exactly one incoming edge occurrence, including in disconnected components. -/
+theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm : BlockId → BlockId}
+    (coverage : sg.EdgeCoverage mg bm)
+    (closed : mg.WF Terminator.successors (fun p => p.1) Sigma.fst)
+    (unique : (sg.blocks.toList.map Block.id).Nodup)
+    {b : SSABlock lang} (stored : b ∈ sg.blocks.toList)
+    (fresh : ∀ m ∈ mg.blocks.toList, b.id ≠ bm m.id) :
+    (sg.blocks.toList.flatMap (fun p => p.ending.successors.map CFGEdge.target)).count b.id = 1 := by
+  have noHead : b.id ∉ mg.blocks.toList.map (fun p => bm p.id) := by
+    intro h
+    obtain ⟨m,hm,eq⟩ := List.mem_map.mp h
+    exact fresh m hm eq.symm
+  have noTarget : b.id ∉ mg.blocks.toList.flatMap (fun p => p.ending.successors.map (fun e => bm e.target)) := by
+    intro h
+    obtain ⟨m,hm,h⟩ := List.mem_flatMap.mp h
+    obtain ⟨e,he,eq⟩ := List.mem_map.mp h
+    obtain ⟨dst,hd,id,_⟩ := closed.2.2 m hm e he
+    exact fresh dst hd (id ▸ eq.symm)
+  simpa only [List.count_append,List.count_eq_zero.mpr noHead,List.count_eq_zero.mpr noTarget,
+    unique.count_of_mem (List.mem_map_of_mem (f := Block.id) stored),Nat.zero_add,Nat.add_zero] using
+    (List.perm_iff_count.mp coverage b.id)
 
 /-- Full CFG lowering correspondence for a function containing residual plain additions:
 every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
