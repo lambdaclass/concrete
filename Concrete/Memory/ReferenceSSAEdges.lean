@@ -399,17 +399,45 @@ theorem inputBlock_bound {slice : Slice} (src : List (EarlyMemBlock slice)) (ini
     · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)) maxLe
     · exact inside _ m
 
-theorem edgePlan_transfer {slice : Slice} (cs) (env : EarlySSAEnv slice) (nr : Nat)
-    (id : BlockId) (ops outgoing next) {before : EarlySSAEnv slice}
-    (sub : ∀ r v, env r = some v → before r = some v) :
-    let p := edgePlan cs env nr
+theorem captureBindings_mem {slice : Slice} {roots r v} {env : EarlySSAEnv slice} :
+    (r,v) ∈ captureBindings roots env ↔ r ∈ roots ∧ env r = some v := by
+  constructor
+  · intro h
+    obtain ⟨k,hk,hit⟩ := List.mem_filterMap.mp h
+    cases got : env k with
+    | none => simp [got] at hit
+    | some val =>
+      simp only [got,Option.map_some,Option.some.injEq,Prod.mk.injEq] at hit
+      obtain ⟨rfl,rfl⟩ := hit
+      exact ⟨List.mem_eraseDups.mp hk,got⟩
+  · rintro ⟨hr,hit⟩
+    exact List.mem_filterMap.mpr ⟨r,List.mem_eraseDups.mpr hr,by simp [hit]⟩
+
+theorem captureBindings_unique {slice : Slice} (roots : List PlaceId) (env : EarlySSAEnv slice) :
+    ((captureBindings roots env).map Prod.fst).Nodup := by
+  suffices sub : ((captureBindings roots env).map Prod.fst).Sublist roots.eraseDups from
+    sub.nodup (eraseDups_nodup roots)
+  unfold captureBindings
+  generalize roots.eraseDups = keys
+  induction keys with
+  | nil => exact .slnil
+  | cons k ks ih =>
+    cases h : env k with
+    | none => simpa [h] using ih.cons k
+    | some v => simpa [h] using ih.cons_cons k
+
+theorem edgePlan_transfer {slice : Slice} (plans) (env : EarlySSAEnv slice) (edge) (nr : Nat)
+    (id : BlockId) (ops outgoing next) :
+    let p := edgePlan (edgeInputs plans edge) env nr
     let e := LoweredEdge.mkBlock id p ops outgoing next
-    EdgeTransfersEnv before e.incoming e.block p.env ∧
-      ∀ a ∈ e.incoming.arguments, ∃ root, before root = some a := by
-  let carried := carryBindings cs env none
+    EdgeTransfersEnv env e.incoming e.block p.env ∧
+      EdgeCaptures env p.env (planEnv plans edge.target) edge e.incoming e.block := by
+  let roots := edgeInputs plans edge
+  let carried := captureBindings roots env
   let slots := carried.map (fun (r,v) => (r,v.1))
   have types := allocFreshParams_types (slots.map Prod.snd) nr
-  refine ⟨⟨rfl, ?_, ?_⟩, ?_⟩
+  have keys := captureBindings_unique roots env
+  refine ⟨⟨rfl, ?_, ?_⟩,carried,keys,rfl,?_⟩
   · simp [LoweredEdge.mkBlock, edgePlan, allocFreshParams_types, List.map_map, Function.comp_def]
   · intro root ty r hit
     obtain ⟨i,v,rfl,hs,hp⟩ := envFromSlots_some types hit
@@ -422,19 +450,32 @@ theorem edgePlan_transfer {slice : Slice} (cs) (env : EarlySSAEnv slice) (nr : N
       simp only [found, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hs
       obtain ⟨rfl,rfl⟩ := hs
       exact .inl ⟨i,v,a,rfl,hp,by change (carried.map Prod.snd)[i]? = _; simp [found],
-        sub _ _ (carryBindings_mem (List.mem_of_getElem? found)).2⟩
-  · intro a h
-    obtain ⟨p,hp,rfl⟩ := List.mem_map.mp h
-    exact ⟨p.1,sub _ _ (carryBindings_mem hp).2⟩
+        (captureBindings_mem.mp (List.mem_of_getElem? found)).2⟩
+  · intro i root ty read found
+    obtain ⟨needed,hit⟩ := captureBindings_mem.mp (List.mem_of_getElem? found)
+    have slot : slots[i]? = some (root,ty) := by simp [slots,found]
+    have nd : (slots.map Prod.fst).Nodup := by simpa [slots,carried,List.map_map,Function.comp_def] using keys
+    obtain ⟨v,param,localHit⟩ := envFromSlots_getElem nd types slot
+    refine ⟨hit,?_,v,param,localHit⟩
+    rcases List.mem_append.mp needed with readRoot | live
+    · obtain ⟨event,h,eq⟩ := List.mem_filterMap.mp readRoot
+      cases event with
+      | read k t => cases Option.some.inj eq; exact .inl ⟨t,h⟩
+      | write | forget => cases eq
+    · right
+      cases target : lookupPlan plans edge.target with
+      | none => simp [target] at live
+      | some plan =>
+        simpa only [planEnv,target] using (List.mem_filter.mp (show root ∈ plan.incomingRoots.filter _ from target ▸ live)).2
 
 theorem lowerEdgeBlock_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGraph : EarlySSAGraph slice}
-    {plans : List (BlockPlan slice)} {classes o} {env : EarlySSAEnv slice} {nr nb edge e}
+    {plans : List (BlockPlan slice)} {o} {env : EarlySSAEnv slice} {nr nb edge e}
     (hPlans : plans = (buildBlockPlansAux mGraph mGraph.blocks.toList 0).1)
     (hNd : (mGraph.blocks.toList.map Block.id).Nodup)
     (hHeads : ∀ mBlock ∈ mGraph.blocks.toList, ∃ plan sBlock,
       lookupPlan plans mBlock.id = some plan ∧
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
-    (run : lowerEdgeBlock classes mGraph plans o env edge nr nb = .ok e) (member : e.block ∈ sGraph.blocks.toList) :
+    (run : lowerEdgeBlock mGraph plans o env edge nr nb = .ok e) (member : e.block ∈ sGraph.blocks.toList) :
     EdgeLowers mGraph sGraph id
       (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
       env edge e.incoming ∧
@@ -443,8 +484,7 @@ theorem lowerEdgeBlock_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGr
       target.id = outgoing.target ∧ outgoing.arguments.map Sigma.fst = target.params.map Sigma.fst := by
   obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result run
   obtain ⟨formed,aux⟩ := lowerEdge_sound hPlans hNd hHeads body
-  obtain ⟨transfer,args⟩ := edgePlan_transfer classes (edgeEnvironment mGraph edge env) nr (freshEdgeId mGraph nb) ops outgoing next
-    (fun _ _ h => edgeEnvironment_lookup h)
+  obtain ⟨transfer,args⟩ := edgePlan_transfer plans env edge nr (freshEdgeId mGraph nb) ops outgoing next
   refine ⟨⟨_,member,?_,_,outgoing,transfer,args,rfl,formed⟩,aux,?_⟩
   · intro m hm eq
     exact (Nat.ne_of_gt ((inputBlock_bound _ nb).2 m hm)) (congrArg BlockId.id eq)
@@ -452,13 +492,13 @@ theorem lowerEdgeBlock_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGr
     exact ⟨_,dst,rfl,hb,tr.1,tr.2.1⟩
 
 theorem lowerTerm_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGraph : EarlySSAGraph slice}
-    {plans : List (BlockPlan slice)} {classes o} {env : EarlySSAEnv slice} {nr nb term seg}
+    {plans : List (BlockPlan slice)} {o} {env : EarlySSAEnv slice} {nr nb term seg}
     (hPlans : plans = (buildBlockPlansAux mGraph mGraph.blocks.toList 0).1)
     (hNd : (mGraph.blocks.toList.map Block.id).Nodup)
     (hHeads : ∀ mBlock ∈ mGraph.blocks.toList, ∃ plan sBlock,
       lookupPlan plans mBlock.id = some plan ∧
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
-    (run : lowerTerm classes mGraph plans o env term nr nb = .ok seg)
+    (run : lowerTerm mGraph plans o env term nr nb = .ok seg)
     (extra : ∀ b ∈ seg.extraBlocks, b ∈ sGraph.blocks.toList) :
     TermLowers mGraph sGraph id
       (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
