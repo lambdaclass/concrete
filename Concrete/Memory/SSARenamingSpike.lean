@@ -4526,7 +4526,7 @@ def MixedArgsReady (mem : Memory lang profile) :
     OperandReady mem q r ∧
     ∀ v q1, mem.readValue q r = some (v, q1) → MixedArgsReady mem q1 rest
 
-private theorem readOperands_mat_preserves_virtReady {mem : Memory lang profile}
+theorem readOperands_mat_preserves_virtReady {mem : Memory lang profile}
     {preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {s0 sMid : MemoryRegisters language profile} {vs : List language.operands.Val}
     {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
@@ -4566,7 +4566,7 @@ private theorem readOperands_mat_preserves_virtReady {mem : Memory lang profile}
             exact ⟨hF1.symm ▸ h1', hF1.symm ▸ h2', hL1.symm ▸ h3', (hVirt1 _ h1').1.mpr h4', h5'⟩
         exact ih hInv1 (fun op hop => hF1 ▸ hMatAll op (List.mem_cons_of_mem _ hop)) h2 hReady1
 
-private theorem readOperands_mat_live_eq {mem : Memory lang profile}
+theorem readOperands_mat_live_eq {mem : Memory lang profile}
     {preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {s0 sMid : MemoryRegisters language profile} {vs : List language.operands.Val}
     (hInv0 : MemMicroInv mem s0)
@@ -4593,9 +4593,134 @@ private theorem readOperands_mat_live_eq {mem : Memory lang profile}
         obtain ⟨hInv1, hF1, hL1, _⟩ := hInv0.of_mat_read (hMatAll hd List.mem_cons_self) h1
         exact (ih hInv1 (fun op hop => hF1 ▸ hMatAll op (List.mem_cons_of_mem _ hop)) h2).trans hL1
 
+/-- **One operand of the mixed `readArgs` walk.** If the `RegView` reads the renamed head
+operand, `Memory` reads the source head operand (from the pre-read state `q`) to the same
+value, and `R` holds for the tail of the load prefix and of `pending`. This is the single
+per-operand step shared by `readArgs_mixed_simulates` and the reverse (progress) walk. -/
+theorem readArgs_head_simulates {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
+    {ty : language.operands.Ty}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {mArg : MemoryRead language.operands.Ty lang.literal ty}
+    {lHead lTail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArg : SSARead language.operands.Ty lang.literal ty}
+    {pHead pTail : Pending language.operands.Ty language.operands.Val}
+    {q q' s1' : MemoryRegisters language profile}
+    {v : language.operands.Val}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hInv0 : MemMicroInv mem q)
+    (hMatLoads : ∀ op ∈ extractLoadPreOps lHead ++ extractLoadPreOps lTail,
+      IsMatRead mem q.frame op)
+    (hR : R mem rv base rho0 (extractLoadPreOps lHead ++ extractLoadPreOps lTail)
+      (pHead ++ pTail) q q')
+    (hPMHead : PendingMatchesLoads lHead pHead)
+    (hHead : ReadRenames fn blk instIdx opIdx rho0 mArg lHead sArg rho1)
+    (hReady : OperandReady mem q mArg)
+    (hr : rv.metaView.readValue q' (BIR.registerRead base sArg) = some (v, s1')) :
+    ∃ q1,
+      mem.readValue q mArg = some (v, q1) ∧
+      R mem rv base rho1 (extractLoadPreOps lTail) pTail q1 s1' ∧
+      MemMicroInv mem q1 ∧ q1.frame = q.frame ∧ s1'.frame = q'.frame ∧
+      (∀ r, r ∈ q1.live ↔ r ∈ q.live) := by
+  have hMatTail : ∀ op ∈ extractLoadPreOps lTail, IsMatRead mem q.frame op :=
+    fun op hop => hMatLoads op (List.mem_append_right _ hop)
+  cases hHead with
+  | literal lit =>
+    cases pHead with
+    | cons _ _ => cases hPMHead
+    | nil =>
+      obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
+      simp only [extractLoadPreOps, List.nil_append] at hPre hRel
+      have hFMid : qMid.frame = q.frame := readOperands_frame hPre
+      obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
+        readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
+          (hFMid ▸ hCompat) hRel (.literal lit) trivial hr
+      obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
+        readOperands_commute_virt (vRead := .literal lit) hInv0 hMatTail trivial hPre hReadMid
+      have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
+        simp only [Memory.readValue] at hRead1
+        obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp hRead1
+        cases eq; exact fun _ => Iff.rfl
+      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hInv1, hF1, hF1', hLive1⟩
+  | virtualCopy x _ hRho =>
+    cases pHead with
+    | cons _ _ => cases hPMHead
+    | nil =>
+      obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
+      simp only [extractLoadPreOps, List.nil_append] at hPre hRel
+      have hFMid : qMid.frame = q.frame := readOperands_frame hPre
+      have hReadyHead : VirtualReadReady mem q (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) := hReady
+      have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
+      obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
+        readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
+          (hFMid ▸ hCompat) hRel (.virtualCopy x sArg hRho) hVReadyMid hr
+      have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) :=
+        ⟨rfl, rfl, hReadyHead.1⟩
+      obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
+        readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
+      have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
+        obtain rfl := ((Memory.copyRead_iff ..).mp hRead1).2.2.2; exact fun _ => Iff.rfl
+      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hInv1, hF1, hF1', hLive1⟩
+  | virtualMove x _ hRho =>
+    cases pHead with
+    | cons _ _ => cases hPMHead
+    | nil =>
+      obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
+      simp only [extractLoadPreOps, List.nil_append] at hPre hRel
+      have hFMid : qMid.frame = q.frame := readOperands_frame hPre
+      have hReadyHead : VirtualReadReady mem q (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) := hReady
+      have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
+      obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
+        readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
+          (hFMid ▸ hCompat) hRel (.virtualMove x sArg hRho) hVReadyMid hr
+      have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) :=
+        ⟨rfl, rfl, hReadyHead.1⟩
+      obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
+        readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
+      have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := fun r => by
+        rw [(readValue_initialized_subset hRead1).2.1]
+      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hInv1, hF1, hF1', hLive1⟩
+  | materializedLoad mode pSrc vTmp hFreshRho =>
+    cases pHead with
+    | nil => cases hPMHead
+    | cons e pHeadRest =>
+      cases pHeadRest with
+      | cons _ _ => cases hPMHead.2.2
+      | nil =>
+        obtain ⟨rfl, rfl, _⟩ := hPMHead
+        obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
+        simp only [extractLoadPreOps, List.cons_append, List.nil_append,
+          Memory.readOperands, bind, Option.bind] at hPre hVals hRel
+        cases hRead1 : mem.readValue q (mode.toMemoryRead ⟨pSrc, .materialized⟩) with
+        | none => simp [hRead1] at hPre
+        | some pair1 =>
+          obtain ⟨vHead, q1⟩ := pair1
+          simp only [hRead1] at hPre
+          cases hPreTail : mem.readOperands (extractLoadPreOps lTail) q1 with
+          | none => simp [hPreTail] at hPre
+          | some pair2 =>
+            obtain ⟨vsTail, qEnd⟩ := pair2
+            simp only [hPreTail, pure, Option.some.injEq, Prod.mk.injEq] at hPre
+            obtain ⟨rfl, rfl⟩ := hPre
+            simp only [List.map_cons, List.cons.injEq] at hVals
+            obtain ⟨hVHeadEq, hVsTailEq⟩ := hVals
+            have hFMid : qEnd.frame = q.frame :=
+              (readOperands_frame hPreTail).trans (readValue_frame_effects_inst hRead1).1
+            obtain ⟨hValEq, hRel1, hF1', _, _⟩ :=
+              readValue_pending_simulates (pendL := []) (pendR := pTail)
+                (hFMid ▸ hCompat) hRel hr
+            have hVEq : v = vHead := hValEq.trans hVHeadEq
+            subst hVEq
+            have hMatHead : IsMatRead mem q.frame ⟨e.1, mode.toMemoryRead ⟨pSrc, .materialized⟩⟩ :=
+              hMatLoads _ (List.mem_append_left _ List.mem_cons_self)
+            obtain ⟨hInv1, hF1, hL1, _⟩ := hInv0.of_mat_read hMatHead hRead1
+            exact ⟨q1, by first | rfl | exact hRead1, ⟨qEnd, vsTail, hPreTail, hVsTailEq, hRel1⟩, hInv1, hF1, hF1',
+              fun r => by rw [hL1]⟩
+
 /-- Full mixed-operand `readArgs` simulation: consumes ALL pending materialized loads and
 interleaved virtual/literal reads (in ANY order!), draining `pending` to `[]` via
-`readValue_pending_simulates` + `readValue_virtual_simulates` + `readOperands_commute_virt`. -/
+`readArgs_head_simulates` (one operand at a time). -/
 theorem readArgs_mixed_simulates {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
@@ -4632,8 +4757,6 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
   | @cons opIdx ty tys rho0 rho1 rho2 mArg mRest lHead lTail sArg sRest hHead hTail ih =>
     obtain ⟨pHead, pTail, rfl, hPMHead, hPMTail⟩ := PendingMatchesLoads.split_append hPendMatch
     rw [extractLoadPreOps_append] at hMatLoads hR
-    have hMatTail : ∀ op ∈ extractLoadPreOps lTail, IsMatRead mem q.frame op :=
-      fun op hop => hMatLoads op (List.mem_append_right _ hop)
     simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead' ⊢
     cases hr : rv.metaView.readValue q' (BIR.registerRead base sArg) with
     | none => simp [hr] at hRead'
@@ -4646,121 +4769,14 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
         obtain ⟨vs, sEnd'⟩ := p2
         simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at hRead'
         obtain ⟨rfl, rfl⟩ := hRead'
-        cases hHead with
-        | literal lit =>
-          cases pHead with
-          | cons _ _ => cases hPMHead
-          | nil =>
-            obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
-            simp only [extractLoadPreOps, List.nil_append] at hPre hRel ⊢
-            have hFMid : qMid.frame = q.frame := readOperands_frame hPre
-            obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
-              readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
-                (hFMid ▸ hCompat) hRel (.literal lit) trivial hr
-            obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
-              readOperands_commute_virt (vRead := .literal lit) hInv0 hMatTail trivial hPre hReadMid
-            have hR1 : R mem rv base rho0 (extractLoadPreOps lTail) pTail q1 s1' :=
-              ⟨qMid', preVals, hPre1, hVals, hRel1⟩
-            have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
-              simp only [Memory.readValue] at hRead1
-              obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp hRead1
-              cases eq; exact fun _ => Iff.rfl
-            obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
-              ih (hF1 ▸ hCompat) hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
-                hR1 hPMTail (hReady.2 v q1 hRead1) ht
-            refine ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
-              hFEnd.trans hF1, hFEnd'.trans hF1', fun r => (hLiveEnd r).trans (hLive1 r)⟩
-        | virtualCopy x _ hRho =>
-          cases pHead with
-          | cons _ _ => cases hPMHead
-          | nil =>
-            obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
-            simp only [extractLoadPreOps, List.nil_append] at hPre hRel ⊢
-            have hFMid : qMid.frame = q.frame := readOperands_frame hPre
-            have hReadyHead : VirtualReadReady mem q (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) := hReady.1
-            have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
-            obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
-              readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
-                (hFMid ▸ hCompat) hRel (.virtualCopy x sArg hRho) hVReadyMid hr
-            have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) :=
-              ⟨rfl, rfl, hReadyHead.1⟩
-            obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
-              readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
-            have hR1 : R mem rv base rho0 (extractLoadPreOps lTail) pTail q1 s1' :=
-              ⟨qMid', preVals, hPre1, hVals, hRel1⟩
-            have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
-              obtain rfl := ((Memory.copyRead_iff ..).mp hRead1).2.2.2; exact fun _ => Iff.rfl
-            obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
-              ih (hF1 ▸ hCompat) hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
-                hR1 hPMTail (hReady.2 v q1 hRead1) ht
-            refine ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
-              hFEnd.trans hF1, hFEnd'.trans hF1', fun r => (hLiveEnd r).trans (hLive1 r)⟩
-        | virtualMove x _ hRho =>
-          cases pHead with
-          | cons _ _ => cases hPMHead
-          | nil =>
-            obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
-            simp only [extractLoadPreOps, List.nil_append] at hPre hRel ⊢
-            have hFMid : qMid.frame = q.frame := readOperands_frame hPre
-            have hReadyHead : VirtualReadReady mem q (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) := hReady.1
-            have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
-            obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
-              readValue_virtual_simulates (fn := fn) (blk := blk) (instIdx := instIdx) (opIdx := opIdx)
-                (hFMid ▸ hCompat) hRel (.virtualMove x sArg hRho) hVReadyMid hr
-            have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) :=
-              ⟨rfl, rfl, hReadyHead.1⟩
-            obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
-              readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
-            have hR1 : R mem rv base _ (extractLoadPreOps lTail) pTail q1 s1' :=
-              ⟨qMid', preVals, hPre1, hVals, hRel1⟩
-            have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := fun r => by
-              rw [(readValue_initialized_subset hRead1).2.1]
-            obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
-              ih (hF1 ▸ hCompat) hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
-                hR1 hPMTail (hReady.2 v q1 hRead1) ht
-            refine ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
-              hFEnd.trans hF1, hFEnd'.trans hF1', fun r => (hLiveEnd r).trans (hLive1 r)⟩
-        | materializedLoad mode pSrc vTmp hFreshRho =>
-          cases pHead with
-          | nil => cases hPMHead
-          | cons e pHeadRest =>
-            cases pHeadRest with
-            | cons _ _ => cases hPMHead.2.2
-            | nil =>
-              obtain ⟨rfl, rfl, _⟩ := hPMHead
-              obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
-              simp only [extractLoadPreOps, List.cons_append, List.nil_append,
-                Memory.readOperands, bind, Option.bind] at hPre hVals hRel
-              cases hRead1 : mem.readValue q (mode.toMemoryRead ⟨pSrc, .materialized⟩) with
-              | none => simp [hRead1] at hPre
-              | some pair1 =>
-                obtain ⟨vHead, q1⟩ := pair1
-                simp only [hRead1] at hPre
-                cases hPreTail : mem.readOperands (extractLoadPreOps lTail) q1 with
-                | none => simp [hPreTail] at hPre
-                | some pair2 =>
-                  obtain ⟨vsTail, qEnd⟩ := pair2
-                  simp only [hPreTail, pure, Option.some.injEq, Prod.mk.injEq] at hPre
-                  obtain ⟨rfl, rfl⟩ := hPre
-                  simp only [List.map_cons, List.cons.injEq] at hVals
-                  obtain ⟨hVHeadEq, hVsTailEq⟩ := hVals
-                  have hFMid : qEnd.frame = q.frame :=
-                    (readOperands_frame hPreTail).trans (readValue_frame_effects_inst hRead1).1
-                  obtain ⟨hValEq, hRel1, hF1', _, _⟩ :=
-                    readValue_pending_simulates (pendL := []) (pendR := pTail)
-                      (hFMid ▸ hCompat) hRel hr
-                  have hVEq : v = vHead := hValEq.trans hVHeadEq
-                  subst hVEq
-                  have hMatHead : IsMatRead mem q.frame ⟨e.1, mode.toMemoryRead ⟨pSrc, .materialized⟩⟩ :=
-                    hMatLoads _ (List.mem_append_left _ List.mem_cons_self)
-                  obtain ⟨hInv1, hF1, hL1, _⟩ := hInv0.of_mat_read hMatHead hRead1
-                  have hR1 : R mem rv base rho0 (extractLoadPreOps lTail) pTail q1 s1' :=
-                    ⟨qEnd, vsTail, hPreTail, hVsTailEq, hRel1⟩
-                  obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
-                    ih (hF1 ▸ hCompat) hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
-                      hR1 hPMTail (hReady.2 v q1 hRead1) ht
-                  refine ⟨sEnd, by simp [hReadRest], hRelEnd,
-                    hFEnd.trans hF1, hFEnd'.trans hF1', fun r => by rw [hLiveEnd r, hL1]⟩
+        obtain ⟨q1, hRead1, hR1, hInv1, hF1, hF1', hLive1⟩ :=
+          readArgs_head_simulates hCompat hInv0 hMatLoads hR hPMHead hHead hReady.1 hr
+        obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
+          ih (hF1 ▸ hCompat) hInv1
+            (fun op hop => hF1 ▸ hMatLoads op (List.mem_append_right _ hop))
+            hR1 hPMTail (hReady.2 v q1 hRead1) ht
+        exact ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
+          hFEnd.trans hF1, hFEnd'.trans hF1', fun r => (hLiveEnd r).trans (hLive1 r)⟩
 
 private theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
