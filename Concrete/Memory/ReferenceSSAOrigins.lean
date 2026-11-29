@@ -981,7 +981,7 @@ private theorem originlessTerm_origins {slice : Slice} (graph : EarlyMemGraph sl
   cases t <;> simp only [originlessTerm]
   all_goals first | rfl | split <;> first | rfl | split <;> rfl
 
-private theorem originlessGraph_origins {slice : Slice} (g : EarlyMemGraph slice) (ls : LocalTypes EarlyTy)
+theorem originlessGraph_origins {slice : Slice} (g : EarlyMemGraph slice) (ls : LocalTypes EarlyTy)
     (entry : EarlyMemBlock slice) : (originlessGraph g ls entry).origins Terminator.origins = [] := by
   simp only [originlessGraph, CFG.origins, List.toList_toArray, List.flatMap_cons, List.map_nil,
     Terminator.origins, List.nil_append, List.flatMap_append, List.flatMap_map,
