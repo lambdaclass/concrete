@@ -321,12 +321,6 @@ private theorem targetSuffix : DetChain (target.step (referenceProgram true)) tT
     (by with_unfolding_all rfl)
   exact .cons first.1 first.2 (.cons second.1 second.2 (.nil _))
 
-private theorem appendChain {step : S → S → Prop} {p q r : S}
-    (a : DetChain step p q) (b : DetChain step q r) : DetChain step p r := by
-  induction a with
-  | nil => exact b
-  | cons go uniq _ ih => exact .cons go uniq (ih b)
-
 /-- The input is admitted and its exact reference output safely refines the return of 42. -/
 def ReferenceRefines (b : Bool) : Prop :=
     (sourceProgram b).HandoffWF (language := L) ∧ buildSSA (sourceProgram b) = .ok (referenceProgram b) ∧
@@ -341,7 +335,7 @@ private theorem control (b : Bool) : ReferenceRefines b := by
   have chain : DetChain (target.step (referenceProgram b)) initial q := by
     cases b with
     | false => exact targetPrefix false
-    | true => exact appendChain (targetPrefix true) targetSuffix
+    | true => exact (targetPrefix true).append targetSuffix
   have finish : target.result (referenceProgram b) q obs := by cases b <;> with_unfolding_all rfl
   have only : ∀ o, target.result (referenceProgram b) q o ↔ o = obs :=
     fun _ => ⟨fun hr => (Option.some.inj (finish.symm.trans hr)).symm,fun eq => eq ▸ finish⟩
@@ -356,5 +350,40 @@ theorem untakenRefinement : ReferenceRefines false := control false
 
 /-- The same control with a residual add also executes its overflow guard and continuation. -/
 theorem forcedEdgeRefinement : ReferenceRefines true := control true
+
+namespace SplitBlockChecks
+
+private def mergeArms (b : EarlySSABlock slice0) : EarlySSABlock slice0 :=
+  match b.ending with
+  | .branch test yes _ => if b.id = ⟨0⟩ then {b with ending := .branch test yes yes} else b
+  | _ => b
+
+private def memory : EarlyMemGraph slice0 := (sourceProgram true).functions[0].2.2
+private def output : EarlySSAGraph slice0 := (referenceProgram true).functions[0].2.2
+private def shared : EarlySSAGraph slice0 := {output with blocks := output.blocks.map mergeArms}
+
+/-- Redirecting the untaken arm into the taken arm's preparation both shares
+block 3 and orphans block 4. Each occurrence count independently rejects it. -/
+theorem shared_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
+  intro coverage
+  have counts := List.perm_iff_count.mp coverage (⟨3⟩ : BlockId)
+  revert counts
+  decide +kernel
+
+theorem orphan_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
+  intro coverage
+  have counts := List.perm_iff_count.mp coverage (⟨4⟩ : BlockId)
+  revert counts
+  decide +kernel
+
+-- Repeated explicit reads of one virtual root capture it once.
+private abbrev arg : Sigma (MemoryRead EarlyTy low.literal) := ⟨u8,.copy sum⟩
+
+theorem repeated_root_captured_once :
+    let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
+    let plan := edgePlan (edgeInputs (computeBlockPlans memory).1 ⟨⟨1⟩,[arg,arg]⟩) env 10
+    plan.arguments = [⟨u8,.value ⟨9⟩⟩] ∧ plan.params = [⟨u8,⟨10⟩⟩] := ⟨rfl,rfl⟩
+
+end SplitBlockChecks
 
 end StageInterfaceControls.ConditionalEdges

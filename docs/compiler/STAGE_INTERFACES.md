@@ -186,12 +186,15 @@ Under `TermLowers`, a branch predecessor evaluates only its test. Each source su
 including an unconditional jump or an arm with no preparation, enters its own fresh
 SSA edge block. Each captured root must be read by the edge or bound at the destination.
 It travels once, through the argument and local parameter at the same index. The regular
-builder computes the destination’s incoming demands when it plans the blocks. The block evaluates the edge operands in order, performs the
-destination parameter stores, then jumps to the mapped Memory block. `LowersFrom`
+builder computes incoming demands when it plans the blocks. The edge block evaluates
+its operands in order, performs the destination parameter stores, then jumps to the
+mapped Memory block. `LowersFrom`
 counts incoming edge occurrences across all stored blocks, including both arms of a
 branch with a common destination. Each fresh block has one incoming occurrence.
 Predecessorless Memory blocks retain their original binding rule. Edge instructions
-are covered by the same origin checks as the rest of the graph.
+are covered by the same origin checks as the rest of the graph. Programs with an empty
+origin inventory use the existing instruction-free construction, whose terminators
+evaluate only the selected transfer.
 [Lowering contract](../../Concrete/Interfaces/Contracts.lean) · [Origin proof](../../Concrete/Memory/ReferenceSSAOrigins.lean)
 
 Two executable controls branch past a load from a materialized slot whose lifetime
