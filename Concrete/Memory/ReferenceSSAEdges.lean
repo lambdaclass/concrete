@@ -253,12 +253,10 @@ theorem lowerBlocks_has_heads {slice : Slice}
       · obtain ⟨plan', sb', hp', hsb', hid', hpar'⟩ := ih hRest mBlock hTail
         exact ⟨plan', sb', hp', List.mem_cons_of_mem _ (List.mem_append_right _ hsb'), hid', hpar'⟩
 
-theorem allLoads_no_addWithOverflow {slice : Slice}
+theorem allLoads_auxiliary {slice : Slice}
     {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))} (h : AllLoads ops)
     {op : LocatedOp (SSAInst (EarlyLowering slice))} (hMem : op ∈ ops) :
-    match op.instruction with
-    | .addWithOverflow .. => False
-    | _ => True := by
+    Auxiliary op.instruction := by
   induction ops with
   | nil => cases hMem
   | cons hd tl ih =>
@@ -283,7 +281,7 @@ theorem lowerEdge_sound {slice : Slice}
     EdgeLowers mGraph sGraph id
       (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
       env sPrefix mEdge sEdge ∧
-    ∀ op ∈ sPrefix, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+    ∀ op ∈ sPrefix, Auxiliary op.instruction := by
   unfold lowerEdge at h
   cases hTgt : mGraph.blocks.find? (·.id == mEdge.target) with
   | none => simp [hTgt] at h
@@ -340,7 +338,7 @@ theorem lowerEdge_sound {slice : Slice}
                 exact hTrans
               · intro op hm
                 rcases List.mem_append.mp hm with hL | hR
-                · exact allLoads_no_addWithOverflow hAllL hL
+                · exact allLoads_auxiliary hAllL hL
                 · exact hStNoAdd op hR
             · cases h
           · have hBeq : (mEdge.target == mGraph.entry) = false := beq_false_of_ne hIsEntry
@@ -371,7 +369,7 @@ theorem lowerEdge_sound {slice : Slice}
                 exact hTrans
               · intro op hm
                 rcases List.mem_append.mp hm with hL | hR
-                · exact allLoads_no_addWithOverflow hAllL hL
+                · exact allLoads_auxiliary hAllL hL
                 · exact hStNoAdd op hR
 
 theorem lowerTerm_sound {slice : Slice}
@@ -389,7 +387,7 @@ theorem lowerTerm_sound {slice : Slice}
     TermLowers mGraph sGraph id
       (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
       env sRem mEnding sEnding ∧
-    ∀ op ∈ sRem, match op.instruction with | .addWithOverflow .. => False | _ => True := by
+    ∀ op ∈ sRem, Auxiliary op.instruction := by
   unfold lowerTerm at h
   cases mEnding with
   | ret opt =>
@@ -410,7 +408,7 @@ theorem lowerTerm_sound {slice : Slice}
         have hImg := lowerRead_sound hr .nil
         simp only [List.append_nil] at hImg
         have hAllL := hImg.allLoads
-        exact ⟨⟨sRead, hImg, rfl⟩, fun op hm => allLoads_no_addWithOverflow hAllL hm⟩
+        exact ⟨⟨sRead, hImg, rfl⟩, fun op hm => allLoads_auxiliary hAllL hm⟩
   | trap kind origin =>
     rcases Prod.mk.inj (Except.ok.inj h) with ⟨rfl, h2⟩
     rcases Prod.mk.inj h2 with ⟨rfl, _⟩
@@ -453,7 +451,7 @@ theorem lowerTerm_sound {slice : Slice}
           intro op hm
           rcases List.mem_append.mp hm with hTY | hN
           · rcases List.mem_append.mp hTY with hT | hY
-            · exact allLoads_no_addWithOverflow hTL hT
+            · exact allLoads_auxiliary hTL hT
             · exact hYNA op hY
           · exact hNNA op hN
 
