@@ -1749,7 +1749,7 @@ private theorem birSingleAdd_WF (p : Profile)
         [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
         [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩ := by
     with_unfolding_all rfl
-  have hMemWF : ((birSingleAdd p).memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
+  have hMemWF : ((birSingleAdd p).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
     rw [hView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
@@ -1925,7 +1925,7 @@ theorem registerFormation_controls :
         [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩)],
         [], [(ctrlMain, [])], [], []⟩ := by
     with_unfolding_all rfl
-  have hZeroMemWF : (zeroLoop.memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
+  have hZeroMemWF : (zeroLoop.memoryView (language := s0Core)).ViewWF (language := s0Core) := by
     rw [hZeroView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     refine ⟨?_, List.mem_cons_self, (fun _ h => nomatch h), (fun _ h => nomatch h),
