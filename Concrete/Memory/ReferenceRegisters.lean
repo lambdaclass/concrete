@@ -996,4 +996,165 @@ theorem registerScope_of_blocks {slice : Slice} (entry : BlockId) (blocks : List
     exact instruction_dominance _ (by rwa [normalizedBlocks_registerIds]) _ hb (uses _ mem).1
       (List.mem_zipIdx_iff_getElem?.mp get) used
 
+
+private def plannedIds {slice : Slice} (plans : List (BlockPlan slice)) (b : EarlyMemBlock slice) : List Nat :=
+  ((lookupPlan plans b.id).map fun plan => (paramDefs plan.params).map Prod.fst).getD []
+
+private theorem allocatedPlans {slice : Slice} (g : EarlyMemGraph slice) (nd : (g.blocks.toList.map Block.id).Nodup) :
+    Allocated 0 (g.blocks.toList.flatMap (plannedIds (computeBlockPlans g).1)) (computeBlockPlans g).2 := by
+  have loop (bs : List (EarlyMemBlock slice)) (n : Nat) (unique : (bs.map Block.id).Nodup)
+      (same : ∀ b ∈ bs, lookupPlan (computeBlockPlans g).1 b.id =
+        lookupPlan (buildBlockPlansAux g bs n).1 b.id) :
+      Allocated n (bs.flatMap (plannedIds (computeBlockPlans g).1)) (buildBlockPlansAux g bs n).2 := by
+    induction bs generalizing n with
+    | nil => exact .nil _
+    | cons b bs ih =>
+      have hp : lookupPlan (computeBlockPlans g).1 b.id = some (makePlan g b n).1 := by
+        rw [same b List.mem_cons_self]
+        simp [lookupPlan, buildBlockPlansAux, makePlan_id]
+      have tail := ih (makePlan g b n).2 (List.nodup_cons.mp unique).2 (by
+        intro blk m
+        have ne : b.id ≠ blk.id := fun e => (List.nodup_cons.mp unique).1 (e ▸ List.mem_map_of_mem m)
+        simpa [buildBlockPlansAux, lookupPlan, makePlan_id, ne] using same blk (.tail _ m))
+      simpa only [List.flatMap_cons, plannedIds, hp, Option.map_some, Option.getD_some, buildBlockPlansAux] using
+        (makePlan_allocated g b n).append tail
+  exact loop _ 0 nd (fun _ _ => rfl)
+
+private theorem permCollect {α} (a b c d : List α) :
+    (a ++ b ++ (c ++ d)).Perm ((a ++ c) ++ (b ++ d)) := by
+  simpa only [List.append_assoc] using ((List.perm_append_comm (l₁ := b) (l₂ := c)).append_right d).append_left a
+
+private structure GraphAllocation {slice : Slice} (plans : List (BlockPlan slice)) (src : List (EarlyMemBlock slice))
+    (dst : List (EarlySSABlock slice)) (r0 b0 r1 b1 : Nat) : Prop where
+  reads : ∀ b ∈ dst, blockScoped b
+  registers : ∃ ids, Allocated r0 ids r1 ∧
+    ((dst.flatMap allBlockDefs).map Prod.fst).Perm (src.flatMap (plannedIds plans) ++ ids)
+  blocks : ∃ ids, Allocated b0 ids b1 ∧
+    (dst.map (fun b => b.id.id)).Perm (src.map (fun b => b.id.id) ++ ids)
+
+private theorem lowerBlocks_allocation {slice : Slice} {classes : AList PlaceId StorageClass} {g : EarlyMemGraph slice}
+    {plans : List (BlockPlan slice)} {fallback} {src : List (EarlyMemBlock slice)}
+    {dst : List (EarlySSABlock slice)} {r0 b0 r1 b1}
+    (known : ∀ b ∈ src, ∀ plan, lookupPlan plans b.id = some plan → EnvIn plan.env (paramDefs plan.params))
+    (ok : lowerBlocks classes g plans fallback src r0 b0 = .ok (dst, r1, b1)) :
+    GraphAllocation plans src dst r0 b0 r1 b1 := by
+  induction src generalizing r0 b0 dst with
+  | nil =>
+    cases Except.ok.inj ok
+    exact ⟨(fun _ m => nomatch m), ⟨[], .nil _, .nil⟩, ⟨[], .nil _, .nil⟩⟩
+  | cons b rest ih =>
+    simp only [lowerBlocks] at ok
+    cases hp : lookupPlan plans b.id with
+    | none => simp only [hp] at ok; cases ok
+    | some plan =>
+      simp only [hp] at ok
+      let entryStores : Except StageFailure (List (Instr slice)) := if b.id == g.entry then
+        lowerParamStores (blockFallbackOrigin fallback b) true b.params (plan.params.map fun v => ⟨v.1, .value v.2⟩)
+        else pure []
+      have run : (do
+          let stores ← entryStores
+          let seg ← lowerInsts classes g plans (blockFallbackOrigin fallback b) plan.env b.body b.ending r0 b0
+          let (other, nr, nb) ← lowerBlocks classes g plans fallback rest seg.nextReg seg.nextBlock
+          let head : EarlySSABlock slice := ⟨b.id, plan.params, stores ++ seg.body, seg.ending,
+            b.boundaryOrigins ++ seg.boundaryOrigins⟩
+          return (head :: (seg.extraBlocks ++ other), nr, nb)) = .ok (dst, r1, b1) := by
+        by_cases he : (b.id == g.entry) = true <;> simpa [entryStores, he] using ok
+      clear ok
+      rw [bind_ok] at run; obtain ⟨stores, hstores, ok⟩ := run
+      rw [bind_ok] at ok; obtain ⟨seg, hs, ok⟩ := ok
+      rw [bind_ok] at ok; obtain ⟨⟨others, endReg, endBlock⟩, tail, eq⟩ := ok
+      cases Except.ok.inj eq
+      have st : StoresIn (paramDefs plan.params) stores := by
+        unfold entryStores at hstores
+        split at hstores
+        · apply paramStores_scoped hstores
+          intro p m
+          obtain ⟨v, hv, rfl⟩ := List.mem_map.mp m
+          exact List.mem_map_of_mem hv
+        · cases Except.ok.inj hstores; exact .empty _
+      have sc := lowerInsts_scope (known b List.mem_cons_self plan hp) hs
+      have restScope := ih (fun blk mem => known blk (.tail _ mem)) tail
+      obtain ⟨rs, ar, pr⟩ := restScope.registers
+      obtain ⟨bs, ab, pb⟩ := restScope.blocks
+      let head : EarlySSABlock slice :=
+        ⟨b.id, plan.params, stores ++ seg.body, seg.ending, b.boundaryOrigins ++ seg.boundaryOrigins⟩
+      have eqDefs : bodyDefs (stores ++ seg.body) = bodyDefs seg.body := by
+        rw [show bodyDefs (stores ++ seg.body) = bodyDefs stores ++ bodyDefs seg.body from List.flatMap_append,
+          st.noDefs, List.nil_append]
+      refine ⟨?_, ?_, ?_⟩
+      · intro blk m
+        rcases List.mem_cons.mp m with rfl | m
+        · exact ⟨st.uses.append (by rw [st.noDefs, List.append_nil]; exact sc.headUses),
+            by change ReadListIn (paramDefs plan.params ++ bodyDefs (stores ++ seg.body)) _
+               rw [eqDefs]; exact sc.endingUses⟩
+        · rcases List.mem_append.mp m with first | later
+          · exact sc.extraUses _ first
+          · exact restScope.reads _ later
+      · let emitted := (bodyDefs seg.body ++ seg.extraBlocks.flatMap allBlockDefs).map Prod.fst
+        refine ⟨emitted ++ rs, sc.registers.append ar, ?_⟩
+        have h := ((pr.append_left emitted).append_left ((paramDefs plan.params).map Prod.fst)).trans
+          (by simpa only [List.append_assoc] using (permCollect ((paramDefs plan.params).map Prod.fst) emitted (rest.flatMap (plannedIds plans)) rs))
+        simpa only [List.flatMap_cons, List.flatMap_append, List.map_append, List.append_assoc, plannedIds, hp,
+          Option.getD_some, Option.map_some, allBlockDefs, eqDefs, emitted] using h
+      · let more := seg.extraBlocks.map fun b => b.id.id
+        refine ⟨more ++ bs, sc.blocks.append ab, ?_⟩
+        have h := (pb.append_left more).trans (by simpa only [List.nil_append, List.append_assoc] using (permCollect [] more (rest.map (fun b => b.id.id)) bs))
+        simpa only [List.map_cons, List.map_append, List.cons_append, more] using h.cons b.id.id
+
+
+private theorem blockId_nodup {α} (bs : List α) (f : α → BlockId) :
+    (bs.map (fun b => (f b).id)).Nodup ↔ (bs.map f).Nodup := by
+  induction bs with
+  | nil => simp
+  | cons b bs ih =>
+    simp only [List.map_cons, List.nodup_cons, ih]
+    constructor <;> intro ⟨fresh, rest⟩ <;> refine ⟨?_, rest⟩
+    · intro m
+      obtain ⟨b', hb, eq⟩ := List.mem_map.mp m
+      exact fresh (List.mem_map.mpr ⟨b', hb, congrArg BlockId.id eq⟩)
+    · intro m
+      obtain ⟨b', hb, eq⟩ := List.mem_map.mp m
+      exact fresh (List.mem_map.mpr ⟨b', hb, (by cases h : f b'; cases h' : f b; exact congrArg BlockId.mk (by simpa only [h, h'] using eq))⟩)
+
+private theorem inputBlock_bound {slice : Slice} (src : List (EarlyMemBlock slice)) (initial : Nat) :
+    let finish := src.foldl (fun n b => max n (b.id.id + 1)) initial
+    initial ≤ finish ∧ ∀ b ∈ src, b.id.id < finish := by
+  induction src generalizing initial with
+  | nil => exact ⟨Nat.le_refl _, fun _ m => nomatch m⟩
+  | cons b bs ih =>
+    obtain ⟨maxLe, inside⟩ := ih (max initial (b.id.id + 1))
+    refine ⟨Nat.le_trans (Nat.le_max_left _ _) maxLe, ?_⟩
+    intro x m
+    rcases List.mem_cons.mp m with rfl | m
+    · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)) maxLe
+    · exact inside _ m
+
+/-- The two allocation passes reserve disjoint ranges for planned parameters and
+generated definitions. Each overflow expansion also reserves block IDs beyond the
+largest source block ID. -/
+theorem registerScope_of_lowerBlocks {slice : Slice} {classes : AList PlaceId StorageClass}
+    {g : EarlyMemGraph slice} {fallback} {dst : List (EarlySSABlock slice)} {r1 b1}
+    (nd : (g.blocks.toList.map Block.id).Nodup)
+    (ok : lowerBlocks classes g (computeBlockPlans g).1 fallback g.blocks.toList (computeBlockPlans g).2
+      (g.blocks.toList.foldl (fun n b => max n (b.id.id + 1)) 0) = .ok (dst, r1, b1)) :
+    GraphRegisterScope (normalizedBlocks g.entry dst) := by
+  have all := lowerBlocks_allocation (by
+    intro b m plan found
+    obtain ⟨first, hp⟩ := lookupPlan_buildBlockPlansAux (g := g) nd m 0
+    change lookupPlan (buildBlockPlansAux g g.blocks.toList 0).1 b.id = some plan at found
+    rw [hp] at found
+    cases Option.some.inj found
+    exact makePlan_envIn g b first) ok
+  obtain ⟨rs, allocated, perm⟩ := all.registers
+  obtain ⟨bs, generated, blockPerm⟩ := all.blocks
+  apply registerScope_of_blocks _ _ _ (perm.nodup_iff.mpr (((allocatedPlans g nd).append allocated).bounds.2.2)) all.reads
+  apply (blockId_nodup dst Block.id).mp
+  apply blockPerm.nodup_iff.mpr
+  refine List.nodup_append.mpr ⟨(blockId_nodup _ _).mpr nd, generated.bounds.2.2, ?_⟩
+  intro n mem k member
+  obtain ⟨b, inside, rfl⟩ := List.mem_map.mp mem
+  have lt := (inputBlock_bound g.blocks.toList 0).2 b inside
+  have le := (generated.bounds.2.1 k member).1
+  exact Nat.ne_of_lt (Nat.lt_of_lt_of_le lt le)
+
 end Concrete.Memory.ReferenceSSA
