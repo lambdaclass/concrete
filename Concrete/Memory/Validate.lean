@@ -395,25 +395,8 @@ private theorem GraphCovering.trans {Ty : Type} {lang : LoweringLanguage Ty}
 private theorem array_find?_of_mem_nodup {P I T : Type} {blocks : Array (Block P I T)}
     (hnd : (blocks.toList.map Block.id).Nodup) {b : Block P I T}
     (hmem : b ∈ blocks.toList) :
-    blocks.find? (·.id == b.id) = some b := by
-  rw [← Array.find?_toList]
-  have aux : ∀ (xs : List (Block P I T)), (xs.map Block.id).Nodup → b ∈ xs →
-      xs.find? (·.id == b.id) = some b := by
-    intro xs hnd' hm
-    induction xs with
-    | nil => cases hm
-    | cons a rest ih =>
-      obtain ⟨hnot, hrest⟩ := List.nodup_cons.mp hnd'
-      rcases List.mem_cons.mp hm with rfl | htail
-      · simp
-      · have hne : (a.id == b.id) = false := by
-          cases hbeq : (a.id == b.id) with
-          | false => rfl
-          | true =>
-            exact (hnot (List.mem_map.mpr ⟨b, htail, (eq_of_beq hbeq).symm⟩)).elim
-        simp only [List.find?_cons, hne]
-        exact ih hrest htail
-  exact aux blocks.toList hnd hmem
+    blocks.find? (·.id == b.id) = some b :=
+  findBlock_of_mem hnd hmem
 
 private theorem stateDomain_mem {Ty : Type} {lang : LoweringLanguage Ty} {g : MIRGraph lang}
     {id : BlockId} (h : id ∈ mirNodes g) (inc : Bool) : (id, inc) ∈ stateDomain g := by

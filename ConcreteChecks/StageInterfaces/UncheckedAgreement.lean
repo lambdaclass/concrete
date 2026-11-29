@@ -227,6 +227,7 @@ private theorem literalTables : literalMemory.TablesWF := by
 
 set_option maxRecDepth 4096 in
 private theorem literalHandoff : literalMemory.HandoffWF (language := earlyFixtureLanguage) := by
+  refine ⟨?_, (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   refine ⟨literalTables, List.mem_singleton_self _, ?_, nofun,
     ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
@@ -240,7 +241,8 @@ private theorem literalHandoff : literalMemory.HandoffWF (language := earlyFixtu
   exact ⟨checkedSpan, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
 
 private theorem literalMIRHandoff : MIR.HandoffWF (language := earlyFixtureLanguage) literalMIR :=
-  ⟨literalHandoff, fun _ _ _ hFn _ _ hLoc => by cases List.mem_singleton.mp hFn; cases hLoc⟩
+  ⟨literalHandoff.1, (fun _ _ _ hFn _ _ hLoc => by cases List.mem_singleton.mp hFn; cases hLoc),
+   (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
 
 set_option maxRecDepth 4096 in
 private theorem literalConsumes : ConsumesEvidence literalCore [] literalMIR := by
@@ -389,12 +391,12 @@ example (route : Route) :
     ⟨returnProgram, rfl, rfl⟩
   have ssaWF : SSA.WF (language := earlyFixtureLanguage) literalSSA :=
     ⟨(SSA.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalSSA).mp (by decide),
-      by with_unfolding_all exact literalHandoff⟩
+      by with_unfolding_all exact literalHandoff.1⟩
   have birWF : BIR.WF (language := earlyFixtureLanguage) literalBIR :=
     ⟨(BIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalBIR).mp (by decide),
       literalBIRContract.2.1, by decide,
       by with_unfolding_all exact literalHandoff.origins_bind, nofun,
-      by with_unfolding_all exact literalHandoff⟩
+      by with_unfolding_all exact literalHandoff.1⟩
   have ready : Source.WF elaborationSource ∧ elaborationSource.slice = slice0 := ⟨parsedReturnDomain.1, rfl⟩
   have front := returnLexerContract
   have parse := returnParserContract
