@@ -121,6 +121,49 @@ theorem virtual_parameter_destinations :
   · exact (Interfaces.Memory.checkVirtualParams_iff _).mp (by decide +kernel)
 
 private abbrev physical : MemoryPlace EarlyTy u8 := ⟨p0.logical, .materialized⟩
+/-- A physical read cannot become an SSA load when its root is absent from the
+physical locals selected by the storage table. -/
+theorem physical_read_of_virtual_root_rejected :
+    let m := program [block 0 [.bind p0 (bytes [42])] (ret (.copy physical))]
+    m.ViewWF (language := language) ∧ m.InstructionsFormed language ∧
+      m.VirtualParamsWF ∧ m.DefinitelyBound (language := language) ∧
+      ¬ m.HandoffWF (language := language) := by
+  intro m
+  letI := language.typeDecidableEq
+  refine ⟨(checkView_iff (language := language) _).mp (by decide +kernel),
+    (Interfaces.Memory.checkInstructionsFormed_iff ..).mp (by decide +kernel),
+    (Interfaces.Memory.checkVirtualParams_iff _).mp (by decide +kernel),
+    (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel), ?_⟩
+  intro h
+  have bad : m.checkPromotionPlaces language = false := by decide +kernel
+  rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.2.2.2.2] at bad
+  contradiction
+
+private def orphanParam (ty : EarlyTy) : Interfaces.Memory low profile :=
+  let orphan := {block 1 [] (ret (bytes [42])) with params := [⟨ty, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩]}
+  let m := program [block 0 [.bind p1 (bytes [1]), residual] (ret (.copy p0)), orphan]
+  {m with functions := m.functions.map (fun (ls, g) => ((⟨2⟩, ty) :: ls, g))
+          storage := [(base.entry, [(⟨2⟩, .virtual), (⟨0⟩, .virtual), (⟨1⟩, .virtual)])]}
+
+/-- Even an unused parameter of a disconnected block must have a valid register
+type. The entry's residual addition requires correspondence for the whole graph. -/
+theorem undeclared_orphan_register_rejected :
+    let m := orphanParam (.nominal ⟨base.entry.module, ⟨"Undeclared"⟩⟩)
+    m.ViewWF (language := language) ∧ m.InstructionsFormed language ∧
+      m.VirtualParamsWF ∧ m.DefinitelyBound (language := language) ∧
+      ¬ m.HandoffWF (language := language) ∧ (orphanParam u8).HandoffWF (language := language) := by
+  intro m
+  letI := language.typeDecidableEq
+  refine ⟨(checkView_iff (language := language) _).mp (by decide +kernel),
+    (Interfaces.Memory.checkInstructionsFormed_iff ..).mp (by decide +kernel),
+    (Interfaces.Memory.checkVirtualParams_iff _).mp (by decide +kernel),
+    (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel), ?_,
+    (checkHandoff_iff (language := language) _).mp (by decide +kernel)⟩
+  intro h
+  have bad : m.checkPromotionPlaces language = false := by decide +kernel
+  rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.2.2.2.2] at bad
+  contradiction
+
 private abbrev load (n : Nat) : LocatedOp (SSAInst low) := ⟨origin, .load ⟨n⟩ physical.logical⟩
 
 /-- Two uses of the same physical place require two matching results, in operand order. -/
