@@ -4282,9 +4282,6 @@ Concrete.Memory.SSARenamingSpike.SpikeSSAInst.assign.sizeOf_spec
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.beginLifetime.inj	
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.beginLifetime.injEq	propext
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.beginLifetime.sizeOf_spec	
-Concrete.Memory.SSARenamingSpike.SpikeSSAInst.bind.inj	
-Concrete.Memory.SSARenamingSpike.SpikeSSAInst.bind.injEq	propext
-Concrete.Memory.SSARenamingSpike.SpikeSSAInst.bind.sizeOf_spec	
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.call.inj	
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.call.injEq	propext
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.call.sizeOf_spec	
@@ -4352,12 +4349,10 @@ Concrete.Memory.SSARenamingSpike.alist_lookup_cons_eq	propext
 Concrete.Memory.SSARenamingSpike.alist_lookup_cons_ne	propext
 Concrete.Memory.SSARenamingSpike.alist_lookup_erase_ne	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.alist_mem_erase_of_mem	propext
-Concrete.Memory.SSARenamingSpike.assign_virtual_explicit_step_simulates	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.assign_virtual_zero_simulates	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.authorizeWrite_mat_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.begins_mat_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.begins_virtual_reg	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.bind_virtual_explicit_step_simulates	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.bind_virtual_zero_simulates	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.canEnd_initialized_linear_virtual_false	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.canEnd_uninitialized_or_copy_virtual_true	Quot.sound propext
@@ -4433,11 +4428,6 @@ Concrete.Memory.SSARenamingSpike.instDecidableEqCFGSite.decEq._proof_8
 Concrete.Memory.SSARenamingSpike.instDecidableEqCFGSite.decEq._proof_9	
 Concrete.Memory.SSARenamingSpike.instDecidableEqReadMode._proof_1	
 Concrete.Memory.SSARenamingSpike.instDecidableEqReadMode._proof_2	
-Concrete.Memory.SSARenamingSpike.linear_loop_explicit_bind_succeeds	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenamingSpike.linear_loop_explicit_bind_succeeds._proof_1_15	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.linear_loop_explicit_bind_succeeds._proof_1_16	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.linear_loop_explicit_bind_succeeds._simp_1_13	propext
-Concrete.Memory.SSARenamingSpike.linear_loop_explicit_bind_succeeds._simp_1_14	propext
 Concrete.Memory.SSARenamingSpike.linear_loop_memory_backedge_succeeds	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.linear_loop_zero_move_stuck	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.list_erase_comm	propext
