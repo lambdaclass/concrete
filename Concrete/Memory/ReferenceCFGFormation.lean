@@ -20,9 +20,9 @@ private def targetTerm {slice : Slice} (blocks : List (EarlySSABlock slice)) (re
 private theorem termLower_formed {slice : Slice} {g : EarlyMemGraph slice} {sg : EarlySSAGraph slice}
     {f starts env ops mt st result} (initial : sourceReturn (slice := slice) result mt)
     (lowered : TermLowers g sg f starts env ops mt st) : targetTerm sg.blocks.toList result st := by
-  have edge {env ops mEdge sEdge} (h : EdgeLowers g sg f starts env ops mEdge sEdge) :
+  have edge {env mEdge sEdge} (h : EdgeLowers g sg f starts env mEdge sEdge) :
       ∃ b ∈ sg.blocks.toList, b.id = sEdge.target ∧ sEdge.arguments.map Sigma.fst = b.params.map Sigma.fst := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, b, m, _, transfer⟩ := h
+    obtain ⟨b,m,_,_,_,transfer,_⟩ := h
     exact ⟨b, m, transfer.1, transfer.2.1⟩
   cases mt with
   | ret arg =>
@@ -32,10 +32,10 @@ private theorem termLower_formed {slice : Slice} {g : EarlyMemGraph slice} {sg :
   | trap => obtain ⟨_, rfl⟩ := lowered; exact ⟨(fun _ m => nomatch m), trivial⟩
   | invalid => exact False.elim initial
   | jump e =>
-    obtain ⟨_, rfl, h⟩ := lowered
+    obtain ⟨_, _, rfl, h⟩ := lowered
     exact ⟨(fun _ m => by cases List.mem_singleton.mp m; exact edge h), trivial⟩
   | branch t y n =>
-    obtain ⟨_, _, _, _, _, _, _, _, rfl, yes, no⟩ := lowered
+    obtain ⟨_, _, _, _, rfl, yes, no⟩ := lowered
     refine ⟨?_, trivial⟩
     intro e m
     rcases List.mem_cons.mp m with rfl | h
@@ -48,19 +48,16 @@ private theorem bind_ok {E α β : Type} (m : Except E α) (f : α → Except E 
 
 private theorem segment_termFormation {slice : Slice} {g : EarlyMemGraph slice} {sg : EarlySSAGraph slice}
     {plans classes fallback} {result} {srcTerm : MemoryTerm (EarlyLowering slice)}
-    (direct : ∀ env nr ops st nr', lowerTerm g plans fallback env srcTerm nr = .ok (ops,st,nr') →
-      targetTerm sg.blocks.toList result st)
+    (direct : ∀ env nr nb seg, lowerTerm classes g plans fallback env srcTerm nr nb = .ok seg →
+      (∀ b ∈ seg.extraBlocks, b ∈ sg.blocks.toList) →
+      targetTerm sg.blocks.toList result seg.ending ∧ ∀ b ∈ seg.extraBlocks, targetTerm sg.blocks.toList result b.ending)
     {env instructions nr nb seg}
     (run : lowerInsts classes g plans fallback env instructions srcTerm nr nb = .ok seg)
     (members : ∀ b ∈ seg.extraBlocks, b ∈ sg.blocks.toList) :
     targetTerm sg.blocks.toList result seg.ending ∧
       ∀ b ∈ seg.extraBlocks, targetTerm sg.blocks.toList result b.ending := by
   induction instructions generalizing env nr nb seg with
-  | nil =>
-    rw [lowerInsts, bind_ok] at run
-    obtain ⟨⟨ops, last, next⟩, ht, eq⟩ := run
-    cases Except.ok.inj eq
-    exact ⟨direct _ _ _ _ _ ht, fun _ m => nomatch m⟩
+  | nil => exact direct _ _ _ _ run members
   | cons head body ih =>
     obtain ⟨o, op⟩ := head
     simp only [lowerInsts] at run
@@ -124,9 +121,10 @@ private theorem segment_termFormation {slice : Slice} {g : EarlyMemGraph slice} 
 
 private theorem lowerBlocks_termFormation {slice : Slice} {g : EarlyMemGraph slice} {sg : EarlySSAGraph slice}
     {classes plans fallback result}
-    (directValid : ∀ b ∈ g.blocks.toList, ∀ env nr ops st nr',
-      lowerTerm g plans (blockFallbackOrigin fallback b) env b.ending nr = .ok (ops,st,nr') →
-      targetTerm sg.blocks.toList result st)
+    (directValid : ∀ b ∈ g.blocks.toList, ∀ env nr nb seg,
+      lowerTerm classes g plans (blockFallbackOrigin fallback b) env b.ending nr nb = .ok seg →
+      (∀ sb ∈ seg.extraBlocks, sb ∈ sg.blocks.toList) →
+      targetTerm sg.blocks.toList result seg.ending ∧ ∀ sb ∈ seg.extraBlocks, targetTerm sg.blocks.toList result sb.ending)
     {src : List (EarlyMemBlock slice)} {dst : List (EarlySSABlock slice)} {r0 b0 r1 b1}
     (srcMem : ∀ b ∈ src, b ∈ g.blocks.toList) (dstMem : ∀ b ∈ dst, b ∈ sg.blocks.toList)
     (run : lowerBlocks classes g plans fallback src r0 b0 = .ok (dst,r1,b1)) :
@@ -184,11 +182,17 @@ theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : Ea
   have scope := registerScope_of_lowerBlocks cfg.1 run
   have heads := lowerBlocks_has_heads run
   have terms : ∀ b ∈ blocks, targetTerm blocks sig.result b.ending := by
-    apply lowerBlocks_termFormation (sg := sg) (fun b hb env n ops st n' ht => ?_) (fun _ h => h)
+    apply lowerBlocks_termFormation (sg := sg) (fun b hb env n nb seg ht mem => ?_) (fun _ h => h)
       (fun _ h => h) run
-    apply termLower_formed (lowered := (lowerTerm_sound (sGraph := sg) rfl cfg.1 heads ht).1)
-    have ret := (all b hb).1
-    cases h : b.ending <;> simp only [sourceReturn, h] at ret ⊢ <;> assumption
+    obtain ⟨term,_,extras⟩ := lowerTerm_sound (sGraph := sg) rfl cfg.1 heads ht mem
+    constructor
+    · apply termLower_formed (lowered := term)
+      have ret := (all b hb).1
+      cases h : b.ending <;> simp only [sourceReturn, h] at ret ⊢ <;> assumption
+    · intro sb m
+      obtain ⟨e,dst,ends,hd,i,args⟩ := (extras sb m).2
+      rw [ends]
+      exact ⟨fun _ h => by cases List.mem_singleton.mp h; exact ⟨dst,hd,i,args⟩,trivial⟩
   have locals := physicalLocals_formed wf hm
   refine ⟨locals.1, (decls ▸ locals.2), scope.nodes, sig, (sigs ▸ hs), ?_, scope.definitions, ?_, ?_⟩
   · obtain ⟨plan, b, found, mb, bid, bp⟩ := heads ent mem

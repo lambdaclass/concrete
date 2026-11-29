@@ -473,64 +473,6 @@ private theorem lowerEdge_emission {slice : Slice} {env : EarlySSAEnv slice} {a 
                 (inside.weaken (fun _ h => List.mem_append_left _ h)) _ _ vals) gather⟩
 
 
-private theorem lowerTerm_emission {slice : Slice} {env : EarlySSAEnv slice} {a g plans o term lo ops se hi}
-    (inside : EnvIn env a) (ok : lowerTerm g plans o env term lo = .ok (ops, se, hi)) :
-    Emission a ops lo hi ∧ ReadListIn (a ++ bodyDefs ops) (RegTerminator.ofSSA se).reads := by
-  unfold lowerTerm at ok
-  cases term with
-  | invalid => cases ok
-  | trap => cases Except.ok.inj ok; exact ⟨.empty _ _, (fun _ m => nomatch m)⟩
-  | ret value =>
-    cases value with
-    | none => cases Except.ok.inj ok; exact ⟨.empty _ _, (fun _ m => nomatch m)⟩
-    | some p =>
-      cases h : lowerRead o env p.2 lo with
-      | error => simp [h, bind, Except.bind] at ok
-      | ok v =>
-        obtain ⟨front, r, mid⟩ := v
-        simp only [h, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok; cases ok
-        obtain ⟨em, rd⟩ := lowerRead_emission inside h
-        exact ⟨em, fun _ m => List.mem_singleton.mp m ▸ rd⟩
-  | jump edge =>
-    cases h : lowerEdge g plans o env edge lo with
-    | error => simp [h, bind, Except.bind] at ok
-    | ok v =>
-      obtain ⟨front, edge', mid⟩ := v
-      simp only [h, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok; cases ok
-      exact lowerEdge_emission inside h
-  | branch test yes no =>
-    cases h : lowerRead o env test lo with
-    | error => simp [h, bind, Except.bind] at ok
-    | ok v =>
-      obtain ⟨ls, r, nr⟩ := v
-      cases y : lowerEdge g plans o env yes nr with
-      | error => simp [h, y, bind, Except.bind] at ok
-      | ok q =>
-        obtain ⟨ys, ye, ny⟩ := q
-        cases n : lowerEdge g plans o env no ny with
-        | error => simp [h, y, n, bind, Except.bind] at ok
-        | ok q =>
-          obtain ⟨ns, ne, nn⟩ := q
-          simp only [h, y, n, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok; cases ok
-          obtain ⟨l, lr⟩ := lowerRead_emission inside h
-          obtain ⟨ey, yr⟩ := lowerEdge_emission (inside.weaken (fun _ m => List.mem_append_left (bodyDefs ls) m)) y
-          obtain ⟨en, zr⟩ := lowerEdge_emission (inside.weaken (fun _ m => List.mem_append_left (bodyDefs (ls ++ ys)) m)) n
-          refine ⟨(l.append ey).append en, ?_⟩
-          intro p m
-          rcases List.mem_cons.mp m with rfl | m
-          · apply lr.weaken
-            intro f hf
-            simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using
-              List.mem_append_left (bodyDefs ys ++ bodyDefs ns) hf
-          · rcases List.mem_append.mp m with m | m
-            · apply (yr _ m).weaken
-              intro f hf
-              simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using
-                List.mem_append_left (bodyDefs ns) hf
-            · apply (zr _ m).weaken
-              intro f hf
-              simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using hf
-
 private theorem continuation_allocated {slice : Slice} (classes : AList PlaceId StorageClass)
     (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat) :
     let c := continuationPlan classes env dst v next
@@ -573,13 +515,39 @@ def blockScoped {slice : Slice} (b : EarlySSABlock slice) : Prop :=
   ScopedBody (paramDefs b.params) b.body ∧
     ReadListIn (allBlockDefs b) (RegTerminator.ofSSA b.ending).reads
 
+/-- Fresh block IDs increase. A caller that seeds the counter below a source
+head may skip the reserved IDs when allocating an edge block. -/
+private inductive BlockAllocation : Nat → List Nat → Nat → Prop where
+  | nil (n) : BlockAllocation n [] n
+  | cons {lo id rest hi} : lo ≤ id → BlockAllocation (id + 1) rest hi →
+      BlockAllocation lo (id :: rest) hi
+
+private theorem BlockAllocation.append {lo mid hi xs ys} (x : BlockAllocation lo xs mid)
+    (y : BlockAllocation mid ys hi) : BlockAllocation lo (xs ++ ys) hi := by
+  induction x with
+  | nil => exact y
+  | cons bound _ ih => exact .cons bound (ih y)
+
+private theorem BlockAllocation.bounds {lo ids hi} (x : BlockAllocation lo ids hi) :
+    lo ≤ hi ∧ (∀ id ∈ ids, lo ≤ id ∧ id < hi) ∧ ids.Nodup := by
+  induction x with
+  | nil => simp
+  | @cons lo id rest hi bound _ ih =>
+    obtain ⟨last,inside,nd⟩ := ih
+    refine ⟨by omega, ?_, List.nodup_cons.mpr ⟨fun m => ?_,nd⟩⟩
+    · intro k h
+      rcases List.mem_cons.mp h with rfl | h
+      · exact ⟨bound,last⟩
+      · have := inside k h; omega
+    · have := (inside id m).1; omega
+
 private structure SegmentScope {slice : Slice} (a : List Fact) (lo blockLo : Nat)
     (s : LoweredSegment slice) : Prop where
   headUses : ScopedBody a s.body
   endingUses : ReadListIn (a ++ bodyDefs s.body) (RegTerminator.ofSSA s.ending).reads
   extraUses : ∀ b ∈ s.extraBlocks, blockScoped b
   registers : Allocated lo ((bodyDefs s.body ++ s.extraBlocks.flatMap allBlockDefs).map Prod.fst) s.nextReg
-  blocks : Allocated blockLo (s.extraBlocks.map fun b => b.id.id) s.nextBlock
+  blocks : BlockAllocation blockLo (s.extraBlocks.map fun b => b.id.id) s.nextBlock
 
 private theorem SegmentScope.prepend {slice : Slice} {a} {front : List (Instr slice)} {lo mid blockLo s origins}
     (emit : Emission a front lo mid) (tail : SegmentScope (a ++ bodyDefs front) mid blockLo s) :
@@ -611,6 +579,51 @@ private theorem Emission.readsEnv {slice : Slice} {a ops lo hi env} (_ : Emissio
 
 private def fieldDefs (fields : List (FieldId × Sigma (SSAValue EarlyTy))) : List Fact :=
   fields.map fun f => (f.2.2.id, f.2.1)
+
+private theorem edgeBlock_scope {slice : Slice} {cs g plans fb} {env : EarlySSAEnv slice}
+    {edge nr nb e a} (inside : EnvIn env a) (run : lowerEdgeBlock cs g plans fb env edge nr nb = .ok e) :
+    blockScoped e.block ∧ ReadListIn a e.incoming.arguments ∧
+    Allocated nr ((allBlockDefs e.block).map Prod.fst) e.nextReg ∧ nb ≤ e.block.id.id := by
+  obtain ⟨ops,outgoing,next,body,rfl⟩ := lowerEdgeBlock_result run
+  let p := edgePlan cs (edgeEnvironment g edge env) nr
+  have insidePlan : EnvIn p.env (paramDefs p.params) := envFromSlots_in _ _
+  obtain ⟨opsOk,argsOk⟩ := lowerEdge_emission insidePlan body
+  have params : Allocated nr ((paramDefs p.params).map Prod.fst) p.nextReg := allocFreshParams_allocated _ _
+  refine ⟨⟨opsOk.availableUses,argsOk⟩,?_,?_,(inputBlock_bound _ nb).1⟩
+  · intro arg hm
+    obtain ⟨pair,member,rfl⟩ := List.mem_map.mp hm
+    exact inside _ _ _ (edgeEnvironment_lookup (carryBindings_mem member).2)
+  · simpa only [LoweredEdge.mkBlock,allBlockDefs,List.map_append,p] using params.append opsOk.allocated
+
+private theorem lowerTerm_scope {slice : Slice} {cs g plans fb} {env : EarlySSAEnv slice}
+    {a nr nb term seg} (inside : EnvIn env a) (run : lowerTerm cs g plans fb env term nr nb = .ok seg) :
+    SegmentScope a nr nb seg := by
+  cases lowerTerm_emits run with
+  | void | trap => exact ⟨.nil _,nofun,nofun,.nil _,.nil _⟩
+  | ret h =>
+    obtain ⟨em,rd⟩ := lowerRead_emission inside h
+    exact ⟨em.availableUses,(by intro _ m; cases List.mem_singleton.mp m; exact rd),nofun,
+      by simpa only [List.flatMap_nil,List.append_nil] using em.allocated,.nil _⟩
+  | jump h =>
+    obtain ⟨scope,args,regs,bound⟩ := edgeBlock_scope inside h
+    refine ⟨.nil _,by simpa [bodyDefs,RegTerminator.ofSSA,RegTerminator.reads] using args,?_,?_,.cons bound (.nil _)⟩
+    · intro b m; cases List.mem_singleton.mp m; exact scope
+    · simpa [bodyDefs] using regs
+  | branch ht hy hn =>
+    obtain ⟨em,test⟩ := lowerRead_emission inside ht
+    obtain ⟨ys,ya,yr,yb⟩ := edgeBlock_scope (em.readsEnv inside) hy
+    obtain ⟨ns,na,nr,nb⟩ := edgeBlock_scope (em.readsEnv inside) hn
+    refine ⟨em.availableUses,?_,?_,?_,.cons yb (.cons nb (.nil _))⟩
+    · intro p m
+      rcases List.mem_cons.mp m with rfl | tail
+      · exact test
+      · exact (List.mem_append.mp tail).elim (ya p) (na p)
+    · intro b m
+      rcases List.mem_cons.mp m with rfl | m
+      · exact ys
+      · cases List.mem_singleton.mp m; exact ns
+    · simpa only [List.flatMap_cons,List.flatMap_nil,List.append_nil,List.map_append,List.append_assoc]
+        using em.allocated.append (yr.append nr)
 
 private theorem destructure_scoped {slice : Slice} {o : Origin} {env : EarlySSAEnv slice} {a}
     {ms lo fs ops after hi} (inside : EnvIn env a)
@@ -705,13 +718,7 @@ private theorem lowerInsts_scope {slice : Slice}
     (ok : lowerInsts classes mGraph plans fallbackOrigin env mBody mEnding nextReg nextBlock = .ok seg) :
     SegmentScope a nextReg nextBlock seg := by
   induction mBody generalizing env a nextReg nextBlock seg with
-  | nil =>
-    rw [lowerInsts, bind_ok] at ok
-    obtain ⟨⟨ops, term, next⟩, ht, eq⟩ := ok
-    cases Except.ok.inj eq
-    obtain ⟨emit, reads⟩ := lowerTerm_emission inside ht
-    exact ⟨emit.availableUses, reads, (fun _ h => nomatch h),
-      by simpa only [List.flatMap_nil, List.append_nil] using emit.allocated, .nil _⟩
+  | nil => exact lowerTerm_scope inside ok
   | cons head mPost ih =>
     obtain ⟨mOrigin, mInst⟩ := head
     simp only [lowerInsts] at ok
@@ -797,7 +804,7 @@ private theorem lowerInsts_scope {slice : Slice}
             tail.extraBlocks.flatMap allBlockDefs))).map Prod.fst) _
         simpa only [eq, List.nil_append, List.map_append, List.append_assoc] using
           emitted.allocated.append (params.append scope.registers)
-      · exact .cons (.cons scope.blocks)
+      · exact .cons (Nat.le_refl _) (.cons (Nat.le_refl _) scope.blocks)
     | other hNot =>
       rw [cls] at ok; dsimp only at ok
       cases mInst with
@@ -1029,7 +1036,7 @@ private structure GraphAllocation {slice : Slice} (plans : List (BlockPlan slice
   reads : ∀ b ∈ dst, blockScoped b
   registers : ∃ ids, Allocated r0 ids r1 ∧
     ((dst.flatMap allBlockDefs).map Prod.fst).Perm (src.flatMap (plannedIds plans) ++ ids)
-  blocks : ∃ ids, Allocated b0 ids b1 ∧
+  blocks : ∃ ids, BlockAllocation b0 ids b1 ∧
     (dst.map (fun b => b.id.id)).Perm (src.map (fun b => b.id.id) ++ ids)
 
 private theorem lowerBlocks_allocation {slice : Slice} {classes : AList PlaceId StorageClass} {g : EarlyMemGraph slice}
@@ -1115,19 +1122,6 @@ private theorem blockId_nodup {α} (bs : List α) (f : α → BlockId) :
     · intro m
       obtain ⟨b', hb, eq⟩ := List.mem_map.mp m
       exact fresh (List.mem_map.mpr ⟨b', hb, (by cases h : f b'; cases h' : f b; exact congrArg BlockId.mk (by simpa only [h, h'] using eq))⟩)
-
-private theorem inputBlock_bound {slice : Slice} (src : List (EarlyMemBlock slice)) (initial : Nat) :
-    let finish := src.foldl (fun n b => max n (b.id.id + 1)) initial
-    initial ≤ finish ∧ ∀ b ∈ src, b.id.id < finish := by
-  induction src generalizing initial with
-  | nil => exact ⟨Nat.le_refl _, fun _ m => nomatch m⟩
-  | cons b bs ih =>
-    obtain ⟨maxLe, inside⟩ := ih (max initial (b.id.id + 1))
-    refine ⟨Nat.le_trans (Nat.le_max_left _ _) maxLe, ?_⟩
-    intro x m
-    rcases List.mem_cons.mp m with rfl | m
-    · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _)) maxLe
-    · exact inside _ m
 
 /-- The two allocation passes reserve disjoint ranges for planned parameters and
 generated definitions. Each overflow expansion also reserves block IDs beyond the
