@@ -100,7 +100,7 @@ private theorem term_places_valid (ls : LocalTypes language.operands.Ty) (t : Me
     fun a ha => read_places_valid ls _ (h.2.2 a ha)⟩
   case trap | invalid => simp
 
-private theorem placeValid_lookup {ls : LocalTypes language.operands.Ty} {ty} (p : Place _ ty)
+theorem placeValid_lookup {ls : LocalTypes language.operands.Ty} {ty} (p : Place _ ty)
     (h : placeValid language ls p = true) :
     ∃ rootTy, AList.lookup ls p.root = some rootTy ∧ p.path.foldlM language.fieldType rootTy = some ty := by
   letI := language.typeDecidableEq
