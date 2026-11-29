@@ -429,6 +429,39 @@ theorem lowerGraph_instructionsFormed {mir : MIR lowering profile} {memory : Int
       unfold definitionRoot at selects
       exact (Option.filter_eq_some_iff.mp selects).2
 
+private theorem BodyPlacement.promotionPlaces {locals : LocalTypes Ty} {live : PlaceId → Option Bool}
+    {xs ys : List (LocatedOp (MemoryInst lang))} (placement : BodyPlacement locals live xs ys) :
+    ys.flatMap (fun op => op.instruction.promotionPlaces) = xs.flatMap (fun op => op.instruction.promotionPlaces) := by
+  induction placement <;> simp_all [MemoryInst.promotionPlaces]
+
+private theorem PlacedBlock.promotionPlaces {locals : LocalTypes Ty} {graph : MemoryGraph lang}
+    {old new : MemoryBlock lang} (placed : PlacedBlock locals graph old new) :
+    MemoryBlock.promotionPlaces new = MemoryBlock.promotionPlaces old := by
+  simp only [MemoryBlock.promotionPlaces, placed.params, placed.ending, placed.body.promotionPlaces]
+
+/-- The only inserted instructions are lifetime markers, which carry no promoted places. -/
+theorem lowerGraph_promotionPlacesWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (formed : mir.promotionView.PromotionPlacesWF language) : memory.PromotionPlacesWF language := by
+  unfold lowerGraph at ok
+  cases prepared : prepareGraph (language := language) mir with
+  | error err => simp [prepared, Except.mapError, bind, Except.bind] at ok
+  | ok graphs =>
+    cases placed : graphs.functions.mapM placeFunction with
+    | error err => simp [prepared, placed, Except.mapError, bind, Except.bind] at ok
+    | ok functions =>
+      simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+      subst memory
+      rintro ⟨fn, locals, graph⟩ hf block hb p hp
+      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+      obtain ⟨old, ho, link⟩ := placement.blocks.backward _ hb
+      obtain ⟨functionsEq, storageEq⟩ := prepareGraph_promotionView prepared
+      rw [functionsEq] at hs
+      rw [link.promotionPlaces] at hp
+      have decls : (mir.promotionView (language := language)).declarations = mir.declarations := rfl
+      simpa only [storageEq, decls] using formed _ hs _ ho p hp
+
 /-- Lifetime placement preserves the physically classified parameter destinations. -/
 theorem lowerGraph_virtualParamsWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
@@ -491,7 +524,7 @@ theorem lowerGraph_definitelyBound {mir : MIR lowering profile} {memory : Interf
 
 /-- Static part of the frozen contract on the actual result of lowering.
 The source handoff is the input invariant of the registry edge. -/
-structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop where
+structure GraphFormation (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop where
   project : memory.project = mir.project
   entry : memory.entry = mir.entry
   signatures : memory.signatures = mir.signatures
@@ -501,14 +534,14 @@ structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory 
   layouts : LayoutsMatch language.layout memory
   promotion : PromotionSound (language := language) mir memory
   retainedRoots : RetainsTypedRoots mir memory
-  handoff : memory.HandoffWF (language := language)
+  viewWF : memory.ViewWF (language := language)
   placement : ∃ prepared, prepareGraph (language := language) mir = .ok prepared ∧
     ∀ fn locals graph, (fn, locals, graph) ∈ prepared.functions →
       ∃ placed, (fn, locals, placed) ∈ memory.functions ∧ PlacedGraph locals graph placed
 
-theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+theorem lowerGraph_formation {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (source : mir.logicalView.HandoffWF (language := language)) : GraphHandoff (language := language) mir memory := by
+    (source : mir.logicalView.ViewWF (language := language)) : GraphFormation (language := language) mir memory := by
   unfold lowerGraph at ok
   cases prep : prepareGraph (language := language) mir with
   | error err => simp [prep, Except.mapError, bind, Except.bind] at ok
@@ -605,6 +638,23 @@ theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Mem
         obtain ⟨⟨_, _, placed⟩, hm, rel⟩ := walk.forward _ h
         obtain ⟨rfl, rfl, certificate⟩ := placeFunction_shape rel
         exact ⟨placed, hm, certificate⟩
+
+/-- The execution facts and the promotion certificate of the physically placed graph. -/
+structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop
+    extends GraphFormation (language := language) mir memory where
+  promotionWF : memory.PromotionWF (language := language)
+
+theorem GraphHandoff.handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+    (h : GraphHandoff (language := language) mir memory) : memory.HandoffWF (language := language) :=
+  ⟨h.viewWF, h.promotionWF⟩
+
+theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (source : mir.logicalView.ViewWF (language := language))
+    (promotion : mir.promotionView.PromotionWF (language := language)) : GraphHandoff (language := language) mir memory :=
+  ⟨lowerGraph_formation ok source, lowerGraph_instructionsFormed ok promotion.1,
+    lowerGraph_virtualParamsWF ok promotion.2.1, lowerGraph_definitelyBound ok promotion.2.2.1,
+    lowerGraph_promotionPlacesWF ok promotion.2.2.2⟩
 
 section UnambiguousPlacement
 

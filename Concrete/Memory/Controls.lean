@@ -293,7 +293,7 @@ theorem refines_42 :
       ProgramSafe source mir ∧ LowersMemory (language := Language) mir m ∧
       source.observes mir result ∧ target.observes m result := by
   letI := Language.typeDecidableEq
-  have handoff : mir.logicalView.HandoffWF (language := Language) := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have handoff : mir.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   refine ⟨memory, lowered, ?_, lowerGraph_refines lowered handoff (fun _ => correspondence),
     ⟨finalL, ⟨start, by with_unfolding_all rfl, .cons (logicalBind false) (.nil _)⟩, by with_unfolding_all rfl⟩, ?_⟩
   · intro p stuck
