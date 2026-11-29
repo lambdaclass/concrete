@@ -328,4 +328,241 @@ theorem term_dominance {slice : Slice} (g : NormalizedCFG (EarlyLowering slice))
     obtain ⟨i, get⟩ := List.mem_iff_getElem?.mp hm
     exact ⟨_, lookup (.inst i) (instDef_mem b get hd), by simp [DefSite.DominatesUse, DefPoint.strictlyBefore]⟩
 
+
+private def ReadListIn (a : List Fact) (reads : List (Sigma SRead)) : Prop :=
+  ∀ p ∈ reads, ReadIn a p.2
+
+private theorem readUses_in {slice : Slice} {a : List Fact} (inst : SSAInst (EarlyLowering slice))
+    (reads : ReadListIn a inst.reads)
+    (aggregate : ∀ {ty} {v : SSAValue EarlyTy ty} {fields},
+      inst = .destructure (.register v) fields → (v.id, ty) ∈ a) :
+    ∀ f ∈ inst.regUses, f ∈ a := by
+  intro f m
+  cases inst with
+  | destructure src fields =>
+    cases src with
+    | register v => cases List.mem_singleton.mp m; exact aggregate rfl
+    | materialized => cases m
+  | op | load | store | beginLifetime | endLifetime | call | addWithOverflow =>
+    obtain ⟨⟨ty, r⟩, member, eq⟩ := List.mem_filterMap.mp m
+    cases r with
+    | literal => cases eq
+    | value v => cases eq; exact reads _ member
+
+private theorem termUses_in {slice : Slice} {a : List Fact} (term : RegTerminator (EarlyLowering slice))
+    (reads : ReadListIn a term.reads) : ∀ f ∈ term.regUses, f ∈ a := by
+  intro f m
+  obtain ⟨⟨ty, r⟩, member, eq⟩ := List.mem_filterMap.mp m
+  cases r with
+  | literal => cases eq
+  | value v => cases eq; exact reads _ member
+
+/-- Stores and lifetime markers introduce no registers. -/
+private structure StoresIn {slice : Slice} (a : List Fact) (ops : List (Instr slice)) : Prop where
+  uses : ScopedBody a ops
+  noDefs : bodyDefs ops = []
+
+private theorem StoresIn.empty {slice : Slice} (a : List Fact) : StoresIn (slice := slice) a [] :=
+  ⟨.nil _, rfl⟩
+
+private theorem StoresIn.append {slice : Slice} {a} {xs ys : List (Instr slice)}
+    (x : StoresIn a xs) (y : StoresIn a ys) : StoresIn a (xs ++ ys) := by
+  refine ⟨x.uses.append (by simpa only [x.noDefs, List.append_nil] using y.uses), ?_⟩
+  rw [show bodyDefs (xs ++ ys) = bodyDefs xs ++ bodyDefs ys from List.flatMap_append]
+  rw [x.noDefs, y.noDefs]; rfl
+
+private theorem StoresIn.weaken {slice : Slice} {a b} {ops : List (Instr slice)}
+    (x : StoresIn a ops) (more : ∀ f ∈ a, f ∈ b) : StoresIn b ops :=
+  ⟨x.uses.weaken more, x.noDefs⟩
+
+private theorem StoresIn.single {slice : Slice} {a o} {i : SSAInst (EarlyLowering slice)}
+    (uses : ∀ f ∈ i.regUses, f ∈ a) (defs : i.defs = []) : StoresIn a [⟨o, i⟩] :=
+  ⟨.cons uses (.nil _), by simpa [bodyDefs] using defs⟩
+
+private theorem StoresIn.store {slice : Slice} {a o ty} {r : SRead ty} (known : ReadIn a r) (p : Place EarlyTy ty) :
+    StoresIn (slice := slice) a [⟨o, .store p r⟩] := by
+  apply StoresIn.single _ rfl
+  cases r with
+  | literal => intro _ m; cases m
+  | value v => intro _ m; cases List.mem_singleton.mp m; exact known
+
+private theorem lowerWrite_scoped {slice : Slice} {o env a ty} {dst : MemoryPlace EarlyTy ty}
+    {r : SRead ty} {stores after} (before : EnvIn (slice := slice) env a) (known : ReadIn a r)
+    (ok : lowerWrite o env dst r = .ok (stores, after)) : StoresIn a stores ∧ EnvIn after a := by
+  unfold lowerWrite at ok
+  cases h : dst.storage with
+  | virtual =>
+    simp only [h] at ok
+    split at ok
+    · cases ok
+    · cases Except.ok.inj ok; exact ⟨.empty _, before.set known⟩
+  | materialized =>
+    rw [h] at ok; cases Except.ok.inj ok
+    exact ⟨.store known _, before⟩
+
+private theorem paramStores_scoped {slice : Slice} {a : List Fact} {ps rs ops fallback life}
+    (stores : lowerParamStores (slice := slice) fallback life ps rs = .ok ops)
+    (reads : ReadListIn a rs) : StoresIn a ops := by
+  have trace := (lowerParamStores_sound stores).1
+  clear stores
+  induction trace with
+  | nil => exact .empty _
+  | consVirtual _ _ ih => exact ih (fun p h => reads p (.tail _ h))
+  | @consMaterialized ty dst r mRest sRest o prefixOps tail _ shape _ ih =>
+    have store := StoresIn.store (slice := slice) (o := o) (reads _ List.mem_cons_self) dst.logical
+    have finish := ih (fun p h => reads p (.tail _ h))
+    rcases shape with rfl | rfl
+    · exact store.append finish
+    · have life : StoresIn (slice := slice) a [⟨o, .beginLifetime dst.logical.root⟩] :=
+        .single (fun _ h => nomatch h) rfl
+      exact (life.append store).append finish
+
+private theorem gatherSlotArgs_in {slice : Slice} {env : EarlySSAEnv slice} {a slots args}
+    (inside : EnvIn env a) (ok : gatherSlotArgs env slots = .ok args) : ReadListIn a args := by
+  induction slots generalizing args with
+  | nil => cases Except.ok.inj ok; intro _ m; cases m
+  | cons slot rest ih =>
+    unfold gatherSlotArgs at ok
+    cases h : lookupTyped env slot.1 slot.2 with
+    | none => simp [h] at ok
+    | some r =>
+      cases t : gatherSlotArgs env rest with
+      | error => simp [h, t, bind, Except.bind] at ok
+      | ok rs =>
+        simp only [h, t, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+        subst args
+        intro v m
+        rcases List.mem_cons.mp m with rfl | m
+        · exact inside _ _ _ (lookupTyped_eq_some_iff.mp h)
+        · exact ih t _ m
+
+private theorem lowerEdge_emission {slice : Slice} {env : EarlySSAEnv slice} {a g plans o edge lo ops e hi}
+    (inside : EnvIn env a) (ok : lowerEdge g plans o env edge lo = .ok (ops, e, hi)) :
+    Emission a ops lo hi ∧ ReadListIn (a ++ bodyDefs ops) e.arguments := by
+  unfold lowerEdge at ok
+  cases target : g.blocks.find? (·.id == edge.target) with
+  | none => simp [target, throw] at ok
+  | some m =>
+    cases lookup : lookupPlan plans edge.target with
+    | none => simp [target, lookup, throw] at ok
+    | some plan =>
+      cases load : lowerOperands o env edge.arguments lo with
+      | error => simp [target, lookup, load, bind, Except.bind] at ok
+      | ok result =>
+        obtain ⟨loads, args, mid⟩ := result
+        obtain ⟨emitted, vals⟩ := lowerOperands_emission inside load
+        cases store : lowerParamStores (slice := slice) o false m.params args with
+        | error => simp [target, lookup, load, store, bind, Except.bind] at ok
+        | ok stores =>
+          have ss := paramStores_scoped store vals
+          have eq : bodyDefs (loads ++ stores) = bodyDefs loads := by
+            rw [show bodyDefs (loads ++ stores) = bodyDefs loads ++ bodyDefs stores from List.flatMap_append,
+              ss.noDefs, List.append_nil]
+          have whole : Emission a (loads ++ stores) lo mid :=
+            ⟨emitted.availableUses.append ss.uses, eq ▸ emitted.allocated⟩
+          simp only [target, lookup, load, store, bind, Except.bind] at ok
+          split at ok
+          · split at ok
+            · cases Except.ok.inj ok; exact ⟨whole, eq ▸ vals⟩
+            · cases ok
+          · cases gather : gatherSlotArgs (SSAEnv.bindParams env m.params args) plan.virtSlots with
+            | error => simp [gather] at ok
+            | ok rs =>
+              simp only [gather, pure, Except.pure, Except.ok.injEq] at ok; cases ok
+              exact ⟨whole, eq ▸ gatherSlotArgs_in (SSAEnv.bindParams_in
+                (inside.weaken (fun _ h => List.mem_append_left _ h)) _ _ vals) gather⟩
+
+
+private theorem lowerTerm_emission {slice : Slice} {env : EarlySSAEnv slice} {a g plans o term lo ops se hi}
+    (inside : EnvIn env a) (ok : lowerTerm g plans o env term lo = .ok (ops, se, hi)) :
+    Emission a ops lo hi ∧ ReadListIn (a ++ bodyDefs ops) (RegTerminator.ofSSA se).reads := by
+  unfold lowerTerm at ok
+  cases term with
+  | invalid => cases ok
+  | trap => cases Except.ok.inj ok; exact ⟨.empty _ _, (fun _ m => nomatch m)⟩
+  | ret value =>
+    cases value with
+    | none => cases Except.ok.inj ok; exact ⟨.empty _ _, (fun _ m => nomatch m)⟩
+    | some p =>
+      cases h : lowerRead o env p.2 lo with
+      | error => simp [h, bind, Except.bind] at ok
+      | ok v =>
+        obtain ⟨front, r, mid⟩ := v
+        simp only [h, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok; cases ok
+        obtain ⟨em, rd⟩ := lowerRead_emission inside h
+        exact ⟨em, fun _ m => List.mem_singleton.mp m ▸ rd⟩
+  | jump edge =>
+    cases h : lowerEdge g plans o env edge lo with
+    | error => simp [h, bind, Except.bind] at ok
+    | ok v =>
+      obtain ⟨front, edge', mid⟩ := v
+      simp only [h, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok; cases ok
+      exact lowerEdge_emission inside h
+  | branch test yes no =>
+    cases h : lowerRead o env test lo with
+    | error => simp [h, bind, Except.bind] at ok
+    | ok v =>
+      obtain ⟨ls, r, nr⟩ := v
+      cases y : lowerEdge g plans o env yes nr with
+      | error => simp [h, y, bind, Except.bind] at ok
+      | ok q =>
+        obtain ⟨ys, ye, ny⟩ := q
+        cases n : lowerEdge g plans o env no ny with
+        | error => simp [h, y, n, bind, Except.bind] at ok
+        | ok q =>
+          obtain ⟨ns, ne, nn⟩ := q
+          simp only [h, y, n, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok; cases ok
+          obtain ⟨l, lr⟩ := lowerRead_emission inside h
+          obtain ⟨ey, yr⟩ := lowerEdge_emission (inside.weaken (fun _ m => List.mem_append_left (bodyDefs ls) m)) y
+          obtain ⟨en, zr⟩ := lowerEdge_emission (inside.weaken (fun _ m => List.mem_append_left (bodyDefs (ls ++ ys)) m)) n
+          refine ⟨(l.append ey).append en, ?_⟩
+          intro p m
+          rcases List.mem_cons.mp m with rfl | m
+          · apply lr.weaken
+            intro f hf
+            simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using
+              List.mem_append_left (bodyDefs ys ++ bodyDefs ns) hf
+          · rcases List.mem_append.mp m with m | m
+            · apply (yr _ m).weaken
+              intro f hf
+              simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using
+                List.mem_append_left (bodyDefs ns) hf
+            · apply (zr _ m).weaken
+              intro f hf
+              simpa only [bodyDefs, List.flatMap_append, List.append_assoc] using hf
+
+private theorem continuation_allocated {slice : Slice} (classes : AList PlaceId StorageClass)
+    (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat) :
+    let c := continuationPlan classes env dst v next
+    Allocated next ((paramDefs c.params).map Prod.fst) c.nextReg :=
+  .cons (allocFreshParams_allocated _ _)
+
+private theorem continuation_envIn {slice : Slice} (classes : AList PlaceId StorageClass)
+    (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat) :
+    let c := continuationPlan classes env dst v next
+    EnvIn c.env (paramDefs c.params) := by
+  cases h : dst.storage <;> simp only [continuationPlan, h, ↓reduceIte, reduceCtorEq]
+  · exact EnvIn.set (EnvIn.weaken (envFromSlots_in _ _) (fun _ m => .tail _ m)) List.mem_cons_self
+  · exact EnvIn.weaken (envFromSlots_in _ _) (fun _ m => .tail _ m)
+
+private theorem continuation_argsIn {slice : Slice} (classes : AList PlaceId StorageClass)
+    (env : EarlySSAEnv slice) {a ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat)
+    (inside : EnvIn env a) (value : (v.id, ty) ∈ a) :
+    ReadListIn a (continuationPlan classes env dst v next).arguments := by
+  intro p m
+  rcases List.mem_cons.mp m with rfl | tail
+  · exact value
+  · obtain ⟨⟨r, q⟩, h, rfl⟩ := List.mem_map.mp tail
+    have source {skip r v} (h : (r,v) ∈ carryBindings classes env skip) : env r = some v := by
+      obtain ⟨⟨root, _⟩, _, eq⟩ := List.mem_filterMap.mp h
+      dsimp only at eq
+      split at eq <;> try contradiction
+      cases found : env root with
+      | none => simp [found] at eq
+      | some read =>
+        simp only [found, Option.map_some, Option.some.injEq, Prod.mk.injEq] at eq
+        rcases eq with ⟨rfl,rfl⟩
+        exact found
+    exact inside _ _ _ (source h)
+
 end Concrete.Memory.ReferenceSSA
