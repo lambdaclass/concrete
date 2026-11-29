@@ -8,6 +8,21 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 section
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
+/-- Looking up a stored block by its unique ID returns that block. -/
+theorem findBlock_of_mem {P I T : Type} {blocks : Array (Block P I T)} {b : Block P I T}
+    (unique : (blocks.toList.map Block.id).Nodup) (member : b ∈ blocks.toList) :
+    blocks.find? (·.id == b.id) = some b := by
+  rw [← Array.find?_toList]
+  generalize blocks.toList = bs at *
+  induction bs with
+  | nil => cases member
+  | cons a rest ih =>
+    obtain ⟨fresh, nd⟩ := List.nodup_cons.mp unique
+    rcases List.mem_cons.mp member with rfl | h
+    · simp
+    · have ne : a.id ≠ b.id := fun eq => fresh (List.mem_map.mpr ⟨_, h, eq.symm⟩)
+      simpa [List.find?_cons, ne] using ih nd h
+
 private theorem classifyRead_formationOperand (c : PlaceId → StorageClass) {ty}
     (r : MemoryRead language.operands.Ty lang.literal ty) :
     (classifyRead c r).formationOperand = r.formationOperand := by
