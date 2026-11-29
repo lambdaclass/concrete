@@ -4404,20 +4404,44 @@ inductive ExecSyntheticLoads (rv : SpikeRegView lang profile) (base : Nat) :
       ExecSyntheticLoads rv base (.synthetic site (.load mode dst src) :: rest) q0 q2
 
 /-- Static well-formedness of a synthetic `.load` prefix emitted by `ReadRenames` / `ArgsRename`:
-every op is a materialized `.load` into a virtual register fresh from `rho` and pairwise distinct
-from earlier loads in the prefix. -/
+every op is a materialized `.load` into a virtual register of the load's type, fresh from `rho`
+and pairwise distinct from earlier loads in the prefix. -/
 def LoadsWellFormed (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     (fn : FnId) (base : Nat) (rho : Rho language.operands.Ty lang.literal) :
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) → List Nat → Prop
   | [], _ => True
-  | .synthetic _ (.load _ dst src) :: rest, seen =>
+  | .synthetic _ (.load (ty := ty) _ dst src) :: rest, seen =>
       mem.classAt fn src.root = some .materialized ∧
       rv.metaView.classAt fn ⟨base + dst.id⟩ = some .virtual ∧
+      rv.metaView.rootType fn ⟨base + dst.id⟩ = some ty ∧
       (∀ x sr, rho x = some sr →
         match sr.2 with | .value v => v.id ≠ dst.id | .literal _ => True) ∧
       dst.id ∉ seen ∧
       LoadsWellFormed mem rv fn base rho rest (dst.id :: seen)
   | _ :: _, _ => False
+
+/-- `LoadsWellFormed` is antitone in the `seen` list. -/
+theorem LoadsWellFormed.mono {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {fn : FnId} {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {s1 s2 : List Nat}
+    (hSub : ∀ w, w ∈ s2 → w ∈ s1)
+    (hL : LoadsWellFormed mem rv fn base rho ls s1) :
+    LoadsWellFormed mem rv fn base rho ls s2 := by
+  induction ls generalizing s1 s2 with
+  | nil => exact hL
+  | cons a tl ihM =>
+    cases a with
+    | located _ _ => cases hL
+    | synthetic _ s =>
+      cases s with
+      | transfer _ _ => cases hL
+      | load _ d _ =>
+        obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hL
+        refine ⟨h1, h2, h3, h4, fun hm => h5 (hSub _ hm), ihM ?_ h6⟩
+        intro w hw
+        rcases List.mem_cons.mp hw with rfl | hTail
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (hSub _ hTail)
 
 theorem loadsWellFormed_isMatRead {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {fn : FnId} {base : Nat} {rho : Rho language.operands.Ty lang.literal}
@@ -4433,7 +4457,7 @@ theorem loadsWellFormed_isMatRead {mem : Memory lang profile} {rv : SpikeRegView
       cases s with
       | transfer _ _ => cases hWF
       | load mode dst src =>
-        obtain ⟨hMat, _, _, _, hRest⟩ := hWF
+        obtain ⟨hMat, _, _, _, _, hRest⟩ := hWF
         intro op hop
         rcases List.mem_cons.mp hop with rfl | hTail
         · cases mode <;> exact ⟨rfl, hMat⟩
@@ -4463,7 +4487,7 @@ theorem synthetic_loads_prefix_simulates {mem : Memory lang profile}
   | nil =>
     exact ⟨[], by simpa [extractLoadPreOps] using hR, trivial, rfl, rfl⟩
   | @load site mode ty dst src rest q0 q1 q2 hStep hRest ih =>
-    obtain ⟨hMat, hRegVirt, hFreshRho, hFreshSeen, hWFRest⟩ := hWF
+    obtain ⟨hMat, hRegVirt, _, hFreshRho, hFreshSeen, hWFRest⟩ := hWF
     have hFrame0 : q0.frame = q.frame := by
       obtain ⟨qMid, _, hPre, _, hRel⟩ := hR
       exact hRel.frameEq.trans (readOperands_frame hPre)
@@ -4481,28 +4505,7 @@ theorem synthetic_loads_prefix_simulates {mem : Memory lang profile}
       intro w; simp [pend1, or_comm]
     have hWFRest' : LoadsWellFormed mem rv q.frame base rho rest
         (pend1.map fun e => e.2.1.id) := by
-      have hMono : ∀ (ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (s1 s2 : List Nat),
-          (∀ w, w ∈ s2 → w ∈ s1) →
-          LoadsWellFormed mem rv q.frame base rho ls s1 →
-          LoadsWellFormed mem rv q.frame base rho ls s2 := by
-        intro ls
-        induction ls with
-        | nil => intro _ _ _ h; exact h
-        | cons a tl ihM =>
-          intro s1 s2 hSub hL
-          cases a with
-          | located _ _ => cases hL
-          | synthetic _ s =>
-            cases s with
-            | transfer _ _ => cases hL
-            | load _ d _ =>
-              obtain ⟨h1, h2, h3, h4, h5⟩ := hL
-              refine ⟨h1, h2, h3, fun hm => h4 (hSub _ hm), ihM _ _ ?_ h5⟩
-              intro w hw
-              rcases List.mem_cons.mp hw with rfl | hTail
-              · exact List.mem_cons_self
-              · exact List.mem_cons_of_mem _ (hSub _ hTail)
-      exact hMono rest _ _ (fun w hw => (hSeenEq w).mp hw) hWFRest
+      exact LoadsWellFormed.mono (fun w hw => (hSeenEq w).mp hw) hWFRest
     obtain ⟨pendTail, hR2, hPMTail, hEff2, hFrame2⟩ := ih hR1 hWFRest'
     refine ⟨⟨ty, dst, val⟩ :: pendTail, ?_, ⟨rfl, rfl, hPMTail⟩, hEff2.trans hEff1, hFrame2.trans hFrame1⟩
     simpa [extractLoadPreOps, List.append_assoc] using hR2
@@ -5679,7 +5682,7 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
       · simp [rho0, h1] at hz
     exact .cons hR1 (.cons hR2 (.cons hR3 (.cons hR4 .nil)))
   have hLoadsWF : LoadsWellFormed (language := r2Language) r2MixMem r2MixRV witnessFn r2Base rho0 loads [] := by
-    refine ⟨rfl, rfl, ?_, by decide, rfl, rfl, ?_, by decide, trivial⟩
+    refine ⟨rfl, rfl, rfl, ?_, by decide, rfl, rfl, rfl, ?_, by decide, trivial⟩
     · intro z sr hz
       by_cases h1 : z = ⟨1⟩
       · subst h1; simp only [rho0, ↓reduceIte] at hz; obtain rfl := Option.some.inj hz.symm; decide

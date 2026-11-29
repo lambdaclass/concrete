@@ -1978,6 +1978,426 @@ theorem synthetic_load_progress_fresh {mem : Memory lang profile}
   synthetic_load_progress hCompat hRel hMat hRegVirt hRegTy
     (load_register_reinit_copy hRel hFreshRho hFreshPend hRegTy) hRead
 
+/-! ## Load-prefix progress: `Memory`'s interleaved reads license the hoisted loads
+
+`Memory.readArgs` reads operands left to right, interleaving virtual and materialized
+reads; the lowering hoists every materialized read into the synthetic load prefix. A
+virtual or literal read never changes what a materialized read sees, so the hoisted reads
+succeed whenever the interleaved ones do (`readValue_commute_virt_mat`, the reverse of
+`readValue_commute_mat_virt`). -/
+
+/-- The state after a virtual root `x` is moved out: it is no longer initialized and its
+`virtualValues` entry is gone. -/
+def eraseVirtual (s : MemoryRegisters language profile) (x : PlaceId) :
+    MemoryRegisters language profile :=
+  { s with initialized := s.initialized.erase x, virtualValues := AList.erase s.virtualValues x }
+
+theorem MemMicroInv.eraseVirtual {mem : Memory lang profile} {s : MemoryRegisters language profile}
+    (hInv : MemMicroInv mem s) (x : PlaceId) : MemMicroInv mem (eraseVirtual s x) :=
+  ⟨hInv.initNodup.erase x, hInv.ownBounded, hInv.noVirtAddr, hInv.noVirtMoved, hInv.noVirtZero⟩
+
+/-- A ready linear virtual root is moved out to its `virtualValues` entry, leaving exactly
+`eraseVirtual`. -/
+theorem virtual_move_read_eq {mem : Memory lang profile} {s : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {x : PlaceId} {val : language.operands.Val}
+    (hInv : MemMicroInv mem s)
+    (hReady : VirtualReadReady mem s (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩))
+    (hVal : AList.lookup s.virtualValues x = some val) :
+    mem.readValue s (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) = some (val, eraseVirtual s x) := by
+  obtain ⟨hCls, hTy, hLive, hInit, hLin⟩ := hReady
+  have hNoAddr : AList.lookup s.addressIds x = none := hInv.noVirtAddr x hCls
+  have hZero : AList.erase s.zeroValues x = s.zeroValues :=
+    alist_erase_eq_self (fun v0 hm => hInv.noVirtZero x v0 hm hCls)
+  obtain ⟨o, hOwn⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddr hInv.ownBounded
+  have hLoad := virtual_loadValue_eq hCls hTy hLive hInit (hInv.noVirtMoved x · hCls)
+  unfold Memory.readValue
+  simp only [hOwn, hLoad, hVal, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true,
+    ↓reduceIte, bind, Option.bind, pure, Option.some.injEq, Prod.mk.injEq, true_and]
+  cases s with
+  | mk frame bytes callers effects ownership nextAddr exh =>
+    cases frame with
+    | mk fr blk pc vv mat lv init zv aIds mf =>
+      simp only [eraseVirtual, MemoryFrame.mk.injEq, MemoryState.mk.injEq, true_and, and_true]
+      refine ⟨by simpa using hZero, ?_⟩
+      change (match AList.lookup aIds x with | none => ownership | some _ => _) = ownership
+      rw [hNoAddr]
+
+/-- A materialized read does not see whether a virtual root was moved out: reading after
+`eraseVirtual` is reading before it, then erasing. -/
+theorem readValue_mat_eraseVirtual {mem : Memory lang profile}
+    {s : MemoryRegisters language profile} {x : PlaceId}
+    {op : Sigma (MemoryRead language.operands.Ty lang.literal)}
+    (hX : mem.classAt s.frame x = some .virtual) (hMat : IsMatRead mem s.frame op) :
+    mem.readValue (eraseVirtual s x) op.2 =
+      (mem.readValue s op.2).map fun p => (p.1, eraseVirtual p.2 x) := by
+  obtain ⟨mTy, mR⟩ := op
+  have hNe : ∀ (mp : MemoryPlace language.operands.Ty mTy),
+      mem.classAt s.frame mp.logical.root = some .materialized → mp.logical.root ≠ x := by
+    intro mp hMCls hEq; rw [hEq, hX] at hMCls; cases hMCls
+  have hInitEq : ∀ r, r ≠ x →
+      (eraseVirtual s x).initialized.contains r = s.initialized.contains r := by
+    intro r hNeR
+    cases h1 : (eraseVirtual s x).initialized.contains r <;>
+    cases h2 : s.initialized.contains r
+    · rfl
+    · have hm : r ∈ (eraseVirtual s x).initialized :=
+        (cf_mem_erase_of_ne hNeR).mpr (List.contains_iff_mem.mp h2)
+      rw [List.contains_iff_mem.mpr hm] at h1; cases h1
+    · have hm : r ∈ s.initialized :=
+        (cf_mem_erase_of_ne hNeR).mp (List.contains_iff_mem.mp h1)
+      rw [List.contains_iff_mem.mpr hm] at h2; cases h2
+    · rfl
+  have hLoadEq : ∀ (mp : MemoryPlace language.operands.Ty mTy), mp.storage = .materialized →
+      mem.classAt s.frame mp.logical.root = some .materialized →
+      mem.loadValue (eraseVirtual s x) mp = mem.loadValue s mp := by
+    intro mp hMStor hMCls
+    have hIE := hInitEq _ (hNe mp hMCls)
+    cases mp with
+    | mk pl st =>
+      dsimp only at hMStor hIE ⊢
+      subst hMStor
+      unfold Memory.loadValue Memory.initializedAt Memory.loadBacking Memory.validPlace
+        Memory.zeroRoot Memory.loadMaterialized Memory.rangeAt
+      simp only [eraseVirtual] at hIE ⊢
+      first | (simp only [hIE]; done) | (simp only [hIE]; rfl)
+  cases mR with
+  | literal _ => cases hMat
+  | copy mp =>
+    obtain ⟨hMStor, hMCls⟩ := hMat
+    have hOwnEq : mem.ownerView (eraseVirtual s x) mp.logical.root mTy .owned =
+        mem.ownerView s mp.logical.root mTy .owned := rfl
+    simp only [Memory.readValue, bind, Option.bind, pure]
+    rw [hOwnEq, hLoadEq mp hMStor hMCls]
+    split
+    · rfl
+    · cases mem.loadValue s mp <;> rfl
+  | move mp =>
+    obtain ⟨hMStor, hMCls⟩ := hMat
+    have hNeMP := hNe mp hMCls
+    have hOwnEq : mem.ownerView (eraseVirtual s x) mp.logical.root mTy .owned =
+        mem.ownerView s mp.logical.root mTy .owned := rfl
+    simp only [Memory.readValue, bind, Option.bind, pure]
+    rw [hOwnEq, hLoadEq mp hMStor hMCls]
+    cases Own.move (mem.ownerView s mp.logical.root mTy .owned).1
+        (mem.ownerView s mp.logical.root mTy .owned).2 with
+    | none => rfl
+    | some om =>
+      cases mem.loadValue s mp with
+      | none => rfl
+      | some vm =>
+        simp only
+        by_cases hPEmpty : mp.logical.path.isEmpty
+        · simp only [hPEmpty, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.map_some,
+            Option.some.injEq, Prod.mk.injEq, true_and]
+          cases s with
+          | mk frame bytes callers effects ownership nextAddr exh =>
+            cases frame with
+            | mk fr blk pc vv mat lv init zv aIds mf =>
+              simp only [eraseVirtual, MemoryFrame.mk.injEq, MemoryState.mk.injEq, true_and,
+                and_true]
+              exact ⟨⟨(alist_erase_comm vv).symm, list_erase_comm init hNeMP.symm⟩, rfl⟩
+        · simp only [hPEmpty, Bool.not_false, ↓reduceIte, Option.map_some]
+          rfl
+
+/-- **Reverse commutation of one virtual/literal read past a materialized read.** If
+`Memory` reads a ready virtual (or literal) operand and then a materialized one, it can
+read the materialized one first and then the virtual one, reaching the same state. -/
+theorem readValue_commute_virt_mat {mem : Memory lang profile}
+    {s0 s1 s2 : MemoryRegisters language profile}
+    {mOp : Sigma (MemoryRead language.operands.Ty lang.literal)}
+    {vTy : language.operands.Ty} {vRead : MemoryRead language.operands.Ty lang.literal vTy}
+    {vMat vVirt : language.operands.Val}
+    (hInv0 : MemMicroInv mem s0)
+    (hMat : IsMatRead mem s0.frame mOp)
+    (hVirt : IsVirtOrLitRead mem s0.frame vRead)
+    (hReady : VirtualReadReady mem s0 vRead)
+    (hReadV : mem.readValue s0 vRead = some (vVirt, s1))
+    (hReadM : mem.readValue s1 mOp.2 = some (vMat, s2)) :
+    ∃ s1',
+      mem.readValue s0 mOp.2 = some (vMat, s1') ∧
+      mem.readValue s1' vRead = some (vVirt, s2) ∧
+      MemMicroInv mem s1' ∧ s1'.frame = s0.frame ∧ VirtualReadReady mem s1' vRead := by
+  cases vRead with
+  | literal lit =>
+    have hL := Memory.readLiteral_eq mem s0 lit
+    rw [hReadV] at hL
+    cases hLit : language.literal vTy lit.encoding with
+    | none => rw [hLit] at hL; cases hL
+    | some d =>
+      rw [hLit] at hL
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hL).symm
+      obtain ⟨hInv2, hF2, _, _⟩ := hInv0.of_mat_read hMat hReadM
+      exact ⟨s2, hReadM, by simp [Memory.readLiteral_eq, hLit], hInv2, hF2, trivial⟩
+  | copy vp =>
+    obtain ⟨hStor, hPath, hXCls⟩ := hVirt
+    cases vp with
+    | mk pl st =>
+      cases pl with
+      | mk x path =>
+        dsimp only at hStor hPath hXCls hReady
+        subst hStor hPath
+        obtain ⟨hCopy, _, hLoad0, rfl⟩ := (Memory.copyRead_iff ..).mp hReadV
+        obtain ⟨hCls, hTy, hLive, hInit, _⟩ := hReady
+        obtain ⟨hInv2, hF2, hL2, hVirt2⟩ := hInv0.of_mat_read hMat hReadM
+        have hReady2 : VirtualReadReady mem s2 (ty := vTy) (.copy ⟨⟨x, []⟩, .virtual⟩) :=
+          ⟨hF2 ▸ hCls, hF2 ▸ hTy, hL2 ▸ hLive, (hVirt2 x hCls).1.mpr hInit, hCopy⟩
+        have hLoad2 : mem.loadValue s2 (ty := vTy) ⟨⟨x, []⟩, .virtual⟩ = some vVirt := by
+          rw [virtual_loadValue_eq (hF2 ▸ hCls) (hF2 ▸ hTy) (hL2 ▸ hLive)
+              ((hVirt2 x hCls).1.mpr hInit) (hInv2.noVirtMoved x · (hF2 ▸ hCls)),
+            (hVirt2 x hCls).2,
+            ← virtual_loadValue_eq hCls hTy hLive hInit (hInv0.noVirtMoved x · hCls)]
+          exact hLoad0
+        refine ⟨s2, hReadM, (Memory.copyRead_iff ..).mpr ⟨hCopy, ?_, hLoad2, rfl⟩, hInv2, hF2,
+          hReady2⟩
+        exact unaddressed_ownerAccess_shared (hInv2.noVirtAddr x (hF2 ▸ hCls)) hInv2.ownBounded
+  | move vp =>
+    obtain ⟨hStor, hPath, hXCls⟩ := hVirt
+    cases vp with
+    | mk pl st =>
+      cases pl with
+      | mk x path =>
+        dsimp only at hStor hPath hXCls hReady
+        subst hStor hPath
+        have hDef := virtual_read_value_defined hInv0 (Or.inr rfl) hReady hReadV
+        obtain ⟨val0, hVal0⟩ := Option.isSome_iff_exists.mp hDef
+        rw [virtual_move_read_eq hInv0 hReady hVal0] at hReadV
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadV)
+        rw [readValue_mat_eraseVirtual hXCls hMat] at hReadM
+        cases hM0 : mem.readValue s0 mOp.2 with
+        | none => rw [hM0] at hReadM; cases hReadM
+        | some p =>
+          obtain ⟨vm, s1'⟩ := p
+          rw [hM0] at hReadM
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadM)
+          obtain ⟨hCls, hTy, hLive, hInit, hLin⟩ := hReady
+          obtain ⟨hInv1, hF1, hL1, hVirt1⟩ := hInv0.of_mat_read hMat hM0
+          have hReady1 : VirtualReadReady mem s1' (ty := vTy) (.move ⟨⟨x, []⟩, .virtual⟩) :=
+            ⟨hF1 ▸ hCls, hF1 ▸ hTy, hL1 ▸ hLive, (hVirt1 x hCls).1.mpr hInit, hLin⟩
+          exact ⟨s1', rfl, virtual_move_read_eq hInv1 hReady1 ((hVirt1 x hCls).2.trans hVal0),
+            hInv1, hF1, hReady1⟩
+
+/-- Reverse commutation of a virtual/literal read past a whole materialized prefix. -/
+theorem readOperands_commute_virt_rev {mem : Memory lang profile}
+    {vTy : language.operands.Ty} {vRead : MemoryRead language.operands.Ty lang.literal vTy}
+    {vVirt : language.operands.Val} :
+    ∀ (mats : List (Sigma (MemoryRead language.operands.Ty lang.literal)))
+      {s0 s1 s2 : MemoryRegisters language profile} {vs : List language.operands.Val},
+      MemMicroInv mem s0 →
+      (∀ op ∈ mats, IsMatRead mem s0.frame op) →
+      IsVirtOrLitRead mem s0.frame vRead →
+      VirtualReadReady mem s0 vRead →
+      mem.readValue s0 vRead = some (vVirt, s1) →
+      mem.readOperands mats s1 = some (vs, s2) →
+      ∃ s0', mem.readOperands mats s0 = some (vs, s0') ∧
+        mem.readValue s0' vRead = some (vVirt, s2)
+  | [], s0, s1, s2, vs, _, _, _, _, hReadV, hPre => by
+    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hPre
+    obtain ⟨rfl, rfl⟩ := hPre
+    exact ⟨s0, rfl, hReadV⟩
+  | hd :: tl, s0, s1, s2, vs, hInv0, hMatAll, hVirt, hReady, hReadV, hPre => by
+    simp only [Memory.readOperands, bind, Option.bind] at hPre
+    cases h1 : mem.readValue s1 hd.2 with
+    | none => simp [h1] at hPre
+    | some p1 =>
+      obtain ⟨v1, t1⟩ := p1
+      simp only [h1] at hPre
+      cases h2 : mem.readOperands tl t1 with
+      | none => simp [h2] at hPre
+      | some p2 =>
+        obtain ⟨vt, sEnd⟩ := p2
+        simp only [h2, pure, Option.some.injEq, Prod.mk.injEq] at hPre
+        obtain ⟨rfl, rfl⟩ := hPre
+        obtain ⟨u1, hM0, hV1, hInv1, hF1, hReady1⟩ :=
+          readValue_commute_virt_mat hInv0 (hMatAll hd List.mem_cons_self) hVirt hReady hReadV h1
+        have hVirt1 : IsVirtOrLitRead mem u1.frame vRead := by
+          cases vRead with
+          | literal _ => trivial
+          | copy _ => obtain ⟨a, b, c⟩ := hVirt; exact ⟨a, b, hF1 ▸ c⟩
+          | move _ => obtain ⟨a, b, c⟩ := hVirt; exact ⟨a, b, hF1 ▸ c⟩
+        obtain ⟨s0', hPreT, hVEnd⟩ := readOperands_commute_virt_rev tl hInv1
+          (fun op hop => hF1 ▸ hMatAll op (List.mem_cons_of_mem _ hop)) hVirt1 hReady1 hV1 h2
+        exact ⟨s0', by simp [Memory.readOperands, hM0, hPreT], hVEnd⟩
+
+/-- `MemMicroInv` survives a ready virtual or literal read. -/
+theorem MemMicroInv.of_virt_read {mem : Memory lang profile}
+    {s0 s1 : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val}
+    (hInv : MemMicroInv mem s0) (hVirt : IsVirtOrLitRead mem s0.frame r)
+    (hReady : VirtualReadReady mem s0 r)
+    (hRead : mem.readValue s0 r = some (v, s1)) :
+    MemMicroInv mem s1 ∧ s1.frame = s0.frame := by
+  cases r with
+  | literal lit =>
+    have hL := Memory.readLiteral_eq mem s0 lit
+    rw [hRead] at hL
+    cases hLit : language.literal ty lit.encoding with
+    | none => rw [hLit] at hL; cases hL
+    | some d =>
+      rw [hLit] at hL
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hL).symm
+      exact ⟨hInv, rfl⟩
+  | copy _ =>
+    obtain rfl := ((Memory.copyRead_iff ..).mp hRead).2.2.2
+    exact ⟨hInv, rfl⟩
+  | move vp =>
+    obtain ⟨hStor, hPath, _⟩ := hVirt
+    cases vp with
+    | mk pl st =>
+      cases pl with
+      | mk x path =>
+        dsimp only at hStor hPath hReady
+        subst hStor hPath
+        obtain ⟨val0, hVal0⟩ := Option.isSome_iff_exists.mp
+          (virtual_read_value_defined hInv (Or.inr rfl) hReady hRead)
+        rw [virtual_move_read_eq hInv hReady hVal0] at hRead
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hRead)
+        exact ⟨hInv.eraseVirtual x, rfl⟩
+
+/-- Split a `readOperands` over an append. -/
+theorem readOperands_append_split {memory : Memory lang profile}
+    {xs ys : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s0 s2 : MemoryRegisters language profile} {vs : List language.operands.Val}
+    (h : memory.readOperands (xs ++ ys) s0 = some (vs, s2)) :
+    ∃ vs1 s1 vs2, memory.readOperands xs s0 = some (vs1, s1) ∧
+      memory.readOperands ys s1 = some (vs2, s2) := by
+  induction xs generalizing s0 vs with
+  | nil => exact ⟨[], s0, vs, rfl, h⟩
+  | cons a rest ih =>
+    simp only [List.cons_append, Memory.readOperands, bind, Option.bind] at h ⊢
+    cases hr : memory.readValue s0 a.2 with
+    | none => simp [hr] at h
+    | some p =>
+      obtain ⟨v, s'⟩ := p
+      simp only [hr] at h ⊢
+      cases ht : memory.readOperands (rest ++ ys) s' with
+      | none => simp [ht] at h
+      | some p2 =>
+        obtain ⟨vt, sEnd⟩ := p2
+        simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        obtain ⟨vs1, s1, vs2, h1, h2⟩ := ih ht
+        exact ⟨v :: vs1, s1, vs2, by simp [h1], h2⟩
+
+/-- **The hoisted materialized reads succeed.** If `Memory` reads the source operands left
+to right, the materialized reads that the renaming hoists into the load prefix succeed
+when read first, from the same state. -/
+theorem readArgs_loads_readable {mem : Memory lang profile}
+    {fn : FnId} {blk : BlockId} {instIdx opIdx : Nat}
+    {tys : List language.operands.Ty}
+    {rho0 rhoEnd : Rho language.operands.Ty lang.literal}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {q afterReads : MemoryRegisters language profile}
+    {values : List language.operands.Val}
+    (hInv0 : MemMicroInv mem q)
+    (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
+    (hRen : ArgsRename fn blk instIdx opIdx rho0 mArgs loads sArgs rhoEnd)
+    (hReady : MixedArgsReady mem q mArgs)
+    (hRead : mem.readArgs mArgs q = some (values, afterReads)) :
+    ∃ vs qL, mem.readOperands (extractLoadPreOps loads) q = some (vs, qL) := by
+  induction hRen generalizing q values afterReads with
+  | nil => exact ⟨[], q, rfl⟩
+  | @cons opIdx ty tys rho0 rho1 rho2 mArg mRest lHead lTail sArg sRest hHead hTail ih =>
+    rw [extractLoadPreOps_append] at hMatLoads ⊢
+    have hMatTail : ∀ op ∈ extractLoadPreOps lTail, IsMatRead mem q.frame op :=
+      fun op hop => hMatLoads op (List.mem_append_right _ hop)
+    simp only [Memory.readArgs, bind, Option.bind] at hRead
+    cases h1 : mem.readValue q mArg with
+    | none => simp [h1] at hRead
+    | some p1 =>
+      obtain ⟨v, q1⟩ := p1
+      simp only [h1] at hRead
+      cases h2 : mem.readArgs mRest q1 with
+      | none => simp [h2] at hRead
+      | some p2 =>
+        obtain ⟨vs, qEnd⟩ := p2
+        -- the virtual/literal heads: commute the hoisted tail reads before the head read
+        have hVirtHead : IsVirtOrLitRead mem q.frame mArg → VirtualReadReady mem q mArg →
+            lHead = [] →
+            ∃ vs qL, mem.readOperands (extractLoadPreOps lHead ++ extractLoadPreOps lTail) q =
+              some (vs, qL) := by
+          intro hVirt hVReady hNil
+          subst hNil
+          obtain ⟨hInv1, hF1⟩ := hInv0.of_virt_read hVirt hVReady h1
+          obtain ⟨vsT, qT, hT⟩ := ih hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
+            (hReady.2 v q1 h1) h2
+          obtain ⟨s0', hPre0, -⟩ :=
+            readOperands_commute_virt_rev _ hInv0 hMatTail hVirt hVReady h1 hT
+          exact ⟨vsT, s0', by simpa [extractLoadPreOps] using hPre0⟩
+        cases hHead with
+        | literal lit => exact hVirtHead trivial trivial rfl
+        | virtualCopy x _ _ =>
+          have hR : VirtualReadReady mem q (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) := hReady.1
+          exact hVirtHead ⟨rfl, rfl, hR.1⟩ hR rfl
+        | virtualMove x _ _ =>
+          have hR : VirtualReadReady mem q (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) := hReady.1
+          exact hVirtHead ⟨rfl, rfl, hR.1⟩ hR rfl
+        | materializedLoad mode pSrc vTmp _ =>
+          have hMatHead : IsMatRead mem q.frame ⟨ty, mode.toMemoryRead ⟨pSrc, .materialized⟩⟩ :=
+            hMatLoads _ (List.mem_append_left _ (by simp [extractLoadPreOps]))
+          obtain ⟨hInv1, hF1, _, _⟩ := hInv0.of_mat_read hMatHead h1
+          obtain ⟨vsT, qT, hT⟩ := ih hInv1 (fun op hop => hF1 ▸ hMatTail op hop)
+            (hReady.2 v q1 h1) h2
+          exact ⟨v :: vsT, qT, by simp [extractLoadPreOps, Memory.readOperands, h1, hT]⟩
+
+/-- **Load-prefix progress.** Under `R`, if `Memory` can read the pending pre-reads followed
+by the hoisted reads of `loads`, the `RegView` executes the whole synthetic load prefix:
+each load is a `synthetic_load_progress_fresh` step (its register fresh from `rho` and,
+by `LoadsWellFormed`'s `seen` list, from the pending loads), followed by
+`synthetic_load_stutter_simulates` to re-establish `R`. -/
+theorem synthetic_loads_prefix_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} :
+    ∀ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+      {preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {pending : Pending language.operands.Ty language.operands.Val}
+      {q q' : MemoryRegisters language profile} {vs : List language.operands.Val}
+      {qL : MemoryRegisters language profile},
+      FrameCompat mem rv q.frame base →
+      R mem rv base rho preOps pending q q' →
+      LoadsWellFormed mem rv q.frame base rho loads (pending.map fun e => e.2.1.id) →
+      mem.readOperands (preOps ++ extractLoadPreOps loads) q = some (vs, qL) →
+      ∃ q'', ExecSyntheticLoads rv base loads q' q''
+  | [], _, _, q, q', _, _, _, _, _, _ => ⟨q', .nil⟩
+  | .located _ _ :: _, _, _, _, _, _, _, _, _, hWF, _ => by cases hWF
+  | .synthetic _ (.transfer _ _) :: _, _, _, _, _, _, _, _, _, hWF, _ => by cases hWF
+  | .synthetic site (.load (ty := ty) mode dst src) :: rest, preOps, pending, q, q', vs, qL,
+      hCompat, hR, hWF, hReads => by
+    obtain ⟨hMat, hRegVirt, hRegTy, hFreshRho, hFreshSeen, hWFRest⟩ := hWF
+    obtain ⟨qMid, preVals, hPre, hVals, hRel⟩ := hR
+    have hFMid : qMid.frame = q.frame := readOperands_frame hPre
+    have hF' : q'.frame = q.frame := hRel.frameEq.trans hFMid
+    obtain ⟨vs1, s1, vs2, hPre1, hRest⟩ := readOperands_append_split hReads
+    rw [hPre] at hPre1
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hPre1)
+    simp only [extractLoadPreOps, Memory.readOperands, bind, Option.bind] at hRest
+    cases h1 : mem.readValue qMid (mode.toMemoryRead ⟨src, .materialized⟩) with
+    | none => simp [h1] at hRest
+    | some p1 =>
+      obtain ⟨val, qMid1⟩ := p1
+      have hFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id := fun e he hEq =>
+        hFreshSeen (hEq ▸ List.mem_map.mpr ⟨e, he, rfl⟩)
+      obtain ⟨q1', hStep⟩ := synthetic_load_progress_fresh (site := site) (hFMid ▸ hCompat) hRel
+        (hFMid ▸ hMat) (hF' ▸ hRegVirt) (hF' ▸ hRegTy) hFreshRho hFreshPend h1
+      obtain ⟨val', hR1, -, -, -⟩ := synthetic_load_stutter_simulates hCompat
+        ⟨qMid, preVals, hPre, hVals, hRel⟩ hMat (hF' ▸ hRegVirt) hFreshRho hFreshPend hStep
+      have hWFRest' : LoadsWellFormed mem rv q.frame base rho rest
+          ((pending ++ ([⟨ty, dst, val'⟩] : Pending language.operands.Ty language.operands.Val)).map fun e => e.2.1.id) :=
+        LoadsWellFormed.mono (fun w hw => by
+          rw [List.map_append, List.mem_append] at hw
+          rcases hw with h | h
+          · exact List.mem_cons_of_mem _ h
+          · simp only [List.map_cons, List.map_nil, List.mem_singleton] at h
+            subst h; exact List.mem_cons_self) hWFRest
+      have hReads' : mem.readOperands
+          ((preOps ++ [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩]) ++ extractLoadPreOps rest) q =
+            some (vs, qL) := by
+        simpa [extractLoadPreOps, List.append_assoc] using hReads
+      obtain ⟨q'', hExec⟩ := synthetic_loads_prefix_progress rest hCompat hR1 hWFRest' hReads'
+      exact ⟨q'', .load hStep hExec⟩
+
 /-- **Definition re-entry is safe.** At a checkpoint, if a virtual root `x` is defined
 non-interferingly as register `v` and `Memory` may write `x`, then whenever `v` is still
 initialized in the `RegView` its type is `Copy`: a linear `v` would be owned by its unique
