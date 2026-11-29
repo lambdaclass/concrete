@@ -1500,6 +1500,96 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     rw [hParams, ← hVals, EdgeSlot.allCaps_values]
     exact hValid.exhausted_of_no_space hNoFit
 
+/-- **Exhaustion progress.** If `Memory`'s `Transfer` exhausts, the `RegView` `transfer`
+reads its captures and exhausts too (it rolls back to the post-read state): the reverse of
+`edge_transfer_exhaustion_simulates`. -/
+theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {q qMid q' nX : MemoryRegisters language profile}
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
+    {blk : MemoryBlock lang} {vals : List language.operands.Val}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
+    (hBlock : mem.blockAt { q with block := edge.target } = some blk)
+    (hParams : blk.params = slots.map EdgeSlot.memParam)
+    (hOK : SlotsOK mem q slots)
+    (hT : mem.Transfer edge q nX true) :
+    ∃ vs q'a, rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
+        some (vs, q'a) ∧
+      rv.metaView.ParamOutcome
+        ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a q'a true := by
+  obtain ⟨vals2, qMid2, blk2, hRead2, hBlock2, _, hPO⟩ := hT
+  rw [hRead] at hRead2
+  obtain ⟨h1, h2⟩ := Prod.mk.inj (Option.some.inj hRead2)
+  rw [hBlock] at hBlock2
+  have h3 := Option.some.inj hBlock2
+  subst vals2 qMid2 blk2
+  have hFM := readOperands_frame hRead
+  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
+  obtain ⟨vs, q'a, hRead'⟩ := transfer_reads_progress hCompatM slots [] (by simpa using hRel)
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hCompatM slots [] (by simpa using hRel) hRead'
+  subst hvs
+  let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
+  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
+    (by simpa using hRelA : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
+  have hFT : qT.frame = q.frame := hFM
+  have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
+  have hOKT : SlotsOK mem qT slots :=
+    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+  have hPO' : mem.ParamOutcome (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT nX true := by
+    have h : mem.ParamOutcome blk.params vals qT nX true := hPO
+    rw [hParams, ← hVals, EdgeSlot.allCaps_values] at h
+    exact h
+  obtain ⟨-, ⟨hCk, next, hWV⟩, hNoFit⟩ := hPO'
+  have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
+      rv.metaView.freshLayouts q'a
+        (((EdgeSlot.matDests slots).map fun d =>
+          (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+            fun p => p.2.logical.root) := by
+    unfold Memory.freshLayouts
+    rw [hRelT.frameEq]
+    exact freshLayouts_edge hCompatT slots qT.live q'a.live hOKT
+      (fun r hr => (hRelT.matLiveAgree r hr).symm)
+  have hCeil : mem.transferCeiling qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
+      rv.metaView.transferCeiling q'a
+        (((EdgeSlot.matDests slots).map fun d =>
+          (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+            fun p => p.2.logical.root) := by
+    unfold Memory.transferCeiling
+    rw [hFresh]
+  have hCk' : ∀ c, mem.TransferCheckpoint qT c → rv.metaView.TransferCheckpoint q'a c := by
+    intro c ⟨hRes, hIns⟩
+    refine ⟨fun e he => ?_, by rw [hRelT.bytesEq]; exact hIns⟩
+    have he' : e ∈ qT.materialized := by rw [← hRelT.materializedEq]; exact he
+    have hk : mem.classAt qT.frame e.1 = some .materialized := hRelT.matKeysMat e he'
+    rw [resident_mat_agree hCompatT hRelT e.1 e.2 hk]
+    exact hRes e he'
+  have hCkC : mem.TransferCheckpoint qT (rv.metaView.transferCeiling q'a
+      (((EdgeSlot.matDests slots).map fun d =>
+        (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+          fun p => p.2.logical.root)) := hCeil ▸ hCk
+  have hWVC : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT next false
+      (rv.metaView.transferCeiling q'a
+        (((EdgeSlot.matDests slots).map fun d =>
+          (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+            fun p => p.2.logical.root)) := hCeil ▸ hWV
+  obtain ⟨next', hWP', -⟩ := writeParams_edge_progress (q := qT) slots hCompatT hRelT hOKT hWVC
+  have hValid' : rv.metaView.ParamsValid
+      ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
+      (EdgeSlot.matVals slots) q'a := ⟨hCk' _ hCkC, next', hWP'⟩
+  have hNoFit' : ¬ rv.metaView.ParamSpaceFits
+      ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a := by
+    intro h
+    apply hNoFit
+    unfold Memory.ParamSpaceFits at h ⊢
+    rw [hFresh, ← hRelT.bytesEq]
+    exact h
+  exact ⟨_, q'a, hRead', hValid'.exhausted_of_no_space hNoFit'⟩
+
 /-! ## Target progress: the synthetic load never gets stuck -/
 
 /-- `Memory` and `RegView` reads of a materialized place on related states agree (the
@@ -1609,6 +1699,52 @@ theorem synthetic_load_progress {mem : Memory lang profile}
     (by rw [hOS, hRelA.ownershipEq]; exact hRelA.ownBounded)
     (fun h => hFS ▸ hPermA (hIS ▸ h))
   exact ⟨_, val, afterRead', _, hRead', .cons hBeg hW (.nil _), rfl⟩
+
+/-- **Load re-entry is safe (derives `hReInit`).** A synthetic load register that is fresh
+from `rho` (the `LoadsWellFormed` / `ReadRenames.materializedLoad` side condition) and from
+the pending loads is never an initialized linear register: `linearOwned` would make it a
+pending load or the value of a `rho` alias. -/
+theorem load_register_reinit_copy {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho pending q q')
+    {ty : language.operands.Ty} {dst : SSAValue language.operands.Ty ty}
+    (hFreshRho : ∀ x sr, rho x = some sr →
+      match sr.2 with | .value v => v.id ≠ dst.id | .literal _ => True)
+    (hFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty) :
+    (⟨base + dst.id⟩ : PlaceId) ∈ q'.initialized → language.operands.isCopy ty = true := by
+  intro hInit
+  cases hC : language.operands.isCopy ty with
+  | true => rfl
+  | false =>
+    rcases hRel.linearOwned dst.id ty hRegTy hC hInit with ⟨val, hp⟩ | ⟨z, _, _, _, hZRho⟩
+    · exact absurd rfl (hFreshPend _ hp)
+    · exact absurd rfl (hFreshRho z _ hZRho)
+
+/-- `synthetic_load_progress` with `hReInit` discharged by the renaming side conditions. -/
+theorem synthetic_load_progress_fresh {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {qMid q' afterRead : MemoryRegisters language profile}
+    {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
+    {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
+    (hCompat : FrameCompat mem rv qMid.frame base)
+    (hRel : StateRel mem rv base rho pending qMid q')
+    (hMat : mem.classAt qMid.frame src.root = some .materialized)
+    (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
+    (hFreshRho : ∀ x sr, rho x = some sr →
+      match sr.2 with | .value v => v.id ≠ dst.id | .literal _ => True)
+    (hFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id)
+    {val : language.operands.Val}
+    (hRead : mem.readValue qMid (mode.toMemoryRead ⟨src, .materialized⟩) = some (val, afterRead)) :
+    ∃ q'', rv.opStep q' q''
+      (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false :=
+  synthetic_load_progress hCompat hRel hMat hRegVirt hRegTy
+    (load_register_reinit_copy hRel hFreshRho hFreshPend hRegTy) hRead
 
 /-- **Definition re-entry is safe.** At a checkpoint, if a virtual root `x` is defined
 non-interferingly as register `v` and `Memory` may write `x`, then whenever `v` is still
