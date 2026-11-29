@@ -2638,6 +2638,7 @@ ConcreteSpec.Core.Own.LoanAction.reborrow.sizeOf_spec
 ConcreteSpec.Core.Own.Mode.mutable.sizeOf_spec	
 ConcreteSpec.Core.Own.Mode.ofNat_ctorIdx	
 ConcreteSpec.Core.Own.Mode.shared.sizeOf_spec	
+ConcreteSpec.Core.Own.OwnIdsBounded.empty	
 ConcreteSpec.Core.Own.ParentValid.eq_1	
 ConcreteSpec.Core.Own.Projection.field.inj	
 ConcreteSpec.Core.Own.Projection.field.injEq	propext
@@ -2667,6 +2668,7 @@ ConcreteSpec.Core.Own.WellFormed.framesNodup
 ConcreteSpec.Core.Own.WellFormed.loansCompatible	
 ConcreteSpec.Core.Own.WellFormed.loansNodup	
 ConcreteSpec.Core.Own.WellFormed.loansValid	
+ConcreteSpec.Core.Own.WellFormed.ownIdsBounded	
 ConcreteSpec.Core.Own.WellFormed.slotIdsIssued	
 ConcreteSpec.Core.Own.WellFormed.slotsHaveFrame	
 ConcreteSpec.Core.Own.WellFormed.slotsNodup	
