@@ -1056,6 +1056,7 @@ theorem passesAt_all_four_folds_both_routes :
 /-! ### Nonidentity block-renaming `PassPost`, `PassPost.compose`, and `IRPass.toStage.Validated` -/
 
 private theorem memBlock_handoffWF (b : Nat) : (memBlock b).HandoffWF (language := s0Core) := by
+  refine ⟨?_, (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
   have hNodupB : ([⟨b⟩] : List BlockId).Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
   refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
@@ -1081,7 +1082,7 @@ private theorem memBlock_handoffWF (b : Nat) : (memBlock b).HandoffWF (language 
 private theorem mirBlock_wf (b : Nat) : (mirBlock b).HandoffWF (language := s0Core) := by
   have hView : (mirBlock b).logicalView (language := s0Core) = memBlock b := by
     with_unfolding_all rfl
-  refine ⟨hView ▸ memBlock_handoffWF b, ?_⟩
+  refine ⟨hView ▸ (memBlock_handoffWF b).1, ?_, (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   intro fn ls gr hfn place ty hloc
   obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple hfn
   cases hloc
@@ -1091,7 +1092,7 @@ private theorem ssaBlock_wf (b : Nat)
     (ssaBlock b).WF (language := s0Core) := by
   have hView : (ssaBlock b).memoryView (language := s0Core) = memBlock b := by
     with_unfolding_all rfl
-  exact ⟨hReg, hView ▸ memBlock_handoffWF b⟩
+  exact ⟨hReg, hView ▸ (memBlock_handoffWF b).1⟩
 
 private theorem birBlock_wf (b : Nat)
     (hReg : (birBlock b).RegisterFormation (language := s0Core)) :
@@ -1101,7 +1102,7 @@ private theorem birBlock_wf (b : Nat)
   have hSlots : (birBlock b).frameSlots ≤ llvmProfile.maxBIRSlots := by
     have h0 : (birBlock b).frameSlots = 0 := by with_unfolding_all rfl
     rw [h0]; decide
-  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hView ▸ memBlock_handoffWF b⟩
+  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hView ▸ (memBlock_handoffWF b).1⟩
   · intro fn hfn blk hblk slot htrap
     rcases List.mem_singleton.mp hfn with rfl
     rcases List.mem_singleton.mp hblk with rfl
@@ -1520,7 +1521,7 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
   let outM : Memory s0Lang llvmProfile := { memBlock b2 with project := proj }
   have hInView : inB.memoryView (language := s0Core) = inM := by with_unfolding_all rfl
   have hOutView : outB.memoryView (language := s0Core) = outM := by with_unfolding_all rfl
-  have hOutMemWF : outM.HandoffWF (language := s0Core) := by
+  have hOutMemWF : outM.ViewWF (language := s0Core) := by
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     have hNodupB : ([⟨b2⟩] : List BlockId).Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
@@ -1862,7 +1863,7 @@ private theorem birTwoTrap_chain (swap : Bool) :
 
 private theorem birTwoTrapSites_wf : (birTwoTrapSites false).WF (language := s0Core) := by
   have hView := birTwoTrap_view_eq false
-  have hMemWF : ((birTwoTrapSites false).memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
+  have hMemWF : ((birTwoTrapSites false).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
     rw [hView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
@@ -1957,7 +1958,7 @@ private theorem birSharedOriginTwoOps_wf : birSharedOriginTwoOps.WF (language :=
         [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
         [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩ := by
     with_unfolding_all rfl
-  have hMemWF : (birSharedOriginTwoOps.memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
+  have hMemWF : (birSharedOriginTwoOps.memoryView (language := s0Core)).ViewWF (language := s0Core) := by
     rw [hView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
@@ -2171,7 +2172,7 @@ private theorem birUncalledHelper_wf (v : UInt8)
          (ctrlHelper, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[v]⟩⟩), [origHelper]⟩]⟩)],
         [], [(ctrlMain, []), (ctrlHelper, [])], [], []⟩ := by
     with_unfolding_all rfl
-  have hMemWF : ((birUncalledHelper v).memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
+  have hMemWF : ((birUncalledHelper v).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
     rw [hView]
     have hNodup2 : [ctrlMain, ctrlHelper].Nodup := by decide
     have hNodupB : ([⟨0⟩] : List BlockId).Nodup := by decide
@@ -2230,7 +2231,7 @@ private theorem birCalledHelper_wf (v : UInt8)
         [], [(ctrlMain, [(⟨0⟩, .virtual)]), (ctrlHelper, [])],
         [(ctrlMain, [⟨0⟩])], []⟩ := by
     with_unfolding_all rfl
-  have hMemWF : ((birCalledHelper v).memoryView (language := s0Core)).HandoffWF (language := s0Core) := by
+  have hMemWF : ((birCalledHelper v).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
     rw [hView]
     have hNodup2 : [ctrlMain, ctrlHelper].Nodup := by decide
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩

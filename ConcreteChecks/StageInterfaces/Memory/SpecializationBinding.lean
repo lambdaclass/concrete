@@ -34,8 +34,8 @@ private theorem admitted : mir.HandoffWF (language := language) ∧
   letI := language.typeDecidableEq
   refine ⟨?_, (Interfaces.Memory.checkInstructionsFormed_iff ..).mp (by decide +kernel),
     (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel)⟩
-  constructor
-  · exact (checkHandoff_iff (language := language) _).mp (by decide +kernel)
+  refine ⟨?_, ?_, (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
+  · exact (checkView_iff (language := language) _).mp (by decide +kernel)
   · intro fn locals g mem root ty h need
     simp only [mir, base, List.mem_singleton] at mem
     cases mem
