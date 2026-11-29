@@ -1,4 +1,4 @@
-import Concrete.Interfaces.Pipeline
+import Concrete.Memory.Lowering
 import Concrete.IntegratedCore.Agreement
 import ConcreteSpec.IntegratedCore
 
@@ -716,7 +716,7 @@ private theorem useAtoms_preserves_ctxInv {p : StraightProgram} {Γ Γ' : Ctx}
     obtain ⟨h2, hnone2⟩ := ih h1
     exact ⟨h2, fun x => (hnone2 x).trans (hnone1 x)⟩
 
-private theorem uses_preserves_ctxInv {p : StraightProgram} {Γ Γ' : Ctx} {e : Expr}
+private theorem uses_preserves_ctxInv {p : StraightProgram} {Γ Γ' : Ctx} {e : ConcreteSpec.Expr}
     (h : CtxInv p Γ) (hu : Uses (List.map Prod.snd p.decls) Γ e Γ') :
     CtxInv p Γ' ∧ ∀ x, AList.lookup Γ' x = none ↔ AList.lookup Γ x = none := by
   cases hu with
@@ -1473,12 +1473,435 @@ private theorem mir_no_escapes {slice : Slice} {profile : Profile}
   | endLifetime _ => cases hfilter
   | destructure _ _ => cases hfilter
 
+private def tyToEarly : Ty → EarlyTy
+  | .struct name => nominalTy name
+  | _ => byteTy
+
+/-- The static prefix of a straight-line body. A Core entry fixes its MIR local type.
+Every live entry classified virtual has a value available to the binding-event scan. -/
+private def PrefixInv (cls : PlaceId → StorageClass) (locals : LocalTypes EarlyTy)
+    (Γ : Ctx) (env : PlaceId → Option EarlyTy) : Prop :=
+  ∀ x e, AList.lookup Γ x = some e →
+    AList.lookup locals ⟨x.id⟩ = some (tyToEarly e.ty) ∧
+    (e.live = true → cls ⟨x.id⟩ = .virtual → env ⟨x.id⟩ = some (tyToEarly e.ty))
+
+private def changeBinding (cls : PlaceId → StorageClass) (env : PlaceId → Option EarlyTy)
+    (root : PlaceId) (value : Option EarlyTy) : PlaceId → Option EarlyTy :=
+  fun r => if cls root = .virtual ∧ r = root then value else env r
+
+private theorem prefix_mark {cls locals Γ env} (inv : PrefixInv cls locals Γ env)
+    (x : Var) (mv : Bool) : PrefixInv cls locals (ctxMark Γ x mv)
+      (if mv then changeBinding cls env ⟨x.id⟩ none else env) := by
+  intro y e found
+  rw [lookup_ctxMark] at found
+  by_cases eq : y = x
+  · subst y
+    simp only [↓reduceIte, Option.map_eq_some_iff] at found
+    obtain ⟨_, found, rfl⟩ := found
+    obtain ⟨localTy, bound⟩ := inv _ _ found
+    refine ⟨localTy, ?_⟩
+    cases mv <;> simp [Entry.read]
+    exact bound
+  · simp only [eq, ↓reduceIte] at found
+    obtain ⟨localTy, bound⟩ := inv _ _ found
+    refine ⟨localTy, fun live virtual => ?_⟩
+    have ne : (⟨y.id⟩ : PlaceId) ≠ ⟨x.id⟩ := by cases x; cases y; simpa using eq
+    cases mv <;> simpa [changeBinding, ne] using bound live virtual
+
+private theorem prefix_name {cls locals Γ env} (inv : PrefixInv cls locals Γ env)
+    (x : Var) (entry : Entry) (typed : AList.lookup locals ⟨x.id⟩ = some (tyToEarly entry.ty)) :
+    PrefixInv cls locals ((x, entry) :: Γ)
+      (changeBinding cls env ⟨x.id⟩ (some (tyToEarly entry.ty))) := by
+  intro y e found
+  by_cases eq : x = y
+  · subst y; simp only [AList.lookup, ↓reduceIte, Option.some.injEq] at found
+    subst e
+    exact ⟨typed, fun _ h => by simp [changeBinding, h]⟩
+  · simp only [AList.lookup, eq, ↓reduceIte] at found
+    have ne : (⟨y.id⟩ : PlaceId) ≠ ⟨x.id⟩ := by cases x; cases y; simpa [eq_comm] using eq
+    obtain ⟨ty, live⟩ := inv _ _ found
+    exact ⟨ty, fun l c => by simpa [changeBinding, ne] using live l c⟩
+
+private theorem prefix_wild {cls locals Γ env p} (inv : PrefixInv cls locals Γ env)
+    (ctx : CtxInv p Γ) (pos : Nat) :
+    PrefixInv cls locals Γ (changeBinding cls env ⟨p.freshBase + pos⟩ (some byteTy)) := by
+  intro y e found
+  obtain ⟨ty, live⟩ := inv _ _ found
+  have lt := (ctx y e found).1
+  have ne : (⟨y.id⟩ : PlaceId) ≠ ⟨p.freshBase + pos⟩ := by intro eq; have := congrArg PlaceId.id eq; dsimp at this; omega
+  exact ⟨ty, fun l c => by simpa [changeBinding, ne] using live l c⟩
+
+private theorem prefix_place {language : CoreLanguage} {locals : LocalTypes language.operands.Ty} {root ty}
+    (lu : AList.lookup locals root = some ty) :
+    placeValid language locals (⟨root, []⟩ : Place language.operands.Ty ty) = true := by
+  unfold placeValid
+  dsimp only
+  with_unfolding_all rw [lu]; simp
+
+private def projectedRead (cls : PlaceId → StorageClass) {ty : EarlyTy} :
+    Read EarlyTy (Literal EarlyTy) ty → MemoryRead EarlyTy (Literal EarlyTy) ty
+  | .literal lit => .literal lit
+  | .copy p => .copy ⟨p, cls p.root⟩
+  | .move p => .move ⟨p, cls p.root⟩
+
+private theorem prefix_atom {slice : Slice} {Γ Γ' Δ cls locals env} (inv : PrefixInv cls locals Γ env)
+    (a : Slice0.Atom) (ht : AtomTy Γ.tys a.toCore (.int .u8)) (hu : UseAtom Δ Γ a.toCore Γ') :
+    let rd := projectedRead cls (lowerAtom a)
+    rd.formationOperand.check (sliceLanguage slice) locals = true ∧
+    BindingEvent.Run env rd.bindingEvents env ∧ PrefixInv cls locals Γ' env := by
+  cases a with
+  | lit n =>
+    cases ht with | int range =>
+    cases hu
+    refine ⟨?_, .nil _, inv⟩
+    change ((sliceLanguage slice).literal byteTy (encodeU8Literal n)).isSome = true
+    rw [show (sliceLanguage slice).literal byteTy (encodeU8Literal n) = _ from
+      earlyIntegerLiteralRoundTrip slice .u8 n (of_decide_eq_true range)]
+    rfl
+  | var x =>
+    cases ht with | copy typed =>
+    cases hu with | copy found live _ =>
+    obtain ⟨localTy, bound⟩ := inv _ _ found
+    rw [tys_lookup, found] at typed
+    rw [Option.some.inj typed] at localTy bound
+    refine ⟨prefix_place localTy, ?_, prefix_mark inv x false⟩
+    change BindingEvent.Run env (match cls ⟨x.id⟩ with
+      | .virtual => [.read ⟨x.id⟩ byteTy] | .materialized => []) env
+    cases h : cls ⟨x.id⟩ with
+    | virtual => exact .read (bound live h) (.nil _)
+    | materialized => exact .nil _
+
+private theorem prefix_move {slice : Slice} {Γ Γ' Δ cls locals env} (inv : PrefixInv cls locals Γ env)
+    (x : Var) (name : ConcreteSpec.Name)
+    (ht : HasType Δ Γ.tys (.atom (.move x)) (.struct name)) (hu : UseAtom Δ Γ (.move x) Γ') :
+    let rd := projectedRead cls (.move (⟨⟨x.id⟩, []⟩ : Place EarlyTy (nominalTy name)))
+    let out := changeBinding cls env ⟨x.id⟩ none
+    rd.formationOperand.check (sliceLanguage slice) locals = true ∧
+    BindingEvent.Run env rd.bindingEvents out ∧ PrefixInv cls locals Γ' out := by
+  cases ht with | move typed =>
+  cases hu with | move found live _ =>
+  obtain ⟨localTy, bound⟩ := inv _ _ found
+  rw [tys_lookup, found] at typed
+  rw [Option.some.inj typed] at localTy bound
+  refine ⟨prefix_place localTy, ?_, prefix_mark inv x true⟩
+  change BindingEvent.Run env (match cls ⟨x.id⟩ with
+    | .virtual => [.read ⟨x.id⟩ (nominalTy name), .forget ⟨x.id⟩] | .materialized => [])
+    (changeBinding cls env ⟨x.id⟩ none)
+  unfold changeBinding
+  cases h : cls ⟨x.id⟩ with
+  | virtual => exact .read (bound live h) (.forget (by simp; exact .nil _))
+  | materialized => simpa using BindingEvent.Run.nil env
+
+private def writeRootEvents (cls : PlaceId → StorageClass) (root : PlaceId) (ty : EarlyTy) :
+    List (BindingEvent EarlyTy) :=
+  match cls root with | .virtual => [.write root ty] | .materialized => []
+
+private theorem prefix_write (cls env root ty) :
+    BindingEvent.Run env (writeRootEvents cls root ty) (changeBinding cls env root (some ty)) := by
+  unfold changeBinding writeRootEvents
+  cases cls root <;> simp
+  · exact .write (.nil _)
+  · exact .nil _
+
+private def classifyCoreInst {slice : Slice} (cls : PlaceId → StorageClass)
+    (inst : MIRInst (sliceLoweringLanguage slice)) : MemoryInst (sliceLoweringLanguage slice) :=
+  Concrete.Memory.classifyInst (language := sliceLanguage slice) cls
+    (MIR.logicalInstruction (language := sliceLanguage slice) inst)
+
+private def bodyEvents {slice : Slice} (cls : PlaceId → StorageClass)
+    (body : List (LocatedOp (MIRInst (sliceLoweringLanguage slice)))) : List (BindingEvent EarlyTy) :=
+  body.flatMap fun op => (classifyCoreInst cls op.instruction).bindingEvents (sliceLanguage slice).operands.isCopy
+
+private def BodyFormed {slice : Slice} (p : StraightProgram) (profile : Profile) (cls : PlaceId → StorageClass)
+    (locals : LocalTypes EarlyTy) (body : List (LocatedOp (MIRInst (sliceLoweringLanguage slice)))) : Prop :=
+  ∀ op ∈ body, (classifyCoreInst cls op.instruction).formationFacts.check (sliceLanguage slice)
+    p.decls profile.memoryTarget [(earlyEntry, ⟨[], some byteTy⟩)] locals = true
+
+private def binderPlace (fresh pos : Nat) : Binder → PlaceId
+  | .name x => ⟨x.id⟩
+  | .wild => ⟨fresh + pos⟩
+
+private def scalarBindingInst {slice : Slice} (dst : PlaceId) (check : OperationCheck) :
+    Slice0.Expr → MIRInst (sliceLoweringLanguage slice)
+  | .atom a => .bind ⟨dst, []⟩ (lowerAtom a)
+  | .add l r => .op (opcode := .arithmetic (.plain .add)) (ty := byteTy) ⟨dst, []⟩ ()
+      (.cons (lowerAtom l) (.cons (lowerAtom r) .nil)) [check] []
+
+private theorem atomType_of_typed {Δ tys} (a : Slice0.Atom)
+    (typed : HasType Δ tys (.atom a.toCore) (.scalar (.int .u8))) :
+    AtomTy tys a.toCore (.int .u8) := by
+  cases a with
+  | lit n => cases typed with | int r => exact .int r
+  | var x => cases typed with | copy t => exact .copy t
+
+private theorem prefix_scalar {slice : Slice} {Γ Γ' cls locals env} (p : StraightProgram)
+    (profile : Profile) (inv : PrefixInv cls locals Γ env)
+    (dst : PlaceId) (typed : AList.lookup locals dst = some byteTy) (check : OperationCheck) (origin : Origin)
+    (e : Slice0.Expr) (ht : HasType (List.map Prod.snd p.decls) Γ.tys e.toCore (.scalar (.int .u8)))
+    (hu : Uses (List.map Prod.snd p.decls) Γ e.toCore Γ') :
+    let body := [⟨origin, scalarBindingInst (slice := slice) dst check e⟩]
+    BodyFormed p profile cls locals body ∧
+    BindingEvent.Run env (bodyEvents cls body) (changeBinding cls env dst (some byteTy)) ∧
+    PrefixInv cls locals Γ' env := by
+  have place := prefix_place (language := sliceLanguage slice) typed
+  cases e with
+  | atom a =>
+    cases hu with | atom use =>
+    obtain ⟨formed, run, after⟩ := prefix_atom (slice := slice) inv a (atomType_of_typed _ ht) use
+    refine ⟨?_, ?_, after⟩
+    · intro op mem; cases List.mem_singleton.mp mem
+      cases a <;> exact Bool.and_eq_true_iff.mpr
+        ⟨Bool.and_eq_true_iff.mpr ⟨formed, Bool.and_eq_true_iff.mpr ⟨place, rfl⟩⟩, rfl⟩
+    · have eq : bodyEvents cls [⟨origin, scalarBindingInst (slice := slice) dst check (.atom a)⟩] =
+          (projectedRead cls (lowerAtom a)).bindingEvents ++ writeRootEvents cls dst byteTy := by
+        cases a <;> change (_ ++ _) ++ [] = _ <;> rw [List.append_nil] <;> rfl
+      rw [eq]; exact run.append (prefix_write cls env dst byteTy)
+  | add l r =>
+    cases ht with | add lty rty =>
+    cases hu with | add luse ruse =>
+    obtain ⟨fl, runL, afterL⟩ := prefix_atom (slice := slice) inv l lty luse
+    have rty' := (useAtom_tys luse).symm ▸ rty
+    obtain ⟨fr, runR, afterR⟩ := prefix_atom (slice := slice) afterL r rty' ruse
+    refine ⟨?_, ?_, afterR⟩
+    · intro op mem; cases List.mem_singleton.mp mem
+      cases l <;> cases r <;> exact Bool.and_eq_true_iff.mpr
+        ⟨Bool.and_eq_true_iff.mpr ⟨place, Bool.and_eq_true_iff.mpr ⟨fl, Bool.and_eq_true_iff.mpr ⟨fr, rfl⟩⟩⟩, rfl⟩
+    · have eq : bodyEvents cls [⟨origin, scalarBindingInst (slice := slice) dst check (.add l r)⟩] =
+          ((projectedRead cls (lowerAtom l)).bindingEvents ++ (projectedRead cls (lowerAtom r)).bindingEvents) ++
+          writeRootEvents cls dst byteTy := by
+        cases l <;> cases r <;> change ((_ ++ (_ ++ [])) ++ _) ++ [] = _ <;> simp only [List.append_nil] <;> rfl
+      rw [eq]; exact (runL.append runR).append (prefix_write cls env dst byteTy)
+
+private theorem lowerBinding_prefix {slice : Slice} {Γ Γ' cls locals env} (p : StraightProgram)
+    (profile : Profile) (inv : PrefixInv cls locals Γ env) (ctx : CtxInv p Γ)
+    (decls : DeclsOk (List.map Prod.snd p.decls)) (row : StraightBinding)
+    (bound : row.bound ≤ p.freshBase) (pos : Nat) (orig : Origin) (d : Discharges (sliceLanguage slice))
+    (stmt : StmtOkWith ArithmeticPolicy.runtime.permits (List.map Prod.snd p.decls) Γ row.toCore Γ')
+    {head : LowerRow slice} (hok : lowerBinding d p.freshBase pos orig row = .ok head)
+    (table : ∀ root ty, (root, ty) ∈ head.locals → AList.lookup locals root = some ty) :
+    ∃ out, BodyFormed p profile cls locals head.insts ∧
+      BindingEvent.Run env (bodyEvents cls head.insts) out ∧ PrefixInv cls locals Γ' out := by
+  have ⟨_, _, shape⟩ := straightBinding_valid_shape decls ctx bound stmt
+  have scalar (b : Binder) (e : Slice0.Expr)
+      (st : row.toCore = .let_ b (.scalar (.int .u8)) e.toCore)
+      (eq : head = ⟨[(binderPlace p.freshBase pos b, byteTy)],
+        [⟨orig, scalarBindingInst (binderPlace p.freshBase pos b) (addCheck d ⟨pos⟩) e⟩], []⟩) :
+      ∃ out, BodyFormed p profile cls locals head.insts ∧
+        BindingEvent.Run env (bodyEvents cls head.insts) out ∧ PrefixInv cls locals Γ' out := by
+    subst head
+    rw [st] at stmt
+    have typed := table _ _ List.mem_cons_self
+    cases b with
+    | name x =>
+      cases stmt with | let_ ht _ hu _ =>
+      have ⟨f, r, after⟩ := prefix_scalar (slice := slice) p profile inv ⟨x.id⟩ typed (addCheck d ⟨pos⟩) orig e ht hu
+      exact ⟨_, f, r, prefix_name after _ _ typed⟩
+    | wild =>
+      cases stmt with | letWild ht _ _ hu =>
+      have ⟨f, r, after⟩ := prefix_scalar (slice := slice) p profile inv ⟨p.freshBase + pos⟩ typed (addCheck d ⟨pos⟩) orig e ht hu
+      exact ⟨_, f, r, prefix_wild after (uses_preserves_ctxInv ctx hu).1 pos⟩
+  rcases shape with ⟨x, a, rfl, _, _⟩ | ⟨x, l, r, rfl, _, _⟩ |
+    ⟨b, a, rfl, _⟩ | ⟨b, l, r, rfl, _⟩ |
+    ⟨x, name, y, rfl, _, _, _⟩ | ⟨x, name, rfl, _, _, empty⟩ |
+    ⟨name, y, rfl, _⟩ | ⟨name, rfl, _⟩
+  · exact scalar (.name x) (.atom a) rfl (Except.ok.inj hok).symm
+  · exact scalar (.name x) (.add l r) rfl (Except.ok.inj hok).symm
+  · exact scalar b (.atom a) rfl (Except.ok.inj hok).symm
+  · exact scalar b (.add l r) rfl (Except.ok.inj hok).symm
+  · cases Except.ok.inj hok
+    cases stmt with | let_ ht _ hu _ =>
+    cases hu with | atom use =>
+    obtain ⟨formed, run, after⟩ := prefix_move (slice := slice) inv y name ht use
+    have typed := table _ _ List.mem_cons_self
+    have write := prefix_write cls (changeBinding cls env ⟨y.id⟩ none) ⟨x.id⟩ (nominalTy name)
+    refine ⟨_, ?_, ?_, prefix_name after _ _ typed⟩
+    · intro op mem; cases List.mem_singleton.mp mem
+      exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨formed, Bool.and_eq_true_iff.mpr ⟨prefix_place typed, rfl⟩⟩, rfl⟩
+    · have both := run.append write
+      change BindingEvent.Run env ((_ ++ _) ++ []) _
+      rw [List.append_nil]
+      exact both
+  · simp only [lowerBinding, ↓reduceIte, Except.ok.injEq] at hok
+    subst head
+    cases stmt with | let_ _ _ hu _ =>
+    cases hu with | mk uses =>
+    cases uses
+    have typed := table _ _ List.mem_cons_self
+    refine ⟨_, ?_, ?_, prefix_name inv _ _ typed⟩
+    · intro op mem; cases List.mem_singleton.mp mem
+      refine Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨prefix_place typed, rfl⟩, ?_⟩
+      change ((((sliceLanguage slice).layout p.decls profile.memoryTarget (nominalTy name)).isSome &&
+        true && true) && true) = true
+      rw [emptyNominal_layout profile empty]; rfl
+    · change BindingEvent.Run env (([] ++ writeRootEvents cls ⟨x.id⟩ (nominalTy name)) ++ []) _
+      rw [List.nil_append, List.append_nil]
+      exact prefix_write cls env ⟨x.id⟩ (nominalTy name)
+  · cases Except.ok.inj hok
+    cases stmt with | letStruct ht _ _ _ hu _ =>
+    cases hu with | atom use =>
+    obtain ⟨formed, run, after⟩ := prefix_move (slice := slice) inv y name ht use
+    refine ⟨_, ?_, ?_, after⟩
+    · intro op mem; cases List.mem_singleton.mp mem
+      exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨formed, rfl⟩, rfl⟩
+    · change BindingEvent.Run env ((_ ++ []) ++ []) _
+      rw [List.append_nil, List.append_nil]
+      with_unfolding_all exact run
+  · simp only [lowerBinding, ↓reduceIte, Except.ok.injEq] at hok
+    subst head
+    cases stmt with | letStruct _ _ _ _ hu _ =>
+    cases hu with | mk uses =>
+    cases uses
+    exact ⟨_, (fun _ mem => nomatch mem), .nil _, inv⟩
+
+private def EndPrefix (slice : Slice) (ending : StraightEnd) (cls : PlaceId → StorageClass)
+    (locals : LocalTypes EarlyTy) (env : PlaceId → Option EarlyTy) : Prop :=
+  match ending with
+  | .ret a =>
+    let read := projectedRead cls (lowerAtom a)
+    read.formationOperand.check (sliceLanguage slice) locals = true ∧ BindingEvent.Run env read.bindingEvents env
+  | .abort => True
+
+private theorem lowerBindings_prefix {slice : Slice} (p : StraightProgram) (profile : Profile)
+    (cls : PlaceId → StorageClass) (locals : LocalTypes EarlyTy)
+    (decls : DeclsOk (List.map Prod.snd p.decls)) (d : Discharges (sliceLanguage slice))
+    {rows : List LocatedStraightBinding} {origins pos Γ env}
+    (bounds : ∀ r ∈ rows, r.statement.bound ≤ p.freshBase)
+    (ctx : CtxInv p Γ) (inv : PrefixInv cls locals Γ env)
+    (body : BodyOkWith ArithmeticPolicy.runtime.permits (List.map Prod.snd p.decls) Γ
+      (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) (p.ending.toCore p.endingOrigin.1))
+    {result} (ok : lowerBindings d p.freshBase rows origins pos = .ok result)
+    (table : ∀ root ty, (root, ty) ∈ result.locals → AList.lookup locals root = some ty) :
+    ∃ out, BodyFormed p profile cls locals result.insts ∧
+      BindingEvent.Run env (bodyEvents cls result.insts) out ∧ EndPrefix slice p.ending cls locals out := by
+  induction rows generalizing origins pos Γ env result with
+  | nil =>
+    cases origins with
+    | cons => cases ok
+    | nil =>
+      cases ok
+      refine ⟨env, (fun _ mem => nomatch mem), .nil _, ?_⟩
+      cases h : p.ending with
+      | abort => trivial
+      | ret a =>
+        rw [h] at body
+        cases body with | ret ht hu _ =>
+        cases hu with | atom use =>
+        have ⟨formed, run, _⟩ := prefix_atom (slice := slice) inv a (atomType_of_typed _ ht) use
+        exact ⟨formed, run⟩
+  | cons row rest ih =>
+    cases origins with
+    | nil => cases ok
+    | cons o origins =>
+      cases body with | cons stmt remaining =>
+      unfold lowerBindings at ok
+      cases h : lowerBinding d p.freshBase pos o.2 row.statement with
+      | error => simp [h, bind, Except.bind] at ok
+      | ok first =>
+        cases t : lowerBindings d p.freshBase rest origins (pos + 1) with
+        | error => simp [h, t, bind, Except.bind] at ok
+        | ok tail =>
+          simp only [h, t, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+          subst result
+          have limit := bounds row List.mem_cons_self
+          have next := (straightBinding_valid_shape decls ctx limit stmt).1
+          obtain ⟨mid, headForm, headRun, nextInv⟩ := lowerBinding_prefix p profile inv ctx decls row.statement
+            limit pos o.2 d stmt h (fun r ty m => table r ty (List.mem_append_left _ m))
+          obtain ⟨out, tailForm, tailRun, finalCheck⟩ := ih (fun r hr => bounds r (.tail _ hr))
+            next nextInv remaining t (fun r ty m => table r ty (List.mem_append_right _ m))
+          refine ⟨out, ?_, ?_, finalCheck⟩
+          · intro op m
+            exact (List.mem_append.mp m).elim (headForm op) (tailForm op)
+          · simpa only [bodyEvents, List.flatMap_append] using headRun.append tailRun
+
+private def classifiedEnding {slice : Slice} (p : StraightProgram) (cls : PlaceId → StorageClass) :
+    MemoryTerm (sliceLoweringLanguage slice) :=
+  match p.ending with
+  | .ret a => .ret (some ⟨byteTy, projectedRead cls (lowerAtom a)⟩)
+  | .abort => .trap .abort p.endingOrigin.2
+
+private theorem lowerProgram_promotion {slice : Slice} {profile : Profile} (p : StraightProgram)
+    {project : Project} {mir : MIR (sliceLoweringLanguage slice) profile}
+    {d : Discharges (sliceLanguage slice)} {row : LowerRow slice}
+    (decls : DeclsOk (List.map Prod.snd p.decls))
+    (checked : BodyOkWith ArithmeticPolicy.runtime.permits (List.map Prod.snd p.decls) []
+      (p.bindings.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) (p.ending.toCore p.endingOrigin.1))
+    (binds : lowerBindings d p.freshBase p.bindings p.bindingOrigins 0 = .ok row)
+    (nd : (List.map Prod.fst row.locals).Nodup) (ok : lowerProgram project p d = .ok mir) :
+    (mir.promotionView (language := sliceLanguage slice)).InstructionsFormed (sliceLanguage slice) ∧
+      (mir.promotionView (language := sliceLanguage slice)).VirtualParamsWF ∧
+      (mir.promotionView (language := sliceLanguage slice)).DefinitelyBound (language := sliceLanguage slice) := by
+  let cls := fun root => (AList.lookup (Concrete.Memory.classifyLocals (language := sliceLanguage slice)
+    mir earlyEntry row.locals) root).getD .materialized
+  let block : MemoryBlock (sliceLoweringLanguage slice) :=
+    ⟨⟨0⟩, [], row.insts.map (fun op => ⟨op.origin, classifyCoreInst cls op.instruction⟩), classifiedEnding p cls,
+      row.boundary ++ (lowerEnding (slice := slice) p).2⟩
+  let mem := mir.promotionView (language := sliceLanguage slice)
+  have funcs : mem.functions = [(earlyEntry, (row.locals, (⟨block.id, #[block]⟩ : MemoryGraph _)))] := by
+    unfold lowerProgram at ok
+    simp only [binds, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+    subst mir
+    simp only [mem, MIR.promotionView, MIR.logicalView, AList.map, Concrete.Memory.classifyGraph,
+      List.map_cons, List.map_nil]
+    cases h : p.ending with
+    | abort => simp [block, classifiedEnding, lowerEnding, h, cls] <;> rfl
+    | ret a => cases a <;> simp [block, classifiedEnding, lowerEnding, h, cls, classifyCoreInst, projectedRead, lowerAtom] <;> rfl
+  have declEq : mem.declarations = p.decls := by
+    unfold lowerProgram at ok
+    simp only [binds, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+    subst mir; rfl
+  have sigEq : mem.signatures = [(earlyEntry, ⟨[], some byteTy⟩)] := by
+    unfold lowerProgram at ok
+    simp only [binds, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+    subst mir; rfl
+  obtain ⟨out, formed, run, ending⟩ := lowerBindings_prefix p profile cls row.locals decls d
+    (Γ := []) (fun _ member => freshBase_bounds_binding p member) (fun _ _ m => by cases m)
+    (env := fun _ => none) (fun _ _ m => by cases m) checked binds (fun _ _ => alist_lookup_of_mem nd)
+  change mem.InstructionsFormed (sliceLanguage slice) ∧ mem.VirtualParamsWF ∧ mem.DefinitelyBound (language := sliceLanguage slice)
+  refine ⟨?_, ?_, ?_⟩
+  · intro fn member b hm
+    rw [funcs] at member
+    cases List.mem_singleton.mp member
+    cases List.mem_singleton.mp hm
+    refine ⟨(fun _ m => nomatch m), ?_, ?_⟩
+    · intro op m
+      obtain ⟨i, hi, rfl⟩ := List.mem_map.mp m
+      rw [declEq, sigEq]; exact formed i hi
+    · intro operand member
+      change operand ∈ MemoryTerm.formationOperands (classifiedEnding p cls) at member
+      cases h : p.ending with
+      | abort => simp [classifiedEnding, h, MemoryTerm.formationOperands] at member
+      | ret a =>
+        simp only [classifiedEnding, h, MemoryTerm.formationOperands, Option.toList_some, List.map_cons,
+          List.map_nil, List.mem_singleton] at member
+        subst operand
+        rw [h] at ending
+        exact ending.1
+  · intro fn m b hm
+    rw [funcs] at m; cases List.mem_singleton.mp m; cases List.mem_singleton.mp hm
+    simp [block, VirtualParamDestinations]
+  · intro fn m
+    rw [funcs] at m; cases List.mem_singleton.mp m
+    letI := (sliceLanguage slice).typeDecidableEq
+    apply MemoryGraph.definitelyBound_of_run (env := out) (block := block) _ rfl
+    · have eq : block.body.flatMap (fun op => op.instruction.bindingEvents (sliceLanguage slice).operands.isCopy)
+            = bodyEvents cls row.insts := List.flatMap_map ..
+      rw [eq]; exact run
+    · cases h : p.ending with
+      | abort => simp [block, classifiedEnding, h]
+      | ret a =>
+        rw [h] at ending
+        simp only [block, classifiedEnding, h, Option.toList_some, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+        exact ⟨_, ending.2⟩
+
 private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}
     {discharges : Discharges (sliceLanguage slice)}
     {body : LowerRow slice} {mir : MIR (sliceLoweringLanguage slice) profile}
     (hrep : v.Represents core) (hwf : core.WF)
     (hdeclsOk : DeclsOk (List.map Prod.snd v.located.decls))
+    (checked : BodyOkWith ArithmeticPolicy.runtime.permits (List.map Prod.snd v.located.decls) []
+      (v.located.bindings.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+      (v.located.ending.toCore v.located.endingOrigin.1))
     (hbind : lowerBindings discharges v.located.freshBase v.located.bindings v.located.bindingOrigins 0 = .ok body)
     (hspec : LowerBindingsSpec v.located discharges [] 0 v.located.bindings v.located.bindingOrigins body)
     (hmir : lowerProgram core.project v.located discharges = .ok mir) :
@@ -1520,8 +1943,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
         change List.map LocatedOp.origin body.insts ++ body.boundary ++ [p.endingOrigin.2] =
           List.map LocatedOp.origin body.insts ++ body.boundary ++ [p.endingOrigin.2]
       rfl
-  constructor
-  · -- logicalView.HandoffWF
+  have view : (mir.logicalView (language := sliceLanguage slice)).ViewWF (language := sliceLanguage slice) := by
     have tables : (mir.logicalView (language := sliceLanguage slice)).TablesWF := by
       subst hmirEq
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -1624,7 +2046,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
       subst hb
       obtain ⟨inst, member, rfl⟩ := List.mem_map.mp hop
       exact hspec.signed inst member profile
-  · -- Materializable
+  have mat : Materializable (language := sliceLanguage slice) mir := by
     intro fn locals graph hfnMem place ty hlocMem hneed
     have hfnEq : mir.functions = [(earlyEntry, (body.locals, { entry := ⟨0⟩, blocks := #[{
       id := ⟨0⟩, params := [], body := body.insts,
@@ -1650,6 +2072,9 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
         exact ⟨.scalar 0 1, hlay, sliceLanguage_layout_wf slice mir.declarations profile.memoryTarget
           (nominalTy name) (.scalar 0 1) hlay⟩
     · exact False.elim (hnoEsc hesc)
+
+  obtain ⟨formed, params, bound⟩ := lowerProgram_promotion p hdeclsOk checked hbind hspec.localsNodup hmir
+  exact ⟨view, mat, formed, params, bound, Concrete.Memory.promotionView_promotionPlacesWF mir view.1 mat formed⟩
 
 private theorem lowerWith_preservesOwnerMutability {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}
@@ -2582,10 +3007,6 @@ private def specValOf : EarlyValue → Val
   | .scalar (.int _ n) => .scalar (.int .u8 n)
   | .other id => .struct id.name []
   | _ => .scalar (.bool false)
-
-private def tyToEarly : Ty → EarlyTy
-  | .struct name => nominalTy name
-  | _ => byteTy
 
 /-- Simulation invariant relating Core's `(Γ, env)` to MIR's `flatState pc live init vals`. -/
 private structure FlatInv (p : StraightProgram) (mirLocals : LocalTypes EarlyTy) (pos : Nat)
@@ -4567,7 +4988,7 @@ theorem lowerWith_spec {slice : Slice} {profile : Profile}
     have heq : eq = rfl := rfl
     rw [heq] at hpay
     simp [CoreInput.machineProgram, hpay, Payload.execution, AdmissionView.execution, p]
-  have hhandWF := lowerWith_handoffWF hrep hwf hdeclsOk hbind hspec hprogOk
+  have hhandWF := lowerWith_handoffWF hrep hwf hdeclsOk hbodyOk hbind hspec hprogOk
   have horigPres : PreservesOrigins (List.map Prod.snd core.machineProgram.origins) mir.origins := by
     rw [hcoreOrigs]
     exact lowerProgram_origins core.project p discharges hbind hspec.originsMatch mir hprogOk
