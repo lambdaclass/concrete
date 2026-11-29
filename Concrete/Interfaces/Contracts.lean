@@ -3661,6 +3661,89 @@ def MemoryGraph.DefinitelyBound {Ty : Type} [DecidableEq Ty] {lang : LoweringLan
   ∀ fact ∈ graph.readFacts isCopy, ∃ incoming : List BlockId,
     ∀ r ∈ graph.bindingRequirements isCopy graph.bindingStarts fact.1 fact.2, r.Holds incoming
 
+/-- Execute the binding events of a straight-line prefix. Reads check the most recent
+write's type; a move or lifetime end removes exactly its root. -/
+inductive BindingEvent.Run {Ty : Type} :
+    (PlaceId → Option Ty) → List (BindingEvent Ty) → (PlaceId → Option Ty) → Prop where
+  | nil (env) : Run env [] env
+  | read {env out root ty rest} : env root = some ty → Run env rest out →
+      Run env (.read root ty :: rest) out
+  | write {env out root ty rest} :
+      Run (fun r => if r = root then some ty else env r) rest out →
+      Run env (.write root ty :: rest) out
+  | forget {env out root rest} :
+      Run (fun r => if r = root then none else env r) rest out →
+      Run env (.forget root :: rest) out
+
+theorem BindingEvent.Run.append {Ty : Type} {a b c : PlaceId → Option Ty} {xs ys}
+    (left : Run a xs b) (right : Run b ys c) : Run a (xs ++ ys) c := by
+  induction left with
+  | nil => exact right
+  | read bound _ ih => exact .read bound (ih right)
+  | write _ ih => exact .write (ih right)
+  | forget _ ih => exact .forget (ih right)
+
+private theorem BindingEvent.Run.scan {Ty : Type} [DecidableEq Ty]
+    {env out : PlaceId → Option Ty} {events} (run : Run env events out)
+    (id : BlockId) (root : PlaceId) (ty : Ty) (source : BindingSource)
+    (input : env root = some ty → source = .present) :
+    (scanBindings id root ty events source).2 = [] ∧
+      (out root = some ty → (scanBindings id root ty events source).1 = .present) := by
+  induction run generalizing source with
+  | nil => exact ⟨rfl, input⟩
+  | @read env out r t rest found _ ih =>
+    obtain ⟨empty, post⟩ := ih source input
+    by_cases eq : r = root ∧ t = ty
+    · obtain ⟨rfl, rfl⟩ := eq
+      specialize input found
+      subst source
+      simpa [scanBindings, empty, BindingSource.demand] using post
+    · simpa [scanBindings, eq, empty] using post
+  | @write env out r t rest _ ih =>
+    apply ih
+    by_cases hr : r = root
+    · subst r
+      simp +contextual
+    · simpa [hr, Ne.symm hr] using input
+  | @forget env out r rest _ ih =>
+    apply ih
+    by_cases hr : r = root
+    · subst r; simp
+    · simpa [hr, Ne.symm hr] using input
+
+/-- A single-block function with no block parameters can discharge all incoming
+requirements with the empty certificate when its prefix and terminal reads run. -/
+theorem MemoryGraph.definitelyBound_of_run {Ty : Type} [DecidableEq Ty]
+    {lang : LoweringLanguage Ty} (isCopy : Ty → Bool) {block : MemoryBlock lang}
+    (params : block.params = []) {env : PlaceId → Option Ty}
+    (body : BindingEvent.Run (fun _ => none)
+      (block.body.flatMap fun op => op.instruction.bindingEvents isCopy) env)
+    (ending : match block.ending with
+      | .ret value => ∃ out, BindingEvent.Run env (value.toList.flatMap fun a => a.2.bindingEvents) out
+      | .trap .. | .invalid => True
+      | _ => False) :
+    MemoryGraph.DefinitelyBound (⟨block.id, #[block]⟩ : MemoryGraph lang) isCopy := by
+  intro fact _
+  refine ⟨[], ?_⟩
+  intro r hr
+  simp only [MemoryGraph.bindingRequirements, List.mem_append, List.mem_map,
+    List.flatMap_cons, List.flatMap_nil, List.append_nil] at hr
+  rcases hr with ⟨b, _, rfl⟩ | member
+  · simp [BindingRequirement.Holds]
+  · unfold MemoryBlock.requirements at member
+    simp only [params, List.reverse_nil, List.flatMap_nil, List.nil_append] at member
+    obtain ⟨empty, post⟩ := body.scan block.id fact.1 fact.2 .inherited (by simp)
+    simp only [empty, List.nil_append] at member
+    cases h : block.ending with
+    | ret arg =>
+      rw [h] at ending member
+      obtain ⟨_, run⟩ := ending
+      have := (run.scan block.id fact.1 fact.2 _ post).1
+      dsimp only at member
+      rw [this] at member; cases member
+    | trap | invalid => rw [h] at member; cases member
+    | jump | branch => rw [h] at ending; exact ending.elim
+
 def MemoryGraph.checkDefinitelyBound {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (graph : MemoryGraph lang) (isCopy : Ty → Bool) : Bool :=
   let starts := graph.bindingStarts
