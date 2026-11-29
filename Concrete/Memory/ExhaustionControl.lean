@@ -1258,6 +1258,118 @@ theorem destructure_transfer_control (full : Bool) :
     exact ⟨Interfaces.Memory.DestructureAt.normal_of_fit (language := Language false) wf.layoutsWF destr valid fits,
       fun h => ((Interfaces.Memory.DestructureAt.exhausted_iff (language := Language false) wf.layoutsWF destr).mp h).2 fits⟩
 
+namespace JointTransfer
+
+private abbrev L := Language false
+private abbrev q := afterBacking false
+private abbrev second : MemoryPlace baseLang.operands.Ty u8Ty := ⟨⟨auxRoot, []⟩, .materialized⟩
+private def params : List (Sigma (MemoryPlace baseLang.operands.Ty)) := [⟨_, dstPlace⟩, ⟨_, second⟩]
+private def args := u8Arg ++ u8Arg
+private def edge : CFGEdge (Sigma (MemoryRead _ lowering.literal)) := ⟨⟨1⟩, args⟩
+private def calleeEntry : MemoryBlock lowering := ⟨⟨0⟩, params, [], .ret none, []⟩
+private def edgeDest : MemoryBlock lowering := ⟨⟨1⟩, params, [], .ret (some ⟨u8Ty, .copy dstPlace⟩), []⟩
+private def head (atCall : Bool) : MemoryBlock lowering :=
+  ⟨⟨0⟩, [], [⟨origin, .beginLifetime backingRoot⟩] ++
+    (if atCall then [⟨origin, .call calleeFn none args []⟩] else []),
+    if atCall then .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩) else .jump edge, []⟩
+private def memory (atCall : Bool) : M :=
+  let slots : LocalTypes baseLang.operands.Ty := [(dstRoot, u8Ty), (auxRoot, u8Ty)]
+  let layouts := [(dstRoot, Layout.scalar 1 1), (auxRoot, Layout.scalar 1 1)]
+  let storage := [(dstRoot, StorageClass.materialized), (auxRoot, .materialized)]
+  { project := mir.project, entry := mir.entry
+    signatures := [(mir.entry, ⟨[], some u8Ty⟩), (calleeFn, ⟨[u8Ty, u8Ty], none⟩)]
+    functions := [(mir.entry, (backingRoot, backingTy) :: slots, ⟨⟨0⟩, #[head atCall, edgeDest]⟩),
+                  (calleeFn, slots, ⟨⟨0⟩, #[calleeEntry]⟩)]
+    storage := [(mir.entry, (backingRoot, .materialized) :: storage), (calleeFn, storage)]
+    layouts := [(mir.entry, (backingRoot, .scalar (backingSize false) 1) :: layouts), (calleeFn, layouts)] }
+
+private def arrive (atCall : Bool) : State false :=
+  if atCall then Interfaces.Memory.CallAt.arrive calleeFn calleeEntry.id none q
+  else {q with block := edge.target, instruction := 0}
+
+private abbrev firstOpened (c : Bool) := reserveU8 (arrive c) dstRoot 1
+private def firstStored (c : Bool) :=
+  ((memory c).writeValue (language := L) (firstOpened c) dstPlace u8Val farCeiling).getD q
+private abbrev secondOpened (c : Bool) := reserveU8 (firstStored c) auxRoot (2^64)
+private def secondStored (c : Bool) :=
+  ((memory c).writeValue (language := L) (secondOpened c) second u8Val farCeiling).getD q
+
+private theorem valid (c : Bool) :
+    (memory c).ParamsValid (language := L) params [u8Val, u8Val] (arrive c) farCeiling := by
+  refine ⟨by cases c <;> with_unfolding_all decide, secondStored c,
+    .cons (started := firstOpened c) (stored := firstStored c) ?firstBegin ?firstWrite
+      (.cons (started := secondOpened c) ?secondBegin ?secondWrite (.nil _))⟩
+  case firstBegin => cases c <;> with_unfolding_all exact ⟨by decide, .inr ⟨rfl, _, rfl, .inr
+      ⟨by decide, ⟨0⟩, 1, ⟨1⟩, _, rfl, rfl⟩⟩⟩
+  case secondBegin => cases c <;> with_unfolding_all exact ⟨by decide, .inr ⟨rfl, _, rfl, .inr
+      ⟨by decide, ⟨0⟩, 2^64, ⟨2⟩, _, rfl, rfl⟩⟩⟩
+  all_goals
+    cases c <;> with_unfolding_all
+      refine ⟨⟨rfl, nofun⟩, fun _ => ⟨_, rfl, nofun, nofun⟩, rfl, rfl, fun _ => .inr
+        ⟨_, [(0, [.init 42 none])], rfl, rfl, fun _ => ⟨0, _, .head _, by decide⟩, ?_⟩⟩
+      intro k bs member
+      cases List.mem_singleton.mp member
+      exact ⟨by decide, by decide, rfl⟩
+
+private theorem noJointSpace (c : Bool) :
+    ¬ (memory c).ParamSpaceFits (language := L) params (arrive c) := by
+  have need : (memory c).freshLayouts (language := L) (arrive c) [dstRoot, auxRoot] =
+      [.scalar 1 1, .scalar 1 1] := by cases c <;> with_unfolding_all rfl
+  change ¬ Interfaces.Memory.ReservationsFit _ _ ((memory c).freshLayouts (language := L)
+    (arrive c) [dstRoot, auxRoot]) (arrive c).bytes
+  rw [need, show (arrive c).bytes = heapWithBacking false by cases c <;> rfl]
+  rintro ⟨space, base, id, heap, alloc, rest⟩
+  obtain ⟨rfl, rfl, fits⟩ := Mem.alloc_result _ _ _ _ _ _ _ _ alloc
+  obtain rfl : space = ⟨0⟩ := List.mem_singleton.mp fits.2.2.2.2.2.2
+  have nz : base ≠ 0 := fits.2.2.2.2.1 Nat.zero_lt_one
+  have hi : base + 1 < 2^64 := fits.2.2.1
+  have atOne : base = 1 := by
+    by_cases eq : base = 1
+    · exact eq
+    exfalso
+    apply fits.2.2.2.2.2.1 (⟨0⟩, backingBlock false) (.head _) rfl
+    exact ⟨rfl, by decide, Nat.zero_lt_one, by change 2 < base + 1; omega,
+      by change base < 2 + (2^64 - 3); omega⟩
+  subst base
+  exact no_u8_when_callee_holds_byte rest
+
+/-- One physical byte remains. Either destination fits alone. Both together
+exhaust at the transfer and restore the entire state, including the caller stack. -/
+theorem exhausts (atCall : Bool) :
+    (memory atCall).HandoffWF (language := L) ∧ (exec false).finite (memory atCall) q ∧
+    (∀ p ∈ params, (memory atCall).ParamSpaceFits (language := L) [p] (arrive atCall)) ∧
+    (¬ (memory atCall).ParamSpaceFits (language := L) params (arrive atCall)) ∧
+    (exec false).step (memory atCall) q {q with resourceExhausted := true} ∧
+    (exec false).result (memory atCall) {q with resourceExhausted := true} .resourceExhausted ∧
+    ¬ ∃ next, (exec false).step (memory atCall) q next ∧ next.resourceExhausted = false := by
+  have wf : (memory atCall).HandoffWF (language := L) :=
+    (checkHandoff_iff _).mp (by cases atCall <;> with_unfolding_all decide)
+  refine ⟨wf, ⟨baseStart false, by cases atCall <;> with_unfolding_all rfl,
+    .cons (open_backing_step (blk := head atCall) (by cases atCall <;> with_unfolding_all rfl)
+      (by cases atCall <;> rfl) (by cases atCall <;> with_unfolding_all rfl)
+      (by cases atCall <;> with_unfolding_all rfl)) (.nil _)⟩, ?_, noJointSpace atCall, ?_⟩
+  · intro p member
+    rcases List.mem_cons.mp member with rfl | tail
+    · cases atCall <;> with_unfolding_all exact ⟨⟨0⟩, 1, ⟨1⟩, _, rfl, trivial⟩
+    · cases List.mem_singleton.mp tail
+      cases atCall <;> with_unfolding_all exact ⟨⟨0⟩, 1, ⟨1⟩, _, rfl, trivial⟩
+  · cases atCall with
+    | false =>
+      have jump : (memory false).JumpAt (language := L) q q edgeDest edge [u8Val, u8Val] := by
+        with_unfolding_all exact ⟨rfl, ⟨head false, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+      have ex := (Interfaces.Memory.JumpAt.exhausted_iff (language := L) wf.layoutsWF jump).mpr
+        ⟨⟨_, valid false⟩, noJointSpace false⟩
+      exact ⟨ex.1, ex.2, fun h => noJointSpace false ((Interfaces.Memory.JumpAt.normal_iff_fit (language := L) wf.layoutsWF jump (valid false)).mp h)⟩
+    | true =>
+      have call : (memory true).CallAt (language := L) q q calleeFn none args [] calleeEntry [u8Val, u8Val] := by
+        with_unfolding_all exact ⟨rfl, ⟨head true, _, rfl, rfl, rfl⟩, rfl, rfl,
+          ⟨⟨⟨0⟩, #[calleeEntry]⟩, rfl, rfl⟩, rfl⟩
+      have ex := (Interfaces.Memory.CallAt.exhausted_iff (language := L) wf.layoutsWF call).mpr
+        ⟨⟨_, valid true⟩, noJointSpace true⟩
+      exact ⟨ex.1, ex.2, fun h => noJointSpace true ((Interfaces.Memory.CallAt.normal_iff_fit (language := L) wf.layoutsWF call (valid true)).mp h)⟩
+
+end JointTransfer
+
 end TransferProgressControls
 
 end Concrete.Memory

@@ -223,6 +223,26 @@ A terminating variant tests overflow of `p + 255`, re-enters with 0, and returns
 to main. Lean checks complete source and target executions returning 42.
 [Entry re-entry control](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean) · [Terminating variant](../../ConcreteChecks/StageInterfaces/Memory/EntryReentryTerminating.lean)
 
+The approved replacement for `ParamStores` is one grouped SSA write for the
+ordered materialized destinations and their reads. It covers selected edges,
+call-entry prologues, returns into a materialized destination, and destructure
+bindings. Its shared SSA/BIR view must run `readOperands` before any destination
+write, run one `ParamOutcome`, and advance on success. This reuses Memory’s
+begin-if-dead, reuse-if-live and write-permission rules. A valid group with
+insufficient physical space exhausts with rollback. Implementing the instruction
+for origin-free transfers requires a provenance decision. The current contract
+requires every instruction’s lexical origin to occur in the source.
+[Memory transfer and origin contracts](../../Concrete/Interfaces/Contracts.lean)
+
+The Memory call and jump controls leave one physical byte free. Each of two
+distinct byte parameters fits alone. The pair exhausts and restores the
+pre-transfer state with the exhaustion flag set. Layout-free register roots
+preserve the joint reservation and its ceiling, and extra live registers
+preserve the allocation checkpoint. Moving a virtual prefix ahead of the
+physical group also requires permission for each register write. An initialized
+linear register fails that check.
+[Joint transfer control](../../Concrete/Memory/ExhaustionControl.lean) · [Placement proofs](../../Concrete/Memory/Placement.lean)
+
 ## SSA → BIR
 
 Fix (a) owns the validated handoff and profile slot check. BIR formation preserves the decoded entry graph and refines the linked execution from that entry. Both stages run the same interpreter on their decoded graphs. Unreachable helper bodies can differ. Fix (d) owns the trap table and its origin proof. `BIR` indexes traps through `TrapIndex`; `BuildsBIR` requires valid lookup, origin preservation, behavior refinement against the graph’s execution rules and the resolved profile's BIR slot ceiling. The count is the largest function's number of BIR definitions, including block parameters,

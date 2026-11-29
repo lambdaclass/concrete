@@ -449,6 +449,122 @@ theorem TransferCheckpoint.atCeiling {memory : Memory lang profile} {q : MemoryR
     memory.TransferCheckpoint q d :=
   ⟨ck.1, fun e mem live => Nat.lt_of_lt_of_le (ck.2 e mem live) (Nat.le_min.mpr ⟨Nat.min_le_left .., le⟩)⟩
 
+/-- Both live sets may contain arbitrary extra roots outside the retained set.
+In particular, a live virtual register never suppresses a later physical reservation. -/
+private theorem freshLayoutsFrom_filter (m : Memory lang profile) (fn : FnId) (keep : PlaceId → Bool)
+    (noLayout : ∀ root, keep root = false → m.layoutAt fn root = none)
+    (roots liveA liveB : List PlaceId)
+    (agree : ∀ root, keep root = true → (root ∈ liveA ↔ root ∈ liveB)) :
+    m.freshLayoutsFrom fn liveA roots = m.freshLayoutsFrom fn liveB (roots.filter keep) := by
+  induction roots generalizing liveA liveB with
+  | nil => rfl
+  | cons root roots ih =>
+    cases kept : keep root with
+    | false =>
+      simp only [List.filter_cons, kept, Bool.false_eq_true, ↓reduceIte, Memory.freshLayoutsFrom]
+      by_cases member : root ∈ liveA
+      · simpa only [member, ↓reduceIte] using ih liveA liveB agree
+      · have tail := ih (root :: liveA) liveB (by
+          intro r kr
+          have ne : r ≠ root := fun eq => by subst eq; simp [kept] at kr
+          simpa only [List.mem_cons, ne, false_or] using agree r kr)
+        simp [member, noLayout root kept, tail]
+    | true =>
+      simp only [List.filter_cons, kept, ↓reduceIte, Memory.freshLayoutsFrom]
+      by_cases member : root ∈ liveA
+      · simp only [member, (agree root kept).mp member, ↓reduceIte, ih liveA liveB agree]
+      · have other : root ∉ liveB := fun h => member ((agree root kept).mpr h)
+        have tail := ih (root :: liveA) (root :: liveB) (by
+          intro r kr
+          simp only [List.mem_cons, agree r kr])
+        simp only [member, other, ↓reduceIte, tail]
+
+/-- The source and projected arrival can have different PCs, register values,
+initialization sets and live layout-free roots. Reservations and the default
+hypothetical validity budget coincide. -/
+theorem ParamSpaceFits.filter_layoutFree (m : Memory lang profile) (q q' : MemoryRegisters language profile)
+    (ps : List (Sigma (MemoryPlace language.operands.Ty))) (keep : PlaceId → Bool)
+    (noLayout : ∀ root, keep root = false → m.layoutAt q.frame root = none)
+    (frame : q'.frame = q.frame) (heap : q'.bytes = q.bytes)
+    (live : ∀ root, keep root = true → (root ∈ q.live ↔ root ∈ q'.live)) (ceiling : Nat) :
+    let roots := ps.map fun p => p.2.logical.root
+    let projected := ps.filter fun p => keep p.2.logical.root
+    (m.ParamSpaceFits ps q ceiling ↔ m.ParamSpaceFits projected q' ceiling) ∧
+      m.transferCeiling q roots = m.transferCeiling q' (projected.map fun p => p.2.logical.root) := by
+  dsimp only
+  have filtered : (ps.filter (fun p => keep p.2.logical.root)).map (fun p => p.2.logical.root) =
+      (ps.map (fun p => p.2.logical.root)).filter keep := by
+    induction ps with
+    | nil => rfl
+    | cons p ps ih => cases h : keep p.2.logical.root <;> simp [h, ih]
+  have same := freshLayoutsFrom_filter m q.frame keep noLayout
+    (ps.map fun p => p.2.logical.root) q.live q'.live live
+  simp only [Memory.ParamSpaceFits, Memory.transferCeiling, Memory.freshLayouts, filtered,
+    frame, heap, same, iff_self, and_self]
+
+/-- The allocation checkpoint depends on the frame identity, heap and backing handles. -/
+theorem TransferCheckpoint.congr_frame (m : Memory lang profile) (q q' : MemoryRegisters language profile)
+    (frame : q'.frame = q.frame) (heap : q'.bytes = q.bytes)
+    (handles : q'.materialized = q.materialized) (ceiling : Nat) :
+    m.TransferCheckpoint q ceiling ↔ m.TransferCheckpoint q' ceiling := by
+  simp only [Memory.TransferCheckpoint, Memory.resident, handles, frame, heap]
+
+/-- A permitted prefix of virtual register writes can be executed before testing
+the remaining group for validity at the same ceiling. The prefix witness
+includes ownership checks for initialized linear registers. -/
+theorem ParamsValid.after_register_prefix {m : Memory lang profile}
+    {regs values q after ceiling}
+    (prefixWrites : m.WriteParams (language := language) regs values q after false ceiling)
+    (virtual : ∀ p ∈ regs, p.2.storage = .virtual ∧
+      m.classAt q.frame p.2.logical.root = some .virtual)
+    (params : List (Sigma (MemoryPlace language.operands.Ty))) (args : List language.operands.Val) :
+    m.ParamsValid (regs ++ params) (values ++ args) q ceiling ↔
+      m.ParamsValid params args after ceiling := by
+  induction regs generalizing values q after with
+  | nil => cases prefixWrites; rfl
+  | cons head regs ih =>
+    obtain ⟨ty, p⟩ := head
+    cases prefixWrites with
+    | @cons _ _ _ value restValues _ started stored _ _ _ first write tail =>
+      obtain ⟨storage, cls⟩ := virtual _ (.head _)
+      let opened := if q.live.contains p.logical.root then q else {q with live := p.logical.root :: q.live}
+      have sole {other : MemoryRegisters language profile}
+          (h : if q.live.contains p.logical.root then other = q
+            else m.Begins q p.logical.root other ceiling) : other = opened := by
+        unfold opened
+        split <;> rename_i live
+        · simpa only [live, ↓reduceIte] using h
+        · simp only [live] at h
+          obtain ⟨_, ⟨_, same⟩ | ⟨mat, _⟩⟩ := h
+          · exact same
+          · cases cls.symm.trans mat
+      have startEq := sole first
+      have physical : stored.frame = q.frame ∧ stored.bytes = q.bytes ∧
+          stored.materialized = q.materialized := by
+        have put := write.2.2.1
+        have ps : p.storage = .virtual := storage
+        simp only [writeValue, ps] at put
+        split at put
+        · cases put
+        · simp only [Option.bind_eq_some_iff, Option.some.injEq, bind, pure] at put
+          obtain ⟨_, _, _, _, rfl⟩ := put
+          subst started
+          unfold opened
+          split <;> exact ⟨rfl, rfl, rfl⟩
+      have ck := TransferCheckpoint.congr_frame m q stored physical.1 physical.2.1 physical.2.2 ceiling
+      have rest := ih tail (fun x hx => ⟨(virtual x (.tail _ hx)).1,
+        physical.1.symm ▸ (virtual x (.tail _ hx)).2⟩)
+      rw [← rest]
+      constructor
+      · rintro ⟨check, final, allWrites⟩
+        cases allWrites with
+        | cons begin' write' rest' =>
+          cases (sole begin').trans startEq.symm
+          cases Option.some.inj (write.2.2.1.symm.trans write'.2.2.1)
+          exact ⟨ck.mp check, final, rest'⟩
+      · rintro ⟨check, final, rest'⟩
+        exact ⟨ck.mpr check, final, .cons first write rest'⟩
+
 private def allocated (m : Mem.Memory) (space : AddrSpace) (base : Nat) (l : Layout) : Mem.Memory :=
   ⟨(⟨m.next⟩, Mem.candidate space base l.size l.align) :: m.blocks, m.next + 1⟩
 

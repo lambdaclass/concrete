@@ -2455,7 +2455,10 @@ Concrete.Interfaces.Memory.ParamOutcome.valid_of_exhausted	Quot.sound propext
 Concrete.Interfaces.Memory.ParamSpaceFits.at_bound	Quot.sound propext
 Concrete.Interfaces.Memory.ParamSpaceFits.at_bound._proof_1_1	Quot.sound propext
 Concrete.Interfaces.Memory.ParamSpaceFits.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.ParamSpaceFits.filter_layoutFree	Quot.sound propext
 Concrete.Interfaces.Memory.ParamSpaceFits.not_exhausted	Quot.sound propext
+Concrete.Interfaces.Memory.ParamsValid.after_register_prefix	Quot.sound propext
+Concrete.Interfaces.Memory.ParamsValid.after_register_prefix._simp_1_1	Quot.sound propext
 Concrete.Interfaces.Memory.ParamsValid.at_bound	Quot.sound propext
 Concrete.Interfaces.Memory.ParamsValid.at_bound._proof_1_1	Quot.sound propext
 Concrete.Interfaces.Memory.ParamsValid.exhausted_of_no_space	Quot.sound propext
@@ -2503,6 +2506,8 @@ Concrete.Interfaces.Memory.StepOutcome.terminatorAt	Quot.sound propext
 Concrete.Interfaces.Memory.TablesFormed.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.TablesWF.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.TransferCheckpoint.atCeiling	Quot.sound propext
+Concrete.Interfaces.Memory.TransferCheckpoint.congr_frame	Quot.sound propext
+Concrete.Interfaces.Memory.TransferCheckpoint.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.declarationsWF	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.entry_mem	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.eq_1	Quot.sound propext
@@ -2614,6 +2619,7 @@ Concrete.Interfaces.Memory.terminalObservation_of_branch	Quot.sound propext
 Concrete.Interfaces.Memory.terminalObservation_of_instruction	Quot.sound propext
 Concrete.Interfaces.Memory.terminalObservation_of_jump	Quot.sound propext
 Concrete.Interfaces.Memory.terminalObservation_of_nonEntry_ret	Quot.sound propext
+Concrete.Interfaces.Memory.transferCeiling.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.validPlace.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.writeOwnerView.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.writeValue.eq_1	Quot.sound propext
@@ -4189,6 +4195,7 @@ Concrete.Memory.TransferControl.bir_exhaustion	Classical.choice Quot.sound prope
 Concrete.Memory.TransferControl.fitting_transfer	Classical.choice Quot.sound propext
 Concrete.Memory.TransferControl.rollback_after_write	Classical.choice Quot.sound propext
 Concrete.Memory.TransferControl.ssa_exhaustion	Classical.choice Quot.sound propext
+Concrete.Memory.TransferProgressControls.JointTransfer.exhausts	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.branch_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.call_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.destructure_transfer_control	Classical.choice Quot.sound propext
@@ -7568,8 +7575,8 @@ _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayou
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.handoff	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.jump	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit	Quot.sound propext
+_private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit._proof_1_1	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit._proof_1_2	Quot.sound propext
-_private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit._proof_1_3	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.origin._proof_1	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.origin._proof_2	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.origin._proof_3	Quot.sound propext
@@ -7702,6 +7709,10 @@ _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.st
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.value.eq_1	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.writes_byte	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.written.eq_1	propext
+_private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.JointTransfer.noJointSpace	Classical.choice Quot.sound propext
+_private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.JointTransfer.noJointSpace._proof_1_1	Quot.sound propext
+_private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.JointTransfer.noJointSpace._proof_1_2	Quot.sound propext
+_private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.JointTransfer.valid	Classical.choice Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language.match_1.eq_1	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language.match_1.eq_2	Quot.sound propext
@@ -8002,6 +8013,8 @@ _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.fit_congr	Quot.s
 _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.fits_congr	Quot.sound propext
 _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.freshLayoutsFrom.match_1.eq_1	
 _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.freshLayoutsFrom.match_1.eq_2	
+_private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.freshLayoutsFrom_filter	Quot.sound propext
+_private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.freshLayoutsFrom_filter._simp_1_2	propext
 _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.fresh_checked	Quot.sound propext
 _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.layout_checked	Quot.sound propext
 _private.Concrete.Memory.Placement.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
@@ -9052,7 +9065,7 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.validPlace_reclass	Quo
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.valueShape_inv	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_paramsValid	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_paramsValid._proof_1_1	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_paramsValid._proof_1_6	Quot.sound propext
+_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_paramsValid._proof_1_4	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_target_to_source	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_target_to_source._proof_1_1	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_source_to_target_at_ceiling	Quot.sound propext
