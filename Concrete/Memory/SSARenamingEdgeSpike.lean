@@ -720,7 +720,7 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
 /-- One target parameter of a mixed edge: a materialized parameter (written by the `RegView`
 `transfer`) or a virtual parameter (its value already captured in a pending register). -/
 inductive EdgeSlot (Ty Val : Type) where
-  | mat (ty : Ty) (place : Place Ty ty) (val : Val)
+  | mat (ty : Ty) (place : Place Ty ty) (cap : SSAValue Ty ty) (val : Val)
   | virt (ty : Ty) (x : PlaceId) (cap : SSAValue Ty ty) (val : Val)
 
 namespace EdgeSlot
@@ -728,27 +728,27 @@ namespace EdgeSlot
 variable {Ty Val : Type}
 
 def root : EdgeSlot Ty Val → PlaceId
-  | .mat _ p _ => p.root
+  | .mat _ p _ _ => p.root
   | .virt _ x _ _ => x
 
 def value : EdgeSlot Ty Val → Val
-  | .mat _ _ v => v
+  | .mat _ _ _ v => v
   | .virt _ _ _ v => v
 
 /-- The `Memory` block parameter of the slot. -/
 def memParam : EdgeSlot Ty Val → Sigma (MemoryPlace Ty)
-  | .mat ty p _ => ⟨ty, ⟨p, .materialized⟩⟩
+  | .mat ty p _ _ => ⟨ty, ⟨p, .materialized⟩⟩
   | .virt ty x _ _ => ⟨ty, ⟨⟨x, []⟩, .virtual⟩⟩
 
 /-- The `transfer` destinations (materialized slots, in parameter order). -/
 def matDests : List (EdgeSlot Ty Val) → List (Sigma (Place Ty))
   | [] => []
-  | .mat ty p _ :: rest => ⟨ty, p⟩ :: matDests rest
+  | .mat ty p _ _ :: rest => ⟨ty, p⟩ :: matDests rest
   | .virt .. :: rest => matDests rest
 
 def matVals : List (EdgeSlot Ty Val) → List Val
   | [] => []
-  | .mat _ _ v :: rest => v :: matVals rest
+  | .mat _ _ _ v :: rest => v :: matVals rest
   | .virt .. :: rest => matVals rest
 
 /-- The pending captures still unread when `transfer` has consumed the materialized ones. -/
@@ -762,6 +762,24 @@ def rhoAfter {Literal : Ty → Type} (rho : Rho Ty Literal) : List (EdgeSlot Ty 
   | .mat .. :: rest => rhoAfter rho rest
   | .virt ty x c _ :: rest => rhoAfter (updateRho rho x (some ⟨ty, .value c⟩)) rest
 
+/-- Every capture register, in parameter order (the `pending` list after the capture jump). -/
+def allCaps : List (EdgeSlot Ty Val) → List (Sigma fun ty : Ty => SSAValue Ty ty × Val)
+  | [] => []
+  | .mat ty _ c v :: rest => ⟨ty, c, v⟩ :: allCaps rest
+  | .virt ty _ c v :: rest => ⟨ty, c, v⟩ :: allCaps rest
+
+theorem allCaps_values : ∀ (slots : List (EdgeSlot Ty Val)),
+    (allCaps slots).map (fun e => e.2.2) = slots.map value
+  | [] => rfl
+  | .mat .. :: rest => by simp [allCaps, value, allCaps_values rest]
+  | .virt .. :: rest => by simp [allCaps, value, allCaps_values rest]
+
+theorem memParam_types : ∀ (slots : List (EdgeSlot Ty Val)),
+    (slots.map memParam).map Sigma.fst = (allCaps slots).map Sigma.fst
+  | [] => rfl
+  | .mat .. :: rest => by simp [allCaps, memParam, memParam_types rest]
+  | .virt .. :: rest => by simp [allCaps, memParam, memParam_types rest]
+
 def ownAfter (ownerOf : OwnerMap) : List (EdgeSlot Ty Val) → OwnerMap
   | [] => ownerOf
   | .mat .. :: rest => ownAfter ownerOf rest
@@ -773,7 +791,7 @@ end EdgeSlot
 def SlotsOK (mem : Memory lang profile) (q : MemoryRegisters language profile) :
     List (EdgeSlot language.operands.Ty language.operands.Val) → Prop
   | [] => True
-  | .mat _ p _ :: rest => mem.classAt q.frame p.root = some .materialized ∧
+  | .mat _ p _ _ :: rest => mem.classAt q.frame p.root = some .materialized ∧
       (∀ s ∈ rest, s.root ≠ p.root) ∧ SlotsOK mem q rest
   | .virt ty x _ _ :: rest => mem.classAt q.frame x = some .virtual ∧
       mem.rootType q.frame x = some ty ∧
@@ -787,11 +805,20 @@ theorem SlotsOK.mono {mem : Memory lang profile} {q n : MemoryRegisters language
     ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},
       (∀ s ∈ slots, s.root ≠ root0) → SlotsOK mem q slots → SlotsOK mem n slots
   | [], _, _ => trivial
-  | .mat _ _ _ :: _, hNot, ⟨h1, h2, h3⟩ =>
+  | .mat _ _ _ _ :: _, hNot, ⟨h1, h2, h3⟩ =>
     ⟨hF ▸ h1, h2, SlotsOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h3⟩
   | .virt _ x _ _ :: _, hNot, ⟨h1, h2, h3, h4, h5⟩ =>
     ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x (hNot _ List.mem_cons_self) hx), h4,
       SlotsOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h5⟩
+
+theorem SlotsOK.mono_sub {mem : Memory lang profile} {q n : MemoryRegisters language profile}
+    (hF : n.frame = q.frame) (hI : ∀ r, r ∈ n.initialized → r ∈ q.initialized) :
+    ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},
+      SlotsOK mem q slots → SlotsOK mem n slots
+  | [], _ => trivial
+  | .mat _ _ _ _ :: _, ⟨h1, h2, h3⟩ => ⟨hF ▸ h1, h2, SlotsOK.mono_sub hF hI h3⟩
+  | .virt _ x _ _ :: _, ⟨h1, h2, h3, h4, h5⟩ =>
+    ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x hx), h4, SlotsOK.mono_sub hF hI h5⟩
 
 /-- **Edge parameter writes.** The `RegView` `transfer` writes the materialized parameters
 (`matDests`, in order, each begun if not live); the virtual parameters are already captured
@@ -815,7 +842,7 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
   | [], rho, ownerOf, q, q', n', _, hRel, _, hW' => by
     cases hW'
     exact ⟨q, .nil q, hRel, rfl, rfl, rfl⟩
-  | .mat ty p v :: rest, rho, ownerOf, q, q', n', hCompat, hRel, ⟨hMat, hNot, hOK⟩, hW' => by
+  | .mat ty p _ v :: rest, rho, ownerOf, q, q', n', hCompat, hRel, ⟨hMat, hNot, hOK⟩, hW' => by
     obtain ⟨started', stored', hBeg', hWr', hRest'⟩ := WriteParams.cons_inv hW'
     have hBegin : ∃ started, (if q.live.contains p.root then started = q
           else mem.Begins q p.root started ceiling) ∧
@@ -877,6 +904,242 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
     obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
       writeParams_edge_simulates rest (hFS.symm ▸ hCompat) hRelW hOK' hW'
     exact ⟨n, .cons hBeg hWr hWP, hRelN, hFN.trans hFS, hBN.trans hBS, hIN.trans hIS⟩
+
+/-- The `transfer` source operands: the capture registers of the materialized slots. -/
+def EdgeSlot.capReads (base : Nat) :
+    List (EdgeSlot language.operands.Ty language.operands.Val) →
+      List (Sigma (MemoryRead language.operands.Ty lang.literal))
+  | [] => []
+  | .mat ty _ c _ :: rest => ⟨ty, BIR.registerRead (lang := lang) base (.value c)⟩ :: capReads base rest
+  | .virt .. :: rest => capReads base rest
+
+/-- The `transfer` reads of the materialized captures are `RegView`-only: they consume the
+materialized entries of `pending` and return exactly the materialized parameter values. -/
+theorem transfer_reads_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {q : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base) :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+      (pendL : Pending language.operands.Ty language.operands.Val)
+      {q' q'a : MemoryRegisters language profile} {vs : List language.operands.Val},
+      StateRel mem rv base rho ownerOf (pendL ++ EdgeSlot.allCaps slots) q q' →
+      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a) →
+      vs = EdgeSlot.matVals slots ∧
+        StateRel mem rv base rho ownerOf (pendL ++ EdgeSlot.captures slots) q q'a
+  | [], pendL, q', q'a, vs, hRel, h => by
+    simp only [EdgeSlot.capReads, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, hRel⟩
+  | .mat ty pl c v :: rest, pendL, q', q'a, vs, hRel, h => by
+    simp only [EdgeSlot.capReads, Memory.readOperands, bind, Option.bind] at h
+    cases hr : rv.metaView.readValue q' (BIR.registerRead (lang := lang) base (.value c)) with
+    | none => simp [hr] at h
+    | some pr =>
+      obtain ⟨val', s1⟩ := pr
+      simp only [hr] at h
+      cases ht : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base rest) s1 with
+      | none => simp [ht] at h
+      | some pr2 =>
+        obtain ⟨vt, sEnd⟩ := pr2
+        simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨hv, hRel1, -⟩ := readValue_pending_simulates (pendL := pendL)
+          (pendR := EdgeSlot.allCaps rest) hCompat hRel hr
+        obtain ⟨hvt, hRel2⟩ := transfer_reads_simulates hCompat rest pendL hRel1 ht
+        exact ⟨by rw [hv, hvt]; rfl, hRel2⟩
+  | .virt ty x c v :: rest, pendL, q', q'a, vs, hRel, h => by
+    simp only [EdgeSlot.capReads] at h
+    have hRel' : StateRel mem rv base rho ownerOf ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
+      simpa [EdgeSlot.allCaps] using hRel
+    obtain ⟨hv, hRel2⟩ := transfer_reads_simulates hCompat rest (pendL ++ [⟨ty, c, v⟩]) hRel' h
+    exact ⟨hv, by simpa [EdgeSlot.captures] using hRel2⟩
+
+/-- `StateRel` ignores the `Memory` program point (block and instruction). -/
+theorem StateRel.at_point {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho ownerOf pending q q') (b : BlockId) (i : Nat) :
+    StateRel mem rv base rho ownerOf pending { q with block := b, instruction := i } q' :=
+  { hRel with }
+
+/-- **The `Memory` edge step from the split `transfer`.** At the `transfer` of the split
+block, every source argument has been read into a capture register (`R` with
+`pending = allCaps slots` and `preOps = edge.arguments`, unpacked here as `qMid`). When the
+`RegView` `transfer` reads the materialized captures and writes the materialized parameters
+(without exhaustion), `Memory` performs its whole `Transfer` along the source edge, and
+`StateRel` holds afterwards with each virtual parameter renamed to its capture register. -/
+theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {q qMid q' q'a n' : MemoryRegisters language profile}
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
+    {blk : MemoryBlock lang} {vals : List language.operands.Val} {vs : List language.operands.Val}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hRel : StateRel mem rv base rho ownerOf (EdgeSlot.allCaps slots) qMid q')
+    (hBlock : mem.blockAt { q with block := edge.target } = some blk)
+    (hParams : blk.params = slots.map EdgeSlot.memParam)
+    (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
+    (hOK : SlotsOK mem q slots)
+    (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
+    (hW' : rv.metaView.ParamOutcome
+      ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' false) :
+    ∃ n, mem.Transfer edge q n false ∧
+      StateRel mem rv base (EdgeSlot.rhoAfter rho slots) (EdgeSlot.ownAfter ownerOf slots) [] n n' ∧
+      n.frame = q.frame ∧ n.block = edge.target ∧ n.instruction = 0 := by
+  have hFM := readOperands_frame hRead
+  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hCompatM slots [] (by simpa using hRel) hRead'
+  subst hvs
+  let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
+  have hRelA0 : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qMid q'a := by
+    simpa using hRelA
+  have hRelT : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qT q'a :=
+    hRelA0.at_point _ _
+  have hFT : qT.frame = q.frame := hFM
+  have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
+  have hOKT : SlotsOK mem qT slots :=
+    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+  obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
+    writeParams_edge_simulates (q := qT) slots hCompatT hRelT hOKT hW'
+  refine ⟨n, ⟨vals, qMid, blk, hRead, hBlock, ?_, ?_⟩, hRelN, hFN.trans hFT, hBN, hIN⟩
+  · rw [hParams, hArgTys, EdgeSlot.memParam_types]
+  · show mem.WriteParams blk.params vals _ n false
+    rw [hParams, ← hVals, EdgeSlot.allCaps_values]
+    exact hWP
+
+/-! ## Joint exhaustion of the edge -/
+
+theorem freshLayouts_edge {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {q : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base) :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+      (liveA liveB : List PlaceId),
+      SlotsOK mem q slots →
+      (∀ r, mem.classAt q.frame r = some .materialized → (r ∈ liveA ↔ r ∈ liveB)) →
+      mem.freshLayoutsFrom q.frame liveA ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
+        rv.metaView.freshLayoutsFrom q.frame liveB
+          (((EdgeSlot.matDests slots).map fun d =>
+            (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+              fun p => p.2.logical.root)
+  | [], _, _, _, _ => rfl
+  | .mat ty p _ _ :: rest, liveA, liveB, ⟨hMat, _, hOK⟩, hAgree => by
+    simp only [List.map_cons, EdgeSlot.memParam, EdgeSlot.matDests, Memory.freshLayoutsFrom]
+    by_cases hIn : p.root ∈ liveA
+    · have hIn' := (hAgree p.root hMat).mp hIn
+      simp only [hIn, hIn', ↓reduceIte]
+      exact freshLayouts_edge hCompat rest liveA liveB hOK hAgree
+    · have hIn' : p.root ∉ liveB := fun h => hIn ((hAgree p.root hMat).mpr h)
+      have hAgree' : ∀ r, mem.classAt q.frame r = some .materialized →
+          (r ∈ p.root :: liveA ↔ r ∈ p.root :: liveB) := by
+        intro r hr; simp only [List.mem_cons, hAgree r hr]
+      simp only [hIn, hIn', ↓reduceIte, hMat, hCompat.matClass p.root hMat,
+        hCompat.matLayout p.root hMat, freshLayouts_edge hCompat rest _ _ hOK hAgree']
+  | .virt ty x _ _ :: rest, liveA, liveB, ⟨hXCls, _, _, _, hOK⟩, hAgree => by
+    simp only [List.map_cons, EdgeSlot.memParam, EdgeSlot.matDests, Memory.freshLayoutsFrom]
+    have hNe : ∀ r, mem.classAt q.frame r = some .materialized → r ≠ x := by
+      intro r hr hEq; rw [hEq, hXCls] at hr; cases hr
+    by_cases hIn : x ∈ liveA
+    · simp only [hIn, ↓reduceIte]
+      exact freshLayouts_edge hCompat rest liveA liveB hOK hAgree
+    · have hAgree' : ∀ r, mem.classAt q.frame r = some .materialized →
+          (r ∈ x :: liveA ↔ r ∈ liveB) := by
+        intro r hr; simp only [List.mem_cons, hNe r hr, false_or, hAgree r hr]
+      simp only [hIn, ↓reduceIte, hXCls]
+      exact freshLayouts_edge hCompat rest _ _ hOK hAgree'
+
+theorem resident_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho ownerOf pending q q')
+    (key : PlaceId) (r : Hybrid.Range) (hk : mem.classAt q.frame key = some .materialized) :
+    rv.metaView.resident q' key r = mem.resident q key r := by
+  unfold Memory.resident
+  rw [hRel.frameEq, hCompat.matLayout key hk, hRel.bytesEq]
+
+/-- **Joint exhaustion of the edge.** If the `RegView` `transfer` exhausts (its parameter
+space has no joint placement although the transfer is valid), the `Memory` `Transfer`
+exhausts at the same checkpoint. The reservations coincide because virtual parameters
+have no layout (`freshLayouts_edge`); validity transfers through the generic interleaved
+write simulation at the transfer ceiling. -/
+theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal} {ownerOf : OwnerMap}
+    {q qMid q' q'a n' : MemoryRegisters language profile}
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
+    {blk : MemoryBlock lang} {vals : List language.operands.Val} {vs : List language.operands.Val}
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hRel : StateRel mem rv base rho ownerOf (EdgeSlot.allCaps slots) qMid q')
+    (hBlock : mem.blockAt { q with block := edge.target } = some blk)
+    (hParams : blk.params = slots.map EdgeSlot.memParam)
+    (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
+    (hOK : SlotsOK mem q slots)
+    (hKeys : ∀ e ∈ qMid.materialized, mem.classAt q.frame e.1 = some .materialized)
+    (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
+    (hW' : rv.metaView.ParamOutcome
+      ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' true) :
+    mem.Transfer edge q { qMid with block := edge.target, instruction := 0 } true := by
+  have hFM := readOperands_frame hRead
+  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hCompatM slots [] (by simpa using hRel) hRead'
+  subst hvs
+  let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
+  have hRelA0 : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qMid q'a := by
+    simpa using hRelA
+  have hRelT : StateRel mem rv base rho ownerOf (EdgeSlot.captures slots) qT q'a :=
+    hRelA0.at_point _ _
+  have hFT : qT.frame = q.frame := hFM
+  have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
+  have hOKT : SlotsOK mem qT slots :=
+    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+  obtain ⟨hWEx, ⟨hCk', next', hWV'⟩, hNoFit'⟩ := hW'
+  -- Reservations coincide.
+  have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
+      rv.metaView.freshLayouts q'a
+        (((EdgeSlot.matDests slots).map fun d =>
+          (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+            fun p => p.2.logical.root) := by
+    unfold Memory.freshLayouts
+    rw [hRelT.frameEq]
+    exact freshLayouts_edge hCompatT slots qT.live q'a.live hOKT
+      (fun r hr => (hRelT.matLiveAgree r hr).symm)
+  have hFits : ∀ c, mem.ParamSpaceFits (slots.map EdgeSlot.memParam) qT c ↔
+      rv.metaView.ParamSpaceFits ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a c := by
+    intro c
+    unfold Memory.ParamSpaceFits
+    rw [hFresh, hRelT.bytesEq]
+  have hCeil : mem.transferCeiling qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
+      rv.metaView.transferCeiling q'a
+        (((EdgeSlot.matDests slots).map fun d =>
+          (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
+            fun p => p.2.logical.root) := by
+    unfold Memory.transferCeiling
+    rw [hFresh]
+  have hCk : ∀ c, rv.metaView.TransferCheckpoint q'a c → mem.TransferCheckpoint qT c := by
+    intro c ⟨hRes, hIns⟩
+    refine ⟨fun e he => ?_, by rw [← hRelT.bytesEq]; exact hIns⟩
+    have hk : mem.classAt qT.frame e.1 = some .materialized := hFT ▸ hKeys e he
+    rw [← resident_mat_agree hCompatT hRelT e.1 e.2 hk]
+    exact hRes e (by rw [hRelT.materializedEq]; exact he)
+  -- Validity at the common transfer ceiling.
+  obtain ⟨n, hWP, -⟩ := writeParams_edge_simulates (q := qT) slots hCompatT hRelT hOKT hWV'
+  have hValid : mem.ParamsValid (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT := by
+    unfold Memory.ParamsValid
+    rw [hCeil]
+    exact ⟨hCk _ hCk', n, hWP⟩
+  have hNoFit : ¬ mem.ParamSpaceFits (slots.map EdgeSlot.memParam) qT :=
+    fun h => hNoFit' ((hFits _).mp h)
+  refine ⟨vals, qMid, blk, hRead, hBlock, ?_, ?_⟩
+  · rw [hParams, hArgTys, EdgeSlot.memParam_types]
+  · show mem.ParamOutcome blk.params vals qT qT true
+    rw [hParams, ← hVals, EdgeSlot.allCaps_values]
+    exact hValid.exhausted_of_no_space hNoFit
 
 end Edge
 
