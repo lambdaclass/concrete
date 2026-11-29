@@ -3,8 +3,16 @@ import Concrete.Memory.SSARenamingEdgeSpike
 /-!
 # Loop witness through the capture split (IR1 spike, unsealed)
 
-The item-8 loop, now with its exit branch, so the source is a safe program: `Memory` runs it
-from `Initial` to a `returned` observation (`run_b0` … `run_returns`).
+**Invalid input.** `checkDefinitelyBound (loopMem oc) = false`
+(`LoopCarried.loopMem_invalid`): `B_exit` consumes `x`, which is unbound on
+`B0 → B1 → B_exit`. The valid variant, which also shows the obstruction and its fix by
+carried header parameters, is `Concrete.Memory.SSARenamingLoopCarried`. This file is kept
+for the stuck register jump (`loop_split_stuck`). The displaced-alias extension (`ext = true`)
+is **rejected**: `c_x` is defined only in the capture block but used in `B_exit`, which breaks
+dominance, and the join still mismatches.
+
+The item-8 loop with its exit branch runs in `Memory` from `Initial` to a `returned`
+observation (`run_b0` … `run_returns`), even though the checker rejects it.
 
 ```
 B0:            begin x; begin w; w = makeTok(); begin t; t = yes()

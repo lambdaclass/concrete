@@ -3576,17 +3576,18 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
 `pending` (in slot order), each root is re-pointed to its register: a `Copy` root keeps its
 `Memory` value (`StateRel.repoint_copy`), and a moved linear root is re-written with the
 value its ghost move took out (`virtual_param_from_pending`). -/
-theorem attach_jump {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat} :
+theorem attach_jump {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {tail : Pending language.operands.Ty language.operands.Val} :
     ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {s qn' : MemoryRegisters language profile},
-      StateRel mem rv base rho (jumpPend js) s qn' →
+      StateRel mem rv base rho (jumpPend js ++ tail) s qn' →
       (∀ j ∈ js, mem.classAt s.frame j.x = some .virtual ∧ mem.rootType s.frame j.x = some j.ty ∧
         j.x ∈ s.live ∧
         (language.operands.isCopy j.ty = true → AList.lookup s.virtualValues j.x = some j.v) ∧
         (language.operands.isCopy j.ty = false → j.x ∉ s.initialized)) →
       (jumpXs js).Nodup →
-      StateRel mem rv base (rhoJump rho js) [] (attachState s js) qn'
+      StateRel mem rv base (rhoJump rho js) tail (attachState s js) qn'
   | [], rho, s, qn', hRel, _, _ => hRel
   | j :: rest, rho, s, qn', hRel, hX, hNd => by
     simp only [jumpXs, List.nodup_cons] at hNd
@@ -3596,11 +3597,11 @@ theorem attach_jump {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     simp only [rhoJump, attachState]
     by_cases hc : language.operands.isCopy j.ty = true
     · rw [ite_eq_left hc]
-      have hRel1 := StateRel.repoint_copy (rest := jumpPend rest) hRel hTy hc (hCopyV hc)
+      have hRel1 := StateRel.repoint_copy (rest := jumpPend rest ++ tail) hRel hTy hc (hCopyV hc)
       exact attach_jump rest hRel1 (fun j' hj' => hX j' (List.mem_cons_of_mem _ hj')) hNd.2
     · have hc' : language.operands.isCopy j.ty = false := by simpa using hc
       rw [ite_eq_right hc]
-      have hRel1 := (virtual_param_from_pending (rest := jumpPend rest) hRel hCls hTy hLive
+      have hRel1 := (virtual_param_from_pending (rest := jumpPend rest ++ tail) hRel hCls hTy hLive
         (fun h => absurd h (hLinI hc')) 0).2
       refine attach_jump rest (s := attachOne s j.x j.v) hRel1 (fun j' hj' => ?_) hNd.2
       obtain ⟨h1, h2, h3, h4, h5⟩ := hX j' (List.mem_cons_of_mem _ hj')
@@ -3679,6 +3680,50 @@ theorem jump_params_fresh {mem : Memory lang profile}
     exact hPC j hj jz hjz hId
 
 
+/-- **Transport back from the ghost end state.** Erasing the moved linear roots and
+re-attaching them with their own values gives back the original `Memory` state, up to the
+`initialized` order and the `virtualValues` table, which `StateRel` reads only pointwise. -/
+theorem ghost_attach_back {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    {rho : Rho language.operands.Ty lang.literal}
+    {pend : Pending language.operands.Ty language.operands.Val}
+    {n qn' : MemoryRegisters language profile}
+    (hRelA : StateRel mem rv base rho pend (attachState (ghostState n js) js) qn')
+    (hNodupN : n.initialized.Nodup) (hXNodup : (jumpXs js).Nodup)
+    (hXI : ∀ j ∈ js, j.x ∈ n.initialized)
+    (hVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v) :
+    StateRel mem rv base rho pend n qn' := by
+  have hGInit := ghostState_init js n hNodupN
+  have hShape : attachState (ghostState n js) js = { n with
+      initialized := (attachState (ghostState n js) js).initialized,
+      virtualValues := (attachState (ghostState n js) js).virtualValues } :=
+    (attachState_shape js _).trans (by rw [ghostState_shape js n])
+  have hBack : ∀ t : MemoryRegisters language profile,
+      t = { n with initialized := t.initialized, virtualValues := t.virtualValues } →
+      { t with initialized := n.initialized, virtualValues := n.virtualValues } = n := by
+    intro t ht; rw [ht]
+  have hRelN := hRelA.mem_congr n.initialized n.virtualValues
+    (fun p => by
+      rw [attachState_init js _ p, hGInit p]
+      constructor
+      · intro hp
+        by_cases h : ∃ j ∈ js, language.operands.isCopy j.ty = false ∧ p = j.x
+        · exact Or.inr h
+        · exact Or.inl ⟨hp, fun j hj hc hEq => h ⟨j, hj, hc, hEq⟩⟩
+      · rintro (⟨hp, -⟩ | ⟨j, hj, -, rfl⟩)
+        · exact hp
+        · exact hXI j hj)
+    hNodupN
+    (fun p => by
+      by_cases h : ∃ j ∈ js, language.operands.isCopy j.ty = false ∧ p = j.x
+      · obtain ⟨j, hj, hc, rfl⟩ := h
+        rw [attachState_vv_at js _ j hXNodup hj hc, hVals j hj]
+      · have h' : ∀ j ∈ js, language.operands.isCopy j.ty = false → p ≠ j.x :=
+          fun j hj hc hEq => h ⟨j, hj, hc, hEq⟩
+        rw [attachState_vv_ne js _ p h', ghostState_vv js n p h'])
+  rw [hBack _ hShape] at hRelN
+  exact hRelN
+
 /-- **Edge step 3 (the register jump) simulates a `Memory` stutter.** At the register jump
 of the split block (after the `Memory` edge `Transfer` of step 2, so `Memory` is already at
 the target), each virtual parameter root `x` is aliased to its capture register `c`. If the
@@ -3745,7 +3790,7 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
       exact jump_params_fresh js hRel.initNodupMem hRho hPC hPFresh j hj z sr hZ)
     (fun _ _ _ h => nomatch h)
     (by rw [jumpPend_ids]; exact hPNodup) hWP
-  rw [List.nil_append] at hRelW
+  rw [List.nil_append, ← List.append_nil (jumpPend js)] at hRelW
   -- attach every root to its parameter register
   have hRelA := attach_jump js hRelW (fun j hj => by
       obtain ⟨hCls, hTy, hLive, hInit⟩ := hX j hj
@@ -3756,34 +3801,8 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
       · exact ((hGInit j.x).mp hIn).2 j hj hc rfl)
     hXNodup
   -- transport the ghost end state back to `n`
-  have hShape : attachState (ghostState n js) js = { n with
-      initialized := (attachState (ghostState n js) js).initialized,
-      virtualValues := (attachState (ghostState n js) js).virtualValues } :=
-    (attachState_shape js _).trans (by rw [ghostState_shape js n])
-  have hBack : ∀ t : MemoryRegisters language profile,
-      t = { n with initialized := t.initialized, virtualValues := t.virtualValues } →
-      { t with initialized := n.initialized, virtualValues := n.virtualValues } = n := by
-    intro t ht; rw [ht]
-  have hRelN := hRelA.mem_congr n.initialized n.virtualValues
-    (fun p => by
-      rw [attachState_init js _ p, hGInit p]
-      constructor
-      · intro hp
-        by_cases h : ∃ j ∈ js, language.operands.isCopy j.ty = false ∧ p = j.x
-        · exact Or.inr h
-        · exact Or.inl ⟨hp, fun j hj hc hEq => h ⟨j, hj, hc, hEq⟩⟩
-      · rintro (⟨hp, -⟩ | ⟨j, hj, -, rfl⟩)
-        · exact hp
-        · exact (hX j hj).2.2.2)
-    hRel.initNodupMem
-    (fun p => by
-      by_cases h : ∃ j ∈ js, language.operands.isCopy j.ty = false ∧ p = j.x
-      · obtain ⟨j, hj, hc, rfl⟩ := h
-        rw [attachState_vv_at js _ j hXNodup hj hc, hVals j hj]
-      · have h' : ∀ j ∈ js, language.operands.isCopy j.ty = false → p ≠ j.x :=
-          fun j hj hc hEq => h ⟨j, hj, hc, hEq⟩
-        rw [attachState_vv_ne js _ p h', ghostState_vv js n p h'])
-  rw [hBack _ hShape] at hRelN
+  have hRelN := ghost_attach_back js hRelA hRel.initNodupMem hXNodup
+    (fun j hj => (hX j hj).2.2.2) hVals
   refine ⟨_, hRelN, fun j hj => rhoJump_at js _ j hXNodup hj, fun z hzC hzI hzX => ?_⟩
   have hNe : ∀ j ∈ js, language.operands.isCopy j.ty = false → z ≠ j.x :=
     fun j hj _ hEq => hzX (hEq ▸ mem_jumpXs hj)
