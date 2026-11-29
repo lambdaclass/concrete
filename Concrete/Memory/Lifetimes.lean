@@ -640,21 +640,29 @@ theorem lowerGraph_formation {mir : MIR lowering profile} {memory : Interfaces.M
         exact ⟨placed, hm, certificate⟩
 
 /-- The execution facts and the promotion certificate of the physically placed graph. -/
-structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop
-    extends GraphFormation (language := language) mir memory where
-  promotionWF : memory.PromotionWF (language := language)
-
-theorem GraphHandoff.handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
-    (h : GraphHandoff (language := language) mir memory) : memory.HandoffWF (language := language) :=
-  ⟨h.viewWF, h.promotionWF⟩
+structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory lowering profile) : Prop where
+  project : memory.project = mir.project
+  entry : memory.entry = mir.entry
+  signatures : memory.signatures = mir.signatures
+  declarations : memory.declarations = mir.declarations
+  mutability : memory.mutableLocals = mir.mutableLocals
+  origins : PreservesOrigins mir.origins memory.origins
+  layouts : LayoutsMatch language.layout memory
+  promotion : PromotionSound (language := language) mir memory
+  retainedRoots : RetainsTypedRoots mir memory
+  handoff : memory.HandoffWF (language := language)
+  placement : ∃ prepared, prepareGraph (language := language) mir = .ok prepared ∧
+    ∀ fn locals graph, (fn, locals, graph) ∈ prepared.functions →
+      ∃ placed, (fn, locals, placed) ∈ memory.functions ∧ PlacedGraph locals graph placed
 
 theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
     (source : mir.logicalView.ViewWF (language := language))
     (promotion : mir.promotionView.PromotionWF (language := language)) : GraphHandoff (language := language) mir memory :=
-  ⟨lowerGraph_formation ok source, lowerGraph_instructionsFormed ok promotion.1,
-    lowerGraph_virtualParamsWF ok promotion.2.1, lowerGraph_definitelyBound ok promotion.2.2.1,
-    lowerGraph_promotionPlacesWF ok promotion.2.2.2⟩
+  let formed := lowerGraph_formation ok source
+  { formed with handoff := ⟨formed.viewWF, lowerGraph_instructionsFormed ok promotion.1,
+      lowerGraph_virtualParamsWF ok promotion.2.1, lowerGraph_definitelyBound ok promotion.2.2.1,
+      lowerGraph_promotionPlacesWF ok promotion.2.2.2⟩ }
 
 section UnambiguousPlacement
 
