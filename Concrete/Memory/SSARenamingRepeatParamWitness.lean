@@ -93,7 +93,6 @@ theorem rCompat : FrameCompat (language := r2Language) rMem rSSA witnessFn rBase
     | 0 | 2 => cases hp
     | 1 => decide
     | n + 3 => cases hp
-  virtNoLayout := eCompat.virtNoLayout
 
 def rHeap3 : Mem.Memory :=
   ⟨[(⟨0⟩, { Mem.candidate ⟨0⟩ 16 1 1 with bytes := [.init 7 none] })], 1⟩

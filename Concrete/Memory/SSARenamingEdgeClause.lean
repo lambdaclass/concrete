@@ -360,7 +360,6 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   -- the capture registers
   capFresh : ∀ c ∈ edgeCaps slots0 ks0, ∀ x sr, rho1 x = some sr →
     match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True
-  capNodup : ((edgeCaps slots0 ks0).map fun c => c.2.id).Nodup
   -- the carried roots
   carriedIncoming : ∀ k ∈ ks0, ∃ g, mem.graphAt fn = some g ∧
     (k.x, k.ty) ∈ (letI := language.typeDecidableEq; g.incomingBindings language.operands.isCopy T)
@@ -373,7 +372,6 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   carriedLitCopy : ∀ k ∈ ks0, ∀ lit, k.cur = .literal lit → language.operands.isCopy k.ty = true
   -- the header registers
   xNodup : ((edgeJumps slots0 ps ks0).map (·.x)).Nodup
-  pNodup : ((edgeJumps slots0 ps ks0).map fun j => j.p.id).Nodup
   pc : ∀ j ∈ edgeJumps slots0 ps ks0, ∀ j' ∈ edgeJumps slots0 ps ks0, j'.c.id ≠ j.p.id
   -- non-interference and agreement
   nonInterfering : RootsNonInterfering rhoEnd ((edgeJumps slots0 ps ks0).map (·.x))
@@ -384,6 +382,45 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
     language.operands.isCopy e.1 = false → entry z = some e
   /-- Outside the re-pointed roots `entry` maps only what `rho1` maps; it may prune Copy roots. -/
   agree : ∀ z e, z ∉ (edgeJumps slots0 ps ks0).map (·.x) → entry z = some e → rho1 z = some e
+
+/-- **The capture registers are distinct**: they are `C`'s parameters, distinct registers of the
+formed lowered program (`SpikeSSA.regView_params_nodup`). -/
+theorem EdgeRenaming.capNodup {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed) (s : MemoryRegisters language profile) (hs : s.frame = fn) :
+    ((edgeCaps slots0 ks0).map fun c => c.2.id).Nodup := by
+  have hN := ssa.regView_params_nodup hFm _ _ (h.blockC s hs)
+  rw [h.paramsC, List.map_map] at hN
+  have hN' : (((edgeCaps slots0 ks0).map fun c => c.2.id).map fun n => (⟨base + n⟩ : PlaceId)).Nodup := by
+    rw [List.map_map]; exact hN
+  exact List.Pairwise.of_map _ (fun a b h hab => h (by rw [hab])) hN'
+
+/-- **The header registers are distinct**: they are `T`'s parameters (`SpikeSSA.regView_params_nodup`). -/
+theorem EdgeRenaming.pNodup {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed) (s : MemoryRegisters language profile) (hs : s.frame = fn) :
+    ((edgeJumps slots0 ps ks0).map fun j => j.p.id).Nodup := by
+  have hN := ssa.regView_params_nodup hFm _ _ (h.blockT s hs)
+  rw [h.paramsT, List.map_map] at hN
+  have hN' : (((edgeJumps slots0 ps ks0).map fun j => j.p.id).map fun n => (⟨base + n⟩ : PlaceId)).Nodup := by
+    rw [List.map_map]; exact hN
+  exact List.Pairwise.of_map _ (fun a b h hab => h (by rw [hab])) hN'
 
 /-! ## The clause gives the simulation of the edge -/
 
@@ -491,7 +528,7 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
   obtain ⟨qS', qL', qC', hEnter, hLoads, hCap, caps, hRegs, hR1⟩ :=
     capture_carried_split hForm (.jumpEdge q.frame S C) _ jsC hCompat hR0 hWF hWF' h.loadsWF h.argsRename
       hArgsReady (by rw [hCaps]; exact hCompat.blockParamsTyped hForm (s := { q with block := C }) rfl (h.blockC q rfl) h.paramsC) (by rw [hCaps]; exact h.capFresh)
-      (by rw [hCaps]; exact h.capNodup) h.blockS h.paramsS h.blockC (by rw [hCaps]; exact h.paramsC) hTys
+      (by rw [hCaps]; exact h.capNodup hForm q rfl) h.blockS h.paramsS h.blockC (by rw [hCaps]; exact h.paramsC) hTys
       (by rw [readArgs_eq_readOperands]; exact hRead)
       (fun j hj => by
         obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact h.carriedRho k.shape (hMemK k hk))
@@ -581,7 +618,7 @@ theorem EdgeRenaming.jump_half {mem : Memory lang profile} {ssa : SpikeSSA lang 
       (fun j hj => EdgeSlot.jumps_mem slots ps j hj)
       (by rw [hXs]; exact h.xNodup)
       (fun j hj => hCompat.blockParamsTyped hForm (s := { q with block := T }) rfl (h.blockT q rfl) h.paramsT j.shape (hMemJ j hj))
-      (by rw [hPs]; exact h.pNodup)
+      (by rw [hPs]; exact h.pNodup hForm q rfl)
       (fun j hj j' hj' => h.pc j.shape (hMemJ j hj) j'.shape (hMemJ j' hj'))
       (pfresh_of_static slots js ks hStatic hSub hSlotsJs)
       h.blockT

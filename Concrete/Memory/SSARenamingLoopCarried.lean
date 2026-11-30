@@ -1007,10 +1007,6 @@ theorem carCompat : FrameCompat (language := carLanguage) carMem carSSA witnessF
   matClass := fun p hp => absurd hp (carMem_not_mat p)
   matLayout := fun p hp => absurd hp (carMem_not_mat p)
   matMutable := fun p hp => absurd hp (carMem_not_mat p)
-  virtNoLayout := fun p _ => by
-    unfold Memory.layoutAt carMem
-    simp only [AList.lookup]
-    rfl
 
 theorem carHeader : HeaderAgree (language := carLanguage) carMem carSSA := ⟨rfl, rfl, rfl, rfl⟩
 
@@ -1088,7 +1084,6 @@ theorem car_back_clause :
     · cases hx
     · rcases rho11_cases x sr hx with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
         rcases hc with rfl | rfl | rfl <;> decide
-  capNodup := by decide
   carriedIncoming := by
     intro k hk
     obtain rfl := List.mem_singleton.mp hk
@@ -1111,7 +1106,6 @@ theorem car_back_clause :
     obtain rfl := List.mem_singleton.mp hk
     cases hl
   xNodup := by decide
-  pNodup := by decide
   pc := by
     intro j hj j' hj'
     simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil, List.map,
@@ -1254,14 +1248,12 @@ theorem car_branch_yes_clause :
   paramsT := by with_unfolding_all rfl
   psLen := by decide
   capFresh := fun c hc => by simp [edgeCaps, EdgeSlot.allCaps] at hc
-  capNodup := by decide
   carriedIncoming := fun k hk => nomatch hk
   carriedVirtual := fun k hk => nomatch hk
   carriedNotParam := fun k hk => nomatch hk
   carriedRho := fun k hk => nomatch hk
   carriedLitCopy := fun k hk => nomatch hk
   xNodup := by decide
-  pNodup := by decide
   pc := fun j hj => by simp [edgeJumps, EdgeSlot.jumps] at hj
   nonInterfering := fun z sr _ _ => by
     obtain ⟨t, r⟩ := sr

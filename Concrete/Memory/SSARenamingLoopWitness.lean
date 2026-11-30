@@ -372,6 +372,7 @@ theorem loopFormed (ext : Bool) : SpikeSSA.Formed (language := loopLanguage) (lo
     have hl : l = _ := List.mem_singleton.mp hl
     subst hl
     intro _ h; nomatch h
+  fnNodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
 
 abbrev loopRV (ext : Bool) : SpikeRegView witnessLowering witnessProfile := (loopSSA o ext).regView (language := loopLanguage)
 
@@ -396,10 +397,6 @@ theorem loopCompat' (ext : Bool) :
   matClass := fun p hp => absurd hp (loopMem_not_mat o p)
   matLayout := fun p hp => absurd hp (loopMem_not_mat o p)
   matMutable := fun p hp => absurd hp (loopMem_not_mat o p)
-  virtNoLayout := fun p _ => by
-    unfold Memory.layoutAt loopMem
-    simp only [AList.lookup]
-    rfl
 
 /-- The frame compatibility at the computed base, which is `0`. -/
 theorem loopCompat (ext : Bool) :

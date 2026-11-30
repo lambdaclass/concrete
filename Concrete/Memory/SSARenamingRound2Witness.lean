@@ -31,6 +31,10 @@ open ConcreteSpec.StageInterface
    `DefNonInterfering` must be checked at block parameters. The model elides the loop exit,
    so its source is not a safe program; under a safe source `x` is consumed before the
    back-edge. -/
+-- The origin of the Round-2 witnesses' lowered ops: any origin (the witnesses are
+-- origin-generic, as `nSSA` and `loopSSA` are).
+variable (o : Origin)
+
 section Round2Witnesses
 
 def r2MixMem : Memory witnessLowering witnessProfile where
@@ -46,8 +50,6 @@ def r2MixMem : Memory witnessLowering witnessProfile where
   mutableLocals := [(witnessFn, [])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-/-- The origin of the Round-2 witnesses' lowered ops. -/
-def r2Origin : Origin := ⟨⟨0⟩, ⟨⟨0⟩, 0, 2, 1, 1⟩, ⟨.function witnessFn, ⟨[]⟩⟩⟩
 
 /-- The arguments of the mixed op: `u`'s register (`⟨6⟩`), the two loaded registers (`⟨7⟩`,
 `⟨8⟩`) and a literal. -/
@@ -63,7 +65,7 @@ def r2MixLoads : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witne
 /-- The lowered program. Its materialized locals are `m1 = ⟨2⟩` and `m2 = ⟨3⟩`, so the computed
 register base is `4` and register `v` lives at root `4 + v`: `u` is `⟨6⟩` (root 10, `B`'s
 parameter, written by the entry block `⟨1⟩`), the loads define `⟨7⟩`, `⟨8⟩` (roots 11, 12), and
-the op at `r2Origin` defines `x`'s register `⟨9⟩` (root 13). -/
+the op at `o` defines `x`'s register `⟨9⟩` (root 13). -/
 def r2MixSSA : SpikeSSA witnessLowering witnessProfile where
   project := witnessProject
   entry := witnessFn
@@ -71,28 +73,28 @@ def r2MixSSA : SpikeSSA witnessLowering witnessProfile where
   functions := [(witnessFn, [(⟨2⟩, witnessU8Ty), (⟨3⟩, witnessLinTy)],
     ⟨⟨1⟩, #[
       ⟨⟨0⟩, [⟨witnessU8Ty, ⟨6⟩⟩],
-        r2MixLoads ++ [.located r2Origin (.op (ty := witnessLinTy) (.reg ⟨9⟩)
+        r2MixLoads ++ [.located o (.op (ty := witnessLinTy) (.reg ⟨9⟩)
           (opcode := .named ⟨"mixToToken"⟩) () r2MixSArgs)],
         .ret (some ⟨witnessU8Ty, .literal ⟨[0]⟩⟩), []⟩,
       ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, [⟨witnessU8Ty, .literal ⟨[10]⟩⟩]⟩, []⟩]⟩)]
   layouts := [(witnessFn, [(⟨2⟩, ⟨0, 1, .nil⟩), (⟨3⟩, ⟨0, 1, .nil⟩)])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-theorem r2MixFormed : SpikeSSA.Formed (language := r2Language) r2MixSSA :=
-  SpikeSSA.Formed.of_decide (language := r2Language) r2MixSSA (by decide)
+theorem r2MixFormed : SpikeSSA.Formed (language := r2Language) (r2MixSSA o) :=
+  SpikeSSA.Formed.of_decide (language := r2Language) (r2MixSSA o) rfl
 
-abbrev r2MixRV : SpikeRegView witnessLowering witnessProfile := r2MixSSA.regView (language := r2Language)
+abbrev r2MixRV : SpikeRegView witnessLowering witnessProfile := (r2MixSSA o).regView (language := r2Language)
 
 /-- The computed register base. -/
-abbrev r2MixBase : Nat := r2MixSSA.baseOf witnessFn
+abbrev r2MixBase : Nat := (r2MixSSA o).baseOf witnessFn
 
-theorem r2MixBase_eq : r2MixBase = 4 := rfl
+theorem r2MixBase_eq : (r2MixBase o) = 4 := rfl
 
 /-- The header agreement of the mixed-read witness. -/
-theorem r2MixHeader : HeaderAgree (language := r2Language) r2MixMem r2MixSSA := ⟨rfl, rfl, rfl, rfl⟩
+theorem r2MixHeader : HeaderAgree (language := r2Language) r2MixMem (r2MixSSA o) := ⟨rfl, rfl, rfl, rfl⟩
 
 theorem r2MixCompat :
-    FrameCompat (language := r2Language) r2MixMem r2MixSSA witnessFn r2MixBase where
+    FrameCompat (language := r2Language) r2MixMem (r2MixSSA o) witnessFn (r2MixBase o) where
   baseEq := rfl
   matClass := fun p hp => by
     unfold Memory.classAt r2MixMem at hp
@@ -125,15 +127,6 @@ theorem r2MixCompat :
     match n with
     | 0 | 1 => cases hp
     | 2 | 3 => with_unfolding_all rfl
-    | n + 4 => cases hp
-  virtNoLayout := fun p hp => by
-    unfold Memory.classAt r2MixMem at hp
-    unfold Memory.layoutAt r2MixMem
-    simp only [AList.lookup] at hp ⊢
-    cases p with | mk n =>
-    match n with
-    | 0 | 1 => rfl
-    | 2 | 3 => cases hp
     | n + 4 => cases hp
 
 /-- **Concrete Positive Witness #1 (Items 1 & 2b)**:
@@ -179,17 +172,17 @@ theorem concrete_op_with_loads_immutable_linear_dest :
     ((AList.lookup r2MixMem.mutableLocals witnessFn).getD []).contains ⟨0⟩ = false ∧
     ⟨0⟩ ∉ q0.initialized ∧
     ∃ qLoaded' q'' q1,
-      ExecSyntheticLoads (language := r2Language) r2MixRV r2MixBase loads q0' qLoaded' ∧
-      r2MixRV.opStep (language := r2Language) qLoaded' q''
-        (.located r2Origin (.op (BIR.register r2MixBase v3)
-          (opcode := .named ⟨"mixToToken"⟩) () (decodeArgs r2MixBase sArgs) [] [])) false ∧
+      ExecSyntheticLoads (language := r2Language) (r2MixRV o) (r2MixBase o) loads q0' qLoaded' ∧
+      (r2MixRV o).opStep (language := r2Language) qLoaded' q''
+        (.located o (.op (BIR.register (r2MixBase o) v3)
+          (opcode := .named ⟨"mixToToken"⟩) () (decodeArgs (r2MixBase o) sArgs) [] [])) false ∧
       r2MixMem.InstructionStepWith (language := r2Language) q0 q1 false false
         (.op (ty := witnessLinTy) ⟨⟨⟨0⟩, []⟩, .virtual⟩ (opcode := .named ⟨"mixToToken"⟩) () mArgs [] []) false ∧
-      R (language := r2Language) r2MixMem r2MixRV r2MixBase
+      R (language := r2Language) r2MixMem (r2MixRV o) (r2MixBase o)
         (updateRho rho0 ⟨0⟩ (some ⟨witnessLinTy, .value v3⟩))
         [] [] q1 q'' ∧
-      R (language := r2Language) r2MixMem r2MixRV r2MixBase rho0 [] [] q0 q0' ∧
-      LoadsWellFormed (language := r2Language) r2MixMem r2MixRV witnessFn r2MixBase rho0 loads [] ∧
+      R (language := r2Language) r2MixMem (r2MixRV o) (r2MixBase o) rho0 [] [] q0 q0' ∧
+      LoadsWellFormed (language := r2Language) r2MixMem (r2MixRV o) witnessFn (r2MixBase o) rho0 loads [] ∧
       ArgsRename (language := r2Language) (lang := witnessLowering)
         (.instOperand witnessFn ⟨0⟩ 0) 0 rho0 mArgs loads sArgs rho0 ∧
       MixedArgsReady (language := r2Language) r2MixMem q0 mArgs ∧
@@ -249,7 +242,7 @@ theorem concrete_op_with_loads_immutable_linear_dest :
   let loads : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering)) :=
     [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩),
      .synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)]
-  have hR0 : R (language := r2Language) r2MixMem r2MixRV r2MixBase rho0 [] [] q0 q0' :=
+  have hR0 : R (language := r2Language) r2MixMem (r2MixRV o) (r2MixBase o) rho0 [] [] q0 q0' :=
     R.of_checkpoint {
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -261,15 +254,15 @@ theorem concrete_op_with_loads_immutable_linear_dest :
       regLiveValid := fun p hp => by
         simp only [q0', List.mem_cons, List.not_mem_nil, or_false] at hp
         rcases hp with rfl | rfl | rfl
-        · exact Or.inr ⟨by decide, rfl⟩
-        · exact Or.inl ⟨rfl, by decide⟩
-        · exact Or.inl ⟨rfl, by decide⟩
+        · exact Or.inr ⟨of_decide_eq_true rfl, rfl⟩
+        · exact Or.inl ⟨rfl, of_decide_eq_true rfl⟩
+        · exact Or.inl ⟨rfl, of_decide_eq_true rfl⟩
       virtAgree := fun x xTy hx hTy hxInit hTrk => by
         simp only [q0, List.mem_cons, List.not_mem_nil, or_false] at hxInit
         rcases hxInit with rfl | rfl | rfl
         · have hEq : witnessU8Ty = xTy := Option.some.inj hTy
           subst hEq
-          exact ⟨.value v0, rfl, rfl, by decide, by decide, rfl⟩
+          exact ⟨.value v0, rfl, rfl, of_decide_eq_true rfl, of_decide_eq_true rfl, rfl⟩
         · cases hx
         · cases hx
       pendingAgree := fun _ h => nomatch h
@@ -279,46 +272,46 @@ theorem concrete_op_with_loads_immutable_linear_dest :
         simp only [q0', List.mem_cons, List.not_mem_nil, or_false] at hwInit
         rcases hwInit with hEq | hEq | hEq
         · have hw0 : w = 6 := by
-            have := PlaceId.mk.inj hEq; rw [r2MixBase_eq] at this; omega
+            have := PlaceId.mk.inj hEq; rw [(r2MixBase_eq o)] at this; omega
           subst hw0
           have hEqTy : witnessU8Ty = wTy := Option.some.inj hwTy
           subst hEqTy; cases hwLin
-        · have := PlaceId.mk.inj hEq; rw [r2MixBase_eq] at this; omega
-        · have := PlaceId.mk.inj hEq; rw [r2MixBase_eq] at this; omega
+        · have := PlaceId.mk.inj hEq; rw [(r2MixBase_eq o)] at this; omega
+        · have := PlaceId.mk.inj hEq; rw [(r2MixBase_eq o)] at this; omega
       linearRhoUnique := fun x _ xTy _ _ _ _ _ hTy _ hLin _ _ _ hRho _ _ => by
         by_cases h1 : x = ⟨1⟩
         · subst h1
           have hEqTy : witnessU8Ty = xTy := Option.some.inj hTy
           subst hEqTy; cases hLin
         · simp [rho0, h1] at hRho }
-  have hStepLoad1 : r2MixRV.opStep (language := r2Language) q0' q1'
+  have hStepLoad1 : (r2MixRV o).opStep (language := r2Language) q0' q1'
       (.synthetic (.instOperand witnessFn ⟨0⟩ 0 1)
-        (.load .copy (BIR.register r2MixBase v1) ⟨⟨⟨2⟩, []⟩, .materialized⟩)) false := by
+        (.load .copy (BIR.register (r2MixBase o) v1) ⟨⟨⟨2⟩, []⟩, .materialized⟩)) false := by
     refine ⟨.scalar (.int .u8 20), q0', { q1' with instruction := 0 }, ?_, ?_, rfl⟩
     · with_unfolding_all rfl
     · refine .cons (started := { q0' with live := [⟨11⟩, ⟨10⟩, ⟨2⟩, ⟨3⟩] })
-        ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
-        ⟨⟨by with_unfolding_all decide, fun _ => rfl⟩, (fun h => by cases h),
+        ⟨of_decide_eq_true (by with_unfolding_all rfl), Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
+        ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun _ => rfl⟩, (fun h => by cases h),
           by with_unfolding_all rfl, ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
         (.nil _)
-  have hStepLoad2 : r2MixRV.opStep (language := r2Language) q1' qLoaded'
+  have hStepLoad2 : (r2MixRV o).opStep (language := r2Language) q1' qLoaded'
       (.synthetic (.instOperand witnessFn ⟨0⟩ 0 3)
-        (.load .move (BIR.register r2MixBase v2) ⟨⟨⟨3⟩, []⟩, .materialized⟩)) false := by
+        (.load .move (BIR.register (r2MixBase o) v2) ⟨⟨⟨3⟩, []⟩, .materialized⟩)) false := by
     let afterR : MemoryRegisters r2Language witnessProfile :=
       { q1' with initialized := [⟨11⟩, ⟨10⟩, ⟨2⟩], zeroValues := [(⟨2⟩, .scalar (.int .u8 20))] }
     refine ⟨.other witnessLinDecl, afterR, { qLoaded' with instruction := 1 }, ?_, ?_, rfl⟩
     · with_unfolding_all rfl
     · refine .cons (started := { afterR with live := [⟨12⟩, ⟨11⟩, ⟨10⟩, ⟨2⟩, ⟨3⟩] })
-        ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
-        ⟨⟨by with_unfolding_all decide, fun h => by with_unfolding_all cases h⟩,
+        ⟨of_decide_eq_true (by with_unfolding_all rfl), Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
+        ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun h => by with_unfolding_all cases h⟩,
           (fun h => by cases h), by with_unfolding_all rfl,
           ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
         (.nil _)
-  have hExecLoads : ExecSyntheticLoads (language := r2Language) r2MixRV r2MixBase loads q0' qLoaded' :=
+  have hExecLoads : ExecSyntheticLoads (language := r2Language) (r2MixRV o) (r2MixBase o) loads q0' qLoaded' :=
     .load hStepLoad1 (.load hStepLoad2 .nil)
-  have hOpStep : r2MixRV.opStep (language := r2Language) qLoaded' q''
-      (.located r2Origin (.op (BIR.register r2MixBase v3)
-        (opcode := .named ⟨"mixToToken"⟩) () (decodeArgs r2MixBase sArgs) [] [])) false := by
+  have hOpStep : (r2MixRV o).opStep (language := r2Language) qLoaded' q''
+      (.located o (.op (BIR.register (r2MixBase o) v3)
+        (opcode := .named ⟨"mixToToken"⟩) () (decodeArgs (r2MixBase o) sArgs) [] [])) false := by
     refine ⟨[.scalar (.int .u8 10), .scalar (.int .u8 20), .scalar (.int .u8 30), .other witnessLinDecl],
       qAfterReads', [], .other witnessLinDecl, [],
       Memory.operationStore qAfterReads' false, qStored',
@@ -330,8 +323,8 @@ theorem concrete_op_with_loads_immutable_linear_dest :
           qAfterReads' := by with_unfolding_all rfl
       rw [hApp]
       refine .cons (started := { qAfterReads' with live := [⟨13⟩, ⟨12⟩, ⟨11⟩, ⟨10⟩, ⟨2⟩, ⟨3⟩] })
-        ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
-        ⟨⟨by with_unfolding_all decide, fun h => by with_unfolding_all cases h⟩,
+        ⟨of_decide_eq_true (by with_unfolding_all rfl), Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
+        ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun h => by with_unfolding_all cases h⟩,
           (fun h => by cases h), by with_unfolding_all rfl,
           ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
         (.nil _)
@@ -366,8 +359,8 @@ theorem concrete_op_with_loads_immutable_linear_dest :
         obtain rfl := Option.some.inj hz.symm; decide
       · simp [rho0, h1] at hz
     exact .cons hR1 (.cons hR2 (.cons hR3 (.cons hR4 .nil)))
-  have hLoadsWF : LoadsWellFormed (language := r2Language) r2MixMem r2MixRV witnessFn r2MixBase rho0 loads [] := by
-    refine ⟨rfl, rfl, rfl, ?_, by decide, rfl, rfl, rfl, ?_, by decide, trivial⟩
+  have hLoadsWF : LoadsWellFormed (language := r2Language) r2MixMem (r2MixRV o) witnessFn (r2MixBase o) rho0 loads [] := by
+    refine ⟨rfl, rfl, rfl, ?_, of_decide_eq_true rfl, rfl, rfl, rfl, ?_, of_decide_eq_true rfl, trivial⟩
     · intro z sr hz
       by_cases h1 : z = ⟨1⟩
       · subst h1; simp only [rho0, ↓reduceIte] at hz; obtain rfl := Option.some.inj hz.symm; decide
@@ -377,7 +370,7 @@ theorem concrete_op_with_loads_immutable_linear_dest :
       · subst h1; simp only [rho0, ↓reduceIte] at hz; obtain rfl := Option.some.inj hz.symm; decide
       · simp [rho0, h1] at hz
   have hArgsReady : MixedArgsReady (language := r2Language) r2MixMem q0 mArgs := by
-    refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ qA h1 => ?_⟩
+    refine ⟨⟨rfl, rfl, of_decide_eq_true rfl, of_decide_eq_true rfl, rfl⟩, fun _ qA h1 => ?_⟩
     have hF1 : qA.frame = witnessFn := (readValue_frame_effects_inst h1).1
     refine ⟨by change r2MixMem.classAt qA.frame ⟨2⟩ = some .materialized; rw [hF1]; rfl, fun _ qB h2 => ?_⟩
     have hF2 : qB.frame = witnessFn := (readValue_frame_effects_inst h2).1.trans hF1
@@ -399,17 +392,17 @@ theorem concrete_op_with_loads_immutable_linear_dest :
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     rw [hF]
     rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR) <;> simp [h2, h3]
-  have hWF0 : Memory.StateWF (language := r2Language) r2MixMem q0 := Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+  have hWF0 : Memory.StateWF (language := r2Language) r2MixMem q0 := Memory.StateWF.of_unaddressed (language := r2Language) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (of_decide_eq_true rfl)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
-  have hWF0' : Memory.StateWF (language := r2Language) r2MixRV.metaView q0' := Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+  have hWF0' : Memory.StateWF (language := r2Language) (r2MixRV o).metaView q0' := Memory.StateWF.of_unaddressed (language := r2Language) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (of_decide_eq_true rfl)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   obtain ⟨q1, hMemStep, hR1, _⟩ :=
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
-      (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded 
-      r2MixCompat hR0 hWF0 hWF0' hLoadsWF hArgsRen hArgsReady
-      (fun _ h => nomatch h) rfl rfl (by decide)
-      (readArgs_writePerm fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
-  exact ⟨rfl, rfl, by decide, qLoaded', q'', q1, hExecLoads, hOpStep, hMemStep, hR1,
+      (addrs := []) (r2MixFormed o) (r2MixHeader o) r2Language_preservesOwnIdsBounded 
+      (r2MixCompat o) hR0 hWF0 hWF0' hLoadsWF hArgsRen hArgsReady
+      (fun _ h => nomatch h) rfl rfl (of_decide_eq_true rfl)
+      (readArgs_writePerm fun h => absurd h (of_decide_eq_true rfl)) rfl hNonInt hExecLoads hOpStep
+  exact ⟨rfl, rfl, of_decide_eq_true rfl, qLoaded', q'', q1, hExecLoads, hOpStep, hMemStep, hR1,
     hR0, hLoadsWF, hArgsRen, hArgsReady, hNonInt⟩
 
 /-- **Concrete Positive Witness #2 (Item 2a & Item 8 soundness)**:
@@ -425,7 +418,7 @@ theorem concrete_zero_linear_move_step :
       r2MixMem with
       layouts := [(witnessFn, [])]
       storage := [(witnessFn, [(⟨0⟩, .virtual), (⟨3⟩, .virtual)])] }
-    let rv : SpikeRegView witnessLowering witnessProfile := r2MixRV
+    let rv : SpikeRegView witnessLowering witnessProfile := (r2MixRV o)
     let q0 : MemoryRegisters r2Language witnessProfile :=
       ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨3⟩, .other witnessLinDecl)], [], [⟨0⟩, ⟨3⟩], [⟨3⟩], [], [], []⟩,
         Mem.Memory.empty, [], [], {}, 0, false⟩
@@ -435,7 +428,7 @@ theorem concrete_zero_linear_move_step :
     ∃ q1,
       mem.InstructionStepWith (language := r2Language) q0 q1 false false
         (.bind (ty := witnessLinTy) ⟨⟨⟨0⟩, []⟩, .virtual⟩ (.move ⟨⟨⟨3⟩, []⟩, .virtual⟩)) false ∧
-      R (language := r2Language) mem rv r2MixBase
+      R (language := r2Language) mem rv (r2MixBase o)
         (updateRho (updateRho rho0 ⟨3⟩ none) ⟨0⟩ (some ⟨witnessLinTy, .value vY⟩))
         [] [] q1 q0' := by
   let vY : SSAValue EarlyTy witnessLinTy := ⟨8⟩
@@ -451,7 +444,7 @@ theorem concrete_zero_linear_move_step :
   let q0' : MemoryRegisters r2Language witnessProfile :=
     ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨12⟩, .other witnessLinDecl)], [], [⟨12⟩], [⟨12⟩], [], [], []⟩,
       Mem.Memory.empty, [], [], {}, 0, false⟩
-  have hR0 : R (language := r2Language) mem r2MixRV r2MixBase rho0 [] [] q0 q0' :=
+  have hR0 : R (language := r2Language) mem (r2MixRV o) (r2MixBase o) rho0 [] [] q0 q0' :=
     R.of_checkpoint {
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -461,7 +454,7 @@ theorem concrete_zero_linear_move_step :
       matInitAgree := fun p hp => by
         cases p with | mk n => match n with | 0 | 3 => cases hp | 1 | 2 => cases hp | n + 4 => cases hp
       regLiveValid := fun p hp => by
-        have hEq := List.mem_singleton.mp hp; subst hEq; exact Or.inr ⟨by decide, rfl⟩
+        have hEq := List.mem_singleton.mp hp; subst hEq; exact Or.inr ⟨of_decide_eq_true rfl, rfl⟩
       virtAgree := fun x xTy hx hTy hxInit hTrk => by
         have hEq := List.mem_singleton.mp hxInit; subst hEq
         have hEqTy : witnessLinTy = xTy := Option.some.inj hTy; subst hEqTy
@@ -471,7 +464,7 @@ theorem concrete_zero_linear_move_step :
       pendingDisjointRho := fun _ h => nomatch h
       linearOwned := fun w wTy hwTy hwLin hwInit => by
         have hEq := List.mem_singleton.mp hwInit
-        have hw2 : w = 8 := by have := PlaceId.mk.inj hEq; rw [r2MixBase_eq] at this; omega
+        have hw2 : w = 8 := by have := PlaceId.mk.inj hEq; rw [(r2MixBase_eq o)] at this; omega
         subst hw2
         have hEqTy : witnessLinTy = wTy := Option.some.inj hwTy; subst hEqTy
         exact Or.inr ⟨⟨3⟩, rfl, rfl, List.mem_cons_self, rfl⟩
@@ -485,11 +478,11 @@ theorem concrete_zero_linear_move_step :
     bind_virtual_zero_simulates (language := r2Language) (lang := witnessLowering)
       (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨0⟩) (loads := []) (pending := [])
       (mem := mem) (q := q0) (q' := q0')
-      (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide) (fun _ h => nomatch h) (fun _ h => nomatch h)
+      (Memory.StateWF.of_unaddressed (language := r2Language) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (fun _ h => nomatch h) (fun _ h => nomatch h)
         (fun _ _ h => nomatch h) rfl rfl rfl .empty)
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
-      ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩
-      rfl rfl (by decide) (readValue_writePerm fun h => absurd h (by decide))
+      ⟨⟨rfl, rfl, of_decide_eq_true rfl, of_decide_eq_true rfl, rfl⟩, .other witnessLinDecl, rfl⟩
+      rfl rfl (of_decide_eq_true rfl) (readValue_writePerm fun h => absurd h (of_decide_eq_true rfl))
   exact ⟨q1, hStep, hR1⟩
 
 /-! ### Item 8: interference at a loop back-edge
@@ -544,19 +537,19 @@ private def linLoopSSA : SpikeSSA witnessLowering witnessProfile where
   signatures := [(witnessFn, ⟨[], some witnessU8Ty⟩)]
   functions := [(witnessFn, [],
     ⟨⟨0⟩, #[
-      ⟨⟨0⟩, [], [.located r2Origin (.op (ty := witnessLinTy) (.reg ⟨12⟩) (opcode := .named ⟨"makeTok"⟩) () .nil)],
+      ⟨⟨0⟩, [], [.located o (.op (ty := witnessLinTy) (.reg ⟨12⟩) (opcode := .named ⟨"makeTok"⟩) () .nil)],
         .jump ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[1]⟩⟩, ⟨witnessLinTy, .value ⟨12⟩⟩]⟩, []⟩,
       ⟨⟨1⟩, [⟨witnessU8Ty, ⟨10⟩⟩, ⟨witnessLinTy, ⟨11⟩⟩], [], .jump ⟨⟨2⟩, []⟩, []⟩,
-      ⟨⟨2⟩, [], [.located r2Origin (.op (ty := witnessLinTy) (.reg ⟨13⟩) (opcode := .named ⟨"makeTok"⟩) () .nil)],
+      ⟨⟨2⟩, [], [.located o (.op (ty := witnessLinTy) (.reg ⟨13⟩) (opcode := .named ⟨"makeTok"⟩) () .nil)],
         .jump ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .value ⟨13⟩⟩]⟩, []⟩,
       ⟨⟨3⟩, [], [], .ret (some ⟨witnessU8Ty, .literal ⟨[0]⟩⟩), []⟩
     ]⟩)]
   layouts := [(witnessFn, [])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-private theorem linLoopFormed : SpikeSSA.Formed (language := r2Language) linLoopSSA := SpikeSSA.Formed.of_decide (language := r2Language) linLoopSSA (by decide)
+private theorem linLoopFormed : SpikeSSA.Formed (language := r2Language) (linLoopSSA o) := SpikeSSA.Formed.of_decide (language := r2Language) (linLoopSSA o) rfl
 
-private abbrev linLoopRV : SpikeRegView witnessLowering witnessProfile := linLoopSSA.regView (language := r2Language)
+private abbrev linLoopRV : SpikeRegView witnessLowering witnessProfile := (linLoopSSA o).regView (language := r2Language)
 
 private theorem linLoopMem_not_mat (p : PlaceId) : linLoopMem.classAt witnessFn p ≠ some .materialized := by
   intro hp
@@ -568,16 +561,12 @@ private theorem linLoopMem_not_mat (p : PlaceId) : linLoopMem.classAt witnessFn 
   | n + 4 => cases hp
 
 private theorem linLoopCompat :
-    FrameCompat (language := r2Language) linLoopMem linLoopSSA witnessFn (linLoopSSA.baseOf witnessFn) where
+    FrameCompat (language := r2Language) linLoopMem (linLoopSSA o) witnessFn ((linLoopSSA o).baseOf witnessFn) where
   baseEq := rfl
   matRootType := fun p hp => absurd hp (linLoopMem_not_mat p)
   matClass := fun p hp => absurd hp (linLoopMem_not_mat p)
   matLayout := fun p hp => absurd hp (linLoopMem_not_mat p)
   matMutable := fun p hp => absurd hp (linLoopMem_not_mat p)
-  virtNoLayout := fun p _ => by
-    unfold Memory.layoutAt linLoopMem
-    simp only [AList.lookup]
-    rfl
 
 /-- **Item 8 Witness A (`Memory` side of the back-edge)**:
 In `linLoopMem`, starting at `B_store` (`⟨2⟩`) with `first = 1`, `y = Token`, `x` uninitialized,
@@ -630,9 +619,9 @@ theorem linear_loop_memory_backedge_succeeds :
       virtualValues := [(⟨1⟩, .other witnessLinDecl), (⟨2⟩, .scalar (.int .u8 0)), (⟨0⟩, .other witnessLinDecl)] }
   let backEdge : CFGEdge (Sigma (MemoryRead EarlyTy witnessLowering.literal)) :=
     ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .move ⟨⟨⟨3⟩, []⟩, .virtual⟩⟩]⟩
-  refine ⟨q1, q2, qIter2, ?_, ?_, ?_, by decide, by decide⟩
+  refine ⟨q1, q2, qIter2, ?_, ?_, ?_, of_decide_eq_true rfl, of_decide_eq_true rfl⟩
   · refine ⟨.other witnessLinDecl, qAfterMove, q1Stored, by with_unfolding_all rfl, ?_, rfl⟩
-    refine ⟨⟨by with_unfolding_all decide, fun h => by with_unfolding_all cases h⟩,
+    refine ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun h => by with_unfolding_all cases h⟩,
       (fun h => by cases h), by with_unfolding_all rfl,
       ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
   · refine ⟨[], q1, [], .other witnessLinDecl, [], Memory.operationStore q1 false, q2Stored,
@@ -642,7 +631,7 @@ theorem linear_loop_memory_backedge_succeeds :
       with_unfolding_all rfl
     simp only [Bool.false_or]
     rw [hApp]
-    refine ⟨⟨by with_unfolding_all decide, fun h => by with_unfolding_all cases h⟩,
+    refine ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun h => by with_unfolding_all cases h⟩,
       (fun h => by cases h), by with_unfolding_all rfl,
       ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
   · refine ⟨[.scalar (.int .u8 0), .other witnessLinDecl], qAfterEdgeRead,
@@ -651,10 +640,10 @@ theorem linear_loop_memory_backedge_succeeds :
       by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     refine .cons (started := qEntry) rfl
-      ⟨⟨by with_unfolding_all decide, fun _ => rfl⟩, (fun h => by cases h),
+      ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun _ => rfl⟩, (fun h => by cases h),
         by with_unfolding_all rfl, ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩ ?_
     refine .cons (started := qAfterP1) rfl
-      ⟨⟨by with_unfolding_all decide, fun h => by with_unfolding_all cases h⟩,
+      ⟨⟨of_decide_eq_true (by with_unfolding_all rfl), fun h => by with_unfolding_all cases h⟩,
         (fun h => by cases h), by with_unfolding_all rfl,
         ⟨by with_unfolding_all rfl, fun h => by cases h⟩⟩
       (.nil qIter2)
@@ -666,7 +655,7 @@ Under zero-instruction copy-propagation of `bind x (.move y)`:
 - Consequently:
   1. `¬ DefNonInterfering rho_back y v_y.id` (the renaming witness rejects `B1`'s
      param `y ← v_y` because `x ≠ y` still aliases `v_y`); AND
-  2. **`¬ ∃ qNext, linLoopRV.metaView.Transfer backEdgeRV qBack' qNext false`** — `RegView`
+  2. **`¬ ∃ qNext, (linLoopRV o).metaView.Transfer backEdgeRV qBack' qNext false`** — `RegView`
      gets unconditionally stuck because `ParamOutcome` refuses to overwrite initialized linear
      register `⟨11⟩` (`isCopy witnessLinTy = false`)! -/
 theorem linear_loop_zero_move_stuck :
@@ -687,7 +676,7 @@ theorem linear_loop_zero_move_stuck :
     let backEdgeRV : CFGEdge (Sigma (MemoryRead EarlyTy witnessLowering.literal)) :=
       ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .move ⟨⟨⟨13⟩, []⟩, .virtual⟩⟩]⟩
     ¬ DefNonInterfering (language := r2Language) (lang := witnessLowering) rhoBack ⟨1⟩ vY.id ∧
-    ¬ ∃ qNext, linLoopRV.metaView.Transfer (language := r2Language) backEdgeRV qBack' qNext false := by
+    ¬ ∃ qNext, (linLoopRV o).metaView.Transfer (language := r2Language) backEdgeRV qBack' qNext false := by
   let vFirst : SSAValue EarlyTy witnessU8Ty := ⟨10⟩
   let vY : SSAValue EarlyTy witnessLinTy := ⟨11⟩
   let vW : SSAValue EarlyTy witnessLinTy := ⟨13⟩
@@ -706,18 +695,18 @@ theorem linear_loop_zero_move_stuck :
     ⟨⟨1⟩, [⟨witnessU8Ty, .literal ⟨[0]⟩⟩, ⟨witnessLinTy, .move ⟨⟨⟨13⟩, []⟩, .virtual⟩⟩]⟩
   refine ⟨?_, ?_⟩
   · intro hNI
-    exact hNI.apply ⟨0⟩ _ (by decide) rfl rfl
+    exact hNI.apply ⟨0⟩ _ (of_decide_eq_true rfl) rfl rfl
   · rintro ⟨qNext, values, afterRead, blk, hRead, hBlk, _, hPO⟩
     let qAfterR : MemoryRegisters r2Language witnessProfile :=
       { qBack' with
         initialized := [⟨10⟩, ⟨11⟩]
         virtualValues := [(⟨10⟩, .scalar (.int .u8 1)), (⟨11⟩, .other witnessLinDecl)] }
-    have hReadEq : linLoopRV.metaView.readOperands (language := r2Language) backEdgeRV.arguments qBack' =
+    have hReadEq : (linLoopRV o).metaView.readOperands (language := r2Language) backEdgeRV.arguments qBack' =
         some ([.scalar (.int .u8 0), .other witnessLinDecl], qAfterR) := by
       with_unfolding_all rfl
     rw [hReadEq] at hRead
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead)
-    have hBlkEq : linLoopRV.metaView.blockAt (language := r2Language) { qBack' with block := ⟨1⟩ } =
+    have hBlkEq : (linLoopRV o).metaView.blockAt (language := r2Language) { qBack' with block := ⟨1⟩ } =
         some ⟨⟨1⟩, [⟨witnessU8Ty, ⟨⟨⟨10⟩, []⟩, .virtual⟩⟩, ⟨witnessLinTy, ⟨⟨⟨11⟩, []⟩, .virtual⟩⟩],
           [], .jump ⟨⟨2⟩, []⟩, []⟩ := by
       with_unfolding_all rfl
@@ -731,10 +720,10 @@ theorem linear_loop_zero_move_stuck :
       have h := hBeg1
       split at h
       · simpa using h
-      · rename_i hn; exact absurd (by with_unfolding_all decide) hn
+      · rename_i hn; exact absurd (of_decide_eq_true (by with_unfolding_all rfl)) hn
     subst hSt1
     have hW1 := hWr1.2.2.1
-    have hW1Eq : linLoopRV.metaView.writeValue (language := r2Language)
+    have hW1Eq : (linLoopRV o).metaView.writeValue (language := r2Language)
         { qAfterR with block := ⟨1⟩, instruction := 0 }
         (ty := witnessU8Ty) ⟨⟨⟨10⟩, []⟩, .virtual⟩ (.scalar (.int .u8 0)) =
         some { qAfterR with
@@ -749,7 +738,7 @@ theorem linear_loop_zero_move_stuck :
       have h := hBeg2
       split at h
       · simpa using h
-      · rename_i hn; exact absurd (by with_unfolding_all decide) hn
+      · rename_i hn; exact absurd (of_decide_eq_true (by with_unfolding_all rfl)) hn
     subst hSt2
     have hCopy11 := hWr2.1.2 (by with_unfolding_all rfl)
     cases hCopy11
@@ -798,19 +787,19 @@ theorem concrete_op_with_loads_progress :
       [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩),
        .synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)]
     ∃ qLoaded' q'',
-      ExecSyntheticLoads (language := r2Language) r2MixRV r2MixBase loads q0' qLoaded' ∧
-      r2MixRV.opStep (language := r2Language) qLoaded' q''
-        (.located r2Origin (.op (BIR.register r2MixBase v3)
-          (opcode := .named ⟨"mixToToken"⟩) () (decodeArgs r2MixBase sArgs) [] [])) false ∧
+      ExecSyntheticLoads (language := r2Language) (r2MixRV o) (r2MixBase o) loads q0' qLoaded' ∧
+      (r2MixRV o).opStep (language := r2Language) qLoaded' q''
+        (.located o (.op (BIR.register (r2MixBase o) v3)
+          (opcode := .named ⟨"mixToToken"⟩) () (decodeArgs (r2MixBase o) sArgs) [] [])) false ∧
       ∃ q1,
         r2MixMem.InstructionStepWith (language := r2Language) q0 q1 false false
           (.op (ty := witnessLinTy) ⟨⟨⟨0⟩, []⟩, .virtual⟩ (opcode := .named ⟨"mixToToken"⟩) () mArgs [] []) false ∧
-        R (language := r2Language) r2MixMem r2MixRV r2MixBase
+        R (language := r2Language) r2MixMem (r2MixRV o) (r2MixBase o)
           (updateRho rho0 ⟨0⟩ (some ⟨witnessLinTy, .value v3⟩)) [] [] q1 q'' ∧
         q1.effects = q''.effects := by
   intro v0 v1 v2 v3 rho0 q0 q0' mArgs sArgs loads
   obtain ⟨-, -, -, -, -, q1, -, -, hMem, -, hR0, hWF, hRen, hReady, hNI⟩ :=
-    concrete_op_with_loads_immutable_linear_dest
+    concrete_op_with_loads_immutable_linear_dest o
   have hZeroNV : ∀ (mem' : Memory witnessLowering witnessProfile) (q : MemoryRegisters r2Language witnessProfile),
       mem'.classAt witnessFn ⟨2⟩ = some .materialized → mem'.classAt witnessFn ⟨3⟩ = some .materialized →
       q.frame = witnessFn →
@@ -822,15 +811,15 @@ theorem concrete_op_with_loads_progress :
     rw [hF]
     rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR) <;> simp [h2, h3]
   have hWF0 : Memory.StateWF (language := r2Language) r2MixMem q0 :=
-    Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+    Memory.StateWF.of_unaddressed (language := r2Language) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (of_decide_eq_true rfl)
       (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
-  have hWF0' : Memory.StateWF (language := r2Language) r2MixRV.metaView q0' :=
-    Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+  have hWF0' : Memory.StateWF (language := r2Language) (r2MixRV o).metaView q0' :=
+    Memory.StateWF.of_unaddressed (language := r2Language) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (of_decide_eq_true rfl)
       (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
-  exact op_with_loads_progress (language := r2Language) (lang := witnessLowering) (orig := r2Origin)
-    (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded 
-    r2MixCompat hR0 hWF0 hWF0' hWF hRen hReady
-    (fun _ h => nomatch h) rfl rfl (by decide) (readArgs_writePerm fun h => absurd h (by decide)) rfl hNI hMem
+  exact op_with_loads_progress (language := r2Language) (lang := witnessLowering) (orig := o)
+    (addrs := []) (r2MixFormed o) (r2MixHeader o) r2Language_preservesOwnIdsBounded 
+    (r2MixCompat o) hR0 hWF0 hWF0' hWF hRen hReady
+    (fun _ h => nomatch h) rfl rfl (of_decide_eq_true rfl) (readArgs_writePerm fun h => absurd h (of_decide_eq_true rfl)) rfl hNI hMem
 
 end ProgressWitness
 
@@ -853,7 +842,7 @@ theorem concrete_zero_linear_self_move_step :
       r2MixMem with
       layouts := [(witnessFn, [])]
       storage := [(witnessFn, [(⟨0⟩, .virtual), (⟨3⟩, .virtual)])] }
-    let rv : SpikeRegView witnessLowering witnessProfile := r2MixRV
+    let rv : SpikeRegView witnessLowering witnessProfile := (r2MixRV o)
     let q0 : MemoryRegisters r2Language witnessProfile :=
       ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨3⟩, .other witnessLinDecl)], [], [⟨0⟩, ⟨3⟩], [⟨3⟩], [], [], []⟩,
         Mem.Memory.empty, [], [], {}, 0, false⟩
@@ -864,7 +853,7 @@ theorem concrete_zero_linear_self_move_step :
     ∃ q1,
       mem.InstructionStepWith (language := r2Language) q0 q1 false false
         (.bind (ty := witnessLinTy) ⟨⟨⟨3⟩, []⟩, .virtual⟩ (.move ⟨⟨⟨3⟩, []⟩, .virtual⟩)) false ∧
-      R (language := r2Language) mem rv r2MixBase
+      R (language := r2Language) mem rv (r2MixBase o)
         (updateRho (updateRho rho0 ⟨3⟩ none) ⟨3⟩ (some ⟨witnessLinTy, .value vY⟩))
         [] [] q1 q0' := by
   let vY : SSAValue EarlyTy witnessLinTy := ⟨8⟩
@@ -881,9 +870,9 @@ theorem concrete_zero_linear_self_move_step :
     ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨12⟩, .other witnessLinDecl)], [], [⟨12⟩], [⟨12⟩], [], [], []⟩,
       Mem.Memory.empty, [], [], {}, 0, false⟩
   have hWF0 : mem.StateWF (language := r2Language) q0 :=
-    Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+    Memory.StateWF.of_unaddressed (language := r2Language) (of_decide_eq_true rfl) (of_decide_eq_true rfl) (of_decide_eq_true rfl)
       (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
-  have hR0 : R (language := r2Language) mem r2MixRV r2MixBase rho0 [] [] q0 q0' :=
+  have hR0 : R (language := r2Language) mem (r2MixRV o) (r2MixBase o) rho0 [] [] q0 q0' :=
     R.of_checkpoint {
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -893,7 +882,7 @@ theorem concrete_zero_linear_self_move_step :
       matInitAgree := fun p hp => by
         cases p with | mk n => match n with | 0 | 3 => cases hp | 1 | 2 => cases hp | n + 4 => cases hp
       regLiveValid := fun p hp => by
-        have hEq := List.mem_singleton.mp hp; subst hEq; exact Or.inr ⟨by decide, rfl⟩
+        have hEq := List.mem_singleton.mp hp; subst hEq; exact Or.inr ⟨of_decide_eq_true rfl, rfl⟩
       virtAgree := fun x xTy hx hTy hxInit hTrk => by
         have hEq := List.mem_singleton.mp hxInit; subst hEq
         have hEqTy : witnessLinTy = xTy := Option.some.inj hTy; subst hEqTy
@@ -903,7 +892,7 @@ theorem concrete_zero_linear_self_move_step :
       pendingDisjointRho := fun _ h => nomatch h
       linearOwned := fun w wTy hwTy hwLin hwInit => by
         have hEq := List.mem_singleton.mp hwInit
-        have hw2 : w = 8 := by have := PlaceId.mk.inj hEq; rw [r2MixBase_eq] at this; omega
+        have hw2 : w = 8 := by have := PlaceId.mk.inj hEq; rw [(r2MixBase_eq o)] at this; omega
         subst hw2
         have hEqTy : witnessLinTy = wTy := Option.some.inj hwTy; subst hEqTy
         exact Or.inr ⟨⟨3⟩, rfl, rfl, List.mem_cons_self, rfl⟩
@@ -919,9 +908,9 @@ theorem concrete_zero_linear_self_move_step :
       (mem := mem) (q := q0) (q' := q0')
       hWF0
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
-      ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩
-      rfl rfl (by decide) (fun _ _ h hIn => absurd hIn (virtual_move_uninit hWF0 h))
-  exact ⟨⟨by decide, rfl⟩, q1, hStep, hR1⟩
+      ⟨⟨rfl, rfl, of_decide_eq_true rfl, of_decide_eq_true rfl, rfl⟩, .other witnessLinDecl, rfl⟩
+      rfl rfl (of_decide_eq_true rfl) (fun _ _ h hIn => absurd hIn (virtual_move_uninit hWF0 h))
+  exact ⟨⟨of_decide_eq_true rfl, rfl⟩, q1, hStep, hR1⟩
 
 
 end SelfMove

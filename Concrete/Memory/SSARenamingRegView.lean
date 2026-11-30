@@ -172,6 +172,16 @@ abbrev entryRegs (e : LocalTypes language.operands.Ty × SpikeGraph lang) : Loca
 def SpikeSSA.baseOf (ssa : SpikeSSA lang profile) (fn : FnId) : Nat :=
   ((AList.lookup ssa.functions fn).map entryBase).getD 0
 
+/-- **The register view's mutable locals**, in the sealed `registerView`'s shape (Contracts.lean,
+`registerView`): each function with registers prepends them to its entry, erasing the old one.
+Register definitions recur on loop iterations, so their slots are mutable. -/
+def regMutableLocals (functions : AList FnId (LocalTypes language.operands.Ty × SpikeGraph lang))
+    (table : AList FnId (List PlaceId)) : AList FnId (List PlaceId) :=
+  functions.foldl (fun table e =>
+    let registers := List.map Prod.fst (entryRegs e.2)
+    if registers.isEmpty then table
+    else (e.1, registers ++ (AList.lookup table e.1).getD []) :: AList.erase table e.1) table
+
 /-- **The register view of a lowered program.** Locals are materialized; registers are virtual
 and mutable (a register definition recurs on loop iterations); layouts pass through. -/
 def SpikeSSA.regView (ssa : SpikeSSA lang profile) : SpikeRegView lang profile where
@@ -184,9 +194,7 @@ def SpikeSSA.regView (ssa : SpikeSSA lang profile) : SpikeRegView lang profile w
       storage := List.map (fun e =>
         (e.1, List.map (fun l => (l.1, StorageClass.materialized)) e.2.1 ++
           List.map (fun r => (r.1, StorageClass.virtual)) (entryRegs e.2))) ssa.functions
-      mutableLocals := List.map (fun e =>
-          (e.1, List.map Prod.fst (entryRegs e.2) ++ (AList.lookup ssa.mutableLocals e.1).getD [])) ssa.functions ++
-        ssa.mutableLocals
+      mutableLocals := regMutableLocals ssa.functions ssa.mutableLocals
       declarations := ssa.declarations }
   bodies := List.map (fun e => (e.1, loweredBodies (entryBase e.2) e.2.2)) ssa.functions
 
@@ -213,11 +221,15 @@ structure SpikeSSA.Formed (ssa : SpikeSSA lang profile) : Prop where
   /-- Clause 2 (layout owners): every slot of a function's layout table is a declared local of
   that function. -/
   layoutSlotsLocal : ∀ layEntry ∈ ssa.layouts, LayoutOwnersLocal ssa.functions layEntry
+  /-- Clause 1 (distinct function ids): one entry per function, so the register view's lookups
+  (here `regMutableLocals`, built by the sealed fold) agree with the program's. -/
+  fnNodup : (List.map Prod.fst ssa.functions).Nodup
 
 instance SpikeSSA.decFormed (ssa : SpikeSSA lang profile) : Decidable ssa.Formed :=
   decidable_of_iff ((∀ e ∈ ssa.functions, ((graphDefs e.2.2).map (·.2.id)).Nodup) ∧
-      ∀ layEntry ∈ ssa.layouts, LayoutOwnersLocal ssa.functions layEntry)
-    ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.1, h.2⟩⟩
+      (∀ layEntry ∈ ssa.layouts, LayoutOwnersLocal ssa.functions layEntry) ∧
+      (List.map Prod.fst ssa.functions).Nodup)
+    ⟨fun h => ⟨h.1, h.2.1, h.2.2⟩, fun h => ⟨h.1, h.2, h.3⟩⟩
 
 /-- Formation of a concrete program, by evaluation (`SpikeSSA.Formed.of_decide ssa rfl`). -/
 theorem SpikeSSA.Formed.of_decide (ssa : SpikeSSA lang profile)
@@ -239,28 +251,6 @@ theorem lookup_map_entry (f : κ × α → β) : ∀ (l : AList κ α) (k : κ),
     · subst h; simp
     · simp [h, lookup_map_entry f l k]
 
-theorem lookup_append_of_some {l₁ l₂ : AList κ α} {k : κ} {a : α} (h : AList.lookup l₁ k = some a) :
-    AList.lookup (l₁ ++ l₂) k = some a := by
-  induction l₁ with
-  | nil => cases h
-  | cons e rest ih =>
-    obtain ⟨k', a'⟩ := e
-    simp only [List.cons_append, AList.lookup] at h ⊢
-    by_cases hk : k' = k
-    · simp only [hk, ↓reduceIte] at h ⊢; exact h
-    · simp only [hk, ↓reduceIte] at h ⊢; exact ih h
-
-theorem lookup_append_of_none {l₁ l₂ : AList κ α} {k : κ} (h : AList.lookup l₁ k = none) :
-    AList.lookup (l₁ ++ l₂) k = AList.lookup l₂ k := by
-  induction l₁ with
-  | nil => rfl
-  | cons e rest ih =>
-    obtain ⟨k', a'⟩ := e
-    simp only [List.cons_append, AList.lookup] at h ⊢
-    by_cases hk : k' = k
-    · simp [hk] at h
-    · simp only [hk, ↓reduceIte] at h ⊢; exact ih h
-
 theorem lookup_none_of_not_mem {l : AList κ α} {k : κ} (h : ∀ e ∈ l, e.1 ≠ k) :
     AList.lookup l k = none := by
   induction l with
@@ -270,19 +260,6 @@ theorem lookup_none_of_not_mem {l : AList κ α} {k : κ} (h : ∀ e ∈ l, e.1 
     have hk : k' ≠ k := h _ List.mem_cons_self
     simp only [AList.lookup, hk, ↓reduceIte]
     exact ih fun e he => h e (List.mem_cons_of_mem _ he)
-
-theorem lookup_of_mem_nodup {l : AList κ α} {k : κ} {a : α} (hn : (List.map Prod.fst l).Nodup)
-    (h : (k, a) ∈ l) : AList.lookup l k = some a := by
-  induction l with
-  | nil => cases h
-  | cons e rest ih =>
-    obtain ⟨k', a'⟩ := e
-    simp only [List.map_cons, List.nodup_cons] at hn
-    simp only [AList.lookup]
-    rcases List.mem_cons.mp h with he | hr
-    · cases he; simp
-    · have hk : k' ≠ k := fun hk => hn.1 (hk ▸ List.mem_map_of_mem (f := Prod.fst) hr)
-      simp only [hk, ↓reduceIte]; exact ih hn.2 hr
 
 theorem lookup_map_find {γ : Type} (f : γ → κ) (g : γ → α) (l : List γ) (k : κ) :
     AList.lookup (List.map (fun b => (f b, g b)) l) k = (l.find? (fun b => decide (f b = k))).map g := by
@@ -368,11 +345,45 @@ theorem SpikeSSA.regView_rootType_none (h : AList.lookup ssa.functions fn = none
     ssa.regView.metaView.rootType fn p = none := by
   simp [SpikeSSA.regView, Memory.rootType, lookup_map_entry, h]
 
-theorem SpikeSSA.regView_mutable (h : AList.lookup ssa.functions fn = some (locals, g)) :
-    AList.lookup ssa.regView.metaView.mutableLocals fn =
-      some (List.map Prod.fst (registerDecls (graphBase locals g) g) ++ (AList.lookup ssa.mutableLocals fn).getD []) := by
-  simp only [SpikeSSA.regView]
-  rw [lookup_append_of_some (by rw [lookup_map_entry, h]; rfl)]
+/-- With distinct function ids, a function's mutable locals are its registers followed by the
+program's own entry. -/
+theorem regMutableLocals_getD :
+    ∀ (functions : AList FnId (LocalTypes language.operands.Ty × SpikeGraph lang))
+      (table : AList FnId (List PlaceId)) (fn : FnId), (List.map Prod.fst functions).Nodup →
+      (AList.lookup (regMutableLocals functions table) fn).getD [] =
+        ((AList.lookup functions fn).map fun v => List.map Prod.fst (entryRegs v)).getD [] ++
+          (AList.lookup table fn).getD []
+  | [], _, _, _ => rfl
+  | e :: fs, table, fn, hN => by
+    rw [List.map_cons, List.nodup_cons] at hN
+    unfold regMutableLocals
+    rw [List.foldl_cons]
+    have ih := regMutableLocals_getD fs (let registers := List.map Prod.fst (entryRegs e.2)
+      if registers.isEmpty then table
+      else (e.1, registers ++ (AList.lookup table e.1).getD []) :: AList.erase table e.1) fn hN.2
+    unfold regMutableLocals at ih
+    rw [ih]
+    by_cases hk : e.1 = fn
+    · subst hk
+      have hNone : AList.lookup fs e.1 = none :=
+        lookup_none_of_not_mem fun x hx hEq => hN.1 (hEq ▸ List.mem_map_of_mem hx)
+      rw [hNone]
+      simp only [Option.map_none, Option.getD_none, List.nil_append, AList.lookup, ↓reduceIte,
+        Option.map_some, Option.getD_some]
+      split
+      · rename_i hE; rw [List.isEmpty_iff.mp hE, List.nil_append]
+      · simp [AList.lookup]
+    · simp only [AList.lookup, hk, ↓reduceIte]
+      split
+      · rfl
+      · simp only [AList.lookup, hk, ↓reduceIte, ConcreteSpec.Core.AList.lookup_erase]
+        simp [Ne.symm hk]
+
+theorem SpikeSSA.regView_mutable (hF : ssa.Formed) (h : AList.lookup ssa.functions fn = some (locals, g)) :
+    (AList.lookup ssa.regView.metaView.mutableLocals fn).getD [] =
+      List.map Prod.fst (registerDecls (graphBase locals g) g) ++ (AList.lookup ssa.mutableLocals fn).getD [] := by
+  show (AList.lookup (regMutableLocals ssa.functions ssa.mutableLocals) fn).getD [] = _
+  rw [regMutableLocals_getD _ _ _ hF.fnNodup, h]; rfl
 
 /-- The layouts pass through. -/
 theorem SpikeSSA.regView_layouts : ssa.regView.metaView.layouts = ssa.layouts := rfl
@@ -447,8 +458,8 @@ theorem SpikeSSA.regView_rootType_def (hF : ssa.Formed) (h : AList.lookup ssa.fu
     {d : Sigma (SSAValue language.operands.Ty)} (hd : d ∈ graphDefs g) :
     ssa.regView.metaView.rootType fn ⟨ssa.baseOf fn + d.2.id⟩ = some d.1 := by
   rw [SpikeSSA.regView_rootType h, SpikeSSA.baseOf_eq h,
-    lookup_append_of_none (lookup_locals_above_base (Nat.le_add_right _ _))]
-  exact lookup_of_mem_nodup (registerDecls_nodup (hF.defsNodup_of h)) (List.mem_map_of_mem hd)
+    AList.lookup_append_none (lookup_locals_above_base (Nat.le_add_right _ _))]
+  exact AList.lookup_of_mem (registerDecls_nodup (hF.defsNodup_of h)) (List.mem_map_of_mem hd)
 
 /-- A block parameter is a defined register. -/
 theorem param_mem_graphDefs {b : SpikeBlock lang} (hb : b ∈ g.blocks.toList)
@@ -552,11 +563,11 @@ theorem SpikeSSA.regView_classAt_virtual (h : AList.lookup ssa.functions fn = so
   rw [SpikeSSA.regView_classAt h] at hc
   cases hl : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals) p with
   | some c =>
-    rw [lookup_append_of_some hl] at hc
+    rw [AList.lookup_append_some hl] at hc
     obtain ⟨l, -, hEq⟩ := List.mem_map.mp (ConcreteSpec.Core.AList.lookup_mem hl)
     simp only [Prod.mk.injEq] at hEq; rw [← hEq.2] at hc; cases hc
   | none =>
-    rw [lookup_append_of_none hl] at hc
+    rw [AList.lookup_append_none hl] at hc
     obtain ⟨r, hr, hEq⟩ := List.mem_map.mp (ConcreteSpec.Core.AList.lookup_mem hc)
     simp only [Prod.mk.injEq] at hEq
     exact ⟨r.2, by rw [← hEq.1]; exact hr⟩
@@ -572,7 +583,7 @@ theorem SpikeSSA.regView_classAt_materialized (h : AList.lookup ssa.functions fn
     simp only [Prod.mk.injEq] at hEq
     exact ⟨l.2, by rw [← hEq.1]; exact hlm⟩
   | none =>
-    rw [lookup_append_of_none hl] at hc
+    rw [AList.lookup_append_none hl] at hc
     obtain ⟨r, -, hEq⟩ := List.mem_map.mp (ConcreteSpec.Core.AList.lookup_mem hc)
     simp only [Prod.mk.injEq] at hEq; cases hEq.2
 
@@ -595,7 +606,7 @@ theorem SpikeSSA.regView_virtTyped (fn : FnId) (p : PlaceId)
   | some e =>
     obtain ⟨locals, g⟩ := e
     obtain ⟨ty, hr⟩ := SpikeSSA.regView_classAt_virtual h hc
-    rw [SpikeSSA.regView_rootType h, lookup_append_of_none (lookup_locals_above_base (registerDecls_root_ge hr))]
+    rw [SpikeSSA.regView_rootType h, AList.lookup_append_none (lookup_locals_above_base (registerDecls_root_ge hr))]
     exact ConcreteSpec.Core.AList.lookup_isSome_of_mem hr
 
 /-- **`regClassAboveBase`**: every virtual root of the register view is at or above the base. -/
@@ -621,10 +632,10 @@ theorem SpikeSSA.regView_regVirtual (hF : ssa.Formed) (fn : FnId) (v : Nat) (ty 
     have hb := SpikeSSA.baseOf_eq h
     have hAbove : graphBase locals g ≤ (⟨ssa.baseOf fn + v⟩ : PlaceId).id := by
       rw [hb]; exact Nat.le_add_right _ _
-    rw [SpikeSSA.regView_rootType h, lookup_append_of_none (lookup_locals_above_base hAbove)] at ht
+    rw [SpikeSSA.regView_rootType h, AList.lookup_append_none (lookup_locals_above_base hAbove)] at ht
     have hMem := ConcreteSpec.Core.AList.lookup_mem ht
     refine ⟨?_, ?_, ?_⟩
-    · rw [SpikeSSA.regView_classAt h, lookup_append_of_none (lookup_locals_class_above_base hAbove)]
+    · rw [SpikeSSA.regView_classAt h, AList.lookup_append_none (lookup_locals_class_above_base hAbove)]
       have hm : (⟨ssa.baseOf fn + v⟩, StorageClass.virtual) ∈
           List.map (fun r => (r.1, StorageClass.virtual)) (registerDecls (graphBase locals g) g) :=
         List.mem_map.mpr ⟨_, hMem, rfl⟩
@@ -643,8 +654,8 @@ theorem SpikeSSA.regView_regVirtual (hF : ssa.Formed) (fn : FnId) (v : Nat) (ty 
           simp only [LayoutOwnersLocal, h] at hSlots
           have := hSlots _ (ConcreteSpec.Core.AList.lookup_mem hS)
           rw [lookup_locals_above_base hAbove] at this; cases this
-    · rw [SpikeSSA.regView_mutable h]
-      simp only [Option.getD_some, List.contains_iff_mem, List.mem_append]
+    · rw [SpikeSSA.regView_mutable hF h]
+      simp only [List.contains_iff_mem, List.mem_append]
       exact Or.inl (List.mem_map.mpr ⟨_, hMem, rfl⟩)
 
 /-- **Every metadata block parameter is a virtual register** (storage tag and class), for a formed
@@ -672,6 +683,33 @@ theorem SpikeSSA.regView_params_virtual (hF : ssa.Formed) (fn : FnId) (b : Block
     have hV := (SpikeSSA.regView_regVirtual hF fn q.2.id q.1 hT).1
     rw [SpikeSSA.baseOf_eq h] at hV
     exact hV
+
+/-- **A lowered block's parameters are distinct registers** of a formed program (clause 6: they
+are defined registers, `blockDefs`, and every register is defined once). -/
+theorem SpikeSSA.regView_params_nodup (hF : ssa.Formed) (fn : FnId) (b : BlockId)
+    {blk : MemoryBlock lang}
+    (hb' : (ssa.regView.metaView.graphAt fn).bind (fun g => g.blocks.find? (·.id == b)) = some blk) :
+    (blk.params.map fun p => p.2.logical.root).Nodup := by
+  cases h : AList.lookup ssa.functions fn with
+  | none => rw [SpikeSSA.regView_graphAt_none h] at hb'; cases hb'
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [SpikeSSA.regView_graphAt h, Option.bind_some] at hb'
+    change (Array.map (metaBlock (graphBase locals g)) g.blocks).find? (·.id == b) = some blk at hb'
+    rw [← Array.find?_toList, Array.toList_map, List.find?_map] at hb'
+    obtain ⟨sb, hbf, rfl⟩ := Option.map_eq_some_iff.mp hb'
+    have hbm := List.mem_of_find?_eq_some hbf
+    have hD := hF.defsNodup_of h
+    obtain ⟨l1, l2, hl⟩ := List.append_of_mem hbm
+    rw [graphDefs, hl, List.flatMap_append, List.flatMap_cons, List.map_append, List.map_append] at hD
+    have hB := (List.nodup_append.mp (List.nodup_append.mp hD).2.1).1
+    rw [blockDefs, List.map_append] at hB
+    have hP : (sb.params.map (·.2.id)).Nodup := (List.nodup_append.mp hB).1
+    rw [show (metaBlock (graphBase locals g) sb).params.map (fun p => p.2.logical.root) =
+        (sb.params.map (·.2.id)).map (fun n => (⟨graphBase locals g + n⟩ : PlaceId)) by
+      simp only [metaBlock, List.map_map]; rfl]
+    refine List.Pairwise.map _ (fun a b hne hab => hne ?_) hP
+    have := congrArg PlaceId.id hab; simp only at this; omega
 
 /-- **The register view's layouts are well formed** when the program's layouts are those of a
 well-formed `Memory` program (the header agreement). -/

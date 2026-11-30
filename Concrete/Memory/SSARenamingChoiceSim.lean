@@ -520,7 +520,7 @@ theorem begin_mat_target_step_safe {mem : Memory lang profile}
     {body : List (MemoryViewOp lang)} {blkR : MemoryBlock lang}
     (hCompat : FrameCompat mem ssa q.frame base) (hR0 : R mem ssa.regView base rho [] [] q q')
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (hHdr : HeaderAgree mem ssa) (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .beginLifetime x)
@@ -532,6 +532,7 @@ theorem begin_mat_target_step_safe {mem : Memory lang profile}
     ∃ n, mem.StepWith ch q n ∧
       ((qT.resourceExhausted = false ∧ R mem ssa.regView base rho [] [] n qT ∧ n.effects = qT.effects) ∨
         ExhaustedRel n qT) := by
+  have wf' := ssa.regView_layoutsWF hHdr.layoutsEq wf
   have hRel := R.to_checkpoint hR0
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀

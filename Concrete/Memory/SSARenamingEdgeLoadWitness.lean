@@ -164,15 +164,6 @@ theorem eCompat : FrameCompat (language := r2Language) eMem eSSA witnessFn eBase
     | 0 | 2 => cases hp
     | 1 | 3 => decide
     | n + 4 => cases hp
-  virtNoLayout := fun p hp => by
-    unfold Memory.classAt eMem at hp
-    unfold Memory.layoutAt eMem
-    simp only [AList.lookup] at hp ⊢
-    cases p with | mk n =>
-    match n with
-    | 0 | 2 => rfl
-    | 1 | 3 => cases hp
-    | n + 4 => cases hp
 
 def eQ' : MemoryRegisters r2Language witnessProfile :=
   ⟨⟨witnessFn, ⟨0⟩, 0, [], [], [⟨3⟩], [⟨3⟩], [(⟨3⟩, v5)], [], []⟩,

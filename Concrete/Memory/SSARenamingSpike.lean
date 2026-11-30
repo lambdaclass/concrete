@@ -928,8 +928,7 @@ abbrev Pending (Ty Val : Type) :=
 /-- **Static per-frame compatibility** between `mem` and the lowered program `ssa` at function
 `fn`, whose register base is `base`: the base is the construction's (`baseEq`), and the relations
 between the `Memory` program and the register view `ssa.regView` that the lowering establishes
-for materialized roots (type, class, layout, mutability), plus that a `Memory` virtual root has
-no layout. The register view's own facts (register types, classes, layouts and mutability at
+for materialized roots (type, class, layout, mutability). The register view's own facts (register types, classes, layouts and mutability at
 `base + v`, the base bounds) are theorems of the construction (`SSARenamingRegView`), restated
 below at `base`, not fields. -/
 structure FrameCompat (mem : Memory lang profile) (ssa : SpikeSSA lang profile)
@@ -944,7 +943,6 @@ structure FrameCompat (mem : Memory lang profile) (ssa : SpikeSSA lang profile)
   matMutable : ∀ p, mem.classAt fn p = some .materialized →
     (((AList.lookup ssa.regView.metaView.mutableLocals fn).getD []).contains p =
       ((AList.lookup mem.mutableLocals fn).getD []).contains p)
-  virtNoLayout : ∀ p, mem.classAt fn p = some .virtual → mem.layoutAt fn p = none
 
 /-- **The base bound for materialized roots**: a `Memory` materialized root lies below the
 register base, since the register view classes it materialized (`matClass`). -/
