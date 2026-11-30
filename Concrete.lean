@@ -56,6 +56,7 @@ import Concrete.Memory.SSARenamingPointRel
 import Concrete.Memory.SSARenamingFrames
 import Concrete.Memory.SSARenamingCall
 import Concrete.Memory.SSARenamingCallStep
+import Concrete.Memory.SSARenamingReturn
 import Concrete.Memory.SSARenamingCarriedLiteral
 import Concrete.Memory.SSARenamingEdgeWitness
 import Concrete.Memory.SSARenamingEdgeLoadWitness
