@@ -1552,6 +1552,22 @@ theorem freshLayouts_edge {mem : Memory lang profile} {rv : SpikeRegView lang pr
       simp only [hIn, ↓reduceIte, hXCls]
       exact freshLayouts_edge hCompat rest _ _ hOK hAgree'
 
+/-- **Request agreement, edge.** At the synthetic transfer, the register view's request (its
+materialized destinations, after the capture reads) is the source transfer's request (the target
+block's parameters): the same fresh layouts (`freshLayouts_edge`) on the same heap. -/
+theorem edge_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {qT q'a : MemoryRegisters language profile}
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (hCompat : FrameCompat mem rv qT.frame base) (hRel : StateRel mem rv base rho pending qT q'a)
+    (hOK : SlotsOK mem qT slots) :
+    mem.writeRequest qT (slots.map EdgeSlot.memParam) =
+      rv.metaView.writeRequest q'a ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) := by
+  unfold Memory.writeRequest Memory.freshLayouts
+  rw [hRel.bytesEq, hRel.frameEq,
+    freshLayouts_edge hCompat slots qT.live q'a.live hOK (fun r hr => (hRel.matLiveAgree r hr).symm)]
+
 theorem resident_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
@@ -1610,10 +1626,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root) := by
-    unfold Memory.freshLayouts
-    rw [hRelT.frameEq]
-    exact freshLayouts_edge hCompatT slots qT.live q'a.live hOKT
-      (fun r hr => (hRelT.matLiveAgree r hr).symm)
+    exact congrArg Memory.Request.layouts (edge_request_agree slots hCompatT hRelT hOKT)
   have hFits : ∀ c, mem.ParamSpaceFits (slots.map EdgeSlot.memParam) qT c ↔
       rv.metaView.ParamSpaceFits ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a c := by
     intro c
@@ -1699,10 +1712,7 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root) := by
-    unfold Memory.freshLayouts
-    rw [hRelT.frameEq]
-    exact freshLayouts_edge hCompatT slots qT.live q'a.live hOKT
-      (fun r hr => (hRelT.matLiveAgree r hr).symm)
+    exact congrArg Memory.Request.layouts (edge_request_agree slots hCompatT hRelT hOKT)
   have hCeil : mem.transferCeiling qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
       rv.metaView.transferCeiling q'a
         (((EdgeSlot.matDests slots).map fun d =>

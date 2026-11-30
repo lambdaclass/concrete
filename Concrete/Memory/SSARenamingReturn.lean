@@ -1283,6 +1283,37 @@ theorem return_progress {mem : Memory lang profile} {rv : SpikeRegView lang prof
   obtain ⟨n', hS, hR⟩ := return_progress_at P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hc hNX
   exact ⟨n', .single (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩), hR⟩
 
+/-- **Request agreement, return destination.** On the caller states after the ends, the register
+view's destination write requests what the source's does: the same fresh layouts
+(`freshLayouts_entry` over the destination slot) on the same heap. -/
+theorem dest_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {s : SavedFrame lang} {cs cs' : MemoryRegisters language profile}
+    (hCompat : FrameCompat mem rv cs.frame base) (hRel : StateRel mem rv base s.rho1 [] cs cs')
+    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem rv base cs.toMemoryFrame s) :
+    mem.writeRequest cs s.mDst.toList = rv.metaView.writeRequest cs' (decodeOptDest base s.sDst).toList := by
+  obtain ⟨slots, hSl, -, -⟩ := hOD.slot
+  obtain ⟨hM, hR⟩ := hSl.params base
+  have hCls : ∀ sl ∈ slots, match sl with
+      | .virt ty x p => mem.classAt cs.frame x = some .virtual ∧ mem.rootType cs.frame x = some ty ∧
+          rv.metaView.rootType cs.frame ⟨base + p.id⟩ = some ty
+      | .mat _ pl => mem.classAt cs.frame pl.root = some .materialized := by
+    obtain ⟨blk0, idx0, rho10, mDst0, sDst0, rho20⟩ := s
+    cases hSl with
+    | none => exact fun _ h => nomatch h
+    | @virt ty x v =>
+      obtain ⟨h1, h2, -, h4⟩ := hOK.1 ty x v rfl rfl
+      intro sl hsl
+      rw [List.mem_singleton] at hsl; subst hsl
+      exact ⟨h1, h2, h4⟩
+    | @mat ty p =>
+      intro sl hsl
+      rw [List.mem_singleton] at hsl; subst hsl
+      exact hOK.2 ty p rfl
+  unfold Memory.writeRequest Memory.freshLayouts
+  rw [hM, hR, hRel.bytesEq, hRel.frameEq]
+  congr 1
+  exact freshLayouts_entry hCompat slots cs.live cs'.live hCls (fun r hr => (hRel.matLiveAgree r hr).symm)
+
 /-- **Return exhaustion, `Memory` to register view.** At the end of a block that returns, related
 by `ProgRel` under `s :: stk`, when `Memory`'s return exhausts (the destination write is a valid
 transfer with no joint placement), the register view's return exhausts too: the reservations
@@ -1316,31 +1347,11 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegVie
   -- `Memory`'s destination outcome: a valid write with no joint placement
   have hPO' : mem.ParamOutcome s.mDst.toList values cs pX true := by rw [← hC.destM]; exact hPO
   obtain ⟨-, ⟨hCk, next, hWV⟩, hNoFit⟩ := hPO'
-  obtain ⟨slots, hSl, -, -⟩ := hOD.slot
-  obtain ⟨hM, hR⟩ := hSl.params base
   have hOK := hDest c rest hCq
-  have hCls : ∀ sl ∈ slots, match sl with
-      | .virt ty x p => mem.classAt cs.frame x = some .virtual ∧ mem.rootType cs.frame x = some ty ∧
-          rv.metaView.rootType cs.frame ⟨base + p.id⟩ = some ty
-      | .mat _ pl => mem.classAt cs.frame pl.root = some .materialized := by
-    obtain ⟨blk0, idx0, rho10, mDst0, sDst0, rho20⟩ := s
-    cases hSl with
-    | none => exact fun _ h => nomatch h
-    | @virt ty x v =>
-      obtain ⟨h1, h2, -, h4⟩ := hOK.1 ty x v rfl rfl
-      intro sl hsl
-      rw [List.mem_singleton] at hsl; subst hsl
-      exact ⟨h1, h2, h4⟩
-    | @mat ty p =>
-      intro sl hsl
-      rw [List.mem_singleton] at hsl; subst hsl
-      exact hOK.2 ty p rfl
   have hFresh : mem.freshLayouts cs (s.mDst.toList.map fun p => p.2.logical.root) =
       rv.metaView.freshLayouts cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
-    unfold Memory.freshLayouts
-    rw [hC.destR, hM, hR, show cs'.frame = cs.frame from hRelC.frameEq]
-    exact freshLayouts_entry hCompatC slots cs.live cs'.live hCls
-      (fun r hr => (hRelC.matLiveAgree r hr).symm)
+    rw [hC.destR]
+    exact congrArg Memory.Request.layouts (dest_request_agree hCompatC hRelC hOD hOK)
   have hCeil : mem.transferCeiling cs (s.mDst.toList.map fun p => p.2.logical.root) =
       rv.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling; rw [hFresh]

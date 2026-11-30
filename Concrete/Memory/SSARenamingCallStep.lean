@@ -637,6 +637,24 @@ theorem freshLayouts_entry {mem : Memory lang profile} {rv : SpikeRegView lang p
       simp only [hA, hB, ↓reduceIte, hXCls, hRV, reduceCtorEq, Option.some.injEq] <;> apply key <;>
       intro r hr <;> simp only [List.mem_cons, hNeX r hr, hNeR r hr, false_or, hAgree r hr]
 
+/-- **Request agreement, call entry.** The register view's call requests its header registers'
+entry parameters on the callee's fresh state, the source its entry parameters: the same fresh
+layouts (`freshLayouts_entry`) on the same heap. -/
+theorem entry_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile} {fn : FnId}
+    {base : Nat} (hCompat : FrameCompat mem rv fn base) (slots : List (EntrySlot language.operands.Ty))
+    (hCls : ∀ s ∈ slots, match s with
+        | .virt ty x p => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty ∧
+            rv.metaView.rootType fn ⟨base + p.id⟩ = some ty
+        | .mat _ pl => mem.classAt fn pl.root = some .materialized)
+    {entry : BlockId} {a a' : MemoryRegisters language profile}
+    {mDst dDst : Option (Sigma (MemoryPlace language.operands.Ty))} (hB : a'.bytes = a.bytes) :
+    mem.writeRequest (calleeStart fn entry a mDst) (slots.map EntrySlot.memParam) =
+      rv.metaView.writeRequest (calleeStart fn entry a' dDst) (slots.map (EntrySlot.regParam base)) := by
+  unfold Memory.writeRequest
+  rw [show (calleeStart fn entry a' dDst).bytes = (calleeStart fn entry a mDst).bytes from hB]
+  congr 1
+  exact freshLayouts_entry hCompat slots [] [] hCls (fun _ _ => Iff.rfl)
+
 /-- **Call exhaustion, `Memory` to register view.** At a call site related by `ProgRel`, when
 `Memory`'s call exhausts (the callee's entry parameters are a valid transfer with no joint
 placement), the register view runs the call's synthetic loads and its lowered call exhausts too:
@@ -691,7 +709,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
         ((slots.map EntrySlot.memParam).map fun p => p.2.logical.root) =
       rv.metaView.freshLayouts (SSARenamingSpike.calleeStart callee g.entry a' dDst)
         ((slots.map (EntrySlot.regParam (P.baseOf callee))).map fun p => p.2.logical.root) :=
-    freshLayouts_entry hCompatC slots [] [] hCls (fun _ _ => Iff.rfl)
+    congrArg Memory.Request.layouts (entry_request_agree hCompatC slots hCls hRelA.bytesEq)
   have hCeil : mem.transferCeiling (SSARenamingSpike.calleeStart callee g.entry a mDst)
         ((slots.map EntrySlot.memParam).map fun p => p.2.logical.root) =
       rv.metaView.transferCeiling (SSARenamingSpike.calleeStart callee g.entry a' dDst)

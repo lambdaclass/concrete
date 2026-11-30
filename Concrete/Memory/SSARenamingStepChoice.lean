@@ -27,6 +27,17 @@ structure StepChoice (language : CoreLanguage) where
   answer : Option (language.operands.Val × List language.operands.Event ×
     OperationStore language.operands.Val)
 
+/-- The fresh callee state that `Memory.Call` writes the entry parameters into, from the state
+after the operand reads `a`. -/
+def calleeStart {language : CoreLanguage} {profile : Profile} (callee : FnId) (entry : BlockId) (a : MemoryRegisters language profile)
+    (dst : Option (Sigma (MemoryPlace language.operands.Ty))) : MemoryRegisters language profile :=
+  { toMemoryFrame := ⟨callee, entry, 0, [], [], [], [], [], [], []⟩
+    bytes := a.bytes
+    ownership := a.ownership
+    nextAddressId := a.nextAddressId
+    effects := a.effects
+    callers := ⟨a.advance.toMemoryFrame, dst⟩ :: a.callers }
+
 end Concrete.Memory.SSARenamingSpike
 
 namespace Concrete.Interfaces.Memory
@@ -202,6 +213,36 @@ def StepWith (memory : Memory lang profile) (c : StepChoice language)
     next = {state with resourceExhausted := true} ∧
       ∃ partialState, memory.StepOutcomeChoice c state partialState true startDefinitions
   else memory.StepOutcomeChoice c state next false startDefinitions
+
+/-! ## Allocation requests -/
+
+/-- **An allocation request**: fresh layouts, reserved in order, on a heap. The request of a step
+is in `SSARenamingRequest`; the agreement of matched requests under `StateRel` is stated per step
+kind next to the step's simulation (`edge_request_agree`, `entry_request_agree`,
+`dest_request_agree`, `located_request_agree`). -/
+structure Request where
+  heap : Mem.Memory
+  layouts : List Layout
+
+/-- `pls` fits the request at the physical ceiling: each layout is placed, in order, at the next
+placement of `pls`, and `pls` is used up exactly. -/
+def Request.Fits (r : Request) (profile : Profile) (pls : List Placement) : Prop :=
+  ReservationsAt profile.memoryTarget profile.memoryTarget.addressCeiling r.layouts r.heap pls
+
+/-- A request with no layout is fitted only by the empty placement list. -/
+theorem Request.fits_nil {heap : Mem.Memory} {pls : List Placement} :
+    Request.Fits ⟨heap, []⟩ profile pls ↔ pls = [] := Iff.rfl
+
+/-- The request of a parameter write from `s`: its fresh layouts on the heap of `s`. -/
+def writeRequest (memory : Memory lang profile) (s : MemoryRegisters language profile)
+    (ps : List (Sigma (MemoryPlace language.operands.Ty))) : Request :=
+  ⟨s.bytes, memory.freshLayouts s (ps.map fun p => p.2.logical.root)⟩
+
+/-- The request of the single-destination write of `bind`/`op`: a parameter write when it starts
+the destination, nothing otherwise. -/
+def destRequest (memory : Memory lang profile) (s : MemoryRegisters language profile)
+    {ty : language.operands.Ty} (dst : MemoryPlace language.operands.Ty ty) (start : Bool) : Request :=
+  if start then memory.writeRequest s [⟨_, dst⟩] else ⟨s.bytes, []⟩
 
 /-! ## Anti-vacuity: every sealed step is a step at some choice, and conversely -/
 

@@ -366,16 +366,7 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
 
 /-! ## The fresh callee state -/
 
-/-- The fresh callee state that `Memory.Call` writes the entry parameters into, from the state
-after the operand reads `a`. -/
-def calleeStart (callee : FnId) (entry : BlockId) (a : MemoryRegisters language profile)
-    (dst : Option (Sigma (MemoryPlace language.operands.Ty))) : MemoryRegisters language profile :=
-  { toMemoryFrame := ⟨callee, entry, 0, [], [], [], [], [], [], []⟩
-    bytes := a.bytes
-    ownership := a.ownership
-    nextAddressId := a.nextAddressId
-    effects := a.effects
-    callers := ⟨a.advance.toMemoryFrame, dst⟩ :: a.callers }
+-- `calleeStart` is defined with the choice-threaded call (`SSARenamingStepChoice`).
 
 /-- The fresh callee state is well formed when the caller's state is: the callee frame is empty,
 the caller's frame (advanced) is saved unchanged, and the ownership is the caller's. -/

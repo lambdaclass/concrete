@@ -7,8 +7,8 @@ The backward proof takes the target's choice (`SSARenamingChoice`). The source s
 target's placements when the target's placements fit the source's **request**: the fresh layouts
 the step reserves, in order, on the heap it reserves them on.
 
-- `Request`, `Request.Fits`: a request and "a placement list fits it" (`ReservationsAt` at the
-  physical ceiling).
+- `Request`, `Request.Fits`, `writeRequest`, `destRequest` (`SSARenamingStepChoice`): a request
+  and "a placement list fits it" (`ReservationsAt` at the physical ceiling).
 - `InstructionRequest`, `ControlRequest`, `StepRequest`: the request of a step from the state and
   the operation answer. It reads only the guard prefix that decides where the allocation happens
   (operand reads, block and callee lookup, the callee's ends); an `.op` requests on the heap after
@@ -30,41 +30,6 @@ open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-
-/-- **An allocation request**: fresh layouts, reserved in order, on a heap. -/
-structure Request where
-  heap : Mem.Memory
-  layouts : List Layout
-
-/-- `pls` fits the request at the physical ceiling: each layout is placed, in order, at the next
-placement of `pls`, and `pls` is used up exactly. -/
-def Request.Fits (r : Request) (profile : Profile) (pls : List Placement) : Prop :=
-  ReservationsAt profile.memoryTarget profile.memoryTarget.addressCeiling r.layouts r.heap pls
-
-/-- A request with no layout is fitted only by the empty placement list. -/
-theorem Request.fits_nil {heap : Mem.Memory} {pls : List Placement} :
-    Request.Fits ⟨heap, []⟩ profile pls ↔ pls = [] := Iff.rfl
-
-/-- The request of a parameter write from `s`: its fresh layouts on the heap of `s`. -/
-def writeRequest (memory : Memory lang profile) (s : MemoryRegisters language profile)
-    (ps : List (Sigma (MemoryPlace language.operands.Ty))) : Request :=
-  ⟨s.bytes, memory.paramRequest s ps⟩
-
-/-- The request of the single-destination write of `bind`/`op`: a parameter write when it starts
-the destination, nothing otherwise. -/
-def destRequest (memory : Memory lang profile) (s : MemoryRegisters language profile)
-    {ty : language.operands.Ty} (dst : MemoryPlace language.operands.Ty ty) (start : Bool) : Request :=
-  if start then memory.writeRequest s [⟨_, dst⟩] else ⟨s.bytes, []⟩
-
-/-- The callee's entry state of a call (the start of its parameter write). -/
-abbrev callEntry (callee : FnId) (entry : BlockId) (a : MemoryRegisters language profile)
-    (dst : Option (Sigma (MemoryPlace language.operands.Ty))) : MemoryRegisters language profile :=
-  { toMemoryFrame := ⟨callee, entry, 0, [], [], [], [], [], [], []⟩
-    bytes := a.bytes
-    ownership := a.ownership
-    nextAddressId := a.nextAddressId
-    effects := a.effects
-    callers := ⟨a.advance.toMemoryFrame, dst⟩ :: a.callers }
 
 /-- **The request of an instruction** at the operation answer `answer`. -/
 def InstructionRequest (memory : Memory lang profile)
@@ -92,7 +57,7 @@ def InstructionRequest (memory : Memory lang profile)
   | .call callee dst args _ => ∃ values afterRead graph entry,
       memory.readOperands args state = some (values, afterRead) ∧
       memory.graphAt callee = some graph ∧ graph.blocks.find? (·.id == graph.entry) = some entry ∧
-      r = memory.writeRequest (callEntry callee graph.entry afterRead dst) entry.params
+      r = memory.writeRequest (calleeStart callee graph.entry afterRead dst) entry.params
 
 /-- The request of an edge transfer: the target block's parameters after the argument reads. -/
 def TransferRequest (memory : Memory lang profile) (edge : CFGEdge (Sigma (MemoryRead _ lang.literal)))
@@ -535,3 +500,69 @@ theorem StepWith.swap_at {memory : Memory lang profile} (wf : memory.LayoutsWF)
   StepWith.swap wf rh h hn fun _ hr' => StepRequest.det hM hr hr' ▸ fits
 
 end Concrete.Interfaces.Memory
+
+/-! ## Request agreement of located steps
+
+The register view runs located instructions with `startDefinitions = true`; the source with
+`false`. A located destination is a register (virtual) or a materialized root already live (on
+both sides, `StateRel.matLiveAgree`), so both requests are empty on the same heap. A located
+`beginLifetime` of a materialized root requests the same layout on both sides. The edge, entry and
+return agreements are `edge_request_agree`, `entry_request_agree` and `dest_request_agree`. -/
+
+namespace Concrete.Interfaces.Memory
+
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- A live or virtual root requests no layout. -/
+theorem freshLayouts_single_nil (memory : Memory lang profile) (s : MemoryRegisters language profile)
+    {p : PlaceId} (hd : p ∈ s.live ∨ memory.classAt s.frame p = some .virtual) :
+    memory.freshLayouts s [p] = [] := by
+  unfold freshLayouts freshLayoutsFrom
+  by_cases hl : p ∈ s.live
+  · simp [hl, freshLayoutsFrom]
+  · rcases hd with h | h
+    · exact absurd h hl
+    · simp [hl, h, freshLayoutsFrom]
+
+end Concrete.Interfaces.Memory
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- **Request agreement, located destination.** The source's located write (no start) and the
+register view's (start, a live or virtual destination) both request nothing, on the same heap. -/
+theorem located_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {q q' : MemoryRegisters language profile} {ty ty' : language.operands.Ty}
+    {dst : MemoryPlace language.operands.Ty ty} {dst' : MemoryPlace language.operands.Ty ty'}
+    (hB : q'.bytes = q.bytes)
+    (hd : dst'.logical.root ∈ q'.live ∨ rv.metaView.classAt q'.frame dst'.logical.root = some .virtual) :
+    mem.destRequest q dst false = rv.metaView.destRequest q' dst' true := by
+  simp only [Memory.destRequest, Bool.false_eq_true, ↓reduceIte, Memory.writeRequest, List.map_cons,
+    List.map_nil, Memory.freshLayouts_single_nil _ _ hd, hB]
+
+/-- **Request agreement, `beginLifetime`.** A materialized root requests the same layout on the
+same heap on both sides. -/
+theorem begin_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile} {p : PlaceId}
+    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho pending q q')
+    (hp : mem.classAt q.frame p = some .materialized) :
+    (⟨q.bytes, mem.freshLayouts q [p]⟩ : Memory.Request) = ⟨q'.bytes, rv.metaView.freshLayouts q' [p]⟩ := by
+  unfold Memory.freshLayouts Memory.freshLayoutsFrom
+  rw [hRel.bytesEq, hRel.frameEq]
+  by_cases hl : p ∈ q.live
+  · have hl' : p ∈ q'.live := (hRel.matLiveAgree p hp).mpr hl
+    simp [hl, hl', Memory.freshLayoutsFrom]
+  · have hl' : p ∉ q'.live := fun h => hl ((hRel.matLiveAgree p hp).mp h)
+    simp [hl, hl', hp, hCompat.matClass p hp, hCompat.matLayout p hp, Memory.freshLayoutsFrom]
+
+end Concrete.Memory.SSARenamingSpike
