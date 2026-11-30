@@ -1193,3 +1193,176 @@ theorem StateWF.matSized {memory : Memory lang profile} {q : MemoryRegisters lan
   h.current.matNonempty
 
 end Concrete.Interfaces.Memory
+
+/-! ## Allocation requests: the placements of a parameter write are read off its backing handles -/
+
+namespace Concrete.Interfaces.Memory
+
+open Concrete.Memory.SSARenamingSpike
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- The placement recorded by a backing handle. -/
+def placementOf (e : PlaceId × Hybrid.Range) : Placement := (e.2.ptr.space, e.2.ptr.addr)
+
+theorem writeValue_materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    {c : Nat} (h : memory.writeValue s p v c = some n) : n.materialized = s.materialized := by
+  unfold Memory.writeValue at h
+  dsimp only at h
+  split at h
+  · cases h
+  cases hA : memory.authorizeWrite s p c with
+  | none => rw [hA] at h; cases h
+  | some owners =>
+    rw [hA] at h
+    simp only [bind, Option.bind] at h
+    split at h
+    · split at h
+      · cases h
+      · cases h; rfl
+    · split at h
+      · split at h
+        · cases h
+        · cases h; rfl
+      · split at h
+        · cases h
+        · cases hb : byteRuns profile.memoryTarget ty v with
+          | none => simp only [hb] at h; cases h
+          | some runs =>
+            simp only [hb] at h
+            split at h
+            · cases h
+            · cases h; rfl
+
+theorem Writes.materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    (h : memory.Writes s p v n) : n.materialized = s.materialized :=
+  writeValue_materialized h.2.2.1
+
+/-- A begin backs at most one new handle, at exactly its placement. -/
+theorem BeginsAt.trace {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {p : PlaceId} {pl : Option Placement} (h : memory.BeginsAt s p pl n) :
+    ∃ new : List (PlaceId × Hybrid.Range), n.materialized = new ++ s.materialized ∧
+      pl.toList = (new.map placementOf).reverse := by
+  rcases h with ⟨_, ⟨_, rfl, rfl⟩ | ⟨_, l, _, ⟨_, rfl, rfl⟩ | ⟨_, sp, b, k, y, rfl, _, rfl⟩⟩⟩
+  · exact ⟨[], rfl, rfl⟩
+  · exact ⟨[], rfl, rfl⟩
+  · exact ⟨[_], rfl, rfl⟩
+
+/-- **The allocation trace of a parameter write**: the consumed placements are exactly the
+placements of the new backing handles, in reservation order. -/
+theorem WriteParamsWith.trace {memory : Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {pls : List Placement} {s n : MemoryRegisters language profile}
+    (h : memory.WriteParamsWith ps vs pls s n) :
+    ∃ new : List (PlaceId × Hybrid.Range), n.materialized = new ++ s.materialized ∧
+      pls = (new.map placementOf).reverse := by
+  induction h with
+  | nil => exact ⟨[], rfl, rfl⟩
+  | @cons _ _ _ _ _ pl _ st started _ _ hs hw _ ih =>
+    obtain ⟨new2, h2, rfl⟩ := ih
+    have hstart : ∃ new1 : List (PlaceId × Hybrid.Range), started.materialized = new1 ++ st.materialized ∧
+        pl.toList = (new1.map placementOf).reverse := by
+      split at hs
+      · obtain ⟨rfl, rfl⟩ := hs; exact ⟨[], rfl, rfl⟩
+      · exact hs.trace
+    obtain ⟨new1, h1, hp⟩ := hstart
+    refine ⟨new2 ++ new1, ?_, ?_⟩
+    · rw [h2, hw.materialized, h1, List.append_assoc]
+    · rw [hp]; simp [List.reverse_append]
+
+/-- **Matching allocation requests.** Two parameter writes that start from the same backing
+handles and end at the same backing handles consumed the same placements. Under `StateRel`
+(equal `materialized` before and after a matched pair of steps) this makes the target's choice
+the source's choice. -/
+theorem WriteParamsWith.placements_eq {memory₁ memory₂ : Memory lang profile}
+    {ps₁ ps₂ : List (Sigma (MemoryPlace language.operands.Ty))} {vs₁ vs₂ : List language.operands.Val}
+    {pls₁ pls₂ : List Placement} {s₁ n₁ s₂ n₂ : MemoryRegisters language profile}
+    (h₁ : memory₁.WriteParamsWith ps₁ vs₁ pls₁ s₁ n₁) (h₂ : memory₂.WriteParamsWith ps₂ vs₂ pls₂ s₂ n₂)
+    (hs : s₁.materialized = s₂.materialized) (hn : n₁.materialized = n₂.materialized) : pls₁ = pls₂ := by
+  obtain ⟨a, ha, rfl⟩ := h₁.trace
+  obtain ⟨b, hb, rfl⟩ := h₂.trace
+  rw [ha, hb, hs] at hn
+  rw [List.append_cancel_right hn]
+
+/-- The sealed parameter write consumes the placements of its allocation trace. -/
+theorem WriteParams.with_trace {memory : Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {s n : MemoryRegisters language profile} (h : memory.WriteParams ps vs s n false) :
+    ∃ new : List (PlaceId × Hybrid.Range), n.materialized = new ++ s.materialized ∧
+      memory.WriteParamsWith ps vs (new.map placementOf).reverse s n := by
+  obtain ⟨pls, hw⟩ := writeParams_iff.mp h
+  obtain ⟨new, hn, rfl⟩ := hw.trace
+  exact ⟨new, hn, hw⟩
+
+/-- **Choice transfer for a parameter write.** If a parameter write runs at some placements and
+another parameter write (of the matched step) runs at `pls` with the same handles before and
+after, the first one runs at `pls`. -/
+theorem WriteParamsWith.at_matched {memory₁ memory₂ : Memory lang profile}
+    {ps₁ ps₂ : List (Sigma (MemoryPlace language.operands.Ty))} {vs₁ vs₂ : List language.operands.Val}
+    {pls₀ pls : List Placement} {s₁ n₁ s₂ n₂ : MemoryRegisters language profile}
+    (h₁ : memory₁.WriteParamsWith ps₁ vs₁ pls₀ s₁ n₁) (h₂ : memory₂.WriteParamsWith ps₂ vs₂ pls s₂ n₂)
+    (hs : s₁.materialized = s₂.materialized) (hn : n₁.materialized = n₂.materialized) :
+    memory₁.WriteParamsWith ps₁ vs₁ pls s₁ n₁ :=
+  WriteParamsWith.placements_eq h₁ h₂ hs hn ▸ h₁
+
+/-- A begin of a virtual root consumes no placement. -/
+theorem BeginsAt.none_of_virtual {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {p : PlaceId} {pl : Option Placement} (h : memory.BeginsAt s p pl n)
+    (hv : memory.classAt s.frame p = some .virtual) : pl = none := by
+  rcases h with ⟨_, ⟨_, rfl, _⟩ | ⟨hm, _⟩⟩
+  · rfl
+  · rw [hv] at hm; cases hm
+
+/-- **A destination that is live or virtual allocates nothing.** This is the register view's
+`.located` case with `startDefinitions = true`: register destinations are virtual, and a
+materialized destination of a located instruction is already live (Memory's `Writes` needs it
+live, and `StateRel.matLiveAgree` equates materialized liveness), so the located step consumes no
+placement on either side. -/
+theorem DestOutcomeWith.nil_of_live_or_virtual {memory : Memory lang profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    {pls : List Placement} {s n : MemoryRegisters language profile} {start : Bool}
+    (h : memory.DestOutcomeWith dst v pls s n start false)
+    (hd : dst.logical.root ∈ s.live ∨ memory.classAt s.frame dst.logical.root = some .virtual) :
+    pls = [] := by
+  unfold DestOutcomeWith at h
+  cases start with
+  | false => exact h.1
+  | true =>
+    change memory.WriteParamsWith _ _ _ _ _ at h
+    cases h with
+    | cons hs _ hr =>
+      cases hr
+      split at hs
+      · rw [hs.1]; rfl
+      · rename_i hc
+        rcases hd with hl | hv
+        · exact absurd (List.contains_iff_mem.mpr hl) hc
+        · rw [hs.none_of_virtual hv]; rfl
+
+theorem readOperands_materialized {memory : Memory lang profile} :
+    ∀ {xs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {s s' : MemoryRegisters language profile} {vs : List language.operands.Val},
+      memory.readOperands xs s = some (vs, s') → s'.materialized = s.materialized
+  | [], s, s', vs, h => by
+    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, rfl⟩ := h; rfl
+  | ⟨_, rd⟩ :: rest, s, s', vs, h => by
+    simp only [Memory.readOperands, bind, Option.bind] at h
+    cases h1 : memory.readValue s rd with
+    | none => simp [h1] at h
+    | some p =>
+      obtain ⟨v, mid⟩ := p
+      simp only [h1] at h
+      cases h2 : memory.readOperands rest mid with
+      | none => simp [h2] at h
+      | some q =>
+        obtain ⟨vs', fin⟩ := q
+        simp only [h2, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, rfl⟩ := h
+        exact (readOperands_materialized h2).trans (readValue_frame_materialized h1).2
+
+end Concrete.Interfaces.Memory

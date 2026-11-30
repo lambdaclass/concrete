@@ -2359,6 +2359,8 @@ Concrete.Interfaces.Memory.BeginsAt.begins	Quot.sound propext
 Concrete.Interfaces.Memory.BeginsAt.det	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.BeginsAt.det._proof_1_1	Quot.sound propext
 Concrete.Interfaces.Memory.BeginsAt.det._proof_1_2	Quot.sound propext
+Concrete.Interfaces.Memory.BeginsAt.none_of_virtual	Quot.sound propext
+Concrete.Interfaces.Memory.BeginsAt.trace	Quot.sound propext
 Concrete.Interfaces.Memory.BranchAt.checkpoint	Quot.sound propext
 Concrete.Interfaces.Memory.BranchAt.cond	Quot.sound propext
 Concrete.Interfaces.Memory.BranchAt.exhausted_iff	Quot.sound propext
@@ -2399,6 +2401,7 @@ Concrete.Interfaces.Memory.ControlStepChoice.eq_5	Quot.sound propext
 Concrete.Interfaces.Memory.ControlStepChoice.excl	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.DefinitelyBound.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.DestOutcomeWith.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.DestOutcomeWith.nil_of_live_or_virtual	Quot.sound propext
 Concrete.Interfaces.Memory.DestructureAt.checkpoint	Quot.sound propext
 Concrete.Interfaces.Memory.DestructureAt.exhausted_iff	Quot.sound propext
 Concrete.Interfaces.Memory.DestructureAt.exhausted_of_no_space	Quot.sound propext
@@ -2627,10 +2630,15 @@ Concrete.Interfaces.Memory.ViewWF.tablesWF	Quot.sound propext
 Concrete.Interfaces.Memory.VirtualParamsWF.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParams.brecOn	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParams.toWith	Quot.sound propext
+Concrete.Interfaces.Memory.WriteParams.with_trace	Quot.sound propext
+Concrete.Interfaces.Memory.WriteParamsWith.at_matched	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParamsWith.brecOn	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParamsWith.det	Classical.choice Quot.sound propext
+Concrete.Interfaces.Memory.WriteParamsWith.placements_eq	Quot.sound propext
+Concrete.Interfaces.Memory.WriteParamsWith.trace	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParamsWith.writeParams	Quot.sound propext
 Concrete.Interfaces.Memory.Writes.det	Quot.sound propext
+Concrete.Interfaces.Memory.Writes.materialized	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_aliased_stuck	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_cannot_exhaust	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_distinct	Quot.sound propext
@@ -2722,6 +2730,7 @@ Concrete.Interfaces.Memory.readOperands.eq_2	Quot.sound propext
 Concrete.Interfaces.Memory.readOperands.eq_def	Quot.sound propext
 Concrete.Interfaces.Memory.readOperands_det	Quot.sound propext
 Concrete.Interfaces.Memory.readOperands_frame	Quot.sound propext
+Concrete.Interfaces.Memory.readOperands_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_2	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_3	Quot.sound propext
@@ -2752,6 +2761,7 @@ Concrete.Interfaces.Memory.validPlace.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.writeOwnerView.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.writeParams_iff	Quot.sound propext
 Concrete.Interfaces.Memory.writeValue.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.writeValue_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.write_authorized	Quot.sound propext
 Concrete.Interfaces.Memory.zeroRoot.eq_1	Quot.sound propext
 Concrete.Interfaces.MemoryBlock.bindingRoutes.eq_1	
@@ -5210,6 +5220,7 @@ Concrete.Memory.SSARenamingSpike.edge_transfer_exhaustion_progress	Quot.sound pr
 Concrete.Memory.SSARenamingSpike.edge_transfer_exhaustion_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.edge_transfer_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.edge_transfer_simulates	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.edge_transfer_simulates_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.endId_endedState	propext
 Concrete.Memory.SSARenamingSpike.endLocals_ctx	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.endLocals_progress	Classical.choice Quot.sound propext
@@ -10108,6 +10119,8 @@ _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.Instruct
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_8	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.StepOutcomeChoice.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.StepOutcomeChoice.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
+_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.opStep.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.opStep.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.opStep.match_1.eq_3	propext
