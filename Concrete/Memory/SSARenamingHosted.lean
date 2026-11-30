@@ -13,6 +13,10 @@ notions:
   graph or block is missing (no block at the PC) or when the entry block has parameters (the PC is
   then `body.length + 1`). Each junk start takes no step and observes nothing, so it is stuck, which
   a safe program excludes.
+- **hosted results** (`hostedOf`, `memHostedResult_eq`, `SpikeRegView.hostedResult`): the hosted
+  result is a function of the terminal observation and the trap origin read at the PC. Agreement
+  for exhausted pairs, trap terminators, calls (the lowered call's origin, read at its PC shifted by
+  the synthetic loads, is the source call's) and top-level returns (forward).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -140,6 +144,119 @@ theorem initial_of_safe {memory : Memory lang profile}
     {q : MemoryRegisters language profile} (hI : (Memory.Execution (language := language)).initial memory q) :
     memory.Initial q := by
   rw [execution_initial_iff.mp hI]; exact entry_initial_of_safe hSafe
+
+/-! ## Hosted results through the trap origin
+
+`hostedOf` is the hosted result as a function of the terminal observation and the trap origin
+(the origin is read only for a trap). `Memory`'s hosted result is `hostedOf` of its observation and
+`memTrapOrigin` (`memHostedResult_eq`); the register view's is defined the same way over its own
+observation and `SpikeRegView.trapOrigin`. Hosted agreement is then observation agreement plus
+origin agreement. -/
+
+/-- The hosted result of a terminal observation, with the trap origin read only for a trap. -/
+def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (origin : Option Origin) :
+    Option Concrete.Contracts.Observation := do
+  match ← obs with
+  | .returned status bytes => return .returned status bytes
+  | .trapped status kind _ bytes =>
+    let origin ← origin
+    let site ← runtimeSite project origin
+    return .trapped status kind site bytes
+  | .startupRefused status bytes => return .startupRefused status bytes
+  | .resourceExhausted => return .resourceExhausted
+
+theorem memHostedResult_eq (memory : Memory lang profile) (q : MemoryRegisters language profile) :
+    memHostedResult memory q =
+      hostedOf memory.project (memory.terminalObservation q) (memTrapOrigin memory q) := by
+  unfold memHostedResult hostedOf memTrapOrigin
+  cases memory.terminalObservation q with
+  | none => rfl
+  | some o =>
+    cases o with
+    | trapped =>
+      cases memory.blockAt q with
+      | none => rfl
+      | some b =>
+        simp only [bind, Option.bind]
+        cases b.body[q.instruction]? with
+        | some _ => rfl
+        | none => cases b.ending <;> rfl
+    | _ => rfl
+
+/-- **The register view's hosted result**: `hostedOf` its terminal observation and its trap
+origin, read from the lowered body at its own PC. -/
+def SpikeRegView.hostedResult (rv : SpikeRegView lang profile) (q : MemoryRegisters language profile) :
+    Option Concrete.Contracts.Observation :=
+  hostedOf rv.metaView.project (rv.terminalObservation q) (rv.trapOrigin q)
+
+/-- **Hosted results agree** when the observations, the trap origins and the projects agree. -/
+theorem hostedResult_agree_of {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {q q' : MemoryRegisters language profile} (hProj : rv.metaView.project = mem.project)
+    (hObs : rv.terminalObservation q' = mem.terminalObservation q)
+    (hOrig : rv.trapOrigin q' = memTrapOrigin mem q) :
+    rv.hostedResult q' = memHostedResult mem q := by
+  rw [memHostedResult_eq, SpikeRegView.hostedResult, hProj, hObs, hOrig]
+
+/-- **Exhausted pairs agree**: both report `.resourceExhausted`. -/
+theorem hostedResult_exhausted_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {q q' : MemoryRegisters language profile} (h : ExhaustedRel q q') :
+    rv.hostedResult q' = memHostedResult mem q := by
+  rw [memHostedResult_eq, SpikeRegView.hostedResult, h.observation_agree (mem := mem)]
+  simp [hostedOf, Memory.terminalObservation, h.exhausted]
+
+/-- **Trap terminators agree** in the hosted result (same observation, origin and project). -/
+theorem hostedResult_trap_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {kind : TrapKind} {origin : Origin} (hEnd : srcM.ending = .trap kind origin) :
+    rv.hostedResult q' = memHostedResult mem q :=
+  hostedResult_agree_of P.projectEq (terminalObservation_trap_agree P hPR hBlk hPC hEnd)
+    (trapOrigin_end_agree P hPR hBlk hPC)
+
+/-- **Calls agree** in the hosted result: after any run of the call's synthetic loads, the lowered
+call (at its shifted PC) reads the source call's origin, so a call trap reports the same site. -/
+theorem hostedResult_call_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] stk q q') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+      loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
+    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') :
+    ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
+      ∀ q'L, ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L →
+        rv.hostedResult q'L = memHostedResult mem q := by
+  obtain ⟨loads, h⟩ := terminalObservation_call_agree P hPR hBlk hOp hLoadsWF hReady hEx hVF hVF' hWF hWF'
+  exact ⟨loads, fun q'L hE => hostedResult_agree_of P.projectEq (h q'L hE).1 (h q'L hE).2⟩
+
+/-- **Top-level returns agree** in the hosted result (forward): when `Memory` reports a result at a
+top-level `.ret`, the register view reports the same one. Side conditions as for
+`terminalObservation_returned_agree`. -/
+theorem hostedResult_returned_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
+    (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    {o : Concrete.Contracts.Observation} (hRes : memHostedResult mem q = some o) :
+    rv.hostedResult q' = some o := by
+  rw [memHostedResult_eq] at hRes
+  cases hObs : mem.terminalObservation q with
+  | none => rw [hObs] at hRes; cases hRes
+  | some ob =>
+    have hAgree := terminalObservation_returned_agree P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hObs
+    rw [← hRes, hostedResult_agree_of P.projectEq (hAgree.trans hObs.symm)
+      (trapOrigin_end_agree P hPR hBlk hPC), memHostedResult_eq]
 
 end Hosted
 
