@@ -87,3 +87,4 @@ import Concrete.Memory.SSARenamingLoopWitness
 import Concrete.Memory.SSARenamingLoopCarried
 import Concrete.Memory.SSARenamingLoadsFreshWitness
 import Concrete.Memory.SSARenamingCallForced
+import Concrete.Memory.SSARenamingOpObservation
