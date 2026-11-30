@@ -64,6 +64,7 @@ import Concrete.Memory.SSARenamingHosted
 import Concrete.Memory.SSARenamingNondetWitness
 import Concrete.Memory.SSARenamingChoice
 import Concrete.Memory.SSARenamingChoiceSim
+import Concrete.Memory.SSARenamingEnd
 import Concrete.Memory.SSARenamingChoiceSwap
 import Concrete.Memory.SSARenamingRequest
 import Concrete.Memory.SSARenamingReady

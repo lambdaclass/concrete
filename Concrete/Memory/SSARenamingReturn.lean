@@ -31,7 +31,7 @@ So the register view's `EndLocals` is not `Memory`'s replayed. This file proves:
   (`EndRel.of_stateRel_noLin`) takes the absence of initialized linear virtual roots directly;
   `EndRel.of_stateRel_canEnd` gets it from every live root passing `canEnd` (the top-level return
   observation), and `EndRel.all_canEnd` then gives the same for the register view's live roots
-  (`EndRel.canEnd_mat` for materialized roots).
+  (`MatRel.canEnd_mat` for materialized roots).
 - **the destination write** (`dest_write_progress`): the caller's destination is written as a
   one-slot `entry_params_progress` under the saved `OptDestRenames` (from `s.rho1` to `s.rho2`).
 - **return progress** (`return_progress`): from `ProgRel` under `s :: stk` at a returning block end,
@@ -607,7 +607,7 @@ section EndsCross
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-private theorem alist_erase_of_absent {κ α : Type} [DecidableEq κ] {k : κ} :
+theorem alist_erase_of_absent {κ α : Type} [DecidableEq κ] {k : κ} :
     ∀ {l : AList κ α}, (∀ v, (k, v) ∉ l) → AList.erase l k = l
   | [], _ => rfl
   | (k', v') :: l, h => by
@@ -615,17 +615,17 @@ private theorem alist_erase_of_absent {κ α : Type} [DecidableEq κ] {k : κ} :
     simp only [AList.erase, hk, ↓reduceIte]
     rw [alist_erase_of_absent (fun v hv => h v (List.mem_cons_of_mem _ hv))]
 
-private theorem alist_absent_of_lookup {κ α : Type} [DecidableEq κ] {k : κ} {l : AList κ α}
+theorem alist_absent_of_lookup {κ α : Type} [DecidableEq κ] {k : κ} {l : AList κ α}
     (h : AList.lookup l k = none) : ∀ v, (k, v) ∉ l := fun v hv => by
   obtain ⟨b, hb⟩ := AList.lookup_isSome_of_mem hv
   rw [h] at hb; cases hb
 
-/-- **The relation the two `EndLocals` runs keep**: the shared fields and the materialized tables
-are equal, the materialized roots are live and initialized on both sides alike, and every other
-live entry of the register view is a register that can always end. Each field relates the two
-states; the lemmas over `EndRel` take the unary facts from `StateWF` of each side. -/
-structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
-    (q q' : MemoryRegisters language profile) : Prop where
+/-- **The materialized agreement**: the shared fields and the materialized tables are equal, and
+the materialized roots are live and initialized on both sides alike. It is the part of the state
+relation a materialized `Ends` needs and keeps (`MatRel.ends_mat`); both the `EndLocals` relation
+(`EndRel`) and the instruction-level `StateRel` (`StateRel.toMatRel`) contain it. Each field
+relates the two states; the lemmas over it take the unary facts from `StateWF` of each side. -/
+structure MatRel (mem : Memory lang profile) (q q' : MemoryRegisters language profile) : Prop where
   frameEq : q'.frame = q.frame
   bytesEq : q'.bytes = q.bytes
   ownershipEq : q'.ownership = q.ownership
@@ -637,14 +637,19 @@ structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (b
   movedFieldsEq : q'.movedFields = q.movedFields
   matLiveAgree : ∀ p, mem.classAt q.frame p = some .materialized → (p ∈ q'.live ↔ p ∈ q.live)
   matInitAgree : ∀ p, mem.classAt q.frame p = some .materialized → (p ∈ q'.initialized ↔ p ∈ q.initialized)
+
+/-- **The relation the two `EndLocals` runs keep**: the materialized agreement, and every other
+live entry of the register view is a register that can always end. -/
+structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
+    (q q' : MemoryRegisters language profile) : Prop extends MatRel mem q q' where
   regLive : ∀ p ∈ q'.live, mem.classAt q.frame p = some .materialized ∨
     (rv.metaView.classAt q'.frame p = some .virtual ∧ base ≤ p.id ∧
       ∃ ty, rv.metaView.rootType q'.frame p = some ty ∧ (p ∉ q'.initialized ∨ language.operands.isCopy ty = true))
 
 /-- **A materialized root can end on both sides alike**: its type, class, mutability, identity,
 ownership slot, initialization, moved fields and backing bytes agree. -/
-theorem EndRel.canEnd_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
-    {q q' : MemoryRegisters language profile} (hE : EndRel mem rv base q q')
+theorem MatRel.canEnd_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' : MemoryRegisters language profile} (hE : MatRel mem q q')
     (hCompat : FrameCompat mem rv q.frame base) {r : PlaceId}
     (hMat : mem.classAt q.frame r = some .materialized) :
     rv.metaView.canEnd q' r = mem.canEnd q r := by
@@ -673,18 +678,20 @@ theorem EndRel.all_canEnd {mem : Memory lang profile} {rv : SpikeRegView lang pr
   rw [List.all_eq_true] at h ⊢
   intro p hp
   rcases hE.regLive p hp with hMat | ⟨hv, -, ty, hTy, hOk⟩
-  · rw [hE.canEnd_mat hCompat hMat]
+  · rw [hE.toMatRel.canEnd_mat hCompat hMat]
     exact h p ((hE.matLiveAgree p hMat).mp hp)
   · exact canEnd_uninitialized_or_copy_virtual_true hTy (hWF'.current.noVirtAddr p hv)
       hWF'.ownBounded hOk
 
-/-- **A materialized root ends on both sides alike.** -/
-theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+/-- **A materialized root ends on both sides alike**, at the same released bytes: the source's
+`Ends` at bytes `B` is matched by the register view's at `B`, and the two ended states keep the
+materialized agreement. -/
+theorem MatRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
-    (hE : EndRel mem rv base q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') {r : PlaceId} (hMat : mem.classAt q.frame r = some .materialized)
-    (h : mem.Ends q r a) :
-    ∃ a', rv.metaView.Ends q' r a' ∧ EndRel mem rv base a a' ∧
-      a'.callers = q'.callers ∧ a'.resourceExhausted = q'.resourceExhausted := by
+    (hE : MatRel mem q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') {r : PlaceId}
+    (hMat : mem.classAt q.frame r = some .materialized) (h : mem.Ends q r a) :
+    ∃ B, a = endedWith q r B ∧ rv.metaView.Ends q' r (endedWith q' r B) ∧
+      MatRel mem a (endedWith q' r B) := by
   obtain ⟨⟨hL, hC⟩, B, hB, rfl⟩ := ends_iff.mp h
   have hF := hE.frameEq
   have hCls' : rv.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
@@ -695,8 +702,7 @@ theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang prof
     · rw [hMat] at hv; cases hv
     · exact .inr ⟨hCls', .inl ⟨⟨l, hLay ▸ hl, hl0⟩, by rw [e, hE.bytesEq]⟩⟩
     · exact .inr ⟨hCls', .inr ⟨rr, br, by rw [hE.materializedEq]; exact hrr, hpr, by rw [hE.bytesEq]; exact hfr⟩⟩
-  refine ⟨endedWith q' r B, ends_iff.mpr ⟨⟨(hE.matLiveAgree r hMat).mpr hL, hCan ▸ hC⟩, B, hB', rfl⟩,
-    ?_, rfl, rfl⟩
+  refine ⟨B, rfl, ends_iff.mpr ⟨⟨(hE.matLiveAgree r hMat).mpr hL, hCan ▸ hC⟩, B, hB', rfl⟩, ?_⟩
   have hO : (endedWith q' r B).ownership = (endedWith q r B).ownership := by
     show (endedState q' r).ownership = (endedState q r).ownership
     unfold endedState; dsimp only; rw [hE.addressIdsEq, hE.ownershipEq]
@@ -716,14 +722,26 @@ theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang prof
       rw [List.Nodup.mem_erase_iff hWF'.current.liveNodup, List.Nodup.mem_erase_iff hWF.current.liveNodup, hE.matLiveAgree p hp]
     matInitAgree := fun p hp => by
       show p ∈ q'.initialized.erase r ↔ p ∈ q.initialized.erase r
-      rw [List.Nodup.mem_erase_iff hWF'.current.initNodup, List.Nodup.mem_erase_iff hWF.current.initNodup, hE.matInitAgree p hp]
-    regLive := fun p hp => by
-      rcases hE.regLive p (List.mem_of_mem_erase hp) with h1 | ⟨h1, h2, ty, h3, h4⟩
-      · exact .inl h1
-      · refine .inr ⟨h1, h2, ty, h3, ?_⟩
-        rcases h4 with h4 | h4
-        · exact .inl fun hm => h4 (List.mem_of_mem_erase hm)
-        · exact .inr h4 }
+      rw [List.Nodup.mem_erase_iff hWF'.current.initNodup, List.Nodup.mem_erase_iff hWF.current.initNodup, hE.matInitAgree p hp] }
+
+/-- **A materialized root ends on both sides alike**, keeping `EndRel` (`MatRel.ends_mat`, and the
+registers the register view keeps live are the same ones, minus nothing). -/
+theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
+    (hE : EndRel mem rv base q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') {r : PlaceId} (hMat : mem.classAt q.frame r = some .materialized)
+    (h : mem.Ends q r a) :
+    ∃ a', rv.metaView.Ends q' r a' ∧ EndRel mem rv base a a' ∧
+      a'.callers = q'.callers ∧ a'.resourceExhausted = q'.resourceExhausted := by
+  obtain ⟨B, rfl, hEnd', hM⟩ := hE.toMatRel.ends_mat hCompat hWF hWF' hMat h
+  refine ⟨endedWith q' r B, hEnd', { hM with regLive := fun p hp => ?_ }, rfl, rfl⟩
+  have hF : (endedWith q r B).frame = q.frame := rfl
+  rw [hF]
+  rcases hE.regLive p (List.mem_of_mem_erase hp) with h1 | ⟨h1, h2, ty, h3, h4⟩
+  · exact .inl h1
+  · refine .inr ⟨h1, h2, ty, h3, ?_⟩
+    rcases h4 with h4 | h4
+    · exact .inl fun hm => h4 (List.mem_of_mem_erase hm)
+    · exact .inr h4
 
 /-- **A register ends on the register view alone**, keeping `EndRel`. -/
 theorem EndRel.ends_reg {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
