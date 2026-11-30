@@ -758,17 +758,17 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 /-- **Jump simulation from the `Memory` step alone (rd14 C2).** `jump_simulates` with its
 runtime filling (argument readiness, slot values, `SlotsOK`) derived from the `Memory` transfer:
 the register view runs the split edge into a state related to the `Memory` successor. -/
-theorem jump_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem jump_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {q q' n : MemoryRegisters language profile}
-    (hA : ActiveRel mem rv P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
+    (hA : ActiveRel mem ssa P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
-    ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+    ∃ n'', ssa.regView.Steps q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
   obtain ⟨S, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
     hGo⟩ := jump_simulates P hA hSrc hEnd hPC hEx hDB hCert hVF hVF' hWF hWF' hT
   subst hReads
@@ -777,22 +777,22 @@ theorem jump_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lang 
 
 /-- **Branch simulation from the `Memory` step alone (rd14 C2).** `branch_simulates` with the
 test's readiness and the taken arm's runtime filling derived from the `Memory` step. -/
-theorem branch_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem branch_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {q q' afterRead n : MemoryRegisters language profile}
-    (hA : ActiveRel mem rv P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
+    (hA : ActiveRel mem ssa P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
     {test : MemoryRead language.operands.Ty lang.literal lang.bool}
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {v : language.operands.Val} {flag : Bool}
     (hTest : mem.readValue q test = some (v, afterRead))
     (hFlag : language.operands.test v = some flag)
     (hT : mem.Transfer (if flag then yes else no) afterRead n false) :
-    ∃ n'', rv.Steps q' n'' ∧
-      ActiveRel mem rv P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
+    ∃ n'', ssa.regView.Steps q' n'' ∧
+      ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
   have hTestReady : VirtualReadReady mem q test := by
     obtain ⟨-, hPt⟩ := hA
     obtain ⟨bodyB, blkB, -, -, -, hTerm⟩ := hPt.at_end hSrc hPC

@@ -4781,6 +4781,9 @@ Concrete.Memory.SSARenamingSpike.FrameRel.zeroValuesEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.GrowsBut.refl	propext
 Concrete.Memory.SSARenamingSpike.GrowsBut.trans	propext
 Concrete.Memory.SSARenamingSpike.GrowsBut.weaken	propext
+Concrete.Memory.SSARenamingSpike.HeaderAgree.entryEq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.HeaderAgree.layoutsEq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.HeaderAgree.projectEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Holds.congr	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Holds.grow	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Holds.mono	Quot.sound propext
@@ -5057,8 +5060,11 @@ Concrete.Memory.SSARenamingSpike.PointRel.of_edge	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.PointRel.of_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.PointRel.rvBlock	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.compat	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgramRenaming.defined	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entries	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entryEq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgramRenaming.formed	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgramRenaming.header	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.inventory	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.mk.injEq	Quot.sound propext
@@ -5086,7 +5092,6 @@ Concrete.Memory.SSARenamingSpike.RegOp.synthetic.inj
 Concrete.Memory.SSARenamingSpike.RegOp.synthetic.injEq	propext
 Concrete.Memory.SSARenamingSpike.RegOp.synthetic.sizeOf_spec	
 Concrete.Memory.SSARenamingSpike.RenamingOf.blocksRename	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.RenamingOf.bodiesEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.RenamingOf.entryMapped	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.RenamingWitness.mk.inj	
 Concrete.Memory.SSARenamingSpike.RenamingWitness.mk.injEq	propext
@@ -5212,6 +5217,7 @@ Concrete.Memory.SSARenamingSpike.SpikeSSA.Formed.defsNodup_of	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.Formed.layoutSlotsLocal	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.baseOf.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.baseOf_eq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeSSA.bodyAt_of_blocksOf	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.mk.sizeOf_spec	Quot.sound propext

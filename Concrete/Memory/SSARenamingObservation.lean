@@ -114,26 +114,26 @@ theorem ExhaustedRel.observation_agree {mem : Memory lang profile} {rv : SpikeRe
 /-- **Trap terminators agree.** At the end of a source block ending in `.trap`, related by
 `ProgRel` at a checkpoint, the register view (at the end of the lowered block, whose terminator is
 the same trap) observes what `Memory` observes. -/
-theorem terminalObservation_trap_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv)
+theorem terminalObservation_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa)
     {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {kind : TrapKind} {origin : Origin} (hEnd : srcM.ending = .trap kind origin) :
-    rv.terminalObservation q' = mem.terminalObservation q := by
+    ssa.regView.terminalObservation q' = mem.terminalObservation q := by
   obtain ⟨⟨hR, hPt⟩, -⟩ := hPR
   have hRel := R.to_checkpoint hR
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
   rw [hEnd] at hTerm
   simp only [TermRenames] at hTerm
-  have hBlkQ' : rv.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
+  have hBlkQ' : ssa.regView.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
   cases hX : q.resourceExhausted with
   | true => exact terminalObservation_exhausted_agree hRel.exhaustedEq hX
   | false =>
     have hX' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hX
     have hBM : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
-    have hBodyB' : rv.bodyAt q'.frame q'.block = some bodyB := hBodyB
+    have hBodyB' : ssa.regView.bodyAt q'.frame q'.block = some bodyB := hBodyB
     simp only [SpikeRegView.terminalObservation, Memory.terminalObservation, hX, hX', hBM, hBlkQ',
       hBodyB', hPC, hPCB, hEnd, hTerm, P.projectEq, List.getElem?_eq_none_iff.mpr (Nat.le_refl _),
       bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind, Option.bind, pure]
@@ -142,19 +142,19 @@ theorem terminalObservation_trap_agree {mem : Memory lang profile} {rv : SpikeRe
 /-- **Trap origins agree at every block end.** The lowered terminator is the source one up to its
 operands (`TermRenames`): a trap keeps its origin, and every other terminator has none on both
 sides. -/
-theorem trapOrigin_end_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv)
+theorem trapOrigin_end_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa)
     {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length) :
-    rv.trapOrigin q' = memTrapOrigin mem q := by
+    ssa.regView.trapOrigin q' = memTrapOrigin mem q := by
   obtain ⟨⟨hR, hPt⟩, -⟩ := hPR
   have hRel := R.to_checkpoint hR
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
-  have hBlkQ' : rv.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
+  have hBlkQ' : ssa.regView.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
   have hBM : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
-  have hBodyB' : rv.bodyAt q'.frame q'.block = some bodyB := hBodyB
+  have hBodyB' : ssa.regView.bodyAt q'.frame q'.block = some bodyB := hBodyB
   have hEndB : ∀ k o, (blkB.ending = .trap k o ↔ srcM.ending = .trap k o) := by
     intro k o
     revert hTerm
@@ -183,24 +183,24 @@ call's synthetic loads, the register view (at the lowered call, same origin) obs
 observes at the source call: the two traps agree (`call_trap_agree`) and so do the diagnostics.
 Before the loads have all run, the register view is at a synthetic op and observes nothing; the
 agreement point is the lowered call. Side conditions as for `call_progress`. -/
-theorem terminalObservation_call_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv)
+theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa)
     {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {mBlk : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
     (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
-      loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
+      loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') :
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
-      ∀ q'L, ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L →
-        rv.terminalObservation q'L = mem.terminalObservation q ∧
-          rv.trapOrigin q'L = memTrapOrigin mem q := by
+      ∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
+        ssa.regView.terminalObservation q'L = mem.terminalObservation q ∧
+          ssa.regView.trapOrigin q'L = memTrapOrigin mem q := by
   obtain ⟨⟨hR, hPt⟩, -⟩ := hPR
   have hRel := R.to_checkpoint hR
   obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, -⟩ := hPt.next_inst hBlk hOp
@@ -208,21 +208,21 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {rv : SpikeRe
   refine ⟨loads, fun q'L hExec => ?_⟩
   have hLWF1 := hLoadsWF loads sArgs rho1 hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
   have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
-      rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
+      ssa.regView.bodyAt s.frame s.block = some body ∧ ssa.regView.metaView.blockAt s = some blkB :=
     fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
   have hDropL : body.drop q'.instruction =
-      loads.map (decodeRegOp (P.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
+      loads.map (decodeRegOp (ssa.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
     rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
   obtain ⟨-, hFL, hBL, hIL, hXL⟩ := hExec.steps hAt hDropL (hRel.exhaustedEq.trans hEx)
   obtain ⟨hBodyL, hBlkL⟩ := hAt q'L hFL hBL
-  have hOpL : body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
+  have hOpL : body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
   have hTrapEq := call_trap_agree hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
-    (decodeOptDest (P.baseOf q.frame) sDst) checks
+    (decodeOptDest (ssa.baseOf q.frame) sDst) checks
   have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   refine ⟨?_, ?_⟩
   · simp only [SpikeRegView.terminalObservation, Memory.terminalObservation, hEx, hXL, hBM, hBlkL,
@@ -238,22 +238,22 @@ outcome, the register view observes the same one. Both read the same value (`ret
 and every register-view live root can end when every `Memory` one can (`EndRel.all_canEnd`: the
 registers left live are dead or `Copy`, because `canEnd` refuses an initialized linear virtual
 root on the `Memory` side). Side conditions as for `return_progress`. -/
-theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] [] q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {o : Observation} (hObs : mem.terminalObservation q = some o) :
-    rv.terminalObservation q' = some o := by
+    ssa.regView.terminalObservation q' = some o := by
   obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
   have hRel := R.to_checkpoint hR
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
   rw [hEnd] at hTerm
-  have hBlkQ' : rv.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
+  have hBlkQ' : ssa.regView.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
   obtain ⟨hC, hC'⟩ : q.callers = [] ∧ q'.callers = [] := by
     generalize q.callers = L at hCallers
     generalize q'.callers = L' at hCallers
@@ -263,10 +263,10 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
   | false =>
   have hX' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hX
   have hBM : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
-  have hBodyB' : rv.bodyAt q'.frame q'.block = some bodyB := hBodyB
+  have hBodyB' : ssa.regView.bodyAt q'.frame q'.block = some bodyB := hBodyB
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
-  have hFE' : (q'.frame != rv.metaView.entry) = (q.frame != mem.entry) := by
+  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hFE' : (q'.frame != ssa.regView.metaView.entry) = (q.frame != mem.entry) := by
     rw [hRel.frameEq, P.entryEq]
   simp only [Memory.terminalObservation, hX, hBM, hPC, hEnd, hC, List.getElem?_eq_none_iff.mpr (Nat.le_refl _),
     bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, bind, Option.bind, pure, List.isEmpty_nil,
@@ -297,8 +297,8 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
   obtain ⟨sOp, rho2, -, hEndB2⟩ := hTerm
   rw [hEndB2] at hEndB ⊢
   rw [hEndB]
-  have hRd' : rv.metaView.readValue q' rdR = some (value, aR') := by
-    cases h : rv.metaView.readValue q' rdR with
+  have hRd' : ssa.regView.metaView.readValue q' rdR = some (value, aR') := by
+    cases h : ssa.regView.metaView.readValue q' rdR with
     | none => simp [Option.toList, Memory.readOperands, h, bind, Option.bind] at hRead'
     | some p =>
       obtain ⟨v, a⟩ := p
@@ -311,7 +311,7 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
   | true =>
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
   have hFA : aR.frame = q.frame := hCtxA.1
-  have hE : EndRel mem rv (P.baseOf q.frame) aR aR' :=
+  have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' :=
     EndRel.of_stateRel_canEnd (hFA ▸ hCompat) hRelA (hWF.readOperands hVF hRead).1 hAll
   have hAll' := hE.all_canEnd (hWF'.readOperands hVF' hRead').1 (hFA ▸ hCompat) hAll
   simp only [hAll, hAll', Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hObs ⊢
@@ -351,10 +351,10 @@ theorem StateRel.initial {mem : Memory lang profile} {rv : SpikeRegView lang pro
 either side, by the entry clause), and `ProgRel` relates it to itself at the entry, under the
 witness's entry `rho`, with an empty ghost stack. This is `CheckpointSimulation.targetInitial`'s
 shape. -/
-theorem initial_progRel {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {q : MemoryRegisters language profile} (h : rv.metaView.Initial q) :
+theorem initial_progRel {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {q : MemoryRegisters language profile} (h : ssa.regView.metaView.Initial q) :
     ∃ g : MemoryGraph lang, mem.graphAt mem.entry = some g ∧ mem.Initial q ∧
-      ProgRel mem rv P ((P.witnessOf mem.entry).entryRho g.entry) [] [] [] q q := by
+      ProgRel mem ssa P ((P.witnessOf mem.entry).entryRho g.entry) [] [] [] q q := by
   obtain ⟨hF, hC, ⟨gR, hgR, hgRe⟩, ⟨blkR, hBlkR, hParR⟩, hI, hVV, hMat, hLive, hInit, hZero, hBytes, hEff,
     hOwn, hAddr, hNA, hMoved, hX⟩ := h
   rw [P.entryEq] at hF
@@ -371,7 +371,7 @@ theorem initial_progRel {mem : Memory lang profile} {rv : SpikeRegView lang prof
   cases (Option.some.inj (hgR.symm.trans hg'))
   have hB : q.block = g.entry := by rw [← hgRe, hEq]
   have hBlkM : blockOf mem mem.entry g.entry = some entryM := blockOf_of_find hg hfM
-  have hBlkR' : blockOf rv.metaView mem.entry g.entry = some entryR := blockOf_of_find hg' (hEq ▸ hfR)
+  have hBlkR' : blockOf ssa.regView.metaView mem.entry g.entry = some entryR := blockOf_of_find hg' (hEq ▸ hfR)
   rw [blockAt_eq_blockOf, hF, hB, hBlkR'] at hBlkR
   cases (Option.some.inj hBlkR)
   have hSlots : slots = [] := by

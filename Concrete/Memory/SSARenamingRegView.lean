@@ -357,6 +357,36 @@ theorem SpikeSSA.regView_mutable (h : AList.lookup ssa.functions fn = some (loca
 /-- The layouts pass through. -/
 theorem SpikeSSA.regView_layouts : ssa.regView.metaView.layouts = ssa.layouts := rfl
 
+/-- The lowered blocks of a function: each block id holds its lowered ops and boundary origins. -/
+abbrev LoweredBlocks {Ty : Type} (lang : LoweringLanguage Ty) :=
+  AList BlockId (List (SpikeOp lang) × List Origin)
+
+/-- The lowered blocks of a function of the program (empty for an undefined function). -/
+def SpikeSSA.blocksOf (ssa : SpikeSSA lang profile) (fn : FnId) : LoweredBlocks lang :=
+  match AList.lookup ssa.functions fn with
+  | some (_, g) => g.blocks.toList.map fun b => (b.id, (b.body, b.boundaryOrigins))
+  | none => []
+
+/-- **The register view runs exactly the lowered blocks**: the body of a lowered block is its
+decoded ops at the function's base. (This was the `bodiesEq` hypothesis.) -/
+theorem SpikeSSA.bodyAt_of_blocksOf {b : BlockId} {body : List (SpikeOp lang)} {bnd : List Origin}
+    (h : AList.lookup (ssa.blocksOf fn) b = some (body, bnd)) :
+    ssa.regView.bodyAt fn b = some (body.map (decodeRegOp (ssa.baseOf fn))) := by
+  unfold SpikeSSA.blocksOf at h
+  cases hf : AList.lookup ssa.functions fn with
+  | none => rw [hf] at h; cases h
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [hf] at h
+    simp only at h
+    rw [lookup_map_find] at h
+    obtain ⟨blk, hFind, hEq⟩ := Option.map_eq_some_iff.mp h
+    cases hEq
+    rw [SpikeSSA.regView_bodyAt hf, SpikeSSA.baseOf_eq hf]
+    have : g.blocks.toList.find? (·.id == b) = some blk := by
+      rw [← hFind]; congr 1
+    rw [this]; rfl
+
 /-! ## The static facts -/
 
 /-- A root at or above the base is not a declared local. -/

@@ -211,51 +211,51 @@ theorem hostedResult_exhausted_agree {mem : Memory lang profile} {rv : SpikeRegV
   simp [hostedOf, Memory.terminalObservation, h.exhausted]
 
 /-- **Trap terminators agree** in the hosted result (same observation, origin and project). -/
-theorem hostedResult_trap_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem hostedResult_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {kind : TrapKind} {origin : Origin} (hEnd : srcM.ending = .trap kind origin) :
-    rv.hostedResult q' = memHostedResult mem q :=
+    ssa.regView.hostedResult q' = memHostedResult mem q :=
   hostedResult_agree_of P.projectEq (terminalObservation_trap_agree P hPR hBlk hPC hEnd)
     (trapOrigin_end_agree P hPR hBlk hPC)
 
 /-- **Calls agree** in the hosted result: after any run of the call's synthetic loads, the lowered
 call (at its shifted PC) reads the source call's origin, so a call trap reports the same site. -/
-theorem hostedResult_call_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem hostedResult_call_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {mBlk : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
     (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
-      loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
+      loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') :
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
-      ∀ q'L, ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L →
-        rv.hostedResult q'L = memHostedResult mem q := by
+      ∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
+        ssa.regView.hostedResult q'L = memHostedResult mem q := by
   obtain ⟨loads, h⟩ := terminalObservation_call_agree P hPR hBlk hOp hLoadsWF hReady hEx hVF hVF' hWF hWF'
   exact ⟨loads, fun q'L hE => hostedResult_agree_of P.projectEq (h q'L hE).1 (h q'L hE).2⟩
 
 /-- **Top-level returns agree** in the hosted result (forward): when `Memory` reports a result at a
 top-level `.ret`, the register view reports the same one. Side conditions as for
 `terminalObservation_returned_agree`. -/
-theorem hostedResult_returned_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem hostedResult_returned_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] [] q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {o : Concrete.Contracts.Observation} (hRes : memHostedResult mem q = some o) :
-    rv.hostedResult q' = some o := by
+    ssa.regView.hostedResult q' = some o := by
   rw [memHostedResult_eq] at hRes
   cases hObs : mem.terminalObservation q with
   | none => rw [hObs] at hRes; cases hRes
@@ -376,18 +376,18 @@ safe `Memory` program has a result there; that is an observation, and the forwar
 (`terminalObservation_returned_agree`) makes it the register view's. Since `terminalObservation` is
 a function, any register-view observation there is `Memory`'s. No reverse read or reverse ends
 lemma is needed. -/
-theorem terminalObservation_returned_converse {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem terminalObservation_returned_converse {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (hSafe : ProgramSafe (Memory.Execution (language := language)) mem)
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hFin : (Memory.Execution (language := language)).finite mem q)
-    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] [] q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    {o : Observation} (hObs' : rv.terminalObservation q' = some o) :
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    {o : Observation} (hObs' : ssa.regView.terminalObservation q' = some o) :
     mem.terminalObservation q = some o := by
   obtain ⟨hC, -⟩ : q.callers = [] ∧ q'.callers = [] := by
     have hCallers := hPR.2
@@ -407,20 +407,20 @@ theorem terminalObservation_returned_converse {mem : Memory lang profile} {rv : 
 
 /-- **Hosted form of the converse**: a register-view hosted result at a top-level return is
 `Memory`'s. -/
-theorem hostedResult_returned_converse {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem hostedResult_returned_converse {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (hSafe : ProgramSafe (Memory.Execution (language := language)) mem)
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hFin : (Memory.Execution (language := language)).finite mem q)
-    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] [] q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    {o : Concrete.Contracts.Observation} (hRes' : rv.hostedResult q' = some o) :
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    {o : Concrete.Contracts.Observation} (hRes' : ssa.regView.hostedResult q' = some o) :
     memHostedResult mem q = some o := by
-  cases hObs' : rv.terminalObservation q' with
+  cases hObs' : ssa.regView.terminalObservation q' with
   | none => simp [SpikeRegView.hostedResult, hostedOf, hObs'] at hRes'
   | some ob =>
     have hObs := terminalObservation_returned_converse hSafe P hFin hPR hBlk hPC hEnd hReady hVF hVF'

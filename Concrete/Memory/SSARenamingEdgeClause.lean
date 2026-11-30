@@ -891,14 +891,13 @@ def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (ba
 /-- **The function-level `RenamingOf` relation.** Each source block maps to a lowered block
 whose body satisfies `InstsRename` from the witness's entry `rho`. Its terminator satisfies
 `JumpRenames` from the `rho` at the end of the body. The register view's `bodies` hold the
-decoded lowered blocks (`bodiesEq`), so `SpikeRegView.Step` runs exactly the lowered code. -/
+decoded lowered blocks by construction (`SpikeSSA.bodyAt_of_blocksOf`), so `SpikeRegView.Step`
+runs exactly the lowered code. -/
 structure RenamingOf (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
     (fn : FnId) (mGraph : MemoryGraph lang)
     (sBlocks : AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin))
     (w : RenamingWitness language.operands.Ty lang.literal) : Prop where
   entryMapped : w.blockMap mGraph.entry ≠ none
-  bodiesEq : ∀ sBlkId sBody sBoundary, AList.lookup sBlocks sBlkId = some (sBody, sBoundary) →
-    rv.bodyAt fn sBlkId = some (sBody.map (decodeRegOp base))
   blocksRename : ∀ mBlk ∈ mGraph.blocks.toList,
     ∃ sBlkId sBody sBoundary rhoEnd,
       w.blockMap mBlk.id = some sBlkId ∧

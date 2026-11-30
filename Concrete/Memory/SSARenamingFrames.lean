@@ -73,11 +73,11 @@ def SiteRenames (mem : Memory lang profile) (fn : FnId) (s : SavedFrame lang) : 
     OptDestRenames s.rho1 s.mDst s.sDst s.rho2
 
 /-- **A saved `Memory` frame and a saved register-view frame, related under their record.** -/
-structure CallerRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (P : ProgramRenaming mem rv)
+structure CallerRel (mem : Memory lang profile) (ssa : SpikeSSA lang profile) (P : ProgramRenaming mem ssa)
     (s : SavedFrame lang) (c c' : MemoryContinuation language.operands.Ty language.operands.Val) : Prop where
   /-- The frame-local fields, under the `rho` after the call's operand reads, with no pending
   loads. -/
-  frame : FrameRel mem rv (P.baseOf c.caller.frame) s.rho1 [] c.caller c'.caller
+  frame : FrameRel mem ssa.regView (ssa.baseOf c.caller.frame) s.rho1 [] c.caller c'.caller
   /-- `Memory` resumes after the call. -/
   blockEq : c.caller.block = s.blk
   pcEq : c.caller.instruction = s.idx + 1
@@ -85,44 +85,44 @@ structure CallerRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
   site : SiteRenames mem c.caller.frame s
   /-- The register view resumes at the lowered point of `(blk, idx + 1)`, under the `rho` after
   the destination write. -/
-  point : PointRel mem rv P s.rho2 0 c.caller c'.caller
+  point : PointRel mem ssa P s.rho2 0 c.caller c'.caller
   destM : c.destination = s.mDst
-  destR : c'.destination = decodeOptDest (P.baseOf c.caller.frame) s.sDst
+  destR : c'.destination = decodeOptDest (ssa.baseOf c.caller.frame) s.sDst
 
 /-- `CallerRel` position by position along the caller lists. -/
-inductive CallersRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (P : ProgramRenaming mem rv) :
+inductive CallersRel (mem : Memory lang profile) (ssa : SpikeSSA lang profile) (P : ProgramRenaming mem ssa) :
     List (SavedFrame lang) →
     List (MemoryContinuation language.operands.Ty language.operands.Val) →
     List (MemoryContinuation language.operands.Ty language.operands.Val) → Prop where
-  | nil : CallersRel mem rv P [] [] []
+  | nil : CallersRel mem ssa P [] [] []
   | cons {s : SavedFrame lang} {stk : List (SavedFrame lang)}
       {c c' : MemoryContinuation language.operands.Ty language.operands.Val}
       {cs cs' : List (MemoryContinuation language.operands.Ty language.operands.Val)} :
-      CallerRel mem rv P s c c' → CallersRel mem rv P stk cs cs' →
-      CallersRel mem rv P (s :: stk) (c :: cs) (c' :: cs')
+      CallerRel mem ssa P s c c' → CallersRel mem ssa P stk cs cs' →
+      CallersRel mem ssa P (s :: stk) (c :: cs) (c' :: cs')
 
 /-- **The program relation**: the active frame's `ActiveRel` and the saved frames' `CallersRel`
 under the ghost stack `stk`. -/
-def ProgRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (P : ProgramRenaming mem rv)
+def ProgRel (mem : Memory lang profile) (ssa : SpikeSSA lang profile) (P : ProgramRenaming mem ssa)
     (rho : Rho language.operands.Ty lang.literal)
     (preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal)))
     (pending : Pending language.operands.Ty language.operands.Val)
     (stk : List (SavedFrame lang)) (q q' : MemoryRegisters language profile) : Prop :=
-  ActiveRel mem rv P rho preOps pending q q' ∧ CallersRel mem rv P stk q.callers q'.callers
+  ActiveRel mem ssa P rho preOps pending q q' ∧ CallersRel mem ssa P stk q.callers q'.callers
 
-theorem CallersRel.length {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {P : ProgramRenaming mem rv} {stk : List (SavedFrame lang)}
+theorem CallersRel.length {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
     {cs cs' : List (MemoryContinuation language.operands.Ty language.operands.Val)}
-    (h : CallersRel mem rv P stk cs cs') : cs'.length = cs.length ∧ stk.length = cs.length := by
+    (h : CallersRel mem ssa P stk cs cs') : cs'.length = cs.length ∧ stk.length = cs.length := by
   induction h with
   | nil => exact ⟨rfl, rfl⟩
   | cons _ _ ih => exact ⟨by simp [ih.1], by simp [ih.2]⟩
 
 /-- **`StateRel.callersAddressedEq` is a consequence of `CallersRel`.** -/
-theorem CallersRel.addressedEq {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {P : ProgramRenaming mem rv} {stk : List (SavedFrame lang)}
+theorem CallersRel.addressedEq {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
     {cs cs' : List (MemoryContinuation language.operands.Ty language.operands.Val)}
-    (h : CallersRel mem rv P stk cs cs') :
+    (h : CallersRel mem ssa P stk cs cs') :
     cs'.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
       cs.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) := by
   induction h with
@@ -157,11 +157,11 @@ theorem FrameRel.zeroUpdate {mem : Memory lang profile} {rv : SpikeRegView lang 
       show List.map _ f'.zeroValues = List.map _ f.zeroValues
       rw [h.zeroValuesEq, h.addressIdsEq] }
 
-theorem CallerRel.zeroUpdate {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {P : ProgramRenaming mem rv} {s : SavedFrame lang}
-    {c c' : MemoryContinuation language.operands.Ty language.operands.Val} (h : CallerRel mem rv P s c c')
+theorem CallerRel.zeroUpdate {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {s : SavedFrame lang}
+    {c c' : MemoryContinuation language.operands.Ty language.operands.Val} (h : CallerRel mem ssa P s c c')
     (values : AList Hybrid.Place language.operands.Val) :
-    CallerRel mem rv P s {c with caller := SSARenamingSpike.zeroUpdate values c.caller}
+    CallerRel mem ssa P s {c with caller := SSARenamingSpike.zeroUpdate values c.caller}
       {c' with caller := SSARenamingSpike.zeroUpdate values c'.caller} where
   frame := h.frame.zeroUpdate values
   blockEq := h.blockEq
@@ -174,11 +174,11 @@ theorem CallerRel.zeroUpdate {mem : Memory lang profile} {rv : SpikeRegView lang
 /-- **The framing lemma.** An operation of the active frame rewrites the saved frames only through
 `applyOperation` (with `logical = false`, as in every `Memory` and register-view step). When both
 sides install the same addressed values, every `CallerRel` is preserved. -/
-theorem CallersRel.applyOperation {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {P : ProgramRenaming mem rv} {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (h : CallersRel mem rv P stk q.callers q'.callers) (changed changed' : OperationStore language.operands.Val)
+theorem CallersRel.applyOperation {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (h : CallersRel mem ssa P stk q.callers q'.callers) (changed changed' : OperationStore language.operands.Val)
     (hEq : changed'.addressedValues = changed.addressedValues) :
-    CallersRel mem rv P stk (Memory.applyOperation q false changed).callers
+    CallersRel mem ssa P stk (Memory.applyOperation q false changed).callers
       (Memory.applyOperation q' false changed').callers := by
   rw [applyOperation_callers_false, applyOperation_callers_false, hEq]
   generalize q.callers = cs at h
@@ -188,10 +188,10 @@ theorem CallersRel.applyOperation {mem : Memory lang profile} {rv : SpikeRegView
   | cons hc _ ih => exact .cons (hc.zeroUpdate _) ih
 
 /-- Every other step keeps both caller lists, and so `CallersRel`. -/
-theorem CallersRel.of_callers_eq {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {P : ProgramRenaming mem rv} {stk : List (SavedFrame lang)} {q q' n n' : MemoryRegisters language profile}
-    (h : CallersRel mem rv P stk q.callers q'.callers) (hC : n.callers = q.callers) (hC' : n'.callers = q'.callers) :
-    CallersRel mem rv P stk n.callers n'.callers := by
+theorem CallersRel.of_callers_eq {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)} {q q' n n' : MemoryRegisters language profile}
+    (h : CallersRel mem ssa P stk q.callers q'.callers) (hC : n.callers = q.callers) (hC' : n'.callers = q'.callers) :
+    CallersRel mem ssa P stk n.callers n'.callers := by
   rw [hC, hC']; exact h
 
 end Frames

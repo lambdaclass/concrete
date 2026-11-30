@@ -456,31 +456,31 @@ which the register jump is forced and every target successor is related by `Prog
 entry; an exhausted one by the source's exhausted jump (`ExhaustedRel`). The source's step is not
 assumed: source safety gives some step, whose argument reads fill the clause's slots. Each side's
 checkpoint (`StateWF`, `ResidentHandles`) is its own reachable invariant. -/
-theorem edge_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩)
     (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : rv.metaView.LayoutsWF) (rh : ResidentHandles mem q)
-    (rh' : ResidentHandles rv.metaView q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (rh' : ResidentHandles ssa.regView.metaView q')
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (C : BlockId)
       (capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))),
-      ∀ qS qC ch qT, rv.Step q' qS → EdgePrefix rv (P.baseOf q.frame) loads C capArgs qS qC →
-        rv.StepWith ch qC qT →
+      ∀ qS qC ch qT, ssa.regView.Step q' qS → EdgePrefix ssa.regView (ssa.baseOf q.frame) loads C capArgs qS qC →
+        ssa.regView.StepWith ch qC qT →
         ∃ n, mem.StepWith ch q n ∧
-          ((qT.resourceExhausted = false ∧ (∃ n'', rv.Step qT n'') ∧
-              ∀ n'', rv.Step qT n'' → ProgRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
+          ((qT.resourceExhausted = false ∧ (∃ n'', ssa.regView.Step qT n'') ∧
+              ∀ n'', ssa.regView.Step qT n'' → ProgRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
             ExhaustedRel n qT) := by
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hg]; rfl)
+  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hg]; rfl)
   -- source safety: the source's jump at some choice
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
@@ -510,17 +510,17 @@ theorem edge_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lan
   obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
     h.prefix_half rfl hVF hVF' hCompat hPR.1.1 hWF hWF' hReady slots hShape hRead hVals
       (fun x t hI hC => CertBound.carried hDB hCert hBlkAt hEnd hPC hRead hI hC)
-  refine ⟨loads, C, edgeCapArgs (lang := lang) (P.baseOf q.frame) sArgs ks0,
+  refine ⟨loads, C, edgeCapArgs (lang := lang) (ssa.baseOf q.frame) sArgs ks0,
     fun qS qC ch qT hStepS hPre hT => ?_⟩
   -- the entry jump into `S` is forced
   have hF' : q'.frame = q.frame := hRel.frameEq
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hRun
-  have hBlkB' : rv.metaView.blockAt q' = some blkB := by
+  have hBlkB' : ssa.regView.metaView.blockAt q' = some blkB := by
     have := hBlkB q' hF'; rwa [regs_with_block rfl] at this
   obtain ⟨hFS, -, -, hES⟩ := transfer_ctx hEnter
-  have hStep₁ : rv.Step q' qS₁ :=
-    rv.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact hEnter)
-  have hCF : rv.ChoiceFree q' :=
+  have hStep₁ : ssa.regView.Step q' qS₁ :=
+    ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact hEnter)
+  have hCF : ssa.regView.ChoiceFree q' :=
     SpikeRegView.choiceFree_jump hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
       (fun p hp => by rw [h.paramsS] at hp; cases hp)
   have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
@@ -528,7 +528,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lan
   -- the prefix is forced
   have eC : qC = qC₁ := h.prefix_det hCompat (hFS.trans hF') hPre hPre₁
   subst eC
-  have rhC : ResidentHandles rv.metaView qC :=
+  have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
   have hCallC : qC.callers = q'.callers := hPre.callers.trans (Transfer.callers hEnter)
   obtain ⟨qL, hL, hCap⟩ := hPre
@@ -581,32 +581,32 @@ branch reads the renamed test, which agrees (`readValue_virtual_forward`), so it
 enters the same arm's split block `S` (`choiceFree_branch`: both arms' split blocks have no
 parameters). The arm's clause then gives the prefix, `C`'s transfer at the target's choice and the
 forced register jump, from the state after the test read. -/
-theorem branch_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {test : MemoryRead language.operands.Ty lang.literal lang.bool}
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .branch test yes no)
     (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : rv.metaView.LayoutsWF) (rh : ResidentHandles mem q)
-    (rh' : ResidentHandles rv.metaView q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (rh' : ResidentHandles ssa.regView.metaView q')
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (T : BlockId) (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (C : BlockId)
       (capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))),
-      ∀ qS qC ch qT, rv.Step q' qS → EdgePrefix rv (P.baseOf q.frame) loads C capArgs qS qC →
-        rv.StepWith ch qC qT →
+      ∀ qS qC ch qT, ssa.regView.Step q' qS → EdgePrefix ssa.regView (ssa.baseOf q.frame) loads C capArgs qS qC →
+        ssa.regView.StepWith ch qC qT →
         ∃ n, mem.StepWith ch q n ∧
-          ((qT.resourceExhausted = false ∧ (∃ n'', rv.Step qT n'') ∧
-              ∀ n'', rv.Step qT n'' → ProgRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
+          ((qT.resourceExhausted = false ∧ (∃ n'', ssa.regView.Step qT n'') ∧
+              ∀ n'', ssa.regView.Step qT n'' → ProgRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
             ExhaustedRel n qT) := by
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hg]; rfl)
+  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hg]; rfl)
   -- source safety: the source's branch at some choice
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
@@ -627,7 +627,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
   obtain ⟨Tn, rNo⟩ := no
   obtain ⟨sTest, rhoT, Sy, Sn, hTestRen, hEndB, hYes, hNo⟩ := hTerm
   obtain ⟨T, S, mReads, hClause, hArm, hArmS⟩ : ∃ T S mReads,
-      EdgeClause mem rv (P.baseOf q.frame) q.frame (P.witnessOf q.frame)
+      EdgeClause mem ssa.regView (ssa.baseOf q.frame) q.frame (P.witnessOf q.frame)
         (armSite q.frame q.block ⟨Ty, rYes⟩ ⟨Tn, rNo⟩ flag) rhoT T mReads S ∧
       (if flag then (⟨Ty, rYes⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) else ⟨Tn, rNo⟩) =
         ⟨T, mReads⟩ ∧
@@ -662,19 +662,19 @@ theorem branch_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
             some (vals, qMid) := by rw [hArm]; exact hRead
         exact CertBound.carried_branch (flag := flag) hDB hCert hBlkAt hEnd hPC hTest hRd
           (by rw [hArm]; rw [← hFA]; exact hI) (hFA ▸ hC))
-  refine ⟨T, loads, C, edgeCapArgs (lang := lang) (P.baseOf q.frame) sArgs ks0,
+  refine ⟨T, loads, C, edgeCapArgs (lang := lang) (ssa.baseOf q.frame) sArgs ks0,
     fun qS qC ch qT hStepS hPre hT => ?_⟩
   -- the branch into `S` is forced
   have hF' : q'.frame = q.frame := hRel.frameEq
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hRun
-  have hBlkB' : rv.metaView.blockAt q' = some blkB := by
+  have hBlkB' : ssa.regView.metaView.blockAt q' = some blkB := by
     have := hBlkB q' hF'; rwa [regs_with_block rfl] at this
   have hFA' : afterRead'.frame = q'.frame := (readValue_frame_effects_inst hRV).1
   obtain ⟨hFS, -, -, hES⟩ := transfer_ctx hEnter
-  have hStep₁ : rv.Step q' qS₁ :=
-    rv.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans ((readValue_evStep (mem := rv.metaView) hRV).1.2.2.2.1.trans hEx'))
+  have hStep₁ : ssa.regView.Step q' qS₁ :=
+    ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans ((readValue_evStep (mem := ssa.regView.metaView) hRV).1.2.2.2.1.trans hEx'))
       (by rw [hEndB]; exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact hEnter⟩)
-  have hCF : rv.ChoiceFree q' :=
+  have hCF : ssa.regView.ChoiceFree q' :=
     SpikeRegView.choiceFree_branch hBodyB hBlkB' hPCB hEndB (fun a fl tgt ha hb p hp => by
       have hNil : tgt.params = [] := by
         cases fl
@@ -686,7 +686,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
   -- the prefix is forced
   have eC : qC = qC₁ := h.prefix_det hCompat (hFS.trans (hFA'.trans hF')) hPre hPre₁
   subst eC
-  have rhC : ResidentHandles rv.metaView qC :=
+  have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
   have hCallC : qC.callers = q'.callers :=
     hPre.callers.trans ((Transfer.callers hEnter).trans (readValue_callers hRV))

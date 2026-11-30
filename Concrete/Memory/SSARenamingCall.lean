@@ -480,28 +480,28 @@ parameters into the fresh frame, the register view writes the lowered entry para
 callee's `EntryRenames`) into its fresh frame, and the two callee states are related by
 `ActiveRel` under the callee entry's `rho`: `StateRel` from the entry writes, and the point
 relation at the entry block's first instruction. -/
-theorem call_entry_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
-    {a a' n : MemoryRegisters language profile} (hRel : StateRel mem rv base rho [] a a')
-    (hWF : mem.StateWF a) (hWF' : rv.metaView.StateWF a')
+theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {a a' n : MemoryRegisters language profile} (hRel : StateRel mem ssa.regView base rho [] a a')
+    (hWF : mem.StateWF a) (hWF' : ssa.regView.metaView.StateWF a')
     {callee : FnId} {g : MemoryGraph lang} {entry : MemoryBlock lang}
     (hg : mem.graphAt callee = some g) (hEntry : g.blocks.find? (·.id == g.entry) = some entry)
     {values : List language.operands.Val} (dst dst' : Option (Sigma (MemoryPlace language.operands.Ty)))
     (hW : mem.ParamOutcome entry.params values (SSARenamingSpike.calleeStart callee g.entry a dst) n false) :
     ∃ (g' : MemoryGraph lang) (entry' : MemoryBlock lang) (n' : MemoryRegisters language profile),
-      rv.metaView.graphAt callee = some g' ∧ g'.entry = g.entry ∧
+      ssa.regView.metaView.graphAt callee = some g' ∧ g'.entry = g.entry ∧
       g'.blocks.find? (·.id == g'.entry) = some entry' ∧
       entry'.params.map Sigma.fst = entry.params.map Sigma.fst ∧
-      rv.metaView.ParamOutcome entry'.params values
+      ssa.regView.metaView.ParamOutcome entry'.params values
         (SSARenamingSpike.calleeStart callee g'.entry a' dst') n' false ∧
-      ActiveRel mem rv P ((P.witnessOf callee).entryRho g.entry) [] [] n n' := by
+      ActiveRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] n n' := by
   obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, hMap,
     hRho⟩ := P.entries callee g hg
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
-  have hCompat : FrameCompat mem rv callee (P.baseOf callee) := P.compat callee (by rw [hg]; rfl)
-  have hRel0 := hRel.calleeStart (base' := P.baseOf callee) callee g.entry g.entry dst dst'
-  have hOK : EntryOK mem rv (P.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
+  have hCompat : FrameCompat mem ssa.regView callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hRel0 := hRel.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry dst dst'
+  have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
       (fun _ => none) slots :=
     EntryOK.of_static rfl slots _ [] (fun _ _ h => nomatch h) (fun _ _ h => nomatch h) hRoots hRegs hCls
   have hW' : mem.WriteParams (slots.map EntrySlot.memParam) values
@@ -524,20 +524,20 @@ theorem call_entry_progress {mem : Memory lang profile} {rv : SpikeRegView lang 
 /-- **The callee entry, register view to `Memory`** (the reverse of `call_entry_progress`): when
 the register view's call finds the lowered callee and writes its entry parameters, `Memory`'s call
 finds the callee and writes its entry parameters, and `ActiveRel` holds at the callee entry. -/
-theorem call_entry_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
-    {a a' n' : MemoryRegisters language profile} (hRel : StateRel mem rv base rho [] a a')
-    (hWF : mem.StateWF a) (hWF' : rv.metaView.StateWF a')
+theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {a a' n' : MemoryRegisters language profile} (hRel : StateRel mem ssa.regView base rho [] a a')
+    (hWF : mem.StateWF a) (hWF' : ssa.regView.metaView.StateWF a')
     {callee : FnId} {g' : MemoryGraph lang} {entry' : MemoryBlock lang}
-    (hg' : rv.metaView.graphAt callee = some g') (hEntry' : g'.blocks.find? (·.id == g'.entry) = some entry')
+    (hg' : ssa.regView.metaView.graphAt callee = some g') (hEntry' : g'.blocks.find? (·.id == g'.entry) = some entry')
     {values : List language.operands.Val} (dst dst' : Option (Sigma (MemoryPlace language.operands.Ty)))
-    (hW : rv.metaView.ParamOutcome entry'.params values (SSARenamingSpike.calleeStart callee g'.entry a' dst') n' false) :
+    (hW : ssa.regView.metaView.ParamOutcome entry'.params values (SSARenamingSpike.calleeStart callee g'.entry a' dst') n' false) :
     ∃ (g : MemoryGraph lang) (entry : MemoryBlock lang) (n : MemoryRegisters language profile),
       mem.graphAt callee = some g ∧ g'.entry = g.entry ∧
       g.blocks.find? (·.id == g.entry) = some entry ∧
       entry'.params.map Sigma.fst = entry.params.map Sigma.fst ∧
       mem.ParamOutcome entry.params values (SSARenamingSpike.calleeStart callee g.entry a dst) n false ∧
-      ActiveRel mem rv P ((P.witnessOf callee).entryRho g.entry) [] [] n n' := by
+      ActiveRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] n n' := by
   obtain ⟨g, hg⟩ : ∃ g, mem.graphAt callee = some g := by
     have h := P.inventory callee
     rw [hg'] at h
@@ -548,12 +548,12 @@ theorem call_entry_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
   cases (Option.some.inj (hg'.symm.trans hg1))
   rw [hEq] at hEntry'
   cases (Option.some.inj (hEntry'.symm.trans hfR))
-  have hCompat : FrameCompat mem rv callee (P.baseOf callee) := P.compat callee (by rw [hg]; rfl)
-  have hRel0 := hRel.calleeStart (base' := P.baseOf callee) callee g.entry g.entry dst dst'
-  have hOK : EntryOK mem rv (P.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
+  have hCompat : FrameCompat mem ssa.regView callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hRel0 := hRel.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry dst dst'
+  have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
       (fun _ => none) slots :=
     EntryOK.of_static rfl slots _ [] (fun _ _ h => nomatch h) (fun _ _ h => nomatch h) hRoots hRegs hCls
-  have hW' : rv.metaView.WriteParams (slots.map (EntrySlot.regParam (P.baseOf callee))) values
+  have hW' : ssa.regView.metaView.WriteParams (slots.map (EntrySlot.regParam (ssa.baseOf callee))) values
       (SSARenamingSpike.calleeStart callee g.entry a' dst') n' false := by
     rw [← hpR, ← hEq]; exact paramOutcome_false hW
   obtain ⟨n, hWM, hRelN⟩ := entry_params_simulates slots hCompat hRel0 (hWF.calleeStart _ _ _)
@@ -599,13 +599,13 @@ theorem FrameRel.setPC {mem : Memory lang profile} {rv : SpikeRegView lang profi
 `rho1`, no pending loads), with the call site's renaming recorded in `s` (`SiteRenames`) and the
 register view's resume point related under `rho2` (`PointRel` at `(blk, idx + 1)`), the two
 continuations a call pushes satisfy `CallerRel` under `s`. -/
-theorem CallerRel.push {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {s : SavedFrame lang} {a a' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv (P.baseOf a.frame) s.rho1 [] a a')
+theorem CallerRel.push {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {s : SavedFrame lang} {a a' : MemoryRegisters language profile}
+    (hRel : StateRel mem ssa.regView (ssa.baseOf a.frame) s.rho1 [] a a')
     (hB : a.block = s.blk) (hI : a.instruction = s.idx) (hSite : SiteRenames mem a.frame s)
-    (hPt : PointRel mem rv P s.rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame) :
-    CallerRel mem rv P s ⟨a.advance.toMemoryFrame, s.mDst⟩
-      ⟨a'.advance.toMemoryFrame, decodeOptDest (P.baseOf a.frame) s.sDst⟩ where
+    (hPt : PointRel mem ssa P s.rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame) :
+    CallerRel mem ssa P s ⟨a.advance.toMemoryFrame, s.mDst⟩
+      ⟨a'.advance.toMemoryFrame, decodeOptDest (ssa.baseOf a.frame) s.sDst⟩ where
   frame := hRel.toFrameRel.setPC _ _
   blockEq := hB
   pcEq := by show a.instruction + 1 = s.idx + 1; rw [hI]

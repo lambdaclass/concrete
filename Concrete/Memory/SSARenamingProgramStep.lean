@@ -12,7 +12,7 @@ file gives the register view its program semantics:
   commits nothing, exactly as in `Memory.Step`.
 - `SpikeRegView.Steps`: its reflexive-transitive closure.
 - `decodeRegOp`: the decoding of a lowered SSA op into the register view (`BIR.register` for
-  registers), which `RenamingOf.bodiesEq` uses to tie `rv.bodies` to the lowered blocks.
+  registers), which `SpikeSSA.regView` uses to build `bodies` from the lowered blocks.
 - step lemmas for the shapes the edge clause uses: a synthetic load prefix
   (`ExecSyntheticLoads.steps`), a terminator, and a synthetic transfer.
 -/

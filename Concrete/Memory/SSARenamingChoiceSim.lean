@@ -90,19 +90,19 @@ theorem edge_transfer_simulates_at {mem : Memory lang profile} {rv : SpikeRegVie
 steps normally at the same `ch` (source safety plus the choice swap, `ReturnWith.swap`), the
 target's successor is related to the source's by `ProgRel` under `stk`. Progress at `ch` gives
 one related register-view successor, and the register view is deterministic at `ch`. -/
-theorem return_target_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem return_target_step {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n qT : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') (wf' : rv.metaView.LayoutsWF)
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
-    (ch : StepChoice language) (hT : rv.StepWith ch q' qT)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') (wf' : ssa.regView.metaView.LayoutsWF)
+    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
+    (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT)
     (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
-    ProgRel mem rv P s.rho2 [] [] stk n qT := by
+    ProgRel mem ssa P s.rho2 [] [] stk n qT := by
   obtain ⟨n', hS', hR⟩ := return_progress_at P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hStep hNX
   rwa [SpikeRegView.StepWith.det wf' hWF'.matSized hT hS']
 
@@ -201,21 +201,21 @@ the successors related by `ProgRel` under `stk`, an exhausted one by an exhauste
 the choice swap moves it to `ch`. The return operand's readiness is derived from the source's
 read. Side conditions: the reachable invariants (`StateWF` and `ResidentHandles` of each side,
 each from its own runs), the layouts of both programs, and `DestOK` of the saved destination. -/
-theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' qT : MemoryRegisters language profile}
-    (hPR : ProgRel mem rv P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
+    (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : rv.metaView.LayoutsWF) (rh : ResidentHandles mem q)
-    (rh' : ResidentHandles rv.metaView q')
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (rh' : ResidentHandles ssa.regView.metaView q')
+    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (hSafe : ∃ n₀, mem.Step q n₀)
-    (ch : StepChoice language) (hT : rv.StepWith ch q' qT) :
+    (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT) :
     ∃ n, mem.StepWith ch q n ∧
-      ((qT.resourceExhausted = false ∧ ProgRel mem rv P s.rho2 [] [] stk n qT) ∨ ExhaustedRel n qT) := by
+      ((qT.resourceExhausted = false ∧ ProgRel mem ssa P s.rho2 [] [] stk n qT) ∨ ExhaustedRel n qT) := by
   have hRel := R.to_checkpoint hPR.1.1
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
@@ -243,7 +243,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, -, hCq', hRead', hEL',
     hC, -, hRelC, hWFC, -⟩ := return_site_run P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
   -- the target's return at `ch`: the same caller, reads and ends (determinism)
-  obtain ⟨exT, pT, hCtlT, hNT⟩ : ∃ exT pT, rv.metaView.ControlStepChoice ch q' pT blkB.ending exT ∧
+  obtain ⟨exT, pT, hCtlT, hNT⟩ : ∃ exT pT, ssa.regView.metaView.ControlStepChoice ch q' pT blkB.ending exT ∧
       ((exT = false ∧ pT = qT ∧ qT.resourceExhausted = false) ∨
         (exT = true ∧ qT = {q' with resourceExhausted := true})) := by
     rcases SpikeRegView.StepWith.ctrl hBodyB hBlkB' hPCB hT with ⟨hN, h⟩ | ⟨hN, p, h⟩
@@ -257,10 +257,10 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
   -- the requests agree
   obtain ⟨mBlkS, -, -, -, -, hBlkS, -, hOD⟩ := hC.site
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
-  have hCompatC : FrameCompat mem rv (Memory.ReturnAt.resume c rest e).frame (P.baseOf c.caller.frame) :=
+  have hCompatC : FrameCompat mem ssa.regView (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
     P.compat c.caller.frame (by rw [hgc]; rfl)
   have hAgree : mem.writeRequest (Memory.ReturnAt.resume c rest e) c.destination.toList =
-      rv.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList := by
+      ssa.regView.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList := by
     rw [hC.destM, hC.destR]
     exact dest_request_agree hCompatC hRelC hOD (hDest c rest hCq)
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
@@ -273,8 +273,8 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
       refine ⟨rfl, ?_⟩
       rw [hEnd]
       exact ⟨c, rest, values, aR, e, hCq, hRead, hEL, rfl⟩⟩
-  have hReqT : rv.StepRequest ch.answer q'
-      (rv.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList) :=
+  have hReqT : ssa.regView.StepRequest ch.answer q'
+      (ssa.regView.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList) :=
     ⟨bodyB, blkB, hBodyB, hBlkB', by
       rw [hPCB, List.getElem?_eq_none (Nat.le_refl _)]
       refine ⟨rfl, ?_⟩
