@@ -5308,6 +5308,10 @@ Concrete.Memory.SSARenamingSpike.begins_mat_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.begins_mat_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.begins_virtual_ceiling	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.begins_virtual_reg	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.bindAssign_mat_progress_after_loads_at	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.bindAssign_mat_simulates_at	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.bindAssign_mat_step_iff	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.bindAssign_mat_target_step_safe	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.bindAssign_source_ready	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.bindAssign_target_step_safe	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.bind_virtual_zero_simulates	Quot.sound propext
