@@ -283,6 +283,20 @@ theorem SpikeRegView.residentHandles_steps {rv : SpikeRegView lang profile}
   | refl => exact h
   | step hStep _ ih => exact ih (SpikeRegView.residentHandles_step h hStep)
 
+/-- **The register view's reachable invariants (rd22 task 4).** Every state the register view
+reaches from an initial state of its metadata satisfies `StateWF` (the physical-step invariant)
+and the heap layer `StateCore ∧ ResidentHandles`, each from its own runs: the initial state
+(`Memory.StateWF.initial`, `ResidentHandles.initial`), then `SpikeRegView.stateWF_steps` and
+`SpikeRegView.residentHandles_steps`. -/
+theorem SpikeRegView.reachable {rv : SpikeRegView lang profile}
+    (hVF : rv.metaView.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language)
+    {q₀ n : MemoryRegisters language profile} (hInit : rv.metaView.Initial q₀) (hS : rv.Steps q₀ n) :
+    rv.metaView.StateWF n ∧ Memory.StateCore n ∧ ResidentHandles rv.metaView n := by
+  have hWF₀ := Memory.StateWF.initial hInit
+  obtain ⟨_, hC, _, _, _, _, hM, _, _, _, hB, _⟩ := hInit
+  have hRes := SpikeRegView.residentHandles_steps ⟨hWF₀.core, ResidentHandles.initial ⟨hM, hB, hC⟩⟩ hS
+  exact ⟨SpikeRegView.stateWF_steps hVF hOwn hWF₀ hS, hRes⟩
+
 end StateWFStep
 
 end Concrete.Memory.SSARenamingSpike

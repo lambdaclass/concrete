@@ -5168,6 +5168,7 @@ Concrete.Memory.SSARenamingSpike.SpikeRegView.opStepChoice_request	Quot.sound pr
 Concrete.Memory.SSARenamingSpike.SpikeRegView.opStepChoice_swap	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.opStep_iff	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.opTrap_synthetic	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.reachable	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.residentHandles_load	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.residentHandles_opStep	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.residentHandles_step	Classical.choice Quot.sound propext
