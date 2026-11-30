@@ -75,6 +75,13 @@ theorem terminalObservation_exhausted_agree {mem : Memory lang profile} {rv : Sp
     rv.terminalObservation q' = mem.terminalObservation q := by
   simp [SpikeRegView.terminalObservation, Memory.terminalObservation, hEx, hEq]
 
+/-- **An exhausted pair observes the same outcome**, `.resourceExhausted`, with equal effects
+(`ExhaustedRel.effectsEq`), so the two traces agree as well. -/
+theorem ExhaustedRel.observation_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {q q' : MemoryRegisters language profile} (h : ExhaustedRel q q') :
+    rv.terminalObservation q' = mem.terminalObservation q :=
+  terminalObservation_exhausted_agree (h.exhausted'.trans h.exhausted.symm) h.exhausted
+
 /-- **Trap terminators agree.** At the end of a source block ending in `.trap`, related by
 `ProgRel` at a checkpoint, the register view (at the end of the lowered block, whose terminator is
 the same trap) observes what `Memory` observes. -/

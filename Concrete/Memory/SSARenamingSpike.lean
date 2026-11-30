@@ -1135,6 +1135,14 @@ theorem R.to_checkpoint {mem : Memory lang profile} {rv : SpikeRegView lang prof
   obtain ⟨_, rfl⟩ := hPre
   exact hRel
 
+/-- **The exhausted pair.** Both states are exhausted and have the same effects, so both observe
+`.resourceExhausted` (`ExhaustedRel.observation_agree`) after the same trace of effects. An
+exhausting step lands here: the call and return exhaustion progress lemmas conclude it. -/
+structure ExhaustedRel (q q' : MemoryRegisters language profile) : Prop where
+  exhausted : q.resourceExhausted = true
+  exhausted' : q'.resourceExhausted = true
+  effectsEq : q'.effects = q.effects
+
 /-! ### Literals are Copy
 
 `LiteralCopy` is the `literal_copy` law that the landing reseal adds to `CoreLanguage`
@@ -1745,6 +1753,31 @@ theorem readOperands_frame {memory : Memory lang profile}
         simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨_, rfl⟩ := h
         exact (ih ht).trans (readValue_frame_effects_inst hr).1
+
+/-- Operand reads keep the effects. -/
+theorem readOperands_effects {memory : Memory lang profile}
+    {xs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s0 s1 : MemoryRegisters language profile} {vs : List language.operands.Val}
+    (h : memory.readOperands xs s0 = some (vs, s1)) :
+    s1.effects = s0.effects := by
+  induction xs generalizing s0 vs with
+  | nil =>
+    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
+    exact congrArg (fun s => s.effects) h.2.symm
+  | cons a rest ih =>
+    simp only [Memory.readOperands, bind, Option.bind] at h
+    cases hr : memory.readValue s0 a.2 with
+    | none => simp [hr] at h
+    | some p =>
+      obtain ⟨_, s'⟩ := p
+      simp only [hr] at h
+      cases ht : memory.readOperands rest s' with
+      | none => simp [ht] at h
+      | some p2 =>
+        obtain ⟨vt, sEnd⟩ := p2
+        simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, rfl⟩ := h
+        exact (ih ht).trans (readValue_frame_effects_inst hr).2.1
 
 theorem commitOwner_idsBounded {state : MemoryRegisters language profile}
     {root : PlaceId} {owners : Own.State}

@@ -640,7 +640,7 @@ theorem freshLayouts_entry {mem : Memory lang profile} {rv : SpikeRegView lang p
 /-- **Call exhaustion, `Memory` to register view.** At a call site related by `ProgRel`, when
 `Memory`'s call exhausts (the callee's entry parameters are a valid transfer with no joint
 placement), the register view runs the call's synthetic loads and its lowered call exhausts too:
-both sides end in an exhausted state, whose observation is `resourceExhausted` on both. The
+both sides end in `ExhaustedRel` (exhausted, equal effects), whose observation is `resourceExhausted` on both. The
 reservations coincide (`freshLayouts_entry`), the fresh callee checkpoints hold no handles and the
 same bytes, and validity transfers through `entry_params_progress` at the common transfer
 ceiling. -/
@@ -658,7 +658,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = true) :
-    ∃ n', rv.Steps q' n' ∧ n'.resourceExhausted = true := by
+    ∃ n', rv.Steps q' n' ∧ ExhaustedRel n n' := by
   obtain ⟨hA, -⟩ := hPR
   have hRel := R.to_checkpoint hA.1
   unfold Memory.Step at hStep
@@ -666,7 +666,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
   case true => rw [hQ] at hStep; simp at hStep
   rw [hQ, hNX] at hStep
   simp only [Bool.false_eq_true, ↓reduceIte] at hStep
-  obtain ⟨-, pX, blk, hB, hM⟩ := hStep
+  obtain ⟨rfl, pX, blk, hB, hM⟩ := hStep
   rw [blockAt_eq_blockOf, hBlk] at hB
   cases Option.some.inj hB
   rw [hOp] at hM
@@ -724,7 +724,9 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
     rw [hEL]
     simp only [Bool.false_eq_true, ↓reduceIte, true_and]
     exact ⟨_, body, blkB, hBodyL, hBlkL, by rw [hCallOp]; exact hCallX⟩
-  exact ⟨_, hStepsL.trans (.single hStepX), rfl⟩
+  exact ⟨_, hStepsL.trans (.single hStepX), rfl, rfl,
+    show q'L.effects = q.effects from
+      (readOperands_effects hRead').symm.trans (hRelA.effectsEq.trans (readOperands_effects hReadM))⟩
 
 end CallStep
 

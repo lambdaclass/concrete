@@ -116,6 +116,19 @@ theorem SpikeRegView.step_ctrl {rv : SpikeRegView lang profile} {s n : MemoryReg
   rw [hLen, List.getElem?_eq_none (Nat.le_refl _)]
   exact ⟨rfl, h⟩
 
+/-- An exhausting terminator at the end of a lowered body is an exhausted register-view step. -/
+theorem SpikeRegView.step_ctrl_exhausted {rv : SpikeRegView lang profile} {s p : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
+    (hBody : rv.bodyAt s.frame s.block = some body) (hBlk : rv.metaView.blockAt s = some blk)
+    (hLen : s.instruction = body.length) (hEx : s.resourceExhausted = false)
+    (h : rv.metaView.ControlStep s p blk.ending true) : rv.Step s {s with resourceExhausted := true} := by
+  unfold SpikeRegView.Step
+  rw [hEx]
+  simp only [Bool.false_eq_true, ↓reduceIte, true_and]
+  refine ⟨p, body, blk, hBody, hBlk, ?_⟩
+  rw [hLen, List.getElem?_eq_none (Nat.le_refl _)]
+  exact ⟨rfl, h⟩
+
 /-! ## Context of register-view sub-steps -/
 
 theorem transfer_ctx {mem : Memory lang profile} {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
