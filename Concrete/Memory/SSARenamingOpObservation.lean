@@ -70,7 +70,7 @@ theorem terminalObservation_op_agree {mem : Memory lang profile} {ssa : SpikeSSA
     InstLoweredAt.loadsWellFormed (tail := [_]) ⟨⟨_, _, _, hLook, hSub⟩, hFresh⟩ hForm hPP hBlk
       (List.mem_of_getElem? hOp) hAR.matLoads_op
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
   have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
       ssa.regView.bodyAt s.frame s.block = some body ∧ ssa.regView.metaView.blockAt s = some blkB :=

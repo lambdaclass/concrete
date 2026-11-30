@@ -258,7 +258,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   obtain ⟨mBlkS, -, -, -, -, hBlkS, -, hOD⟩ := hC.site
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   have hCompatC : FrameCompat mem ssa (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
-    P.compat c.caller.frame (by rw [hgc]; rfl)
+    P.frameCompat hgc
   have hAgree : mem.writeRequest (Memory.ReturnAt.resume c rest e) c.destination.toList =
       ssa.regView.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList := by
     rw [hC.destM, hC.destR]

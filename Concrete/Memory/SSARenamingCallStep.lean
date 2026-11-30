@@ -418,7 +418,7 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
   have hLWF1 := call_loadsWellFormed hForm hPP hBlk hOp hLook hSub hFresh hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   obtain ⟨q'L, hExec⟩ := call_loads_progress hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hReadM
   obtain ⟨hStepsL, hFL, hBL, hIL, hEL, blkB, hBodyL, hBlkL, hCallOp⟩ :=
     call_lowered_at hPt hBody hDrop (hRel.exhaustedEq.trans hEx) hExec
@@ -552,7 +552,7 @@ theorem call_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   · obtain ⟨h1, h2, h3, h4, h5, blkB, h6, h7, h8⟩ := hLoc q'L hExec
     exact ⟨h1, h2, h3, h4, h5, _, blkB, h6, h7, h8⟩
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   obtain ⟨hTrap', values, a', g', entry', hRead', hg', hfR, hArity', hPO'⟩ := hCall
   obtain ⟨a, hReadM, hRelA⟩ := call_reads_simulates hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec hRead'
   have hTrapEq := call_trap_agree hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
@@ -709,7 +709,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lan
   replace hCls := entrySlots_typed hForm hg' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
-  have hCompatC : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompatC : FrameCompat mem ssa callee (ssa.baseOf callee) := P.frameCompat hg
   have hRel0 := hRelA.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry mDst dDst
   have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a mDst)
       (fun _ => none) slots :=

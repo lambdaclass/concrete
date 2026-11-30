@@ -155,6 +155,13 @@ structure ProgramRenaming (mem : Memory lang profile) (ssa : SpikeSSA lang profi
   /-- Every function's entry is renamed (`EntryRenames`), for the callee side of every call. -/
   entries : ∀ fn g, mem.graphAt fn = some g → EntryRenames mem ssa.regView (ssa.baseOf fn) fn (witnessOf fn)
 
+/-- **The compatibility of a defined function's frame**, at its own register base
+`ssa.baseOf fn` (the program level always fixes `FrameCompat`'s base this way, by `rfl`). -/
+theorem ProgramRenaming.frameCompat {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {fn : FnId} {g : MemoryGraph lang} (hg : mem.graphAt fn = some g) :
+    FrameCompat mem ssa fn (ssa.baseOf fn) :=
+  P.compat fn (by rw [hg]; rfl)
+
 /-- The register view defines the same functions as the `Memory` program. -/
 theorem ProgramRenaming.inventory {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (fn : FnId) :
@@ -518,10 +525,8 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   have hBlkB' : ssa.regView.metaView.blockAt q' = some blkB := by
     have := hBlkB q' hF'
     rwa [regs_with_block rfl] at this
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) :=
-    P.compat q.frame (by
-      obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
-      rw [hg]; rfl)
+  obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hg
   rw [← hReads] at hT hEnd
   have hCls := edgeArgs_classAt hPP (show blockOf mem q.frame q.block = some srcM from hSrc) (.inl hEnd) rfl
   obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates hForm P.header rfl hCompat hCls hR0 hWF hWF' hReady slots hShape hRead
@@ -584,10 +589,8 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
   have hBlkB' : ssa.regView.metaView.blockAt q' = some blkB := by
     have := hBlkB q' hF'
     rwa [regs_with_block rfl] at this
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) :=
-    P.compat q.frame (by
-      obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
-      rw [hg]; rfl)
+  obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hg
   have hCtx := (readValue_evStep (mem := mem) hTest).1
   -- one arm, given its clause
   have arm : ∀ (T S : BlockId) (mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))),

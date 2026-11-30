@@ -1308,7 +1308,7 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     cases hCallers with
     | cons hc hr => exact ⟨_, _, hc, hr, rfl⟩
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   -- the return operand
   obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA, hOW, hOW'⟩ := ret_read_progress hForm hTerm hCompat hRel hWF hWF' hReady hRead
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
@@ -1411,7 +1411,7 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     rw [← hC.destM]; exact paramOutcome_false hPO
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   have hCompatC : FrameCompat mem ssa (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
-    P.compat c.caller.frame (by rw [hgc]; rfl)
+    P.frameCompat hgc
   obtain ⟨n', hW', hRelN⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD (DestOK.of_writeParams hWFC hPOw) hC.lowered hPOw
   -- the register view's return step
   have hTysD : opR.toList.map Sigma.fst = c'.destination.toList.map Sigma.fst := by
@@ -1514,7 +1514,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   let base := ssa.baseOf c.caller.frame
   let cs := Memory.ReturnAt.resume c rest e
   let cs' := Memory.ReturnAt.resume c' rest' e'
-  have hCompatC : FrameCompat mem ssa cs.frame base := P.compat c.caller.frame (by rw [hgc]; rfl)
+  have hCompatC : FrameCompat mem ssa cs.frame base := P.frameCompat hgc
   -- `Memory`'s destination outcome: a valid write with no joint placement
   have hPO' : mem.ParamOutcome s.mDst.toList values cs pX true := by rw [← hC.destM]; exact hPO
   obtain ⟨-, ⟨-, next, hWV⟩, hNoFit⟩ := hPO'

@@ -98,7 +98,7 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
   have hRel := R.to_checkpoint hR0
   have hBlkAt : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   -- the lowering, from the point relation
   obtain ⟨ops1, b1, rho2, body, hIR, hFresh, hBody, ⟨rest, hDrop⟩, ⟨sBody, sBnd, hLook, hSub⟩, hNext⟩ :=
     hPR.1.2.next_inst_lowered hBlk hOp

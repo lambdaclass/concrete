@@ -500,7 +500,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
   replace hCls := entrySlots_typed hForm hg' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
-  have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.frameCompat hg
   have hRel0 := hRel.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry dst dst'
   have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
       (fun _ => none) slots :=
@@ -550,7 +550,7 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   cases (Option.some.inj (hg'.symm.trans hg1))
   rw [hEq] at hEntry'
   cases (Option.some.inj (hEntry'.symm.trans hfR))
-  have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.frameCompat hg
   have hRel0 := hRel.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry dst dst'
   have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
       (fun _ => none) slots :=

@@ -63,7 +63,7 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   -- the source's call, from safety
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
@@ -123,7 +123,7 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
   cases (Option.some.inj (hg'.symm.trans hg''))
   have hEntry'' : g'.blocks.find? (·.id == g.entry) = some entry' := by rw [← hEq]; exact hEntry'
   cases (Option.some.inj (hEntry''.symm.trans hfR))
-  have hCompatC : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompatC : FrameCompat mem ssa callee (ssa.baseOf callee) := P.frameCompat hg
   -- the requests agree
   have hAgree : mem.writeRequest (calleeStart callee g.entry a mDst) entry.params =
       ssa.regView.metaView.writeRequest (calleeStart callee g'.entry a' dDst) entry'.params := by

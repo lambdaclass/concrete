@@ -948,11 +948,17 @@ abbrev Pending (Ty Val : Type) :=
   List (Sigma fun ty : Ty => SSAValue Ty ty × Val)
 
 /-- **Static per-frame compatibility** between `mem` and the lowered program `ssa` at function
-`fn`, whose register base is `base`: the base is the construction's (`baseEq`), and the relations
-between the `Memory` program and the register view `ssa.regView` that the lowering establishes
-for materialized roots (type, class, layout, mutability). The register view's own facts (register types, classes, layouts and mutability at
-`base + v`, the base bounds) are theorems of the construction (`SSARenamingRegView`), restated
-below at `base`, not fields. -/
+`fn`: the relations between the `Memory` program and the register view `ssa.regView` that the
+lowering establishes for materialized roots (type, class, layout, mutability).
+
+`base` is the generalized index of the active frame's register base: it keeps a chain of states
+(`q → qMid → …`) inside one frame on one syntactic base, so the generic relation lemmas
+(`StateRel.*`, `FrameRel.*`) stay free of the construction. `baseEq` is its only binding to the
+construction's base. The program level (`ProgRel`, the saved frames, every program-level step
+theorem) always instantiates it as `ssa.baseOf fn` with `rfl` (`ProgramRenaming.frameCompat`).
+The register view's own facts (register types, classes, layouts and mutability at `base + v`, the
+base bounds) are theorems of the construction (`SSARenamingRegView`), restated below at `base`,
+not fields. -/
 structure FrameCompat (mem : Memory lang profile) (ssa : SpikeSSA lang profile)
     (fn : FnId) (base : Nat) : Prop where
   baseEq : ssa.baseOf fn = base

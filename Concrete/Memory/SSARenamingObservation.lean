@@ -207,7 +207,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
   refine ⟨loads, fun q'L hExec => ?_⟩
   have hLWF1 := call_loadsWellFormed hForm hPP hBlk hOp hLook hSub hFresh hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
   have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
       ssa.regView.bodyAt s.frame s.block = some body ∧ ssa.regView.metaView.blockAt s = some blkB :=
@@ -263,7 +263,7 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : Sp
   have hBM : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   have hBodyB' : ssa.regView.bodyAt q'.frame q'.block = some bodyB := hBodyB
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   have hFE' : (q'.frame != ssa.regView.metaView.entry) = (q.frame != mem.entry) := by
     rw [hRel.frameEq, P.entryEq]
   simp only [Memory.terminalObservation, hX, hBM, hPC, hEnd, hC, List.getElem?_eq_none_iff.mpr (Nat.le_refl _),
