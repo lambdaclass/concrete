@@ -16,8 +16,8 @@ file relates the saved caller frames:
   - `FrameRel` holds under `rho1` with no pending loads (a call reads its pending loads before it
     pushes the frame);
   - the witness is consistent: the `Memory` frame resumes at `(blk, idx + 1)`, the instruction at
-    `(blk, idx)` is a call to `mDst` whose renaming (`OperandsRename` to `rho1`, `OptDestRenames`
-    from `rho1` to `rho2`) is exactly the recorded one, and the register view resumes at the
+    `(blk, idx)` is a call to `mDst` whose destination renames from `rho1` to `rho2`
+    (`OptDestRenames`) as recorded, and the register view resumes at the
     lowered point of `(blk, idx + 1)` (`PointRel` under `rho2`, the `rho` the frame has once the
     return has written the destination);
   - the destinations are the recorded ones, the register view's decoded at the caller's base.
@@ -57,17 +57,16 @@ def decodeOptDest (base : Nat) (d : Option (Sigma (SSADest language.operands.Ty)
   d.map fun d => ⟨d.1, decodeDest base d.2⟩
 
 /-- **The call site of a saved frame is consistent with the witness**: the instruction at
-`(s.blk, s.idx)` of `fn` is a call to `s.mDst`, and its renaming produced exactly
-`(s.rho1, s.mDst, s.sDst, s.rho2)`. -/
+`(s.blk, s.idx)` of `fn` is a call to `s.mDst`, and its destination renamed from `s.rho1` to
+`s.rho2` as recorded (`OptDestRenames`), the clause the return replays. The operand clause
+(`OperandsRename` into `s.rho1`) is not recorded: nothing after the call reads it, and an
+existential `rho` before the call would not be anchored to the witness. The `rho1` the frame is
+related under is the one `call_progress` produced from the point relation at the site. -/
 def SiteRenames (mem : Memory lang profile) (fn : FnId) (s : SavedFrame lang) : Prop :=
   ∃ (mBlk : MemoryBlock lang) (orig : Origin) (callee : FnId)
-    (mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))) (checks : List OperationCheck)
-    (rho0 : Rho language.operands.Ty lang.literal)
-    (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
-    (sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))),
+    (mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))) (checks : List OperationCheck),
     blockOf mem fn s.blk = some mBlk ∧
     mBlk.body[s.idx]? = some ⟨orig, .call callee s.mDst mArgs checks⟩ ∧
-    OperandsRename (.instOperand fn s.blk s.idx) 0 rho0 mArgs loads sArgs s.rho1 ∧
     OptDestRenames s.rho1 s.mDst s.sDst s.rho2
 
 /-- **A saved `Memory` frame and a saved register-view frame, related under their record.** -/
