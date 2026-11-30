@@ -14,10 +14,15 @@ This file assembles a `Memory` call into the register view's run, at the level o
   `call_reads_progress`);
 - trap agreement (`call_trap_agree`): the register view's trap at the lowered call equals
   `Memory`'s, since both read the same values;
-- the assembled step (`call_simulates`, `call_progress`): from `ProgRel` at a call site, the
-  register view runs the synthetic loads and the lowered call, and `ProgRel` holds at the callee
-  entry with the caller frame pushed on the ghost stack;
-- call exhaustion (`call_exhaustion_progress`).
+- the run to the lowered call (`call_site_run`), shared by:
+  - `call_progress`: from `ProgRel` at a call site, the register view runs the synthetic loads and
+    the lowered call, and `ProgRel` holds at the callee entry with the caller frame pushed on the
+    ghost stack;
+  - `call_exhaustion_progress`: when `Memory`'s call exhausts, the register view's lowered call
+    exhausts too (the entry reservations coincide, `freshLayouts_entry`).
+
+Not here yet: the reverse direction of the assembled step (a register-view call run gives a
+`Memory` call step), which needs an `entry_params_simulates` (rd11 report).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -346,6 +351,75 @@ theorem Memory.step_inst {mem : Memory lang profile} {q n : MemoryRegisters lang
 
 /-! ## The assembled call step -/
 
+/-- **The register view's run to a lowered call.** At a call site related by `ActiveRel` (at a
+checkpoint), when `Memory` reads the call's operands, the register view runs the call's synthetic
+loads to the lowered call (`SpikeRegView.Steps`), fetches it there, reads the lowered operands to
+the same values (`StateRel` after them under the `rho` after the reads), and traps exactly when
+`Memory` does. The call's renaming (operands to `rho1`, destination from `rho1` to `rho2`) and the
+point relation after the call, under `rho2`, are returned. Shared by `call_progress` and
+`call_exhaustion_progress`. -/
+theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile}
+    (hA : ActiveRel mem rv P rho [] [] q q') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+      loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
+    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
+    {values : List language.operands.Val} {a : MemoryRegisters language profile}
+    (hReadM : mem.readOperands mArgs q = some (values, a)) :
+    ∃ (rho1 rho2 : Rho language.operands.Ty lang.literal)
+      (sArgs : List (Sigma (SSARead language.operands.Ty lang.literal)))
+      (sDst : Option (Sigma (SSADest language.operands.Ty)))
+      (body : List (MemoryViewOp lang)) (blkB : MemoryBlock lang) (q'L a' : MemoryRegisters language profile),
+      OptDestRenames rho1 mDst sDst rho2 ∧
+      rv.Steps q' q'L ∧ q'L.frame = q'.frame ∧ q'L.resourceExhausted = false ∧ q'L.callers = q'.callers ∧
+      rv.bodyAt q'L.frame q'L.block = some body ∧ rv.metaView.blockAt q'L = some blkB ∧
+      body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame) (.located orig (.call callee sDst sArgs checks))) ∧
+      rv.metaView.readOperands (sArgs.map (BIR.operand (P.baseOf q.frame))) q'L = some (values, a') ∧
+      StateRel mem rv (P.baseOf q.frame) rho1 [] a a' ∧
+      (sArgs.map (BIR.operand (lang := lang) (P.baseOf q.frame))).map Sigma.fst = mArgs.map Sigma.fst ∧
+      (∀ dDst : Option (Sigma (MemoryPlace language.operands.Ty)),
+        rv.metaView.instructionTrap q'L (.call callee dDst (sArgs.map (BIR.operand (P.baseOf q.frame))) checks) =
+          mem.instructionTrap q (.call callee mDst mArgs checks)) ∧
+      PointRel mem rv P rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame := by
+  obtain ⟨hR, hPt⟩ := hA
+  have hRel := R.to_checkpoint hR
+  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
+  obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
+  have hWF1 := hWF loads sArgs rho1 hOR
+  obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
+  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  obtain ⟨q'L, hExec⟩ := call_loads_progress hCompat hRel hWF1 hOR hReady hReadM
+  obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
+  have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
+      rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
+    fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
+  have hDropL : body.drop q'.instruction =
+      loads.map (decodeRegOp (P.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
+    rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
+  obtain ⟨hStepsL, hFL, hBL, hIL, hEL⟩ := hExec.steps hAt hDropL (hRel.exhaustedEq.trans hEx)
+  obtain ⟨a', hRead', hRelA⟩ := call_reads_after_loads hCompat hRel hWF1 hOR hReady hExec hReadM
+  have hCallOp : body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
+      (.located orig (.call callee sDst sArgs checks))) := by
+    rw [hIL]
+    have h2 := congrArg (fun l => l[loads.length]?) hDrop
+    simp only [List.getElem?_drop, List.map_append, List.append_assoc] at h2
+    rw [h2, List.getElem?_append_right (by simp)]
+    simp
+  have hCtxA := (readOperands_evStep (mem := mem) hReadM).1
+  have hCtxA' := (readOperands_evStep (mem := rv.metaView) hRead').1
+  refine ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hExec.callers,
+    (hAt q'L hFL hBL).1, (hAt q'L hFL hBL).2, hCallOp, hRead', hRelA, by rw [operand_tys, hOR.tys],
+    fun dDst => call_trap_agree hCompat hRel hWF1 hOR hReady hExec callee mDst dDst checks, ?_⟩
+  exact hNext _ _ hCtxA.1 hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
+    (by show a'.frame = _; rw [hCtxA'.1, hFL])
+    (by show a'.block = _; rw [hCtxA'.2.1, hBL])
+    (by show a'.instruction + 1 = _; rw [hCtxA'.2.2.1, hIL, List.length_append]; rfl)
+
 /-- **Call progress at the program level.** At a call site related by `ProgRel` (at a checkpoint,
 under the ghost stack `stk`), when `Memory` steps through the call into the callee, the register
 view runs the call's synthetic loads and the lowered call (`SpikeRegView.Steps`), and `ProgRel`
@@ -372,65 +446,27 @@ theorem call_progress {mem : Memory lang profile} {rv : SpikeRegView lang profil
     ∃ (s : SavedFrame lang) (g : MemoryGraph lang) (n' : MemoryRegisters language profile),
       s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g ∧
       rv.Steps q' n' ∧ ProgRel mem rv P ((P.witnessOf callee).entryRho g.entry) [] [] (s :: stk) n n' := by
-  obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
-  have hRel := R.to_checkpoint hR
+  obtain ⟨hA, hCallers⟩ := hPR
+  have hRel := R.to_checkpoint hA.1
   obtain ⟨hEx, hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ :=
     Memory.step_inst hBlk hOp hStep hNX
-  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
-  obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
-  have hWF1 := hWF loads sArgs rho1 hOR
-  obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
-  -- the synthetic loads
-  obtain ⟨q'L, hExec⟩ := call_loads_progress hCompat hRel hWF1 hOR hReady hReadM
-  obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
-  have hF' : q'.frame = q.frame := hRel.frameEq
-  have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
-      rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
-    fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
-  have hDropL : body.drop q'.instruction =
-      loads.map (decodeRegOp (P.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
-    rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
-  have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  obtain ⟨hStepsL, hFL, hBL, hIL, hEL⟩ := hExec.steps hAt hDropL hEx'
-  -- the operand reads
-  obtain ⟨a', hRead', hRelA⟩ := call_reads_after_loads hCompat hRel hWF1 hOR hReady hExec hReadM
-  -- the callee side
+  obtain ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hCL, hBodyL, hBlkL, hCallOp,
+    hRead', hRelA, hTys, hTrapEq, hPtA⟩ := call_site_run P hA hBlk hOp hWF hReady hEx hReadM
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (P.baseOf q.frame) sDst
   obtain ⟨g', entry', n', hg', hEq, hfR, hpTys, hPO', hAct⟩ :=
     call_entry_progress P hRelA hg hEntry mDst dDst hPO
-  -- the lowered call
-  have hCallOp : body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
-      (.located orig (.call callee sDst sArgs checks))) := by
-    have h1 := congrArg List.head? hDrop
-    rw [List.head?_drop] at h1
-    rw [hIL]
-    have h2 := congrArg (fun l => l[loads.length]?) hDrop
-    simp only [List.getElem?_drop, List.map_append, List.append_assoc] at h2
-    rw [h2, List.getElem?_append_right (by simp)]
-    simp
-  have hCtxN' := (writeParams_grows (paramOutcome_false hPO') rfl).1
-  have hCtxA' := (readOperands_evStep (mem := rv.metaView) hRead').1
   have hCallStep : rv.opStep q'L n' (decodeRegOp (P.baseOf q.frame)
-      (.located orig (.call callee sDst sArgs checks))) false := by
-    refine ⟨?_, values, a', g', entry', hRead', hg', hfR, ?_, hPO'⟩
-    · rw [call_trap_agree hCompat hRel hWF1 hOR hReady hExec callee mDst _ checks]; exact hTrap
-    · rw [operand_tys, hOR.tys, hArity, hpTys]
+      (.located orig (.call callee sDst sArgs checks))) false :=
+    ⟨by rw [hTrapEq]; exact hTrap, values, a', g', entry', hRead', hg', hfR, by rw [hTys, hArity, hpTys], hPO'⟩
   have hNX' : n'.resourceExhausted = false := by
-    rw [hCtxN'.2.2.2.1]; rfl
-  have hStepC : rv.Step q'L n' :=
-    rv.step_op ((hAt q'L hFL hBL).1) ((hAt q'L hFL hBL).2) hCallOp hEL hNX' hCallStep
+    rw [(writeParams_grows (paramOutcome_false hPO') rfl).1.2.2.2.1]; rfl
+  have hStepC : rv.Step q'L n' := rv.step_op hBodyL hBlkL hCallOp hEL hNX' hCallStep
   -- the pushed frame
   have hCtxA := (readOperands_evStep (mem := mem) hReadM).1
   have hAF : a.frame = q.frame := hCtxA.1
   let s : SavedFrame lang := ⟨q.block, q.instruction, rho1, mDst, sDst, rho2⟩
   have hSite : SiteRenames mem a.frame s :=
     ⟨mBlk, orig, callee, mArgs, checks, by rw [hAF]; exact hBlk, hOp, hOD⟩
-  have hPtA : PointRel mem rv P s.rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame :=
-    hNext _ _ hAF hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
-      (by show a'.frame = _; rw [hCtxA'.1, hFL])
-      (by show a'.block = _; rw [hCtxA'.2.1, hBL])
-      (by show a'.instruction + 1 = _; rw [hCtxA'.2.2.1, hIL, List.length_append]; rfl)
   have hRelA0 : StateRel mem rv (P.baseOf a.frame) s.rho1 [] a a' := by rw [hAF]; exact hRelA
   have hPush := CallerRel.push P hRelA0 hCtxA.2.1 hCtxA.2.2.1 hSite hPtA
   rw [hAF] at hPush
@@ -441,10 +477,147 @@ theorem call_progress {mem : Memory lang profile} {rv : SpikeRegView lang profil
   have hCN' : n'.callers = ⟨a'.advance.toMemoryFrame, dDst⟩ :: q'.callers := by
     rw [WriteParams.callers (paramOutcome_false hPO')]
     show _ :: a'.callers = _
-    rw [readOperands_callers hRead', hExec.callers]
+    rw [readOperands_callers hRead', hCL]
   refine ⟨s, g, n', rfl, rfl, hg, hStepsL.trans (.single hStepC), hAct, ?_⟩
   rw [hCN, hCN']
   exact .cons hPush hCallers
+
+/-! ## Call exhaustion -/
+
+/-- **The entry reservations coincide.** A virtual parameter (on `Memory`) and its header register
+(on the register view) are both virtual, so neither reserves; a materialized parameter is the same
+root with the same class and layout on both sides. The live lists need agree only on materialized
+roots: a header register's id is at least the base, a materialized root's below it. -/
+theorem freshLayouts_entry {mem : Memory lang profile} {rv : SpikeRegView lang profile} {fn : FnId}
+    {base : Nat} (hCompat : FrameCompat mem rv fn base) :
+    ∀ (slots : List (EntrySlot language.operands.Ty)) (liveA liveB : List PlaceId),
+      (∀ s ∈ slots, match s with
+        | .virt ty x p => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty ∧
+            rv.metaView.rootType fn ⟨base + p.id⟩ = some ty
+        | .mat _ pl => mem.classAt fn pl.root = some .materialized) →
+      (∀ r, mem.classAt fn r = some .materialized → (r ∈ liveA ↔ r ∈ liveB)) →
+      mem.freshLayoutsFrom fn liveA ((slots.map EntrySlot.memParam).map fun p => p.2.logical.root) =
+        rv.metaView.freshLayoutsFrom fn liveB
+          ((slots.map (EntrySlot.regParam base)).map fun p => p.2.logical.root)
+  | [], _, _, _, _ => rfl
+  | .mat ty pl :: rest, liveA, liveB, hCls, hAgree => by
+    have hMat : mem.classAt fn pl.root = some .materialized := hCls _ List.mem_cons_self
+    have hTl := fun s hs => hCls s (List.mem_cons_of_mem _ hs)
+    simp only [List.map_cons, EntrySlot.memParam, EntrySlot.regParam, Memory.freshLayoutsFrom]
+    by_cases hIn : pl.root ∈ liveA
+    · have hIn' := (hAgree pl.root hMat).mp hIn
+      simp only [hIn, hIn', ↓reduceIte]
+      exact freshLayouts_entry hCompat rest liveA liveB hTl hAgree
+    · have hIn' : pl.root ∉ liveB := fun h => hIn ((hAgree pl.root hMat).mpr h)
+      have hAgree' : ∀ r, mem.classAt fn r = some .materialized →
+          (r ∈ pl.root :: liveA ↔ r ∈ pl.root :: liveB) := by
+        intro r hr; simp only [List.mem_cons, hAgree r hr]
+      simp only [hIn, hIn', ↓reduceIte, hMat, hCompat.matClass pl.root hMat, hCompat.matLayout pl.root hMat,
+        freshLayouts_entry hCompat rest _ _ hTl hAgree']
+  | .virt ty x p :: rest, liveA, liveB, hCls, hAgree => by
+    obtain ⟨hXCls, -, hRTy⟩ := hCls _ List.mem_cons_self
+    have hTl := fun s hs => hCls s (List.mem_cons_of_mem _ hs)
+    have hRV := (hCompat.regVirtual p.id ty hRTy).1
+    have hNeX : ∀ r, mem.classAt fn r = some .materialized → r ≠ x := by
+      intro r hr hEq; rw [hEq, hXCls] at hr; cases hr
+    have hNeR : ∀ r, mem.classAt fn r = some .materialized → r ≠ ⟨base + p.id⟩ := by
+      intro r hr hEq
+      have := hCompat.memMatClassBelowBase r hr
+      rw [hEq] at this; dsimp only at this; omega
+    have key : ∀ lA lB : List PlaceId, (∀ r, mem.classAt fn r = some .materialized → (r ∈ lA ↔ r ∈ lB)) →
+        mem.freshLayoutsFrom fn lA ((rest.map EntrySlot.memParam).map fun p => p.2.logical.root) =
+          rv.metaView.freshLayoutsFrom fn lB
+            ((rest.map (EntrySlot.regParam base)).map fun p => p.2.logical.root) :=
+      fun lA lB h => freshLayouts_entry hCompat rest lA lB hTl h
+    simp only [List.map_cons, EntrySlot.memParam, EntrySlot.regParam, BIR.register, Memory.freshLayoutsFrom]
+    by_cases hA : x ∈ liveA <;> by_cases hB : (⟨base + p.id⟩ : PlaceId) ∈ liveB <;>
+      simp only [hA, hB, ↓reduceIte, hXCls, hRV, reduceCtorEq, Option.some.injEq] <;> apply key <;>
+      intro r hr <;> simp only [List.mem_cons, hNeX r hr, hNeR r hr, false_or, hAgree r hr]
+
+/-- **Call exhaustion, `Memory` to register view.** At a call site related by `ProgRel`, when
+`Memory`'s call exhausts (the callee's entry parameters are a valid transfer with no joint
+placement), the register view runs the call's synthetic loads and its lowered call exhausts too:
+both sides end in an exhausted state, whose observation is `resourceExhausted` on both. The
+reservations coincide (`freshLayouts_entry`), the fresh callee checkpoints hold no handles and the
+same bytes, and validity transfers through `entry_params_progress` at the common transfer
+ceiling. -/
+theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] stk q q') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+      loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
+    (hReady : OperandsReady mem q mArgs)
+    (hStep : mem.Step q n) (hNX : n.resourceExhausted = true) :
+    ∃ n', rv.Steps q' n' ∧ n'.resourceExhausted = true := by
+  obtain ⟨hA, -⟩ := hPR
+  have hRel := R.to_checkpoint hA.1
+  unfold Memory.Step at hStep
+  cases hQ : q.resourceExhausted
+  case true => rw [hQ] at hStep; simp at hStep
+  rw [hQ, hNX] at hStep
+  simp only [Bool.false_eq_true, ↓reduceIte] at hStep
+  obtain ⟨-, pX, blk, hB, hM⟩ := hStep
+  rw [blockAt_eq_blockOf, hBlk] at hB
+  cases Option.some.inj hB
+  rw [hOp] at hM
+  obtain ⟨hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ := hM
+  obtain ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', -, hStepsL, -, hEL, -, hBodyL, hBlkL, hCallOp,
+    hRead', hRelA, hTys, hTrapEq, -⟩ := call_site_run P hA hBlk hOp hWF hReady hQ hReadM
+  let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (P.baseOf q.frame) sDst
+  obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, -, -⟩ :=
+    P.entries callee g hg
+  cases (Option.some.inj (hg.symm.trans hg0))
+  cases (Option.some.inj (hEntry.symm.trans hfM))
+  have hCompatC : FrameCompat mem rv callee (P.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hRel0 := hRelA.calleeStart (base' := P.baseOf callee) callee g.entry g.entry mDst dDst
+  have hOK : EntryOK mem rv (P.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a mDst)
+      (fun _ => none) slots :=
+    EntryOK.of_static rfl slots _ [] (fun _ _ h => nomatch h) (fun _ _ h => nomatch h) hRoots hRegs hCls
+  have hPO2 : mem.ParamOutcome (slots.map EntrySlot.memParam) values
+      (SSARenamingSpike.calleeStart callee g.entry a mDst) pX true := by
+    rw [← hpM]; exact hPO
+  obtain ⟨-, ⟨hCk, next, hWV⟩, hNoFit⟩ := hPO2
+  have hFresh : mem.freshLayouts (SSARenamingSpike.calleeStart callee g.entry a mDst)
+        ((slots.map EntrySlot.memParam).map fun p => p.2.logical.root) =
+      rv.metaView.freshLayouts (SSARenamingSpike.calleeStart callee g.entry a' dDst)
+        ((slots.map (EntrySlot.regParam (P.baseOf callee))).map fun p => p.2.logical.root) :=
+    freshLayouts_entry hCompatC slots [] [] hCls (fun _ _ => Iff.rfl)
+  have hCeil : mem.transferCeiling (SSARenamingSpike.calleeStart callee g.entry a mDst)
+        ((slots.map EntrySlot.memParam).map fun p => p.2.logical.root) =
+      rv.metaView.transferCeiling (SSARenamingSpike.calleeStart callee g.entry a' dDst)
+        ((slots.map (EntrySlot.regParam (P.baseOf callee))).map fun p => p.2.logical.root) := by
+    unfold Memory.transferCeiling; rw [hFresh]
+  rw [hCeil] at hCk hWV
+  obtain ⟨next', hWV', -⟩ := entry_params_progress slots hCompatC hRel0 hOK hWV
+  have hBytes : (SSARenamingSpike.calleeStart callee g.entry a' dDst).bytes =
+      (SSARenamingSpike.calleeStart callee g.entry a mDst).bytes := hRelA.bytesEq
+  have hValid' : rv.metaView.ParamsValid (slots.map (EntrySlot.regParam (P.baseOf callee))) values
+      (SSARenamingSpike.calleeStart callee g.entry a' dDst) := by
+    unfold Memory.ParamsValid Memory.TransferCheckpoint
+    refine ⟨⟨fun e he => (nomatch he), ?_⟩, next', hWV'⟩
+    rw [hBytes]; exact hCk.2
+  have hNoFit' : ¬ rv.metaView.ParamSpaceFits (slots.map (EntrySlot.regParam (P.baseOf callee)))
+      (SSARenamingSpike.calleeStart callee g.entry a' dDst) := by
+    intro h; apply hNoFit
+    unfold Memory.ParamSpaceFits at h ⊢
+    rw [hFresh, ← hBytes]; exact h
+  have hPOX := hValid'.exhausted_of_no_space hNoFit'
+  have hCallX : rv.opStep q'L (SSARenamingSpike.calleeStart callee g.entry a' dDst)
+      (decodeRegOp (P.baseOf q.frame) (.located orig (.call callee sDst sArgs checks))) true := by
+    refine ⟨by rw [hTrapEq]; exact hTrap, values, a', g', entryR, hRead', hg', by rw [hEq]; exact hfR,
+      by rw [hTys, hArity, hpM, hpR, List.map_map, List.map_map]; exact List.map_congr_left fun sl _ => by cases sl <;> rfl, ?_⟩
+    rw [hEq, hpR]; exact hPOX
+  have hStepX : rv.Step q'L {q'L with resourceExhausted := true} := by
+    unfold SpikeRegView.Step
+    rw [hEL]
+    simp only [Bool.false_eq_true, ↓reduceIte, true_and]
+    exact ⟨_, body, blkB, hBodyL, hBlkL, by rw [hCallOp]; exact hCallX⟩
+  exact ⟨_, hStepsL.trans (.single hStepX), rfl⟩
 
 end CallStep
 
