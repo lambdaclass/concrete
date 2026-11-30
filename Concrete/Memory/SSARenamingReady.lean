@@ -331,7 +331,7 @@ theorem op_source_dest_ready {mem : Memory lang profile} {q p : MemoryRegisters 
     {checks : List OperationCheck} {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
     (hW : ReadsWhole mArgs.memoryReads)
     (h : mem.InstructionStepChoice c q p false false (.op dst fop mArgs checks addrs) ex) :
-    MixedArgsReady mem q mArgs ∧ dst.logical.root ∈ q.live := by
+    MixedArgsReady mem q mArgs ∧ dst.logical.root ∈ q.live ∧ mem.validPlace q dst = true := by
   obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
     hDest, -⟩ := h
   have hRead' := hRead
@@ -341,12 +341,19 @@ theorem op_source_dest_ready {mem : Memory lang profile} {q p : MemoryRegisters 
     cases ex
     · exact hDest.2
     · exact hDest.elim
-  obtain ⟨-, hLP, -, -⟩ := prepareAddresses_fields afterReads addrs
+  obtain ⟨hFP, hLP, -, -⟩ := prepareAddresses_fields afterReads addrs
   obtain ⟨-, hLR⟩ := readArgs_initialized_subset hRead
-  refine ⟨MixedArgsReady.of_readOperands hW hRead', ?_⟩
-  have hL := Memory.writeValue_live hDest'.2.2.1
-  rw [← hLR, ← hLP]
-  exact List.contains_iff_mem.mp hL
+  refine ⟨MixedArgsReady.of_readOperands hW hRead', ?_, ?_⟩
+  · have hL := Memory.writeValue_live hDest'.2.2.1
+    rw [← hLR, ← hLP]
+    exact List.contains_iff_mem.mp hL
+  · -- `validPlace` reads only the frame, which the reads, the addresses and the operation keep
+    have hV := hDest'.1.1
+    have hF : (Memory.applyOperation (Memory.prepareAddresses afterReads addrs) false changed).frame = q.frame :=
+      hFP.trans (readOperands_frame hRead')
+    unfold Memory.validPlace at hV ⊢
+    rw [hF] at hV
+    exact hV
 
 /-- **An `.op` into a virtual root, read off the source's step (rd20 task 1).** Any `Memory` step of
 the instruction (at any choice, normal or exhausting) makes the mixed arguments ready, the
@@ -384,8 +391,8 @@ theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters langu
       (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
   obtain ⟨hIR, hLR⟩ := readArgs_initialized_subset hRead
   have hFR : afterReads.frame = q.frame := readOperands_frame hRead'
-  obtain ⟨hLive, hPermD⟩ := op_source_dest_ready hW h
-  refine ⟨hLive, hPermD, ?_⟩
+  obtain ⟨hReady, hLive, -⟩ := op_source_dest_ready hW h
+  refine ⟨hReady, hLive, ?_⟩
   · intro vs a hA hIn
     rw [hRead] at hA
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)

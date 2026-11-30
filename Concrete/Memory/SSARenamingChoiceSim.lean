@@ -363,7 +363,6 @@ theorem op_target_step_safe {mem : Memory lang profile}
     (hPP : mem.PromotionPlacesWF language) {orig : Origin}
     (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.op (.reg v) fop sArgs checks addrs)]))
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
-    (hXTy : mem.rootType q.frame x = some ty)
     (hNonInt : DefNonInterfering rho1 x v.id)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
@@ -372,7 +371,7 @@ theorem op_target_step_safe {mem : Memory lang profile}
     (hOpL : body[q'_loaded.instruction]? =
       some (decodeRegOp base (.located orig (.op (.reg v) fop sArgs checks addrs))))
     (c : StepChoice language) (hStep : ssa.regView.StepWith c q'_loaded qT) :
-    ∃ q₁, mem.StepWith c q q₁ ∧
+    ∃ q₁, mem.StepWith c q q₁ ∧ q₁.resourceExhausted = false ∧
       R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁ qT ∧
       q₁.effects = qT.effects := by
   obtain ⟨n₀, hS₀⟩ := hSafe
@@ -408,20 +407,27 @@ theorem op_target_step_safe {mem : Memory lang profile}
   rw [hInst] at hI
   obtain ⟨hReady, hXLive, hPerm⟩ :=
     op_source_ready hPresOwn hWF hArgsRen.readsWhole hMatAddrs hXCls hI
+  -- the destination's type: the source writes the whole root `x` at `ty` (`validPlace`)
+  have hXTy : mem.rootType q.frame x = some ty := by
+    have hV := (op_source_dest_ready hArgsRen.readsWhole hI).2.2
+    unfold Memory.validPlace at hV
+    simp only [decide_eq_true_eq] at hV
+    simpa using hV.2
   obtain ⟨q₁, hM, hRel, hEff⟩ := op_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hReady hMatAddrs hXCls hXTy hXLive hPerm hRegVirt hNonInt hLoadsExec c hOpStep
-  refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hRel, hEff⟩
-  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
-    hDest, rfl⟩ := hM
-  have hRead' := hRead
-  rw [readArgs_eq_readOperands] at hRead'
-  obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
-    (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
-      (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
-  change stored.resourceExhausted = false
-  rw [Memory.DestOutcomeWith.flag hDest]
-  change (Memory.prepareAddresses afterReads _).resourceExhausted = false
-  rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+  have hN : q₁.resourceExhausted = false := by
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
+      hDest, rfl⟩ := hM
+    have hRead' := hRead
+    rw [readArgs_eq_readOperands] at hRead'
+    obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
+      (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
+        (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
+    change stored.resourceExhausted = false
+    rw [Memory.DestOutcomeWith.flag hDest]
+    change (Memory.prepareAddresses afterReads _).resourceExhausted = false
+    rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+  exact ⟨q₁, Memory.StepWith.of_normal hQX hN ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hN, hRel, hEff⟩
 
 /-- **A virtual `.bind`/`.assign` from source safety (rd21 task 1).** At a checkpoint before a
 `.bind` or `.assign` into a virtual root, after the register view runs the read's synthetic load

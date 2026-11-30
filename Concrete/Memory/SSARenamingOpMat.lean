@@ -151,7 +151,7 @@ theorem op_mat_progress_after_loads_at {mem : Memory lang profile}
       ∃ q₁', mem.InstructionStepChoice c q q₁' false false
           (.op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
         R mem ssa.regView base rho1 [] [] q₁' q'' ∧ q₁'.effects = q''.effects := by
-  have hPLive := (op_source_dest_ready hArgsRen.readsWhole hMemStep).2
+  have hPLive := (op_source_dest_ready hArgsRen.readsWhole hMemStep).2.1
   obtain ⟨values, afterReads, operands, result, effects, changed, stored, hAns,
     hReadMem, hNoTrap, hResolveMem, hOp, hAddrKeys, hWrites, -⟩ := hMemStep
   obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=
@@ -215,7 +215,8 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
     (hOpL : body[q'_loaded.instruction]? =
       some (decodeRegOp base (.located orig (.op (.place p) fop sArgs checks addrs))))
     (c : StepChoice language) (hStep : ssa.regView.StepWith c q'_loaded qT) :
-    ∃ q₁, mem.StepWith c q q₁ ∧ R mem ssa.regView base rho1 [] [] q₁ qT ∧ q₁.effects = qT.effects := by
+    ∃ q₁, mem.StepWith c q q₁ ∧ q₁.resourceExhausted = false ∧ R mem ssa.regView base rho1 [] [] q₁ qT ∧
+      q₁.effects = qT.effects := by
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
   obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
@@ -232,7 +233,7 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
   have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
     hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
   rw [hInst] at hI
-  obtain ⟨hReady, hPLive⟩ := op_source_dest_ready hArgsRen.readsWhole hI
+  obtain ⟨hReady, hPLive, -⟩ := op_source_dest_ready hArgsRen.readsWhole hI
   obtain ⟨-, hCase⟩ := SpikeRegView.StepWith.located_inv (orig := orig)
     (inst := decodeInst base (.op (.place p) fop sArgs checks addrs)) hBodyL hOpL hStep
   rcases hCase with ⟨-, hOpStep⟩ | ⟨-, pX, hX⟩
@@ -259,18 +260,19 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
     exact Memory.Request.fits_nil.mpr rfl
   obtain ⟨q₁, hM, hRel, hEff⟩ := op_mat_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hReady hMatAddrs hPMat hPLive hLoadsExec c hOpStep
-  refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hRel, hEff⟩
-  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
-    hDest, rfl⟩ := hM
-  have hRead' := hRead
-  rw [readArgs_eq_readOperands] at hRead'
-  obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
-    (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
-      (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
-  change stored.resourceExhausted = false
-  rw [Memory.DestOutcomeWith.flag hDest]
-  change (Memory.prepareAddresses afterReads _).resourceExhausted = false
-  rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+  have hN : q₁.resourceExhausted = false := by
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
+      hDest, rfl⟩ := hM
+    have hRead' := hRead
+    rw [readArgs_eq_readOperands] at hRead'
+    obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
+      (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
+        (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
+    change stored.resourceExhausted = false
+    rw [Memory.DestOutcomeWith.flag hDest]
+    change (Memory.prepareAddresses afterReads _).resourceExhausted = false
+    rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+  exact ⟨q₁, Memory.StepWith.of_normal hQX hN ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hN, hRel, hEff⟩
 
 /-- **Trap agreement at an `.op`.** After ANY run of the `.op`'s synthetic loads, the register
 view's trap at the lowered `.op` is `Memory`'s at the source `.op`, whatever the destinations,
