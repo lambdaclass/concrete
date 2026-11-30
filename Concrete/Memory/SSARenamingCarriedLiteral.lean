@@ -49,7 +49,7 @@ theorem litR0 : R (language := r2Language) eMem eRV r2Base litRho [] [] eQ eQL' 
       subst hxInit
       have hEq : u8 = xTy := Option.some.inj hTy
       subst hEq
-      exact ⟨.literal ⟨[5]⟩, rfl, by with_unfolding_all rfl⟩
+      exact ⟨.literal ⟨[5]⟩, rfl, virtAgree_literal_of_eq (by with_unfolding_all rfl) (by with_unfolding_all rfl)⟩
     pendingAgree := fun _ h => nomatch h
     pendingNodup := List.nodup_nil
     pendingDisjointRho := fun _ h => nomatch h

@@ -1003,6 +1003,17 @@ def LinearRhoUnique (mem : Memory lang profile) (fn : FnId) (init : List PlaceId
     rho x = some ⟨tx, .value vx⟩ → rho z = some ⟨tz, .value vz⟩ →
     vx.id = vz.id → x = z
 
+/-- `virtAgree`'s literal arm, as an equation of lookups: the root's value is the decoded literal. -/
+theorem virtAgree_literal_eq {V : Type} {o d : Option V} (h : ∃ v, d = some v ∧ o = some v) : o = d := by
+  obtain ⟨_, h1, h2⟩ := h; rw [h1, h2]
+
+/-- `virtAgree`'s literal arm from a lookup equation and a defined decoding. -/
+theorem virtAgree_literal_of_eq {V : Type} {o d : Option V} (h : o = d) (hd : d.isSome) :
+    ∃ v, d = some v ∧ o = some v := by
+  cases d with
+  | none => cases hd
+  | some v => exact ⟨v, rfl, h⟩
+
 theorem LinearRhoUnique.mono {mem : Memory lang profile} {fn : FnId} {init init' : List PlaceId}
     {rho : Rho language.operands.Ty lang.literal} (h : LinearRhoUnique mem fn init rho)
     (hI : ∀ y, mem.classAt fn y = some .virtual → y ∈ init' → y ∈ init) :
@@ -1048,8 +1059,10 @@ structure FrameRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     ∃ sr : SSARead language.operands.Ty lang.literal ty,
       rho x = some ⟨ty, sr⟩ ∧
       match sr with
+      -- A literal image decodes to the root's value. Under `LiteralCopy` it is never the image
+      -- of a linear root (`FrameRel.linear_reg`).
       | .literal lit =>
-        AList.lookup f.virtualValues x = language.literal ty lit.encoding
+        ∃ v, language.literal ty lit.encoding = some v ∧ AList.lookup f.virtualValues x = some v
       | .value v =>
         let r : PlaceId := ⟨base + v.id⟩
         rv.metaView.rootType f'.frame r = some ty ∧
@@ -1121,6 +1134,40 @@ theorem R.to_checkpoint {mem : Memory lang profile} {rv : SpikeRegView lang prof
   simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hPre
   obtain ⟨_, rfl⟩ := hPre
   exact hRel
+
+/-! ### Literals are Copy
+
+`LiteralCopy` is the `literal_copy` law that the landing reseal adds to `CoreLanguage`
+(`literal ty bytes = some v → isCopy ty`). In Core it holds by construction: literal atoms are
+`int`/`bool` (Slice1Syntax), typed scalar, and every scalar is Copy; `sliceLanguage.literal`
+decodes only `.scalar (.int _)`. Until the reseal it is a hypothesis on the language. At the
+reseal, `ExhaustionControl`'s linear cell literal must be reworked (build the cell with an op, or
+make `cellTy` Copy). -/
+
+/-- The `literal_copy` law, taken as a hypothesis on the language until the reseal. -/
+def LiteralCopy (language : CoreLanguage) : Prop :=
+  ∀ ty bytes v, language.literal ty bytes = some v → language.operands.isCopy ty = true
+
+/-- **A linear root maps to a register.** Under `LiteralCopy`, `virtAgree`'s literal arm is
+impossible for a linear root (it decodes a value, so its type is Copy), so the root is renamed to a
+live, initialized register of its type holding its value. -/
+theorem FrameRel.linear_reg {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {f f' : MemoryFrame language.operands.Val} (hLC : LiteralCopy language)
+    (hRel : FrameRel mem rv base rho pending f f') {x : PlaceId} {ty : language.operands.Ty}
+    (hCls : mem.classAt f.frame x = some .virtual) (hTy : mem.rootType f.frame x = some ty)
+    (hInit : x ∈ f.initialized) (hLin : language.operands.isCopy ty = false) :
+    ∃ v : SSAValue language.operands.Ty ty, rho x = some ⟨ty, .value v⟩ ∧
+      rv.metaView.rootType f'.frame ⟨base + v.id⟩ = some ty ∧
+      (⟨base + v.id⟩ : PlaceId) ∈ f'.live ∧ (⟨base + v.id⟩ : PlaceId) ∈ f'.initialized ∧
+      AList.lookup f'.virtualValues ⟨base + v.id⟩ = AList.lookup f.virtualValues x := by
+  obtain ⟨sr, hRho, hM⟩ := hRel.virtAgree x ty hCls hTy hInit (fun h => by rw [hLin] at h; cases h)
+  cases sr with
+  | literal lit =>
+    obtain ⟨_, hL, -⟩ := hM
+    rw [hLC _ _ _ hL] at hLin; cases hLin
+  | value v => exact ⟨v, hRho, hM⟩
 
 /-! ### Item 8: ownership is the `rho` alias
 
@@ -2831,6 +2878,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
     have hLoadX := virtual_loadValue_eq hXCls hXTy hXLive hXInit (hWF.current.noVirtMoved x · hXCls)
     cases sRead with
     | literal lit =>
+      replace hMatch := virtAgree_literal_eq hMatch
       simp only [BIR.registerRead, Memory.readValue, bind, Option.bind, pure] at hRead'
       cases hLit : language.literal ty lit.encoding with
       | none => simp [hLit] at hRead'
@@ -2868,6 +2916,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
       intro p hp hEq; rw [hEq, hXCls] at hp; cases hp
     cases sRead with
     | literal lit =>
+      replace hMatch := virtAgree_literal_eq hMatch
       simp only [BIR.registerRead, Memory.readValue, bind, Option.bind, pure] at hRead'
       cases hLit : language.literal ty lit.encoding with
       | none => simp [hLit] at hRead'
@@ -4162,9 +4211,9 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
           · subst hZX
             have hTyEq : ty = zTy := Option.some.inj (hXTy.symm.trans hTy)
             subst hTyEq
-            refine ⟨.literal lit, by simp [updateRho], ?_⟩
+            refine ⟨.literal lit, by simp [updateRho], val, hLit, ?_⟩
             dsimp only [stored, MemoryRegisters.advance]
-            rw [alist_lookup_cons_eq, hLit]
+            rw [alist_lookup_cons_eq]
           · have hzInit0 : z ∈ q.initialized := by
               dsimp only [stored, MemoryRegisters.advance] at hzInit
               split at hzInit

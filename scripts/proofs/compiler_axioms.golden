@@ -4562,6 +4562,7 @@ Concrete.Memory.SSARenamingSpike.FrameRel.addressIdsEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.frameEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.linearOwned	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.linearRhoUnique	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.FrameRel.linear_reg	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.matInitAgree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.matLiveAgree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.materializedEq	Quot.sound propext
@@ -5385,6 +5386,8 @@ Concrete.Memory.SSARenamingSpike.unaddressed_ownerAccess_shared	Quot.sound prope
 Concrete.Memory.SSARenamingSpike.updateRho.eq_1	
 Concrete.Memory.SSARenamingSpike.validPlace_mat_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.validPlace_path_not_virtual	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.virtAgree_literal_eq	
+Concrete.Memory.SSARenamingSpike.virtAgree_literal_of_eq	
 Concrete.Memory.SSARenamingSpike.virtual_loadValue_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.virtual_move_read_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.virtual_param_from_pending	Quot.sound propext

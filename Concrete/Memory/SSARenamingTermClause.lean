@@ -71,9 +71,7 @@ theorem readValue_virtual_forward {mem : Memory lang profile} {rv : SpikeRegView
     subst hEq
     cases sr with
     | literal lit =>
-      simp only at hM
-      rw [hM] at hSome
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hSome
+      obtain ⟨v, hv, -⟩ := hM
       exact ⟨v, q', by rw [BIR.registerRead, Memory.readLiteral_eq, hv]; rfl⟩
     | value r =>
       obtain ⟨hT', hL', hI', hV'⟩ := hM

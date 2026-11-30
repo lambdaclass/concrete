@@ -726,9 +726,11 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
         refine ⟨srZ, by simp [updateRho, hZX, hRhoZ], ?_⟩
         cases srZ with
         | literal l =>
+          obtain ⟨v, h1, h2⟩ := hMatchZ
+          refine ⟨v, h1, ?_⟩
           show AList.lookup ((x, val) :: AList.erase q.virtualValues x) z = _
           rw [alist_lookup_cons_ne (Ne.symm hZX), alist_lookup_erase_ne (Ne.symm hZX)]
-          exact hMatchZ
+          exact h2
         | value reg =>
           obtain ⟨h1, h2, h3, h4⟩ := hMatchZ
           refine ⟨h1, h2, h3, ?_⟩
@@ -1272,9 +1274,11 @@ theorem readArgs_head_progress {mem : Memory lang profile}
       subst hSrEq
       cases sr with
       | literal lit =>
-        rw [hValEq] at hMatch
+        obtain ⟨v, hL, hV⟩ := hMatch
+        rw [hValEq] at hV
+        cases Option.some.inj hV
         refine ⟨val0, q', ?_⟩
-        simp [BIR.registerRead, Memory.readLiteral_eq, ← hMatch]
+        simp [BIR.registerRead, Memory.readLiteral_eq, hL]
       | value w =>
         obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
         rw [hValEq] at hRVal
@@ -3118,7 +3122,9 @@ theorem StateRel.mem_congr {mem : Memory lang profile} {rv : SpikeRegView lang p
   · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x ty hx hTy ((hInit x).mp hxI) hTrk
     refine ⟨sr, hRho, ?_⟩
     cases sr with
-    | literal lit => show AList.lookup V x = _; rw [hVV]; exact hMatch
+    | literal lit =>
+      obtain ⟨v, h1, h2⟩ := hMatch
+      exact ⟨v, h1, by show AList.lookup V x = _; rw [hVV]; exact h2⟩
     | value r =>
       obtain ⟨h1, h2, h3, h4⟩ := hMatch
       exact ⟨h1, h2, h3, by show _ = AList.lookup V x; rw [hVV]; exact h4⟩
@@ -3911,7 +3917,7 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
       cases j.c with
       | literal lit =>
         intro hM
-        have hL : language.literal j.ty lit.encoding = some j.v := hM.symm.trans hVal
+        have hL : language.literal j.ty lit.encoding = some j.v := (virtAgree_literal_eq hM).symm.trans hVal
         refine ⟨q', ?_⟩
         simp only [BIR.registerRead, Memory.readValue, bind, Option.bind, pure, hL]
       | value v =>
