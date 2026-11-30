@@ -974,6 +974,33 @@ theorem CertBound.step {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
     | trap _ _ => intro hctl; exact hctl.elim
     | invalid => intro hctl; exact hctl.elim
 
+/-- **At an edge out of a block, the target's incoming roots are bound after the edge's
+reads.** `pre` are the terminator's events before the edge arguments (a branch test's), read
+from `q` to `s`. -/
+theorem CertBound.carried_after {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
+    {q s qMid : MemoryRegisters language profile} {srcM : MemoryBlock lang} {T : BlockId}
+    {pre : List (BindingEvent language.operands.Ty)}
+    {reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {vals : List language.operands.Val}
+    (hC : CertBound mem q) (hBlk : mem.blockAt q = some srcM)
+    (hRoute : ((prefixEvents srcM srcM.body.length ++ pre) ++ operandEvents reads, some T) ∈
+      srcM.bindingRoutes language.operands.isCopy)
+    (hPC : q.instruction = srcM.body.length) (hPre : EvStep mem pre q s)
+    (hRead : mem.readOperands reads s = some (vals, qMid))
+    {x : PlaceId} {t : language.operands.Ty}
+    (hInc : ∃ g, mem.graphAt q.frame = some g ∧ (x, t) ∈ g.incomingBindings language.operands.isCopy T)
+    (hCls : mem.classAt q.frame x = some .virtual) : VBound mem qMid.toMemoryFrame x t := by
+  obtain ⟨g, hg, hmem, hid⟩ := blockAt_spec hBlk
+  obtain ⟨g', hg', hx⟩ := hInc
+  cases hg.symm.trans hg'
+  have hRt := ((graph_definitelyBound hDB hg).route hmem hRoute).2 T rfl x t hx
+  have hInc : certIncoming mem q.frame q.block = fun r t => (r, t) ∈ g.incomingBindings language.operands.isCopy srcM.id := by
+    rw [← hid]; exact certIncoming_eq hg _
+  rw [← hInc, BindingEvent.after_append, BindingEvent.after_append] at hRt
+  obtain ⟨hCtx, hEv⟩ := readOperands_evStep hRead
+  have hCur := hC.current srcM hBlk
+  rw [hPC] at hCur
+  exact hEv _ (hPre.2 _ hCur) x t hRt (hCtx.1 ▸ hPre.1.1 ▸ hCls)
+
 /-- **At a jump, the target's incoming roots are bound after the argument reads.** -/
 theorem CertBound.carried {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
     {q qMid : MemoryRegisters language profile} {srcM : MemoryBlock lang} {T : BlockId}
@@ -982,18 +1009,26 @@ theorem CertBound.carried {mem : Memory lang profile} (hDB : mem.DefinitelyBound
     (hPC : q.instruction = srcM.body.length) (hRead : mem.readOperands reads q = some (vals, qMid))
     {x : PlaceId} {t : language.operands.Ty}
     (hInc : ∃ g, mem.graphAt q.frame = some g ∧ (x, t) ∈ g.incomingBindings language.operands.isCopy T)
-    (hCls : mem.classAt q.frame x = some .virtual) : VBound mem qMid.toMemoryFrame x t := by
-  obtain ⟨g, hg, hmem, hid⟩ := blockAt_spec hBlk
-  obtain ⟨g', hg', hx⟩ := hInc
-  cases hg.symm.trans hg'
-  have hRt := ((graph_definitelyBound hDB hg).route hmem (bindingRoutes_jump hEnd)).2 T rfl x t hx
-  have hInc : certIncoming mem q.frame q.block = fun r t => (r, t) ∈ g.incomingBindings language.operands.isCopy srcM.id := by
-    rw [← hid]; exact certIncoming_eq hg _
-  rw [← hInc, BindingEvent.after_append] at hRt
-  obtain ⟨hCtx, hEv⟩ := readOperands_evStep hRead
-  have hCur := hC.current srcM hBlk
-  rw [hPC] at hCur
-  exact hEv _ hCur x t hRt (hCtx.1 ▸ hCls)
+    (hCls : mem.classAt q.frame x = some .virtual) : VBound mem qMid.toMemoryFrame x t :=
+  CertBound.carried_after (pre := []) hDB hC hBlk (by rw [List.append_nil]; exact bindingRoutes_jump hEnd)
+    hPC ⟨Ctx.refl _, fun _ h => h⟩ hRead hInc hCls
+
+/-- **At a branch, the taken arm's incoming roots are bound after the test and argument
+reads.** -/
+theorem CertBound.carried_branch {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
+    {q s qMid : MemoryRegisters language profile} {srcM : MemoryBlock lang}
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))} {flag : Bool}
+    {v : language.operands.Val} {vals : List language.operands.Val}
+    (hC : CertBound mem q) (hBlk : mem.blockAt q = some srcM) (hEnd : srcM.ending = .branch test yes no)
+    (hPC : q.instruction = srcM.body.length) (hTest : mem.readValue q test = some (v, s))
+    (hRead : mem.readOperands (if flag then yes else no).arguments s = some (vals, qMid))
+    {x : PlaceId} {t : language.operands.Ty}
+    (hInc : ∃ g, mem.graphAt q.frame = some g ∧
+      (x, t) ∈ g.incomingBindings language.operands.isCopy (if flag then yes else no).target)
+    (hCls : mem.classAt q.frame x = some .virtual) : VBound mem qMid.toMemoryFrame x t :=
+  CertBound.carried_after hDB hC hBlk (bindingRoutes_branch hEnd flag) hPC (readValue_evStep hTest)
+    hRead hInc hCls
 
 end CertBound
 
