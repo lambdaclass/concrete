@@ -501,6 +501,26 @@ theorem BeginsAt.none_of_virtual {memory : Memory lang profile} {s n : MemoryReg
   · rfl
   · rw [hv] at hm; cases hm
 
+/-- **A live destination written at its start is a plain write** at no placement: a parameter write
+of a live root begins nothing. -/
+theorem DestOutcomeWith.start_live {memory : Memory lang profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    {pls : List Placement} {s n : MemoryRegisters language profile} (hL : dst.logical.root ∈ s.live) :
+    memory.DestOutcomeWith dst v pls s n true false ↔ pls = [] ∧ memory.Writes s dst v n := by
+  have hc : s.live.contains dst.logical.root = true := List.contains_iff_mem.mpr hL
+  unfold DestOutcomeWith
+  change memory.WriteParamsWith _ _ _ _ _ ↔ _
+  constructor
+  · intro h
+    cases h with
+    | cons hs hw hr =>
+      cases hr
+      simp only [hc, ↓reduceIte] at hs
+      obtain ⟨rfl, rfl⟩ := hs
+      exact ⟨rfl, hw⟩
+  · rintro ⟨rfl, hw⟩
+    exact .cons (pl := none) (by simp only [hc, ↓reduceIte, and_self]) hw (.nil _)
+
 /-- **A destination that is live or virtual allocates nothing.** This is the register view's
 `.located` case with `startDefinitions = true`: register destinations are virtual, and a
 materialized destination of a located instruction is already live (Memory's `Writes` needs it

@@ -320,6 +320,34 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
 
 /-! ## The premises of an `.op` step from the source's own step -/
 
+/-- **A source `.op` step gives its readiness and its destination's liveness**: the source read
+its operands, so they are ready, and its destination write needs the destination live (`writeValue`
+refuses a dead root); reads and address preparation keep liveness. -/
+theorem op_source_dest_ready {mem : Memory lang profile} {q p : MemoryRegisters language profile}
+    {c : StepChoice language} {ex : Bool}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {dst : MemoryPlace language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck} {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
+    (hW : ReadsWhole mArgs.memoryReads)
+    (h : mem.InstructionStepChoice c q p false false (.op dst fop mArgs checks addrs) ex) :
+    MixedArgsReady mem q mArgs ∧ dst.logical.root ∈ q.live := by
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
+    hDest, -⟩ := h
+  have hRead' := hRead
+  rw [readArgs_eq_readOperands] at hRead'
+  have hDest' : mem.Writes (Memory.applyOperation (Memory.prepareAddresses afterReads addrs) false changed)
+      dst result stored := by
+    cases ex
+    · exact hDest.2
+    · exact hDest.elim
+  obtain ⟨-, hLP, -, -⟩ := prepareAddresses_fields afterReads addrs
+  obtain ⟨-, hLR⟩ := readArgs_initialized_subset hRead
+  refine ⟨MixedArgsReady.of_readOperands hW hRead', ?_⟩
+  have hL := Memory.writeValue_live hDest'.2.2.1
+  rw [← hLR, ← hLP]
+  exact List.contains_iff_mem.mp hL
+
 /-- **An `.op` into a virtual root, read off the source's step (rd20 task 1).** Any `Memory` step of
 the instruction (at any choice, normal or exhausting) makes the mixed arguments ready, the
 destination live, and the destination writable after the argument reads (Copy and mutable when
@@ -342,7 +370,7 @@ theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters langu
         language.operands.isCopy ty = true ∧
         ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) := by
   obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, hOp, -,
-    hDest, -⟩ := h
+    hDest, -⟩ := id h
   have hRead' := hRead
   rw [readArgs_eq_readOperands] at hRead'
   have hDest' : mem.Writes (Memory.applyOperation (Memory.prepareAddresses afterReads
@@ -356,10 +384,7 @@ theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters langu
       (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
   obtain ⟨hIR, hLR⟩ := readArgs_initialized_subset hRead
   have hFR : afterReads.frame = q.frame := readOperands_frame hRead'
-  refine ⟨MixedArgsReady.of_readOperands hW hRead', ?_, ?_⟩
-  · have hL := Memory.writeValue_live hDest'.2.2.1
-    rw [← hLR, ← hLP]
-    exact List.contains_iff_mem.mp hL
+  refine ⟨(op_source_dest_ready hW h).1, (op_source_dest_ready hW h).2, ?_⟩
   · intro vs a hA hIn
     rw [hRead] at hA
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)

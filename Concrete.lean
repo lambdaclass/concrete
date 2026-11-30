@@ -68,6 +68,7 @@ import Concrete.Memory.SSARenamingChoice
 import Concrete.Memory.SSARenamingChoiceSim
 import Concrete.Memory.SSARenamingEnd
 import Concrete.Memory.SSARenamingAssignMat
+import Concrete.Memory.SSARenamingOpMat
 import Concrete.Memory.SSARenamingCallChoice
 import Concrete.Memory.SSARenamingEdgeChoice
 import Concrete.Memory.SSARenamingChoiceSwap
