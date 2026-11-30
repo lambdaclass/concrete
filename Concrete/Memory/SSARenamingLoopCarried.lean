@@ -309,12 +309,17 @@ theorem car_returns : ∃ status,
 /-! ### The lowering with carried header parameters
 
 Registers (base 10): the header parameters `first` 10, `y` 11 and the carried `x` 12; `x0`
-13 (`x` in `B0`), `w` 14, `t` 15, `f` 16, `d` 17, `r` 18; the back-edge capture registers
-19, 20, 21 and the entry-edge capture registers 22, 23, 24. `bind x (.move y)` lowers to no
-instruction (`x` re-points to `y`'s header register 11). Both edges into `B1` take the same
-capture split: the split block (`⟨4⟩`, `⟨6⟩`) captures the arguments and the carried root
-`x` in one jump, and the capture block (`⟨5⟩`, `⟨7⟩`) jumps to `B1`, writing all three
-header registers. `B_exit` reads `x` from its header register 12, which dominates it. -/
+13 (`x` in `B0`), `w` 14 (`B0`'s definition) and 25 (`B_store`'s), `t` 15, `f` 16, `d` 17,
+`r` 18; the back-edge capture registers 19, 20, 21 and the entry-edge capture registers 22,
+23, 24. Every register has exactly one definition.
+
+The lowering follows the agreed rules: a virtual `beginLifetime` lowers to nothing
+(`InstRenames.beginVirtual`), and a register comes alive at its definition (the `RegView`
+steps with `startDefinitions := true`). `bind x (.move y)` lowers to no instruction (`x`
+re-points to `y`'s header register 11). Both edges into `B1` take the same capture split:
+the split block (`⟨4⟩`, `⟨6⟩`) captures the arguments and the carried root `x` in one jump,
+and the capture block (`⟨5⟩`, `⟨7⟩`) jumps to `B1`, writing all three header registers.
+`B_exit` reads `x` from its header register 12, which dominates it. -/
 
 def rp (i : Nat) {ty : EarlyTy} : MemoryRead EarlyTy witnessLowering.literal ty := .copy (vp i)
 def rm (i : Nat) {ty : EarlyTy} : MemoryRead EarlyTy witnessLowering.literal ty := .move (vp i)
@@ -322,7 +327,7 @@ def rm (i : Nat) {ty : EarlyTy} : MemoryRead EarlyTy witnessLowering.literal ty 
 def regTys : List (PlaceId × EarlyTy) :=
   [(⟨10⟩, bt), (⟨11⟩, tok), (⟨12⟩, tok), (⟨13⟩, tok), (⟨14⟩, tok), (⟨15⟩, bt), (⟨16⟩, bt),
     (⟨17⟩, u8), (⟨18⟩, u8), (⟨19⟩, bt), (⟨20⟩, tok), (⟨21⟩, tok), (⟨22⟩, bt), (⟨23⟩, tok),
-    (⟨24⟩, tok)]
+    (⟨24⟩, tok), (⟨25⟩, tok)]
 
 def carRV : SpikeRegView witnessLowering witnessProfile where
   metaView := {
@@ -331,20 +336,18 @@ def carRV : SpikeRegView witnessLowering witnessProfile where
     signatures := [(witnessFn, ⟨[], some u8⟩)]
     functions := [(witnessFn, regTys,
       ⟨⟨0⟩, #[
-        ⟨⟨0⟩, [], [⟨oc, .beginLifetime ⟨13⟩⟩, nullOp oc "makeTok" tok 13,
-            ⟨oc, .beginLifetime ⟨14⟩⟩, nullOp oc "makeTok" tok 14,
-            ⟨oc, .beginLifetime ⟨15⟩⟩, nullOp oc "yes" bt 15],
+        ⟨⟨0⟩, [], [nullOp oc "makeTok" tok 13, nullOp oc "makeTok" tok 14, nullOp oc "yes" bt 15],
           .jump ⟨⟨6⟩, []⟩, []⟩,
         ⟨⟨1⟩, [⟨bt, vp 10⟩, ⟨tok, vp 11⟩, ⟨tok, vp 12⟩], [],
           .branch (rp 10 (ty := bt)) ⟨⟨2⟩, []⟩ ⟨⟨3⟩, []⟩, []⟩,
-        ⟨⟨2⟩, [], [⟨oc, .beginLifetime ⟨17⟩⟩,
+        ⟨⟨2⟩, [], [
             ⟨oc, .op (ty := u8) (vp 17) (opcode := .named ⟨"eat"⟩) () (.cons (rm 12 (ty := tok)) .nil) [] []⟩,
-            nullOp oc "makeTok" tok 14, ⟨oc, .beginLifetime ⟨16⟩⟩, nullOp oc "no" bt 16],
+            nullOp oc "makeTok" tok 25, nullOp oc "no" bt 16],
           .jump ⟨⟨4⟩, []⟩, []⟩,
-        ⟨⟨3⟩, [], [⟨oc, .beginLifetime ⟨18⟩⟩, ⟨oc, .op (ty := u8) (vp 18) (opcode := .named ⟨"consume"⟩) ()
+        ⟨⟨3⟩, [], [⟨oc, .op (ty := u8) (vp 18) (opcode := .named ⟨"consume"⟩) ()
             (.cons (rm 12 (ty := tok)) (.cons (rm 11 (ty := tok)) .nil)) [] []⟩],
           .ret (some ⟨u8, rp 18⟩), []⟩,
-        ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩, [⟨bt, rp 16⟩, ⟨tok, rm 14⟩, ⟨tok, rm 11⟩]⟩, []⟩,
+        ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩, [⟨bt, rp 16⟩, ⟨tok, rm 25⟩, ⟨tok, rm 11⟩]⟩, []⟩,
         ⟨⟨5⟩, [⟨bt, vp 19⟩, ⟨tok, vp 20⟩, ⟨tok, vp 21⟩], [],
           .jump ⟨⟨1⟩, [⟨bt, rp 19⟩, ⟨tok, rm 20⟩, ⟨tok, rm 21⟩]⟩, []⟩,
         ⟨⟨6⟩, [], [], .jump ⟨⟨7⟩, [⟨bt, rp 15⟩, ⟨tok, rm 14⟩, ⟨tok, rm 13⟩]⟩, []⟩,
@@ -359,16 +362,54 @@ def carRV : SpikeRegView witnessLowering witnessProfile where
 
 abbrev RV := carRV.metaView
 
+/-- The lowering's step: a definition starts its register (`startDefinitions := true`). -/
+abbrev RVStep (s s' : MemoryRegisters carLanguage witnessProfile) : Prop :=
+  RV.Step (language := carLanguage) s s' true
+
+theorem stepT_inst {q q' : MemoryRegisters carLanguage witnessProfile} {blk : MemoryBlock witnessLowering}
+    {op : LocatedOp (MemoryInst witnessLowering)}
+    (hB : RV.blockAt (language := carLanguage) q = some blk) (hOp : blk.body[q.instruction]? = some op)
+    (hEx : q.resourceExhausted = false) (hEx' : q'.resourceExhausted = false)
+    (h : RV.InstructionStepWith (language := carLanguage) q q' false true op.instruction false) :
+    RVStep q q' := by
+  unfold RVStep Memory.Step
+  rw [hEx, hEx']
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine ⟨blk, hB, ?_⟩
+  split
+  next op' hop => cases (hOp.symm.trans hop); exact h
+  next hop => cases (hOp.symm.trans hop)
+
+theorem stepT_ctrl {q q' : MemoryRegisters carLanguage witnessProfile} {blk : MemoryBlock witnessLowering}
+    (hB : RV.blockAt (language := carLanguage) q = some blk) (hOp : blk.body[q.instruction]? = none)
+    (hLen : q.instruction = blk.body.length)
+    (hEx : q.resourceExhausted = false) (hEx' : q'.resourceExhausted = false)
+    (h : RV.ControlStep (language := carLanguage) q q' blk.ending false) : RVStep q q' := by
+  unfold RVStep Memory.Step
+  rw [hEx, hEx']
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine ⟨blk, hB, ?_⟩
+  split
+  next op' hop => cases (hOp.symm.trans hop)
+  next => exact ⟨hLen, h⟩
+
 /-- One parameter write to a register that is not yet live. -/
 local macro "pfresh" : tactic => `(tactic|
   exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩)
 
+/-- The store of an operation result into a fresh register: the definition starts it. -/
+local macro "defstore " q:term:max r:num : tactic => `(tactic|
+  (simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
+   refine .cons (started := { $q with live := (⟨$r⟩ : PlaceId) :: ($q).live }) ?_ (by vwrites) (.nil _)
+   rw [ite_eq_right_iff.mpr (fun h => absurd h (by with_unfolding_all decide))]
+   exact ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, by with_unfolding_all rfl⟩⟩))
+
 def EL : List Nat := [24, 23, 22, 15, 14, 13]
 def BL : List Nat := 12 :: 11 :: 10 :: EL
-def RLc : List Nat := 16 :: 17 :: BL
+def RLc : List Nat := 16 :: 25 :: 17 :: BL
 def XL : List Nat := 21 :: 20 :: 19 :: RLc
 /-- The end of `B0` in the lowering. -/
-def e0 : MemoryRegisters carLanguage witnessProfile := cq 0 6 [(15, T), (14, K), (13, K)] [15, 14, 13] [15, 14, 13]
+def e0 : MemoryRegisters carLanguage witnessProfile := cq 0 3 [(15, T), (14, K), (13, K)] [15, 14, 13] [15, 14, 13]
 def eS : MemoryRegisters carLanguage witnessProfile := cq 6 0 [(15, T), (14, K), (13, K)] [15, 14, 13] [15, 14, 13]
 def eC : MemoryRegisters carLanguage witnessProfile :=
   cq 7 0 [(24, K), (23, K), (22, T), (15, T)] EL [24, 23, 22, 15]
@@ -379,9 +420,9 @@ def e4 : MemoryRegisters carLanguage witnessProfile :=
   cq 2 0 [(12, K), (11, K), (10, T), (22, T), (15, T)] BL [12, 11, 10, 22, 15]
 /-- The back-edge source in the lowering: `x` aliases `y`'s header register 11. -/
 def r11 : MemoryRegisters carLanguage witnessProfile :=
-  cq 2 5 [(16, F), (14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [16, 14, 17, 11, 10, 22, 15]
+  cq 2 3 [(16, F), (25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [16, 25, 17, 11, 10, 22, 15]
 def qS : MemoryRegisters carLanguage witnessProfile :=
-  cq 4 0 [(16, F), (14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [16, 14, 17, 11, 10, 22, 15]
+  cq 4 0 [(16, F), (25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [16, 25, 17, 11, 10, 22, 15]
 def qC : MemoryRegisters carLanguage witnessProfile :=
   cq 5 0 [(21, K), (20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
     [21, 20, 19, 16, 17, 10, 22, 15]
@@ -393,46 +434,32 @@ def n2 : MemoryRegisters carLanguage witnessProfile :=
   cq 3 0 [(12, K), (11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
     [12, 11, 19, 16, 17, 10, 22, 15]
 def n3 : MemoryRegisters carLanguage witnessProfile :=
-  cq 3 1 [(12, K), (11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
-    [12, 11, 19, 16, 17, 10, 22, 15]
-def n4 : MemoryRegisters carLanguage witnessProfile :=
-  cq 3 2 [(18, Z), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
+  cq 3 1 [(18, Z), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
     [18, 19, 16, 17, 10, 22, 15]
 
 /-- **The lowering runs `B0`** from its initial state to the end of `B0`. -/
 theorem rv_b0 :
     RV.Initial (language := carLanguage) (cq 0 0 [] [] []) ∧
-    RV.Step (language := carLanguage) (cq 0 0 [] [] []) (cq 0 1 [] [13] []) ∧
-    RV.Step (language := carLanguage) (cq 0 1 [] [13] []) (cq 0 2 [(13, K)] [13] [13]) ∧
-    RV.Step (language := carLanguage) (cq 0 2 [(13, K)] [13] [13]) (cq 0 3 [(13, K)] [14, 13] [13]) ∧
-    RV.Step (language := carLanguage) (cq 0 3 [(13, K)] [14, 13] [13])
-      (cq 0 4 [(14, K), (13, K)] [14, 13] [14, 13]) ∧
-    RV.Step (language := carLanguage) (cq 0 4 [(14, K), (13, K)] [14, 13] [14, 13])
-      (cq 0 5 [(14, K), (13, K)] [15, 14, 13] [14, 13]) ∧
-    RV.Step (language := carLanguage) (cq 0 5 [(14, K), (13, K)] [15, 14, 13] [14, 13]) e0 := by
+    RVStep (cq 0 0 [] [] []) (cq 0 1 [(13, K)] [13] [13]) ∧
+    RVStep (cq 0 1 [(13, K)] [13] [13]) (cq 0 2 [(14, K), (13, K)] [14, 13] [14, 13]) ∧
+    RVStep (cq 0 2 [(14, K), (13, K)] [14, 13] [14, 13]) e0 := by
   refine ⟨⟨rfl, rfl, ⟨_, by with_unfolding_all rfl, rfl⟩, ⟨_, by with_unfolding_all rfl, rfl⟩,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · exact c_begin 0 0 [] [] [] 13 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide)
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 1 [] [13] []) false,
-      cq 0 1 [(13, K)] [13] [13], by with_unfolding_all rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_, ?_⟩
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+    refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 0 [] [] []) false,
+      cq 0 0 [(13, K)] [13] [13], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    vwrites
-  · exact c_begin 0 2 _ _ _ 14 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide)
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 3 [(13, K)] [14, 13] [13]) false,
-      cq 0 3 [(14, K), (13, K)] [14, 13] [14, 13], by with_unfolding_all rfl, rfl, rfl,
+    defstore (cq 0 0 [] [] []) 13
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+    refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 1 [(13, K)] [13] [13]) false,
+      cq 0 1 [(14, K), (13, K)] [14, 13] [14, 13], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    vwrites
-  · exact c_begin 0 4 _ _ _ 15 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide)
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[], _, [], T, [], Memory.operationStore (cq 0 5 [(14, K), (13, K)] [15, 14, 13] [14, 13]) false,
-      cq 0 5 [(15, T), (14, K), (13, K)] [15, 14, 13] [15, 14, 13], by with_unfolding_all rfl, rfl, rfl,
+    defstore (cq 0 1 [(13, K)] [13] [13]) 14
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+    refine ⟨[], _, [], T, [], Memory.operationStore (cq 0 2 [(14, K), (13, K)] [14, 13] [14, 13]) false,
+      cq 0 2 [(15, T), (14, K), (13, K)] [15, 14, 13] [15, 14, 13], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩), rfl, ?_, rfl⟩
-    vwrites
+    defstore (cq 0 2 [(14, K), (13, K)] [14, 13] [14, 13]) 15
 
 /-- An argument-free jump. -/
 theorem rv_goto (s : MemoryRegisters carLanguage witnessProfile) (b : BlockId) (blk : MemoryBlock witnessLowering)
@@ -440,9 +467,9 @@ theorem rv_goto (s : MemoryRegisters carLanguage witnessProfile) (b : BlockId) (
     (hLen : s.instruction = blk.body.length) (hEnd : blk.ending = .jump ⟨b, []⟩)
     (hBlk : ∃ tb, RV.blockAt (language := carLanguage) { s with block := b } = some tb ∧ tb.params = [])
     (hEx : s.resourceExhausted = false) :
-    RV.Step (language := carLanguage) s { s with block := b, instruction := 0 } := by
+    RVStep s { s with block := b, instruction := 0 } := by
   obtain ⟨tb, hTB, hTP⟩ := hBlk
-  refine LoopWitness.step_ctrl (language := carLanguage) hB hOp hLen hEx hEx ?_
+  refine stepT_ctrl hB hOp hLen hEx hEx ?_
   rw [hEnd]
   refine ⟨[], s, tb, rfl, hTB, by rw [hTP]; rfl, ?_⟩
   simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
@@ -452,11 +479,11 @@ theorem rv_goto (s : MemoryRegisters carLanguage witnessProfile) (b : BlockId) (
 carried `x` (from its `B0` register 13), and the capture block writes the three header
 registers. -/
 theorem rv_entry_edge :
-    RV.Step (language := carLanguage) e0 eS ∧ RV.Step (language := carLanguage) eS eC ∧
-    RV.Step (language := carLanguage) eC e3 := by
+    RVStep e0 eS ∧ RVStep eS eC ∧
+    RVStep eC e3 := by
   refine ⟨rv_goto e0 ⟨6⟩ _ (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) rfl ⟨_, by with_unfolding_all rfl, rfl⟩ rfl, ?_, ?_⟩
-  · refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+  · refine stepT_ctrl (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[T, K, K], cq 6 0 [(15, T)] [15, 14, 13] [15], _, by with_unfolding_all rfl,
       by with_unfolding_all rfl, rfl, ?_⟩
@@ -478,7 +505,7 @@ theorem rv_entry_edge :
     rw [show (cq 7 0 [(23, K), (22, T), (15, T)] [23, 22, 15, 14, 13] [23, 22, 15]).live.contains ⟨24⟩
       = false by decide]
     pfresh
-  · refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+  · refine stepT_ctrl (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[T, K, K], cq 7 0 [(22, T), (15, T)] EL [22, 15], _, by with_unfolding_all rfl,
       by with_unfolding_all rfl, rfl, ?_⟩
@@ -503,62 +530,54 @@ theorem rv_entry_edge :
     pfresh
 
 /-- **`B1` and `B_store` in the lowering**, from the entry-edge state to the back-edge source:
-`eat` consumes `x` from its header register 12, and the `bind` emits nothing. -/
+`eat` consumes `x` from its header register 12, the `bind` emits nothing, and `B_store`'s
+`makeTok` defines the fresh register 25. -/
 theorem rv_store :
-    RV.Step (language := carLanguage) e3 e4 ∧
-    RV.Step (language := carLanguage) e4 (cq 2 1 [(12, K), (11, K), (10, T), (22, T), (15, T)] (17 :: BL)
-      [12, 11, 10, 22, 15]) ∧
-    RV.Step (language := carLanguage) (cq 2 1 [(12, K), (11, K), (10, T), (22, T), (15, T)] (17 :: BL)
-      [12, 11, 10, 22, 15]) (cq 2 2 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15]) ∧
-    RV.Step (language := carLanguage) (cq 2 2 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL)
-      [17, 11, 10, 22, 15]) (cq 2 3 [(14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL)
-      [14, 17, 11, 10, 22, 15]) ∧
-    RV.Step (language := carLanguage) (cq 2 3 [(14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL)
-      [14, 17, 11, 10, 22, 15]) (cq 2 4 [(14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc
-      [14, 17, 11, 10, 22, 15]) ∧
-    RV.Step (language := carLanguage) (cq 2 4 [(14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc
-      [14, 17, 11, 10, 22, 15]) r11 := by
-  refine ⟨?_, c_begin 2 0 _ _ _ 17 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide),
-    ?_, ?_, c_begin 2 3 _ _ _ 16 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide), ?_⟩
-  · refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+    RVStep e3 e4 ∧
+    RVStep e4 (cq 2 1 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15]) ∧
+    RVStep (cq 2 1 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15])
+      (cq 2 2 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL)
+        [25, 17, 11, 10, 22, 15]) ∧
+    RVStep (cq 2 2 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL)
+        [25, 17, 11, 10, 22, 15]) r11 := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · refine stepT_ctrl (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨T, e3, true, by with_unfolding_all rfl, rfl, ?_⟩
     refine ⟨[], e3, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[K], cq 2 1 [(11, K), (10, T), (22, T), (15, T)] (17 :: BL) [11, 10, 22, 15], [], Z, [],
-      Memory.operationStore (cq 2 1 [(11, K), (10, T), (22, T), (15, T)] (17 :: BL) [11, 10, 22, 15]) false,
-      cq 2 1 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15],
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+    refine ⟨[K], cq 2 0 [(11, K), (10, T), (22, T), (15, T)] BL [11, 10, 22, 15], [], Z, [],
+      Memory.operationStore (cq 2 0 [(11, K), (10, T), (22, T), (15, T)] BL [11, 10, 22, 15]) false,
+      cq 2 0 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15],
       by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))), rfl, ?_, rfl⟩
-    vwrites
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
+    defstore (cq 2 0 [(11, K), (10, T), (22, T), (15, T)] BL [11, 10, 22, 15]) 17
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], K, [], Memory.operationStore
-        (cq 2 2 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15]) false,
-      cq 2 2 [(14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [14, 17, 11, 10, 22, 15],
+        (cq 2 1 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15]) false,
+      cq 2 1 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL) [25, 17, 11, 10, 22, 15],
       by with_unfolding_all rfl, rfl, rfl, Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    vwrites
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
+    defstore (cq 2 1 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15]) 25
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], F, [], Memory.operationStore
-        (cq 2 4 [(14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [14, 17, 11, 10, 22, 15]) false,
-      cq 2 4 [(16, F), (14, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [16, 14, 17, 11, 10, 22, 15],
+        (cq 2 2 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL)
+          [25, 17, 11, 10, 22, 15]) false,
+      cq 2 2 [(16, F), (25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] RLc [16, 25, 17, 11, 10, 22, 15],
       by with_unfolding_all rfl, rfl, rfl, Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)),
       rfl, ?_, rfl⟩
-    vwrites
+    defstore (cq 2 2 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL) [25, 17, 11, 10, 22, 15]) 16
 
 /-- **The back edge** `B_store → S → C → B1`: the split block captures `first`, `y` and the
 carried `x` (from `y`'s old header register 11, which it aliases), and the capture block
 writes the three header registers. -/
 theorem rv_back_edge :
-    RV.Step (language := carLanguage) r11 qS ∧ RV.Step (language := carLanguage) qS qC ∧
-    RV.Step (language := carLanguage) qC n1 := by
+    RVStep r11 qS ∧ RVStep qS qC ∧
+    RVStep qC n1 := by
   refine ⟨rv_goto r11 ⟨4⟩ _ (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) rfl ⟨_, by with_unfolding_all rfl, rfl⟩ rfl, ?_, ?_⟩
-  · refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+  · refine stepT_ctrl (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[F, K, K], cq 4 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15], _,
       by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
@@ -587,7 +606,7 @@ theorem rv_back_edge :
     rw [show (cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
       [20, 19, 16, 17, 10, 22, 15]).live.contains ⟨21⟩ = false by decide]
     pfresh
-  · refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+  · refine stepT_ctrl (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[F, K, K], cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
       [19, 16, 17, 10, 22, 15], _, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
@@ -621,28 +640,25 @@ theorem rv_back_edge :
 /-- **The lowering finishes like the source.** From `B1` entered by the back edge, it branches
 to `B_exit`, consumes `x` from its header register 12 and `y` from 11, and returns. -/
 theorem rv_returns :
-    RV.Step (language := carLanguage) n1 n2 ∧ RV.Step (language := carLanguage) n2 n3 ∧
-    RV.Step (language := carLanguage) n3 n4 ∧
-    ∃ status, RV.terminalObservation (language := carLanguage) n4 =
+    RVStep n1 n2 ∧ RVStep n2 n3 ∧
+    ∃ status, RV.terminalObservation (language := carLanguage) n3 =
       some (.returned status ByteArray.empty) := by
-  refine ⟨?_, c_begin 3 0 _ _ _ 18 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide),
-    ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-  · refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+  refine ⟨?_, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
+  · refine stepT_ctrl (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨F, n1, false, by with_unfolding_all rfl, rfl, ?_⟩
     refine ⟨[], n1, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
-  · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[K, K], cq 3 1 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
+  · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+    refine ⟨[K, K], cq 3 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
         [19, 16, 17, 10, 22, 15], [], Z, [],
-      Memory.operationStore (cq 3 1 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
+      Memory.operationStore (cq 3 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
         [19, 16, 17, 10, 22, 15]) false,
-      cq 3 1 [(18, Z), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
+      cq 3 0 [(18, Z), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] (18 :: XL)
         [18, 19, 16, 17, 10, 22, 15], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))), rfl, ?_, rfl⟩
-    vwrites
+    defstore (cq 3 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL [19, 16, 17, 10, 22, 15]) 18
 
 /-! ### `R` at both ends of both edges, with one entry `rho` at `B1` -/
 
@@ -704,7 +720,7 @@ theorem rhoB1_linear (x : PlaceId) (t : EarlyTy) (v : SSAValue EarlyTy t)
 def rho11 : Rho EarlyTy witnessLowering.literal := fun p =>
   if p = ⟨0⟩ then some ⟨tok, .value ⟨1⟩⟩
   else if p = ⟨2⟩ then some ⟨bt, .value ⟨0⟩⟩
-  else if p = ⟨3⟩ then some ⟨tok, .value ⟨4⟩⟩
+  else if p = ⟨3⟩ then some ⟨tok, .value ⟨15⟩⟩
   else if p = ⟨5⟩ then some ⟨bt, .value ⟨5⟩⟩
   else if p = ⟨6⟩ then some ⟨bt, .value ⟨6⟩⟩
   else if p = ⟨7⟩ then some ⟨u8, .value ⟨7⟩⟩
@@ -712,7 +728,7 @@ def rho11 : Rho EarlyTy witnessLowering.literal := fun p =>
 
 theorem rho11_linear (x : PlaceId) (t : EarlyTy) (v : SSAValue EarlyTy t)
     (h : rho11 x = some ⟨t, .value v⟩) (hl : carLanguage.operands.isCopy t = false) :
-    (x = ⟨0⟩ ∧ v.id = 1) ∨ (x = ⟨3⟩ ∧ v.id = 4) := by
+    (x = ⟨0⟩ ∧ v.id = 1) ∨ (x = ⟨3⟩ ∧ v.id = 15) := by
   unfold rho11 at h
   split at h
   · rename_i hx; cases h; exact Or.inl ⟨hx, rfl⟩
@@ -865,7 +881,7 @@ theorem car_R_back_src : R (language := carLanguage) carMem carRV 10 rho11 [] []
     regLiveValid := fun p hp => by
       simp only [r11, cq, EL, BL, RLc, List.map_cons, List.map_nil, List.mem_cons,
         List.not_mem_nil, or_false] at hp
-      rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
+      rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
     virtAgree := fun x xTy hx hTy hxInit => by
       simp only [c11, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hxInit
@@ -875,7 +891,7 @@ theorem car_R_back_src : R (language := carLanguage) carMem carRV 10 rho11 [] []
         exact ⟨.value ⟨6⟩, rfl, rfl, by decide, by decide, rfl⟩
       · have hEq : tok = xTy := Option.some.inj hTy
         subst hEq
-        exact ⟨.value ⟨4⟩, rfl, rfl, by decide, by decide, rfl⟩
+        exact ⟨.value ⟨15⟩, rfl, rfl, by decide, by decide, rfl⟩
       · have hEq : tok = xTy := Option.some.inj hTy
         subst hEq
         exact ⟨.value ⟨1⟩, rfl, rfl, by decide, by decide, rfl⟩
@@ -898,7 +914,7 @@ theorem car_R_back_src : R (language := carLanguage) carMem carRV 10 rho11 [] []
       · have hw : w = 6 := by omega
         subst hw
         have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 4 := by omega
+      · have hw : w = 15 := by omega
         subst hw
         have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
         exact Or.inr ⟨⟨3⟩, rfl, rfl, by decide, rfl⟩
@@ -941,7 +957,7 @@ theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12
     regLiveValid := fun p hp => by
       simp only [n1, cq, EL, BL, RLc, XL, List.map_cons, List.map_nil, List.mem_cons,
         List.not_mem_nil, or_false] at hp
-      rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
+      rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
     virtAgree := fun x xTy hx hTy hxInit => by
       simp only [c12, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hxInit
@@ -1056,7 +1072,7 @@ theorem car_loop :
     (∃ status, carMem.terminalObservation (language := carLanguage) c15 =
       some (.returned status ByteArray.empty)) ∧
     RV.Initial (language := carLanguage) (cq 0 0 [] [] []) ∧
-    (∃ status, RV.terminalObservation (language := carLanguage) n4 =
+    (∃ status, RV.terminalObservation (language := carLanguage) n3 =
       some (.returned status ByteArray.empty)) ∧
     R (language := carLanguage) carMem carRV 10 rhoE [] [] c6 e0 ∧
     carMem.Step (language := carLanguage) c6 c7 ∧
@@ -1064,7 +1080,7 @@ theorem car_loop :
     R (language := carLanguage) carMem carRV 10 rho11 [] [] c11 r11 ∧
     carMem.Step (language := carLanguage) c11 c12 ∧
     R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n1 :=
-  ⟨carMem_definitelyBound, car_b0.1, car_returns, rv_b0.1, rv_returns.2.2.2, car_R_b0end,
+  ⟨carMem_definitelyBound, car_b0.1, car_returns, rv_b0.1, rv_returns.2.2, car_R_b0end,
     car_jump1, car_R_entry, car_R_back_src, car_jump2, car_R_back⟩
 
 end LoopCarried

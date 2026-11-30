@@ -4424,6 +4424,8 @@ Concrete.Memory.SSARenamingSpike.LoopCarried.rv_entry_edge	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.rv_goto	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.rv_returns	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.rv_store	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.LoopCarried.stepT_ctrl	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.LoopCarried.stepT_inst	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopWitness.RL.eq_1	
 Concrete.Memory.SSARenamingSpike.LoopWitness.XL.eq_1	
 Concrete.Memory.SSARenamingSpike.LoopWitness.begins_virtual_eq	Quot.sound propext
@@ -9410,6 +9412,8 @@ _private.Concrete.Memory.SSARenamingEdgeSpike.0.Concrete.Memory.SSARenamingSpike
 _private.Concrete.Memory.SSARenamingEdgeSpike.0.Concrete.Memory.SSARenamingSpike.jumpReads.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingEdgeSpike.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingEdgeSpike.0.Option.bind.match_1.eq_2	
+_private.Concrete.Memory.SSARenamingLoopCarried.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingLoopCarried.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingSpike.0.Concrete.Interfaces.BIR.registerRead.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingSpike.0.Concrete.Interfaces.BIR.registerRead.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingSpike.0.Concrete.Interfaces.Memory.loadMaterialized.match_1.eq_1	
