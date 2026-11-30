@@ -173,15 +173,17 @@ structure ReadFrame (q read : MemoryRegisters language profile) : Prop where
   callers : read.callers = q.callers
   effects : read.effects = q.effects
   resourceExhausted : read.resourceExhausted = q.resourceExhausted
+  /-- A read never changes the heap. -/
+  bytes : read.bytes = q.bytes
 
 theorem ReadFrame.refl (q : MemoryRegisters language profile) : ReadFrame q q :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ReadFrame.trans {a b c : MemoryRegisters language profile}
     (ab : ReadFrame a b) (bc : ReadFrame b c) : ReadFrame a c :=
   ⟨bc.frame.trans ab.frame, bc.block.trans ab.block, bc.instruction.trans ab.instruction,
    bc.materialized.trans ab.materialized, bc.callers.trans ab.callers,
-   bc.effects.trans ab.effects, bc.resourceExhausted.trans ab.resourceExhausted⟩
+   bc.effects.trans ab.effects, bc.resourceExhausted.trans ab.resourceExhausted, bc.bytes.trans ab.bytes⟩
 
 theorem readValue_frame {memory : Memory lang profile} {q read : MemoryRegisters language profile}
     {ty} {op : MemoryRead _ lang.literal ty} {v} (args : memory.readValue q op = some (v, read)) :
@@ -201,7 +203,7 @@ theorem readValue_frame {memory : Memory lang profile} {q read : MemoryRegisters
     obtain ⟨owners, id⟩ := view
     obtain ⟨_, _, body⟩ := Option.bind_eq_some_iff.mp args
     obtain ⟨_, _, body⟩ := Option.bind_eq_some_iff.mp body
-    split at body <;> cases body <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    split at body <;> cases body <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem readOperands_frame {memory : Memory lang profile} {q read : MemoryRegisters language profile}
     {ops vs} (args : memory.readOperands ops q = some (vs, read)) :

@@ -255,19 +255,45 @@ private theorem fits_congr {target c m n candidate} (eq : occupied m = occupied 
       exact h {e.2 with bytes := []} (List.mem_map_of_mem em)
   simp only [Mem.Memory.Fits, disjoint, eq]
 
-private theorem fit_congr {target c ls m n} (eq : occupied m = occupied n) :
-    ReservationsFit target c ls m → ReservationsFit target c ls n := by
-  induction ls generalizing m n with
+/-- **`ReservationsFit` at explicit placements.** The fresh layouts are reserved in order, each at
+the next `(space, base)` of `pls`, and `pls` is used up exactly. -/
+def ReservationsAt (target : Target) (ceiling : Nat) : List Layout → Mem.Memory → List (AddrSpace × Nat) → Prop
+  | [], _, pls => pls = []
+  | l :: ls, heap, pls => ∃ space base rest block reserved, pls = (space, base) :: rest ∧
+      heap.alloc target space base l.size l.align ceiling = .ok (block, reserved) ∧
+      ReservationsAt target ceiling ls reserved rest
+
+/-- The joint reservation is the existence of placements for it. -/
+theorem reservationsFit_iff_at {target c ls} {m : Mem.Memory} :
+    ReservationsFit target c ls m ↔ ∃ pls, ReservationsAt target c ls m pls := by
+  induction ls generalizing m with
+  | nil => exact ⟨fun _ => ⟨[], rfl⟩, fun _ => trivial⟩
+  | cons l ls ih =>
+    constructor
+    · rintro ⟨space, base, block, reserved, placed, rest⟩
+      obtain ⟨pls, pa⟩ := ih.mp rest
+      exact ⟨(space, base) :: pls, space, base, pls, block, reserved, rfl, placed, pa⟩
+    · rintro ⟨_, space, base, rest, block, reserved, -, placed, pa⟩
+      exact ⟨space, base, block, reserved, placed, ih.mpr ⟨rest, pa⟩⟩
+
+private theorem at_congr {target c ls m n pls} (eq : occupied m = occupied n) :
+    ReservationsAt target c ls m pls → ReservationsAt target c ls n pls := by
+  induction ls generalizing m n pls with
   | nil => exact id
   | cons l ls ih =>
-    rintro ⟨space, base, id, reserved, placed, rest⟩
+    rintro ⟨space, base, rest, id, reserved, rfl, placed, tail⟩
     simp only [Mem.Memory.alloc] at placed
     split at placed
     · rename_i fits
       cases placed
-      refine ⟨space, base, ⟨n.next⟩, _, ite_eq_left ((fits_congr eq).mp fits), ih ?_ rest⟩
+      refine ⟨space, base, rest, ⟨n.next⟩, _, rfl, ite_eq_left ((fits_congr eq).mp fits), ih ?_ tail⟩
       exact congrArg (_ :: ·) eq
     · contradiction
+
+private theorem fit_congr {target c ls m n} (eq : occupied m = occupied n)
+    (fits : ReservationsFit target c ls m) : ReservationsFit target c ls n :=
+  have ⟨pls, pa⟩ := reservationsFit_iff_at.mp fits
+  reservationsFit_iff_at.mpr ⟨pls, at_congr eq pa⟩
 
 private theorem Projection.storeRuns {memory : Memory lang profile} {fn rs ss c d m n}
     {ty} {p : Place language.operands.Ty ty} {a b : Hybrid.Range}
@@ -632,105 +658,146 @@ private theorem Rel.extend {memory : Memory lang profile} {fn c d rs ss m n}
       obtain ⟨k, id, x, y, found, checked, a, b, eq⟩ := pair.backing
       exact .some ⟨_, _, _, _, found, checked, a.extend .., b.extend .., eq⟩
 
-/-- Either replay the same choices under a larger ceiling or consume a
-preselected joint placement. The latter may change both space and base. -/
-private def Available (t : Target) (c d : Nat) (m n : Mem.Memory) (ls : List Layout) :=
-  (c ≤ d ∧ occupied m = occupied n) ∨ ReservationsFit t d ls n
+/-- The placement recorded by a backing handle: its address space and base address. -/
+def placementOf (e : PlaceId × Hybrid.Range) : AddrSpace × Nat := (e.2.ptr.space, e.2.ptr.addr)
 
-private theorem Available.write {t c d ls m n m' n'} (avail : Available t c d m n ls)
-    (left : occupied m' = occupied m) (right : occupied n' = occupied n) : Available t c d m' n' ls := by
-  rcases avail with ⟨le, eq⟩ | plan
-  · exact .inl ⟨le, left.trans (eq.trans right.symm)⟩
-  · exact .inr (fit_congr right.symm plan)
+/-- Either replay the same choices under a larger ceiling (`none`) or consume
+the preselected joint placements `pls` (`some pls`). The latter may change both
+space and base. -/
+private def Available (t : Target) (c d : Nat) (m n : Mem.Memory) (ls : List Layout) :
+    Option (List (AddrSpace × Nat)) → Prop
+  | none => c ≤ d ∧ occupied m = occupied n
+  | some pls => ReservationsAt t d ls n pls
 
-private theorem Available.reserve {t c d m n l ls sp base}
-    (avail : Available t c d m n (l :: ls)) (fit : m.Fits t (Mem.candidate sp base l.size l.align) c) :
-    ∃ sp' base', n.Fits t (Mem.candidate sp' base' l.size l.align) d ∧
-      Available t c d (allocated m sp base l) (allocated n sp' base' l) ls := by
-  rcases avail with ⟨le, eq⟩ | ⟨space, atBase, _, _, placed, tail⟩
-  · obtain ⟨pow, aligned, hi, maxSize, nz, disjoint, valid⟩ := (fits_congr eq).mp fit
-    exact ⟨sp, base, ⟨pow, aligned, Nat.lt_of_lt_of_le hi le, maxSize, nz, disjoint, valid⟩,
-      .inl ⟨le, congrArg (_ :: ·) eq⟩⟩
-  · obtain ⟨_, rfl, fits⟩ := alloc_inv (l := l) placed
-    exact ⟨space, atBase, fits, .inr tail⟩
+private theorem Available.write {t c d ls m n m' n' plan} (avail : Available t c d m n ls plan)
+    (left : occupied m' = occupied m) (right : occupied n' = occupied n) : Available t c d m' n' ls plan := by
+  cases plan with
+  | none => exact ⟨avail.1, left.trans (avail.2.trans right.symm)⟩
+  | some pls => exact at_congr right.symm avail
+
+private theorem Available.reserve {t c d m n l ls sp base plan}
+    (avail : Available t c d m n (l :: ls) plan) (fit : m.Fits t (Mem.candidate sp base l.size l.align) c) :
+    ∃ sp' base' plan', n.Fits t (Mem.candidate sp' base' l.size l.align) d ∧
+      Available t c d (allocated m sp base l) (allocated n sp' base' l) ls plan' ∧
+      plan = plan'.map ((sp', base') :: ·) := by
+  cases plan with
+  | none =>
+    obtain ⟨le, eq⟩ := avail
+    obtain ⟨pow, aligned, hi, maxSize, nz, disjoint, valid⟩ := (fits_congr eq).mp fit
+    exact ⟨sp, base, none, ⟨pow, aligned, Nat.lt_of_lt_of_le hi le, maxSize, nz, disjoint, valid⟩,
+      ⟨le, congrArg (_ :: ·) eq⟩, rfl⟩
+  | some pls =>
+    obtain ⟨space, atBase, rest, _, _, rfl, placed, tail⟩ := avail
+    obtain ⟨_, rfl, fits⟩ := alloc_inv (l := l) placed
+    exact ⟨space, atBase, some rest, fits, tail, rfl⟩
 
 private theorem replayBegin {memory : Memory lang profile} (wf : memory.LayoutsWF)
-    {q started : MemoryRegisters language profile} {c d ss n root tail}
+    {q started : MemoryRegisters language profile} {c d ss n root tail plan}
     (h : Rel memory q.frame c d q.materialized ss q.bytes n)
     (opens : if q.live.contains root then started = q else memory.Begins q root started c)
-    (avail : Available profile.memoryTarget c d q.bytes n (memory.freshLayoutsFrom q.frame q.live (root :: tail))) :
-    ∃ ss' n', (if q.live.contains root then reback started ss' n' = reback q ss n
+    (avail : Available profile.memoryTarget c d q.bytes n (memory.freshLayoutsFrom q.frame q.live (root :: tail)) plan) :
+    ∃ ss' n' plan', (if q.live.contains root then reback started ss' n' = reback q ss n
           else memory.Begins (reback q ss n) root (reback started ss' n') d) ∧
       Rel memory started.frame c d started.materialized ss' started.bytes n' ∧
-      Available profile.memoryTarget c d started.bytes n' (memory.freshLayoutsFrom started.frame started.live tail) := by
+      Available profile.memoryTarget c d started.bytes n' (memory.freshLayoutsFrom started.frame started.live tail) plan' ∧
+      ∃ new : List (PlaceId × Hybrid.Range), ss' = new ++ ss ∧ plan = plan'.map ((List.map placementOf new).reverse ++ ·) := by
+  have keep : plan = plan.map (((([] : List (PlaceId × Hybrid.Range)).map placementOf).reverse ++ ·)) := by
+    cases plan <;> rfl
   split at opens
   · rename_i live
     subst started
     simp only [ite_eq_left live]
     simp only [freshLayoutsFrom, ite_eq_left (List.contains_iff_mem.mp live)] at avail
-    exact ⟨ss, n, rfl, h, avail⟩
+    exact ⟨ss, n, plan, rfl, h, avail, [], rfl, keep⟩
   · rename_i fresh
     simp only [ite_eq_right fresh]
     obtain ⟨absent, virtual | materialized⟩ := opens
     all_goals simp only [freshLayoutsFrom, ite_eq_right absent] at avail
     · obtain ⟨cls, rfl⟩ := virtual
       simp only [cls] at avail
-      exact ⟨ss, n, ⟨absent, .inl ⟨cls, rfl⟩⟩, h, avail⟩
+      exact ⟨ss, n, plan, ⟨absent, .inl ⟨cls, rfl⟩⟩, h, avail, [], rfl, keep⟩
     · obtain ⟨cls, l, shape, zero | placed⟩ := materialized
       · obtain ⟨z, rfl⟩ := zero
         simp only [cls, ite_true, shape, z] at avail
-        exact ⟨ss, n, ⟨absent, .inr ⟨cls, l, shape, .inl ⟨z, rfl⟩⟩⟩, h, avail⟩
+        exact ⟨ss, n, plan, ⟨absent, .inr ⟨cls, l, shape, .inl ⟨z, rfl⟩⟩⟩, h, avail, [], rfl, keep⟩
       · obtain ⟨pos, sp, base, _, _, placed, rfl⟩ := placed
         obtain ⟨rfl, rfl, fits⟩ := alloc_inv (l := l) placed
         simp only [cls, ite_true, shape, ite_eq_right (Nat.ne_of_gt pos)] at avail
-        obtain ⟨sp', base', fits', rest⟩ := avail.reserve fits
-        refine ⟨(root, reservation n sp' base' l) :: ss, allocated n sp' base' l, ?_,
-          h.extend shape (layout_checked wf shape) pos fits fits', rest⟩
-        exact ⟨absent, .inr ⟨cls, l, shape, .inr ⟨pos, sp', base', ⟨n.next⟩, _, ite_eq_left fits', rfl⟩⟩⟩
+        obtain ⟨sp', base', plan', fits', rest, hplan⟩ := avail.reserve fits
+        refine ⟨(root, reservation n sp' base' l) :: ss, allocated n sp' base' l, plan', ?_,
+          h.extend shape (layout_checked wf shape) pos fits fits', rest, [_], rfl, ?_⟩
+        · exact ⟨absent, .inr ⟨cls, l, shape, .inr ⟨pos, sp', base', ⟨n.next⟩, _, ite_eq_left fits', rfl⟩⟩⟩
+        · rw [hplan]; rfl
 
 private theorem begin_reservation {memory : Memory lang profile} {q started : MemoryRegisters language profile}
-    {c root tail} (opens : if q.live.contains root then started = q else memory.Begins q root started c)
-    (rest : ReservationsFit profile.memoryTarget c (memory.freshLayoutsFrom started.frame started.live tail) started.bytes) :
-    ReservationsFit profile.memoryTarget c (memory.freshLayoutsFrom q.frame q.live (root :: tail)) q.bytes := by
+    {c root tail pls} (opens : if q.live.contains root then started = q else memory.Begins q root started c)
+    (rest : ReservationsAt profile.memoryTarget c (memory.freshLayoutsFrom started.frame started.live tail)
+      started.bytes pls) :
+    ∃ new : List (PlaceId × Hybrid.Range), started.materialized = new ++ q.materialized ∧
+      ReservationsAt profile.memoryTarget c (memory.freshLayoutsFrom q.frame q.live (root :: tail)) q.bytes
+        ((List.map placementOf new).reverse ++ pls) := by
   split at opens
   · rename_i live
     subst started
-    simpa only [freshLayoutsFrom, ite_eq_left (List.contains_iff_mem.mp live)] using rest
+    refine ⟨[], rfl, ?_⟩
+    simpa only [freshLayoutsFrom, ite_eq_left (List.contains_iff_mem.mp live), List.map_nil, List.reverse_nil,
+      List.nil_append] using rest
   · obtain ⟨absent, virtual | materialized⟩ := opens
     all_goals simp only [freshLayoutsFrom, ite_eq_right absent]
     · obtain ⟨cls, rfl⟩ := virtual
-      simpa [cls] using rest
+      exact ⟨[], rfl, by simpa [cls] using rest⟩
     · obtain ⟨cls, l, shape, zero | placed⟩ := materialized
       · obtain ⟨z, rfl⟩ := zero
-        simpa only [cls, ite_true, shape, z] using rest
+        exact ⟨[], rfl, by simpa only [cls, ite_true, shape, z, List.map_nil, List.reverse_nil, List.nil_append] using rest⟩
       · obtain ⟨pos, sp, base, id, heap, alloc, rfl⟩ := placed
+        refine ⟨[_], rfl, ?_⟩
         simp only [cls, ite_true, shape, ite_eq_right (Nat.ne_of_gt pos)]
-        exact ⟨sp, base, id, heap, alloc, rest⟩
+        exact ⟨sp, base, pls, id, heap, rfl, alloc, rest⟩
 
+/-- Replay a normal write sequence on a related heap. The source requests its fresh layouts at
+exactly the placements of its new handles; under a preselected plan the replay places its new
+handles at exactly the planned placements. -/
 private theorem replay {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {ps vs q out ex c} (path : memory.WriteParams (language := language) ps vs q out ex c) (normal : ex = false)
-    {d ss n} (h : Rel memory q.frame c d q.materialized ss q.bytes n)
-    (avail : Available profile.memoryTarget c d q.bytes n (memory.freshLayouts q (ps.map fun p => p.2.logical.root))) :
-    memory.ParamSpaceFits ps q c ∧ ∃ next, memory.WriteParams ps vs (reback q ss n) next false d ∧
-      next.effects = q.effects ∧ next.resourceExhausted = q.resourceExhausted := by
-  induction path generalizing ss n d with
-  | nil => exact ⟨trivial, _, .nil _, rfl, rfl⟩
+    {d ss n plan} (h : Rel memory q.frame c d q.materialized ss q.bytes n)
+    (avail : Available profile.memoryTarget c d q.bytes n (memory.freshLayouts q (ps.map fun p => p.2.logical.root)) plan) :
+    (∃ new : List (PlaceId × Hybrid.Range), out.materialized = new ++ q.materialized ∧
+      ReservationsAt profile.memoryTarget c (memory.freshLayouts q (ps.map fun p => p.2.logical.root)) q.bytes
+        (List.map placementOf new).reverse) ∧
+    ∃ next, memory.WriteParams ps vs (reback q ss n) next false d ∧
+      next.effects = q.effects ∧ next.resourceExhausted = q.resourceExhausted ∧
+      ∃ new : List (PlaceId × Hybrid.Range), next.materialized = new ++ ss ∧ ∀ pls, plan = some pls → (List.map placementOf new).reverse = pls := by
+  induction path generalizing ss n d plan with
+  | nil =>
+    refine ⟨⟨[], rfl, rfl⟩, _, .nil _, rfl, rfl, [], rfl, fun pls hp => ?_⟩
+    subst hp
+    have empty : pls = [] := avail
+    exact empty.symm
   | @cons ty p ps v vs q started stored out ex c begin write _ ih =>
     subst ex
-    obtain ⟨ss', n', opens, related, space⟩ := replayBegin wf h begin avail
+    obtain ⟨ss', n', plan', opens, related, space, new1, rfl, hplan⟩ := replayBegin wf h begin avail
     obtain ⟨n'', writes, agree, frame, target, source⟩ := related.writes write
     have available := space.write source target
     rw [← frame.live, ← frame.frame] at available
-    obtain ⟨fits, next, tail, effects, flag⟩ := ih rfl agree available
+    obtain ⟨⟨newS, hS, fits⟩, next, tail, effects, flag, newT, hT, hTp⟩ := ih rfl agree available
     have keep : started.effects = q.effects ∧ started.resourceExhausted = q.resourceExhausted := by
       split at begin
       · subst started; exact ⟨rfl, rfl⟩
       · obtain ⟨_, ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩⟩ := begin <;> exact ⟨rfl, rfl⟩
-    have rest := fit_congr source fits
+    have rest := at_congr source fits
     unfold freshLayouts at rest
     rw [frame.frame, frame.live] at rest
-    exact ⟨begin_reservation begin rest, next, .cons opens writes tail, effects.trans (frame.effects.trans keep.1),
-      flag.trans (frame.flag.trans keep.2)⟩
+    obtain ⟨new0, h0, opened⟩ := begin_reservation begin rest
+    refine ⟨⟨newS ++ new0, ?_, ?_⟩, next, .cons opens writes tail, effects.trans (frame.effects.trans keep.1),
+      flag.trans (frame.flag.trans keep.2), newT ++ new1, by rw [hT, List.append_assoc], fun pls hp => ?_⟩
+    · rw [hS, frame.ranges, h0, List.append_assoc]
+    · simpa [freshLayouts, List.map_append, List.reverse_append] using opened
+    · rw [hp] at hplan
+      cases plan' with
+      | none => cases hplan
+      | some pls' =>
+        cases hplan
+        simp [List.map_append, List.reverse_append, hTp pls' rfl]
   | exhausted => contradiction
 
 private theorem fresh_checked {memory : Memory lang profile} (wf : memory.LayoutsWF) (fn live roots) :
@@ -804,20 +871,26 @@ theorem ParamSpaceFits.at_bound {memory : Memory lang profile} (wf : memory.Layo
     omega
 
 private theorem ParamsValid.replay {memory : Memory lang profile} (wf : memory.LayoutsWF)
-    {ps vs q c d} (valid : memory.ParamsValid (language := language) ps vs q c)
+    {ps vs q c d plan} (valid : memory.ParamsValid (language := language) ps vs q c)
     (inside : min profile.memoryTarget.addressCeiling c ≤ d)
-    (available : Available profile.memoryTarget c d q.bytes q.bytes (memory.freshLayouts q (ps.map fun p => p.2.logical.root))) :
-    memory.ParamSpaceFits ps q c ∧ ∃ next, memory.WriteParams ps vs q next false d ∧ next.effects = q.effects ∧
-      next.resourceExhausted = q.resourceExhausted := by
+    (available : Available profile.memoryTarget c d q.bytes q.bytes
+      (memory.freshLayouts q (ps.map fun p => p.2.logical.root)) plan) :
+    (∃ new : List (PlaceId × Hybrid.Range), ReservationsAt profile.memoryTarget c (memory.freshLayouts q (ps.map fun p => p.2.logical.root)) q.bytes
+        (List.map placementOf new).reverse) ∧
+    ∃ next, memory.WriteParams ps vs q next false d ∧ next.effects = q.effects ∧
+      next.resourceExhausted = q.resourceExhausted ∧
+      ∃ new : List (PlaceId × Hybrid.Range), next.materialized = new ++ q.materialized ∧ ∀ pls, plan = some pls → (List.map placementOf new).reverse = pls := by
   obtain ⟨ck, out, path⟩ := valid
-  exact Memory.replay wf path rfl (Rel.refl q wf (ck.backings (Nat.min_le_right ..)) (ck.backings inside)) available
+  obtain ⟨⟨new, -, fits⟩, rest⟩ := Memory.replay wf path rfl
+    (Rel.refl q wf (ck.backings (Nat.min_le_right ..)) (ck.backings inside)) available
+  exact ⟨⟨new, fits⟩, rest⟩
 
 /-- Keeping the same reservations replays the complete transfer under any larger ceiling. -/
 theorem ParamsValid.mono {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {ps vs q c d} (valid : memory.ParamsValid (language := language) ps vs q c) (le : c ≤ d) :
     memory.ParamsValid ps vs q d := by
   have inside := Nat.le_trans (Nat.min_le_right profile.memoryTarget.addressCeiling c) le
-  obtain ⟨next, path, _⟩ := (valid.replay wf inside (.inl ⟨le, rfl⟩)).2
+  obtain ⟨next, path, _⟩ := (valid.replay wf inside (plan := none) ⟨le, rfl⟩).2
   exact ⟨valid.1.atCeiling inside, next, path⟩
 
 /-- Any successful transfer, even one using arbitrarily high addresses, can
@@ -828,22 +901,48 @@ theorem ParamsValid.at_bound {memory : Memory lang profile} (wf : memory.Layouts
   have fits := ParamSpaceFits.at_bound wf valid.1 ps
   have inside : min profile.memoryTarget.addressCeiling c ≤ memory.transferCeiling q (ps.map fun p => p.2.logical.root) :=
     Nat.le_trans (Nat.min_le_left ..) (by unfold transferCeiling; omega)
-  obtain ⟨next, path, _⟩ := (valid.replay wf inside (.inr fits)).2
+  obtain ⟨pls, planned⟩ := reservationsFit_iff_at.mp fits
+  obtain ⟨next, path, _⟩ := (valid.replay wf inside (plan := some pls) planned).2
   exact ⟨valid.1.atCeiling inside, next, path⟩
 
 /-- Replay at an actual joint placement, retaining effects and the running flag. -/
 theorem ParamsValid.physical {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {ps vs q c} (valid : memory.ParamsValid (language := language) ps vs q c) (fits : memory.ParamSpaceFits ps q) :
     ∃ next, memory.WriteParams ps vs q next false ∧ next.effects = q.effects ∧
-      next.resourceExhausted = q.resourceExhausted :=
-  (valid.replay wf (Nat.min_le_left ..) (.inr fits)).2
+      next.resourceExhausted = q.resourceExhausted := by
+  obtain ⟨pls, planned⟩ := reservationsFit_iff_at.mp fits
+  obtain ⟨next, path, effects, flag, _⟩ := (valid.replay wf (Nat.min_le_left ..) (plan := some pls) planned).2
+  exact ⟨next, path, effects, flag⟩
+
+/-- **Replay at given placements.** A valid transfer runs at every joint placement `pls` of its
+fresh layouts on the physical heap, and places its new handles at exactly `pls`, in order. -/
+theorem ParamsValid.physical_at {memory : Memory lang profile} (wf : memory.LayoutsWF)
+    {ps vs q c} (valid : memory.ParamsValid (language := language) ps vs q c) {pls}
+    (planned : ReservationsAt profile.memoryTarget profile.memoryTarget.addressCeiling
+      (memory.freshLayouts q (ps.map fun p => p.2.logical.root)) q.bytes pls) :
+    ∃ (next : MemoryRegisters language profile) (new : List (PlaceId × Hybrid.Range)), memory.WriteParams ps vs q next false ∧ next.materialized = new ++ q.materialized ∧
+      (List.map placementOf new).reverse = pls := by
+  obtain ⟨next, path, -, -, new, hn, hp⟩ := (valid.replay wf (Nat.min_le_left ..) (plan := some pls) planned).2
+  exact ⟨next, new, path, hn, hp pls rfl⟩
+
+/-- **The request of a write sequence.** A normal write sequence from a checkpoint reserves its
+fresh layouts at exactly the placements of its new handles, in order. -/
+theorem WriteParams.reservationsAt {memory : Memory lang profile} (wf : memory.LayoutsWF)
+    {ps vs q next c} (ck : memory.TransferCheckpoint q c)
+    (path : memory.WriteParams (language := language) ps vs q next false c) :
+    ∃ new : List (PlaceId × Hybrid.Range), next.materialized = new ++ q.materialized ∧
+      ReservationsAt profile.memoryTarget c (memory.freshLayouts q (ps.map fun p => p.2.logical.root)) q.bytes
+        (List.map placementOf new).reverse :=
+  (Memory.replay wf path rfl (Rel.refl q wf (ck.backings (Nat.min_le_right ..)) (ck.backings (Nat.min_le_right ..)))
+    (plan := none) ⟨Nat.le_refl _, rfl⟩).1
 
 /-- A successful write sequence witnesses the actual joint root reservations
 at its ceiling. Intermediate writes preserve the occupied intervals. -/
 theorem ParamsValid.spaceFits {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {ps vs q c} (valid : memory.ParamsValid (language := language) ps vs q c) :
     memory.ParamSpaceFits ps q c :=
-  (valid.replay wf (Nat.min_le_right ..) (.inl ⟨Nat.le_refl _, rfl⟩)).1
+  have ⟨_, fits⟩ := (valid.replay wf (Nat.min_le_right ..) (plan := none) ⟨Nat.le_refl _, rfl⟩).1
+  reservationsFit_iff_at.mpr ⟨_, fits⟩
 
 /-- The bounded run is a finite characterization of success with unlimited space. -/
 theorem paramsValid_iff_some_ceiling {memory : Memory lang profile} (wf : memory.LayoutsWF)

@@ -1204,9 +1204,6 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- The placement recorded by a backing handle. -/
-def placementOf (e : PlaceId × Hybrid.Range) : Placement := (e.2.ptr.space, e.2.ptr.addr)
-
 theorem writeValue_materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
     {c : Nat} (h : memory.writeValue s p v c = some n) : n.materialized = s.materialized := by
