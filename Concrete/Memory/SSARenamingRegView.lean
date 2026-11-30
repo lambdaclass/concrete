@@ -559,6 +559,32 @@ theorem SpikeSSA.regView_regVirtual (hF : ssa.Formed) (fn : FnId) (v : Nat) (ty 
       simp only [Option.getD_some, List.contains_iff_mem, List.mem_append]
       exact Or.inl (List.mem_map.mpr ⟨_, hMem, rfl⟩)
 
+/-- **Every metadata block parameter is a virtual register** (storage tag and class), for a formed
+program: a parameter is `BIR.register base` of a lowered block parameter, which formation
+declares. Stated on the block lookup (`Memory.blockAt` unfolds to it) so that it applies to states
+of any language over the same types. -/
+theorem SpikeSSA.regView_params_virtual (hF : ssa.Formed) (fn : FnId) (b : BlockId)
+    {blk : MemoryBlock lang}
+    (hb' : (ssa.regView.metaView.graphAt fn).bind (fun g => g.blocks.find? (·.id == b)) = some blk) :
+    ∀ p ∈ blk.params, p.2.storage = .virtual ∧
+      ssa.regView.metaView.classAt fn p.2.logical.root = some .virtual := by
+  cases h : AList.lookup ssa.functions fn with
+  | none => rw [SpikeSSA.regView_graphAt_none h] at hb'; cases hb'
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [SpikeSSA.regView_graphAt h, Option.bind_some] at hb'
+    change (Array.map (metaBlock (graphBase locals g)) g.blocks).find? (·.id == b) = some blk at hb'
+    rw [← Array.find?_toList, Array.toList_map, List.find?_map] at hb'
+    obtain ⟨sb, hbf, rfl⟩ := Option.map_eq_some_iff.mp hb'
+    have hbm := List.mem_of_find?_eq_some hbf
+    intro p hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    refine ⟨rfl, ?_⟩
+    have hT := SpikeSSA.regView_paramType hF h hbm hq
+    have hV := (SpikeSSA.regView_regVirtual hF fn q.2.id q.1 hT).1
+    rw [SpikeSSA.baseOf_eq h] at hV
+    exact hV
+
 /-- **The register view's layouts are well formed** when the program's layouts are those of a
 well-formed `Memory` program (the header agreement). -/
 theorem SpikeSSA.regView_layoutsWF {mem : Memory lang profile} (hL : ssa.layouts = mem.layouts)
