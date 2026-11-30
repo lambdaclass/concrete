@@ -1428,19 +1428,7 @@ structure RenamingWitness (Ty : Type) (Literal : Ty → Type) where
   blockMap : BlockId → Option BlockId
   entryRho : BlockId → Rho Ty Literal
 
-/-- Shape of the function-level declarative `RenamingOf` relation: each source block maps
-to a target block whose body satisfies `InstsRename` from the witness's entry `rho`
-(split-edge transfer blocks and terminator matching extend this directly in Phase 3). -/
-structure RenamingOf (fn : FnId) (mGraph : MemoryGraph lang)
-    (sBlocks : AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin))
-    (w : RenamingWitness language.operands.Ty lang.literal) : Prop where
-  entryMapped : w.blockMap mGraph.entry ≠ none
-  blocksRename : ∀ mBlk ∈ mGraph.blocks.toList,
-    ∃ sBlkId sBody sBoundary rhoEnd,
-      w.blockMap mBlk.id = some sBlkId ∧
-      AList.lookup sBlocks sBlkId = some (sBody, sBoundary) ∧
-      InstsRename fn mBlk.id 0 (w.entryRho mBlk.id)
-        mBlk.body sBody sBoundary rhoEnd
+/- `RenamingOf` itself, with its edge clause, is in `SSARenamingEdgeClause`. -/
 
 /-! ## 5. Shared Step-Preservation Helpers & Fully Proved Step Cases -/
 

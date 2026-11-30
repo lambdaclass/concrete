@@ -1,0 +1,480 @@
+import Concrete.Memory.SSARenamingCarriedEdge
+
+/-!
+# The `RenamingOf` edge clause (IR1 spike, unsealed)
+
+`RenamingOf` checks a block body against the renaming witness. `EdgeRenaming` is its edge
+clause: the static conditions the witness must meet at a `Memory` jump `src → T`, for the
+split lowering `src → S → C → T` with carried header parameters. The clause has these parts:
+
+- **split shape**:
+  - the split block `S` has no parameters, and its jump to `C` reads the renamed arguments
+    and each carried root's register;
+  - the capture block `C` has one parameter per capture register;
+  - `C`'s jump writes every header register of `T`, and `T`'s parameters are those header
+    registers.
+- **argument renaming**: `ArgsRename` and `LoadsWellFormed` for the source arguments, from
+  the source block's end `rho`.
+- **carried roots**: every carried root is in the certificate's incoming set at `T`
+  (`MemoryGraph.incomingBindings`), is not a `Memory` parameter of `T`, and is held in a
+  register after the argument reads.
+- **non-interference**: `RootsNonInterfering` on the source block's end `rho`, for the
+  re-pointed set `X` (parameters and carried roots) and their header registers `P`. The
+  header registers are pairwise distinct (injectivity on `X`).
+- **agreement**: `T`'s entry `rho` maps each root of `X` to its header register, and agrees
+  with the post-argument `rho` on every root outside `X`.
+
+The clause names static data only. The slot lists carry placeholder values, and the
+simulation lemma re-fills them with the runtime values (`EdgeSlot.withVals`,
+`CarriedSlot.withVals`). Every projection the clause uses ignores values.
+
+- `EdgeRenaming.simulates`: the clause plus the runtime facts of the `Memory` edge give the
+  whole `RegView` split run, and `R` under `T`'s entry `rho` after it.
+- `Transfer.unique_of_virtual`: a `Transfer` into a block whose parameters are all virtual
+  has one successor. This identifies the run's states with a concrete run.
+-/
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+section Clause
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-! ## Determinism of transfers into virtual parameters -/
+
+theorem writeValue_frame_virtual {memory : Memory lang profile}
+    {s n : MemoryRegisters language profile} {ty : language.operands.Ty}
+    (pl : Place language.operands.Ty ty) {val : language.operands.Val} {ceiling : Nat}
+    (h : memory.writeValue s ⟨pl, .virtual⟩ val ceiling = some n) : n.frame = s.frame := by
+  unfold Memory.writeValue at h
+  dsimp only at h
+  by_cases hG : (!s.live.contains pl.root || !memory.mayInitialize s ⟨pl, .virtual⟩ ceiling) = true
+  · simp only [hG, ↓reduceIte] at h; cases h
+  have hG' := Bool.eq_false_iff.mpr hG
+  simp only [hG', Bool.false_eq_true, ↓reduceIte] at h
+  cases hA : memory.authorizeWrite s ⟨pl, .virtual⟩ ceiling with
+  | none => rw [hA] at h; cases h
+  | some owners =>
+    rw [hA] at h
+    simp only [bind, Option.bind] at h
+    cases hR : Memory.replaceLocal (language := language)
+        (Memory.markWritten s ⟨pl, .virtual⟩ owners).virtualValues pl val with
+    | none => rw [hR] at h; cases h
+    | some t =>
+      rw [hR] at h
+      simp only [pure, Option.some.injEq] at h
+      subst h
+      rfl
+
+/-- Writing virtual parameters has one result. Only materialized parameters choose
+addresses. -/
+theorem WriteParams.unique_of_virtual {memory : Memory lang profile} {ceiling : Nat} :
+    ∀ (ps : List (Sigma (MemoryPlace language.operands.Ty))) (vs : List language.operands.Val)
+      {s n n' : MemoryRegisters language profile},
+      (∀ p ∈ ps, p.2.storage = .virtual ∧ memory.classAt s.frame p.2.logical.root = some .virtual) →
+      memory.WriteParams ps vs s n false ceiling → memory.WriteParams ps vs s n' false ceiling →
+      n = n' ∧ n.frame = s.frame
+  | [], _, _, _, _, _, h1, h2 => by cases h1; cases h2; exact ⟨rfl, rfl⟩
+  | ⟨_, _⟩ :: _, [], _, _, _, _, h1, _ => by cases h1
+  | ⟨ty, ⟨pl, st⟩⟩ :: rest, v :: vs, s, n, n', hV, h1, h2 => by
+    obtain ⟨st1, sd1, hB1, hW1, hR1⟩ := WriteParams.cons_inv h1
+    obtain ⟨st2, sd2, hB2, hW2, hR2⟩ := WriteParams.cons_inv h2
+    obtain ⟨hSt, hCls⟩ := hV _ List.mem_cons_self
+    dsimp only at hSt hCls
+    subst hSt
+    have hStart : ∀ {t}, (if s.live.contains pl.root then t = s
+        else memory.Begins s pl.root t ceiling) → t = s ∨ t = {s with live := pl.root :: s.live} := by
+      intro t h
+      split at h
+      · exact Or.inl h
+      · rcases h.2 with ⟨_, rfl⟩ | ⟨hM, _⟩
+        · exact Or.inr rfl
+        · rw [hCls] at hM; cases hM
+    have hEqSt : st1 = st2 := by
+      split at hB1
+      · rename_i hc; rw [ite_eq_left hc] at hB2; exact hB1.trans hB2.symm
+      · rename_i hc; rw [ite_eq_right hc] at hB2
+        rcases hB1.2 with ⟨_, rfl⟩ | ⟨hM, _⟩
+        · rcases hB2.2 with ⟨_, rfl⟩ | ⟨hM, _⟩
+          · rfl
+          · rw [hCls] at hM; cases hM
+        · rw [hCls] at hM; cases hM
+    subst hEqSt
+    have hEqSd : sd1 = sd2 := Option.some.inj (hW1.2.2.1.symm.trans hW2.2.2.1)
+    subst hEqSd
+    have hF1 : st1.frame = s.frame := by rcases hStart hB1 with rfl | rfl <;> rfl
+    have hF2 : sd1.frame = s.frame := (writeValue_frame_virtual pl hW1.2.2.1).trans hF1
+    obtain ⟨hEq, hF⟩ := WriteParams.unique_of_virtual rest vs
+      (fun p hp => by rw [hF2]; exact hV p (List.mem_cons_of_mem _ hp)) hR1 hR2
+    exact ⟨hEq, hF.trans hF2⟩
+
+/-- **A transfer into virtual parameters has one successor.** -/
+theorem Transfer.unique_of_virtual {memory : Memory lang profile}
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {q n n' : MemoryRegisters language profile}
+    (hV : ∀ blk, memory.blockAt {q with block := e.target} = some blk →
+      ∀ p ∈ blk.params, p.2.storage = .virtual ∧ memory.classAt q.frame p.2.logical.root = some .virtual)
+    (h1 : memory.Transfer e q n false) (h2 : memory.Transfer e q n' false) : n = n' := by
+  obtain ⟨vs1, a1, b1, hr1, hb1, _, hp1⟩ := h1
+  obtain ⟨vs2, a2, b2, hr2, hb2, _, hp2⟩ := h2
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hr1.symm.trans hr2))
+  cases Option.some.inj (hb1.symm.trans hb2)
+  simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte] at hp1 hp2
+  have hFa : a1.frame = q.frame := readOperands_frame hr1
+  exact (WriteParams.unique_of_virtual _ _ (fun p hp => by
+    obtain ⟨h1, h2⟩ := hV b1 hb1 p hp
+    exact ⟨h1, by show memory.classAt a1.frame _ = _; rw [hFa]; exact h2⟩) hp1 hp2).1
+
+theorem ExecSyntheticLoads.nil_eq {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' : MemoryRegisters language profile} (h : ExecSyntheticLoads rv base [] q q') : q' = q := by
+  cases h; rfl
+
+theorem WriteParams.nil_eq {memory : Memory lang profile} {ceiling : Nat}
+    {q q' : MemoryRegisters language profile} (h : memory.WriteParams [] [] q q' false ceiling) : q' = q := by
+  cases h; rfl
+
+/-! ## Value-free shapes
+
+The witness names slots without runtime values. A shape is a slot with its value erased. -/
+
+namespace EdgeSlot
+variable {Ty Val : Type}
+
+/-- The slot without its runtime value. -/
+def shape : EdgeSlot Ty Val → EdgeSlot Ty Unit
+  | .mat ty p c _ => .mat ty p c ()
+  | .virt ty x c _ => .virt ty x c ()
+
+@[simp] theorem root_shape (sl : EdgeSlot Ty Val) : sl.shape.root = sl.root := by cases sl <;> rfl
+@[simp] theorem memParam_shape (sl : EdgeSlot Ty Val) : sl.shape.memParam = sl.memParam := by
+  cases sl <;> rfl
+
+theorem rhoAfter_shape {Literal : Ty → Type} :
+    ∀ (rho : Rho Ty Literal) (slots : List (EdgeSlot Ty Val)),
+      rhoAfter rho (slots.map shape) = rhoAfter rho slots
+  | _, [] => rfl
+  | _, .mat .. :: rest => rhoAfter_shape _ rest
+  | _, .virt .. :: rest => rhoAfter_shape _ rest
+
+theorem allCaps_shape : ∀ (slots : List (EdgeSlot Ty Val)),
+    (allCaps (slots.map shape)).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue Ty))) =
+      (allCaps slots).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue Ty)))
+  | [] => rfl
+  | .mat .. :: rest => by simp [shape, allCaps, allCaps_shape rest]
+  | .virt .. :: rest => by simp [shape, allCaps, allCaps_shape rest]
+
+theorem captures_length_shape : ∀ (slots : List (EdgeSlot Ty Val)),
+    (captures (slots.map shape)).length = (captures slots).length
+  | [] => rfl
+  | .mat .. :: rest => by simp [shape, captures, captures_length_shape rest]
+  | .virt .. :: rest => by simp [shape, captures, captures_length_shape rest]
+
+/-- The register jump's slots: one per virtual parameter, in parameter order, with header
+register `p` taken from `ps` in order. -/
+def jumps : List (EdgeSlot Ty Val) → List Nat → List (JumpSlot Ty Val)
+  | [], _ => []
+  | .mat .. :: rest, ps => jumps rest ps
+  | .virt ty x c v :: rest, p :: ps => ⟨ty, x, c, ⟨p⟩, v⟩ :: jumps rest ps
+  | .virt .. :: _, [] => []
+
+theorem jumps_mem : ∀ (slots : List (EdgeSlot Ty Val)) (ps : List Nat) (j : JumpSlot Ty Val),
+    j ∈ jumps slots ps → EdgeSlot.virt j.ty j.x j.c j.v ∈ slots
+  | [], _, _, h => nomatch h
+  | .mat .. :: rest, ps, j, h => List.mem_cons_of_mem _ (jumps_mem rest ps j h)
+  | .virt .. :: _, [], _, h => nomatch h
+  | .virt ty x c v :: rest, p :: ps, j, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (jumps_mem rest ps j h)
+
+theorem jumps_covers : ∀ (slots : List (EdgeSlot Ty Val)) (ps : List Nat),
+    (captures slots).length ≤ ps.length →
+    ∀ ty x (c : SSAValue Ty ty) v, EdgeSlot.virt ty x c v ∈ slots → x ∈ (jumps slots ps).map (·.x)
+  | [], _, _, _, _, _, _, h => nomatch h
+  | .mat .. :: rest, ps, hL, ty, x, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · exact jumps_covers rest ps hL ty x c v h
+  | .virt .. :: rest, [], hL, _, _, _, _, _ => by simp [captures] at hL
+  | .virt ty' x' c' v' :: rest, p :: ps, hL, ty, x, c, v, h => by
+    simp only [captures, List.length_cons, Nat.add_le_add_iff_right] at hL
+    rcases List.mem_cons.mp h with h | h
+    · cases h; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (jumps_covers rest ps hL ty x c v h)
+
+end EdgeSlot
+
+namespace JumpSlot
+variable {Ty Val : Type}
+/-- The jump slot without its runtime value. -/
+def shape (j : JumpSlot Ty Val) : JumpSlot Ty Unit := ⟨j.ty, j.x, j.c, j.p, ()⟩
+end JumpSlot
+
+namespace CarriedSlot
+variable {Ty Val : Type}
+/-- The carried slot without its runtime value. -/
+def shape (k : CarriedSlot Ty Val) : CarriedSlot Ty Unit := ⟨k.ty, k.x, k.cur, k.cap, k.param, ()⟩
+@[simp] theorem header_shape (k : CarriedSlot Ty Val) : k.header.shape = k.shape.header := rfl
+end CarriedSlot
+
+theorem EdgeSlot.jumps_shape {Ty Val : Type} : ∀ (slots : List (EdgeSlot Ty Val)) (ps : List Nat),
+    (EdgeSlot.jumps slots ps).map JumpSlot.shape = EdgeSlot.jumps (slots.map EdgeSlot.shape) ps
+  | [], _ => rfl
+  | .mat .. :: rest, ps => EdgeSlot.jumps_shape rest ps
+  | .virt .. :: _, [] => rfl
+  | .virt .. :: rest, _ :: ps => by
+    simp only [EdgeSlot.jumps, List.map_cons, EdgeSlot.shape, EdgeSlot.jumps_shape rest ps]; rfl
+
+theorem jumpXs_shape (js : List (JumpSlot language.operands.Ty language.operands.Val)) :
+    jumpXs js = (js.map JumpSlot.shape).map (·.x) := by
+  induction js with
+  | nil => rfl
+  | cons j rest ih => simp [jumpXs, ih, JumpSlot.shape]
+
+theorem jumpParams_shape (base : Nat) (js : List (JumpSlot language.operands.Ty language.operands.Val)) :
+    jumpParams base js =
+      (js.map JumpSlot.shape).map fun j => (⟨j.ty, BIR.register base j.p⟩ : Sigma (MemoryPlace _)) := by
+  induction js with
+  | nil => rfl
+  | cons j rest ih => simp [jumpParams, ih, JumpSlot.shape]
+
+theorem jumpReads_shape (base : Nat) (js : List (JumpSlot language.operands.Ty language.operands.Val)) :
+    jumpReads (lang := lang) base js =
+      (js.map JumpSlot.shape).map fun j =>
+        (⟨j.ty, BIR.registerRead (lang := lang) base (.value j.c)⟩ : Sigma (MemoryRead _ lang.literal)) := by
+  induction js with
+  | nil => rfl
+  | cons j rest ih => simp [jumpReads, ih, JumpSlot.shape]
+
+/-! ## The edge clause -/
+
+/-- The register jump's slots of the static data: one per virtual parameter, then one per
+carried root. -/
+def edgeJumps {Ty : Type} (slots0 : List (EdgeSlot Ty Unit)) (ps : List Nat)
+    (ks0 : List (CarriedSlot Ty Unit)) : List (JumpSlot Ty Unit) :=
+  EdgeSlot.jumps slots0 ps ++ ks0.map CarriedSlot.header
+
+/-- The capture registers of the static data: one per parameter, then one per carried root. -/
+def edgeCaps {Ty : Type} (slots0 : List (EdgeSlot Ty Unit)) (ks0 : List (CarriedSlot Ty Unit)) :
+    List (Sigma (SSAValue Ty)) :=
+  (EdgeSlot.allCaps slots0).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue Ty))) ++
+    ks0.map fun k => ⟨k.ty, k.cap⟩
+
+/-- **The `RenamingOf` edge clause** for a `Memory` jump to `T` reading `mArgs`, lowered
+through the split block `S` and the capture block `C`. `rhoEnd` is the source block's end
+`rho`, `rho1` the `rho` after the argument reads, and `entry` the entry `rho` of `T`. The
+virtual parameters' header registers are `ps` (in parameter order). The carried roots are
+`ks0`. -/
+structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
+    (fn : FnId) (siteOf : Nat → CFGSite) (entry : Rho language.operands.Ty lang.literal)
+    (T S C : BlockId) {tys : List language.operands.Ty}
+    (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys)
+    (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+    (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
+    (rhoEnd rho1 : Rho language.operands.Ty lang.literal)
+    (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
+    (ks0 : List (CarriedSlot language.operands.Ty Unit))
+    (blkS blkC blkT blkM : MemoryBlock lang) : Prop where
+  -- the source arguments
+  argsRename : ArgsRename siteOf 0 rhoEnd mArgs loads sArgs rho1
+  loadsWF : LoadsWellFormed mem rv fn base rhoEnd loads []
+  tysEq : tys = (EdgeSlot.allCaps slots0).map Sigma.fst
+  -- the `Memory` target
+  blockM : ∀ s : MemoryRegisters language profile, s.frame = fn → mem.blockAt { s with block := T } = some blkM
+  paramsM : blkM.params = slots0.map EdgeSlot.memParam
+  -- the split shape
+  blockS : ∀ s : MemoryRegisters language profile, s.frame = fn →
+    rv.metaView.blockAt { s with block := S } = some blkS
+  paramsS : blkS.params = []
+  endS : blkS.ending = .jump ⟨C, (decodeArgs base sArgs).memoryReads ++
+    ks0.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base (.value k.cur)⟩⟩
+  blockC : ∀ s : MemoryRegisters language profile, s.frame = fn →
+    rv.metaView.blockAt { s with block := C } = some blkC
+  paramsC : blkC.params = (edgeCaps slots0 ks0).map fun c => ⟨c.1, BIR.register base c.2⟩
+  endC : blkC.ending = .jump ⟨T, (edgeJumps slots0 ps ks0).map fun j =>
+    ⟨j.ty, BIR.registerRead (lang := lang) base (.value j.c)⟩⟩
+  blockT : ∀ s : MemoryRegisters language profile, s.frame = fn →
+    rv.metaView.blockAt { s with block := T } = some blkT
+  paramsT : blkT.params = (edgeJumps slots0 ps ks0).map fun j => ⟨j.ty, BIR.register base j.p⟩
+  psLen : (EdgeSlot.captures slots0).length ≤ ps.length
+  -- the capture registers
+  capTy : ∀ c ∈ edgeCaps slots0 ks0, rv.metaView.rootType fn ⟨base + c.2.id⟩ = some c.1
+  capFresh : ∀ c ∈ edgeCaps slots0 ks0, ∀ x sr, rho1 x = some sr →
+    match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True
+  capNodup : ((edgeCaps slots0 ks0).map fun c => c.2.id).Nodup
+  -- the carried roots
+  carriedIncoming : ∀ k ∈ ks0, ∃ g, mem.graphAt fn = some g ∧
+    (k.x, k.ty) ∈ (letI := language.typeDecidableEq; g.incomingBindings language.operands.isCopy T)
+  carriedVirtual : ∀ k ∈ ks0, mem.classAt fn k.x = some .virtual ∧ mem.rootType fn k.x = some k.ty
+  carriedNotParam : ∀ k ∈ ks0, ∀ sl ∈ slots0, sl.root ≠ k.x
+  carriedRho : ∀ k ∈ ks0, rho1 k.x = some ⟨k.ty, .value k.cur⟩
+  -- the header registers
+  xNodup : ((edgeJumps slots0 ps ks0).map (·.x)).Nodup
+  pTy : ∀ j ∈ edgeJumps slots0 ps ks0, rv.metaView.rootType fn ⟨base + j.p.id⟩ = some j.ty
+  pNodup : ((edgeJumps slots0 ps ks0).map fun j => j.p.id).Nodup
+  pc : ∀ j ∈ edgeJumps slots0 ps ks0, ∀ j' ∈ edgeJumps slots0 ps ks0, j'.c.id ≠ j.p.id
+  -- non-interference and agreement
+  nonInterfering : RootsNonInterfering rhoEnd ((edgeJumps slots0 ps ks0).map (·.x))
+    ((edgeJumps slots0 ps ks0).map fun j => j.p.id)
+  entryAt : ∀ j ∈ edgeJumps slots0 ps ks0, entry j.x = some ⟨j.ty, .value j.p⟩
+  agree : ∀ z e, z ∉ (edgeJumps slots0 ps ks0).map (·.x) → rho1 z = some e → entry z = some e
+
+/-! ## The clause gives the simulation of the edge -/
+
+/-- **The edge clause gives the split run and `R` under the target's entry `rho`.**
+
+The runtime facts are those of the `Memory` edge:
+- `R` at the source;
+- the argument reads;
+- the parameter writes;
+- the runtime slot values;
+- for each carried root, that it is bound in the state after the reads.
+
+The clause supplies every static hypothesis of `mixed_edge_carried_simulates`.
+`pfresh_of_static` gives its dynamic `hPFresh`, and `edge_join` re-bases the result on the
+entry `rho`. -/
+theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
+    (hFrame : q.frame = fn) (hCompat : FrameCompat mem rv fn base)
+    (hR0 : R mem rv base rhoEnd [] [] q q')
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (hShape : slots.map EdgeSlot.shape = slots0)
+    (ks : List (CarriedSlot language.operands.Ty language.operands.Val))
+    (hKShape : ks.map CarriedSlot.shape = ks0)
+    (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hOK : SlotsOK mem q slots)
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
+    (hKBound : ∀ k ∈ ks, k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
+      AList.lookup qMid.virtualValues k.x = some k.v) :
+    ∃ qS' qL' qC' qa qt n'' vs,
+      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads rv base loads qS' qL' ∧
+      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads ++
+        jumpReads (lang := lang) base (ks.map CarriedSlot.capture)⟩ qL' qC' false ∧
+      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
+      rv.metaView.ParamOutcome
+        ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
+      rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base
+        (EdgeSlot.jumps slots ps ++ ks.map CarriedSlot.header)⟩ qt n'' false ∧
+      R mem rv base entry [] [] n n'' := by
+  subst hFrame
+  let js := EdgeSlot.jumps slots ps
+  let jsAll := js ++ ks.map CarriedSlot.header
+  have hJsShape : jsAll.map JumpSlot.shape = edgeJumps slots0 ps ks0 := by
+    simp only [jsAll, js, List.map_append, EdgeSlot.jumps_shape, hShape, edgeJumps, List.map_map,
+      ← hKShape]
+    rfl
+  have hMemJ : ∀ j ∈ jsAll, j.shape ∈ edgeJumps slots0 ps ks0 :=
+    fun j hj => hJsShape ▸ List.mem_map_of_mem hj
+  have hMemK : ∀ k ∈ ks, k.shape ∈ ks0 := fun k hk => hKShape ▸ List.mem_map_of_mem hk
+  have hMemS : ∀ sl ∈ slots, sl.shape ∈ slots0 := fun sl hs => hShape ▸ List.mem_map_of_mem hs
+  have hXs : jumpXs jsAll = (edgeJumps slots0 ps ks0).map (·.x) := by
+    rw [jumpXs_shape, hJsShape]
+  have hPs : jsAll.map (fun j => j.p.id) = (edgeJumps slots0 ps ks0).map fun j => j.p.id := by
+    rw [← hJsShape, List.map_map]; rfl
+  have hCaps : (EdgeSlot.allCaps slots).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue _))) ++
+      jumpTargets (ks.map CarriedSlot.capture) = edgeCaps slots0 ks0 := by
+    rw [edgeCaps, ← hShape, EdgeSlot.allCaps_shape, ← hKShape]
+    simp [jumpTargets, CarriedSlot.capture, CarriedSlot.shape, Function.comp_def]
+  have hJsX : jumpXs js = js.map (·.x) := by rw [jumpXs_shape, List.map_map]; rfl
+  have hSlotsJs : ∀ ty x (c : SSAValue language.operands.Ty ty) v,
+      EdgeSlot.virt ty x c v ∈ slots → x ∈ jumpXs js := by
+    intro ty x c v hm
+    rw [hJsX]
+    refine EdgeSlot.jumps_covers slots ps ?_ ty x c v hm
+    rw [← EdgeSlot.captures_length_shape, hShape]; exact h.psLen
+  have hSub := ArgsRename.sub h.argsRename
+  have hStatic : RootsNonInterfering rhoEnd (jumpXs jsAll) (jsAll.map fun j => j.p.id) := by
+    rw [hXs, hPs]; exact h.nonInterfering
+  have hTys : tys = (EdgeSlot.allCaps slots).map Sigma.fst := by
+    rw [h.tysEq, ← hShape]
+    have := congrArg (List.map Sigma.fst) (EdgeSlot.allCaps_shape slots)
+    simpa [List.map_map, Function.comp_def] using this
+  obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, rho', hR, hAt, hOther⟩ :=
+    mixed_edge_carried_simulates (.jumpEdge q.frame S C) (.jumpEdge q.frame C T) slots js ks hCompat hR0
+      h.loadsWF h.argsRename hArgsReady
+      (by rw [hCaps]; exact h.capTy) (by rw [hCaps]; exact h.capFresh) (by rw [hCaps]; exact h.capNodup)
+      h.blockS h.paramsS h.blockC (by rw [hCaps]; exact h.paramsC) hTys hRead hVals (h.blockM q rfl)
+      (by rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl)
+      hOK hT
+      (fun k hk => h.carriedRho k.shape (hMemK k hk))
+      (fun k hk => ⟨(h.carriedVirtual k.shape (hMemK k hk)).1, (h.carriedVirtual k.shape (hMemK k hk)).2,
+        hKBound k hk⟩)
+      (fun k hk sl hs => by
+        have := h.carriedNotParam k.shape (hMemK k hk) sl.shape (hMemS sl hs)
+        rwa [EdgeSlot.root_shape] at this)
+      (fun j hj => EdgeSlot.jumps_mem slots ps j hj)
+      (by rw [hXs]; exact h.xNodup)
+      (fun j hj => h.pTy j.shape (hMemJ j hj))
+      (by rw [hPs]; exact h.pNodup)
+      (fun j hj j' hj' => h.pc j.shape (hMemJ j hj) j'.shape (hMemJ j' hj'))
+      (pfresh_of_static slots js ks hStatic hSub hSlotsJs)
+      h.blockT
+      (by rw [jumpParams_shape, hJsShape]; exact h.paramsT)
+  refine ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, ?_⟩
+  refine edge_join slots jsAll hR hAt hOther (fun ty x c v hm => ?_)
+    (fun j hj => h.entryAt j.shape (hMemJ j hj)) (fun z e hz he => h.agree z e (hXs ▸ hz) he)
+  rw [jumpXs_append]; exact List.mem_append_left _ (hSlotsJs ty x c v hm)
+
+/-! ## `RenamingOf` with the edge clause -/
+
+/-- **The terminator clause.** A `Memory` jump `src → T` is lowered as:
+- the source block's lowering jumps to the split block `S` with no arguments;
+- `T` keeps its block id;
+- the edge meets `EdgeRenaming` from the source block's end `rho` into `T`'s entry `rho`.
+
+Branch and return terminators have no clause yet (gap). -/
+def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat) (fn : FnId)
+    (w : RenamingWitness language.operands.Ty lang.literal) (src : BlockId)
+    (rhoEnd : Rho language.operands.Ty lang.literal) : MemoryTerm lang → Prop
+  | .jump ⟨T, mReads⟩ =>
+    ∃ (srcBlk : BlockId) (blkB : MemoryBlock lang) (S C : BlockId) (tys : List language.operands.Ty)
+      (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys)
+      (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+      (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
+      (rho1 : Rho language.operands.Ty lang.literal)
+      (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
+      (ks0 : List (CarriedSlot language.operands.Ty Unit)) (blkS blkC blkT blkM : MemoryBlock lang),
+      w.blockMap src = some srcBlk ∧ w.blockMap T = some T ∧
+      (∀ s : MemoryRegisters language profile, s.frame = fn →
+        rv.metaView.blockAt { s with block := srcBlk } = some blkB) ∧
+      blkB.ending = .jump ⟨S, []⟩ ∧
+      mArgs.memoryReads = mReads ∧
+      EdgeRenaming mem rv base fn (fun i => .jumpArg fn src T i) (w.entryRho T) T S C mArgs loads sArgs
+        rhoEnd rho1 slots0 ps ks0 blkS blkC blkT blkM
+  | _ => True
+
+/-- **The function-level `RenamingOf` relation.** Each source block maps to a lowered block
+whose body satisfies `InstsRename` from the witness's entry `rho`. Its terminator satisfies
+`JumpRenames` from the `rho` at the end of the body. -/
+structure RenamingOf (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
+    (fn : FnId) (mGraph : MemoryGraph lang)
+    (sBlocks : AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin))
+    (w : RenamingWitness language.operands.Ty lang.literal) : Prop where
+  entryMapped : w.blockMap mGraph.entry ≠ none
+  blocksRename : ∀ mBlk ∈ mGraph.blocks.toList,
+    ∃ sBlkId sBody sBoundary rhoEnd,
+      w.blockMap mBlk.id = some sBlkId ∧
+      AList.lookup sBlocks sBlkId = some (sBody, sBoundary) ∧
+      InstsRename fn mBlk.id 0 (w.entryRho mBlk.id) mBlk.body sBody sBoundary rhoEnd ∧
+      JumpRenames mem rv base fn w mBlk.id rhoEnd mBlk.ending
+
+end Clause
+
+end Concrete.Memory.SSARenamingSpike

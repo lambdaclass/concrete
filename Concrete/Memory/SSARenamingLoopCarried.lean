@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingLoopWitness
+import Concrete.Memory.SSARenamingEdgeClause
 
 /-!
 # The valid loop variant through carried header parameters (IR1 spike, unsealed)
@@ -263,9 +264,9 @@ theorem car_store :
       Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)), rfl, ?_, rfl⟩
     vwrites
 
-theorem car_jump2 : carMem.Step (language := carLanguage) c11 c12 := by
-  refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+/-- The `Memory` back edge as a transfer. -/
+theorem car_transfer2 : carMem.Transfer (language := carLanguage)
+    ⟨⟨1⟩, [⟨bt, .copy (vp 6)⟩, ⟨tok, .move (vp 3)⟩]⟩ c11 c12 false := by
   refine ⟨[F, K], cq 2 6 [(6, F), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 0, 7, 2, 5], _,
     by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
   simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
@@ -283,6 +284,11 @@ theorem car_jump2 : carMem.Step (language := carLanguage) c11 c12 := by
   rw [show (cq 1 0 [(2, F), (6, F), (0, K), (7, Z), (5, T)] L2 [6, 0, 7, 2, 5]).live.contains ⟨1⟩
     = true by decide]
   rfl
+
+theorem car_jump2 : carMem.Step (language := carLanguage) c11 c12 :=
+  LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
+    (by with_unfolding_all exact car_transfer2)
 
 theorem car_exit : carMem.Step (language := carLanguage) c12 c13 ∧
     carMem.Step (language := carLanguage) c13 c14 ∧
@@ -569,73 +575,86 @@ theorem rv_store :
       rfl, ?_, rfl⟩
     defstore (cq 2 2 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL) [25, 17, 11, 10, 22, 15]) 16
 
+/-- The back edge's three transfers: `B_store → S` (no arguments), the capture jump
+`S → C`, and the register jump `C → B1`. -/
+theorem rvT_S : RV.Transfer (language := carLanguage) ⟨⟨4⟩, []⟩ r11 qS false := by
+  refine ⟨[], r11, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
+  simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
+  exact .nil _
+
+theorem rvT_C : RV.Transfer (language := carLanguage)
+    ⟨⟨5⟩, [⟨bt, rp 16⟩, ⟨tok, rm 25⟩, ⟨tok, rm 11⟩]⟩ qS qC false := by
+  refine ⟨[F, K, K], cq 4 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15], _,
+    by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
+  simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
+  refine .cons (started := cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc) [16, 17, 10, 22, 15])
+    (stored := cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
+      [19, 16, 17, 10, 22, 15]) ?_ (by vwrites) ?_
+  · show (if (cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15]).live.contains
+      ⟨19⟩ then _ else _)
+    rw [show (cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15]).live.contains
+      ⟨19⟩ = false by decide]
+    pfresh
+  refine .cons (started := cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
+      [19, 16, 17, 10, 22, 15])
+    (stored := cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
+      [20, 19, 16, 17, 10, 22, 15]) ?_ (by vwrites) ?_
+  · show (if (cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
+      [19, 16, 17, 10, 22, 15]).live.contains ⟨20⟩ then _ else _)
+    rw [show (cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
+      [19, 16, 17, 10, 22, 15]).live.contains ⟨20⟩ = false by decide]
+    pfresh
+  refine .cons (started := cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
+      [20, 19, 16, 17, 10, 22, 15]) (stored := qC) ?_ (by vwrites) (.nil qC)
+  show (if (cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
+    [20, 19, 16, 17, 10, 22, 15]).live.contains ⟨21⟩ then _ else _)
+  rw [show (cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
+    [20, 19, 16, 17, 10, 22, 15]).live.contains ⟨21⟩ = false by decide]
+  pfresh
+
+theorem rvT_T : RV.Transfer (language := carLanguage)
+    ⟨⟨1⟩, [⟨bt, rp 19⟩, ⟨tok, rm 20⟩, ⟨tok, rm 21⟩]⟩ qC n1 false := by
+  refine ⟨[F, K, K], cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
+    [19, 16, 17, 10, 22, 15], _, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
+  simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
+  refine .cons (started := cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
+      [19, 16, 17, 10, 22, 15])
+    (stored := cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL [19, 16, 17, 10, 22, 15])
+    ?_ (by vwrites) ?_
+  · show (if (cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
+      [19, 16, 17, 10, 22, 15]).live.contains ⟨10⟩ then _ else _)
+    rw [show (cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
+      [19, 16, 17, 10, 22, 15]).live.contains ⟨10⟩ = true by decide]
+    rfl
+  refine .cons (started := cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+      [19, 16, 17, 10, 22, 15])
+    (stored := cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+      [11, 19, 16, 17, 10, 22, 15]) ?_ (by vwrites) ?_
+  · show (if (cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+      [19, 16, 17, 10, 22, 15]).live.contains ⟨11⟩ then _ else _)
+    rw [show (cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+      [19, 16, 17, 10, 22, 15]).live.contains ⟨11⟩ = true by decide]
+    rfl
+  refine .cons (started := cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+      [11, 19, 16, 17, 10, 22, 15]) (stored := n1) ?_ (by vwrites) (.nil n1)
+  show (if (cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+    [11, 19, 16, 17, 10, 22, 15]).live.contains ⟨12⟩ then _ else _)
+  rw [show (cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
+    [11, 19, 16, 17, 10, 22, 15]).live.contains ⟨12⟩ = true by decide]
+  rfl
+
 /-- **The back edge** `B_store → S → C → B1`: the split block captures `first`, `y` and the
 carried `x` (from `y`'s old header register 11, which it aliases), and the capture block
 writes the three header registers. -/
 theorem rv_back_edge :
     RVStep r11 qS ∧ RVStep qS qC ∧
-    RVStep qC n1 := by
-  refine ⟨rv_goto r11 ⟨4⟩ _ (by with_unfolding_all rfl) (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl) rfl ⟨_, by with_unfolding_all rfl, rfl⟩ rfl, ?_, ?_⟩
-  · refine stepT_ctrl (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[F, K, K], cq 4 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15], _,
-      by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
-    simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
-    refine .cons (started := cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc) [16, 17, 10, 22, 15])
-      (stored := cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
-        [19, 16, 17, 10, 22, 15]) ?_ (by vwrites) ?_
-    · show (if (cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15]).live.contains
-        ⟨19⟩ then _ else _)
-      rw [show (cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] RLc [16, 17, 10, 22, 15]).live.contains
-        ⟨19⟩ = false by decide]
-      pfresh
-    refine .cons (started := cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
-        [19, 16, 17, 10, 22, 15])
-      (stored := cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
-        [20, 19, 16, 17, 10, 22, 15]) ?_ (by vwrites) ?_
-    · show (if (cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
-        [19, 16, 17, 10, 22, 15]).live.contains ⟨20⟩ then _ else _)
-      rw [show (cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
-        [19, 16, 17, 10, 22, 15]).live.contains ⟨20⟩ = false by decide]
-      pfresh
-    refine .cons (started := cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
-        [20, 19, 16, 17, 10, 22, 15]) (stored := qC) ?_ (by vwrites) (.nil qC)
-    show (if (cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
-      [20, 19, 16, 17, 10, 22, 15]).live.contains ⟨21⟩ then _ else _)
-    rw [show (cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
-      [20, 19, 16, 17, 10, 22, 15]).live.contains ⟨21⟩ = false by decide]
-    pfresh
-  · refine stepT_ctrl (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[F, K, K], cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
-      [19, 16, 17, 10, 22, 15], _, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
-    simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
-    refine .cons (started := cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
-        [19, 16, 17, 10, 22, 15])
-      (stored := cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL [19, 16, 17, 10, 22, 15])
-      ?_ (by vwrites) ?_
-    · show (if (cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
-        [19, 16, 17, 10, 22, 15]).live.contains ⟨10⟩ then _ else _)
-      rw [show (cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
-        [19, 16, 17, 10, 22, 15]).live.contains ⟨10⟩ = true by decide]
-      rfl
-    refine .cons (started := cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-        [19, 16, 17, 10, 22, 15])
-      (stored := cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-        [11, 19, 16, 17, 10, 22, 15]) ?_ (by vwrites) ?_
-    · show (if (cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-        [19, 16, 17, 10, 22, 15]).live.contains ⟨11⟩ then _ else _)
-      rw [show (cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-        [19, 16, 17, 10, 22, 15]).live.contains ⟨11⟩ = true by decide]
-      rfl
-    refine .cons (started := cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-        [11, 19, 16, 17, 10, 22, 15]) (stored := n1) ?_ (by vwrites) (.nil n1)
-    show (if (cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-      [11, 19, 16, 17, 10, 22, 15]).live.contains ⟨12⟩ then _ else _)
-    rw [show (cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
-      [11, 19, 16, 17, 10, 22, 15]).live.contains ⟨12⟩ = true by decide]
-    rfl
+    RVStep qC n1 :=
+  ⟨rv_goto r11 ⟨4⟩ _ (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) rfl ⟨_, by with_unfolding_all rfl, rfl⟩ rfl,
+   stepT_ctrl (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
+     (by with_unfolding_all exact rvT_C),
+   stepT_ctrl (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
+     (by with_unfolding_all exact rvT_T)⟩
 
 /-- **The lowering finishes like the source.** From `B1` entered by the back edge, it branches
 to `B_exit`, consumes `x` from its header register 12 and `y` from 11, and returns. -/
@@ -939,84 +958,222 @@ theorem car_R_back_src : R (language := carLanguage) carMem carRV 10 rho11 [] []
         rcases rho11_linear z tz vz hrz hlz with ⟨rfl, h2⟩ | ⟨rfl, h2⟩ <;>
         first | rfl | omega | exact absurd hix (by decide) | exact absurd hiz (by decide) }
 
-theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n1 :=
-  R.of_checkpoint {
-    frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
-    addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
-    effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
-    matLiveAgree := fun p hp => absurd hp (carMem_not_mat p)
-    matInitAgree := fun p hp => absurd hp (carMem_not_mat p)
-    regLiveValid := fun p hp => by
-      simp only [n1, cq, EL, BL, RLc, XL, List.map_cons, List.map_nil, List.mem_cons,
-        List.not_mem_nil, or_false] at hp
-      rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
-      simp only [c12, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
-        or_false] at hxInit
-      rcases hxInit with rfl | rfl | rfl | rfl | rfl | rfl
-      · have hEq : tok = xTy := Option.some.inj hTy
-        subst hEq
-        exact ⟨.value ⟨1⟩, rfl, rfl, by decide, by decide, rfl⟩
-      · have hEq : bt = xTy := Option.some.inj hTy
-        subst hEq
-        exact ⟨.value ⟨6⟩, rfl, rfl, by decide, by decide, rfl⟩
-      · have hEq : tok = xTy := Option.some.inj hTy
-        subst hEq
-        exact ⟨.value ⟨2⟩, rfl, rfl, by decide, by decide, rfl⟩
-      · have hEq : u8 = xTy := Option.some.inj hTy
-        subst hEq
-        exact ⟨.value ⟨7⟩, rfl, rfl, by decide, by decide, rfl⟩
-      · have hEq : bt = xTy := Option.some.inj hTy
-        subst hEq
-        exact ⟨.value ⟨0⟩, rfl, rfl, by decide, by decide, rfl⟩
-      · have hEq : bt = xTy := Option.some.inj hTy
-        subst hEq
-        exact ⟨.value ⟨5⟩, rfl, rfl, by decide, by decide, rfl⟩
-    pendingAgree := fun _ h => nomatch h
-    pendingNodup := List.nodup_nil
-    pendingDisjointRho := fun _ h => nomatch h
-    linearOwned := fun w wTy hwTy hwLin hwInit => by
-      simp only [n1, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
-        or_false, PlaceId.mk.injEq] at hwInit
-      rcases hwInit with h | h | h | h | h | h | h | h
-      · have hw : w = 2 := by omega
-        subst hw
-        have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
-        exact Or.inr ⟨⟨0⟩, rfl, rfl, by decide, rfl⟩
-      · have hw : w = 1 := by omega
-        subst hw
-        have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
-        exact Or.inr ⟨⟨1⟩, rfl, rfl, by decide, rfl⟩
-      · have hw : w = 9 := by omega
-        subst hw
-        have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 6 := by omega
-        subst hw
-        have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 7 := by omega
-        subst hw
-        have hEqTy : u8 = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 0 := by omega
-        subst hw
-        have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 12 := by omega
-        subst hw
-        have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 5 := by omega
-        subst hw
-        have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-    linearRhoUnique := fun x z tx tz vx vz _ _ _ _ hlx hlz hix hiz hrx hrz hid => by
-      rcases rhoB1_linear x tx vx hrx hlx with ⟨rfl, h1⟩ | ⟨rfl, h1⟩ <;>
-        rcases rhoB1_linear z tz vz hrz hlz with ⟨rfl, h2⟩ | ⟨rfl, h2⟩ <;>
-        first | rfl | omega | exact absurd hix (by decide) | exact absurd hiz (by decide) }
+/-! ### The back edge from the generic theorem
+
+The back edge meets the `RenamingOf` edge clause (`car_back_clause`), so `R` after it under
+`B1`'s entry `rho` follows from `EdgeRenaming.simulates`. The run's states are the concrete
+ones, because transfers into virtual parameters have one successor. -/
+
+theorem carCompat : FrameCompat (language := carLanguage) carMem carRV witnessFn 10 where
+  declsEq := rfl
+  memMatRootsBelowBase := fun p _ hp => absurd hp (carMem_not_mat p)
+  memMatClassBelowBase := fun p hp => absurd hp (carMem_not_mat p)
+  matRootType := fun p hp => absurd hp (carMem_not_mat p)
+  matClass := fun p hp => absurd hp (carMem_not_mat p)
+  matLayout := fun p hp => absurd hp (carMem_not_mat p)
+  matMutable := fun p hp => absurd hp (carMem_not_mat p)
+  virtNoLayout := fun p _ => by
+    unfold Memory.layoutAt carMem
+    simp only [AList.lookup]
+    rfl
+  regVirtual := fun v ty hTy => by
+    unfold Memory.rootType carRV at hTy
+    unfold Memory.classAt Memory.layoutAt carRV
+    simp only [AList.lookup] at hTy ⊢
+    match v with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 => exact ⟨rfl, rfl, rfl⟩
+    | v + 16 =>
+      have hne : ∀ k, k < 26 → (({ id := k } : PlaceId) ≠ { id := 10 + (v + 16) }) := by
+        intro k hk h; cases h; omega
+      simp [regTys, Option.bind, AList.lookup, hne 10 (by omega), hne 11 (by omega), hne 12 (by omega),
+        hne 13 (by omega), hne 14 (by omega), hne 15 (by omega), hne 16 (by omega),
+        hne 17 (by omega), hne 18 (by omega), hne 19 (by omega), hne 20 (by omega),
+        hne 21 (by omega), hne 22 (by omega), hne 23 (by omega), hne 24 (by omega),
+        hne 25 (by omega)] at hTy
+  regClassAboveBase := fun p hp => by
+    unfold Memory.classAt carRV at hp
+    simp only [AList.lookup] at hp
+    cases p with | mk n =>
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
+    | n + 10 => show 10 ≤ n + 10; omega
+
+/-- `rho` after the back edge's argument reads (`move w` clears `w`). -/
+def rho11a : Rho EarlyTy witnessLowering.literal := updateRho rho11 ⟨3⟩ none
+
+/-- The back edge's source arguments `first := copy f`, `y := move w`. -/
+def backArgs : Args (MemoryRead carLanguage.operands.Ty witnessLowering.literal) [bt, tok] :=
+  .cons (.copy (vp 6)) (.cons (.move (vp 3)) .nil)
+/-- Their renaming: `f` in register 16, `w` in register 25. -/
+def backSArgs : Args (SSARead carLanguage.operands.Ty witnessLowering.literal) [bt, tok] :=
+  .cons (.value ⟨6⟩) (.cons (.value ⟨15⟩) .nil)
+/-- `B1`'s parameters `first`, `y` with their capture registers 19, 20. -/
+def backSlots0 : List (EdgeSlot carLanguage.operands.Ty Unit) := [.virt bt ⟨2⟩ ⟨9⟩ (), .virt tok ⟨1⟩ ⟨10⟩ ()]
+/-- The carried `x`: in register 11 at the source, captured into 21, header register 12. -/
+def backKs0 : List (CarriedSlot carLanguage.operands.Ty Unit) := [⟨tok, ⟨0⟩, ⟨1⟩, ⟨11⟩, ⟨2⟩, ()⟩]
+def blkAt (i : Nat) : MemoryBlock witnessLowering :=
+  (carRV.metaView.functions.head?.map fun f => f.2.2.blocks[i]?).join.getD ⟨⟨0⟩, [], [], .ret none, []⟩
+def memBlk1 : MemoryBlock witnessLowering :=
+  (carMem.functions.head?.map fun f => f.2.2.blocks[1]?).join.getD ⟨⟨0⟩, [], [], .ret none, []⟩
+
+/-- `rho11` maps a root outside `{first, y, x}` to a register outside `{10, 11, 12}`, and
+`rho11a` maps one to a register outside the capture registers `{19, 20, 21}` and agrees there with
+`rhoB1`. -/
+theorem rho11_cases (z : PlaceId) (sr : Sigma (SSARead EarlyTy witnessLowering.literal))
+    (h : rho11 z = some sr) :
+    (z = ⟨0⟩ ∧ sr = ⟨tok, .value ⟨1⟩⟩) ∨ (z = ⟨2⟩ ∧ sr = ⟨bt, .value ⟨0⟩⟩) ∨
+    (z = ⟨3⟩ ∧ sr = ⟨tok, .value ⟨15⟩⟩) ∨ (z = ⟨5⟩ ∧ sr = ⟨bt, .value ⟨5⟩⟩) ∨
+    (z = ⟨6⟩ ∧ sr = ⟨bt, .value ⟨6⟩⟩) ∨ (z = ⟨7⟩ ∧ sr = ⟨u8, .value ⟨7⟩⟩) := by
+  unfold rho11 at h
+  split at h; · exact Or.inl ⟨by assumption, (Option.some.inj h).symm⟩
+  split at h; · exact Or.inr (Or.inl ⟨by assumption, (Option.some.inj h).symm⟩)
+  split at h; · exact Or.inr (Or.inr (Or.inl ⟨by assumption, (Option.some.inj h).symm⟩))
+  split at h; · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨by assumption, (Option.some.inj h).symm⟩)))
+  split at h; · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨by assumption, (Option.some.inj h).symm⟩))))
+  split at h; · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨by assumption, (Option.some.inj h).symm⟩))))
+  cases h
+
+/-- The carried `x` is in the certificate's incoming set at `B1`. -/
+theorem car_x_incoming :
+    letI := carLanguage.typeDecidableEq
+    ((⟨0⟩ : PlaceId), tok) ∈ ((carMem.functions.head?.map fun f =>
+      f.2.2.incomingBindings carLanguage.operands.isCopy ⟨1⟩).getD []) := by decide +kernel
+
+set_option linter.unusedSimpArgs false in
+/-- **The back edge meets the `RenamingOf` edge clause.** -/
+theorem car_back_clause :
+    EdgeRenaming (language := carLanguage) carMem carRV 10 witnessFn (fun i => .jumpArg witnessFn ⟨2⟩ ⟨1⟩ i)
+      rhoB1 ⟨1⟩ ⟨4⟩ ⟨5⟩ backArgs [] backSArgs rho11 rho11a backSlots0 [0, 1] backKs0
+      (blkAt 4) (blkAt 5) (blkAt 1) memBlk1 where
+  argsRename := .cons (ReadRenames.virtualCopy ⟨6⟩ (.value ⟨6⟩) rfl)
+    (.cons (ReadRenames.virtualMove ⟨3⟩ (.value ⟨15⟩) rfl) .nil)
+  loadsWF := trivial
+  tysEq := rfl
+  blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
+  paramsM := rfl
+  blockS := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨4⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
+  paramsS := rfl
+  endS := by with_unfolding_all rfl
+  blockC := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨5⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
+  paramsC := by with_unfolding_all rfl
+  endC := by with_unfolding_all rfl
+  blockT := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
+  paramsT := by with_unfolding_all rfl
+  psLen := by decide
+  capTy := by
+    intro c hc
+    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil,
+      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl <;> with_unfolding_all rfl
+  capFresh := by
+    intro c hc x sr hx
+    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil,
+      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hc
+    unfold rho11a updateRho at hx
+    split at hx
+    · cases hx
+    · rcases rho11_cases x sr hx with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+        rcases hc with rfl | rfl | rfl <;> decide
+  capNodup := by decide
+  carriedIncoming := by
+    intro k hk
+    obtain rfl := List.mem_singleton.mp hk
+    exact ⟨_, rfl, by with_unfolding_all exact car_x_incoming⟩
+  carriedVirtual := by
+    intro k hk
+    obtain rfl := List.mem_singleton.mp hk
+    exact ⟨rfl, rfl⟩
+  carriedNotParam := by
+    intro k hk sl hsl
+    obtain rfl := List.mem_singleton.mp hk
+    simp only [backSlots0, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hsl
+    rcases hsl with rfl | rfl <;> decide
+  carriedRho := by
+    intro k hk
+    obtain rfl := List.mem_singleton.mp hk
+    rfl
+  xNodup := by decide
+  pTy := by
+    intro j hj
+    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
+      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj
+    rcases hj with rfl | rfl | rfl <;> with_unfolding_all rfl
+  pNodup := by decide
+  pc := by
+    intro j hj j' hj'
+    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
+      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj hj'
+    rcases hj with rfl | rfl | rfl <;> rcases hj' with rfl | rfl | rfl <;> decide
+  nonInterfering := by
+    intro z sr hz h
+    rcases rho11_cases z sr h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      first | exact absurd (by decide) hz | decide
+  entryAt := by
+    intro j hj
+    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
+      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj
+    rcases hj with rfl | rfl | rfl <;> rfl
+  agree := by
+    intro z e hz h
+    unfold rho11a updateRho at h
+    split at h
+    · cases h
+    · rcases rho11_cases z e h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        first | exact absurd (by decide) hz | (rename_i hne; exact absurd rfl hne) | rfl
+
+/-- The `Memory` state after the back edge's argument reads (`move w`). -/
+def c11r : MemoryRegisters carLanguage witnessProfile := cq 2 6 [(6, F), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 0, 7, 2, 5]
+
+/-- Every parameter of the lowering's block `b` is a virtual register. -/
+theorem carRV_params_virtual (q : MemoryRegisters carLanguage witnessProfile) (hq : q.frame = witnessFn)
+    (b : BlockId) (blk : MemoryBlock witnessLowering) (hb : RV.blockAt (language := carLanguage) { q with block := b } = some blk) :
+    ∀ p ∈ blk.params, p.2.storage = .virtual ∧ RV.classAt q.frame p.2.logical.root = some .virtual := by
+  unfold Memory.blockAt at hb
+  rw [show ({ q with block := b } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hq] at hb
+  rw [hq]
+  cases b with | mk n =>
+  match n with
+  | 0 | 2 | 3 | 4 | 6 => cases Option.some.inj hb; intro p hp; cases hp
+  | 1 | 5 | 7 =>
+    cases Option.some.inj hb
+    with_unfolding_all decide
+  | n + 8 => cases hb
+
+/-- **`R` after the back edge, from the generic theorem**, under the same entry `rho` of `B1`
+as the entry edge (`car_R_entry`). -/
+theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n1 := by
+  obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
+    car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
+      (by
+        refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
+        have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
+          with_unfolding_all rfl
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj (h.symm.trans h'))
+        exact ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ _ _ => trivial⟩)
+      [.virt bt ⟨2⟩ ⟨9⟩ F, .virt tok ⟨1⟩ ⟨10⟩ K] rfl [⟨tok, ⟨0⟩, ⟨1⟩, ⟨11⟩, ⟨2⟩, K⟩] rfl
+      (by with_unfolding_all rfl) rfl
+      ⟨rfl, rfl, fun _ => ⟨rfl, by decide⟩, by decide, rfl, rfl, fun h => absurd h (by decide), by decide, trivial⟩
+      car_transfer2
+      (by
+        intro k hk
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+        subst hk; exact ⟨by decide, by decide, rfl⟩)
+  have e1 : qS' = qS := Transfer.unique_of_virtual
+    (fun blk hb => carRV_params_virtual r11 rfl _ blk hb) h1 rvT_S
+  subst e1
+  have e2 := ExecSyntheticLoads.nil_eq h2
+  subst e2
+  have e3 : qC' = qC := Transfer.unique_of_virtual
+    (fun blk hb => carRV_params_virtual qS rfl _ blk hb) h3 (by with_unfolding_all exact rvT_C)
+  subst e3
+  have h4' : RV.readOperands (language := carLanguage) [] qC = some ([], qC) := rfl
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (h4'.symm.trans h4))
+  have e5 : qt = qC := WriteParams.nil_eq (show RV.WriteParams (language := carLanguage) [] [] qC qt false _ from h5)
+  subst e5
+  have e6 : n'' = n1 := Transfer.unique_of_virtual
+    (fun blk hb => carRV_params_virtual qC rfl _ blk hb) h6 (by with_unfolding_all exact rvT_T)
+  subst e6
+  exact hR
 
 /-! ### Without carried parameters the valid variant fails
 
@@ -1030,7 +1187,6 @@ def ncBackJs : List (JumpSlot EarlyTy V) := [⟨bt, ⟨2⟩, ⟨9⟩, ⟨0⟩, F
 /-- The entry edge without carrying `x`: captures 22, 23 for `first`, `y`. -/
 def ncEntrySlots : List (EdgeSlot EarlyTy V) := [.virt bt ⟨2⟩ ⟨12⟩ T, .virt tok ⟨1⟩ ⟨13⟩ K]
 /-- `rho` after the argument reads (`move w` clears `w`). -/
-def rho11a : Rho EarlyTy witnessLowering.literal := updateRho rho11 ⟨3⟩ none
 def rhoEa : Rho EarlyTy witnessLowering.literal := updateRho rhoE ⟨3⟩ none
 
 /-- **The design without carried parameters fails on the valid variant, twice.**
