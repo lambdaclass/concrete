@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingEdgeLoadWitness
+import Concrete.Memory.SSARenamingObservation
 
 /-!
 # A split-block load before exhaustion (IR1 spike, unsealed; gap 7)
@@ -27,7 +28,8 @@ root, which is a next step.
 namespace Concrete.Memory.SSARenamingSpike
 namespace ExhaustLoadWitness
 open EdgeWitness (u8 v5 v7 eTerm eReg eHeapX eBig bigSize xCeil eHeapX1 eHeapX2 eParams eHeapX_wf)
-open EdgeLoadWitness (eMem eRV eCompat eQ eQ' eQ_wf eQ'_wf eRho0 eSlots eSite eRV_blockAt)
+open EdgeLoadWitness (eMem eRV eBase eBase_eq eCompat eQ eQ' eQ_wf eQ'_wf eRho0 eSlots eSite eRV_blockAt
+  eArgs eSArgs eLoads)
 open Concrete.Interfaces
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
@@ -64,14 +66,6 @@ theorem ExecSyntheticLoads.cons_inv {language : CoreLanguage}
   cases h with
   | load hStep hRest => exact ⟨_, hStep, hRest⟩
 
-def eArgsM : Args (MemoryRead EarlyTy witnessLowering.literal) [u8, u8] :=
-  .cons (.copy ⟨⟨⟨3⟩, []⟩, .materialized⟩) (.cons (.literal ⟨[7]⟩) .nil)
-def eSArgs : Args (SSARead EarlyTy witnessLowering.literal) [u8, u8] :=
-  .cons (.value ⟨3⟩) (.cons (.literal ⟨[7]⟩) .nil)
-/-- The split block's one load: `v3 ← load copy s` (register `13`). -/
-def eLoadsM : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering)) :=
-  [.synthetic (eSite 0) (.load .copy (⟨3⟩ : SSAValue EarlyTy u8) ⟨⟨3⟩, []⟩)]
-
 def eQX : MemoryRegisters r2Language witnessProfile := { eQ with bytes := eHeapX }
 def eQX' : MemoryRegisters r2Language witnessProfile := { eQ' with bytes := eHeapX }
 def eQXT : MemoryRegisters r2Language witnessProfile := { eQX with block := ⟨1⟩, instruction := 0 }
@@ -98,7 +92,7 @@ def eNX : MemoryRegisters r2Language witnessProfile :=
     initialized := ⟨2⟩ :: eStartedX2.initialized
     virtualValues := (⟨2⟩, v7) :: AList.erase eStartedX2.virtualValues ⟨2⟩ }
 
-theorem eReadM : eMem.readOperands (language := r2Language) eArgsM.memoryReads eQX =
+theorem eReadM : eMem.readOperands (language := r2Language) eArgs.memoryReads eQX =
     some ([v5, v7], eQX) := by with_unfolding_all rfl
 
 theorem eNoSpace : ¬ eMem.ParamSpaceFits (language := r2Language) eParams eQXT := by
@@ -154,7 +148,7 @@ theorem eWPX : eMem.WriteParams (language := r2Language) eParams [v5, v7] eQXT e
     (by with_unfolding_all decide) (fun h => absurd h (by with_unfolding_all decide)) _
 
 /-- **The `Memory` edge exhausts.** -/
-theorem eTransferXM : eMem.Transfer (language := r2Language) ⟨⟨1⟩, eArgsM.memoryReads⟩ eQX eQXT true := by
+theorem eTransferXM : eMem.Transfer (language := r2Language) ⟨⟨1⟩, eArgs.memoryReads⟩ eQX eQXT true := by
   refine ⟨[v5, v7], eQX, _, eReadM, by with_unfolding_all rfl, rfl, ?_⟩
   simp only [Memory.ParamOutcome, ↓reduceIte]
   refine ⟨.exhausted eNoSpace, ?_, eNoSpace⟩
@@ -166,7 +160,7 @@ theorem eTransferXM : eMem.Transfer (language := r2Language) ⟨⟨1⟩, eArgsM.
   show 1 + bigSize < min (2 ^ 64) xCeil
   unfold bigSize xCeil; omega
 
-theorem eRX : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQX eQX' :=
+theorem eRX : R (language := r2Language) eMem eRV eBase eRho0 [] [] eQX eQX' :=
   R.of_checkpoint {
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -188,7 +182,7 @@ theorem eRX : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQX eQX' :=
     pendingDisjointRho := fun _ h => nomatch h
     linearOwned := fun w wTy hwTy hwLin hwInit => by
       simp only [eQX', eQ', List.mem_cons, List.not_mem_nil, or_false] at hwInit
-      have := PlaceId.mk.inj hwInit; dsimp [r2Base] at this; omega
+      have := PlaceId.mk.inj hwInit; rw [eBase_eq] at this; omega
     linearRhoUnique := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ hRho _ _ => by
       simp [eRho0] at hRho }
 
@@ -198,36 +192,36 @@ theorem eRX : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQX eQX' :=
   the capture jump as ordinary steps, and only its synthetic `transfer` exhausts.
 - Both exhausted states observe `.resourceExhausted`. -/
 theorem exhaust_after_load :
-    eMem.Transfer (language := r2Language) ⟨⟨1⟩, eArgsM.memoryReads⟩ eQX eQXT true ∧
+    eMem.Transfer (language := r2Language) ⟨⟨1⟩, eArgs.memoryReads⟩ eQX eQXT true ∧
     ∃ qS' qL' qC' qa vs,
       eRV.metaView.Transfer (language := r2Language) ⟨⟨2⟩, []⟩ eQX' qS' false ∧
-      ExecSyntheticLoads (language := r2Language) eRV r2Base eLoadsM qS' qL' ∧
+      ExecSyntheticLoads (language := r2Language) eRV eBase eLoads qS' qL' ∧
       (∃ q1, eRV.opStep (language := r2Language) qS' q1
-        (.synthetic (eSite 0) (.load .copy (BIR.register r2Base (⟨3⟩ : SSAValue EarlyTy u8))
+        (.synthetic (eSite 0) (.load .copy (BIR.register eBase (⟨9⟩ : SSAValue EarlyTy u8))
           ⟨⟨⟨3⟩, []⟩, .materialized⟩)) false) ∧
       eRV.metaView.Transfer (language := r2Language)
-        ⟨⟨3⟩, (decodeArgs r2Base eSArgs).memoryReads⟩ qL' qC' false ∧
+        ⟨⟨3⟩, (decodeArgs eBase eSArgs).memoryReads⟩ qL' qC' false ∧
       eRV.metaView.readOperands (language := r2Language)
-        (EdgeSlot.capReads (lang := witnessLowering) r2Base eSlots) qC' = some (vs, qa) ∧
+        (EdgeSlot.capReads (lang := witnessLowering) eBase eSlots) qC' = some (vs, qa) ∧
       eRV.metaView.ParamOutcome (language := r2Language)
         ((EdgeSlot.matDests eSlots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qa true ∧
       eMem.terminalObservation (language := r2Language) { eQX with resourceExhausted := true } =
         some .resourceExhausted ∧
-      eRV.metaView.terminalObservation (language := r2Language) { qa with resourceExhausted := true } =
+      eRV.terminalObservation (language := r2Language) { qa with resourceExhausted := true } =
         some .resourceExhausted := by
   obtain ⟨qS', qL', qC', qa, vs, h1, h2, h3, h4, h5⟩ :=
-    mixed_edge_exhaustion (language := r2Language) (mem := eMem) (rv := eRV) (base := r2Base)
+    mixed_edge_exhaustion (language := r2Language) (mem := eMem) (rv := eRV) (base := eBase)
       (rh' := eQX'_resident)
       (rho0 := eRho0) (rho1 := eRho0)
       (q := eQX) (q' := eQX') (qMid := eQX) (nX := eQXT) (siteOf := eSite)
-      (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgsM) (loads := eLoadsM) (sArgs := eSArgs)
+      (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgs) (loads := eLoads) (sArgs := eSArgs)
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
       eSlots (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eRX (eQ_wf eHeapX)
       (eQ'_wf eHeapX)
       ⟨rfl, rfl, rfl, fun _ _ h => by simp [eRho0] at h, by decide, trivial⟩
-      (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨3⟩ fun _ _ h => by simp [eRho0] at h)
+      (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨9⟩ fun _ _ h => by simp [eRho0] at h)
         (.cons (.literal _) .nil))
       ⟨rfl, fun _ _ _ => ⟨trivial, fun _ _ _ => trivial⟩⟩
       (by
@@ -244,12 +238,12 @@ theorem exhaust_after_load :
           fun _ h => (nomatch h), trivial⟩⟩
       eTransferXM
   have hLoad : ∃ q1, eRV.opStep (language := r2Language) qS' q1
-      (.synthetic (eSite 0) (.load .copy (BIR.register r2Base (⟨3⟩ : SSAValue EarlyTy u8))
+      (.synthetic (eSite 0) (.load .copy (BIR.register eBase (⟨9⟩ : SSAValue EarlyTy u8))
         ⟨⟨⟨3⟩, []⟩, .materialized⟩)) false := by
     obtain ⟨q1, hStep, -⟩ := ExecSyntheticLoads.cons_inv h2
     exact ⟨q1, hStep⟩
   exact ⟨eTransferXM, qS', qL', qC', qa, vs, h1, h2, hLoad, h3, h4, h5,
-    terminalObservation_exhausted _ _ rfl, terminalObservation_exhausted _ _ rfl⟩
+    terminalObservation_exhausted _ _ rfl, by simp [SpikeRegView.terminalObservation]⟩
 
 end ExhaustLoadWitness
 end Concrete.Memory.SSARenamingSpike

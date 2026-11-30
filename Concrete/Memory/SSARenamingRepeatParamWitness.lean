@@ -32,48 +32,84 @@ def rMem : Memory witnessLowering witnessProfile :=
         ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩], [], eTerm, []⟩]⟩)]
     mutableLocals := [(witnessFn, [⟨1⟩])] }
 
-def rRV : SpikeRegView witnessLowering witnessProfile :=
-  { eRV with
-    metaView := { eRV.metaView with
-      functions := [(witnessFn,
-        [(⟨1⟩, u8), (⟨10⟩, u8), (⟨11⟩, u8), (⟨12⟩, u8), (⟨13⟩, u8)],
-        ⟨⟨0⟩, #[⟨⟨0⟩, [], [], eTerm, []⟩, ⟨⟨1⟩, [], [], eTerm, []⟩,
-          ⟨⟨2⟩, [], [], eTerm, []⟩, ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩]⟩)]
-      mutableLocals := [(witnessFn, [⟨1⟩, ⟨10⟩, ⟨11⟩, ⟨12⟩, ⟨13⟩])] } }
+/-- The lowered program: as `eSSA`, except that `T` has no register parameter (both its
+parameters are materialized) and `m` is mutable. The base is `2`: the capture registers are
+`⟨8⟩, ⟨9⟩` (roots 10, 11) and `u`'s register is `⟨11⟩` (root 13). -/
+def rSSA : SpikeSSA witnessLowering witnessProfile :=
+  { eSSA with
+    functions := [(witnessFn, [(⟨1⟩, u8)],
+      ⟨⟨4⟩, #[⟨⟨0⟩, [⟨u8, ⟨11⟩⟩], [], eSTerm, []⟩, ⟨⟨1⟩, [], [], eSTerm, []⟩,
+        ⟨⟨2⟩, [], [], eSTerm, []⟩, ⟨⟨3⟩, [⟨u8, ⟨8⟩⟩, ⟨u8, ⟨9⟩⟩], [], eSTerm, []⟩,
+        ⟨⟨4⟩, [], [], .jump ⟨⟨0⟩, [⟨u8, .literal ⟨[5]⟩⟩]⟩, []⟩]⟩)]
+    mutableLocals := [(witnessFn, [⟨1⟩])] }
+
+theorem rFormed : rSSA.Formed := SpikeSSA.Formed.of_decide rSSA (by decide)
+
+abbrev rRV : SpikeRegView witnessLowering witnessProfile := rSSA.regView
+
+/-- The computed register base. -/
+abbrev rBase : Nat := rSSA.baseOf witnessFn
+
+theorem rBase_eq : rBase = 2 := by decide
 
 /-- The block parameters satisfy the sealed `VirtualParamsWF` (no virtual parameter at all). -/
 theorem rMem_virtualParamsWF : rMem.VirtualParamsWF := by
   rw [← Memory.checkVirtualParams_iff]; with_unfolding_all decide
 
-theorem rCompat : FrameCompat (language := r2Language) rMem rRV witnessFn r2Base where
+theorem rCompat : FrameCompat (language := r2Language) rMem rRV witnessFn rBase where
   declsEq := rfl
-  matClass := eCompat.matClass
-  matRootType := eCompat.matRootType
-  matLayout := eCompat.matLayout
-  matMutable := fun p hp => by
+  matClass := fun p hp => by
     unfold Memory.classAt rMem eMem at hp
-    simp only [AList.lookup, rMem, rRV, eRV] at hp ⊢
+    simp only [AList.lookup] at hp
     cases p with | mk n =>
     match n with
     | 0 | 2 => cases hp
-    | 1 => rfl
+    | 1 => decide
+    | n + 3 => cases hp
+  matRootType := fun p hp => by
+    unfold Memory.classAt rMem eMem at hp
+    simp only [AList.lookup] at hp
+    cases p with | mk n =>
+    match n with
+    | 0 | 2 => cases hp
+    | 1 => with_unfolding_all rfl
+    | n + 3 => cases hp
+  matLayout := fun p hp => by
+    unfold Memory.classAt rMem eMem at hp
+    simp only [AList.lookup] at hp
+    cases p with | mk n =>
+    match n with
+    | 0 | 2 => cases hp
+    | 1 => decide
+    | n + 3 => cases hp
+  matMutable := fun p hp => by
+    unfold Memory.classAt rMem eMem at hp
+    simp only [AList.lookup] at hp
+    cases p with | mk n =>
+    match n with
+    | 0 | 2 => cases hp
+    | 1 => decide
     | n + 3 => cases hp
   virtNoLayout := eCompat.virtNoLayout
-  memMatRootsBelowBase := eCompat.memMatRootsBelowBase
-  memMatClassBelowBase := eCompat.memMatClassBelowBase
-  regVirtual := fun v ty hTy => by
-    unfold Memory.rootType rRV eRV at hTy
-    unfold Memory.classAt Memory.layoutAt rRV eRV
-    simp only [AList.lookup, r2Base] at hTy ⊢
-    match v with
-    | 0 | 1 | 2 | 3 => exact ⟨rfl, rfl, rfl⟩
-    | v + 4 =>
-      have hne : ∀ k, k < 14 → (({ id := k } : PlaceId) ≠ { id := 10 + (v + 4) }) := by
-        intro k hk h; cases h; omega
-      simp [Option.bind, AList.lookup, hne 1 (by omega), hne 10 (by omega),
-        hne 11 (by omega), hne 12 (by omega), hne 13 (by omega)] at hTy
-  regVirtTyped := eCompat.regVirtTyped
-  regClassAboveBase := eCompat.regClassAboveBase
+  memMatRootsBelowBase := fun p ty hp _ => by
+    unfold Memory.classAt rMem eMem at hp
+    simp only [AList.lookup] at hp
+    cases p with | mk n =>
+    match n with
+    | 0 | 2 => cases hp
+    | 1 => rw [rBase_eq]; decide
+    | n + 3 => cases hp
+  memMatClassBelowBase := fun p hp => by
+    unfold Memory.classAt rMem eMem at hp
+    simp only [AList.lookup] at hp
+    cases p with | mk n =>
+    match n with
+    | 0 | 2 => cases hp
+    | 1 => rw [rBase_eq]; decide
+    | n + 3 => cases hp
+  regVirtual := rSSA.regView_regVirtual rFormed witnessFn
+  regVirtTyped := rSSA.regView_virtTyped witnessFn
+  regClassAboveBase := rSSA.regView_classAboveBase witnessFn
 
 def rHeap3 : Mem.Memory :=
   ⟨[(⟨0⟩, { Mem.candidate ⟨0⟩ 16 1 1 with bytes := [.init 7 none] })], 1⟩
@@ -136,7 +172,7 @@ theorem rQ'_wf (bytes : Mem.Memory) :
     (show eQ'.initialized.Nodup by decide) (show ∀ p ∈ eQ'.initialized, p ∈ eQ'.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
-theorem rR0 : R (language := r2Language) rMem rRV r2Base eRho0 [] [] eQ eQ' :=
+theorem rR0 : R (language := r2Language) rMem rRV rBase eRho0 [] [] eQ eQ' :=
   R.of_checkpoint {
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -154,14 +190,14 @@ theorem rR0 : R (language := r2Language) rMem rRV r2Base eRho0 [] [] eQ eQ' :=
       subst hxInit
       have hEq : u8 = xTy := Option.some.inj hTy
       subst hEq
-      exact ⟨.value ⟨3⟩, rfl, rfl, by decide, by decide, rfl⟩
+      exact ⟨.value ⟨11⟩, rfl, rfl, by decide, by decide, rfl⟩
     pendingAgree := fun _ h => nomatch h
     pendingNodup := List.nodup_nil
     pendingDisjointRho := fun _ h => nomatch h
     linearOwned := fun w wTy hwTy hwLin hwInit => by
       simp only [eQ', List.mem_cons, List.not_mem_nil, or_false] at hwInit
-      have hw0 : w = 3 := by
-        have := PlaceId.mk.inj hwInit; dsimp [r2Base] at this; omega
+      have hw0 : w = 11 := by
+        have := PlaceId.mk.inj hwInit; rw [rBase_eq] at this; omega
       subst hw0
       have hEqTy : u8 = wTy := Option.some.inj hwTy
       subst hEqTy; cases hwLin
@@ -174,7 +210,7 @@ theorem rR0 : R (language := r2Language) rMem rRV r2Base eRho0 [] [] eQ eQ' :=
 
 /-- Both parameters name the materialized root `1`. -/
 def rSlots : List (EdgeSlot EarlyTy r2Language.operands.Val) :=
-  [.mat u8 ⟨⟨1⟩, []⟩ ⟨0⟩ v5, .mat u8 ⟨⟨1⟩, []⟩ ⟨1⟩ v7]
+  [.mat u8 ⟨⟨1⟩, []⟩ ⟨8⟩ v5, .mat u8 ⟨⟨1⟩, []⟩ ⟨9⟩ v7]
 
 /-- **The repeated materialized root is accepted.** `SlotsOK` is derived from the `Memory`
 parameter write and the sealed `VirtualParamDestinations` of the target block, though the two
@@ -201,18 +237,18 @@ theorem rRV_blockAt (b : BlockId) (s : MemoryRegisters r2Language witnessProfile
 theorem concrete_repeat_edge :
     ∃ qS' qL' qC' qa qt n'' vs,
       rRV.metaView.Transfer (language := r2Language) ⟨⟨2⟩, []⟩ eQ' qS' false ∧
-      ExecSyntheticLoads (language := r2Language) rRV r2Base [] qS' qL' ∧
+      ExecSyntheticLoads (language := r2Language) rRV rBase [] qS' qL' ∧
       rRV.metaView.Transfer (language := r2Language)
-        ⟨⟨3⟩, (decodeArgs r2Base eSArgs).memoryReads⟩ qL' qC' false ∧
+        ⟨⟨3⟩, (decodeArgs rBase eSArgs).memoryReads⟩ qL' qC' false ∧
       rRV.metaView.readOperands (language := r2Language)
-        (EdgeSlot.capReads (lang := witnessLowering) r2Base rSlots) qC' = some (vs, qa) ∧
+        (EdgeSlot.capReads (lang := witnessLowering) rBase rSlots) qC' = some (vs, qa) ∧
       rRV.metaView.ParamOutcome (language := r2Language)
         ((EdgeSlot.matDests rSlots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
       rRV.metaView.Transfer (language := r2Language) ⟨⟨1⟩, []⟩ qt n'' false ∧
       ∃ rho' : Rho EarlyTy witnessLowering.literal,
-        R (language := r2Language) rMem rRV r2Base rho' [] [] rN n'' := by
+        R (language := r2Language) rMem rRV rBase rho' [] [] rN n'' := by
   obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, rho', hR, -, -⟩ :=
-    mixed_edge_simulates (language := r2Language) (mem := rMem) (rv := rRV) (base := r2Base)
+    mixed_edge_simulates (language := r2Language) (mem := rMem) (rv := rRV) (base := rBase)
       (rho0 := eRho0) (rho1 := eRho0)
       (q := eQ) (q' := eQ') (qMid := eQ) (n := rN) (siteOf := eSite) (.jumpEdge witnessFn ⟨3⟩ ⟨1⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgs) (loads := []) (sArgs := eSArgs)
@@ -222,7 +258,7 @@ theorem concrete_repeat_edge :
       (blkM := ⟨⟨1⟩, rParams, [], eTerm, []⟩)
       rSlots [] (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) rCompat rR0 (rQ_wf eQ.bytes)
       (rQ'_wf eQ'.bytes) trivial
-      (.cons (ReadRenames.virtualCopy ⟨0⟩ (.value ⟨3⟩) rfl) (.cons (.literal _) .nil))
+      (.cons (ReadRenames.virtualCopy ⟨0⟩ (.value ⟨11⟩) rfl) (.cons (.literal _) .nil))
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ q1 h => ⟨trivial, fun _ _ _ => trivial⟩⟩
       (by
         intro e he

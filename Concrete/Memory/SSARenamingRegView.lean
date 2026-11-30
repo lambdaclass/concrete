@@ -192,17 +192,37 @@ def SpikeSSA.regView (ssa : SpikeSSA lang profile) : SpikeRegView lang profile w
 
 /-! ## Formation (the ported `RegisterFormation` clauses) -/
 
+/-- Clause 2 (layout owners) for one layout table: its function is defined and every slot of the
+table is a declared local of that function. Stated on the lookup, so formation is decidable. -/
+def LayoutOwnersLocal (functions : AList FnId (LocalTypes language.operands.Ty × SpikeGraph lang))
+    (layEntry : FnId × AList PlaceId Layout) : Prop :=
+  match AList.lookup functions layEntry.1 with
+  | some (locals, _) => ∀ slot ∈ layEntry.2, (AList.lookup locals slot.1).isSome = true
+  | none => False
+
+instance (functions : AList FnId (LocalTypes language.operands.Ty × SpikeGraph lang))
+    (layEntry : FnId × AList PlaceId Layout) : Decidable (LayoutOwnersLocal functions layEntry) := by
+  unfold LayoutOwnersLocal; split <;> infer_instance
+
 /-- **Formation of the lowered program**: only the `RegisterFormation` clauses
 (Formation.lean, `NormalizedRegProgram.Formed`) the renaming proof uses, each stated on the same
-lists the construction reads. -/
+lists the construction reads. It is decidable, so a concrete program is formed `by decide`. -/
 structure SpikeSSA.Formed (ssa : SpikeSSA lang profile) : Prop where
   /-- Clause 6 (function-wide unique register definitions), on the shared list `graphDefs`. -/
   defsNodup : ∀ e ∈ ssa.functions, ((graphDefs e.2.2).map (·.2.id)).Nodup
   /-- Clause 2 (layout owners): every slot of a function's layout table is a declared local of
   that function. -/
-  layoutSlotsLocal : ∀ layEntry ∈ ssa.layouts, ∃ locals g,
-    AList.lookup ssa.functions layEntry.1 = some (locals, g) ∧
-    ∀ slot ∈ layEntry.2, (AList.lookup locals slot.1).isSome = true
+  layoutSlotsLocal : ∀ layEntry ∈ ssa.layouts, LayoutOwnersLocal ssa.functions layEntry
+
+instance SpikeSSA.decFormed (ssa : SpikeSSA lang profile) : Decidable ssa.Formed :=
+  decidable_of_iff ((∀ e ∈ ssa.functions, ((graphDefs e.2.2).map (·.2.id)).Nodup) ∧
+      ∀ layEntry ∈ ssa.layouts, LayoutOwnersLocal ssa.functions layEntry)
+    ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.1, h.2⟩⟩
+
+/-- Formation of a concrete program, by evaluation (`SpikeSSA.Formed.of_decide ssa rfl`). -/
+theorem SpikeSSA.Formed.of_decide (ssa : SpikeSSA lang profile)
+    (h : @decide ssa.Formed (SpikeSSA.decFormed ssa) = true) : ssa.Formed :=
+  @of_decide_eq_true _ (SpikeSSA.decFormed ssa) h
 
 /-! ## Lookups through the construction -/
 
@@ -516,8 +536,8 @@ theorem SpikeSSA.regView_regVirtual (hF : ssa.Formed) (fn : FnId) (v : Nat) (ty 
         | none => exact hS
         | some l =>
           exfalso
-          obtain ⟨locals', g', hfn, hSlots⟩ := hF.layoutSlotsLocal _ (ConcreteSpec.Core.AList.lookup_mem hT)
-          rw [h] at hfn; cases hfn
+          have hSlots := hF.layoutSlotsLocal _ (ConcreteSpec.Core.AList.lookup_mem hT)
+          simp only [LayoutOwnersLocal, h] at hSlots
           have := hSlots _ (ConcreteSpec.Core.AList.lookup_mem hS)
           rw [lookup_locals_above_base hAbove] at this; cases this
     · rw [SpikeSSA.regView_mutable h]

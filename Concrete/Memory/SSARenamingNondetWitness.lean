@@ -44,10 +44,16 @@ def nMem : Memory witnessLowering witnessProfile :=
       ⟨⟨0⟩, #[⟨⟨0⟩, [], [], eTerm, []⟩,
         ⟨⟨1⟩, [], [⟨o, .beginLifetime ⟨1⟩⟩], eTerm, []⟩]⟩)] }
 
-/-- The register view whose block `1` is the same located `beginLifetime 1`. -/
-def nRV : SpikeRegView witnessLowering witnessProfile where
-  metaView := nMem o
-  bodies := [(witnessFn, [(⟨1⟩, [.located o (.beginLifetime ⟨1⟩)])])]
+/-- The lowered program whose block `1` is the same located `beginLifetime 1`. -/
+def nSSA : SpikeSSA witnessLowering witnessProfile :=
+  { eSSA with
+    functions := [(witnessFn, [(⟨1⟩, u8)],
+      ⟨⟨0⟩, #[⟨⟨0⟩, [], [], eSTerm, []⟩, ⟨⟨1⟩, [], [.located o (.beginLifetime ⟨1⟩)], eSTerm, []⟩]⟩)] }
+
+theorem nFormed : (nSSA o).Formed := SpikeSSA.Formed.of_decide (nSSA o) rfl
+
+/-- Its register view. -/
+abbrev nRV : SpikeRegView witnessLowering witnessProfile := (nSSA o).regView
 
 /-- The started state with the root placed at `base`. -/
 def startedAt (base : Nat) : MemoryRegisters r2Language witnessProfile :=
@@ -80,8 +86,16 @@ theorem mem_step_at (base : Nat)
   exact ⟨⟨⟨1⟩, [], [⟨o, .beginLifetime ⟨1⟩⟩], eTerm, []⟩, by with_unfolding_all rfl,
     Exists.intro _ ⟨hB, rfl⟩⟩
 
+theorem rv_begins16 : (nRV o).metaView.Begins (language := r2Language) eQT ⟨1⟩ (startedAt 16) := by
+  refine ⟨by decide, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩, by with_unfolding_all rfl,
+    Or.inr ⟨by decide, ⟨0⟩, 16, ⟨0⟩, _, by with_unfolding_all rfl, rfl⟩⟩⟩
+
+theorem rv_begins32 : (nRV o).metaView.Begins (language := r2Language) eQT ⟨1⟩ (startedAt 32) := by
+  refine ⟨by decide, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩, by with_unfolding_all rfl,
+    Or.inr ⟨by decide, ⟨0⟩, 32, ⟨0⟩, _, by with_unfolding_all rfl, rfl⟩⟩⟩
+
 theorem rv_step_at (base : Nat)
-    (hB : (nMem o).Begins (language := r2Language) eQT ⟨1⟩ (startedAt base)) :
+    (hB : (nRV o).metaView.Begins (language := r2Language) eQT ⟨1⟩ (startedAt base)) :
     (nRV o).Step (language := r2Language) eQT (startedAt base).advance :=
   SpikeRegView.step_op (body := [.located o (.beginLifetime ⟨1⟩)]) (op := .located o (.beginLifetime ⟨1⟩))
     (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl rfl ⟨_, hB, rfl⟩
@@ -96,7 +110,7 @@ theorem memory_step_nondeterministic :
 theorem regview_step_nondeterministic :
     ∃ s a b : MemoryRegisters r2Language witnessProfile,
       (nRV o).Step (language := r2Language) s a ∧ (nRV o).Step (language := r2Language) s b ∧ a ≠ b :=
-  ⟨_, _, _, rv_step_at o 16 (begins16 o), rv_step_at o 32 (begins32 o), startedAt_ne⟩
+  ⟨_, _, _, rv_step_at o 16 (rv_begins16 o), rv_step_at o 32 (rv_begins32 o), startedAt_ne⟩
 
 
 /-! ## The choice separates the two placements -/

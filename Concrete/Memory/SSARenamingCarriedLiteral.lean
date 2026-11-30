@@ -34,7 +34,7 @@ def litRho : Rho EarlyTy witnessLowering.literal :=
 def eQL' : MemoryRegisters r2Language witnessProfile :=
   ⟨⟨witnessFn, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
 
-theorem litR0 : R (language := r2Language) eMem eRV r2Base litRho [] [] eQ eQL' :=
+theorem litR0 : R (language := r2Language) eMem eRV eBase litRho [] [] eQ eQL' :=
   R.of_checkpoint {
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -62,9 +62,9 @@ theorem litR0 : R (language := r2Language) eMem eRV r2Base litRho [] [] eQ eQL' 
 
 def litArgs : Args (MemoryRead EarlyTy witnessLowering.literal) [u8] := .cons (.literal ⟨[7]⟩) .nil
 def litSArgs : Args (SSARead EarlyTy witnessLowering.literal) [u8] := .cons (.literal ⟨[7]⟩) .nil
-/-- The carried `x0`: source the literal `5`, captured into register 11 (id 1). -/
+/-- The carried `x0`: source the literal `5`, captured into register 11 (id 9). -/
 def litJs : List (CaptureSlot EarlyTy witnessLowering.literal r2Language.operands.Val) :=
-  [⟨u8, ⟨0⟩, .literal ⟨[5]⟩, ⟨1⟩, v5⟩]
+  [⟨u8, ⟨0⟩, .literal ⟨[5]⟩, ⟨9⟩, v5⟩]
 
 /-- **The capture split with a literal-carried root.** The capture jump reads the argument
 literal and the carried literal, and `R` holds after it with `x0` re-pointed to its capture
@@ -72,22 +72,22 @@ register. -/
 theorem carried_literal_capture :
     ∃ qS' qL' qC',
       eRV.metaView.Transfer (language := r2Language) ⟨⟨2⟩, []⟩ eQL' qS' false ∧
-      ExecSyntheticLoads (language := r2Language) eRV r2Base [] qS' qL' ∧
+      ExecSyntheticLoads (language := r2Language) eRV eBase [] qS' qL' ∧
       eRV.metaView.Transfer (language := r2Language)
-        ⟨⟨3⟩, (decodeArgs r2Base litSArgs).memoryReads ++
-          captureReads (lang := witnessLowering) r2Base litJs⟩ qL' qC' false ∧
+        ⟨⟨3⟩, (decodeArgs eBase litSArgs).memoryReads ++
+          captureReads (lang := witnessLowering) eBase litJs⟩ qL' qC' false ∧
       ∃ caps : Pending EarlyTy r2Language.operands.Val,
         caps.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue EarlyTy))) =
-          ([⟨u8, ⟨0⟩⟩] : List (Sigma (SSAValue EarlyTy))) ∧
-        R (language := r2Language) eMem eRV r2Base (rhoJump litRho litJs) litArgs.memoryReads caps
+          ([⟨u8, ⟨8⟩⟩] : List (Sigma (SSAValue EarlyTy))) ∧
+        R (language := r2Language) eMem eRV eBase (rhoJump litRho litJs) litArgs.memoryReads caps
           eQ qC' ∧
-        rhoJump (language := r2Language) litRho litJs ⟨0⟩ = some ⟨u8, .value ⟨1⟩⟩ := by
+        rhoJump (language := r2Language) litRho litJs ⟨0⟩ = some ⟨u8, .value ⟨9⟩⟩ := by
   obtain ⟨qS', qL', qC', h1, h2, h3, caps, hCaps, hR⟩ :=
-    capture_carried_split (language := r2Language) (mem := eMem) (rv := eRV) (base := r2Base)
+    capture_carried_split (language := r2Language) (mem := eMem) (rv := eRV) (base := eBase)
       (rho0 := litRho) (rho1 := litRho) (q := eQ) (q' := eQL') (qM := eQ)
       (siteOf := fun i => .jumpArg witnessFn ⟨0⟩ ⟨1⟩ i) (.jumpEdge witnessFn ⟨2⟩ ⟨3⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (mArgs := litArgs) (loads := []) (sArgs := litSArgs) (vals := [v7])
-      [⟨u8, ⟨0⟩⟩] litJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat litR0 (eQ_wf eQ.bytes)
+      [⟨u8, ⟨8⟩⟩] litJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat litR0 (eQ_wf eQ.bytes)
       (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
         (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty) trivial
       (.cons (ReadRenames.literal _) .nil)
@@ -104,7 +104,7 @@ theorem carried_literal_capture :
         · cases hx; trivial
         · cases hx)
       (by decide)
-      (fun s hs => (eRV_blockAt _ s hs).trans (by with_unfolding_all rfl)) rfl
+      (fun s hs => (eRV_blockAt _ s hs).trans (by with_unfolding_all rfl)) (by with_unfolding_all rfl)
       (fun s hs => (eRV_blockAt _ s hs).trans (by with_unfolding_all rfl)) (by with_unfolding_all rfl)
       rfl (by with_unfolding_all rfl)
       (by intro j hj; rw [List.mem_singleton.mp hj]; rfl)
