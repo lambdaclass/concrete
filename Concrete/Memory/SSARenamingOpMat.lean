@@ -273,9 +273,11 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
   rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
 
 /-- **Trap agreement at an `.op`.** After ANY run of the `.op`'s synthetic loads, the register
-view's trap at the lowered `.op` is `Memory`'s at the source `.op`, whatever the destinations:
-both read the same values or both fail to read (`readArgs_mixed_progress`,
-`readArgs_mixed_simulates`), and `firstTrap` depends on the values only. -/
+view's trap at the lowered `.op` is `Memory`'s at the source `.op`, whatever the destinations,
+whenever the source reads its arguments (`hSrcRead`: a source trap reads them first, and a safe
+source is never stuck on them). The read makes the arguments ready
+(`MixedArgsReady.of_readOperands`), so both sides read the same values
+(`readArgs_mixed_progress`), and `firstTrap` depends on the values only. -/
 theorem op_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'L : MemoryRegisters language profile} {fn : FnId} {blk : BlockId} {instIdx : Nat}
@@ -288,7 +290,7 @@ theorem op_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} 
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
-    (hArgsReady : MixedArgsReady mem q mArgs)
+    (hSrcRead : (mem.readArgs mArgs q).isSome)
     (hExec : ExecSyntheticLoads ssa.regView base loads q' q'L)
     (dM dT : MemoryPlace language.operands.Ty ty) (fop : lang.operation opcode types ty)
     (checks : List OperationCheck) (addrsM addrsT : List (Sigma (MemoryPlace language.operands.Ty))) :
@@ -300,17 +302,10 @@ theorem op_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} 
   simp only [List.nil_append] at hRL
   have hWFL' := hExec.stateWF hWF'
   have hML := loadsWellFormed_isMatRead hLoadsWF
-  cases hM : mem.readArgs mArgs q with
-  | some pr =>
-    obtain ⟨values, a⟩ := pr
-    obtain ⟨a', h'⟩ := readArgs_mixed_progress hForm hCompat hWF hWFL' hML hRL hPM hArgsRen hArgsReady hM
-    simp only [Memory.instructionTrap, bind, Option.bind, hM, h']
-  | none =>
-    cases hT : ssa.regView.metaView.readArgs (decodeArgs base sArgs) q'L with
-    | none => simp only [Memory.instructionTrap, bind, Option.bind, hM, hT]
-    | some pr =>
-      obtain ⟨values, a'⟩ := pr
-      obtain ⟨a, h, -⟩ := readArgs_mixed_simulates hForm hCompat hWF hWFL' hML hRL hPM hArgsRen hArgsReady hT
-      rw [hM] at h; cases h
+  obtain ⟨⟨values, a⟩, hM⟩ := Option.isSome_iff_exists.mp hSrcRead
+  have hArgsReady : MixedArgsReady mem q mArgs :=
+    MixedArgsReady.of_readOperands hArgsRen.readsWhole (by rw [← readArgs_eq_readOperands]; exact hM)
+  obtain ⟨a', h'⟩ := readArgs_mixed_progress hForm hCompat hWF hWFL' hML hRL hPM hArgsRen hArgsReady hM
+  simp only [Memory.instructionTrap, bind, Option.bind, hM, h']
 
 end Concrete.Memory.SSARenamingSpike
