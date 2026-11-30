@@ -304,7 +304,8 @@ theorem EndLocals.unique {memory : Memory lang profile} {places} {q a b : Memory
       obtain rfl := stepA.unique unbacked stepB
       exact ih (stepA.zeroUnbacked unbacked) restB
 
-private theorem writeValue_live {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+/-- A write needs a live destination root. -/
+theorem writeValue_live {memory : Memory lang profile} {q next : MemoryRegisters language profile}
     {ty} {p : MemoryPlace _ ty} {v c} (h : memory.writeValue q p v c = some next) :
     q.live.contains p.logical.root = true := by
   unfold writeValue at h

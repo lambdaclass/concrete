@@ -2609,7 +2609,7 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
       hRead', hNoTrap, hResolve', hOp', hAddrKeys', hDest, rfl⟩
   exact ⟨_, hOpStep,
     op_with_loads_simulates_at hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs
-      hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hExec c hOpStep⟩
+      hXCls hXTy hXLive (readArgs_writePerm hXWritePerm) hRegVirt hNonInt hExec c hOpStep⟩
 
 /-- `op_progress_after_loads_at` at some choice (the unindexed step). -/
 theorem op_progress_after_loads {mem : Memory lang profile}

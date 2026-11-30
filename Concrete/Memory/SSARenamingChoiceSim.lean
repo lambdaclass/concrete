@@ -18,11 +18,14 @@ choice. `StateRel.materializedEq` supplies the equal handles.
   stepping normally at `ch`, lands in `ProgRel`; progress at `ch` (`return_progress_at`) and
   determinism per choice (`SpikeRegView.StepWith.det`) single out the target's successor.
 - `return_target_step_safe` (rd16 gap 3): the same with the source step derived. Source safety
-  gives some source step; the target's placements fit the target's request (its checkpoint is the
-  source's, through `StateRel`), the requests agree (`dest_request_agree`), so the source swaps to
-  the target's choice (`StepWith.swap_at`). An exhausted target return is matched by an exhausted
+  gives some source step; the target's placements fit the target's request (each side's checkpoint
+  comes from its own reachable invariant), the requests agree (`dest_request_agree`), so the source
+  swaps to the target's choice (`StepWith.swap_at`). An exhausted target return is matched by an exhausted
   source return at the same choice (exhaust and fit exclude each other on the common request).
   The return operand's readiness comes from the source's read (`VirtualReadReady.of_readValue`).
+- `op_target_step_safe` (rd20 task 1): the `.op` backward step. Source safety supplies the
+  readiness, liveness and write-permission premises of `op_with_loads_simulates_at`
+  (`op_source_ready`); the source takes the target's choice directly (same answer, no placement).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -111,6 +114,34 @@ theorem Memory.StepWith.ctrl {mem : Memory lang profile} {ch : StepChoice langua
       cases Option.some.inj hB
       rw [hPC, List.getElem?_eq_none (Nat.le_refl _)] at hM
       exact hM.2
+    cases hN : n.resourceExhausted
+    · rw [hN] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h; exact .inl ⟨rfl, get h⟩
+    · rw [hN] at h; simp only [↓reduceIte] at h
+      obtain ⟨rfl, p, hp⟩ := h
+      exact .inr ⟨rfl, p, get hp⟩
+  · rw [hQ] at h; simp at h
+
+/-- A `Memory` step at a choice at an instruction: a normal or an exhausting instruction step. -/
+theorem Memory.StepWith.inst {mem : Memory lang profile} {ch : StepChoice language}
+    {q n : MemoryRegisters language profile} {mBlk : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hBlk : mem.blockAt q = some mBlk) (hAt : mBlk.body[q.instruction]? = some o)
+    (h : mem.StepWith ch q n) :
+    q.resourceExhausted = false ∧
+      ((n.resourceExhausted = false ∧ mem.InstructionStepChoice ch q n false false o.instruction false) ∨
+        (n = {q with resourceExhausted := true} ∧
+          ∃ p, mem.InstructionStepChoice ch q p false false o.instruction true)) := by
+  unfold Memory.StepWith at h
+  cases hQ : q.resourceExhausted
+  · rw [hQ] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    refine ⟨rfl, ?_⟩
+    have get : ∀ {p : MemoryRegisters language profile} {ex : Bool}, mem.StepOutcomeChoice ch q p ex →
+        mem.InstructionStepChoice ch q p false false o.instruction ex := by
+      intro p ex ⟨blk, hB, hM⟩
+      rw [hBlk] at hB
+      cases Option.some.inj hB
+      rw [hAt] at hM
+      exact hM
     cases hN : n.resourceExhausted
     · rw [hN] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h; exact .inl ⟨rfl, get h⟩
     · rw [hN] at h; simp only [↓reduceIte] at h
@@ -260,5 +291,76 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
         rfl
       subst hc
       exact ⟨_, hW₀, .inr ⟨rfl, rfl, hRel.effectsEq⟩⟩
+
+/-- **The `.op` backward step from source safety (rd20 task 1).** At a checkpoint before an `.op`
+into a virtual root, the register view's synthetic load prefix and its `.op` at a choice `c` are
+matched by one source step at the same `c` (same answer, no placement), related by `R` at the next
+checkpoint. Nothing about the source's run is assumed: source safety gives some source step, and
+that step supplies the readiness, liveness and write-permission premises of
+`op_with_loads_simulates_at` (`op_source_ready`). No choice swap is needed: the source admits the
+target's answer because both sides apply the operation to equal arguments and stores, and an `.op`
+into a virtual root places nothing. -/
+theorem op_target_step_safe {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q'_loaded q'' : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck}
+    {addrs : List (Sigma (Place language.operands.Ty))}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hPresOwn : PreservesOwnIdsBounded language)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+      (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
+    (hNonInt : DefNonInterfering rho1 x v.id)
+    (hSafe : ∃ n₀, mem.Step q n₀)
+    (hLoadsExec : ExecSyntheticLoads rv base loads q' q'_loaded)
+    (c : StepChoice language)
+    (hOpStep : rv.metaView.InstructionStepChoice c q'_loaded q'' false true
+      (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
+    ∃ q₁, mem.StepWith c q q₁ ∧
+      R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁ q'' ∧
+      q₁.effects = q''.effects := by
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
+  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀ := by
+    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+    · exact ⟨_, _, h⟩
+    · exact ⟨_, _, h⟩
+  rw [hInst] at hI
+  obtain ⟨hReady, hXLive, hPerm⟩ :=
+    op_source_ready hPresOwn hVF hWF hArgsRen.readsWhole hMatAddrs hXCls hI
+  obtain ⟨q₁, hM, hRel, hEff⟩ := op_with_loads_simulates_at hPresOwn hVF hVF' hCompat hR0 hWF hWF'
+    hLoadsWF hArgsRen hReady hMatAddrs hXCls hXTy hXLive hPerm hRegVirt hNonInt hLoadsExec c hOpStep
+  refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hRel, hEff⟩
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
+    hDest, rfl⟩ := hM
+  have hRead' := hRead
+  rw [readArgs_eq_readOperands] at hRead'
+  obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
+    (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
+      (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
+  change stored.resourceExhausted = false
+  rw [Memory.DestOutcomeWith.flag hDest]
+  change (Memory.prepareAddresses afterReads _).resourceExhausted = false
+  rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
 
 end Concrete.Memory.SSARenamingSpike

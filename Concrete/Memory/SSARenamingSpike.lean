@@ -253,16 +253,28 @@ private theorem prepareAddresses_eq_foldl (state : MemoryRegisters language prof
       operands.foldl prepareAddressOne state :=
   rfl
 
-private theorem prepareAddresses_frame (state : MemoryRegisters language profile)
+/-- `prepareAddresses` only assigns address identities: the frame, the live and initialized roots
+and the running flag stay. -/
+theorem prepareAddresses_fields (state : MemoryRegisters language profile)
     (operands : List (Sigma (MemoryPlace language.operands.Ty))) :
-    (Memory.prepareAddresses state operands).frame = state.frame := by
+    (Memory.prepareAddresses state operands).frame = state.frame ∧
+      (Memory.prepareAddresses state operands).live = state.live ∧
+      (Memory.prepareAddresses state operands).initialized = state.initialized ∧
+      (Memory.prepareAddresses state operands).resourceExhausted = state.resourceExhausted := by
   rw [prepareAddresses_eq_foldl]
   induction operands generalizing state with
-  | nil => rfl
+  | nil => exact ⟨rfl, rfl, rfl, rfl⟩
   | cons op rest ih =>
-    rw [List.foldl_cons, ih]
+    rw [List.foldl_cons]
+    obtain ⟨h1, h2, h3, h4⟩ := ih (prepareAddressOne state op)
+    rw [h1, h2, h3, h4]
     unfold prepareAddressOne
-    split <;> rfl
+    split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+
+private theorem prepareAddresses_frame (state : MemoryRegisters language profile)
+    (operands : List (Sigma (MemoryPlace language.operands.Ty))) :
+    (Memory.prepareAddresses state operands).frame = state.frame :=
+  (prepareAddresses_fields state operands).1
 
 private theorem prepareAddresses_lookup_unchanged (state : MemoryRegisters language profile)
     (operands : List (Sigma (MemoryPlace language.operands.Ty))) (root : PlaceId)
@@ -930,6 +942,19 @@ theorem readArgs_initialized_subset {memory : Memory lang profile}
         have h1 := readValue_initialized_subset hr
         have h2 := ih ht
         exact ⟨fun x hx => h1.1 x (h2.1 x hx), h2.2.trans h1.2.1⟩
+
+/-- A destination's write permission stated before the argument reads holds after them: the reads
+only remove initialized roots. The `.op` steps take the weaker form, at the state after the reads,
+which is what the `Memory` write checks (an argument read can move the destination out). -/
+theorem readArgs_writePerm {memory : Memory lang profile} {tys : List language.operands.Ty}
+    {args : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {q : MemoryRegisters language profile} {x : PlaceId} {ty : language.operands.Ty}
+    (h : x ∈ q.initialized → language.operands.isCopy ty = true ∧
+      ((AList.lookup memory.mutableLocals q.frame).getD []).contains x = true) :
+    ∀ vs a, memory.readArgs args q = some (vs, a) → x ∈ a.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup memory.mutableLocals q.frame).getD []).contains x = true :=
+  fun _ _ hr hIn => h ((readArgs_initialized_subset hr).1 x hIn)
 
 /-- A synthetic `load` targeting a virtual register can never exhaust physical allocation
 space (`freshLayouts = []` so `ParamSpaceFits` is trivially satisfied). -/
@@ -5572,8 +5597,8 @@ theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
 and pending synthetic loads)**:
 Consumes arbitrary pending loads `pending` (matching `loads` from `ArgsRename`) interleaved
 with virtual `.copy`/`.move` and literal operands in any order, takes actual-state
-`hXWritePerm : x ∈ q.initialized → Copy ∧ mutable` (Item 1 — supporting immutable and linear
-destinations!), arbitrary materialized `addrs`, and `PreservesOwnIdsBounded`, returning to
+`hXWritePerm` (Item 1 — supporting immutable and linear destinations!), stated at the state after
+the argument reads (`readArgs_writePerm` turns the before-reads form into it), arbitrary materialized `addrs`, and `PreservesOwnIdsBounded`, returning to
 checkpoint `R ... [] [] q₁ q''`.
 
 Stated at the register view's choice `c`: the `Memory` step takes the same operation answer
@@ -5606,7 +5631,7 @@ theorem op_virtual_step_simulates_at {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
@@ -5671,7 +5696,7 @@ theorem op_virtual_step_simulates_at {mem : Memory lang profile}
     have hInPrep : x ∈ (Memory.prepareAddresses afterReads
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)).initialized := hIn
     rw [hInitPrep] at hInPrep
-    exact hXWritePerm ((readArgs_initialized_subset hReadMem).1 x hInPrep)
+    exact hXWritePerm _ _ hReadMem hInPrep
   obtain ⟨stored, hWrites, hRelStored, _, _⟩ :=
     write_virtual_simulates hCompatApply hRelApply (hWFPrep.applyOperation hOwnChanged)
       (hWFPrep'.applyOperation hOwnChanged)
@@ -5713,7 +5738,7 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
@@ -5770,7 +5795,7 @@ theorem op_with_loads_simulates_at {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
@@ -5822,7 +5847,7 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
@@ -6277,7 +6302,8 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
       (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
       r2MixCompat hR0 hWF0 hWF0' hLoadsWF hArgsRen hArgsReady
-      (fun _ h => nomatch h) rfl rfl (by decide) (fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
+      (fun _ h => nomatch h) rfl rfl (by decide)
+      (readArgs_writePerm fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
   exact ⟨rfl, rfl, by decide, qLoaded', q'', q1, hExecLoads, hOpStep, hMemStep, hR1,
     hR0, hLoadsWF, hArgsRen, hArgsReady, hNonInt⟩
 

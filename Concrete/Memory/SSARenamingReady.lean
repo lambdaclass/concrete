@@ -460,6 +460,75 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
   refine ⟨vals, qMid, hRead, MixedArgsReady.of_readOperands h.argsRename.readsWhole hRead, hShape, hVals,
     SlotsOK.mono_sub (q := { qMid with block := T, instruction := 0 }) (n := qMid) rfl (fun _ h => h) hOKT⟩
 
+/-! ## The premises of an `.op` step from the source's own step -/
+
+/-- **An `.op` into a virtual root, read off the source's step (rd20 task 1).** Any `Memory` step of
+the instruction (at any choice, normal or exhausting) makes the mixed arguments ready, the
+destination live, and the destination writable after the argument reads (Copy and mutable when
+still initialized there). These are the premises `op_with_loads_simulates_at` takes, so the backward
+`.op` step needs nothing beyond source safety. -/
+theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters language profile}
+    {c : StepChoice language} {ex : Bool}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty} {x : PlaceId}
+    {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck} {addrs : List (Sigma (Place language.operands.Ty))}
+    (hPresOwn : PreservesOwnIdsBounded language) (hVF : mem.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hW : ReadsWhole mArgs.memoryReads)
+    (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (h : mem.InstructionStepChoice c q p false false
+      (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) ex) :
+    MixedArgsReady mem q mArgs ∧ x ∈ q.live ∧
+      (∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
+        language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) := by
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, hOp, -,
+    hDest, -⟩ := h
+  have hRead' := hRead
+  rw [readArgs_eq_readOperands] at hRead'
+  have hDest' : mem.Writes (Memory.applyOperation (Memory.prepareAddresses afterReads
+      (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed)
+      (⟨⟨x, []⟩, .virtual⟩ : MemoryPlace _ ty) result stored := by
+    cases ex
+    · exact hDest.2
+    · exact hDest.elim
+  obtain ⟨hFP, hLP, hIP, -⟩ := prepareAddresses_fields afterReads
+    (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
+      (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
+  obtain ⟨hIR, hLR⟩ := readArgs_initialized_subset hRead
+  have hFR : afterReads.frame = q.frame := readOperands_frame hRead'
+  refine ⟨MixedArgsReady.of_readOperands hW hRead', ?_, ?_⟩
+  · have hL := Memory.writeValue_live hDest'.2.2.1
+    rw [← hLR, ← hLP]
+    exact List.contains_iff_mem.mp hL
+  · intro vs a hA hIn
+    rw [hRead] at hA
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)
+    have hWFA : mem.StateWF (Memory.applyOperation (Memory.prepareAddresses afterReads
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed) :=
+      ((hWF.readArgs hVF hRead).prepareAddresses_mat fun p hp => hFR ▸ hMatAddrs p hp).applyOperation
+        (hPresOwn _ _ _ _ _ _ _ _ _ _ _ hOp
+          ((hWF.readArgs hVF hRead).prepareAddresses_mat fun p hp => hFR ▸ hMatAddrs p hp).ownBounded)
+    have hInA : x ∈ (Memory.applyOperation (Memory.prepareAddresses afterReads
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed).initialized := by
+      change x ∈ (Memory.prepareAddresses afterReads _).initialized
+      rw [hIP]; exact hIn
+    have hFA : (Memory.applyOperation (Memory.prepareAddresses afterReads
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed).frame = q.frame :=
+      hFP.trans hFR
+    have hClsA := hFA ▸ hXCls
+    refine ⟨hDest'.1.2 ?_, hFA ▸ virtual_write_mutable hWFA hClsA hInA hDest'.2.2.1⟩
+    unfold Memory.initializedAt
+    rw [List.contains_iff_mem.mpr hInA, Bool.true_and, Bool.not_eq_true']
+    apply List.any_eq_false.mpr
+    intro e he
+    have := hWFA.current.noVirtMoved x e.2 hClsA
+    obtain ⟨o, mp⟩ := e
+    by_cases ho : o = x
+    · subst ho; exact absurd he this
+    · simp [ho]
+
 end Ready
 
 end Concrete.Memory.SSARenamingSpike
