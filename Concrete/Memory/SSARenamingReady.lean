@@ -384,7 +384,8 @@ theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters langu
       (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
   obtain ⟨hIR, hLR⟩ := readArgs_initialized_subset hRead
   have hFR : afterReads.frame = q.frame := readOperands_frame hRead'
-  refine ⟨(op_source_dest_ready hW h).1, (op_source_dest_ready hW h).2, ?_⟩
+  obtain ⟨hLive, hPermD⟩ := op_source_dest_ready hW h
+  refine ⟨hLive, hPermD, ?_⟩
   · intro vs a hA hIn
     rw [hRead] at hA
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)

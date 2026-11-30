@@ -97,6 +97,28 @@ theorem SpikeRegView.opTrap_synthetic (rv : SpikeRegView lang profile)
 
 /-! ## 2. Ownership & Address-ID Lemmas (Proved Against Real `Memory` and `Own`) -/
 
+/-! ## Blocks by function and id -/
+
+/-- The block `b` of function `fn`, as `Memory.blockAt` finds it. -/
+def blockOf (mem : Memory lang profile) (fn : FnId) (b : BlockId) : Option (MemoryBlock lang) :=
+  (mem.graphAt fn).bind fun g => g.blocks.find? (·.id == b)
+
+theorem blockAt_eq_blockOf (mem : Memory lang profile) (s : MemoryRegisters language profile) :
+    mem.blockAt s = blockOf mem s.frame s.block := rfl
+
+theorem blockOf_mem {mem : Memory lang profile} {fn : FnId} {b : BlockId} {blk : MemoryBlock lang}
+    (h : blockOf mem fn b = some blk) :
+    ∃ g, mem.graphAt fn = some g ∧ blk ∈ g.blocks.toList ∧ blk.id = b := by
+  unfold blockOf at h
+  cases hg : mem.graphAt fn with
+  | none => rw [hg] at h; cases h
+  | some g =>
+    rw [hg] at h
+    have hF : g.blocks.find? (·.id == b) = some blk := h
+    refine ⟨g, rfl, ?_, ?_⟩
+    · exact Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hF)
+    · simpa using Array.find?_some hF
+
 /-- No virtual root in the active frame ever receives an address identity. -/
 def NoVirtualAddressIds (memory : Memory lang profile)
     (state : MemoryRegisters language profile) : Prop :=

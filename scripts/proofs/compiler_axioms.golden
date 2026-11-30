@@ -4532,6 +4532,10 @@ Concrete.Memory.SSARenamingSpike.EdgeRenaming.argsRename	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockAt_S	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockC	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfC	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfS	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfT	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockS	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockT	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.bodyC	Quot.sound propext

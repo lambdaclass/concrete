@@ -1062,17 +1062,17 @@ theorem car_back_clause :
     (.cons (ReadRenames.virtualMove ⟨3⟩ (.value ⟨25⟩) rfl) .nil)
   loadsFresh := .nil
   tysEq := rfl
-  blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfM := by with_unfolding_all rfl
   paramsM := rfl
-  blockS := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨4⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfS := by with_unfolding_all rfl
   paramsS := by with_unfolding_all rfl
   bodyS := by with_unfolding_all rfl
   endS := by with_unfolding_all rfl
-  blockC := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨5⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfC := by with_unfolding_all rfl
   paramsC := by with_unfolding_all rfl
   bodyC := ⟨.jumpEdge witnessFn ⟨4⟩ ⟨5⟩, by with_unfolding_all rfl⟩
   endC := by with_unfolding_all rfl
-  blockT := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfT := by with_unfolding_all rfl
   paramsT := by with_unfolding_all rfl
   psLen := by decide
   capFresh := by
@@ -1234,17 +1234,17 @@ theorem car_branch_yes_clause :
   argsRename := .nil
   loadsFresh := .nil
   tysEq := rfl
-  blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨2⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfM := by with_unfolding_all rfl
   paramsM := rfl
-  blockS := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨8⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfS := by with_unfolding_all rfl
   paramsS := by with_unfolding_all rfl
   bodyS := by with_unfolding_all rfl
   endS := by with_unfolding_all rfl
-  blockC := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨9⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfC := by with_unfolding_all rfl
   paramsC := by with_unfolding_all rfl
   bodyC := ⟨.branchYes witnessFn ⟨1⟩ ⟨2⟩, by with_unfolding_all rfl⟩
   endC := by with_unfolding_all rfl
-  blockT := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨2⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
+  blockOfT := by with_unfolding_all rfl
   paramsT := by with_unfolding_all rfl
   psLen := by decide
   capFresh := fun c hc => by simp [edgeCaps, EdgeSlot.allCaps] at hc
