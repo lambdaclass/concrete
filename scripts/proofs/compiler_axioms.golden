@@ -5102,6 +5102,7 @@ Concrete.Memory.SSARenamingSpike.PointRel.rvBlock	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.inst_lowered	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.loads_forced	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.of_next_inst	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgRel.stutter_rank_lt	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.compat	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.defined	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entries	Quot.sound propext
@@ -5975,6 +5976,9 @@ Concrete.Memory.SSARenamingSpike.step_none_of_past	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.step_ret_no_caller	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.storesValue_mat_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.storesValue_mat_transfer	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.stutterRank_lt	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.stutterRank_lt._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.stutterRank_step_lt	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.synthetic_load_cannot_exhaust	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.synthetic_load_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.synthetic_load_progress_fresh	Quot.sound propext
