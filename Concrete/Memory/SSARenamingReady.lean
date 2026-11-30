@@ -520,9 +520,19 @@ theorem virtual_write_source_ready {mem : Memory lang profile}
     · subst ho; exact absurd he this
     · simp [ho]
 
+/-- **A valid whole-root place names the root's type**: `validPlace` checks the root's declared
+type against the place's, and a whole root has no path. -/
+theorem validPlace_whole_rootType {mem : Memory lang profile} {s : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {x : PlaceId} {st : StorageClass}
+    (h : mem.validPlace s (⟨⟨x, []⟩, st⟩ : MemoryPlace language.operands.Ty ty) = true) :
+    mem.rootType s.frame x = some ty := by
+  unfold Memory.validPlace at h
+  simp only [decide_eq_true_eq] at h
+  simpa using h.2
+
 /-- The premises of a virtual `.bind` or `.assign` from any `Memory` step of it (at any choice):
-`virtual_write_source_ready`, and the step is normal and chooses nothing (no placement, no
-answer). -/
+`virtual_write_source_ready`, the step is normal and chooses nothing (no placement, no
+answer), and the destination root has the read's type (the write's `validPlace`). -/
 theorem bindAssign_source_ready {mem : Memory lang profile} {q p : MemoryRegisters language profile}
     {c : StepChoice language} {ex : Bool} {ty : language.operands.Ty} {x : PlaceId}
     {src : MemoryRead language.operands.Ty lang.literal ty}
@@ -534,19 +544,32 @@ theorem bindAssign_source_ready {mem : Memory lang profile} {q p : MemoryRegiste
     ex = false ∧ c = ⟨[], none⟩ ∧ SourceReadDefined mem q src ∧ x ∈ q.live ∧
       (∀ v a, mem.readValue q src = some (v, a) → x ∈ a.initialized →
         language.operands.isCopy ty = true ∧
-        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) := by
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
+      mem.rootType q.frame x = some ty := by
   obtain ⟨pls, ans⟩ := c
+  have done : ∀ {val : language.operands.Val} {afterRead stored : MemoryRegisters language profile},
+      mem.readValue q src = some (val, afterRead) →
+      mem.Writes afterRead (⟨⟨x, []⟩, .virtual⟩ : MemoryPlace _ ty) val stored →
+      SourceReadDefined mem q src ∧ x ∈ q.live ∧
+        (∀ v a, mem.readValue q src = some (v, a) → x ∈ a.initialized →
+          language.operands.isCopy ty = true ∧
+          ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
+        mem.rootType q.frame x = some ty := fun hRead hWr => by
+    obtain ⟨h1, h2, h3⟩ := virtual_write_source_ready hWF hW hXCls hRead hWr
+    refine ⟨h1, h2, h3, ?_⟩
+    rw [← (readValue_frame_effects_inst hRead).1]
+    exact validPlace_whole_rootType hWr.1.1
   rcases hInst with rfl | rfl
   · obtain ⟨hAns, val, afterRead, stored, hRead, hDest, -⟩ := h
     cases ex
     · obtain ⟨hPl, hWr⟩ := hDest
       cases hPl; cases hAns
-      exact ⟨rfl, rfl, virtual_write_source_ready hWF hW hXCls hRead hWr⟩
+      exact ⟨rfl, rfl, done hRead hWr⟩
     · exact hDest.elim
   · cases ex
     · obtain ⟨hPl, hAns, val, afterRead, stored, hRead, hWr, -⟩ := h
       cases hPl; cases hAns
-      exact ⟨rfl, rfl, virtual_write_source_ready hWF hW hXCls hRead hWr⟩
+      exact ⟨rfl, rfl, done hRead hWr⟩
     · exact h.elim
 
 end Ready

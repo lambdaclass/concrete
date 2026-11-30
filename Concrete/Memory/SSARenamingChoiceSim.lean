@@ -408,11 +408,8 @@ theorem op_target_step_safe {mem : Memory lang profile}
   obtain ⟨hReady, hXLive, hPerm⟩ :=
     op_source_ready hPresOwn hWF hArgsRen.readsWhole hMatAddrs hXCls hI
   -- the destination's type: the source writes the whole root `x` at `ty` (`validPlace`)
-  have hXTy : mem.rootType q.frame x = some ty := by
-    have hV := (op_source_dest_ready hArgsRen.readsWhole hI).2.2
-    unfold Memory.validPlace at hV
-    simp only [decide_eq_true_eq] at hV
-    simpa using hV.2
+  have hXTy : mem.rootType q.frame x = some ty :=
+    validPlace_whole_rootType (op_source_dest_ready hArgsRen.readsWhole hI).2.2
   obtain ⟨q₁, hM, hRel, hEff⟩ := op_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hReady hMatAddrs hXCls hXTy hXLive hPerm hRegVirt hNonInt hLoadsExec c hOpStep
   have hN : q₁.resourceExhausted = false := by
@@ -455,7 +452,6 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
     (hPP : mem.PromotionPlacesWF language) {tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ tail))
     (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
-    (hXTy : mem.rootType q.frame x = some ty)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded) :
     ∃ q₁, mem.StepWith ⟨[], none⟩ q q₁ ∧
@@ -474,7 +470,7 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
       (hReadRen.matLoads_bindAssign hInst)
   have hXCls : mem.classAt q.frame x = some .virtual := by
     rcases hInst with h | h <;> rw [h] at hCls <;> exact hCls _ List.mem_cons_self
-  obtain ⟨-, -, hDef, hXLive, hPerm⟩ :=
+  obtain ⟨-, -, hDef, hXLive, hPerm, hXTy⟩ :=
     bindAssign_source_ready hInst hWF hReadRen.whole hXCls hI
   obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=
     synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hCompat (fun _ h => nomatch h) hR0 hWF hWF'
