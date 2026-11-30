@@ -839,6 +839,11 @@ theorem memParam_types : ∀ (slots : List (EdgeSlot Ty Val)),
 
 end EdgeSlot
 
+/-- A virtual slot's root `x` differs from the root of every slot in `rest`: the one statement of
+virtual-slot distinctness, used by `SlotsOK` (at a state) and `EdgeSlot.VirtDistinct` (on the list). -/
+abbrev EdgeSlot.VirtFresh {Ty Val : Type} (x : PlaceId) (rest : List (EdgeSlot Ty Val)) : Prop :=
+  ∀ s ∈ rest, s.root ≠ x
+
 /-- Static and write-permission side conditions of the slots, on the state at the write.
 A virtual slot's root differs from every later slot's root; materialized slots may share a root
 (the sealed `VirtualParamDestinations`: materialized destinations are written in order and may
@@ -851,7 +856,7 @@ def SlotsOK (mem : Memory lang profile) (q : MemoryRegisters language profile) :
       mem.rootType q.frame x = some ty ∧
       (x ∈ q.initialized → language.operands.isCopy ty = true ∧
         ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
-      (∀ s ∈ rest, s.root ≠ x) ∧ SlotsOK mem q rest
+      EdgeSlot.VirtFresh x rest ∧ SlotsOK mem q rest
 
 theorem SlotsOK.virt_mem {mem : Memory lang profile} {q : MemoryRegisters language profile} :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
@@ -907,12 +912,13 @@ theorem SlotsOK.mono {mem : Memory lang profile} {q n : MemoryRegisters language
     ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x (hNot _ _ _ _ List.mem_cons_self) hx), h4,
       SlotsOK.mono hF hI (fun ty x c v hs => hNot ty x c v (List.mem_cons_of_mem _ hs)) h5⟩
 
-/-- **Virtual distinctness** (static): each virtual slot's root differs from every later slot's
-root. Materialized slots may repeat a root. -/
+/-- **Virtual distinctness** of a slot list: each virtual slot is `VirtFresh` against the later
+slots (the clause `SlotsOK` carries, read off by `SlotsOK.virtDistinct`). Materialized slots may
+repeat a root. -/
 def EdgeSlot.VirtDistinct {Ty Val : Type} : List (EdgeSlot Ty Val) → Prop
   | [] => True
   | .mat .. :: rest => EdgeSlot.VirtDistinct rest
-  | .virt _ x _ _ :: rest => (∀ s ∈ rest, s.root ≠ x) ∧ EdgeSlot.VirtDistinct rest
+  | .virt _ x _ _ :: rest => EdgeSlot.VirtFresh x rest ∧ EdgeSlot.VirtDistinct rest
 
 theorem SlotsOK.virtDistinct {mem : Memory lang profile} {q : MemoryRegisters language profile} :
     ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},

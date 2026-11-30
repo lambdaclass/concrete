@@ -56,7 +56,8 @@ theorem erase_mem_iff_nodup {α : Type} [BEq α] [LawfulBEq α] {xs : List α}
       exact ⟨fun h => h.elim (fun h => ⟨.inl h, h ▸ hne⟩) (fun ⟨hm, hn⟩ => ⟨.inr hm, hn⟩),
         fun ⟨h1, h2⟩ => h1.elim .inl (fun hm => .inr ⟨hm, h2⟩)⟩
 
-theorem alist_erase_mem_iff_local {α β : Type} [DecidableEq α] (xs : AList α β) (k : α)
+/-- Membership in an erased association list. -/
+theorem alist_erase_mem_iff {α β : Type} [DecidableEq α] (xs : AList α β) (k : α)
     (e : α × β) : e ∈ AList.erase xs k ↔ e ∈ xs ∧ e.1 ≠ k := by
   induction xs with
   | nil => simp [AList.erase]
@@ -277,7 +278,7 @@ theorem FrameCore.erase {Value : Type} {f f' : MemoryFrame Value} {place : Place
   intro p r hm
   rw [hM] at hm
   rw [hL]
-  obtain ⟨hm0, hne⟩ := (Concrete.Memory.alist_erase_mem_iff_local f.materialized place (p, r)).mp hm
+  obtain ⟨hm0, hne⟩ := (Concrete.Memory.alist_erase_mem_iff f.materialized place (p, r)).mp hm
   exact (Concrete.Memory.erase_mem_iff_nodup h.liveNodup place p).mpr ⟨h.matSubLive p r hm0, hne⟩
 
 theorem StateCore.ends {memory : Memory lang profile} {s s' : MemoryRegisters language profile}
@@ -309,7 +310,7 @@ theorem endLocals_clears_materialized {memory : Memory lang profile}
     have hmatEq : mid.materialized = AList.erase s.materialized place := by
       rcases hstep.2 with ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
     rw [hmatEq] at hm
-    obtain ⟨hm0, hne⟩ := (Concrete.Memory.alist_erase_mem_iff_local s.materialized place (p, r)).mp hm
+    obtain ⟨hm0, hne⟩ := (Concrete.Memory.alist_erase_mem_iff s.materialized place (p, r)).mp hm
     rcases List.mem_cons.mp (hsub p r hm0) with rfl | hrest
     · exact (hne rfl).elim
     · exact hrest

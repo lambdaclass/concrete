@@ -1467,7 +1467,7 @@ theorem ResidentHandles.jump_arrive {memory : Interfaces.Memory lang profile}
     {q read : MemoryRegisters language profile} {dst edge vs}
     (h : ResidentHandles memory q) (jump : memory.JumpAt (language := language) q read dst edge vs) :
     ResidentHandles memory { read with block := edge.target, instruction := 0 } :=
-  residentHandles_of_same_layout (residentHandles_of_readOperands h jump.args) 
+  residentHandles_of_same_layout (residentHandles_of_readOperands h jump.args)
 
 theorem ResidentHandles.branch_arrive {memory : Interfaces.Memory lang profile}
     {q read : MemoryRegisters language profile} {dst test yes no flag vs}
@@ -1476,7 +1476,7 @@ theorem ResidentHandles.branch_arrive {memory : Interfaces.Memory lang profile}
     ResidentHandles memory (Interfaces.Memory.BranchAt.arrive read yes no flag) := by
   obtain ⟨_, _, hrt, _, hargs⟩ := branch.cond
   exact residentHandles_of_same_layout
-    (residentHandles_of_readOperands (residentHandles_of_readValue h hrt) hargs) 
+    (residentHandles_of_readOperands (residentHandles_of_readValue h hrt) hargs)
 
 theorem ResidentHandles.call_arrive {memory : Interfaces.Memory lang profile}
     {q read : MemoryRegisters language profile} {callee dst args checks calleeEntry vs}

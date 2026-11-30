@@ -242,7 +242,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
   obtain ⟨rfl, rfl⟩ := List.cons.inj (hCq'.symm.trans hCq'')
   obtain ⟨rfl, rfl⟩ := Memory.readOperands_det hRead' hRead''
   cases hEL'.det ((Memory.StateWF.matSized hWF').readOperands hRead') hEL''
-  -- the requests agree, and both checkpoints come from the source's
+  -- the requests agree
   obtain ⟨mBlkS, -, -, -, -, hBlkS, -, hOD⟩ := hC.site
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   have hCompatC : FrameCompat mem rv (retState c rest e).frame (P.baseOf c.caller.frame) :=

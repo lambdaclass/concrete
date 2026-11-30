@@ -174,8 +174,6 @@ theorem StepRequest.det {memory : Memory lang profile} {answer} {s : MemoryRegis
     rw [hop] at h₁ h₂
     exact ControlRequest.det hM h₁.2 h₂.2
 
-/-! ## Primitive requests and swaps at a checkpoint -/
-
 /-! ## Normal sub-steps keep the running flag -/
 
 theorem Writes.flag {memory : Memory lang profile} {ty : language.operands.Ty}

@@ -352,7 +352,7 @@ theorem virtualParamDestinations_of_blockAt {mem : Memory lang profile}
   unfold Memory.graphAt at hg
   obtain ⟨⟨locals, g'⟩, hl, he⟩ := Option.map_eq_some_iff.mp hg
   cases he
-  exact hVP _ (alist_lookup_mem hl) blk hb
+  exact hVP _ (AList.lookup_mem hl) blk hb
 
 /-! ## Static wholeness of renamed reads -/
 

@@ -5256,7 +5256,6 @@ Concrete.Memory.SSARenamingSpike.alist_erase_eq_self	propext
 Concrete.Memory.SSARenamingSpike.alist_lookup_cons_eq	propext
 Concrete.Memory.SSARenamingSpike.alist_lookup_cons_ne	propext
 Concrete.Memory.SSARenamingSpike.alist_lookup_erase_ne	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.alist_lookup_mem	
 Concrete.Memory.SSARenamingSpike.alist_mem_erase_of_mem	propext
 Concrete.Memory.SSARenamingSpike.applyOperation_callers_false	propext
 Concrete.Memory.SSARenamingSpike.applyOperation_evStep	Quot.sound propext
@@ -5898,8 +5897,8 @@ Concrete.Memory.Validate.specializeMIR_definitelyBound	Quot.sound propext
 Concrete.Memory.Validate.splitBlock.eq_1	
 Concrete.Memory.Validate.splitGraphForRoot.eq_1	propext
 Concrete.Memory.Validate.toLogicalGraph.eq_1	propext
-Concrete.Memory.alist_erase_mem_iff_local	propext
-Concrete.Memory.alist_erase_mem_iff_local._simp_1_8	propext
+Concrete.Memory.alist_erase_mem_iff	propext
+Concrete.Memory.alist_erase_mem_iff._simp_1_8	propext
 Concrete.Memory.alist_erase_sublist	
 Concrete.Memory.begin_decreases	Quot.sound propext
 Concrete.Memory.begin_decreases._proof_1_1	Quot.sound propext
@@ -10594,8 +10593,6 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.TargetStateWF.provsNod
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.advanceMatchingPoint.eq_def	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.advanceMatchingPoint.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.advanceMatchingPoint.match_1.eq_2	
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_erase_mem_iff	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_erase_mem_iff._simp_1_1	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_erase_nodup	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_erase_of_not_mem	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_lookup_eq_of_mem_nodup	Quot.sound propext

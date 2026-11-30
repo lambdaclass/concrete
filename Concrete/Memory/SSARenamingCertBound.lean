@@ -742,22 +742,13 @@ theorem prefixEvents_zero (b : MemoryBlock lang) :
     prefixEvents b 0 = b.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) := by
   simp only [prefixEvents, List.take_zero, List.flatMap_nil, List.append_nil]
 
-theorem alist_lookup_mem {κ α : Type} [DecidableEq κ] :
-    ∀ {l : AList κ α} {k : κ} {v : α}, AList.lookup l k = some v → (k, v) ∈ l
-  | [], _, _, h => nomatch h
-  | (k', a) :: l, k, v, h => by
-    unfold AList.lookup at h
-    split at h
-    · rename_i he; subst he; cases h; exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (alist_lookup_mem h)
-
 theorem graph_definitelyBound {mem : Memory lang profile} (hDB : mem.DefinitelyBound) {fn : FnId}
     {g : MemoryGraph lang} (hg : mem.graphAt fn = some g) :
     g.DefinitelyBound language.operands.isCopy := by
   unfold Memory.graphAt at hg
   obtain ⟨⟨locals, g'⟩, hl, he⟩ := Option.map_eq_some_iff.mp hg
   cases he
-  exact hDB _ (alist_lookup_mem hl)
+  exact hDB _ (AList.lookup_mem hl)
 
 theorem certIncoming_eq {mem : Memory lang profile} {fn : FnId} {g : MemoryGraph lang}
     (hg : mem.graphAt fn = some g) (b : BlockId) :

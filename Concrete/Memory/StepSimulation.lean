@@ -708,31 +708,6 @@ private theorem alist_lookup_erase_ne {α β : Type} [DecidableEq α] (xs : ALis
       · rfl
       · exact ih
 
-private theorem alist_erase_mem_iff {α β : Type} [DecidableEq α] (xs : AList α β) (k : α)
-    (e : α × β) : e ∈ AList.erase xs k ↔ e ∈ xs ∧ e.1 ≠ k := by
-  induction xs with
-  | nil => simp [AList.erase]
-  | cons x rest ih =>
-    simp only [AList.erase]
-    split
-    · rename_i hx
-      rw [ih]
-      constructor
-      · rintro ⟨hm, hne⟩; exact ⟨.tail _ hm, hne⟩
-      · rintro ⟨hm, hne⟩
-        rcases List.mem_cons.mp hm with rfl | hm
-        · exact (hne hx).elim
-        · exact ⟨hm, hne⟩
-    · rename_i hx
-      simp only [List.mem_cons, ih]
-      constructor
-      · rintro (rfl | ⟨hm, hne⟩)
-        · exact ⟨.inl rfl, hx⟩
-        · exact ⟨.inr hm, hne⟩
-      · rintro ⟨rfl | hm, hne⟩
-        · exact .inl rfl
-        · exact .inr ⟨hm, hne⟩
-
 private theorem alist_erase_nodup {α β : Type} [DecidableEq α] {xs : AList α β}
     (hnd : (List.map Prod.fst xs).Nodup) (k : α) :
     (List.map Prod.fst (AList.erase xs k)).Nodup := by

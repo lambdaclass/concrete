@@ -114,10 +114,10 @@ theorem Ends.det {memory : Memory lang profile} {s n1 n2 : MemoryRegisters langu
   · first | rfl | (rw [hv1] at hm2; cases hm2)
   · first | rfl | (rw [hv2] at hm1; cases hm1)
   · rfl
-  · obtain ⟨l, hl, hpos⟩ := hM _ (alist_lookup_mem hr2)
+  · obtain ⟨l, hl, hpos⟩ := hM _ (AList.lookup_mem hr2)
     rw [hl1] at hl; cases hl; omega
   · first | rfl | (rw [hv2] at hm1; cases hm1)
-  · obtain ⟨l, hl, hpos⟩ := hM _ (alist_lookup_mem hr1)
+  · obtain ⟨l, hl, hpos⟩ := hM _ (AList.lookup_mem hr1)
     rw [hl2] at hl; cases hl; omega
   · rw [hr1] at hr2; cases hr2
     rw [hp1] at hp2; cases hp2
