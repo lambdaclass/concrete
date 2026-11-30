@@ -1167,6 +1167,38 @@ theorem return_site_run {mem : Memory lang profile} {rv : SpikeRegView lang prof
   exact ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB q' hRel.frameEq, hEndB, hTysR, hCq',
     hRead', hEL', hC, hRest, hRelC, hWFC, hWFC'⟩
 
+/-- `Memory.step_ctrl` at a choice. -/
+theorem Memory.step_ctrl_at {mem : Memory lang profile} {ch : StepChoice language}
+    {q n : MemoryRegisters language profile}
+    {mBlk : MemoryBlock lang} (hBlk : blockOf mem q.frame q.block = some mBlk)
+    (hPC : q.instruction = mBlk.body.length) (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
+    q.resourceExhausted = false ∧ mem.ControlStepChoice ch q n mBlk.ending false := by
+  unfold Memory.StepWith at hStep
+  cases hQ : q.resourceExhausted
+  · rw [hQ, hNX] at hStep
+    simp only [Bool.false_eq_true, ↓reduceIte] at hStep
+    obtain ⟨blk, hB, hM⟩ := hStep
+    rw [blockAt_eq_blockOf, hBlk] at hB
+    cases Option.some.inj hB
+    rw [hPC, List.getElem?_eq_none (Nat.le_refl _)] at hM
+    exact ⟨rfl, hM.2⟩
+  · rw [hQ] at hStep; simp at hStep
+
+/-- `SpikeRegView.step_ctrl` at a choice. -/
+theorem SpikeRegView.step_ctrl_at {rv : SpikeRegView lang profile} {ch : StepChoice language}
+    {s n : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
+    (hBody : rv.bodyAt s.frame s.block = some body) (hBlk : rv.metaView.blockAt s = some blk)
+    (hLen : s.instruction = body.length) (hEx : s.resourceExhausted = false)
+    (hEx' : n.resourceExhausted = false) (h : rv.metaView.ControlStepChoice ch s n blk.ending false) :
+    rv.StepWith ch s n := by
+  unfold SpikeRegView.StepWith
+  rw [hEx, hEx']
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine ⟨body, blk, hBody, hBlk, ?_⟩
+  rw [hLen, List.getElem?_eq_none (Nat.le_refl _)]
+  exact ⟨rfl, h⟩
+
 /-- **Return progress at the program level.** At the end of a block that returns, related by
 `ProgRel` under the ghost stack `s :: stk`, when `Memory` returns to its caller the register view
 returns too (one `SpikeRegView.Step`), and `ProgRel` holds afterwards under `stk`, at the caller's
@@ -1176,8 +1208,12 @@ Side conditions: `StateWF` of both states at the return (reachable invariants of
 the register view) with the static `VirtualRootsFieldless` of both programs; the return operand is
 ready (`VirtualReadReady`, as for the branch test); the destination meets `DestOK`. The
 register view's virtual roots are typed by `FrameCompat.regVirtTyped`. The `StateWF` of the
-states after the return comes from `Memory.StateWF.step` and `SpikeRegView.stateWF_step`. -/
-theorem return_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+states after the return comes from `Memory.StateWF.step` and `SpikeRegView.stateWF_step`.
+
+Stated at `Memory`'s choice `ch`: the register view's return consumes the same placements
+(matching allocation requests, `WriteParamsWith.placements_eq`, over the equal backing handles
+before and after the destination write). -/
+theorem return_progress_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
     (hPR : ProgRel mem rv P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
@@ -1187,12 +1223,13 @@ theorem return_progress {mem : Memory lang profile} {rv : SpikeRegView lang prof
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
-    (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
-    ∃ n', rv.Steps q' n' ∧ ProgRel mem rv P s.rho2 [] [] stk n n' := by
+    (ch : StepChoice language) (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
+    ∃ n', rv.StepWith ch q' n' ∧ ProgRel mem rv P s.rho2 [] [] stk n n' := by
   have hRel := R.to_checkpoint hPR.1.1
-  obtain ⟨hEx, hCtl⟩ := Memory.step_ctrl hBlk hPC hStep hNX
+  obtain ⟨hEx, hCtl⟩ := Memory.step_ctrl_at hBlk hPC hStep hNX
   rw [hEnd] at hCtl
-  obtain ⟨c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPO⟩ := hCtl
+  obtain ⟨hAns, c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPOW⟩ := hCtl
+  have hPO := Memory.paramOutcome_iff.mpr ⟨_, hPOW⟩
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, hTysR, hCq', hRead', hEL',
     hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
   -- the destination write
@@ -1211,16 +1248,40 @@ theorem return_progress {mem : Memory lang profile} {rv : SpikeRegView lang prof
   have hCtxW := (writeParams_grows hPOw rfl).1
   have hCtxW' := (writeParams_grows hW'' rfl).1
   have hNX' : n'.resourceExhausted = false := hCtxW'.2.2.2.1
-  have hRet : rv.metaView.ControlStep q' n' blkB.ending false := by
+  -- matching allocation requests: the register view's write consumes the same placements
+  obtain ⟨pls, hWW⟩ := Memory.writeParams_iff.mp hW''
+  have hPOW' : mem.WriteParamsWith s.mDst.toList values ch.placements (retState c rest e) n := by
+    rw [← hC.destM]; exact hPOW
+  have hPl : ch.placements = pls :=
+    Memory.WriteParamsWith.placements_eq hPOW' hWW hRelC.materializedEq.symm hRelN.materializedEq.symm
+  subst hPl
+  have hRet : rv.metaView.ControlStepChoice ch q' n' blkB.ending false := by
     rw [hEndB]
-    exact ⟨c', rest', values, aR', e', hCq', hRead', hEL', hTysD, hW''⟩
-  have hStepR : rv.Step q' n' :=
-    rv.step_ctrl hBodyB hBlkB' hPCB (hRel.exhaustedEq.trans hEx) hNX' hRet
+    exact ⟨hAns, c', rest', values, aR', e', hCq', hRead', hEL', hTysD, hWW⟩
+  have hStepR : rv.StepWith ch q' n' :=
+    rv.step_ctrl_at hBodyB hBlkB' hPCB (hRel.exhaustedEq.trans hEx) hNX' hRet
   have hFN : n.frame = c.caller.frame := hCtxW.1
-  refine ⟨n', .single hStepR, ⟨?_, ?_⟩, ?_⟩
+  refine ⟨n', hStepR, ⟨?_, ?_⟩, ?_⟩
   · rw [hFN]; exact R.of_stateRel hRelN
   · exact hC.point.of_eq hCtxW.1 hCtxW.2.1 hCtxW.2.2.1 hCtxW'.1 hCtxW'.2.1 hCtxW'.2.2.1
   · rw [WriteParams.callers hPOw, WriteParams.callers hW'']; exact hRest
+
+/-- `return_progress_at` at some choice (the unindexed steps). -/
+theorem return_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
+    (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
+    (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
+    ∃ n', rv.Steps q' n' ∧ ProgRel mem rv P s.rho2 [] [] stk n n' := by
+  obtain ⟨ch, hc⟩ := Memory.step_iff_stepWith.mp hStep
+  obtain ⟨n', hS, hR⟩ := return_progress_at P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hc hNX
+  exact ⟨n', .single (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩), hR⟩
 
 /-- **Return exhaustion, `Memory` to register view.** At the end of a block that returns, related
 by `ProgRel` under `s :: stk`, when `Memory`'s return exhausts (the destination write is a valid

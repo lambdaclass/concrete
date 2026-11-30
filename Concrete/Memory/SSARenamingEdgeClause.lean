@@ -1,5 +1,5 @@
 import Concrete.Memory.SSARenamingCarriedEdge
-import Concrete.Memory.SSARenamingProgramStep
+import Concrete.Memory.SSARenamingRegViewChoice
 
 /-!
 # The `RenamingOf` edge clause (IR1 spike, unsealed)

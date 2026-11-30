@@ -1,4 +1,4 @@
-import Concrete.Memory.SSARenamingProgramStep
+import Concrete.Memory.SSARenamingRegViewChoice
 
 /-!
 # Choice-indexed steps (IR1 spike, unsealed; rd15 allocation option 1)
@@ -35,110 +35,6 @@ layout alone). `MatSized` is `FrameWF.matNonempty` of `StateWF`.
 -/
 
 
-namespace Concrete.Memory.SSARenamingSpike
-
-open Concrete.Interfaces
-open ConcreteSpec.Core
-open ConcreteSpec.StageInterface
-
-variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-
-/-! ## The register view at a choice -/
-
-/-- `SpikeRegView.opStep` at the choice `c`: `.located` is `InstructionStepChoice` with
-`startDefinitions`, and the synthetic transfer and load use `ParamOutcomeWith`. -/
-def SpikeRegView.opStepChoice (rv : SpikeRegView lang profile) (c : StepChoice language)
-    (state next : MemoryRegisters language profile) (op : MemoryViewOp lang) (exhausting : Bool) : Prop :=
-  match op with
-  | .located _ inst => rv.metaView.InstructionStepChoice c state next false true inst exhausting
-  | .synthetic _ (.transfer dests args) =>
-    let mDests : List (Sigma (MemoryPlace language.operands.Ty)) :=
-      dests.map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩
-    c.answer = none ∧ ∃ values afterRead stored,
-      rv.metaView.readOperands args state = some (values, afterRead) ∧
-      args.map Sigma.fst = dests.map Sigma.fst ∧
-      rv.metaView.ParamOutcomeWith mDests values c.placements afterRead stored exhausting ∧
-      next = stored.advance
-  | .synthetic _ (.load mode dst src) =>
-    c.answer = none ∧ ∃ value afterRead stored,
-      rv.metaView.readValue state (mode.toMemoryRead src) = some (value, afterRead) ∧
-      rv.metaView.ParamOutcomeWith [⟨_, dst⟩] [value] c.placements afterRead stored exhausting ∧
-      next = stored.advance
-
-def SpikeRegView.StepOutcomeChoice (rv : SpikeRegView lang profile) (c : StepChoice language)
-    (s n : MemoryRegisters language profile) (exhausting : Bool) : Prop :=
-  ∃ body blk, rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blk ∧
-    match body[s.instruction]? with
-    | some op => rv.opStepChoice c s n op exhausting
-    | none => s.instruction = body.length ∧ rv.metaView.ControlStepChoice c s n blk.ending exhausting
-
-/-- **`SpikeRegView.Step` at the choice `c`.** -/
-def SpikeRegView.StepWith (rv : SpikeRegView lang profile) (c : StepChoice language)
-    (s n : MemoryRegisters language profile) : Prop :=
-  if s.resourceExhausted then False else if n.resourceExhausted then
-    n = {s with resourceExhausted := true} ∧ ∃ p, rv.StepOutcomeChoice c s p true
-  else rv.StepOutcomeChoice c s n false
-
-theorem SpikeRegView.opStep_iff {rv : SpikeRegView lang profile} {s n : MemoryRegisters language profile}
-    {op : MemoryViewOp lang} {ex : Bool} :
-    rv.opStep s n op ex ↔ ∃ c : StepChoice language, rv.opStepChoice c s n op ex := by
-  match op with
-  | .located _ inst => exact Memory.instructionStepWith_iff
-  | .synthetic _ (.transfer dests args) =>
-    simp only [SpikeRegView.opStep, SpikeRegView.opStepChoice]
-    constructor
-    · rintro ⟨v, a, st, h1, h2, h3, h4⟩
-      obtain ⟨pls, h⟩ := Memory.paramOutcome_iff.mp h3
-      exact ⟨⟨pls, none⟩, rfl, v, a, st, h1, h2, h, h4⟩
-    · rintro ⟨c, -, v, a, st, h1, h2, h3, h4⟩
-      exact ⟨v, a, st, h1, h2, Memory.paramOutcome_iff.mpr ⟨_, h3⟩, h4⟩
-  | .synthetic _ (.load mode dst src) =>
-    simp only [SpikeRegView.opStep, SpikeRegView.opStepChoice]
-    constructor
-    · rintro ⟨v, a, st, h1, h2, h3⟩
-      obtain ⟨pls, h⟩ := Memory.paramOutcome_iff.mp h2
-      exact ⟨⟨pls, none⟩, rfl, v, a, st, h1, h, h3⟩
-    · rintro ⟨c, -, v, a, st, h1, h2, h3⟩
-      exact ⟨v, a, st, h1, Memory.paramOutcome_iff.mpr ⟨_, h2⟩, h3⟩
-
-theorem SpikeRegView.stepOutcome_iff {rv : SpikeRegView lang profile} {s n : MemoryRegisters language profile}
-    {ex : Bool} :
-    rv.StepOutcome s n ex ↔ ∃ c : StepChoice language, rv.StepOutcomeChoice c s n ex := by
-  constructor
-  · rintro ⟨body, b, hbd, hb, h⟩
-    cases hop : body[s.instruction]? with
-    | some op =>
-      rw [hop] at h
-      obtain ⟨c, h⟩ := SpikeRegView.opStep_iff.mp h
-      exact ⟨c, body, b, hbd, hb, by rw [hop]; exact h⟩
-    | none =>
-      rw [hop] at h
-      obtain ⟨c, h'⟩ := Memory.controlStep_iff.mp h.2
-      exact ⟨c, body, b, hbd, hb, by rw [hop]; exact ⟨h.1, h'⟩⟩
-  · rintro ⟨c, body, b, hbd, hb, h⟩
-    refine ⟨body, b, hbd, hb, ?_⟩
-    cases hop : body[s.instruction]? with
-    | some op => rw [hop] at h; exact SpikeRegView.opStep_iff.mpr ⟨c, h⟩
-    | none => rw [hop] at h; exact ⟨h.1, Memory.controlStep_iff.mpr ⟨c, h.2⟩⟩
-
-/-- **Anti-vacuity, register view**: a step is a step at some choice, and conversely. -/
-theorem SpikeRegView.step_iff_stepWith {rv : SpikeRegView lang profile} {s n : MemoryRegisters language profile} :
-    rv.Step s n ↔ ∃ c : StepChoice language, rv.StepWith c s n := by
-  unfold SpikeRegView.Step SpikeRegView.StepWith
-  by_cases h1 : s.resourceExhausted = true
-  · simp [h1]
-  · by_cases h2 : n.resourceExhausted = true
-    · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]
-      constructor
-      · rintro ⟨rfl, p, hp⟩
-        obtain ⟨c, h⟩ := SpikeRegView.stepOutcome_iff.mp hp
-        exact ⟨c, rfl, p, h⟩
-      · rintro ⟨c, rfl, p, hp⟩
-        exact ⟨rfl, p, SpikeRegView.stepOutcome_iff.mpr ⟨c, hp⟩⟩
-    · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]
-      exact SpikeRegView.stepOutcome_iff
-
-end Concrete.Memory.SSARenamingSpike
 
 namespace Concrete.Interfaces.Memory
 
@@ -751,7 +647,7 @@ theorem StateWF.matSized {memory : Memory lang profile} {q : MemoryRegisters lan
 
 end Concrete.Interfaces.Memory
 
-/-! ## Allocation requests: the placements of a parameter write are read off its backing handles -/
+/-! ## Allocation requests (the trace lemmas are in `SSARenamingStepChoice`) -/
 
 namespace Concrete.Interfaces.Memory
 
@@ -760,108 +656,6 @@ open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-
-theorem writeValue_materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
-    {c : Nat} (h : memory.writeValue s p v c = some n) : n.materialized = s.materialized := by
-  unfold Memory.writeValue at h
-  dsimp only at h
-  split at h
-  · cases h
-  cases hA : memory.authorizeWrite s p c with
-  | none => rw [hA] at h; cases h
-  | some owners =>
-    rw [hA] at h
-    simp only [bind, Option.bind] at h
-    split at h
-    · split at h
-      · cases h
-      · cases h; rfl
-    · split at h
-      · split at h
-        · cases h
-        · cases h; rfl
-      · split at h
-        · cases h
-        · cases hb : byteRuns profile.memoryTarget ty v with
-          | none => simp only [hb] at h; cases h
-          | some runs =>
-            simp only [hb] at h
-            split at h
-            · cases h
-            · cases h; rfl
-
-theorem Writes.materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
-    (h : memory.Writes s p v n) : n.materialized = s.materialized :=
-  writeValue_materialized h.2.2.1
-
-/-- A begin backs at most one new handle, at exactly its placement. -/
-theorem BeginsAt.trace {memory : Memory lang profile} {s n : MemoryRegisters language profile}
-    {p : PlaceId} {pl : Option Placement} (h : memory.BeginsAt s p pl n) :
-    ∃ new : List (PlaceId × Hybrid.Range), n.materialized = new ++ s.materialized ∧
-      pl.toList = (new.map placementOf).reverse := by
-  rcases h with ⟨_, ⟨_, rfl, rfl⟩ | ⟨_, l, _, ⟨_, rfl, rfl⟩ | ⟨_, sp, b, k, y, rfl, _, rfl⟩⟩⟩
-  · exact ⟨[], rfl, rfl⟩
-  · exact ⟨[], rfl, rfl⟩
-  · exact ⟨[_], rfl, rfl⟩
-
-/-- **The allocation trace of a parameter write**: the consumed placements are exactly the
-placements of the new backing handles, in reservation order. -/
-theorem WriteParamsWith.trace {memory : Memory lang profile}
-    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
-    {pls : List Placement} {s n : MemoryRegisters language profile}
-    (h : memory.WriteParamsWith ps vs pls s n) :
-    ∃ new : List (PlaceId × Hybrid.Range), n.materialized = new ++ s.materialized ∧
-      pls = (new.map placementOf).reverse := by
-  induction h with
-  | nil => exact ⟨[], rfl, rfl⟩
-  | @cons _ _ _ _ _ pl _ st started _ _ hs hw _ ih =>
-    obtain ⟨new2, h2, rfl⟩ := ih
-    have hstart : ∃ new1 : List (PlaceId × Hybrid.Range), started.materialized = new1 ++ st.materialized ∧
-        pl.toList = (new1.map placementOf).reverse := by
-      split at hs
-      · obtain ⟨rfl, rfl⟩ := hs; exact ⟨[], rfl, rfl⟩
-      · exact hs.trace
-    obtain ⟨new1, h1, hp⟩ := hstart
-    refine ⟨new2 ++ new1, ?_, ?_⟩
-    · rw [h2, hw.materialized, h1, List.append_assoc]
-    · rw [hp]; simp [List.reverse_append]
-
-/-- **Matching allocation requests.** Two parameter writes that start from the same backing
-handles and end at the same backing handles consumed the same placements. Under `StateRel`
-(equal `materialized` before and after a matched pair of steps) this makes the target's choice
-the source's choice. -/
-theorem WriteParamsWith.placements_eq {memory₁ memory₂ : Memory lang profile}
-    {ps₁ ps₂ : List (Sigma (MemoryPlace language.operands.Ty))} {vs₁ vs₂ : List language.operands.Val}
-    {pls₁ pls₂ : List Placement} {s₁ n₁ s₂ n₂ : MemoryRegisters language profile}
-    (h₁ : memory₁.WriteParamsWith ps₁ vs₁ pls₁ s₁ n₁) (h₂ : memory₂.WriteParamsWith ps₂ vs₂ pls₂ s₂ n₂)
-    (hs : s₁.materialized = s₂.materialized) (hn : n₁.materialized = n₂.materialized) : pls₁ = pls₂ := by
-  obtain ⟨a, ha, rfl⟩ := h₁.trace
-  obtain ⟨b, hb, rfl⟩ := h₂.trace
-  rw [ha, hb, hs] at hn
-  rw [List.append_cancel_right hn]
-
-/-- The sealed parameter write consumes the placements of its allocation trace. -/
-theorem WriteParams.with_trace {memory : Memory lang profile}
-    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
-    {s n : MemoryRegisters language profile} (h : memory.WriteParams ps vs s n false) :
-    ∃ new : List (PlaceId × Hybrid.Range), n.materialized = new ++ s.materialized ∧
-      memory.WriteParamsWith ps vs (new.map placementOf).reverse s n := by
-  obtain ⟨pls, hw⟩ := writeParams_iff.mp h
-  obtain ⟨new, hn, rfl⟩ := hw.trace
-  exact ⟨new, hn, hw⟩
-
-/-- **Choice transfer for a parameter write.** If a parameter write runs at some placements and
-another parameter write (of the matched step) runs at `pls` with the same handles before and
-after, the first one runs at `pls`. -/
-theorem WriteParamsWith.at_matched {memory₁ memory₂ : Memory lang profile}
-    {ps₁ ps₂ : List (Sigma (MemoryPlace language.operands.Ty))} {vs₁ vs₂ : List language.operands.Val}
-    {pls₀ pls : List Placement} {s₁ n₁ s₂ n₂ : MemoryRegisters language profile}
-    (h₁ : memory₁.WriteParamsWith ps₁ vs₁ pls₀ s₁ n₁) (h₂ : memory₂.WriteParamsWith ps₂ vs₂ pls s₂ n₂)
-    (hs : s₁.materialized = s₂.materialized) (hn : n₁.materialized = n₂.materialized) :
-    memory₁.WriteParamsWith ps₁ vs₁ pls s₁ n₁ :=
-  WriteParamsWith.placements_eq h₁ h₂ hs hn ▸ h₁
 
 theorem readOperands_materialized {memory : Memory lang profile} :
     ∀ {xs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
