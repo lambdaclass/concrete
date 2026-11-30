@@ -184,6 +184,29 @@ theorem SpikeRegView.choiceFree_branch {rv : SpikeRegView lang profile} {s : Mem
     show rv.metaView.classAt a.frame _ = _
     rw [readOperands_frame hR, hFa]; exact hV ar flag tgt hFa hTg p hp
 
+/-- **A jump of a formed lowered program is choice-free**: the target's parameters are registers
+(`SpikeSSA.regView_params_virtual`), so `choiceFree_jump`'s side condition is a constructor fact. -/
+theorem SpikeSSA.choiceFree_jump {ssa : SpikeSSA lang profile} (hFm : ssa.Formed)
+    {s : MemoryRegisters language profile} {body : List (MemoryViewOp lang)} {blk tgt : MemoryBlock lang}
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hB : ssa.regView.bodyAt s.frame s.block = some body) (hK : ssa.regView.metaView.blockAt s = some blk)
+    (hPC : s.instruction = body.length) (hEnd : blk.ending = .jump e)
+    (hT : ssa.regView.metaView.blockAt {s with block := e.target} = some tgt) :
+    ssa.regView.ChoiceFree s :=
+  SpikeRegView.choiceFree_jump hB hK hPC hEnd hT fun p hp => (ssa.regView_params_virtual hFm _ _ hT p hp).2
+
+/-- **A branch of a formed lowered program is choice-free** (`choiceFree_branch` with its side
+condition from `SpikeSSA.regView_params_virtual`). -/
+theorem SpikeSSA.choiceFree_branch {ssa : SpikeSSA lang profile} (hFm : ssa.Formed)
+    {s : MemoryRegisters language profile} {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hB : ssa.regView.bodyAt s.frame s.block = some body) (hK : ssa.regView.metaView.blockAt s = some blk)
+    (hPC : s.instruction = body.length) (hEnd : blk.ending = .branch test yes no) :
+    ssa.regView.ChoiceFree s :=
+  SpikeRegView.choiceFree_branch hB hK hPC hEnd fun a _ _ ha hb p hp => by
+    rw [← ha]; exact (ssa.regView_params_virtual hFm _ _ hb p hp).2
+
 /-- The split block of an edge clause has no parameters. -/
 theorem EdgeClause.paramsS_nil {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {fn : FnId} {w : RenamingWitness language.operands.Ty lang.literal} {siteOf : Nat → CFGSite}
@@ -239,8 +262,9 @@ theorem Transfer.callers {memory : Memory lang profile}
   rw [WriteParams.callers hp']; exact (readOperands_callers (s' := a) hr :)
 
 /-- **The edge prefix is deterministic**: its loads are (`ExecSyntheticLoads.det`), and its capture
-jump writes `C`'s parameters, which are registers (`Transfer.unique_of_virtual`). -/
-theorem EdgeRenaming.prefix_det {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+jump writes `C`'s parameters, which are registers of the formed lowered program
+(`SpikeSSA.regView_params_virtual`, `Transfer.unique_of_virtual`). -/
+theorem EdgeRenaming.prefix_det {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
     {T S C : BlockId} {tys : List language.operands.Ty}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
@@ -249,20 +273,15 @@ theorem EdgeRenaming.prefix_det {mem : Memory lang profile} {rv : SpikeRegView l
     {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
     {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
     {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
-    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
-      blkS blkC blkT blkM) (hCompat : FrameCompat mem rv fn base)
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed)
     {qS qC₁ qC₂ : MemoryRegisters language profile} (hF : qS.frame = fn)
-    (h₁ : EdgePrefix rv base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC₁)
-    (h₂ : EdgePrefix rv base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC₂) : qC₁ = qC₂ := by
+    (h₁ : EdgePrefix ssa.regView base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC₁)
+    (h₂ : EdgePrefix ssa.regView base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC₂) : qC₁ = qC₂ := by
   obtain ⟨qL₁, hL₁, hT₁⟩ := h₁
   obtain ⟨qL₂, hL₂, hT₂⟩ := h₂
   cases ExecSyntheticLoads.det h.loadsWF hF hL₁ hL₂
-  have hFL : qL₁.frame = fn := hL₁.frame.trans hF
-  refine Transfer.unique_of_virtual (fun blk hb p hp => ?_) hT₁ hT₂
-  rw [h.blockC qL₁ hFL] at hb; cases hb
-  rw [h.paramsC] at hp
-  obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hp
-  exact ⟨rfl, by rw [hFL]; exact (hCompat.regVirtual c.2.id c.1 (h.capTy c hc)).1⟩
+  exact Transfer.unique_of_virtual (fun blk hb => ssa.regView_params_virtual hFm _ _ hb) hT₁ hT₂
 
 theorem EdgePrefix.resident {rv : SpikeRegView lang profile} {base : Nat}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {C : BlockId}
@@ -466,7 +485,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (C : BlockId)
@@ -477,6 +496,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
           ((qT.resourceExhausted = false ∧ (∃ n'', ssa.regView.Step qT n'') ∧
               ∀ n'', ssa.regView.Step qT n'' → ProgRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
             ExhaustedRel n qT) := by
+  have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
@@ -521,12 +541,11 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hStep₁ : ssa.regView.Step q' qS₁ :=
     ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact hEnter)
   have hCF : ssa.regView.ChoiceFree q' :=
-    SpikeRegView.choiceFree_jump hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
-      (fun p hp => by rw [h.paramsS] at hp; cases hp)
+    SpikeSSA.choiceFree_jump P.formed hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
   have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
   subst eS
   -- the prefix is forced
-  have eC : qC = qC₁ := h.prefix_det hCompat (hFS.trans hF') hPre hPre₁
+  have eC : qC = qC₁ := h.prefix_det P.formed (hFS.trans hF') hPre hPre₁
   subst eC
   have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
@@ -592,7 +611,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (T : BlockId) (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (C : BlockId)
@@ -603,6 +622,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
           ((qT.resourceExhausted = false ∧ (∃ n'', ssa.regView.Step qT n'') ∧
               ∀ n'', ssa.regView.Step qT n'' → ProgRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
             ExhaustedRel n qT) := by
+  have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
@@ -675,16 +695,11 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans ((readValue_evStep (mem := ssa.regView.metaView) hRV).1.2.2.2.1.trans hEx'))
       (by rw [hEndB]; exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact hEnter⟩)
   have hCF : ssa.regView.ChoiceFree q' :=
-    SpikeRegView.choiceFree_branch hBodyB hBlkB' hPCB hEndB (fun a fl tgt ha hb p hp => by
-      have hNil : tgt.params = [] := by
-        cases fl
-        · exact hNo.paramsS_nil a (ha.trans hF') tgt hb
-        · exact hYes.paramsS_nil a (ha.trans hF') tgt hb
-      rw [hNil] at hp; cases hp)
+    SpikeSSA.choiceFree_branch P.formed hBodyB hBlkB' hPCB hEndB
   have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
   subst eS
   -- the prefix is forced
-  have eC : qC = qC₁ := h.prefix_det hCompat (hFS.trans (hFA'.trans hF')) hPre hPre₁
+  have eC : qC = qC₁ := h.prefix_det P.formed (hFS.trans (hFA'.trans hF')) hPre hPre₁
   subst eC
   have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2

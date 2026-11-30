@@ -98,13 +98,13 @@ theorem return_target_step {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') (wf' : ssa.regView.metaView.LayoutsWF)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') (wf : mem.LayoutsWF)
     (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT)
     (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
     ProgRel mem ssa P s.rho2 [] [] stk n qT := by
   obtain ⟨n', hS', hR⟩ := return_progress_at P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hStep hNX
-  rwa [SpikeRegView.StepWith.det wf' hWF'.matSized hT hS']
+  rwa [SpikeRegView.StepWith.det (ssa.regView_layoutsWF P.header.layoutsEq wf) hWF'.matSized hT hS']
 
 /-- A `Memory` step at a choice at the end of a block: a normal or an exhausting block ending. -/
 theorem Memory.StepWith.ctrl {mem : Memory lang profile} {ch : StepChoice language}
@@ -209,13 +209,14 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
     (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT) :
     ∃ n, mem.StepWith ch q n ∧
       ((qT.resourceExhausted = false ∧ ProgRel mem ssa P s.rho2 [] [] stk n qT) ∨ ExhaustedRel n qT) := by
+  have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hRel := R.to_checkpoint hPR.1.1
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
@@ -294,7 +295,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     rcases hN₀ with ⟨rfl, rfl, hN₀x⟩ | ⟨-, hn⟩
     · obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf hWF.core rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReqS fitS
       rw [StepChoice.eq_of_answers hAns₀ hAnsT] at hSw
-      exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf' hDest
+      exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf hDest
         ch hT hSw hNx⟩⟩
     · subst hn; rw [hNTx] at hFlag; cases hFlag
   · -- an exhausted target return: the source exhausts too, at the target's choice

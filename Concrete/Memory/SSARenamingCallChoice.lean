@@ -52,7 +52,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
       loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (wf : mem.LayoutsWF) (wf' : ssa.regView.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
@@ -62,6 +62,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
               s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g ∧
               ProgRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] (s :: stk) n qT) ∨
             ExhaustedRel n qT) := by
+  have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk

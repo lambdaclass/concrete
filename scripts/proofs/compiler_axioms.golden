@@ -5188,6 +5188,8 @@ Concrete.Memory.SSARenamingSpike.SpikeSSA.Formed.of_decide	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.baseOf.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.baseOf_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.bodyAt_of_blocksOf	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeSSA.choiceFree_branch	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeSSA.choiceFree_jump	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.decFormed._proof_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.mk.injEq	Quot.sound propext
