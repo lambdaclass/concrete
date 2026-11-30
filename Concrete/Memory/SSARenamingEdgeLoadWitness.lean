@@ -215,7 +215,7 @@ theorem eR0 : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQ eQ' :=
       simp only [eQ', List.mem_cons, List.not_mem_nil, or_false] at hp
       subst hp
       exact Or.inl ⟨rfl, by decide⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
       simp only [eQ, List.mem_cons, List.not_mem_nil, or_false] at hxInit
       subst hxInit
       cases hx

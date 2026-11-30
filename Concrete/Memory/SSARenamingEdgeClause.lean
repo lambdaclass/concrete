@@ -321,7 +321,11 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   nonInterfering : RootsNonInterfering rhoEnd ((edgeJumps slots0 ps ks0).map (·.x))
     ((edgeJumps slots0 ps ks0).map fun j => j.p.id)
   entryAt : ∀ j ∈ edgeJumps slots0 ps ks0, entry j.x = some ⟨j.ty, .value j.p⟩
-  agree : ∀ z e, z ∉ (edgeJumps slots0 ps ks0).map (·.x) → rho1 z = some e → entry z = some e
+  /-- Outside the re-pointed roots `entry` keeps every linear root `rho1` maps. -/
+  keepLinear : ∀ z e, z ∉ (edgeJumps slots0 ps ks0).map (·.x) → rho1 z = some e →
+    language.operands.isCopy e.1 = false → entry z = some e
+  /-- Outside the re-pointed roots `entry` maps only what `rho1` maps; it may prune Copy roots. -/
+  agree : ∀ z e, z ∉ (edgeJumps slots0 ps ks0).map (·.x) → entry z = some e → rho1 z = some e
 
 /-! ## The clause gives the simulation of the edge -/
 
@@ -429,7 +433,8 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
       (by rw [jumpParams_shape, hJsShape]; exact h.paramsT)
   refine ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, ?_⟩
   refine edge_join slots jsAll hR hAt hOther (fun ty x c v hm => ?_)
-    (fun j hj => h.entryAt j.shape (hMemJ j hj)) (fun z e hz he => h.agree z e (hXs ▸ hz) he)
+    (fun j hj => h.entryAt j.shape (hMemJ j hj)) (fun z e hz he hc => h.keepLinear z e (hXs ▸ hz) he hc)
+    (fun z e hz he => h.agree z e (hXs ▸ hz) he)
   rw [jumpXs_append]; exact List.mem_append_left _ (hSlotsJs ty x c v hm)
 
 /-! ## `RenamingOf` with the edge clause -/
@@ -474,6 +479,44 @@ structure RenamingOf (mem : Memory lang profile) (rv : SpikeRegView lang profile
       AList.lookup sBlocks sBlkId = some (sBody, sBoundary) ∧
       InstsRename fn mBlk.id 0 (w.entryRho mBlk.id) mBlk.body sBody sBoundary rhoEnd ∧
       JumpRenames mem rv base fn w mBlk.id rhoEnd mBlk.ending
+
+/-! ## Pruning a Copy root (gap 5)
+
+`virtAgree` covers the linear roots and the Copy roots `rho` maps. So `rho` may drop an
+initialized Copy root: the lowering then need not keep its value. A linear root cannot be dropped,
+because `linearOwned` names it as the owner of its register. -/
+
+/-- **Dropping a Copy root from `rho` keeps `StateRel`.** -/
+theorem StateRel.prune {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho pending q q') {x : PlaceId} {ty : language.operands.Ty}
+    (hTy : mem.rootType q.frame x = some ty) (hCopy : language.operands.isCopy ty = true) :
+    StateRel mem rv base (updateRho rho x none) pending q q' :=
+  have notX : ∀ {w tw}, mem.rootType q.frame w = some tw → language.operands.isCopy tw = false →
+      w ≠ x := fun hw hl hEq => by
+    subst hEq
+    cases Option.some.inj (hTy.symm.trans hw)
+    rw [hCopy] at hl; cases hl
+  { hRel with
+    virtAgree := fun z zTy hz hzT hzI hTrk => by
+      by_cases hZX : z = x
+      · subst hZX
+        cases Option.some.inj (hTy.symm.trans hzT)
+        exact absurd (by simp [updateRho]) (hTrk hCopy)
+      · have hEq : updateRho rho x none z = rho z := by simp [updateRho, hZX]
+        rw [hEq]
+        exact hRel.virtAgree z zTy hz hzT hzI (hEq ▸ hTrk)
+    pendingDisjointRho := fun e he z sr hz => by
+      by_cases hZX : z = x
+      · simp [updateRho, hZX] at hz
+      · exact hRel.pendingDisjointRho e he z sr (by simpa [updateRho, hZX] using hz)
+    linearOwned := fun w wTy h1 h2 h3 => by
+      rcases hRel.linearOwned w wTy h1 h2 h3 with h | ⟨y, hy, hyT, hyI, hyR⟩
+      · exact Or.inl h
+      · exact Or.inr ⟨y, hy, hyT, hyI, by simp [updateRho, notX hyT h2, hyR]⟩
+    linearRhoUnique := hRel.linearRhoUnique.update_copy hTy hCopy (fun _ _ h _ => h) }
 
 end Clause
 

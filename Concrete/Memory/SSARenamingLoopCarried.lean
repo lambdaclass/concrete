@@ -782,7 +782,7 @@ theorem car_R_b0end : R (language := carLanguage) carMem carRV 10 rhoE [] [] c6 
       simp only [e0, cq, List.map_cons, List.map_nil, List.mem_cons,
         List.not_mem_nil, or_false] at hp
       rcases hp with rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
       simp only [c6, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hxInit
       rcases hxInit with rfl | rfl | rfl
@@ -837,7 +837,7 @@ theorem car_R_entry : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c7
       simp only [e3, cq, EL, BL, List.map_cons, List.map_nil, List.mem_cons,
         List.not_mem_nil, or_false] at hp
       rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
       simp only [c7, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hxInit
       rcases hxInit with rfl | rfl | rfl | rfl
@@ -901,7 +901,7 @@ theorem car_R_back_src : R (language := carLanguage) carMem carRV 10 rho11 [] []
       simp only [r11, cq, EL, BL, RLc, List.map_cons, List.map_nil, List.mem_cons,
         List.not_mem_nil, or_false] at hp
       rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
       simp only [c11, cq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hxInit
       rcases hxInit with rfl | rfl | rfl | rfl | rfl | rfl
@@ -1113,13 +1113,19 @@ theorem car_back_clause :
     simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
       List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj
     rcases hj with rfl | rfl | rfl <;> rfl
-  agree := by
-    intro z e hz h
+  keepLinear := by
+    intro z e hz h hc
+    clear hc
     unfold rho11a updateRho at h
     split at h
     · cases h
     · rcases rho11_cases z e h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
         first | exact absurd (by decide) hz | (rename_i hne; exact absurd rfl hne) | rfl
+  agree := by
+    intro z e hz h
+    unfold rhoB1 at h
+    repeat (split at h; · (rename_i hp; subst hp; first | exact absurd (by decide) hz | (cases h; rfl)))
+    cases h
 
 /-- The `Memory` state after the back edge's argument reads (`move w`). -/
 def c11r : MemoryRegisters carLanguage witnessProfile := cq 2 6 [(6, F), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 0, 7, 2, 5]

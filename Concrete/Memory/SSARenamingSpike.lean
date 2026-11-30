@@ -1058,8 +1058,12 @@ structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
   regLiveValid : ∀ p, p ∈ q'.live →
     (mem.classAt q.frame p = some .materialized ∧ p ∈ q.live) ∨
     (base ≤ p.id ∧ rv.metaView.classAt q'.frame p = some .virtual)
+  /-- Each initialized virtual root `rho` tracks has its value in the lowering. A linear root is
+  always tracked (`linearOwned` also needs it). A Copy root may be pruned: `rho` drops it, and
+  the lowering need not keep its value (gap 5). -/
   virtAgree : ∀ x ty, mem.classAt q.frame x = some .virtual →
     mem.rootType q.frame x = some ty → x ∈ q.initialized →
+    (language.operands.isCopy ty = true → rho x ≠ none) →
     ∃ sr : SSARead language.operands.Ty lang.literal ty,
       rho x = some ⟨ty, sr⟩ ∧
       match sr with
@@ -1872,10 +1876,10 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
                   cf_nodup_not_mem_erase hRel.initNodupMem]
               · simp [cf_mem_erase_of_ne hEq, hRel.matInitAgree r hr]
             regLiveValid := hRel.regLiveValid
-            virtAgree := fun x xTy hx hTy hxInit => by
+            virtAgree := fun x xTy hx hTy hxInit hTrk => by
               have hNe : x ≠ p.root := hPNeVirt x hx
               have hxInit0 : x ∈ q.initialized := (cf_mem_erase_of_ne hNe).mp hxInit
-              obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy hxInit0
+              obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy hxInit0 hTrk
               refine ⟨sr, hRho, ?_⟩
               cases sr with
               | literal lit =>
@@ -2135,8 +2139,8 @@ theorem StateRel.write_pending_register {mem : Memory lang profile}
       · rcases List.mem_cons.mp hp with rfl | hTail
         · exact Or.inr ⟨Nat.le_add_right base dst.id, hRegVirt⟩
         · exact hRel.regLiveValid p hTail
-    virtAgree := fun x xTy hx hTy hxInit => by
-      obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy hxInit
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
+      obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy hxInit hTrk
       refine ⟨sr, hRho, ?_⟩
       cases sr with
       | literal lit => exact hMatch
@@ -2429,7 +2433,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
       exact ⟨q, by simp, hRel, rfl, rfl, rfl, rfl, rfl, fun _ => Iff.rfl⟩
   | virtualCopy x _ hRho =>
     obtain ⟨hXCls, hXTy, hXLive, hXInit, hCopy⟩ := hReady
-    obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit
+    obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit (fun _ h => by rw [hRho] at h; cases h)
     have hSrEq : sRead = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRho.symm.trans hRho'))).2
     subst hSrEq
     have hOwnerAccessX := unaddressed_ownerAccess_shared (memory := mem) (ty := ty)
@@ -2462,7 +2466,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
       simp [hCopy, hOwnerAccessX, hLoadX, hLoad']
   | virtualMove x _ hRho =>
     obtain ⟨hXCls, hXTy, hXLive, hXInit, hLin⟩ := hReady
-    obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit
+    obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit (fun _ h => by rw [hRho] at h; cases h)
     have hSrEq : sRead = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRho.symm.trans hRho'))).2
     subst hSrEq
     have hNoAddrX : AList.lookup q.addressIds x = none := hRel.noVirtAddrMem x hXCls
@@ -2524,10 +2528,10 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             rw [cf_mem_erase_of_ne (hXNotMat p hp)]
             exact hRel.matInitAgree p hp
           regLiveValid := hRel.regLiveValid
-          virtAgree := fun y yTy hy hTy hyInit => by
+          virtAgree := fun y yTy hy hTy hyInit hTrk => by
             have hNe : y ≠ x := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
             have hyInit0 := (cf_mem_erase_of_ne hNe).mp hyInit
-            obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0
+            obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0 (fun hc hn => hTrk hc (by simp [updateRho, hNe, hn]))
             refine ⟨srY, by simp [updateRho, hNe, hRhoY], ?_⟩
             cases srY with
             | literal l => simpa [alist_lookup_erase_ne hNe.symm] using hMatchY
@@ -2647,10 +2651,10 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
               rw [cf_mem_erase_of_ne (hRNotMat p hp), cf_mem_erase_of_ne (hXNotMat p hp)]
               exact hRel.matInitAgree p hp
             regLiveValid := hRel.regLiveValid
-            virtAgree := fun y yTy hy hTy hyInit => by
+            virtAgree := fun y yTy hy hTy hyInit hTrk => by
               have hYNeX : y ≠ x := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
               have hyInit0 := (cf_mem_erase_of_ne hYNeX).mp hyInit
-              obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0
+              obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0 (fun hc hn => hTrk hc (by simp [updateRho, hYNeX, hn]))
               refine ⟨srY, by simp [updateRho, hYNeX, hRhoY], ?_⟩
               cases srY with
               | literal l => simpa [alist_lookup_erase_ne hYNeX.symm] using hMatchY
@@ -2864,8 +2868,8 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
           rw [cf_mem_erase_of_ne (hRNotMat p hp)]
           exact hRel.matInitAgree p hp
         regLiveValid := hRel.regLiveValid
-        virtAgree := fun y yTy hy hTy hyInit => by
-          obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit
+        virtAgree := fun y yTy hy hTy hyInit hTrk => by
+          obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit hTrk
           refine ⟨srY, hRhoY, ?_⟩
           cases srY with
           | literal l => exact hMatchY
@@ -3527,7 +3531,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
       · rcases List.mem_cons.mp hp with rfl | hTail
         · exact Or.inr ⟨Nat.le_add_right base v.id, hRegVirt⟩
         · exact hRel.regLiveValid p hTail
-    virtAgree := fun y yTy hy hTy hyInit => by
+    virtAgree := fun y yTy hy hTy hyInit hTrk => by
       by_cases hYX : y = x
       · subst hYX
         have hTyEq : ty = yTy := Option.some.inj (hXTy.symm.trans hTy)
@@ -3550,7 +3554,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
           · rcases List.mem_cons.mp hyInit with hEq | hTail
             · exact absurd hEq hYX
             · exact hTail
-        obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0
+        obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0 (fun hc hn => hTrk hc (by simp [updateRho, hYX, hn]))
         refine ⟨srY, by simp [updateRho, hYX, hRhoY], ?_⟩
         cases srY with
         | literal lit =>
@@ -3838,7 +3842,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
           · exact hRel.matInitAgree p hp
           · simp only [List.mem_cons, hNeX, false_or, hRel.matInitAgree p hp]
         regLiveValid := hRel.regLiveValid
-        virtAgree := fun z zTy hz hTy hzInit => by
+        virtAgree := fun z zTy hz hTy hzInit hTrk => by
           by_cases hZX : z = x
           · subst hZX
             have hTyEq : ty = zTy := Option.some.inj (hXTy.symm.trans hTy)
@@ -3853,7 +3857,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               · rcases List.mem_cons.mp hzInit with hEq | hTail
                 · exact absurd hEq hZX
                 · exact hTail
-            obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
+            obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0 (fun hc hn => hTrk hc (by simp [updateRho, hZX, hn]))
             refine ⟨srZ, by simp [updateRho, hZX, hRhoZ], ?_⟩
             cases srZ with
             | literal l =>
@@ -3897,7 +3901,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
     | nil =>
       have hRel := R.to_checkpoint hR
       obtain ⟨⟨hYCls, hYTy, hYLive, hYInit, hCopy⟩, val, hValY⟩ := hDef
-      obtain ⟨sr', hRhoY', hMatchY⟩ := hRel.virtAgree y ty hYCls hYTy hYInit
+      obtain ⟨sr', hRhoY', hMatchY⟩ := hRel.virtAgree y ty hYCls hYTy hYInit (fun _ h => by rw [hRhoY] at h; cases h)
       have hSrEq : sSrc = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRhoY.symm.trans hRhoY'))).2
       subst hSrEq
       have hOA := unaddressed_ownerAccess_shared (memory := mem) (ty := ty)
@@ -3950,7 +3954,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
           · exact hRel.matInitAgree p hp
           · simp only [List.mem_cons, hNeX, false_or, hRel.matInitAgree p hp]
         regLiveValid := hRel.regLiveValid
-        virtAgree := fun z zTy hz hTy hzInit => by
+        virtAgree := fun z zTy hz hTy hzInit hTrk => by
           by_cases hZX : z = x
           · subst hZX
             have hTyEq : ty = zTy := Option.some.inj (hXTy.symm.trans hTy)
@@ -3972,7 +3976,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               · rcases List.mem_cons.mp hzInit with hEq | hTail
                 · exact absurd hEq hZX
                 · exact hTail
-            obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
+            obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0 (fun hc hn => hTrk hc (by simp [updateRho, hZX, hn]))
             refine ⟨srZ, by simp [updateRho, hZX, hRhoZ], ?_⟩
             cases srZ with
             | literal l =>
@@ -4015,7 +4019,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
     | nil =>
       have hRel := R.to_checkpoint hR
       obtain ⟨⟨hYCls, hYTy, hYLive, hYInit, hLin⟩, val, hValY⟩ := hDef
-      obtain ⟨sr', hRhoY', hMatchY⟩ := hRel.virtAgree y ty hYCls hYTy hYInit
+      obtain ⟨sr', hRhoY', hMatchY⟩ := hRel.virtAgree y ty hYCls hYTy hYInit (fun _ h => by rw [hRhoY] at h; cases h)
       have hSrEq : sSrc = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRhoY.symm.trans hRhoY'))).2
       subst hSrEq
       have hXNotInit : x ∉ q.initialized := fun hxIn => by
@@ -4095,7 +4099,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
           rw [hStoredInitEq, List.mem_cons, cf_mem_erase_of_ne (hYNotMat p hp)]
           simp only [hXNotMat p hp, false_or, hRel.matInitAgree p hp]
         regLiveValid := hRel.regLiveValid
-        virtAgree := fun z zTy hz hTy hzInit => by
+        virtAgree := fun z zTy hz hTy hzInit hTrk => by
           change z ∈ stored.initialized at hzInit
           rw [hStoredInitEq] at hzInit
           by_cases hZX : z = x
@@ -4116,7 +4120,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
             · exact absurd hEq hZX
             · have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hTail)
               have hzInit0 := (cf_mem_erase_of_ne hZNeY).mp hTail
-              obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
+              obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0 (fun hc hn => hTrk hc (by simp [updateRho, hZX, hZNeY, hn]))
               refine ⟨srZ, by simp [updateRho, hZX, hZNeY, hRhoZ], ?_⟩
               cases srZ with
               | literal l =>
@@ -4272,7 +4276,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                 · exact hRel.matInitAgree p0 hp0
                 · simp only [List.mem_cons, hNeX, false_or, hRel.matInitAgree p0 hp0]
               regLiveValid := hRel.regLiveValid
-              virtAgree := fun z zTy hz hTy hzInit => by
+              virtAgree := fun z zTy hz hTy hzInit hTrk => by
                 by_cases hZX : z = x
                 · subst hZX
                   have hTyEq : eTy = zTy := Option.some.inj (hXTyAfter.symm.trans hTy)
@@ -4287,7 +4291,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                     · rcases List.mem_cons.mp hzInit with hEq | hTail
                       · exact absurd hEq hZX
                       · exact hTail
-                  obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
+                  obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0 (fun hc hn => hTrk hc (by simp [updateRho, hZX, hn]))
                   refine ⟨srZ, by simp [updateRho, hZX, hRhoZ], ?_⟩
                   cases srZ with
                   | literal l =>
@@ -5619,7 +5623,7 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
         · exact Or.inr ⟨by decide, rfl⟩
         · exact Or.inl ⟨rfl, by decide⟩
         · exact Or.inl ⟨rfl, by decide⟩
-      virtAgree := fun x xTy hx hTy hxInit => by
+      virtAgree := fun x xTy hx hTy hxInit hTrk => by
         simp only [q0, List.mem_cons, List.not_mem_nil, or_false] at hxInit
         rcases hxInit with rfl | rfl | rfl
         · have hEq : witnessU8Ty = xTy := Option.some.inj hTy
@@ -5809,7 +5813,7 @@ theorem concrete_zero_linear_move_step :
         cases p with | mk n => match n with | 0 | 3 => cases hp | 1 | 2 => cases hp | n + 4 => cases hp
       regLiveValid := fun p hp => by
         have hEq := List.mem_singleton.mp hp; subst hEq; exact Or.inr ⟨by decide, rfl⟩
-      virtAgree := fun x xTy hx hTy hxInit => by
+      virtAgree := fun x xTy hx hTy hxInit hTrk => by
         have hEq := List.mem_singleton.mp hxInit; subst hEq
         have hEqTy : witnessLinTy = xTy := Option.some.inj hTy; subst hEqTy
         exact ⟨.value vY, rfl, rfl, List.mem_cons_self, List.mem_cons_self, rfl⟩

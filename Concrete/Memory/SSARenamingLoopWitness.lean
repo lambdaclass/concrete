@@ -456,7 +456,7 @@ theorem loop_R11 (ext : Bool) :
       simp only [r11, mq, RL, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hp
       rcases hp with rfl | rfl | rfl | rfl | rfl <;> exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
       simp only [s11, mq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hxInit
       rcases hxInit with rfl | rfl | rfl | rfl | rfl
@@ -824,7 +824,7 @@ theorem loop_ext_edge :
           or_false] at hp
         rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
           exact Or.inr ⟨by decide, by with_unfolding_all rfl⟩
-      virtAgree := fun x xTy hx hTy hxInit => by
+      virtAgree := fun x xTy hx hTy hxInit hTrk => by
         simp only [s12, mq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
           or_false] at hxInit
         rcases hxInit with rfl | rfl | rfl | rfl | rfl

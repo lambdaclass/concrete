@@ -130,25 +130,32 @@ theorem StateRel.pending_perm {mem : Memory lang profile} {rv : SpikeRegView lan
     linearOwned := fun w wTy h1 h2 h3 =>
       (hRel.linearOwned w wTy h1 h2 h3).imp (fun ⟨val, hv⟩ => ⟨val, hP.mem_iff.mp hv⟩) id }
 
-/-- With no pending register, `StateRel` reads `rho` only at initialized typed virtual roots. -/
+/-- With no pending register, `StateRel` reads `rho` only at the initialized typed virtual roots
+it tracks. A new `rho'` may drop a Copy root (prune it), so `rho' z = rho z` is needed only at
+the roots `rho'` tracks. -/
 theorem StateRel.rho_congr {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {rho rho' : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hRel : StateRel mem rv base rho [] q q')
     (hEq : ∀ z ty, mem.classAt q.frame z = some .virtual → mem.rootType q.frame z = some ty →
-      z ∈ q.initialized → rho' z = rho z) :
+      z ∈ q.initialized → (language.operands.isCopy ty = true → rho' z ≠ none) → rho' z = rho z) :
     StateRel mem rv base rho' [] q q' :=
+  have hLin : ∀ ty, language.operands.isCopy ty = false →
+      language.operands.isCopy ty = true → False := fun _ h1 h2 => by rw [h1] at h2; cases h2
   { hRel with
-    virtAgree := fun x ty hx hTy hxI => by
-      rw [hEq x ty hx hTy hxI]; exact hRel.virtAgree x ty hx hTy hxI
+    virtAgree := fun x ty hx hTy hxI hTrk => by
+      have hE := hEq x ty hx hTy hxI hTrk
+      rw [hE]; exact hRel.virtAgree x ty hx hTy hxI (hE ▸ hTrk)
     pendingDisjointRho := fun _ h => nomatch h
     linearOwned := fun w wTy h1 h2 h3 => by
       rcases hRel.linearOwned w wTy h1 h2 h3 with h | ⟨x, hx, hT, hI, hR⟩
       · exact Or.inl h
-      · exact Or.inr ⟨x, hx, hT, hI, by rw [hEq x wTy hx hT hI]; exact hR⟩
+      · exact Or.inr ⟨x, hx, hT, hI, by
+          rw [hEq x wTy hx hT hI (fun hc => (hLin wTy h2 hc).elim)]; exact hR⟩
     linearRhoUnique := fun x z tx tz vx vz hxC hzC hxT hzT hxL hzL hxI hzI hxR hzR hS =>
       hRel.linearRhoUnique x z tx tz vx vz hxC hzC hxT hzT hxL hzL hxI hzI
-        (by rw [← hEq x tx hxC hxT hxI]; exact hxR) (by rw [← hEq z tz hzC hzT hzI]; exact hzR) hS }
+        (by rw [← hEq x tx hxC hxT hxI (fun hc => (hLin tx hxL hc).elim)]; exact hxR)
+        (by rw [← hEq z tz hzC hzT hzI (fun hc => (hLin tz hzL hc).elim)]; exact hzR) hS }
 
 /-- Erasing and then re-pointing the same roots is re-pointing them. -/
 theorem rhoJump_ghostRho (js : List (JumpSlot language.operands.Ty language.operands.Val))
@@ -617,9 +624,10 @@ theorem pfresh_of_static {mem : Memory lang profile} {fn : FnId}
   have h0 := hStatic z _ hzX (hSub z _ hz)
   exact h0 (hid ▸ List.mem_map_of_mem hj)
 
-/-- **Join consistency.** Let `entry` be the target's entry `rho`. If it maps every re-pointed
-root to its header register, and agrees with the post-argument `rho` on every root that `rho`
-maps outside the re-pointed set, then the edge lands in `R` under `entry`. Every incoming edge
+/-- **Join consistency.** Let `entry` be the target's entry `rho`. Suppose it maps every
+re-pointed root to its header register. Outside the re-pointed set, suppose it keeps every linear
+root the post-argument `rho` maps, and maps nothing that `rho` does not map the same way (it may
+prune Copy roots). Then the edge lands in `R` under `entry`. Every incoming edge
 that satisfies this lands under the same `entry`, so the target has one entry `rho`. -/
 theorem edge_join {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {rho1 rho' entry : Rho language.operands.Ty lang.literal}
@@ -633,19 +641,29 @@ theorem edge_join {mem : Memory lang profile} {rv : SpikeRegView lang profile} {
     (hSlots : ∀ ty x (c : SSAValue language.operands.Ty ty) v,
       EdgeSlot.virt ty x c v ∈ slots → x ∈ jumpXs jsAll)
     (hEntryAt : ∀ j ∈ jsAll, entry j.x = some ⟨j.ty, .value j.p⟩)
-    (hAgree : ∀ z e, z ∉ jumpXs jsAll → rho1 z = some e → entry z = some e) :
+    (hKeep : ∀ z e, z ∉ jumpXs jsAll → rho1 z = some e → language.operands.isCopy e.1 = false →
+      entry z = some e)
+    (hAgree : ∀ z e, z ∉ jumpXs jsAll → entry z = some e → rho1 z = some e) :
     R mem rv base entry [] [] n n'' := by
   have hRel := R.to_checkpoint hR
-  refine R.of_checkpoint (hRel.rho_congr fun z ty hzC hzT hzI => ?_)
+  refine R.of_checkpoint (hRel.rho_congr fun z ty hzC hzT hzI hTrk => ?_)
   by_cases hz : z ∈ jumpXs jsAll
   · obtain ⟨j, hj, rfl⟩ := mem_jumpXs_iff.mp hz
     rw [hEntryAt j hj, hAt j hj]
   · have hR1 : rho' z = rho1 z := by
       rw [hOther z hzC hzI hz, rhoAfter_ne rho1 slots z
         (fun ty x c v hm hEq => hz (hEq ▸ hSlots ty x c v hm))]
-    obtain ⟨sr, hsr, -⟩ := hRel.virtAgree z ty hzC hzT hzI
-    rw [hR1] at hsr ⊢
-    rw [hAgree z _ hz hsr, hsr]
+    rw [hR1]
+    cases he : entry z with
+    | some e => rw [hAgree z e hz he]
+    | none =>
+      cases hc : language.operands.isCopy ty with
+      | true => exact absurd he (hTrk hc)
+      | false =>
+        obtain ⟨sr, hsr, -⟩ := hRel.virtAgree z ty hzC hzT hzI (fun h => by rw [hc] at h; cases h)
+        rw [hR1] at hsr
+        rw [hKeep z _ hz hsr hc] at he
+        cases he
 
 end Carried
 

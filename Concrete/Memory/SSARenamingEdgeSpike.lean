@@ -133,10 +133,10 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
       · rcases hRel.regLiveValid r ((hLive' r hEq).mp hr) with ⟨hM, hL⟩ | ⟨hB, hV⟩
         · exact Or.inl ⟨hFrame ▸ hM, (hLive r hEq).mpr hL⟩
         · exact Or.inr ⟨hB, hFrame' ▸ hV⟩
-    virtAgree := fun x xTy hx hTy hxInit => by
+    virtAgree := fun x xTy hx hTy hxInit hTrk => by
       rw [hFrame] at hx hTy
       have hNe := hPNeVirt x hx
-      obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy ((hInit x hNe).mp hxInit)
+      obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x xTy hx hTy ((hInit x hNe).mp hxInit) hTrk
       refine ⟨sr, hRho, ?_⟩
       cases sr with
       | literal lit => rw [hVV]; exact hMatch
@@ -825,7 +825,7 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
       simp only [hXNotMat p hp, false_or]
       exact hRel.matInitAgree p hp
     regLiveValid := hRel.regLiveValid
-    virtAgree := fun z zTy hz hTy hzInit => by
+    virtAgree := fun z zTy hz hTy hzInit hTrk => by
       by_cases hZX : z = x
       · subst hZX
         have hTyEq : ty = zTy := Option.some.inj (hXTy.symm.trans hTy)
@@ -834,7 +834,7 @@ theorem virtual_param_from_pending {mem : Memory lang profile} {rv : SpikeRegVie
         show AList.lookup q'.virtualValues _ = AList.lookup ((z, val) :: AList.erase q.virtualValues z) z
         rw [alist_lookup_cons_eq]; exact hCVal
       · have hzInit0 : z ∈ q.initialized := ((hInitStored z).mp hzInit).resolve_left hZX
-        obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0
+        obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0 (fun hc hn => hTrk hc (by simp [updateRho, hZX, hn]))
         refine ⟨srZ, by simp [updateRho, hZX, hRhoZ], ?_⟩
         cases srZ with
         | literal l =>
@@ -1369,7 +1369,7 @@ theorem readArgs_head_progress {mem : Memory lang profile}
       have hValEq := (readOperands_mat_virtual_eq hInv0 hMatTail hPre x (hFMid ▸ hXCls)).2
       obtain ⟨val0, hVal0⟩ := Option.isSome_iff_exists.mp hDefined
       rw [hVal0] at hValEq
-      obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit
+      obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit (fun _ h => by rw [hRho] at h; cases h)
       have hSrEq : sr = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRho.symm.trans hRho'))).2
       subst hSrEq
       cases sr with
@@ -2692,7 +2692,7 @@ theorem StateRel.repoint_copy {mem : Memory lang profile} {rv : SpikeRegView lan
   simp only [List.map_cons, List.nodup_cons] at hNodupP
   obtain ⟨hPNotRest, hRestNodup⟩ := hNodupP
   refine { hRel with
-    virtAgree := fun y yTy hy hTy hyInit => ?_
+    virtAgree := fun y yTy hy hTy hyInit hTrk => ?_
     pendingAgree := fun e he => hRel.pendingAgree e (List.mem_cons_of_mem _ he)
     pendingNodup := hRestNodup
     pendingDisjointRho := fun e he z sr hZ => ?_
@@ -2702,7 +2702,7 @@ theorem StateRel.repoint_copy {mem : Memory lang profile} {rv : SpikeRegView lan
     · subst hEq
       cases Option.some.inj (hXTy.symm.trans hTy)
       exact ⟨.value p, by simp [updateRho], hPTy, hPLive, hPInit, by rw [hPVal, hXVal]⟩
-    · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree y yTy hy hTy hyInit
+    · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree y yTy hy hTy hyInit (fun hc hn => hTrk hc (by simp [updateRho, hEq, hn]))
       exact ⟨sr, by simp [updateRho, hEq, hRho], hMatch⟩
   · by_cases hEq : z = x
     · subst hEq
@@ -3131,11 +3131,11 @@ theorem StateRel.restrict_live {mem : Memory lang profile} {rv : SpikeRegView la
     (hRel : StateRel mem rv base rho pending q q') :
     StateRel mem rv base (rhoLive mem q.frame q.initialized rho) pending q q' := by
   refine { hRel with
-    virtAgree := fun y yTy hy hTy hyInit => ?_
+    virtAgree := fun y yTy hy hTy hyInit hTrk => ?_
     pendingDisjointRho := fun e he z sr hZ => ?_
     linearOwned := fun w wTy hwTy hwLin hwInit => ?_
     linearRhoUnique := fun x z tx tz vx vz hxC hzC hxT hzT hxL hzL hxI hzI hxR hzR hS => ?_ }
-  · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree y yTy hy hTy hyInit
+  · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree y yTy hy hTy hyInit (fun hc hn => hTrk hc (by rw [rhoLive_eq hy hyInit]; exact hn))
     exact ⟨sr, by rw [rhoLive_eq hy hyInit]; exact hRho, hMatch⟩
   · exact hRel.pendingDisjointRho e he z sr (rhoLive_some hZ).2.2
   · rcases hRel.linearOwned w wTy hwTy hwLin hwInit with h | ⟨z, hZC, hZT, hZI, hZR⟩
@@ -3161,10 +3161,10 @@ theorem StateRel.mem_congr {mem : Memory lang profile} {rv : SpikeRegView lang p
   refine { hRel with
     initNodupMem := hNodup
     matInitAgree := fun p hp => (hRel.matInitAgree p hp).trans (hInit p).symm
-    virtAgree := fun x ty hx hTy hxI => ?_
+    virtAgree := fun x ty hx hTy hxI hTrk => ?_
     linearOwned := fun w wTy hwTy hwLin hwInit => ?_
     linearRhoUnique := hRel.linearRhoUnique.mono (fun y _ hy => (hInit y).mp hy) }
-  · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x ty hx hTy ((hInit x).mp hxI)
+  · obtain ⟨sr, hRho, hMatch⟩ := hRel.virtAgree x ty hx hTy ((hInit x).mp hxI) hTrk
     refine ⟨sr, hRho, ?_⟩
     cases sr with
     | literal lit => show AList.lookup V x = _; rw [hVV]; exact hMatch
@@ -3827,7 +3827,7 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
   | [], _, _, _, q', _, _, _, _, _ => ⟨q', rfl⟩
   | j :: rest, rho, pend, g, q', hC, hRel, hRho, hX, hNd => by
     obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
-    obtain ⟨sr, hRhoX, hMatch⟩ := hRel.virtAgree j.x j.ty hCls hTy hInit
+    obtain ⟨sr, hRhoX, hMatch⟩ := hRel.virtAgree j.x j.ty hCls hTy hInit (fun _ h => by rw [hRho j List.mem_cons_self] at h; cases h)
     rw [hRho j List.mem_cons_self] at hRhoX
     cases Option.some.inj hRhoX
     obtain ⟨hCTy, hCLive, hCInit, hCVal⟩ := hMatch
