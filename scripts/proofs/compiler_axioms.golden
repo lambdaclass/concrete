@@ -5147,6 +5147,8 @@ Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.single	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.trans	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.choiceFree_branch	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.choiceFree_jump	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.entryState.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.entryState_initial_or_stuck	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.hostedResult.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.hostedResult_none_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.mk.inj	Quot.sound propext
@@ -5180,12 +5182,18 @@ Concrete.Memory.SSARenamingSpike.SpikeRegView.step_ctrl	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.step_ctrl_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.step_ctrl_exhausted	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.step_iff_stepWith	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.step_none_of_past	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.step_none_of_past._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.step_none_of_past._proof_1_2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.step_op	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn_1.else_eq	propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn_11.else_eq	propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn_12.else_eq	propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn_6.else_eq	propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation_none_of_past	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation_none_of_past._proof_1_6	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation_none_of_past._proof_1_7	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation_none_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.trapOrigin.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.Formed.defsNodup	Quot.sound propext

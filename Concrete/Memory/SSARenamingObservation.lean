@@ -346,17 +346,18 @@ theorem StateRel.initial {mem : Memory lang profile} {rv : SpikeRegView lang pro
   linearOwned := fun _ _ _ _ h => by rw [hInit] at h; nomatch h
   linearRhoUnique := fun _ _ _ _ _ _ _ _ _ _ _ _ h => by rw [hInit] at h; nomatch h
 
-/-- **The initial states are related (C5).** Every initial register-view state is an initial
+/-- **The initial states are related (C5).** Every initial register-view state
+(`SpikeRegView.Initial`) is an initial
 `Memory` state (the entry functions agree, `entryEq`, and the entry block has no parameters on
 either side, by the entry clause), and `ProgRel` relates it to itself at the entry, under the
 witness's entry `rho`, with an empty ghost stack. This is `CheckpointSimulation.targetInitial`'s
 shape. -/
 theorem initial_progRel {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {q : MemoryRegisters language profile} (h : ssa.regView.metaView.Initial q) :
+    (P : ProgramRenaming mem ssa) {q : MemoryRegisters language profile} (h : ssa.regView.Initial q) :
     ∃ g : MemoryGraph lang, mem.graphAt mem.entry = some g ∧ mem.Initial q ∧
       ProgRel mem ssa P ((P.witnessOf mem.entry).entryRho g.entry) [] [] [] q q := by
   obtain ⟨hF, hC, ⟨gR, hgR, hgRe⟩, ⟨blkR, hBlkR, hParR⟩, hI, hVV, hMat, hLive, hInit, hZero, hBytes, hEff,
-    hOwn, hAddr, hNA, hMoved, hX⟩ := h
+    hOwn, hAddr, hNA, hMoved, hX⟩ := h.1
   rw [P.entryEq] at hF
   obtain ⟨g, hg⟩ : ∃ g, mem.graphAt mem.entry = some g := by
     have hInv := P.inventory mem.entry

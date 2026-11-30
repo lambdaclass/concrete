@@ -195,6 +195,59 @@ def SpikeRegView.hostedResult (rv : SpikeRegView lang profile) (q : MemoryRegist
     Option Concrete.Contracts.Observation :=
   hostedOf rv.metaView.project (rv.terminalObservation q) (rv.trapOrigin q)
 
+/-- No register-view observation from an unexhausted PC past the end of the lowered body (or with
+no body or no metadata block). -/
+theorem SpikeRegView.terminalObservation_none_of_past {rv : SpikeRegView lang profile}
+    {q : MemoryRegisters language profile} (hEx : q.resourceExhausted = false)
+    (h : ∀ body blk, rv.bodyAt q.frame q.block = some body → rv.metaView.blockAt q = some blk →
+      body.length < q.instruction) :
+    rv.terminalObservation q = none := by
+  unfold SpikeRegView.terminalObservation
+  cases hB : rv.bodyAt q.frame q.block with
+  | none => simp [hEx]
+  | some body =>
+    cases hBlk : rv.metaView.blockAt q with
+    | none => simp [hEx]
+    | some blk =>
+      have hl := h body blk hB hBlk
+      have hne : q.instruction ≠ body.length := by omega
+      simp [hEx, List.getElem?_eq_none (by omega : body.length ≤ q.instruction), hne]
+
+/-- **The register view's hosted entry is initial or stuck.** Either `entryState` is a
+`SpikeRegView.Initial` state, or it takes no step and has no hosted result (no entry graph, block or
+lowered body, or an entry block with parameters, whose PC is then past the end of its lowered
+body). This is the bridge `entry_initial_of_safe` draws for `Memory`, read against `bodies`. -/
+theorem SpikeRegView.entryState_initial_or_stuck (rv : SpikeRegView lang profile) :
+    rv.Initial rv.entryState ∨
+      ((∀ n, ¬ rv.Step rv.entryState n) ∧ rv.hostedResult rv.entryState = none) := by
+  have hStuck : (∀ body blk, rv.bodyAt rv.entryState.frame rv.entryState.block = some body →
+      rv.metaView.blockAt rv.entryState = some blk → body.length < rv.entryState.instruction) →
+      (∀ n, ¬ rv.Step rv.entryState n) ∧ rv.hostedResult rv.entryState = none := fun h =>
+    ⟨fun _ => SpikeRegView.step_none_of_past h,
+      by simp [SpikeRegView.hostedResult, hostedOf, SpikeRegView.terminalObservation_none_of_past rfl h]⟩
+  cases hg : rv.metaView.graphAt rv.metaView.entry with
+  | none =>
+    exact .inr (hStuck fun _ _ _ hb => by simp [Memory.blockAt, SpikeRegView.entryState, hg] at hb)
+  | some g =>
+    cases hf : g.blocks.find? (·.id == g.entry) with
+    | none =>
+      exact .inr (hStuck fun _ _ _ hb => by simp [Memory.blockAt, SpikeRegView.entryState, hg, hf] at hb)
+    | some blk =>
+      by_cases hp : blk.params.length = 0
+      · cases hbd : rv.bodyAt rv.metaView.entry g.entry with
+        | none =>
+          exact .inr (hStuck fun _ _ hb _ => by simp [SpikeRegView.entryState, hg, hbd] at hb)
+        | some body =>
+          refine .inl ⟨⟨rfl, rfl, ⟨g, by simp [SpikeRegView.entryState, hg], by simp [SpikeRegView.entryState, hg]⟩,
+            ⟨blk, by simp [Memory.blockAt, SpikeRegView.entryState, hg, hf], List.length_eq_zero_iff.mp hp⟩,
+            by simp [SpikeRegView.entryState, hg, hf, List.length_eq_zero_iff.mp hp],
+            rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+            body, by simp [SpikeRegView.entryState, hg, hbd]⟩
+      · refine .inr (hStuck fun b _ hb _ => ?_)
+        have hp' : blk.params ≠ [] := fun h => hp (by rw [h]; rfl)
+        simp [SpikeRegView.entryState, hg] at hb
+        simp [SpikeRegView.entryState, hg, hf, hp', hb]
+
 /-- **Hosted results agree** when the observations, the trap origins and the projects agree. -/
 theorem hostedResult_agree_of {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {q q' : MemoryRegisters language profile} (hProj : rv.metaView.project = mem.project)

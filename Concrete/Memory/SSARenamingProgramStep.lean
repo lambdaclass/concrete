@@ -92,6 +92,49 @@ theorem SpikeRegView.Steps.trans {rv : SpikeRegView lang profile} {a b c : Memor
 theorem SpikeRegView.Steps.single {rv : SpikeRegView lang profile} {a b : MemoryRegisters language profile}
     (h : rv.Step a b) : rv.Steps a b := .step h (.refl b)
 
+/-! ## The initial state, read against `bodies`
+
+The metadata's blocks carry no body (`SpikeSSA.regView`): instructions are fetched only from
+`bodies`. So the register view's initial states and its hosted entry state are read against the
+lowered body, never against a metadata body length. -/
+
+/-- **The register view's initial states**: the metadata's `Memory.Initial` facts (entry function
+and entry block, no entry parameters, PC 0, an empty state) and the entry block's lowered body is
+present in `bodies`, so the first fetch reads it. -/
+def SpikeRegView.Initial (rv : SpikeRegView lang profile) (q : MemoryRegisters language profile) : Prop :=
+  rv.metaView.Initial q ∧ ∃ body, rv.bodyAt q.frame q.block = some body
+
+/-- **The register view's hosted entry state**: Contracts' `entryStateFor` shape, with the PC of a
+parameterized entry block read from `bodies`: PC 0 when the entry block has no parameters,
+otherwise one past the end of its lowered body, a stuck state
+(`SpikeRegView.entryState_initial_or_stuck`). -/
+def SpikeRegView.entryState (rv : SpikeRegView lang profile) : MemoryRegisters language profile :=
+  let graph := rv.metaView.graphAt rv.metaView.entry
+  let id := (graph.map CFG.entry).getD ⟨0⟩
+  let block := graph.bind (·.blocks.find? (·.id == id))
+  let pc := (block.map fun block =>
+    if block.params.length = 0 then 0
+    else ((rv.bodyAt rv.metaView.entry id).map List.length).getD 0 + 1).getD 0
+  ⟨⟨rv.metaView.entry, id, pc, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
+
+/-- No register-view step from a PC past the end of the lowered body (or with no body or no
+metadata block). -/
+theorem SpikeRegView.step_none_of_past {rv : SpikeRegView lang profile} {q n : MemoryRegisters language profile}
+    (h : ∀ body blk, rv.bodyAt q.frame q.block = some body → rv.metaView.blockAt q = some blk →
+      body.length < q.instruction) : ¬ rv.Step q n := by
+  have hO : ∀ p ex, ¬ rv.StepOutcome q p ex := by
+    rintro p ex ⟨body, blk, hB, hBlk, hM⟩
+    have hl := h body blk hB hBlk
+    rw [List.getElem?_eq_none (by omega)] at hM
+    exact absurd hM.1 (by omega)
+  intro hS
+  unfold SpikeRegView.Step at hS
+  split at hS
+  · exact hS
+  split at hS
+  · exact hO _ _ hS.2.choose_spec
+  · exact hO _ _ hS
+
 theorem SpikeRegView.step_op {rv : SpikeRegView lang profile} {s n : MemoryRegisters language profile}
     {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang} {op : MemoryViewOp lang}
     (hBody : rv.bodyAt s.frame s.block = some body) (hBlk : rv.metaView.blockAt s = some blk)
