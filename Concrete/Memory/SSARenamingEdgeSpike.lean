@@ -1432,7 +1432,7 @@ theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView l
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
     (hW' : rv.metaView.ParamOutcome
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' false) :
@@ -1451,7 +1451,7 @@ theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView l
   have hFT : qT.frame = q.frame := hFM
   have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
-    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+    SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
     writeParams_edge_simulates (q := qT) slots hCompatT hRelT
       (hWF.readOperands hVF hRead).1.congr hOKT hW'
@@ -1478,7 +1478,7 @@ theorem edge_transfer_progress {mem : Memory lang profile} {rv : SpikeRegView la
     (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer edge q n false) :
     ∃ vs q'a n', rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
         some (vs, q'a) ∧
@@ -1502,7 +1502,7 @@ theorem edge_transfer_progress {mem : Memory lang profile} {rv : SpikeRegView la
     (by simpa using hRelA : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
   have hFT : qT.frame = q.frame := hFM
   have hOKT : SlotsOK mem qT slots :=
-    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+    SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   have hWP' : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT n false := by
     have h : mem.WriteParams blk.params vals qT n false := hWP
     rw [hParams, ← hVals, EdgeSlot.allCaps_values] at h
@@ -1584,7 +1584,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
     (hW' : rv.metaView.ParamOutcome
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' true) :
@@ -1602,7 +1602,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
   have hWFT : mem.StateWF qT := (hWF.readOperands hVF hRead).1.congr
   have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
-    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+    SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   obtain ⟨hWEx, ⟨hCk', next', hWV'⟩, hNoFit'⟩ := hW'
   -- Reservations coincide.
   have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
@@ -1664,7 +1664,7 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
     (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer edge q nX true) :
     ∃ vs q'a, rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
         some (vs, q'a) ∧
@@ -1688,7 +1688,7 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
   have hWFT : mem.StateWF qT := (hWF.readOperands hVF hRead).1.congr
   have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
-    SlotsOK.mono_sub hFT (fun r hr => (readOperands_initialized_subset hRead).1 r hr) hOK
+    SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   have hPO' : mem.ParamOutcome (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT nX true := by
     have h : mem.ParamOutcome blk.params vals qT nX true := hPO
     rw [hParams, ← hVals, EdgeSlot.allCaps_values] at h
@@ -4351,7 +4351,7 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
     (hBlockM : mem.blockAt { q with block := T } = some blkM)
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
     -- the register jump to the target parameter registers
     (hJs : ∀ j ∈ js, EdgeSlot.virt j.ty j.x j.c j.v ∈ slots)
@@ -4439,6 +4439,8 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     intro j hj
     obtain ⟨hC, hTy⟩ := SlotsOK.virt_mem slots hOK j.ty j.x j.c j.v (hJs j hj)
     obtain ⟨hL, hI, -⟩ := hVirt j.ty j.x j.c j.v (hJs j hj)
+    have hFQ : qMid.frame = q.frame := readOperands_frame hRead
+    rw [hFQ] at hC hTy
     exact ⟨hFN ▸ hC, hFN ▸ hTy, hL, hI⟩
   have hXVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v :=
     fun j hj => (hVirt j.ty j.x j.c j.v (hJs j hj)).2.2
@@ -4490,7 +4492,7 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
     (hBlockM : mem.blockAt { q with block := T } = some blkM)
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q nX true) :
     ∃ qS' qL' qC' qa vs,
       rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧

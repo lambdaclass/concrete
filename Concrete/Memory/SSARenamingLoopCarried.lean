@@ -1084,6 +1084,7 @@ theorem car_back_clause :
   tysEq := rfl
   blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsM := rfl
+  paramsNodup := by decide
   blockS := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨4⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsS := rfl
   bodyS := by with_unfolding_all rfl
@@ -1278,6 +1279,7 @@ theorem car_branch_yes_clause :
   tysEq := rfl
   blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨2⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsM := rfl
+  paramsNodup := by decide
   blockS := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨8⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsS := rfl
   bodyS := by with_unfolding_all rfl

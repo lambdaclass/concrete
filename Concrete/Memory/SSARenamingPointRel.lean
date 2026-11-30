@@ -336,7 +336,7 @@ theorem jump_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
         (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
         slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem q mArgs →
         mem.readOperands mArgs.memoryReads q = some (vals, qMid) →
-        (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem q slots →
+        (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem qMid slots →
         ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
   obtain ⟨hR0, hPt⟩ := hA
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hSrc hPC
@@ -401,7 +401,7 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
         (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
         slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem afterRead mArgs →
         mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid) →
-        (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem afterRead slots →
+        (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem qMid slots →
         ∃ n'', rv.Steps q' n'' ∧
           ActiveRel mem rv P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
   obtain ⟨hR0, hPt⟩ := hA
@@ -443,7 +443,7 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
           (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
           slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem afterRead mArgs →
           mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid) →
-          (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem afterRead slots →
+          (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem qMid slots →
           ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
     intro T S mReads hClause hArm hArmS
     obtain ⟨C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hMap, hReads, hEdge⟩ :=

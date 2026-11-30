@@ -454,7 +454,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
     (hBlockM : mem.blockAt { q with block := T } = some blkM)
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
     -- the carried roots: bound after the argument reads, read from `cur`, not parameters
     (hKRho : ∀ k ∈ ks, rho1 k.x = some ⟨k.ty, k.cur⟩)
@@ -576,6 +576,8 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     rcases List.mem_append.mp hj with hj | hj
     · obtain ⟨hC, hTy⟩ := SlotsOK.virt_mem slots hOK j.ty j.x j.c j.v (hJs j hj)
       obtain ⟨hL, hI, -⟩ := hVirt j.ty j.x j.c j.v (hJs j hj)
+      have hFQ : qMid.frame = q.frame := readOperands_frame hRead
+      rw [hFQ] at hC hTy
       exact ⟨hFN ▸ hC, hFN ▸ hTy, hL, hI⟩
     · obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj
       obtain ⟨hC, hTy, -⟩ := hKX k hk

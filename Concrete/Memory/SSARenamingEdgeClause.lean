@@ -325,6 +325,9 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   -- the `Memory` target
   blockM : ∀ s : MemoryRegisters language profile, s.frame = fn → mem.blockAt { s with block := T } = some blkM
   paramsM : blkM.params = slots0.map EdgeSlot.memParam
+  /-- The target's parameter roots are distinct (a static fact; `Memory` alone admits a repeated
+  Copy root). -/
+  paramsNodup : (slots0.map EdgeSlot.root).Nodup
   -- the split shape
   blockS : ∀ s : MemoryRegisters language profile, s.frame = fn →
     rv.metaView.blockAt { s with block := S } = some blkS
@@ -421,7 +424,7 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {rv : SpikeRegV
     (hShape : slots.map EdgeSlot.shape = slots0)
     (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
     (hBound : ∀ x t, (∃ g, mem.graphAt q.frame = some g ∧
         (x, t) ∈ (letI := language.typeDecidableEq; g.incomingBindings language.operands.isCopy T)) →
@@ -547,7 +550,7 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {rv : SpikeRegV
     (hShape : slots.map EdgeSlot.shape = slots0)
     (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
     (hBound : ∀ x t, (∃ g, mem.graphAt q.frame = some g ∧
         (x, t) ∈ (letI := language.typeDecidableEq; g.incomingBindings language.operands.isCopy T)) →
@@ -665,7 +668,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     (hShape : slots.map EdgeSlot.shape = slots0)
     (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hOK : SlotsOK mem q slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
     {srcM : MemoryBlock lang} (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
     (hSrc : mem.blockAt q = some srcM) (hEnd : srcM.ending = .jump ⟨T, mArgs.memoryReads⟩)

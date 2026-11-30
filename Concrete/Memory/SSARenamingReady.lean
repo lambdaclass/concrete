@@ -1,0 +1,501 @@
+import Concrete.Memory.SSARenamingHosted
+
+/-!
+# Readiness from the `Memory` step (IR1 spike, unsealed; rd14 C2)
+
+The simulation and progress lemmas take runtime side conditions (`VirtualReadReady`,
+`OperandReady`, `MixedArgsReady`, `OperandsReady`, `SlotsOK`). This file derives them from the
+`Memory` step itself plus `Memory.StateWF`, so that no runtime hypothesis remains beyond the step:
+
+- a successful `readValue` makes its operand ready (`OperandReady.of_readValue`), given only that
+  a `.virtual`-tagged read place is whole (`ReadWhole`, a static fact of the read's own place);
+- a successful `readOperands` makes the whole operand list ready (`OperandsReady.of_readOperands`,
+  `MixedArgsReady.of_readOperands`);
+- a successful non-exhausting parameter write makes its slots `SlotsOK` at the written state
+  (`SlotsOK.of_writeParams`), given the static distinctness of the target's parameter roots.
+  The write permission of an initialized virtual parameter (Copy and mutable) is read off
+  `authorizeWrite` (`virtual_write_mutable`).
+
+`SlotsOK` is stated at the state after the argument reads (`qMid`), not before them: a jump may
+move a root into its own parameter (`jump T(move x)` with `T(x)`), so a linear `x` initialized
+before the reads is not initialized at the write.
+-/
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+section Ready
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- A `.virtual`-tagged place names a whole root (empty path). -/
+def PlaceWhole {ty : language.operands.Ty} (pl : MemoryPlace language.operands.Ty ty) : Prop :=
+  pl.storage = .virtual → pl.logical.path = []
+
+/-- The read's own place is whole when it is `.virtual`-tagged. -/
+def ReadWhole {ty : language.operands.Ty} : MemoryRead language.operands.Ty lang.literal ty → Prop
+  | .literal _ => True
+  | .copy pl => PlaceWhole pl
+  | .move pl => PlaceWhole pl
+
+/-- What a successful load of a place says about its root. -/
+theorem loadValue_some_facts {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {pl : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    (h : mem.loadValue q pl = some v) :
+    mem.classAt q.frame pl.logical.root = some pl.storage ∧
+    ((mem.rootType q.frame pl.logical.root).bind fun rt => pl.logical.path.foldlM language.fieldType rt) =
+      some ty ∧
+    pl.logical.root ∈ q.live ∧ pl.logical.root ∈ q.initialized := by
+  letI := language.typeDecidableEq
+  unfold Memory.loadValue at h
+  cases hI : Memory.initializedAt q pl.logical.root pl.logical.path with
+  | false => rw [hI] at h; simp at h
+  | true =>
+    rw [hI] at h
+    simp only [↓reduceIte] at h
+    unfold Memory.loadBacking at h
+    cases hV : mem.validPlace q pl with
+    | false => rw [hV] at h; simp at h
+    | true =>
+      cases hL : q.live.contains pl.logical.root with
+      | false => rw [hV, hL] at h; simp at h
+      | true =>
+        unfold Memory.validPlace at hV
+        obtain ⟨hC, hT⟩ := of_decide_eq_true hV
+        unfold Memory.initializedAt at hI
+        refine ⟨hC, ?_, List.contains_iff_mem.mp hL, ?_⟩
+        · simpa [bind] using hT
+        · exact List.contains_iff_mem.mp (Bool.and_eq_true_iff.mp hI).1
+
+theorem readValue_some_load {mem : Memory lang profile} {q q1 : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val} (h : mem.readValue q r = some (v, q1)) :
+    match r with
+    | .literal _ => True
+    | .copy pl => mem.loadValue q pl = some v
+    | .move pl => (mem.loadValue q pl).isSome = true := by
+  cases r with
+  | literal => trivial
+  | copy pl => exact ((Memory.copyRead_iff mem q pl v q1).mp h).2.2.1
+  | move pl =>
+    have hSome : (mem.readValue q (.move pl)).isSome = true := by rw [h]; rfl
+    exact ((Memory.moveRead_iff mem q pl).mp hSome).2
+
+/-- **A successful read makes its operand ready.** -/
+theorem OperandReady.of_readValue {mem : Memory lang profile} {q q1 : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val} (hWhole : ReadWhole r) (h : mem.readValue q r = some (v, q1)) :
+    OperandReady mem q r := by
+  have hLoad := readValue_some_load h
+  have virt : ∀ (pl : MemoryPlace language.operands.Ty ty), PlaceWhole pl → pl.storage = .virtual →
+      ∀ w, mem.loadValue q pl = some w →
+      mem.classAt q.frame pl.logical.root = some .virtual ∧
+      mem.rootType q.frame pl.logical.root = some ty ∧
+      pl.logical.root ∈ q.live ∧ pl.logical.root ∈ q.initialized := by
+    intro pl hW hS w hw
+    obtain ⟨hC, hT, hL, hI⟩ := loadValue_some_facts hw
+    rw [hW hS] at hT
+    rw [hS] at hC
+    refine ⟨hC, ?_, hL, hI⟩
+    cases hr : mem.rootType q.frame pl.logical.root with
+    | none => rw [hr] at hT; cases hT
+    | some rt => rw [hr] at hT; simpa using hT
+  cases r with
+  | literal => trivial
+  | copy pl =>
+    simp only [OperandReady]
+    cases hS : pl.storage with
+    | virtual =>
+      obtain ⟨hC, hT, hL, hI⟩ := virt pl hWhole hS v hLoad
+      exact ⟨hC, hT, hL, hI, readValue_copy_isCopy h⟩
+    | materialized =>
+      have := (loadValue_some_facts hLoad).1
+      rwa [hS] at this
+  | move pl =>
+    simp only [OperandReady]
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hLoad
+    cases hS : pl.storage with
+    | virtual =>
+      obtain ⟨hC, hT, hL, hI⟩ := virt pl hWhole hS w hw
+      exact ⟨hC, hT, hL, hI, readValue_move_not_isCopy h⟩
+    | materialized =>
+      have := (loadValue_some_facts hw).1
+      rwa [hS] at this
+
+/-- A literal or a `.virtual`-tagged read. -/
+def ReadIsVirtual {ty : language.operands.Ty} : MemoryRead language.operands.Ty lang.literal ty → Prop
+  | .literal _ => True
+  | .copy pl => pl.storage = .virtual
+  | .move pl => pl.storage = .virtual
+
+/-- `VirtualReadReady` for a virtual or literal read, from the read itself. -/
+theorem VirtualReadReady.of_readValue {mem : Memory lang profile} {q q1 : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val} (hWhole : ReadWhole r)
+    (hVirt : ReadIsVirtual r)
+    (h : mem.readValue q r = some (v, q1)) : VirtualReadReady mem q r := by
+  have hR := OperandReady.of_readValue hWhole h
+  cases r with
+  | literal => trivial
+  | copy pl => simp only [OperandReady] at hR; simp only [ReadIsVirtual] at hVirt; rw [hVirt] at hR; exact hR
+  | move pl => simp only [OperandReady] at hR; simp only [ReadIsVirtual] at hVirt; rw [hVirt] at hR; exact hR
+
+/-- Every read of a list is whole. -/
+def ReadsWhole (reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))) : Prop :=
+  ∀ r ∈ reads, ReadWhole (lang := lang) r.2
+
+/-- **A successful `readOperands` makes the operand list ready.** -/
+theorem OperandsReady.of_readOperands {mem : Memory lang profile} :
+    ∀ {reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {q q1 : MemoryRegisters language profile} {vs : List language.operands.Val},
+      ReadsWhole reads → mem.readOperands reads q = some (vs, q1) → OperandsReady mem q reads
+  | [], _, _, _, _, _ => trivial
+  | ⟨_, r⟩ :: rest, q, _, _, hW, h => by
+    simp only [Memory.readOperands, bind, Option.bind] at h
+    cases hr : mem.readValue q r with
+    | none => rw [hr] at h; cases h
+    | some p =>
+      obtain ⟨v, qa⟩ := p
+      rw [hr] at h
+      cases hrest : mem.readOperands rest qa with
+      | none => simp [hrest] at h
+      | some p2 =>
+        obtain ⟨vs2, qb⟩ := p2
+        refine ⟨OperandReady.of_readValue (hW _ List.mem_cons_self) hr, fun v' q' hr' => ?_⟩
+        rw [hr] at hr'
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hr')
+        exact OperandsReady.of_readOperands (fun x hx => hW x (List.mem_cons_of_mem _ hx)) hrest
+
+/-- **A successful `readOperands` makes mixed arguments ready.** -/
+theorem MixedArgsReady.of_readOperands {mem : Memory lang profile} {tys : List language.operands.Ty}
+    {mA : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {q q1 : MemoryRegisters language profile} {vs : List language.operands.Val}
+    (hW : ReadsWhole mA.memoryReads) (h : mem.readOperands mA.memoryReads q = some (vs, q1)) :
+    MixedArgsReady mem q mA :=
+  OperandsReady.toMixed mA (OperandsReady.of_readOperands hW h)
+
+/-! ## Write permission of a virtual destination -/
+
+/-- The converse of `unaddressed_own_reinitialize_some` at `.owned`: reinitializing the fresh
+slot of an unaddressed owned root needs a mutable root. -/
+theorem unaddressed_own_reinitialize_mutable {memory : Memory lang profile}
+    {state : MemoryRegisters language profile}
+    {root : PlaceId} {ty : language.operands.Ty}
+    (hNoAddr : AList.lookup state.addressIds root = none)
+    (hBound : Own.OwnIdsBounded state.ownership) {owners : Own.State}
+    (h : Own.reinitialize (memory.ownerView state root ty .owned).1
+      (memory.ownerView state root ty .owned).2 = some owners) :
+    ((AList.lookup memory.mutableLocals state.frame).getD []).contains root = true := by
+  have hFresh := ownerView_unaddressed_fresh (memory := memory) (state := state)
+    (root := root) (ty := ty) (status := .owned) hNoAddr hBound
+  have hSlotNone : Own.slot state.ownership ⟨max state.nextAddressId state.ownership.nextPlace⟩ = none := by
+    simpa [Memory.ownerView, hNoAddr] using hFresh.1
+  unfold Own.reinitialize Memory.ownerView at h
+  simp only [hNoAddr, Option.getD, hSlotNone, Option.map] at h
+  simp only [Own.slot, List.find?_cons, beq_self_eq_true, bind, Option.bind] at h
+  cases hM : ((AList.lookup memory.mutableLocals state.frame).getD []).contains root with
+  | true => rfl
+  | false =>
+    exfalso
+    simp at h
+    have hc := List.contains_iff_mem.mpr h.1.1.2
+    simp only [Option.getD] at hM
+    rw [hM] at hc; cases hc
+
+/-- **An initialized virtual destination that `Memory` writes is mutable.** -/
+theorem virtual_write_mutable {mem : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {x : PlaceId} {v : language.operands.Val} {c : Nat}
+    (hWF : mem.StateWF s) (hCls : mem.classAt s.frame x = some .virtual) (hInit : x ∈ s.initialized)
+    (h : mem.writeValue s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ v c = some n) :
+    ((AList.lookup mem.mutableLocals s.frame).getD []).contains x = true := by
+  have hNoAddr : AList.lookup s.addressIds x = none := hWF.current.noVirtAddr x hCls
+  have hNoMoved : ∀ path, (x, path) ∉ s.movedFields := fun path => hWF.current.noVirtMoved x path hCls
+  have hDiscFalse : ∀ allowCopy, mem.discardRemainder s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ allowCopy c = false := by
+    intro allowCopy
+    unfold Memory.discardRemainder
+    have hEmpty : (s.movedFields.filterMap fun (owner, moved) =>
+        if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none) = [] := by
+      apply List.filterMap_eq_nil_iff.mpr
+      intro e he
+      obtain ⟨o, mp⟩ := e
+      by_cases ho : o = x
+      · subst ho; exact absurd he (hNoMoved mp)
+      · simp [ho]
+    change (!((s.movedFields.filterMap fun (owner, moved) =>
+        if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none).isEmpty) && _) = false
+    rw [hEmpty]; rfl
+  have hAnyFalse : (s.movedFields.any fun (owner, moved) => owner == x && moved.isPrefixOf []) = false := by
+    apply List.any_eq_false.mpr
+    intro e he
+    obtain ⟨o, mp⟩ := e
+    by_cases ho : o = x
+    · subst ho; exact absurd he (hNoMoved mp)
+    · simp [ho]
+  unfold Memory.writeValue at h
+  dsimp only at h
+  by_cases hG : (!s.live.contains x || !mem.mayInitialize s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ c) = true
+  · simp only [hG, ↓reduceIte] at h; cases h
+  simp only [Bool.eq_false_iff.mpr hG, Bool.false_eq_true, ↓reduceIte] at h
+  cases hA : mem.authorizeWrite s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ c with
+  | none => rw [hA] at h; cases h
+  | some owners =>
+    unfold Memory.authorizeWrite Memory.writeOwnerView at hA
+    rw [hDiscFalse true, hDiscFalse false] at hA
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at hA
+    rw [hAnyFalse, Bool.or_false, List.contains_iff_mem.mpr hInit] at hA
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hA
+    exact unaddressed_own_reinitialize_mutable hNoAddr hWF.ownBounded hA
+
+/-! ## `SlotsOK` from the parameter writes -/
+
+/-- The head write of a non-exhausting parameter write, with its frame and growth facts. -/
+theorem writeParams_head {mem : Memory lang profile} {c : Nat} {ty : language.operands.Ty}
+    {place : MemoryPlace language.operands.Ty ty} {ps : List (Sigma (MemoryPlace language.operands.Ty))}
+    {v : language.operands.Val} {vs : List language.operands.Val} {q n : MemoryRegisters language profile}
+    (h : mem.WriteParams (⟨ty, place⟩ :: ps) (v :: vs) q n false c) (hWF : mem.StateWF q) :
+    ∃ started stored, started.frame = q.frame ∧ stored.frame = q.frame ∧
+      (∀ r, r ∈ q.initialized → r ∈ started.initialized) ∧
+      (∀ r, r ∈ q.initialized → r ∈ stored.initialized) ∧
+      mem.StateWF started ∧ mem.Writes started place v stored c ∧ mem.StateWF stored ∧
+      mem.WriteParams ps vs stored n false c := by
+  obtain ⟨started, stored, hStart, hW, hRest⟩ := WriteParams.cons_inv h
+  have hS : Ctx q started ∧ Grows q.toMemoryFrame started.toMemoryFrame := by
+    split at hStart
+    · subst hStart; exact ⟨Ctx.refl _, GrowsBut.refl _ _⟩
+    · exact begins_grows hStart
+  have hWFs : mem.StateWF started := hWF.start hStart
+  obtain ⟨⟨hC1, -⟩, hG1, -⟩ := writes_evStep hW
+  exact ⟨started, stored, hS.1.1, hC1.1.trans hS.1.1, fun r hr => (hS.2.2 r id).2.1 hr,
+    fun r hr => (hG1.2 r id).2.1 ((hS.2.2 r id).2.1 hr), hWFs, hW, hWFs.writes hW, hRest⟩
+
+/-- **The slots of a successful non-exhausting parameter write are `SlotsOK` at the state it
+starts from**, given distinct parameter roots (a static fact of the target block). -/
+theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+      {vals : List language.operands.Val} {q n : MemoryRegisters language profile},
+      (slots.map EdgeSlot.root).Nodup → mem.StateWF q →
+      mem.WriteParams (slots.map EdgeSlot.memParam) vals q n false c → SlotsOK mem q slots
+  | [], _, _, _, _, _, _ => trivial
+  | sl :: rest, vals, q, n, hNd, hWF, h => by
+    letI := language.typeDecidableEq
+    have hNd' := (List.nodup_cons.mp hNd)
+    have hDist : ∀ s ∈ rest, s.root ≠ sl.root := fun s hs hEq =>
+      hNd'.1 (hEq ▸ List.mem_map_of_mem hs)
+    cases vals with
+    | nil => cases sl <;> cases h
+    | cons v vs =>
+      cases sl with
+      | mat ty p cap val =>
+        obtain ⟨started, stored, hFs, hFt, -, hIt, hWFs, hW, hWFt, hRest⟩ := writeParams_head h hWF
+        have hRestQ : SlotsOK mem q rest :=
+          SlotsOK.mono_sub (q := stored) (n := q) hFt.symm hIt
+            (SlotsOK.of_writeParams rest hNd'.2 hWFt hRest)
+        have hDec := of_decide_eq_true hW.1.1
+        rw [hFs] at hDec
+        exact ⟨hDec.1, hDist, hRestQ⟩
+      | virt ty x cap val =>
+        obtain ⟨started, stored, hFs, hFt, hIs, hIt, hWFs, hW, hWFt, hRest⟩ := writeParams_head h hWF
+        have hRestQ : SlotsOK mem q rest :=
+          SlotsOK.mono_sub (q := stored) (n := q) hFt.symm hIt
+            (SlotsOK.of_writeParams rest hNd'.2 hWFt hRest)
+        have hDec := of_decide_eq_true hW.1.1
+        rw [hFs] at hDec
+        obtain ⟨hCls, hTy⟩ := hDec
+        have hTy' : mem.rootType q.frame x = some ty := by
+          simp only [bind, List.foldlM_nil] at hTy
+          cases hr : mem.rootType q.frame x with
+          | none => rw [hr] at hTy; cases hTy
+          | some rt => rw [hr] at hTy; simpa using hTy
+        refine ⟨hCls, hTy', fun hI => ?_, hDist, hRestQ⟩
+        have hIs' : x ∈ started.initialized := hIs x hI
+        have hClsS : mem.classAt started.frame x = some .virtual := by rw [hFs]; exact hCls
+        have hCopy : language.operands.isCopy ty = true :=
+          hW.1.2 (initializedAt_of_no_moved hIs' fun path => hWFs.current.noVirtMoved x path hClsS)
+        refine ⟨hCopy, ?_⟩
+        have := virtual_write_mutable hWFs hClsS hIs' hW.2.2.1
+        rwa [hFs] at this
+
+/-! ## Static wholeness of renamed reads -/
+
+/-- A renamed read is whole: a renamed virtual read names a whole root. -/
+theorem ReadRenames.whole {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
+    {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sr : SSARead language.operands.Ty lang.literal ty}
+    (h : ReadRenames site rho r loads sr rho') : ReadWhole r := by
+  cases h with
+  | literal => trivial
+  | virtualCopy => intro _; rfl
+  | virtualMove => intro _; rfl
+  | materializedLoad mode p v _ =>
+    cases mode <;> (intro hS; cases hS)
+
+/-- A renamed read without loads is a literal or a virtual read. -/
+theorem ReadRenames.isVirtual_of_nil {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
+    {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
+    {sr : SSARead language.operands.Ty lang.literal ty}
+    (h : ReadRenames site rho r [] sr rho') : ReadIsVirtual r := by
+  cases h with
+  | literal => trivial
+  | virtualCopy => rfl
+  | virtualMove => rfl
+
+theorem ArgsRename.readsWhole {siteOf : Nat → CFGSite} :
+    ∀ {i : Nat} {rho rho' : Rho language.operands.Ty lang.literal} {tys : List language.operands.Ty}
+      {mA : Args (MemoryRead language.operands.Ty lang.literal) tys}
+      {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {sA : Args (SSARead language.operands.Ty lang.literal) tys},
+      ArgsRename siteOf i rho mA loads sA rho' → ReadsWhole (lang := lang) mA.memoryReads
+  | _, _, _, _, _, _, _, .nil => fun _ h => nomatch h
+  | _, _, _, _, _, _, _, .cons hr rest => by
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact hr.whole
+    · exact ArgsRename.readsWhole rest x hx
+
+/-! ## Filling the edge slots from the `Memory` transfer -/
+
+/-- The runtime slots: the static slots filled with the transferred values, in parameter order. -/
+def EdgeSlot.fill {Ty Val : Type} : List (EdgeSlot Ty Unit) → List Val → List (EdgeSlot Ty Val)
+  | .mat ty p c _ :: rest, v :: vs => .mat ty p c v :: fill rest vs
+  | .virt ty x c _ :: rest, v :: vs => .virt ty x c v :: fill rest vs
+  | _, _ => []
+
+theorem EdgeSlot.fill_spec {Ty Val : Type} :
+    ∀ (slots0 : List (EdgeSlot Ty Unit)) (vals : List Val), vals.length = slots0.length →
+      (fill slots0 vals).map shape = slots0 ∧
+      (allCaps (fill slots0 vals)).map (fun e => e.2.2) = vals
+  | [], [], _ => ⟨rfl, rfl⟩
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+  | .mat ty p c () :: rest, v :: vs, h => by
+    obtain ⟨h1, h2⟩ := fill_spec rest vs (by simpa using h)
+    exact ⟨by simp [fill, shape, h1], by simp [fill, allCaps, h2]⟩
+  | .virt ty x c () :: rest, v :: vs, h => by
+    obtain ⟨h1, h2⟩ := fill_spec rest vs (by simpa using h)
+    exact ⟨by simp [fill, shape, h1], by simp [fill, allCaps, h2]⟩
+
+/-- **The runtime filling of an edge clause, from the `Memory` transfer.** At the state `qMid`
+after the argument reads, the filled slots are `SlotsOK`, their capture values are the read
+values, and the arguments were ready. -/
+theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {q n : MemoryRegisters language profile} (hFrame : q.frame = fn)
+    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q)
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false) :
+    ∃ (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
+      mem.readOperands mArgs.memoryReads q = some (vals, qMid) ∧
+      MixedArgsReady mem q mArgs ∧
+      (EdgeSlot.fill slots0 vals).map EdgeSlot.shape = slots0 ∧
+      (EdgeSlot.allCaps (EdgeSlot.fill slots0 vals)).map (fun e => e.2.2) = vals ∧
+      SlotsOK mem qMid (EdgeSlot.fill slots0 vals) := by
+  obtain ⟨vals, qMid, blk, hRead, hBlk, -, hPO⟩ := hT
+  have hBlkM := h.blockM q hFrame
+  rw [hBlkM] at hBlk
+  cases Option.some.inj hBlk
+  simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte] at hPO
+  rw [h.paramsM] at hPO
+  have hLen : vals.length = slots0.length := by
+    simpa using (WriteParams.length_eq hPO).symm
+  obtain ⟨hShape, hVals⟩ := EdgeSlot.fill_spec slots0 vals hLen
+  have hParams : (EdgeSlot.fill slots0 vals).map EdgeSlot.memParam = slots0.map EdgeSlot.memParam := by
+    have e : ((EdgeSlot.fill slots0 vals).map EdgeSlot.shape).map EdgeSlot.memParam =
+        (EdgeSlot.fill slots0 vals).map EdgeSlot.memParam := by
+      rw [List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl
+    rw [hShape] at e; exact e.symm
+  have hRoots : (EdgeSlot.fill slots0 vals).map EdgeSlot.root = slots0.map EdgeSlot.root := by
+    have e : ((EdgeSlot.fill slots0 vals).map EdgeSlot.shape).map EdgeSlot.root =
+        (EdgeSlot.fill slots0 vals).map EdgeSlot.root := by
+      rw [List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.root_shape sl
+    rw [hShape] at e; exact e.symm
+  rw [← hParams] at hPO
+  have hWFT : mem.StateWF { qMid with block := T, instruction := 0 } :=
+    (hWF.readOperands hVF hRead).1.congr
+  have hOKT := SlotsOK.of_writeParams _ (hRoots ▸ h.paramsNodup) hWFT hPO
+  refine ⟨vals, qMid, hRead, MixedArgsReady.of_readOperands h.argsRename.readsWhole hRead, hShape, hVals,
+    SlotsOK.mono_sub (q := { qMid with block := T, instruction := 0 }) (n := qMid) rfl (fun _ h => h) hOKT⟩
+
+end Ready
+
+end Concrete.Memory.SSARenamingSpike
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+section StepForms
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- **Jump simulation from the `Memory` step alone (rd14 C2).** `jump_simulates` with its
+runtime filling (argument readiness, slot values, `SlotsOK`) derived from the `Memory` transfer:
+the register view runs the split edge into a state related to the `Memory` successor. -/
+theorem jump_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' n : MemoryRegisters language profile}
+    (hA : ActiveRel mem rv P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
+    {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
+    (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
+    ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+  obtain ⟨S, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
+    hGo⟩ := jump_simulates P hA hSrc hEnd hPC hEx hDB hCert hVF hVF' hWF hWF' hT
+  subst hReads
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := hEdge.fill_of_transfer rfl hVF hWF hT
+  exact hGo _ vals qMid hShape hReady hRead hVals hOK
+
+/-- **Branch simulation from the `Memory` step alone (rd14 C2).** `branch_simulates` with the
+test's readiness and the taken arm's runtime filling derived from the `Memory` step. -/
+theorem branch_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' afterRead n : MemoryRegisters language profile}
+    (hA : ActiveRel mem rv P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
+    (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    {v : language.operands.Val} {flag : Bool}
+    (hTest : mem.readValue q test = some (v, afterRead))
+    (hFlag : language.operands.test v = some flag)
+    (hT : mem.Transfer (if flag then yes else no) afterRead n false) :
+    ∃ n'', rv.Steps q' n'' ∧
+      ActiveRel mem rv P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
+  have hTestReady : VirtualReadReady mem q test := by
+    obtain ⟨-, hPt⟩ := hA
+    obtain ⟨bodyB, blkB, -, -, -, hTerm⟩ := hPt.at_end hSrc hPC
+    rw [hEnd] at hTerm
+    obtain ⟨Ty, rYes⟩ := yes
+    obtain ⟨Tn, rNo⟩ := no
+    obtain ⟨sTest, rhoT, Sy, Sn, hTestRen, -⟩ := hTerm
+    exact VirtualReadReady.of_readValue hTestRen.whole hTestRen.isVirtual_of_nil hTest
+  obtain ⟨S, C, tys, mArgs, loads, sArgs, rhoT, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
+    hGo⟩ := branch_simulates P hA hSrc hEnd hPC hEx hDB hCert hVF hVF' hWF hWF' hTestReady hTest hFlag hT
+  have hFr : afterRead.frame = q.frame := (readValue_frame_effects_inst hTest).1
+  have hT' : mem.Transfer ⟨(if flag then yes else no).target, mArgs.memoryReads⟩ afterRead n false := by
+    rw [hReads]; exact hT
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ :=
+    hEdge.fill_of_transfer hFr hVF (hWF.readValue hVF hTest) hT'
+  exact hGo _ vals qMid hShape hReady hRead hVals hOK
+
+end StepForms
+
+end Concrete.Memory.SSARenamingSpike

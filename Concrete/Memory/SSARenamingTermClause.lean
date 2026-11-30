@@ -135,7 +135,7 @@ theorem branch_simulates_at {mem : Memory lang profile} {rv : SpikeRegView lang 
     (hShape : slots.map EdgeSlot.shape = slots0)
     (hRead : mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hOK : SlotsOK mem afterRead slots)
+    (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ afterRead n false)
     {srcM : MemoryBlock lang} (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
     (hSrc : mem.blockAt q = some srcM) (hEnd : srcM.ending = .branch test yes no)
