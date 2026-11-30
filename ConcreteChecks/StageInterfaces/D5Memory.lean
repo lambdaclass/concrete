@@ -253,7 +253,7 @@ example :
   obtain ⟨hRes, hTC, p, hFinP, hRep, hZero, _⟩ :=
     lowerMemory_reachable_represents_resident base_wf hRun hSafe q hFinQ
   exact ⟨mem, q, base_wf, hRun, hOutWF, ⟨hLow, hMut⟩, hLow.retainsTypedRoots,
-    hSrcObs, ⟨q, hFinQ, hResQ⟩, hFinQ, hRes, hTC, p, hFinP, hRep, hZero⟩
+    hSrcObs, ⟨q, hFinQ, hResQ⟩, hFinQ, hRes.2, hTC, p, hFinP, hRep, hZero⟩
 
 -- Witness 2: checked addition `20 + 22` and residual overflow `20 + 250` (trap 134 + exact stderr).
 private def checkedAddMIR : MIR s0Low lcbProfile :=
@@ -728,7 +728,7 @@ example :
     refine ⟨rfl, ⟨_, by with_unfolding_all rfl, rfl, rfl⟩, rfl, by with_unfolding_all rfl, .nil _, rfl⟩
   obtain ⟨hResResume, hExhIff⟩ :=
     lowerMemory_reachable_return_exhausted_iff hWF hRun callRetSimple_safe hFinInHelper hRetAt
-  exact ⟨hWF, hRun, hOutWF, ⟨hLow, hMut⟩, hResResume, hExhIff⟩
+  exact ⟨hWF, hRun, hOutWF, ⟨hLow, hMut⟩, hResResume.2, hExhIff⟩
 
 -- Witness 7: ambiguous lifetime join loop (`badJoinMIR`) — raw `lowerGraph` fails with `.lifetime`,
 -- while production `lowerMemory` succeeds via `specializeMIR` with full `Memory.HandoffWF`,

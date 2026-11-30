@@ -1626,17 +1626,6 @@ theorem edge_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang p
   rw [hRel.bytesEq, hRel.frameEq,
     freshLayouts_edge hCompat slots qT.live q'a.live hOK (fun r hr => (hRel.matLiveAgree r hr).symm)]
 
-theorem resident_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
-    {pending : Pending language.operands.Ty language.operands.Val}
-    {q q' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
-    (key : PlaceId) (r : Hybrid.Range) (hk : mem.classAt q.frame key = some .materialized) :
-    rv.metaView.resident q' key r = mem.resident q key r := by
-  unfold Memory.resident
-  rw [hRel.frameEq, hCompat.matLayout key hk, hRel.bytesEq]
-
 /-- **Joint exhaustion of the edge.** If the `RegView` `transfer` exhausts (its parameter
 space has no joint placement although the transfer is valid), the `Memory` `Transfer`
 exhausts at the same checkpoint. The reservations coincide because virtual parameters
@@ -1661,7 +1650,8 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
     (hOK : SlotsOK mem qMid slots)
     (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
     (hW' : rv.metaView.ParamOutcome
-      ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' true) :
+      ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' true)
+    (rh : ResidentHandles mem q) :
     mem.Transfer edge q { qMid with block := edge.target, instruction := 0 } true := by
   have hFM := readOperands_frame hRead
   have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
@@ -1677,7 +1667,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
   have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
-  obtain ⟨hWEx, ⟨hCk', next', hWV'⟩, hNoFit'⟩ := hW'
+  obtain ⟨hWEx, ⟨-, next', hWV'⟩, hNoFit'⟩ := hW'
   -- Reservations coincide.
   have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
       rv.metaView.freshLayouts q'a
@@ -1697,18 +1687,14 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
             fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling
     rw [hFresh]
-  have hCk : ∀ c, rv.metaView.TransferCheckpoint q'a c → mem.TransferCheckpoint qT c := by
-    intro c ⟨hRes, hIns⟩
-    refine ⟨fun e he => ?_, by rw [← hRelT.bytesEq]; exact hIns⟩
-    have hk : mem.classAt qT.frame e.1 = some .materialized := hWFT.current.matKeysMat e he
-    rw [← resident_mat_agree hCompatT hRelT e.1 e.2 hk]
-    exact hRes e (by rw [hRelT.materializedEq]; exact he)
+  -- the source's checkpoint comes from its own reachable invariant
+  have rhT : ResidentHandles mem qT := residentHandles_of_same_layout (residentHandles_of_readOperands rh hRead)
   -- Validity at the common transfer ceiling.
   obtain ⟨n, hWP, -⟩ := writeParams_edge_simulates (q := qT) slots hCompatT hRelT hWFT hOKT hWV'
   have hValid : mem.ParamsValid (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT := by
     unfold Memory.ParamsValid
     rw [hCeil]
-    exact ⟨hCk _ hCk', n, hWP⟩
+    exact ⟨rhT.transferCheckpoint (Nat.le_trans (transferCeiling_ge mem qT _) (Nat.le_of_eq hCeil)), n, hWP⟩
   have hNoFit : ¬ mem.ParamSpaceFits (slots.map EdgeSlot.memParam) qT :=
     fun h => hNoFit' ((hFits _).mp h)
   refine ⟨vals, qMid, blk, hRead, hBlock, ?_, ?_⟩
@@ -1736,7 +1722,7 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem qMid slots)
-    (hT : mem.Transfer edge q nX true) :
+    (hT : mem.Transfer edge q nX true) (rh' : ResidentHandles rv.metaView q') :
     ∃ vs q'a, rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
         some (vs, q'a) ∧
       rv.metaView.ParamOutcome
@@ -1764,7 +1750,7 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
     have h : mem.ParamOutcome blk.params vals qT nX true := hPO
     rw [hParams, ← hVals, EdgeSlot.allCaps_values] at h
     exact h
-  obtain ⟨-, ⟨hCk, next, hWV⟩, hNoFit⟩ := hPO'
+  obtain ⟨-, ⟨-, next, hWV⟩, hNoFit⟩ := hPO'
   have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
       rv.metaView.freshLayouts q'a
         (((EdgeSlot.matDests slots).map fun d =>
@@ -1778,17 +1764,6 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
             fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling
     rw [hFresh]
-  have hCk' : ∀ c, mem.TransferCheckpoint qT c → rv.metaView.TransferCheckpoint q'a c := by
-    intro c ⟨hRes, hIns⟩
-    refine ⟨fun e he => ?_, by rw [hRelT.bytesEq]; exact hIns⟩
-    have he' : e ∈ qT.materialized := by rw [← hRelT.materializedEq]; exact he
-    have hk : mem.classAt qT.frame e.1 = some .materialized := hWFT.current.matKeysMat e he'
-    rw [resident_mat_agree hCompatT hRelT e.1 e.2 hk]
-    exact hRes e he'
-  have hCkC : mem.TransferCheckpoint qT (rv.metaView.transferCeiling q'a
-      (((EdgeSlot.matDests slots).map fun d =>
-        (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
-          fun p => p.2.logical.root)) := hCeil ▸ hCk
   have hWVC : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT next false
       (rv.metaView.transferCeiling q'a
         (((EdgeSlot.matDests slots).map fun d =>
@@ -1797,7 +1772,9 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
   obtain ⟨next', hWP', -⟩ := writeParams_edge_progress (q := qT) slots hCompatT hRelT hWFT hOKT hWVC
   have hValid' : rv.metaView.ParamsValid
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
-      (EdgeSlot.matVals slots) q'a := ⟨hCk' _ hCkC, next', hWP'⟩
+      (EdgeSlot.matVals slots) q'a :=
+    -- the register view's checkpoint comes from its own reachable invariant
+    ⟨(residentHandles_of_readOperands rh' hRead').transferCheckpoint (transferCeiling_ge _ _ _), next', hWP'⟩
   have hNoFit' : ¬ rv.metaView.ParamSpaceFits
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a := by
     intro h
@@ -1986,7 +1963,7 @@ only the initialized list shrinks. -/
 theorem _root_.Concrete.Interfaces.Memory.StateWF.eraseVirtual {memory : Memory lang profile}
     {s : MemoryRegisters language profile} (h : memory.StateWF s) (x : PlaceId) :
     memory.StateWF (eraseVirtual s x) :=
-  h.of_frame (h.current.transport rfl h.current.liveNodup (h.current.initNodup.erase x)
+  h.of_frame (h.current.transport rfl h.current.toFrameCore.congr (h.current.initNodup.erase x)
     (fun p hp => h.current.initLive p (List.mem_of_mem_erase hp)) (fun e he => .inl he)
     (fun _ _ hx => hx) (fun e he => .inl he) (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _))
     h.ownBounded
@@ -4651,7 +4628,7 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
     (hBlockM : mem.blockAt { q with block := T } = some blkM)
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem qMid slots)
-    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q nX true) :
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q nX true) (rh' : ResidentHandles rv.metaView q') :
     ∃ qS' qL' qC' qa vs,
       rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
       ExecSyntheticLoads rv base loads qS' qL' ∧
@@ -4692,6 +4669,7 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
   obtain ⟨vs, qa, hReadT, hPOT⟩ :=
     edge_transfer_exhaustion_progress (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead
       hVals hRel1 hWF hWFC' hBlockM hParamsM hOK hT
+      ((hLoads.resident (rh'.transfer hEnter)).transfer hCap)
   exact ⟨qS', qL', qC', qa, vs, hEnter, hLoads, hCap, hReadT, hPOT⟩
 
 end Edge

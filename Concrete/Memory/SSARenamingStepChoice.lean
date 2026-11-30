@@ -1,5 +1,6 @@
 import Concrete.Interfaces.Contracts
 import Concrete.Memory.Placement
+import Concrete.Memory.FrameCore
 
 /-!
 # The step choice and the choice-threaded Memory primitives (IR1 spike, unsealed)
@@ -546,33 +547,8 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 
 theorem writeValue_materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
-    {c : Nat} (h : memory.writeValue s p v c = some n) : n.materialized = s.materialized := by
-  unfold Memory.writeValue at h
-  dsimp only at h
-  split at h
-  · cases h
-  cases hA : memory.authorizeWrite s p c with
-  | none => rw [hA] at h; cases h
-  | some owners =>
-    rw [hA] at h
-    simp only [bind, Option.bind] at h
-    split at h
-    · split at h
-      · cases h
-      · cases h; rfl
-    · split at h
-      · split at h
-        · cases h
-        · cases h; rfl
-      · split at h
-        · cases h
-        · cases hb : byteRuns profile.memoryTarget ty v with
-          | none => simp only [hb] at h; cases h
-          | some runs =>
-            simp only [hb] at h
-            split at h
-            · cases h
-            · cases h; rfl
+    {c : Nat} (h : memory.writeValue s p v c = some n) : n.materialized = s.materialized :=
+  (writeValue_layout h).2.1
 
 theorem Writes.materialized {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}

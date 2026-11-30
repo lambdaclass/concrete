@@ -4638,7 +4638,7 @@ theorem lowerMemory_reachable_represents_resident {slice : Slice} {profile : Pro
       (Interfaces.MIR.Execution (language := sliceLanguage slice)) mir)
     (q : MemoryRegisters (sliceLanguage slice) profile)
     (reached : (Interfaces.Memory.Execution (language := sliceLanguage slice)).finite memory q) :
-    ResidentHandles memory q ∧
+    (Interfaces.Memory.StateCore q ∧ ResidentHandles memory q) ∧
     (∀ ceiling, profile.memoryTarget.addressCeiling ≤ ceiling →
       memory.TransferCheckpoint q ceiling) ∧
     ∃ p, (Interfaces.MIR.Execution (language := sliceLanguage slice)).finite mir p ∧
@@ -4660,7 +4660,7 @@ theorem lowerMemory_reachable_return_exhausted_iff {slice : Slice} {profile : Pr
     (reached : (Interfaces.Memory.Execution (language := sliceLanguage slice)).finite memory q)
     (ret : memory.ReturnAt (language := sliceLanguage slice) q read ended operand caller rest vs) :
     let resume := Interfaces.Memory.ReturnAt.resume caller rest ended
-    ResidentHandles memory resume ∧
+    (Interfaces.Memory.StateCore resume ∧ ResidentHandles memory resume) ∧
     (((Interfaces.Memory.Execution (language := sliceLanguage slice)).step memory q
         { q with resourceExhausted := true } ∧
       (Interfaces.Memory.Execution (language := sliceLanguage slice)).result memory

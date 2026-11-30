@@ -26,7 +26,7 @@ root, which is a next step.
 
 namespace Concrete.Memory.SSARenamingSpike
 namespace ExhaustLoadWitness
-open EdgeWitness (u8 v5 v7 eTerm eReg eHeapX eBig bigSize xCeil eHeapX1 eHeapX2 eParams)
+open EdgeWitness (u8 v5 v7 eTerm eReg eHeapX eBig bigSize xCeil eHeapX1 eHeapX2 eParams eHeapX_wf)
 open EdgeLoadWitness (eMem eRV eCompat eQ eQ' eQ_wf eQ'_wf eRho0 eSlots eSite eRV_blockAt)
 open Concrete.Interfaces
 open ConcreteSpec.Core
@@ -75,6 +75,13 @@ def eLoadsM : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessL
 def eQX : MemoryRegisters r2Language witnessProfile := { eQ with bytes := eHeapX }
 def eQX' : MemoryRegisters r2Language witnessProfile := { eQ' with bytes := eHeapX }
 def eQXT : MemoryRegisters r2Language witnessProfile := { eQX with block := ⟨1⟩, instruction := 0 }
+
+/-- The register view's exhaustion state has its heap facts: a well-formed heap and no handle. -/
+theorem eQX'_resident : ResidentHandles (language := r2Language) eRV.metaView eQX' where
+  bytesWF := eHeapX_wf
+  active := ⟨fun _ _ h => nomatch h⟩
+  callers := fun _ h => nomatch h
+  provsNodup := List.nodup_nil
 def eStartedX : MemoryRegisters r2Language witnessProfile :=
   { eQXT with
     live := ⟨1⟩ :: eQXT.live
@@ -210,6 +217,7 @@ theorem exhaust_after_load :
         some .resourceExhausted := by
   obtain ⟨qS', qL', qC', qa, vs, h1, h2, h3, h4, h5⟩ :=
     mixed_edge_exhaustion (language := r2Language) (mem := eMem) (rv := eRV) (base := r2Base)
+      (rh' := eQX'_resident)
       (rho0 := eRho0) (rho1 := eRho0)
       (q := eQX) (q' := eQX') (qMid := eQX) (nX := eQXT) (siteOf := eSite)
       (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgsM) (loads := eLoadsM) (sArgs := eSArgs)

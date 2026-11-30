@@ -573,8 +573,9 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.ends {memory : Memory lang pro
     {s s' : MemoryRegisters language profile} {root : PlaceId}
     (h : memory.StateWF s) (hE : memory.Ends s root s') : memory.StateWF s' := by
   have hO := Ends.ownBounded hE h.ownBounded
+  have hC := (h.core.ends hE).current
   obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hE
-  refine h.of_frame (h.current.transport rfl (h.current.liveNodup.erase _)
+  refine h.of_frame (h.current.transport rfl hC
     (h.current.initNodup.erase _) (fun x hx => ?_)
     (fun e he => .inl (alist_mem_erase_of_mem he)) (fun _ _ hx => lookup_erase_some hx)
     (fun e he => .inl ((List.mem_filter.mp he).1))
@@ -1317,8 +1318,8 @@ theorem dest_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang p
 /-- **Return exhaustion, `Memory` to register view.** At the end of a block that returns, related
 by `ProgRel` under `s :: stk`, when `Memory`'s return exhausts (the destination write is a valid
 transfer with no joint placement), the register view's return exhausts too: the reservations
-coincide (`freshLayouts_entry` over the destination slot), the checkpoint transfers through
-`resident_mat_agree`, and validity through `dest_write_progress` at the common transfer ceiling.
+coincide (`freshLayouts_entry` over the destination slot), the register view's checkpoint comes
+from its own `ResidentHandles`, and validity through `dest_write_progress` at the common transfer ceiling.
 Both sides land in `ExhaustedRel`. Side conditions as for `return_progress`. -/
 theorem return_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
@@ -1330,7 +1331,8 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegVie
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
-    (hStep : mem.Step q n) (hNX : n.resourceExhausted = true) :
+    (hStep : mem.Step q n) (hNX : n.resourceExhausted = true)
+    (rh' : ResidentHandles rv.metaView q') :
     ∃ n', rv.Steps q' n' ∧ ExhaustedRel n n' := by
   have hRel := R.to_checkpoint hPR.1.1
   obtain ⟨hEx, rfl, pX, hCtl⟩ := Memory.step_ctrl_exhausted hBlk hPC hStep hNX
@@ -1346,7 +1348,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegVie
   have hCompatC : FrameCompat mem rv cs.frame base := P.compat c.caller.frame (by rw [hgc]; rfl)
   -- `Memory`'s destination outcome: a valid write with no joint placement
   have hPO' : mem.ParamOutcome s.mDst.toList values cs pX true := by rw [← hC.destM]; exact hPO
-  obtain ⟨-, ⟨hCk, next, hWV⟩, hNoFit⟩ := hPO'
+  obtain ⟨-, ⟨-, next, hWV⟩, hNoFit⟩ := hPO'
   have hOK := hDest c rest hCq
   have hFresh : mem.freshLayouts cs (s.mDst.toList.map fun p => p.2.logical.root) =
       rv.metaView.freshLayouts cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
@@ -1355,19 +1357,15 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegVie
   have hCeil : mem.transferCeiling cs (s.mDst.toList.map fun p => p.2.logical.root) =
       rv.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling; rw [hFresh]
-  rw [hCeil] at hCk hWV
+  rw [hCeil] at hWV
   -- the register view's destination outcome: valid (same write, same checkpoint), no joint placement
   have hWVd : mem.WriteParams s.mDst.toList values cs next false
       (rv.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) := hWV
   obtain ⟨next', hWV', -⟩ := dest_write_progress hCompatC hRelC hWFC hWFC' hOD hOK hWVd
+  -- the register view's checkpoint comes from its own reachable invariant
   have hCk' : rv.metaView.TransferCheckpoint cs'
-      (rv.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) := by
-    obtain ⟨hRes, hIns⟩ := hCk
-    refine ⟨fun e0 he => ?_, by rw [hRelC.bytesEq]; exact hIns⟩
-    have he' : e0 ∈ cs.materialized := by rw [← hRelC.materializedEq]; exact he
-    have hk : mem.classAt cs.frame e0.1 = some .materialized := hWFC.current.matKeysMat e0 he'
-    rw [resident_mat_agree hCompatC hRelC e0.1 e0.2 hk]
-    exact hRes e0 he'
+      (rv.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) :=
+    (rh'.resume_transferCheckpoint hWF'.core hCq' hRead' hEL' (transferCeiling_ge _ _ _)).2
   have hValid' : rv.metaView.ParamsValid c'.destination.toList values cs' :=
     ⟨hCk', next', by have h := hWV'; rw [← hC.destR] at h; exact h⟩
   have hNoFit' : ¬ rv.metaView.ParamSpaceFits c'.destination.toList cs' := by

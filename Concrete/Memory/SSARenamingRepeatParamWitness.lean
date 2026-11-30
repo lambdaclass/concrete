@@ -126,13 +126,13 @@ theorem rTransfer : rMem.Transfer (language := r2Language)
 
 theorem rQ_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) rMem { eQ with bytes := bytes } :=
-  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ.live.Nodup by decide)
+  Memory.StateWF.of_unaddressed (language := r2Language) (show Memory.FrameCore eQ.toMemoryFrame by decide)
     (show eQ.initialized.Nodup by decide) (show ∀ p ∈ eQ.initialized, p ∈ eQ.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
 theorem rQ'_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) rRV.metaView { eQ' with bytes := bytes } :=
-  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ'.live.Nodup by decide)
+  Memory.StateWF.of_unaddressed (language := r2Language) (show Memory.FrameCore eQ'.toMemoryFrame by decide)
     (show eQ'.initialized.Nodup by decide) (show ∀ p ∈ eQ'.initialized, p ∈ eQ'.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 

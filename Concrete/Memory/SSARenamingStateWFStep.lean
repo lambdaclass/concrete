@@ -174,7 +174,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.initial {memory : Memory lang 
     {q : MemoryRegisters language profile} (hInit : memory.Initial q) : memory.StateWF q := by
   obtain ⟨_, hC, _, _, _, _, hM, hL, hI, hZ, _, _, hO, hA, _, hMv, _⟩ := hInit
   refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
-  · show q.live.Nodup; rw [hL]; exact List.nodup_nil
+  · exact (Memory.StateCore.of_empty hL hM hC).current
   · show q.initialized.Nodup; rw [hI]; exact List.nodup_nil
   · show ∀ p ∈ q.initialized, p ∈ q.live; rw [hI]; exact fun _ h => nomatch h
   · show ∀ e ∈ q.materialized, _; rw [hM]; exact fun _ h => nomatch h
@@ -250,6 +250,38 @@ theorem SpikeRegView.stateWF_steps {rv : SpikeRegView lang profile}
   induction hS with
   | refl => exact h
   | step hStep _ ih => exact ih (SpikeRegView.stateWF_step hVF hOwn h hStep)
+
+/-! ## The reachable heap invariant of the register view
+
+The register view's reachable invariant `StateCore ∧ ResidentHandles` (of its metadata) comes
+from its own runs, from the same generic lemmas as `Memory`'s (`ResidentHandles.reachableStep`):
+located instructions (`ResidentHandles.instStep`), the synthetic transfer and load
+(`SpikeRegView.residentHandles_transfer`, `SpikeRegView.residentHandles_load`), the block ending
+(`ResidentHandles.controlStep`), and an exhausted step. No hypothesis enters. -/
+
+theorem SpikeRegView.residentHandles_step {rv : SpikeRegView lang profile}
+    {s n : MemoryRegisters language profile}
+    (h : Memory.StateCore s ∧ ResidentHandles rv.metaView s) (hS : rv.Step s n) :
+    Memory.StateCore n ∧ ResidentHandles rv.metaView n := by
+  obtain ⟨hc, hr⟩ := h
+  unfold SpikeRegView.Step at hS
+  split at hS
+  · exact hS.elim
+  · split at hS
+    · obtain ⟨rfl, -⟩ := hS
+      exact ⟨hc.congr, residentHandles_of_same_layout hr⟩
+    · obtain ⟨body, blk, _, _, hB⟩ := hS
+      split at hB
+      · exact ⟨SpikeRegView.stateCore_opStep hc hB, SpikeRegView.residentHandles_opStep hc hr hB⟩
+      · exact ⟨hc.controlStep hB.2, ResidentHandles.controlStep hc hr hB.2⟩
+
+theorem SpikeRegView.residentHandles_steps {rv : SpikeRegView lang profile}
+    {s n : MemoryRegisters language profile}
+    (h : Memory.StateCore s ∧ ResidentHandles rv.metaView s) (hS : rv.Steps s n) :
+    Memory.StateCore n ∧ ResidentHandles rv.metaView n := by
+  induction hS with
+  | refl => exact h
+  | step hStep _ ih => exact ih (SpikeRegView.residentHandles_step h hStep)
 
 end StateWFStep
 

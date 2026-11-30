@@ -2,6 +2,7 @@ import Concrete.Memory.Execution
 import Concrete.Memory.Lifetimes
 import Concrete.Memory.TransferProgress
 import ConcreteSpec.Proofs.Memory
+import Concrete.Memory.FrameCore
 
 namespace Concrete.Memory
 
@@ -578,13 +579,10 @@ theorem resident_iff {memory : Interfaces.Memory lang profile}
           cases Option.some.inj (hblk.symm.trans hb')
           exact hrest
 
-/-- Every materialized handle in one activation frame is resident in `heap`, with
-unique keys and all materialized roots live. -/
+/-- Every materialized handle in one activation frame is resident in `heap`. The list facts
+(duplicate-free keys, materialized roots live) belong to `Memory.FrameCore`. -/
 structure FrameResident (memory : Interfaces.Memory lang profile)
     (frame : MemoryFrame language.operands.Val) (heap : Mem.Memory) : Prop where
-  liveNodup : frame.live.Nodup
-  matNodup : (List.map Prod.fst frame.materialized).Nodup
-  matSubLive : ∀ place range, (place, range) ∈ frame.materialized → place ∈ frame.live
   resident : ∀ place range, (place, range) ∈ frame.materialized →
     memory.resident { toMemoryFrame := frame, bytes := heap } place range = true
 
@@ -597,7 +595,17 @@ suspended caller frame. -/
 def residentStateProvIds (q : MemoryRegisters language profile) : List BlockId :=
   residentFrameProvIds q.toMemoryFrame ++ q.callers.flatMap fun c => residentFrameProvIds c.caller
 
-/-- Reachable handle-residency invariant (`ISS-0125`) across active and suspended frames. -/
+/-- Reachable handle-residency invariant (`ISS-0125`) across active and suspended frames: the
+heap facts of the physical step. The reachable invariant is `StateCore q ∧ ResidentHandles memory q`
+(`reachable_residentHandles`), and every preservation lemma here takes `StateCore` as a premise
+where it needs a list fact, instead of restating it.
+
+Why it is a separate layer from the ceiling-free core (`Memory.StateCore`, and the spike's
+`Memory.StateWF`): those hold on every run of the primitives at any allocator ceiling, including
+the hypothetical parameter writes at the transfer ceiling (above the address ceiling) that
+`ParamsValid` quantifies over. Well-formed bytes and residency hold only at the physical ceiling
+(`residentHandles_of_writeParams` needs `c = addressCeiling`), so folding them into the core
+would make it false on those hypothetical runs. -/
 structure ResidentHandles (memory : Interfaces.Memory lang profile)
     (q : MemoryRegisters language profile) : Prop where
   bytesWF : q.bytes.WellFormed profile.memoryTarget
@@ -620,7 +628,7 @@ private theorem frameResident_heap_congr {memory : Interfaces.Memory lang profil
         blk'.live = true ∧ blk'.space = blk.space ∧ blk'.base = blk.base ∧
         blk'.size = blk.size ∧ blk'.align = blk.align) :
     FrameResident memory frame h2 := by
-  refine ⟨hfr.liveNodup, hfr.matNodup, hfr.matSubLive, ?_⟩
+  refine ⟨?_⟩
   intro place range hmem
   obtain ⟨layout, id, blk, hlay, hprov, hblk, ⟨hlive, hspace, hbase, hsize, halign⟩,
     hext, hral, hald, hnull, hsp, hfresh⟩ := (resident_iff (language := language)).mp (hfr.resident place range hmem)
@@ -675,11 +683,9 @@ theorem ResidentHandles.rootRange {memory : Interfaces.Memory lang profile}
 private theorem frameResident_of_same_fields {memory : Interfaces.Memory lang profile}
     {f1 f2 : MemoryFrame language.operands.Val} {heap : Mem.Memory}
     (hfr : FrameResident memory f1 heap)
-    (hframe : f2.frame = f1.frame) (hlive : f2.live = f1.live)
-    (hmat : f2.materialized = f1.materialized) :
+    (hframe : f2.frame = f1.frame) (hmat : f2.materialized = f1.materialized) :
     FrameResident memory f2 heap := by
-  refine ⟨hlive ▸ hfr.liveNodup, hmat ▸ hfr.matNodup,
-    fun p r hm => hlive ▸ hfr.matSubLive p r (hmat ▸ hm), ?_⟩
+  refine ⟨?_⟩
   intro p r hm
   have hr := hfr.resident p r (hmat ▸ hm)
   have heq : memory.resident { toMemoryFrame := f2, bytes := heap } p r =
@@ -702,11 +708,11 @@ theorem ResidentHandles.of_operation {memory : Interfaces.Memory lang profile}
       (Interfaces.Memory.operationStore q logical) result effects changed hOp h.bytesWF
   refine ⟨hWF', ?_, ?_, ?_⟩
   · have hAct := frameResident_heap_congr h.active hNext (fun id _ blk hblk hl => hLive id blk hblk hl)
-    cases logical <;> exact frameResident_of_same_fields hAct rfl rfl rfl
+    cases logical <;> exact frameResident_of_same_fields hAct rfl rfl
   · intro c hc
     obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
     have hC := frameResident_heap_congr (h.callers c0 hc0) hNext (fun id _ blk hblk hl => hLive id blk hblk hl)
-    cases logical <;> exact frameResident_of_same_fields hC rfl rfl rfl
+    cases logical <;> exact frameResident_of_same_fields hC rfl rfl
   · have hProvs : residentStateProvIds (Interfaces.Memory.applyOperation q logical changed) = residentStateProvIds q := by
       unfold residentStateProvIds
       have h1 : residentFrameProvIds (Interfaces.Memory.applyOperation q logical changed).toMemoryFrame =
@@ -722,15 +728,15 @@ theorem ResidentHandles.of_operation {memory : Interfaces.Memory lang profile}
     rw [hProvs]
     exact h.provsNodup
 
-private theorem residentHandles_of_same_layout {memory : Interfaces.Memory lang profile}
+/-- A state with the same frame, handles, heap and callers. -/
+theorem residentHandles_of_same_layout {memory : Interfaces.Memory lang profile}
     {q q' : MemoryRegisters language profile} (h : ResidentHandles memory q)
-    (hframe : q'.frame = q.frame) (hlive : q'.live = q.live)
-    (hmat : q'.materialized = q.materialized) (hbytes : q'.bytes = q.bytes)
-    (hcallers : q'.callers = q.callers) :
+    (hframe : q'.frame = q.frame := by rfl)
+    (hmat : q'.materialized = q.materialized := by rfl) (hbytes : q'.bytes = q.bytes := by rfl)
+    (hcallers : q'.callers = q.callers := by rfl) :
     ResidentHandles memory q' := by
   refine ⟨hbytes ▸ h.bytesWF, ?_, ?_, ?_⟩
-  · refine ⟨hlive ▸ h.active.liveNodup, hmat ▸ h.active.matNodup,
-      fun p r hm => hlive ▸ h.active.matSubLive p r (hmat ▸ hm), ?_⟩
+  · refine ⟨?_⟩
     intro p r hm
     have hr := h.active.resident p r (hmat ▸ hm)
     have heq : memory.resident { toMemoryFrame := q'.toMemoryFrame, bytes := q'.bytes } p r =
@@ -813,7 +819,7 @@ private theorem storeRuns_preserves {target : Target} {range : Hybrid.Range}
     · simp only [hle, ↓reduceIte] at h
       cases h
 
-private theorem residentHandles_of_writeValue {memory : Interfaces.Memory lang profile}
+theorem residentHandles_of_writeValue {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
     {place : MemoryPlace _ ty} {value : language.operands.Val}
     (h : ResidentHandles memory q)
@@ -836,7 +842,7 @@ private theorem residentHandles_of_writeValue {memory : Interfaces.Memory lang p
         | some tbl =>
           simp only [hr, pure, Option.some.injEq] at hw
           subst hw
-          exact residentHandles_of_same_layout h rfl rfl rfl rfl rfl
+          exact residentHandles_of_same_layout h
       | materialized =>
         simp only [hst] at hw
         split at hw
@@ -846,7 +852,7 @@ private theorem residentHandles_of_writeValue {memory : Interfaces.Memory lang p
           | some tbl =>
             simp only [hr, pure, Option.some.injEq] at hw
             subst hw
-            exact residentHandles_of_same_layout h rfl rfl rfl rfl rfl
+            exact residentHandles_of_same_layout h
         · cases hrg : memory.rangeAt (Interfaces.Memory.markWritten q place owners) place.logical with
           | none => simp [hrg] at hw
           | some rg =>
@@ -864,7 +870,7 @@ private theorem residentHandles_of_writeValue {memory : Interfaces.Memory lang p
                 obtain ⟨hbsWF, hbsNext, hbsLive⟩ := storeRuns_preserves h.bytesWF hsr
                 have hAct' := frameResident_heap_congr h.active (Nat.le_of_eq hbsNext.symm)
                   (fun id _ blk hblk hl => hbsLive id blk hblk hl)
-                refine ⟨hbsWF, frameResident_of_same_fields hAct' rfl rfl rfl,
+                refine ⟨hbsWF, frameResident_of_same_fields hAct' rfl rfl,
                   fun c hc => frameResident_heap_congr (h.callers c hc) (Nat.le_of_eq hbsNext.symm)
                     (fun id _ blk hblk hl => hbsLive id blk hblk hl),
                   h.provsNodup⟩
@@ -876,7 +882,6 @@ theorem residentHandles_of_readValue {memory : Interfaces.Memory lang profile}
     (hr : memory.readValue q read = some (v, next)) :
     ResidentHandles memory next := by
   have hrf := Interfaces.Memory.readValue_frame hr
-  have hlive : next.live = q.live := readValue_live memory q next read hr
   have hbytes : next.bytes = q.bytes := by
     cases read with
     | literal _ =>
@@ -892,7 +897,7 @@ theorem residentHandles_of_readValue {memory : Interfaces.Memory lang profile}
           (memory.ownerView q p.logical.root ty .owned).2 <;>
         cases hv : memory.loadValue q p <;> simp only [ho, hv] at hr <;> try contradiction
       split at hr <;> obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr) <;> rfl
-  exact residentHandles_of_same_layout h hrf.frame hlive hrf.materialized hbytes hrf.callers
+  exact residentHandles_of_same_layout h hrf.frame hrf.materialized hbytes hrf.callers
 
 theorem residentHandles_of_readOperands {memory : Interfaces.Memory lang profile}
     {ops : List (Sigma (MemoryRead _ lang.literal))} {q next : MemoryRegisters language profile} {vs}
@@ -932,20 +937,17 @@ theorem residentHandles_of_prepareAddresses {memory : Interfaces.Memory lang pro
     apply ih
     split
     · exact h
-    · exact residentHandles_of_same_layout h rfl rfl rfl rfl rfl
+    · exact residentHandles_of_same_layout h
 
-private theorem residentHandles_of_begins {memory : Interfaces.Memory lang profile}
+/-- A begin keeps the heap facts. No list fact is needed: a new handle's block is fresh. -/
+theorem residentHandles_of_begins {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {place : PlaceId}
     (h : ResidentHandles memory q) (hb : memory.Begins q place next) :
     ResidentHandles memory next := by
-  obtain ⟨hfresh, hcases⟩ := hb
+  obtain ⟨_, hcases⟩ := hb
   rcases hcases with ⟨_, rfl⟩ | ⟨_, layout, hlay, ⟨_, rfl⟩ | ⟨hpos, space, base, blkId, bytes', halloc, rfl⟩⟩
-  · refine ⟨h.bytesWF, ⟨List.nodup_cons.mpr ⟨hfresh, h.active.liveNodup⟩, h.active.matNodup,
-      fun p r hm => .tail _ (h.active.matSubLive p r hm), h.active.resident⟩,
-      h.callers, h.provsNodup⟩
-  · refine ⟨h.bytesWF, ⟨List.nodup_cons.mpr ⟨hfresh, h.active.liveNodup⟩, h.active.matNodup,
-      fun p r hm => .tail _ (h.active.matSubLive p r hm), h.active.resident⟩,
-      h.callers, h.provsNodup⟩
+  · exact ⟨h.bytesWF, ⟨h.active.resident⟩, h.callers, h.provsNodup⟩
+  · exact ⟨h.bytesWF, ⟨h.active.resident⟩, h.callers, h.provsNodup⟩
   · obtain ⟨rfl, rfl, hfits⟩ := Mem.alloc_result profile.memoryTarget q.bytes space base layout.size layout.align blkId bytes' halloc
     have hWF' : (⟨(⟨q.bytes.next⟩, Mem.candidate space base layout.size layout.align) :: q.bytes.blocks,
         q.bytes.next + 1⟩ : Mem.Memory).WellFormed profile.memoryTarget := by
@@ -965,11 +967,6 @@ private theorem residentHandles_of_begins {memory : Interfaces.Memory lang profi
       refine ⟨blk, ?_, hl, rfl, rfl, rfl, rfl⟩
       simp only [Mem.Memory.block, AList.lookup, ite_eq_right hne]
       exact hblk
-    have hnotMat : place ∉ List.map Prod.fst q.materialized := by
-      intro hm
-      obtain ⟨⟨p, r⟩, hpr, hp⟩ := List.mem_map.mp hm
-      dsimp only at hp; subst hp
-      exact hfresh (h.active.matSubLive p r hpr)
     have hNewRes : memory.resident
         { toMemoryFrame := { q.toMemoryFrame with
             live := place :: q.live,
@@ -992,29 +989,14 @@ private theorem residentHandles_of_begins {memory : Interfaces.Memory lang profi
       intro hm
       have hlt := residentHandles_id_lt_next h hm
       exact Nat.lt_irrefl _ hlt
-    refine ⟨hWF', ⟨List.nodup_cons.mpr ⟨hfresh, h.active.liveNodup⟩,
-      List.nodup_cons.mpr ⟨hnotMat, h.active.matNodup⟩, ?_, ?_⟩,
+    refine ⟨hWF', ⟨?_⟩,
       fun c hc => frameResident_heap_congr (h.callers c hc) (Nat.le_succ _)
         (fun id _ blk hb hl => hOldBlocks id blk hb hl),
       List.nodup_cons.mpr ⟨hNotInProvs, h.provsNodup⟩⟩
     · intro p r hm
       rcases List.mem_cons.mp hm with hEq | hTail
-      · cases hEq; exact .head _
-      · exact .tail _ (h.active.matSubLive p r hTail)
-    · intro p r hm
-      rcases List.mem_cons.mp hm with hEq | hTail
       · cases hEq; exact hNewRes
       · exact hActOld.resident p r hTail
-
-private theorem alist_erase_sublist {α β : Type} [DecidableEq α] (xs : AList α β) (k : α) :
-    (AList.erase xs k).Sublist xs := by
-  induction xs with
-  | nil => exact .slnil
-  | cons x rest ih =>
-    simp only [AList.erase]
-    split
-    · exact ih.cons x
-    · exact ih.cons_cons x
 
 private theorem filterMap_sublist {α β : Type} (f : α → Option β) {xs ys : List α}
     (h : xs.Sublist ys) : (xs.filterMap f).Sublist (ys.filterMap f) := by
@@ -1030,42 +1012,6 @@ private theorem filterMap_sublist {α β : Type} (f : α → Option β) {xs ys :
     cases f a with
     | none => exact ih
     | some b => exact ih.cons_cons b
-
-private theorem erase_mem_iff_nodup {α : Type} [BEq α] [LawfulBEq α] {xs : List α}
-    (hnd : xs.Nodup) (x y : α) : y ∈ xs.erase x ↔ y ∈ xs ∧ y ≠ x := by
-  induction xs with
-  | nil => simp
-  | cons a rest ih =>
-    obtain ⟨hnot, hrest⟩ := List.nodup_cons.mp hnd
-    simp only [List.erase_cons]
-    cases hbeq : (a == x) with
-    | true =>
-      have rfl_ax : a = x := eq_of_beq hbeq
-      subst rfl_ax
-      simp only [↓reduceIte, List.mem_cons]
-      exact ⟨fun hy => ⟨.inr hy, fun h => hnot (h ▸ hy)⟩,
-        fun ⟨h1, h2⟩ => h1.elim (fun h => (h2 h).elim) id⟩
-    | false =>
-      have hne : a ≠ x := ne_of_beq_false hbeq
-      simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih hrest]
-      exact ⟨fun h => h.elim (fun h => ⟨.inl h, h ▸ hne⟩) (fun ⟨hm, hn⟩ => ⟨.inr hm, hn⟩),
-        fun ⟨h1, h2⟩ => h1.elim .inl (fun hm => .inr ⟨hm, h2⟩)⟩
-
-private theorem alist_erase_mem_iff_local {α β : Type} [DecidableEq α] (xs : AList α β) (k : α)
-    (e : α × β) : e ∈ AList.erase xs k ↔ e ∈ xs ∧ e.1 ≠ k := by
-  induction xs with
-  | nil => simp [AList.erase]
-  | cons x rest ih =>
-    simp only [AList.erase]
-    split
-    · rename_i hx
-      rw [ih]
-      exact ⟨fun ⟨hm, hn⟩ => ⟨.tail _ hm, hn⟩,
-        fun ⟨hm, hn⟩ => (List.mem_cons.mp hm).elim (fun h => (hn (h ▸ hx)).elim) (fun h => ⟨h, hn⟩)⟩
-    · rename_i hx
-      simp only [List.mem_cons, ih]
-      exact ⟨fun h => h.elim (fun he => ⟨.inl he, he ▸ hx⟩) (fun ⟨hm, hn⟩ => ⟨.inr hm, hn⟩),
-        fun ⟨h1, h2⟩ => h1.elim .inl (fun hm => .inr ⟨hm, h2⟩)⟩
 
 private theorem not_mem_filterMap_erase_of_nodup {α : Type} [DecidableEq α]
     {xs : AList α Hybrid.Range} {k : α} {r : Hybrid.Range} {id : BlockId}
@@ -1101,19 +1047,14 @@ private theorem not_mem_filterMap_erase_of_nodup {α : Type} [DecidableEq α]
         · exact hid'Not (List.mem_filterMap.mpr ⟨(k, r), hTail, hprov⟩)
         · exact ih hrestKeyNd hrestProvNd hTail hrest
 
-private theorem residentHandles_of_ends {memory : Interfaces.Memory lang profile}
+/-- An end keeps the heap facts. The freed block is unique to its handle because the
+materialized keys are duplicate-free (`StateCore`). -/
+theorem residentHandles_of_ends {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {place : PlaceId}
-    (h : ResidentHandles memory q) (he : memory.Ends q place next) :
+    (hc : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q) (he : memory.Ends q place next) :
     ResidentHandles memory next := by
-  have hliveNd : (q.live.erase place).Nodup := h.active.liveNodup.erase place
   have hmatSub : (AList.erase q.materialized place).Sublist q.materialized :=
     alist_erase_sublist q.materialized place
-  have hmatNd : (List.map Prod.fst (AList.erase q.materialized place)).Nodup :=
-    (hmatSub.map Prod.fst).nodup h.active.matNodup
-  have hmatSubLive : ∀ p r, (p, r) ∈ AList.erase q.materialized place → p ∈ q.live.erase place := by
-    intro p r hm
-    obtain ⟨hm0, hne⟩ := (alist_erase_mem_iff_local q.materialized place (p, r)).mp hm
-    exact (erase_mem_iff_nodup h.active.liveNodup place p).mpr ⟨h.active.matSubLive p r hm0, hne⟩
   have hProvSub : (residentFrameProvIds { q.toMemoryFrame with materialized := AList.erase q.materialized place }).Sublist
       (residentFrameProvIds q.toMemoryFrame) :=
     filterMap_sublist _ hmatSub
@@ -1121,10 +1062,8 @@ private theorem residentHandles_of_ends {memory : Interfaces.Memory lang profile
       q.callers.flatMap fun c => residentFrameProvIds c.caller).Nodup :=
     (hProvSub.append (List.Sublist.refl _)).nodup h.provsNodup
   rcases he.2 with ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨range, blkId, bytes', hlu, hprov, hfree, rfl⟩⟩
-  · refine ⟨h.bytesWF, ⟨hliveNd, hmatNd, hmatSubLive,
-      fun p r hm => h.active.resident p r (hmatSub.subset hm)⟩, h.callers, hStateProvNd⟩
-  · refine ⟨h.bytesWF, ⟨hliveNd, hmatNd, hmatSubLive,
-      fun p r hm => h.active.resident p r (hmatSub.subset hm)⟩, h.callers, hStateProvNd⟩
+  · exact ⟨h.bytesWF, ⟨fun p r hm => h.active.resident p r (hmatSub.subset hm)⟩, h.callers, hStateProvNd⟩
+  · exact ⟨h.bytesWF, ⟨fun p r hm => h.active.resident p r (hmatSub.subset hm)⟩, h.callers, hStateProvNd⟩
   · have hWF' : bytes'.WellFormed profile.memoryTarget := by
       have := Mem.free_wellFormed profile.memoryTarget q.bytes h.bytesWF blkId
       rw [hfree] at this
@@ -1148,55 +1087,38 @@ private theorem residentHandles_of_ends {memory : Interfaces.Memory lang profile
     have hmemRange : (place, range) ∈ q.materialized := AList.lookup_mem hlu
     have hblkInAct : blkId ∈ residentFrameProvIds q.toMemoryFrame := mem_residentFrameProvIds hmemRange hprov
     have hblkNotInErased : blkId ∉ residentFrameProvIds { q.toMemoryFrame with materialized := AList.erase q.materialized place } :=
-      not_mem_filterMap_erase_of_nodup h.active.matNodup (List.nodup_append.mp h.provsNodup).1 hmemRange hprov
+      not_mem_filterMap_erase_of_nodup hc.current.matNodup (List.nodup_append.mp h.provsNodup).1 hmemRange hprov
     have hblkNotInCallers : blkId ∉ q.callers.flatMap (fun c => residentFrameProvIds c.caller) := by
       intro hm
       exact (List.nodup_append.mp h.provsNodup).2.2 blkId hblkInAct blkId hm rfl
     have hActBefore : FrameResident memory { q.toMemoryFrame with
         live := q.live.erase place, materialized := AList.erase q.materialized place } q.bytes :=
-      ⟨hliveNd, hmatNd, hmatSubLive, fun p r hm => h.active.resident p r (hmatSub.subset hm)⟩
+      ⟨fun p r hm => h.active.resident p r (hmatSub.subset hm)⟩
     have hActAfter : FrameResident memory { q.toMemoryFrame with
         live := q.live.erase place, materialized := AList.erase q.materialized place } bytes' :=
       frameResident_heap_congr hActBefore (Nat.le_of_eq hnextEq.symm) fun id hid blk hblk hl => by
         have hne : id ≠ blkId := fun heq => hblkNotInErased (heq ▸ hid)
         exact ⟨blk, (hOtherBlock id hne).trans hblk, hl, rfl, rfl, rfl, rfl⟩
-    refine ⟨hWF', frameResident_of_same_fields hActAfter rfl rfl rfl, ?_, hStateProvNd⟩
+    refine ⟨hWF', frameResident_of_same_fields hActAfter rfl rfl, ?_, hStateProvNd⟩
     intro c hc
     exact frameResident_heap_congr (h.callers c hc) (Nat.le_of_eq hnextEq.symm) fun id hid blk hblk hl => by
       have hne : id ≠ blkId := fun heq =>
         hblkNotInCallers (List.mem_flatMap.mpr ⟨c, hc, heq ▸ hid⟩)
       exact ⟨blk, (hOtherBlock id hne).trans hblk, hl, rfl, rfl, rfl, rfl⟩
 
-private theorem residentHandles_of_endLocals {memory : Interfaces.Memory lang profile}
+
+
+theorem residentHandles_of_endLocals {memory : Interfaces.Memory lang profile}
     {places : List PlaceId} {q ended : MemoryRegisters language profile}
-    (h : ResidentHandles memory q) (hel : memory.EndLocals places q ended) :
+    (hc : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q)
+    (hel : memory.EndLocals places q ended) :
     ResidentHandles memory ended := by
   induction hel with
   | nil _ => exact h
-  | cons step _ ih => exact ih (residentHandles_of_ends h step)
+  | cons step _ ih => exact ih (hc.ends step) (residentHandles_of_ends hc h step)
 
-private theorem endLocals_clears_materialized {memory : Interfaces.Memory lang profile}
-    {places : List PlaceId} {q ended : MemoryRegisters language profile}
-    (hsub : ∀ p r, (p, r) ∈ q.materialized → p ∈ places)
-    (hel : memory.EndLocals places q ended) :
-    ended.materialized = [] := by
-  induction hel with
-  | nil s =>
-    cases hmat : s.materialized with
-    | nil => rfl
-    | cons e _ => exact (List.not_mem_nil (hsub e.1 e.2 (hmat ▸ .head _))).elim
-  | @cons place rest s mid fin hstep _ ih =>
-    apply ih
-    intro p r hm
-    have hmatEq : mid.materialized = AList.erase s.materialized place := by
-      rcases hstep.2 with ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
-    rw [hmatEq] at hm
-    obtain ⟨hm0, hne⟩ := (alist_erase_mem_iff_local s.materialized place (p, r)).mp hm
-    rcases List.mem_cons.mp (hsub p r hm0) with rfl | hrest
-    · exact (hne rfl).elim
-    · exact hrest
-
-private theorem residentHandles_of_writeParams {memory : Interfaces.Memory lang profile}
+/-- Physical parameter writes (at the address ceiling, not exhausted) keep the heap facts. -/
+theorem residentHandles_of_writeParams {memory : Interfaces.Memory lang profile}
     {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
     {q next : MemoryRegisters language profile}
     (h : ResidentHandles memory q) (hwp : memory.WriteParams ps vs q next false) :
@@ -1217,127 +1139,162 @@ private theorem residentHandles_of_writeParams {memory : Interfaces.Memory lang 
     | exhausted _ => cases hex
   exact aux hwp rfl rfl h
 
-private theorem residentHandles_of_stepOutcome {memory : Interfaces.Memory lang profile}
+theorem residentHandles_of_writes {memory : Interfaces.Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : MemoryPlace _ ty} {value : language.operands.Val}
+    (h : ResidentHandles memory q) (hw : memory.Writes q place value next) :
+    ResidentHandles memory next :=
+  residentHandles_of_writeValue h hw.2.2.1
+
+theorem residentHandles_of_paramOutcome {memory : Interfaces.Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {q next : MemoryRegisters language profile}
+    (h : ResidentHandles memory q) (hP : memory.ParamOutcome ps vs q next false) :
+    ResidentHandles memory next :=
+  residentHandles_of_writeParams h hP
+
+/-- The destination write of an instruction: a parameter write under `startDefinitions`,
+an ordinary write otherwise. -/
+theorem residentHandles_of_dst {memory : Interfaces.Memory lang profile} {sd : Bool}
+    {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    {s s' : MemoryRegisters language profile} (h : ResidentHandles memory s)
+    (hW : if (false || sd) = true then memory.ParamOutcome [⟨ty, dst⟩] [v] s s' false
+      else if false = true then False else memory.Writes s dst v s') : ResidentHandles memory s' := by
+  cases sd with
+  | true => simp only [Bool.false_or, ↓reduceIte] at hW; exact residentHandles_of_paramOutcome h hW
+  | false => exact residentHandles_of_writes h hW
+
+/-- The resumed caller of a return, after the callee's locals end, keeps the heap facts: the
+callee's handles are all released (`endLocals_clears_materialized`, which needs `StateCore`). -/
+theorem ResidentHandles.resume {memory : Interfaces.Memory lang profile}
+    {q read ended : MemoryRegisters language profile}
+    {operand : Option (Sigma (MemoryRead _ lang.literal))} {caller rest}
+    {vs : List language.operands.Val}
+    (hc : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q) (hcs : q.callers = caller :: rest)
+    (hr : memory.readOperands operand.toList q = some (vs, read))
+    (he : memory.EndLocals read.live read ended) :
+    ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) := by
+  have hc1 := hc.readOperands hr
+  have h1 := residentHandles_of_readOperands h hr
+  have h2 := residentHandles_of_endLocals hc1 h1 he
+  have hEmptyMat : ended.materialized = [] :=
+    Interfaces.Memory.endLocals_clears_materialized hc1.current.matSubLive he
+  have hCallEq : ended.callers = caller :: rest :=
+    he.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame hr).callers.trans hcs)
+  refine ⟨h2.bytesWF, h2.callers caller (hCallEq ▸ .head _),
+    fun c hc => h2.callers c (hCallEq ▸ .tail _ hc), ?_⟩
+  have hProvs := h2.provsNodup
+  unfold residentStateProvIds at hProvs ⊢
+  rw [hCallEq, residentFrameProvIds, hEmptyMat] at hProvs
+  exact hProvs
+
+theorem ResidentHandles.transfer {memory : Interfaces.Memory lang profile}
+    {edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile}
+    (h : ResidentHandles memory s) (hT : memory.Transfer edge s n false) : ResidentHandles memory n := by
+  obtain ⟨values, afterRead, block, hR, _, _, hP⟩ := hT
+  refine residentHandles_of_paramOutcome ?_ hP
+  exact residentHandles_of_same_layout (residentHandles_of_readOperands h hR)
+
+theorem ResidentHandles.call {memory : Interfaces.Memory lang profile} {callee : FnId}
+    {dst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile}
+    (h : ResidentHandles memory s) (hC : memory.Call callee dst args s n false) :
+    ResidentHandles memory n := by
+  obtain ⟨values, afterRead, graph, entry, hR, _, _, _, hP⟩ := hC
+  have h1 := residentHandles_of_readOperands h hR
+  refine residentHandles_of_paramOutcome ?_ hP
+  refine ⟨h1.bytesWF, ⟨fun _ _ hm => nomatch hm⟩, ?_, h1.provsNodup⟩
+  intro c hc
+  rcases List.mem_cons.mp hc with rfl | htail
+  · exact frameResident_of_same_fields h1.active rfl rfl
+  · exact h1.callers c htail
+
+theorem ResidentHandles.ret {memory : Interfaces.Memory lang profile}
+    {operand : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile}
+    (hc : Interfaces.Memory.StateCore s) (h : ResidentHandles memory s)
+    (hRet : memory.Return operand s n false) : ResidentHandles memory n := by
+  obtain ⟨caller, rest, values, afterRead, ended, hCs, hR, hE, _, hP⟩ := hRet
+  exact residentHandles_of_paramOutcome (ResidentHandles.resume hc h hCs hR hE) hP
+
+/-- **A physical instruction step keeps the heap facts**, for either `startDefinitions`. It
+mirrors `StateCore.instStep`. -/
+theorem ResidentHandles.instStep {memory : Interfaces.Memory lang profile} {sd : Bool}
+    {inst : MemoryInst lang} {s n : MemoryRegisters language profile}
+    (hc : Interfaces.Memory.StateCore s) (h : ResidentHandles memory s)
+    (hS : memory.InstructionStepWith s n false sd inst false) : ResidentHandles memory n := by
+  cases inst with
+  | bind dst src =>
+    obtain ⟨value, afterRead, stored, hR, hW, rfl⟩ := hS
+    exact residentHandles_of_same_layout (residentHandles_of_dst (residentHandles_of_readValue h hR) hW)
+  | assign dst src =>
+    simp only [Interfaces.Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
+    obtain ⟨value, afterRead, stored, hR, hW, rfl⟩ := hS
+    exact residentHandles_of_same_layout (residentHandles_of_writes (residentHandles_of_readValue h hR) hW)
+  | op dst f args checks addrs =>
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored, hA, _, _, hOp, _, hW, rfl⟩ := hS
+    have h3 := ResidentHandles.of_operation
+      (residentHandles_of_prepareAddresses (addrs := addrs) (residentHandles_of_readArgs h hA)) hOp
+    exact residentHandles_of_same_layout (residentHandles_of_dst h3 hW)
+  | addWithOverflow t dst flag lhs rhs =>
+    obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hL, hR, _, _, hW, rfl⟩ := hS
+    have h1 := residentHandles_of_readValue (residentHandles_of_readValue h hL) hR
+    cases sd with
+    | true =>
+      simp only [Bool.false_or, ↓reduceIte] at hW
+      exact residentHandles_of_same_layout (residentHandles_of_paramOutcome h1 hW)
+    | false =>
+      simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hW
+      obtain ⟨mid, hw1, hw2⟩ := hW
+      exact residentHandles_of_same_layout
+        (residentHandles_of_writes (residentHandles_of_writes h1 hw1) hw2)
+  | beginLifetime place =>
+    simp only [Interfaces.Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
+    obtain ⟨started, hB, rfl⟩ := hS
+    exact residentHandles_of_same_layout (residentHandles_of_begins h hB)
+  | endLifetime place =>
+    simp only [Interfaces.Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
+    obtain ⟨ended, hE, rfl⟩ := hS
+    exact residentHandles_of_same_layout (residentHandles_of_ends hc h hE)
+  | destructure src bindings =>
+    obtain ⟨value, afterRead, fields, stored, hR, _, _, hP, rfl⟩ := hS
+    exact residentHandles_of_same_layout
+      (residentHandles_of_paramOutcome (residentHandles_of_readValue h hR) hP)
+  | call callee dst args checks => exact h.call hS.2
+
+/-- **A block ending keeps the heap facts.** It mirrors `StateCore.controlStep`. -/
+theorem ResidentHandles.controlStep {memory : Interfaces.Memory lang profile}
+    {ending : MemoryTerm lang} {s n : MemoryRegisters language profile}
+    (hc : Interfaces.Memory.StateCore s) (h : ResidentHandles memory s)
+    (hS : memory.ControlStep s n ending false) : ResidentHandles memory n := by
+  cases ending with
+  | jump edge => exact h.transfer hS
+  | branch test yes no =>
+    obtain ⟨value, afterRead, flag, hR, _, hT⟩ := hS
+    exact (residentHandles_of_readValue h hR).transfer hT
+  | ret value => exact ResidentHandles.ret hc h hS
+  | trap => exact hS.elim
+  | invalid => exact hS.elim
+
+theorem ResidentHandles.stepOutcome {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {startDefinitions : Bool}
-    (h : ResidentHandles memory q) (hs : memory.StepOutcome q next false startDefinitions) :
+    (hc : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q)
+    (hs : memory.StepOutcome q next false startDefinitions) :
     ResidentHandles memory next := by
-  obtain ⟨block, _, hbody⟩ := hs
-  cases hpc : block.body[q.instruction]? with
-  | none =>
-    rw [hpc] at hbody
-    obtain ⟨_, hctrl⟩ := hbody
-    cases hend : block.ending with
-    | jump edge =>
-      rw [hend] at hctrl
-      obtain ⟨_, afterRead, _, hreads, _, _, hwp⟩ := hctrl
-      have h1 := residentHandles_of_readOperands h hreads
-      have h2 : ResidentHandles memory { afterRead with block := edge.target, instruction := 0 } :=
-        residentHandles_of_same_layout h1 rfl rfl rfl rfl rfl
-      exact residentHandles_of_writeParams h2 hwp
-    | branch test yes no =>
-      rw [hend] at hctrl
-      obtain ⟨_, afterTest, flag, hrt, _, _, afterRead, _, hreads, _, _, hwp⟩ := hctrl
-      have h1 := residentHandles_of_readValue h hrt
-      have h2 := residentHandles_of_readOperands h1 hreads
-      have h3 : ResidentHandles memory { afterRead with block := (if flag then yes else no).target, instruction := 0 } :=
-        residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-      exact residentHandles_of_writeParams h3 hwp
-    | ret op =>
-      rw [hend] at hctrl
-      obtain ⟨caller, rest, _, afterRead, ended, hcallers, hreads, hel, _, hwp⟩ := hctrl
-      have h1 := residentHandles_of_readOperands h hreads
-      have h2 := residentHandles_of_endLocals h1 hel
-      have hEmptyMat : ended.materialized = [] :=
-        endLocals_clears_materialized h1.active.matSubLive hel
-      have hCallEq : ended.callers = caller :: rest :=
-        hel.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame hreads).callers.trans hcallers)
-      have hRes : ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) := by
-        refine ⟨h2.bytesWF, h2.callers caller (hCallEq ▸ .head _),
-          fun c hc => h2.callers c (hCallEq ▸ .tail _ hc), ?_⟩
-        have hProvs := h2.provsNodup
-        unfold residentStateProvIds at hProvs ⊢
-        rw [hCallEq, residentFrameProvIds, hEmptyMat] at hProvs
-        exact hProvs
-      exact residentHandles_of_writeParams hRes hwp
-    | trap _ _ | invalid => rw [hend] at hctrl; exact hctrl.elim
-  | some op =>
-    rw [hpc] at hbody
-    dsimp only at hbody
-    cases hinst : op.instruction with
-    | bind dst src =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterRead, stored, hrd, hw, rfl⟩ := hbody
-      have h1 := residentHandles_of_readValue h hrd
-      have h2 : ResidentHandles memory stored := by
-        cases startDefinitions
-        · exact residentHandles_of_writeValue h1 hw.2.2.1
-        · exact residentHandles_of_writeParams h1 hw
-      exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-    | assign dst src =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterRead, stored, hrd, hw, rfl⟩ := hbody
-      have h1 := residentHandles_of_readValue h hrd
-      have h2 := residentHandles_of_writeValue h1 hw.2.2.1
-      exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-    | op dst opcode args checks addresses =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterReads, _, _, _, changed, stored, hargs, _, _, hop, _, hw, rfl⟩ := hbody
-      have h1 := residentHandles_of_readArgs h hargs
-      have h2 := residentHandles_of_prepareAddresses (addrs := addresses) h1
-      have h3 := ResidentHandles.of_operation h2 hop
-      have h4 : ResidentHandles memory stored := by
-        cases startDefinitions
-        · exact residentHandles_of_writeValue h3 hw.2.2.1
-        · exact residentHandles_of_writeParams h3 hw
-      exact residentHandles_of_same_layout h4 rfl rfl rfl rfl rfl
-    | addWithOverflow t dst flag lhs rhs =>
-      rw [hinst] at hbody
-      obtain ⟨_, _, _, _, afterLhs, _, afterReads, _, _, stored, hr1, hr2, _, _, hw, rfl⟩ := hbody
-      have h1 := residentHandles_of_readValue h hr1
-      have h2 := residentHandles_of_readValue h1 hr2
-      have h3 : ResidentHandles memory stored := by
-        cases startDefinitions
-        · obtain ⟨mid, hw1, hw2⟩ := hw
-          exact residentHandles_of_writeValue (residentHandles_of_writeValue h2 hw1.2.2.1) hw2.2.2.1
-        · exact residentHandles_of_writeParams h2 hw
-      exact residentHandles_of_same_layout h3 rfl rfl rfl rfl rfl
-    | beginLifetime root =>
-      rw [hinst] at hbody
-      obtain ⟨started, hb, rfl⟩ := hbody
-      exact residentHandles_of_same_layout (residentHandles_of_begins h hb) rfl rfl rfl rfl rfl
-    | endLifetime root =>
-      rw [hinst] at hbody
-      obtain ⟨ended, he, rfl⟩ := hbody
-      exact residentHandles_of_same_layout (residentHandles_of_ends h he) rfl rfl rfl rfl rfl
-    | destructure src bindings =>
-      rw [hinst] at hbody
-      obtain ⟨_, afterRead, _, stored, hrd, _, _, hwp, rfl⟩ := hbody
-      have h1 := residentHandles_of_readValue h hrd
-      have h2 := residentHandles_of_writeParams h1 hwp
-      exact residentHandles_of_same_layout h2 rfl rfl rfl rfl rfl
-    | call callee dst args checks =>
-      rw [hinst] at hbody
-      obtain ⟨_, _, afterRead, graph, entry, hargs, _, _, _, hwp⟩ := hbody
-      have h1 := residentHandles_of_readOperands h hargs
-      have hCallee : ResidentHandles memory
-          { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
-            bytes := afterRead.bytes
-            ownership := afterRead.ownership
-            nextAddressId := afterRead.nextAddressId
-            effects := afterRead.effects
-            callers := ⟨afterRead.advance.toMemoryFrame, dst⟩ :: afterRead.callers } := by
-        refine ⟨h1.bytesWF, ⟨.nil, .nil, nofun, nofun⟩, ?_, h1.provsNodup⟩
-        intro c hc
-        rcases List.mem_cons.mp hc with rfl | htail
-        · exact frameResident_of_same_fields h1.active rfl rfl rfl
-        · exact h1.callers c htail
-      exact residentHandles_of_writeParams hCallee hwp
+  obtain ⟨block, _, hB⟩ := hs
+  split at hB
+  · exact ResidentHandles.instStep hc h hB
+  · exact ResidentHandles.controlStep hc h hB.2
 
 /-- Every physical `Memory.Step` (for both `Memory` with `startDefinitions = false` and
-`SSA`/`BIR` with `startDefinitions = true`) preserves `ResidentHandles` (`ISS-0125`). -/
+`SSA`/`BIR` with `startDefinitions = true`) preserves `ResidentHandles` (`ISS-0125`), given the
+core of the state it starts from. -/
 theorem ResidentHandles.of_step {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {startDefinitions : Bool}
-    (h : ResidentHandles memory q) (hs : memory.Step q next startDefinitions) :
+    (hc : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q)
+    (hs : memory.Step q next startDefinitions) :
     ResidentHandles memory next := by
   unfold Interfaces.Memory.Step at hs
   cases hq : q.resourceExhausted with
@@ -1348,36 +1305,44 @@ theorem ResidentHandles.of_step {memory : Interfaces.Memory lang profile}
     | true =>
       simp only [hn, ↓reduceIte] at hs
       obtain ⟨rfl, _⟩ := hs
-      exact residentHandles_of_same_layout h rfl rfl rfl rfl rfl
+      exact residentHandles_of_same_layout h
     | false =>
       simp only [hn, Bool.false_eq_true, ↓reduceIte] at hs
-      exact residentHandles_of_stepOutcome h hs
+      exact ResidentHandles.stepOutcome hc h hs
 
-/-- Any empty-heap, empty-locals, empty-callers initial state satisfies `ResidentHandles`. -/
+/-- **The reachable invariant of the physical step**, `StateCore ∧ ResidentHandles`, is
+preserved by every `Memory.Step`, for either `startDefinitions`. -/
+theorem ResidentHandles.reachableStep {memory : Interfaces.Memory lang profile}
+    {q next : MemoryRegisters language profile} {startDefinitions : Bool}
+    (h : Interfaces.Memory.StateCore q ∧ ResidentHandles memory q)
+    (hs : memory.Step q next startDefinitions) :
+    Interfaces.Memory.StateCore next ∧ ResidentHandles memory next :=
+  ⟨h.1.step hs, ResidentHandles.of_step h.1 h.2 hs⟩
+
+/-- Any empty-heap, handle-free, caller-free initial state satisfies `ResidentHandles`. -/
 theorem ResidentHandles.initial {memory : Interfaces.Memory lang profile}
     {q : MemoryRegisters language profile}
-    (hEmpty : q.live = [] ∧ q.materialized = [] ∧ q.bytes = Mem.Memory.empty ∧ q.callers = []) :
+    (hEmpty : q.materialized = [] ∧ q.bytes = Mem.Memory.empty ∧ q.callers = []) :
     ResidentHandles memory q := by
-  obtain ⟨hl, hm, hb, hc⟩ := hEmpty
+  obtain ⟨hm, hb, hc⟩ := hEmpty
   refine ⟨hb ▸ Mem.empty_wellFormed profile.memoryTarget,
-    ⟨hl ▸ .nil, hm ▸ .nil,
-      (fun _ _ h => by rw [hm] at h; cases h),
-      (fun _ _ h => by rw [hm] at h; cases h)⟩,
+    ⟨fun _ _ h => by rw [hm] at h; cases h⟩,
     (fun c h => by rw [hc] at h; cases h), ?_⟩
   unfold residentStateProvIds residentFrameProvIds
   rw [hm, hc]
   exact .nil
 
-/-- Every reachable state of `Memory.Execution` satisfies `ResidentHandles` (`ISS-0125`),
-for **any** `CoreLanguage` (relying on `CoreLanguage.preservesResidentHandles`). -/
+/-- Every reachable state of `Memory.Execution` satisfies the core and `ResidentHandles`
+(`ISS-0125`), for **any** `CoreLanguage` (relying on `CoreLanguage.preservesResidentHandles`). -/
 theorem reachable_residentHandles {memory : Interfaces.Memory lang profile}
     {q : MemoryRegisters language profile} (reached : Dst.finite memory q) :
-    ResidentHandles memory q :=
-  finite_invariant Dst memory (ResidentHandles memory)
-    (fun _ hinit => ResidentHandles.initial (by
+    Interfaces.Memory.StateCore q ∧ ResidentHandles memory q :=
+  finite_invariant Dst memory (fun q => Interfaces.Memory.StateCore q ∧ ResidentHandles memory q)
+    (fun _ hinit => by
       have heq : _ = _ := hinit
-      rw [heq]; exact ⟨rfl, rfl, rfl, rfl⟩))
-    (fun _ _ h tick => h.of_step tick.2.1) reached
+      rw [heq]
+      exact ⟨Interfaces.Memory.StateCore.of_empty rfl rfl rfl, ResidentHandles.initial ⟨rfl, rfl, rfl⟩⟩)
+    (fun _ _ h tick => ResidentHandles.reachableStep h tick.2.1) reached
 
 /-- Every reachable state of `Memory.Execution` satisfies `TransferCheckpoint` at any
 ceiling `≥ profile.memoryTarget.addressCeiling` (`ISS-0125`). -/
@@ -1385,31 +1350,33 @@ theorem reachable_transferCheckpoint {memory : Interfaces.Memory lang profile}
     {q : MemoryRegisters language profile} (reached : Dst.finite memory q)
     {ceiling : Nat} (hge : profile.memoryTarget.addressCeiling ≤ ceiling) :
     memory.TransferCheckpoint q ceiling :=
-  (reachable_residentHandles reached).transferCheckpoint hge
+  (reachable_residentHandles reached).2.transferCheckpoint hge
 
-/-- Every reachable state of `SSA.Execution` satisfies `ResidentHandles` (`ISS-0125`). -/
+/-- Every reachable state of `SSA.Execution` satisfies the core and `ResidentHandles` (`ISS-0125`). -/
 theorem reachable_ssa_residentHandles {ssa : SSA lang profile}
     {q : MemoryRegisters language profile}
     (reached : (Interfaces.SSA.Execution (language := language)).finite ssa q) :
-    ResidentHandles (ssa.memoryView (language := language)) q :=
+    Interfaces.Memory.StateCore q ∧ ResidentHandles (ssa.memoryView (language := language)) q :=
   finite_invariant (Interfaces.SSA.Execution (language := language)) ssa
-    (ResidentHandles (ssa.memoryView (language := language)))
-    (fun _ hinit => ResidentHandles.initial (by
+    (fun q => Interfaces.Memory.StateCore q ∧ ResidentHandles (ssa.memoryView (language := language)) q)
+    (fun _ hinit => by
       have heq : _ = _ := hinit
-      rw [heq]; exact ⟨rfl, rfl, rfl, rfl⟩))
-    (fun _ _ h tick => h.of_step tick.2.1) reached
+      rw [heq]
+      exact ⟨Interfaces.Memory.StateCore.of_empty rfl rfl rfl, ResidentHandles.initial ⟨rfl, rfl, rfl⟩⟩)
+    (fun _ _ h tick => ResidentHandles.reachableStep h tick.2.1) reached
 
-/-- Every reachable state of `BIR.Execution` satisfies `ResidentHandles` (`ISS-0125`). -/
+/-- Every reachable state of `BIR.Execution` satisfies the core and `ResidentHandles` (`ISS-0125`). -/
 theorem reachable_bir_residentHandles {bir : BIR lang profile}
     {q : MemoryRegisters language profile}
     (reached : (Interfaces.BIR.Execution (language := language)).finite bir q) :
-    ResidentHandles (bir.memoryView (language := language)) q :=
+    Interfaces.Memory.StateCore q ∧ ResidentHandles (bir.memoryView (language := language)) q :=
   finite_invariant (Interfaces.BIR.Execution (language := language)) bir
-    (ResidentHandles (bir.memoryView (language := language)))
-    (fun _ hinit => ResidentHandles.initial (by
+    (fun q => Interfaces.Memory.StateCore q ∧ ResidentHandles (bir.memoryView (language := language)) q)
+    (fun _ hinit => by
       have heq : _ = _ := hinit
-      rw [heq]; exact ⟨rfl, rfl, rfl, rfl⟩))
-    (fun _ _ h tick => h.of_step tick.2.1) reached
+      rw [heq]
+      exact ⟨Interfaces.Memory.StateCore.of_empty rfl rfl rfl, ResidentHandles.initial ⟨rfl, rfl, rfl⟩⟩)
+    (fun _ _ h tick => ResidentHandles.reachableStep h tick.2.1) reached
 
 /-- At a non-entry return (`ReturnAt`), releasing callee locals leaves the resumed
 suspended caller with `ResidentHandles` and a valid `TransferCheckpoint` (`ISS-0125`,
@@ -1418,37 +1385,25 @@ theorem ResidentHandles.resume_transferCheckpoint {memory : Interfaces.Memory la
     {q read ended : MemoryRegisters language profile}
     {operand : Option (Sigma (MemoryRead _ lang.literal))} {caller rest}
     {vs : List language.operands.Val}
-    (h : ResidentHandles memory q) (hc : q.callers = caller :: rest)
+    (hc0 : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q) (hc : q.callers = caller :: rest)
     (hr : memory.readOperands operand.toList q = some (vs, read))
     (he : memory.EndLocals read.live read ended)
     {ceiling : Nat} (hge : profile.memoryTarget.addressCeiling ≤ ceiling) :
     ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) ∧
-      memory.TransferCheckpoint (Interfaces.Memory.ReturnAt.resume caller rest ended) ceiling := by
-  have h1 := residentHandles_of_readOperands h hr
-  have h2 := residentHandles_of_endLocals h1 he
-  have hEmptyMat : ended.materialized = [] :=
-    endLocals_clears_materialized h1.active.matSubLive he
-  have hCallEq : ended.callers = caller :: rest :=
-    he.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame hr).callers.trans hc)
-  have hRes : ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) := by
-    refine ⟨h2.bytesWF, h2.callers caller (hCallEq ▸ .head _),
-      fun c hc => h2.callers c (hCallEq ▸ .tail _ hc), ?_⟩
-    have hProvs := h2.provsNodup
-    unfold residentStateProvIds at hProvs ⊢
-    rw [hCallEq, residentFrameProvIds, hEmptyMat] at hProvs
-    exact hProvs
-  exact ⟨hRes, hRes.transferCheckpoint hge⟩
+      memory.TransferCheckpoint (Interfaces.Memory.ReturnAt.resume caller rest ended) ceiling :=
+  have hRes := ResidentHandles.resume hc0 h hc hr he
+  ⟨hRes, hRes.transferCheckpoint hge⟩
 
 /-- `resume_transferCheckpoint` at a `ReturnAt`. -/
 theorem ResidentHandles.return_resume_transferCheckpoint {memory : Interfaces.Memory lang profile}
     {q read ended : MemoryRegisters language profile}
     {operand caller rest vs}
-    (h : ResidentHandles memory q)
+    (hc : Interfaces.Memory.StateCore q) (h : ResidentHandles memory q)
     (ret : memory.ReturnAt (language := language) q read ended operand caller rest vs)
     {ceiling : Nat} (hge : profile.memoryTarget.addressCeiling ≤ ceiling) :
     ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) ∧
       memory.TransferCheckpoint (Interfaces.Memory.ReturnAt.resume caller rest ended) ceiling :=
-  h.resume_transferCheckpoint ret.callers ret.args ret.release hge
+  h.resume_transferCheckpoint hc ret.callers ret.args ret.release hge
 
 /-- Reachable target states of a safe `LowersMemory` refinement simultaneously satisfy
 `RepresentsCheckpoint`, `ResidentHandles`, `TransferCheckpoint`, and `ZeroUnbacked`
@@ -1459,7 +1414,7 @@ theorem LowersMemory.reachable_represents_resident {mir : MIR lang profile}
     (contract : LowersMemory (language := language) mir memory)
     (safe : ProgramSafe Src mir) :
     ∀ q, Dst.finite memory q →
-      ResidentHandles memory q ∧
+      (Interfaces.Memory.StateCore q ∧ ResidentHandles memory q) ∧
       (∀ ceiling, profile.memoryTarget.addressCeiling ≤ ceiling → memory.TransferCheckpoint q ceiling) ∧
       ∃ p, Src.finite mir p ∧ memory.RepresentsCheckpoint p q ∧ memory.ZeroUnbacked q ∧ p.effects = q.effects := by
   obtain ⟨sim, hSimRep⟩ := contract.2.2.2.2.2.2.2.2.2.2.2 safe
@@ -1488,7 +1443,7 @@ theorem LowersMemory.reachable_represents_resident {mir : MIR lang profile}
   have hRes := reachable_residentHandles hfin
   obtain ⟨p, hp, hrel⟩ := hSimReach q hfin
   obtain ⟨hRep, hEff⟩ := hSimRep p q hp hfin hrel
-  exact ⟨hRes, fun _ hge => hRes.transferCheckpoint hge, p, hp, hRep, hRep.zeroUnbacked, hEff⟩
+  exact ⟨hRes, fun _ hge => hRes.2.transferCheckpoint hge, p, hp, hRep, hRep.zeroUnbacked, hEff⟩
 
 /-! ### U02 `TransferProgress` checkpoint bridges from `ResidentHandles` -/
 
@@ -1512,7 +1467,7 @@ theorem ResidentHandles.jump_arrive {memory : Interfaces.Memory lang profile}
     {q read : MemoryRegisters language profile} {dst edge vs}
     (h : ResidentHandles memory q) (jump : memory.JumpAt (language := language) q read dst edge vs) :
     ResidentHandles memory { read with block := edge.target, instruction := 0 } :=
-  residentHandles_of_same_layout (residentHandles_of_readOperands h jump.args) rfl rfl rfl rfl rfl
+  residentHandles_of_same_layout (residentHandles_of_readOperands h jump.args) 
 
 theorem ResidentHandles.branch_arrive {memory : Interfaces.Memory lang profile}
     {q read : MemoryRegisters language profile} {dst test yes no flag vs}
@@ -1521,7 +1476,7 @@ theorem ResidentHandles.branch_arrive {memory : Interfaces.Memory lang profile}
     ResidentHandles memory (Interfaces.Memory.BranchAt.arrive read yes no flag) := by
   obtain ⟨_, _, hrt, _, hargs⟩ := branch.cond
   exact residentHandles_of_same_layout
-    (residentHandles_of_readOperands (residentHandles_of_readValue h hrt) hargs) rfl rfl rfl rfl rfl
+    (residentHandles_of_readOperands (residentHandles_of_readValue h hrt) hargs) 
 
 theorem ResidentHandles.call_arrive {memory : Interfaces.Memory lang profile}
     {q read : MemoryRegisters language profile} {callee dst args checks calleeEntry vs}
@@ -1529,10 +1484,10 @@ theorem ResidentHandles.call_arrive {memory : Interfaces.Memory lang profile}
     (call : memory.CallAt (language := language) q read callee dst args checks calleeEntry vs) :
     ResidentHandles memory (Interfaces.Memory.CallAt.arrive callee calleeEntry.id dst read) := by
   have h1 := residentHandles_of_readOperands h call.evalArgs
-  refine ⟨h1.bytesWF, ⟨.nil, .nil, nofun, nofun⟩, ?_, h1.provsNodup⟩
+  refine ⟨h1.bytesWF, ⟨fun _ _ hm => nomatch hm⟩, ?_, h1.provsNodup⟩
   intro c hc
   rcases List.mem_cons.mp hc with rfl | htail
-  · exact frameResident_of_same_fields h1.active rfl rfl rfl
+  · exact frameResident_of_same_fields h1.active rfl rfl
   · exact h1.callers c htail
 
 theorem ResidentHandles.destructure_read {memory : Interfaces.Memory lang profile}
@@ -1554,13 +1509,13 @@ theorem LowersMemory.reachable_return_exhausted_iff {mir : MIR lang profile}
     (reached : Dst.finite memory q)
     (ret : memory.ReturnAt (language := language) q read ended operand caller rest vs) :
     let resume := Interfaces.Memory.ReturnAt.resume caller rest ended
-    ResidentHandles memory resume ∧
+    (Interfaces.Memory.StateCore resume ∧ ResidentHandles memory resume) ∧
     ((Dst.step memory q { q with resourceExhausted := true } ∧
       Dst.result memory { q with resourceExhausted := true } .resourceExhausted) ↔
       (∃ ceiling, memory.ParamsValid caller.destination.toList vs resume ceiling) ∧
         ¬ memory.ParamSpaceFits caller.destination.toList resume) := by
   obtain ⟨hRes, _, _, _, _, hUnbacked, _⟩ := LowersMemory.reachable_represents_resident contract safe q reached
-  exact ⟨(hRes.return_resume_transferCheckpoint ret (Nat.le_refl _)).1,
+  exact ⟨⟨hRes.1.returnAt ret, (hRes.2.return_resume_transferCheckpoint hRes.1 ret (Nat.le_refl _)).1⟩,
     ret.exhausted_iff contract.layoutsWF hUnbacked⟩
 
 end ResidentHandlesSection

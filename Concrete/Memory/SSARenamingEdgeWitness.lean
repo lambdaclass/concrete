@@ -214,13 +214,13 @@ def eQ' : MemoryRegisters r2Language witnessProfile :=
 /-- The edge source states are well formed: no addresses, moves, callers or ownership. -/
 theorem eQ_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) eMem { eQ with bytes := bytes } :=
-  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ.live.Nodup by decide)
+  Memory.StateWF.of_unaddressed (language := r2Language) (show Memory.FrameCore eQ.toMemoryFrame by decide)
     (show eQ.initialized.Nodup by decide) (show ∀ p ∈ eQ.initialized, p ∈ eQ.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
 theorem eQ'_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) eRV.metaView { eQ' with bytes := bytes } :=
-  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ'.live.Nodup by decide)
+  Memory.StateWF.of_unaddressed (language := r2Language) (show Memory.FrameCore eQ'.toMemoryFrame by decide)
     (show eQ'.initialized.Nodup by decide) (show ∀ p ∈ eQ'.initialized, p ∈ eQ'.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
@@ -364,6 +364,36 @@ def xCeil : Nat := 2 ^ 64 + 2
 def eQX : MemoryRegisters r2Language witnessProfile := { eQ with bytes := eHeapX }
 def eQX' : MemoryRegisters r2Language witnessProfile := { eQ' with bytes := eHeapX }
 def eQXT : MemoryRegisters r2Language witnessProfile := { eQX with block := ⟨1⟩, instruction := 0 }
+
+theorem eHeapX_block {b : BlockId} {x : Mem.Block} (h : eHeapX.block b = some x) : b = ⟨0⟩ ∧ x = eBig := by
+  change (if (⟨0⟩ : BlockId) = b then some eBig else none) = some x at h
+  split at h
+  · next hb => exact ⟨hb.symm, (Option.some.inj h).symm⟩
+  · cases h
+
+/-- The occupied heap is well formed: one live block below the ceiling. -/
+theorem eHeapX_wf : eHeapX.WellFormed witnessProfile.memoryTarget where
+  canonical := fun e he => by
+    cases List.mem_singleton.mp he
+    change (if (⟨0⟩ : BlockId) = ⟨0⟩ then some eBig else none) = some eBig
+    simp
+  unique := show ([⟨0⟩] : List BlockId).Nodup from List.nodup_cons.mpr ⟨nofun, List.nodup_nil⟩
+  fresh := fun b x h => by obtain ⟨rfl, rfl⟩ := eHeapX_block h; decide
+  sized := fun b x h => by obtain ⟨rfl, rfl⟩ := eHeapX_block h; exact List.length_replicate
+  fits := fun b x h => by obtain ⟨rfl, rfl⟩ := eHeapX_block h; decide
+  spaces := fun b x h => by obtain ⟨rfl, rfl⟩ := eHeapX_block h; decide
+  aligned := fun b x h => by obtain ⟨rfl, rfl⟩ := eHeapX_block h; decide
+  disjoint := fun b x c y hb hc hne _ _ => by
+    obtain ⟨rfl, -⟩ := eHeapX_block hb
+    obtain ⟨rfl, -⟩ := eHeapX_block hc
+    exact (hne rfl).elim
+
+/-- The register view's exhaustion state has its heap facts: a well-formed heap and no handle. -/
+theorem eQX'_resident : ResidentHandles (language := r2Language) eRV.metaView eQX' where
+  bytesWF := eHeapX_wf
+  active := ⟨fun _ _ h => nomatch h⟩
+  callers := fun _ h => nomatch h
+  provsNodup := List.nodup_nil
 def eHeapX1 : Mem.Memory := ⟨[(⟨1⟩, Mem.candidate ⟨0⟩ (2 ^ 64 - 1) 1 1), (⟨0⟩, eBig)], 2⟩
 def eStartedX : MemoryRegisters r2Language witnessProfile :=
   { eQXT with
@@ -499,6 +529,7 @@ theorem concrete_mixed_edge_exhaustion :
         ((EdgeSlot.matDests eSlots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qa true := by
   refine ⟨eTransferX, ?_⟩
   exact mixed_edge_exhaustion (language := r2Language) (mem := eMem) (rv := eRV) (base := r2Base)
+      (rh' := eQX'_resident)
       (rho0 := eRho0) (rho1 := eRho0)
       (q := eQX) (q' := eQX') (qMid := eQX) (nX := eQXT) (siteOf := eSite)
       (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgs) (loads := []) (sArgs := eSArgs)

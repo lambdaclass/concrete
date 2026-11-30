@@ -200,7 +200,7 @@ def eQ' : MemoryRegisters r2Language witnessProfile :=
 they have no addresses, moves, callers or ownership. -/
 theorem eQ_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) eMem { eQ with bytes := bytes } :=
-  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ.live.Nodup by decide)
+  Memory.StateWF.of_unaddressed (language := r2Language) (show Memory.FrameCore eQ.toMemoryFrame by decide)
     (show eQ.initialized.Nodup by decide) (show ∀ p ∈ eQ.initialized, p ∈ eQ.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun root val h => by
       have h' : (root, val) ∈ [((⟨3⟩ : PlaceId), v5)] := h
@@ -210,7 +210,7 @@ theorem eQ_wf (bytes : Mem.Memory) :
 
 theorem eQ'_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) eRV.metaView { eQ' with bytes := bytes } :=
-  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ'.live.Nodup by decide)
+  Memory.StateWF.of_unaddressed (language := r2Language) (show Memory.FrameCore eQ'.toMemoryFrame by decide)
     (show eQ'.initialized.Nodup by decide) (show ∀ p ∈ eQ'.initialized, p ∈ eQ'.live by decide)
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun root val h => by
       have h' : (root, val) ∈ [((⟨3⟩ : PlaceId), v5)] := h

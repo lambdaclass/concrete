@@ -3,6 +3,7 @@ import Concrete.Memory.SSARenamingStateWF
 import Concrete.Memory.SSARenamingStepChoice
 import Concrete.Interfaces.Formation
 import Concrete.Memory.Placement
+import Concrete.Memory.Refinement
 
 /-!
 # IR1 proof spike: `Memory → SSA` simulation invariant, `RenamingOf`, step proofs
@@ -1862,14 +1863,14 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.readValue {memory : Memory lan
       have hNV : memory.classAt s.frame p.logical.root ≠ some .virtual :=
         validPlace_path_not_virtual hVF (loadValue_validPlace hv)
           (fun e => by rw [e] at hP; cases hP)
-      refine h.of_frame (h.current.transport rfl h.current.liveNodup h.current.initNodup
+      refine h.of_frame (h.current.transport rfl h.current.toFrameCore.congr h.current.initNodup
         h.current.initLive (fun e he => .inl he) (fun _ _ hx => hx) (fun e he => ?_)
         (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
       rcases List.mem_cons.mp he with rfl | he
       · exact .inr hNV
       · exact .inl he
     · obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hR)
-      refine h.of_frame (h.current.transport rfl h.current.liveNodup (h.current.initNodup.erase _)
+      refine h.of_frame (h.current.transport rfl h.current.toFrameCore.congr (h.current.initNodup.erase _)
         (fun p hp => h.current.initLive p (List.mem_of_mem_erase hp)) (fun e he => .inl he)
         (fun _ _ hx => hx) (fun e he => .inl he)
         (fun r v hm => .inl ⟨v, alist_mem_erase_of_mem hm⟩) (Nat.le_refl _))
@@ -1980,7 +1981,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.writeValue {memory : Memory la
     rw [hA] at hW
     simp only [bind, Option.bind] at hW
     have hMW : memory.StateWF (Memory.markWritten s p owners) := by
-      refine h.of_frame (h.current.transport rfl h.current.liveNodup ?_ ?_ (fun e he => .inl he)
+      refine h.of_frame (h.current.transport rfl h.current.toFrameCore.congr ?_ ?_ (fun e he => .inl he)
         (fun _ _ hx => hx) (fun e he => .inl ((List.mem_filter.mp he).1))
         (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) ?_
       · show (if s.initialized.contains p.logical.root then s.initialized
@@ -2024,7 +2025,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.writeValue {memory : Memory la
           simp only [pure, Option.some.injEq] at hW
           subst hW
           obtain ⟨st, rfl⟩ := replaceLocal_shape hR
-          refine hMW.of_frame (hMW.current.transport rfl hMW.current.liveNodup hMW.current.initNodup
+          refine hMW.of_frame (hMW.current.transport rfl hMW.current.toFrameCore.congr hMW.current.initNodup
             hMW.current.initLive (fun e he => .inl he) (fun _ _ hx => hx) (fun e he => .inl he)
             (fun r v hm => ?_) (Nat.le_refl _)) hMW.ownBounded
           rcases List.mem_cons.mp hm with he | hm
@@ -2061,7 +2062,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.writes {memory : Memory lang p
 theorem _root_.Concrete.Interfaces.Memory.StateWF.begins {memory : Memory lang profile}
     {s s' : MemoryRegisters language profile} {root : PlaceId} {c : Nat}
     (h : memory.StateWF s) (hB : memory.Begins s root s' c) : memory.StateWF s' := by
-  have hLN : (root :: s.live).Nodup := List.nodup_cons.mpr ⟨hB.1, h.current.liveNodup⟩
+  have hLN := (h.core.begins hB).current
   have hIL : ∀ x ∈ s.initialized, x ∈ root :: s.live :=
     fun x hx => List.mem_cons_of_mem _ (h.current.initLive x hx)
   rcases hB.2 with ⟨_, rfl⟩ | ⟨hm, l, hl, ⟨_, rfl⟩ | ⟨hpos, _, _, _, _, _, rfl⟩⟩
@@ -2121,6 +2122,55 @@ theorem SpikeRegView.stateWF_load {rv : SpikeRegView lang profile}
   obtain ⟨value, afterRead, stored, hR, hP, rfl⟩ := hS
   exact ((h.readValue hVF hR).paramOutcome hP).congr
 
+/-- A register-view synthetic load keeps the heap facts of the metadata. -/
+theorem SpikeRegView.residentHandles_load {rv : SpikeRegView lang profile} {site : CFGSite}
+    {mode : ReadMode} {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty}
+    {src : MemoryPlace language.operands.Ty ty} {s n : MemoryRegisters language profile}
+    (h : ResidentHandles rv.metaView s) (hS : rv.opStep s n (.synthetic site (.load mode dst src)) false) :
+    ResidentHandles rv.metaView n := by
+  obtain ⟨value, afterRead, stored, hR, hP, rfl⟩ := hS
+  exact residentHandles_of_same_layout (residentHandles_of_paramOutcome (residentHandles_of_readValue h hR) hP)
+
+/-- A register-view synthetic transfer (capture reads, then the materialized parameter writes)
+keeps the heap facts of the metadata. -/
+theorem SpikeRegView.residentHandles_transfer {rv : SpikeRegView lang profile} {site : CFGSite}
+    {dests : List (Sigma (Place language.operands.Ty))}
+    {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile}
+    (h : ResidentHandles rv.metaView s) (hS : rv.opStep s n (.synthetic site (.transfer dests args)) false) :
+    ResidentHandles rv.metaView n := by
+  obtain ⟨values, afterRead, stored, hR, _, hP, rfl⟩ := hS
+  exact residentHandles_of_same_layout (residentHandles_of_paramOutcome (residentHandles_of_readOperands h hR) hP)
+
+/-- The ceiling-free core under a register-view operation: a located instruction, a synthetic
+transfer or a synthetic load. -/
+theorem SpikeRegView.stateCore_opStep {rv : SpikeRegView lang profile}
+    {op : MemoryViewOp lang} {s n : MemoryRegisters language profile}
+    (h : Memory.StateCore s) (hS : rv.opStep s n op false) : Memory.StateCore n := by
+  cases op with
+  | located o inst => exact h.instStep hS
+  | synthetic site synth =>
+    cases synth with
+    | transfer dests args =>
+      obtain ⟨values, afterRead, stored, hR, _, hP, rfl⟩ := hS
+      exact ((h.readOperands hR).paramOutcome hP).congr
+    | load mode dst src =>
+      obtain ⟨value, afterRead, stored, hR, hP, rfl⟩ := hS
+      exact ((h.readValue hR).paramOutcome hP).congr
+
+/-- **The heap facts under a register-view operation**, given the core: a located instruction
+(the same lemma as `Memory`), a synthetic transfer or a synthetic load. -/
+theorem SpikeRegView.residentHandles_opStep {rv : SpikeRegView lang profile}
+    {op : MemoryViewOp lang} {s n : MemoryRegisters language profile}
+    (hc : Memory.StateCore s) (h : ResidentHandles rv.metaView s) (hS : rv.opStep s n op false) :
+    ResidentHandles rv.metaView n := by
+  cases op with
+  | located o inst => exact ResidentHandles.instStep hc h hS
+  | synthetic site synth =>
+    cases synth with
+    | transfer dests args => exact SpikeRegView.residentHandles_transfer h hS
+    | load mode dst src => exact SpikeRegView.residentHandles_load h hS
+
 theorem map_fst_map {V : Type} (g : PlaceId × V → PlaceId × V) (l : List (PlaceId × V))
     (hg : ∀ x, (g x).1 = x.1) : (l.map g).map Prod.fst = l.map Prod.fst := by
   induction l with
@@ -2153,7 +2203,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.prepareAddresses {memory : Mem
         | some _ => rw [hl] at hNone; exact absurd rfl hNone
       have hFresh : ∀ y, AList.lookup s.addressIds y ≠ some ⟨s.nextAddressId⟩ := fun y hy =>
         Nat.lt_irrefl _ (h.current.addrFresh y _ hy)
-      refine ⟨⟨h.current.liveNodup, h.current.initNodup, h.current.initLive, h.current.matKeysMat,
+      refine ⟨⟨h.current.toFrameCore.congr, h.current.initNodup, h.current.initLive, h.current.matKeysMat,
         h.current.matNonempty, fun r hv => ?_, h.current.noVirtMoved, h.current.noVirtZero, fun x y i hx hy => ?_,
         fun x i hx => ?_⟩, fun c hc => (h.callers c hc).mono (Nat.le_succ _), h.ownBounded⟩
       · have hne : op.2.logical.root ≠ r := fun e => hNV (e ▸ hv)
@@ -4808,6 +4858,14 @@ theorem ExecSyntheticLoads.stateWF {rv : SpikeRegView lang profile} {base : Nat}
   induction hExec with
   | nil => exact h
   | load hStep _ ih => exact ih (SpikeRegView.stateWF_load hVF h hStep)
+
+theorem ExecSyntheticLoads.resident {rv : SpikeRegView lang profile} {base : Nat}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {q q' : MemoryRegisters language profile} (hExec : ExecSyntheticLoads rv base loads q q')
+    (h : ResidentHandles rv.metaView q) : ResidentHandles rv.metaView q' := by
+  induction hExec with
+  | nil => exact h
+  | load hStep _ ih => exact ih (SpikeRegView.residentHandles_load h hStep)
 
 /-- Static well-formedness of a synthetic `.load` prefix emitted by `ReadRenames` / `ArgsRename`:
 every op is a materialized `.load` into a virtual register of the load's type, fresh from `rho`

@@ -136,7 +136,7 @@ theorem SpikeRegView.StepWith.of_normal {rv : SpikeRegView lang profile} {c : St
 /-- **The request of a register-view step** fits the placements a normal step consumes. -/
 theorem SpikeRegView.StepWith.request {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
     {c : StepChoice language} {s n : MemoryRegisters language profile}
-    (rh : ResidentHandles rv.metaView s) (h : rv.StepWith c s n) (hn : n.resourceExhausted = false) :
+    (hC : Memory.StateCore s) (rh : ResidentHandles rv.metaView s) (h : rv.StepWith c s n) (hn : n.resourceExhausted = false) :
     ∃ r, rv.StepRequest c.answer s r ∧ r.Fits profile c.placements := by
   obtain ⟨hRun, body, blk, hb, hk, h⟩ := h.normal hn
   cases hop : body[s.instruction]? with
@@ -146,14 +146,14 @@ theorem SpikeRegView.StepWith.request {rv : SpikeRegView lang profile} (wf : rv.
     exact ⟨r, ⟨body, blk, hb, hk, by rw [hop]; exact hr⟩, fits⟩
   | none =>
     rw [hop] at h
-    obtain ⟨r, hr, fits⟩ := Memory.ControlStepChoice.request wf rh h.2
+    obtain ⟨r, hr, fits⟩ := Memory.ControlStepChoice.request wf hC rh h.2
     exact ⟨r, ⟨body, blk, hb, hk, by rw [hop]; exact ⟨h.1, hr⟩⟩, fits⟩
 
 /-- **Choice swap for a register-view step**: a normal step at `c` runs normally at every
 placement list its request fits, with the same answer. -/
 theorem SpikeRegView.StepWith.swap {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
     {c : StepChoice language} {pls : List Placement} {s n₀ : MemoryRegisters language profile}
-    (rh : ResidentHandles rv.metaView s) (h : rv.StepWith c s n₀) (hn : n₀.resourceExhausted = false)
+    (hC : Memory.StateCore s) (rh : ResidentHandles rv.metaView s) (h : rv.StepWith c s n₀) (hn : n₀.resourceExhausted = false)
     (fits : ∀ r, rv.StepRequest c.answer s r → r.Fits profile pls) :
     ∃ n, rv.StepWith {c with placements := pls} s n ∧ n.resourceExhausted = false := by
   obtain ⟨hRun, body, blk, hb, hk, h⟩ := h.normal hn
@@ -166,7 +166,7 @@ theorem SpikeRegView.StepWith.swap {rv : SpikeRegView lang profile} (wf : rv.met
     exact ⟨n, SpikeRegView.StepWith.of_normal hRun hn' ⟨body, blk, hb, hk, by rw [hop]; exact h'⟩, hn'⟩
   | none =>
     rw [hop] at h
-    obtain ⟨n, h', hf⟩ := Memory.ControlStepChoice.swap wf rh h.2
+    obtain ⟨n, h', hf⟩ := Memory.ControlStepChoice.swap wf hC rh h.2
       (fun r hr => fits r ⟨body, blk, hb, hk, by rw [hop]; exact ⟨h.1, hr⟩⟩)
     have hn' : n.resourceExhausted = false := hf.trans hn
     exact ⟨n, SpikeRegView.StepWith.of_normal hRun hn' ⟨body, blk, hb, hk, by rw [hop]; exact ⟨h.1, h'⟩⟩, hn'⟩

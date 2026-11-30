@@ -383,7 +383,7 @@ theorem TransferWith.swap' {memory : Memory lang profile} (wf : memory.LayoutsWF
 /-- **The request of a block ending** fits the placements it consumes. -/
 theorem ControlStepChoice.request {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {s n : MemoryRegisters language profile} {blk : MemoryBlock lang}
-    (rh : ResidentHandles memory s) (h : memory.ControlStepChoice c s n blk.ending false) :
+    (hC : StateCore s) (rh : ResidentHandles memory s) (h : memory.ControlStepChoice c s n blk.ending false) :
     ∃ r, memory.ControlRequest s r blk.ending ∧ r.Fits profile c.placements := by
   obtain ⟨-, h⟩ := h
   generalize hE : blk.ending = ending at h
@@ -395,7 +395,7 @@ theorem ControlStepChoice.request {memory : Memory lang profile} (wf : memory.La
     exact ⟨r, ⟨v, a, f, hr, ht, hr'⟩, fits⟩
   | ret operand =>
     obtain ⟨caller, rest, vs, a, ended, hc, hr, he, hm, hw⟩ := h
-    have ck := (rh.resume_transferCheckpoint hc hr he (Nat.le_refl _)).2
+    have ck := (rh.resume_transferCheckpoint hC hc hr he (Nat.le_refl _)).2
     exact ⟨_, ⟨caller, rest, vs, a, ended, hc, hr, he, rfl⟩, ParamOutcomeWith.request wf ck hw⟩
   | trap => exact h.elim
   | invalid => exact h.elim
@@ -403,7 +403,7 @@ theorem ControlStepChoice.request {memory : Memory lang profile} (wf : memory.La
 /-- **Choice swap for a block ending.** -/
 theorem ControlStepChoice.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {pls : List Placement} {s n₀ : MemoryRegisters language profile}
-    {blk : MemoryBlock lang} (rh : ResidentHandles memory s)
+    {blk : MemoryBlock lang} (hC : StateCore s) (rh : ResidentHandles memory s)
     (h : memory.ControlStepChoice c s n₀ blk.ending false)
     (fits : ∀ r, memory.ControlRequest s r blk.ending → r.Fits profile pls) :
     ∃ n, memory.ControlStepChoice {c with placements := pls} s n blk.ending false ∧
@@ -421,7 +421,7 @@ theorem ControlStepChoice.swap {memory : Memory lang profile} (wf : memory.Layou
     exact ⟨n, ⟨ha, v, a, f, hr, ht, h'⟩, hf⟩
   | ret operand =>
     obtain ⟨caller, rest, vs, a, ended, hc, hr, he, hm, hw⟩ := h
-    have ck := (rh.resume_transferCheckpoint hc hr he (Nat.le_refl _)).2
+    have ck := (rh.resume_transferCheckpoint hC hc hr he (Nat.le_refl _)).2
     obtain ⟨n, hw'⟩ := ParamOutcomeWith.swap wf ck hw (fits _ ⟨caller, rest, vs, a, ended, hc, hr, he, rfl⟩)
     exact ⟨n, ⟨ha, caller, rest, vs, a, ended, hc, hr, he, hm, hw'⟩,
       (WriteParamsWith.flag hw').trans (WriteParamsWith.flag hw).symm⟩
@@ -449,7 +449,7 @@ theorem StepWith.of_normal {memory : Memory lang profile} {c : StepChoice langua
 /-- **The request of a step** fits the placements a normal step consumes. -/
 theorem StepWith.request {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {s n : MemoryRegisters language profile} {sd : Bool}
-    (rh : ResidentHandles memory s) (h : memory.StepWith c s n sd) (hn : n.resourceExhausted = false) :
+    (hC : StateCore s) (rh : ResidentHandles memory s) (h : memory.StepWith c s n sd) (hn : n.resourceExhausted = false) :
     ∃ r, memory.StepRequest c.answer s r sd ∧ r.Fits profile c.placements := by
   obtain ⟨hRun, b, hb, h⟩ := h.normal hn
   cases hop : b.body[s.instruction]? with
@@ -459,14 +459,14 @@ theorem StepWith.request {memory : Memory lang profile} (wf : memory.LayoutsWF)
     exact ⟨r, ⟨b, hb, by rw [hop]; exact hr⟩, fits⟩
   | none =>
     rw [hop] at h
-    obtain ⟨r, hr, fits⟩ := ControlStepChoice.request wf rh h.2
+    obtain ⟨r, hr, fits⟩ := ControlStepChoice.request wf hC rh h.2
     exact ⟨r, ⟨b, hb, by rw [hop]; exact ⟨h.1, hr⟩⟩, fits⟩
 
 /-- **Choice swap for a step**: a normal step at `c` runs normally at every placement list its
 request fits, with the same answer. -/
 theorem StepWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {pls : List Placement} {s n₀ : MemoryRegisters language profile} {sd : Bool}
-    (rh : ResidentHandles memory s) (h : memory.StepWith c s n₀ sd) (hn : n₀.resourceExhausted = false)
+    (hC : StateCore s) (rh : ResidentHandles memory s) (h : memory.StepWith c s n₀ sd) (hn : n₀.resourceExhausted = false)
     (fits : ∀ r, memory.StepRequest c.answer s r sd → r.Fits profile pls) :
     ∃ n, memory.StepWith {c with placements := pls} s n sd ∧ n.resourceExhausted = false := by
   obtain ⟨hRun, b, hb, h⟩ := h.normal hn
@@ -479,7 +479,7 @@ theorem StepWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     exact ⟨n, StepWith.of_normal hRun hn' ⟨b, hb, by rw [hop]; exact h'⟩, hn'⟩
   | none =>
     rw [hop] at h
-    obtain ⟨n, h', hf⟩ := ControlStepChoice.swap wf rh h.2
+    obtain ⟨n, h', hf⟩ := ControlStepChoice.swap wf hC rh h.2
       (fun r hr => fits r ⟨b, hb, by rw [hop]; exact ⟨h.1, hr⟩⟩)
     have hn' : n.resourceExhausted = false := hf.trans hn
     exact ⟨n, StepWith.of_normal hRun hn' ⟨b, hb, by rw [hop]; exact ⟨h.1, h'⟩⟩, hn'⟩
@@ -488,11 +488,11 @@ theorem StepWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
 a normal step runs normally at every `pls` fitting `r`. -/
 theorem StepWith.swap_at {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {pls : List Placement} {s n₀ : MemoryRegisters language profile} {sd : Bool}
-    {r : Request} (rh : ResidentHandles memory s) (hM : memory.MatSized s)
+    {r : Request} (hC : StateCore s) (rh : ResidentHandles memory s) (hM : memory.MatSized s)
     (h : memory.StepWith c s n₀ sd) (hn : n₀.resourceExhausted = false)
     (hr : memory.StepRequest c.answer s r sd) (fits : r.Fits profile pls) :
     ∃ n, memory.StepWith {c with placements := pls} s n sd ∧ n.resourceExhausted = false :=
-  StepWith.swap wf rh h hn fun _ hr' => StepRequest.det hM hr hr' ▸ fits
+  StepWith.swap wf hC rh h hn fun _ hr' => StepRequest.det hM hr hr' ▸ fits
 
 end Concrete.Interfaces.Memory
 

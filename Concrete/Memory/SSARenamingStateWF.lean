@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Contracts
+import Concrete.Memory.FrameCore
 
 /-!
 # The `Memory` state invariant (IR1 spike, unsealed)
@@ -9,8 +10,10 @@ ownership state's identities are bounded. It is generic in `memory`, so the same
 the same preservation proofs, `SSARenamingStateWFStep`) serves a `Memory` program and the
 register view's metadata `rv.metaView`.
 
-`Memory.FrameWF memory f next`, for one activation `f` under the address counter `next`:
-duplicate-free live and initialized lists with every initialized root live, backing handles only
+`Memory.FrameWF memory f next`, for one activation `f` under the address counter `next`, extends
+the hypothesis-free core `Memory.FrameCore` (`Concrete.Memory.FrameCore`: duplicate-free live list
+and materialized keys, every materialized root live) with: a duplicate-free initialized list with
+every initialized root live, backing handles only
 for materialized roots with a nonempty layout, no address identity, moved field or zero-size value for a virtual root,
 and address identities that are distinct and below `next`.
 
@@ -21,7 +24,9 @@ of a virtual root would record a moved field for that root.
 The relational invariants of the renaming proof (`StateRel`, `EndRel`) carry no unary facts:
 every fact about one state alone (duplicate-free lists, materialized keys, no address identity,
 moved field or zero-size value for a virtual root, distinct address identities, bounded
-ownership identities) is read from that state's `StateWF`. The frame transports at the end of
+ownership identities) is read from that state's `StateWF`, and every heap fact (residency of the
+handles, the transfer checkpoint) from that state's own `ResidentHandles`
+(`reachable_residentHandles`, `SpikeRegView.residentHandles_steps`). The frame transports at the end of
 this file let the preservation lemmas rebuild a `StateWF` after a primitive changes some lists.
 
 These definitions move into `Concrete.Interfaces.Memory` (`Contracts`) at the landing reseal.
@@ -66,10 +71,18 @@ def VirtualRootsFieldless (memory : Memory lang profile) : Prop :=
   ∀ fn root rt, memory.classAt fn root = some .virtual → memory.rootType fn root = some rt →
     ∀ field, language.fieldType rt field = none
 
-/-- **One well-formed activation** under the address counter `next`. -/
+/-- **One well-formed activation** under the address counter `next`. It extends the
+hypothesis-free core `FrameCore` (`Concrete.Memory.FrameCore`); its own fields are the facts
+whose preservation needs a hypothesis (`VirtualRootsFieldless`, `PreservesOwnIdsBounded`).
+
+`FrameWF` holds at any allocator ceiling: `StateWF.writeParams` runs at an arbitrary `c`, and
+the exhaustion proofs use it on hypothetical parameter writes at the transfer ceiling, above the
+physical address ceiling (`Memory.transferCeiling`). The heap facts (`ResidentHandles`:
+well-formed bytes, residency of every handle, distinct backing blocks) hold only at the physical
+ceiling (`residentHandles_of_writeParams` needs `c = addressCeiling`), so they stay in a separate
+layer that takes `StateCore` as a premise and is invoked only on physical steps. -/
 structure FrameWF (memory : Memory lang profile) (f : MemoryFrame language.operands.Val) (next : Nat) :
-    Prop where
-  liveNodup : f.live.Nodup
+    Prop extends FrameCore f where
   initNodup : f.initialized.Nodup
   initLive : ∀ p ∈ f.initialized, p ∈ f.live
   matKeysMat : ∀ e ∈ f.materialized, memory.classAt f.frame e.1 = some .materialized
@@ -86,6 +99,11 @@ structure StateWF (memory : Memory lang profile) (q : MemoryRegisters language p
   current : memory.FrameWF q.toMemoryFrame q.nextAddressId
   callers : ∀ c ∈ q.callers, memory.FrameWF c.caller q.nextAddressId
   ownBounded : Own.OwnIdsBounded q.ownership
+
+/-- The ceiling-free core of a well-formed state. -/
+theorem StateWF.core {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (h : memory.StateWF q) : StateCore q :=
+  ⟨h.current.toFrameCore, fun c hc => (h.callers c hc).toFrameCore⟩
 
 theorem StateWF.addressIdsDistinct {memory : Memory lang profile} {q : MemoryRegisters language profile}
     (h : memory.StateWF q) : AddressIdsDistinct q :=
@@ -112,7 +130,7 @@ theorem FrameWF.mono {memory : Memory lang profile} {f : MemoryFrame language.op
 justifies itself. -/
 theorem FrameWF.transport {memory : Memory lang profile}
     {f f' : MemoryFrame language.operands.Val} {n n' : Nat} (h : memory.FrameWF f n)
-    (hF : f'.frame = f.frame) (hLN : f'.live.Nodup) (hIN : f'.initialized.Nodup)
+    (hF : f'.frame = f.frame) (hCore : FrameCore f') (hIN : f'.initialized.Nodup)
     (hIL : ∀ p ∈ f'.initialized, p ∈ f'.live)
     (hMat : ∀ e ∈ f'.materialized, e ∈ f.materialized ∨ (memory.classAt f.frame e.1 = some .materialized ∧
       ∃ l, memory.layoutAt f.frame e.1 = some l ∧ 0 < l.size))
@@ -121,7 +139,7 @@ theorem FrameWF.transport {memory : Memory lang profile}
     (hZero : ∀ r v, (r, v) ∈ f'.zeroValues →
       (∃ v', (r, v') ∈ f.zeroValues) ∨ memory.classAt f.frame r ≠ some .virtual)
     (hn : n ≤ n') : memory.FrameWF f' n' where
-  liveNodup := hLN
+  toFrameCore := hCore
   initNodup := hIN
   initLive := hIL
   matKeysMat := fun e he => by
@@ -164,7 +182,7 @@ theorem FrameWF.congr {memory : Memory lang profile}
     (hZ : List.map Prod.fst f'.zeroValues = List.map Prod.fst f.zeroValues := by rfl)
     (hn : n ≤ n' := by first | exact Nat.le_refl _ | omega) :
     memory.FrameWF f' n' :=
-  h.transport hF (hL ▸ h.liveNodup) (hI ▸ h.initNodup)
+  h.transport hF (h.toFrameCore.congr hL hM) (hI ▸ h.initNodup)
     (fun p hp => hL ▸ h.initLive p (hI ▸ hp)) (fun e he => .inl (hM ▸ he))
     (fun x i hx => hA ▸ hx) (fun e he => .inl (hMv ▸ he))
     (fun r v hm => by
@@ -178,7 +196,7 @@ theorem FrameWF.congr {memory : Memory lang profile}
 theorem FrameWF.empty (memory : Memory lang profile) (fn : FnId)
     (b : BlockId) (i n : Nat) :
     memory.FrameWF (⟨fn, b, i, [], [], [], [], [], [], []⟩ : MemoryFrame language.operands.Val) n where
-  liveNodup := List.nodup_nil
+  toFrameCore := FrameCore.empty fn b i
   initNodup := List.nodup_nil
   initLive := fun _ h => nomatch h
   matKeysMat := fun _ h => nomatch h
@@ -211,14 +229,14 @@ theorem StateWF.congr {memory : Memory lang profile}
 /-- A state without callers, address identities or moved fields is well formed when its lists
 are: the usual shape of a witness state. -/
 theorem StateWF.of_unaddressed {memory : Memory lang profile} {q : MemoryRegisters language profile}
-    (hLN : q.live.Nodup) (hIN : q.initialized.Nodup) (hIL : ∀ p ∈ q.initialized, p ∈ q.live)
+    (hCore : FrameCore q.toMemoryFrame) (hIN : q.initialized.Nodup) (hIL : ∀ p ∈ q.initialized, p ∈ q.live)
     (hMat : ∀ e ∈ q.materialized, memory.classAt q.frame e.1 = some .materialized)
     (hMatNE : ∀ e ∈ q.materialized, ∃ l, memory.layoutAt q.frame e.1 = some l ∧ 0 < l.size)
     (hZ : ∀ root val, (root, val) ∈ q.zeroValues → memory.classAt q.frame root ≠ some .virtual)
     (hA : q.addressIds = []) (hMv : q.movedFields = []) (hC : q.callers = [])
     (hO : Own.OwnIdsBounded q.ownership) : memory.StateWF q where
   current :=
-    { liveNodup := hLN
+    { toFrameCore := hCore
       initNodup := hIN
       initLive := hIL
       matKeysMat := hMat

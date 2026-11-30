@@ -156,8 +156,8 @@ matched by a source step at the same `ch`: a normal target return by a normal so
 the successors related by `ProgRel` under `stk`, an exhausted one by an exhausted source return
 (`ExhaustedRel`). The source's step is not assumed: source safety (`hSafe`) gives some step, and
 the choice swap moves it to `ch`. The return operand's readiness is derived from the source's
-read. Side conditions: the reachable invariants (`StateWF` of both sides, `ResidentHandles` of
-the source), the layouts of both programs, and `DestOK` of the saved destination. -/
+read. Side conditions: the reachable invariants (`StateWF` and `ResidentHandles` of each side,
+each from its own runs), the layouts of both programs, and `DestOK` of the saved destination. -/
 theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' qT : MemoryRegisters language profile}
@@ -167,6 +167,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (wf : mem.LayoutsWF) (wf' : rv.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (rh' : ResidentHandles rv.metaView q')
     (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (ch : StepChoice language) (hT : rv.StepWith ch q' qT) :
@@ -220,15 +221,9 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
     rw [hC.destM, hC.destR]
     exact dest_request_agree hCompatC hRelC hOD (hDest c rest hCq)
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
-  have ret : mem.ReturnAt q aR e op c rest values := ⟨hRun, ⟨srcM, hBlkAt, hPC, hEnd⟩, hCq, hRead, hEL, hTys⟩
-  have ckS := (Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint rh ret (Nat.le_refl _)).2
-  have ckT : rv.metaView.TransferCheckpoint (Memory.ReturnAt.resume c' rest' e') profile.memoryTarget.addressCeiling := by
-    obtain ⟨hRes, hIns⟩ := ckS
-    have hBy : (Memory.ReturnAt.resume c' rest' e').bytes = (Memory.ReturnAt.resume c rest e).bytes := hRelC.bytesEq
-    refine ⟨fun e0 he => ?_, by rw [hBy]; exact hIns⟩
-    have he' : e0 ∈ (retState c rest e).materialized := by rw [← hRelC.materializedEq]; exact he
-    have hk : mem.classAt (retState c rest e).frame e0.1 = some .materialized := hWFC.current.matKeysMat e0 he'
-    exact (resident_mat_agree hCompatC hRelC e0.1 e0.2 hk).trans (hRes e0 he')
+  -- each side's checkpoint comes from its own reachable invariant
+  have ckS := (rh.resume_transferCheckpoint hWF.core hCq hRead hEL (Nat.le_refl _)).2
+  have ckT := (rh'.resume_transferCheckpoint hWF'.core hCq' hRead' hEL' (Nat.le_refl _)).2
   rcases hNT with ⟨rfl, rfl, hNTx⟩ | ⟨rfl, rfl⟩
   · -- a normal target return: the target's placements fit the common request
     have fitT := Memory.WriteParamsWith.request wf' ckT hPOWT
@@ -241,7 +236,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
           refine ⟨rfl, ?_⟩
           rw [hEnd]
           exact ⟨c, rest, values, aR, e, hCq, hRead, hEL, rfl⟩⟩
-      obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReq fitS
+      obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf hWF.core rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReq fitS
       rw [StepChoice.eq_of_answers hAns₀ hAnsT] at hSw
       exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf' hDest
         ch hT hSw hNx⟩⟩

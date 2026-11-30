@@ -83,43 +83,8 @@ theorem readOperands_callers {memory : Memory lang profile} :
 theorem writeValue_callers {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {ty : language.operands.Ty} {place : MemoryPlace language.operands.Ty ty}
     {val : language.operands.Val} {ceiling : Nat}
-    (h : memory.writeValue s place val ceiling = some n) : n.callers = s.callers := by
-  unfold Memory.writeValue at h
-  dsimp only at h
-  by_cases hG : (!s.live.contains place.logical.root || !memory.mayInitialize s place ceiling) = true
-  · simp only [hG, ↓reduceIte] at h; cases h
-  have hG' := Bool.eq_false_iff.mpr hG
-  simp only [hG', Bool.false_eq_true, ↓reduceIte] at h
-  cases hA : memory.authorizeWrite s place ceiling with
-  | none => rw [hA] at h; cases h
-  | some owners =>
-    rw [hA] at h
-    simp only [bind, Option.bind] at h
-    have hMW : (Memory.markWritten s place owners).callers = s.callers := rfl
-    revert h
-    generalize Memory.markWritten s place owners = m at hMW
-    cases hSt : place.storage with
-    | virtual =>
-      intro h
-      cases hR : Memory.replaceLocal (language := language) m.virtualValues place.logical val with
-      | none => simp [hR] at h
-      | some t => simp only [hR, pure, Option.some.injEq] at h; subst h; exact hMW
-    | materialized =>
-      intro h
-      dsimp only at h
-      split at h
-      · cases hR : Memory.replaceLocal (language := language) m.zeroValues place.logical val with
-        | none => simp [hR] at h
-        | some t => simp only [hR, pure, Option.some.injEq] at h; subst h; exact hMW
-      · cases hR : memory.rangeAt m place.logical with
-        | none => simp [hR] at h
-        | some r =>
-          cases hB : Memory.byteRuns (language := language) profile.memoryTarget ty val with
-          | none => simp [hR, hB] at h
-          | some runs =>
-            cases hS : Memory.storeRuns profile.memoryTarget ceiling r runs m.bytes with
-            | none => simp [hR, hB, hS] at h
-            | some bytes => simp only [hR, hB, hS, pure, Option.some.injEq] at h; subst h; exact hMW
+    (h : memory.writeValue s place val ceiling = some n) : n.callers = s.callers :=
+  (Memory.writeValue_layout h).2.2
 
 theorem Begins.callers {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {place : PlaceId} {ceiling : Nat} (h : memory.Begins s place n ceiling) : n.callers = s.callers := by

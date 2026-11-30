@@ -215,7 +215,7 @@ theorem CallWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF) {ca
 callee's locals end. The caller's checkpoint comes from `ResidentHandles`. -/
 theorem ReturnWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {operand : Option (Sigma (MemoryRead _ lang.literal))} {pls₀ pls : List Placement}
-    {s n₀ : MemoryRegisters language profile} (hR : ResidentHandles memory s)
+    {s n₀ : MemoryRegisters language profile} (hC : StateCore s) (hR : ResidentHandles memory s)
     (hRun : s.resourceExhausted = false)
     (hSrc : ∃ block, memory.blockAt s = some block ∧ s.instruction = block.body.length ∧
       block.ending = .ret operand)
@@ -227,7 +227,7 @@ theorem ReturnWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     ∃ n, memory.ReturnWith operand pls s n false := by
   obtain ⟨caller, rest, vs, a, ended, hc, hr, he, hm, hw⟩ := h
   have ret : memory.ReturnAt s a ended operand caller rest vs := ⟨hRun, hSrc, hc, hr, he, hm⟩
-  have ck := (Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint hR ret (Nat.le_refl _)).2
+  have ck := (Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint hC hR ret (Nat.le_refl _)).2
   obtain ⟨n, hw'⟩ := ParamOutcomeWith.swap wf ck hw (fits caller rest vs a ended hc hr he)
   exact ⟨n, caller, rest, vs, a, ended, hc, hr, he, hm, hw'⟩
 
