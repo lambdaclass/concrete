@@ -295,11 +295,11 @@ theorem PointRel.next_inst_lowered {mem : Memory lang profile} {ssa : SpikeSSA l
     (hOp : mBlk.body[f.instruction]? = some op) :
     ∃ (ops1 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (b1 : List Origin)
       (rho1 : Rho language.operands.Ty lang.literal) (body : List (MemoryViewOp lang)),
-      InstRenames f.frame f.block f.instruction rho op ops1 b1 rho1 ∧
+      InstRenames f.frame f.block f.instruction rho op ops1 b1 rho1 ∧ LoadsFresh rho ops1 ∧
       ssa.regView.bodyAt f'.frame f'.block = some body ∧
       (∃ rest, body.drop f'.instruction = ops1.map (decodeRegOp (ssa.baseOf f.frame)) ++ rest) ∧
       (∃ (sBody : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (sBnd : List Origin),
-        AList.lookup (ssa.blocksOf f.frame) f'.block = some (sBody, sBnd) ∧ ∀ o ∈ ops1, o ∈ sBody) ∧
+        AList.lookup (ssa.blocksOf f.frame) f'.block = some (sBody, sBnd) ∧ List.Sublist ops1 sBody) ∧
       ∀ g g' : MemoryFrame language.operands.Val, g.frame = f.frame → g.block = f.block →
         g.instruction = f.instruction + 1 → g'.frame = f'.frame → g'.block = f'.block →
         g'.instruction = f'.instruction + ops1.length →
@@ -309,13 +309,14 @@ theorem PointRel.next_inst_lowered {mem : Memory lang profile} {ssa : SpikeSSA l
   cases hBlk.symm.trans hBlk'
   rw [list_drop_of_getElem? hOp] at hRen
   cases hRen with
-  | @cons _ _ rho1 _ _ _ ops1 ops2 b1 b2 hHead hTail =>
+  | @cons _ _ rho1 _ _ _ ops1 ops2 b1 b2 hHead hFresh hTail =>
     obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
     have hBodies := SpikeSSA.bodyAt_of_blocksOf hLook
-    refine ⟨ops1, b1, rho1, sBody.map (decodeRegOp (ssa.baseOf f.frame)), hHead, by rw [hF]; exact hBodies,
-      ⟨ops2.map (decodeRegOp (ssa.baseOf f.frame)), ?_⟩,
-      ⟨sBody, sBnd, hLook, fun o ho => by
-        rw [hBody]; exact List.mem_append_right _ (List.mem_append_left _ ho)⟩, ?_⟩
+    refine ⟨ops1, b1, rho1, sBody.map (decodeRegOp (ssa.baseOf f.frame)), hHead, hFresh,
+      by rw [hF]; exact hBodies, ⟨ops2.map (decodeRegOp (ssa.baseOf f.frame)), ?_⟩,
+      ⟨sBody, sBnd, hLook, by
+        rw [hBody]; exact ((List.sublist_append_left ops1 ops2).trans
+          (List.sublist_append_right opsPre _))⟩, ?_⟩
     · rw [hI, hBody, Nat.add_zero, List.map_append, List.map_append, ← List.length_map (f := decodeRegOp _),
         List.drop_left]
     · intro g0 g0' hgF hgB hgI hgF' hgB' hgI'
@@ -341,8 +342,77 @@ theorem PointRel.next_inst {mem : Memory lang profile} {ssa : SpikeSSA lang prof
         g.instruction = f.instruction + 1 → g'.frame = f'.frame → g'.block = f'.block →
         g'.instruction = f'.instruction + ops1.length →
         PointRel mem ssa P rho1 0 g g' := by
-  obtain ⟨ops1, b1, rho1, body, h1, h2, h3, -, h5⟩ := h.next_inst_lowered hBlk hOp
+  obtain ⟨ops1, b1, rho1, body, h1, -, h2, h3, -, h5⟩ := h.next_inst_lowered hBlk hOp
   exact ⟨ops1, b1, rho1, body, h1, h2, h3, h5⟩
+
+/-- **The handoff classifies every place of a source instruction**: under `PromotionPlacesWF`, each
+place an instruction of a block of `fn` names has the storage class its tag says. -/
+theorem promotionPlaces_classAt {mem : Memory lang profile} (hPP : mem.PromotionPlacesWF language)
+    {fn : FnId} {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk)
+    {op : LocatedOp (MemoryInst lang)} (hop : op ∈ mBlk.body) :
+    ∀ p ∈ op.instruction.promotionPlaces, mem.classAt fn p.2.logical.root = some p.2.storage := by
+  intro p hp
+  obtain ⟨g, hg, hmb, -⟩ := blockOf_mem hBlk
+  cases hl : AList.lookup mem.functions fn with
+  | none => simp [Memory.graphAt, hl] at hg
+  | some e =>
+    have hgE : e.2 = g := by simpa [Memory.graphAt, hl] using hg
+    have hmem := ConcreteSpec.Core.AList.lookup_mem hl
+    have h := (hPP _ hmem mBlk (hgE ▸ hmb) p (List.mem_append_left _ (List.mem_append_right _
+      (List.mem_flatMap.mpr ⟨op, hop, hp⟩)))).1
+    unfold Memory.classAt
+    cases hs : AList.lookup mem.storage fn with
+    | none => rw [hs] at h; cases h
+    | some cls => rw [hs] at h; exact h
+
+/-- **The lowered ops of one source instruction** at `fn`, as the point relation gives them
+(`PointRel.next_inst_lowered`): a sublist of one lowered block, with synthetic loads fresh against
+the map `rho` at the instruction's start (`LoadsFresh`). -/
+structure InstLoweredAt (ssa : SpikeSSA lang profile) (fn : FnId) (rho : Rho language.operands.Ty lang.literal)
+    (ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) : Prop where
+  block : ∃ (b' : BlockId) (sBody : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (sBnd : List Origin),
+    AList.lookup (ssa.blocksOf fn) b' = some (sBody, sBnd) ∧ List.Sublist ops sBody
+  fresh : LoadsFresh rho ops
+
+/-- **The loads of a source instruction are well formed** (`LoadsWellFormed`, derived): the
+renaming gives their freshness, formation their distinctness, type and class (they lie in one
+lowered block), and the handoff (`PromotionPlacesWF`) the class of the places they read. `loads` is
+any prefix of the instruction's lowered ops whose ops load places of the instruction. -/
+theorem InstLoweredAt.loadsWellFormed {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {fn : FnId} {rho : Rho language.operands.Ty lang.literal}
+    {loads tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (hLow : InstLoweredAt ssa fn rho (loads ++ tail)) (hForm : ssa.Formed) (hPP : mem.PromotionPlacesWF language)
+    {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk)
+    {op : LocatedOp (MemoryInst lang)} (hop : op ∈ mBlk.body)
+    (hShape : ∀ o ∈ loads, MatLoadIn op.instruction.promotionPlaces o) :
+    LoadsWellFormed mem ssa.regView fn (ssa.baseOf fn) rho loads [] := by
+  obtain ⟨⟨b', sBody, sBnd, hLook, hSub⟩, hFresh⟩ := hLow
+  obtain ⟨locals, g, blk, hL, hb, hBody⟩ := SpikeSSA.mem_of_blocksOf hLook
+  exact loadsWellFormed_of_lowered hForm hL hb (promotionPlaces_classAt hPP hBlk hop)
+    ((List.sublist_append_left loads tail).trans (hBody ▸ hSub)) hFresh.of_append_left hShape
+
+/-- The loads of an `.op`, `.bind` or `.assign` read places of the instruction. -/
+theorem ArgsRename.matLoads_op {siteOf : Nat → CFGSite} {opIdx : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    (h : ArgsRename siteOf opIdx rho0 mArgs loads sArgs rho1) {ty : language.operands.Ty}
+    {d : MemoryPlace language.operands.Ty ty} {opcode : Operator} {fop : lang.operation opcode tys ty}
+    {checks : List OperationCheck} {addrs : List (Sigma (MemoryPlace language.operands.Ty))} :
+    ∀ o ∈ loads, MatLoadIn (MemoryInst.op d fop mArgs checks addrs).promotionPlaces o :=
+  fun o ho => MatLoadIn.mono (fun _ hp => List.mem_cons_of_mem _ (List.mem_append_left _ hp)) (h.matLoads o ho)
+
+theorem ReadRenames.matLoads_bindAssign {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
+    {ty : language.operands.Ty} {m : MemoryRead language.operands.Ty lang.literal ty}
+    {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sr : SSARead language.operands.Ty lang.literal ty}
+    (h : ReadRenames site rho m ls sr rho') {d : MemoryPlace language.operands.Ty ty} {inst : MemoryInst lang}
+    (hInst : inst = .bind d m ∨ inst = .assign d m) :
+    ∀ o ∈ ls, MatLoadIn inst.promotionPlaces o := by
+  intro o ho
+  refine MatLoadIn.mono (fun _ hp => ?_) (h.matLoads o ho)
+  rcases hInst with rfl | rfl <;> exact List.mem_cons_of_mem _ hp
 
 /-! ## The program-level edge theorems -/
 

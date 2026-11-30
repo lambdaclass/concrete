@@ -541,33 +541,6 @@ theorem mixed_edge_carried_jump {mem : Memory lang profile} {ssa : SpikeSSA lang
 
 /-! ## The static side condition and join consistency -/
 
-/-- Renaming the source arguments only drops entries of `rho` (a `.move` clears its root). -/
-theorem ReadRenames.sub {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
-    {ty : language.operands.Ty} {m : MemoryRead language.operands.Ty lang.literal ty}
-    {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
-    {sr : SSARead language.operands.Ty lang.literal ty}
-    (h : ReadRenames site rho m ls sr rho') : ∀ z e, rho' z = some e → rho z = some e := by
-  cases h with
-  | literal => exact fun _ _ h => h
-  | virtualCopy => exact fun _ _ h => h
-  | virtualMove x =>
-    intro z e hz
-    by_cases hzx : z = x
-    · simp [updateRho, hzx] at hz
-    · simpa [updateRho, hzx] using hz
-  | materializedLoad => exact fun _ _ h => h
-
-theorem ArgsRename.sub {siteOf : Nat → CFGSite} {opIdx : Nat}
-    {rho0 rho1 : Rho language.operands.Ty lang.literal} {tys : List language.operands.Ty}
-    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
-    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
-    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
-    (h : ArgsRename siteOf opIdx rho0 mArgs loads sArgs rho1) :
-    ∀ z e, rho1 z = some e → rho0 z = some e := by
-  induction h with
-  | nil => exact fun _ _ h => h
-  | cons hHead _ ih => exact fun z e hz => hHead.sub z e (ih z e hz)
-
 /-- **The static edge side condition (the set-valued `DefNonInterfering`).** On the edge
 source's `rho`, no root outside the re-pointed set `X` is aliased to a header register in
 `P`. With `X = jumpXs` of the register jump (the parameters and the carried roots) and `P`

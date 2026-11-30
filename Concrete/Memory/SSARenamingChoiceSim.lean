@@ -332,10 +332,9 @@ theorem op_target_step_safe {mem : Memory lang profile}
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
       (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
-    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
+    (hPP : mem.PromotionPlacesWF language) {tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ tail))
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
-    (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
-    (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
     (hNonInt : DefNonInterfering rho1 x v.id)
@@ -355,6 +354,14 @@ theorem op_target_step_safe {mem : Memory lang profile}
     rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
     · exact ⟨_, _, h⟩
     · exact ⟨_, _, h⟩
+  have hCls := promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt)
+  have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
+    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
+      (hInst ▸ hArgsRen.matLoads_op)
+  rw [hInst] at hCls
+  have hXCls : mem.classAt q.frame x = some .virtual := hCls _ List.mem_cons_self
+  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
+    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
   rw [hInst] at hI
   obtain ⟨hReady, hXLive, hPerm⟩ :=
     op_source_ready hPresOwn hWF hArgsRen.readsWhole hMatAddrs hXCls hI
@@ -396,9 +403,9 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .bind ⟨⟨x, []⟩, .virtual⟩ mSrc ∨
       o.instruction = .assign ⟨⟨x, []⟩, .virtual⟩ mSrc)
-    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
+    (hPP : mem.PromotionPlacesWF language) {tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ tail))
     (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
-    (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded) :
@@ -412,6 +419,12 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
     rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
     · exact ⟨_, _, h⟩
     · exact ⟨_, _, h⟩
+  have hCls := promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt)
+  have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
+    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
+      (hReadRen.matLoads_bindAssign hInst)
+  have hXCls : mem.classAt q.frame x = some .virtual := by
+    rcases hInst with h | h <;> rw [h] at hCls <;> exact hCls _ List.mem_cons_self
   obtain ⟨-, -, hDef, hXLive, hPerm⟩ :=
     bindAssign_source_ready hInst hWF hReadRen.whole hXCls hI
   obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=

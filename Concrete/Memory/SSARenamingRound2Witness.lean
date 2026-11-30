@@ -338,26 +338,16 @@ theorem concrete_op_with_loads_immutable_linear_dest :
     have hR2 : ReadRenames (language := r2Language) (lang := witnessLowering)
         (.instOperand witnessFn ⟨0⟩ 0 1) rho0 (ReadMode.copy.toMemoryRead ⟨⟨⟨2⟩, []⟩, .materialized⟩)
         [.synthetic (.instOperand witnessFn ⟨0⟩ 0 1) (.load .copy v1 ⟨⟨2⟩, []⟩)] (.value v1) rho0 := by
-      refine ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
-        (rho := rho0) .copy ⟨⟨2⟩, []⟩ v1 ?_
-      intro z sr hz
-      by_cases h1 : z = ⟨1⟩
-      · subst h1; simp only [rho0, ↓reduceIte] at hz
-        obtain rfl := Option.some.inj hz.symm; decide
-      · simp [rho0, h1] at hz
+      exact ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
+        (rho := rho0) .copy ⟨⟨2⟩, []⟩ v1
     have hR3 : ReadRenames (language := r2Language) (lang := witnessLowering)
         (.instOperand witnessFn ⟨0⟩ 0 2) rho0 (.literal (ty := witnessU8Ty) ⟨[30]⟩) [] (.literal ⟨[30]⟩) rho0 :=
       .literal ⟨[30]⟩
     have hR4 : ReadRenames (language := r2Language) (lang := witnessLowering)
         (.instOperand witnessFn ⟨0⟩ 0 3) rho0 (ReadMode.move.toMemoryRead ⟨⟨⟨3⟩, []⟩, .materialized⟩)
         [.synthetic (.instOperand witnessFn ⟨0⟩ 0 3) (.load .move v2 ⟨⟨3⟩, []⟩)] (.value v2) rho0 := by
-      refine ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
-        (rho := rho0) .move ⟨⟨3⟩, []⟩ v2 ?_
-      intro z sr hz
-      by_cases h1 : z = ⟨1⟩
-      · subst h1; simp only [rho0, ↓reduceIte] at hz
-        obtain rfl := Option.some.inj hz.symm; decide
-      · simp [rho0, h1] at hz
+      exact ReadRenames.materializedLoad (language := r2Language) (lang := witnessLowering)
+        (rho := rho0) .move ⟨⟨3⟩, []⟩ v2
     exact .cons hR1 (.cons hR2 (.cons hR3 (.cons hR4 .nil)))
   have hLoadsWF : LoadsWellFormed (language := r2Language) r2MixMem (r2MixRV o) witnessFn (r2MixBase o) rho0 loads [] := by
     refine ⟨rfl, rfl, rfl, ?_, of_decide_eq_true rfl, rfl, rfl, rfl, ?_, of_decide_eq_true rfl, trivial⟩

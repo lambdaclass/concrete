@@ -1312,7 +1312,10 @@ theorem DefNonInterfering.linearRhoUnique {mem : Memory lang profile} {fn : FnId
 
 /-- Readable inductive relation matching a single `MemoryRead` to an optional synthetic
 `load` plus an `SSARead`. Materialized reads emit `.synthetic (.instOperand ...) (.load mode v p)`
-with exact `ReadMode` and fresh `v`. -/
+with exact `ReadMode`. The load register's freshness is NOT checked here: a check against the map
+at this read (shrunk by earlier moves of the same instruction) would accept `op(move x, load p)`
+with `rho0 x = v` and the load writing `v`. It is checked once per instruction, against the map
+at the instruction's start (`LoadsFresh`, on `InstsRename.cons`). -/
 inductive ReadRenames (site : CFGSite)
     (rho : Rho language.operands.Ty lang.literal) :
     {ty : language.operands.Ty} →
@@ -1336,7 +1339,6 @@ inductive ReadRenames (site : CFGSite)
         (updateRho rho x none)
   | materializedLoad {ty : language.operands.Ty} (mode : ReadMode)
       (p : Place language.operands.Ty ty) (v : SSAValue language.operands.Ty ty) :
-      (∀ z sr, rho z = some sr → match sr.2 with | .value r => r.id ≠ v.id | .literal _ => True) →
       ReadRenames site rho
         (mode.toMemoryRead ⟨p, .materialized⟩)
         [.synthetic site (.load mode v p)]
@@ -1401,6 +1403,46 @@ inductive OperandsRename (siteOf : Nat → CFGSite) :
       OperandsRename siteOf (opIdx + 1) rho1 mRest lTail sRest rho2 →
       OperandsRename siteOf opIdx rho0 (⟨ty, mArg⟩ :: mRest) (lHead ++ lTail) (⟨ty, sArg⟩ :: sRest) rho2
 
+/-- **Renaming reads only drops entries of `rho`** (a `.move` clears its root): every entry of the
+map after the reads is an entry of the map at their start. With `LoadsFresh` against the start map,
+a load register is therefore fresh against every map the instruction passes through. -/
+theorem ReadRenames.sub {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
+    {ty : language.operands.Ty} {m : MemoryRead language.operands.Ty lang.literal ty}
+    {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sr : SSARead language.operands.Ty lang.literal ty}
+    (h : ReadRenames site rho m ls sr rho') : ∀ z e, rho' z = some e → rho z = some e := by
+  cases h with
+  | literal => exact fun _ _ h => h
+  | virtualCopy => exact fun _ _ h => h
+  | virtualMove x =>
+    intro z e hz
+    by_cases hzx : z = x
+    · simp [updateRho, hzx] at hz
+    · simpa [updateRho, hzx] using hz
+  | materializedLoad => exact fun _ _ h => h
+
+theorem ArgsRename.sub {siteOf : Nat → CFGSite} {opIdx : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    (h : ArgsRename siteOf opIdx rho0 mArgs loads sArgs rho1) :
+    ∀ z e, rho1 z = some e → rho0 z = some e := by
+  induction h with
+  | nil => exact fun _ _ h => h
+  | cons hHead _ ih => exact fun z e hz => hHead.sub z e (ih z e hz)
+
+theorem OperandsRename.sub {siteOf : Nat → CFGSite} {opIdx : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))}
+    (h : OperandsRename siteOf opIdx rho0 mArgs loads sArgs rho1) :
+    ∀ z e, rho1 z = some e → rho0 z = some e := by
+  induction h with
+  | nil => exact fun _ _ h => h
+  | cons hHead _ ih => exact fun z e hz => hHead.sub z e (ih z e hz)
+
 /-- A renamed read is whole: a renamed virtual read names a whole root. -/
 theorem ReadRenames.whole {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
     {ty : language.operands.Ty} {r : MemoryRead language.operands.Ty lang.literal ty}
@@ -1411,7 +1453,7 @@ theorem ReadRenames.whole {site : CFGSite} {rho rho' : Rho language.operands.Ty 
   | literal => trivial
   | virtualCopy => intro _; rfl
   | virtualMove => intro _; rfl
-  | materializedLoad mode p v _ =>
+  | materializedLoad mode p v =>
     cases mode <;> (intro hS; cases hS)
 
 /-- A typed argument list is whole exactly when its list of memory reads is. -/
@@ -1573,7 +1615,23 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       InstRenames fn blk instIdx rho0 ⟨orig, .call callee mDst mArgs checks⟩
         (loads ++ [.located orig (.call callee sDst sArgs checks)]) [] rho2
 
-/-- Sequence of instruction renamings along a basic block. -/
+/-- The registers an instruction's synthetic loads write, in order. -/
+def loadDests : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) → List Nat
+  | [] => []
+  | .synthetic _ (.load _ v _) :: rest => v.id :: loadDests rest
+  | _ :: rest => loadDests rest
+
+/-- **The synthetic loads of an instruction are fresh** against the map `rho0` at the start of the
+instruction: no root is renamed in `rho0` to a register a load writes. It is the case
+`X = []`, `P = loadDests ops` of `RootsNonInterfering`. Stated once per instruction
+(`InstsRename.cons`), against `rho0` and not against the map at each read, so a load cannot
+overwrite a register that an earlier `move` of the same instruction has already read. -/
+def LoadsFresh (rho0 : Rho language.operands.Ty lang.literal)
+    (ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) : Prop :=
+  RootsNonInterfering rho0 [] (loadDests (lang := lang) ops)
+
+/-- Sequence of instruction renamings along a basic block. Each instruction's synthetic loads are
+fresh against the map at its start (`LoadsFresh`). -/
 inductive InstsRename (fn : FnId) (blk : BlockId) :
     Nat → Rho language.operands.Ty lang.literal →
     List (LocatedOp (MemoryInst lang)) →
@@ -1587,6 +1645,7 @@ inductive InstsRename (fn : FnId) (blk : BlockId) :
       {ops1 ops2 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {b1 b2 : List Origin} :
       InstRenames fn blk idx rho0 op ops1 b1 rho1 →
+      LoadsFresh rho0 ops1 →
       InstsRename fn blk (idx + 1) rho1 rest ops2 b2 rho2 →
       InstsRename fn blk idx rho0 (op :: rest) (ops1 ++ ops2) (b1 ++ b2) rho2
 
@@ -4715,7 +4774,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
             simp only [updateRho, hZNeY, ↓reduceIte] at hZRho
             exact hZNeY (hRel.rho_linear_injective hZC hYCls hZT hYTy hZL hLin
               ((cf_mem_erase_of_ne hZNeY).mp hZ0) hYInit hZRho hRhoY hRV) }
-  | materializedLoad mode p v hFreshRho =>
+  | materializedLoad mode p v =>
     cases pending with
     | nil => cases hPendMatch
     | cons e pRest =>
@@ -4969,7 +5028,9 @@ theorem ExecSyntheticLoads.resident {rv : SpikeRegView lang profile} {base : Nat
 
 /-- Static well-formedness of a synthetic `.load` prefix emitted by `ReadRenames` / `ArgsRename`:
 every op is a materialized `.load` into a virtual register of the load's type, fresh from `rho`
-and pairwise distinct from earlier loads in the prefix. -/
+and pairwise distinct from earlier loads in the prefix. It is a DERIVED bundle, never a premise of
+a step theorem at a source instruction: `InstLoweredAt.loadsWellFormed` (PointRel) proves it from
+`LoadsFresh`, formation and `PromotionPlacesWF` (`loadsWellFormed_of_lowered`). -/
 def LoadsWellFormed (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     (fn : FnId) (base : Nat) (rho : Rho language.operands.Ty lang.literal) :
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) → List Nat → Prop
@@ -5026,6 +5087,176 @@ theorem loadsWellFormed_isMatRead {mem : Memory lang profile} {rv : SpikeRegView
         rcases List.mem_cons.mp hop with rfl | hTail
         · cases mode <;> exact ⟨rfl, hMat⟩
         · exact ih hRest op hTail
+
+/-! ### `LoadsWellFormed` is derived, not assumed
+
+Each fact of `LoadsWellFormed` has one owner: freshness is the static clause `LoadsFresh` of the
+renaming; the load registers' pairwise distinctness and their type and class in the register view
+come from formation (`SpikeSSA.Formed.defsNodup`, `regView_rootType_def`, `regView_regVirtual`),
+since an instruction's loads are a piece of one lowered block; the load source's class comes from
+the handoff's `PromotionPlacesWF`, since the read is a place of the source instruction. -/
+
+/-- A synthetic load of a materialized place listed in `places`. -/
+def MatLoadIn (places : List (Sigma (MemoryPlace language.operands.Ty))) :
+    RegOp (SpikeSSAInst lang) (SyntheticInst lang) → Prop
+  | .synthetic _ (.load (ty := ty) _ _ p) => (⟨ty, ⟨p, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)) ∈ places
+  | _ => False
+
+theorem MatLoadIn.mono {places places' : List (Sigma (MemoryPlace language.operands.Ty))}
+    (hSub : ∀ p ∈ places, p ∈ places') :
+    ∀ {o : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}, MatLoadIn places o → MatLoadIn places' o
+  | .synthetic _ (.load _ _ _), h => hSub _ h
+  | .synthetic _ (.transfer ..), h => h.elim
+  | .located _ _, h => h.elim
+
+/-- A renamed read's loads read the read's own place. -/
+theorem ReadRenames.matLoads {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
+    {ty : language.operands.Ty} {m : MemoryRead language.operands.Ty lang.literal ty}
+    {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sr : SSARead language.operands.Ty lang.literal ty}
+    (h : ReadRenames site rho m ls sr rho') : ∀ o ∈ ls, MatLoadIn m.promotionPlaces o := by
+  cases h with
+  | literal => intro _ h; cases h
+  | virtualCopy => intro _ h; cases h
+  | virtualMove => intro _ h; cases h
+  | materializedLoad mode p v =>
+    intro o ho
+    rcases List.mem_singleton.mp ho with rfl
+    cases mode <;> exact List.mem_singleton_self _
+
+theorem ArgsRename.matLoads {siteOf : Nat → CFGSite} :
+    ∀ {opIdx : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal} {tys : List language.operands.Ty}
+      {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+      {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {sArgs : Args (SSARead language.operands.Ty lang.literal) tys},
+      ArgsRename siteOf opIdx rho0 mArgs loads sArgs rho1 → ∀ o ∈ loads, MatLoadIn mArgs.promotionPlaces o
+  | _, _, _, _, _, _, _, .nil => fun _ h => nomatch h
+  | _, _, _, _, _, _, _, .cons hr rest => by
+    intro o ho
+    rcases List.mem_append.mp ho with ho | ho
+    · exact MatLoadIn.mono (fun _ hp => List.mem_append_left _ hp) (hr.matLoads o ho)
+    · exact MatLoadIn.mono (fun _ hp => List.mem_append_right _ hp) (ArgsRename.matLoads rest o ho)
+
+theorem OperandsRename.matLoads {siteOf : Nat → CFGSite} :
+    ∀ {opIdx : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
+      {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))},
+      OperandsRename siteOf opIdx rho0 mArgs loads sArgs rho1 →
+      ∀ o ∈ loads, MatLoadIn (mArgs.flatMap fun a => a.2.promotionPlaces) o
+  | _, _, _, _, _, _, .nil => fun _ h => nomatch h
+  | _, _, _, _, _, _, .cons hr rest => by
+    intro o ho
+    rcases List.mem_append.mp ho with ho | ho
+    · exact MatLoadIn.mono (fun _ hp => List.mem_flatMap.mpr ⟨_, List.mem_cons_self, hp⟩) (hr.matLoads o ho)
+    · exact MatLoadIn.mono (fun _ hp => by
+        obtain ⟨a, ha, hp⟩ := List.mem_flatMap.mp hp
+        exact List.mem_flatMap.mpr ⟨a, List.mem_cons_of_mem _ ha, hp⟩) (OperandsRename.matLoads rest o ho)
+
+theorem LoadsFresh.tail {rho : Rho language.operands.Ty lang.literal}
+    {o : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}
+    {rest : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (h : LoadsFresh rho (o :: rest)) : LoadsFresh rho rest := by
+  intro z sr hz hr
+  have h' := h z sr hz hr
+  obtain ⟨_, sr2⟩ := sr
+  cases sr2 with
+  | literal => trivial
+  | value reg =>
+    intro hm; apply h'
+    cases o with
+    | located _ _ => exact hm
+    | synthetic _ s => cases s with
+      | load _ _ _ => exact List.mem_cons_of_mem _ hm
+      | transfer _ _ => exact hm
+
+theorem LoadsFresh.of_append_left {rho : Rho language.operands.Ty lang.literal}
+    {l1 l2 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (h : LoadsFresh rho (l1 ++ l2)) : LoadsFresh rho l1 := by
+  induction l1 with
+  | nil =>
+    intro z sr _ hr
+    obtain ⟨_, sr2⟩ := sr
+    cases sr2 <;> simp [loadDests]
+  | cons o rest ih =>
+    intro z sr hz hr
+    have h' := h z sr hz hr
+    have ih' := ih h.tail z sr hz hr
+    obtain ⟨_, sr2⟩ := sr
+    cases sr2 with
+    | literal => trivial
+    | value reg =>
+      intro hm; apply h'
+      cases o with
+      | located _ _ => exact absurd hm ih'
+      | synthetic _ s => cases s with
+        | load _ _ _ =>
+          rcases List.mem_cons.mp hm with hm | hm
+          · exact hm ▸ List.mem_cons_self
+          · exact absurd hm ih'
+        | transfer _ _ => exact absurd hm ih'
+
+theorem flatMap_sublist_of_sublist {α β : Type} (f : α → List β) {l1 l2 : List α} (h : List.Sublist l1 l2) :
+    List.Sublist (l1.flatMap f) (l2.flatMap f) := by
+  induction h with
+  | slnil => exact List.Sublist.slnil
+  | cons a _ ih => rw [List.flatMap_cons]; exact ih.trans (List.sublist_append_right _ _)
+  | cons_cons a _ ih => rw [List.flatMap_cons, List.flatMap_cons]; exact ih.append_left _
+
+/-- **`LoadsWellFormed` from the renaming and formation** (the general form, with a `seen` list
+disjoint from the loads' registers). -/
+theorem loadsWellFormed_of_defs {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (hForm : ssa.Formed) {fn : FnId} {locals : LocalTypes language.operands.Ty} {g : SpikeGraph lang}
+    (hLook : AList.lookup ssa.functions fn = some (locals, g)) {rho : Rho language.operands.Ty lang.literal}
+    {places : List (Sigma (MemoryPlace language.operands.Ty))}
+    (hCls : ∀ p ∈ places, mem.classAt fn p.2.logical.root = some p.2.storage) :
+    ∀ {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {seen : List Nat},
+      (∀ d ∈ loads.flatMap opDefs, d ∈ graphDefs g) →
+      ((loads.flatMap opDefs).map (·.2.id)).Nodup →
+      (∀ d ∈ loads.flatMap opDefs, d.2.id ∉ seen) →
+      LoadsFresh rho loads → (∀ o ∈ loads, MatLoadIn places o) →
+      LoadsWellFormed mem ssa.regView fn (ssa.baseOf fn) rho loads seen
+  | [], _, _, _, _, _, _ => trivial
+  | .synthetic _ (.transfer ..) :: _, _, _, _, _, _, hShape => (hShape _ List.mem_cons_self).elim
+  | .located _ _ :: _, _, _, _, _, _, hShape => (hShape _ List.mem_cons_self).elim
+  | .synthetic _ (.load (ty := ty) _ dst src) :: rest, seen, hDefs, hND, hSeen, hFresh, hShape => by
+    have hd : (⟨ty, dst⟩ : Sigma (SSAValue language.operands.Ty)) ∈ graphDefs g :=
+      hDefs _ (List.mem_append_left _ List.mem_cons_self)
+    have hTy := SpikeSSA.regView_rootType_def hForm hLook hd
+    have hNDc : dst.id ∉ (rest.flatMap opDefs).map (·.2.id) ∧ ((rest.flatMap opDefs).map (·.2.id)).Nodup := by
+      simpa [List.flatMap_cons, opDefs] using hND
+    refine ⟨hCls _ (hShape _ List.mem_cons_self), (SpikeSSA.regView_regVirtual hForm fn dst.id ty hTy).1,
+      hTy, ?_, hSeen _ (List.mem_append_left _ List.mem_cons_self), ?_⟩
+    · intro z sr hr
+      have h' := hFresh z sr (by simp) hr
+      obtain ⟨_, sr2⟩ := sr
+      cases sr2 with
+      | literal => trivial
+      | value reg => exact fun he => h' (he ▸ List.mem_cons_self)
+    · refine loadsWellFormed_of_defs hForm hLook hCls (fun d hd => hDefs d (List.mem_append_right _ hd)) hNDc.2
+        (fun d hd hm => ?_) hFresh.tail (fun o ho => hShape o (List.mem_cons_of_mem _ ho))
+      rcases List.mem_cons.mp hm with he | hm
+      · exact hNDc.1 (he ▸ List.mem_map_of_mem hd)
+      · exact hSeen d (List.mem_append_right _ hd) hm
+
+/-- **`LoadsWellFormed` of a piece of a lowered block**: the loads form a sublist of a block body of
+the function's lowered graph, are fresh against `rho` (`LoadsFresh`), and read materialized places
+of the source instruction (whose classes `hCls` gives). -/
+theorem loadsWellFormed_of_lowered {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (hForm : ssa.Formed) {fn : FnId} {locals : LocalTypes language.operands.Ty} {g : SpikeGraph lang}
+    (hLook : AList.lookup ssa.functions fn = some (locals, g)) {b : SpikeBlock lang}
+    (hb : b ∈ g.blocks.toList) {rho : Rho language.operands.Ty lang.literal}
+    {places : List (Sigma (MemoryPlace language.operands.Ty))}
+    (hCls : ∀ p ∈ places, mem.classAt fn p.2.logical.root = some p.2.storage)
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} (hSub : List.Sublist loads b.body)
+    (hFresh : LoadsFresh rho loads) (hShape : ∀ o ∈ loads, MatLoadIn places o) :
+    LoadsWellFormed mem ssa.regView fn (ssa.baseOf fn) rho loads [] := by
+  have hSubD : List.Sublist (loads.flatMap opDefs) (graphDefs g) := by
+    refine (flatMap_sublist_of_sublist opDefs hSub).trans ?_
+    refine (List.sublist_append_right b.params _).trans ?_
+    exact List.sublist_flatten_of_mem (List.mem_map_of_mem (f := blockDefs) hb)
+  exact loadsWellFormed_of_defs hForm hLook hCls (fun d hd => hSubD.subset hd)
+    ((hSubD.map _).nodup (hForm.defsNodup_of hLook)) (fun _ _ h => nomatch h) hFresh hShape
 
 /-- Multi-step synthetic `.load` prefix simulation: executes `loads` on `RegView` while `Memory`
 stutters at `q`, accumulating `extractLoadPreOps loads` and `pendNew` into `R`. -/
@@ -5245,7 +5476,7 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := fun r => by
         rw [(readValue_initialized_subset hRead1).2.1]
       exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hF1, hF1', hLive1⟩
-  | materializedLoad mode pSrc vTmp hFreshRho =>
+  | materializedLoad mode pSrc vTmp =>
     cases pHead with
     | nil => cases hPMHead
     | cons e pHeadRest =>

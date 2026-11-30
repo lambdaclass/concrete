@@ -192,8 +192,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
-      loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
+    (hPP : mem.PromotionPlacesWF language)
     (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
@@ -202,10 +201,11 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
           ssa.regView.trapOrigin q'L = memTrapOrigin mem q := by
   obtain ⟨⟨hR, hPt⟩, -⟩ := hPR
   have hRel := R.to_checkpoint hR
-  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, -⟩ := hPt.next_inst hBlk hOp
+  obtain ⟨ops1, b1, rho2, body, hIR, hFresh, hBody, ⟨rest, hDrop⟩, ⟨sBody, sBnd, hLook, hSub⟩, -⟩ :=
+    hPt.next_inst_lowered hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, -, rfl, rfl⟩ := InstRenames.call_inv hIR
   refine ⟨loads, fun q'L hExec => ?_⟩
-  have hLWF1 := hLoadsWF loads sArgs rho1 hOR
+  have hLWF1 := call_loadsWellFormed hForm hPP hBlk hOp hLook hSub hFresh hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock

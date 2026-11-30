@@ -256,7 +256,7 @@ theorem concrete_mixed_edge_load :
       eSlots eJs eCompat eR0 (eQ_wf eQ.bytes)
       (eQ'_wf eQ'.bytes)
       ⟨rfl, rfl, rfl, fun _ _ h => by simp [eRho0] at h, by decide, trivial⟩
-      (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨9⟩ fun _ _ h => by simp [eRho0] at h)
+      (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨9⟩)
         (.cons (.literal _) .nil))
       ⟨rfl, fun _ _ _ => ⟨trivial, fun _ _ _ => trivial⟩⟩
       (by

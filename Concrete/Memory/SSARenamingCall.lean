@@ -590,6 +590,26 @@ theorem InstRenames.call_inv {fn : FnId} {blk : BlockId} {idx : Nat}
   cases h with
   | call hArgs hDst => exact ⟨_, _, _, _, hArgs, hDst, rfl, rfl⟩
 
+/-- **A call's synthetic loads are well formed** (`LoadsWellFormed`, derived by
+`InstLoweredAt.loadsWellFormed`): the loads of the call at `hOp` that the point relation lowers. -/
+theorem call_loadsWellFormed {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (hForm : ssa.Formed) (hPP : mem.PromotionPlacesWF language) {fn : FnId} {b b' : BlockId}
+    {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk) {i : Nat} {orig : Origin}
+    {callee : FnId} {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[i]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    {rho rho1 : Rho language.operands.Ty lang.literal}
+    {sBody loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {sBnd : List Origin}
+    {sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))}
+    {sDst : Option (Sigma (SSADest language.operands.Ty))} {site : Nat → CFGSite}
+    (hLook : AList.lookup (ssa.blocksOf fn) b' = some (sBody, sBnd))
+    (hSub : List.Sublist (loads ++ [.located orig (.call callee sDst sArgs checks)]) sBody)
+    (hFresh : LoadsFresh rho (loads ++ [.located orig (.call callee sDst sArgs checks)]))
+    (hOR : OperandsRename site 0 rho mArgs loads sArgs rho1) :
+    LoadsWellFormed mem ssa.regView fn (ssa.baseOf fn) rho loads [] :=
+  InstLoweredAt.loadsWellFormed (tail := [_]) ⟨⟨_, _, _, hLook, hSub⟩, hFresh⟩ hForm hPP hBlk
+    (List.mem_of_getElem? hOp) fun o ho => MatLoadIn.mono (fun _ h => List.mem_append_right _ h) (hOR.matLoads o ho)
+
 /-- `FrameRel` does not read the program counter. -/
 theorem FrameRel.setPC {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal} {pending : Pending language.operands.Ty language.operands.Val}

@@ -1377,7 +1377,7 @@ theorem readArgs_head_progress {mem : Memory lang profile}
       cases pHead with
       | cons _ _ => cases hPMHead
       | nil => exact hVirt x sArg hRho rfl rfl (Or.inr rfl) hReady
-    | materializedLoad mode pSrc vTmp _ =>
+    | materializedLoad mode pSrc vTmp =>
       cases pHead with
       | nil => cases hPMHead
       | cons e pHeadRest =>
@@ -1911,7 +1911,7 @@ theorem synthetic_load_progress {mem : Memory lang profile}
   exact ⟨_, val, afterRead', _, hRead', .cons hBeg hW (.nil _), rfl⟩
 
 /-- **Load re-entry is safe (derives `hReInit`).** A synthetic load register that is fresh
-from `rho` (the `LoadsWellFormed` / `ReadRenames.materializedLoad` side condition) and from
+from `rho` (`LoadsWellFormed`, from the per-instruction `LoadsFresh`) and from
 the pending loads is never an initialized linear register: `linearOwned` would make it a
 pending load or the value of a `rho` alias. -/
 theorem load_register_reinit_copy {mem : Memory lang profile} {rv : SpikeRegView lang profile}
@@ -2323,7 +2323,7 @@ theorem readArgs_loads_readable {mem : Memory lang profile}
         | virtualMove x _ _ =>
           have hR : VirtualReadReady mem q (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) := hReady.1
           exact hVirtHead ⟨rfl, rfl, hR.1⟩ hR rfl
-        | materializedLoad mode pSrc vTmp _ =>
+        | materializedLoad mode pSrc vTmp =>
           have hMatHead : IsMatRead mem q.frame ⟨ty, mode.toMemoryRead ⟨pSrc, .materialized⟩⟩ :=
             hMatLoads _ (List.mem_append_left _ (by simp [extractLoadPreOps]))
           obtain ⟨hInv1, hF1, _, _⟩ := hInv0.of_mat_read hMatHead h1

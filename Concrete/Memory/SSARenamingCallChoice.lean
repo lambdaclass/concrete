@@ -38,8 +38,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
-      loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
+    (hPP : mem.PromotionPlacesWF language)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
@@ -73,8 +72,8 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     exact hOR.readsWhole
   have hReady := OperandsReady.of_readOperands hWhole hReadM
   -- the renamed call
-  obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR⟩, hLoc, hSim⟩ :=
-    call_simulates P hForm hPR hBlk hOp hLoadsWF hReady hQX hWF hWF'
+  obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR, hLWF⟩, hLoc, hSim⟩ :=
+    call_simulates P hForm hPR hBlk hOp hPP hReady hQX hWF hWF'
   refine ⟨loads, fun q'L ch qT hExec hT => ?_⟩
   obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
   let base := ssa.baseOf q.frame
@@ -102,7 +101,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   obtain ⟨hAnsT, -, values', a', g', entry', hRead', hg', hEntry', -, hPOWT⟩ := hOpC'
   -- the source reads the same values (`call_reads_simulates hForm`)
   obtain ⟨a₂, hReadM₂, hRelA⟩ :=
-    call_reads_simulates hForm hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
+    call_reads_simulates hForm hCompat hRel hWF hWF' hLWF hOR hReady hExec hRead'
   rw [hReadM] at hReadM₂
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadM₂)
   -- the callee and its entry on both sides
