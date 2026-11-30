@@ -25,6 +25,19 @@ So the register view's `EndLocals` is not `Memory`'s replayed. This file proves:
   materialized root is pulled forward in `Memory`'s run and ended on both sides with the same
   effect on the shared fields. When the register view's list is empty, `Memory`'s rest ends only
   virtual roots, which change no shared field.
+- **`EndRel` at a return** (`EndRel.of_stateRel`): since `Memory`'s `EndLocals` succeeds, it has no
+  initialized linear virtual root, so by `linearOwned` the register view has no initialized linear
+  register, and every register can end (`canEnd_uninitialized_or_copy_virtual_true`).
+- **the destination write** (`dest_write_progress`): the caller's destination is written as a
+  one-slot `entry_params_progress` under the saved `OptDestRenames` (from `s.rho1` to `s.rho2`).
+- **return progress** (`return_progress`): from `ProgRel` under `s :: stk` at a returning block end,
+  the register view returns in one step and `ProgRel` holds under `stk` at the caller's resume
+  point, with `CallerRel.point` giving the point relation.
+
+Side conditions not derived here (rd12 report): `Memory`'s `live` is duplicate-free with its
+initialized roots live and distinct address identities (reachable invariants of `Memory`); the
+register view's `live` is duplicate-free and its virtual roots are typed; the return operand is
+ready (`VirtualReadReady`, as for the branch test); the destination meets `DestOK`.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -138,21 +151,6 @@ theorem free_load_eq {m m' : Memory} {b : BlockId} (h : m.free b = some m') {tgt
     m'.load tgt p n a c = m.load tgt p n a c :=
   load_congr (fun _ c' hc' => free_block_ne h (fun e => hp (by rw [hc', e]))) a c
 
-/-- A load after a release reads what it read before: a nonempty load of the released block
-fails. -/
-theorem free_load_some {m m' : Memory} {b : BlockId} (h : m.free b = some m') {tgt : Target}
-    {p : Ptr} {n a c : Nat} {bs : List MByte} (hl : m'.load tgt p n a c = some bs) :
-    m.load tgt p n a c = some bs := by
-  by_cases hp : p.prov = some b
-  · by_cases hn : n = 0
-    · rw [← hl]
-      exact (load_congr (fun h0 => absurd hn h0) a c).symm
-    · exfalso
-      obtain ⟨x, hx, hxl⟩ := free_block_dead h
-      unfold Memory.load Memory.access at hl
-      simp [hn, hp, hx, hxl] at hl
-  · rw [← free_load_eq h hp]; exact hl
-
 end Bytes
 
 /-! ## `Ends` in parts -/
@@ -240,51 +238,69 @@ private theorem canDrop_rest (l : List Own.Slot) (id : Hybrid.Place) :
 def movedOf (q : MemoryRegisters language profile) (place : PlaceId) : List (List FieldId) :=
   q.movedFields.filterMap fun x => if (x.fst == place) = true then some x.snd else none
 
-/-- **`canEnd` depends only on these parts of the state.** -/
-theorem canEnd_congr {memory : Memory lang profile} {a q : MemoryRegisters language profile} {place : PlaceId}
-    (hF : a.frame = q.frame) (hId : endId a place = endId q place)
+/-- **`canEnd` depends only on these parts of the state and the metadata**, here across two
+memories (the same `Memory` on two states, or `Memory` and the register view's metadata). -/
+theorem canEnd_congr {m1 m2 : Memory lang profile} {a q : MemoryRegisters language profile} {place : PlaceId}
+    (hRT : m2.rootType a.frame place = m1.rootType q.frame place)
+    (hCls : m2.classAt a.frame place = m1.classAt q.frame place)
+    (hDecl : m2.declarations = m1.declarations)
+    (hMut : ((AList.lookup m2.mutableLocals a.frame).getD []).contains place =
+      ((AList.lookup m1.mutableLocals q.frame).getD []).contains place)
+    (hId : endId a place = endId q place)
     (hSlot : Own.slot a.ownership (endId q place) = Own.slot q.ownership (endId q place))
     (hLoans : a.ownership.loans = q.ownership.loans)
     (hInit : a.initialized.contains place = q.initialized.contains place)
     (hMoved : movedOf a place = movedOf q place)
     (hLB : ∀ (ty : language.operands.Ty) st,
-      memory.loadBacking a (ty := ty) ⟨⟨place, []⟩, st⟩ = memory.loadBacking q (ty := ty) ⟨⟨place, []⟩, st⟩) :
-    memory.canEnd a place = memory.canEnd q place := by
+      m2.loadBacking a (ty := ty) ⟨⟨place, []⟩, st⟩ = m1.loadBacking q (ty := ty) ⟨⟨place, []⟩, st⟩) :
+    m2.canEnd a place = m1.canEnd q place := by
   unfold endId at hId hSlot
   unfold movedOf at hMoved
   unfold Memory.canEnd Memory.endOwnerView
-  rw [hF]
-  cases memory.rootType q.frame place with
+  rw [hRT]
+  cases m1.rootType q.frame place with
   | none => rfl
   | some ty =>
     simp only [Option.map, Option.any, Memory.ownerView, Own.canDropPlaces, List.all_cons,
       List.mem_singleton, not_true_eq_false, decide_false, Bool.false_or, canDrop_rest,
-      hId, hSlot, hLoans, hInit, hMoved, hLB, hF]
+      hId, hSlot, hLoans, hInit, hMoved, hLB, hCls, hDecl, hMut]
 
-/-- **`loadBacking` of a whole root depends only on these parts of the state.** -/
-theorem loadBacking_root_congr {memory : Memory lang profile} {a q : MemoryRegisters language profile}
-    {place : PlaceId} (hF : a.frame = q.frame) (hLive : a.live.contains place = q.live.contains place)
-    (hVV : AList.lookup a.virtualValues place = AList.lookup q.virtualValues place)
+/-- **`loadBacking` of a whole root depends only on these parts of the state and the metadata.** -/
+theorem loadBacking_root_congr {m1 m2 : Memory lang profile} {a q : MemoryRegisters language profile}
+    {place : PlaceId}
+    (hRT : m2.rootType a.frame place = m1.rootType q.frame place)
+    (hCls : m2.classAt a.frame place = m1.classAt q.frame place)
+    (hLay : m2.layoutAt a.frame place = m1.layoutAt q.frame place)
+    (hLive : a.live.contains place = q.live.contains place)
+    (hVV : m1.classAt q.frame place = some .virtual →
+      AList.lookup a.virtualValues place = AList.lookup q.virtualValues place)
     (hZV : AList.lookup a.zeroValues place = AList.lookup q.zeroValues place)
     (hMat : AList.lookup a.materialized place = AList.lookup q.materialized place)
-    (hBytes : memory.classAt q.frame place = some .materialized → memory.zeroRoot q.frame place = false → ∀ range, AList.lookup q.materialized place = some range →
+    (hBytes : m1.classAt q.frame place = some .materialized → m1.zeroRoot q.frame place = false →
+      ∀ range, AList.lookup q.materialized place = some range →
       ∀ n al c, a.bytes.load profile.memoryTarget range.ptr n al c = q.bytes.load profile.memoryTarget range.ptr n al c)
     (ty : language.operands.Ty) (st : StorageClass) :
-    memory.loadBacking a (ty := ty) ⟨⟨place, []⟩, st⟩ = memory.loadBacking q (ty := ty) ⟨⟨place, []⟩, st⟩ := by
+    m2.loadBacking a (ty := ty) ⟨⟨place, []⟩, st⟩ = m1.loadBacking q (ty := ty) ⟨⟨place, []⟩, st⟩ := by
+  have hZ : m2.zeroRoot a.frame place = m1.zeroRoot q.frame place := by
+    simp only [Memory.zeroRoot, hLay]
   unfold Memory.loadBacking Memory.validPlace
-  rw [hF]
+  rw [hCls, hRT]
   simp only [hLive]
   cases st with
-  | virtual => simp only [hVV]
+  | virtual =>
+    by_cases hc : m1.classAt q.frame place = some .virtual
+    · simp only [hVV hc]
+    · simp [hc]
   | materialized =>
-    cases hz : memory.zeroRoot q.frame place with
+    rw [hZ]
+    cases hz : m1.zeroRoot q.frame place with
     | true => simp only [hZV, ite_true]
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, Memory.loadMaterialized, Memory.rangeAt, hMat]
+      simp only [Bool.false_eq_true, ↓reduceIte, Memory.loadMaterialized, Memory.rangeAt, hMat, hLay]
       cases hr : AList.lookup q.materialized place with
       | none => rfl
       | some range =>
-        by_cases hc : memory.classAt q.frame place = some .materialized
+        by_cases hc : m1.classAt q.frame place = some .materialized
         · simp [hBytes hc hz range hr]
         · simp [hc]
 
@@ -379,13 +395,13 @@ theorem canEnd_endedState {memory : Memory lang profile} {q : MemoryRegisters la
       ∀ n al c, B.load profile.memoryTarget range.ptr n al c = q.bytes.load profile.memoryTarget range.ptr n al c) :
     memory.canEnd (endedWith q y B) x = memory.canEnd q x := by
   have hId := endId_endedState (q := q) h B
-  apply canEnd_congr (a := endedWith q y B) (q := q) rfl hId
+  apply canEnd_congr (a := endedWith q y B) (q := q) rfl rfl rfl rfl hId
   · exact slot_endedState h hInj hB
   · exact endedState_ownership_loans q y
   · exact contains_erase_ne h
   · exact movedOf_endedState h B
   · intro ty st
-    exact loadBacking_root_congr (a := endedWith q y B) (q := q) rfl (contains_erase_ne h) (lookup_erase_ne _ h) (lookup_erase_ne _ h)
+    exact loadBacking_root_congr (a := endedWith q y B) (q := q) rfl rfl rfl (contains_erase_ne h) (fun _ => lookup_erase_ne _ h) (lookup_erase_ne _ h)
       (lookup_erase_ne _ h) hBytes ty st
 
 theorem endedWith_comm {q : MemoryRegisters language profile} {p r : PlaceId} (h : p ≠ r)
@@ -421,17 +437,6 @@ theorem endedWith_comm {q : MemoryRegisters language profile} {p r : PlaceId} (h
 theorem zeroRoot_of_layout {memory : Memory lang profile} {fn : FnId} {x : PlaceId} {l : Layout}
     (hl : memory.layoutAt fn x = some l) (hz : l.size = 0) : memory.zeroRoot fn x = true := by
   simp [Memory.zeroRoot, hl, hz]
-
-/-- A byte-backed release of a materialized, non-zero-sized root. -/
-theorem EndsBytes.backed {memory : Memory lang profile} {q : MemoryRegisters language profile} {x : PlaceId}
-    {B : Mem.Memory} (h : EndsBytes memory q x B) (hm : memory.classAt q.frame x = some .materialized)
-    (hz : memory.zeroRoot q.frame x = false) :
-    ∃ range blk, AList.lookup q.materialized x = some range ∧ range.ptr.prov = some blk ∧
-      q.bytes.free blk = some B := by
-  rcases h with ⟨hv, _⟩ | ⟨_, ⟨⟨l, hl, hl0⟩, _⟩ | hb⟩
-  · rw [hm] at hv; cases hv
-  · rw [zeroRoot_of_layout (fn := q.frame) hl hl0] at hz; cases hz
-  · exact hb
 
 /-- **`Ends` on distinct roots commute.** Ending `p` then `r` reaches the same state as ending `r`
 then `p`. -/
@@ -545,5 +550,628 @@ theorem EndLocals.pull {memory : Memory lang profile} {L : List PlaceId} {q e : 
       exact .cons hE'' hR2
 
 end EndsParts
+
+/-! ## The two `EndLocals` runs -/
+
+section EndsCross
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+private theorem alist_erase_of_absent {κ α : Type} [DecidableEq κ] {k : κ} :
+    ∀ {l : AList κ α}, (∀ v, (k, v) ∉ l) → AList.erase l k = l
+  | [], _ => rfl
+  | (k', v') :: l, h => by
+    have hk : k' ≠ k := fun e => h v' (by rw [e]; exact List.mem_cons_self)
+    simp only [AList.erase, hk, ↓reduceIte]
+    rw [alist_erase_of_absent (fun v hv => h v (List.mem_cons_of_mem _ hv))]
+
+private theorem alist_absent_of_lookup {κ α : Type} [DecidableEq κ] {k : κ} {l : AList κ α}
+    (h : AList.lookup l k = none) : ∀ v, (k, v) ∉ l := fun v hv => by
+  obtain ⟨b, hb⟩ := AList.lookup_isSome_of_mem hv
+  rw [h] at hb; cases hb
+
+/-- **The relation the two `EndLocals` runs keep**: the shared fields and the materialized tables
+are equal, the materialized roots are live and initialized on both sides alike, and every other
+live entry of the register view is a register that can always end. -/
+structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
+    (q q' : MemoryRegisters language profile) : Prop where
+  frameEq : q'.frame = q.frame
+  bytesEq : q'.bytes = q.bytes
+  ownershipEq : q'.ownership = q.ownership
+  nextAddressIdEq : q'.nextAddressId = q.nextAddressId
+  effectsEq : q'.effects = q.effects
+  ownBounded : Own.OwnIdsBounded q.ownership
+  materializedEq : q'.materialized = q.materialized
+  addressIdsEq : q'.addressIds = q.addressIds
+  zeroValuesEq : q'.zeroValues = q.zeroValues
+  movedFieldsEq : q'.movedFields = q.movedFields
+  matKeysMat : ∀ e ∈ q.materialized, mem.classAt q.frame e.1 = some .materialized
+  matLiveAgree : ∀ p, mem.classAt q.frame p = some .materialized → (p ∈ q'.live ↔ p ∈ q.live)
+  matInitAgree : ∀ p, mem.classAt q.frame p = some .materialized → (p ∈ q'.initialized ↔ p ∈ q.initialized)
+  liveNodup : q.live.Nodup
+  liveNodup' : q'.live.Nodup
+  initNodup : q.initialized.Nodup
+  initNodup' : q'.initialized.Nodup
+  addrDistinct : AddressIdsDistinct q
+  noVirtAddr : NoVirtualAddressIdsF mem q.toMemoryFrame
+  noVirtAddr' : NoVirtualAddressIdsF rv.metaView q'.toMemoryFrame
+  noVirtMoved' : ∀ root path, rv.metaView.classAt q'.frame root = some .virtual → (root, path) ∉ q'.movedFields
+  noVirtZero' : ∀ root val, (root, val) ∈ q'.zeroValues → rv.metaView.classAt q'.frame root ≠ some .virtual
+  regLive : ∀ p ∈ q'.live, mem.classAt q.frame p = some .materialized ∨
+    (rv.metaView.classAt q'.frame p = some .virtual ∧ base ≤ p.id ∧
+      ∃ ty, rv.metaView.rootType q'.frame p = some ty ∧ (p ∉ q'.initialized ∨ language.operands.isCopy ty = true))
+
+theorem nodup_mem_erase_iff {l : List PlaceId} (h : l.Nodup) {a b : PlaceId} :
+    a ∈ l.erase b ↔ a ≠ b ∧ a ∈ l := List.Nodup.mem_erase_iff h
+
+/-- **A materialized root ends on both sides alike.** -/
+theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
+    (hE : EndRel mem rv base q q') {r : PlaceId} (hMat : mem.classAt q.frame r = some .materialized)
+    (h : mem.Ends q r a) :
+    ∃ a', rv.metaView.Ends q' r a' ∧ EndRel mem rv base a a' ∧
+      a'.callers = q'.callers ∧ a'.resourceExhausted = q'.resourceExhausted := by
+  obtain ⟨⟨hL, hC⟩, B, hB, rfl⟩ := ends_iff.mp h
+  have hF := hE.frameEq
+  have hCls' : rv.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
+  have hLay : rv.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
+  have hCan : rv.metaView.canEnd q' r = mem.canEnd q r := by
+    apply canEnd_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat])
+      hCompat.declsEq (by rw [hF]; exact hCompat.matMutable r hMat)
+      (by unfold endId; rw [hE.addressIdsEq, hE.nextAddressIdEq, hE.ownershipEq])
+      (by rw [hE.ownershipEq]) (by rw [hE.ownershipEq])
+      (contains_agree (hE.matInitAgree r hMat))
+      (by unfold movedOf; rw [hE.movedFieldsEq])
+    intro ty st
+    exact loadBacking_root_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat]) hLay
+      (contains_agree (hE.matLiveAgree r hMat)) (fun hv => by rw [hMat] at hv; cases hv)
+      (by rw [hE.zeroValuesEq]) (by rw [hE.materializedEq])
+      (fun _ _ _ _ _ _ _ => by rw [hE.bytesEq]) ty st
+  have hB' : EndsBytes rv.metaView q' r B := by
+    rcases hB with ⟨hv, _⟩ | ⟨_, ⟨⟨l, hl, hl0⟩, e⟩ | ⟨rr, br, hrr, hpr, hfr⟩⟩
+    · rw [hMat] at hv; cases hv
+    · exact .inr ⟨hCls', .inl ⟨⟨l, hLay ▸ hl, hl0⟩, by rw [e, hE.bytesEq]⟩⟩
+    · exact .inr ⟨hCls', .inr ⟨rr, br, by rw [hE.materializedEq]; exact hrr, hpr, by rw [hE.bytesEq]; exact hfr⟩⟩
+  refine ⟨endedWith q' r B, ends_iff.mpr ⟨⟨(hE.matLiveAgree r hMat).mpr hL, hCan ▸ hC⟩, B, hB', rfl⟩,
+    ?_, rfl, rfl⟩
+  have hO : (endedWith q' r B).ownership = (endedWith q r B).ownership := by
+    show (endedState q' r).ownership = (endedState q r).ownership
+    unfold endedState; dsimp only; rw [hE.addressIdsEq, hE.ownershipEq]
+  exact {
+    frameEq := hF
+    bytesEq := rfl
+    ownershipEq := hO
+    nextAddressIdEq := hE.nextAddressIdEq
+    effectsEq := hE.effectsEq
+    ownBounded := Ends.ownBounded h hE.ownBounded
+    materializedEq := by show AList.erase q'.materialized r = AList.erase q.materialized r; rw [hE.materializedEq]
+    addressIdsEq := by show AList.erase q'.addressIds r = AList.erase q.addressIds r; rw [hE.addressIdsEq]
+    zeroValuesEq := by show AList.erase q'.zeroValues r = AList.erase q.zeroValues r; rw [hE.zeroValuesEq]
+    movedFieldsEq := by
+      show q'.movedFields.filter _ = q.movedFields.filter _; rw [hE.movedFieldsEq]
+    matKeysMat := fun e he => hE.matKeysMat e (AList.mem_of_mem_erase r he)
+    matLiveAgree := fun p hp => by
+      show p ∈ q'.live.erase r ↔ p ∈ q.live.erase r
+      rw [nodup_mem_erase_iff hE.liveNodup', nodup_mem_erase_iff hE.liveNodup, hE.matLiveAgree p hp]
+    matInitAgree := fun p hp => by
+      show p ∈ q'.initialized.erase r ↔ p ∈ q.initialized.erase r
+      rw [nodup_mem_erase_iff hE.initNodup', nodup_mem_erase_iff hE.initNodup, hE.matInitAgree p hp]
+    liveNodup := hE.liveNodup.erase r
+    liveNodup' := hE.liveNodup'.erase r
+    initNodup := hE.initNodup.erase r
+    initNodup' := hE.initNodup'.erase r
+    addrDistinct := Ends.addressIdsDistinct h hE.addrDistinct
+    noVirtAddr := fun x hx => by
+      show AList.lookup (AList.erase q.addressIds r) x = none
+      rw [AList.lookup_erase]; split
+      · rfl
+      · exact hE.noVirtAddr x hx
+    noVirtAddr' := fun x hx => by
+      show AList.lookup (AList.erase q'.addressIds r) x = none
+      rw [AList.lookup_erase]; split
+      · rfl
+      · exact hE.noVirtAddr' x hx
+    noVirtMoved' := fun root path hv hm => hE.noVirtMoved' root path hv (List.mem_filter.mp hm).1
+    noVirtZero' := fun root val hm => hE.noVirtZero' root val (AList.mem_of_mem_erase r hm)
+    regLive := fun p hp => by
+      rcases hE.regLive p (List.mem_of_mem_erase hp) with h1 | ⟨h1, h2, ty, h3, h4⟩
+      · exact .inl h1
+      · refine .inr ⟨h1, h2, ty, h3, ?_⟩
+        rcases h4 with h4 | h4
+        · exact .inl fun hm => h4 (List.mem_of_mem_erase hm)
+        · exact .inr h4 }
+
+/-- **A register ends on the register view alone**, keeping `EndRel`. -/
+theorem EndRel.ends_reg {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
+    (hE : EndRel mem rv base q q') {v : PlaceId} (hvL : v ∈ q'.live)
+    (hv : rv.metaView.classAt q'.frame v = some .virtual) (hBase : base ≤ v.id)
+    {ty : language.operands.Ty} (hTy : rv.metaView.rootType q'.frame v = some ty)
+    (hOk : v ∉ q'.initialized ∨ language.operands.isCopy ty = true) :
+    ∃ a', rv.metaView.Ends q' v a' ∧ EndRel mem rv base q a' ∧ a'.live = q'.live.erase v ∧
+      a'.callers = q'.callers ∧ a'.resourceExhausted = q'.resourceExhausted := by
+  have hNoAddr := hE.noVirtAddr' v hv
+  have hCan := canEnd_uninitialized_or_copy_virtual_true (memory := rv.metaView) hTy hNoAddr
+    (hE.ownershipEq ▸ hE.ownBounded) hOk
+  have hNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ v := fun p hp e => by
+    have := hCompat.memMatClassBelowBase p hp
+    rw [e] at this; omega
+  refine ⟨endedWith q' v q'.bytes, ends_iff.mpr ⟨⟨hvL, hCan⟩, q'.bytes, .inl ⟨hv, rfl⟩, rfl⟩, ?_, rfl, rfl, rfl⟩
+  have hMatE : AList.erase q'.materialized v = q.materialized := by
+    rw [hE.materializedEq]
+    exact alist_erase_of_absent fun val hm => hNotMat v (hE.matKeysMat _ hm) rfl
+  have hAddrE : AList.erase q'.addressIds v = q.addressIds := by
+    rw [alist_erase_of_absent (alist_absent_of_lookup hNoAddr), hE.addressIdsEq]
+  have hZeroE : AList.erase q'.zeroValues v = q.zeroValues := by
+    rw [alist_erase_of_absent (fun val hm => hE.noVirtZero' v val hm hv), hE.zeroValuesEq]
+  have hMovE : q'.movedFields.filter (fun (owner, _) => owner != v) = q.movedFields := by
+    rw [List.filter_eq_self.mpr, hE.movedFieldsEq]
+    intro e he
+    obtain ⟨o, path⟩ := e
+    have : o ≠ v := fun eo => hE.noVirtMoved' v path hv (eo ▸ he)
+    simpa using this
+  have hO : (endedWith q' v q'.bytes).ownership = q.ownership := by
+    show (endedState q' v).ownership = _
+    unfold endedState; dsimp only; rw [hNoAddr]; exact hE.ownershipEq
+  exact {
+    frameEq := hE.frameEq
+    bytesEq := hE.bytesEq
+    ownershipEq := hO
+    nextAddressIdEq := hE.nextAddressIdEq
+    effectsEq := hE.effectsEq
+    ownBounded := hE.ownBounded
+    materializedEq := hMatE
+    addressIdsEq := hAddrE
+    zeroValuesEq := hZeroE
+    movedFieldsEq := hMovE
+    matKeysMat := hE.matKeysMat
+    matLiveAgree := fun p hp => by
+      show p ∈ q'.live.erase v ↔ _
+      rw [List.mem_erase_of_ne (hNotMat p hp)]; exact hE.matLiveAgree p hp
+    matInitAgree := fun p hp => by
+      show p ∈ q'.initialized.erase v ↔ _
+      rw [List.mem_erase_of_ne (hNotMat p hp)]; exact hE.matInitAgree p hp
+    liveNodup := hE.liveNodup
+    liveNodup' := hE.liveNodup'.erase v
+    initNodup := hE.initNodup
+    initNodup' := hE.initNodup'.erase v
+    addrDistinct := hE.addrDistinct
+    noVirtAddr := hE.noVirtAddr
+    noVirtAddr' := fun x hx => by
+      show AList.lookup (AList.erase q'.addressIds v) x = none
+      rw [AList.lookup_erase]; split
+      · rfl
+      · exact hE.noVirtAddr' x hx
+    noVirtMoved' := fun root path hv' hm => hE.noVirtMoved' root path hv' (List.mem_filter.mp hm).1
+    noVirtZero' := fun root val hm => hE.noVirtZero' root val (AList.mem_of_mem_erase v hm)
+    regLive := fun p hp => by
+      rcases hE.regLive p (List.mem_of_mem_erase hp) with h1 | ⟨h1, h2, ty, h3, h4⟩
+      · exact .inl h1
+      · refine .inr ⟨h1, h2, ty, h3, ?_⟩
+        rcases h4 with h4 | h4
+        · exact .inl fun hm => h4 (List.mem_of_mem_erase hm)
+        · exact .inr h4 }
+
+/-- **`Memory`'s ends of virtual roots change no shared field.** -/
+theorem endLocals_virtual_shared {mem : Memory lang profile} {L : List PlaceId}
+    {q e : MemoryRegisters language profile} (h : mem.EndLocals L q e)
+    (hV : ∀ p ∈ L, mem.classAt q.frame p ≠ some .materialized)
+    (hNA : NoVirtualAddressIdsF mem q.toMemoryFrame) :
+    e.bytes = q.bytes ∧ e.ownership = q.ownership ∧ e.nextAddressId = q.nextAddressId := by
+  induction h with
+  | nil => exact ⟨rfl, rfl, rfl⟩
+  | @cons p rest s a fin hEnd _ ih =>
+    obtain ⟨-, B, hB, rfl⟩ := ends_iff.mp hEnd
+    have hpv : mem.classAt s.frame p = some .virtual ∧ B = s.bytes := by
+      rcases hB with hB | ⟨hm, _⟩
+      · exact hB
+      · exact absurd hm (hV p List.mem_cons_self)
+    have hNA' : NoVirtualAddressIdsF mem (endedWith s p B).toMemoryFrame := fun x hx => by
+      show AList.lookup (AList.erase s.addressIds p) x = none
+      rw [AList.lookup_erase]; split
+      · rfl
+      · exact hNA x hx
+    obtain ⟨h1, h2, h3⟩ := ih (fun x hx => hV x (List.mem_cons_of_mem _ hx)) hNA'
+    refine ⟨h1.trans hpv.2, h2.trans ?_, h3⟩
+    show (endedState s p).ownership = s.ownership
+    unfold endedState; dsimp only; rw [hNA p hpv.1]
+
+/-- **The register view's `EndLocals`.** Under `EndRel`, when `Memory` ends its live roots, the
+register view ends its own live roots, reaching the same bytes, ownership and address counter.
+A register ends on its own; a materialized root is pulled forward in `Memory`'s run
+(`EndLocals.pull`, by `Ends.comm`) and ended on both sides. -/
+theorem endLocals_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat} :
+    ∀ (L' : List PlaceId) {q q' e : MemoryRegisters language profile},
+      FrameCompat mem rv q.frame base → q'.live = L' → EndRel mem rv base q q' →
+      mem.EndLocals q.live q e →
+      ∃ e', rv.metaView.EndLocals q'.live q' e' ∧ e'.bytes = e.bytes ∧ e'.ownership = e.ownership ∧
+        e'.nextAddressId = e.nextAddressId
+  | [], q, q', e, _, hL', hE, hM => by
+    have hV : ∀ p ∈ q.live, mem.classAt q.frame p ≠ some .materialized := fun p hp hm => by
+      have := (hE.matLiveAgree p hm).mpr hp
+      rw [hL'] at this; cases this
+    obtain ⟨h1, h2, h3⟩ := endLocals_virtual_shared hM hV hE.noVirtAddr
+    refine ⟨q', by rw [hL']; exact .nil q', ?_, ?_, ?_⟩
+    · rw [h1, hE.bytesEq]
+    · rw [h2, hE.ownershipEq]
+    · rw [h3, hE.nextAddressIdEq]
+  | x :: rest, q, q', e, hCompat, hL', hE, hM => by
+    have hxL : x ∈ q'.live := by rw [hL']; exact List.mem_cons_self
+    have hEr : q'.live.erase x = rest := by rw [hL', List.erase_cons_head]
+    rcases hE.regLive x hxL with hMat | ⟨hv, hBase, ty, hTy, hOk⟩
+    · obtain ⟨a, hEa, hRa⟩ := EndLocals.pull hM ((hE.matLiveAgree x hMat).mp hxL) hE.addrDistinct hE.ownBounded
+      obtain ⟨a', hEa', hE', -, -⟩ := hE.ends_mat hCompat hMat hEa
+      have hFa : a.frame = q.frame := by obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEa; rfl
+      have hLa : a.live = q.live.erase x := by obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEa; rfl
+      have hLa' : a'.live = rest := by obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEa'; exact hEr
+      obtain ⟨e', hR', h1, h2, h3⟩ := endLocals_progress rest (hFa ▸ hCompat) hLa' hE' (hLa ▸ hRa)
+      exact ⟨e', by rw [hL']; exact .cons hEa' (hLa' ▸ hR'), h1, h2, h3⟩
+    · obtain ⟨a', hEa', hE', hLa', -, -⟩ := hE.ends_reg hCompat hxL hv hBase hTy hOk
+      obtain ⟨e', hR', h1, h2, h3⟩ := endLocals_progress rest hCompat (hLa'.trans hEr) hE' hM
+      exact ⟨e', by rw [hL']; exact .cons hEa' ((hLa'.trans hEr) ▸ hR'), h1, h2, h3⟩
+
+/-- What `EndLocals` needs of a read: it keeps `live` and the address identities, and only shrinks
+`initialized`. -/
+theorem readValue_endFacts {memory : Memory lang profile} {s s' : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {rd : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val} (h : memory.readValue s rd = some (v, s')) :
+    s'.live = s.live ∧ s'.addressIds = s.addressIds ∧ (∀ x ∈ s'.initialized, x ∈ s.initialized) := by
+  cases rd with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at h
+    obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+    cases (Prod.mk.inj h).2; exact ⟨rfl, rfl, fun _ h => h⟩
+  | copy p =>
+    obtain rfl := ((Memory.copyRead_iff memory s p v s').mp h).2.2.2; exact ⟨rfl, rfl, fun _ h => h⟩
+  | move p =>
+    simp only [Memory.readValue, bind, Option.bind] at h
+    cases hM : Own.move (memory.ownerView s p.logical.root ty .owned).1
+        (memory.ownerView s p.logical.root ty .owned).2 with
+    | none => simp [hM] at h
+    | some o =>
+      cases hL : memory.loadValue s p with
+      | none => simp [hM, hL] at h
+      | some val =>
+        simp only [hM, hL] at h
+        split at h
+        · simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨-, rfl⟩ := h; exact ⟨rfl, rfl, fun _ h => h⟩
+        · simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨-, rfl⟩ := h; exact ⟨rfl, rfl, fun _ h => List.mem_of_mem_erase h⟩
+
+theorem readOperands_endFacts {memory : Memory lang profile} :
+    ∀ {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {s s' : MemoryRegisters language profile} {vs : List language.operands.Val},
+      memory.readOperands args s = some (vs, s') →
+      s'.live = s.live ∧ s'.addressIds = s.addressIds ∧ (∀ x ∈ s'.initialized, x ∈ s.initialized)
+  | [], s, s', vs, h => by
+    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, rfl⟩ := h; exact ⟨rfl, rfl, fun _ h => h⟩
+  | ⟨_, rd⟩ :: rest, s, s', vs, h => by
+    obtain ⟨⟨_, a⟩, h1, h2⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨_, b⟩, h3, h4⟩ := Option.bind_eq_some_iff.mp h2
+    cases h4
+    obtain ⟨e1, e2, e3⟩ := readValue_endFacts h1
+    obtain ⟨f1, f2, f3⟩ := readOperands_endFacts h3
+    exact ⟨f1.trans e1, f2.trans e2, fun x hx => e3 x (f3 x hx)⟩
+
+theorem addressIdsDistinct_of_eq {q a : MemoryRegisters language profile} (h : a.addressIds = q.addressIds)
+    (hq : AddressIdsDistinct q) : AddressIdsDistinct a := by
+  intro x y i hx hy; rw [h] at hx hy; exact hq x y i hx hy
+
+/-- **`EndRel` at a return**, from `StateRel` with no pending loads. `Memory`'s live list is
+duplicate-free with its initialized roots live (`BytesWF`) and distinct address identities; the
+register view's live list is duplicate-free and its virtual roots are typed. Because `Memory`'s
+`EndLocals` succeeds, it has no initialized linear virtual root (such a root cannot end), so by
+`linearOwned` the register view has no initialized linear register: every register can end. -/
+theorem EndRel.of_stateRel {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} {q q' e : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho [] q q') (hLiveNd : q.live.Nodup)
+    (hInitLive : ∀ x ∈ q.initialized, x ∈ q.live) (hInj : AddressIdsDistinct q) (hLiveNd' : q'.live.Nodup)
+    (hRegTyped : ∀ p, rv.metaView.classAt q'.frame p = some .virtual → ∃ ty, rv.metaView.rootType q'.frame p = some ty)
+    (hM : mem.EndLocals q.live q e) :
+    EndRel mem rv base q q' := by
+  have hNoLin : ∀ x ty, mem.classAt q.frame x = some .virtual → mem.rootType q.frame x = some ty →
+      language.operands.isCopy ty = false → x ∉ q.initialized := fun x ty hC hT hL hI => by
+    obtain ⟨a, hEa, -⟩ := EndLocals.pull hM (hInitLive x hI) hInj hRel.ownBounded
+    exact ends_initialized_linear_virtual_impossible hT hL hI (fun path => hRel.noVirtMovedMem x path hC)
+      (hRel.noVirtAddrMem x hC) hRel.ownBounded hEa
+  exact {
+    frameEq := hRel.frameEq
+    bytesEq := hRel.bytesEq
+    ownershipEq := hRel.ownershipEq
+    nextAddressIdEq := hRel.nextAddressIdEq
+    effectsEq := hRel.effectsEq
+    ownBounded := hRel.ownBounded
+    materializedEq := hRel.materializedEq
+    addressIdsEq := hRel.addressIdsEq
+    zeroValuesEq := hRel.zeroValuesEq
+    movedFieldsEq := hRel.movedFieldsEq
+    matKeysMat := hRel.matKeysMat
+    matLiveAgree := hRel.matLiveAgree
+    matInitAgree := hRel.matInitAgree
+    liveNodup := hLiveNd
+    liveNodup' := hLiveNd'
+    initNodup := hRel.initNodupMem
+    initNodup' := hRel.initNodupReg
+    addrDistinct := hInj
+    noVirtAddr := hRel.noVirtAddrMem
+    noVirtAddr' := hRel.noVirtAddrReg
+    noVirtMoved' := hRel.noVirtMovedReg
+    noVirtZero' := hRel.noVirtZeroReg
+    regLive := fun p hp => by
+      rcases hRel.regLiveValid p hp with ⟨h1, -⟩ | ⟨hB, hV⟩
+      · exact .inl h1
+      · obtain ⟨ty, hTy⟩ := hRegTyped p hV
+        refine .inr ⟨hV, hB, ty, hTy, ?_⟩
+        cases hC : language.operands.isCopy ty with
+        | true => exact .inr rfl
+        | false =>
+          refine .inl fun hI => ?_
+          have hp' : (⟨base + (p.id - base)⟩ : PlaceId) = p := by
+            cases p; simp only [PlaceId.mk.injEq]; simp only at hB; omega
+          rw [← hp'] at hTy hI
+          rcases hRel.linearOwned (p.id - base) ty hTy hC hI with ⟨_, hpd⟩ | ⟨x, hxC, hxT, hxI, -⟩
+          · cases hpd
+          · exact hNoLin x ty hxC hxT hC hxI }
+
+end EndsCross
+
+/-! ## The return step -/
+
+section ReturnStep
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- The program-level `Memory` step at the end of a block is the terminator's control step. -/
+theorem Memory.step_ctrl {mem : Memory lang profile} {q n : MemoryRegisters language profile}
+    {mBlk : MemoryBlock lang} (hBlk : blockOf mem q.frame q.block = some mBlk)
+    (hPC : q.instruction = mBlk.body.length) (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
+    q.resourceExhausted = false ∧ mem.ControlStep q n mBlk.ending false := by
+  unfold Memory.Step at hStep
+  cases hQ : q.resourceExhausted
+  · rw [hQ, hNX] at hStep
+    simp only [Bool.false_eq_true, ↓reduceIte] at hStep
+    obtain ⟨blk, hB, hM⟩ := hStep
+    rw [blockAt_eq_blockOf, hBlk] at hB
+    cases Option.some.inj hB
+    rw [hPC, List.getElem?_eq_none (Nat.le_refl _)] at hM
+    exact ⟨rfl, hM.2⟩
+  · rw [hQ] at hStep; simp at hStep
+
+/-- The point relation reads only the frame, block and instruction of the two frames. -/
+theorem PointRel.of_eq {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {P : ProgramRenaming mem rv} {rho : Rho language.operands.Ty lang.literal} {k : Nat}
+    {f f' g g' : MemoryFrame language.operands.Val} (h : PointRel mem rv P rho k f f')
+    (hF : g.frame = f.frame) (hB : g.block = f.block) (hI : g.instruction = f.instruction)
+    (hF' : g'.frame = f'.frame) (hB' : g'.block = f'.block) (hI' : g'.instruction = f'.instruction) :
+    PointRel mem rv P rho k g g' := by
+  unfold PointRel at h ⊢
+  rw [hF, hB, hI, hF', hB', hI']
+  exact h
+
+theorem EndLocals.ownBounded {memory : Memory lang profile} {L : List PlaceId}
+    {q e : MemoryRegisters language profile} (h : memory.EndLocals L q e)
+    (hB : Own.OwnIdsBounded q.ownership) : Own.OwnIdsBounded e.ownership := by
+  induction h with
+  | nil => exact hB
+  | cons hEnd _ ih => exact ih (Ends.ownBounded hEnd hB)
+
+theorem EndLocals.keeps {memory : Memory lang profile} {L : List PlaceId}
+    {q e : MemoryRegisters language profile} (h : memory.EndLocals L q e) :
+    e.effects = q.effects ∧ e.callers = q.callers ∧ e.resourceExhausted = q.resourceExhausted := by
+  induction h with
+  | nil => exact ⟨rfl, rfl, rfl⟩
+  | cons hEnd _ ih =>
+    obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEnd
+    exact ih
+
+/-- The entry slot a renamed destination writes: a virtual destination is a virtual parameter
+written into its register, a materialized one a materialized parameter. -/
+inductive DestSlot :
+    Option (Sigma (MemoryPlace language.operands.Ty)) → Option (Sigma (SSADest language.operands.Ty)) →
+    List (EntrySlot language.operands.Ty) → Prop where
+  | none : DestSlot none none []
+  | virt {ty : language.operands.Ty} (x : PlaceId) (v : SSAValue language.operands.Ty ty) :
+      DestSlot (some ⟨ty, ⟨⟨x, []⟩, .virtual⟩⟩) (some ⟨ty, .reg v⟩) [.virt ty x v]
+  | mat {ty : language.operands.Ty} (p : Place language.operands.Ty ty) :
+      DestSlot (some ⟨ty, ⟨p, .materialized⟩⟩) (some ⟨ty, .place p⟩) [.mat ty p]
+
+/-- **The runtime conditions of a return's destination write** in the caller frame `f`: the
+destination root has its class (a virtual one its type, a typed register, and a write permission
+when already initialized). -/
+def DestOK (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
+    (f : MemoryFrame language.operands.Val) (s : SavedFrame lang) : Prop :=
+  (∀ ty x (v : SSAValue language.operands.Ty ty), s.mDst = some ⟨ty, ⟨⟨x, []⟩, .virtual⟩⟩ →
+      s.sDst = some ⟨ty, .reg v⟩ →
+      mem.classAt f.frame x = some .virtual ∧ mem.rootType f.frame x = some ty ∧
+      (x ∈ f.initialized → language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals f.frame).getD []).contains x = true) ∧
+      rv.metaView.rootType f.frame ⟨base + v.id⟩ = some ty) ∧
+  (∀ ty (p : Place language.operands.Ty ty), s.mDst = some ⟨ty, ⟨p, .materialized⟩⟩ →
+      mem.classAt f.frame p.root = some .materialized)
+
+theorem OptDestRenames.slot {rho rho' : Rho language.operands.Ty lang.literal}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))} {sDst : Option (Sigma (SSADest language.operands.Ty))}
+    (h : OptDestRenames rho mDst sDst rho') :
+    ∃ slots, DestSlot mDst sDst slots ∧ rho' = rhoAfterEntry rho slots ∧
+      (match slots with
+        | [.virt _ x v] => DefNonInterfering rho x v.id
+        | _ => True) := by
+  cases h with
+  | none => exact ⟨[], .none, rfl, trivial⟩
+  | some hD =>
+    cases hD with
+    | virtual x v hNI => exact ⟨_, .virt x v, rfl, hNI⟩
+    | materialized p => exact ⟨_, .mat p, rfl, trivial⟩
+
+theorem DestSlot.params {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {sDst : Option (Sigma (SSADest language.operands.Ty))} {slots : List (EntrySlot language.operands.Ty)}
+    (h : DestSlot mDst sDst slots) (base : Nat) :
+    mDst.toList = slots.map EntrySlot.memParam ∧
+      (decodeOptDest (language := language) base sDst).toList = slots.map (EntrySlot.regParam base) := by
+  cases h <;> exact ⟨rfl, rfl⟩
+
+theorem OptDestRenames.tys {rho rho' : Rho language.operands.Ty lang.literal}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))} {sDst : Option (Sigma (SSADest language.operands.Ty))}
+    (h : OptDestRenames rho mDst sDst rho') (base : Nat) :
+    (decodeOptDest base sDst).toList.map Sigma.fst = mDst.toList.map Sigma.fst := by
+  cases h <;> rfl
+
+/-- **The destination write of a return.** -/
+theorem dest_write_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {s : SavedFrame lang} {cs cs' n : MemoryRegisters language profile} {values : List language.operands.Val}
+    (hCompat : FrameCompat mem rv cs.frame base) (hRel : StateRel mem rv base s.rho1 [] cs cs')
+    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem rv base cs.toMemoryFrame s)
+    (hW : mem.WriteParams s.mDst.toList values cs n false) :
+    ∃ n', rv.metaView.WriteParams (decodeOptDest base s.sDst).toList values cs' n' false ∧
+      StateRel mem rv base s.rho2 [] n n' := by
+  obtain ⟨blk, idx, rho1, mDst, sDst, rho2⟩ := s
+  obtain ⟨slots, hSl, hRho, hNI⟩ := hOD.slot
+  obtain ⟨hM, hR⟩ := hSl.params base
+  rw [hM] at hW
+  rw [hR, hRho]
+  have hEOK : EntryOK mem rv base cs rho1 slots := by
+    cases hSl with
+    | none => trivial
+    | @virt ty x v =>
+      obtain ⟨h1, h2, h3, h4⟩ := hOK.1 ty x v rfl rfl
+      exact ⟨h1, h2, h3, h4, hNI, fun _ h => (List.not_mem_nil h).elim, trivial⟩
+    | @mat ty p =>
+      exact ⟨hOK.2 ty p rfl, fun _ h => (List.not_mem_nil h).elim, trivial⟩
+  exact entry_params_progress slots hCompat hRel hEOK hW
+
+/-- **The return operand read.** `Memory` reads the optional return operand; the register view reads
+the renamed one (`TermRenames` for `.ret`: no loads, a literal or a virtual root) to the same
+values, and `StateRel` holds after the reads under the read's `rho`. -/
+theorem ret_read_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {fn : FnId} {w : RenamingWitness language.operands.Ty lang.literal} {src : BlockId}
+    {rho : Rho language.operands.Ty lang.literal} {blkB : MemoryBlock lang}
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hTerm : TermRenames mem rv base fn w src rho blkB (.ret op))
+    {q q' aR : MemoryRegisters language profile} {values : List language.operands.Val}
+    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho [] q q')
+    (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
+    (hRead : mem.readOperands op.toList q = some (values, aR)) :
+    ∃ (opR : Option (Sigma (MemoryRead language.operands.Ty lang.literal))) (rho1 : Rho language.operands.Ty lang.literal)
+      (aR' : MemoryRegisters language profile),
+      blkB.ending = .ret opR ∧ opR.toList.map Sigma.fst = op.toList.map Sigma.fst ∧
+      rv.metaView.readOperands opR.toList q' = some (values, aR') ∧ StateRel mem rv base rho1 [] aR aR' := by
+  cases op with
+  | none =>
+    simp only [Option.toList, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hRead
+    obtain ⟨rfl, rfl⟩ := hRead
+    exact ⟨none, rho, q', hTerm, rfl, rfl, hRel⟩
+  | some pr =>
+    obtain ⟨ty, rd⟩ := pr
+    obtain ⟨sOp, rho1, hRR, hEndB⟩ := hTerm
+    obtain ⟨⟨v, a⟩, h1, h2⟩ := Option.bind_eq_some_iff.mp hRead
+    simp only [Memory.readOperands] at h2
+    obtain ⟨⟨_, b⟩, h3, h4⟩ := Option.bind_eq_some_iff.mp h2
+    simp only [Option.some.injEq, Prod.mk.injEq] at h3
+    obtain ⟨rfl, rfl⟩ := h3
+    simp only [pure, Option.some.injEq, Prod.mk.injEq] at h4
+    obtain ⟨rfl, rfl⟩ := h4
+    obtain ⟨aR', hRV, hRelA⟩ := readValue_virtual_forward hCompat hRel hRR (hReady ty rd rfl) h1
+    refine ⟨some ⟨ty, BIR.registerRead base sOp⟩, rho1, aR', hEndB, rfl, ?_, hRelA⟩
+    simp [Memory.readOperands, hRV]
+
+/-- **Return progress at the program level.** At the end of a block that returns, related by
+`ProgRel` under the ghost stack `s :: stk`, when `Memory` returns to its caller the register view
+returns too (one `SpikeRegView.Step`), and `ProgRel` holds afterwards under `stk`, at the caller's
+resume point `(s.blk, s.idx + 1)` with the `rho` after the destination write (`s.rho2`).
+
+Side conditions: `Memory`'s state at the return has a duplicate-free `live` list with its
+initialized roots live and distinct address identities (reachable invariants of `Memory`); the
+register view's `live` list is duplicate-free and its virtual roots are typed (a reachable
+invariant and a metadata fact of the register view); the return operand is ready
+(`VirtualReadReady`, as for the branch test); the destination meets `DestOK`. -/
+theorem return_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
+    (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
+    (hLiveNd : q.live.Nodup) (hInitLive : ∀ x ∈ q.initialized, x ∈ q.live) (hInj : AddressIdsDistinct q)
+    (hLiveNd' : q'.live.Nodup)
+    (hRegTyped : ∀ p, rv.metaView.classAt q.frame p = some .virtual → ∃ ty, rv.metaView.rootType q.frame p = some ty)
+    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
+    (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
+    ∃ n', rv.Steps q' n' ∧ ProgRel mem rv P s.rho2 [] [] stk n n' := by
+  obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
+  have hRel := R.to_checkpoint hR
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
+  rw [hEnd] at hTerm
+  obtain ⟨hEx, hCtl⟩ := Memory.step_ctrl hBlk hPC hStep hNX
+  rw [hEnd] at hCtl
+  obtain ⟨c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPO⟩ := hCtl
+  rw [hCq] at hCallers
+  obtain ⟨c', rest', hC, hRest, hCq'⟩ : ∃ c' rest', CallerRel mem rv P s c c' ∧ CallersRel mem rv P stk rest rest' ∧
+      q'.callers = c' :: rest' := by
+    generalize hL : q'.callers = L at hCallers
+    cases hCallers with
+    | cons hc hr => exact ⟨_, _, hc, hr, rfl⟩
+  obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
+  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  -- the return operand
+  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ := ret_read_progress hTerm hCompat hRel hReady hRead
+  have hCtxA := (readOperands_evStep (mem := mem) hRead).1
+  have hCtxA' := (readOperands_evStep (mem := rv.metaView) hRead').1
+  obtain ⟨eL, eA, eI⟩ := readOperands_endFacts hRead
+  obtain ⟨eL', -, -⟩ := readOperands_endFacts hRead'
+  have hFA : aR.frame = q.frame := hCtxA.1
+  -- the ends
+  have hE : EndRel mem rv (P.baseOf q.frame) aR aR' :=
+    EndRel.of_stateRel hRelA (eL ▸ hLiveNd) (fun x hx => eL ▸ hInitLive x (eI x hx))
+      (addressIdsDistinct_of_eq eA hInj) (eL' ▸ hLiveNd')
+      (fun p hp => by
+        rw [hRelA.frameEq, hFA] at hp ⊢; exact hRegTyped p hp) hEL
+  obtain ⟨e', hEL', hBy, hOw, hNa⟩ := endLocals_progress aR'.live (hFA ▸ hCompat) rfl hE hEL
+  have hEf := EndLocals.keeps hEL
+  have hEf' := EndLocals.keeps hEL'
+  -- the caller frames after the ends
+  let cs : MemoryRegisters language profile :=
+    { toMemoryFrame := c.caller, bytes := e.bytes, callers := rest, effects := e.effects,
+      ownership := e.ownership, nextAddressId := e.nextAddressId }
+  let cs' : MemoryRegisters language profile :=
+    { toMemoryFrame := c'.caller, bytes := e'.bytes, callers := rest', effects := e'.effects,
+      ownership := e'.ownership, nextAddressId := e'.nextAddressId }
+  have hOwnB : Own.OwnIdsBounded e.ownership := EndLocals.ownBounded hEL (hRelA.ownBounded)
+  have hRelC : StateRel mem rv (P.baseOf c.caller.frame) s.rho1 [] cs cs' :=
+    { toShared := ⟨hBy, hNa, hOw, by
+        show e'.effects = e.effects
+        rw [hEf'.1, hEf.1, hRelA.effectsEq], rfl, hOwnB⟩
+      toFrameRel := hC.frame
+      callersAddressedEq := CallersRel.addressedEq hRest }
+  -- the destination write
+  obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
+  have hPOw : mem.WriteParams s.mDst.toList values cs n false := by
+    rw [← hC.destM]; exact paramOutcome_false hPO
+  obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
+  have hCompatC : FrameCompat mem rv cs.frame (P.baseOf c.caller.frame) := P.compat c.caller.frame (by rw [hgc]; rfl)
+  obtain ⟨n', hW', hRelN⟩ := dest_write_progress hCompatC hRelC hOD (hDest c rest hCq) hPOw
+  -- the register view's return step
+  have hTysD : opR.toList.map Sigma.fst = c'.destination.toList.map Sigma.fst := by
+    rw [hTysR, hTys, hC.destM, hC.destR, hOD.tys]
+  have hW'' : rv.metaView.WriteParams c'.destination.toList values cs' n' false := by
+    rw [hC.destR]; exact hW'
+  have hCtxW := (writeParams_grows hPOw rfl).1
+  have hCtxW' := (writeParams_grows hW'' rfl).1
+  have hNX' : n'.resourceExhausted = false := hCtxW'.2.2.2.1
+  have hRet : rv.metaView.ControlStep q' n' blkB.ending false := by
+    rw [hEndB]
+    exact ⟨c', rest', values, aR', e', hCq', hRead', hEL', hTysD, by
+      simpa only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte] using hW''⟩
+  have hBlkB' : rv.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
+  have hStepR : rv.Step q' n' :=
+    rv.step_ctrl hBodyB hBlkB' hPCB (hRel.exhaustedEq.trans hEx) hNX' hRet
+  have hFN : n.frame = c.caller.frame := hCtxW.1
+  refine ⟨n', .single hStepR, ⟨?_, ?_⟩, ?_⟩
+  · rw [hFN]; exact R.of_stateRel hRelN
+  · exact hC.point.of_eq hCtxW.1 hCtxW.2.1 hCtxW.2.2.1 hCtxW'.1 hCtxW'.2.1 hCtxW'.2.2.1
+  · rw [WriteParams.callers hPOw, WriteParams.callers hW'']; exact hRest
+
+end ReturnStep
 
 end Concrete.Memory.SSARenamingSpike

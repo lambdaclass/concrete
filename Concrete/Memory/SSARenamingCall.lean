@@ -33,8 +33,9 @@ section Call
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-- The runtime side conditions of the entry writes, threaded with the `rho` being built: each
-root has its class (and a virtual one its type and a typed header register), is not yet
-initialized, differs from every later root, and a virtual parameter's header register does not
+root has its class (and a virtual one its type and a typed header register), a virtual root may be
+overwritten only when `Copy` and mutable (at a callee entry nothing is initialized; a return's
+destination may be), each root differs from every later root, and a virtual parameter's header register does not
 interfere with the `rho` built so far. -/
 def EntryOK (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
     (q : MemoryRegisters language profile) :
@@ -43,7 +44,9 @@ def EntryOK (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base :
   | rho, .mat _ pl :: rest => mem.classAt q.frame pl.root = some .materialized ∧
       (∀ s ∈ rest, s.root ≠ pl.root) ∧ EntryOK mem rv base q rho rest
   | rho, .virt ty x p :: rest => mem.classAt q.frame x = some .virtual ∧
-      mem.rootType q.frame x = some ty ∧ x ∉ q.initialized ∧
+      mem.rootType q.frame x = some ty ∧
+      (x ∈ q.initialized → language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
       rv.metaView.rootType q.frame ⟨base + p.id⟩ = some ty ∧
       DefNonInterfering rho x p.id ∧
       (∀ s ∈ rest, s.root ≠ x) ∧ EntryOK mem rv base q (updateRho rho x (some ⟨ty, .value p⟩)) rest
@@ -57,7 +60,7 @@ theorem EntryOK.mono {mem : Memory lang profile} {rv : SpikeRegView lang profile
   | _, .mat _ _ :: _, hNot, ⟨h1, h2, h3⟩ =>
     ⟨hF ▸ h1, h2, EntryOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h3⟩
   | _, .virt _ x _ :: _, hNot, ⟨h1, h2, h3, h4, h5, h6, h7⟩ =>
-    ⟨hF ▸ h1, hF ▸ h2, fun hx => h3 (hI x (hNot _ List.mem_cons_self) hx), hF ▸ h4, h5, h6,
+    ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x (hNot _ List.mem_cons_self) hx), hF ▸ h4, h5, h6,
       EntryOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h7⟩
 
 /-- A virtual write initializes only its own root. -/
@@ -176,7 +179,7 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
       entry_params_progress rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hOK' hRest
     exact ⟨n', .cons hBeg' hWr' hWP', hRelN⟩
   | .virt ty x p :: rest, v :: vs, rho, q, q', n, hCompat, hRel,
-      ⟨hXCls, hXTy, hXInit, hRegTy, hNonInt, hNot, hOK⟩, hW => by
+      ⟨hXCls, hXTy, hXPerm0, hRegTy, hNonInt, hNot, hOK⟩, hW => by
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv hW
     have hBegin : StateRel mem rv base rho [] started q' ∧ started.frame = q.frame ∧
         started.initialized = q.initialized ∧ x ∈ started.live := by
@@ -193,7 +196,7 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
     have hXCls' : mem.classAt started.frame x = some .virtual := hFS ▸ hXCls
     have hXPerm : x ∈ started.initialized → language.operands.isCopy ty = true ∧
         ((AList.lookup mem.mutableLocals started.frame).getD []).contains x = true :=
-      fun h => absurd (hInitS ▸ h) hXInit
+      fun h => hFS ▸ hXPerm0 (hInitS ▸ h)
     -- the `Memory` write, at the default ceiling (a virtual write does not read the ceiling)
     have hWr0 : mem.Writes started (ty := ty) ⟨⟨x, []⟩, .virtual⟩ v stored :=
       writes_virtual_ceiling hXCls' (hFS ▸ hXTy) hXLive (hRelS.noVirtAddrMem x hXCls')
@@ -321,7 +324,7 @@ theorem EntryOK.of_static {mem : Memory lang profile} {rv : SpikeRegView lang pr
     obtain ⟨h1, h2, h3⟩ := hCls _ List.mem_cons_self
     have hPNot : p.id ∉ used := hFresh p.id List.mem_cons_self
     have hRegs' := List.nodup_cons.mp hRegs
-    refine ⟨h1, h2, by rw [hInit]; exact List.not_mem_nil, h3, ?_, fun s hs hEq => ?_,
+    refine ⟨h1, h2, fun h => absurd h (by rw [hInit]; exact List.not_mem_nil), h3, ?_, fun s hs hEq => ?_,
       EntryOK.of_static hInit rest _ (p.id :: used) ?_ ?_ (List.nodup_cons.mp hRoots).2 hRegs'.2
         (fun s hs => hCls s (List.mem_cons_of_mem _ hs))⟩
     · intro z sr _ hz
