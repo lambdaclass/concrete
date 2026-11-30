@@ -41,6 +41,7 @@ open ConcreteSpec.StageInterface
 section Carried
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+variable {Src : language.operands.Ty → Type}
 
 /-! ## List plumbing -/
 
@@ -91,24 +92,24 @@ theorem capsOf_append : ∀ (r1 r2 : List (Sigma (SSAValue language.operands.Ty)
     exact capsOf_append rs r2 vs v2 (by simpa using h)
 
 /-- The capture registers of jump slots, as registers. -/
-def jumpTargets (js : List (JumpSlot language.operands.Ty language.operands.Val)) :
+def jumpTargets (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)) :
     List (Sigma (SSAValue language.operands.Ty)) :=
   js.map fun j => ⟨j.ty, j.p⟩
 
-theorem capsOf_jump : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem capsOf_jump : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     capsOf (jumpTargets js) (jumpVals js) = jumpPend js
   | [] => rfl
   | j :: rest => by
     simp only [jumpTargets, List.map_cons, jumpVals, capsOf, List.zipWith_cons_cons, jumpPend]
     exact congrArg _ (capsOf_jump rest)
 
-theorem jumpTargets_length (js : List (JumpSlot language.operands.Ty language.operands.Val)) :
+theorem jumpTargets_length (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)) :
     (jumpTargets js).length = (jumpVals js).length := by
   induction js with
   | nil => rfl
   | cons j rest ih => simp [jumpTargets, jumpVals] at ih ⊢; exact ih
 
-theorem jumpTargets_params (base : Nat) (js : List (JumpSlot language.operands.Ty language.operands.Val)) :
+theorem jumpTargets_params (base : Nat) (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)) :
     (jumpTargets js).map (fun c => (⟨c.1, BIR.register base c.2⟩ : Sigma (MemoryPlace _))) =
       jumpParams base js := by
   induction js with
@@ -158,7 +159,7 @@ theorem StateRel.rho_congr {mem : Memory lang profile} {rv : SpikeRegView lang p
         (by rw [← hEq z tz hzC hzT hzI (fun hc => (hLin tz hzL hc).elim)]; exact hzR) hS }
 
 /-- Erasing and then re-pointing the same roots is re-pointing them. -/
-theorem rhoJump_ghostRho (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem rhoJump_ghostRho (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (hNd : (jumpXs js).Nodup) (rho : Rho language.operands.Ty lang.literal) :
     rhoJump (ghostRho rho js) js = rhoJump rho js := by
   funext z
@@ -173,11 +174,12 @@ theorem rhoJump_ghostRho (js : List (JumpSlot language.operands.Ty language.oper
 /-- **The capture split with carried roots.** From a checkpoint at the source terminator, the
 `RegView` enters the split block `S`, runs its `jumpArg` loads, and takes one capture jump to
 `C`. The jump reads the source arguments and then each carried root's current register `j.c`
-(`jumpReads`), and writes `C`'s parameters: the argument captures `capRegs`, then the carried
-captures `j.p`. `Memory` does not step. `R` holds with `preOps` the `Memory` reads of the
+(`captureReads`; a carried source is a register or a literal, gap 4), and writes `C`'s
+parameters: the argument captures `capRegs`, then the carried captures `j.p`. `Memory` does not step. `R` holds with `preOps` the `Memory` reads of the
 source arguments, `pending` the argument captures, and `rho` re-pointing each carried root to
 its capture register (`rhoJump rho1 jsC`). For a carried root the capture read is a ghost
-read: a `.copy` keeps the root, and a `.move` takes it out and puts it back at once. -/
+read: a `.copy` keeps the root, and a `.move` takes it out and puts it back at once. A literal
+source is a `.copy`: it has a `Copy` type (`hCLit`). -/
 theorem capture_carried_split {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
@@ -190,7 +192,7 @@ theorem capture_carried_split {mem : Memory lang profile}
     {vals : List language.operands.Val}
     {blkS blkC : MemoryBlock lang}
     (capRegs : List (Sigma (SSAValue language.operands.Ty)))
-    (jsC : List (JumpSlot language.operands.Ty language.operands.Val))
+    (jsC : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val))
     (hCompat : FrameCompat mem rv q.frame base)
     (hR0 : R mem rv base rho0 [] [] q q')
     (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
@@ -211,7 +213,8 @@ theorem capture_carried_split {mem : Memory lang profile}
     (hTysC : tys = capRegs.map Sigma.fst)
     (hMemRead : mem.readArgs mArgs q = some (vals, qM))
     -- the carried roots, after the argument reads
-    (hCRho : ∀ j ∈ jsC, rho1 j.x = some ⟨j.ty, .value j.c⟩)
+    (hCRho : ∀ j ∈ jsC, rho1 j.x = some ⟨j.ty, j.c⟩)
+    (hCLit : ∀ j ∈ jsC, ∀ lit, j.c = .literal lit → language.operands.isCopy j.ty = true)
     (hCX : ∀ j ∈ jsC, mem.classAt q.frame j.x = some .virtual ∧
       mem.rootType q.frame j.x = some j.ty ∧ j.x ∈ qM.live ∧ j.x ∈ qM.initialized ∧
       AList.lookup qM.virtualValues j.x = some j.v)
@@ -219,7 +222,7 @@ theorem capture_carried_split {mem : Memory lang profile}
     ∃ qS' qL' qC',
       rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
       ExecSyntheticLoads rv base loads qS' qL' ∧
-      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads ++ jumpReads (lang := lang) base jsC⟩
+      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads ++ captureReads (lang := lang) base jsC⟩
         qL' qC' false ∧
       ∃ caps : Pending language.operands.Ty language.operands.Val,
         caps.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty))) = capRegs ∧
@@ -258,8 +261,8 @@ theorem capture_carried_split {mem : Memory lang profile}
       AList.lookup qM.virtualValues j.x = some j.v := fun j hj => by
     obtain ⟨h1, h2, h3⟩ := hCX j hj; exact ⟨hFReads ▸ h1, hFReads ▸ h2, h3⟩
   -- the carried ghost reads
-  obtain ⟨qr', hReadC⟩ := ghost_jump_reads_progress site jsC hCompatM hRelReads hCRho hCXM hCXNodup
-  obtain ⟨-, hRelG⟩ := ghost_jump_reads site jsC hCompatM hRelReads hCRho hCXM hCXNodup hReadC
+  obtain ⟨qr', hReadC⟩ := ghost_jump_reads_progress site jsC hCompatM hRelReads hCRho hCLit hCXM hCXNodup
+  obtain ⟨-, hRelG⟩ := ghost_jump_reads site jsC hCompatM hRelReads hCRho hCLit hCXM hCXNodup hReadC
   let g := ghostState qM jsC
   have hGF : g.frame = qM.frame := (ghostState_frame jsC qM).1
   have hGL : g.live = qM.live := (ghostState_frame jsC qM).2
@@ -318,47 +321,61 @@ theorem capture_carried_split {mem : Memory lang profile}
     hRelN⟩
   · refine readOperands_append_of ?_ hReadC
     rw [← readArgs_eq_readOperands]; exact hRead'
-  · rw [List.map_append, Args.memoryReads_types, jumpReads_types, hParamsC, hTysC, List.map_append,
-      ← jumpTargets_params base jsC]
-    simp
+  · rw [List.map_append, Args.memoryReads_types, hParamsC, hTysC, List.map_append]
+    simp only [captureReads, jumpTargets, List.map_map, List.map_append, Function.comp_def]
   · show rv.metaView.WriteParams blkC.params valsAll _ n false
     rw [hParamsC]; exact hWP
   · rw [← readArgs_eq_readOperands]; exact hMemRead
 
 /-! ## The whole edge with carried roots -/
 
-/-- One carried root of an edge: root `x` of type `ty` with value `v`, held in register `cur`
-at the edge source, captured into `cap` by the capture jump, and written to the target's
-header register `param` by the register jump. -/
-structure CarriedSlot (Ty Val : Type) where
+/-- One carried root of an edge: root `x` of type `ty` with value `v`, read at the edge source
+from `cur`, captured into `cap` by the capture jump, and written to the target's header
+register `param` by the register jump.
+
+`cur` is the root's `rho` entry after the argument reads, an `SSARead` (gap 4): a register,
+or a literal when the predecessor binds the root to a literal. A literal source is just a
+header argument of the capture jump; there is no separate materialization step. A literal
+root has a `Copy` type. If every predecessor binds the root to the same literal, the root
+need not be carried: the target's entry `rho` maps it to that literal and every edge agrees
+with it (`EdgeRenaming.agree`). -/
+structure CarriedSlot (Ty : Type) (Literal : Ty → Type) (Val : Type) where
   ty : Ty
   x : PlaceId
-  cur : SSAValue Ty ty
+  cur : SSARead Ty Literal ty
   cap : SSAValue Ty ty
   param : SSAValue Ty ty
   v : Val
 
 namespace CarriedSlot
-variable {Ty Val : Type}
+variable {Ty Val : Type} {Literal : Ty → Type}
 /-- The capture jump's view of the slot (`cur → cap`). -/
-def capture (k : CarriedSlot Ty Val) : JumpSlot Ty Val := ⟨k.ty, k.x, k.cur, k.cap, k.v⟩
+def capture (k : CarriedSlot Ty Literal Val) : JumpSlotG Ty (SSARead Ty Literal) Val :=
+  ⟨k.ty, k.x, k.cur, k.cap, k.v⟩
 /-- The register jump's view of the slot (`cap → param`). -/
-def header (k : CarriedSlot Ty Val) : JumpSlot Ty Val := ⟨k.ty, k.x, k.cap, k.param, k.v⟩
+def header (k : CarriedSlot Ty Literal Val) : JumpSlot Ty Val := ⟨k.ty, k.x, k.cap, k.param, k.v⟩
 end CarriedSlot
 
-theorem jumpXs_capture (ks : List (CarriedSlot language.operands.Ty language.operands.Val)) :
+/-- The capture jump's reads of the carried roots. -/
+theorem captureReads_carried (base : Nat)
+    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val)) :
+    captureReads (lang := lang) base (ks.map CarriedSlot.capture) =
+      ks.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩ := by
+  simp [captureReads, CarriedSlot.capture]
+
+theorem jumpXs_capture (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val)) :
     jumpXs (ks.map CarriedSlot.capture) = ks.map CarriedSlot.x := by
   induction ks with
   | nil => rfl
   | cons k rest ih => simp only [List.map_cons, jumpXs, CarriedSlot.capture]; rw [ih]
 
-theorem jumpXs_header (ks : List (CarriedSlot language.operands.Ty language.operands.Val)) :
+theorem jumpXs_header (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val)) :
     jumpXs (ks.map CarriedSlot.header) = ks.map CarriedSlot.x := by
   induction ks with
   | nil => rfl
   | cons k rest ih => simp only [List.map_cons, jumpXs, CarriedSlot.header]; rw [ih]
 
-theorem jumpXs_append (a b : List (JumpSlot language.operands.Ty language.operands.Val)) :
+theorem jumpXs_append (a b : List (JumpSlotG language.operands.Ty Src language.operands.Val)) :
     jumpXs (a ++ b) = jumpXs a ++ jumpXs b := by
   induction a with
   | nil => rfl
@@ -396,7 +413,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     {blkS blkC blkT : MemoryBlock lang} {blkM : MemoryBlock lang}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (ks : List (CarriedSlot language.operands.Ty language.operands.Val))
+    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
     (hCompat : FrameCompat mem rv q.frame base)
     (hR0 : R mem rv base rho0 [] [] q q')
     -- the source arguments and their split-block loads
@@ -428,8 +445,9 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem q slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
-    -- the carried roots: bound after the argument reads, in register `cur`, not parameters
-    (hKRho : ∀ k ∈ ks, rho1 k.x = some ⟨k.ty, .value k.cur⟩)
+    -- the carried roots: bound after the argument reads, read from `cur`, not parameters
+    (hKRho : ∀ k ∈ ks, rho1 k.x = some ⟨k.ty, k.cur⟩)
+    (hKLit : ∀ k ∈ ks, ∀ lit, k.cur = .literal lit → language.operands.isCopy k.ty = true)
     (hKX : ∀ k ∈ ks, mem.classAt q.frame k.x = some .virtual ∧
       mem.rootType q.frame k.x = some k.ty ∧ k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
       AList.lookup qMid.virtualValues k.x = some k.v)
@@ -454,7 +472,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
       rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
       ExecSyntheticLoads rv base loads qS' qL' ∧
       rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads ++
-        jumpReads (lang := lang) base (ks.map CarriedSlot.capture)⟩ qL' qC' false ∧
+        ks.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩⟩ qL' qC' false ∧
       rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
       rv.metaView.ParamOutcome
         ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
@@ -484,8 +502,11 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
       (fun j hj => by
         obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKRho k hk)
       (fun j hj => by
+        obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKLit k hk)
+      (fun j hj => by
         obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKX k hk)
       hKXNodup
+  rw [captureReads_carried] at hCap
   let rhoC := rhoJump rho1 jsC
   obtain ⟨qMid1, preVals, hRead1, hPV, hRel1⟩ := hR1
   rw [hRead] at hRead1
@@ -604,7 +625,7 @@ theorem pfresh_of_static {mem : Memory lang profile} {fn : FnId}
     {rho0 rho1 : Rho language.operands.Ty lang.literal} {n : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (ks : List (CarriedSlot language.operands.Ty language.operands.Val))
+    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
     (hStatic : RootsNonInterfering rho0 (jumpXs (js ++ ks.map CarriedSlot.header))
       ((js ++ ks.map CarriedSlot.header).map fun j => j.p.id))
     (hSub : ∀ z e, rho1 z = some e → rho0 z = some e)

@@ -3184,15 +3184,23 @@ theorem StateRel.reg_at_point {mem : Memory lang profile} {rv : SpikeRegView lan
     StateRel mem rv base rho pending q { q' with block := b, instruction := i } :=
   { hRel with }
 
-/-- One virtual parameter of a register jump: root `x` of type `ty`, aliased to capture
-register `c` before the jump and to target parameter register `p` after it; `v` is its
-value. -/
-structure JumpSlot (Ty Val : Type) where
+/-- One re-pointed root of a jump: root `x` of type `ty`, read from source `c` before the jump
+and aliased to register `p` after it; `v` is its value. The source form `Src` is a register
+(`SSAValue`) for the register jump `C → T`, and any `SSARead` (register or literal) for the
+capture jump `S → C`, where a carried root may be held as a literal (gap 4). Every
+definition that only re-points roots (`jumpXs`, `ghostRho`, `ghostState`, `attachState`,
+`rhoJump`, ...) is generic in `Src`. -/
+structure JumpSlotG (Ty : Type) (Src : Ty → Type) (Val : Type) where
   ty : Ty
   x : PlaceId
-  c : SSAValue Ty ty
+  c : Src ty
   p : SSAValue Ty ty
   v : Val
+
+/-- A register-jump slot: its source is a register. -/
+abbrev JumpSlot (Ty Val : Type) := JumpSlotG Ty (SSAValue Ty) Val
+
+variable {Src : language.operands.Ty → Type}
 
 /-- The register jump's reads: each capture register, moved if linear, copied otherwise. -/
 def jumpReads (base : Nat) :
@@ -3203,33 +3211,33 @@ def jumpReads (base : Nat) :
 
 /-- The target block's parameters: the parameter registers. -/
 def jumpParams (base : Nat) :
-    List (JumpSlot language.operands.Ty language.operands.Val) →
+    List (JumpSlotG language.operands.Ty Src language.operands.Val) →
       List (Sigma (MemoryPlace language.operands.Ty))
   | [] => []
   | j :: rest => ⟨j.ty, BIR.register base j.p⟩ :: jumpParams base rest
 
-def jumpVals : List (JumpSlot language.operands.Ty language.operands.Val) → List language.operands.Val
+def jumpVals : List (JumpSlotG language.operands.Ty Src language.operands.Val) → List language.operands.Val
   | [] => []
   | j :: rest => j.v :: jumpVals rest
 
-def jumpPend : List (JumpSlot language.operands.Ty language.operands.Val) →
+def jumpPend : List (JumpSlotG language.operands.Ty Src language.operands.Val) →
     Pending language.operands.Ty language.operands.Val
   | [] => []
   | j :: rest => ⟨j.ty, j.p, j.v⟩ :: jumpPend rest
 
-def jumpXs : List (JumpSlot language.operands.Ty language.operands.Val) → List PlaceId
+def jumpXs : List (JumpSlotG language.operands.Ty Src language.operands.Val) → List PlaceId
   | [] => []
   | j :: rest => j.x :: jumpXs rest
 
 /-- `rho` after the ghost reads: a moved (linear) root loses its alias. -/
 def ghostRho (rho : Rho language.operands.Ty lang.literal) :
-    List (JumpSlot language.operands.Ty language.operands.Val) → Rho language.operands.Ty lang.literal
+    List (JumpSlotG language.operands.Ty Src language.operands.Val) → Rho language.operands.Ty lang.literal
   | [] => rho
   | j :: rest => ghostRho (if language.operands.isCopy j.ty then rho else updateRho rho j.x none) rest
 
 /-- The ghost `Memory` state after the ghost reads: a moved (linear) root is erased. -/
 def ghostState (s : MemoryRegisters language profile) :
-    List (JumpSlot language.operands.Ty language.operands.Val) → MemoryRegisters language profile
+    List (JumpSlotG language.operands.Ty Src language.operands.Val) → MemoryRegisters language profile
   | [] => s
   | j :: rest => ghostState (if language.operands.isCopy j.ty then s else eraseVirtual s j.x) rest
 
@@ -3242,17 +3250,17 @@ def attachOne (s : MemoryRegisters language profile) (x : PlaceId) (v : language
 
 /-- The ghost `Memory` state after re-attaching the moved roots. -/
 def attachState (s : MemoryRegisters language profile) :
-    List (JumpSlot language.operands.Ty language.operands.Val) → MemoryRegisters language profile
+    List (JumpSlotG language.operands.Ty Src language.operands.Val) → MemoryRegisters language profile
   | [] => s
   | j :: rest => attachState (if language.operands.isCopy j.ty then s else attachOne s j.x j.v) rest
 
 /-- `rho` after the jump: each root re-pointed to its parameter register. -/
 def rhoJump (rho : Rho language.operands.Ty lang.literal) :
-    List (JumpSlot language.operands.Ty language.operands.Val) → Rho language.operands.Ty lang.literal
+    List (JumpSlotG language.operands.Ty Src language.operands.Val) → Rho language.operands.Ty lang.literal
   | [] => rho
   | j :: rest => rhoJump (updateRho rho j.x (some ⟨j.ty, .value j.p⟩)) rest
 
-theorem ghostState_shape : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostState_shape : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile),
     ghostState s js = { s with
       initialized := (ghostState s js).initialized
@@ -3264,7 +3272,7 @@ theorem ghostState_shape : ∀ (js : List (JumpSlot language.operands.Ty languag
     · exact ghostState_shape rest s
     · exact ghostState_shape rest _
 
-theorem attachState_shape : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem attachState_shape : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile),
     attachState s js = { s with
       initialized := (attachState s js).initialized
@@ -3276,17 +3284,17 @@ theorem attachState_shape : ∀ (js : List (JumpSlot language.operands.Ty langua
     · exact attachState_shape rest s
     · exact attachState_shape rest _
 
-theorem ghostState_frame (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostState_frame (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile) :
     (ghostState s js).frame = s.frame ∧ (ghostState s js).live = s.live :=
   ⟨by rw [ghostState_shape js s], by rw [ghostState_shape js s]⟩
 
-theorem attachState_frame (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem attachState_frame (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile) :
     (attachState s js).frame = s.frame ∧ (attachState s js).live = s.live :=
   ⟨by rw [attachState_shape js s], by rw [attachState_shape js s]⟩
 
-theorem ghostState_init : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostState_init : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile), s.initialized.Nodup → ∀ z,
     z ∈ (ghostState s js).initialized ↔
       z ∈ s.initialized ∧ ∀ j ∈ js, language.operands.isCopy j.ty = false → z ≠ j.x
@@ -3310,7 +3318,7 @@ theorem ghostState_init : ∀ (js : List (JumpSlot language.operands.Ty language
       · rintro ⟨⟨h1, h2⟩, h3⟩; exact ⟨h2, h1, h3⟩
       · rintro ⟨h2, h1, h3⟩; exact ⟨⟨h1, h2⟩, h3⟩
 
-theorem ghostState_init_nodup : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostState_init_nodup : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile), s.initialized.Nodup →
     (ghostState s js).initialized.Nodup
   | [], _, h => h
@@ -3320,7 +3328,7 @@ theorem ghostState_init_nodup : ∀ (js : List (JumpSlot language.operands.Ty la
     · exact ghostState_init_nodup rest s hN
     · exact ghostState_init_nodup rest _ (hN.erase _)
 
-theorem ghostState_vv : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostState_vv : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile) (z : PlaceId),
     (∀ j ∈ js, language.operands.isCopy j.ty = false → z ≠ j.x) →
     AList.lookup (ghostState s js).virtualValues z = AList.lookup s.virtualValues z
@@ -3334,7 +3342,7 @@ theorem ghostState_vv : ∀ (js : List (JumpSlot language.operands.Ty language.o
       rw [ghostState_vv rest _ z h.2]
       exact alist_lookup_erase_ne (fun hEq => h.1 (by simpa using hc) hEq.symm)
 
-theorem attachState_init : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem attachState_init : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile) (z : PlaceId),
     z ∈ (attachState s js).initialized ↔
       z ∈ s.initialized ∨ ∃ j ∈ js, language.operands.isCopy j.ty = false ∧ z = j.x
@@ -3376,7 +3384,7 @@ theorem attachState_init : ∀ (js : List (JumpSlot language.operands.Ty languag
           · exact Or.inl (Or.inl h.2)
           · exact Or.inr ⟨j', hj', h⟩
 
-theorem attachState_vv_ne : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem attachState_vv_ne : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (s : MemoryRegisters language profile) (z : PlaceId),
     (∀ j ∈ js, language.operands.isCopy j.ty = false → z ≠ j.x) →
     AList.lookup (attachState s js).virtualValues z = AList.lookup s.virtualValues z
@@ -3392,15 +3400,15 @@ theorem attachState_vv_ne : ∀ (js : List (JumpSlot language.operands.Ty langua
       show AList.lookup ((j.x, j.v) :: AList.erase s.virtualValues j.x) z = _
       rw [alist_lookup_cons_ne hNe, alist_lookup_erase_ne hNe]
 
-theorem mem_jumpXs : ∀ {js : List (JumpSlot language.operands.Ty language.operands.Val)}
-    {j : JumpSlot language.operands.Ty language.operands.Val}, j ∈ js → j.x ∈ jumpXs js
+theorem mem_jumpXs : ∀ {js : List (JumpSlotG language.operands.Ty Src language.operands.Val)}
+    {j : JumpSlotG language.operands.Ty Src language.operands.Val}, j ∈ js → j.x ∈ jumpXs js
   | [], _, h => nomatch h
   | j0 :: rest, j, h => by
     rcases List.mem_cons.mp h with rfl | h'
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (mem_jumpXs h')
 
-theorem mem_jumpXs_iff {js : List (JumpSlot language.operands.Ty language.operands.Val)}
+theorem mem_jumpXs_iff {js : List (JumpSlotG language.operands.Ty Src language.operands.Val)}
     {z : PlaceId} : z ∈ jumpXs js ↔ ∃ j ∈ js, j.x = z := by
   constructor
   · intro h
@@ -3415,8 +3423,8 @@ theorem mem_jumpXs_iff {js : List (JumpSlot language.operands.Ty language.operan
   · rintro ⟨j, hj, rfl⟩
     exact mem_jumpXs hj
 
-theorem jumpXs_inj : ∀ {js : List (JumpSlot language.operands.Ty language.operands.Val)}
-    {j j' : JumpSlot language.operands.Ty language.operands.Val},
+theorem jumpXs_inj : ∀ {js : List (JumpSlotG language.operands.Ty Src language.operands.Val)}
+    {j j' : JumpSlotG language.operands.Ty Src language.operands.Val},
     (jumpXs js).Nodup → j ∈ js → j' ∈ js → j.x = j'.x → j' = j
   | [], _, _, _, h, _, _ => nomatch h
   | j0 :: rest, j, j', hNd, hj, hj', hEq => by
@@ -3429,8 +3437,8 @@ theorem jumpXs_inj : ∀ {js : List (JumpSlot language.operands.Ty language.oper
       exact absurd (show j0.x ∈ jumpXs rest by rw [← hEq]; exact mem_jumpXs h1) hNd.1
     · exact jumpXs_inj hNd.2 h1 h2 hEq
 
-theorem attachState_vv_at : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (s : MemoryRegisters language profile) (j : JumpSlot language.operands.Ty language.operands.Val),
+theorem attachState_vv_at : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
+    (s : MemoryRegisters language profile) (j : JumpSlotG language.operands.Ty Src language.operands.Val),
     (jumpXs js).Nodup → j ∈ js → language.operands.isCopy j.ty = false →
     AList.lookup (attachState s js).virtualValues j.x = some j.v
   | [], _, _, _, h, _ => nomatch h
@@ -3443,7 +3451,7 @@ theorem attachState_vv_at : ∀ (js : List (JumpSlot language.operands.Ty langua
       exact alist_lookup_cons_eq
     · exact attachState_vv_at rest _ j hNd.2 hj' hc
 
-theorem ghostRho_some : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostRho_some : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (rho : Rho language.operands.Ty lang.literal) (z : PlaceId)
     (sr : Sigma (SSARead language.operands.Ty lang.literal)),
     ghostRho rho js z = some sr → rho z = some sr
@@ -3458,7 +3466,7 @@ theorem ghostRho_some : ∀ (js : List (JumpSlot language.operands.Ty language.o
       · cases h1
       · exact h1
 
-theorem ghostRho_eq : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem ghostRho_eq : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (rho : Rho language.operands.Ty lang.literal) (z : PlaceId),
     (∀ j ∈ js, language.operands.isCopy j.ty = false → z ≠ j.x) → ghostRho rho js z = rho z
   | [], _, _, _ => rfl
@@ -3471,7 +3479,7 @@ theorem ghostRho_eq : ∀ (js : List (JumpSlot language.operands.Ty language.ope
       rw [ghostRho_eq rest _ z h.2]
       simp [updateRho, h.1 (by simpa using hc)]
 
-theorem rhoJump_ne : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+theorem rhoJump_ne : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     (rho : Rho language.operands.Ty lang.literal) (z : PlaceId),
     z ∉ jumpXs js → rhoJump rho js z = rho z
   | [], _, _, _ => rfl
@@ -3481,8 +3489,8 @@ theorem rhoJump_ne : ∀ (js : List (JumpSlot language.operands.Ty language.oper
     rw [rhoJump_ne rest _ z h.2]
     simp [updateRho, h.1]
 
-theorem rhoJump_at : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (rho : Rho language.operands.Ty lang.literal) (j : JumpSlot language.operands.Ty language.operands.Val),
+theorem rhoJump_at : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
+    (rho : Rho language.operands.Ty lang.literal) (j : JumpSlotG language.operands.Ty Src language.operands.Val),
     (jumpXs js).Nodup → j ∈ js → rhoJump rho js j.x = some ⟨j.ty, .value j.p⟩
   | [], _, _, _, h => nomatch h
   | j0 :: rest, rho, j, hNd, hj => by
@@ -3493,49 +3501,70 @@ theorem rhoJump_at : ∀ (js : List (JumpSlot language.operands.Ty language.oper
       simp [updateRho]
     · exact rhoJump_at rest _ j hNd.2 hj'
 
+/-- A capture-jump slot: its source is any `SSARead`, a register or a literal (gap 4). -/
+abbrev CaptureSlot (Ty : Type) (Literal : Ty → Type) (Val : Type) :=
+  JumpSlotG Ty (SSARead Ty Literal) Val
+
+/-- The capture jump's reads of the carried roots: each source read through
+`BIR.registerRead`, so a register is moved if linear and copied otherwise, and a literal is
+read as itself. -/
+def captureReads (base : Nat)
+    (js : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val)) :
+    List (Sigma (MemoryRead language.operands.Ty lang.literal)) :=
+  js.map fun j => ⟨j.ty, BIR.registerRead (lang := lang) base j.c⟩
+
 /-- **The ghost capture reads.** Each `RegView` capture read is matched by a `Memory` read of
 its root (a `.copy` for a `Copy` type, which leaves the state unchanged, and a `.move`
-otherwise, which erases the root), and returns the root's value. -/
+otherwise, which erases the root), and returns the root's value.
+
+A literal source (gap 4) has a `Copy` type (`hLitCopy`: literals exist only for `Copy` types),
+so its `Memory` side is a `.copy`, which does not change the state; the `RegView` reads the
+literal itself. `virtAgree`'s literal clause makes the two values equal. -/
 theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} (site : CFGSite) :
-    ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    ∀ (js : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {pend : Pending language.operands.Ty language.operands.Val}
       {g q' qr' : MemoryRegisters language profile} {vals : List language.operands.Val},
       FrameCompat mem rv g.frame base →
       StateRel mem rv base rho pend g q' →
-      (∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩) →
+      (∀ j ∈ js, rho j.x = some ⟨j.ty, j.c⟩) →
+      (∀ j ∈ js, ∀ lit, j.c = .literal lit → language.operands.isCopy j.ty = true) →
       (∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
         j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v) →
       (jumpXs js).Nodup →
-      rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (vals, qr') →
+      rv.metaView.readOperands (captureReads (lang := lang) base js) q' = some (vals, qr') →
       vals = jumpVals js ∧ StateRel mem rv base (ghostRho rho js) pend (ghostState g js) qr'
-  | [], rho, pend, g, q', qr', vals, _, hRel, _, _, _, h => by
-    simp only [jumpReads, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
+  | [], rho, pend, g, q', qr', vals, _, hRel, _, _, _, _, h => by
+    simp only [captureReads, List.map_nil, Memory.readOperands, Option.some.injEq,
+      Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rfl, hRel⟩
-  | j :: rest, rho, pend, g, q', qr', vals, hC, hRel, hRho, hX, hNd, h => by
+  | j :: rest, rho, pend, g, q', qr', vals, hC, hRel, hRho, hLit, hX, hNd, h => by
     simp only [jumpXs, List.nodup_cons] at hNd
-    simp only [jumpReads, Memory.readOperands, bind, Option.bind] at h
-    cases hr : rv.metaView.readValue q' (BIR.registerRead (lang := lang) base (.value j.c)) with
+    simp only [captureReads, List.map_cons, Memory.readOperands, bind, Option.bind] at h
+    cases hr : rv.metaView.readValue q' (BIR.registerRead (lang := lang) base j.c) with
     | none => simp [hr] at h
     | some pr =>
       obtain ⟨val, s1⟩ := pr
       simp only [hr] at h
-      cases ht : rv.metaView.readOperands (jumpReads (lang := lang) base rest) s1 with
-      | none => simp [ht] at h
+      cases ht : rv.metaView.readOperands (captureReads (lang := lang) base rest) s1 with
+      | none => simp only [captureReads] at ht; simp [ht] at h
       | some pr2 =>
         obtain ⟨vt, sEnd⟩ := pr2
+        simp only [captureReads] at ht
         simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
         have hInv : MemMicroInv mem g := hRel.memMicroInv
         have hXRest : ∀ j' ∈ rest, j'.x ≠ j.x := fun j' hj' hEq =>
           hNd.1 (by rw [← hEq]; exact mem_jumpXs hj')
+        have ht' : rv.metaView.readOperands (captureReads (lang := lang) base rest) s1 =
+            some (vt, sEnd) := ht
         by_cases hc : language.operands.isCopy j.ty = true
         · have hRen : ReadRenames (language := language) (lang := lang) site rho
-              (.copy ⟨⟨j.x, []⟩, .virtual⟩) [] (.value j.c) rho :=
-            .virtualCopy j.x (.value j.c) (hRho j List.mem_cons_self)
+              (.copy ⟨⟨j.x, []⟩, .virtual⟩) [] j.c rho :=
+            .virtualCopy j.x j.c (hRho j List.mem_cons_self)
           obtain ⟨afterRead, hMemRead, hRel1, -⟩ :=
             readValue_virtual_simulates hC hRel hRen ⟨hCls, hTy, hLive, hInit, hc⟩ hr
           obtain ⟨-, -, hLoad, hEq⟩ := (Memory.copyRead_iff ..).mp hMemRead
@@ -3544,14 +3573,22 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
           cases Option.some.inj hLoad
           obtain ⟨hvt, hRel2⟩ := ghost_jump_reads site rest hC hRel1
             (fun j' hj' => hRho j' (List.mem_cons_of_mem _ hj'))
-            (fun j' hj' => hX j' (List.mem_cons_of_mem _ hj')) hNd.2 ht
+            (fun j' hj' => hLit j' (List.mem_cons_of_mem _ hj'))
+            (fun j' hj' => hX j' (List.mem_cons_of_mem _ hj')) hNd.2 ht'
           refine ⟨by rw [hvt]; rfl, ?_⟩
           simp only [ghostRho, ghostState, ite_eq_left hc]
           exact hRel2
         · have hc' : language.operands.isCopy j.ty = false := by simpa using hc
+          -- a linear source is a register: a literal source would be `Copy`
+          obtain ⟨cv, hcv⟩ : ∃ cv, j.c = .value cv := by
+            cases hcj : j.c with
+            | literal lit => exact absurd (hLit j List.mem_cons_self lit hcj) hc
+            | value cv => exact ⟨cv, rfl⟩
+          have hRho0 := hRho j List.mem_cons_self
+          rw [hcv] at hRho0 hr
           have hRen : ReadRenames (language := language) (lang := lang) site rho
-              (.move ⟨⟨j.x, []⟩, .virtual⟩) [] (.value j.c) (updateRho rho j.x none) :=
-            .virtualMove j.x (.value j.c) (hRho j List.mem_cons_self)
+              (.move ⟨⟨j.x, []⟩, .virtual⟩) [] (.value cv) (updateRho rho j.x none) :=
+            .virtualMove j.x (.value cv) hRho0
           have hReady : VirtualReadReady mem g (ty := j.ty) (.move ⟨⟨j.x, []⟩, .virtual⟩) :=
             ⟨hCls, hTy, hLive, hInit, hc'⟩
           obtain ⟨afterRead, hMemRead, hRel1, -⟩ :=
@@ -3562,15 +3599,77 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
             (fun j' hj' => by
               rw [show updateRho rho j.x none j'.x = rho j'.x by simp [updateRho, hXRest j' hj']]
               exact hRho j' (List.mem_cons_of_mem _ hj'))
+            (fun j' hj' => hLit j' (List.mem_cons_of_mem _ hj'))
             (fun j' hj' => by
               obtain ⟨h1, h2, h3, h4, h5⟩ := hX j' (List.mem_cons_of_mem _ hj')
               exact ⟨h1, h2, h3, (cf_mem_erase_of_ne (hXRest j' hj')).mpr h4,
                 by rw [show (eraseVirtual g j.x).virtualValues = AList.erase g.virtualValues j.x from rfl,
                   alist_lookup_erase_ne (Ne.symm (hXRest j' hj'))]; exact h5⟩)
-            hNd.2 ht
+            hNd.2 ht'
           refine ⟨by rw [hvt]; rfl, ?_⟩
           simp only [ghostRho, ghostState, ite_eq_right hc]
           exact hRel2
+
+/-- A register-jump slot as a capture slot: its register source is the read `.value c`. -/
+def JumpSlot.toCapture (j : JumpSlot language.operands.Ty language.operands.Val) :
+    CaptureSlot language.operands.Ty lang.literal language.operands.Val :=
+  ⟨j.ty, j.x, .value j.c, j.p, j.v⟩
+
+theorem captureReads_toCapture (base : Nat) :
+    ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+      captureReads (lang := lang) base (js.map JumpSlot.toCapture) = jumpReads (lang := lang) base js
+  | [] => rfl
+  | j :: rest => by
+    simp only [captureReads, List.map_map] at *
+    simp only [List.map_cons, jumpReads, ← captureReads_toCapture base rest, captureReads, List.map_map]
+    rfl
+
+theorem jumpXs_toCapture : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+    jumpXs (js.map (JumpSlot.toCapture (lang := lang))) = jumpXs js
+  | [] => rfl
+  | j :: rest => by simp only [List.map_cons, jumpXs, jumpXs_toCapture rest]; rfl
+
+theorem jumpVals_toCapture : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+    jumpVals (js.map (JumpSlot.toCapture (lang := lang))) = jumpVals js
+  | [] => rfl
+  | j :: rest => by simp only [List.map_cons, jumpVals, jumpVals_toCapture rest]; rfl
+
+theorem ghostRho_toCapture : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    (rho : Rho language.operands.Ty lang.literal),
+    ghostRho rho (js.map (JumpSlot.toCapture (lang := lang))) = ghostRho rho js
+  | [], _ => rfl
+  | j :: rest, rho => by
+    simp only [List.map_cons, ghostRho]; exact ghostRho_toCapture rest _
+
+theorem ghostState_toCapture : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    (s : MemoryRegisters language profile),
+    ghostState s (js.map (JumpSlot.toCapture (lang := lang))) = ghostState s js
+  | [], _ => rfl
+  | j :: rest, s => by
+    simp only [List.map_cons, ghostState]; exact ghostState_toCapture rest _
+
+/-- **The ghost reads of a register jump**: `ghost_jump_reads` for register sources. -/
+theorem ghost_register_reads {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} (site : CFGSite)
+    (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    {rho : Rho language.operands.Ty lang.literal}
+    {pend : Pending language.operands.Ty language.operands.Val}
+    {g q' qr' : MemoryRegisters language profile} {vals : List language.operands.Val}
+    (hC : FrameCompat mem rv g.frame base)
+    (hRel : StateRel mem rv base rho pend g q')
+    (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
+    (hX : ∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
+      j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v)
+    (hNd : (jumpXs js).Nodup)
+    (h : rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (vals, qr')) :
+    vals = jumpVals js ∧ StateRel mem rv base (ghostRho rho js) pend (ghostState g js) qr' := by
+  have := ghost_jump_reads site (js.map (JumpSlot.toCapture (lang := lang))) hC hRel
+    (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hRho j0 hj0)
+    (fun j hj lit hl => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; cases hl)
+    (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hX j0 hj0)
+    (by rw [jumpXs_toCapture]; exact hNd) (by rw [captureReads_toCapture]; exact h)
+  rwa [jumpVals_toCapture, ghostRho_toCapture, ghostState_toCapture] at this
+
 
 /-- **Attaching the roots to their parameter registers.** With the parameter registers in
 `pending` (in slot order), each root is re-pointed to its register: a `Copy` root keeps its
@@ -3578,7 +3677,7 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
 value its ghost move took out (`virtual_param_from_pending`). -/
 theorem attach_jump {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {tail : Pending language.operands.Ty language.operands.Val} :
-    ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {s qn' : MemoryRegisters language profile},
       StateRel mem rv base rho (jumpPend js ++ tail) s qn' →
@@ -3617,18 +3716,18 @@ theorem attach_jump {mem : Memory lang profile} {rv : SpikeRegView lang profile}
           · exact hNe hEq.symm
           · exact h5 hc2 hIn''
 
-theorem jumpParams_eq (base : Nat) : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem jumpParams_eq (base : Nat) : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     (jumpPend js).map (fun e => (⟨e.1, BIR.register base e.2.1⟩ : Sigma (MemoryPlace _))) =
       jumpParams base js
   | [] => rfl
   | j :: rest => by simp [jumpPend, jumpParams, jumpParams_eq base rest]
 
-theorem jumpVals_eq : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem jumpVals_eq : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     (jumpPend js).map (fun e => e.2.2) = jumpVals js
   | [] => rfl
   | j :: rest => by simp [jumpPend, jumpVals, jumpVals_eq rest]
 
-theorem mem_jumpPend : ∀ {js : List (JumpSlot language.operands.Ty language.operands.Val)}
+theorem mem_jumpPend : ∀ {js : List (JumpSlotG language.operands.Ty Src language.operands.Val)}
     {e : Sigma fun ty : language.operands.Ty => SSAValue language.operands.Ty ty × language.operands.Val},
     e ∈ jumpPend js → ∃ j ∈ js, e = ⟨j.ty, j.p, j.v⟩
   | [], _, h => nomatch h
@@ -3638,7 +3737,7 @@ theorem mem_jumpPend : ∀ {js : List (JumpSlot language.operands.Ty language.op
     · obtain ⟨j', hj', rfl⟩ := mem_jumpPend h'
       exact ⟨j', List.mem_cons_of_mem _ hj', rfl⟩
 
-theorem jumpPend_ids : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem jumpPend_ids : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     (jumpPend js).map (fun e => e.2.1.id) = js.map (fun j => j.p.id)
   | [] => rfl
   | j :: rest => by simp [jumpPend, jumpPend_ids rest]
@@ -3684,7 +3783,7 @@ theorem jump_params_fresh {mem : Memory lang profile}
 re-attaching them with their own values gives back the original `Memory` state, up to the
 `initialized` order and the `virtualValues` table, which `StateRel` reads only pointwise. -/
 theorem ghost_attach_back {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    {base : Nat} (js : List (JumpSlotG language.operands.Ty Src language.operands.Val))
     {rho : Rho language.operands.Ty lang.literal}
     {pend : Pending language.operands.Ty language.operands.Val}
     {n qn' : MemoryRegisters language profile}
@@ -3764,7 +3863,7 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
   obtain ⟨vals, afterRead', blk, hRead', hBlk, -, hParam⟩ := hJump
   have hF' : afterRead'.frame = n'.frame := readOperands_frame hRead'
   -- the ghost reads
-  obtain ⟨rfl, hRelG⟩ := ghost_jump_reads site js hCompat hRel hRho
+  obtain ⟨rfl, hRelG⟩ := ghost_register_reads site js hCompat hRel hRho
     (fun j hj => ⟨(hX j hj).1, (hX j hj).2.1, (hX j hj).2.2.1, (hX j hj).2.2.2, hVals j hj⟩)
     hXNodup hRead'
   let g := ghostState n js
@@ -3809,34 +3908,49 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
   rw [rhoJump_ne js _ z hzX, rhoLive_eq (hGF ▸ hzC) ((hGInit z).mpr ⟨hzI, hNe⟩),
     ghostRho_eq js rho z hNe]
 
-/-- **Ghost capture-read progress.** Each capture register holds its root's value, so the
-register jump's reads succeed and return the slot values. -/
+/-- **Ghost capture-read progress.** Each carried root's source holds the root's value: a
+register by `virtAgree`'s register clause, a literal by its literal clause. So the capture
+jump's reads succeed and return the slot values. -/
 theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} (site : CFGSite) :
-    ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    ∀ (js : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {pend : Pending language.operands.Ty language.operands.Val}
       {g q' : MemoryRegisters language profile},
       FrameCompat mem rv g.frame base →
       StateRel mem rv base rho pend g q' →
-      (∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩) →
+      (∀ j ∈ js, rho j.x = some ⟨j.ty, j.c⟩) →
+      (∀ j ∈ js, ∀ lit, j.c = .literal lit → language.operands.isCopy j.ty = true) →
       (∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
         j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v) →
       (jumpXs js).Nodup →
-      ∃ qr', rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (jumpVals js, qr')
-  | [], _, _, _, q', _, _, _, _, _ => ⟨q', rfl⟩
-  | j :: rest, rho, pend, g, q', hC, hRel, hRho, hX, hNd => by
+      ∃ qr', rv.metaView.readOperands (captureReads (lang := lang) base js) q' = some (jumpVals js, qr')
+  | [], _, _, _, q', _, _, _, _, _, _ => ⟨q', rfl⟩
+  | j :: rest, rho, pend, g, q', hC, hRel, hRho, hLit, hX, hNd => by
     obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
-    obtain ⟨sr, hRhoX, hMatch⟩ := hRel.virtAgree j.x j.ty hCls hTy hInit (fun _ h => by rw [hRho j List.mem_cons_self] at h; cases h)
+    obtain ⟨sr, hRhoX, hMatch⟩ := hRel.virtAgree j.x j.ty hCls hTy hInit
+      (fun _ h => by rw [hRho j List.mem_cons_self] at h; cases h)
     rw [hRho j List.mem_cons_self] at hRhoX
     cases Option.some.inj hRhoX
-    obtain ⟨hCTy, hCLive, hCInit, hCVal⟩ := hMatch
-    obtain ⟨s1', hr⟩ := readValue_register_progress hC hRel hCTy hCLive hCInit (hCVal.trans hVal)
-    have hRead1 : rv.metaView.readOperands (jumpReads (lang := lang) base [j]) q' =
+    have hr : ∃ s1', rv.metaView.readValue q' (BIR.registerRead (lang := lang) base j.c) =
+        some (j.v, s1') := by
+      revert hMatch
+      cases j.c with
+      | literal lit =>
+        intro hM
+        have hL : language.literal j.ty lit.encoding = some j.v := hM.symm.trans hVal
+        refine ⟨q', ?_⟩
+        simp only [BIR.registerRead, Memory.readValue, bind, Option.bind, pure, hL]
+      | value v =>
+        rintro ⟨hCTy, hCLive, hCInit, hCVal⟩
+        exact readValue_register_progress hC hRel hCTy hCLive hCInit (hCVal.trans hVal)
+    obtain ⟨s1', hr⟩ := hr
+    have hRead1 : rv.metaView.readOperands (captureReads (lang := lang) base [j]) q' =
         some ([j.v], s1') := by
-      simp [jumpReads, Memory.readOperands, hr]
+      simp [captureReads, Memory.readOperands, hr]
     obtain ⟨-, hRel1⟩ := ghost_jump_reads site [j] hC hRel (fun j' hj' => by
         rw [List.mem_singleton.mp hj']; exact hRho j List.mem_cons_self)
+      (fun j' hj' => by rw [List.mem_singleton.mp hj']; exact hLit j List.mem_cons_self)
       (fun j' hj' => by rw [List.mem_singleton.mp hj']; exact hX j List.mem_cons_self)
       (by simp [jumpXs]) hRead1
     simp only [jumpXs, List.nodup_cons] at hNd
@@ -3850,6 +3964,7 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
       (fun j' hj' => by
         rw [ghostRho_eq [j] rho j'.x (hXRest j' hj')]
         exact hRho j' (List.mem_cons_of_mem _ hj'))
+      (fun j' hj' => hLit j' (List.mem_cons_of_mem _ hj'))
       (fun j' hj' => by
         obtain ⟨h1, h2, h3, h4, h5⟩ := hX j' (List.mem_cons_of_mem _ hj')
         refine ⟨hGF.1 ▸ h1, hGF.1 ▸ h2, hGF.2 ▸ h3,
@@ -3857,21 +3972,45 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
         rw [ghostState_vv [j] g j'.x (hXRest j' hj')]; exact h5)
       hNd.2
     refine ⟨qr', ?_⟩
-    simp only [jumpReads, jumpVals, Memory.readOperands, bind, Option.bind, hr, ht, pure]
+    simp only [captureReads] at ht
+    simp only [captureReads, List.map_cons, jumpVals, Memory.readOperands, bind, Option.bind, hr, ht,
+      pure]
+
+/-- `ghost_jump_reads_progress` for register sources. -/
+theorem ghost_register_reads_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} (site : CFGSite)
+    (js : List (JumpSlot language.operands.Ty language.operands.Val))
+    {rho : Rho language.operands.Ty lang.literal}
+    {pend : Pending language.operands.Ty language.operands.Val}
+    {g q' : MemoryRegisters language profile}
+    (hC : FrameCompat mem rv g.frame base)
+    (hRel : StateRel mem rv base rho pend g q')
+    (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
+    (hX : ∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
+      j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v)
+    (hNd : (jumpXs js).Nodup) :
+    ∃ qr', rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (jumpVals js, qr') := by
+  have := ghost_jump_reads_progress site (js.map (JumpSlot.toCapture (lang := lang))) hC hRel
+    (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hRho j0 hj0)
+    (fun j hj lit hl => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; cases hl)
+    (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hX j0 hj0)
+    (by rw [jumpXs_toCapture]; exact hNd)
+  rwa [captureReads_toCapture, jumpVals_toCapture] at this
+
 
 /-- The parameter registers of the slots, as `Sigma` registers. -/
-def jumpRegs : List (JumpSlot language.operands.Ty language.operands.Val) →
+def jumpRegs : List (JumpSlotG language.operands.Ty Src language.operands.Val) →
     List (Sigma (SSAValue language.operands.Ty))
   | [] => []
   | j :: rest => ⟨j.ty, j.p⟩ :: jumpRegs rest
 
-theorem jumpRegs_params (base : Nat) : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem jumpRegs_params (base : Nat) : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     (jumpRegs js).map (fun c => (⟨c.1, BIR.register base c.2⟩ : Sigma (MemoryPlace _))) =
       jumpParams base js
   | [] => rfl
   | j :: rest => by simp [jumpRegs, jumpParams, jumpRegs_params base rest]
 
-theorem mem_jumpRegs : ∀ {js : List (JumpSlot language.operands.Ty language.operands.Val)}
+theorem mem_jumpRegs : ∀ {js : List (JumpSlotG language.operands.Ty Src language.operands.Val)}
     {c : Sigma (SSAValue language.operands.Ty)}, c ∈ jumpRegs js → ∃ j ∈ js, c = ⟨j.ty, j.p⟩
   | [], _, h => nomatch h
   | j :: rest, c, h => by
@@ -3880,12 +4019,12 @@ theorem mem_jumpRegs : ∀ {js : List (JumpSlot language.operands.Ty language.op
     · obtain ⟨j', hj', rfl⟩ := mem_jumpRegs h'
       exact ⟨j', List.mem_cons_of_mem _ hj', rfl⟩
 
-theorem jumpRegs_ids : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem jumpRegs_ids : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     (jumpRegs js).map (fun c => c.2.id) = js.map (fun j => j.p.id)
   | [] => rfl
   | j :: rest => by simp [jumpRegs, jumpRegs_ids rest]
 
-theorem jumpRegs_length : ∀ (js : List (JumpSlot language.operands.Ty language.operands.Val)),
+theorem jumpRegs_length : ∀ (js : List (JumpSlotG language.operands.Ty Src language.operands.Val)),
     (jumpRegs js).length = (jumpVals js).length
   | [] => rfl
   | j :: rest => by simp [jumpRegs, jumpVals, jumpRegs_length rest]
@@ -3915,8 +4054,8 @@ theorem register_jump_progress {mem : Memory lang profile} {rv : SpikeRegView la
     ∃ n'', rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ n' n'' false := by
   have hXV := fun j hj => (⟨(hX j hj).1, (hX j hj).2.1, (hX j hj).2.2.1, (hX j hj).2.2.2,
     hVals j hj⟩ : _ ∧ _ ∧ _ ∧ _ ∧ _)
-  obtain ⟨qr', hRead'⟩ := ghost_jump_reads_progress site js hCompat hRel hRho hXV hXNodup
-  obtain ⟨-, hRelG⟩ := ghost_jump_reads site js hCompat hRel hRho hXV hXNodup hRead'
+  obtain ⟨qr', hRead'⟩ := ghost_register_reads_progress site js hCompat hRel hRho hXV hXNodup
+  obtain ⟨-, hRelG⟩ := ghost_register_reads site js hCompat hRel hRho hXV hXNodup hRead'
   have hGF := ghostState_frame js n
   have hRelL := (hRelG.restrict_live).reg_at_point T 0
   obtain ⟨n'', hWP⟩ := writeParams_registers_progress (hGF.1 ▸ hCompat) (jumpRegs js) (jumpVals js)

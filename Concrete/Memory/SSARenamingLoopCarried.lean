@@ -1010,7 +1010,8 @@ def backSArgs : Args (SSARead carLanguage.operands.Ty witnessLowering.literal) [
 /-- `B1`'s parameters `first`, `y` with their capture registers 19, 20. -/
 def backSlots0 : List (EdgeSlot carLanguage.operands.Ty Unit) := [.virt bt ⟨2⟩ ⟨9⟩ (), .virt tok ⟨1⟩ ⟨10⟩ ()]
 /-- The carried `x`: in register 11 at the source, captured into 21, header register 12. -/
-def backKs0 : List (CarriedSlot carLanguage.operands.Ty Unit) := [⟨tok, ⟨0⟩, ⟨1⟩, ⟨11⟩, ⟨2⟩, ()⟩]
+def backKs0 : List (CarriedSlot carLanguage.operands.Ty witnessLowering.literal Unit) :=
+  [⟨tok, ⟨0⟩, .value ⟨1⟩, ⟨11⟩, ⟨2⟩, ()⟩]
 def blkAt (i : Nat) : MemoryBlock witnessLowering :=
   (carRV.metaView.functions.head?.map fun f => f.2.2.blocks[i]?).join.getD ⟨⟨0⟩, [], [], .ret none, []⟩
 def memBlk1 : MemoryBlock witnessLowering :=
@@ -1062,12 +1063,12 @@ theorem car_back_clause :
   psLen := by decide
   capTy := by
     intro c hc
-    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil,
+    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil, List.map,
       List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl <;> with_unfolding_all rfl
   capFresh := by
     intro c hc x sr hx
-    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil,
+    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil, List.map,
       List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hc
     unfold rho11a updateRho at hx
     split at hx
@@ -1092,16 +1093,20 @@ theorem car_back_clause :
     intro k hk
     obtain rfl := List.mem_singleton.mp hk
     rfl
+  carriedLitCopy := by
+    intro k hk lit hl
+    obtain rfl := List.mem_singleton.mp hk
+    cases hl
   xNodup := by decide
   pTy := by
     intro j hj
-    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
+    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil, List.map,
       List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj
     rcases hj with rfl | rfl | rfl <;> with_unfolding_all rfl
   pNodup := by decide
   pc := by
     intro j hj j' hj'
-    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
+    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil, List.map,
       List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj hj'
     rcases hj with rfl | rfl | rfl <;> rcases hj' with rfl | rfl | rfl <;> decide
   nonInterfering := by
@@ -1110,7 +1115,7 @@ theorem car_back_clause :
       first | exact absurd (by decide) hz | decide
   entryAt := by
     intro j hj
-    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil,
+    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil, List.map,
       List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj
     rcases hj with rfl | rfl | rfl <;> rfl
   keepLinear := by
@@ -1156,7 +1161,7 @@ theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12
           with_unfolding_all rfl
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj (h.symm.trans h'))
         exact ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ _ _ => trivial⟩)
-      [.virt bt ⟨2⟩ ⟨9⟩ F, .virt tok ⟨1⟩ ⟨10⟩ K] rfl [⟨tok, ⟨0⟩, ⟨1⟩, ⟨11⟩, ⟨2⟩, K⟩] rfl
+      [.virt bt ⟨2⟩ ⟨9⟩ F, .virt tok ⟨1⟩ ⟨10⟩ K] rfl [⟨tok, ⟨0⟩, .value ⟨1⟩, ⟨11⟩, ⟨2⟩, K⟩] rfl
       (by with_unfolding_all rfl) rfl
       ⟨rfl, rfl, fun _ => ⟨rfl, by decide⟩, by decide, rfl, rfl, fun h => absurd h (by decide), by decide, trivial⟩
       car_transfer2

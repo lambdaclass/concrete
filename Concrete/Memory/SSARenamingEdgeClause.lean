@@ -9,7 +9,7 @@ split lowering `src → S → C → T` with carried header parameters. The claus
 
 - **split shape**:
   - the split block `S` has no parameters, and its jump to `C` reads the renamed arguments
-    and each carried root's register;
+    and each carried root's source read (a register or a literal, gap 4);
   - the capture block `C` has one parameter per capture register;
   - `C`'s jump writes every header register of `T`, and `T`'s parameters are those header
     registers.
@@ -215,10 +215,12 @@ def shape (j : JumpSlot Ty Val) : JumpSlot Ty Unit := ⟨j.ty, j.x, j.c, j.p, ()
 end JumpSlot
 
 namespace CarriedSlot
-variable {Ty Val : Type}
-/-- The carried slot without its runtime value. -/
-def shape (k : CarriedSlot Ty Val) : CarriedSlot Ty Unit := ⟨k.ty, k.x, k.cur, k.cap, k.param, ()⟩
-@[simp] theorem header_shape (k : CarriedSlot Ty Val) : k.header.shape = k.shape.header := rfl
+variable {Ty Val : Type} {Literal : Ty → Type}
+/-- The carried slot without its runtime value. Its source read `cur` (a register or a
+literal) is static data. -/
+def shape (k : CarriedSlot Ty Literal Val) : CarriedSlot Ty Literal Unit :=
+  ⟨k.ty, k.x, k.cur, k.cap, k.param, ()⟩
+@[simp] theorem header_shape (k : CarriedSlot Ty Literal Val) : k.header.shape = k.shape.header := rfl
 end CarriedSlot
 
 theorem EdgeSlot.jumps_shape {Ty Val : Type} : ∀ (slots : List (EdgeSlot Ty Val)) (ps : List Nat),
@@ -254,12 +256,13 @@ theorem jumpReads_shape (base : Nat) (js : List (JumpSlot language.operands.Ty l
 
 /-- The register jump's slots of the static data: one per virtual parameter, then one per
 carried root. -/
-def edgeJumps {Ty : Type} (slots0 : List (EdgeSlot Ty Unit)) (ps : List Nat)
-    (ks0 : List (CarriedSlot Ty Unit)) : List (JumpSlot Ty Unit) :=
+def edgeJumps {Ty : Type} {Literal : Ty → Type} (slots0 : List (EdgeSlot Ty Unit)) (ps : List Nat)
+    (ks0 : List (CarriedSlot Ty Literal Unit)) : List (JumpSlot Ty Unit) :=
   EdgeSlot.jumps slots0 ps ++ ks0.map CarriedSlot.header
 
 /-- The capture registers of the static data: one per parameter, then one per carried root. -/
-def edgeCaps {Ty : Type} (slots0 : List (EdgeSlot Ty Unit)) (ks0 : List (CarriedSlot Ty Unit)) :
+def edgeCaps {Ty : Type} {Literal : Ty → Type} (slots0 : List (EdgeSlot Ty Unit))
+    (ks0 : List (CarriedSlot Ty Literal Unit)) :
     List (Sigma (SSAValue Ty)) :=
   (EdgeSlot.allCaps slots0).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue Ty))) ++
     ks0.map fun k => ⟨k.ty, k.cap⟩
@@ -277,7 +280,7 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
     (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
     (rhoEnd rho1 : Rho language.operands.Ty lang.literal)
     (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
-    (ks0 : List (CarriedSlot language.operands.Ty Unit))
+    (ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit))
     (blkS blkC blkT blkM : MemoryBlock lang) : Prop where
   -- the source arguments
   argsRename : ArgsRename siteOf 0 rhoEnd mArgs loads sArgs rho1
@@ -291,7 +294,7 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
     rv.metaView.blockAt { s with block := S } = some blkS
   paramsS : blkS.params = []
   endS : blkS.ending = .jump ⟨C, (decodeArgs base sArgs).memoryReads ++
-    ks0.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base (.value k.cur)⟩⟩
+    ks0.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩⟩
   blockC : ∀ s : MemoryRegisters language profile, s.frame = fn →
     rv.metaView.blockAt { s with block := C } = some blkC
   paramsC : blkC.params = (edgeCaps slots0 ks0).map fun c => ⟨c.1, BIR.register base c.2⟩
@@ -311,7 +314,11 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
     (k.x, k.ty) ∈ (letI := language.typeDecidableEq; g.incomingBindings language.operands.isCopy T)
   carriedVirtual : ∀ k ∈ ks0, mem.classAt fn k.x = some .virtual ∧ mem.rootType fn k.x = some k.ty
   carriedNotParam : ∀ k ∈ ks0, ∀ sl ∈ slots0, sl.root ≠ k.x
-  carriedRho : ∀ k ∈ ks0, rho1 k.x = some ⟨k.ty, .value k.cur⟩
+  /-- Each carried root is read from its `rho1` entry: a register, or a literal (gap 4). -/
+  carriedRho : ∀ k ∈ ks0, rho1 k.x = some ⟨k.ty, k.cur⟩
+  /-- A literal-carried root has a `Copy` type, since literals exist only for `Copy` types. The
+  capture register then never needs a `linearOwned` owner. -/
+  carriedLitCopy : ∀ k ∈ ks0, ∀ lit, k.cur = .literal lit → language.operands.isCopy k.ty = true
   -- the header registers
   xNodup : ((edgeJumps slots0 ps ks0).map (·.x)).Nodup
   pTy : ∀ j ∈ edgeJumps slots0 ps ks0, rv.metaView.rootType fn ⟨base + j.p.id⟩ = some j.ty
@@ -349,7 +356,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
     {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
     {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
-    {ks0 : List (CarriedSlot language.operands.Ty Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
     (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
@@ -358,7 +365,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     (hArgsReady : MixedArgsReady mem q mArgs)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (hShape : slots.map EdgeSlot.shape = slots0)
-    (ks : List (CarriedSlot language.operands.Ty language.operands.Val))
+    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
     (hKShape : ks.map CarriedSlot.shape = ks0)
     (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
@@ -370,7 +377,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
       rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
       ExecSyntheticLoads rv base loads qS' qL' ∧
       rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads ++
-        jumpReads (lang := lang) base (ks.map CarriedSlot.capture)⟩ qL' qC' false ∧
+        ks.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩⟩ qL' qC' false ∧
       rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
       rv.metaView.ParamOutcome
         ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
@@ -418,6 +425,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
       (by rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl)
       hOK hT
       (fun k hk => h.carriedRho k.shape (hMemK k hk))
+      (fun k hk => h.carriedLitCopy k.shape (hMemK k hk))
       (fun k hk => ⟨(h.carriedVirtual k.shape (hMemK k hk)).1, (h.carriedVirtual k.shape (hMemK k hk)).2,
         hKBound k hk⟩)
       (fun k hk sl hs => by
@@ -455,7 +463,7 @@ def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (ba
       (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
       (rho1 : Rho language.operands.Ty lang.literal)
       (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
-      (ks0 : List (CarriedSlot language.operands.Ty Unit)) (blkS blkC blkT blkM : MemoryBlock lang),
+      (ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)) (blkS blkC blkT blkM : MemoryBlock lang),
       w.blockMap src = some srcBlk ∧ w.blockMap T = some T ∧
       (∀ s : MemoryRegisters language profile, s.frame = fn →
         rv.metaView.blockAt { s with block := srcBlk } = some blkB) ∧
