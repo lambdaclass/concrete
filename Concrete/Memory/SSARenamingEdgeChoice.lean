@@ -24,6 +24,11 @@ the edge (the entry jump into `S`, `S`'s loads, the capture jump into `C`, the r
   transfer at the target's placements (`edge_transfer_simulates_at`). The register jump is a forced
   suffix (`ChoiceFree`): it exists, and every target step from there lands in `ProgRel` at `T`'s
   entry (`EdgeRenaming.jump_half`).
+- Forced runs (`SpikeRegView.ForcedRun`): `ForcedRun.of_steps` folds the per-state inversion to
+  runs. `EdgeRenaming.prefix_forcedRun` shows the edge prefix is a forced run through
+  `EdgeInterior`, `EdgeRenaming.capJump_choiceFree` covers `C`'s register jump, and
+  `EdgeRenaming.prefix_run_not_result` is C3(b) on runs: no target run from `S`'s entry has a result
+  before `C`'s transfer.
 -/
 
 namespace Concrete.Interfaces.Memory
@@ -299,6 +304,28 @@ theorem EdgePrefix.callers {rv : SpikeRegView lang profile} {base : Nat}
   obtain ⟨qL, hL, hT⟩ := h
   exact (Transfer.callers hT).trans hL.callers
 
+/-- **The capture block's register jump is choice-free (rd29).** A state of `C` past its transfer
+is at `C`'s jump into `T`, whose header parameters are registers of the formed lowered program. -/
+theorem EdgeRenaming.capJump_choiceFree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed)
+    {q : MemoryRegisters language profile} (hF : q.frame = fn) (hC : q.block = C) (hI : q.instruction = 1) :
+    ssa.regView.ChoiceFree q := by
+  obtain ⟨site, hBodyC⟩ := h.bodyC
+  have hB : ssa.regView.bodyAt q.frame q.block = some (captureBody (lang := lang) base site slots0) := by
+    rw [hF, hC]; exact hBodyC
+  have hK : ssa.regView.metaView.blockAt q = some blkC := by
+    have := h.blockC q hF; rw [← hC] at this; exact this
+  exact SpikeSSA.choiceFree_jump hFm hB hK (by simp [captureBody, hI]) h.endC (h.blockT _ hF)
+
 /-! ## The backward edge step -/
 
 /-- **The backward step at `C`'s synthetic transfer, from a source transfer (rd23 Q1).** The
@@ -354,7 +381,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
   have hBodyC' : ssa.regView.bodyAt qC.frame qC.block = some (captureBody (lang := lang) base site slots0) := by
     rw [hFC, hBC]; exact hBodyC
   have hOpC : (captureBody (lang := lang) base site slots0)[qC.instruction]? =
-      some (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0))) := by
+      some (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0))) := by
     rw [hIC]; rfl
   have hBlockM := h.blockM qr rfl
   have hParams : blkM.params = slots.map EdgeSlot.memParam := by
@@ -365,7 +392,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
     simpa [List.map_map, Function.comp_def] using this
   -- the target's sub-step at `C`: its synthetic transfer, normal or exhausted
   obtain ⟨exT, pT, hOp, hNT⟩ : ∃ exT pT, ssa.regView.opStepChoice ch qC pT
-      (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0))) exT ∧
+      (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0))) exT ∧
       ((exT = false ∧ pT = qT ∧ qT.resourceExhausted = false) ∨
         (exT = true ∧ qT = {qC with resourceExhausted := true})) := by
     have hT' := hT
@@ -453,7 +480,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
     ssa.regView.step_ctrl hBodyt hBlkt hPCt hSx (hEn''.trans hSx) hJt
   -- it is forced: the register jump writes `T`'s header registers, which are virtual
   have hCF : ssa.regView.ChoiceFree st.advance :=
-    SpikeSSA.choiceFree_jump hForm hBodyt hBlkt hPCt h.endC (h.blockT _ (hFt.trans hFC))
+    h.capJump_choiceFree hForm (hFt.trans hFC) (hBt.trans hBC) (by show st.instruction + 1 = 1; rw [hIt, hIC])
   obtain ⟨hCT, rhT⟩ := SpikeRegView.residentHandles_step ⟨hWFC.core, rhC⟩
     (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hT⟩)
   have hMT : ssa.regView.metaView.MatSized st.advance := fun e he => Memory.StateWF.matSized hWFT' e he
@@ -849,7 +876,7 @@ theorem EdgeRenaming.blockAt_S {mem : Memory lang profile} {ssa : SpikeSSA lang 
   rw [← hS] at this; exact this
 
 /-- **Interior inversion (rd23 Q1, rd28 task 3).** Every register-view state of the split block `S`
-(at a load or at its end) is choice-free: its step runs at the empty choice, never exhausts, and is
+(at a load or at its end), and `C`'s register jump (`capJump_choiceFree`), is choice-free: its step runs at the empty choice, never exhausts, and is
 deterministic (`ChoiceFree.choice`, `ChoiceFree.det`). So the target's run through `S` is forced,
 and only `C`'s transfer chooses. -/
 theorem EdgeRenaming.interior_choiceFree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
@@ -863,9 +890,12 @@ theorem EdgeRenaming.interior_choiceFree {mem : Memory lang profile} {ssa : Spik
     {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM) (hFm : ssa.Formed)
-    {q : MemoryRegisters language profile} (hF : q.frame = fn) (hS : q.block = S)
-    (hI : q.instruction ≤ loads.length) :
+    {q : MemoryRegisters language profile} (hF : q.frame = fn)
+    (hIn : (q.block = S ∧ q.instruction ≤ loads.length) ∨ (q.block = C ∧ q.instruction = 1)) :
     ssa.regView.ChoiceFree q := by
+  rcases hIn with ⟨hS, hI⟩ | ⟨hC, hI⟩
+  rotate_left
+  · exact h.capJump_choiceFree hFm hF hC hI
   have hB : ssa.regView.bodyAt q.frame q.block = some (loads.map (decodeRegOp base)) := by
     rw [hF, hS]; exact h.bodyS
   rcases Nat.lt_or_ge q.instruction loads.length with hlt | hge
@@ -916,5 +946,192 @@ theorem EdgeRenaming.interior_not_result {mem : Memory lang profile} {ssa : Spik
     · have h0 : q.instruction = 0 := by omega
       exact .inl ⟨site, _, by rw [h0]; rfl⟩
     · exact .inr ⟨by simp [captureBody]; omega, _, h.endC⟩
+
+/-! ## Forced runs (rd29)
+
+A forced run is a register-view run on which every state before its end satisfies `P` and has
+exactly one successor, the next state of the run. `ForcedRun.of_steps` folds the per-state
+inversion to the run level: every target run from a forced run's start either is still on it or
+has passed its end. The edge prefix is a forced run inside the edge (`EdgeRenaming.prefix_forcedRun`),
+and so is `C`'s register jump (`ChoiceFree.forcedRun`); the target-advance wrapper's rank is the
+number of forced steps left. A state with forced steps left steps, so it is not exhausted. -/
+
+/-- **A forced run of `k` register-view steps from `a` to `c` through `P`-states.** -/
+inductive SpikeRegView.ForcedRun (rv : SpikeRegView lang profile) (P : MemoryRegisters language profile → Prop) :
+    Nat → MemoryRegisters language profile → MemoryRegisters language profile → Prop where
+  | refl (s : MemoryRegisters language profile) : SpikeRegView.ForcedRun rv P 0 s s
+  | step {k : Nat} {s m t : MemoryRegisters language profile} :
+      P s → rv.Step s m → (∀ n, rv.Step s n → n = m) → SpikeRegView.ForcedRun rv P k m t →
+        SpikeRegView.ForcedRun rv P (k + 1) s t
+
+variable {P : MemoryRegisters language profile → Prop}
+
+theorem SpikeRegView.ForcedRun.steps {rv : SpikeRegView lang profile} {k : Nat}
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) : rv.Steps a c := by
+  induction h with
+  | refl => exact .refl _
+  | step _ hS _ _ ih => exact .step hS ih
+
+/-- A state with forced steps left is a `P`-state that is not exhausted (it steps). -/
+theorem SpikeRegView.ForcedRun.head {rv : SpikeRegView lang profile} {k : Nat}
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P (k + 1) a c) :
+    P a ∧ a.resourceExhausted = false := by
+  cases h with
+  | step hP hS _ _ =>
+    refine ⟨hP, ?_⟩
+    cases hx : a.resourceExhausted
+    · rfl
+    · unfold SpikeRegView.Step at hS; rw [hx] at hS; exact hS.elim
+
+/-- A forced step: the only successor of a state with forced steps left is the next state of the
+run, and one fewer forced step is left. -/
+theorem SpikeRegView.ForcedRun.next {rv : SpikeRegView lang profile} {k : Nat}
+    {a c q : MemoryRegisters language profile} (h : rv.ForcedRun P (k + 1) a c) (hS : rv.Step a q) :
+    rv.ForcedRun P k q c := by
+  cases h with
+  | step _ _ hU hR => rw [hU _ hS]; exact hR
+
+theorem SpikeRegView.ForcedRun.zero {rv : SpikeRegView lang profile}
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P 0 a c) : a = c := by
+  cases h; rfl
+
+theorem SpikeRegView.ForcedRun.trans {rv : SpikeRegView lang profile} {j k : Nat}
+    {a b c : MemoryRegisters language profile} (h1 : rv.ForcedRun P j a b) (h2 : rv.ForcedRun P k b c) :
+    rv.ForcedRun P (k + j) a c := by
+  induction h1 with
+  | refl => exact h2
+  | step hP hS hU _ ih => exact .step hP hS hU (ih h2)
+
+/-- **The run-level fold of the interior inversion.** Every register-view run from the start of
+a forced run is either still on it (a forced run of at most `k` steps is left) or has passed
+through its end. -/
+theorem SpikeRegView.ForcedRun.of_steps {rv : SpikeRegView lang profile} {k : Nat}
+    {a c q : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : rv.Steps a q) :
+    (∃ j ≤ k, rv.ForcedRun P j q c) ∨ rv.Steps c q := by
+  induction hR generalizing k with
+  | refl => exact .inl ⟨k, Nat.le_refl _, h⟩
+  | step hS hT ih =>
+    cases h with
+    | refl => exact .inr (.step hS hT)
+    | step _ _ hU hRest =>
+      rw [← hU _ hS] at hRest
+      rcases ih hRest with ⟨j, hj, hJ⟩ | hP
+      · exact .inl ⟨j, by omega, hJ⟩
+      · exact .inr hP
+
+/-- A step from a choice-free `P`-state is a one-step forced run (`ChoiceFree.det`). -/
+theorem SpikeRegView.ChoiceFree.forcedRun {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
+    {s n : MemoryRegisters language profile} (hF : rv.ChoiceFree s) (hP : P s)
+    (hW : rv.metaView.StateWF s) (rh : ResidentHandles rv.metaView s) (hS : rv.Step s n) :
+    rv.ForcedRun P 1 s n :=
+  .step hP hS (fun _ h₂ => hF.det wf hW.core rh (fun e he => Memory.StateWF.matSized hW e he) h₂ hS) (.refl _)
+
+/-- **The interior of a split edge**: a state of the edge's frame in the split block `S` (at a
+load or at its jump) or at the capture block `C`'s register jump. Every such state is choice-free
+(`EdgeRenaming.interior_choiceFree`) and, unless exhausted, not a result
+(`EdgeRenaming.interior_not_result`). `C`'s transfer state is the edge's one choosing state. -/
+def EdgeInterior (fn : FnId) (S C : BlockId) (len : Nat) (q : MemoryRegisters language profile) : Prop :=
+  q.frame = fn ∧ ((q.block = S ∧ q.instruction ≤ len) ∨ (q.block = C ∧ q.instruction = 1))
+
+/-- **The edge prefix is a forced run (rd29, the run-level interior inversion).** From `S`'s entry,
+the clause's `EdgePrefix` into `C` is a forced run of `loads.length + 1` steps: each of `S`'s loads
+and `S`'s jump is a step from a choice-free state (`interior_choiceFree`), hence its only one
+(`ChoiceFree.det`). With `ForcedRun.of_steps`, any target run from `S`'s entry is a prefix of this
+run or passes through `C`'s transfer state `qC`. -/
+theorem EdgeRenaming.prefix_forcedRun {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed)
+    (wf' : ssa.regView.metaView.LayoutsWF) {qS qC : MemoryRegisters language profile}
+    (hF : qS.frame = fn) (hS : qS.block = S) (hI : qS.instruction = 0) (hX : qS.resourceExhausted = false)
+    (hWF : ssa.regView.metaView.StateWF qS) (rh : ResidentHandles ssa.regView.metaView qS)
+    (hP : EdgePrefix ssa.regView base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC) :
+    ssa.regView.ForcedRun (EdgeInterior fn S C loads.length) (loads.length + 1) qS qC := by
+  obtain ⟨qL, hL, hT⟩ := hP
+  have hB : ∀ q : MemoryRegisters language profile, q.frame = fn → q.block = S →
+      ssa.regView.bodyAt q.frame q.block = some (loads.map (decodeRegOp base)) :=
+    fun q hf hs => by rw [hf, hs]; exact h.bodyS
+  have hdet : ∀ q n m : MemoryRegisters language profile, q.frame = fn → q.block = S →
+      q.instruction ≤ loads.length → ssa.regView.metaView.StateWF q →
+      ResidentHandles ssa.regView.metaView q → ssa.regView.Step q m → ssa.regView.Step q n → n = m :=
+    fun q n m hf hs hi hW r h₁ h₂ =>
+      (h.interior_choiceFree hFm hf (.inl ⟨hs, hi⟩)).det wf' hW.core r
+        (fun e he => Memory.StateWF.matSized hW e he) h₂ h₁
+  suffices key : ∀ {rest : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {q : MemoryRegisters language profile}, ExecSyntheticLoads ssa.regView base rest q qL →
+      q.frame = fn → q.block = S → q.instruction ≤ loads.length → loads.drop q.instruction = rest →
+      q.resourceExhausted = false → ssa.regView.metaView.StateWF q →
+      ResidentHandles ssa.regView.metaView q →
+      ssa.regView.ForcedRun (EdgeInterior fn S C loads.length) (rest.length + 1) q qC by
+    exact key hL hF hS (by omega) (by rw [hI, List.drop_zero]) hX hWF rh
+  intro rest q hE
+  clear hL
+  induction hE with
+  | @nil q =>
+    intro hf hs hi hd hx hW r
+    have hEq : q.instruction = (loads.map (decodeRegOp base)).length := by
+      have := congrArg List.length hd
+      rw [List.length_drop, List.length_nil] at this
+      rw [List.length_map]; omega
+    have hK := h.blockAt_S hf hs
+    obtain ⟨-, -, -, hEC⟩ := transfer_ctx hT
+    have hStep : ssa.regView.Step q qC :=
+      ssa.regView.step_ctrl (hB q hf hs) hK hEq hx (hEC.trans hx) (by rw [h.endS]; exact hT)
+    exact .step ⟨hf, .inl ⟨hs, hi⟩⟩ hStep (fun n hn => hdet q n qC hf hs hi hW r hStep hn) (.refl _)
+  | @load site mode ty dst src rest q0 q1 q2 hOp _ ih =>
+    intro hf hs hi hd hx hW r
+    obtain ⟨hF1, hB1, hI1, hE1⟩ := opStep_load_ctx hOp
+    have hGet : (loads.map (decodeRegOp base))[q0.instruction]? =
+        some (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) := by
+      rw [List.getElem?_map, ← List.head?_drop, hd]; rfl
+    have hlt : q0.instruction < loads.length := by
+      have := congrArg List.length hd
+      rw [List.length_drop, List.length_cons] at this; omega
+    have hStep : ssa.regView.Step q0 q1 :=
+      ssa.regView.step_op (hB q0 hf hs) (h.blockAt_S hf hs) hGet hx (hE1.trans hx) hOp
+    refine .step ⟨hf, .inl ⟨hs, hi⟩⟩ hStep (fun n hn => hdet q0 n q1 hf hs hi hW r hStep hn) ?_
+    exact ih hT (hF1.trans hf) (hB1.trans hs) (by omega)
+      (by rw [hI1, ← List.drop_drop, hd]; rfl) (hE1.trans hx)
+      (SpikeRegView.stateWF_load (by whole) hW hOp) (SpikeRegView.residentHandles_load r hOp)
+
+/-- **No result before `C`'s transfer (C3(b) on runs, rd29).** Every register-view run from `S`'s
+entry either is at a state with no terminal observation (inside the edge, `interior_not_result`)
+or has reached `C`'s transfer state `qC`: the edge's forced prefix (`prefix_forcedRun`) is folded
+over the run (`ForcedRun.of_steps`), and a state with forced steps left is a non-exhausted
+interior state (`ForcedRun.head`). -/
+theorem EdgeRenaming.prefix_run_not_result {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed)
+    (wf' : ssa.regView.metaView.LayoutsWF) {qS qC q : MemoryRegisters language profile}
+    (hF : qS.frame = fn) (hS : qS.block = S) (hI : qS.instruction = 0) (hX : qS.resourceExhausted = false)
+    (hWF : ssa.regView.metaView.StateWF qS) (rh : ResidentHandles ssa.regView.metaView qS)
+    (hP : EdgePrefix ssa.regView base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC)
+    (hR : ssa.regView.Steps qS q) :
+    ssa.regView.terminalObservation q = none ∨ ssa.regView.Steps qC q := by
+  rcases (h.prefix_forcedRun hFm wf' hF hS hI hX hWF rh hP).of_steps hR with ⟨j, -, hJ⟩ | hP
+  · cases j with
+    | zero => exact .inr (hJ.zero ▸ .refl _)
+    | succ j =>
+      obtain ⟨⟨hf, hIn⟩, hx⟩ := hJ.head
+      refine .inl (h.interior_not_result hx hf ?_)
+      rcases hIn with hIn | ⟨hc, hi⟩
+      · exact .inl hIn
+      · exact .inr ⟨hc, by omega⟩
+  · exact .inr hP
 
 end Concrete.Memory.SSARenamingSpike

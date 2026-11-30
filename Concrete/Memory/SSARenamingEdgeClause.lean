@@ -256,19 +256,13 @@ theorem jumpReads_shape (base : Nat) (js : List (JumpSlot language.operands.Ty l
   | nil => rfl
   | cons j rest ih => simp [jumpReads, ih, JumpSlot.shape]
 
-/-- `EdgeSlot.capReads` on value-free slots: the reads of the materialized captures. -/
-def EdgeSlot.capReadsOf (base : Nat) {Val : Type} :
-    List (EdgeSlot language.operands.Ty Val) → List (Sigma (MemoryRead language.operands.Ty lang.literal))
-  | [] => []
-  | .mat ty _ c _ :: rest => ⟨ty, BIR.registerRead (lang := lang) base (.value c)⟩ :: capReadsOf base rest
-  | .virt .. :: rest => capReadsOf base rest
-
-theorem EdgeSlot.capReads_eq (base : Nat) :
-    ∀ slots : List (EdgeSlot language.operands.Ty language.operands.Val),
-      EdgeSlot.capReads (lang := lang) base slots = EdgeSlot.capReadsOf (lang := lang) base (slots.map shape)
+/-- The capture reads depend only on the slots' shape. -/
+theorem EdgeSlot.capReads_eq (base : Nat) {Val : Type} :
+    ∀ slots : List (EdgeSlot language.operands.Ty Val),
+      EdgeSlot.capReads (lang := lang) base slots = EdgeSlot.capReads (lang := lang) base (slots.map shape)
   | [] => rfl
-  | .mat .. :: rest => by simp [EdgeSlot.capReads, EdgeSlot.capReadsOf, shape, capReads_eq base rest]
-  | .virt .. :: rest => by simp [EdgeSlot.capReads, EdgeSlot.capReadsOf, shape, capReads_eq base rest]
+  | .mat .. :: rest => by simp [EdgeSlot.capReads, shape, capReads_eq base rest]
+  | .virt .. :: rest => by simp [EdgeSlot.capReads, shape, capReads_eq base rest]
 
 theorem EdgeSlot.matDests_shape {Ty Val : Type} :
     ∀ slots : List (EdgeSlot Ty Val), EdgeSlot.matDests (slots.map shape) = EdgeSlot.matDests slots
@@ -276,17 +270,17 @@ theorem EdgeSlot.matDests_shape {Ty Val : Type} :
   | .mat .. :: rest => by simp [EdgeSlot.matDests, shape, matDests_shape rest]
   | .virt .. :: rest => by simp [EdgeSlot.matDests, shape, matDests_shape rest]
 
-theorem EdgeSlot.capReadsOf_tys (base : Nat) {Val : Type} :
+theorem EdgeSlot.capReads_tys (base : Nat) {Val : Type} :
     ∀ slots : List (EdgeSlot language.operands.Ty Val),
-      (EdgeSlot.capReadsOf (lang := lang) base slots).map Sigma.fst = (EdgeSlot.matDests slots).map Sigma.fst
+      (EdgeSlot.capReads (lang := lang) base slots).map Sigma.fst = (EdgeSlot.matDests slots).map Sigma.fst
   | [] => rfl
-  | .mat .. :: rest => by simp [EdgeSlot.capReadsOf, EdgeSlot.matDests, capReadsOf_tys base rest]
-  | .virt .. :: rest => by simp [EdgeSlot.capReadsOf, EdgeSlot.matDests, capReadsOf_tys base rest]
+  | .mat .. :: rest => by simp [EdgeSlot.capReads, EdgeSlot.matDests, capReads_tys base rest]
+  | .virt .. :: rest => by simp [EdgeSlot.capReads, EdgeSlot.matDests, capReads_tys base rest]
 
 /-- The capture block's body: one synthetic `transfer` of the materialized captures. -/
 def captureBody (base : Nat) (site : CFGSite) (slots0 : List (EdgeSlot language.operands.Ty Unit)) :
     List (MemoryViewOp lang) :=
-  [.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0))]
+  [.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0))]
 
 /-! ## The edge clause -/
 
@@ -753,9 +747,9 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {ssa : SpikeSSA
   have hBodyC' : ssa.regView.bodyAt qC'.frame qC'.block = some (captureBody (lang := lang) base site slots0) := by
     rw [hCf, hBC]; exact hBodyC
   have hOp : ssa.regView.opStep qC' qt.advance
-      (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0)))
+      (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0)))
       false := by
-    refine ⟨vs, qa, qt, ?_, EdgeSlot.capReadsOf_tys base slots0, ?_, rfl⟩
+    refine ⟨vs, qa, qt, ?_, EdgeSlot.capReads_tys base slots0, ?_, rfl⟩
     · rw [← hShape, ← EdgeSlot.capReads_eq]; exact h4
     · rw [← hShape, EdgeSlot.matDests_shape]; exact h5
   obtain ⟨hFt, hBt, hIt, hEt⟩ := readParams_ctx h4 h5

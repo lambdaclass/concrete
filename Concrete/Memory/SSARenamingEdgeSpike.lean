@@ -1112,9 +1112,11 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {ssa : SpikeSSA la
       writeParams_edge_progress hForm hHdr rest (hFS.symm ▸ hCompat) hRelW ((hWF.start hBeg).writes hWr) hOK' hRest
     exact ⟨n', hWP', hRelN, hFN.trans hFS, hBN.trans hBS, hIN.trans hIS⟩
 
-/-- The `transfer` source operands: the capture registers of the materialized slots. -/
-def EdgeSlot.capReads (base : Nat) :
-    List (EdgeSlot language.operands.Ty language.operands.Val) →
+/-- The `transfer` source operands: the capture registers of the materialized slots. They depend
+only on the slots' shape (`EdgeSlot.capReads_eq`), so the lowered code reads them off value-free
+slots. -/
+def EdgeSlot.capReads (base : Nat) {Val : Type} :
+    List (EdgeSlot language.operands.Ty Val) →
       List (Sigma (MemoryRead language.operands.Ty lang.literal))
   | [] => []
   | .mat ty _ c _ :: rest => ⟨ty, BIR.registerRead (lang := lang) base (.value c)⟩ :: capReads base rest
