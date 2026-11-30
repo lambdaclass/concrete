@@ -72,6 +72,7 @@ import Concrete.Memory.SSARenamingEdgeChoice
 import Concrete.Memory.SSARenamingChoiceSwap
 import Concrete.Memory.SSARenamingRequest
 import Concrete.Memory.SSARenamingReady
+import Concrete.Memory.SSARenamingRound2Witness
 import Concrete.Memory.SSARenamingStateWFStep
 import Concrete.Memory.SSARenamingCarriedLiteral
 import Concrete.Memory.SSARenamingEdgeWitness
