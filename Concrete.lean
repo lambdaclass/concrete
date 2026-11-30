@@ -52,6 +52,7 @@ import Concrete.Memory.SSARenamingEdgeSpike
 import Concrete.Memory.SSARenamingCarriedEdge
 import Concrete.Memory.SSARenamingCertBound
 import Concrete.Memory.SSARenamingProgramStep
+import Concrete.Memory.SSARenamingRegView
 import Concrete.Memory.SSARenamingEdgeClause
 import Concrete.Memory.SSARenamingTermClause
 import Concrete.Memory.SSARenamingPointRel

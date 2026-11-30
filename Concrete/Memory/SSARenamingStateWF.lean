@@ -40,6 +40,57 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
+/-! ## Whole virtual places
+
+A `.virtual`-tagged place is a register or a promoted scalar root: it names its whole root. The
+static fact `Memory.VirtualPlacesWhole` says so for every place a program names; it is checked per
+place, so a program satisfies it by construction when every place it names is either
+materialized or a whole root (the register view, `SpikeSSA.regView_virtualPlacesWhole`). -/
+
+/-- A `.virtual`-tagged place names a whole root (empty path). -/
+def PlaceWhole {ty : language.operands.Ty} (pl : MemoryPlace language.operands.Ty ty) : Prop :=
+  pl.storage = .virtual → pl.logical.path = []
+
+/-- The read's own place is whole when it is `.virtual`-tagged. -/
+def ReadWhole {ty : language.operands.Ty} : MemoryRead language.operands.Ty lang.literal ty → Prop
+  | .literal _ => True
+  | .copy pl => PlaceWhole pl
+  | .move pl => PlaceWhole pl
+
+/-- Every read of a typed argument list is whole. -/
+def ArgsWhole : {types : List language.operands.Ty} →
+    Args (MemoryRead language.operands.Ty lang.literal) types → Prop
+  | _, .nil => True
+  | _, .cons arg rest => ReadWhole arg ∧ ArgsWhole rest
+
+/-- Every place an instruction names (destinations, reads, addresses, bindings) is whole. -/
+def InstWhole : MemoryInst lang → Prop
+  | .bind dst src => PlaceWhole dst ∧ ReadWhole src
+  | .assign dst src => PlaceWhole dst ∧ ReadWhole src
+  | .op dst _ args _ addresses => PlaceWhole dst ∧ ArgsWhole args ∧ ∀ a ∈ addresses, PlaceWhole a.2
+  | .addWithOverflow _ dst flag lhs rhs => PlaceWhole dst ∧ PlaceWhole flag ∧ ReadWhole lhs ∧ ReadWhole rhs
+  | .beginLifetime _ => True
+  | .endLifetime _ => True
+  | .destructure src bindings => PlaceWhole src ∧ ∀ b ∈ bindings, PlaceWhole b.2.2
+  | .call _ dst args _ => (∀ d ∈ dst, PlaceWhole d.2) ∧ ∀ a ∈ args, ReadWhole a.2
+
+/-- Every read of an edge's arguments is whole. -/
+def EdgeWhole (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) : Prop :=
+  ∀ a ∈ edge.arguments, ReadWhole a.2
+
+/-- Every read a terminator names is whole. -/
+def TermWhole : MemoryTerm lang → Prop
+  | .jump edge => EdgeWhole edge
+  | .branch test yes no => ReadWhole test ∧ EdgeWhole yes ∧ EdgeWhole no
+  | .ret value => ∀ a ∈ value, ReadWhole a.2
+  | .trap _ _ => True
+  | .invalid => True
+
+/-- Every place a block names (parameters, instructions, terminator) is whole. -/
+def BlockWhole (block : MemoryBlock lang) : Prop :=
+  (∀ p ∈ block.params, PlaceWhole p.2) ∧ (∀ op ∈ block.body, InstWhole op.instruction) ∧
+    TermWhole block.ending
+
 /-- `NoVirtualAddressIds` over a frame: no virtual root of the frame has an address identity. -/
 def NoVirtualAddressIdsF (memory : Memory lang profile) (f : MemoryFrame language.operands.Val) : Prop :=
   ∀ root, memory.classAt f.frame root = some .virtual → AList.lookup f.addressIds root = none
@@ -64,6 +115,11 @@ open ConcreteSpec.StageInterface
 open Concrete.Memory.SSARenamingSpike (NoVirtualAddressIdsF AddressIdsDistinctF AddressIdsDistinct)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- **Static: every `.virtual`-tagged place a program names is whole** (empty path), in every
+block of every function. It replaces `VirtualRootsFieldless` (rd21 gap 1). -/
+def VirtualPlacesWhole (memory : Memory lang profile) : Prop :=
+  ∀ e ∈ memory.functions, ∀ b ∈ e.2.2.blocks.toList, Concrete.Memory.SSARenamingSpike.BlockWhole b
 
 /-- Static: a virtual root has no fields. Promotion makes only scalar roots virtual, and a scalar
 type has no fields. -/

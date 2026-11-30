@@ -32,16 +32,6 @@ section Ready
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- A `.virtual`-tagged place names a whole root (empty path). -/
-def PlaceWhole {ty : language.operands.Ty} (pl : MemoryPlace language.operands.Ty ty) : Prop :=
-  pl.storage = .virtual → pl.logical.path = []
-
-/-- The read's own place is whole when it is `.virtual`-tagged. -/
-def ReadWhole {ty : language.operands.Ty} : MemoryRead language.operands.Ty lang.literal ty → Prop
-  | .literal _ => True
-  | .copy pl => PlaceWhole pl
-  | .move pl => PlaceWhole pl
-
 /-- What a successful load of a place says about its root. -/
 theorem loadValue_some_facts {mem : Memory lang profile} {q : MemoryRegisters language profile}
     {ty : language.operands.Ty} {pl : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
