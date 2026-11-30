@@ -5690,6 +5690,7 @@ Concrete.Memory.SSARenamingSpike.instDecidableLayoutOwnersLocal._proof_1	propext
 Concrete.Memory.SSARenamingSpike.instDecidableLayoutOwnersLocal._proof_2	propext
 Concrete.Memory.SSARenamingSpike.instDecidableLayoutOwnersLocal._proof_3	propext
 Concrete.Memory.SSARenamingSpike.instStep_adv	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.inst_target_step_open	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.instructionTrap_none_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.invalid_stuck	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.jumpParams.eq_1	propext

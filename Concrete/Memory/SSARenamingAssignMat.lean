@@ -201,18 +201,9 @@ theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
     (hOpL : body[q'_loaded.instruction]? = some (decodeRegOp base (.located orig (.assign p sSrc))))
     (c : StepChoice language) (hStepT : ssa.regView.StepWith c q'_loaded qT) :
     ∃ q₁, mem.StepWith c q q₁ ∧ R mem ssa.regView base rho1 [] [] q₁ qT ∧ q₁.effects = qT.effects := by
-  obtain ⟨n₀, hS₀⟩ := hSafe
-  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
-  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀ := by
-    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
-    · exact ⟨_, _, h⟩
-    · exact ⟨_, _, h⟩
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hReadRen.matLoads_bindAssign hInst) hSafe
   obtain ⟨-, -, -, v₀, a₀, s₀, hRead₀, -, -⟩ := (bindAssign_mat_step_iff hInst).mp hI
-  have hCls := promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt)
-  have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
-    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
-      (hReadRen.matLoads_bindAssign hInst)
   have hPMat : mem.classAt q.frame p.root = some .materialized := by
     rcases hInst with h | h <;> rw [h] at hCls <;> exact hCls _ List.mem_cons_self
   -- the target's `.assign` at `c` is normal: an `.assign` never exhausts

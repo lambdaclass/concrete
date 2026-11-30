@@ -217,17 +217,8 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
     (c : StepChoice language) (hStep : ssa.regView.StepWith c q'_loaded qT) :
     ∃ q₁, mem.StepWith c q q₁ ∧ q₁.resourceExhausted = false ∧ R mem ssa.regView base rho1 [] [] q₁ qT ∧
       q₁.effects = qT.effects := by
-  obtain ⟨n₀, hS₀⟩ := hSafe
-  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
-  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀ := by
-    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
-    · exact ⟨_, _, h⟩
-    · exact ⟨_, _, h⟩
-  have hCls := promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt)
-  have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
-    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
-      (hInst ▸ hArgsRen.matLoads_op)
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
   rw [hInst] at hCls
   have hPMat : mem.classAt q.frame p.root = some .materialized := hCls _ List.mem_cons_self
   have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>

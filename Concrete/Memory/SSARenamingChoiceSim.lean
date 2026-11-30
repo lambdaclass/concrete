@@ -328,6 +328,33 @@ theorem op_virtual_not_exhausted {mem : Memory lang profile} {c : StepChoice lan
     List.map_cons, List.map_nil]
   rw [hL]; exact Memory.Request.fits_nil.mpr rfl
 
+/-- **The shared opening of the backward instruction steps.** At an instruction `o` of the
+running source block of a safe source: the source is running, takes some step of `o` at some
+choice (normal or exhausting), every place `o` names has the class its tag says, and the
+synthetic loads that `o`'s lowering starts with are well formed. -/
+theorem inst_target_step_open {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (hForm : ssa.Formed) {base : Nat} {rho0 : Rho language.operands.Ty lang.literal}
+    {q : MemoryRegisters language profile} {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hPP : mem.PromotionPlacesWF language)
+    {loads tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ tail))
+    (hShape : ∀ op ∈ loads, MatLoadIn o.instruction.promotionPlaces op)
+    (hSafe : ∃ n₀, mem.Step q n₀) :
+    q.resourceExhausted = false ∧
+      (∃ c₀ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀) ∧
+      (∀ p ∈ o.instruction.promotionPlaces, mem.classAt q.frame p.2.logical.root = some p.2.storage) ∧
+      LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] := by
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
+  refine ⟨hQX, ?_, promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt),
+    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt) hShape⟩
+  rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+  · exact ⟨c₀, _, _, h⟩
+  · exact ⟨c₀, _, _, h⟩
+
 /-- **The `.op` backward step from source safety (rd20 task 1).** At a checkpoint before an `.op`
 into a virtual root, the register view's synthetic load prefix and its `.op` at a choice `c` are
 matched by one source step at the same `c` (same answer, no placement), related by `R` at the next
@@ -374,17 +401,8 @@ theorem op_target_step_safe {mem : Memory lang profile}
     ∃ q₁, mem.StepWith c q q₁ ∧ q₁.resourceExhausted = false ∧
       R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁ qT ∧
       q₁.effects = qT.effects := by
-  obtain ⟨n₀, hS₀⟩ := hSafe
-  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
-  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀ := by
-    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
-    · exact ⟨_, _, h⟩
-    · exact ⟨_, _, h⟩
-  have hCls := promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt)
-  have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
-    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
-      (hInst ▸ hArgsRen.matLoads_op)
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
   -- the register `v` is virtual: the op defines it in a lowered block (`InstLoweredAt.defVirtual`)
   have hFL : q'_loaded.frame = q.frame := (ExecSyntheticLoads.frame hLoadsExec).trans (R.to_checkpoint hR0).frameEq
   have hRegVirtQ : ssa.regView.metaView.classAt q.frame ⟨base + v.id⟩ = some .virtual :=
@@ -457,17 +475,8 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
     ∃ q₁, mem.StepWith ⟨[], none⟩ q q₁ ∧
       R mem ssa.regView base (updateRho rho1 x (some ⟨ty, sSrc⟩)) [] [] q₁ q'_loaded ∧
       q₁.effects = q'_loaded.effects := by
-  obtain ⟨n₀, hS₀⟩ := hSafe
-  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
-  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀ := by
-    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
-    · exact ⟨_, _, h⟩
-    · exact ⟨_, _, h⟩
-  have hCls := promotionPlaces_classAt hPP hBlk (List.mem_of_getElem? hAt)
-  have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
-    hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
-      (hReadRen.matLoads_bindAssign hInst)
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hReadRen.matLoads_bindAssign hInst) hSafe
   have hXCls : mem.classAt q.frame x = some .virtual := by
     rcases hInst with h | h <;> rw [h] at hCls <;> exact hCls _ List.mem_cons_self
   obtain ⟨-, -, hDef, hXLive, hPerm, hXTy⟩ :=
