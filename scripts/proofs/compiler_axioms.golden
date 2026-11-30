@@ -4861,6 +4861,7 @@ Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.brecOn	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.single	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.trans	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.hostedResult.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.hostedResult_none_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.mk.sizeOf_spec	Quot.sound propext
@@ -4877,6 +4878,7 @@ Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn_12.else_eq	propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation._sparseCasesOn_6.else_eq	propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation_none_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.trapOrigin.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.assign.inj	
 Concrete.Memory.SSARenamingSpike.SpikeSSAInst.assign.injEq	propext
@@ -5046,6 +5048,7 @@ Concrete.Memory.SSARenamingSpike.concrete_zero_linear_move_step	Quot.sound prope
 Concrete.Memory.SSARenamingSpike.concrete_zero_linear_move_step._proof_1_5	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.contains_agree	propext
 Concrete.Memory.SSARenamingSpike.contains_erase_ne	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.controlStep_no_observation	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.decodeArgs.eq_1	propext
 Concrete.Memory.SSARenamingSpike.decodeArgs.eq_2	propext
 Concrete.Memory.SSARenamingSpike.decodeArgs.eq_def	propext
@@ -5142,6 +5145,7 @@ Concrete.Memory.SSARenamingSpike.hostedResult_agree_of	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_call_agree	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_exhausted_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_returned_agree	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.hostedResult_returned_converse	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_trap_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.initial_of_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.initial_progRel	Quot.sound propext
@@ -5192,6 +5196,7 @@ Concrete.Memory.SSARenamingSpike.instDecidableEqCFGSite.decEq._proof_9
 Concrete.Memory.SSARenamingSpike.instDecidableEqReadMode._proof_1	
 Concrete.Memory.SSARenamingSpike.instDecidableEqReadMode._proof_2	
 Concrete.Memory.SSARenamingSpike.instStep_adv	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.instructionTrap_none_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.invalid_stuck	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.jumpParams.eq_1	propext
 Concrete.Memory.SSARenamingSpike.jumpParams.eq_2	propext
@@ -5392,6 +5397,7 @@ Concrete.Memory.SSARenamingSpike.stepOutcome_none_of_past	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.stepOutcome_none_of_past._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.stepOutcome_none_of_past._proof_1_2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.step_none_of_past	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.step_ret_no_caller	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.storesValue_mat_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.storesValue_mat_transfer	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.synthetic_load_cannot_exhaust	Quot.sound propext
@@ -5408,6 +5414,7 @@ Concrete.Memory.SSARenamingSpike.terminalObservation_none_of_past	Classical.choi
 Concrete.Memory.SSARenamingSpike.terminalObservation_none_of_past._proof_1_5	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_none_of_past._proof_1_6	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_returned_agree	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.terminalObservation_returned_converse	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_trap_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.transfer_cert	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.transfer_ctx	Classical.choice Quot.sound propext
@@ -9979,6 +9986,17 @@ _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Interfaces.Memory.terminal
 _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_1	propext
 _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_2	propext
 _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_3	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_11.eq_1	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_11.eq_2	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_11.eq_3	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_15.eq_1	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_15.eq_2	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_4.eq_1	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_4.eq_2	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_6.eq_1	propext
+_private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.terminalObservation.match_6.eq_2	propext
 _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.memHostedResult.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.memHostedResult.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingHosted.0.Concrete.Memory.SSARenamingSpike.memHostedResult.match_4.eq_1	propext

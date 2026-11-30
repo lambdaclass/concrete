@@ -17,6 +17,12 @@ notions:
   result is a function of the terminal observation and the trap origin read at the PC. Agreement
   for exhausted pairs, trap terminators, calls (the lowered call's origin, read at its PC shifted by
   the synthetic loads, is the source call's) and top-level returns (forward).
+- **a register-view step observes nothing** (`SpikeRegView.terminalObservation_none_of_step`,
+  `SpikeRegView.hostedResult_none_of_step`), the C3-side fact `targetFinish` needs.
+- **the converse return observation, by source safety** (`terminalObservation_returned_converse`,
+  `hostedResult_returned_converse`; rd12 gap 4): a reachable top-level-return `Memory` state cannot
+  step (`step_ret_no_caller`), so a safe program has a result there, and the forward agreement
+  identifies it with the register view's.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -257,6 +263,170 @@ theorem hostedResult_returned_agree {mem : Memory lang profile} {rv : SpikeRegVi
     have hAgree := terminalObservation_returned_agree P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hObs
     rw [← hRes, hostedResult_agree_of P.projectEq (hAgree.trans hObs.symm)
       (trapOrigin_end_agree P hPR hBlk hPC), memHostedResult_eq]
+
+/-! ## A step observes nothing; the converse return observation by safety -/
+
+/-- A successful instruction step has no instruction trap: an `.op` read its arguments and found
+no residual trap, and a `.call` checks it explicitly. -/
+theorem instructionTrap_none_of_step {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {logical sd ex : Bool} {inst : MemoryInst lang}
+    (h : memory.InstructionStepWith s n logical sd inst ex) : memory.instructionTrap s inst = none := by
+  cases inst with
+  | op _ _ _ _ _ =>
+    obtain ⟨values, afterReads, -, -, -, -, -, hRead, hTrap, -⟩ := h
+    simp only [Memory.instructionTrap, hRead, bind, Option.bind]
+    exact hTrap
+  | call callee dst args checks => exact h.1
+  | _ => rfl
+
+/-- A terminator that steps observes nothing: a jump or branch never observes, a return that steps
+has a caller (`Memory.Return`), so it is not a top-level return, and a trap or `.invalid` does not
+step. -/
+theorem controlStep_no_observation {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ending : MemoryTerm lang} {ex : Bool} (h : memory.ControlStep s n ending ex) :
+    s.callers ≠ [] ∨ (∀ v, ending ≠ .ret v) ∧ (∀ k o, ending ≠ .trap k o) := by
+  cases ending with
+  | ret v =>
+    obtain ⟨c, rest, -, -, -, hcs, -⟩ := h
+    exact Or.inl (by rw [hcs]; exact List.cons_ne_nil _ _)
+  | trap _ _ => exact h.elim
+  | invalid => exact h.elim
+  | jump _ => exact Or.inr ⟨fun _ h => (nomatch h), fun _ _ h => (nomatch h)⟩
+  | branch _ _ _ => exact Or.inr ⟨fun _ h => (nomatch h), fun _ _ h => (nomatch h)⟩
+
+/-- **A register-view step observes nothing.** An exhausted state does not step; a synthetic op
+never observes; a located instruction that steps has no instruction trap; a terminator that steps
+is a jump, a branch, or a return with a caller. -/
+theorem SpikeRegView.terminalObservation_none_of_step {rv : SpikeRegView lang profile}
+    {s n : MemoryRegisters language profile} (h : rv.Step s n) : rv.terminalObservation s = none := by
+  have key : ∀ {ex : Bool} {p : MemoryRegisters language profile}, s.resourceExhausted = false →
+      rv.StepOutcome s p ex → rv.terminalObservation s = none := by
+    intro ex p hEx ⟨body, blk, hBody, hBlk, hM⟩
+    unfold SpikeRegView.terminalObservation
+    simp only [hEx, hBody, hBlk, Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+    cases hOp : body[s.instruction]? with
+    | some op =>
+      rw [hOp] at hM
+      cases op with
+      | located o inst =>
+        simp only [instructionTrap_none_of_step (show rv.metaView.InstructionStepWith s p false true inst ex from hM)]
+      | synthetic _ _ => rfl
+    | none =>
+      rw [hOp] at hM
+      obtain ⟨hLen, hCtl⟩ := hM
+      simp only [hLen, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      rcases controlStep_no_observation hCtl with hC | ⟨hR, hT⟩
+      · cases hE : blk.ending with
+        | ret v =>
+          cases v with
+          | none => rfl
+          | some x =>
+            have : s.callers.isEmpty = false := by
+              cases hcs : s.callers with
+              | nil => exact absurd hcs hC
+              | cons _ _ => rfl
+            simp [this]
+        | trap k o => rw [hE] at hCtl; exact hCtl.elim
+        | _ => rfl
+      · cases hE : blk.ending with
+        | ret v => exact absurd hE (hR v)
+        | trap k o => exact absurd hE (hT k o)
+        | _ => rfl
+  unfold SpikeRegView.Step at h
+  split at h
+  · exact h.elim
+  rename_i hEx
+  have hEx' : s.resourceExhausted = false := by simpa using hEx
+  split at h
+  · obtain ⟨-, p, hP⟩ := h
+    exact key hEx' hP
+  · exact key hEx' h
+
+/-- The register view's hosted result is `none` at a state that steps. -/
+theorem SpikeRegView.hostedResult_none_of_step {rv : SpikeRegView lang profile}
+    {s n : MemoryRegisters language profile} (h : rv.Step s n) : rv.hostedResult s = none := by
+  simp [SpikeRegView.hostedResult, hostedOf, SpikeRegView.terminalObservation_none_of_step h]
+
+/-- A top-level return does not step: `Memory.Return` needs a caller, in the exhausting outcome
+too. -/
+theorem step_ret_no_caller {mem : Memory lang profile} {q n : MemoryRegisters language profile}
+    {srcM : MemoryBlock lang} (hBlk : blockOf mem q.frame q.block = some srcM)
+    (hPC : q.instruction = srcM.body.length) {v : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .ret v) (hC : q.callers = []) : ¬ mem.Step q n := by
+  have key : ∀ {ex : Bool} {p : MemoryRegisters language profile}, ¬ mem.StepOutcome q p ex := by
+    rintro ex p ⟨blk, hB, hM⟩
+    rw [blockAt_eq_blockOf, hBlk] at hB
+    cases Option.some.inj hB
+    rw [hPC, List.getElem?_eq_none (Nat.le_refl _)] at hM
+    have hCtl := hM.2
+    rw [hEnd] at hCtl
+    obtain ⟨c, rest, -, -, -, hcs, -⟩ := hCtl
+    rw [hC] at hcs; cases hcs
+  intro hS
+  unfold Memory.Step at hS
+  split at hS
+  · exact hS
+  split at hS
+  · obtain ⟨-, p, hP⟩ := hS; exact key hP
+  · exact key hS
+
+/-- **The converse return observation, by source safety (rd12 gap 4).** At a top-level `.ret`
+related by `ProgRel` with an empty stack, a reachable `Memory` state cannot step (no caller), so a
+safe `Memory` program has a result there; that is an observation, and the forward agreement
+(`terminalObservation_returned_agree`) makes it the register view's. Since `terminalObservation` is
+a function, any register-view observation there is `Memory`'s. No reverse read or reverse ends
+lemma is needed. -/
+theorem terminalObservation_returned_converse {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) mem)
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile}
+    (hFin : (Memory.Execution (language := language)).finite mem q)
+    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
+    (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    {o : Observation} (hObs' : rv.terminalObservation q' = some o) :
+    mem.terminalObservation q = some o := by
+  obtain ⟨hC, -⟩ : q.callers = [] ∧ q'.callers = [] := by
+    have hCallers := hPR.2
+    generalize q.callers = L at hCallers
+    generalize q'.callers = L' at hCallers
+    cases hCallers; exact ⟨rfl, rfl⟩
+  cases hObs : mem.terminalObservation q with
+  | some ob =>
+    have := terminalObservation_returned_agree P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hObs
+    rw [hObs'] at this; exact this.symm
+  | none =>
+    exfalso
+    refine hSafe q ⟨hFin, fun n hn => step_ret_no_caller hBlk hPC hEnd hC (execution_step hn).2,
+      fun r hr => ?_⟩
+    rw [execution_result_iff, memHostedResult_eq, hObs] at hr
+    cases hr
+
+/-- **Hosted form of the converse**: a register-view hosted result at a top-level return is
+`Memory`'s. -/
+theorem hostedResult_returned_converse {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) mem)
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile}
+    (hFin : (Memory.Execution (language := language)).finite mem q)
+    (hPR : ProgRel mem rv P rho [] [] [] q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
+    (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    {o : Concrete.Contracts.Observation} (hRes' : rv.hostedResult q' = some o) :
+    memHostedResult mem q = some o := by
+  cases hObs' : rv.terminalObservation q' with
+  | none => simp [SpikeRegView.hostedResult, hostedOf, hObs'] at hRes'
+  | some ob =>
+    have hObs := terminalObservation_returned_converse hSafe P hFin hPR hBlk hPC hEnd hReady hVF hVF'
+      hWF hWF' hObs'
+    rw [← hRes', hostedResult_agree_of P.projectEq (hObs'.trans hObs.symm)
+      (trapOrigin_end_agree P hPR hBlk hPC)]
 
 end Hosted
 

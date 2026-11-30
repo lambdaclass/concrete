@@ -22,9 +22,12 @@ Agreement, at related states (`ProgRel` at a checkpoint):
 `initial_progRel` (C5) relates every initial register-view state to itself as an initial `Memory`
 state under `ProgRel` at the entry.
 
+Trap origins (`memTrapOrigin`, `SpikeRegView.trapOrigin`), what the hosted result reads, agree at
+every block end (`trapOrigin_end_agree`) and at the lowered call (`terminalObservation_call_agree`).
+
 Not here: agreement at a trapping `.op` (its operand reads go through `readArgs`, which has no
-trap-agreement lemma yet), and the converse of the return agreement (a register-view return
-observation implies `Memory`'s).
+trap-agreement lemma yet). The converse of the return agreement is discharged by source safety in
+`SSARenamingHosted` (`terminalObservation_returned_converse`).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
