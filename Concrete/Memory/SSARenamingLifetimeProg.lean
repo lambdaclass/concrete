@@ -20,8 +20,8 @@ relation (`ProgRel.inst_lowered`):
 Both lifts have the one shape every program-level lift has (`ProgRel → ForcedRun k → ProgRel`,
 as `bindAssign_virtual_prog_target_step_safe` and `op_prog_target_step_safe`): a forced target
 prefix from `q'` to `q'L` (here always empty, `ForcedRun 0`: a lifetime instruction lowers to no
-loads), then either a source stutter against `q'L` or a matched step at every target choice from
-`q'L`. The updated map is existential, as in the other lifts.
+loads), then either a source stutter against `q'L`, which decreases `remainingInstructions`, or a
+matched step at every target choice from `q'L`. The updated map is existential, as in the other lifts.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -81,7 +81,9 @@ theorem begin_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA 
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (k : Nat) (q'L : MemoryRegisters language profile),
       ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) k q' q'L ∧
-      ((∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧ ProgRel mem ssa P rho' [] [] stk n q'L) ∨
+      ((∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧
+          remainingInstructions mem n < remainingInstructions mem q ∧
+          ProgRel mem ssa P rho' [] [] stk n q'L) ∨
         ∀ ch qT, ssa.regView.StepWith ch q'L qT →
           ∃ n rho', mem.StepWith ch q n ∧
             ((qT.resourceExhausted = false ∧ ProgRel mem ssa P rho' [] [] stk n qT) ∨
@@ -95,7 +97,7 @@ theorem begin_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA 
     obtain ⟨q₁, hM, hR1, -⟩ := begin_virtual_target_step_safe hPR.1.1 hBlkAt hOp rfl hX hSafe
     obtain ⟨-, ⟨-, hIM⟩ | ⟨hq, -⟩⟩ := Memory.StepWith.inst hBlkAt hOp hM
     · obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.begin_ctx hIM
-      exact ⟨q₁, _, hM, ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl
+      exact ⟨q₁, _, hM, remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM', ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl
         (by rw [hCM]; exact hPR.2)⟩
     · have hE := (R.to_checkpoint hR1).exhaustedEq
       have hE0 := (R.to_checkpoint hPR.1.1).exhaustedEq
@@ -144,7 +146,9 @@ theorem end_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA la
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (k : Nat) (q'L : MemoryRegisters language profile),
       ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) k q' q'L ∧
-      ((∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧ ProgRel mem ssa P rho' [] [] stk n q'L) ∨
+      ((∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧
+          remainingInstructions mem n < remainingInstructions mem q ∧
+          ProgRel mem ssa P rho' [] [] stk n q'L) ∨
         ∀ ch qT, ssa.regView.StepWith ch q'L qT →
           ∃ n rho', mem.StepWith ch q n ∧ ProgRel mem ssa P rho' [] [] stk n qT) := by
   refine ⟨0, q', .refl _, ?_⟩
@@ -156,7 +160,7 @@ theorem end_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA la
     obtain ⟨q₁, hM, hR1, -⟩ := end_virtual_target_step_safe hPR.1.1 hWF hBlkAt hOp rfl hX hSafe
     obtain ⟨-, ⟨-, hIM⟩ | ⟨-, p, hIM⟩⟩ := Memory.StepWith.inst hBlkAt hOp hM
     · obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.end_ctx hIM
-      exact ⟨q₁, _, hM, ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl
+      exact ⟨q₁, _, hM, remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM', ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl
         (by rw [hCM]; exact hPR.2)⟩
     · exact (InstructionStepChoice.end_not_exhausting hIM).elim
   · -- a materialized root: the target's located end is matched

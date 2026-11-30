@@ -71,8 +71,9 @@ theorem InstRenames.bindAssign_mat_inv {mem : Memory lang profile} {fn : FnId} {
 /-- **A virtual `.bind`/`.assign` backward step at `ProgRel` (C1).** At a `.bind`/`.assign` into a
 virtual root related by `ProgRel` at a checkpoint of a safe source, the register view's run from
 `q'` over the read's synthetic loads is forced (in `q'`'s frame and block), and from its end `q'L`
-the source takes the instruction as a stutter: one step at `⟨[], none⟩`, landing in `ProgRel` with
-the target at `q'L`. No lowering fact is a premise. -/
+the source takes the instruction as a stutter: one step at `⟨[], none⟩` that decreases
+`remainingInstructions`, landing in `ProgRel` with the target at `q'L`. No lowering fact is a
+premise. -/
 theorem bindAssign_virtual_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed)
     {rho : Rho language.operands.Ty lang.literal}
@@ -88,7 +89,9 @@ theorem bindAssign_virtual_prog_target_step_safe {mem : Memory lang profile} {ss
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ (k : Nat) (q'L : MemoryRegisters language profile),
       ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) k q' q'L ∧
-      ∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧ ProgRel mem ssa P rho' [] [] stk n q'L := by
+      ∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧
+        remainingInstructions mem n < remainingInstructions mem q ∧
+        ProgRel mem ssa P rho' [] [] stk n q'L := by
   have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   obtain ⟨hBlkAt, hCompat, ops1, b1, rho2, body, hIR, hLow, hBody, ⟨rest, hDrop⟩, hNext⟩ :=
     hPR.inst_lowered P hBlk hOp
@@ -127,7 +130,8 @@ theorem bindAssign_virtual_prog_target_step_safe {mem : Memory lang profile} {ss
     · exact h
     · exact absurd (bindAssign_source_ready hInst hWF hReadRen.whole hXCls h).1 (by decide)
   obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.bindAssign_ctx hInst hIM
-  exact ⟨q₁, _, hM, ProgRel.of_next_inst hNext hR1 hFM hBM hIM' hFL hBL hIL
+  exact ⟨q₁, _, hM, remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM',
+    ProgRel.of_next_inst hNext hR1 hFM hBM hIM' hFL hBL hIL
     (by rw [hCM, hCL]; exact hPR.2)⟩
 
 /-- **A materialized `.bind`/`.assign` backward step at `ProgRel` (C1).** At a `.bind`/`.assign`

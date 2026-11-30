@@ -10,7 +10,8 @@ import Concrete.Memory.SSARenamingCallForced
 - `ProgRel.inst_lowered`: the point relation at one instruction, with the lowering facts;
 - `ProgRel.of_next_inst`: `ProgRel` at the next instruction;
 - `ProgRel.loads_forced`: the target's run of an instruction's synthetic loads is forced;
-- `ReadRenames.loads_readable`: a renamed read's loads are readable wherever the source read is.
+- `ReadRenames.loads_readable`: a renamed read's loads are readable wherever the source read is;
+- `remainingInstructions_lt_of_next`: a source stutter decreases the instructions left in the block.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -130,6 +131,29 @@ theorem InstructionStepChoice.end_ctx {memory : Memory lang profile} {c : StepCh
 theorem InstructionStepChoice.end_not_exhausting {memory : Memory lang profile} {c : StepChoice language}
     {s n : MemoryRegisters language profile} {sd : Bool} {x : PlaceId}
     (h : memory.InstructionStepChoice c s n false sd (.endLifetime x) true) : False := h
+
+/-! ## The source-only stutters are bounded (C3(c))
+
+A source step that the target does not match (a zero stutter: a virtual `.bind`/`.assign`,
+`beginLifetime` or `endLifetime`) is a normal straight-line step: it keeps the frame and block and
+advances the instruction. The lifts return that it decreases the instructions left in the running
+source block, `Concrete.Memory.remainingInstructions` (the sealed refinement's measure), so the
+stutter bound is part of every stutter branch rather than a separate classification. -/
+
+/-- **A step that keeps the frame and block and advances past an instruction of the block
+decreases `remainingInstructions`.** -/
+theorem remainingInstructions_lt_of_next {mem : Memory lang profile} {q n : MemoryRegisters language profile}
+    {b : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hBlk : mem.blockAt q = some b) (hAt : b.body[q.instruction]? = some o)
+    (hF : n.frame = q.frame) (hB : n.block = q.block) (hI : n.instruction = q.instruction + 1) :
+    remainingInstructions mem n < remainingInstructions mem q := by
+  have hBlkN : mem.blockAt n = some b := by
+    rw [blockAt_eq_blockOf, hF, hB, ← blockAt_eq_blockOf]; exact hBlk
+  have hLt : q.instruction < b.body.length := (List.getElem?_eq_some_iff.mp hAt).1
+  unfold remainingInstructions
+  rw [hBlkN, hBlk, hI]
+  simp only [Option.map_some, Option.getD_some]
+  omega
 
 /-! ## The program relation at one instruction -/
 
