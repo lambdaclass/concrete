@@ -41,22 +41,22 @@ theorem R.of_stateRel {mem : Memory lang profile} {rv : SpikeRegView lang profil
 /-- **Forward read simulation.** A literal or virtual-root read that `Memory` performs, the
 register view performs on the renamed read, with the same value; `StateRel` holds after it under
 the read's `rho`. -/
-theorem readValue_virtual_forward {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem readValue_virtual_forward {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho rho1 : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterRead : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho pending q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base) (hRel : StateRel mem ssa.regView base rho pending q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {ty : language.operands.Ty} {mRead : MemoryRead language.operands.Ty lang.literal ty}
     {sRead : SSARead language.operands.Ty lang.literal ty} {site : CFGSite}
     (hRen : ReadRenames site rho mRead [] sRead rho1) (hReady : VirtualReadReady mem q mRead)
     {val : language.operands.Val} (hRead : mem.readValue q mRead = some (val, afterRead)) :
-    ∃ afterRead', rv.metaView.readValue q' (BIR.registerRead base sRead) = some (val, afterRead') ∧
-      StateRel mem rv base rho1 pending afterRead afterRead' := by
+    ∃ afterRead', ssa.regView.metaView.readValue q' (BIR.registerRead base sRead) = some (val, afterRead') ∧
+      StateRel mem ssa.regView base rho1 pending afterRead afterRead' := by
   suffices hEx : ∃ val' afterRead',
-      rv.metaView.readValue q' (BIR.registerRead base sRead) = some (val', afterRead') by
+      ssa.regView.metaView.readValue q' (BIR.registerRead base sRead) = some (val', afterRead') by
     obtain ⟨val', a', h'⟩ := hEx
-    obtain ⟨a0, h0, hR, _⟩ := readValue_virtual_simulates hCompat hRel hWF hWF' hRen hReady h'
+    obtain ⟨a0, h0, hR, _⟩ := readValue_virtual_simulates hForm hCompat hRel hWF hWF' hRen hReady h'
     rw [hRead] at h0
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h0)
     exact ⟨a', h', hR⟩
@@ -64,7 +64,7 @@ theorem readValue_virtual_forward {mem : Memory lang profile} {rv : SpikeRegView
   have hSrc : ∀ (x : PlaceId) (sr : SSARead language.operands.Ty lang.literal ty),
       rho x = some ⟨ty, sr⟩ → mem.classAt q.frame x = some .virtual → mem.rootType q.frame x = some ty →
       x ∈ q.initialized → (AList.lookup q.virtualValues x).isSome →
-      ∃ v a, rv.metaView.readValue q' (BIR.registerRead base sr) = some (v, a) := by
+      ∃ v a, ssa.regView.metaView.readValue q' (BIR.registerRead base sr) = some (v, a) := by
     intro x sr hRho hCls hTy hInit hSome
     obtain ⟨sr', hRho', hM⟩ := hRel.virtAgree x ty hCls hTy hInit (fun _ h => by rw [hRho] at h; cases h)
     have hEq : sr = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRho.symm.trans hRho'))).2
@@ -77,7 +77,7 @@ theorem readValue_virtual_forward {mem : Memory lang profile} {rv : SpikeRegView
       obtain ⟨hT', hL', hI', hV'⟩ := hM
       rw [← hV'] at hSome
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hSome
-      obtain ⟨a, ha⟩ := readValue_register_progress hCompat hRel hWF' hT' hL' hI' hv
+      obtain ⟨a, ha⟩ := readValue_register_progress hForm hCompat hRel hWF' hT' hL' hI' hv
       exact ⟨v, a, ha⟩
   cases hRen with
   | literal lit =>
@@ -85,7 +85,7 @@ theorem readValue_virtual_forward {mem : Memory lang profile} {rv : SpikeRegView
     rw [Memory.readLiteral_eq] at hRead
     obtain ⟨d, hd, he⟩ := Option.map_eq_some_iff.mp hRead
     cases he
-    show rv.metaView.readValue q' (.literal lit) = _
+    show ssa.regView.metaView.readValue q' (.literal lit) = _
     rw [Memory.readLiteral_eq, hd]; rfl
   | virtualCopy x sr hRho =>
     obtain ⟨hCls, hTy, hLive, hInit, _⟩ := hReady
@@ -104,7 +104,7 @@ taken arm's `EdgeRenaming` into the split block `S`), the `RegView` branches on 
 into `S` and runs the arm's split run: all `SpikeRegView.Step`s, ending in `R` under the arm
 target's entry `rho`. The carried roots of the arm are bound by the certificate after the test
 and argument reads (`CertBound.carried_branch`). -/
-theorem branch_simulates_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem branch_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
     {src T S C Sy Sn : BlockId} {tys : List language.operands.Ty}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
@@ -117,16 +117,16 @@ theorem branch_simulates_at {mem : Memory lang profile} {rv : SpikeRegView lang 
     {sTest : SSARead language.operands.Ty lang.literal lang.bool}
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))} {flag : Bool}
     (hTestRen : ReadRenames (.branchCond fn src) rhoEnd test [] sTest rhoT)
-    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoT rho1 slots0 ps ks0
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoT rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     (hArm : (if flag then yes else no) = ⟨T, mArgs.memoryReads⟩)
     (hArmS : (if flag then (⟨Sy, []⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
       else ⟨Sn, []⟩) = ⟨S, []⟩)
     {q q' afterRead qMid n : MemoryRegisters language profile} {v : language.operands.Val}
     {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv fn base)
-    (hR0 : R mem rv base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa fn base)
+    (hR0 : R mem ssa.regView base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hTestReady : VirtualReadReady mem q test)
     (hTest : mem.readValue q test = some (v, afterRead))
     (hFlag : language.operands.test v = some flag)
@@ -141,19 +141,19 @@ theorem branch_simulates_at {mem : Memory lang profile} {rv : SpikeRegView lang 
     (hSrc : mem.blockAt q = some srcM) (hEnd : srcM.ending = .branch test yes no)
     (hPC : q.instruction = srcM.body.length) (hEx : q.resourceExhausted = false)
     {bodyB : List (MemoryViewOp lang)} {blkB : MemoryBlock lang}
-    (hBodyB : rv.bodyAt q'.frame q'.block = some bodyB) (hBlkB : rv.metaView.blockAt q' = some blkB)
+    (hBodyB : ssa.regView.bodyAt q'.frame q'.block = some bodyB) (hBlkB : ssa.regView.metaView.blockAt q' = some blkB)
     (hEndB : blkB.ending = .branch (BIR.registerRead (lang := lang) base sTest) ⟨Sy, []⟩ ⟨Sn, []⟩)
     (hPCB : q'.instruction = bodyB.length) :
-    ∃ n'', (rv.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
-      R mem rv base entry [] [] n n'' := by
+    ∃ n'', (ssa.regView.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+      R mem ssa.regView base entry [] [] n n'' := by
   have hRel := StateRel.of_R_nil hR0
   obtain ⟨afterRead', hRV, hRelT⟩ :=
-    readValue_virtual_forward (hFrame ▸ hCompat) hRel hWF hWF' hTestRen hTestReady hTest
+    readValue_virtual_forward hForm (hFrame ▸ hCompat) hRel hWF hWF' hTestRen hTestReady hTest
   have hCtxM := (readValue_evStep (mem := mem) hTest).1
-  have hCtxR := (readValue_evStep (mem := rv.metaView) hRV).1
+  have hCtxR := (readValue_evStep (mem := ssa.regView.metaView) hRV).1
   have hFA : afterRead.frame = fn := hCtxM.1.trans hFrame
   have hExA : afterRead.resourceExhausted = false := hCtxM.2.2.2.1.trans hEx
-  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hFA hVF hVF' hCompat (R.of_stateRel hRelT)
+  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFA hVF hVF' hCompat (R.of_stateRel hRelT)
     (hWF.readValue hVF hTest) (hWF'.readValue hVF' hRV) hArgsReady
     slots hShape hRead hVals hOK hT
     (fun x t hI hC => by
@@ -163,7 +163,7 @@ theorem branch_simulates_at {mem : Memory lang profile} {rv : SpikeRegView lang 
         (by rw [hArm]; rw [← hCtxM.1]; exact hI) (hCtxM.1 ▸ hC))
     hExA
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  refine ⟨n'', ⟨.step (rv.step_ctrl hBodyB hBlkB hPCB hEx' hES ?_) hSt, hPt⟩, hR⟩
+  refine ⟨n'', ⟨.step (ssa.regView.step_ctrl hBodyB hBlkB hPCB hEx' hES ?_) hSt, hPt⟩, hR⟩
   rw [hEndB]
   exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact h1⟩
 

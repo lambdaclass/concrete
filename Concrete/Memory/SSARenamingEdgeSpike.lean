@@ -33,12 +33,12 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 /-- Transport of `StateRel` across a change that touches one materialized root `p` only:
 virtual values, frames and address tables are unchanged on both sides, the shared
 materialized fields stay equal, and `live`/`initialized` change only at `p` (in agreement). -/
-theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem StateRel.mat_root_update {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n n' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
     (hFrame : n.frame = q.frame) (hFrame' : n'.frame = q'.frame)
     (hVV : n.virtualValues = q.virtualValues) (hVV' : n'.virtualValues = q'.virtualValues)
@@ -55,17 +55,17 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
     (hInit : ∀ r, r ≠ p → (r ∈ n.initialized ↔ r ∈ q.initialized))
     (hInit' : ∀ r, r ≠ p → (r ∈ n'.initialized ↔ r ∈ q'.initialized))
     (hPLive : p ∈ n'.live ↔ p ∈ n.live) (hPInit : p ∈ n'.initialized ↔ p ∈ n.initialized) :
-    StateRel mem rv base rho pending n n' := by
+    StateRel mem ssa.regView base rho pending n n' := by
   have hPNeVirt : ∀ x, mem.classAt q.frame x = some .virtual → x ≠ p := by
     intro x hx hEq; rw [hEq, hMatP] at hx; cases hx
-  have hPNeReg : ∀ r, rv.metaView.classAt q'.frame r = some .virtual → r ≠ p := by
+  have hPNeReg : ∀ r, ssa.regView.metaView.classAt q'.frame r = some .virtual → r ≠ p := by
     intro r hr hEq
     have hGe := hCompat.regClassAboveBase r (hRel.frameEq ▸ hr)
-    have hLt := hCompat.memMatClassBelowBase p hMatP
+    have hLt := hCompat.matBelowBase p hMatP
     rw [hEq] at hGe; omega
-  have hRegNe : ∀ (v : Nat) ty, rv.metaView.rootType q'.frame ⟨base + v⟩ = some ty →
+  have hRegNe : ∀ (v : Nat) ty, ssa.regView.metaView.rootType q'.frame ⟨base + v⟩ = some ty →
       (⟨base + v⟩ : PlaceId) ≠ p := fun v ty h =>
-    hPNeReg _ (hRel.frameEq ▸ (hCompat.regVirtual v ty (hRel.frameEq ▸ h)).1)
+    hPNeReg _ (hRel.frameEq ▸ (hCompat.regVirtual hForm v ty (hRel.frameEq ▸ h)).1)
   have hFr : n'.frame = n.frame := by rw [hFrame', hFrame, hRel.frameEq]
   refine {
     frameEq := hFr
@@ -128,20 +128,20 @@ theorem StateRel.mat_root_update {mem : Memory lang profile} {rv : SpikeRegView 
 
 /-- `Begins` of a materialized root on the `RegView` side is matched by the same `Begins`
 (same layout, same allocation) on the `Memory` side. -/
-theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem begins_mat_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
-    (hBeg : rv.metaView.Begins q' p n' ceiling) :
-    ∃ n, mem.Begins q p n ceiling ∧ StateRel mem rv base rho pending n n' ∧
+    (hBeg : ssa.regView.metaView.Begins q' p n' ceiling) :
+    ∃ n, mem.Begins q p n ceiling ∧ StateRel mem ssa.regView base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction := by
   obtain ⟨hNL', hCase⟩ := hBeg
   have hNL : p ∉ q.live := fun h => hNL' ((hRel.matLiveAgree p hMatP).mpr h)
-  have hClsR : rv.metaView.classAt q'.frame p = some .materialized := by
+  have hClsR : ssa.regView.metaView.classAt q'.frame p = some .materialized := by
     rw [hRel.frameEq]; exact hCompat.matClass p hMatP
   rcases hCase with ⟨hV, _⟩ | ⟨_, layout, hLay, hSz⟩
   · rw [hClsR] at hV; cases hV
@@ -149,7 +149,7 @@ theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     rcases hSz with ⟨hZ, rfl⟩ | ⟨hPos, space, b0, block, bytes, hAlloc, rfl⟩
     · refine ⟨{ q with live := p :: q.live }, ⟨hNL, Or.inr ⟨hMatP, layout, hLay, Or.inl ⟨hZ, rfl⟩⟩⟩,
         ?_, rfl, rfl, rfl, rfl, rfl⟩
-      exact StateRel.mat_root_update hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
+      exact StateRel.mat_root_update hForm hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
         hRel.bytesEq hRel.zeroValuesEq hRel.materializedEq hRel.nextAddressIdEq hRel.ownershipEq
         hRel.movedFieldsEq hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
         (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
@@ -159,7 +159,7 @@ theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
           (p, ⟨⟨space, b0, some block⟩, layout.size, layout.align⟩) :: q.materialized },
         ⟨hNL, Or.inr ⟨hMatP, layout, hLay, Or.inr ⟨hPos, space, b0, block, bytes, hAlloc, rfl⟩⟩⟩,
         ?_, rfl, rfl, rfl, rfl, rfl⟩
-      exact StateRel.mat_root_update hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
+      exact StateRel.mat_root_update hForm hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
         rfl hRel.zeroValuesEq (by simp [hRel.materializedEq]) hRel.nextAddressIdEq hRel.ownershipEq
         hRel.movedFieldsEq hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
         (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
@@ -167,29 +167,29 @@ theorem begins_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
 
 /-- **Reverse begin (target progress).** If `Memory` begins a materialized root, the
 `RegView` begins it too, with the same allocation, and `StateRel` holds afterwards. -/
-theorem begins_mat_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem begins_mat_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n : MemoryRegisters language profile} {ceiling : Nat}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     (p : PlaceId) (hMatP : mem.classAt q.frame p = some .materialized)
     (hBeg : mem.Begins q p n ceiling) :
-    ∃ n', rv.metaView.Begins q' p n' ceiling ∧ StateRel mem rv base rho pending n n' ∧
+    ∃ n', ssa.regView.metaView.Begins q' p n' ceiling ∧ StateRel mem ssa.regView base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction := by
   obtain ⟨hNL, hCase⟩ := hBeg
   have hNL' : p ∉ q'.live := fun h => hNL ((hRel.matLiveAgree p hMatP).mp h)
-  have hClsR : rv.metaView.classAt q'.frame p = some .materialized := by
+  have hClsR : ssa.regView.metaView.classAt q'.frame p = some .materialized := by
     rw [hRel.frameEq]; exact hCompat.matClass p hMatP
   rcases hCase with ⟨hV, _⟩ | ⟨_, layout, hLay, hSz⟩
   · rw [hMatP] at hV; cases hV
-  · have hLay' : rv.metaView.layoutAt q'.frame p = some layout := by
+  · have hLay' : ssa.regView.metaView.layoutAt q'.frame p = some layout := by
       rw [hRel.frameEq, hCompat.matLayout p hMatP]; exact hLay
     rcases hSz with ⟨hZ, rfl⟩ | ⟨hPos, space, b0, block, bytes, hAlloc, rfl⟩
     · refine ⟨{ q' with live := p :: q'.live },
         ⟨hNL', Or.inr ⟨hClsR, layout, hLay', Or.inl ⟨hZ, rfl⟩⟩⟩, ?_, rfl, rfl, rfl, rfl, rfl⟩
-      exact StateRel.mat_root_update hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
+      exact StateRel.mat_root_update hForm hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
         hRel.bytesEq hRel.zeroValuesEq hRel.materializedEq hRel.nextAddressIdEq hRel.ownershipEq
         hRel.movedFieldsEq hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
         (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
@@ -200,7 +200,7 @@ theorem begins_mat_progress {mem : Memory lang profile} {rv : SpikeRegView lang 
           (p, ⟨⟨space, b0, some block⟩, layout.size, layout.align⟩) :: q'.materialized },
         ⟨hNL', Or.inr ⟨hClsR, layout, hLay', Or.inr ⟨hPos, space, b0, block, bytes, hAlloc', rfl⟩⟩⟩,
         ?_, rfl, rfl, rfl, rfl, rfl⟩
-      exact StateRel.mat_root_update hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
+      exact StateRel.mat_root_update hForm hCompat hRel p hMatP rfl rfl rfl rfl rfl rfl
         rfl hRel.zeroValuesEq (by simp [hRel.materializedEq]) hRel.nextAddressIdEq hRel.ownershipEq
         hRel.movedFieldsEq hRel.effectsEq hRel.exhaustedEq hRel.callersAddressedEq
         (fun r hr => by simp [hr]) (fun r hr => by simp [hr]) (fun _ _ => Iff.rfl) (fun _ _ => Iff.rfl)
@@ -223,31 +223,31 @@ theorem initializedAt_mat_agree (hRel : StateRel mem rv base rho pending q q')
   unfold Memory.initializedAt
   rw [contains_agree (hRel.matInitAgree root hMat), hRel.movedFieldsEq]
 
-theorem loadBacking_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+theorem loadBacking_mat_agree {ssa : SpikeSSA lang profile} (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
-    rv.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling =
+    ssa.regView.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling =
       mem.loadBacking q ⟨p, .materialized⟩ ceiling := by
   unfold Memory.loadBacking Memory.zeroRoot Memory.loadMaterialized Memory.rangeAt
   rw [validPlace_mat_agree hCompat hRel p hMat, contains_agree (hRel.matLiveAgree p.root hMat),
     hRel.frameEq, hCompat.matLayout p.root hMat, hRel.zeroValuesEq, hRel.materializedEq,
     hRel.bytesEq]
 
-theorem discardRemainder_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+theorem discardRemainder_mat_agree {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (allowCopy : Bool) (ceiling : Nat) :
-    rv.metaView.discardRemainder q' ⟨p, .materialized⟩ allowCopy ceiling =
+    ssa.regView.metaView.discardRemainder q' ⟨p, .materialized⟩ allowCopy ceiling =
       mem.discardRemainder q ⟨p, .materialized⟩ allowCopy ceiling := by
   unfold Memory.discardRemainder
   change (!((q'.movedFields.filterMap fun (owner, moved) =>
       if owner == p.root && p.path.isPrefixOf moved then some (moved.drop p.path.length) else none).isEmpty) &&
-      (rv.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling).any _) =
+      (ssa.regView.metaView.loadBacking q' ⟨p, .materialized⟩ ceiling).any _) =
     (!((q.movedFields.filterMap fun (owner, moved) =>
       if owner == p.root && p.path.isPrefixOf moved then some (moved.drop p.path.length) else none).isEmpty) &&
       (mem.loadBacking q ⟨p, .materialized⟩ ceiling).any _)
-  rw [hRel.movedFieldsEq, loadBacking_mat_agree hCompat hRel p hMat, hCompat.declsEq]
+  rw [hRel.movedFieldsEq, loadBacking_mat_agree hCompat hRel p hMat, hHdr.viewDeclsEq]
   -- `movedBelow` (private) reads only `movedFields`.
   congr 1
   congr 1
@@ -260,33 +260,33 @@ theorem discardRemainder_mat_agree (hCompat : FrameCompat mem rv q.frame base)
        change List.filterMap _ q'.movedFields = List.filterMap _ q.movedFields
        rw [hRel.movedFieldsEq])
 
-theorem mayInitialize_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+theorem mayInitialize_mat_agree {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
-    rv.metaView.mayInitialize q' ⟨p, .materialized⟩ ceiling =
+    ssa.regView.metaView.mayInitialize q' ⟨p, .materialized⟩ ceiling =
       mem.mayInitialize q ⟨p, .materialized⟩ ceiling := by
   unfold Memory.mayInitialize
   dsimp only
   rw [contains_agree (hRel.matInitAgree p.root hMat), initializedAt_mat_agree hRel p.path hMat,
-    hRel.movedFieldsEq, discardRemainder_mat_agree hCompat hRel p hMat]
+    hRel.movedFieldsEq, discardRemainder_mat_agree hHdr hCompat hRel p hMat]
 
-theorem authorizeWrite_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+theorem authorizeWrite_mat_agree {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
-    rv.metaView.authorizeWrite q' ⟨p, .materialized⟩ ceiling =
+    ssa.regView.metaView.authorizeWrite q' ⟨p, .materialized⟩ ceiling =
       mem.authorizeWrite q ⟨p, .materialized⟩ ceiling := by
   unfold Memory.authorizeWrite Memory.writeOwnerView
   dsimp only
   rw [contains_agree (hRel.matInitAgree p.root hMat), hRel.movedFieldsEq,
-    discardRemainder_mat_agree hCompat hRel p hMat, discardRemainder_mat_agree hCompat hRel p hMat,
+    discardRemainder_mat_agree hHdr hCompat hRel p hMat, discardRemainder_mat_agree hHdr hCompat hRel p hMat,
     ownerView_mat_agree hCompat hRel p.root ty _ hMat]
 
-theorem zeroRoot_mat_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+theorem zeroRoot_mat_agree {ssa : SpikeSSA lang profile} (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {root : PlaceId} (hMat : mem.classAt q.frame root = some .materialized) :
-    rv.metaView.zeroRoot q'.frame root = mem.zeroRoot q.frame root := by
+    ssa.regView.metaView.zeroRoot q'.frame root = mem.zeroRoot q.frame root := by
   unfold Memory.zeroRoot
   rw [hRel.frameEq, hCompat.matLayout root hMat]
 
@@ -328,23 +328,23 @@ theorem markWritten_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lan
   · show List.filter _ q'.movedFields = List.filter _ q.movedFields
     rw [hRel.movedFieldsEq]
 
-theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem writeValue_mat_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
-    (hW' : rv.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling = some n') :
+    (hW' : ssa.regView.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling = some n') :
     ∃ n, mem.writeValue q ⟨p, .materialized⟩ val ceiling = some n ∧
-      StateRel mem rv base rho pending n n' ∧
+      StateRel mem ssa.regView base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
       (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
   have eL := contains_agree (hRel.matLiveAgree p.root hMat)
-  have eM := mayInitialize_mat_agree hCompat hRel p hMat ceiling
-  have eA := authorizeWrite_mat_agree hCompat hRel p hMat ceiling
+  have eM := mayInitialize_mat_agree hHdr hCompat hRel p hMat ceiling
+  have eA := authorizeWrite_mat_agree hHdr hCompat hRel p hMat ceiling
   have eZ := zeroRoot_mat_agree hCompat hRel hMat
   have eI := contains_agree (hRel.matInitAgree p.root hMat)
   unfold Memory.writeValue at hW' ⊢
@@ -387,7 +387,7 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
     have hMC : M'.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
         M.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) := by
       rw [← hMdef, ← hM'def]; exact hRel.callersAddressedEq
-    have hRange : rv.metaView.rangeAt M' p = mem.rangeAt M p := by
+    have hRange : ssa.regView.metaView.rangeAt M' p = mem.rangeAt M p := by
       unfold Memory.rangeAt
       rw [hMT, hMF', hMF, hRel.frameEq, hCompat.matLayout p.root hMat]
     rw [hMF', eZ, ← hMF, hMZ, hRange, hMBy] at hW'
@@ -409,7 +409,7 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
             simp only [hSt, pure, Option.some.injEq] at hW' ⊢
             subst hW'
             refine ⟨_, rfl, ?_, hMF, hMB, hMI, hML, hMB', hMI', hML', hIn⟩
-            exact StateRel.mat_root_update hCompat hRel p.root hMat hMF hMF' hMV hMV' hMA hMA'
+            exact StateRel.mat_root_update hForm hCompat hRel p.root hMat hMF hMF' hMV hMV' hMA hMA'
               rfl hMZ hMT hMN hOwnEq hMovEq hME hMX hMC
               (fun r _ => by rw [hML]) (fun r _ => by rw [hML']) hIn hIn'
               (by rw [hML, hML']; exact hRel.matLiveAgree p.root hMat) hPInit
@@ -420,43 +420,43 @@ theorem writeValue_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView 
         simp only [hRL, pure, Option.some.injEq] at hW' ⊢
         subst hW'
         refine ⟨_, rfl, ?_, hMF, hMB, hMI, hML, hMB', hMI', hML', hIn⟩
-        exact StateRel.mat_root_update hCompat hRel p.root hMat hMF rfl hMV hMV' hMA hMA'
+        exact StateRel.mat_root_update hForm hCompat hRel p.root hMat hMF rfl hMV hMV' hMA hMA'
           rfl rfl hMT hMN hOwnEq hMovEq hME hMX hMC
           (fun r _ => by rw [hML]) (fun r _ => by rw [hML']) hIn hIn'
           (by rw [hML, hML']; exact hRel.matLiveAgree p.root hMat) hPInit
 
-theorem loadValue_mat_agree_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem loadValue_mat_agree_at {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) (ceiling : Nat) :
-    rv.metaView.loadValue q' ⟨p, .materialized⟩ ceiling = mem.loadValue q ⟨p, .materialized⟩ ceiling := by
+    ssa.regView.metaView.loadValue q' ⟨p, .materialized⟩ ceiling = mem.loadValue q ⟨p, .materialized⟩ ceiling := by
   unfold Memory.loadValue
   rw [initializedAt_mat_agree hRel p.path hMat, loadBacking_mat_agree hCompat hRel p hMat]
 
-theorem rangeAt_mat_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem rangeAt_mat_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {fn : FnId} {s s' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv fn base) (hF : s.frame = fn) (hF' : s'.frame = fn)
+    (hCompat : FrameCompat mem ssa fn base) (hF : s.frame = fn) (hF' : s'.frame = fn)
     (hMatT : s'.materialized = s.materialized)
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt fn p.root = some .materialized) :
-    rv.metaView.rangeAt s' p = mem.rangeAt s p := by
+    ssa.regView.metaView.rangeAt s' p = mem.rangeAt s p := by
   unfold Memory.rangeAt
   rw [hMatT, hF', hF, hCompat.matLayout p.root hMat]
 
-theorem storesValue_mat_transfer {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem storesValue_mat_transfer {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {n n' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv n.frame base)
-    (hRel : StateRel mem rv base rho pending n n')
+    (hCompat : FrameCompat mem ssa n.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending n n')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt n.frame p.root = some .materialized) {val : language.operands.Val}
     {ceiling : Nat}
-    (hS : rv.metaView.StoresValue n' ⟨p, .materialized⟩ val ceiling) :
+    (hS : ssa.regView.metaView.StoresValue n' ⟨p, .materialized⟩ val ceiling) :
     mem.StoresValue n ⟨p, .materialized⟩ val ceiling := by
   obtain ⟨hLoad, hBack⟩ := hS
   refine ⟨by rw [← loadValue_mat_agree_at hCompat hRel p hMat]; exact hLoad, fun hSt => ?_⟩
@@ -470,23 +470,23 @@ theorem storesValue_mat_transfer {mem : Memory lang profile} {rv : SpikeRegView 
 
 /-- A materialized `Writes` on the `RegView` side is matched by the same `Writes` on the
 `Memory` side (any path, any ceiling, initialized or not). -/
-theorem writes_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem writes_mat_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n' : MemoryRegisters language profile} {ceiling : Nat}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
-    (hW : rv.metaView.Writes q' ⟨p, .materialized⟩ val n' ceiling) :
+    (hW : ssa.regView.metaView.Writes q' ⟨p, .materialized⟩ val n' ceiling) :
     ∃ n, mem.Writes q ⟨p, .materialized⟩ val n ceiling ∧
-      StateRel mem rv base rho pending n n' ∧
+      StateRel mem ssa.regView base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
       (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
   obtain ⟨⟨hValid, hCopy⟩, hLay, hWV, hStores⟩ := hW
   obtain ⟨n, hWV', hRel', hF, hB, hI, hL, hB', hI', hL', hIn⟩ :=
-    writeValue_mat_simulates hCompat hRel p hMat hWV
+    writeValue_mat_simulates hForm hHdr hCompat hRel p hMat hWV
   refine ⟨n, ⟨⟨?_, ?_⟩, ?_, hWV', ?_⟩, hRel', hF, hB, hI, hL, hB', hI', hL', hIn⟩
   · rw [← validPlace_mat_agree hCompat hRel p hMat]; exact hValid
   · intro hInit
@@ -499,17 +499,17 @@ theorem writes_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
   · exact storesValue_mat_transfer (hF ▸ hCompat) hRel' p (hF ▸ hMat) hStores
 
 /-- Reverse of `storesValue_mat_transfer`. -/
-theorem storesValue_mat_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem storesValue_mat_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {n n' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv n.frame base)
-    (hRel : StateRel mem rv base rho pending n n')
+    (hCompat : FrameCompat mem ssa n.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending n n')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt n.frame p.root = some .materialized) {val : language.operands.Val}
     {ceiling : Nat}
     (hS : mem.StoresValue n ⟨p, .materialized⟩ val ceiling) :
-    rv.metaView.StoresValue n' ⟨p, .materialized⟩ val ceiling := by
+    ssa.regView.metaView.StoresValue n' ⟨p, .materialized⟩ val ceiling := by
   obtain ⟨hLoad, hBack⟩ := hS
   refine ⟨by rw [loadValue_mat_agree_at hCompat hRel p hMat]; exact hLoad, fun hSt => ?_⟩
   rcases hBack hSt with hZ | ⟨range, runs, hRg, hRuns, hNonempty, hAll⟩
@@ -523,30 +523,30 @@ theorem storesValue_mat_progress {mem : Memory lang profile} {rv : SpikeRegView 
 /-- **Reverse materialized write (target progress).** If `Memory` writes a materialized
 place, the `RegView` write succeeds too; by determinism the forward simulation then relates
 the two results. -/
-theorem writeValue_mat_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem writeValue_mat_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n : MemoryRegisters language profile} {ceiling : Nat}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
     (hW : mem.writeValue q ⟨p, .materialized⟩ val ceiling = some n) :
-    ∃ n', rv.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling = some n' ∧
-      StateRel mem rv base rho pending n n' ∧
+    ∃ n', ssa.regView.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling = some n' ∧
+      StateRel mem ssa.regView base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
       (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
-  cases hW' : rv.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling with
+  cases hW' : ssa.regView.metaView.writeValue q' ⟨p, .materialized⟩ val ceiling with
   | some n' =>
-    obtain ⟨n0, hW0, hRest⟩ := writeValue_mat_simulates hCompat hRel p hMat hW'
+    obtain ⟨n0, hW0, hRest⟩ := writeValue_mat_simulates hForm hHdr hCompat hRel p hMat hW'
     obtain rfl : n0 = n := Option.some.inj (hW0.symm.trans hW)
     exact ⟨n', rfl, hRest⟩
   | none =>
     exfalso
     have eL := contains_agree (hRel.matLiveAgree p.root hMat)
-    have eM := mayInitialize_mat_agree hCompat hRel p hMat ceiling
-    have eA := authorizeWrite_mat_agree hCompat hRel p hMat ceiling
+    have eM := mayInitialize_mat_agree hHdr hCompat hRel p hMat ceiling
+    have eA := authorizeWrite_mat_agree hHdr hCompat hRel p hMat ceiling
     have eZ := zeroRoot_mat_agree hCompat hRel hMat
     unfold Memory.writeValue at hW' hW
     dsimp only at hW' hW
@@ -568,7 +568,7 @@ theorem writeValue_mat_progress {mem : Memory lang profile} {rv : SpikeRegView l
       have hMT : M'.materialized = M.materialized := by
         rw [← hMdef, ← hM'def]; exact hRel.materializedEq
       have hMBy : M'.bytes = M.bytes := by rw [← hMdef, ← hM'def]; exact hRel.bytesEq
-      have hRange : rv.metaView.rangeAt M' p = mem.rangeAt M p := by
+      have hRange : ssa.regView.metaView.rangeAt M' p = mem.rangeAt M p := by
         unfold Memory.rangeAt
         rw [hMT, hMF', hMF, hRel.frameEq, hCompat.matLayout p.root hMat]
       rw [hMF', eZ, ← hMF, hMZ, hRange, hMBy] at hW'
@@ -591,23 +591,23 @@ theorem writeValue_mat_progress {mem : Memory lang profile} {rv : SpikeRegView l
         | some table => simp [hRL] at hW'
 
 /-- Reverse of `writes_mat_simulates`. -/
-theorem writes_mat_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem writes_mat_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' n : MemoryRegisters language profile} {ceiling : Nat}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized) {val : language.operands.Val}
     (hW : mem.Writes q ⟨p, .materialized⟩ val n ceiling) :
-    ∃ n', rv.metaView.Writes q' ⟨p, .materialized⟩ val n' ceiling ∧
-      StateRel mem rv base rho pending n n' ∧
+    ∃ n', ssa.regView.metaView.Writes q' ⟨p, .materialized⟩ val n' ceiling ∧
+      StateRel mem ssa.regView base rho pending n n' ∧
       n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction ∧ n.live = q.live ∧
       n'.block = q'.block ∧ n'.instruction = q'.instruction ∧ n'.live = q'.live ∧
       (∀ r, r ≠ p.root → (r ∈ n.initialized ↔ r ∈ q.initialized)) := by
   obtain ⟨⟨hValid, hCopy⟩, hLay, hWV, hStores⟩ := hW
   obtain ⟨n', hWV', hRel', hF, hB, hI, hL, hB', hI', hL', hIn⟩ :=
-    writeValue_mat_progress hCompat hRel p hMat hWV
+    writeValue_mat_progress hForm hHdr hCompat hRel p hMat hWV
   refine ⟨n', ⟨⟨?_, ?_⟩, ?_, hWV', ?_⟩, hRel', hF, hB, hI, hL, hB', hI', hL', hIn⟩
   · rw [validPlace_mat_agree hCompat hRel p hMat]; exact hValid
   · intro hInit
@@ -942,19 +942,19 @@ in pending registers. Then `Memory` writes the complete interleaved parameter li
 own order, at the same ceiling, and `StateRel` holds afterwards with `rho`
 re-pointed from each virtual parameter to its capture register. Generic in the number,
 order and liveness of the parameters and in the ceiling. -/
-theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem writeParams_edge_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {ceiling : Nat} :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {q q' n' : MemoryRegisters language profile},
-      FrameCompat mem rv q.frame base →
-      StateRel mem rv base rho (EdgeSlot.captures slots) q q' →
+      FrameCompat mem ssa q.frame base →
+      StateRel mem ssa.regView base rho (EdgeSlot.captures slots) q q' →
       mem.StateWF q →
       SlotsOK mem q slots →
-      rv.metaView.WriteParams ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
+      ssa.regView.metaView.WriteParams ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
         (EdgeSlot.matVals slots) q' n' false ceiling →
       ∃ n, mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) q n false ceiling ∧
-        StateRel mem rv base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
+        StateRel mem ssa.regView base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
         n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction
   | [], rho, q, q', n', _, hRel, _, _, hW' => by
     cases hW'
@@ -963,7 +963,7 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
     obtain ⟨started', stored', hBeg', hWr', hRest'⟩ := WriteParams.cons_inv hW'
     have hBegin : ∃ started, (if q.live.contains p.root then started = q
           else mem.Begins q p.root started ceiling) ∧
-        StateRel mem rv base rho (EdgeSlot.captures rest) started started' ∧
+        StateRel mem ssa.regView base rho (EdgeSlot.captures rest) started started' ∧
         started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
         started.initialized = q.initialized := by
       have eL := contains_agree (hRel.matLiveAgree p.root hMat)
@@ -974,7 +974,7 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
         subst hBeg'
         exact ⟨q, by simp only [hc, ↓reduceIte], hRel, rfl, rfl, rfl, rfl⟩
       · rename_i hc
-        obtain ⟨started, hB, hR, hF, hBl, hI, -, -⟩ := begins_mat_simulates hCompat hRel p.root hMat hBeg'
+        obtain ⟨started, hB, hR, hF, hBl, hI, -, -⟩ := begins_mat_simulates hForm hCompat hRel p.root hMat hBeg'
         refine ⟨started, by simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact hB, hR, hF, hBl, hI, ?_⟩
         obtain ⟨-, hCase⟩ := hB
         rcases hCase with ⟨hV, _⟩ | ⟨_, layout, _, hSz⟩
@@ -982,19 +982,19 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
         · rcases hSz with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> rfl
     obtain ⟨started, hBeg, hRelS, hFS, hBS, hIS, hInitS⟩ := hBegin
     obtain ⟨stored, hWr, hRelW, hFW, hBW, hIW, -, -, -, -, hInW⟩ :=
-      writes_mat_simulates (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr'
+      writes_mat_simulates hForm hHdr (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr'
     have hOK' : SlotsOK mem stored rest :=
       SlotsOK.mono (root0 := p.root) (hFW.trans hFS)
         (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) (hOK.virt_ne_mat hMat) hOK
     obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
-      writeParams_edge_simulates rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW
+      writeParams_edge_simulates hForm hHdr rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW
         ((hWF.start hBeg).writes hWr) hOK' hRest'
     exact ⟨n, .cons hBeg hWr hWP, hRelN, hFN.trans (hFW.trans hFS), hBN.trans (hBW.trans hBS),
       hIN.trans (hIW.trans hIS)⟩
   | .virt ty x c v :: rest, rho, q, q', n', hCompat, hRel, hWF, ⟨hXCls, hXTy, hPerm, hNot, hOK⟩, hW' => by
     have hBegin : ∃ started, (if q.live.contains x then started = q
           else mem.Begins q x started ceiling) ∧
-        StateRel mem rv base rho (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
+        StateRel mem ssa.regView base rho (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
         started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
         started.initialized = q.initialized ∧ x ∈ started.live := by
       by_cases hc : q.live.contains x = true
@@ -1020,26 +1020,26 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
       · exact hm
       · exact (List.mem_cons.mp hm).resolve_left hr
     obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
-      writeParams_edge_simulates rest (hFS.symm ▸ hCompat) hRelW ((hWF.start hBeg).writes hWr) hOK' hW'
+      writeParams_edge_simulates hForm hHdr rest (hFS.symm ▸ hCompat) hRelW ((hWF.start hBeg).writes hWr) hOK' hW'
     exact ⟨n, .cons hBeg hWr hWP, hRelN, hFN.trans hFS, hBN.trans hBS, hIN.trans hIS⟩
 
 /-- **Reverse edge parameter writes (edge-transfer progress).** If `Memory` writes the
 complete interleaved parameter list, the `RegView` `transfer` writes the materialized
 parameters, and `StateRel` relates the results with the re-pointed `rho`. -/
-theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem writeParams_edge_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {ceiling : Nat} :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {q q' n : MemoryRegisters language profile},
-      FrameCompat mem rv q.frame base →
-      StateRel mem rv base rho (EdgeSlot.captures slots) q q' →
+      FrameCompat mem ssa q.frame base →
+      StateRel mem ssa.regView base rho (EdgeSlot.captures slots) q q' →
       mem.StateWF q →
       SlotsOK mem q slots →
       mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) q n false ceiling →
-      ∃ n', rv.metaView.WriteParams
+      ∃ n', ssa.regView.metaView.WriteParams
           ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
           (EdgeSlot.matVals slots) q' n' false ceiling ∧
-        StateRel mem rv base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
+        StateRel mem ssa.regView base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
         n.frame = q.frame ∧ n.block = q.block ∧ n.instruction = q.instruction
   | [], rho, q, q', n, _, hRel, _, _, hW => by
     cases hW
@@ -1048,8 +1048,8 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv hW
     have eL := contains_agree (hRel.matLiveAgree p.root hMat)
     have hBegin : ∃ started', (if q'.live.contains p.root then started' = q'
-          else rv.metaView.Begins q' p.root started' ceiling) ∧
-        StateRel mem rv base rho (EdgeSlot.captures rest) started started' ∧
+          else ssa.regView.metaView.Begins q' p.root started' ceiling) ∧
+        StateRel mem ssa.regView base rho (EdgeSlot.captures rest) started started' ∧
         started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
         started.initialized = q.initialized := by
       dsimp only at hBeg
@@ -1059,7 +1059,7 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
         subst hBeg
         exact ⟨q', by simp only [hc, ↓reduceIte], hRel, rfl, rfl, rfl, rfl⟩
       · rename_i hc
-        obtain ⟨started', hB, hR, hF, hBl, hI, -, -⟩ := begins_mat_progress hCompat hRel p.root hMat hBeg
+        obtain ⟨started', hB, hR, hF, hBl, hI, -, -⟩ := begins_mat_progress hForm hCompat hRel p.root hMat hBeg
         refine ⟨started', by simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact hB, hR, hF, hBl, hI, ?_⟩
         obtain ⟨-, hCase⟩ := hBeg
         rcases hCase with ⟨hV, _⟩ | ⟨_, layout, _, hSz⟩
@@ -1067,18 +1067,18 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
         · rcases hSz with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> rfl
     obtain ⟨started', hBeg', hRelS, hFS, hBS, hIS, hInitS⟩ := hBegin
     obtain ⟨stored', hWr', hRelW, hFW, hBW, hIW, -, -, -, -, hInW⟩ :=
-      writes_mat_progress (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr
+      writes_mat_progress hForm hHdr (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr
     have hOK' : SlotsOK mem stored rest :=
       SlotsOK.mono (root0 := p.root) (hFW.trans hFS)
         (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) (hOK.virt_ne_mat hMat) hOK
     obtain ⟨n', hWP', hRelN, hFN, hBN, hIN⟩ :=
-      writeParams_edge_progress rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW
+      writeParams_edge_progress hForm hHdr rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW
         ((hWF.start hBeg).writes hWr) hOK' hRest
     exact ⟨n', .cons hBeg' hWr' hWP', hRelN, hFN.trans (hFW.trans hFS), hBN.trans (hBW.trans hBS),
       hIN.trans (hIW.trans hIS)⟩
   | .virt ty x c v :: rest, rho, q, q', n, hCompat, hRel, hWF, ⟨hXCls, hXTy, hPerm, hNot, hOK⟩, hW => by
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv hW
-    have hBegin : StateRel mem rv base rho (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
+    have hBegin : StateRel mem ssa.regView base rho (EdgeSlot.captures (.virt ty x c v :: rest)) started q' ∧
         started.frame = q.frame ∧ started.block = q.block ∧ started.instruction = q.instruction ∧
         started.initialized = q.initialized ∧ x ∈ started.live := by
       dsimp only [EdgeSlot.memParam] at hBeg
@@ -1109,7 +1109,7 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
       · exact hm
       · exact (List.mem_cons.mp hm).resolve_left hr
     obtain ⟨n', hWP', hRelN, hFN, hBN, hIN⟩ :=
-      writeParams_edge_progress rest (hFS.symm ▸ hCompat) hRelW ((hWF.start hBeg).writes hWr) hOK' hRest
+      writeParams_edge_progress hForm hHdr rest (hFS.symm ▸ hCompat) hRelW ((hWF.start hBeg).writes hWr) hOK' hRest
     exact ⟨n', hWP', hRelN, hFN.trans hFS, hBN.trans hBS, hIN.trans hIS⟩
 
 /-- The `transfer` source operands: the capture registers of the materialized slots. -/
@@ -1122,71 +1122,71 @@ def EdgeSlot.capReads (base : Nat) :
 
 /-- The `transfer` reads of the materialized captures are `RegView`-only: they consume the
 materialized entries of `pending` and return exactly the materialized parameter values. -/
-theorem transfer_reads_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem transfer_reads_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
-    {q : MemoryRegisters language profile} (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base) :
+    {q : MemoryRegisters language profile} (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base) :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       (pendL : Pending language.operands.Ty language.operands.Val)
       {q' q'a : MemoryRegisters language profile} {vs : List language.operands.Val},
-      StateRel mem rv base rho (pendL ++ EdgeSlot.allCaps slots) q q' →
-      rv.metaView.StateWF q' →
-      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a) →
+      StateRel mem ssa.regView base rho (pendL ++ EdgeSlot.allCaps slots) q q' →
+      ssa.regView.metaView.StateWF q' →
+      ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a) →
       vs = EdgeSlot.matVals slots ∧
-        StateRel mem rv base rho (pendL ++ EdgeSlot.captures slots) q q'a
+        StateRel mem ssa.regView base rho (pendL ++ EdgeSlot.captures slots) q q'a
   | [], pendL, q', q'a, vs, hRel, hWF', h => by
     simp only [EdgeSlot.capReads, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rfl, hRel⟩
   | .mat ty pl c v :: rest, pendL, q', q'a, vs, hRel, hWF', h => by
     simp only [EdgeSlot.capReads, Memory.readOperands, bind, Option.bind] at h
-    cases hr : rv.metaView.readValue q' (BIR.registerRead (lang := lang) base (.value c)) with
+    cases hr : ssa.regView.metaView.readValue q' (BIR.registerRead (lang := lang) base (.value c)) with
     | none => simp [hr] at h
     | some pr =>
       obtain ⟨val', s1⟩ := pr
       simp only [hr] at h
-      cases ht : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base rest) s1 with
+      cases ht : ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base rest) s1 with
       | none => simp [ht] at h
       | some pr2 =>
         obtain ⟨vt, sEnd⟩ := pr2
         simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hv, hRel1, -⟩ := readValue_pending_simulates (pendL := pendL)
+        obtain ⟨hv, hRel1, -⟩ := readValue_pending_simulates hForm (pendL := pendL)
           (pendR := EdgeSlot.allCaps rest) hCompat hRel hWF' hr
-        obtain ⟨hvt, hRel2⟩ := transfer_reads_simulates hVF' hCompat rest pendL hRel1
+        obtain ⟨hvt, hRel2⟩ := transfer_reads_simulates hForm hVF' hCompat rest pendL hRel1
           (hWF'.readValue hVF' hr) ht
         exact ⟨by rw [hv, hvt]; rfl, hRel2⟩
   | .virt ty x c v :: rest, pendL, q', q'a, vs, hRel, hWF', h => by
     simp only [EdgeSlot.capReads] at h
-    have hRel' : StateRel mem rv base rho ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
+    have hRel' : StateRel mem ssa.regView base rho ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
       simpa [EdgeSlot.allCaps] using hRel
-    obtain ⟨hv, hRel2⟩ := transfer_reads_simulates hVF' hCompat rest (pendL ++ [⟨ty, c, v⟩]) hRel' hWF' h
+    obtain ⟨hv, hRel2⟩ := transfer_reads_simulates hForm hVF' hCompat rest (pendL ++ [⟨ty, c, v⟩]) hRel' hWF' h
     exact ⟨hv, by simpa [EdgeSlot.captures] using hRel2⟩
 
 /-- **Register read progress (core).** A virtual register that is typed, live, initialized
 and holds a value in the `RegView` state is read (copy or move by type) to that value. -/
 theorem readValue_register_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {v : SSAValue language.operands.Ty ty}
     {val : language.operands.Val}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
-    (hWF' : rv.metaView.StateWF q')
-    (hRTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
+    (hWF' : ssa.regView.metaView.StateWF q')
+    (hRTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hRLive : (⟨base + v.id⟩ : PlaceId) ∈ q'.live)
     (hRInit : (⟨base + v.id⟩ : PlaceId) ∈ q'.initialized)
     (hRVal : AList.lookup q'.virtualValues ⟨base + v.id⟩ = some val) :
-    ∃ afterRead', rv.metaView.readValue q' (BIR.registerRead base (.value v)) =
+    ∃ afterRead', ssa.regView.metaView.readValue q' (BIR.registerRead base (.value v)) =
       some (val, afterRead') := by
   let r : PlaceId := ⟨base + v.id⟩
-  have hRVirt : rv.metaView.classAt q'.frame r = some .virtual :=
-    hRel.frameEq ▸ (hCompat.regVirtual v.id ty (hRel.frameEq ▸ hRTy)).1
+  have hRVirt : ssa.regView.metaView.classAt q'.frame r = some .virtual :=
+    hRel.frameEq ▸ (hCompat.regVirtual hForm v.id ty (hRel.frameEq ▸ hRTy)).1
   have hNoAddrR : AList.lookup q'.addressIds r = none := hWF'.current.noVirtAddr r hRVirt
   have hOwnB' : Own.OwnIdsBounded q'.ownership := hWF'.ownBounded
-  have hLoadR := virtual_loadValue_eq (memory := rv.metaView) hRVirt hRTy hRLive hRInit
+  have hLoadR := virtual_loadValue_eq (memory := ssa.regView.metaView) hRVirt hRTy hRLive hRInit
     (hWF'.current.noVirtMoved r · hRVirt)
   cases hCopy : language.operands.isCopy ty with
   | true =>
@@ -1195,7 +1195,7 @@ theorem readValue_register_progress {mem : Memory lang profile}
     · exact unaddressed_ownerAccess_shared hNoAddrR hOwnB'
     · rw [BIR.register, hLoadR, hRVal]
   | false =>
-    obtain ⟨oR, hOwnR⟩ := unaddressed_own_move_some (memory := rv.metaView) (ty := ty) hCopy
+    obtain ⟨oR, hOwnR⟩ := unaddressed_own_move_some (memory := ssa.regView.metaView) (ty := ty) hCopy
       hNoAddrR hOwnB'
     simp only [BIR.registerRead, hCopy, Bool.false_eq_true, ↓reduceIte, BIR.register]
     unfold Memory.readValue
@@ -1207,19 +1207,19 @@ theorem readValue_register_progress {mem : Memory lang profile}
 /-- **Pending register read progress.** A pending capture register is live, initialized
 and holds its value, so the `RegView` read of it (copy or move by type) succeeds. -/
 theorem readValue_pending_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {v : SSAValue language.operands.Ty ty}
     {val : language.operands.Val}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q') (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q') (hWF' : ssa.regView.metaView.StateWF q')
     (hIn : (⟨ty, v, val⟩ : Sigma fun t => SSAValue _ t × _) ∈ pending) :
-    ∃ afterRead', rv.metaView.readValue q' (BIR.registerRead base (.value v)) =
+    ∃ afterRead', ssa.regView.metaView.readValue q' (BIR.registerRead base (.value v)) =
       some (val, afterRead') := by
   obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hRel.pendingAgree _ hIn
-  exact readValue_register_progress hCompat hRel hWF' hRTy hRLive hRInit hRVal
+  exact readValue_register_progress hForm hCompat hRel hWF' hRTy hRLive hRInit hRVal
 
 /-- **Materialized pre-reads leave virtual roots alone.** Reading the materialized load
 prefix keeps every virtual root's initialization and `virtualValues` entry unchanged. -/
@@ -1285,7 +1285,7 @@ literal decodes identically, a pending materialized load register is readable
 materialized pre-reads leave its `virtualValues` entry unchanged
 (`readOperands_mat_virtual_eq`) and `virtAgree` transports it to the register or literal. -/
 theorem readArgs_head_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {site : CFGSite}
     {ty : language.operands.Ty}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
@@ -1296,28 +1296,28 @@ theorem readArgs_head_progress {mem : Memory lang profile}
     {q q' q1 : MemoryRegisters language profile}
     {v : language.operands.Val}
     (hVF : mem.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hMatLoads : ∀ op ∈ extractLoadPreOps lHead ++ extractLoadPreOps lTail,
       IsMatRead mem q.frame op)
-    (hR : R mem rv base rho0 (extractLoadPreOps lHead ++ extractLoadPreOps lTail)
+    (hR : R mem ssa.regView base rho0 (extractLoadPreOps lHead ++ extractLoadPreOps lTail)
       (pHead ++ pTail) q q')
     (hPMHead : PendingMatchesLoads lHead pHead)
     (hHead : ReadRenames site rho0 mArg lHead sArg rho1)
     (hReady : OperandReady mem q mArg)
     (hRead : mem.readValue q mArg = some (v, q1)) :
-    ∃ s1', rv.metaView.readValue q' (BIR.registerRead base sArg) = some (v, s1') := by
+    ∃ s1', ssa.regView.metaView.readValue q' (BIR.registerRead base sArg) = some (v, s1') := by
   have hMatTail : ∀ op ∈ extractLoadPreOps lTail, IsMatRead mem q.frame op :=
     fun op hop => hMatLoads op (List.mem_append_right _ hop)
   have hInv0 : MemMicroInv mem q := hWF.memMicroInv
   -- Some value is read on the `RegView` side; the simulation step then fixes it to `v`.
-  have hSome : ∃ v' s1', rv.metaView.readValue q' (BIR.registerRead base sArg) = some (v', s1') := by
+  have hSome : ∃ v' s1', ssa.regView.metaView.readValue q' (BIR.registerRead base sArg) = some (v', s1') := by
     -- A virtual root `x` read by `Memory` is readable through its `rho` image.
     have hVirt : ∀ (x : PlaceId) (sr : SSARead language.operands.Ty lang.literal ty),
         rho0 x = some ⟨ty, sr⟩ → pHead = [] → lHead = [] →
         (mArg = .copy ⟨⟨x, []⟩, .virtual⟩ ∨ mArg = .move ⟨⟨x, []⟩, .virtual⟩) →
         VirtualReadReady mem q mArg →
-        ∃ v' s1', rv.metaView.readValue q' (BIR.registerRead base sr) = some (v', s1') := by
+        ∃ v' s1', ssa.regView.metaView.readValue q' (BIR.registerRead base sr) = some (v', s1') := by
       intro x sr hRho hPNil hLNil hX hReadyX
       subst hPNil hLNil
       obtain ⟨qMid, preVals, hPre, _, hRel⟩ := hR
@@ -1346,7 +1346,7 @@ theorem readArgs_head_progress {mem : Memory lang profile}
       | value w =>
         obtain ⟨hRTy, hRLive, hRInit, hRVal⟩ := hMatch
         rw [hValEq] at hRVal
-        obtain ⟨s1', hr⟩ := readValue_register_progress (hFMid ▸ hCompat) hRel hWF' hRTy hRLive hRInit hRVal
+        obtain ⟨s1', hr⟩ := readValue_register_progress hForm (hFMid ▸ hCompat) hRel hWF' hRTy hRLive hRInit hRVal
         exact ⟨val0, s1', hr⟩
     cases hHead with
     | literal lit =>
@@ -1373,11 +1373,11 @@ theorem readArgs_head_progress {mem : Memory lang profile}
           obtain ⟨rfl, rfl, _⟩ := hPMHead
           obtain ⟨qMid, _, hPre, _, hRel⟩ := hR
           have hFMid : qMid.frame = q.frame := readOperands_frame hPre
-          obtain ⟨s1', hr⟩ := readValue_pending_progress (hFMid ▸ hCompat) hRel hWF'
+          obtain ⟨s1', hr⟩ := readValue_pending_progress hForm (hFMid ▸ hCompat) hRel hWF'
             (List.mem_cons_self (a := e) (l := pTail))
           exact ⟨_, s1', hr⟩
   obtain ⟨v', s1', hr⟩ := hSome
-  obtain ⟨q1', hRead1', -⟩ := readArgs_head_simulates hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady hr
+  obtain ⟨q1', hRead1', -⟩ := readArgs_head_simulates hForm hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady hr
   rw [hRead] at hRead1'
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj hRead1')
   exact ⟨s1', hr⟩
@@ -1387,7 +1387,7 @@ theorem readArgs_head_progress {mem : Memory lang profile}
 values (`readArgs_mixed_simulates` then relates the results). By induction on
 `ArgsRename`, one `readArgs_head_progress` step per operand. -/
 theorem readArgs_mixed_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {siteOf : Nat → CFGSite} {opIdx : Nat}
     {tys : List language.operands.Ty}
     {rho0 rhoEnd : Rho language.operands.Ty lang.literal}
@@ -1397,16 +1397,16 @@ theorem readArgs_mixed_progress {mem : Memory lang profile}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterReads : MemoryRegisters language profile}
     {values : List language.operands.Val}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
-    (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
+    (hR : R mem ssa.regView base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
     (hRen : ArgsRename siteOf opIdx rho0 mArgs loads sArgs rhoEnd)
     (hReady : MixedArgsReady mem q mArgs)
     (hRead : mem.readArgs mArgs q = some (values, afterReads)) :
-    ∃ afterReads', rv.metaView.readArgs (decodeArgs base sArgs) q' = some (values, afterReads') := by
+    ∃ afterReads', ssa.regView.metaView.readArgs (decodeArgs base sArgs) q' = some (values, afterReads') := by
   induction hRen generalizing q q' pending values afterReads with
   | nil =>
     simp only [Memory.readArgs, Option.some.injEq, Prod.mk.injEq] at hRead
@@ -1428,9 +1428,9 @@ theorem readArgs_mixed_progress {mem : Memory lang profile}
         simp only [h2, pure, Option.some.injEq, Prod.mk.injEq] at hRead
         obtain ⟨rfl, -⟩ := hRead
         obtain ⟨s1', hr⟩ :=
-          readArgs_head_progress hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady.1 h1
+          readArgs_head_progress hForm hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady.1 h1
         obtain ⟨q1', hRead1', hR1, hF1, -, -⟩ :=
-          readArgs_head_simulates hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady.1 hr
+          readArgs_head_simulates hForm hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady.1 hr
         rw [h1] at hRead1'
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1')
         obtain ⟨sEnd', ht⟩ :=
@@ -1440,31 +1440,31 @@ theorem readArgs_mixed_progress {mem : Memory lang profile}
         exact ⟨sEnd', by simp [decodeArgs, Memory.readArgs, hr, ht]⟩
 
 /-- Progress of the `transfer` capture reads: they all succeed. -/
-theorem transfer_reads_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem transfer_reads_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
-    {q : MemoryRegisters language profile} (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base) :
+    {q : MemoryRegisters language profile} (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base) :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       (pendL : Pending language.operands.Ty language.operands.Val)
       {q' : MemoryRegisters language profile},
-      StateRel mem rv base rho (pendL ++ EdgeSlot.allCaps slots) q q' →
-      rv.metaView.StateWF q' →
-      ∃ vs q'a, rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
+      StateRel mem ssa.regView base rho (pendL ++ EdgeSlot.allCaps slots) q q' →
+      ssa.regView.metaView.StateWF q' →
+      ∃ vs q'a, ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
         some (vs, q'a)
   | [], _, q', _, _ => ⟨[], q', by simp [EdgeSlot.capReads, Memory.readOperands]⟩
   | .mat ty pl c v :: rest, pendL, q', hRel, hWF' => by
     have hIn : (⟨ty, c, v⟩ : Sigma fun t => SSAValue _ t × _) ∈
         pendL ++ EdgeSlot.allCaps (.mat ty pl c v :: rest) := by
       simp [EdgeSlot.allCaps]
-    obtain ⟨s1, hr⟩ := readValue_pending_progress hCompat hRel hWF' hIn
-    obtain ⟨-, hRel1, -⟩ := readValue_pending_simulates (pendL := pendL)
+    obtain ⟨s1, hr⟩ := readValue_pending_progress hForm hCompat hRel hWF' hIn
+    obtain ⟨-, hRel1, -⟩ := readValue_pending_simulates hForm (pendL := pendL)
       (pendR := EdgeSlot.allCaps rest) hCompat (by simpa [EdgeSlot.allCaps] using hRel) hWF' hr
-    obtain ⟨vt, sEnd, ht⟩ := transfer_reads_progress hVF' hCompat rest pendL hRel1 (hWF'.readValue hVF' hr)
+    obtain ⟨vt, sEnd, ht⟩ := transfer_reads_progress hForm hVF' hCompat rest pendL hRel1 (hWF'.readValue hVF' hr)
     exact ⟨v :: vt, sEnd, by simp [EdgeSlot.capReads, Memory.readOperands, bind, Option.bind, hr, ht]⟩
   | .virt ty x c v :: rest, pendL, q', hRel, hWF' => by
-    have hRel' : StateRel mem rv base rho ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
+    have hRel' : StateRel mem ssa.regView base rho ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
       simpa [EdgeSlot.allCaps] using hRel
-    simpa [EdgeSlot.capReads] using transfer_reads_progress hVF' hCompat rest (pendL ++ [⟨ty, c, v⟩]) hRel' hWF'
+    simpa [EdgeSlot.capReads] using transfer_reads_progress hForm hVF' hCompat rest (pendL ++ [⟨ty, c, v⟩]) hRel' hWF'
 
 /-- `StateRel` ignores the `Memory` program point (block and instruction). -/
 theorem StateRel.at_point {mem : Memory lang profile} {rv : SpikeRegView lang profile}
@@ -1481,43 +1481,43 @@ block, every source argument has been read into a capture register (`R` with
 `RegView` `transfer` reads the materialized captures and writes the materialized parameters
 (without exhaustion), `Memory` performs its whole `Transfer` along the source edge, and
 `StateRel` holds afterwards with each virtual parameter renamed to its capture register. -/
-theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem edge_transfer_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q qMid q' q'a n' : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
     {blk : MemoryBlock lang} {vals : List language.operands.Val} {vs : List language.operands.Val}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hRel : StateRel mem ssa.regView base rho (EdgeSlot.allCaps slots) qMid q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
     (hOK : SlotsOK mem qMid slots)
-    (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
-    (hW' : rv.metaView.ParamOutcome
+    (hRead' : ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
+    (hW' : ssa.regView.metaView.ParamOutcome
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' false) :
     ∃ n, mem.Transfer edge q n false ∧
-      StateRel mem rv base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
+      StateRel mem ssa.regView base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
       n.frame = q.frame ∧ n.block = edge.target ∧ n.instruction = 0 := by
   have hFM := readOperands_frame hRead
-  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
-  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
+  have hCompatM : FrameCompat mem ssa qMid.frame base := hFM ▸ hCompat
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hForm hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
   subst hvs
   let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
-  have hRelA0 : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a := by
+  have hRelA0 : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qMid q'a := by
     simpa using hRelA
-  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
+  have hRelT : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qT q'a :=
     hRelA0.at_point _ _
   have hFT : qT.frame = q.frame := hFM
-  have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
+  have hCompatT : FrameCompat mem ssa qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
-    writeParams_edge_simulates (q := qT) slots hCompatT hRelT
+    writeParams_edge_simulates hForm hHdr (q := qT) slots hCompatT hRelT
       (hWF.readOperands hVF hRead).1.congr hOKT hW'
   refine ⟨n, ⟨vals, qMid, blk, hRead, hBlock, ?_, ?_⟩, hRelN, hFN.trans hFT, hBN, hIN⟩
   · rw [hParams, hArgTys, EdgeSlot.memParam_types]
@@ -1528,27 +1528,27 @@ theorem edge_transfer_simulates {mem : Memory lang profile} {rv : SpikeRegView l
 /-- **Edge-transfer progress.** If `Memory` takes the edge, the `RegView` `transfer` reads
 its capture registers and writes the materialized parameters, and `StateRel` relates the
 results with the re-pointed `rho`. -/
-theorem edge_transfer_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem edge_transfer_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q qMid q' n : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
     {blk : MemoryBlock lang} {vals : List language.operands.Val}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hRel : StateRel mem ssa.regView base rho (EdgeSlot.allCaps slots) qMid q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem qMid slots)
     (hT : mem.Transfer edge q n false) :
-    ∃ vs q'a n', rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
+    ∃ vs q'a n', ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
         some (vs, q'a) ∧
-      rv.metaView.ParamOutcome
+      ssa.regView.metaView.ParamOutcome
         ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' false ∧
-      StateRel mem rv base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
+      StateRel mem ssa.regView base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
       n.frame = q.frame ∧ n.block = edge.target ∧ n.instruction = 0 := by
   obtain ⟨vals2, qMid2, blk2, hRead2, hBlock2, _, hWP⟩ := hT
   rw [hRead] at hRead2
@@ -1557,13 +1557,13 @@ theorem edge_transfer_progress {mem : Memory lang profile} {rv : SpikeRegView la
   have h3 := Option.some.inj hBlock2
   subst vals2 qMid2 blk2
   have hFM := readOperands_frame hRead
-  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
-  obtain ⟨vs, q'a, hRead'⟩ := transfer_reads_progress hVF' hCompatM slots [] (by simpa using hRel) hWF'
-  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
+  have hCompatM : FrameCompat mem ssa qMid.frame base := hFM ▸ hCompat
+  obtain ⟨vs, q'a, hRead'⟩ := transfer_reads_progress hForm hVF' hCompatM slots [] (by simpa using hRel) hWF'
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hForm hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
   subst hvs
   let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
-  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
-    (by simpa using hRelA : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
+  have hRelT : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qT q'a :=
+    (by simpa using hRelA : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
   have hFT : qT.frame = q.frame := hFM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
@@ -1572,21 +1572,21 @@ theorem edge_transfer_progress {mem : Memory lang profile} {rv : SpikeRegView la
     rw [hParams, ← hVals, EdgeSlot.allCaps_values] at h
     exact h
   obtain ⟨n', hW', hRelN, hFN, hBN, hIN⟩ :=
-    writeParams_edge_progress (q := qT) slots (hFT ▸ hCompat) hRelT
+    writeParams_edge_progress hForm hHdr (q := qT) slots (hFT ▸ hCompat) hRelT
       (hWF.readOperands hVF hRead).1.congr hOKT hWP'
   exact ⟨_, q'a, n', hRead', hW', hRelN, hFN.trans hFT, hBN, hIN⟩
 
 /-! ## Joint exhaustion of the edge -/
 
-theorem freshLayouts_edge {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem freshLayouts_edge {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {q : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) :
+    (hCompat : FrameCompat mem ssa q.frame base) :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       (liveA liveB : List PlaceId),
       SlotsOK mem q slots →
       (∀ r, mem.classAt q.frame r = some .materialized → (r ∈ liveA ↔ r ∈ liveB)) →
       mem.freshLayoutsFrom q.frame liveA ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
-        rv.metaView.freshLayoutsFrom q.frame liveB
+        ssa.regView.metaView.freshLayoutsFrom q.frame liveB
           (((EdgeSlot.matDests slots).map fun d =>
             (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
               fun p => p.2.logical.root)
@@ -1619,15 +1619,15 @@ theorem freshLayouts_edge {mem : Memory lang profile} {rv : SpikeRegView lang pr
 /-- **Request agreement, edge.** At the synthetic transfer, the register view's request (its
 materialized destinations, after the capture reads) is the source transfer's request (the target
 block's parameters): the same fresh layouts (`freshLayouts_edge`) on the same heap. -/
-theorem edge_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem edge_request_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {qT q'a : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
-    (hCompat : FrameCompat mem rv qT.frame base) (hRel : StateRel mem rv base rho pending qT q'a)
+    (hCompat : FrameCompat mem ssa qT.frame base) (hRel : StateRel mem ssa.regView base rho pending qT q'a)
     (hOK : SlotsOK mem qT slots) :
     mem.writeRequest qT (slots.map EdgeSlot.memParam) =
-      rv.metaView.writeRequest q'a ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) := by
+      ssa.regView.metaView.writeRequest q'a ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) := by
   unfold Memory.writeRequest Memory.freshLayouts
   rw [hRel.bytesEq, hRel.frameEq,
     freshLayouts_edge hCompat slots qT.live q'a.live hOK (fun r hr => (hRel.matLiveAgree r hr).symm)]
@@ -1638,56 +1638,56 @@ exhausts at the same checkpoint. The reservations coincide because virtual param
 have no layout (`freshLayouts_edge`); validity transfers through the generic interleaved
 write simulation at the transfer ceiling. -/
 theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q qMid q' q'a n' : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
     {blk : MemoryBlock lang} {vals : List language.operands.Val} {vs : List language.operands.Val}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hRel : StateRel mem ssa.regView base rho (EdgeSlot.allCaps slots) qMid q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hArgTys : edge.arguments.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst)
     (hOK : SlotsOK mem qMid slots)
-    (hRead' : rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
-    (hW' : rv.metaView.ParamOutcome
+    (hRead' : ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' = some (vs, q'a))
+    (hW' : ssa.regView.metaView.ParamOutcome
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a n' true)
     (rh : ResidentHandles mem q) :
     mem.Transfer edge q { qMid with block := edge.target, instruction := 0 } true := by
   have hFM := readOperands_frame hRead
-  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
-  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
+  have hCompatM : FrameCompat mem ssa qMid.frame base := hFM ▸ hCompat
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hForm hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
   subst hvs
   let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
-  have hRelA0 : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a := by
+  have hRelA0 : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qMid q'a := by
     simpa using hRelA
-  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
+  have hRelT : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qT q'a :=
     hRelA0.at_point _ _
   have hFT : qT.frame = q.frame := hFM
   have hWFT : mem.StateWF qT := (hWF.readOperands hVF hRead).1.congr
-  have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
+  have hCompatT : FrameCompat mem ssa qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   obtain ⟨hWEx, ⟨-, next', hWV'⟩, hNoFit'⟩ := hW'
   -- Reservations coincide.
   have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
-      rv.metaView.freshLayouts q'a
+      ssa.regView.metaView.freshLayouts q'a
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root) := by
     exact congrArg Memory.Request.layouts (edge_request_agree slots hCompatT hRelT hOKT)
   have hFits : ∀ c, mem.ParamSpaceFits (slots.map EdgeSlot.memParam) qT c ↔
-      rv.metaView.ParamSpaceFits ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a c := by
+      ssa.regView.metaView.ParamSpaceFits ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a c := by
     intro c
     unfold Memory.ParamSpaceFits
     rw [hFresh, hRelT.bytesEq]
   have hCeil : mem.transferCeiling qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
-      rv.metaView.transferCeiling q'a
+      ssa.regView.metaView.transferCeiling q'a
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root) := by
@@ -1696,7 +1696,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
   -- the source's checkpoint comes from its own reachable invariant
   have rhT : ResidentHandles mem qT := residentHandles_of_same_layout (residentHandles_of_readOperands rh hRead)
   -- Validity at the common transfer ceiling.
-  obtain ⟨n, hWP, -⟩ := writeParams_edge_simulates (q := qT) slots hCompatT hRelT hWFT hOKT hWV'
+  obtain ⟨n, hWP, -⟩ := writeParams_edge_simulates hForm hHdr (q := qT) slots hCompatT hRelT hWFT hOKT hWV'
   have hValid : mem.ParamsValid (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT := by
     unfold Memory.ParamsValid
     rw [hCeil]
@@ -1713,25 +1713,25 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
 reads its captures and exhausts too (it rolls back to the post-read state): the reverse of
 `edge_transfer_exhaustion_simulates`. -/
 theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q qMid q' nX : MemoryRegisters language profile}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
     {blk : MemoryBlock lang} {vals : List language.operands.Val}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
-    (hRel : StateRel mem rv base rho (EdgeSlot.allCaps slots) qMid q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hRel : StateRel mem ssa.regView base rho (EdgeSlot.allCaps slots) qMid q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hBlock : mem.blockAt { q with block := edge.target } = some blk)
     (hParams : blk.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem qMid slots)
-    (hT : mem.Transfer edge q nX true) (rh' : ResidentHandles rv.metaView q') :
-    ∃ vs q'a, rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
+    (hT : mem.Transfer edge q nX true) (rh' : ResidentHandles ssa.regView.metaView q') :
+    ∃ vs q'a, ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) q' =
         some (vs, q'a) ∧
-      rv.metaView.ParamOutcome
+      ssa.regView.metaView.ParamOutcome
         ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs q'a q'a true := by
   obtain ⟨vals2, qMid2, blk2, hRead2, hBlock2, _, hPO⟩ := hT
   rw [hRead] at hRead2
@@ -1740,16 +1740,16 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
   have h3 := Option.some.inj hBlock2
   subst vals2 qMid2 blk2
   have hFM := readOperands_frame hRead
-  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
-  obtain ⟨vs, q'a, hRead'⟩ := transfer_reads_progress hVF' hCompatM slots [] (by simpa using hRel) hWF'
-  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
+  have hCompatM : FrameCompat mem ssa qMid.frame base := hFM ▸ hCompat
+  obtain ⟨vs, q'a, hRead'⟩ := transfer_reads_progress hForm hVF' hCompatM slots [] (by simpa using hRel) hWF'
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hForm hVF' hCompatM slots [] (by simpa using hRel) hWF' hRead'
   subst hvs
   let qT : MemoryRegisters language profile := { qMid with block := edge.target, instruction := 0 }
-  have hRelT : StateRel mem rv base rho (EdgeSlot.captures slots) qT q'a :=
-    (by simpa using hRelA : StateRel mem rv base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
+  have hRelT : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qT q'a :=
+    (by simpa using hRelA : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
   have hFT : qT.frame = q.frame := hFM
   have hWFT : mem.StateWF qT := (hWF.readOperands hVF hRead).1.congr
-  have hCompatT : FrameCompat mem rv qT.frame base := hCompatM
+  have hCompatT : FrameCompat mem ssa qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   have hPO' : mem.ParamOutcome (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT nX true := by
@@ -1758,30 +1758,30 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
     exact h
   obtain ⟨-, ⟨-, next, hWV⟩, hNoFit⟩ := hPO'
   have hFresh : mem.freshLayouts qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
-      rv.metaView.freshLayouts q'a
+      ssa.regView.metaView.freshLayouts q'a
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root) := by
     exact congrArg Memory.Request.layouts (edge_request_agree slots hCompatT hRelT hOKT)
   have hCeil : mem.transferCeiling qT ((slots.map EdgeSlot.memParam).map fun p => p.2.logical.root) =
-      rv.metaView.transferCeiling q'a
+      ssa.regView.metaView.transferCeiling q'a
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling
     rw [hFresh]
   have hWVC : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) qT next false
-      (rv.metaView.transferCeiling q'a
+      (ssa.regView.metaView.transferCeiling q'a
         (((EdgeSlot.matDests slots).map fun d =>
           (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
             fun p => p.2.logical.root)) := hCeil ▸ hWV
-  obtain ⟨next', hWP', -⟩ := writeParams_edge_progress (q := qT) slots hCompatT hRelT hWFT hOKT hWVC
-  have hValid' : rv.metaView.ParamsValid
+  obtain ⟨next', hWP', -⟩ := writeParams_edge_progress hForm hHdr (q := qT) slots hCompatT hRelT hWFT hOKT hWVC
+  have hValid' : ssa.regView.metaView.ParamsValid
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
       (EdgeSlot.matVals slots) q'a :=
     -- the register view's checkpoint comes from its own reachable invariant
     ⟨(residentHandles_of_readOperands rh' hRead').transferCheckpoint (transferCeiling_ge _ _ _), next', hWP'⟩
-  have hNoFit' : ¬ rv.metaView.ParamSpaceFits
+  have hNoFit' : ¬ ssa.regView.metaView.ParamSpaceFits
       ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) q'a := by
     intro h
     apply hNoFit
@@ -1796,17 +1796,17 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
 reverse direction of `readValue_materialized_simulates`): if `Memory` can read, `RegView`
 can read the same value. -/
 theorem readValue_materialized_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterRead : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q')
     {ty : language.operands.Ty} (mode : ReadMode) (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized)
     {val : language.operands.Val}
     (hRead : mem.readValue q (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead)) :
-    ∃ afterRead', rv.metaView.readValue q' (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead') := by
+    ∃ afterRead', ssa.regView.metaView.readValue q' (mode.toMemoryRead ⟨p, .materialized⟩) = some (val, afterRead') := by
   cases mode with
   | copy =>
     simp only [ReadMode.toMemoryRead, Memory.readValue] at hRead ⊢
@@ -1847,42 +1847,42 @@ synthetic `load` into its register, including on loop re-entry when the register
 initialized (registers are never ended in the SSA view; re-writing requires Copy, exactly
 as `Memory` does for an initialized destination): the target is never stuck at a load. -/
 theorem synthetic_load_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {qMid q' afterRead : MemoryRegisters language profile}
     {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
     {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
-    (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv qMid.frame base)
-    (hRel : StateRel mem rv base rho pending qMid q')
-    (hWF' : rv.metaView.StateWF q')
+    (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa qMid.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending qMid q')
+    (hWF' : ssa.regView.metaView.StateWF q')
     (hMat : mem.classAt qMid.frame src.root = some .materialized)
-    (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
+    (hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
     (hReInit : (⟨base + dst.id⟩ : PlaceId) ∈ q'.initialized → language.operands.isCopy ty = true)
     {val : language.operands.Val}
     (hRead : mem.readValue qMid (mode.toMemoryRead ⟨src, .materialized⟩) = some (val, afterRead)) :
-    ∃ q'', rv.opStep q' q''
+    ∃ q'', ssa.regView.opStep q' q''
       (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false := by
   obtain ⟨afterRead', hRead'⟩ := readValue_materialized_progress hCompat hRel mode src hMat hRead
-  have hWFA' : rv.metaView.StateWF afterRead' := hWF'.readValue hVF' hRead'
-  have hOps : rv.metaView.readOperands [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩] q' =
+  have hWFA' : ssa.regView.metaView.StateWF afterRead' := hWF'.readValue hVF' hRead'
+  have hOps : ssa.regView.metaView.readOperands [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩] q' =
       some ([val], afterRead') := by
     simp [Memory.readOperands, hRead', bind, Option.bind, pure]
   have hFA : afterRead'.frame = q'.frame := readOperands_frame hOps
   have hInitA := (readOperands_initialized_subset hOps).1
   let r : PlaceId := ⟨base + dst.id⟩
-  have hRVirtA : rv.metaView.classAt afterRead'.frame r = some .virtual := hFA ▸ hRegVirt
-  have hRTyA : rv.metaView.rootType afterRead'.frame r = some ty := hFA ▸ hRegTy
+  have hRVirtA : ssa.regView.metaView.classAt afterRead'.frame r = some .virtual := hFA ▸ hRegVirt
+  have hRTyA : ssa.regView.metaView.rootType afterRead'.frame r = some ty := hFA ▸ hRegTy
   have hPermA : r ∈ afterRead'.initialized → language.operands.isCopy ty = true ∧
-      ((AList.lookup rv.metaView.mutableLocals afterRead'.frame).getD []).contains r = true :=
+      ((AList.lookup ssa.regView.metaView.mutableLocals afterRead'.frame).getD []).contains r = true :=
     fun h => ⟨hReInit (hInitA r h), by
       rw [hFA, hRel.frameEq]
-      exact (hCompat.regVirtual dst.id ty (by rw [← hRel.frameEq]; exact hRegTy)).2.2⟩
+      exact (hCompat.regVirtual hForm dst.id ty (by rw [← hRel.frameEq]; exact hRegTy)).2.2⟩
   -- begin the register if needed
   have hBegin : ∃ started, (if afterRead'.live.contains r then started = afterRead'
-        else rv.metaView.Begins afterRead' r started) ∧
+        else ssa.regView.metaView.Begins afterRead' r started) ∧
       started.frame = afterRead'.frame ∧ started.initialized = afterRead'.initialized ∧
       started.addressIds = afterRead'.addressIds ∧ started.movedFields = afterRead'.movedFields ∧
       started.ownership = afterRead'.ownership ∧ r ∈ started.live := by
@@ -1894,7 +1894,7 @@ theorem synthetic_load_progress {mem : Memory lang profile}
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hRVirtA, rfl⟩⟩
   obtain ⟨started, hBeg, hFS, hIS, hAS, hMS, hOS, hLS⟩ := hBegin
-  have hW := mem_write_virtual_only (mem := rv.metaView) (q := started) (x := r) (val := val)
+  have hW := mem_write_virtual_only (mem := ssa.regView.metaView) (q := started) (x := r) (val := val)
     (hFS ▸ hRVirtA) (hFS ▸ hRTyA) hLS
     (by rw [hAS]; exact hWFA'.current.noVirtAddr r hRVirtA)
     (fun path h => hWFA'.current.noVirtMoved r path hRVirtA (hMS ▸ h))
@@ -1927,27 +1927,27 @@ theorem load_register_reinit_copy {mem : Memory lang profile} {rv : SpikeRegView
 
 /-- `synthetic_load_progress` with `hReInit` discharged by the renaming side conditions. -/
 theorem synthetic_load_progress_fresh {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {qMid q' afterRead : MemoryRegisters language profile}
     {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
     {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
-    (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv qMid.frame base)
-    (hRel : StateRel mem rv base rho pending qMid q')
-    (hWF' : rv.metaView.StateWF q')
+    (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa qMid.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending qMid q')
+    (hWF' : ssa.regView.metaView.StateWF q')
     (hMat : mem.classAt qMid.frame src.root = some .materialized)
-    (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
+    (hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + dst.id⟩ = some ty)
     (hFreshRho : ∀ x sr, rho x = some sr →
       match sr.2 with | .value v => v.id ≠ dst.id | .literal _ => True)
     (hFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id)
     {val : language.operands.Val}
     (hRead : mem.readValue qMid (mode.toMemoryRead ⟨src, .materialized⟩) = some (val, afterRead)) :
-    ∃ q'', rv.opStep q' q''
+    ∃ q'', ssa.regView.opStep q' q''
       (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false :=
-  synthetic_load_progress hVF' hCompat hRel hWF' hMat hRegVirt hRegTy
+  synthetic_load_progress hForm hVF' hCompat hRel hWF' hMat hRegVirt hRegTy
     (load_register_reinit_copy hRel hFreshRho hFreshPend hRegTy) hRead
 
 /-! ## Load-prefix progress: `Memory`'s interleaved reads license the hoisted loads
@@ -2330,20 +2330,20 @@ each load is a `synthetic_load_progress_fresh` step (its register fresh from `rh
 by `LoadsWellFormed`'s `seen` list, from the pending loads), followed by
 `synthetic_load_stutter_simulates` to re-establish `R`. -/
 theorem synthetic_loads_prefix_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless) :
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) :
     ∀ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
       {preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
       {pending : Pending language.operands.Ty language.operands.Val}
       {q q' : MemoryRegisters language profile} {vs : List language.operands.Val}
       {qL : MemoryRegisters language profile},
-      FrameCompat mem rv q.frame base →
-      R mem rv base rho preOps pending q q' →
-      mem.StateWF q → rv.metaView.StateWF q' →
-      LoadsWellFormed mem rv q.frame base rho loads (pending.map fun e => e.2.1.id) →
+      FrameCompat mem ssa q.frame base →
+      R mem ssa.regView base rho preOps pending q q' →
+      mem.StateWF q → ssa.regView.metaView.StateWF q' →
+      LoadsWellFormed mem ssa.regView q.frame base rho loads (pending.map fun e => e.2.1.id) →
       mem.readOperands (preOps ++ extractLoadPreOps loads) q = some (vs, qL) →
-      ∃ q'', ExecSyntheticLoads rv base loads q' q''
+      ∃ q'', ExecSyntheticLoads ssa.regView base loads q' q''
   | [], _, _, q, q', _, _, _, _, _, _, _, _ => ⟨q', .nil⟩
   | .located _ _ :: _, _, _, _, _, _, _, _, _, _, _, hLWF, _ => by cases hLWF
   | .synthetic _ (.transfer _ _) :: _, _, _, _, _, _, _, _, _, _, _, hLWF, _ => by cases hLWF
@@ -2363,11 +2363,11 @@ theorem synthetic_loads_prefix_progress {mem : Memory lang profile}
       obtain ⟨val, qMid1⟩ := p1
       have hFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id := fun e he hEq =>
         hFreshSeen (hEq ▸ List.mem_map.mpr ⟨e, he, rfl⟩)
-      obtain ⟨q1', hStep⟩ := synthetic_load_progress_fresh (site := site) hVF' (hFMid ▸ hCompat) hRel hWF'
+      obtain ⟨q1', hStep⟩ := synthetic_load_progress_fresh hForm (site := site) hVF' (hFMid ▸ hCompat) hRel hWF'
         (hFMid ▸ hMat) (hF' ▸ hRegVirt) (hF' ▸ hRegTy) hFreshRho hFreshPend h1
-      obtain ⟨val', hR1, -, -, -⟩ := synthetic_load_stutter_simulates hVF hVF' hCompat
+      obtain ⟨val', hR1, -, -, -⟩ := synthetic_load_stutter_simulates hForm hVF hVF' hCompat
         ⟨qMid, preVals, hPre, hVals, hRel⟩ hWF hWF' hMat (hF' ▸ hRegVirt) hFreshRho hFreshPend hStep
-      have hWFRest' : LoadsWellFormed mem rv q.frame base rho rest
+      have hWFRest' : LoadsWellFormed mem ssa.regView q.frame base rho rest
           ((pending ++ ([⟨ty, dst, val'⟩] : Pending language.operands.Ty language.operands.Val)).map fun e => e.2.1.id) :=
         LoadsWellFormed.mono (fun w hw => by
           rw [List.map_append, List.mem_append] at hw
@@ -2379,7 +2379,7 @@ theorem synthetic_loads_prefix_progress {mem : Memory lang profile}
           ((preOps ++ [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩]) ++ extractLoadPreOps rest) q =
             some (vs, qL) := by
         simpa [extractLoadPreOps, List.append_assoc] using hReads
-      obtain ⟨q'', hExec⟩ := synthetic_loads_prefix_progress hVF hVF' rest hCompat hR1 hWF
+      obtain ⟨q'', hExec⟩ := synthetic_loads_prefix_progress hForm hVF hVF' rest hCompat hR1 hWF
         (SpikeRegView.stateWF_load hVF' hWF' hStep) hWFRest' hReads'
       exact ⟨q'', .load hStep hExec⟩
 
@@ -2414,12 +2414,12 @@ theorem def_register_reinit_copy {mem : Memory lang profile} {rv : SpikeRegView 
 succeeds whenever `Memory` may write the virtual destination, and `StateRel` relates the
 results (via `write_virtual_simulates`). -/
 theorem write_virtual_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {ty : language.operands.Ty} {x : PlaceId} {v : SSAValue language.operands.Ty ty}
     {val : language.operands.Val}
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -2428,22 +2428,22 @@ theorem write_virtual_progress {mem : Memory lang profile}
     (hXWritePerm : x ∈ q.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hNonInt : DefNonInterfering rho x v.id) :
     ∃ stored stored',
-      rv.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' stored' false ∧
+      ssa.regView.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' stored' false ∧
       mem.Writes q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val stored ∧
-      StateRel mem rv base (updateRho rho x (some ⟨ty, .value v⟩)) [] stored stored' := by
+      StateRel mem ssa.regView base (updateRho rho x (some ⟨ty, .value v⟩)) [] stored stored' := by
   let r : PlaceId := ⟨base + v.id⟩
-  have hRegVirt : rv.metaView.classAt q'.frame r = some .virtual :=
-    hRel.frameEq ▸ (hCompat.regVirtual v.id ty (hRel.frameEq ▸ hRegTy)).1
+  have hRegVirt : ssa.regView.metaView.classAt q'.frame r = some .virtual :=
+    hRel.frameEq ▸ (hCompat.regVirtual hForm v.id ty (hRel.frameEq ▸ hRegTy)).1
   have hPerm : r ∈ q'.initialized → language.operands.isCopy ty = true ∧
-      ((AList.lookup rv.metaView.mutableLocals q'.frame).getD []).contains r = true :=
+      ((AList.lookup ssa.regView.metaView.mutableLocals q'.frame).getD []).contains r = true :=
     fun h => ⟨def_register_reinit_copy hRel hXWritePerm hNonInt hRegTy h, by
       rw [hRel.frameEq]
-      exact (hCompat.regVirtual v.id ty (by rw [← hRel.frameEq]; exact hRegTy)).2.2⟩
+      exact (hCompat.regVirtual hForm v.id ty (by rw [← hRel.frameEq]; exact hRegTy)).2.2⟩
   have hBegin : ∃ started, (if q'.live.contains r then started = q'
-        else rv.metaView.Begins q' r started) ∧
+        else ssa.regView.metaView.Begins q' r started) ∧
       started.frame = q'.frame ∧ started.initialized = q'.initialized ∧
       started.addressIds = q'.addressIds ∧ started.movedFields = q'.movedFields ∧
       started.ownership = q'.ownership ∧ r ∈ started.live := by
@@ -2454,13 +2454,13 @@ theorem write_virtual_progress {mem : Memory lang profile}
       simp only [hc, Bool.false_eq_true, ↓reduceIte]
       exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hRegVirt, rfl⟩⟩
   obtain ⟨started, hBeg, hFS, hIS, hAS, hMS, hOS, hLS⟩ := hBegin
-  have hW := mem_write_virtual_only (mem := rv.metaView) (q := started) (x := r) (val := val)
+  have hW := mem_write_virtual_only (mem := ssa.regView.metaView) (q := started) (x := r) (val := val)
     (hFS ▸ hRegVirt) (hFS ▸ hRegTy) hLS
     (by rw [hAS]; exact hWF'.current.noVirtAddr r hRegVirt)
     (fun path h => hWF'.current.noVirtMoved r path hRegVirt (hMS ▸ h))
     (by rw [hOS, ]; exact hWF'.ownBounded)
     (fun h => hFS ▸ hPerm (hIS ▸ h))
-  have hParam : rv.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' _ false :=
+  have hParam : ssa.regView.metaView.ParamOutcome [⟨ty, BIR.register base v⟩] [val] q' _ false :=
     .cons hBeg hW (.nil _)
   obtain ⟨stored, hWrites, hRelS, -, -⟩ :=
     write_virtual_simulates hCompat hRel hWF hWF' hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hParam
@@ -2477,7 +2477,7 @@ step.
 Stated at `Memory`'s choice `c`: the register view's `.op` takes the same operation answer (equal
 arguments, equal operation store) and no placement (virtual destinations). -/
 theorem op_progress_after_loads_at {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'_loaded q₁ : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
@@ -2490,11 +2490,11 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
     {checks : List OperationCheck}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
@@ -2504,22 +2504,22 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
     (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hNonInt : DefNonInterfering rho1 x v.id)
-    (hExec : ExecSyntheticLoads rv base loads q' q'_loaded)
+    (hExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
     (c : StepChoice language)
     (hMemStep : mem.InstructionStepChoice c q q₁ false false
         (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
     ∃ q'',
-      rv.metaView.InstructionStepChoice c q'_loaded q'' false true
+      ssa.regView.metaView.InstructionStepChoice c q'_loaded q'' false true
         (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
       ∃ q₁',
         mem.InstructionStepChoice c q q₁' false false
           (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
             (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
-        R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
+        R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
         q₁'.effects = q''.effects := by
   have hRel0 := R.to_checkpoint hR0
   have hMatLoads := loadsWellFormed_isMatRead hLoadsWF
@@ -2528,19 +2528,19 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
   have hPl : c.placements = [] := hWrites.1
   -- 1. the given run of the hoisted loads
   obtain ⟨pendNew, hRLoaded, hPM, _, hFLoaded⟩ :=
-    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
+    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
       hLoadsWF hExec
   simp only [List.nil_append] at hRLoaded
-  have hWFL' : rv.metaView.StateWF q'_loaded := hExec.stateWF hVF' hWF'
+  have hWFL' : ssa.regView.metaView.StateWF q'_loaded := hExec.stateWF hVF' hWF'
   -- 2. the renamed operands
   obtain ⟨afterReads', hRead'⟩ :=
-    readArgs_mixed_progress hVF hVF' hCompat hWF hWFL' hMatLoads hRLoaded hPM hArgsRen hArgsReady hReadMem
+    readArgs_mixed_progress hForm hVF hVF' hCompat hWF hWFL' hMatLoads hRLoaded hPM hArgsRen hArgsReady hReadMem
   obtain ⟨afterReads2, hReadMem2, hRelReads, hFReads, hFReads', hLiveReads⟩ :=
-    readArgs_mixed_simulates hVF hVF' hCompat hWF hWFL' hMatLoads hRLoaded hPM hArgsRen hArgsReady hRead'
+    readArgs_mixed_simulates hForm hVF hVF' hCompat hWF hWFL' hMatLoads hRLoaded hPM hArgsRen hArgsReady hRead'
   rw [hReadMem] at hReadMem2
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hReadMem2)
   -- 3. addresses and the operation
-  have hCompatReads : FrameCompat mem rv afterReads.frame base := hFReads ▸ hCompat
+  have hCompatReads : FrameCompat mem ssa afterReads.frame base := hFReads ▸ hCompat
   have hMatReads : ∀ p ∈ addrs, mem.classAt afterReads.frame p.2.root = some .materialized :=
     fun p hp => hFReads ▸ hMatAddrs p hp
   obtain ⟨hRelPrep, hFPrep, hFPrep', hLivePrep, hInitPrep⟩ :=
@@ -2548,21 +2548,21 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
   have hWFPrep := (hWF.readArgs hVF hReadMem).prepareAddresses_mat hMatReads
   have hWFPrep' := (hWFL'.readArgs hVF' hRead').prepareAddresses_mat (addrs := addrs) fun p hp => by
     rw [hRelReads.frameEq]; exact hCompatReads.matClass _ (hMatReads p hp)
-  have hCompatPrep : FrameCompat mem rv (Memory.prepareAddresses afterReads
+  have hCompatPrep : FrameCompat mem ssa (Memory.prepareAddresses afterReads
       (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)).frame base :=
     hFPrep ▸ hCompatReads
   have hResolve' :
       (addrs.map fun p => (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace _))).mapM
-        (rv.metaView.resolveAddress (Memory.prepareAddresses afterReads'
+        (ssa.regView.metaView.resolveAddress (Memory.prepareAddresses afterReads'
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) = some operands := by
     rw [mapM_resolveAddress_agree hCompatPrep hRelPrep addrs (fun p hp => hFPrep ▸ hMatReads p hp)]
     exact hResolveMem
   have hStoreEq := operationStore_eq_of_stateRel hRelPrep
-  have hOp' : language.operation rv.metaView.declarations opcode types ty values
+  have hOp' : language.operation ssa.regView.metaView.declarations opcode types ty values
       profile.memoryTarget operands
       (Memory.operationStore (Memory.prepareAddresses afterReads'
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) result effects changed := by
-    rw [hCompat.declsEq, hStoreEq]; exact hOp
+    rw [hHdr.viewDeclsEq, hStoreEq]; exact hOp
   have hAddrKeys' : List.map Prod.fst changed.addressedValues =
       List.map Prod.fst (Memory.operationStore (Memory.prepareAddresses afterReads'
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false).addressedValues := by
@@ -2576,7 +2576,7 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
   have hFApply' : (Memory.applyOperation (Memory.prepareAddresses afterReads'
       (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed).frame = q'.frame :=
     (hFPrep'.trans hFReads').trans hFLoaded
-  have hCompatApply : FrameCompat mem rv _ base := hFApply ▸ hCompat
+  have hCompatApply : FrameCompat mem ssa _ base := hFApply ▸ hCompat
   have hXWritePermApply :
       x ∈ (Memory.applyOperation (Memory.prepareAddresses afterReads
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed).initialized →
@@ -2592,34 +2592,34 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
     exact hXWritePerm _ _ hReadMem hInPrep
   -- 4. the defining register write
   obtain ⟨_, stored', hParam, -, -⟩ :=
-    write_virtual_progress (v := v) (val := result) hCompatApply hRelApply
+    write_virtual_progress hForm (v := v) (val := result) hCompatApply hRelApply
       (hWFPrep.applyOperation hOwnChanged) (hWFPrep'.applyOperation hOwnChanged)
       (hFApply ▸ hXCls) (hFApply ▸ hXTy) ((hLivePrep x).mpr ((hLiveReads x).mpr hXLive))
       hXWritePermApply (hFApply' ▸ hRegTy) hNonInt
-  have hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual :=
-    hRel0.frameEq ▸ (hCompat.regVirtual v.id ty (hRel0.frameEq ▸ hRegTy)).1
-  have hDest : rv.metaView.DestOutcomeWith (BIR.register base v) result c.placements
+  have hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual :=
+    hRel0.frameEq ▸ (hCompat.regVirtual hForm v.id ty (hRel0.frameEq ▸ hRegTy)).1
+  have hDest : ssa.regView.metaView.DestOutcomeWith (BIR.register base v) result c.placements
       (Memory.applyOperation (Memory.prepareAddresses afterReads'
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed) stored' (false || true) false := by
     obtain ⟨pls, hw0⟩ := Memory.paramOutcome_iff.mp hParam
-    have hw : rv.metaView.DestOutcomeWith (BIR.register base v) result pls
+    have hw : ssa.regView.metaView.DestOutcomeWith (BIR.register base v) result pls
       (Memory.applyOperation (Memory.prepareAddresses afterReads'
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed) stored' (false || true) false := hw0
     have h0 := Memory.DestOutcomeWith.nil_of_live_or_virtual hw (.inr (hFApply' ▸ hFLoaded ▸ hRegVirt))
     subst h0
     rw [hPl]; exact hw
-  have hOpStep : rv.metaView.InstructionStepChoice c q'_loaded {stored'.advance with effects := stored'.effects ++ effects}
+  have hOpStep : ssa.regView.metaView.InstructionStepChoice c q'_loaded {stored'.advance with effects := stored'.effects ++ effects}
       false true (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false :=
     ⟨values, afterReads', operands, result, effects, changed, stored', hAns,
       hRead', hNoTrap, hResolve', hOp', hAddrKeys', hDest, rfl⟩
   exact ⟨_, hOpStep,
-    op_with_loads_simulates_at hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs
+    op_with_loads_simulates_at hForm hHdr hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs
       hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hExec c hOpStep⟩
 
 /-- `op_progress_after_loads_at` at some choice (the unindexed step). -/
 theorem op_progress_after_loads {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'_loaded q₁ : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat} {orig : Origin}
@@ -2632,11 +2632,11 @@ theorem op_progress_after_loads {mem : Memory lang profile}
     {checks : List OperationCheck}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
@@ -2646,24 +2646,24 @@ theorem op_progress_after_loads {mem : Memory lang profile}
     (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hNonInt : DefNonInterfering rho1 x v.id)
-    (hExec : ExecSyntheticLoads rv base loads q' q'_loaded)
+    (hExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
     (hMemStep : mem.InstructionStepWith q q₁ false false
         (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
     ∃ q'',
-      rv.opStep q'_loaded q''
+      ssa.regView.opStep q'_loaded q''
         (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))) false ∧
       ∃ q₁',
         mem.InstructionStepWith q q₁' false false
           (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
             (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
-        R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
+        R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
         q₁'.effects = q''.effects := by
   obtain ⟨c, hc⟩ := Memory.instructionStepWith_iff.mp hMemStep
-  obtain ⟨q'', hOp, q₁', hM, rest⟩ := op_progress_after_loads_at hPresOwn hVF hVF' hCompat hR0 hWF hWF'
+  obtain ⟨q'', hOp, q₁', hM, rest⟩ := op_progress_after_loads_at hForm hHdr hPresOwn hVF hVF' hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt hExec c hc
   exact ⟨q'', Memory.instructionStepWith_iff.mpr ⟨c, hOp⟩, q₁', Memory.instructionStepWith_iff.mpr ⟨c, hM⟩, rest⟩
 
@@ -2677,7 +2677,7 @@ the operation relation is instantiated with `Memory`'s own result and store, and
 defining register write succeeds (`write_virtual_progress`). The resulting `RegView` run is
 related by `R` to a `Memory` `.op` step (`op_with_loads_simulates`). -/
 theorem op_with_loads_progress_at {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q₁ : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
@@ -2690,11 +2690,11 @@ theorem op_with_loads_progress_at {mem : Memory lang profile}
     {checks : List OperationCheck}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
@@ -2704,36 +2704,36 @@ theorem op_with_loads_progress_at {mem : Memory lang profile}
     (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hNonInt : DefNonInterfering rho1 x v.id)
     (c : StepChoice language)
     (hMemStep : mem.InstructionStepChoice c q q₁ false false
         (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
     ∃ q'_loaded q'',
-      ExecSyntheticLoads rv base loads q' q'_loaded ∧
-      rv.metaView.InstructionStepChoice c q'_loaded q'' false true
+      ExecSyntheticLoads ssa.regView base loads q' q'_loaded ∧
+      ssa.regView.metaView.InstructionStepChoice c q'_loaded q'' false true
         (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
       ∃ q₁',
         mem.InstructionStepChoice c q q₁' false false
           (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
             (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
-        R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
+        R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
         q₁'.effects = q''.effects := by
   obtain ⟨values, afterReads, operands, result, effects, changed, stored, -,
     hReadMem, -⟩ := id hMemStep
   obtain ⟨vsL, qL, hLoadReads⟩ :=
     readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hReadMem
-  obtain ⟨q'_loaded, hExec⟩ := synthetic_loads_prefix_progress hVF hVF' loads (preOps := []) (pending := [])
+  obtain ⟨q'_loaded, hExec⟩ := synthetic_loads_prefix_progress hForm hVF hVF' loads (preOps := []) (pending := [])
     hCompat hR0 hWF hWF' hLoadsWF (by simpa using hLoadReads)
-  obtain ⟨q'', hOp, hSim⟩ := op_progress_after_loads_at hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF
+  obtain ⟨q'', hOp, hSim⟩ := op_progress_after_loads_at hForm hHdr hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF
     hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt hExec c hMemStep
   exact ⟨q'_loaded, q'', hExec, hOp, hSim⟩
 
 /-- `op_with_loads_progress_at` at some choice (the unindexed step). -/
 theorem op_with_loads_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q₁ : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat} {orig : Origin}
@@ -2746,11 +2746,11 @@ theorem op_with_loads_progress {mem : Memory lang profile}
     {checks : List OperationCheck}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
@@ -2760,24 +2760,24 @@ theorem op_with_loads_progress {mem : Memory lang profile}
     (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
-    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hNonInt : DefNonInterfering rho1 x v.id)
     (hMemStep : mem.InstructionStepWith q q₁ false false
         (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
     ∃ q'_loaded q'',
-      ExecSyntheticLoads rv base loads q' q'_loaded ∧
-      rv.opStep q'_loaded q''
+      ExecSyntheticLoads ssa.regView base loads q' q'_loaded ∧
+      ssa.regView.opStep q'_loaded q''
         (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))) false ∧
       ∃ q₁',
         mem.InstructionStepWith q q₁' false false
           (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
             (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
-        R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
+        R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
         q₁'.effects = q''.effects := by
   obtain ⟨c, hc⟩ := Memory.instructionStepWith_iff.mp hMemStep
-  obtain ⟨q'_loaded, q'', hExec, hOp, q₁', hM, rest⟩ := op_with_loads_progress_at hPresOwn hVF hVF' hCompat
+  obtain ⟨q'_loaded, q'', hExec, hOp, q₁', hM, rest⟩ := op_with_loads_progress_at hForm hHdr hPresOwn hVF hVF' hCompat
     hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt c hc
   exact ⟨q'_loaded, q'', hExec, Memory.instructionStepWith_iff.mpr ⟨c, hOp⟩, q₁',
     Memory.instructionStepWith_iff.mpr ⟨c, hM⟩, rest⟩
@@ -2839,30 +2839,30 @@ pairwise distinct registers (the capture jump's split-block parameters, or the r
 jump's target parameters) leaves `Memory` unchanged and appends the registers to
 `pending`, one `StateRel.write_pending_register` per parameter. -/
 theorem writeParams_pending_registers {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) :
+    (hCompat : FrameCompat mem ssa q.frame base) :
     ∀ (caps : Pending language.operands.Ty language.operands.Val)
       {pend : Pending language.operands.Ty language.operands.Val}
       {q0 n : MemoryRegisters language profile},
-      StateRel mem rv base rho pend q q0 →
-      rv.metaView.StateWF q0 →
-      (∀ e ∈ caps, rv.metaView.classAt q.frame ⟨base + e.2.1.id⟩ = some .virtual) →
+      StateRel mem ssa.regView base rho pend q q0 →
+      ssa.regView.metaView.StateWF q0 →
+      (∀ e ∈ caps, ssa.regView.metaView.classAt q.frame ⟨base + e.2.1.id⟩ = some .virtual) →
       (∀ e ∈ caps, ∀ x sr, rho x = some sr →
         match sr.2 with | .value v => v.id ≠ e.2.1.id | .literal _ => True) →
       (∀ e ∈ caps, ∀ e' ∈ pend, e'.2.1.id ≠ e.2.1.id) →
       (caps.map fun e => e.2.1.id).Nodup →
-      rv.metaView.WriteParams (caps.map fun e => ⟨e.1, BIR.register base e.2.1⟩)
+      ssa.regView.metaView.WriteParams (caps.map fun e => ⟨e.1, BIR.register base e.2.1⟩)
         (caps.map fun e => e.2.2) q0 n false →
-      StateRel mem rv base rho (pend ++ caps) q n
+      StateRel mem ssa.regView base rho (pend ++ caps) q n
   | [], pend, q0, n, hRel, _, _, _, _, _, hWP => by
     cases hWP
     simpa using hRel
   | ⟨ty, c, v⟩ :: rest, pend, q0, n, hRel, hWF', hVirt, hFreshRho, hFreshPend, hNodup, hWP => by
     cases hWP with
     | cons hBeg hW hRest =>
-      have hSingle : rv.metaView.ParamOutcome [⟨ty, BIR.register base c⟩] [v] q0 _ false :=
+      have hSingle : ssa.regView.metaView.ParamOutcome [⟨ty, BIR.register base c⟩] [v] q0 _ false :=
         .cons hBeg hW (.nil _)
       have hRel1 := StateRel.write_pending_register (dst := c) hCompat hRel hWF'
         (hRel.frameEq ▸ hVirt _ List.mem_cons_self) (hFreshRho _ List.mem_cons_self)
@@ -2957,7 +2957,7 @@ takes the capture jump to `C`, whose parameters are the capture registers `capRe
 does not step, and `R` holds with `preOps` the `Memory` reads of the source edge arguments
 and `pending` the captures (in source order). -/
 theorem capture_split_simulates {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' qS' qL' qC' : MemoryRegisters language profile}
     {siteOf : Nat → CFGSite} {S C : BlockId}
@@ -2967,51 +2967,51 @@ theorem capture_split_simulates {mem : Memory lang profile}
     {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
     {blkC : MemoryBlock lang}
     (capRegs : List (Sigma (SSAValue language.operands.Ty)))
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
-    (hCapVirt : ∀ c ∈ capRegs, rv.metaView.classAt q.frame ⟨base + c.2.id⟩ = some .virtual)
+    (hCapVirt : ∀ c ∈ capRegs, ssa.regView.metaView.classAt q.frame ⟨base + c.2.id⟩ = some .virtual)
     (hCapFresh : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
       match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True)
     (hCapNodup : (capRegs.map fun c => c.2.id).Nodup)
-    (hEnter : rv.metaView.Transfer ⟨S, []⟩ q' qS' false)
-    (hLoads : ExecSyntheticLoads rv base loads qS' qL')
-    (hCap : rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false)
+    (hEnter : ssa.regView.metaView.Transfer ⟨S, []⟩ q' qS' false)
+    (hLoads : ExecSyntheticLoads ssa.regView base loads qS' qL')
+    (hCap : ssa.regView.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false)
     (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := C } = some blkC)
+      ssa.regView.metaView.blockAt { s with block := C } = some blkC)
     (hParamsC : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩) :
     ∃ caps : Pending language.operands.Ty language.operands.Val,
       caps.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty))) = capRegs ∧
-      R mem rv base rho1 mArgs.memoryReads caps q qC' := by
+      R mem ssa.regView base rho1 mArgs.memoryReads caps q qC' := by
   have hRel0 := R.to_checkpoint hR0
   -- enter `S`
-  have hRS : R mem rv base rho0 [] [] q qS' := by
+  have hRS : R mem ssa.regView base rho0 [] [] q qS' := by
     rw [transfer_nil_eq hEnter]
     exact R.of_checkpoint (hRel0.with_pc q.block q.instruction S 0)
-  have hWFS' : rv.metaView.StateWF qS' := by rw [transfer_nil_eq hEnter]; exact hWF'.congr
+  have hWFS' : ssa.regView.metaView.StateWF qS' := by rw [transfer_nil_eq hEnter]; exact hWF'.congr
   -- the loads
   obtain ⟨pendNew, hRL, hPM, _, hFL⟩ :=
-    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hRS hWF hWFS'
+    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hVF hVF' hCompat hRS hWF hWFS'
       hLoadsWF hLoads
   simp only [List.nil_append] at hRL
-  have hWFL' : rv.metaView.StateWF qL' := hLoads.stateWF hVF' hWFS'
+  have hWFL' : ssa.regView.metaView.StateWF qL' := hLoads.stateWF hVF' hWFS'
   -- the capture reads
   obtain ⟨vals, afterRead', blk, hRead', hBlk, _, hParam⟩ := hCap
   rw [hBlockC qL' (by rw [hFL, transfer_nil_eq hEnter]; exact hRel0.frameEq)] at hBlk
   cases Option.some.inj hBlk
   rw [← readArgs_eq_readOperands] at hRead'
   obtain ⟨afterReads, hReadMem, hRelReads, hFReads, hFReads', _⟩ :=
-    readArgs_mixed_simulates hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
+    readArgs_mixed_simulates hForm hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
       hArgsReady hRead'
   -- the capture writes
   rw [hParamsC] at hParam
   have hLen : capRegs.length = vals.length := by
     simpa using WriteParams.length_eq hParam
-  have hWP : rv.metaView.WriteParams
+  have hWP : ssa.regView.metaView.WriteParams
       ((capsOf capRegs vals).map fun e => ⟨e.1, BIR.register base e.2.1⟩)
       ((capsOf capRegs vals).map fun e => e.2.2)
       { afterRead' with block := C, instruction := 0 } qC' false := by
@@ -3019,7 +3019,7 @@ theorem capture_split_simulates {mem : Memory lang profile}
   have hRegs := capsOf_regs capRegs vals hLen
   have hMemC : ∀ e ∈ capsOf capRegs vals, (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty)) ∈ capRegs :=
     fun e he => hRegs ▸ List.mem_map_of_mem he
-  have hCompatR : FrameCompat mem rv afterReads.frame base := hFReads ▸ hCompat
+  have hCompatR : FrameCompat mem ssa afterReads.frame base := hFReads ▸ hCompat
   have hRelW := writeParams_pending_registers hCompatR (capsOf capRegs vals)
     (hRelReads.with_pc afterReads.block afterReads.instruction C 0)
     (hWFL'.readArgs hVF' hRead').congr
@@ -3063,35 +3063,35 @@ theorem Args.memoryReads_types {Ty : Type} {Lit : Ty → Type} :
 `rho` and from `pending`, and pairwise distinct can all be written (each begun if not live):
 a fresh register that is still initialized is never linear (`load_register_reinit_copy`). -/
 theorem writeParams_registers_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) :
+    (hCompat : FrameCompat mem ssa q.frame base) :
     ∀ (regs : List (Sigma (SSAValue language.operands.Ty))) (vals : List language.operands.Val)
       {pend : Pending language.operands.Ty language.operands.Val}
       {q0 : MemoryRegisters language profile},
-      StateRel mem rv base rho pend q q0 →
-      rv.metaView.StateWF q0 →
+      StateRel mem ssa.regView base rho pend q q0 →
+      ssa.regView.metaView.StateWF q0 →
       regs.length = vals.length →
-      (∀ c ∈ regs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1) →
+      (∀ c ∈ regs, ssa.regView.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1) →
       (∀ c ∈ regs, ∀ x sr, rho x = some sr →
         match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True) →
       (∀ c ∈ regs, ∀ e ∈ pend, e.2.1.id ≠ c.2.id) →
       (regs.map fun c => c.2.id).Nodup →
-      ∃ n, rv.metaView.WriteParams (regs.map fun c => ⟨c.1, BIR.register base c.2⟩) vals q0 n false
+      ∃ n, ssa.regView.metaView.WriteParams (regs.map fun c => ⟨c.1, BIR.register base c.2⟩) vals q0 n false
   | [], [], _, q0, _, _, _, _, _, _, _ => ⟨q0, .nil q0⟩
   | ⟨ty, c⟩ :: rs, v :: vs, pend, q0, hRel, hWF', hLen, hTy, hFreshRho, hFreshPend, hNodup => by
     let r : PlaceId := ⟨base + c.id⟩
-    have hRTy : rv.metaView.rootType q0.frame r = some ty := hRel.frameEq ▸ hTy _ List.mem_cons_self
-    have hRegVirt : rv.metaView.classAt q0.frame r = some .virtual :=
-      hRel.frameEq ▸ (hCompat.regVirtual c.id ty (hTy _ List.mem_cons_self)).1
+    have hRTy : ssa.regView.metaView.rootType q0.frame r = some ty := hRel.frameEq ▸ hTy _ List.mem_cons_self
+    have hRegVirt : ssa.regView.metaView.classAt q0.frame r = some .virtual :=
+      hRel.frameEq ▸ (hCompat.regVirtual hForm c.id ty (hTy _ List.mem_cons_self)).1
     have hPerm : r ∈ q0.initialized → language.operands.isCopy ty = true ∧
-        ((AList.lookup rv.metaView.mutableLocals q0.frame).getD []).contains r = true :=
+        ((AList.lookup ssa.regView.metaView.mutableLocals q0.frame).getD []).contains r = true :=
       fun h => ⟨load_register_reinit_copy hRel (hFreshRho _ List.mem_cons_self)
           (hFreshPend _ List.mem_cons_self) hRTy h, by
-        rw [hRel.frameEq]; exact (hCompat.regVirtual c.id ty (hTy _ List.mem_cons_self)).2.2⟩
+        rw [hRel.frameEq]; exact (hCompat.regVirtual hForm c.id ty (hTy _ List.mem_cons_self)).2.2⟩
     have hBegin : ∃ started, (if q0.live.contains r then started = q0
-          else rv.metaView.Begins q0 r started) ∧
+          else ssa.regView.metaView.Begins q0 r started) ∧
         started.frame = q0.frame ∧ started.initialized = q0.initialized ∧
         started.addressIds = q0.addressIds ∧ started.movedFields = q0.movedFields ∧
         started.ownership = q0.ownership ∧ r ∈ started.live := by
@@ -3102,18 +3102,18 @@ theorem writeParams_registers_progress {mem : Memory lang profile}
         simp only [hc, Bool.false_eq_true, ↓reduceIte]
         exact ⟨fun h => hc (List.contains_iff_mem.mpr h), Or.inl ⟨hRegVirt, rfl⟩⟩
     obtain ⟨started, hBeg, hFS, hIS, hAS, hMS, hOS, hLS⟩ := hBegin
-    have hW := mem_write_virtual_only (mem := rv.metaView) (q := started) (x := r) (val := v)
+    have hW := mem_write_virtual_only (mem := ssa.regView.metaView) (q := started) (x := r) (val := v)
       (hFS ▸ hRegVirt) (hFS ▸ hRTy) hLS
       (by rw [hAS]; exact hWF'.current.noVirtAddr r hRegVirt)
       (fun path h => hWF'.current.noVirtMoved r path hRegVirt (hMS ▸ h))
       (by rw [hOS]; exact hWF'.ownBounded)
       (fun h => hFS ▸ hPerm (hIS ▸ h))
-    have hSingle : rv.metaView.ParamOutcome [⟨ty, BIR.register base c⟩] [v] q0 _ false :=
+    have hSingle : ssa.regView.metaView.ParamOutcome [⟨ty, BIR.register base c⟩] [v] q0 _ false :=
       .cons hBeg hW (.nil _)
     have hRel1 := StateRel.write_pending_register (dst := c) hCompat hRel hWF' hRegVirt
       (hFreshRho _ List.mem_cons_self) (hFreshPend _ List.mem_cons_self) hSingle
     simp only [List.map_cons, List.nodup_cons] at hNodup
-    obtain ⟨n, hRest⟩ := writeParams_registers_progress hCompat rs vs hRel1 ((hWF'.start hBeg).writes hW)
+    obtain ⟨n, hRest⟩ := writeParams_registers_progress hForm hCompat rs vs hRel1 ((hWF'.start hBeg).writes hW)
       (by simpa using hLen)
       (fun c' hc' => hTy c' (List.mem_cons_of_mem _ hc'))
       (fun c' hc' => hFreshRho c' (List.mem_cons_of_mem _ hc'))
@@ -3129,7 +3129,7 @@ theorem writeParams_registers_progress {mem : Memory lang profile}
 enters the split block, runs its loads, and takes the capture jump (given the split and
 capture blocks with their parameters and register types). -/
 theorem capture_split_progress {mem : Memory lang profile}
-    {rv : SpikeRegView lang profile} {base : Nat}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' qM : MemoryRegisters language profile}
     {siteOf : Nat → CFGSite} {S C : BlockId}
@@ -3140,69 +3140,69 @@ theorem capture_split_progress {mem : Memory lang profile}
     {vals : List language.operands.Val}
     {blkS blkC : MemoryBlock lang}
     (capRegs : List (Sigma (SSAValue language.operands.Ty)))
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
-    (hCapTy : ∀ c ∈ capRegs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1)
+    (hCapTy : ∀ c ∈ capRegs, ssa.regView.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1)
     (hCapFresh : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
       match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True)
     (hCapNodup : (capRegs.map fun c => c.2.id).Nodup)
     (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := S } = some blkS)
+      ssa.regView.metaView.blockAt { s with block := S } = some blkS)
     (hParamsS : blkS.params = [])
     (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := C } = some blkC)
+      ssa.regView.metaView.blockAt { s with block := C } = some blkC)
     (hParamsC : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩)
     (hTysC : tys = capRegs.map Sigma.fst)
     (hMemRead : mem.readArgs mArgs q = some (vals, qM)) :
     ∃ qS' qL' qC',
-      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
-      ExecSyntheticLoads rv base loads qS' qL' ∧
-      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false := by
+      ssa.regView.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads ssa.regView base loads qS' qL' ∧
+      ssa.regView.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false := by
   have hRel0 := R.to_checkpoint hR0
   have hF' : q'.frame = q.frame := hRel0.frameEq
   -- enter `S`
-  have hEnter : rv.metaView.Transfer ⟨S, []⟩ q' { q' with block := S, instruction := 0 } false := by
+  have hEnter : ssa.regView.metaView.Transfer ⟨S, []⟩ q' { q' with block := S, instruction := 0 } false := by
     refine ⟨[], q', blkS, rfl, hBlockS q' hF', by simp [hParamsS], ?_⟩
-    show rv.metaView.WriteParams blkS.params [] _ _ false
+    show ssa.regView.metaView.WriteParams blkS.params [] _ _ false
     rw [hParamsS]; exact .nil _
-  have hRS : R mem rv base rho0 [] [] q { q' with block := S, instruction := 0 } :=
+  have hRS : R mem ssa.regView base rho0 [] [] q { q' with block := S, instruction := 0 } :=
     R.of_checkpoint (hRel0.with_pc q.block q.instruction S 0)
-  have hWFS' : rv.metaView.StateWF { q' with block := S, instruction := 0 } := hWF'.congr
+  have hWFS' : ssa.regView.metaView.StateWF { q' with block := S, instruction := 0 } := hWF'.congr
   -- the loads
   obtain ⟨vsL, qLm, hLoadReads⟩ :=
     readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hMemRead
-  obtain ⟨qL', hExec⟩ := synthetic_loads_prefix_progress hVF hVF' loads (preOps := []) (pending := [])
+  obtain ⟨qL', hExec⟩ := synthetic_loads_prefix_progress hForm hVF hVF' loads (preOps := []) (pending := [])
     hCompat hRS hWF hWFS' hLoadsWF (by simpa using hLoadReads)
   obtain ⟨pendNew, hRL, hPM, _, hFL⟩ :=
-    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hRS hWF hWFS'
+    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hVF hVF' hCompat hRS hWF hWFS'
       hLoadsWF hExec
   simp only [List.nil_append] at hRL
-  have hWFL' : rv.metaView.StateWF qL' := hExec.stateWF hVF' hWFS'
+  have hWFL' : ssa.regView.metaView.StateWF qL' := hExec.stateWF hVF' hWFS'
   -- the capture reads
   obtain ⟨afterRead', hRead'⟩ :=
-    readArgs_mixed_progress (values := vals) hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
+    readArgs_mixed_progress hForm (values := vals) hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
       hArgsReady hMemRead
   obtain ⟨afterReads, -, hRelReads, hFReads, hFReads', _⟩ :=
-    readArgs_mixed_simulates hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
+    readArgs_mixed_simulates hForm hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
       hArgsReady hRead'
   have hFA' : afterRead'.frame = q.frame := hFReads'.trans (hFL.trans hF')
   -- the capture writes
   have hLen : capRegs.length = vals.length := by
     have h := readArgs_length _ hRead'
     rw [hTysC, List.length_map] at h; exact h
-  obtain ⟨n, hWP⟩ := writeParams_registers_progress (hFReads ▸ hCompat) capRegs vals
+  obtain ⟨n, hWP⟩ := writeParams_registers_progress hForm (hFReads ▸ hCompat) capRegs vals
     (hRelReads.with_pc afterReads.block afterReads.instruction C 0)
     (hWFL'.readArgs hVF' hRead').congr hLen
     (fun c hc => hFReads ▸ hCapTy c hc) hCapFresh (fun _ _ _ h => nomatch h) hCapNodup
   refine ⟨_, qL', n, hEnter, hExec, vals, afterRead', blkC, ?_, hBlockC qL' (hFL.trans hF'), ?_, ?_⟩
   · rw [← readArgs_eq_readOperands]; exact hRead'
   · rw [Args.memoryReads_types, hParamsC, hTysC]; simp
-  · show rv.metaView.WriteParams blkC.params vals _ n false
+  · show ssa.regView.metaView.WriteParams blkC.params vals _ n false
     rw [hParamsC]; exact hWP
 
 /-! ## Edge step 3: the register jump `C → T`
@@ -3656,23 +3656,23 @@ otherwise, which erases the root), and returns the root's value.
 A literal source (gap 4) has a `Copy` type (`hLitCopy`: literals exist only for `Copy` types),
 so its `Memory` side is a `.copy`, which does not change the state; the `RegView` reads the
 literal itself. `virtAgree`'s literal clause makes the two values equal. -/
-theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem ghost_jump_reads {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} (site : CFGSite) (hVF : mem.VirtualRootsFieldless)
-    (hVF' : rv.metaView.VirtualRootsFieldless) :
+    (hVF' : ssa.regView.metaView.VirtualRootsFieldless) :
     ∀ (js : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {pend : Pending language.operands.Ty language.operands.Val}
       {g q' qr' : MemoryRegisters language profile} {vals : List language.operands.Val},
-      FrameCompat mem rv g.frame base →
-      StateRel mem rv base rho pend g q' →
-      mem.StateWF g → rv.metaView.StateWF q' →
+      FrameCompat mem ssa g.frame base →
+      StateRel mem ssa.regView base rho pend g q' →
+      mem.StateWF g → ssa.regView.metaView.StateWF q' →
       (∀ j ∈ js, rho j.x = some ⟨j.ty, j.c⟩) →
       (∀ j ∈ js, ∀ lit, j.c = .literal lit → language.operands.isCopy j.ty = true) →
       (∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
         j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v) →
       (jumpXs js).Nodup →
-      rv.metaView.readOperands (captureReads (lang := lang) base js) q' = some (vals, qr') →
-      vals = jumpVals js ∧ StateRel mem rv base (ghostRho rho js) pend (ghostState g js) qr'
+      ssa.regView.metaView.readOperands (captureReads (lang := lang) base js) q' = some (vals, qr') →
+      vals = jumpVals js ∧ StateRel mem ssa.regView base (ghostRho rho js) pend (ghostState g js) qr'
   | [], rho, pend, g, q', qr', vals, _, hRel, _, _, _, _, _, _, h => by
     simp only [captureReads, List.map_nil, Memory.readOperands, Option.some.injEq,
       Prod.mk.injEq] at h
@@ -3681,12 +3681,12 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
   | j :: rest, rho, pend, g, q', qr', vals, hC, hRel, hWF, hWF', hRho, hLit, hX, hNd, h => by
     simp only [jumpXs, List.nodup_cons] at hNd
     simp only [captureReads, List.map_cons, Memory.readOperands, bind, Option.bind] at h
-    cases hr : rv.metaView.readValue q' (BIR.registerRead (lang := lang) base j.c) with
+    cases hr : ssa.regView.metaView.readValue q' (BIR.registerRead (lang := lang) base j.c) with
     | none => simp [hr] at h
     | some pr =>
       obtain ⟨val, s1⟩ := pr
       simp only [hr] at h
-      cases ht : rv.metaView.readOperands (captureReads (lang := lang) base rest) s1 with
+      cases ht : ssa.regView.metaView.readOperands (captureReads (lang := lang) base rest) s1 with
       | none => simp only [captureReads] at ht; simp [ht] at h
       | some pr2 =>
         obtain ⟨vt, sEnd⟩ := pr2
@@ -3695,22 +3695,22 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
         obtain ⟨rfl, rfl⟩ := h
         obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
         have hInv : MemMicroInv mem g := hWF.memMicroInv
-        have hWF1' : rv.metaView.StateWF s1 := hWF'.readValue hVF' hr
+        have hWF1' : ssa.regView.metaView.StateWF s1 := hWF'.readValue hVF' hr
         have hXRest : ∀ j' ∈ rest, j'.x ≠ j.x := fun j' hj' hEq =>
           hNd.1 (by rw [← hEq]; exact mem_jumpXs hj')
-        have ht' : rv.metaView.readOperands (captureReads (lang := lang) base rest) s1 =
+        have ht' : ssa.regView.metaView.readOperands (captureReads (lang := lang) base rest) s1 =
             some (vt, sEnd) := ht
         by_cases hc : language.operands.isCopy j.ty = true
         · have hRen : ReadRenames (language := language) (lang := lang) site rho
               (.copy ⟨⟨j.x, []⟩, .virtual⟩) [] j.c rho :=
             .virtualCopy j.x j.c (hRho j List.mem_cons_self)
           obtain ⟨afterRead, hMemRead, hRel1, -⟩ :=
-            readValue_virtual_simulates hC hRel hWF hWF' hRen ⟨hCls, hTy, hLive, hInit, hc⟩ hr
+            readValue_virtual_simulates hForm hC hRel hWF hWF' hRen ⟨hCls, hTy, hLive, hInit, hc⟩ hr
           obtain ⟨-, -, hLoad, hEq⟩ := (Memory.copyRead_iff ..).mp hMemRead
           subst hEq
           rw [virtual_loadValue_eq hCls hTy hLive hInit (hInv.noVirtMoved j.x · hCls), hVal] at hLoad
           cases Option.some.inj hLoad
-          obtain ⟨hvt, hRel2⟩ := ghost_jump_reads site hVF hVF' rest hC hRel1 hWF hWF1'
+          obtain ⟨hvt, hRel2⟩ := ghost_jump_reads hForm site hVF hVF' rest hC hRel1 hWF hWF1'
             (fun j' hj' => hRho j' (List.mem_cons_of_mem _ hj'))
             (fun j' hj' => hLit j' (List.mem_cons_of_mem _ hj'))
             (fun j' hj' => hX j' (List.mem_cons_of_mem _ hj')) hNd.2 ht'
@@ -3731,10 +3731,10 @@ theorem ghost_jump_reads {mem : Memory lang profile} {rv : SpikeRegView lang pro
           have hReady : VirtualReadReady mem g (ty := j.ty) (.move ⟨⟨j.x, []⟩, .virtual⟩) :=
             ⟨hCls, hTy, hLive, hInit, hc'⟩
           obtain ⟨afterRead, hMemRead, hRel1, -⟩ :=
-            readValue_virtual_simulates hC hRel hWF hWF' hRen hReady hr
+            readValue_virtual_simulates hForm hC hRel hWF hWF' hRen hReady hr
           rw [virtual_move_read_eq hInv hReady hVal] at hMemRead
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hMemRead)
-          obtain ⟨hvt, hRel2⟩ := ghost_jump_reads site hVF hVF' rest (g := eraseVirtual g j.x) hC hRel1
+          obtain ⟨hvt, hRel2⟩ := ghost_jump_reads hForm site hVF hVF' rest (g := eraseVirtual g j.x) hC hRel1
             (hWF.eraseVirtual j.x) hWF1'
             (fun j' hj' => by
               rw [show updateRho rho j.x none j'.x = rho j'.x by simp [updateRho, hXRest j' hj']]
@@ -3789,22 +3789,22 @@ theorem ghostState_toCapture : ∀ (js : List (JumpSlot language.operands.Ty lan
     simp only [List.map_cons, ghostState]; exact ghostState_toCapture rest _
 
 /-- **The ghost reads of a register jump**: `ghost_jump_reads` for register sources. -/
-theorem ghost_register_reads {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem ghost_register_reads {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} (site : CFGSite) (hVF : mem.VirtualRootsFieldless)
-    (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
     {rho : Rho language.operands.Ty lang.literal}
     {pend : Pending language.operands.Ty language.operands.Val}
     {g q' qr' : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hC : FrameCompat mem rv g.frame base)
-    (hRel : StateRel mem rv base rho pend g q') (hWF : mem.StateWF g) (hWF' : rv.metaView.StateWF q')
+    (hC : FrameCompat mem ssa g.frame base)
+    (hRel : StateRel mem ssa.regView base rho pend g q') (hWF : mem.StateWF g) (hWF' : ssa.regView.metaView.StateWF q')
     (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
     (hX : ∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
       j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v)
     (hNd : (jumpXs js).Nodup)
-    (h : rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (vals, qr')) :
-    vals = jumpVals js ∧ StateRel mem rv base (ghostRho rho js) pend (ghostState g js) qr' := by
-  have := ghost_jump_reads site hVF hVF' (js.map (JumpSlot.toCapture (lang := lang))) hC hRel hWF hWF'
+    (h : ssa.regView.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (vals, qr')) :
+    vals = jumpVals js ∧ StateRel mem ssa.regView base (ghostRho rho js) pend (ghostState g js) qr' := by
+  have := ghost_jump_reads hForm site hVF hVF' (js.map (JumpSlot.toCapture (lang := lang))) hC hRel hWF hWF'
     (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hRho j0 hj0)
     (fun j hj lit hl => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; cases hl)
     (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hX j0 hj0)
@@ -3976,38 +3976,38 @@ Side conditions (the corrected step-3 condition): the parameter registers are ty
 registers, pairwise distinct, distinct from the capture registers, and every initialized
 virtual root that `rho` maps to a parameter register is the parameter re-pointed to it.
 Stale entries at other roots are dropped first, so they need no condition. -/
-theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem register_jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {n n' n'' : MemoryRegisters language profile} {T : BlockId} {blkT : MemoryBlock lang}
     (site : CFGSite)
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv n.frame base)
-    (hRel : StateRel mem rv base rho [] n n')
-    (hWF : mem.StateWF n) (hWF' : rv.metaView.StateWF n')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa n.frame base)
+    (hRel : StateRel mem ssa.regView base rho [] n n')
+    (hWF : mem.StateWF n) (hWF' : ssa.regView.metaView.StateWF n')
     (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
     (hX : ∀ j ∈ js, mem.classAt n.frame j.x = some .virtual ∧ mem.rootType n.frame j.x = some j.ty ∧
       j.x ∈ n.live ∧ j.x ∈ n.initialized)
     (hXNodup : (jumpXs js).Nodup)
     (hVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v)
-    (hPVirt : ∀ j ∈ js, rv.metaView.classAt n.frame ⟨base + j.p.id⟩ = some .virtual)
+    (hPVirt : ∀ j ∈ js, ssa.regView.metaView.classAt n.frame ⟨base + j.p.id⟩ = some .virtual)
     (hPNodup : (js.map fun j => j.p.id).Nodup)
     (hPC : ∀ j ∈ js, ∀ j' ∈ js, j'.c.id ≠ j.p.id)
     (hPFresh : ∀ j ∈ js, ∀ z ∈ n.initialized, mem.classAt n.frame z = some .virtual →
       ∀ tz (r : SSAValue language.operands.Ty tz), rho z = some ⟨tz, .value r⟩ → r.id = j.p.id →
         z ∈ jumpXs js)
-    (hJump : rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ n' n'' false)
-    (hBlockT : rv.metaView.blockAt { n' with block := T } = some blkT)
+    (hJump : ssa.regView.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ n' n'' false)
+    (hBlockT : ssa.regView.metaView.blockAt { n' with block := T } = some blkT)
     (hParamsT : blkT.params = jumpParams base js) :
     ∃ rho' : Rho language.operands.Ty lang.literal,
-      StateRel mem rv base rho' [] n n'' ∧
+      StateRel mem ssa.regView base rho' [] n n'' ∧
       (∀ j ∈ js, rho' j.x = some ⟨j.ty, .value j.p⟩) ∧
       (∀ z, mem.classAt n.frame z = some .virtual → z ∈ n.initialized → z ∉ jumpXs js →
         rho' z = rho z) := by
   obtain ⟨vals, afterRead', blk, hRead', hBlk, -, hParam⟩ := hJump
   have hF' : afterRead'.frame = n'.frame := readOperands_frame hRead'
   -- the ghost reads
-  obtain ⟨rfl, hRelG⟩ := ghost_register_reads site hVF hVF' js hCompat hRel hWF hWF' hRho
+  obtain ⟨rfl, hRelG⟩ := ghost_register_reads hForm site hVF hVF' js hCompat hRel hWF hWF' hRho
     (fun j hj => ⟨(hX j hj).1, (hX j hj).2.1, (hX j hj).2.2.1, (hX j hj).2.2.2, hVals j hj⟩)
     hXNodup hRead'
   let g := ghostState n js
@@ -4018,12 +4018,12 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
   have hRelL := (hRelG.restrict_live).reg_at_point T 0
   rw [hBlockT] at hBlk
   cases Option.some.inj hBlk
-  have hWP : rv.metaView.WriteParams
+  have hWP : ssa.regView.metaView.WriteParams
       ((jumpPend js).map fun e => ⟨e.1, BIR.register base e.2.1⟩)
       ((jumpPend js).map fun e => e.2.2)
       { afterRead' with block := T, instruction := 0 } n'' false := by
     rw [jumpParams_eq, jumpVals_eq, ← hParamsT]; exact hParam
-  have hCompatG : FrameCompat mem rv g.frame base := hGF ▸ hCompat
+  have hCompatG : FrameCompat mem ssa g.frame base := hGF ▸ hCompat
   have hRelW := writeParams_pending_registers hCompatG (jumpPend js) hRelL
     (hWF'.readOperands hVF' hRead').1.congr
     (fun e he => by
@@ -4056,22 +4056,22 @@ theorem register_jump_simulates {mem : Memory lang profile} {rv : SpikeRegView l
 /-- **Ghost capture-read progress.** Each carried root's source holds the root's value: a
 register by `virtAgree`'s register clause, a literal by its literal clause. So the capture
 jump's reads succeed and return the slot values. -/
-theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem ghost_jump_reads_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} (site : CFGSite) (hVF : mem.VirtualRootsFieldless)
-    (hVF' : rv.metaView.VirtualRootsFieldless) :
+    (hVF' : ssa.regView.metaView.VirtualRootsFieldless) :
     ∀ (js : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val))
       {rho : Rho language.operands.Ty lang.literal}
       {pend : Pending language.operands.Ty language.operands.Val}
       {g q' : MemoryRegisters language profile},
-      FrameCompat mem rv g.frame base →
-      StateRel mem rv base rho pend g q' →
-      mem.StateWF g → rv.metaView.StateWF q' →
+      FrameCompat mem ssa g.frame base →
+      StateRel mem ssa.regView base rho pend g q' →
+      mem.StateWF g → ssa.regView.metaView.StateWF q' →
       (∀ j ∈ js, rho j.x = some ⟨j.ty, j.c⟩) →
       (∀ j ∈ js, ∀ lit, j.c = .literal lit → language.operands.isCopy j.ty = true) →
       (∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
         j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v) →
       (jumpXs js).Nodup →
-      ∃ qr', rv.metaView.readOperands (captureReads (lang := lang) base js) q' = some (jumpVals js, qr')
+      ∃ qr', ssa.regView.metaView.readOperands (captureReads (lang := lang) base js) q' = some (jumpVals js, qr')
   | [], _, _, _, q', _, _, _, _, _, _, _, _ => ⟨q', rfl⟩
   | j :: rest, rho, pend, g, q', hC, hRel, hWF, hWF', hRho, hLit, hX, hNd => by
     obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
@@ -4079,7 +4079,7 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
       (fun _ h => by rw [hRho j List.mem_cons_self] at h; cases h)
     rw [hRho j List.mem_cons_self] at hRhoX
     cases Option.some.inj hRhoX
-    have hr : ∃ s1', rv.metaView.readValue q' (BIR.registerRead (lang := lang) base j.c) =
+    have hr : ∃ s1', ssa.regView.metaView.readValue q' (BIR.registerRead (lang := lang) base j.c) =
         some (j.v, s1') := by
       revert hMatch
       cases j.c with
@@ -4090,12 +4090,12 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
         simp only [BIR.registerRead, Memory.readValue, bind, Option.bind, pure, hL]
       | value v =>
         rintro ⟨hCTy, hCLive, hCInit, hCVal⟩
-        exact readValue_register_progress hC hRel hWF' hCTy hCLive hCInit (hCVal.trans hVal)
+        exact readValue_register_progress hForm hC hRel hWF' hCTy hCLive hCInit (hCVal.trans hVal)
     obtain ⟨s1', hr⟩ := hr
-    have hRead1 : rv.metaView.readOperands (captureReads (lang := lang) base [j]) q' =
+    have hRead1 : ssa.regView.metaView.readOperands (captureReads (lang := lang) base [j]) q' =
         some ([j.v], s1') := by
       simp [captureReads, Memory.readOperands, hr]
-    obtain ⟨-, hRel1⟩ := ghost_jump_reads site hVF hVF' [j] hC hRel hWF hWF' (fun j' hj' => by
+    obtain ⟨-, hRel1⟩ := ghost_jump_reads hForm site hVF hVF' [j] hC hRel hWF hWF' (fun j' hj' => by
         rw [List.mem_singleton.mp hj']; exact hRho j List.mem_cons_self)
       (fun j' hj' => by rw [List.mem_singleton.mp hj']; exact hLit j List.mem_cons_self)
       (fun j' hj' => by rw [List.mem_singleton.mp hj']; exact hX j List.mem_cons_self)
@@ -4106,7 +4106,7 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
         rw [List.mem_singleton.mp hj0] at hEq
         exact hNd.1 (by rw [← hEq]; exact mem_jumpXs hj')
     have hGF := ghostState_frame [j] g
-    obtain ⟨qr', ht⟩ := ghost_jump_reads_progress site hVF hVF' rest (g := ghostState g [j])
+    obtain ⟨qr', ht⟩ := ghost_jump_reads_progress hForm site hVF hVF' rest (g := ghostState g [j])
       (hGF.1 ▸ hC) hRel1 (hWF.ghostState [j]) (hWF'.readOperands hVF' hRead1).1
       (fun j' hj' => by
         rw [ghostRho_eq [j] rho j'.x (hXRest j' hj')]
@@ -4124,21 +4124,21 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {rv : SpikeRegView
       pure]
 
 /-- `ghost_jump_reads_progress` for register sources. -/
-theorem ghost_register_reads_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem ghost_register_reads_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} (site : CFGSite) (hVF : mem.VirtualRootsFieldless)
-    (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
     {rho : Rho language.operands.Ty lang.literal}
     {pend : Pending language.operands.Ty language.operands.Val}
     {g q' : MemoryRegisters language profile}
-    (hC : FrameCompat mem rv g.frame base)
-    (hRel : StateRel mem rv base rho pend g q') (hWF : mem.StateWF g) (hWF' : rv.metaView.StateWF q')
+    (hC : FrameCompat mem ssa g.frame base)
+    (hRel : StateRel mem ssa.regView base rho pend g q') (hWF : mem.StateWF g) (hWF' : ssa.regView.metaView.StateWF q')
     (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
     (hX : ∀ j ∈ js, mem.classAt g.frame j.x = some .virtual ∧ mem.rootType g.frame j.x = some j.ty ∧
       j.x ∈ g.live ∧ j.x ∈ g.initialized ∧ AList.lookup g.virtualValues j.x = some j.v)
     (hNd : (jumpXs js).Nodup) :
-    ∃ qr', rv.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (jumpVals js, qr') := by
-  have := ghost_jump_reads_progress site hVF hVF' (js.map (JumpSlot.toCapture (lang := lang))) hC hRel hWF hWF'
+    ∃ qr', ssa.regView.metaView.readOperands (jumpReads (lang := lang) base js) q' = some (jumpVals js, qr') := by
+  have := ghost_jump_reads_progress hForm site hVF hVF' (js.map (JumpSlot.toCapture (lang := lang))) hC hRel hWF hWF'
     (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hRho j0 hj0)
     (fun j hj lit hl => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; cases hl)
     (fun j hj => by obtain ⟨j0, hj0, rfl⟩ := List.mem_map.mp hj; exact hX j0 hj0)
@@ -4179,36 +4179,36 @@ theorem jumpRegs_length : ∀ (js : List (JumpSlotG language.operands.Ty Src lan
 
 /-- **Edge step 3 progress.** Under the step-3 side conditions (with the parameter registers
 typed by the register view), the `RegView` takes the register jump. -/
-theorem register_jump_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem register_jump_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {n n' : MemoryRegisters language profile} {T : BlockId} {blkT : MemoryBlock lang}
     (site : CFGSite)
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv n.frame base)
-    (hRel : StateRel mem rv base rho [] n n')
-    (hWF : mem.StateWF n) (hWF' : rv.metaView.StateWF n')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa n.frame base)
+    (hRel : StateRel mem ssa.regView base rho [] n n')
+    (hWF : mem.StateWF n) (hWF' : ssa.regView.metaView.StateWF n')
     (hRho : ∀ j ∈ js, rho j.x = some ⟨j.ty, .value j.c⟩)
     (hX : ∀ j ∈ js, mem.classAt n.frame j.x = some .virtual ∧ mem.rootType n.frame j.x = some j.ty ∧
       j.x ∈ n.live ∧ j.x ∈ n.initialized)
     (hXNodup : (jumpXs js).Nodup)
     (hVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v)
-    (hPTy : ∀ j ∈ js, rv.metaView.rootType n.frame ⟨base + j.p.id⟩ = some j.ty)
+    (hPTy : ∀ j ∈ js, ssa.regView.metaView.rootType n.frame ⟨base + j.p.id⟩ = some j.ty)
     (hPNodup : (js.map fun j => j.p.id).Nodup)
     (hPC : ∀ j ∈ js, ∀ j' ∈ js, j'.c.id ≠ j.p.id)
     (hPFresh : ∀ j ∈ js, ∀ z ∈ n.initialized, mem.classAt n.frame z = some .virtual →
       ∀ tz (r : SSAValue language.operands.Ty tz), rho z = some ⟨tz, .value r⟩ → r.id = j.p.id →
         z ∈ jumpXs js)
-    (hBlockT : rv.metaView.blockAt { n' with block := T } = some blkT)
+    (hBlockT : ssa.regView.metaView.blockAt { n' with block := T } = some blkT)
     (hParamsT : blkT.params = jumpParams base js) :
-    ∃ n'', rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ n' n'' false := by
+    ∃ n'', ssa.regView.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ n' n'' false := by
   have hXV := fun j hj => (⟨(hX j hj).1, (hX j hj).2.1, (hX j hj).2.2.1, (hX j hj).2.2.2,
     hVals j hj⟩ : _ ∧ _ ∧ _ ∧ _ ∧ _)
-  obtain ⟨qr', hRead'⟩ := ghost_register_reads_progress site hVF hVF' js hCompat hRel hWF hWF' hRho hXV hXNodup
-  obtain ⟨-, hRelG⟩ := ghost_register_reads site hVF hVF' js hCompat hRel hWF hWF' hRho hXV hXNodup hRead'
+  obtain ⟨qr', hRead'⟩ := ghost_register_reads_progress hForm site hVF hVF' js hCompat hRel hWF hWF' hRho hXV hXNodup
+  obtain ⟨-, hRelG⟩ := ghost_register_reads hForm site hVF hVF' js hCompat hRel hWF hWF' hRho hXV hXNodup hRead'
   have hGF := ghostState_frame js n
   have hRelL := (hRelG.restrict_live).reg_at_point T 0
-  obtain ⟨n'', hWP⟩ := writeParams_registers_progress (hGF.1 ▸ hCompat) (jumpRegs js) (jumpVals js)
+  obtain ⟨n'', hWP⟩ := writeParams_registers_progress hForm (hGF.1 ▸ hCompat) (jumpRegs js) (jumpVals js)
     hRelL (hWF'.readOperands hVF' hRead').1.congr (jumpRegs_length js)
     (fun c hc => by obtain ⟨j, hj, rfl⟩ := mem_jumpRegs hc; rw [hGF.1]; exact hPTy j hj)
     (fun c hc z sr hZ => by
@@ -4218,7 +4218,7 @@ theorem register_jump_progress {mem : Memory lang profile} {rv : SpikeRegView la
     (by rw [jumpRegs_ids]; exact hPNodup)
   refine ⟨n'', jumpVals js, qr', blkT, hRead', hBlockT, ?_, ?_⟩
   · rw [hParamsT, jumpReads_types]
-  · show rv.metaView.WriteParams blkT.params (jumpVals js) _ n'' false
+  · show ssa.regView.metaView.WriteParams blkT.params (jumpVals js) _ n'' false
     rw [hParamsT, ← jumpRegs_params]; exact hWP
 
 /-! ## The whole mixed edge: capture split, `transfer`, register jump
@@ -4453,7 +4453,7 @@ runs the `jumpArg` loads, takes the register-only capture jump, runs the materia
 `transfer`, and takes the register jump to the target. `R` holds again at the target
 checkpoint, with each virtual target parameter aliased to its parameter register and every
 other initialized virtual root aliased as after the `Memory` edge. -/
-theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem mixed_edge_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' qMid n : MemoryRegisters language profile}
     {siteOf : Nat → CFGSite} (jumpSite : CFGSite) {S C T : BlockId}
@@ -4465,25 +4465,25 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     {blkS blkC blkT : MemoryBlock lang} {blkM : MemoryBlock lang}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     -- the source arguments and their split-block loads
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     -- the capture registers (the split block's parameters, one per target parameter)
     (hCapTy : ∀ e ∈ EdgeSlot.allCaps slots,
-      rv.metaView.rootType q.frame ⟨base + e.2.1.id⟩ = some e.1)
+      ssa.regView.metaView.rootType q.frame ⟨base + e.2.1.id⟩ = some e.1)
     (hCapFresh : ∀ e ∈ EdgeSlot.allCaps slots, ∀ x sr, rho1 x = some sr →
       match sr.2 with | .value v => v.id ≠ e.2.1.id | .literal _ => True)
     (hCapNodup : ((EdgeSlot.allCaps slots).map fun e => e.2.1.id).Nodup)
     (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := S } = some blkS)
+      ssa.regView.metaView.blockAt { s with block := S } = some blkS)
     (hParamsS : blkS.params = [])
     (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := C } = some blkC)
+      ssa.regView.metaView.blockAt { s with block := C } = some blkC)
     (hParamsC : blkC.params =
       (EdgeSlot.allCaps slots).map fun e => ⟨e.1, BIR.register base e.2.1⟩)
     (hTys : tys = (EdgeSlot.allCaps slots).map Sigma.fst)
@@ -4497,25 +4497,25 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     -- the register jump to the target parameter registers
     (hJs : ∀ j ∈ js, EdgeSlot.virt j.ty j.x j.c j.v ∈ slots)
     (hXNodup : (jumpXs js).Nodup)
-    (hPTy : ∀ j ∈ js, rv.metaView.rootType q.frame ⟨base + j.p.id⟩ = some j.ty)
+    (hPTy : ∀ j ∈ js, ssa.regView.metaView.rootType q.frame ⟨base + j.p.id⟩ = some j.ty)
     (hPNodup : (js.map fun j => j.p.id).Nodup)
     (hPC : ∀ j ∈ js, ∀ j' ∈ js, j'.c.id ≠ j.p.id)
     (hPFresh : ∀ j ∈ js, ∀ z ∈ n.initialized, mem.classAt q.frame z = some .virtual →
       ∀ tz (r : SSAValue language.operands.Ty tz),
         EdgeSlot.rhoAfter rho1 slots z = some ⟨tz, .value r⟩ → r.id = j.p.id → z ∈ jumpXs js)
     (hBlockT : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := T } = some blkT)
+      ssa.regView.metaView.blockAt { s with block := T } = some blkT)
     (hParamsT : blkT.params = jumpParams base js) :
     ∃ qS' qL' qC' qa qt n'' vs,
-      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
-      ExecSyntheticLoads rv base loads qS' qL' ∧
-      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false ∧
-      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
-      rv.metaView.ParamOutcome
+      ssa.regView.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads ssa.regView base loads qS' qL' ∧
+      ssa.regView.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false ∧
+      ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
+      ssa.regView.metaView.ParamOutcome
         ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
-      rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ qt n'' false ∧
+      ssa.regView.metaView.Transfer ⟨T, jumpReads (lang := lang) base js⟩ qt n'' false ∧
       ∃ rho' : Rho language.operands.Ty lang.literal,
-        R mem rv base rho' [] [] n n'' ∧
+        R mem ssa.regView base rho' [] [] n n'' ∧
         (∀ j ∈ js, rho' j.x = some ⟨j.ty, .value j.p⟩) ∧
         (∀ z, mem.classAt n.frame z = some .virtual → z ∈ n.initialized → z ∉ jumpXs js →
           rho' z = EdgeSlot.rhoAfter rho1 slots z) := by
@@ -4525,7 +4525,7 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     fun c hc => by obtain ⟨e, he, rfl⟩ := List.mem_map.mp hc; exact ⟨e, he, rfl⟩
   have hParamsC' : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩ := by
     rw [hParamsC]; simp [capRegs]
-  have hCapTy' : ∀ c ∈ capRegs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1 := by
+  have hCapTy' : ∀ c ∈ capRegs, ssa.regView.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1 := by
     intro c hc; obtain ⟨e, he, rfl⟩ := hMemCap c hc; exact hCapTy e he
   have hCapFresh' : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
       match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True := by
@@ -4537,22 +4537,22 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     rw [readArgs_eq_readOperands]; exact hRead
   -- step 1: the capture split
   obtain ⟨qS', qL', qC', hEnter, hLoads, hCap⟩ :=
-    capture_split_progress capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hCapTy' hCapFresh'
+    capture_split_progress hForm capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hCapTy' hCapFresh'
       hCapNodup' hBlockS hParamsS hBlockC hParamsC' hTysC hMemRead
   obtain ⟨caps, hRegs, hR1⟩ :=
-    capture_split_simulates capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady
-      (fun c hc => (hCompat.regVirtual c.2.id c.1 (hCapTy' c hc)).1) hCapFresh' hCapNodup'
+    capture_split_simulates hForm capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady
+      (fun c hc => (hCompat.regVirtual hForm c.2.id c.1 (hCapTy' c hc)).1) hCapFresh' hCapNodup'
       hEnter hLoads hCap hBlockC hParamsC'
   obtain ⟨qMid1, preVals, hRead1, hPV, hRel1⟩ := hR1
   rw [hRead] at hRead1
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
   have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCaps
-  have hWFC' : rv.metaView.StateWF qC' :=
+  have hWFC' : ssa.regView.metaView.StateWF qC' :=
     (hLoads.stateWF hVF' (hWF'.transfer hVF' hEnter)).transfer hVF' hCap
   -- step 2: the materialized `transfer` (the `Memory` edge)
   obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
-    edge_transfer_progress (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead hVals hRel1
+    edge_transfer_progress hForm hHdr (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead hVals hRel1
       hWF hWFC'
       hBlockM hParamsM hOK hT
   -- the virtual parameters after the `Memory` parameter writes
@@ -4569,9 +4569,9 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     exact h
   have hVirt := writeParams_virt_facts slots hWPM hNd
   have hWFN : mem.StateWF n := hWF.transfer hVF hT
-  have hWFT' : rv.metaView.StateWF qt := (hWFC'.readOperands hVF' hReadT).1.paramOutcome hPOT
+  have hWFT' : ssa.regView.metaView.StateWF qt := (hWFC'.readOperands hVF' hReadT).1.paramOutcome hPOT
   -- step 3: the register jump
-  have hCompatN : FrameCompat mem rv n.frame base := hFN ▸ hCompat
+  have hCompatN : FrameCompat mem ssa n.frame base := hFN ▸ hCompat
   have hQT : qt.frame = q.frame := hRel2.frameEq.trans hFN
   have hRho2 : ∀ j ∈ js, EdgeSlot.rhoAfter rho1 slots j.x = some ⟨j.ty, .value j.c⟩ :=
     fun j hj => rhoAfter_virt rho1 slots hNd j.ty j.x j.c j.v (hJs j hj)
@@ -4585,11 +4585,11 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
     exact ⟨hFN ▸ hC, hFN ▸ hTy, hL, hI⟩
   have hXVals : ∀ j ∈ js, AList.lookup n.virtualValues j.x = some j.v :=
     fun j hj => (hVirt j.ty j.x j.c j.v (hJs j hj)).2.2
-  obtain ⟨n'', hJump⟩ := register_jump_progress jumpSite js hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX hXNodup hXVals
+  obtain ⟨n'', hJump⟩ := register_jump_progress hForm jumpSite js hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX hXNodup hXVals
     (fun j hj => hFN ▸ hPTy j hj) hPNodup hPC (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC))
     (hBlockT qt hQT) hParamsT
-  obtain ⟨rho', hRelF, hAt, hOther⟩ := register_jump_simulates jumpSite js hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX
-    hXNodup hXVals (fun j hj => (hCompatN.regVirtual j.p.id j.ty (hFN ▸ hPTy j hj)).1) hPNodup hPC
+  obtain ⟨rho', hRelF, hAt, hOther⟩ := register_jump_simulates hForm jumpSite js hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX
+    hXNodup hXVals (fun j hj => (hCompatN.regVirtual hForm j.p.id j.ty (hFN ▸ hPTy j hj)).1) hPNodup hPC
     (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC)) hJump (hBlockT qt hQT) hParamsT
   exact ⟨qS', qL', qC', qa, qt, n'', vs, hEnter, hLoads, hCap, hReadT, hPOT, hJump,
     rho', R.of_checkpoint hRelF, hAt, hOther⟩
@@ -4598,7 +4598,7 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
 with no joint placement for its fresh materialized parameters), the `RegView` runs the
 split block up to its `transfer`, which exhausts too: both runs end in the exhaustion
 outcome, and the capture split and loads before it never commit a source effect. -/
-theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem mixed_edge_exhaustion {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' qMid nX : MemoryRegisters language profile}
     {siteOf : Nat → CFGSite} {S C T : BlockId}
@@ -4609,23 +4609,23 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
     {vals : List language.operands.Val}
     {blkS blkC : MemoryBlock lang} {blkM : MemoryBlock lang}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
-    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [])
     (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
     (hCapTy : ∀ e ∈ EdgeSlot.allCaps slots,
-      rv.metaView.rootType q.frame ⟨base + e.2.1.id⟩ = some e.1)
+      ssa.regView.metaView.rootType q.frame ⟨base + e.2.1.id⟩ = some e.1)
     (hCapFresh : ∀ e ∈ EdgeSlot.allCaps slots, ∀ x sr, rho1 x = some sr →
       match sr.2 with | .value v => v.id ≠ e.2.1.id | .literal _ => True)
     (hCapNodup : ((EdgeSlot.allCaps slots).map fun e => e.2.1.id).Nodup)
     (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := S } = some blkS)
+      ssa.regView.metaView.blockAt { s with block := S } = some blkS)
     (hParamsS : blkS.params = [])
     (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := C } = some blkC)
+      ssa.regView.metaView.blockAt { s with block := C } = some blkC)
     (hParamsC : blkC.params =
       (EdgeSlot.allCaps slots).map fun e => ⟨e.1, BIR.register base e.2.1⟩)
     (hTys : tys = (EdgeSlot.allCaps slots).map Sigma.fst)
@@ -4634,13 +4634,13 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
     (hBlockM : mem.blockAt { q with block := T } = some blkM)
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem qMid slots)
-    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q nX true) (rh' : ResidentHandles rv.metaView q') :
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q nX true) (rh' : ResidentHandles ssa.regView.metaView q') :
     ∃ qS' qL' qC' qa vs,
-      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
-      ExecSyntheticLoads rv base loads qS' qL' ∧
-      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false ∧
-      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
-      rv.metaView.ParamOutcome
+      ssa.regView.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
+      ExecSyntheticLoads ssa.regView base loads qS' qL' ∧
+      ssa.regView.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads⟩ qL' qC' false ∧
+      ssa.regView.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
+      ssa.regView.metaView.ParamOutcome
         ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qa true := by
   let capRegs : List (Sigma (SSAValue language.operands.Ty)) :=
     (EdgeSlot.allCaps slots).map fun e => ⟨e.1, e.2.1⟩
@@ -4648,7 +4648,7 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
     fun c hc => by obtain ⟨e, he, rfl⟩ := List.mem_map.mp hc; exact ⟨e, he, rfl⟩
   have hParamsC' : blkC.params = capRegs.map fun c => ⟨c.1, BIR.register base c.2⟩ := by
     rw [hParamsC]; simp [capRegs]
-  have hCapTy' : ∀ c ∈ capRegs, rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1 := by
+  have hCapTy' : ∀ c ∈ capRegs, ssa.regView.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1 := by
     intro c hc; obtain ⟨e, he, rfl⟩ := hMemCap c hc; exact hCapTy e he
   have hCapFresh' : ∀ c ∈ capRegs, ∀ x sr, rho1 x = some sr →
       match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True := by
@@ -4659,21 +4659,21 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {rv : SpikeRegView lan
   have hMemRead : mem.readArgs mArgs q = some (vals, qMid) := by
     rw [readArgs_eq_readOperands]; exact hRead
   obtain ⟨qS', qL', qC', hEnter, hLoads, hCap⟩ :=
-    capture_split_progress capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hCapTy' hCapFresh'
+    capture_split_progress hForm capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hCapTy' hCapFresh'
       hCapNodup' hBlockS hParamsS hBlockC hParamsC' hTysC hMemRead
   obtain ⟨caps, hRegs, hR1⟩ :=
-    capture_split_simulates capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady
-      (fun c hc => (hCompat.regVirtual c.2.id c.1 (hCapTy' c hc)).1) hCapFresh' hCapNodup'
+    capture_split_simulates hForm capRegs hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady
+      (fun c hc => (hCompat.regVirtual hForm c.2.id c.1 (hCapTy' c hc)).1) hCapFresh' hCapNodup'
       hEnter hLoads hCap hBlockC hParamsC'
   obtain ⟨qMid1, preVals, hRead1, hPV, hRel1⟩ := hR1
   rw [hRead] at hRead1
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
   have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCaps
-  have hWFC' : rv.metaView.StateWF qC' :=
+  have hWFC' : ssa.regView.metaView.StateWF qC' :=
     (hLoads.stateWF hVF' (hWF'.transfer hVF' hEnter)).transfer hVF' hCap
   obtain ⟨vs, qa, hReadT, hPOT⟩ :=
-    edge_transfer_exhaustion_progress (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead
+    edge_transfer_exhaustion_progress hForm hHdr (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead
       hVals hRel1 hWF hWFC' hBlockM hParamsM hOK hT
       ((hLoads.resident (rh'.transfer hEnter)).transfer hCap)
   exact ⟨qS', qL', qC', qa, vs, hEnter, hLoads, hCap, hReadT, hPOT⟩

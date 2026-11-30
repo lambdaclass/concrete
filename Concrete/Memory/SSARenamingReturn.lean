@@ -45,7 +45,7 @@ So the register view's `EndLocals` is not `Memory`'s replayed. This file proves:
 address identities, unaddressed virtual roots, bounded ownership) come from `Memory.StateWF` of
 each side, and through the ends from `StateWF.ends`/`StateWF.endLocals` (proved here, before
 their first use). That the register view's virtual roots are typed is the static
-`FrameCompat.regVirtTyped`.
+`SpikeSSA.regView_virtTyped`.
 
 Side conditions of `return_progress`: `StateWF` of both states at the return (reachable
 invariants, `Memory.StateWF.step` and `SpikeRegView.stateWF_step`) with the static
@@ -648,16 +648,16 @@ structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (b
 
 /-- **A materialized root can end on both sides alike**: its type, class, mutability, identity,
 ownership slot, initialization, moved fields and backing bytes agree. -/
-theorem MatRel.canEnd_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem MatRel.canEnd_mat {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) {base : Nat}
     {q q' : MemoryRegisters language profile} (hE : MatRel mem q q')
-    (hCompat : FrameCompat mem rv q.frame base) {r : PlaceId}
+    (hCompat : FrameCompat mem ssa q.frame base) {r : PlaceId}
     (hMat : mem.classAt q.frame r = some .materialized) :
-    rv.metaView.canEnd q' r = mem.canEnd q r := by
+    ssa.regView.metaView.canEnd q' r = mem.canEnd q r := by
   have hF := hE.frameEq
-  have hCls' : rv.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
-  have hLay : rv.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
+  have hCls' : ssa.regView.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
+  have hLay : ssa.regView.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
   apply canEnd_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat])
-    hCompat.declsEq (by rw [hF]; exact hCompat.matMutable r hMat)
+    hHdr.viewDeclsEq (by rw [hF]; exact hCompat.matMutable r hMat)
     (by unfold endId; rw [hE.addressIdsEq, hE.nextAddressIdEq, hE.ownershipEq])
     (by rw [hE.ownershipEq]) (by rw [hE.ownershipEq])
     (contains_agree (hE.matInitAgree r hMat))
@@ -670,15 +670,15 @@ theorem MatRel.canEnd_mat {mem : Memory lang profile} {rv : SpikeRegView lang pr
 
 /-- **Every register-view live root can end** when every `Memory` live root can: materialized
 roots by `canEnd_mat`, registers by `regLive` (dead or `Copy`). -/
-theorem EndRel.all_canEnd {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
-    {q q' : MemoryRegisters language profile} (hE : EndRel mem rv base q q')
-    (hWF' : rv.metaView.StateWF q')
-    (hCompat : FrameCompat mem rv q.frame base) (h : q.live.all (mem.canEnd q) = true) :
-    q'.live.all (rv.metaView.canEnd q') = true := by
+theorem EndRel.all_canEnd {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) {base : Nat}
+    {q q' : MemoryRegisters language profile} (hE : EndRel mem ssa.regView base q q')
+    (hWF' : ssa.regView.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base) (h : q.live.all (mem.canEnd q) = true) :
+    q'.live.all (ssa.regView.metaView.canEnd q') = true := by
   rw [List.all_eq_true] at h ⊢
   intro p hp
   rcases hE.regLive p hp with hMat | ⟨hv, -, ty, hTy, hOk⟩
-  · rw [hE.toMatRel.canEnd_mat hCompat hMat]
+  · rw [hE.toMatRel.canEnd_mat hHdr hCompat hMat]
     exact h p ((hE.matLiveAgree p hMat).mp hp)
   · exact canEnd_uninitialized_or_copy_virtual_true hTy (hWF'.current.noVirtAddr p hv)
       hWF'.ownBounded hOk
@@ -686,18 +686,18 @@ theorem EndRel.all_canEnd {mem : Memory lang profile} {rv : SpikeRegView lang pr
 /-- **A materialized root ends on both sides alike**, at the same released bytes: the source's
 `Ends` at bytes `B` is matched by the register view's at `B`, and the two ended states keep the
 materialized agreement. -/
-theorem MatRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
-    {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
-    (hE : MatRel mem q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') {r : PlaceId}
+theorem MatRel.ends_mat {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) {base : Nat}
+    {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem ssa q.frame base)
+    (hE : MatRel mem q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') {r : PlaceId}
     (hMat : mem.classAt q.frame r = some .materialized) (h : mem.Ends q r a) :
-    ∃ B, a = endedWith q r B ∧ rv.metaView.Ends q' r (endedWith q' r B) ∧
+    ∃ B, a = endedWith q r B ∧ ssa.regView.metaView.Ends q' r (endedWith q' r B) ∧
       MatRel mem a (endedWith q' r B) := by
   obtain ⟨⟨hL, hC⟩, B, hB, rfl⟩ := ends_iff.mp h
   have hF := hE.frameEq
-  have hCls' : rv.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
-  have hLay : rv.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
-  have hCan : rv.metaView.canEnd q' r = mem.canEnd q r := hE.canEnd_mat hCompat hMat
-  have hB' : EndsBytes rv.metaView q' r B := by
+  have hCls' : ssa.regView.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
+  have hLay : ssa.regView.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
+  have hCan : ssa.regView.metaView.canEnd q' r = mem.canEnd q r := hE.canEnd_mat hHdr hCompat hMat
+  have hB' : EndsBytes ssa.regView.metaView q' r B := by
     rcases hB with ⟨hv, _⟩ | ⟨_, ⟨⟨l, hl, hl0⟩, e⟩ | ⟨rr, br, hrr, hpr, hfr⟩⟩
     · rw [hMat] at hv; cases hv
     · exact .inr ⟨hCls', .inl ⟨⟨l, hLay ▸ hl, hl0⟩, by rw [e, hE.bytesEq]⟩⟩
@@ -726,13 +726,13 @@ theorem MatRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang prof
 
 /-- **A materialized root ends on both sides alike**, keeping `EndRel` (`MatRel.ends_mat`, and the
 registers the register view keeps live are the same ones, minus nothing). -/
-theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
-    {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
-    (hE : EndRel mem rv base q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') {r : PlaceId} (hMat : mem.classAt q.frame r = some .materialized)
+theorem EndRel.ends_mat {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) {base : Nat}
+    {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem ssa q.frame base)
+    (hE : EndRel mem ssa.regView base q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') {r : PlaceId} (hMat : mem.classAt q.frame r = some .materialized)
     (h : mem.Ends q r a) :
-    ∃ a', rv.metaView.Ends q' r a' ∧ EndRel mem rv base a a' ∧
+    ∃ a', ssa.regView.metaView.Ends q' r a' ∧ EndRel mem ssa.regView base a a' ∧
       a'.callers = q'.callers ∧ a'.resourceExhausted = q'.resourceExhausted := by
-  obtain ⟨B, rfl, hEnd', hM⟩ := hE.toMatRel.ends_mat hCompat hWF hWF' hMat h
+  obtain ⟨B, rfl, hEnd', hM⟩ := hE.toMatRel.ends_mat hHdr hCompat hWF hWF' hMat h
   refine ⟨endedWith q' r B, hEnd', { hM with regLive := fun p hp => ?_ }, rfl, rfl⟩
   have hF : (endedWith q r B).frame = q.frame := rfl
   rw [hF]
@@ -744,19 +744,19 @@ theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang prof
     · exact .inr h4
 
 /-- **A register ends on the register view alone**, keeping `EndRel`. -/
-theorem EndRel.ends_reg {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
-    {q q' : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
-    (hE : EndRel mem rv base q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') {v : PlaceId} (hvL : v ∈ q'.live)
-    (hv : rv.metaView.classAt q'.frame v = some .virtual) (hBase : base ≤ v.id)
-    {ty : language.operands.Ty} (hTy : rv.metaView.rootType q'.frame v = some ty)
+theorem EndRel.ends_reg {mem : Memory lang profile} {ssa : SpikeSSA lang profile} {base : Nat}
+    {q q' : MemoryRegisters language profile} (hCompat : FrameCompat mem ssa q.frame base)
+    (hE : EndRel mem ssa.regView base q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') {v : PlaceId} (hvL : v ∈ q'.live)
+    (hv : ssa.regView.metaView.classAt q'.frame v = some .virtual) (hBase : base ≤ v.id)
+    {ty : language.operands.Ty} (hTy : ssa.regView.metaView.rootType q'.frame v = some ty)
     (hOk : v ∉ q'.initialized ∨ language.operands.isCopy ty = true) :
-    ∃ a', rv.metaView.Ends q' v a' ∧ EndRel mem rv base q a' ∧ a'.live = q'.live.erase v ∧
+    ∃ a', ssa.regView.metaView.Ends q' v a' ∧ EndRel mem ssa.regView base q a' ∧ a'.live = q'.live.erase v ∧
       a'.callers = q'.callers ∧ a'.resourceExhausted = q'.resourceExhausted := by
   have hNoAddr := hWF'.current.noVirtAddr v hv
-  have hCan := canEnd_uninitialized_or_copy_virtual_true (memory := rv.metaView) hTy hNoAddr
+  have hCan := canEnd_uninitialized_or_copy_virtual_true (memory := ssa.regView.metaView) hTy hNoAddr
     hWF'.ownBounded hOk
   have hNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ v := fun p hp e => by
-    have := hCompat.memMatClassBelowBase p hp
+    have := hCompat.matBelowBase p hp
     rw [e] at this; omega
   refine ⟨endedWith q' v q'.bytes, ends_iff.mpr ⟨⟨hvL, hCan⟩, q'.bytes, .inl ⟨hv, rfl⟩, rfl⟩, ?_, rfl, rfl, rfl⟩
   have hMatE : AList.erase q'.materialized v = q.materialized := by
@@ -827,12 +827,12 @@ theorem endLocals_virtual_shared {mem : Memory lang profile} {L : List PlaceId}
 register view ends its own live roots, reaching the same bytes, ownership and address counter.
 A register ends on its own; a materialized root is pulled forward in `Memory`'s run
 (`EndLocals.pull`, by `Ends.comm`) and ended on both sides. -/
-theorem endLocals_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat} :
+theorem endLocals_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa) {base : Nat} :
     ∀ (L' : List PlaceId) {q q' e : MemoryRegisters language profile},
-      FrameCompat mem rv q.frame base → q'.live = L' → EndRel mem rv base q q' →
-      mem.StateWF q → rv.metaView.StateWF q' →
+      FrameCompat mem ssa q.frame base → q'.live = L' → EndRel mem ssa.regView base q q' →
+      mem.StateWF q → ssa.regView.metaView.StateWF q' →
       mem.EndLocals q.live q e →
-      ∃ e', rv.metaView.EndLocals q'.live q' e' ∧ e'.bytes = e.bytes ∧ e'.ownership = e.ownership ∧
+      ∃ e', ssa.regView.metaView.EndLocals q'.live q' e' ∧ e'.bytes = e.bytes ∧ e'.ownership = e.ownership ∧
         e'.nextAddressId = e.nextAddressId
   | [], q, q', e, _, hL', hE, hWF, _, hM => by
     have hV : ∀ p ∈ q.live, mem.classAt q.frame p ≠ some .materialized := fun p hp hm => by
@@ -848,26 +848,26 @@ theorem endLocals_progress {mem : Memory lang profile} {rv : SpikeRegView lang p
     have hEr : q'.live.erase x = rest := by rw [hL', List.erase_cons_head]
     rcases hE.regLive x hxL with hMat | ⟨hv, hBase, ty, hTy, hOk⟩
     · obtain ⟨a, hEa, hRa⟩ := EndLocals.pull hM ((hE.matLiveAgree x hMat).mp hxL) hWF.current.addrDistinct hWF.ownBounded
-      obtain ⟨a', hEa', hE', -, -⟩ := hE.ends_mat hCompat hWF hWF' hMat hEa
+      obtain ⟨a', hEa', hE', -, -⟩ := hE.ends_mat hHdr hCompat hWF hWF' hMat hEa
       have hFa : a.frame = q.frame := by obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEa; rfl
       have hLa : a.live = q.live.erase x := by obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEa; rfl
       have hLa' : a'.live = rest := by obtain ⟨-, B, -, rfl⟩ := ends_iff.mp hEa'; exact hEr
-      obtain ⟨e', hR', h1, h2, h3⟩ := endLocals_progress rest (hFa ▸ hCompat) hLa' hE' (hWF.ends hEa) (hWF'.ends hEa')
+      obtain ⟨e', hR', h1, h2, h3⟩ := endLocals_progress hHdr rest (hFa ▸ hCompat) hLa' hE' (hWF.ends hEa) (hWF'.ends hEa')
         (hLa ▸ hRa)
       exact ⟨e', by rw [hL']; exact .cons hEa' (hLa' ▸ hR'), h1, h2, h3⟩
     · obtain ⟨a', hEa', hE', hLa', -, -⟩ := hE.ends_reg hCompat hWF hWF' hxL hv hBase hTy hOk
-      obtain ⟨e', hR', h1, h2, h3⟩ := endLocals_progress rest hCompat (hLa'.trans hEr) hE' hWF (hWF'.ends hEa') hM
+      obtain ⟨e', hR', h1, h2, h3⟩ := endLocals_progress hHdr rest hCompat (hLa'.trans hEr) hE' hWF (hWF'.ends hEa') hM
       exact ⟨e', by rw [hL']; exact .cons hEa' ((hLa'.trans hEr) ▸ hR'), h1, h2, h3⟩
 
 /-- **`EndRel` at a return**, from `StateRel` with no pending loads; the register view's virtual
-roots are typed (`FrameCompat.regVirtTyped`). Because `Memory`'s `EndLocals` succeeds, it has no initialized linear virtual root (such a root cannot end), so by
+roots are typed (`SpikeSSA.regView_virtTyped`). Because `Memory`'s `EndLocals` succeeds, it has no initialized linear virtual root (such a root cannot end), so by
 `linearOwned` the register view has no initialized linear register: every register can end. -/
-theorem EndRel.of_stateRel_noLin {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem EndRel.of_stateRel_noLin {mem : Memory lang profile} {ssa : SpikeSSA lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal} {q q' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho [] q q')
+    (hRel : StateRel mem ssa.regView base rho [] q q')
     (hNoLin : ∀ x ty, mem.classAt q.frame x = some .virtual → mem.rootType q.frame x = some ty →
       language.operands.isCopy ty = false → x ∉ q.initialized) :
-    EndRel mem rv base q q' :=
+    EndRel mem ssa.regView base q q' :=
   {
     frameEq := hRel.frameEq
     bytesEq := hRel.bytesEq
@@ -883,7 +883,7 @@ theorem EndRel.of_stateRel_noLin {mem : Memory lang profile} {rv : SpikeRegView 
     regLive := fun p hp => by
       rcases hRel.regLiveValid p hp with ⟨h1, -⟩ | ⟨hB, hV⟩
       · exact .inl h1
-      · obtain ⟨ty, hTy⟩ := hCompat.regVirtTyped p (by rw [← hRel.frameEq]; exact hV)
+      · obtain ⟨ty, hTy⟩ := SpikeSSA.regView_virtTyped (ssa := ssa) q.frame p (by rw [← hRel.frameEq]; exact hV)
         rw [← hRel.frameEq] at hTy
         refine .inr ⟨hV, hB, ty, hTy, ?_⟩
         cases hC : language.operands.isCopy ty with
@@ -899,26 +899,26 @@ theorem EndRel.of_stateRel_noLin {mem : Memory lang profile} {rv : SpikeRegView 
 
 /-- **The ends relation before a successful `EndLocals`**: no initialized linear virtual root
 survives to the return (`EndLocals` would have to end it). -/
-theorem EndRel.of_stateRel {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem EndRel.of_stateRel {mem : Memory lang profile} {ssa : SpikeSSA lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal} {q q' e : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho [] q q')
+    (hRel : StateRel mem ssa.regView base rho [] q q')
     (hWF : mem.StateWF q)
     (hM : mem.EndLocals q.live q e) :
-    EndRel mem rv base q q' :=
-  EndRel.of_stateRel_noLin hCompat hRel fun x ty hC hT hL hI => by
+    EndRel mem ssa.regView base q q' :=
+  EndRel.of_stateRel_noLin hRel fun x ty hC hT hL hI => by
     obtain ⟨a, hEa, -⟩ := EndLocals.pull hM (hWF.current.initLive x hI) hWF.current.addrDistinct hWF.ownBounded
     exact ends_initialized_linear_virtual_impossible hT hL hI (fun path => hWF.current.noVirtMoved x path hC)
       (hWF.current.noVirtAddr x hC) hWF.ownBounded hEa
 
 /-- **The ends relation when every live root can end** (the top-level return observation): no
 initialized linear virtual root is live (`canEnd` refuses it). -/
-theorem EndRel.of_stateRel_canEnd {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem EndRel.of_stateRel_canEnd {mem : Memory lang profile} {ssa : SpikeSSA lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal} {q q' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho [] q q')
+    (hRel : StateRel mem ssa.regView base rho [] q q')
     (hWF : mem.StateWF q)
     (hAll : q.live.all (mem.canEnd q) = true) :
-    EndRel mem rv base q q' :=
-  EndRel.of_stateRel_noLin hCompat hRel fun x ty hC hT hL hI => by
+    EndRel mem ssa.regView base q q' :=
+  EndRel.of_stateRel_noLin hRel fun x ty hC hT hL hI => by
     have hCan := List.all_eq_true.mp hAll x (hWF.current.initLive x hI)
     rw [canEnd_initialized_linear_virtual_false hT hL hI (fun path => hWF.current.noVirtMoved x path hC)
       (hWF.current.noVirtAddr x hC) hWF.ownBounded] at hCan
@@ -1039,20 +1039,20 @@ theorem OptDestRenames.tys {rho rho' : Rho language.operands.Ty lang.literal}
   cases h <;> rfl
 
 /-- **The destination write of a return.** -/
-theorem dest_write_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem dest_write_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {s : SavedFrame lang} {cs cs' n : MemoryRegisters language profile} {values : List language.operands.Val}
-    (hCompat : FrameCompat mem rv cs.frame base) (hRel : StateRel mem rv base s.rho1 [] cs cs')
-    (hWF : mem.StateWF cs) (hWF' : rv.metaView.StateWF cs')
-    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem rv base cs.toMemoryFrame s)
+    (hCompat : FrameCompat mem ssa cs.frame base) (hRel : StateRel mem ssa.regView base s.rho1 [] cs cs')
+    (hWF : mem.StateWF cs) (hWF' : ssa.regView.metaView.StateWF cs')
+    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem ssa.regView base cs.toMemoryFrame s)
     {ceiling : Nat} (hW : mem.WriteParams s.mDst.toList values cs n false ceiling) :
-    ∃ n', rv.metaView.WriteParams (decodeOptDest base s.sDst).toList values cs' n' false ceiling ∧
-      StateRel mem rv base s.rho2 [] n n' := by
+    ∃ n', ssa.regView.metaView.WriteParams (decodeOptDest base s.sDst).toList values cs' n' false ceiling ∧
+      StateRel mem ssa.regView base s.rho2 [] n n' := by
   obtain ⟨blk, idx, rho1, mDst, sDst, rho2⟩ := s
   obtain ⟨slots, hSl, hRho, hNI⟩ := hOD.slot
   obtain ⟨hM, hR⟩ := hSl.params base
   rw [hM] at hW
   rw [hR, hRho]
-  have hEOK : EntryOK mem rv base cs rho1 slots := by
+  have hEOK : EntryOK mem ssa.regView base cs rho1 slots := by
     cases hSl with
     | none => trivial
     | @virt ty x v =>
@@ -1060,25 +1060,25 @@ theorem dest_write_progress {mem : Memory lang profile} {rv : SpikeRegView lang 
       exact ⟨h1, h2, h3, h4, hNI, fun _ h => (List.not_mem_nil h).elim, trivial⟩
     | @mat ty p =>
       exact ⟨hOK.2 ty p rfl, fun _ h => (List.not_mem_nil h).elim, trivial⟩
-  exact entry_params_progress slots hCompat hRel hWF hWF' hEOK hW
+  exact entry_params_progress hForm hHdr slots hCompat hRel hWF hWF' hEOK hW
 
 /-- **The return operand read.** `Memory` reads the optional return operand; the register view reads
 the renamed one (`TermRenames` for `.ret`: no loads, a literal or a virtual root) to the same
 values, and `StateRel` holds after the reads under the read's `rho`. -/
-theorem ret_read_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem ret_read_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {fn : FnId} {w : RenamingWitness language.operands.Ty lang.literal} {src : BlockId}
     {rho : Rho language.operands.Ty lang.literal} {blkB : MemoryBlock lang}
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
-    (hTerm : TermRenames mem rv base fn w src rho blkB (.ret op))
+    (hTerm : TermRenames mem ssa.regView base fn w src rho blkB (.ret op))
     {q q' aR : MemoryRegisters language profile} {values : List language.operands.Val}
-    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base) (hRel : StateRel mem ssa.regView base rho [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hRead : mem.readOperands op.toList q = some (values, aR)) :
     ∃ (opR : Option (Sigma (MemoryRead language.operands.Ty lang.literal))) (rho1 : Rho language.operands.Ty lang.literal)
       (aR' : MemoryRegisters language profile),
       blkB.ending = .ret opR ∧ opR.toList.map Sigma.fst = op.toList.map Sigma.fst ∧
-      rv.metaView.readOperands opR.toList q' = some (values, aR') ∧ StateRel mem rv base rho1 [] aR aR' := by
+      ssa.regView.metaView.readOperands opR.toList q' = some (values, aR') ∧ StateRel mem ssa.regView base rho1 [] aR aR' := by
   cases op with
   | none =>
     simp only [Option.toList, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hRead
@@ -1094,7 +1094,7 @@ theorem ret_read_progress {mem : Memory lang profile} {rv : SpikeRegView lang pr
     obtain ⟨rfl, rfl⟩ := h3
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h4
     obtain ⟨rfl, rfl⟩ := h4
-    obtain ⟨aR', hRV, hRelA⟩ := readValue_virtual_forward hCompat hRel hWF hWF' hRR (hReady ty rd rfl) h1
+    obtain ⟨aR', hRV, hRelA⟩ := readValue_virtual_forward hForm hCompat hRel hWF hWF' hRR (hReady ty rd rfl) h1
     refine ⟨some ⟨ty, BIR.registerRead base sOp⟩, rho1, aR', hEndB, rfl, ?_, hRelA⟩
     simp [Memory.readOperands, hRV]
 
@@ -1141,16 +1141,16 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     cases hCallers with
     | cons hc hr => exact ⟨_, _, hc, hr, rfl⟩
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   -- the return operand
-  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ := ret_read_progress hTerm hCompat hRel hWF hWF' hReady hRead
+  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ := ret_read_progress P.formed hTerm hCompat hRel hWF hWF' hReady hRead
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
   obtain ⟨hWFA, hNA⟩ := hWF.readOperands hVF hRead
   have hWFA' : ssa.regView.metaView.StateWF aR' := (hWF'.readOperands hVF' hRead').1
   have hFA : aR.frame = q.frame := hCtxA.1
   -- the ends
-  have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' := EndRel.of_stateRel (hFA ▸ hCompat) hRelA hWFA hEL
-  obtain ⟨e', hEL', hBy, hOw, hNa⟩ := endLocals_progress aR'.live (hFA ▸ hCompat) rfl hE hWFA hWFA' hEL
+  have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' := EndRel.of_stateRel hRelA hWFA hEL
+  obtain ⟨e', hEL', hBy, hOw, hNa⟩ := endLocals_progress P.header aR'.live (hFA ▸ hCompat) rfl hE hWFA hWFA' hEL
   obtain ⟨hWFE, hNE⟩ := hWFA.endLocals hEL
   obtain ⟨hWFE', hNE'⟩ := hWFA'.endLocals hEL'
   have hEf := EndLocals.keeps hEL
@@ -1214,7 +1214,7 @@ resume point `(s.blk, s.idx + 1)` with the `rho` after the destination write (`s
 Side conditions: `StateWF` of both states at the return (reachable invariants of `Memory` and of
 the register view) with the static `VirtualRootsFieldless` of both programs; the return operand is
 ready (`VirtualReadReady`, as for the branch test); the destination meets `DestOK`. The
-register view's virtual roots are typed by `FrameCompat.regVirtTyped`. The `StateWF` of the
+register view's virtual roots are typed by `SpikeSSA.regView_virtTyped`. The `StateWF` of the
 states after the return comes from `Memory.StateWF.step` and `SpikeRegView.stateWF_step`.
 
 Stated at `Memory`'s choice `ch`: the register view's return consumes the same placements
@@ -1244,9 +1244,9 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
   have hPOw : mem.WriteParams s.mDst.toList values (Memory.ReturnAt.resume c rest e) n false := by
     rw [← hC.destM]; exact paramOutcome_false hPO
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
-  have hCompatC : FrameCompat mem ssa.regView (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
+  have hCompatC : FrameCompat mem ssa (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
     P.compat c.caller.frame (by rw [hgc]; rfl)
-  obtain ⟨n', hW', hRelN⟩ := dest_write_progress hCompatC hRelC hWFC hWFC' hOD (hDest c rest hCq) hPOw
+  obtain ⟨n', hW', hRelN⟩ := dest_write_progress P.formed P.header hCompatC hRelC hWFC hWFC' hOD (hDest c rest hCq) hPOw
   -- the register view's return step
   have hTysD : opR.toList.map Sigma.fst = c'.destination.toList.map Sigma.fst := by
     rw [hTysR, hTys, hC.destM, hC.destR, hOD.tys]
@@ -1293,16 +1293,16 @@ theorem return_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile
 /-- **Request agreement, return destination.** On the caller states after the ends, the register
 view's destination write requests what the source's does: the same fresh layouts
 (`freshLayouts_entry` over the destination slot) on the same heap. -/
-theorem dest_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem dest_request_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {s : SavedFrame lang} {cs cs' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv cs.frame base) (hRel : StateRel mem rv base s.rho1 [] cs cs')
-    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem rv base cs.toMemoryFrame s) :
-    mem.writeRequest cs s.mDst.toList = rv.metaView.writeRequest cs' (decodeOptDest base s.sDst).toList := by
+    (hCompat : FrameCompat mem ssa cs.frame base) (hRel : StateRel mem ssa.regView base s.rho1 [] cs cs')
+    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem ssa.regView base cs.toMemoryFrame s) :
+    mem.writeRequest cs s.mDst.toList = ssa.regView.metaView.writeRequest cs' (decodeOptDest base s.sDst).toList := by
   obtain ⟨slots, hSl, -, -⟩ := hOD.slot
   obtain ⟨hM, hR⟩ := hSl.params base
   have hCls : ∀ sl ∈ slots, match sl with
       | .virt ty x p => mem.classAt cs.frame x = some .virtual ∧ mem.rootType cs.frame x = some ty ∧
-          rv.metaView.rootType cs.frame ⟨base + p.id⟩ = some ty
+          ssa.regView.metaView.rootType cs.frame ⟨base + p.id⟩ = some ty
       | .mat _ pl => mem.classAt cs.frame pl.root = some .materialized := by
     obtain ⟨blk0, idx0, rho10, mDst0, sDst0, rho20⟩ := s
     cases hSl with
@@ -1319,7 +1319,7 @@ theorem dest_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang p
   unfold Memory.writeRequest Memory.freshLayouts
   rw [hM, hR, hRel.bytesEq, hRel.frameEq]
   congr 1
-  exact freshLayouts_entry hCompat slots cs.live cs'.live hCls (fun r hr => (hRel.matLiveAgree r hr).symm)
+  exact freshLayouts_entry hForm hCompat slots cs.live cs'.live hCls (fun r hr => (hRel.matLiveAgree r hr).symm)
 
 /-- **Return exhaustion, `Memory` to register view.** At the end of a block that returns, related
 by `ProgRel` under `s :: stk`, when `Memory`'s return exhausts (the destination write is a valid
@@ -1351,7 +1351,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   let base := ssa.baseOf c.caller.frame
   let cs := Memory.ReturnAt.resume c rest e
   let cs' := Memory.ReturnAt.resume c' rest' e'
-  have hCompatC : FrameCompat mem ssa.regView cs.frame base := P.compat c.caller.frame (by rw [hgc]; rfl)
+  have hCompatC : FrameCompat mem ssa cs.frame base := P.compat c.caller.frame (by rw [hgc]; rfl)
   -- `Memory`'s destination outcome: a valid write with no joint placement
   have hPO' : mem.ParamOutcome s.mDst.toList values cs pX true := by rw [← hC.destM]; exact hPO
   obtain ⟨-, ⟨-, next, hWV⟩, hNoFit⟩ := hPO'
@@ -1359,7 +1359,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   have hFresh : mem.freshLayouts cs (s.mDst.toList.map fun p => p.2.logical.root) =
       ssa.regView.metaView.freshLayouts cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     rw [hC.destR]
-    exact congrArg Memory.Request.layouts (dest_request_agree hCompatC hRelC hOD hOK)
+    exact congrArg Memory.Request.layouts (dest_request_agree P.formed hCompatC hRelC hOD hOK)
   have hCeil : mem.transferCeiling cs (s.mDst.toList.map fun p => p.2.logical.root) =
       ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling; rw [hFresh]
@@ -1367,7 +1367,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   -- the register view's destination outcome: valid (same write, same checkpoint), no joint placement
   have hWVd : mem.WriteParams s.mDst.toList values cs next false
       (ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) := hWV
-  obtain ⟨next', hWV', -⟩ := dest_write_progress hCompatC hRelC hWFC hWFC' hOD hOK hWVd
+  obtain ⟨next', hWV', -⟩ := dest_write_progress P.formed P.header hCompatC hRelC hWFC hWFC' hOD hOK hWVd
   -- the register view's checkpoint comes from its own reachable invariant
   have hCk' : ssa.regView.metaView.TransferCheckpoint cs'
       (ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) :=

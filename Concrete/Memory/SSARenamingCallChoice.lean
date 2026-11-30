@@ -66,7 +66,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hRel := R.to_checkpoint hPR.1.1
   have hBlkAt : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   -- the source's call, from safety
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
@@ -111,9 +111,9 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
       exact ⟨true, p, hM, .inr ⟨rfl, rfl⟩⟩
   have hOpC' := hOpC
   obtain ⟨hAnsT, -, values', a', g', entry', hRead', hg', hEntry', -, hPOWT⟩ := hOpC'
-  -- the source reads the same values (`call_reads_simulates`)
+  -- the source reads the same values (`call_reads_simulates P.formed`)
   obtain ⟨a₂, hReadM₂, hRelA⟩ :=
-    call_reads_simulates hVF hVF' hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
+    call_reads_simulates P.formed hVF hVF' hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
   rw [hReadM] at hReadM₂
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadM₂)
   -- the callee and its entry on both sides
@@ -124,12 +124,12 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   cases (Option.some.inj (hg'.symm.trans hg''))
   have hEntry'' : g'.blocks.find? (·.id == g.entry) = some entry' := by rw [← hEq]; exact hEntry'
   cases (Option.some.inj (hEntry''.symm.trans hfR))
-  have hCompatC : FrameCompat mem ssa.regView callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompatC : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
   -- the requests agree
   have hAgree : mem.writeRequest (calleeStart callee g.entry a mDst) entry.params =
       ssa.regView.metaView.writeRequest (calleeStart callee g'.entry a' dDst) entry'.params := by
     rw [hpM, hpR, hEq]
-    exact entry_request_agree hCompatC slots hCls hRelA.bytesEq
+    exact entry_request_agree P.formed hCompatC slots hCls hRelA.bytesEq
   have hReqS : mem.StepRequest c₀.answer q (mem.writeRequest (calleeStart callee g.entry a mDst) entry.params) :=
     ⟨mBlk, hBlkAt, by rw [hOp]; exact ⟨values, a, g, entry, hReadM, hg, hEntry, rfl⟩⟩
   have hReqT : ssa.regView.StepRequest ch.answer q'L

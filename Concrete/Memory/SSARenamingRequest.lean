@@ -543,13 +543,13 @@ theorem located_request_agree {mem : Memory lang profile} {rv : SpikeRegView lan
 
 /-- **Request agreement, `beginLifetime`.** A materialized root requests the same layout on the
 same heap on both sides. -/
-theorem begin_request_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem begin_request_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' : MemoryRegisters language profile} {p : PlaceId}
-    (hCompat : FrameCompat mem rv q.frame base) (hRel : StateRel mem rv base rho pending q q')
+    (hCompat : FrameCompat mem ssa q.frame base) (hRel : StateRel mem ssa.regView base rho pending q q')
     (hp : mem.classAt q.frame p = some .materialized) :
-    (⟨q.bytes, mem.freshLayouts q [p]⟩ : Memory.Request) = ⟨q'.bytes, rv.metaView.freshLayouts q' [p]⟩ := by
+    (⟨q.bytes, mem.freshLayouts q [p]⟩ : Memory.Request) = ⟨q'.bytes, ssa.regView.metaView.freshLayouts q' [p]⟩ := by
   unfold Memory.freshLayouts Memory.freshLayoutsFrom
   rw [hRel.bytesEq, hRel.frameEq]
   by_cases hl : p ∈ q.live

@@ -50,10 +50,10 @@ def nSSA : SpikeSSA witnessLowering witnessProfile :=
     functions := [(witnessFn, [(⟨1⟩, u8)],
       ⟨⟨0⟩, #[⟨⟨0⟩, [], [], eSTerm, []⟩, ⟨⟨1⟩, [], [.located o (.beginLifetime ⟨1⟩)], eSTerm, []⟩]⟩)] }
 
-theorem nFormed : (nSSA o).Formed := SpikeSSA.Formed.of_decide (nSSA o) rfl
+theorem nFormed : SpikeSSA.Formed (language := r2Language) (nSSA o) := SpikeSSA.Formed.of_decide (language := r2Language) (nSSA o) rfl
 
 /-- Its register view. -/
-abbrev nRV : SpikeRegView witnessLowering witnessProfile := (nSSA o).regView
+abbrev nRV : SpikeRegView witnessLowering witnessProfile := (nSSA o).regView (language := r2Language)
 
 /-- The started state with the root placed at `base`. -/
 def startedAt (base : Nat) : MemoryRegisters r2Language witnessProfile :=

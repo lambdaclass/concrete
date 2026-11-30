@@ -369,10 +369,10 @@ def carSSA : SpikeSSA witnessLowering witnessProfile where
   layouts := [(witnessFn, [])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-theorem carFormed : carSSA.Formed := SpikeSSA.Formed.of_decide carSSA (by decide)
+theorem carFormed : SpikeSSA.Formed (language := carLanguage) carSSA := SpikeSSA.Formed.of_decide (language := carLanguage) carSSA (by decide)
 
 /-- The register view, built by the constructor. -/
-abbrev carRV : SpikeRegView witnessLowering witnessProfile := carSSA.regView
+abbrev carRV : SpikeRegView witnessLowering witnessProfile := carSSA.regView (language := carLanguage)
 
 /-- The computed register base. -/
 theorem carBase : carSSA.baseOf witnessFn = 0 := rfl
@@ -1001,10 +1001,8 @@ theorem cq_wf (memory : Memory witnessLowering witnessProfile) {blk instr : Nat}
   Memory.StateWF.of_unaddressed (language := carLanguage) ⟨hLN, .nil, fun _ _ h => nomatch h⟩ hIN hIL
     (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
-theorem carCompat : FrameCompat (language := carLanguage) carMem carRV witnessFn 0 where
-  declsEq := rfl
-  memMatRootsBelowBase := fun p _ hp => absurd hp (carMem_not_mat p)
-  memMatClassBelowBase := fun p hp => absurd hp (carMem_not_mat p)
+theorem carCompat : FrameCompat (language := carLanguage) carMem carSSA witnessFn 0 where
+  baseEq := rfl
   matRootType := fun p hp => absurd hp (carMem_not_mat p)
   matClass := fun p hp => absurd hp (carMem_not_mat p)
   matLayout := fun p hp => absurd hp (carMem_not_mat p)
@@ -1013,9 +1011,8 @@ theorem carCompat : FrameCompat (language := carLanguage) carMem carRV witnessFn
     unfold Memory.layoutAt carMem
     simp only [AList.lookup]
     rfl
-  regVirtual := carSSA.regView_regVirtual carFormed witnessFn
-  regVirtTyped := carSSA.regView_virtTyped witnessFn
-  regClassAboveBase := carSSA.regView_classAboveBase witnessFn
+
+theorem carHeader : HeaderAgree (language := carLanguage) carMem carSSA := ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `rho` after the back edge's argument reads (`move w` clears `w`). -/
 def rho11a : Rho EarlyTy witnessLowering.literal := updateRho rho11 ⟨3⟩ none
@@ -1159,7 +1156,7 @@ def c11r : MemoryRegisters carLanguage witnessProfile := cq 2 6 [(6, F), (0, K),
 /-- Every parameter of the lowering's block `b` is a virtual register (the constructor fact). -/
 theorem carRV_params_virtual (q : MemoryRegisters carLanguage witnessProfile) (b : BlockId) (blk : MemoryBlock witnessLowering) (hb : RV.blockAt (language := carLanguage) { q with block := b } = some blk) :
     ∀ p ∈ blk.params, p.2.storage = .virtual ∧ RV.classAt q.frame p.2.logical.root = some .virtual :=
-  carSSA.regView_params_virtual carFormed _ _ hb
+  carSSA.regView_params_virtual (language := carLanguage) carFormed _ _ hb
 
 /-- The back edge's source block `B2` of the source program. -/
 def memBlk2 : MemoryBlock witnessLowering :=
@@ -1180,7 +1177,7 @@ as the entry edge (`car_R_entry`). The carried root `x` is bound by the certific
 hypothesis. -/
 theorem car_R_back : R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n1 := by
   obtain ⟨ks, hks, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
-    car_back_clause.simulates_parts (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+    car_back_clause.simulates_parts (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
       carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
@@ -1224,7 +1221,7 @@ jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a sta
 `c12` under `B1`'s entry `rho`. -/
 theorem car_back_steps :
     ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n'' :=
-  have h := car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+  have h := car_back_clause.simulates (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
       carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
@@ -1301,7 +1298,7 @@ theorem car_branch_steps :
     refine ⟨[], c7, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
-  obtain ⟨n'', ⟨hS, -⟩, hR⟩ := branch_simulates_at (flag := true) (sTest := .value ⟨10⟩) (src := ⟨1⟩)
+  obtain ⟨n'', ⟨hS, -⟩, hR⟩ := branch_simulates_at (language := carLanguage) carFormed carHeader (flag := true) (sTest := .value ⟨10⟩) (src := ⟨1⟩)
     (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨10⟩) rfl) car_branch_yes_clause rfl rfl rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) carCompat car_R_entry
     (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
     ⟨rfl, rfl, by decide, by decide, rfl⟩ (v := T) (by with_unfolding_all rfl) rfl trivial [] rfl rfl rfl

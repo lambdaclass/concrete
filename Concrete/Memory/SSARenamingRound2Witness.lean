@@ -78,19 +78,22 @@ def r2MixSSA : SpikeSSA witnessLowering witnessProfile where
   layouts := [(witnessFn, [(⟨2⟩, ⟨0, 1, .nil⟩), (⟨3⟩, ⟨0, 1, .nil⟩)])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-theorem r2MixFormed : r2MixSSA.Formed :=
-  SpikeSSA.Formed.of_decide r2MixSSA (by decide)
+theorem r2MixFormed : SpikeSSA.Formed (language := r2Language) r2MixSSA :=
+  SpikeSSA.Formed.of_decide (language := r2Language) r2MixSSA (by decide)
 
-abbrev r2MixRV : SpikeRegView witnessLowering witnessProfile := r2MixSSA.regView
+abbrev r2MixRV : SpikeRegView witnessLowering witnessProfile := r2MixSSA.regView (language := r2Language)
 
 /-- The computed register base. -/
 abbrev r2MixBase : Nat := r2MixSSA.baseOf witnessFn
 
 theorem r2MixBase_eq : r2MixBase = 4 := rfl
 
+/-- The header agreement of the mixed-read witness. -/
+theorem r2MixHeader : HeaderAgree (language := r2Language) r2MixMem r2MixSSA := ⟨rfl, rfl, rfl, rfl⟩
+
 theorem r2MixCompat :
-    FrameCompat (language := r2Language) r2MixMem r2MixRV witnessFn r2MixBase where
-  declsEq := rfl
+    FrameCompat (language := r2Language) r2MixMem r2MixSSA witnessFn r2MixBase where
+  baseEq := rfl
   matClass := fun p hp => by
     unfold Memory.classAt r2MixMem at hp
     simp only [AList.lookup] at hp
@@ -132,25 +135,6 @@ theorem r2MixCompat :
     | 0 | 1 => rfl
     | 2 | 3 => cases hp
     | n + 4 => cases hp
-  memMatRootsBelowBase := fun p ty hp _ => by
-    unfold Memory.classAt r2MixMem at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 1 => cases hp
-    | 2 | 3 => rw [r2MixBase_eq]; decide
-    | n + 4 => cases hp
-  memMatClassBelowBase := fun p hp => by
-    unfold Memory.classAt r2MixMem at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 1 => cases hp
-    | 2 | 3 => rw [r2MixBase_eq]; decide
-    | n + 4 => cases hp
-  regVirtual := r2MixSSA.regView_regVirtual r2MixFormed witnessFn
-  regVirtTyped := r2MixSSA.regView_virtTyped witnessFn
-  regClassAboveBase := r2MixSSA.regView_classAboveBase witnessFn
 
 /-- **Concrete Positive Witness #1 (Items 1 & 2b)**:
 Non-vacuously executes `op_with_loads_simulates` on an **immutable linear virtual destination**
@@ -421,7 +405,7 @@ theorem concrete_op_with_loads_immutable_linear_dest :
     (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   obtain ⟨q1, hMemStep, hR1, _⟩ :=
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
-      (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
       r2MixCompat hR0 hWF0 hWF0' hLoadsWF hArgsRen hArgsReady
       (fun _ h => nomatch h) rfl rfl (by decide)
       (readArgs_writePerm fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
@@ -571,9 +555,9 @@ private def linLoopSSA : SpikeSSA witnessLowering witnessProfile where
   layouts := [(witnessFn, [])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-private theorem linLoopFormed : linLoopSSA.Formed := SpikeSSA.Formed.of_decide linLoopSSA (by decide)
+private theorem linLoopFormed : SpikeSSA.Formed (language := r2Language) linLoopSSA := SpikeSSA.Formed.of_decide (language := r2Language) linLoopSSA (by decide)
 
-private abbrev linLoopRV : SpikeRegView witnessLowering witnessProfile := linLoopSSA.regView
+private abbrev linLoopRV : SpikeRegView witnessLowering witnessProfile := linLoopSSA.regView (language := r2Language)
 
 private theorem linLoopMem_not_mat (p : PlaceId) : linLoopMem.classAt witnessFn p ≠ some .materialized := by
   intro hp
@@ -585,10 +569,8 @@ private theorem linLoopMem_not_mat (p : PlaceId) : linLoopMem.classAt witnessFn 
   | n + 4 => cases hp
 
 private theorem linLoopCompat :
-    FrameCompat (language := r2Language) linLoopMem linLoopRV witnessFn (linLoopSSA.baseOf witnessFn) where
-  declsEq := rfl
-  memMatRootsBelowBase := fun p _ hp => absurd hp (linLoopMem_not_mat p)
-  memMatClassBelowBase := fun p hp => absurd hp (linLoopMem_not_mat p)
+    FrameCompat (language := r2Language) linLoopMem linLoopSSA witnessFn (linLoopSSA.baseOf witnessFn) where
+  baseEq := rfl
   matRootType := fun p hp => absurd hp (linLoopMem_not_mat p)
   matClass := fun p hp => absurd hp (linLoopMem_not_mat p)
   matLayout := fun p hp => absurd hp (linLoopMem_not_mat p)
@@ -597,9 +579,6 @@ private theorem linLoopCompat :
     unfold Memory.layoutAt linLoopMem
     simp only [AList.lookup]
     rfl
-  regVirtual := linLoopSSA.regView_regVirtual linLoopFormed witnessFn
-  regVirtTyped := linLoopSSA.regView_virtTyped witnessFn
-  regClassAboveBase := linLoopSSA.regView_classAboveBase witnessFn
 
 /-- **Item 8 Witness A (`Memory` side of the back-edge)**:
 In `linLoopMem`, starting at `B_store` (`⟨2⟩`) with `first = 1`, `y = Token`, `x` uninitialized,
@@ -850,7 +829,7 @@ theorem concrete_op_with_loads_progress :
     Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
       (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   exact op_with_loads_progress (language := r2Language) (lang := witnessLowering) (orig := r2Origin)
-    (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+    (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
     r2MixCompat hR0 hWF0 hWF0' hWF hRen hReady
     (fun _ h => nomatch h) rfl rfl (by decide) (readArgs_writePerm fun h => absurd h (by decide)) rfl hNI hMem
 

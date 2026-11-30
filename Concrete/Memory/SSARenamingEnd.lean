@@ -171,18 +171,18 @@ theorem StateRel.end_virtual {mem : Memory lang profile} {rv : SpikeRegView lang
 on both sides at the same released bytes; the registers and the virtual roots are other roots
 (a register lies at or above `base`, a materialized root below it; `classAt` is a function), so
 their entries survive the erasure. -/
-theorem StateRel.end_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem StateRel.end_mat {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' a : MemoryRegisters language profile} {x : PlaceId}
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho pending q q') (hWF : mem.StateWF q)
-    (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hRel : StateRel mem ssa.regView base rho pending q q') (hWF : mem.StateWF q)
+    (hWF' : ssa.regView.metaView.StateWF q')
     (hMat : mem.classAt q.frame x = some .materialized) (hEnd : mem.Ends q x a) :
-    ∃ a', rv.metaView.Ends q' x a' ∧ StateRel mem rv base rho pending a a' := by
-  obtain ⟨B, rfl, hEnd', hM⟩ := hRel.toMatRel.ends_mat hCompat hWF hWF' hMat hEnd
+    ∃ a', ssa.regView.metaView.Ends q' x a' ∧ StateRel mem ssa.regView base rho pending a a' := by
+  obtain ⟨B, rfl, hEnd', hM⟩ := hRel.toMatRel.ends_mat hHdr hCompat hWF hWF' hMat hEnd
   refine ⟨_, hEnd', ?_⟩
-  have hBelow := hCompat.memMatClassBelowBase x hMat
+  have hBelow := hCompat.matBelowBase x hMat
   have hReg : ∀ n : Nat, (⟨base + n⟩ : PlaceId) ≠ x := fun n e => by
     rw [← e] at hBelow; simp only at hBelow; omega
   have hVirt : ∀ {y}, mem.classAt q.frame y = some .virtual → y ≠ x := fun hy e => by
@@ -325,24 +325,24 @@ theorem end_virtual_target_step_safe {mem : Memory lang profile} {rv : SpikeRegV
 /-- **The materialized end, forward.** A source step at an `endLifetime` of a materialized root is
 matched by the register view's `.located (.endLifetime x)` at the same choice `⟨[], none⟩`, both
 sides ending the root at the same released bytes (`StateRel.end_mat`). -/
-theorem end_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem end_mat_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q q' n : MemoryRegisters language profile} {x : PlaceId} {c : StepChoice language}
     {orig : Origin} {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
     {body : List (MemoryViewOp lang)} {blkR : MemoryBlock lang}
-    (hCompat : FrameCompat mem rv q.frame base) (hR0 : R mem rv base rho [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base) (hR0 : R mem ssa.regView base rho [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .endLifetime x)
-    (hBody : rv.bodyAt q'.frame q'.block = some body) (hBlkR : rv.metaView.blockAt q' = some blkR)
+    (hBody : ssa.regView.bodyAt q'.frame q'.block = some body) (hBlkR : ssa.regView.metaView.blockAt q' = some blkR)
     (hAtR : body[q'.instruction]? = some (.located orig (.endLifetime x)))
     (hMat : mem.classAt q.frame x = some .materialized)
     (hS : mem.StepWith c q n) :
-    c = ⟨[], none⟩ ∧ ∃ qT, rv.StepWith c q' qT ∧ R mem rv base rho [] [] n qT ∧
+    c = ⟨[], none⟩ ∧ ∃ qT, ssa.regView.StepWith c q' qT ∧ R mem ssa.regView base rho [] [] n qT ∧
       n.effects = qT.effects := by
   obtain ⟨rfl, hQX, ended, hE, rfl⟩ := Memory.StepWith.end_inv hBlk hAt hInst hS
   have hRel := R.to_checkpoint hR0
-  obtain ⟨ended', hE', hRelE⟩ := hRel.end_mat hCompat hWF hWF' hMat hE
+  obtain ⟨ended', hE', hRelE⟩ := hRel.end_mat hHdr hCompat hWF hWF' hMat hE
   refine ⟨rfl, ended'.advance, ?_, R.of_checkpoint hRelE.advance_both, hRelE.effectsEq.symm⟩
   have hQX' : q'.resourceExhausted = false := by rw [hRel.exhaustedEq]; exact hQX
   have hFlag : ended'.advance.resourceExhausted = false := by
@@ -357,24 +357,24 @@ theorem end_mat_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pr
 nothing on either side (`ch = ⟨[], none⟩`) and never exhausts, source safety gives the source's
 end, and determinism of `Ends` on the register view (`Memory.Ends.det`) singles out the target's
 successor. -/
-theorem end_mat_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem end_mat_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hHdr : HeaderAgree mem ssa)
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {q q' qT : MemoryRegisters language profile} {x : PlaceId} {ch : StepChoice language}
     {orig : Origin} {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
     {body : List (MemoryViewOp lang)} {blkR : MemoryBlock lang}
-    (hCompat : FrameCompat mem rv q.frame base) (hR0 : R mem rv base rho [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hCompat : FrameCompat mem ssa q.frame base) (hR0 : R mem ssa.regView base rho [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .endLifetime x)
-    (hBody : rv.bodyAt q'.frame q'.block = some body) (hBlkR : rv.metaView.blockAt q' = some blkR)
+    (hBody : ssa.regView.bodyAt q'.frame q'.block = some body) (hBlkR : ssa.regView.metaView.blockAt q' = some blkR)
     (hAtR : body[q'.instruction]? = some (.located orig (.endLifetime x)))
     (hMat : mem.classAt q.frame x = some .materialized)
-    (hSafe : ∃ n₀, mem.Step q n₀) (hT : rv.StepWith ch q' qT) :
-    ∃ n, mem.StepWith ch q n ∧ R mem rv base rho [] [] n qT ∧ n.effects = qT.effects := by
+    (hSafe : ∃ n₀, mem.Step q n₀) (hT : ssa.regView.StepWith ch q' qT) :
+    ∃ n, mem.StepWith ch q n ∧ R mem ssa.regView base rho [] [] n qT ∧ n.effects = qT.effects := by
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
   obtain ⟨rfl, qT₁, hT₁, hR, hEff⟩ :=
-    end_mat_simulates hCompat hR0 hWF hWF' hBlk hAt hInst hBody hBlkR hAtR hMat hW₀
+    end_mat_simulates hHdr hCompat hR0 hWF hWF' hBlk hAt hInst hBody hBlkR hAtR hMat hW₀
   obtain ⟨rfl, -, e₁, hE₁, rfl⟩ := SpikeRegView.StepWith.end_inv hBody hAtR hT
   obtain ⟨-, -, e₂, hE₂, rfl⟩ := SpikeRegView.StepWith.end_inv hBody hAtR hT₁
   rw [Memory.Ends.det (Memory.StateWF.matSized hWF') hE₁ hE₂]

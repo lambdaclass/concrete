@@ -83,9 +83,9 @@ theorem carried_literal_capture :
           eQ qC' ∧
         rhoJump (language := r2Language) litRho litJs ⟨0⟩ = some ⟨u8, .value ⟨9⟩⟩ := by
   obtain ⟨qS', qL', qC', h1, h2, h3, caps, hCaps, hR⟩ :=
-    capture_carried_split (language := r2Language) (mem := eMem) (rv := eRV) (base := eBase)
+    capture_carried_split (language := r2Language) (mem := eMem) (ssa := eSSA) (base := eBase)
       (rho0 := litRho) (rho1 := litRho) (q := eQ) (q' := eQL') (qM := eQ)
-      (siteOf := fun i => .jumpArg witnessFn ⟨0⟩ ⟨1⟩ i) (.jumpEdge witnessFn ⟨2⟩ ⟨3⟩)
+      (siteOf := fun i => .jumpArg witnessFn ⟨0⟩ ⟨1⟩ i) eFormed (.jumpEdge witnessFn ⟨2⟩ ⟨3⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (mArgs := litArgs) (loads := []) (sArgs := litSArgs) (vals := [v7])
       [⟨u8, ⟨8⟩⟩] litJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat litR0 (eQ_wf eQ.bytes)
       (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)

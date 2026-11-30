@@ -118,17 +118,20 @@ def eSSA : SpikeSSA witnessLowering witnessProfile where
   layouts := [(witnessFn, [(⟨1⟩, ⟨1, 1, .nil⟩), (⟨3⟩, ⟨0, 1, .nil⟩)])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-theorem eFormed : eSSA.Formed := SpikeSSA.Formed.of_decide eSSA (by decide)
+theorem eFormed : SpikeSSA.Formed (language := r2Language) eSSA := SpikeSSA.Formed.of_decide (language := r2Language) eSSA (by decide)
 
-abbrev eRV : SpikeRegView witnessLowering witnessProfile := eSSA.regView
+abbrev eRV : SpikeRegView witnessLowering witnessProfile := eSSA.regView (language := r2Language)
 
 /-- The computed register base. -/
 abbrev eBase : Nat := eSSA.baseOf witnessFn
 
 theorem eBase_eq : eBase = 4 := by decide
 
-theorem eCompat : FrameCompat (language := r2Language) eMem eRV witnessFn eBase where
-  declsEq := rfl
+/-- The header agreement of the witness. -/
+theorem eHeader : HeaderAgree (language := r2Language) eMem eSSA := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem eCompat : FrameCompat (language := r2Language) eMem eSSA witnessFn eBase where
+  baseEq := rfl
   matClass := fun p hp => by
     unfold Memory.classAt eMem at hp
     simp only [AList.lookup] at hp
@@ -170,25 +173,6 @@ theorem eCompat : FrameCompat (language := r2Language) eMem eRV witnessFn eBase 
     | 0 | 2 => rfl
     | 1 | 3 => cases hp
     | n + 4 => cases hp
-  memMatRootsBelowBase := fun p ty hp _ => by
-    unfold Memory.classAt eMem at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 2 => cases hp
-    | 1 | 3 => rw [eBase_eq]; decide
-    | n + 4 => cases hp
-  memMatClassBelowBase := fun p hp => by
-    unfold Memory.classAt eMem at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 2 => cases hp
-    | 1 | 3 => rw [eBase_eq]; decide
-    | n + 4 => cases hp
-  regVirtual := eSSA.regView_regVirtual eFormed witnessFn
-  regVirtTyped := eSSA.regView_virtTyped witnessFn
-  regClassAboveBase := eSSA.regView_classAboveBase witnessFn
 
 def eQ' : MemoryRegisters r2Language witnessProfile :=
   ⟨⟨witnessFn, ⟨0⟩, 0, [], [], [⟨3⟩], [⟨3⟩], [(⟨3⟩, v5)], [], []⟩,
@@ -271,8 +255,8 @@ theorem concrete_mixed_edge_load :
         R (language := r2Language) eMem eRV eBase rho' [] [] eN n'' ∧
         rho' ⟨2⟩ = some ⟨u8, .value ⟨8⟩⟩ := by
   obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, rho', hR, hAt, _⟩ :=
-    mixed_edge_simulates (language := r2Language) (mem := eMem) (rv := eRV) (base := eBase) (rho0 := eRho0) (rho1 := eRho0)
-      (q := eQ) (q' := eQ') (qMid := eQ) (n := eN) (siteOf := eSite) (.jumpEdge witnessFn ⟨3⟩ ⟨1⟩)
+    mixed_edge_simulates (language := r2Language) (mem := eMem) (ssa := eSSA) (base := eBase) (rho0 := eRho0) (rho1 := eRho0)
+      (q := eQ) (q' := eQ') (qMid := eQ) (n := eN) (siteOf := eSite) eFormed eHeader (.jumpEdge witnessFn ⟨3⟩ ⟨1⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgs) (loads := eLoads) (sArgs := eSArgs)
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)

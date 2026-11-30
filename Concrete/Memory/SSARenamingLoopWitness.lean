@@ -361,7 +361,7 @@ def loopSSA (ext : Bool) : SpikeSSA witnessLowering witnessProfile where
   layouts := [(witnessFn, [])]
   declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
 
-theorem loopFormed (ext : Bool) : (loopSSA o ext).Formed where
+theorem loopFormed (ext : Bool) : SpikeSSA.Formed (language := loopLanguage) (loopSSA o ext) where
   defsNodup := fun e he => by
     have he : e = _ := List.mem_singleton.mp he
     subst he
@@ -373,7 +373,7 @@ theorem loopFormed (ext : Bool) : (loopSSA o ext).Formed where
     subst hl
     intro _ h; nomatch h
 
-abbrev loopRV (ext : Bool) : SpikeRegView witnessLowering witnessProfile := (loopSSA o ext).regView
+abbrev loopRV (ext : Bool) : SpikeRegView witnessLowering witnessProfile := (loopSSA o ext).regView (language := loopLanguage)
 
 /-- The computed register base. -/
 abbrev loopBase (ext : Bool) : Nat := (loopSSA o ext).baseOf witnessFn
@@ -390,10 +390,8 @@ theorem loopMem_not_mat (p : PlaceId) : (loopMem o).classAt witnessFn p ≠ some
   | n + 7 => cases hp
 
 theorem loopCompat' (ext : Bool) :
-    FrameCompat (language := loopLanguage) (loopMem o) (loopRV o ext) witnessFn (loopBase o ext) where
-  declsEq := rfl
-  memMatRootsBelowBase := fun p _ hp => absurd hp (loopMem_not_mat o p)
-  memMatClassBelowBase := fun p hp => absurd hp (loopMem_not_mat o p)
+    FrameCompat (language := loopLanguage) (loopMem o) (loopSSA o ext) witnessFn (loopBase o ext) where
+  baseEq := rfl
   matRootType := fun p hp => absurd hp (loopMem_not_mat o p)
   matClass := fun p hp => absurd hp (loopMem_not_mat o p)
   matLayout := fun p hp => absurd hp (loopMem_not_mat o p)
@@ -402,13 +400,10 @@ theorem loopCompat' (ext : Bool) :
     unfold Memory.layoutAt loopMem
     simp only [AList.lookup]
     rfl
-  regVirtual := (loopSSA o ext).regView_regVirtual (loopFormed o ext) witnessFn
-  regVirtTyped := (loopSSA o ext).regView_virtTyped witnessFn
-  regClassAboveBase := (loopSSA o ext).regView_classAboveBase witnessFn
 
 /-- The frame compatibility at the computed base, which is `0`. -/
 theorem loopCompat (ext : Bool) :
-    FrameCompat (language := loopLanguage) (loopMem o) (loopRV o ext) witnessFn 0 :=
+    FrameCompat (language := loopLanguage) (loopMem o) (loopSSA o ext) witnessFn 0 :=
   loopBase_eq o ext ▸ loopCompat' o ext
 end
 

@@ -28,7 +28,7 @@ root, which is a next step.
 namespace Concrete.Memory.SSARenamingSpike
 namespace ExhaustLoadWitness
 open EdgeWitness (u8 v5 v7 eTerm eReg eHeapX eBig bigSize xCeil eHeapX1 eHeapX2 eParams eHeapX_wf)
-open EdgeLoadWitness (eMem eRV eBase eBase_eq eCompat eQ eQ' eQ_wf eQ'_wf eRho0 eSlots eSite eRV_blockAt
+open EdgeLoadWitness (eMem eRV eSSA eFormed eHeader eBase eBase_eq eCompat eQ eQ' eQ_wf eQ'_wf eRho0 eSlots eSite eRV_blockAt
   eArgs eSArgs eLoads)
 open Concrete.Interfaces
 open ConcreteSpec.Core
@@ -210,7 +210,7 @@ theorem exhaust_after_load :
       eRV.terminalObservation (language := r2Language) { qa with resourceExhausted := true } =
         some .resourceExhausted := by
   obtain ⟨qS', qL', qC', qa, vs, h1, h2, h3, h4, h5⟩ :=
-    mixed_edge_exhaustion (language := r2Language) (mem := eMem) (rv := eRV) (base := eBase)
+    mixed_edge_exhaustion (language := r2Language) (mem := eMem) (ssa := eSSA) (base := eBase)
       (rh' := eQX'_resident)
       (rho0 := eRho0) (rho1 := eRho0)
       (q := eQX) (q' := eQX') (qMid := eQX) (nX := eQXT) (siteOf := eSite)
@@ -218,7 +218,7 @@ theorem exhaust_after_load :
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
-      eSlots (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eRX (eQ_wf eHeapX)
+      eFormed eHeader eSlots (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eRX (eQ_wf eHeapX)
       (eQ'_wf eHeapX)
       ⟨rfl, rfl, rfl, fun _ _ h => by simp [eRho0] at h, by decide, trivial⟩
       (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨9⟩ fun _ _ h => by simp [eRho0] at h)

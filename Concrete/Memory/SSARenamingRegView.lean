@@ -498,7 +498,17 @@ theorem SpikeSSA.regView_classAt_materialized (h : AList.lookup ssa.functions fn
     obtain ⟨r, -, hEq⟩ := List.mem_map.mp (ConcreteSpec.Core.AList.lookup_mem hc)
     simp only [Prod.mk.injEq] at hEq; cases hEq.2
 
-/-- **`regVirtTyped`**: every virtual root of the register view is typed. -/
+/-- A materialized root of the register view lies below the function's register base. -/
+theorem SpikeSSA.regView_matBelowBase {fn : FnId} {p : PlaceId}
+    (hc : ssa.regView.metaView.classAt fn p = some .materialized) : p.id < ssa.baseOf fn := by
+  cases h : AList.lookup ssa.functions fn with
+  | none => rw [SpikeSSA.regView_classAt_none h] at hc; cases hc
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    obtain ⟨ty, hm⟩ := SpikeSSA.regView_classAt_materialized h hc
+    rw [SpikeSSA.baseOf_eq h]; exact local_lt_graphBase (e := (p, ty)) hm
+
+/-- Every virtual root of the register view is typed. -/
 theorem SpikeSSA.regView_virtTyped (fn : FnId) (p : PlaceId)
     (hc : ssa.regView.metaView.classAt fn p = some .virtual) :
     ∃ ty, ssa.regView.metaView.rootType fn p = some ty := by

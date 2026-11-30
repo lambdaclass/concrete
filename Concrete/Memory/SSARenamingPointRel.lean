@@ -134,16 +134,8 @@ def EntryRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (b
 /-! ## The program renaming -/
 
 /-- **Every function's frame is compatible** at its own register base. -/
-def ProgCompat (mem : Memory lang profile) (rv : SpikeRegView lang profile) (baseOf : FnId → Nat) : Prop :=
-  ∀ fn, (mem.graphAt fn).isSome → FrameCompat mem rv fn (baseOf fn)
-
-/-- **The program header agreement** between a `Memory` program and its lowered program, stated
-once per program: the same entry, the same project (trap diagnostics render alike) and the same
-layout tables (so the register view's layouts are well formed, `SpikeSSA.regView_layoutsWF`). -/
-structure HeaderAgree (mem : Memory lang profile) (ssa : SpikeSSA lang profile) : Prop where
-  entryEq : ssa.entry = mem.entry
-  projectEq : ssa.project = mem.project
-  layoutsEq : ssa.layouts = mem.layouts
+def ProgCompat (mem : Memory lang profile) (ssa : SpikeSSA lang profile) : Prop :=
+  ∀ fn, (mem.graphAt fn).isSome → FrameCompat mem ssa fn (ssa.baseOf fn)
 
 /-- **The whole-program renaming**: the static data that relates a `Memory` program to the
 lowered program `ssa`, whose register view `ssa.regView` (with its computed bases
@@ -155,7 +147,7 @@ structure ProgramRenaming (mem : Memory lang profile) (ssa : SpikeSSA lang profi
   /-- The lowered program is formed (the ported register-formation clauses). -/
   formed : ssa.Formed
   header : HeaderAgree mem ssa
-  compat : ProgCompat mem ssa.regView ssa.baseOf
+  compat : ProgCompat mem ssa
   renamingOf : ∀ fn g, mem.graphAt fn = some g →
     RenamingOf mem ssa.regView (ssa.baseOf fn) fn g (ssa.blocksOf fn) (witnessOf fn)
   /-- The two programs define the same functions. -/
@@ -367,12 +359,12 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   have hBlkB' : ssa.regView.metaView.blockAt q' = some blkB := by
     have := hBlkB q' hF'
     rwa [regs_with_block rfl] at this
-  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) :=
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) :=
     P.compat q.frame (by
       obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
       rw [hg]; rfl)
   rw [← hReads] at hT hEnd
-  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates rfl hVF hVF' hCompat hR0 hWF hWF' hReady slots hShape hRead
+  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates P.formed P.header rfl hVF hVF' hCompat hR0 hWF hWF' hReady slots hShape hRead
     hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB' hEndB hPCB
   obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
   refine ⟨n'', hSt, ?_, ?_⟩
@@ -432,7 +424,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
   have hBlkB' : ssa.regView.metaView.blockAt q' = some blkB := by
     have := hBlkB q' hF'
     rwa [regs_with_block rfl] at this
-  have hCompat : FrameCompat mem ssa.regView q.frame (ssa.baseOf q.frame) :=
+  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) :=
     P.compat q.frame (by
       obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
       rw [hg]; rfl)
@@ -469,7 +461,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     intro slots vals qMid hShape hReady hRead hVals hOK
     rw [← hReads] at hArm
     rw [hArm] at hT
-    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hTestRen hEdge hArm hArmS rfl hVF hVF' hCompat hR0 hWF hWF'
+    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at P.formed P.header hTestRen hEdge hArm hArmS rfl hVF hVF' hCompat hR0 hWF hWF'
       hTestReady hTest hFlag hReady slots hShape hRead hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB'
       hEndB hPCB
     obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT

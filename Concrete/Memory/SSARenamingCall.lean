@@ -132,17 +132,17 @@ theorem begins_virtual_ceiling {memory : Memory lang profile} {s n : MemoryRegis
 parameters (`memParam`, in order), the register view writes the lowered parameters (`regParam`,
 same order and values), and `StateRel` holds after them under `rho` re-pointed at the header
 registers. -/
-theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem entry_params_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {ceiling : Nat} :
     ∀ (slots : List (EntrySlot language.operands.Ty)) {vals : List language.operands.Val}
       {rho : Rho language.operands.Ty lang.literal} {q q' n : MemoryRegisters language profile},
-      FrameCompat mem rv q.frame base →
-      StateRel mem rv base rho [] q q' →
-      mem.StateWF q → rv.metaView.StateWF q' →
-      EntryOK mem rv base q rho slots →
+      FrameCompat mem ssa q.frame base →
+      StateRel mem ssa.regView base rho [] q q' →
+      mem.StateWF q → ssa.regView.metaView.StateWF q' →
+      EntryOK mem ssa.regView base q rho slots →
       mem.WriteParams (slots.map EntrySlot.memParam) vals q n false ceiling →
-      ∃ n', rv.metaView.WriteParams (slots.map (EntrySlot.regParam base)) vals q' n' false ceiling ∧
-        StateRel mem rv base (rhoAfterEntry rho slots) [] n n'
+      ∃ n', ssa.regView.metaView.WriteParams (slots.map (EntrySlot.regParam base)) vals q' n' false ceiling ∧
+        StateRel mem ssa.regView base (rhoAfterEntry rho slots) [] n n'
   | [], _, rho, q, q', n, _, hRel, _, _, _, hW => by
     cases hW
     exact ⟨q', .nil q', hRel⟩
@@ -154,8 +154,8 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv hW
     have eL := contains_agree (hRel.matLiveAgree p.root hMat)
     have hBegin : ∃ started', (if q'.live.contains p.root then started' = q'
-          else rv.metaView.Begins q' p.root started' ceiling) ∧
-        StateRel mem rv base rho [] started started' ∧
+          else ssa.regView.metaView.Begins q' p.root started' ceiling) ∧
+        StateRel mem ssa.regView base rho [] started started' ∧
         started.frame = q.frame ∧ started.initialized = q.initialized := by
       dsimp only [EntrySlot.memParam] at hBeg
       rw [eL]
@@ -164,7 +164,7 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
         subst hBeg
         exact ⟨q', by simp only [hc, ↓reduceIte], hRel, rfl, rfl⟩
       · rename_i hc
-        obtain ⟨started', hB, hR, hF, -, -, -, -⟩ := begins_mat_progress (ceiling := ceiling) hCompat hRel p.root hMat hBeg
+        obtain ⟨started', hB, hR, hF, -, -, -, -⟩ := begins_mat_progress hForm (ceiling := ceiling) hCompat hRel p.root hMat hBeg
         refine ⟨started', by simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact hB, hR, hF, ?_⟩
         obtain ⟨-, hCase⟩ := hBeg
         rcases hCase with ⟨hV, _⟩ | ⟨_, layout, _, hSz⟩
@@ -172,19 +172,19 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
         · rcases hSz with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> rfl
     obtain ⟨started', hBeg', hRelS, hFS, hInitS⟩ := hBegin
     obtain ⟨stored', hWr', hRelW, hFW, -, -, -, -, -, -, hInW⟩ :=
-      writes_mat_progress (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr
+      writes_mat_progress hForm hHdr (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr
     have hWFW : mem.StateWF stored := (hWF.start hBeg).writes hWr
-    have hWFW' : rv.metaView.StateWF stored' := (hWF'.start hBeg').writes hWr'
-    have hOK' : EntryOK mem rv base stored rho rest :=
+    have hWFW' : ssa.regView.metaView.StateWF stored' := (hWF'.start hBeg').writes hWr'
+    have hOK' : EntryOK mem ssa.regView base stored rho rest :=
       EntryOK.mono (root0 := p.root) (hFW.trans hFS)
         (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) hNot hOK
     obtain ⟨n', hWP', hRelN⟩ :=
-      entry_params_progress rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest
+      entry_params_progress hForm hHdr rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest
     exact ⟨n', .cons hBeg' hWr' hWP', hRelN⟩
   | .virt ty x p :: rest, v :: vs, rho, q, q', n, hCompat, hRel, hWF, hWF',
       ⟨hXCls, hXTy, hXPerm0, hRegTy, hNonInt, hNot, hOK⟩, hW => by
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv hW
-    have hBegin : StateRel mem rv base rho [] started q' ∧ started.frame = q.frame ∧
+    have hBegin : StateRel mem ssa.regView base rho [] started q' ∧ started.frame = q.frame ∧
         started.initialized = q.initialized ∧ x ∈ started.live := by
       dsimp only [EntrySlot.memParam] at hBeg
       split at hBeg
@@ -205,31 +205,31 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
     have hWr0 : mem.Writes started (ty := ty) ⟨⟨x, []⟩, .virtual⟩ v stored :=
       writes_virtual_ceiling hXCls' (hFS ▸ hXTy) hXLive (hWFS.current.noVirtAddr x hXCls')
         (fun path => hWFS.current.noVirtMoved x path hXCls') hWFS.ownBounded hXPerm hWr
-    have hRegTy' : rv.metaView.rootType q'.frame ⟨base + p.id⟩ = some ty := by
+    have hRegTy' : ssa.regView.metaView.rootType q'.frame ⟨base + p.id⟩ = some ty := by
       rw [hRelS.frameEq, hFS]; exact hRegTy
-    obtain ⟨stored1, stored', hP', hWr1, hRelW⟩ := write_virtual_progress (v := p) (val := v)
+    obtain ⟨stored1, stored', hP', hWr1, hRelW⟩ := write_virtual_progress hForm (v := p) (val := v)
       (hFS ▸ hCompat) hRelS hWFS hWF' hXCls' (hFS ▸ hXTy) hXLive hXPerm hRegTy' hNonInt
     have hSt : stored1 = stored := Option.some.inj (hWr1.2.2.1.symm.trans hWr0.2.2.1)
     subst hSt
     have hFSt : stored1.frame = q.frame := (writeValue_frame_virtual _ hWr.2.2.1).trans hFS
     -- the register view's single write, moved to `ceiling`
-    have hP1 : rv.metaView.WriteParams [⟨ty, BIR.register base p⟩] [v] q' stored' false := hP'
+    have hP1 : ssa.regView.metaView.WriteParams [⟨ty, BIR.register base p⟩] [v] q' stored' false := hP'
     obtain ⟨st1, sd1, hB1, hW1, hN1⟩ := WriteParams.cons_inv hP1
     have e1 : sd1 = stored' := by cases hN1; rfl
     subst e1
-    have hRegVirt : rv.metaView.classAt q'.frame ⟨base + p.id⟩ = some .virtual := by
-      have h := (hCompat.regVirtual p.id ty hRegTy).1
+    have hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + p.id⟩ = some .virtual := by
+      have h := (hCompat.regVirtual hForm p.id ty hRegTy).1
       rwa [← hFS, ← hRelS.frameEq] at h
-    have hMut : ((AList.lookup rv.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true := by
-      have h := (hCompat.regVirtual p.id ty hRegTy).2.2
+    have hMut : ((AList.lookup ssa.regView.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true := by
+      have h := (hCompat.regVirtual hForm p.id ty hRegTy).2.2
       rwa [← hFS, ← hRelS.frameEq] at h
     obtain ⟨hB1c, hSt1⟩ := begins_virtual_ceiling (ceiling := ceiling) hRegVirt hB1
-    have hW1c : rv.metaView.Writes st1 (BIR.register base p) v sd1 ceiling := by
+    have hW1c : ssa.regView.metaView.Writes st1 (BIR.register base p) v sd1 ceiling := by
       have hNoAddr := hWF'.current.noVirtAddr _ hRegVirt
       have hNoMv := fun path => hWF'.current.noVirtMoved _ path hRegVirt
       have hOwn : Own.OwnIdsBounded q'.ownership := hWF'.ownBounded
       have hPermR : (⟨base + p.id⟩ : PlaceId) ∈ q'.initialized → language.operands.isCopy ty = true ∧
-          ((AList.lookup rv.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true :=
+          ((AList.lookup ssa.regView.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true :=
         fun h => ⟨def_register_reinit_copy hRelS hXPerm hNonInt hRegTy' h, hMut⟩
       rcases hSt1 with ⟨rfl, hLive⟩ | rfl
       · exact writes_virtual_ceiling hRegVirt hRegTy' hLive hNoAddr hNoMv hOwn hPermR hW1
@@ -239,29 +239,29 @@ theorem entry_params_progress {mem : Memory lang profile} {rv : SpikeRegView lan
     have hInW : ∀ r, r ≠ x → r ∈ stored1.initialized → r ∈ q.initialized := by
       intro r hr hm
       exact hInitS ▸ writeValue_initialized_virtual _ hWr.2.2.1 r hr hm
-    have hOK' : EntryOK mem rv base stored1 (updateRho rho x (some ⟨ty, .value p⟩)) rest :=
+    have hOK' : EntryOK mem ssa.regView base stored1 (updateRho rho x (some ⟨ty, .value p⟩)) rest :=
       EntryOK.mono (root0 := x) hFSt hInW hNot hOK
     have hWFW : mem.StateWF stored1 := hWFS.writes hWr
-    have hWFW' : rv.metaView.StateWF sd1 := (hWF'.start hB1c).writes hW1c
+    have hWFW' : ssa.regView.metaView.StateWF sd1 := (hWF'.start hB1c).writes hW1c
     obtain ⟨n', hWP', hRelN⟩ :=
-      entry_params_progress rest (hFSt.symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest
+      entry_params_progress hForm hHdr rest (hFSt.symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest
     exact ⟨n', .cons hB1c hW1c hWP', hRelN⟩
 
 /-- **Entry parameter writes, register view to `Memory`** (the reverse of `entry_params_progress`).
 When the register view writes the lowered parameters (`regParam`), `Memory` writes the entry
 parameters (`memParam`, same order and values), and `StateRel` holds after them under `rho`
 re-pointed at the header registers. -/
-theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+theorem entry_params_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {ceiling : Nat} :
     ∀ (slots : List (EntrySlot language.operands.Ty)) {vals : List language.operands.Val}
       {rho : Rho language.operands.Ty lang.literal} {q q' n' : MemoryRegisters language profile},
-      FrameCompat mem rv q.frame base →
-      StateRel mem rv base rho [] q q' →
-      mem.StateWF q → rv.metaView.StateWF q' →
-      EntryOK mem rv base q rho slots →
-      rv.metaView.WriteParams (slots.map (EntrySlot.regParam base)) vals q' n' false ceiling →
+      FrameCompat mem ssa q.frame base →
+      StateRel mem ssa.regView base rho [] q q' →
+      mem.StateWF q → ssa.regView.metaView.StateWF q' →
+      EntryOK mem ssa.regView base q rho slots →
+      ssa.regView.metaView.WriteParams (slots.map (EntrySlot.regParam base)) vals q' n' false ceiling →
       ∃ n, mem.WriteParams (slots.map EntrySlot.memParam) vals q n false ceiling ∧
-        StateRel mem rv base (rhoAfterEntry rho slots) [] n n'
+        StateRel mem ssa.regView base (rhoAfterEntry rho slots) [] n n'
   | [], _, rho, q, q', n', _, hRel, _, _, _, hW => by
     cases hW
     exact ⟨q, .nil q, hRel⟩
@@ -274,7 +274,7 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
     have eL := contains_agree (hRel.matLiveAgree p.root hMat)
     have hBegin : ∃ started, (if q.live.contains p.root then started = q
           else mem.Begins q p.root started ceiling) ∧
-        StateRel mem rv base rho [] started started' ∧
+        StateRel mem ssa.regView base rho [] started started' ∧
         started.frame = q.frame ∧ started.initialized = q.initialized := by
       dsimp only [EntrySlot.regParam] at hBeg'
       rw [eL] at hBeg'
@@ -283,7 +283,7 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
         subst hBeg'
         exact ⟨q, by simp only [hc, ↓reduceIte], hRel, rfl, rfl⟩
       · rename_i hc
-        obtain ⟨started, hB, hR, hF, -, -, -, -⟩ := begins_mat_simulates hCompat hRel p.root hMat hBeg'
+        obtain ⟨started, hB, hR, hF, -, -, -, -⟩ := begins_mat_simulates hForm hCompat hRel p.root hMat hBeg'
         refine ⟨started, by simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact hB, hR, hF, ?_⟩
         obtain ⟨-, hCase⟩ := hB
         rcases hCase with ⟨hV, _⟩ | ⟨_, layout, _, hSz⟩
@@ -291,14 +291,14 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
         · rcases hSz with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> rfl
     obtain ⟨started, hBeg, hRelS, hFS, hInitS⟩ := hBegin
     obtain ⟨stored, hWr, hRelW, hFW, -, -, -, -, -, -, hInW⟩ :=
-      writes_mat_simulates (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr'
+      writes_mat_simulates hForm hHdr (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr'
     have hWFW : mem.StateWF stored := (hWF.start hBeg).writes hWr
-    have hWFW' : rv.metaView.StateWF stored' := (hWF'.start hBeg').writes hWr'
-    have hOK' : EntryOK mem rv base stored rho rest :=
+    have hWFW' : ssa.regView.metaView.StateWF stored' := (hWF'.start hBeg').writes hWr'
+    have hOK' : EntryOK mem ssa.regView base stored rho rest :=
       EntryOK.mono (root0 := p.root) (hFW.trans hFS)
         (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) hNot hOK
     obtain ⟨n, hWP, hRelN⟩ :=
-      entry_params_simulates rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest'
+      entry_params_simulates hForm hHdr rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest'
     exact ⟨n, .cons hBeg hWr hWP, hRelN⟩
   | .virt ty x p :: rest, v :: vs, rho, q, q', n', hCompat, hRel, hWF, hWF',
       ⟨hXCls, hXTy, hXPerm0, hRegTy, hNonInt, hNot, hOK⟩, hW => by
@@ -306,7 +306,7 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
     -- `Memory` begins `x` when it is not live (a virtual begin only conses it)
     have hBegin : ∃ started : MemoryRegisters language profile,
         (if q.live.contains x then started = q else mem.Begins q x started ceiling) ∧
-        StateRel mem rv base rho [] started q' ∧ started.frame = q.frame ∧
+        StateRel mem ssa.regView base rho [] started q' ∧ started.frame = q.frame ∧
         started.initialized = q.initialized ∧ x ∈ started.live := by
       by_cases hc : q.live.contains x = true
       · exact ⟨q, by simp only [hc, ↓reduceIte], hRel, rfl, rfl, List.contains_iff_mem.mp hc⟩
@@ -320,13 +320,13 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
     have hXPerm : x ∈ started.initialized → language.operands.isCopy ty = true ∧
         ((AList.lookup mem.mutableLocals started.frame).getD []).contains x = true :=
       fun h => hFS ▸ hXPerm0 (hInitS ▸ h)
-    have hRegTy' : rv.metaView.rootType q'.frame ⟨base + p.id⟩ = some ty := by
+    have hRegTy' : ssa.regView.metaView.rootType q'.frame ⟨base + p.id⟩ = some ty := by
       rw [hRelS.frameEq, hFS]; exact hRegTy
-    have hRegVirt : rv.metaView.classAt q'.frame ⟨base + p.id⟩ = some .virtual := by
-      have h := (hCompat.regVirtual p.id ty hRegTy).1
+    have hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + p.id⟩ = some .virtual := by
+      have h := (hCompat.regVirtual hForm p.id ty hRegTy).1
       rwa [← hFS, ← hRelS.frameEq] at h
-    have hMut : ((AList.lookup rv.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true := by
-      have h := (hCompat.regVirtual p.id ty hRegTy).2.2
+    have hMut : ((AList.lookup ssa.regView.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true := by
+      have h := (hCompat.regVirtual hForm p.id ty hRegTy).2.2
       rwa [← hFS, ← hRelS.frameEq] at h
     -- the register view's single write, at the default ceiling
     obtain ⟨hB0, hSt1⟩ := begins_virtual_ceiling (ceiling := profile.memoryTarget.addressCeiling) hRegVirt hB1
@@ -334,16 +334,16 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
     have hNoMv := fun path => hWF'.current.noVirtMoved _ path hRegVirt
     have hOwn : Own.OwnIdsBounded q'.ownership := hWF'.ownBounded
     have hPermR : (⟨base + p.id⟩ : PlaceId) ∈ q'.initialized → language.operands.isCopy ty = true ∧
-        ((AList.lookup rv.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true :=
+        ((AList.lookup ssa.regView.metaView.mutableLocals q'.frame).getD []).contains ⟨base + p.id⟩ = true :=
       fun h => ⟨def_register_reinit_copy hRelS hXPerm hNonInt hRegTy' h, hMut⟩
-    have hW0 : rv.metaView.Writes st1 (BIR.register base p) v sd1 := by
+    have hW0 : ssa.regView.metaView.Writes st1 (BIR.register base p) v sd1 := by
       rcases hSt1 with ⟨e, hLive⟩ | e
       · rw [e] at hW1 ⊢
         exact writes_virtual_ceiling hRegVirt hRegTy' hLive hNoAddr hNoMv hOwn hPermR hW1
       · rw [e] at hW1 ⊢
         exact writes_virtual_ceiling (s := {q' with live := (⟨base + p.id⟩ : PlaceId) :: q'.live})
           hRegVirt hRegTy' List.mem_cons_self hNoAddr hNoMv hOwn hPermR hW1
-    have hParam : rv.metaView.ParamOutcome [⟨ty, BIR.register base p⟩] [v] q' sd1 false := by
+    have hParam : ssa.regView.metaView.ParamOutcome [⟨ty, BIR.register base p⟩] [v] q' sd1 false := by
       simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
       exact .cons hB0 hW0 (.nil _)
     obtain ⟨stored, hWr0, hRelW, -, -⟩ := write_virtual_simulates (hFS ▸ hCompat) hRelS hWFS hWF' hXCls' (hFS ▸ hXTy)
@@ -356,12 +356,12 @@ theorem entry_params_simulates {mem : Memory lang profile} {rv : SpikeRegView la
     have hInW : ∀ r, r ≠ x → r ∈ stored.initialized → r ∈ q.initialized := by
       intro r hr hm
       exact hInitS ▸ writeValue_initialized_virtual _ hWr0.2.2.1 r hr hm
-    have hOK' : EntryOK mem rv base stored (updateRho rho x (some ⟨ty, .value p⟩)) rest :=
+    have hOK' : EntryOK mem ssa.regView base stored (updateRho rho x (some ⟨ty, .value p⟩)) rest :=
       EntryOK.mono (root0 := x) hFSt hInW hNot hOK
     have hWFW : mem.StateWF stored := hWFS.writes hWr
-    have hWFW' : rv.metaView.StateWF sd1 := (hWF'.start hB1).writes hW1
+    have hWFW' : ssa.regView.metaView.StateWF sd1 := (hWF'.start hB1).writes hW1
     obtain ⟨n, hWP, hRelN⟩ :=
-      entry_params_simulates rest (hFSt.symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest'
+      entry_params_simulates hForm hHdr rest (hFSt.symm ▸ hCompat) hRelW hWFW hWFW' hOK' hRest'
     exact ⟨n, .cons hBeg hWr hWP, hRelN⟩
 
 /-! ## The fresh callee state -/
@@ -499,7 +499,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     hRho⟩ := P.entries callee g hg
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
-  have hCompat : FrameCompat mem ssa.regView callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
   have hRel0 := hRel.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry dst dst'
   have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
       (fun _ => none) slots :=
@@ -507,7 +507,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
   have hW' : mem.WriteParams (slots.map EntrySlot.memParam) values
       (SSARenamingSpike.calleeStart callee g.entry a dst) n false := by
     rw [← hpM]; exact paramOutcome_false hW
-  obtain ⟨n', hWR, hRelN⟩ := entry_params_progress slots hCompat hRel0 (hWF.calleeStart _ _ _)
+  obtain ⟨n', hWR, hRelN⟩ := entry_params_progress P.formed P.header slots hCompat hRel0 (hWF.calleeStart _ _ _)
     (hWF'.calleeStart _ _ _) hOK hW'
   have hCtx := (writeParams_grows hW' rfl).1
   have hCtx' := (writeParams_grows hWR rfl).1
@@ -548,7 +548,7 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   cases (Option.some.inj (hg'.symm.trans hg1))
   rw [hEq] at hEntry'
   cases (Option.some.inj (hEntry'.symm.trans hfR))
-  have hCompat : FrameCompat mem ssa.regView callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
+  have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
   have hRel0 := hRel.calleeStart (base' := ssa.baseOf callee) callee g.entry g.entry dst dst'
   have hOK : EntryOK mem ssa.regView (ssa.baseOf callee) (SSARenamingSpike.calleeStart callee g.entry a dst)
       (fun _ => none) slots :=
@@ -556,7 +556,7 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   have hW' : ssa.regView.metaView.WriteParams (slots.map (EntrySlot.regParam (ssa.baseOf callee))) values
       (SSARenamingSpike.calleeStart callee g.entry a' dst') n' false := by
     rw [← hpR, ← hEq]; exact paramOutcome_false hW
-  obtain ⟨n, hWM, hRelN⟩ := entry_params_simulates slots hCompat hRel0 (hWF.calleeStart _ _ _)
+  obtain ⟨n, hWM, hRelN⟩ := entry_params_simulates P.formed P.header slots hCompat hRel0 (hWF.calleeStart _ _ _)
     (hWF'.calleeStart _ _ _) hOK hW'
   have hCtx := (writeParams_grows hWM rfl).1
   have hCtx' := (writeParams_grows hW' rfl).1

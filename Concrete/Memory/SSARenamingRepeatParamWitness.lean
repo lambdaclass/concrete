@@ -43,9 +43,9 @@ def rSSA : SpikeSSA witnessLowering witnessProfile :=
         ⟨⟨4⟩, [], [], .jump ⟨⟨0⟩, [⟨u8, .literal ⟨[5]⟩⟩]⟩, []⟩]⟩)]
     mutableLocals := [(witnessFn, [⟨1⟩])] }
 
-theorem rFormed : rSSA.Formed := SpikeSSA.Formed.of_decide rSSA (by decide)
+theorem rFormed : SpikeSSA.Formed (language := r2Language) rSSA := SpikeSSA.Formed.of_decide (language := r2Language) rSSA (by decide)
 
-abbrev rRV : SpikeRegView witnessLowering witnessProfile := rSSA.regView
+abbrev rRV : SpikeRegView witnessLowering witnessProfile := rSSA.regView (language := r2Language)
 
 /-- The computed register base. -/
 abbrev rBase : Nat := rSSA.baseOf witnessFn
@@ -56,8 +56,11 @@ theorem rBase_eq : rBase = 2 := by decide
 theorem rMem_virtualParamsWF : rMem.VirtualParamsWF := by
   rw [← Memory.checkVirtualParams_iff]; with_unfolding_all decide
 
-theorem rCompat : FrameCompat (language := r2Language) rMem rRV witnessFn rBase where
-  declsEq := rfl
+/-- The header agreement of the witness. -/
+theorem rHeader : HeaderAgree (language := r2Language) rMem rSSA := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem rCompat : FrameCompat (language := r2Language) rMem rSSA witnessFn rBase where
+  baseEq := rfl
   matClass := fun p hp => by
     unfold Memory.classAt rMem eMem at hp
     simp only [AList.lookup] at hp
@@ -91,25 +94,6 @@ theorem rCompat : FrameCompat (language := r2Language) rMem rRV witnessFn rBase 
     | 1 => decide
     | n + 3 => cases hp
   virtNoLayout := eCompat.virtNoLayout
-  memMatRootsBelowBase := fun p ty hp _ => by
-    unfold Memory.classAt rMem eMem at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 2 => cases hp
-    | 1 => rw [rBase_eq]; decide
-    | n + 3 => cases hp
-  memMatClassBelowBase := fun p hp => by
-    unfold Memory.classAt rMem eMem at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 2 => cases hp
-    | 1 => rw [rBase_eq]; decide
-    | n + 3 => cases hp
-  regVirtual := rSSA.regView_regVirtual rFormed witnessFn
-  regVirtTyped := rSSA.regView_virtTyped witnessFn
-  regClassAboveBase := rSSA.regView_classAboveBase witnessFn
 
 def rHeap3 : Mem.Memory :=
   ⟨[(⟨0⟩, { Mem.candidate ⟨0⟩ 16 1 1 with bytes := [.init 7 none] })], 1⟩
@@ -248,9 +232,9 @@ theorem concrete_repeat_edge :
       ∃ rho' : Rho EarlyTy witnessLowering.literal,
         R (language := r2Language) rMem rRV rBase rho' [] [] rN n'' := by
   obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, rho', hR, -, -⟩ :=
-    mixed_edge_simulates (language := r2Language) (mem := rMem) (rv := rRV) (base := rBase)
+    mixed_edge_simulates (language := r2Language) (mem := rMem) (ssa := rSSA) (base := rBase)
       (rho0 := eRho0) (rho1 := eRho0)
-      (q := eQ) (q' := eQ') (qMid := eQ) (n := rN) (siteOf := eSite) (.jumpEdge witnessFn ⟨3⟩ ⟨1⟩)
+      (q := eQ) (q' := eQ') (qMid := eQ) (n := rN) (siteOf := eSite) rFormed rHeader (.jumpEdge witnessFn ⟨3⟩ ⟨1⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (T := ⟨1⟩) (mArgs := eArgs) (loads := []) (sArgs := eSArgs)
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
