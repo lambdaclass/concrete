@@ -268,25 +268,14 @@ theorem SpikeRegView.StepWith.end_inv {rv : SpikeRegView lang profile} {ch : Ste
     (h : rv.StepWith ch q' qT) :
     ch = ⟨[], none⟩ ∧ q'.resourceExhausted = false ∧
       ∃ ended, rv.metaView.Ends q' x ended ∧ qT = ended.advance := by
-  unfold SpikeRegView.StepWith at h
-  by_cases hs : q'.resourceExhausted = true
-  · simp [hs] at h
-  · cases hn : qT.resourceExhausted
-    · simp only [hs, hn, Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨b, k, hb, -, hM⟩ := h
-      rw [hBody] at hb; cases hb
-      rw [hAtR] at hM
-      simp only [SpikeRegView.opStepChoice, Memory.InstructionStepChoice, Bool.false_eq_true,
-        ↓reduceIte] at hM
-      obtain ⟨hP, hA, ended, hE, rfl⟩ := hM
-      obtain ⟨pl, an⟩ := ch
-      cases hP; cases hA
-      exact ⟨rfl, by simpa using hs, ended, hE, rfl⟩
-    · simp only [hs, hn, Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨-, p, b, k, hb, -, hM⟩ := h
-      rw [hBody] at hb; cases hb
-      rw [hAtR] at hM
-      simp [SpikeRegView.opStepChoice, Memory.InstructionStepChoice] at hM
+  obtain ⟨hs, hI⟩ := SpikeRegView.StepWith.located_inv hBody hAtR h
+  rcases hI with ⟨-, hI⟩ | ⟨-, p, hI⟩
+  · simp only [Memory.InstructionStepChoice, Bool.false_eq_true, ↓reduceIte] at hI
+    obtain ⟨hP, hA, ended, hE, rfl⟩ := hI
+    obtain ⟨pl, an⟩ := ch
+    cases hP; cases hA
+    exact ⟨rfl, hs, ended, hE, rfl⟩
+  · simp [Memory.InstructionStepChoice] at hI
 
 /-- **The virtual end, forward.** Every source step at an `endLifetime` of a `Memory`-virtual root
 (which the register view drops) chooses nothing and lands in `R` under `rho` forgetting the root,
