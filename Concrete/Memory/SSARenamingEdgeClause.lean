@@ -413,8 +413,9 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {rv : SpikeRegV
     (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hCompat : FrameCompat mem rv fn base)
-    (hR0 : R mem rv base rhoEnd [] [] q q')
+    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv fn base)
+    (hR0 : R mem rv base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (hShape : slots.map EdgeSlot.shape = slots0)
@@ -477,7 +478,7 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {rv : SpikeRegV
     have := congrArg (List.map Sigma.fst) (EdgeSlot.allCaps_shape slots)
     simpa [List.map_map, Function.comp_def] using this
   obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, rho', hR, hAt, hOther⟩ :=
-    mixed_edge_carried_simulates (.jumpEdge q.frame S C) (.jumpEdge q.frame C T) slots js ks hCompat hR0
+    mixed_edge_carried_simulates (.jumpEdge q.frame S C) (.jumpEdge q.frame C T) slots js ks hVF hVF' hCompat hR0 hWF hWF'
       h.loadsWF h.argsRename hArgsReady
       (by rw [hCaps]; exact h.capTy) (by rw [hCaps]; exact h.capFresh) (by rw [hCaps]; exact h.capNodup)
       h.blockS h.paramsS h.blockC (by rw [hCaps]; exact h.paramsC) hTys hRead hVals (h.blockM q rfl)
@@ -538,8 +539,9 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {rv : SpikeRegV
     (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hCompat : FrameCompat mem rv fn base)
-    (hR0 : R mem rv base rhoEnd [] [] q q')
+    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv fn base)
+    (hR0 : R mem rv base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (hShape : slots.map EdgeSlot.shape = slots0)
@@ -555,7 +557,7 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {rv : SpikeRegV
       (rv.Steps qS' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem rv base entry [] [] n n'' := by
   obtain ⟨ks, hKShape, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
-    h.simulates_parts hFrame hCompat hR0 hArgsReady slots hShape hRead hVals hOK hT hBound
+    h.simulates_parts hFrame hVF hVF' hCompat hR0 hWF hWF' hArgsReady slots hShape hRead hVals hOK hT hBound
   refine ⟨qS', n'', h1, ?_, ?_, hR⟩
   · have hRel : StateRel mem rv base rhoEnd [] q q' := by
       obtain ⟨qm, pv, hrd, _, hRel⟩ := hR0
@@ -655,8 +657,9 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hCompat : FrameCompat mem rv fn base)
-    (hR0 : R mem rv base rhoEnd [] [] q q')
+    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv fn base)
+    (hR0 : R mem rv base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (hShape : slots.map EdgeSlot.shape = slots0)
@@ -672,7 +675,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     (hEndB : blkB.ending = .jump ⟨S, []⟩) (hPCB : q'.instruction = bodyB.length) :
     ∃ n'', (rv.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem rv base entry [] [] n n'' := by
-  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hFrame hCompat hR0 hArgsReady slots hShape hRead
+  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hFrame hVF hVF' hCompat hR0 hWF hWF' hArgsReady slots hShape hRead
     hVals hOK hT (fun x t hI hC => CertBound.carried hDB hCert hSrc hEnd hPC hRead hI hC) hEx
   have hRel : StateRel mem rv base rhoEnd [] q q' := by
     obtain ⟨qm, pv, hrd, _, hRel⟩ := hR0

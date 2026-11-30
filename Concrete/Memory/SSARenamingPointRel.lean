@@ -319,6 +319,8 @@ theorem jump_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
     ∃ (S C : BlockId) (tys : List language.operands.Ty)
       (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys)
@@ -353,7 +355,7 @@ theorem jump_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
       obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
       rw [hg]; rfl)
   rw [← hReads] at hT hEnd
-  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates rfl hCompat hR0 hReady slots hShape hRead
+  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates rfl hVF hVF' hCompat hR0 hWF hWF' hReady slots hShape hRead
     hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB' hEndB hPCB
   obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
   refine ⟨n'', hSt, ?_, ?_⟩
@@ -378,6 +380,8 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {v : language.operands.Val} {flag : Bool}
     (hTestReady : VirtualReadReady mem q test) (hTest : mem.readValue q test = some (v, afterRead))
     (hFlag : language.operands.test v = some flag)
@@ -448,7 +452,7 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
     intro slots vals qMid hShape hReady hRead hVals hOK
     rw [← hReads] at hArm
     rw [hArm] at hT
-    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hTestRen hEdge hArm hArmS rfl hCompat hR0
+    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hTestRen hEdge hArm hArmS rfl hVF hVF' hCompat hR0 hWF hWF'
       hTestReady hTest hFlag hReady slots hShape hRead hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB'
       hEndB hPCB
     obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT

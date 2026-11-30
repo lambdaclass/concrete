@@ -18,6 +18,12 @@ and address identities that are distinct and below `next`.
 which has no fields). It is the one static fact the invariant needs: without it a field move out
 of a virtual root would record a moved field for that root.
 
+The relational invariants of the renaming proof (`StateRel`, `EndRel`) carry no unary facts:
+every fact about one state alone (duplicate-free lists, materialized keys, no address identity,
+moved field or zero-size value for a virtual root, distinct address identities, bounded
+ownership identities) is read from that state's `StateWF`. The frame transports at the end of
+this file let the preservation lemmas rebuild a `StateWF` after a primitive changes some lists.
+
 These definitions move into `Concrete.Interfaces.Memory` (`Contracts`) at the landing reseal.
 -/
 
@@ -97,5 +103,129 @@ theorem StateWF.bytesWF_lists {memory : Memory lang profile} {q : MemoryRegister
 theorem FrameWF.mono {memory : Memory lang profile} {f : MemoryFrame language.operands.Val} {n n' : Nat}
     (h : memory.FrameWF f n) (hn : n ≤ n') : memory.FrameWF f n' :=
   { h with addrFresh := fun x i hx => Nat.lt_of_lt_of_le (h.addrFresh x i hx) hn }
+
+/-! ## Transport of a frame and of a state -/
+
+/-- A frame stays well formed when its lists only shrink, except for entries the new frame
+justifies itself. -/
+theorem FrameWF.transport {memory : Memory lang profile}
+    {f f' : MemoryFrame language.operands.Val} {n n' : Nat} (h : memory.FrameWF f n)
+    (hF : f'.frame = f.frame) (hLN : f'.live.Nodup) (hIN : f'.initialized.Nodup)
+    (hIL : ∀ p ∈ f'.initialized, p ∈ f'.live)
+    (hMat : ∀ e ∈ f'.materialized, e ∈ f.materialized ∨ memory.classAt f.frame e.1 = some .materialized)
+    (hAddr : ∀ x i, AList.lookup f'.addressIds x = some i → AList.lookup f.addressIds x = some i)
+    (hMoved : ∀ e ∈ f'.movedFields, e ∈ f.movedFields ∨ memory.classAt f.frame e.1 ≠ some .virtual)
+    (hZero : ∀ r v, (r, v) ∈ f'.zeroValues →
+      (∃ v', (r, v') ∈ f.zeroValues) ∨ memory.classAt f.frame r ≠ some .virtual)
+    (hn : n ≤ n') : memory.FrameWF f' n' where
+  liveNodup := hLN
+  initNodup := hIN
+  initLive := hIL
+  matKeysMat := fun e he => by
+    rw [hF]
+    rcases hMat e he with h1 | h1
+    · exact h.matKeysMat e h1
+    · exact h1
+  noVirtAddr := fun root hv => by
+    rw [hF] at hv
+    cases hl : AList.lookup f'.addressIds root with
+    | none => rfl
+    | some i =>
+      have := hAddr root i hl
+      rw [h.noVirtAddr root hv] at this
+      cases this
+  noVirtMoved := fun root path hv hm => by
+    rw [hF] at hv
+    rcases hMoved _ hm with h1 | h1
+    · exact h.noVirtMoved root path hv h1
+    · exact h1 hv
+  noVirtZero := fun root val hm hv => by
+    rw [hF] at hv
+    rcases hZero root val hm with ⟨v', h1⟩ | h1
+    · exact h.noVirtZero root v' h1 hv
+    · exact h1 hv
+  addrDistinct := fun x y i hx hy => h.addrDistinct x y i (hAddr x i hx) (hAddr y i hy)
+  addrFresh := fun x i hx => Nat.lt_of_lt_of_le (h.addrFresh x i (hAddr x i hx)) hn
+
+/-- A frame with the same lists (zero-size values up to their values) is well formed. -/
+theorem FrameWF.congr {memory : Memory lang profile}
+    {f f' : MemoryFrame language.operands.Val} {n n' : Nat} (h : memory.FrameWF f n)
+    (hF : f'.frame = f.frame := by rfl) (hL : f'.live = f.live := by rfl)
+    (hI : f'.initialized = f.initialized := by rfl) (hM : f'.materialized = f.materialized := by rfl)
+    (hA : f'.addressIds = f.addressIds := by rfl) (hMv : f'.movedFields = f.movedFields := by rfl)
+    (hZ : List.map Prod.fst f'.zeroValues = List.map Prod.fst f.zeroValues := by rfl)
+    (hn : n ≤ n' := by first | exact Nat.le_refl _ | omega) :
+    memory.FrameWF f' n' :=
+  h.transport hF (hL ▸ h.liveNodup) (hI ▸ h.initNodup)
+    (fun p hp => hL ▸ h.initLive p (hI ▸ hp)) (fun e he => .inl (hM ▸ he))
+    (fun x i hx => hA ▸ hx) (fun e he => .inl (hMv ▸ he))
+    (fun r v hm => by
+      have hk : r ∈ List.map Prod.fst f'.zeroValues := List.mem_map_of_mem (f := Prod.fst) hm
+      rw [hZ] at hk
+      obtain ⟨⟨r', v'⟩, hm', hr⟩ := List.mem_map.mp hk
+      cases hr
+      exact .inl ⟨v', hm'⟩) hn
+
+/-- The fresh frame of a callee is well formed. -/
+theorem FrameWF.empty (memory : Memory lang profile) (fn : FnId)
+    (b : BlockId) (i n : Nat) :
+    memory.FrameWF (⟨fn, b, i, [], [], [], [], [], [], []⟩ : MemoryFrame language.operands.Val) n where
+  liveNodup := List.nodup_nil
+  initNodup := List.nodup_nil
+  initLive := fun _ h => nomatch h
+  matKeysMat := fun _ h => nomatch h
+  noVirtAddr := fun _ _ => rfl
+  noVirtMoved := fun _ _ _ h => nomatch h
+  noVirtZero := fun _ _ h => nomatch h
+  addrDistinct := fun _ _ _ h => nomatch h
+  addrFresh := fun _ _ h => nomatch h
+
+theorem StateWF.of_frame {memory : Memory lang profile}
+    {q q' : MemoryRegisters language profile} (h : memory.StateWF q)
+    (hF : memory.FrameWF q'.toMemoryFrame q'.nextAddressId) (hO : Own.OwnIdsBounded q'.ownership)
+    (hC : q'.callers = q.callers := by rfl)
+    (hN : q.nextAddressId ≤ q'.nextAddressId := by first | exact Nat.le_refl _ | omega) :
+    memory.StateWF q' :=
+  ⟨hF, fun c hc => (h.callers c (hC ▸ hc)).mono hN, hO⟩
+
+/-- A state with the same frame lists, callers, counter and ownership is well formed. -/
+theorem StateWF.congr {memory : Memory lang profile}
+    {q q' : MemoryRegisters language profile} (h : memory.StateWF q)
+    (hF : q'.frame = q.frame := by rfl) (hL : q'.live = q.live := by rfl)
+    (hI : q'.initialized = q.initialized := by rfl) (hM : q'.materialized = q.materialized := by rfl)
+    (hA : q'.addressIds = q.addressIds := by rfl) (hMv : q'.movedFields = q.movedFields := by rfl)
+    (hZ : List.map Prod.fst q'.zeroValues = List.map Prod.fst q.zeroValues := by rfl)
+    (hC : q'.callers = q.callers := by rfl) (hN : q'.nextAddressId = q.nextAddressId := by rfl)
+    (hO : q'.ownership = q.ownership := by rfl) : memory.StateWF q' :=
+  h.of_frame (h.current.congr hF hL hI hM hA hMv hZ (by omega)) (hO ▸ h.ownBounded) hC (by omega)
+
+/-- A state without callers, address identities or moved fields is well formed when its lists
+are: the usual shape of a witness state. -/
+theorem StateWF.of_unaddressed {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (hLN : q.live.Nodup) (hIN : q.initialized.Nodup) (hIL : ∀ p ∈ q.initialized, p ∈ q.live)
+    (hMat : ∀ e ∈ q.materialized, memory.classAt q.frame e.1 = some .materialized)
+    (hZ : ∀ root val, (root, val) ∈ q.zeroValues → memory.classAt q.frame root ≠ some .virtual)
+    (hA : q.addressIds = []) (hMv : q.movedFields = []) (hC : q.callers = [])
+    (hO : Own.OwnIdsBounded q.ownership) : memory.StateWF q where
+  current :=
+    { liveNodup := hLN
+      initNodup := hIN
+      initLive := hIL
+      matKeysMat := hMat
+      noVirtAddr := fun _ _ => by
+        change AList.lookup q.addressIds _ = none
+        rw [hA]; rfl
+      noVirtMoved := fun _ _ _ h => by
+        change _ ∈ q.movedFields at h
+        rw [hMv] at h; nomatch h
+      noVirtZero := hZ
+      addrDistinct := fun _ _ _ hx => by
+        change AList.lookup q.addressIds _ = some _ at hx
+        rw [hA] at hx; cases hx
+      addrFresh := fun _ _ hx => by
+        change AList.lookup q.addressIds _ = some _ at hx
+        rw [hA] at hx; cases hx }
+  callers := fun _ h => by rw [hC] at h; nomatch h
+  ownBounded := hO
 
 end Concrete.Interfaces.Memory

@@ -117,9 +117,11 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {rv : SpikeRe
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
-    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false) :
+    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
       ∀ q'L, ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L →
         rv.terminalObservation q'L = mem.terminalObservation q := by
@@ -128,7 +130,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {rv : SpikeRe
   obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, -⟩ := hPt.next_inst hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, -, rfl, rfl⟩ := InstRenames.call_inv hIR
   refine ⟨loads, fun q'L hExec => ?_⟩
-  have hWF1 := hWF loads sArgs rho1 hOR
+  have hLWF1 := hLoadsWF loads sArgs rho1 hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
@@ -143,7 +145,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {rv : SpikeRe
   have hOpL : body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
-  have hTrapEq := call_trap_agree hCompat hRel hWF1 hOR hReady hExec callee mDst
+  have hTrapEq := call_trap_agree hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
     (decodeOptDest (P.baseOf q.frame) sDst) checks
   have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   simp only [SpikeRegView.terminalObservation, Memory.terminalObservation, hEx, hXL, hBM, hBlkL,
@@ -164,9 +166,8 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hLiveNd : q.live.Nodup) (hInitLive : ∀ x ∈ q.initialized, x ∈ q.live) (hInj : AddressIdsDistinct q)
-    (hLiveNd' : q'.live.Nodup)
-    (hRegTyped : ∀ p, rv.metaView.classAt q.frame p = some .virtual → ∃ ty, rv.metaView.rootType q.frame p = some ty)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {o : Observation} (hObs : mem.terminalObservation q = some o) :
     rv.terminalObservation q' = some o := by
   obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
@@ -206,7 +207,7 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
       some ([value], aR) := by
     simp [Option.toList, Memory.readOperands, hRd, bind, Option.bind, pure]
   obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ :=
-    ret_read_progress hTerm hCompat hRel (fun _ _ e => by cases e; exact hReady) hRead
+    ret_read_progress hTerm hCompat hRel hWF hWF' (fun _ _ e => by cases e; exact hReady) hRead
   cases opR with
   | none => cases hTysR
   | some x =>
@@ -230,14 +231,10 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
   | false => simp only [hAll, Bool.not_false, ↓reduceIte] at hObs; cases hObs
   | true =>
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
-  obtain ⟨eL, eA, eI⟩ := readOperands_endFacts hRead
-  obtain ⟨eL', -, -⟩ := readOperands_endFacts hRead'
   have hFA : aR.frame = q.frame := hCtxA.1
   have hE : EndRel mem rv (P.baseOf q.frame) aR aR' :=
-    EndRel.of_stateRel_canEnd hRelA (eL ▸ hLiveNd) (fun x hx => eL ▸ hInitLive x (eI x hx))
-      (addressIdsDistinct_of_eq eA hInj) (eL' ▸ hLiveNd')
-      (fun p hp => by rw [hRelA.frameEq, hFA] at hp ⊢; exact hRegTyped p hp) hAll
-  have hAll' := hE.all_canEnd (hFA ▸ hCompat) hAll
+    EndRel.of_stateRel_canEnd (hFA ▸ hCompat) hRelA (hWF.readOperands hVF hRead).1 hAll
+  have hAll' := hE.all_canEnd (hWF'.readOperands hVF' hRead').1 (hFA ▸ hCompat) hAll
   simp only [hAll, hAll', Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hObs ⊢
   exact hObs
 
@@ -247,9 +244,7 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {rv : Spi
 an empty ownership state. -/
 theorem StateRel.initial {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {q : MemoryRegisters language profile}
-    (hMat : q.materialized = []) (hLive : q.live = [])
-    (hInit : q.initialized = []) (hZero : q.zeroValues = []) (hOwn : q.ownership = {})
-    (hAddr : q.addressIds = []) (hMoved : q.movedFields = []) :
+    (hLive : q.live = []) (hInit : q.initialized = []) :
     StateRel mem rv base (fun _ => none) [] q q where
   frameEq := rfl
   bytesEq := rfl
@@ -262,16 +257,6 @@ theorem StateRel.initial {mem : Memory lang profile} {rv : SpikeRegView lang pro
   effectsEq := rfl
   exhaustedEq := rfl
   callersAddressedEq := rfl
-  matKeysMat := fun _ h => by rw [hMat] at h; nomatch h
-  initNodupMem := by rw [hInit]; exact List.nodup_nil
-  initNodupReg := by rw [hInit]; exact List.nodup_nil
-  ownBounded := by rw [hOwn]; exact ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
-  noVirtAddrMem := fun _ _ => by rw [hAddr]; rfl
-  noVirtAddrReg := fun _ _ => by rw [hAddr]; rfl
-  noVirtMovedMem := fun _ _ _ h => by rw [hMoved] at h; nomatch h
-  noVirtMovedReg := fun _ _ _ h => by rw [hMoved] at h; nomatch h
-  noVirtZeroMem := fun _ _ h => by rw [hZero] at h; nomatch h
-  noVirtZeroReg := fun _ _ h => by rw [hZero] at h; nomatch h
   matLiveAgree := fun _ _ => Iff.rfl
   matInitAgree := fun _ _ => Iff.rfl
   regLiveValid := fun _ h => by rw [hLive] at h; nomatch h
@@ -318,7 +303,7 @@ theorem initial_progRel {mem : Memory lang profile} {rv : SpikeRegView lang prof
     ⟨entryM, by rw [blockAt_eq_blockOf, hF, hB]; exact hBlkM, by rw [hpM]; rfl⟩,
     hI, hVV, hMat, hLive, hInit, hZero, hBytes, hEff, hOwn, hAddr, hNA, hMoved, hX⟩, ⟨?_, ?_⟩, ?_⟩
   · rw [hRhoE, hF]
-    exact R.of_stateRel (StateRel.initial hMat hLive hInit hZero hOwn hAddr hMoved)
+    exact R.of_stateRel (StateRel.initial hLive hInit)
   · exact PointRel.entry P hF hB hF (by rw [hF] at *; exact hBlkM) hMap hB hI hI
   · rw [hC]; exact .nil
 

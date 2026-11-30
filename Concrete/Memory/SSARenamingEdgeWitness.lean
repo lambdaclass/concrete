@@ -190,6 +190,15 @@ theorem eCompat : FrameCompat (language := r2Language) eMem eRV witnessFn r2Base
         intro k hk h; cases h; omega
       simp [Option.bind, AList.lookup, hne 1 (by omega), hne 10 (by omega),
         hne 11 (by omega), hne 12 (by omega), hne 13 (by omega)] at hTy
+  regVirtTyped := fun p hp => by
+    unfold Memory.classAt eRV at hp
+    unfold Memory.rootType eRV
+    simp only [AList.lookup] at hp ⊢
+    cases p with | mk n =>
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
+    | 10 | 11 | 12 | 13 => exact ⟨_, rfl⟩
+    | n + 14 => cases hp
   regClassAboveBase := fun p hp => by
     unfold Memory.classAt eRV at hp
     simp only [AList.lookup] at hp
@@ -202,6 +211,19 @@ def eQ' : MemoryRegisters r2Language witnessProfile :=
   ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨13⟩, v5)], [], [⟨13⟩], [⟨13⟩], [], [], []⟩,
     Mem.Memory.empty, [], [], {}, 0, false⟩
 
+/-- The edge source states are well formed: no addresses, moves, callers or ownership. -/
+theorem eQ_wf (bytes : Mem.Memory) :
+    Memory.StateWF (language := r2Language) eMem { eQ with bytes := bytes } :=
+  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ.live.Nodup by decide)
+    (show eQ.initialized.Nodup by decide) (show ∀ p ∈ eQ.initialized, p ∈ eQ.live by decide)
+    (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+
+theorem eQ'_wf (bytes : Mem.Memory) :
+    Memory.StateWF (language := r2Language) eRV.metaView { eQ' with bytes := bytes } :=
+  Memory.StateWF.of_unaddressed (language := r2Language) (show eQ'.live.Nodup by decide)
+    (show eQ'.initialized.Nodup by decide) (show ∀ p ∈ eQ'.initialized, p ∈ eQ'.live by decide)
+    (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+
 def eRho0 : Rho EarlyTy witnessLowering.literal :=
   fun p => if p = ⟨0⟩ then some ⟨u8, .value ⟨3⟩⟩ else none
 
@@ -210,14 +232,6 @@ theorem eR0 : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQ eQ' :=
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => by
       cases p with | mk n => match n with | 0 | 2 => cases hp | 1 => decide | n + 3 => cases hp
     matInitAgree := fun p hp => by
@@ -291,7 +305,8 @@ theorem concrete_mixed_edge :
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkT := ⟨⟨1⟩, [eReg 12], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
-      eSlots eJs eCompat eR0 trivial
+      eSlots eJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eR0 (eQ_wf eQ.bytes)
+      (eQ'_wf eQ'.bytes) trivial
       (.cons (ReadRenames.virtualCopy ⟨0⟩ (.value ⟨3⟩) rfl) (.cons (.literal _) .nil))
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ q1 h => ⟨trivial, fun _ _ _ => trivial⟩⟩
       (by
@@ -438,14 +453,6 @@ theorem eRX : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQX eQX' :=
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => by
       cases p with | mk n => match n with | 0 | 2 => cases hp | 1 => decide | n + 3 => cases hp
     matInitAgree := fun p hp => by
@@ -499,7 +506,8 @@ theorem concrete_mixed_edge_exhaustion :
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
-      eSlots eCompat eRX trivial
+      eSlots (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eRX (eQ_wf eHeapX)
+      (eQ'_wf eHeapX) trivial
       (.cons (ReadRenames.virtualCopy ⟨0⟩ (.value ⟨3⟩) rfl) (.cons (.literal _) .nil))
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ q1 h => ⟨trivial, fun _ _ _ => trivial⟩⟩
       (by

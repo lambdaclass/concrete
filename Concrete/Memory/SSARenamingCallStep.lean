@@ -198,9 +198,10 @@ variable {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Na
   {q q' : MemoryRegisters language profile}
 
 /-- **The synthetic loads of a call run** whenever `Memory` reads the call's operands. -/
-theorem call_loads_progress (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho0 [] q q')
-    (hWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+theorem call_loads_progress (hVF : mem.VirtualRootsFieldless)
+    (hVF' : rv.metaView.VirtualRootsFieldless) (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho0 [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hRen : OperandsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hReady : OperandsReady mem q mArgs)
     {values : List language.operands.Val} {a : MemoryRegisters language profile}
@@ -208,17 +209,19 @@ theorem call_loads_progress (hCompat : FrameCompat mem rv q.frame base)
     ∃ q'L, ExecSyntheticLoads rv base loads q' q'L := by
   obtain ⟨tys, mA, sA, rfl, rfl, hArgs⟩ := hRen.toArgs
   rw [← readArgs_eq_readOperands] at hRead
-  obtain ⟨vsL, qL, hL⟩ := readArgs_loads_readable hRel.memMicroInv (loadsWellFormed_isMatRead hWF) hArgs
+  obtain ⟨vsL, qL, hL⟩ := readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLoadsWF) hArgs
     (hReady.toMixed mA) hRead
-  exact synthetic_loads_prefix_progress loads (preOps := []) (pending := []) hCompat (R.of_checkpoint hRel) hWF
+  exact synthetic_loads_prefix_progress hVF hVF' loads (preOps := []) (pending := []) hCompat
+    (R.of_checkpoint hRel) hWF hWF' hLoadsWF
     (by simpa using hL)
 
 /-- **Call operand reads, register view to `Memory`.** After ANY run of the call's synthetic loads,
 if the register view reads the lowered operands, `Memory` reads the source operands to the same
 values, and `StateRel` holds after them under the `rho` after the reads. -/
-theorem call_reads_simulates (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho0 [] q q')
-    (hWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+theorem call_reads_simulates (hVF : mem.VirtualRootsFieldless)
+    (hVF' : rv.metaView.VirtualRootsFieldless) (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho0 [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hRen : OperandsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hReady : OperandsReady mem q mArgs)
     {q'L a' : MemoryRegisters language profile} (hExec : ExecSyntheticLoads rv base loads q' q'L)
@@ -227,19 +230,20 @@ theorem call_reads_simulates (hCompat : FrameCompat mem rv q.frame base)
     ∃ a, mem.readOperands mArgs q = some (values, a) ∧ StateRel mem rv base rho1 [] a a' := by
   obtain ⟨tys, mA, sA, rfl, rfl, hArgs⟩ := hRen.toArgs
   obtain ⟨pendNew, hRL, hPM, -, -⟩ := synthetic_loads_prefix_simulates (preOps := []) (pending := [])
-    hCompat (R.of_checkpoint hRel) hWF hExec
+    hVF hVF' hCompat (R.of_checkpoint hRel) hWF hWF' hLoadsWF hExec
   simp only [List.nil_append] at hRL
   rw [← decodeArgs_memoryReads, ← readArgs_eq_readOperands] at hRead'
-  obtain ⟨a, h1, h2, -⟩ := readArgs_mixed_simulates hCompat hRel.memMicroInv (loadsWellFormed_isMatRead hWF)
+  obtain ⟨a, h1, h2, -⟩ := readArgs_mixed_simulates hVF hVF' hCompat hWF (hExec.stateWF hVF' hWF') (loadsWellFormed_isMatRead hLoadsWF)
     hRL hPM hArgs (hReady.toMixed mA) hRead'
   exact ⟨a, by rw [← readArgs_eq_readOperands]; exact h1, h2⟩
 
 /-- **Call operand reads, `Memory` to register view.** After ANY run of the call's synthetic loads,
 if `Memory` reads the source operands, the register view reads the lowered operands to the same
 values, and `StateRel` relates the two results. -/
-theorem call_reads_after_loads (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho0 [] q q')
-    (hWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+theorem call_reads_after_loads (hVF : mem.VirtualRootsFieldless)
+    (hVF' : rv.metaView.VirtualRootsFieldless) (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho0 [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hRen : OperandsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hReady : OperandsReady mem q mArgs)
     {q'L : MemoryRegisters language profile} (hExec : ExecSyntheticLoads rv base loads q' q'L)
@@ -250,14 +254,14 @@ theorem call_reads_after_loads (hCompat : FrameCompat mem rv q.frame base)
   have hProg : ∃ a', rv.metaView.readOperands (sArgs.map (BIR.operand base)) q'L = some (values, a') := by
     obtain ⟨tys, mA, sA, rfl, rfl, hArgs⟩ := hRen.toArgs
     obtain ⟨pendNew, hRL, hPM, -, -⟩ := synthetic_loads_prefix_simulates (preOps := []) (pending := [])
-      hCompat (R.of_checkpoint hRel) hWF hExec
+      hVF hVF' hCompat (R.of_checkpoint hRel) hWF hWF' hLoadsWF hExec
     simp only [List.nil_append] at hRL
     rw [← readArgs_eq_readOperands] at hRead
-    obtain ⟨a', h'⟩ := readArgs_mixed_progress hCompat hRel.memMicroInv (loadsWellFormed_isMatRead hWF)
+    obtain ⟨a', h'⟩ := readArgs_mixed_progress hVF hVF' hCompat hWF (hExec.stateWF hVF' hWF') (loadsWellFormed_isMatRead hLoadsWF)
       hRL hPM hArgs (hReady.toMixed mA) hRead
     exact ⟨a', by rw [← decodeArgs_memoryReads, ← readArgs_eq_readOperands]; exact h'⟩
   obtain ⟨a', h'⟩ := hProg
-  obtain ⟨a2, h2, hRel2⟩ := call_reads_simulates hCompat hRel hWF hRen hReady hExec h'
+  obtain ⟨a2, h2, hRel2⟩ := call_reads_simulates hVF hVF' hCompat hRel hWF hWF' hLoadsWF hRen hReady hExec h'
   rw [hRead] at h2
   cases (Prod.mk.inj (Option.some.inj h2)).2
   exact ⟨a', h', hRel2⟩
@@ -265,9 +269,10 @@ theorem call_reads_after_loads (hCompat : FrameCompat mem rv q.frame base)
 /-- **Trap agreement at a call.** After ANY run of the call's synthetic loads, the register view's
 trap at the lowered call is `Memory`'s trap at the source call: both read the same values (or both
 fail to read), and `firstTrap` depends on the values only. -/
-theorem call_trap_agree (hCompat : FrameCompat mem rv q.frame base)
-    (hRel : StateRel mem rv base rho0 [] q q')
-    (hWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+theorem call_trap_agree (hVF : mem.VirtualRootsFieldless)
+    (hVF' : rv.metaView.VirtualRootsFieldless) (hCompat : FrameCompat mem rv q.frame base)
+    (hRel : StateRel mem rv base rho0 [] q q') (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hRen : OperandsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hReady : OperandsReady mem q mArgs)
     {q'L : MemoryRegisters language profile} (hExec : ExecSyntheticLoads rv base loads q' q'L)
@@ -278,14 +283,14 @@ theorem call_trap_agree (hCompat : FrameCompat mem rv q.frame base)
   cases hM : mem.readOperands mArgs q with
   | some p =>
     obtain ⟨values, a⟩ := p
-    obtain ⟨a', h', -⟩ := call_reads_after_loads hCompat hRel hWF hRen hReady hExec hM
+    obtain ⟨a', h', -⟩ := call_reads_after_loads hVF hVF' hCompat hRel hWF hWF' hLoadsWF hRen hReady hExec hM
     simp only [Memory.instructionTrap, bind, Option.bind, hM, h']
   | none =>
     cases hR : rv.metaView.readOperands (sArgs.map (BIR.operand base)) q'L with
     | none => simp only [Memory.instructionTrap, bind, Option.bind, hM, hR]
     | some p =>
       obtain ⟨values, a'⟩ := p
-      obtain ⟨a, h, -⟩ := call_reads_simulates hCompat hRel hWF hRen hReady hExec hR
+      obtain ⟨a, h, -⟩ := call_reads_simulates hVF hVF' hCompat hRel hWF hWF' hLoadsWF hRen hReady hExec hR
       rw [hM] at h; cases h
 
 end Reads
@@ -356,7 +361,9 @@ checkpoint), when `Memory` reads the call's operands, the register view runs the
 loads to the lowered call (`SpikeRegView.Steps`), fetches it there, reads the lowered operands to
 the same values (`StateRel` after them under the `rho` after the reads), and traps exactly when
 `Memory` does. The call's renaming (operands to `rho1`, destination from `rho1` to `rho2`) and the
-point relation after the call, under `rho2`, are returned. Shared by `call_progress` and
+point relation after the call, under `rho2`, are returned, with the `StateWF` of the register
+view's state after the operand reads (an intermediate state of the call step, which the callee
+entry writes start from). Shared by `call_progress` and
 `call_exhaustion_progress`. -/
 theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
@@ -366,9 +373,11 @@ theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profil
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {values : List language.operands.Val} {a : MemoryRegisters language profile}
     (hReadM : mem.readOperands mArgs q = some (values, a)) :
     ∃ (rho1 rho2 : Rho language.operands.Ty lang.literal)
@@ -385,15 +394,16 @@ theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profil
       (∀ dDst : Option (Sigma (MemoryPlace language.operands.Ty)),
         rv.metaView.instructionTrap q'L (.call callee dDst (sArgs.map (BIR.operand (P.baseOf q.frame))) checks) =
           mem.instructionTrap q (.call callee mDst mArgs checks)) ∧
-      PointRel mem rv P rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame := by
+      PointRel mem rv P rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame ∧
+      rv.metaView.StateWF a' := by
   obtain ⟨hR, hPt⟩ := hA
   have hRel := R.to_checkpoint hR
   obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
-  have hWF1 := hWF loads sArgs rho1 hOR
+  have hLWF1 := hLoadsWF loads sArgs rho1 hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
-  obtain ⟨q'L, hExec⟩ := call_loads_progress hCompat hRel hWF1 hOR hReady hReadM
+  obtain ⟨q'L, hExec⟩ := call_loads_progress hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hReadM
   obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
   have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
       rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
@@ -402,7 +412,7 @@ theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profil
       loads.map (decodeRegOp (P.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
     rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
   obtain ⟨hStepsL, hFL, hBL, hIL, hEL⟩ := hExec.steps hAt hDropL (hRel.exhaustedEq.trans hEx)
-  obtain ⟨a', hRead', hRelA⟩ := call_reads_after_loads hCompat hRel hWF1 hOR hReady hExec hReadM
+  obtain ⟨a', hRead', hRelA⟩ := call_reads_after_loads hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec hReadM
   have hCallOp : body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) := by
     rw [hIL]
@@ -414,7 +424,8 @@ theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profil
   have hCtxA' := (readOperands_evStep (mem := rv.metaView) hRead').1
   refine ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hExec.callers,
     (hAt q'L hFL hBL).1, (hAt q'L hFL hBL).2, hCallOp, hRead', hRelA, by rw [operand_tys, hOR.tys],
-    fun dDst => call_trap_agree hCompat hRel hWF1 hOR hReady hExec callee mDst dDst checks, ?_⟩
+    fun dDst => call_trap_agree hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst dDst checks, ?_,
+    ((hExec.stateWF hVF' hWF').readOperands hVF' hRead').1⟩
   exact hNext _ _ hCtxA.1 hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
     (by show a'.frame = _; rw [hCtxA'.1, hFL])
     (by show a'.block = _; rw [hCtxA'.2.1, hBL])
@@ -439,9 +450,11 @@ theorem call_progress {mem : Memory lang profile} {rv : SpikeRegView lang profil
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
     ∃ (s : SavedFrame lang) (g : MemoryGraph lang) (n' : MemoryRegisters language profile),
       s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g ∧
@@ -451,10 +464,10 @@ theorem call_progress {mem : Memory lang profile} {rv : SpikeRegView lang profil
   obtain ⟨hEx, hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ :=
     Memory.step_inst hBlk hOp hStep hNX
   obtain ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hCL, hBodyL, hBlkL, hCallOp,
-    hRead', hRelA, hTys, hTrapEq, hPtA⟩ := call_site_run P hA hBlk hOp hWF hReady hEx hReadM
+    hRead', hRelA, hTys, hTrapEq, hPtA, hWFA'⟩ := call_site_run P hA hBlk hOp hLoadsWF hReady hEx hVF hVF' hWF hWF' hReadM
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (P.baseOf q.frame) sDst
   obtain ⟨g', entry', n', hg', hEq, hfR, hpTys, hPO', hAct⟩ :=
-    call_entry_progress P hRelA hg hEntry mDst dDst hPO
+    call_entry_progress P hRelA (hWF.readOperands hVF hReadM).1 hWFA' hg hEntry mDst dDst hPO
   have hCallStep : rv.opStep q'L n' (decodeRegOp (P.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) false :=
     ⟨by rw [hTrapEq]; exact hTrap, values, a', g', entry', hRead', hg', hfR, by rw [hTys, hArity, hpTys], hPO'⟩
@@ -495,9 +508,11 @@ theorem call_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
-    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false) :
+    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') :
     ∃ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
       (sArgs : List (Sigma (SSARead language.operands.Ty lang.literal)))
       (sDst : Option (Sigma (SSADest language.operands.Ty))),
@@ -511,15 +526,16 @@ theorem call_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
   obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
   refine ⟨loads, sArgs, sDst, fun q'L n' hExec hCall => ?_⟩
-  have hWF1 := hWF loads sArgs rho1 hOR
+  have hLWF1 := hLoadsWF loads sArgs rho1 hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   obtain ⟨hTrap', values, a', g', entry', hRead', hg', hfR, hArity', hPO'⟩ := hCall
-  obtain ⟨a, hReadM, hRelA⟩ := call_reads_simulates hCompat hRel hWF1 hOR hReady hExec hRead'
-  have hTrapEq := call_trap_agree hCompat hRel hWF1 hOR hReady hExec callee mDst
+  obtain ⟨a, hReadM, hRelA⟩ := call_reads_simulates hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec hRead'
+  have hTrapEq := call_trap_agree hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
     (decodeOptDest (P.baseOf q.frame) sDst) checks
   obtain ⟨g, entry, n, hg, hEq, hEntry, hTysE, hPO, hAct⟩ :=
-    call_entry_simulates P hRelA hg' hfR mDst (decodeOptDest (P.baseOf q.frame) sDst) hPO'
+    call_entry_simulates P hRelA (hWF.readOperands hVF hReadM).1
+      ((hExec.stateWF hVF' hWF').readOperands hVF' hRead').1 hg' hfR mDst (decodeOptDest (P.baseOf q.frame) sDst) hPO'
   have hNX : n.resourceExhausted = false := by
     rw [(writeParams_grows (paramOutcome_false hPO) rfl).1.2.2.2.1]; rfl
   have hStep : mem.Step q n := by
@@ -636,9 +652,11 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
+    (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem rv q.frame (P.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = true) :
     ∃ n', rv.Steps q' n' ∧ n'.resourceExhausted = true := by
   obtain ⟨hA, -⟩ := hPR
@@ -654,7 +672,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
   rw [hOp] at hM
   obtain ⟨hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ := hM
   obtain ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', -, hStepsL, -, hEL, -, hBodyL, hBlkL, hCallOp,
-    hRead', hRelA, hTys, hTrapEq, -⟩ := call_site_run P hA hBlk hOp hWF hReady hQ hReadM
+    hRead', hRelA, hTys, hTrapEq, -, hWFA'⟩ := call_site_run P hA hBlk hOp hLoadsWF hReady hQ hVF hVF' hWF hWF' hReadM
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (P.baseOf q.frame) sDst
   obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, -, -⟩ :=
     P.entries callee g hg
@@ -680,7 +698,9 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegView 
         ((slots.map (EntrySlot.regParam (P.baseOf callee))).map fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling; rw [hFresh]
   rw [hCeil] at hCk hWV
-  obtain ⟨next', hWV', -⟩ := entry_params_progress slots hCompatC hRel0 hOK hWV
+  obtain ⟨next', hWV', -⟩ := entry_params_progress slots hCompatC hRel0
+    ((hWF.readOperands hVF hReadM).1.calleeStart _ _ _)
+    (hWFA'.calleeStart _ _ _) hOK hWV
   have hBytes : (SSARenamingSpike.calleeStart callee g.entry a' dDst).bytes =
       (SSARenamingSpike.calleeStart callee g.entry a mDst).bytes := hRelA.bytesEq
   have hValid' : rv.metaView.ParamsValid (slots.map (EntrySlot.regParam (P.baseOf callee))) values

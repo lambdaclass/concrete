@@ -27,7 +27,7 @@ root, which is a next step.
 namespace Concrete.Memory.SSARenamingSpike
 namespace ExhaustLoadWitness
 open EdgeWitness (u8 v5 v7 eTerm eReg eHeapX eBig bigSize xCeil eHeapX1 eHeapX2 eParams)
-open EdgeLoadWitness (eMem eRV eCompat eQ eQ' eRho0 eSlots eSite eRV_blockAt)
+open EdgeLoadWitness (eMem eRV eCompat eQ eQ' eQ_wf eQ'_wf eRho0 eSlots eSite eRV_blockAt)
 open Concrete.Interfaces
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
@@ -164,18 +164,6 @@ theorem eRX : R (language := r2Language) eMem eRV r2Base eRho0 [] [] eQX eQX' :=
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun root val hm => by
-      simp only [eQX, eQ, List.mem_cons, List.not_mem_nil, or_false] at hm
-      have hR := (Prod.mk.inj hm).1; subst hR; decide
-    noVirtZeroReg := fun root val hm => by
-      simp only [eQX', eQ', List.mem_cons, List.not_mem_nil, or_false] at hm
-      have hR := (Prod.mk.inj hm).1; subst hR; decide
     matLiveAgree := fun p hp => by
       cases p with | mk n => match n with | 0 | 2 => cases hp | 1 | 3 => decide | n + 4 => cases hp
     matInitAgree := fun p hp => by
@@ -228,7 +216,8 @@ theorem exhaust_after_load :
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
-      eSlots eCompat eRX
+      eSlots (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eRX (eQ_wf eHeapX)
+      (eQ'_wf eHeapX)
       ⟨rfl, rfl, rfl, fun _ _ h => by simp [eRho0] at h, by decide, trivial⟩
       (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨3⟩ fun _ _ h => by simp [eRho0] at h)
         (.cons (.literal _) .nil))

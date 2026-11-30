@@ -152,17 +152,7 @@ theorem FrameRel.zeroUpdate {mem : Memory lang profile} {rv : SpikeRegView lang 
   { h with
     zeroValuesEq := by
       show List.map _ f'.zeroValues = List.map _ f.zeroValues
-      rw [h.zeroValuesEq, h.addressIdsEq]
-    noVirtZeroMem := fun root val hMem => by
-      obtain ⟨⟨r0, v0⟩, hIn, hEq⟩ := List.mem_map.mp hMem
-      have hR : r0 = root := (Prod.mk.inj hEq).1
-      subst hR
-      exact h.noVirtZeroMem r0 v0 hIn
-    noVirtZeroReg := fun root val hMem => by
-      obtain ⟨⟨r0, v0⟩, hIn, hEq⟩ := List.mem_map.mp hMem
-      have hR : r0 = root := (Prod.mk.inj hEq).1
-      subst hR
-      exact h.noVirtZeroReg r0 v0 hIn }
+      rw [h.zeroValuesEq, h.addressIdsEq] }
 
 theorem CallerRel.zeroUpdate {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {P : ProgramRenaming mem rv} {s : SavedFrame lang}

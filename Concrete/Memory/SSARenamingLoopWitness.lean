@@ -390,6 +390,15 @@ theorem loopCompat (ext : Bool) :
       simp [Option.bind, AList.lookup, hne 10 (by omega), hne 11 (by omega), hne 12 (by omega),
         hne 13 (by omega), hne 14 (by omega), hne 15 (by omega), hne 16 (by omega),
         hne 17 (by omega), hne 18 (by omega)] at hTy
+  regVirtTyped := fun p hp => by
+    unfold Memory.classAt loopRV at hp
+    unfold Memory.rootType loopRV
+    simp only [AList.lookup] at hp ⊢
+    cases p with | mk n =>
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
+    | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 => exact ⟨_, rfl⟩
+    | n + 19 => cases hp
   regClassAboveBase := fun p hp => by
     unfold Memory.classAt loopRV at hp
     simp only [AList.lookup] at hp
@@ -442,14 +451,6 @@ theorem loop_R11 (ext : Bool) :
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => absurd hp (loopMem_not_mat o p)
     matInitAgree := fun p hp => absurd hp (loopMem_not_mat o p)
     regLiveValid := fun p hp => by
@@ -809,14 +810,6 @@ theorem loop_ext_edge :
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
       effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-      matKeysMat := (fun _ he => by cases he),
-      initNodupMem := by decide, initNodupReg := by decide,
-      ownBounded := Own.OwnIdsBounded.empty,
-      noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-      noVirtMovedMem := (fun _ _ _ h => nomatch h),
-      noVirtMovedReg := (fun _ _ _ h => nomatch h),
-      noVirtZeroMem := fun _ _ hm => nomatch hm
-      noVirtZeroReg := fun _ _ hm => nomatch hm
       matLiveAgree := fun p hp => absurd hp (loopMem_not_mat o p)
       matInitAgree := fun p hp => absurd hp (loopMem_not_mat o p)
       regLiveValid := fun p hp => by

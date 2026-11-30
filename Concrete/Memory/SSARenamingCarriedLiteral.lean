@@ -39,14 +39,6 @@ theorem litR0 : R (language := r2Language) eMem eRV r2Base litRho [] [] eQ eQL' 
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => by
       cases p with | mk n => match n with | 0 | 2 => cases hp | 1 => decide | n + 3 => cases hp
     matInitAgree := fun p hp => by
@@ -95,7 +87,9 @@ theorem carried_literal_capture :
       (rho0 := litRho) (rho1 := litRho) (q := eQ) (q' := eQL') (qM := eQ)
       (siteOf := fun i => .jumpArg witnessFn ⟨0⟩ ⟨1⟩ i) (.jumpEdge witnessFn ⟨2⟩ ⟨3⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (mArgs := litArgs) (loads := []) (sArgs := litSArgs) (vals := [v7])
-      [⟨u8, ⟨0⟩⟩] litJs eCompat litR0 trivial
+      [⟨u8, ⟨0⟩⟩] litJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat litR0 (eQ_wf eQ.bytes)
+      (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+        (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty) trivial
       (.cons (ReadRenames.literal _) .nil)
       ⟨trivial, fun _ _ _ => trivial⟩
       (by

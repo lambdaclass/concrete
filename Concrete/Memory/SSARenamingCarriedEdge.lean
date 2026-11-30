@@ -193,8 +193,10 @@ theorem capture_carried_split {mem : Memory lang profile}
     {blkS blkC : MemoryBlock lang}
     (capRegs : List (Sigma (SSAValue language.operands.Ty)))
     (jsC : List (CaptureSlot language.operands.Ty lang.literal language.operands.Val))
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
     (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
@@ -228,7 +230,6 @@ theorem capture_carried_split {mem : Memory lang profile}
         caps.map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue language.operands.Ty))) = capRegs ∧
         R mem rv base (rhoJump rho1 jsC) mArgs.memoryReads caps q qC' := by
   have hRel0 := R.to_checkpoint hR0
-  have hInv0 : MemMicroInv mem q := hRel0.memMicroInv
   have hF' : q'.frame = q.frame := hRel0.frameEq
   -- enter `S`
   have hEnter : rv.metaView.Transfer ⟨S, []⟩ q' { q' with block := S, instruction := 0 } false := by
@@ -237,23 +238,28 @@ theorem capture_carried_split {mem : Memory lang profile}
     rw [hParamsS]; exact .nil _
   have hRS : R mem rv base rho0 [] [] q { q' with block := S, instruction := 0 } :=
     R.of_checkpoint (hRel0.with_pc q.block q.instruction S 0)
+  have hWFS' : rv.metaView.StateWF { q' with block := S, instruction := 0 } := hWF'.congr
   -- the loads
   obtain ⟨vsL, qLm, hLoadReads⟩ :=
-    readArgs_loads_readable hInv0 (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hMemRead
-  obtain ⟨qL', hExec⟩ := synthetic_loads_prefix_progress loads (preOps := []) (pending := [])
-    hCompat hRS hLoadsWF (by simpa using hLoadReads)
+    readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hMemRead
+  obtain ⟨qL', hExec⟩ := synthetic_loads_prefix_progress hVF hVF' loads (preOps := []) (pending := [])
+    hCompat hRS hWF hWFS' hLoadsWF (by simpa using hLoadReads)
   obtain ⟨pendNew, hRL, hPM, _, hFL⟩ :=
-    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hCompat hRS hLoadsWF hExec
+    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hRS hWF hWFS'
+      hLoadsWF hExec
+  have hWFL' : rv.metaView.StateWF qL' := hExec.stateWF hVF' hWFS'
   simp only [List.nil_append] at hRL
   -- the argument reads
   obtain ⟨afterRead', hRead'⟩ :=
-    readArgs_mixed_progress (values := vals) hCompat hInv0 (loadsWellFormed_isMatRead hLoadsWF) hRL hPM
+    readArgs_mixed_progress (values := vals) hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM
       hArgsRen hArgsReady hMemRead
   obtain ⟨afterReads, hReadMem, hRelReads, hFReads, hFReads', _⟩ :=
-    readArgs_mixed_simulates hCompat hInv0 (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
+    readArgs_mixed_simulates hVF hVF' hCompat hWF hWFL' (loadsWellFormed_isMatRead hLoadsWF) hRL hPM hArgsRen
       hArgsReady hRead'
   rw [hMemRead] at hReadMem
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hReadMem)
+  have hWFM : mem.StateWF qM := hWF.readArgs hVF hMemRead
+  have hWFA' : rv.metaView.StateWF afterRead' := hWFL'.readArgs hVF' hRead'
   have hFA' : afterRead'.frame = q.frame := hFReads'.trans (hFL.trans hF')
   have hCompatM : FrameCompat mem rv qM.frame base := hFReads ▸ hCompat
   have hCXM : ∀ j ∈ jsC, mem.classAt qM.frame j.x = some .virtual ∧
@@ -261,12 +267,12 @@ theorem capture_carried_split {mem : Memory lang profile}
       AList.lookup qM.virtualValues j.x = some j.v := fun j hj => by
     obtain ⟨h1, h2, h3⟩ := hCX j hj; exact ⟨hFReads ▸ h1, hFReads ▸ h2, h3⟩
   -- the carried ghost reads
-  obtain ⟨qr', hReadC⟩ := ghost_jump_reads_progress site jsC hCompatM hRelReads hCRho hCLit hCXM hCXNodup
-  obtain ⟨-, hRelG⟩ := ghost_jump_reads site jsC hCompatM hRelReads hCRho hCLit hCXM hCXNodup hReadC
+  obtain ⟨qr', hReadC⟩ := ghost_jump_reads_progress site hVF hVF' jsC hCompatM hRelReads hWFM hWFA' hCRho hCLit hCXM hCXNodup
+  obtain ⟨-, hRelG⟩ := ghost_jump_reads site hVF hVF' jsC hCompatM hRelReads hWFM hWFA' hCRho hCLit hCXM hCXNodup hReadC
   let g := ghostState qM jsC
   have hGF : g.frame = qM.frame := (ghostState_frame jsC qM).1
   have hGL : g.live = qM.live := (ghostState_frame jsC qM).2
-  have hGInit := ghostState_init jsC qM hRelReads.initNodupMem
+  have hGInit := ghostState_init jsC qM hWFM.current.initNodup
   have hCompatG : FrameCompat mem rv g.frame base := hGF ▸ hCompatM
   have hFR' : qr'.frame = q.frame := (readOperands_frame hReadC).trans hFA'
   -- the capture writes: argument captures, then carried captures
@@ -281,7 +287,10 @@ theorem capture_carried_split {mem : Memory lang profile}
       match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True :=
     fun c hc x sr h => hCapFresh c hc x sr (ghostRho_some jsC rho1 x sr h)
   have hRelGC := hRelG.with_pc g.block g.instruction C 0
-  obtain ⟨n, hWP⟩ := writeParams_registers_progress hCompatG regs valsAll hRelGC hLen
+  have hWFG : mem.StateWF g := hWFM.ghostState jsC
+  have hWFR' : rv.metaView.StateWF { qr' with block := C, instruction := 0 } :=
+    (hWFA'.readOperands hVF' hReadC).1.congr
+  obtain ⟨n, hWP⟩ := writeParams_registers_progress hCompatG regs valsAll hRelGC hWFR' hLen
     (fun c hc => hGF ▸ hFReads ▸ hCapTy c hc) hFreshG (fun _ _ _ h => nomatch h) hCapNodup
   have hRegs := capsOf_regs regs valsAll hLen
   have hMemC : ∀ e ∈ capsOf regs valsAll,
@@ -292,7 +301,7 @@ theorem capture_carried_split {mem : Memory lang profile}
       ((capsOf regs valsAll).map fun e => e.2.2)
       { qr' with block := C, instruction := 0 } n false := by
     rw [capsOf_params regs valsAll base hLen, capsOf_vals regs valsAll hLen]; exact hWP
-  have hRelW := writeParams_pending_registers hCompatG (capsOf regs valsAll) hRelGC
+  have hRelW := writeParams_pending_registers hCompatG (capsOf regs valsAll) hRelGC hWFR'
     (fun e he => hGF ▸ hFReads ▸ (hCompat.regVirtual _ _ (hCapTy _ (hMemC e he))).1)
     (fun e he => hFreshG _ (hMemC e he))
     (fun _ _ _ h => nomatch h)
@@ -305,7 +314,7 @@ theorem capture_carried_split {mem : Memory lang profile}
     capsOf_jump] at hRelW
   have hRelP := hRelW.pending_perm (List.perm_append_comm)
   -- attach each carried root to its capture register
-  have hRelA := attach_jump (tail := capsOf capRegs vals) jsC hRelP (fun j hj => by
+  have hRelA := attach_jump (tail := capsOf capRegs vals) jsC hRelP hWFG (fun j hj => by
       obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hCXM j hj
       refine ⟨hGF ▸ hCls, hGF ▸ hTy, hGL ▸ hLive, fun hc => ?_, fun hc hIn => ?_⟩
       · rw [ghostState_vv jsC qM j.x (fun j' hj' hc' hEq => by
@@ -313,7 +322,7 @@ theorem capture_carried_split {mem : Memory lang profile}
         exact hVal
       · exact ((hGInit j.x).mp hIn).2 j hj hc rfl)
     hCXNodup
-  have hRelN := ghost_attach_back jsC hRelA hRelReads.initNodupMem hCXNodup
+  have hRelN := ghost_attach_back jsC hRelA hWFM hCXNodup
     (fun j hj => (hCXM j hj).2.2.2.1) (fun j hj => (hCXM j hj).2.2.2.2)
   rw [rhoJump_ghostRho jsC hCXNodup] at hRelN
   refine ⟨_, qL', n, hEnter, hExec, ⟨valsAll, qr', blkC, ?_, hBlockC qL' (hFL.trans hF'), ?_, ?_⟩,
@@ -414,8 +423,10 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
     (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
     (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     -- the source arguments and their split-block loads
     (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
@@ -497,7 +508,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     rw [jumpXs_capture]; exact (List.nodup_append.mp h).2.1
   -- step 1: the capture split, with the carried roots
   obtain ⟨qS', qL', qC', hEnter, hLoads, hCap, caps, hRegs, hR1⟩ :=
-    capture_carried_split captureSite capRegs jsC hCompat hR0 hLoadsWF hArgsRen hArgsReady
+    capture_carried_split captureSite capRegs jsC hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady
       hCapTy hCapFresh hCapNodup hBlockS hParamsS hBlockC hParamsC hTysC hMemRead
       (fun j hj => by
         obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKRho k hk)
@@ -513,10 +524,12 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
   have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCaps
+  have hWFC' : rv.metaView.StateWF qC' :=
+    (hLoads.stateWF hVF' (hWF'.transfer hVF' hEnter)).transfer hVF' hCap
   -- step 2: the materialized `transfer` (the `Memory` edge)
   obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
-    edge_transfer_progress (rho := rhoC) slots ⟨T, mArgs.memoryReads⟩ hCompat hRead hVals hRel1
-      hBlockM hParamsM hOK hT
+    edge_transfer_progress (rho := rhoC) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead hVals hRel1
+      hWF hWFC' hBlockM hParamsM hOK hT
   have hNd := SlotsOK.nodup slots hOK
   have hWPM : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value)
       { qMid with block := T, instruction := 0 } n false := by
@@ -541,6 +554,8 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     exact ⟨hL2 hL, hI2 hI, by rw [hV2]; exact hV⟩
   -- step 3: the register jump
   have hCompatN : FrameCompat mem rv n.frame base := hFN ▸ hCompat
+  have hWFN : mem.StateWF n := hWF.transfer hVF hT
+  have hWFT' : rv.metaView.StateWF qt := (hWFC'.readOperands hVF' hReadT).1.paramOutcome hPOT
   have hQT : qt.frame = q.frame := hRel2.frameEq.trans hFN
   have hRhoC : ∀ k ∈ ks, rhoC k.x = some ⟨k.ty, .value k.cap⟩ := fun k hk =>
     rhoJump_at jsC rho1 k.capture hKXNodup (List.mem_map_of_mem hk)
@@ -572,10 +587,10 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     · exact (hVirt j.ty j.x j.c j.v (hJs j hj)).2.2
     · obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj
       exact (hKN k hk).2.2
-  obtain ⟨n'', hJump⟩ := register_jump_progress jumpSite jsAll hCompatN hRel2 hRho2 hX hXNodup hXVals
+  obtain ⟨n'', hJump⟩ := register_jump_progress jumpSite jsAll hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX hXNodup hXVals
     (fun j hj => hFN ▸ hPTy j hj) hPNodup hPC (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC))
     (hBlockT qt hQT) hParamsT
-  obtain ⟨rho', hRelF, hAt, hOther⟩ := register_jump_simulates jumpSite jsAll hCompatN hRel2 hRho2 hX
+  obtain ⟨rho', hRelF, hAt, hOther⟩ := register_jump_simulates jumpSite jsAll hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX
     hXNodup hXVals (fun j hj => (hCompatN.regVirtual j.p.id j.ty (hFN ▸ hPTy j hj)).1) hPNodup hPC
     (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC)) hJump (hBlockT qt hQT) hParamsT
   refine ⟨qS', qL', qC', qa, qt, n'', vs, hEnter, hLoads, hCap, hReadT, hPOT, hJump,

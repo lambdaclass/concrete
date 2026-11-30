@@ -23,6 +23,12 @@ No sealed file is edited.
    `rogueMoved_breaks_linear_canEnd_and_ends` (an initialized linear root can be ended) and
    `rogueLoan_blocks_dead_copy_canEnd_and_ends` (a dead Copy register cannot be ended).
 3. The simulation invariant `R`, with `FrameCompat` bounds restricted to materialized roots.
+   `R` and its `StateRel` are purely relational: the unary facts of each side (the old
+   `FrameRel` copies of duplicate-freedom, materialized keys, unaddressed/unmoved/non-zero
+   virtual roots and bounded ownership) are read from `Memory.StateWF` of that side
+   (`hWF : mem.StateWF q`, `hWF' : rv.metaView.StateWF q'`). Intermediate states get their
+   `StateWF` from the primitive preservation lemmas below (`StateWF.readValue`, `.writes`,
+   `.begins`, `.transfer`, ...), which take the static `Memory.VirtualRootsFieldless`.
 4. Step cases that `InstRenames` produces. The write-permission hypothesis is stated on the
    actual state (`x ∈ q.initialized → isCopy ty ∧ x mutable`), so immutable and linear
    destinations are covered whenever the destination is uninitialized:
@@ -273,22 +279,6 @@ private theorem prepareAddresses_lookup_unchanged (state : MemoryRegisters langu
     split
     · rfl
     · simp [AList.lookup, hNe]
-
-/-- `prepareAddresses` never assigns an address id to any virtual root when every
-addressed operand has a non-virtual root. -/
-theorem NoVirtualAddressIds.prepareAddresses {memory : Memory lang profile}
-    {state : MemoryRegisters language profile}
-    (hNoVirt : NoVirtualAddressIds memory state)
-    {operands : List (Sigma (MemoryPlace language.operands.Ty))}
-    (hMat : ∀ op ∈ operands, memory.classAt state.frame op.2.logical.root ≠ some .virtual) :
-    NoVirtualAddressIds memory (Memory.prepareAddresses state operands) := by
-  intro root hVirt
-  rw [prepareAddresses_frame] at hVirt
-  have hFresh : ∀ op ∈ operands, op.2.logical.root ≠ root := by
-    intro op hop hEq
-    exact hMat op hop (hEq.symm ▸ hVirt)
-  rw [prepareAddresses_lookup_unchanged state operands root hFresh]
-  exact hNoVirt root hVirt
 
 theorem alist_lookup_cons_ne {κ α : Type} [DecidableEq κ]
     {k₁ k₂ : κ} {v : α} {l : AList κ α} (hNe : k₁ ≠ k₂) :
@@ -997,6 +987,9 @@ structure FrameCompat (mem : Memory lang profile) (rv : SpikeRegView lang profil
     rv.metaView.classAt fn ⟨base + v⟩ = some .virtual ∧
     rv.metaView.layoutAt fn ⟨base + v⟩ = none ∧
     ((AList.lookup rv.metaView.mutableLocals fn).getD []).contains ⟨base + v⟩ = true
+  /-- Every register-view virtual root is typed (the converse direction of `regVirtual`). -/
+  regVirtTyped : ∀ p, rv.metaView.classAt fn p = some .virtual →
+    ∃ ty, rv.metaView.rootType fn p = some ty
   regClassAboveBase : ∀ p, rv.metaView.classAt fn p = some .virtual → base ≤ p.id
 
 /-- At most one initialized linear virtual root renames to a given register. -/
@@ -1026,11 +1019,11 @@ structure Shared (q q' : MemoryRegisters language profile) : Prop where
   ownershipEq : q'.ownership = q.ownership
   effectsEq : q'.effects = q.effects
   exhaustedEq : q'.resourceExhausted = q.resourceExhausted
-  ownBounded : Own.OwnIdsBounded q.ownership
 
 /-- **The frame part** of the state relation: the frame-local fields of one activation, stated
 over a pair of `MemoryFrame`s, so that it applies to the active frame and to every saved caller
-frame alike. -/
+frame alike. Every field relates the two frames; facts about one frame alone come from
+`Memory.FrameWF` (through `Memory.StateWF`) of its side. -/
 structure FrameRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     (base : Nat) (rho : Rho language.operands.Ty lang.literal) (pending : Pending language.operands.Ty language.operands.Val)
     (f f' : MemoryFrame language.operands.Val) : Prop where
@@ -1039,21 +1032,6 @@ structure FrameRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
   materializedEq : f'.materialized = f.materialized
   addressIdsEq : f'.addressIds = f.addressIds
   movedFieldsEq : f'.movedFields = f.movedFields
-  /-- Every backing handle names a materialized root (needed to transfer the allocation
-  checkpoint, which reads layouts of the handle keys, between the two frames). -/
-  matKeysMat : ∀ e ∈ f.materialized, mem.classAt f.frame e.1 = some .materialized
-  initNodupMem : f.initialized.Nodup
-  initNodupReg : f'.initialized.Nodup
-  noVirtAddrMem : NoVirtualAddressIdsF mem f
-  noVirtAddrReg : NoVirtualAddressIdsF rv.metaView f'
-  noVirtMovedMem : ∀ root path, mem.classAt f.frame root = some .virtual →
-    (root, path) ∉ f.movedFields
-  noVirtMovedReg : ∀ root path, rv.metaView.classAt f'.frame root = some .virtual →
-    (root, path) ∉ f'.movedFields
-  noVirtZeroMem : ∀ root val, (root, val) ∈ f.zeroValues →
-    mem.classAt f.frame root ≠ some .virtual
-  noVirtZeroReg : ∀ root val, (root, val) ∈ f'.zeroValues →
-    rv.metaView.classAt f'.frame root ≠ some .virtual
   matLiveAgree : ∀ p, mem.classAt f.frame p = some .materialized →
     (p ∈ f'.live ↔ p ∈ f.live)
   matInitAgree : ∀ p, mem.classAt f.frame p = some .materialized →
@@ -1102,7 +1080,8 @@ structure FrameRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
 
 /-- Pointwise state relation between a (post-pre-read) `Memory` state `q` and a `RegView`
 state `q'` under renaming `rho` and pending synthetic-load
-registers `pending`. -/
+registers `pending`. It is purely relational: the unary facts of `q` and `q'` are their
+`Memory.StateWF` (`mem.StateWF q`, `rv.metaView.StateWF q'`), taken alongside it. -/
 structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
     (base : Nat) (rho : Rho language.operands.Ty lang.literal) (pending : Pending language.operands.Ty language.operands.Val)
     (q q' : MemoryRegisters language profile) : Prop
@@ -1519,16 +1498,6 @@ theorem StateRel.with_pc {mem : Memory lang profile} {rv : SpikeRegView lang pro
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
-    matKeysMat := hRel.matKeysMat
-    initNodupMem := hRel.initNodupMem
-    initNodupReg := hRel.initNodupReg
-    ownBounded := hRel.ownBounded
-    noVirtAddrMem := hRel.noVirtAddrMem
-    noVirtAddrReg := hRel.noVirtAddrReg
-    noVirtMovedMem := hRel.noVirtMovedMem
-    noVirtMovedReg := hRel.noVirtMovedReg
-    noVirtZeroMem := hRel.noVirtZeroMem
-    noVirtZeroReg := hRel.noVirtZeroReg
     matLiveAgree := hRel.matLiveAgree
     matInitAgree := hRel.matInitAgree
     regLiveValid := hRel.regLiveValid
@@ -1575,16 +1544,6 @@ theorem StateRel.append_effects {mem : Memory lang profile} {rv : SpikeRegView l
     effectsEq := by simp [hRel.effectsEq]
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
-    matKeysMat := hRel.matKeysMat
-    initNodupMem := hRel.initNodupMem
-    initNodupReg := hRel.initNodupReg
-    ownBounded := hRel.ownBounded
-    noVirtAddrMem := hRel.noVirtAddrMem
-    noVirtAddrReg := hRel.noVirtAddrReg
-    noVirtMovedMem := hRel.noVirtMovedMem
-    noVirtMovedReg := hRel.noVirtMovedReg
-    noVirtZeroMem := hRel.noVirtZeroMem
-    noVirtZeroReg := hRel.noVirtZeroReg
     matLiveAgree := hRel.matLiveAgree
     matInitAgree := hRel.matInitAgree
     regLiveValid := hRel.regLiveValid
@@ -1760,6 +1719,418 @@ theorem commitOwner_idsBounded {state : MemoryRegisters language profile}
     · exact hBound.1 s0 hs0
     · exact hBound.1 s0 hs0
 
+/-! ### `Memory.StateWF` under reads
+
+The read primitives keep the reachable-state invariant (`SSARenamingStateWF`). They sit here,
+before the read simulations, which take the invariant of the states they read from. -/
+
+theorem loadValue_validPlace {memory : Memory lang profile} {s : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    (h : memory.loadValue s p = some v) : memory.validPlace s p = true := by
+  unfold Memory.loadValue at h
+  split at h
+  · unfold Memory.loadBacking at h
+    cases hv : memory.validPlace s p
+    · simp [hv] at h
+    · rfl
+  · cases h
+
+/-- A valid place with a field path is not rooted at a virtual root. -/
+theorem validPlace_path_not_virtual {memory : Memory lang profile} (hVF : memory.VirtualRootsFieldless)
+    {s : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {p : MemoryPlace language.operands.Ty ty} (hV : memory.validPlace s p = true)
+    (hP : p.logical.path ≠ []) : memory.classAt s.frame p.logical.root ≠ some .virtual := by
+  letI := language.typeDecidableEq
+  intro hvirt
+  unfold Memory.validPlace at hV
+  have hd := (of_decide_eq_true hV).2
+  cases hrt : memory.rootType s.frame p.logical.root with
+  | none => rw [hrt] at hd; cases hd
+  | some rt =>
+    rw [hrt] at hd
+    obtain ⟨⟨root, path⟩, cls⟩ := p
+    cases path with
+    | nil => exact hP rfl
+    | cons fld rest =>
+      have hn := hVF _ _ _ hvirt hrt fld
+      simp only [Option.bind_eq_bind, Option.bind_some, List.foldlM_cons, hn] at hd
+      cases hd
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.readValue {memory : Memory lang profile}
+    (hVF : memory.VirtualRootsFieldless) {s s' : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {rd : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val} (h : memory.StateWF s) (hR : memory.readValue s rd = some (v, s')) :
+    memory.StateWF s' := by
+  cases rd with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at hR
+    obtain ⟨_, _, hR⟩ := Option.map_eq_some_iff.mp hR
+    cases (Prod.mk.inj hR).2
+    exact h
+  | copy p =>
+    obtain rfl := ((Memory.copyRead_iff memory s p v s').mp hR).2.2.2
+    exact h
+  | move p =>
+    simp only [Memory.readValue, bind, Option.bind] at hR
+    cases ho : Own.move (memory.ownerView s p.logical.root ty .owned).1
+        (memory.ownerView s p.logical.root ty .owned).2 <;>
+      cases hv : memory.loadValue s p <;> simp only [ho, hv] at hR <;> try contradiction
+    split at hR
+    · next hP =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hR)
+      have hNV : memory.classAt s.frame p.logical.root ≠ some .virtual :=
+        validPlace_path_not_virtual hVF (loadValue_validPlace hv)
+          (fun e => by rw [e] at hP; cases hP)
+      refine h.of_frame (h.current.transport rfl h.current.liveNodup h.current.initNodup
+        h.current.initLive (fun e he => .inl he) (fun _ _ hx => hx) (fun e he => ?_)
+        (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
+      rcases List.mem_cons.mp he with rfl | he
+      · exact .inr hNV
+      · exact .inl he
+    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hR)
+      refine h.of_frame (h.current.transport rfl h.current.liveNodup (h.current.initNodup.erase _)
+        (fun p hp => h.current.initLive p (List.mem_of_mem_erase hp)) (fun e he => .inl he)
+        (fun _ _ hx => hx) (fun e he => .inl he)
+        (fun r v hm => .inl ⟨v, alist_mem_erase_of_mem hm⟩) (Nat.le_refl _))
+        (commitOwner_idsBounded h.ownBounded)
+
+theorem readValue_next {memory : Memory lang profile} {s s' : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {rd : MemoryRead language.operands.Ty lang.literal ty}
+    {v : language.operands.Val} (hR : memory.readValue s rd = some (v, s')) :
+    s'.nextAddressId = s.nextAddressId :=
+  (readValue_initialized_subset hR).2.2.2.2.2.1
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.readOperands {memory : Memory lang profile}
+    (hVF : memory.VirtualRootsFieldless) :
+    ∀ {xs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {s s' : MemoryRegisters language profile} {vs : List language.operands.Val},
+      memory.StateWF s → memory.readOperands xs s = some (vs, s') →
+      memory.StateWF s' ∧ s'.nextAddressId = s.nextAddressId
+  | [], s, s', vs, h, hR => by
+    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hR
+    obtain ⟨_, rfl⟩ := hR
+    exact ⟨h, rfl⟩
+  | ⟨_, rd⟩ :: rest, s, s', vs, h, hR => by
+    simp only [Memory.readOperands, bind, Option.bind] at hR
+    cases h1 : memory.readValue s rd with
+    | none => simp [h1] at hR
+    | some p1 =>
+      obtain ⟨v, s1⟩ := p1
+      simp only [h1] at hR
+      cases h2 : memory.readOperands rest s1 with
+      | none => simp [h2] at hR
+      | some p2 =>
+        obtain ⟨vs', s2⟩ := p2
+        simp only [h2, pure, Option.some.injEq, Prod.mk.injEq] at hR
+        obtain ⟨_, rfl⟩ := hR
+        obtain ⟨hw, hn⟩ := Concrete.Interfaces.Memory.StateWF.readOperands hVF (h.readValue hVF h1) h2
+        exact ⟨hw, hn.trans (readValue_next h1)⟩
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.readArgs {memory : Memory lang profile}
+    (hVF : memory.VirtualRootsFieldless) :
+    ∀ {tys : List language.operands.Ty} {args : Args (MemoryRead language.operands.Ty lang.literal) tys}
+      {s s' : MemoryRegisters language profile} {vs : List language.operands.Val},
+      memory.StateWF s → memory.readArgs args s = some (vs, s') → memory.StateWF s'
+  | _, .nil, s, s', vs, h, hR => by
+    simp only [Memory.readArgs, Option.some.injEq, Prod.mk.injEq] at hR
+    obtain ⟨_, rfl⟩ := hR
+    exact h
+  | _, .cons rd rest, s, s', vs, h, hR => by
+    simp only [Memory.readArgs, bind, Option.bind] at hR
+    cases h1 : memory.readValue s rd with
+    | none => simp [h1] at hR
+    | some p1 =>
+      obtain ⟨v, s1⟩ := p1
+      simp only [h1] at hR
+      cases h2 : memory.readArgs rest s1 with
+      | none => simp [h2] at hR
+      | some p2 =>
+        obtain ⟨vs', s2⟩ := p2
+        simp only [h2, pure, Option.some.injEq, Prod.mk.injEq] at hR
+        obtain ⟨_, rfl⟩ := hR
+        exact Concrete.Interfaces.Memory.StateWF.readArgs hVF (h.readValue hVF h1) h2
+
+/-! ### `Memory.StateWF` under writes, `Begins` and parameter writes -/
+
+theorem replaceLocal_shape {tbl : AList PlaceId language.operands.Val} {ty : language.operands.Ty}
+    {l : Place language.operands.Ty ty} {v : language.operands.Val}
+    {t : AList PlaceId language.operands.Val}
+    (hR : Memory.replaceLocal (language := language) tbl l v = some t) :
+    ∃ st, t = (l.root, st) :: AList.erase tbl l.root := by
+  unfold Memory.replaceLocal at hR
+  simp only [bind, Option.bind, pure] at hR
+  split at hR
+  · exact ⟨_, (Option.some.inj hR).symm⟩
+  · cases hb : AList.lookup tbl l.root with
+    | none => rw [hb] at hR; cases hR
+    | some b =>
+      rw [hb] at hR
+      dsimp only at hR
+      cases hf : language.replaceField b l.path v with
+      | none => rw [hf] at hR; cases hR
+      | some st =>
+        rw [hf] at hR
+        dsimp only at hR
+        exact ⟨st, (Option.some.inj hR).symm⟩
+
+/-- A write to a valid place. Validity ties the storage annotation to the root's class, so a
+zero-size value is recorded only for a materialized root. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.writeValue {memory : Memory lang profile}
+    {s s' : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val} {c : Nat}
+    (h : memory.StateWF s) (hValid : memory.validPlace s p = true)
+    (hW : memory.writeValue s p v c = some s') : memory.StateWF s' := by
+  letI := language.typeDecidableEq
+  have hCls : memory.classAt s.frame p.logical.root = some p.storage := by
+    unfold Memory.validPlace at hValid
+    exact (of_decide_eq_true hValid).1
+  unfold Memory.writeValue at hW
+  dsimp only at hW
+  by_cases hG : (!s.live.contains p.logical.root || !memory.mayInitialize s p c) = true
+  · simp only [hG, ↓reduceIte] at hW; cases hW
+  have hG' := Bool.eq_false_iff.mpr hG
+  simp only [hG', Bool.false_eq_true, ↓reduceIte] at hW
+  have hLive : p.logical.root ∈ s.live := by
+    simp only [Bool.or_eq_false_iff, Bool.not_eq_eq_eq_not] at hG'
+    exact List.contains_iff_mem.mp (by simpa using hG'.1)
+  cases hA : memory.authorizeWrite s p c with
+  | none => rw [hA] at hW; cases hW
+  | some owners =>
+    rw [hA] at hW
+    simp only [bind, Option.bind] at hW
+    have hMW : memory.StateWF (Memory.markWritten s p owners) := by
+      refine h.of_frame (h.current.transport rfl h.current.liveNodup ?_ ?_ (fun e he => .inl he)
+        (fun _ _ hx => hx) (fun e he => .inl ((List.mem_filter.mp he).1))
+        (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) ?_
+      · show (if s.initialized.contains p.logical.root then s.initialized
+          else p.logical.root :: s.initialized).Nodup
+        split
+        · exact h.current.initNodup
+        · next hc =>
+          exact List.nodup_cons.mpr ⟨fun hm => hc (List.contains_iff_mem.mpr hm), h.current.initNodup⟩
+      · show ∀ x ∈ (if s.initialized.contains p.logical.root then s.initialized
+          else p.logical.root :: s.initialized), x ∈ s.live
+        split
+        · exact h.current.initLive
+        · intro x hx
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact hLive
+          · exact h.current.initLive x hx
+      · show Own.OwnIdsBounded (if p.logical.path.isEmpty then _ else s.ownership)
+        split
+        · exact commitOwner_idsBounded h.ownBounded
+        · exact h.ownBounded
+    obtain ⟨l, cls⟩ := p
+    cases cls with
+    | virtual =>
+      dsimp only at hW
+      cases hR : Memory.replaceLocal (language := language)
+          (Memory.markWritten s ⟨l, .virtual⟩ owners).virtualValues l v with
+      | none => rw [hR] at hW; cases hW
+      | some t =>
+        rw [hR] at hW
+        simp only [pure, Option.some.injEq] at hW
+        subst hW
+        exact hMW.congr
+    | materialized =>
+      dsimp only at hW
+      split at hW
+      · cases hR : Memory.replaceLocal (language := language)
+            (Memory.markWritten s ⟨l, .materialized⟩ owners).zeroValues l v with
+        | none => rw [hR] at hW; cases hW
+        | some t =>
+          rw [hR] at hW
+          simp only [pure, Option.some.injEq] at hW
+          subst hW
+          obtain ⟨st, rfl⟩ := replaceLocal_shape hR
+          refine hMW.of_frame (hMW.current.transport rfl hMW.current.liveNodup hMW.current.initNodup
+            hMW.current.initLive (fun e he => .inl he) (fun _ _ hx => hx) (fun e he => .inl he)
+            (fun r v hm => ?_) (Nat.le_refl _)) hMW.ownBounded
+          rcases List.mem_cons.mp hm with he | hm
+          · cases he
+            right
+            show memory.classAt s.frame l.root ≠ some .virtual
+            rw [hCls]; exact fun e => by cases e
+          · exact .inl ⟨v, alist_mem_erase_of_mem hm⟩
+      · cases hrg : memory.rangeAt (Memory.markWritten s ⟨l, .materialized⟩ owners) l with
+        | none => rw [hrg] at hW; cases hW
+        | some rg =>
+          rw [hrg] at hW
+          simp only at hW
+          cases hbr : Memory.byteRuns profile.memoryTarget ty v with
+          | none => rw [hbr] at hW; cases hW
+          | some runs =>
+            rw [hbr] at hW
+            simp only at hW
+            cases hsr : Memory.storeRuns profile.memoryTarget c rg runs
+                (Memory.markWritten s ⟨l, .materialized⟩ owners).bytes with
+            | none => rw [hsr] at hW; cases hW
+            | some bs =>
+              rw [hsr] at hW
+              simp only [pure, Option.some.injEq] at hW
+              subst hW
+              exact hMW.congr
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.writes {memory : Memory lang profile}
+    {s s' : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val} {c : Nat}
+    (h : memory.StateWF s) (hW : memory.Writes s p v s' c) : memory.StateWF s' :=
+  h.writeValue hW.1.1 hW.2.2.1
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.begins {memory : Memory lang profile}
+    {s s' : MemoryRegisters language profile} {root : PlaceId} {c : Nat}
+    (h : memory.StateWF s) (hB : memory.Begins s root s' c) : memory.StateWF s' := by
+  have hLN : (root :: s.live).Nodup := List.nodup_cons.mpr ⟨hB.1, h.current.liveNodup⟩
+  have hIL : ∀ x ∈ s.initialized, x ∈ root :: s.live :=
+    fun x hx => List.mem_cons_of_mem _ (h.current.initLive x hx)
+  rcases hB.2 with ⟨_, rfl⟩ | ⟨hm, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩
+  · exact h.of_frame (h.current.transport rfl hLN h.current.initNodup hIL (fun e he => .inl he)
+      (fun _ _ hx => hx) (fun e he => .inl he) (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
+  · exact h.of_frame (h.current.transport rfl hLN h.current.initNodup hIL (fun e he => .inl he)
+      (fun _ _ hx => hx) (fun e he => .inl he) (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
+  · refine h.of_frame (h.current.transport rfl hLN h.current.initNodup hIL (fun e he => ?_)
+      (fun _ _ hx => hx) (fun e he => .inl he) (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
+    rcases List.mem_cons.mp he with rfl | he
+    · exact .inr hm
+    · exact .inl he
+
+/-- The start of a parameter write (`WriteParams.cons`: the root is live already, or it begins)
+keeps `StateWF`. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.start {memory : Memory lang profile}
+    {s s' : MemoryRegisters language profile} {root : PlaceId} {c : Nat} (h : memory.StateWF s)
+    (hS : if s.live.contains root then s' = s else memory.Begins s root s' c) : memory.StateWF s' := by
+  split at hS
+  · subst hS; exact h
+  · exact h.begins hS
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.writeParams {memory : Memory lang profile} {c : Nat}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {s s' : MemoryRegisters language profile} {ex : Bool}
+    (h : memory.StateWF s) (hP : memory.WriteParams ps vs s s' ex c) : memory.StateWF s' := by
+  induction hP with
+  | nil _ => exact h
+  | cons hStart hW _ ih => exact ih ((h.start hStart).writes hW)
+  | exhausted _ => exact h
+
+theorem _root_.Concrete.Interfaces.Memory.StateWF.paramOutcome {memory : Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {s s' : MemoryRegisters language profile} {ex : Bool}
+    (h : memory.StateWF s) (hP : memory.ParamOutcome ps vs s s' ex) : memory.StateWF s' := by
+  unfold Memory.ParamOutcome at hP
+  split at hP
+  · exact h.writeParams hP.1
+  · exact h.writeParams hP
+
+/-- A block transfer (argument reads, then the parameter writes) keeps `StateWF`. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.transfer {memory : Memory lang profile}
+    (hVF : memory.VirtualRootsFieldless) {edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile} {ex : Bool}
+    (h : memory.StateWF s) (hT : memory.Transfer edge s n ex) : memory.StateWF n := by
+  obtain ⟨values, afterRead, block, hR, _, _, hP⟩ := hT
+  exact Memory.StateWF.paramOutcome (h.readOperands hVF hR).1.congr hP
+
+/-- A register-view synthetic load (a read, then a single-register parameter write) keeps the
+metadata's `StateWF`. -/
+theorem SpikeRegView.stateWF_load {rv : SpikeRegView lang profile}
+    (hVF : rv.metaView.VirtualRootsFieldless) {site : CFGSite} {mode : ReadMode}
+    {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty}
+    {src : MemoryPlace language.operands.Ty ty} {s n : MemoryRegisters language profile}
+    (h : rv.metaView.StateWF s) (hS : rv.opStep s n (.synthetic site (.load mode dst src)) false) :
+    rv.metaView.StateWF n := by
+  obtain ⟨value, afterRead, stored, hR, hP, rfl⟩ := hS
+  exact ((h.readValue hVF hR).paramOutcome hP).congr
+
+theorem map_fst_map {V : Type} (g : PlaceId × V → PlaceId × V) (l : List (PlaceId × V))
+    (hg : ∀ x, (g x).1 = x.1) : (l.map g).map Prod.fst = l.map Prod.fst := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih => simp only [List.map_cons, hg x, ih]
+
+/-! ### `Memory.StateWF` under operations -/
+
+/-- Address identities are drawn fresh, and only for non-virtual roots. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.prepareAddresses {memory : Memory lang profile} :
+    ∀ {ops : List (Sigma (MemoryPlace language.operands.Ty))} {s : MemoryRegisters language profile},
+      memory.StateWF s → (∀ op ∈ ops, memory.classAt s.frame op.2.logical.root ≠ some .virtual) →
+      memory.StateWF (Memory.prepareAddresses s ops)
+  | [], _, h, _ => h
+  | op :: rest, s, h, hMat => by
+    unfold Memory.prepareAddresses
+    simp only [List.foldl_cons]
+    have hRest : ∀ o ∈ rest, memory.classAt s.frame o.2.logical.root ≠ some .virtual :=
+      fun o ho => hMat o (List.mem_cons_of_mem _ ho)
+    split
+    · exact Concrete.Interfaces.Memory.StateWF.prepareAddresses h hRest
+    · next hNone =>
+      apply Concrete.Interfaces.Memory.StateWF.prepareAddresses (s := { s with
+        addressIds := (op.2.logical.root, ⟨s.nextAddressId⟩) :: s.addressIds,
+        nextAddressId := s.nextAddressId + 1 }) ?_ hRest
+      have hNV := hMat op List.mem_cons_self
+      have hLk : AList.lookup s.addressIds op.2.logical.root = none := by
+        cases hl : AList.lookup s.addressIds op.2.logical.root with
+        | none => rfl
+        | some _ => rw [hl] at hNone; exact absurd rfl hNone
+      have hFresh : ∀ y, AList.lookup s.addressIds y ≠ some ⟨s.nextAddressId⟩ := fun y hy =>
+        Nat.lt_irrefl _ (h.current.addrFresh y _ hy)
+      refine ⟨⟨h.current.liveNodup, h.current.initNodup, h.current.initLive, h.current.matKeysMat,
+        fun r hv => ?_, h.current.noVirtMoved, h.current.noVirtZero, fun x y i hx hy => ?_,
+        fun x i hx => ?_⟩, fun c hc => (h.callers c hc).mono (Nat.le_succ _), h.ownBounded⟩
+      · have hne : op.2.logical.root ≠ r := fun e => hNV (e ▸ hv)
+        show AList.lookup ((op.2.logical.root, _) :: s.addressIds) r = none
+        rw [alist_lookup_cons_ne hne]
+        exact h.current.noVirtAddr r hv
+      · change AList.lookup ((op.2.logical.root, _) :: s.addressIds) x = some i at hx
+        change AList.lookup ((op.2.logical.root, _) :: s.addressIds) y = some i at hy
+        by_cases hxr : op.2.logical.root = x <;> by_cases hyr : op.2.logical.root = y
+        · exact hxr.symm.trans hyr
+        · subst hxr
+          rw [alist_lookup_cons_eq] at hx
+          rw [alist_lookup_cons_ne hyr, ← hx] at hy
+          exact absurd hy (hFresh y)
+        · subst hyr
+          rw [alist_lookup_cons_eq] at hy
+          rw [alist_lookup_cons_ne hxr, ← hy] at hx
+          exact absurd hx (hFresh x)
+        · rw [alist_lookup_cons_ne hxr] at hx
+          rw [alist_lookup_cons_ne hyr] at hy
+          exact h.current.addrDistinct x y i hx hy
+      · change AList.lookup ((op.2.logical.root, _) :: s.addressIds) x = some i at hx
+        show i.id < s.nextAddressId + 1
+        by_cases hxr : op.2.logical.root = x
+        · subst hxr
+          rw [alist_lookup_cons_eq] at hx
+          cases hx
+          exact Nat.lt_succ_self _
+        · rw [alist_lookup_cons_ne hxr] at hx
+          exact Nat.lt_succ_of_lt (h.current.addrFresh x i hx)
+
+/-- Installing an operation's store changes addressed values (not their keys), bytes and
+ownership. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.applyOperation {memory : Memory lang profile}
+    {s : MemoryRegisters language profile} {logical : Bool}
+    {st : OperationStore language.operands.Val} (h : memory.StateWF s)
+    (hO : Own.OwnIdsBounded st.ownership) : memory.StateWF (Memory.applyOperation s logical st) := by
+  refine ⟨?_, fun c hc => ?_, hO⟩
+  · cases logical
+    · exact h.current.congr (hZ := map_fst_map _ _ (fun x => by cases x; rfl))
+    · exact h.current.congr
+  · simp only [Memory.applyOperation, List.mem_map] at hc
+    obtain ⟨c0, hc0, rfl⟩ := hc
+    cases logical
+    · exact (h.callers c0 hc0).congr (hZ := map_fst_map _ _ (fun x => by cases x; rfl))
+    · exact (h.callers c0 hc0).congr
+
+/-- `prepareAddresses` over materialized operands keeps `StateWF`. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.prepareAddresses_mat {memory : Memory lang profile}
+    {s : MemoryRegisters language profile} (h : memory.StateWF s)
+    {addrs : List (Sigma (Place language.operands.Ty))}
+    (hMat : ∀ p ∈ addrs, memory.classAt s.frame p.2.root = some .materialized) :
+    memory.StateWF (Memory.prepareAddresses s
+      (addrs.map fun p => (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace _)))) :=
+  h.prepareAddresses fun op hop hV => by
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hop
+    rw [hMat p hp] at hV; cases hV
+
 theorem initializedAt_of_no_moved {state : MemoryRegisters language profile}
     {root : PlaceId}
     (hInit : root ∈ state.initialized)
@@ -1853,6 +2224,7 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
     {q q' afterRead' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hRel : StateRel mem rv base rho pending q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {ty : language.operands.Ty} (mode : ReadMode) (p : Place language.operands.Ty ty)
     (hMat : mem.classAt q.frame p.root = some .materialized)
     {val : language.operands.Val}
@@ -1917,24 +2289,12 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             effectsEq := hRel.effectsEq
             exhaustedEq := hRel.exhaustedEq
             callersAddressedEq := hRel.callersAddressedEq
-            matKeysMat := hRel.matKeysMat
-            initNodupMem := hRel.initNodupMem.erase p.root
-            initNodupReg := hRel.initNodupReg.erase p.root
-            ownBounded := commitOwner_idsBounded hRel.ownBounded
-            noVirtAddrMem := hRel.noVirtAddrMem
-            noVirtAddrReg := hRel.noVirtAddrReg
-            noVirtMovedMem := hRel.noVirtMovedMem
-            noVirtMovedReg := hRel.noVirtMovedReg
-            noVirtZeroMem := fun root val hMem =>
-              hRel.noVirtZeroMem root val (alist_mem_erase_of_mem hMem)
-            noVirtZeroReg := fun root val hMem =>
-              hRel.noVirtZeroReg root val (alist_mem_erase_of_mem hMem)
             matLiveAgree := hRel.matLiveAgree
             matInitAgree := fun r hr => by
               by_cases hEq : r = p.root
               · subst hEq
-                simp [cf_nodup_not_mem_erase hRel.initNodupReg,
-                  cf_nodup_not_mem_erase hRel.initNodupMem]
+                simp [cf_nodup_not_mem_erase hWF'.current.initNodup,
+                  cf_nodup_not_mem_erase hWF.current.initNodup]
               · simp [cf_mem_erase_of_ne hEq, hRel.matInitAgree r hr]
             regLiveValid := hRel.regLiveValid
             virtAgree := fun x xTy hx hTy hxInit hTrk => by
@@ -1985,26 +2345,6 @@ theorem readValue_materialized_simulates {mem : Memory lang profile}
             effectsEq := hRel.effectsEq
             exhaustedEq := hRel.exhaustedEq
             callersAddressedEq := hRel.callersAddressedEq
-            matKeysMat := hRel.matKeysMat
-            initNodupMem := hRel.initNodupMem
-            initNodupReg := hRel.initNodupReg
-            ownBounded := hRel.ownBounded
-            noVirtAddrMem := hRel.noVirtAddrMem
-            noVirtAddrReg := hRel.noVirtAddrReg
-            noVirtMovedMem := fun root path hVirt hMem => by
-              rcases List.mem_cons.mp hMem with hEq | hTail
-              · have hRootEq : root = p.root := (Prod.mk.inj hEq).1
-                rw [hRootEq, hMat] at hVirt; cases hVirt
-              · exact hRel.noVirtMovedMem root path hVirt hTail
-            noVirtMovedReg := fun root path hVirt hMem => by
-              rcases List.mem_cons.mp hMem with hEq | hTail
-              · have hRootEq : root = p.root := (Prod.mk.inj hEq).1
-                have hGe := hCompat.regClassAboveBase root (hRel.frameEq ▸ hVirt)
-                have hLt := hCompat.memMatClassBelowBase p.root hMat
-                rw [hRootEq] at hGe; omega
-              · exact hRel.noVirtMovedReg root path hVirt hTail
-            noVirtZeroMem := hRel.noVirtZeroMem
-            noVirtZeroReg := hRel.noVirtZeroReg
             matLiveAgree := hRel.matLiveAgree
             matInitAgree := hRel.matInitAgree
             regLiveValid := hRel.regLiveValid
@@ -2134,6 +2474,7 @@ theorem StateRel.write_pending_register {mem : Memory lang profile}
     {val : language.operands.Val}
     (hCompat : FrameCompat mem rv q.frame base)
     (hRel : StateRel mem rv base rho pending q q0')
+    (hWF' : rv.metaView.StateWF q0')
     (hRegVirt : rv.metaView.classAt q0'.frame ⟨base + dst.id⟩ = some .virtual)
     (hDstFreshRho : ∀ x sr, rho x = some sr →
       match sr.2 with | .value v => v.id ≠ dst.id | .literal _ => True)
@@ -2141,9 +2482,9 @@ theorem StateRel.write_pending_register {mem : Memory lang profile}
     (hParam : rv.metaView.ParamOutcome [⟨ty, BIR.register base dst⟩] [val] q0' stored false) :
     StateRel mem rv base rho (pending ++ [⟨ty, dst, val⟩]) q stored := by
   have hNoMoved : ∀ path, (⟨base + dst.id⟩, path) ∉ q0'.movedFields :=
-    fun path => hRel.noVirtMovedReg ⟨base + dst.id⟩ path hRegVirt
+    fun path => hWF'.current.noVirtMoved ⟨base + dst.id⟩ path hRegVirt
   obtain ⟨hDstTy, hStoredEq⟩ :=
-    paramOutcome_single_virtual_reg hRegVirt hRel.noVirtAddrReg hNoMoved hParam
+    paramOutcome_single_virtual_reg hRegVirt hWF'.current.noVirtAddr hNoMoved hParam
   let r : PlaceId := ⟨base + dst.id⟩
   have hRNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ r := by
     intro p hp hEq
@@ -2164,23 +2505,6 @@ theorem StateRel.write_pending_register {mem : Memory lang profile}
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
-    matKeysMat := hRel.matKeysMat
-    initNodupMem := hRel.initNodupMem
-    initNodupReg := by
-      dsimp only
-      split
-      · exact hRel.initNodupReg
-      · rename_i hNotCont
-        have hNotMem : r ∉ q0'.initialized :=
-          fun hm => hNotCont (List.contains_iff_mem.mpr hm)
-        exact List.nodup_cons.mpr ⟨hNotMem, hRel.initNodupReg⟩
-    ownBounded := hRel.ownBounded
-    noVirtAddrMem := hRel.noVirtAddrMem
-    noVirtAddrReg := hRel.noVirtAddrReg
-    noVirtMovedMem := hRel.noVirtMovedMem
-    noVirtMovedReg := hRel.noVirtMovedReg
-    noVirtZeroMem := hRel.noVirtZeroMem
-    noVirtZeroReg := hRel.noVirtZeroReg
     matLiveAgree := fun p hp => by
       have hNe : p ≠ ⟨base + dst.id⟩ := hRNotMat p hp
       dsimp only
@@ -2291,7 +2615,8 @@ theorem StateRel.write_pending_register {mem : Memory lang profile}
 projected fields, fresh AND loop re-entry)**:
 Executing `.synthetic site (.load mode dst src)` in `RegView` stutters `Memory` at `q`,
 advances the pre-read witness `(preOps, pending)` by `src`, preserves the full `R`
-invariant (`StateRel`, `NoVirtualAddressIds`, `OwnIdsBounded`, `linearOwned`/`linearRhoUnique`),
+invariant (`StateRel` with `linearOwned`/`linearRhoUnique`; the unary facts come from
+`StateWF` of both sides, the register side's after the load from `SpikeRegView.stateWF_load`),
 emits zero effects, advances `q'.instruction` by 1 (strictly reducing stutter rank), and
 cannot trap. -/
 theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
@@ -2302,8 +2627,10 @@ theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
     {q q' q'' : MemoryRegisters language profile}
     {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
     {dst : SSAValue language.operands.Ty ty} {src : Place language.operands.Ty ty}
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
     (hR : R mem rv base rho preOps pending q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hMat : mem.classAt q.frame src.root = some .materialized)
     (hRegVirt : rv.metaView.classAt q'.frame ⟨base + dst.id⟩ = some .virtual)
     (hDstFreshRho : ∀ x sr, rho x = some sr →
@@ -2323,18 +2650,19 @@ theorem synthetic_load_stutter_simulates {mem : Memory lang profile}
   have hFrameMid : qMid.frame = q.frame := readOperands_frame hPre
   have hCompatMid : FrameCompat mem rv qMid.frame base := hFrameMid ▸ hCompat
   have hMatMid : mem.classAt qMid.frame src.root = some .materialized := hFrameMid ▸ hMat
+  have hWFMid : mem.StateWF qMid := (hWF.readOperands hVF hPre).1
   obtain ⟨qMid', hReadMid, hRelAfter⟩ :=
-    readValue_materialized_simulates hCompatMid hRel mode src hMatMid hRead'
+    readValue_materialized_simulates hCompatMid hRel hWFMid hWF' mode src hMatMid hRead'
+  have hWFAfter' : rv.metaView.StateWF afterRead' := hWF'.readValue hVF' hRead'
   obtain ⟨hFrameAfter', hEffAfter', hInstAfter'⟩ := readValue_frame_effects_inst hRead'
   have hRegVirtAfter : rv.metaView.classAt afterRead'.frame ⟨base + dst.id⟩ = some .virtual :=
     hFrameAfter' ▸ hRegVirt
-  have hNoMovedAfter : ∀ path, (⟨base + dst.id⟩, path) ∉ afterRead'.movedFields :=
-    fun path => hRelAfter.noVirtMovedReg ⟨base + dst.id⟩ path hRegVirtAfter
   obtain ⟨hDstTy, hStoredEq⟩ :=
-    paramOutcome_single_virtual_reg hRegVirtAfter hRelAfter.noVirtAddrReg hNoMovedAfter hParam
+    paramOutcome_single_virtual_reg hRegVirtAfter hWFAfter'.current.noVirtAddr
+      (hWFAfter'.current.noVirtMoved _ · hRegVirtAfter) hParam
   have hFrameMid' : qMid'.frame = qMid.frame := (readValue_frame_effects_inst hReadMid).1
   have hCompatMid' : FrameCompat mem rv qMid'.frame base := hFrameMid' ▸ hCompatMid
-  have hRelW := StateRel.write_pending_register hCompatMid' hRelAfter hRegVirtAfter
+  have hRelW := StateRel.write_pending_register hCompatMid' hRelAfter hWFAfter' hRegVirtAfter
     hDstFreshRho hDstFreshPend hParam
   refine ⟨val, ⟨qMid', preVals ++ [val],
     readOperands_append hPre (by simp [Memory.readOperands, hReadMid]), by simp [hVals],
@@ -2467,6 +2795,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
     {q q' afterRead' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hRel : StateRel mem rv base rho pending q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {ty : language.operands.Ty}
     {mRead : MemoryRead language.operands.Ty lang.literal ty}
     {sRead : SSARead language.operands.Ty lang.literal ty}
@@ -2498,8 +2827,8 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
     have hSrEq : sRead = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRho.symm.trans hRho'))).2
     subst hSrEq
     have hOwnerAccessX := unaddressed_ownerAccess_shared (memory := mem) (ty := ty)
-      (hRel.noVirtAddrMem x hXCls) hRel.ownBounded
-    have hLoadX := virtual_loadValue_eq hXCls hXTy hXLive hXInit (hRel.noVirtMovedMem x · hXCls)
+      (hWF.current.noVirtAddr x hXCls) hWF.ownBounded
+    have hLoadX := virtual_loadValue_eq hXCls hXTy hXLive hXInit (hWF.current.noVirtMoved x · hXCls)
     cases sRead with
     | literal lit =>
       simp only [BIR.registerRead, Memory.readValue, bind, Option.bind, pure] at hRead'
@@ -2519,7 +2848,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
       have hRVirt : rv.metaView.classAt afterRead'.frame ⟨base + v.id⟩ = some .virtual :=
         hRel.frameEq ▸ (hCompat.regVirtual v.id ty (hRel.frameEq ▸ hRTy)).1
       have hLoadR := virtual_loadValue_eq (memory := rv.metaView) hRVirt hRTy hRLive hRInit
-        (hRel.noVirtMovedReg ⟨base + v.id⟩ · hRVirt)
+        (hWF'.current.noVirtMoved ⟨base + v.id⟩ · hRVirt)
       rw [BIR.register] at hLoad'
       rw [hLoadR, hRVal] at hLoad'
       refine ⟨q, ?_, hRel, rfl, rfl, rfl, rfl, rfl, fun _ => Iff.rfl⟩
@@ -2530,11 +2859,11 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
     obtain ⟨sr', hRho', hMatch⟩ := hRel.virtAgree x ty hXCls hXTy hXInit (fun _ h => by rw [hRho] at h; cases h)
     have hSrEq : sRead = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRho.symm.trans hRho'))).2
     subst hSrEq
-    have hNoAddrX : AList.lookup q.addressIds x = none := hRel.noVirtAddrMem x hXCls
-    obtain ⟨oX, hOwnMoveX⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddrX hRel.ownBounded
-    have hLoadX := virtual_loadValue_eq hXCls hXTy hXLive hXInit (hRel.noVirtMovedMem x · hXCls)
+    have hNoAddrX : AList.lookup q.addressIds x = none := hWF.current.noVirtAddr x hXCls
+    obtain ⟨oX, hOwnMoveX⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddrX hWF.ownBounded
+    have hLoadX := virtual_loadValue_eq hXCls hXTy hXLive hXInit (hWF.current.noVirtMoved x · hXCls)
     have hZeroX : AList.erase q.zeroValues x = q.zeroValues :=
-      alist_erase_eq_self (fun val hm => hRel.noVirtZeroMem x val hm hXCls)
+      alist_erase_eq_self (fun val hm => hWF.current.noVirtZero x val hm hXCls)
     have hXNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ x := by
       intro p hp hEq; rw [hEq, hXCls] at hp; cases hp
     cases sRead with
@@ -2574,23 +2903,13 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
           effectsEq := hRel.effectsEq
           exhaustedEq := hRel.exhaustedEq
           callersAddressedEq := hRel.callersAddressedEq
-          matKeysMat := hRel.matKeysMat
-          initNodupMem := hRel.initNodupMem.erase x
-          initNodupReg := hRel.initNodupReg
-          ownBounded := hRel.ownBounded
-          noVirtAddrMem := hRel.noVirtAddrMem
-          noVirtAddrReg := hRel.noVirtAddrReg
-          noVirtMovedMem := hRel.noVirtMovedMem
-          noVirtMovedReg := hRel.noVirtMovedReg
-          noVirtZeroMem := hRel.noVirtZeroMem
-          noVirtZeroReg := hRel.noVirtZeroReg
           matLiveAgree := hRel.matLiveAgree
           matInitAgree := fun p hp => by
             rw [cf_mem_erase_of_ne (hXNotMat p hp)]
             exact hRel.matInitAgree p hp
           regLiveValid := hRel.regLiveValid
           virtAgree := fun y yTy hy hTy hyInit hTrk => by
-            have hNe : y ≠ x := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
+            have hNe : y ≠ x := fun hEq => cf_nodup_not_mem_erase hWF.current.initNodup (hEq ▸ hyInit)
             have hyInit0 := (cf_mem_erase_of_ne hNe).mp hyInit
             obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0 (fun hc hn => hTrk hc (by simp [updateRho, hNe, hn]))
             refine ⟨srY, by simp [updateRho, hNe, hRhoY], ?_⟩
@@ -2623,11 +2942,11 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
       let r : PlaceId := ⟨base + v.id⟩
       have hRVirt : rv.metaView.classAt q'.frame r = some .virtual :=
         hRel.frameEq ▸ (hCompat.regVirtual v.id ty (hRel.frameEq ▸ hRTy)).1
-      have hNoAddrR : AList.lookup q'.addressIds r = none := hRel.noVirtAddrReg r hRVirt
+      have hNoAddrR : AList.lookup q'.addressIds r = none := hWF'.current.noVirtAddr r hRVirt
       have hLoadR := virtual_loadValue_eq (memory := rv.metaView) hRVirt hRTy hRLive hRInit
-        (hRel.noVirtMovedReg r · hRVirt)
+        (hWF'.current.noVirtMoved r · hRVirt)
       have hZeroR : AList.erase q'.zeroValues r = q'.zeroValues :=
-        alist_erase_eq_self (fun val hm => hRel.noVirtZeroReg r val hm hRVirt)
+        alist_erase_eq_self (fun val hm => hWF'.current.noVirtZero r val hm hRVirt)
       simp only [BIR.registerRead, hLin, Bool.false_eq_true, ↓reduceIte, BIR.register] at hRead'
       unfold Memory.readValue at hRead'
       simp only [bind, Option.bind] at hRead'
@@ -2697,23 +3016,13 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             effectsEq := hRel.effectsEq
             exhaustedEq := hRel.exhaustedEq
             callersAddressedEq := hRel.callersAddressedEq
-            matKeysMat := hRel.matKeysMat
-            initNodupMem := hRel.initNodupMem.erase x
-            initNodupReg := hRel.initNodupReg.erase r
-            ownBounded := hRel.ownBounded
-            noVirtAddrMem := hRel.noVirtAddrMem
-            noVirtAddrReg := hRel.noVirtAddrReg
-            noVirtMovedMem := hRel.noVirtMovedMem
-            noVirtMovedReg := hRel.noVirtMovedReg
-            noVirtZeroMem := hRel.noVirtZeroMem
-            noVirtZeroReg := hRel.noVirtZeroReg
             matLiveAgree := hRel.matLiveAgree
             matInitAgree := fun p hp => by
               rw [cf_mem_erase_of_ne (hRNotMat p hp), cf_mem_erase_of_ne (hXNotMat p hp)]
               exact hRel.matInitAgree p hp
             regLiveValid := hRel.regLiveValid
             virtAgree := fun y yTy hy hTy hyInit hTrk => by
-              have hYNeX : y ≠ x := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hyInit)
+              have hYNeX : y ≠ x := fun hEq => cf_nodup_not_mem_erase hWF.current.initNodup (hEq ▸ hyInit)
               have hyInit0 := (cf_mem_erase_of_ne hYNeX).mp hyInit
               obtain ⟨srY, hRhoY, hMatchY⟩ := hRel.virtAgree y yTy hy hTy hyInit0 (fun hc hn => hTrk hc (by simp [updateRho, hYNeX, hn]))
               refine ⟨srY, by simp [updateRho, hYNeX, hRhoY], ?_⟩
@@ -2749,7 +3058,7 @@ theorem readValue_virtual_simulates {mem : Memory lang profile}
             linearOwned := fun w wTy hwTy hwLin hwInit => by
               have hWNeV : w ≠ v.id := by
                 intro hEq; subst hEq
-                exact cf_nodup_not_mem_erase hRel.initNodupReg hwInit
+                exact cf_nodup_not_mem_erase hWF'.current.initNodup hwInit
               have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
                 intro hEq; exact hWNeV (Nat.add_left_cancel (PlaceId.mk.inj hEq))
               have hwInit0 := (cf_mem_erase_of_ne hPlaceNe).mp hwInit
@@ -2779,6 +3088,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
     {val val' : language.operands.Val}
     (hCompat : FrameCompat mem rv q.frame base)
     (hRel : StateRel mem rv base rho (pendL ++ ⟨ty, v, val⟩ :: pendR) q q')
+    (hWF' : rv.metaView.StateWF q')
     (hRead' : rv.metaView.readValue q' (BIR.registerRead base (.value v)) = some (val', afterRead')) :
     val' = val ∧
     StateRel mem rv base rho (pendL ++ pendR) q afterRead' ∧
@@ -2811,7 +3121,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
     obtain ⟨_, _, hLoad', hAfterEq⟩ := (Memory.copyRead_iff ..).mp hRead'
     subst hAfterEq
     have hLoadR := virtual_loadValue_eq (memory := rv.metaView) hRVirt hRTy hRLive hRInit
-      (hRel.noVirtMovedReg r · hRVirt)
+      (hWF'.current.noVirtMoved r · hRVirt)
     rw [BIR.register, hLoadR, hRVal] at hLoad'
     obtain rfl := Option.some.inj hLoad'.symm
     refine ⟨rfl, ?_, rfl, rfl, rfl⟩
@@ -2827,16 +3137,6 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
       effectsEq := hRel.effectsEq
       exhaustedEq := hRel.exhaustedEq
       callersAddressedEq := hRel.callersAddressedEq
-      matKeysMat := hRel.matKeysMat
-      initNodupMem := hRel.initNodupMem
-      initNodupReg := hRel.initNodupReg
-      ownBounded := hRel.ownBounded
-      noVirtAddrMem := hRel.noVirtAddrMem
-      noVirtAddrReg := hRel.noVirtAddrReg
-      noVirtMovedMem := hRel.noVirtMovedMem
-      noVirtMovedReg := hRel.noVirtMovedReg
-      noVirtZeroMem := hRel.noVirtZeroMem
-      noVirtZeroReg := hRel.noVirtZeroReg
       matLiveAgree := hRel.matLiveAgree
       matInitAgree := hRel.matInitAgree
       regLiveValid := hRel.regLiveValid
@@ -2864,11 +3164,11 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
         · exact Or.inr hOwn
       linearRhoUnique := hRel.linearRhoUnique }
   | false =>
-    have hNoAddrR : AList.lookup q'.addressIds r = none := hRel.noVirtAddrReg r hRVirt
+    have hNoAddrR : AList.lookup q'.addressIds r = none := hWF'.current.noVirtAddr r hRVirt
     have hLoadR := virtual_loadValue_eq (memory := rv.metaView) hRVirt hRTy hRLive hRInit
-      (hRel.noVirtMovedReg r · hRVirt)
+      (hWF'.current.noVirtMoved r · hRVirt)
     have hZeroR : AList.erase q'.zeroValues r = q'.zeroValues :=
-      alist_erase_eq_self (fun val0 hm => hRel.noVirtZeroReg r val0 hm hRVirt)
+      alist_erase_eq_self (fun val0 hm => hWF'.current.noVirtZero r val0 hm hRVirt)
     simp only [BIR.registerRead, hCopy, Bool.false_eq_true, ↓reduceIte, BIR.register] at hRead'
     unfold Memory.readValue at hRead'
     simp only [bind, Option.bind] at hRead'
@@ -2914,16 +3214,6 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
-        matKeysMat := hRel.matKeysMat
-        initNodupMem := hRel.initNodupMem
-        initNodupReg := hRel.initNodupReg.erase r
-        ownBounded := hRel.ownBounded
-        noVirtAddrMem := hRel.noVirtAddrMem
-        noVirtAddrReg := hRel.noVirtAddrReg
-        noVirtMovedMem := hRel.noVirtMovedMem
-        noVirtMovedReg := hRel.noVirtMovedReg
-        noVirtZeroMem := hRel.noVirtZeroMem
-        noVirtZeroReg := hRel.noVirtZeroReg
         matLiveAgree := hRel.matLiveAgree
         matInitAgree := fun p hp => by
           rw [cf_mem_erase_of_ne (hRNotMat p hp)]
@@ -2963,7 +3253,7 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
         linearOwned := fun w wTy hwTy hwLin hwInit => by
           have hWNeV : w ≠ v.id := by
             intro hEq; subst hEq
-            exact cf_nodup_not_mem_erase hRel.initNodupReg hwInit
+            exact cf_nodup_not_mem_erase hWF'.current.initNodup hwInit
           have hPlaceNe : (⟨base + w⟩ : PlaceId) ≠ r := by
             intro hEq; exact hWNeV (Nat.add_left_cancel (PlaceId.mk.inj hEq))
           have hwInit0 := (cf_mem_erase_of_ne hPlaceNe).mp hwInit
@@ -2983,21 +3273,13 @@ theorem readValue_pending_simulates {mem : Memory lang profile}
 /-! ### Exact Commutation of Materialized and Virtual `Memory.readValue` -/
 
 /-- The five `Memory`-side micro-invariants needed for exact commutation between
-materialized reads and virtual reads (all directly projected from `StateRel`). -/
+materialized reads and virtual reads (projected from `Memory.StateWF`, `StateWF.memMicroInv`). -/
 structure MemMicroInv (mem : Memory lang profile) (q : MemoryRegisters language profile) : Prop where
   initNodup : q.initialized.Nodup
   ownBounded : Own.OwnIdsBounded q.ownership
   noVirtAddr : NoVirtualAddressIds mem q
   noVirtMoved : ∀ root path, mem.classAt q.frame root = some .virtual → (root, path) ∉ q.movedFields
   noVirtZero : ∀ root val, (root, val) ∈ q.zeroValues → mem.classAt q.frame root ≠ some .virtual
-
-theorem StateRel.memMicroInv {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
-    {pending : Pending language.operands.Ty language.operands.Val}
-    {q q' : MemoryRegisters language profile}
-    (hRel : StateRel mem rv base rho pending q q') :
-    MemMicroInv mem q :=
-  ⟨hRel.initNodupMem, hRel.ownBounded, hRel.noVirtAddrMem, hRel.noVirtMovedMem, hRel.noVirtZeroMem⟩
 
 /-- The micro-invariants are a projection of the reachable-state invariant `Memory.StateWF`. -/
 theorem _root_.Concrete.Interfaces.Memory.StateWF.memMicroInv {mem : Memory lang profile}
@@ -3422,6 +3704,7 @@ theorem write_virtual_simulates {mem : Memory lang profile}
     {q q' stored' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem rv q.frame base)
     (hRel : StateRel mem rv base rho [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {ty : language.operands.Ty} {x : PlaceId} {v : SSAValue language.operands.Ty ty}
     {val : language.operands.Val}
     (hXCls : mem.classAt q.frame x = some .virtual)
@@ -3440,14 +3723,14 @@ theorem write_virtual_simulates {mem : Memory lang profile}
         [] stored stored' ∧
       stored.effects = q.effects ∧ stored'.effects = q'.effects := by
   letI := language.typeDecidableEq
-  obtain ⟨hRTy, hStored'Eq⟩ := paramOutcome_single_virtual_reg hRegVirt hRel.noVirtAddrReg
-    (fun path => hRel.noVirtMovedReg ⟨base + v.id⟩ path hRegVirt) hParam
+  obtain ⟨hRTy, hStored'Eq⟩ := paramOutcome_single_virtual_reg hRegVirt hWF'.current.noVirtAddr
+    (fun path => hWF'.current.noVirtMoved ⟨base + v.id⟩ path hRegVirt) hParam
   let r : PlaceId := ⟨base + v.id⟩
   let stored : MemoryRegisters language profile := { q with
     initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
     virtualValues := (x, val) :: AList.erase q.virtualValues x }
-  have hNoAddrX : AList.lookup q.addressIds x = none := hRel.noVirtAddrMem x hXCls
-  have hNoMovedX : ∀ path, (x, path) ∉ q.movedFields := fun path => hRel.noVirtMovedMem x path hXCls
+  have hNoAddrX : AList.lookup q.addressIds x = none := hWF.current.noVirtAddr x hXCls
+  have hNoMovedX : ∀ path, (x, path) ∉ q.movedFields := fun path => hWF.current.noVirtMoved x path hXCls
   have hValidX : mem.validPlace q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ = true := by
     unfold Memory.validPlace
     exact decide_eq_true ⟨hXCls, by simp [hXTy, bind, Option.bind]⟩
@@ -3490,14 +3773,14 @@ theorem write_virtual_simulates {mem : Memory lang profile}
     by_cases hInit : x ∈ q.initialized
     · rw [List.contains_iff_mem.mpr hInit]
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-      exact unaddressed_own_reinitialize_some hNoAddrX hRel.ownBounded (Or.inr (hXWritePerm hInit))
+      exact unaddressed_own_reinitialize_some hNoAddrX hWF.ownBounded (Or.inr (hXWritePerm hInit))
     · have hNotC : q.initialized.contains x = false := by
         cases hc : q.initialized.contains x
         · rfl
         · exact absurd (List.contains_iff_mem.mp hc) hInit
       rw [hNotC]
       simp only [Bool.not_false, ↓reduceIte]
-      exact unaddressed_own_reinitialize_some hNoAddrX hRel.ownBounded (Or.inl rfl)
+      exact unaddressed_own_reinitialize_some hNoAddrX hWF.ownBounded (Or.inl rfl)
   obtain ⟨owners, hAuthEq⟩ := hAuth
   have hWriteVal : mem.writeValue q (ty := ty) ⟨⟨x, []⟩, .virtual⟩ val = some stored := by
     unfold Memory.writeValue
@@ -3559,26 +3842,6 @@ theorem write_virtual_simulates {mem : Memory lang profile}
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hRel.callersAddressedEq
-    matKeysMat := hRel.matKeysMat
-    initNodupMem := by
-      dsimp only [stored]
-      split
-      · exact hRel.initNodupMem
-      · rename_i hnc
-        exact List.nodup_cons.mpr ⟨fun hm => hnc (List.contains_iff_mem.mpr hm), hRel.initNodupMem⟩
-    initNodupReg := by
-      dsimp only
-      split
-      · exact hRel.initNodupReg
-      · rename_i hnc
-        exact List.nodup_cons.mpr ⟨fun hm => hnc (List.contains_iff_mem.mpr hm), hRel.initNodupReg⟩
-    ownBounded := hRel.ownBounded
-    noVirtAddrMem := hRel.noVirtAddrMem
-    noVirtAddrReg := hRel.noVirtAddrReg
-    noVirtMovedMem := hRel.noVirtMovedMem
-    noVirtMovedReg := hRel.noVirtMovedReg
-    noVirtZeroMem := hRel.noVirtZeroMem
-    noVirtZeroReg := hRel.noVirtZeroReg
     matLiveAgree := fun p hp => by
       have hNe : p ≠ ⟨base + v.id⟩ := hRNotMat p hp
       dsimp only [stored]
@@ -3835,6 +4098,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {pending : Pending language.operands.Ty language.operands.Val}
+    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
     (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
@@ -3867,7 +4131,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
         virtualValues := (x, val) :: AList.erase q.virtualValues x }
       have hWrites := mem_write_virtual_only (mem := mem) (val := val) hXCls hXTy hXLive
-        (hRel.noVirtAddrMem x hXCls) (hRel.noVirtMovedMem x · hXCls) hRel.ownBounded hXWritePerm
+        (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls) hWF.ownBounded hXWritePerm
       have hStoredInitX : x ∈ stored.initialized := by
         dsimp only [stored]; split
         · rename_i hc; exact List.contains_iff_mem.mp hc
@@ -3885,21 +4149,6 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
-        matKeysMat := hRel.matKeysMat
-        initNodupMem := by
-          dsimp only [stored, MemoryRegisters.advance]
-          split
-          · exact hRel.initNodupMem
-          · rename_i hnc
-            exact List.nodup_cons.mpr ⟨fun hm => hnc (List.contains_iff_mem.mpr hm), hRel.initNodupMem⟩
-        initNodupReg := hRel.initNodupReg
-        ownBounded := hRel.ownBounded
-        noVirtAddrMem := hRel.noVirtAddrMem
-        noVirtAddrReg := hRel.noVirtAddrReg
-        noVirtMovedMem := hRel.noVirtMovedMem
-        noVirtMovedReg := hRel.noVirtMovedReg
-        noVirtZeroMem := hRel.noVirtZeroMem
-        noVirtZeroReg := hRel.noVirtZeroReg
         matLiveAgree := hRel.matLiveAgree
         matInitAgree := fun p hp => by
           have hNeX := hXNotMat p hp
@@ -3971,15 +4220,15 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
       have hSrEq : sSrc = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRhoY.symm.trans hRhoY'))).2
       subst hSrEq
       have hOA := unaddressed_ownerAccess_shared (memory := mem) (ty := ty)
-        (hRel.noVirtAddrMem y hYCls) hRel.ownBounded
-      have hLoadY := virtual_loadValue_eq hYCls hYTy hYLive hYInit (hRel.noVirtMovedMem y · hYCls)
+        (hWF.current.noVirtAddr y hYCls) hWF.ownBounded
+      have hLoadY := virtual_loadValue_eq hYCls hYTy hYLive hYInit (hWF.current.noVirtMoved y · hYCls)
       have hReadMem : mem.readValue q (ty := ty) (.copy ⟨⟨y, []⟩, .virtual⟩) = some (val, q) := by
         unfold Memory.readValue; simp [hCopy, hOA, hLoadY, hValY]
       let stored : MemoryRegisters language profile := { q with
         initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
         virtualValues := (x, val) :: AList.erase q.virtualValues x }
       have hWrites := mem_write_virtual_only (mem := mem) (val := val) hXCls hXTy hXLive
-        (hRel.noVirtAddrMem x hXCls) (hRel.noVirtMovedMem x · hXCls) hRel.ownBounded hXWritePerm
+        (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls) hWF.ownBounded hXWritePerm
       have hStoredInitX : x ∈ stored.initialized := by
         dsimp only [stored]; split
         · rename_i hc; exact List.contains_iff_mem.mp hc
@@ -3997,21 +4246,6 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
-        matKeysMat := hRel.matKeysMat
-        initNodupMem := by
-          dsimp only [stored, MemoryRegisters.advance]
-          split
-          · exact hRel.initNodupMem
-          · rename_i hnc
-            exact List.nodup_cons.mpr ⟨fun hm => hnc (List.contains_iff_mem.mpr hm), hRel.initNodupMem⟩
-        initNodupReg := hRel.initNodupReg
-        ownBounded := hRel.ownBounded
-        noVirtAddrMem := hRel.noVirtAddrMem
-        noVirtAddrReg := hRel.noVirtAddrReg
-        noVirtMovedMem := hRel.noVirtMovedMem
-        noVirtMovedReg := hRel.noVirtMovedReg
-        noVirtZeroMem := hRel.noVirtZeroMem
-        noVirtZeroReg := hRel.noVirtZeroReg
         matLiveAgree := hRel.matLiveAgree
         matInitAgree := fun p hp => by
           have hNeX := hXNotMat p hp
@@ -4093,11 +4327,11 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
       have hYNeX : y ≠ x := fun hEq => hXNotInit (hEq ▸ hYInit)
       have hYNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ y := by
         intro p hp hEq; rw [hEq, hYCls] at hp; cases hp
-      have hNoAddrY : AList.lookup q.addressIds y = none := hRel.noVirtAddrMem y hYCls
+      have hNoAddrY : AList.lookup q.addressIds y = none := hWF.current.noVirtAddr y hYCls
       have hZeroY : AList.erase q.zeroValues y = q.zeroValues :=
-        alist_erase_eq_self (fun v0 hm => hRel.noVirtZeroMem y v0 hm hYCls)
-      obtain ⟨oY, hOwnMoveY⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddrY hRel.ownBounded
-      have hLoadY := virtual_loadValue_eq hYCls hYTy hYLive hYInit (hRel.noVirtMovedMem y · hYCls)
+        alist_erase_eq_self (fun v0 hm => hWF.current.noVirtZero y v0 hm hYCls)
+      obtain ⟨oY, hOwnMoveY⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddrY hWF.ownBounded
+      have hLoadY := virtual_loadValue_eq hYCls hYTy hYLive hYInit (hWF.current.noVirtMoved y · hYCls)
       let afterRead : MemoryRegisters language profile := { q with
         initialized := q.initialized.erase y
         virtualValues := AList.erase q.virtualValues y }
@@ -4120,8 +4354,8 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         initialized := if afterRead.initialized.contains x then afterRead.initialized else x :: afterRead.initialized
         virtualValues := (x, val) :: AList.erase afterRead.virtualValues x }
       have hWrites := mem_write_virtual_only (mem := mem) (q := afterRead) (val := val)
-        hXCls hXTy hXLive (hRel.noVirtAddrMem x hXCls) (hRel.noVirtMovedMem x · hXCls)
-        hRel.ownBounded (fun hIn => absurd hIn hXNotInitAfter)
+        hXCls hXTy hXLive (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls)
+        hWF.ownBounded (fun hIn => absurd hIn hXNotInitAfter)
       have hStoredInitX : x ∈ stored.initialized := by
         dsimp only [stored]; split
         · rename_i hc; exact List.contains_iff_mem.mp hc
@@ -4146,19 +4380,6 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         effectsEq := hRel.effectsEq
         exhaustedEq := hRel.exhaustedEq
         callersAddressedEq := hRel.callersAddressedEq
-        matKeysMat := hRel.matKeysMat
-        initNodupMem := by
-          change stored.initialized.Nodup
-          rw [hStoredInitEq]
-          exact List.nodup_cons.mpr ⟨hXNotInitAfter, hRel.initNodupMem.erase y⟩
-        initNodupReg := hRel.initNodupReg
-        ownBounded := hRel.ownBounded
-        noVirtAddrMem := hRel.noVirtAddrMem
-        noVirtAddrReg := hRel.noVirtAddrReg
-        noVirtMovedMem := hRel.noVirtMovedMem
-        noVirtMovedReg := hRel.noVirtMovedReg
-        noVirtZeroMem := hRel.noVirtZeroMem
-        noVirtZeroReg := hRel.noVirtZeroReg
         matLiveAgree := hRel.matLiveAgree
         matInitAgree := fun p hp => by
           change p ∈ q'.initialized ↔ p ∈ stored.initialized
@@ -4184,7 +4405,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               rw [alist_lookup_cons_eq, ← hValY]; exact h4
           · rcases List.mem_cons.mp hzInit with hEq | hTail
             · exact absurd hEq hZX
-            · have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hTail)
+            · have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hWF.current.initNodup (hEq ▸ hTail)
               have hzInit0 := (cf_mem_erase_of_ne hZNeY).mp hTail
               obtain ⟨srZ, hRhoZ, hMatchZ⟩ := hRel.virtAgree z zTy hz hTy hzInit0 (fun hc hn => hTrk hc (by simp [updateRho, hZX, hZNeY, hn]))
               refine ⟨srZ, by simp [updateRho, hZX, hZNeY, hRhoZ], ?_⟩
@@ -4256,7 +4477,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
             obtain ⟨rfl, hV⟩ := Sigma.mk.inj (Option.some.inj hEq)
             cases SSARead.value.inj (eq_of_heq hV)
             have hZ0 := hI z hZC hZInit hZX
-            have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hRel.initNodupMem (hEq ▸ hZ0)
+            have hZNeY : z ≠ y := fun hEq => cf_nodup_not_mem_erase hWF.current.initNodup (hEq ▸ hZ0)
             simp only [updateRho, hZNeY, ↓reduceIte] at hZRho
             exact hZNeY (hRel.rho_linear_injective hZC hYCls hZT hYTy hZL hLin
               ((cf_mem_erase_of_ne hZNeY).mp hZ0) hYInit hZRho hRhoY hRV) }
@@ -4282,6 +4503,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
             obtain ⟨rfl, rfl⟩ := hPre
             simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hVals
             subst hVals
+            have hWFA : mem.StateWF afterRead := hWF.readValue hVF hRead1
             have hFrameAfter : afterRead.frame = q.frame := (readValue_frame_effects_inst hRead1).1
             have hLiveAfter : x ∈ afterRead.live := (readValue_initialized_subset hRead1).2.1 ▸ hXLive
             have hXClsAfter : mem.classAt afterRead.frame x = some .virtual := hFrameAfter ▸ hXCls
@@ -4297,8 +4519,8 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               virtualValues := (x, eVal) :: AList.erase afterRead.virtualValues x }
             have hWrites := mem_write_virtual_only (mem := mem) (q := afterRead) (val := eVal)
               hXClsAfter hXTyAfter hLiveAfter
-              (hRel.noVirtAddrMem x hXClsAfter) (hRel.noVirtMovedMem x · hXClsAfter)
-              hRel.ownBounded hXWritePermAfter
+              (hWFA.current.noVirtAddr x hXClsAfter) (hWFA.current.noVirtMoved x · hXClsAfter)
+              hWFA.ownBounded hXWritePermAfter
             have hStoredInitX : x ∈ stored.initialized := by
               dsimp only [stored]; split
               · rename_i hc; exact List.contains_iff_mem.mp hc
@@ -4319,21 +4541,6 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               effectsEq := hRel.effectsEq
               exhaustedEq := hRel.exhaustedEq
               callersAddressedEq := hRel.callersAddressedEq
-              matKeysMat := hRel.matKeysMat
-              initNodupMem := by
-                dsimp only [stored, MemoryRegisters.advance]
-                split
-                · exact hRel.initNodupMem
-                · rename_i hnc
-                  exact List.nodup_cons.mpr ⟨fun hm => hnc (List.contains_iff_mem.mpr hm), hRel.initNodupMem⟩
-              initNodupReg := hRel.initNodupReg
-              ownBounded := hRel.ownBounded
-              noVirtAddrMem := hRel.noVirtAddrMem
-              noVirtAddrReg := hRel.noVirtAddrReg
-              noVirtMovedMem := hRel.noVirtMovedMem
-              noVirtMovedReg := hRel.noVirtMovedReg
-              noVirtZeroMem := hRel.noVirtZeroMem
-              noVirtZeroReg := hRel.noVirtZeroReg
               matLiveAgree := hRel.matLiveAgree
               matInitAgree := fun p0 hp0 => by
                 have hNeX := hXNotMatAfter p0 hp0
@@ -4426,6 +4633,7 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {pending : Pending language.operands.Ty language.operands.Val}
+    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
     (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
@@ -4443,7 +4651,7 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
         [] [] q₁ q' ∧
       q₁.effects = q'.effects := by
   obtain ⟨val, afterRead, stored, hReadMem, hWrites, hR', hEff⟩ :=
-    virtual_zero_write_core hR hPendMatch hReadRen hDef hXCls hXTy hXLive hXWritePerm
+    virtual_zero_write_core hVF hWF hR hPendMatch hReadRen hDef hXCls hXTy hXLive hXWritePerm
   exact ⟨stored.advance, ⟨val, afterRead, stored, hReadMem, hWrites, rfl⟩, hR', hEff⟩
 
 /-- **Theorem 2b (Zero-instruction `InstRenames.assignVirtual` source-only stutter)**:
@@ -4458,6 +4666,7 @@ theorem assign_virtual_zero_simulates {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {pending : Pending language.operands.Ty language.operands.Val}
+    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
     (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
@@ -4475,7 +4684,7 @@ theorem assign_virtual_zero_simulates {mem : Memory lang profile}
         [] [] q₁ q' ∧
       q₁.effects = q'.effects := by
   obtain ⟨val, afterRead, stored, hReadMem, hWrites, hR', hEff⟩ :=
-    virtual_zero_write_core hR hPendMatch hReadRen hDef hXCls hXTy hXLive hXWritePerm
+    virtual_zero_write_core hVF hWF hR hPendMatch hReadRen hDef hXCls hXTy hXLive hXWritePerm
   exact ⟨stored.advance, ⟨val, afterRead, stored, hReadMem, hWrites, rfl⟩, hR', hEff⟩
 
 /-- Operand readiness predicate for mixed virtual/materialized/literal operands along a
@@ -4506,6 +4715,16 @@ inductive ExecSyntheticLoads (rv : SpikeRegView lang profile) (base : Nat) :
       rv.opStep q0 q1 (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false →
       ExecSyntheticLoads rv base rest q1 q2 →
       ExecSyntheticLoads rv base (.synthetic site (.load mode dst src) :: rest) q0 q2
+
+/-- A synthetic `.load` prefix keeps the register view's `StateWF` (`SpikeRegView.stateWF_load`). -/
+theorem ExecSyntheticLoads.stateWF {rv : SpikeRegView lang profile} {base : Nat}
+    (hVF : rv.metaView.VirtualRootsFieldless)
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {q q' : MemoryRegisters language profile} (hExec : ExecSyntheticLoads rv base loads q q')
+    (h : rv.metaView.StateWF q) : rv.metaView.StateWF q' := by
+  induction hExec with
+  | nil => exact h
+  | load hStep _ ih => exact ih (SpikeRegView.stateWF_load hVF h hStep)
 
 /-- Static well-formedness of a synthetic `.load` prefix emitted by `ReadRenames` / `ArgsRename`:
 every op is a materialized `.load` into a virtual register of the load's type, fresh from `rho`
@@ -4576,9 +4795,11 @@ theorem synthetic_loads_prefix_simulates {mem : Memory lang profile}
     {pending : Pending language.operands.Ty language.operands.Val}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {q q' q'' : MemoryRegisters language profile}
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
     (hR : R mem rv base rho preOps pending q q')
-    (hWF : LoadsWellFormed mem rv q.frame base rho loads (pending.map fun e => e.2.1.id))
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho loads (pending.map fun e => e.2.1.id))
     (hExec : ExecSyntheticLoads rv base loads q' q'') :
     ∃ pendNew,
       R mem rv base rho
@@ -4591,14 +4812,14 @@ theorem synthetic_loads_prefix_simulates {mem : Memory lang profile}
   | nil =>
     exact ⟨[], by simpa [extractLoadPreOps] using hR, trivial, rfl, rfl⟩
   | @load site mode ty dst src rest q0 q1 q2 hStep hRest ih =>
-    obtain ⟨hMat, hRegVirt, _, hFreshRho, hFreshSeen, hWFRest⟩ := hWF
+    obtain ⟨hMat, hRegVirt, _, hFreshRho, hFreshSeen, hWFRest⟩ := hLoadsWF
     have hFrame0 : q0.frame = q.frame := by
       obtain ⟨qMid, _, hPre, _, hRel⟩ := hR
       exact hRel.frameEq.trans (readOperands_frame hPre)
     have hFreshPend : ∀ e ∈ pending, e.2.1.id ≠ dst.id := fun e he hEq =>
       hFreshSeen (hEq ▸ List.mem_map.mpr ⟨e, he, rfl⟩)
     obtain ⟨val, hR1, hEff1, _, _⟩ :=
-      synthetic_load_stutter_simulates hCompat hR hMat (hFrame0.symm ▸ hRegVirt)
+      synthetic_load_stutter_simulates hVF hVF' hCompat hR hWF hWF' hMat (hFrame0.symm ▸ hRegVirt)
         hFreshRho hFreshPend hStep
     have hFrame1 : q1.frame = q0.frame := by
       obtain ⟨qMid1, _, hPre1, _, hRel1⟩ := hR1
@@ -4610,7 +4831,7 @@ theorem synthetic_loads_prefix_simulates {mem : Memory lang profile}
     have hWFRest' : LoadsWellFormed mem rv q.frame base rho rest
         (pend1.map fun e => e.2.1.id) := by
       exact LoadsWellFormed.mono (fun w hw => (hSeenEq w).mp hw) hWFRest
-    obtain ⟨pendTail, hR2, hPMTail, hEff2, hFrame2⟩ := ih hR1 hWFRest'
+    obtain ⟨pendTail, hR2, hPMTail, hEff2, hFrame2⟩ := ih hR1 (SpikeRegView.stateWF_load hVF' hWF' hStep) hWFRest'
     refine ⟨⟨ty, dst, val⟩ :: pendTail, ?_, ⟨rfl, rfl, hPMTail⟩, hEff2.trans hEff1, hFrame2.trans hFrame1⟩
     simpa [extractLoadPreOps, List.append_assoc] using hR2
 
@@ -4715,8 +4936,9 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
     {pHead pTail : Pending language.operands.Ty language.operands.Val}
     {q q' s1' : MemoryRegisters language profile}
     {v : language.operands.Val}
+    (hVF : mem.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
-    (hInv0 : MemMicroInv mem q)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hMatLoads : ∀ op ∈ extractLoadPreOps lHead ++ extractLoadPreOps lTail,
       IsMatRead mem q.frame op)
     (hR : R mem rv base rho0 (extractLoadPreOps lHead ++ extractLoadPreOps lTail)
@@ -4728,10 +4950,11 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
     ∃ q1,
       mem.readValue q mArg = some (v, q1) ∧
       R mem rv base rho1 (extractLoadPreOps lTail) pTail q1 s1' ∧
-      MemMicroInv mem q1 ∧ q1.frame = q.frame ∧ s1'.frame = q'.frame ∧
+      q1.frame = q.frame ∧ s1'.frame = q'.frame ∧
       (∀ r, r ∈ q1.live ↔ r ∈ q.live) := by
   have hMatTail : ∀ op ∈ extractLoadPreOps lTail, IsMatRead mem q.frame op :=
     fun op hop => hMatLoads op (List.mem_append_right _ hop)
+  have hInv0 : MemMicroInv mem q := hWF.memMicroInv
   cases hHead with
   | literal lit =>
     cases pHead with
@@ -4742,14 +4965,14 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       have hFMid : qMid.frame = q.frame := readOperands_frame hPre
       obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
         readValue_virtual_simulates (site := site)
-          (hFMid ▸ hCompat) hRel (.literal lit) trivial hr
-      obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
+          (hFMid ▸ hCompat) hRel (hWF.readOperands hVF hPre).1 hWF' (.literal lit) trivial hr
+      obtain ⟨q1, hRead1, hPre1, -, hF1⟩ :=
         readOperands_commute_virt (vRead := .literal lit) hInv0 hMatTail trivial hPre hReadMid
       have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
         simp only [Memory.readValue] at hRead1
         obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp hRead1
         cases eq; exact fun _ => Iff.rfl
-      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hInv1, hF1, hF1', hLive1⟩
+      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hF1, hF1', hLive1⟩
   | virtualCopy x _ hRho =>
     cases pHead with
     | cons _ _ => cases hPMHead
@@ -4761,14 +4984,14 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
       obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
         readValue_virtual_simulates (site := site)
-          (hFMid ▸ hCompat) hRel (.virtualCopy x sArg hRho) hVReadyMid hr
+          (hFMid ▸ hCompat) hRel (hWF.readOperands hVF hPre).1 hWF' (.virtualCopy x sArg hRho) hVReadyMid hr
       have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.copy ⟨⟨x, []⟩, .virtual⟩) :=
         ⟨rfl, rfl, hReadyHead.1⟩
-      obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
+      obtain ⟨q1, hRead1, hPre1, -, hF1⟩ :=
         readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
       have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := by
         obtain rfl := ((Memory.copyRead_iff ..).mp hRead1).2.2.2; exact fun _ => Iff.rfl
-      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hInv1, hF1, hF1', hLive1⟩
+      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hF1, hF1', hLive1⟩
   | virtualMove x _ hRho =>
     cases pHead with
     | cons _ _ => cases hPMHead
@@ -4780,14 +5003,14 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
       have hVReadyMid := readOperands_mat_preserves_virtReady hInv0 hMatTail hPre hReadyHead
       obtain ⟨qMid', hReadMid, hRel1, _, _, hF1', _, _, _⟩ :=
         readValue_virtual_simulates (site := site)
-          (hFMid ▸ hCompat) hRel (.virtualMove x sArg hRho) hVReadyMid hr
+          (hFMid ▸ hCompat) hRel (hWF.readOperands hVF hPre).1 hWF' (.virtualMove x sArg hRho) hVReadyMid hr
       have hVirtOp : IsVirtOrLitRead mem q.frame (ty := ty) (.move ⟨⟨x, []⟩, .virtual⟩) :=
         ⟨rfl, rfl, hReadyHead.1⟩
-      obtain ⟨q1, hRead1, hPre1, hInv1, hF1⟩ :=
+      obtain ⟨q1, hRead1, hPre1, -, hF1⟩ :=
         readOperands_commute_virt hInv0 hMatTail hVirtOp hPre hReadMid
       have hLive1 : ∀ r, r ∈ q1.live ↔ r ∈ q.live := fun r => by
         rw [(readValue_initialized_subset hRead1).2.1]
-      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hInv1, hF1, hF1', hLive1⟩
+      exact ⟨q1, hRead1, ⟨qMid', preVals, hPre1, hVals, hRel1⟩, hF1, hF1', hLive1⟩
   | materializedLoad mode pSrc vTmp hFreshRho =>
     cases pHead with
     | nil => cases hPMHead
@@ -4816,13 +5039,13 @@ theorem readArgs_head_simulates {mem : Memory lang profile}
               (readOperands_frame hPreTail).trans (readValue_frame_effects_inst hRead1).1
             obtain ⟨hValEq, hRel1, hF1', _, _⟩ :=
               readValue_pending_simulates (pendL := []) (pendR := pTail)
-                (hFMid ▸ hCompat) hRel hr
+                (hFMid ▸ hCompat) hRel hWF' hr
             have hVEq : v = vHead := hValEq.trans hVHeadEq
             subst hVEq
             have hMatHead : IsMatRead mem q.frame ⟨e.1, mode.toMemoryRead ⟨pSrc, .materialized⟩⟩ :=
               hMatLoads _ (List.mem_append_left _ List.mem_cons_self)
-            obtain ⟨hInv1, hF1, hL1, _⟩ := hInv0.of_mat_read hMatHead hRead1
-            exact ⟨q1, by first | rfl | exact hRead1, ⟨qEnd, vsTail, hPreTail, hVsTailEq, hRel1⟩, hInv1, hF1, hF1',
+            obtain ⟨-, hF1, hL1, _⟩ := hInv0.of_mat_read hMatHead hRead1
+            exact ⟨q1, by first | rfl | exact hRead1, ⟨qEnd, vsTail, hPreTail, hVsTailEq, hRel1⟩, hF1, hF1',
               fun r => by rw [hL1]⟩
 
 /-- Full mixed-operand `readArgs` simulation: consumes ALL pending materialized loads and
@@ -4839,8 +5062,9 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
     {pending : Pending language.operands.Ty language.operands.Val}
     {q q' afterReads' : MemoryRegisters language profile}
     {values : List language.operands.Val}
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
-    (hInv0 : MemMicroInv mem q)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
@@ -4876,10 +5100,10 @@ theorem readArgs_mixed_simulates {mem : Memory lang profile}
         obtain ⟨vs, sEnd'⟩ := p2
         simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at hRead'
         obtain ⟨rfl, rfl⟩ := hRead'
-        obtain ⟨q1, hRead1, hR1, hInv1, hF1, hF1', hLive1⟩ :=
-          readArgs_head_simulates hCompat hInv0 hMatLoads hR hPMHead hHead hReady.1 hr
+        obtain ⟨q1, hRead1, hR1, hF1, hF1', hLive1⟩ :=
+          readArgs_head_simulates hVF hCompat hWF hWF' hMatLoads hR hPMHead hHead hReady.1 hr
         obtain ⟨sEnd, hReadRest, hRelEnd, hFEnd, hFEnd', hLiveEnd⟩ :=
-          ih (hF1 ▸ hCompat) hInv1
+          ih (hF1 ▸ hCompat) (hWF.readValue hVF hRead1) (hWF'.readValue hVF' hr)
             (fun op hop => hF1 ▸ hMatLoads op (List.mem_append_right _ hop))
             hR1 hPMTail (hReady.2 v q1 hRead1) ht
         exact ⟨sEnd, by simp [hRead1, hReadRest], hRelEnd,
@@ -4889,10 +5113,8 @@ theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
-    (hCompat : FrameCompat mem rv q.frame base)
     (hRel : StateRel mem rv base rho [] q q')
-    (addrs : List (Sigma (Place language.operands.Ty)))
-    (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized) :
+    (addrs : List (Sigma (Place language.operands.Ty))) :
     let mAddrs := addrs.map fun p => (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace _))
     StateRel mem rv base rho []
       (Memory.prepareAddresses q mAddrs) (Memory.prepareAddresses q' mAddrs) ∧
@@ -5003,14 +5225,6 @@ theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     exact hAux mAddrs q q' hRel.addressIdsEq hRel.nextAddressIdEq
   obtain ⟨hAddrEq, hNextEq, hFq, hFq', hLq, hLq', hIq, hIq', hVq, hVq', hZq, hZq',
     hMq, hMq', hBq, hBq', hOq, hOq', hMvq, hMvq', hEq, hEq', hExq, hExq', hCq, hCq'⟩ := hPair
-  have hNonVirtMem : ∀ op ∈ mAddrs, mem.classAt q.frame op.2.logical.root ≠ some .virtual := by
-    intro op hop hV
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hop
-    rw [hMatAddrs p hp] at hV; cases hV
-  have hNonVirtReg : ∀ op ∈ mAddrs, rv.metaView.classAt q'.frame op.2.logical.root ≠ some .virtual := by
-    intro op hop hV
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hop
-    rw [hRel.frameEq, hCompat.matClass p.2.root (hMatAddrs p hp)] at hV; cases hV
   refine ⟨{
     frameEq := by rw [hFq', hFq, hRel.frameEq]
     bytesEq := by rw [hBq', hBq, hRel.bytesEq]
@@ -5023,16 +5237,6 @@ theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     effectsEq := by rw [hEq', hEq, hRel.effectsEq]
     exhaustedEq := by rw [hExq', hExq, hRel.exhaustedEq]
     callersAddressedEq := by rw [hCq', hCq]; exact hRel.callersAddressedEq
-    matKeysMat := fun e he => by rw [hFq]; exact hRel.matKeysMat e (hMq ▸ he)
-    initNodupMem := hIq ▸ hRel.initNodupMem
-    initNodupReg := hIq' ▸ hRel.initNodupReg
-    ownBounded := hOq ▸ hRel.ownBounded
-    noVirtAddrMem := NoVirtualAddressIds.prepareAddresses hRel.noVirtAddrMem hNonVirtMem
-    noVirtAddrReg := NoVirtualAddressIds.prepareAddresses hRel.noVirtAddrReg hNonVirtReg
-    noVirtMovedMem := by rw [hFq, hMvq]; exact hRel.noVirtMovedMem
-    noVirtMovedReg := by rw [hFq', hMvq']; exact hRel.noVirtMovedReg
-    noVirtZeroMem := by rw [hFq, hZq]; exact hRel.noVirtZeroMem
-    noVirtZeroReg := by rw [hFq', hZq']; exact hRel.noVirtZeroReg
     matLiveAgree := by rw [hFq, hLq, hLq']; exact hRel.matLiveAgree
     matInitAgree := by rw [hFq, hIq, hIq']; exact hRel.matInitAgree
     regLiveValid := by rw [hFq, hFq', hLq, hLq']; exact hRel.regLiveValid
@@ -5152,8 +5356,7 @@ theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
     {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hRel : StateRel mem rv base rho [] q q')
-    (changed : OperationStore language.operands.Val)
-    (hOwnChanged : Own.OwnIdsBounded changed.ownership) :
+    (changed : OperationStore language.operands.Val) :
     StateRel mem rv base rho []
       (Memory.applyOperation q false changed) (Memory.applyOperation q' false changed) := by
   have hZeroUpd : (Memory.applyOperation q' false changed).zeroValues =
@@ -5214,24 +5417,6 @@ theorem applyOperation_preserves_stateRel {mem : Memory lang profile}
     effectsEq := hRel.effectsEq
     exhaustedEq := hRel.exhaustedEq
     callersAddressedEq := hCallersUpd
-    matKeysMat := hRel.matKeysMat
-    initNodupMem := hRel.initNodupMem
-    initNodupReg := hRel.initNodupReg
-    ownBounded := hOwnChanged
-    noVirtAddrMem := hRel.noVirtAddrMem
-    noVirtAddrReg := hRel.noVirtAddrReg
-    noVirtMovedMem := hRel.noVirtMovedMem
-    noVirtMovedReg := hRel.noVirtMovedReg
-    noVirtZeroMem := fun root val hMem => by
-      obtain ⟨⟨r0, v0⟩, hIn, hEq⟩ := List.mem_map.mp hMem
-      have hR : r0 = root := (Prod.mk.inj hEq).1
-      subst hR
-      exact hRel.noVirtZeroMem r0 v0 hIn
-    noVirtZeroReg := fun root val hMem => by
-      obtain ⟨⟨r0, v0⟩, hIn, hEq⟩ := List.mem_map.mp hMem
-      have hR : r0 = root := (Prod.mk.inj hEq).1
-      subst hR
-      exact hRel.noVirtZeroReg r0 v0 hIn
     matLiveAgree := hRel.matLiveAgree
     matInitAgree := hRel.matInitAgree
     regLiveValid := hRel.regLiveValid
@@ -5264,8 +5449,9 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
     {checks : List OperationCheck}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
-    (hInv0 : MemMicroInv mem q)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hMatLoads : ∀ op ∈ extractLoadPreOps loads, IsMatRead mem q.frame op)
     (hR : R mem rv base rho0 (extractLoadPreOps loads) pending q q')
     (hPendMatch : PendingMatchesLoads loads pending)
@@ -5295,12 +5481,15 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
     hRead', hNoTrap, hResolve', hOp', hAddrKeys', hParam, rfl⟩ := hStep
   simp only [Bool.false_or, ↓reduceIte] at hParam
   obtain ⟨afterReads, hReadMem, hRelReads, hFReads, hFReads', hLiveReads⟩ :=
-    readArgs_mixed_simulates hCompat hInv0 hMatLoads hR hPendMatch hArgsRen hArgsReady hRead'
+    readArgs_mixed_simulates hVF hVF' hCompat hWF hWF' hMatLoads hR hPendMatch hArgsRen hArgsReady hRead'
   have hCompatReads : FrameCompat mem rv afterReads.frame base := hFReads ▸ hCompat
   have hMatReads : ∀ p ∈ addrs, mem.classAt afterReads.frame p.2.root = some .materialized :=
     fun p hp => hFReads ▸ hMatAddrs p hp
   obtain ⟨hRelPrep, hFPrep, hFPrep', hLivePrep, hInitPrep⟩ :=
-    prepareAddresses_preserves_stateRel hCompatReads hRelReads addrs hMatReads
+    prepareAddresses_preserves_stateRel hRelReads addrs
+  have hWFPrep := (hWF.readArgs hVF hReadMem).prepareAddresses_mat hMatReads
+  have hWFPrep' := (hWF'.readArgs hVF' hRead').prepareAddresses_mat (addrs := addrs) fun p hp => by
+    rw [hRelReads.frameEq]; exact hCompatReads.matClass _ (hMatReads p hp)
   have hCompatPrep : FrameCompat mem rv (Memory.prepareAddresses afterReads
       (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)).frame base :=
     hFPrep ▸ hCompatReads
@@ -5314,8 +5503,8 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
   rw [hCompat.declsEq, hStoreEq] at hOp'
   rw [hStoreEq] at hAddrKeys'
   have hOwnChanged : Own.OwnIdsBounded changed.ownership :=
-    hPresOwn _ _ _ _ _ _ _ _ _ _ _ hOp' hRelPrep.ownBounded
-  have hRelApply := applyOperation_preserves_stateRel hRelPrep changed hOwnChanged
+    hPresOwn _ _ _ _ _ _ _ _ _ _ _ hOp' hWFPrep.ownBounded
+  have hRelApply := applyOperation_preserves_stateRel hRelPrep changed
   have hFApply : (Memory.applyOperation (Memory.prepareAddresses afterReads
       (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed).frame = q.frame :=
     hFPrep.trans hFReads
@@ -5337,7 +5526,8 @@ theorem op_virtual_step_simulates {mem : Memory lang profile}
     rw [hInitPrep] at hInPrep
     exact hXWritePerm ((readArgs_initialized_subset hReadMem).1 x hInPrep)
   obtain ⟨stored, hWrites, hRelStored, _, _⟩ :=
-    write_virtual_simulates hCompatApply hRelApply
+    write_virtual_simulates hCompatApply hRelApply (hWFPrep.applyOperation hOwnChanged)
+      (hWFPrep'.applyOperation hOwnChanged)
       (hFApply ▸ hXCls) (hFApply ▸ hXTy) ((hLivePrep x).mpr ((hLiveReads x).mpr hXLive))
       hXWritePermApply (hFApply' ▸ hRegVirt) hNonInt hParam
   refine ⟨{ stored.advance with effects := stored.effects ++ effects }, ?_,
@@ -5365,8 +5555,10 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
     {checks : List OperationCheck}
     {addrs : List (Sigma (Place language.operands.Ty))}
     (hPresOwn : PreservesOwnIdsBounded language)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem rv q.frame base)
     (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hArgsReady : MixedArgsReady mem q mArgs)
@@ -5391,11 +5583,11 @@ theorem op_with_loads_simulates {mem : Memory lang profile}
         (updateRho rho1 x (some ⟨ty, .value v⟩))
         [] [] q₁ q'' ∧
       q₁.effects = q''.effects := by
-  have hInv0 : MemMicroInv mem q := (R.to_checkpoint hR0).memMicroInv
   obtain ⟨pendNew, hRLoaded, hPM, _, hFLoaded⟩ :=
-    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hCompat hR0 hLoadsWF hLoadsExec
+    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
+      hLoadsWF hLoadsExec
   simp only [List.nil_append] at hRLoaded
-  exact op_virtual_step_simulates hPresOwn hCompat hInv0
+  exact op_virtual_step_simulates hPresOwn hVF hVF' hCompat hWF (hLoadsExec.stateWF hVF' hWF')
     (loadsWellFormed_isMatRead hLoadsWF) hRLoaded hPM hArgsRen hArgsReady hMatAddrs
     hXCls hXTy hXLive hXWritePerm (hFLoaded.symm ▸ hRegVirt) hNonInt hOpStep
 
@@ -5548,6 +5740,15 @@ theorem r2MixCompat : FrameCompat (language := r2Language) r2MixMem r2MixRV witn
     match n with
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
     | n + 10 => dsimp [r2Base]; omega
+  regVirtTyped := fun p hp => by
+    unfold Memory.classAt r2MixRV at hp
+    unfold Memory.rootType r2MixRV
+    simp only [AList.lookup] at hp ⊢
+    cases p with | mk n =>
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
+    | 10 | 11 | 12 | 13 => exact ⟨_, rfl⟩
+    | n + 14 => cases hp
 
 /-- **Concrete Positive Witness #1 (Items 1 & 2b)**:
 Non-vacuously executes `op_with_loads_simulates` on an **immutable linear virtual destination**
@@ -5667,18 +5868,6 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
       effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-      matKeysMat := (fun _ he => by cases he),
-      initNodupMem := by decide, initNodupReg := by decide,
-      ownBounded := Own.OwnIdsBounded.empty,
-      noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-      noVirtMovedMem := (fun _ _ _ h => nomatch h),
-      noVirtMovedReg := (fun _ _ _ h => nomatch h),
-      noVirtZeroMem := fun root val hm => by
-        simp only [q0, List.mem_cons, List.not_mem_nil, or_false] at hm
-        rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR; decide)
-      noVirtZeroReg := fun root val hm => by
-        simp only [q0', List.mem_cons, List.not_mem_nil, or_false] at hm
-        rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR; decide)
       matLiveAgree := fun p hp => by
         cases p with | mk n => match n with | 0 | 1 => cases hp | 2 | 3 => decide | n + 4 => cases hp
       matInitAgree := fun p hp => by
@@ -5814,9 +6003,24 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
     by_cases h1 : z = ⟨1⟩
     · subst h1; simp only [rho0, ↓reduceIte] at hz; obtain rfl := Option.some.inj hz.symm; decide
     · simp [rho0, h1] at hz
+  have hZeroNV : ∀ (mem' : Memory witnessLowering witnessProfile) (q : MemoryRegisters r2Language witnessProfile),
+      mem'.classAt witnessFn ⟨2⟩ = some .materialized → mem'.classAt witnessFn ⟨3⟩ = some .materialized →
+      q.frame = witnessFn →
+      q.zeroValues = [(⟨2⟩, .scalar (.int .u8 20)), (⟨3⟩, .other witnessLinDecl)] →
+      ∀ root val, (root, val) ∈ q.zeroValues → mem'.classAt q.frame root ≠ some .virtual := by
+    intro mem' q h2 h3 hF hZ root val hm
+    rw [hZ] at hm
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    rw [hF]
+    rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR) <;> simp [h2, h3]
+  have hWF0 : Memory.StateWF (language := r2Language) r2MixMem q0 := Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+    (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
+  have hWF0' : Memory.StateWF (language := r2Language) r2MixRV.metaView q0' := Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+    (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   obtain ⟨q1, hMemStep, hR1, _⟩ :=
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
-      (addrs := []) r2Language_preservesOwnIdsBounded r2MixCompat hR0 hLoadsWF hArgsRen hArgsReady
+      (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      r2MixCompat hR0 hWF0 hWF0' hLoadsWF hArgsRen hArgsReady
       (fun _ h => nomatch h) rfl rfl (by decide) (fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
   exact ⟨rfl, rfl, by decide, qLoaded', q'', q1, hExecLoads, hOpStep, hMemStep, hR1,
     hR0, hLoadsWF, hArgsRen, hArgsReady, hNonInt⟩
@@ -5865,14 +6069,6 @@ theorem concrete_zero_linear_move_step :
       frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
       addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
       effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-      matKeysMat := (fun _ he => by cases he),
-      initNodupMem := by decide, initNodupReg := by decide,
-      ownBounded := Own.OwnIdsBounded.empty,
-      noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-      noVirtMovedMem := (fun _ _ _ h => nomatch h),
-      noVirtMovedReg := (fun _ _ _ h => nomatch h),
-      noVirtZeroMem := (fun _ _ h => nomatch h),
-      noVirtZeroReg := (fun _ _ h => nomatch h),
       matLiveAgree := fun p hp => by
         cases p with | mk n => match n with | 0 | 3 => cases hp | 1 | 2 => cases hp | n + 4 => cases hp
       matInitAgree := fun p hp => by
@@ -5901,6 +6097,10 @@ theorem concrete_zero_linear_move_step :
   obtain ⟨q1, hStep, hR1, _⟩ :=
     bind_virtual_zero_simulates (language := r2Language) (lang := witnessLowering)
       (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨0⟩) (loads := []) (pending := [])
+      (mem := mem) (q := q0) (q' := q0')
+      (fun _ _ _ _ _ _ => rfl)
+      (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide) (fun _ h => nomatch h)
+        (fun _ _ h => nomatch h) rfl rfl rfl .empty)
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩
       rfl rfl (by decide) (fun h => absurd h (by decide))
@@ -6008,6 +6208,15 @@ private theorem linLoopCompat : FrameCompat (language := r2Language) linLoopMem 
     match n with
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
     | n + 10 => dsimp [r2Base]; omega
+  regVirtTyped := fun p hp => by
+    unfold Memory.classAt linLoopRV at hp
+    unfold Memory.rootType linLoopRV
+    simp only [AList.lookup] at hp ⊢
+    cases p with | mk n =>
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
+    | 10 | 11 | 12 | 13 => exact ⟨_, rfl⟩
+    | n + 14 => cases hp
 
 /-- **Item 8 Witness A (`Memory` side of the back-edge)**:
 In `linLoopMem`, starting at `B_store` (`⟨2⟩`) with `first = 1`, `y = Token`, `x` uninitialized,

@@ -806,14 +806,6 @@ theorem car_R_b0end : R (language := carLanguage) carMem carRV 10 rhoE [] [] c6 
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => absurd hp (carMem_not_mat p)
     matInitAgree := fun p hp => absurd hp (carMem_not_mat p)
     regLiveValid := fun p hp => by
@@ -861,14 +853,6 @@ theorem car_R_entry : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c7
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => absurd hp (carMem_not_mat p)
     matInitAgree := fun p hp => absurd hp (carMem_not_mat p)
     regLiveValid := fun p hp => by
@@ -925,14 +909,6 @@ theorem car_R_back_src : R (language := carLanguage) carMem carRV 10 rho11 [] []
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
     effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
-    matKeysMat := (fun _ he => by cases he),
-    initNodupMem := by decide, initNodupReg := by decide,
-    ownBounded := Own.OwnIdsBounded.empty,
-    noVirtAddrMem := fun _ _ => rfl, noVirtAddrReg := fun _ _ => rfl,
-    noVirtMovedMem := (fun _ _ _ h => nomatch h),
-    noVirtMovedReg := (fun _ _ _ h => nomatch h),
-    noVirtZeroMem := fun _ _ hm => nomatch hm
-    noVirtZeroReg := fun _ _ hm => nomatch hm
     matLiveAgree := fun p hp => absurd hp (carMem_not_mat p)
     matInitAgree := fun p hp => absurd hp (carMem_not_mat p)
     regLiveValid := fun p hp => by
@@ -1002,6 +978,15 @@ The back edge meets the `RenamingOf` edge clause (`car_back_clause`), so `R` aft
 `B1`'s entry `rho` follows from `EdgeRenaming.simulates`. The run's states are the concrete
 ones, because transfers into virtual parameters have one successor. -/
 
+/-- The loop's states have no addresses, moves, callers, zero values or ownership: they are well
+formed when their lists are. -/
+theorem cq_wf (memory : Memory witnessLowering witnessProfile) {blk instr : Nat} {vv : List (Nat × V)}
+    {live init : List Nat} (hLN : (live.map PlaceId.mk).Nodup) (hIN : (init.map PlaceId.mk).Nodup)
+    (hIL : ∀ p ∈ init.map PlaceId.mk, p ∈ live.map PlaceId.mk) :
+    Memory.StateWF (language := carLanguage) memory (cq blk instr vv live init) :=
+  Memory.StateWF.of_unaddressed (language := carLanguage) hLN hIN hIL
+    (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+
 theorem carCompat : FrameCompat (language := carLanguage) carMem carRV witnessFn 10 where
   declsEq := rfl
   memMatRootsBelowBase := fun p _ hp => absurd hp (carMem_not_mat p)
@@ -1028,6 +1013,15 @@ theorem carCompat : FrameCompat (language := carLanguage) carMem carRV witnessFn
         hne 17 (by omega), hne 18 (by omega), hne 19 (by omega), hne 20 (by omega),
         hne 21 (by omega), hne 22 (by omega), hne 23 (by omega), hne 24 (by omega),
         hne 25 (by omega)] at hTy
+  regVirtTyped := fun p hp => by
+    unfold Memory.classAt carRV at hp
+    unfold Memory.rootType carRV
+    simp only [regTys, List.map, AList.lookup] at hp ⊢
+    cases p with | mk n =>
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
+    | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 => exact ⟨_, rfl⟩
+    | n + 26 => cases hp
   regClassAboveBase := fun p hp => by
     unfold Memory.classAt carRV at hp
     simp only [AList.lookup] at hp
@@ -1209,7 +1203,8 @@ as the entry edge (`car_R_entry`). The carried root `x` is bound by the certific
 hypothesis. -/
 theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n1 := by
   obtain ⟨ks, hks, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
-    car_back_clause.simulates_parts (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
+    car_back_clause.simulates_parts (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
         have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
@@ -1252,7 +1247,8 @@ jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a sta
 `c12` under `B1`'s entry `rho`. -/
 theorem car_back_steps :
     ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n'' :=
-  have h := car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
+  have h := car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
         have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
@@ -1329,7 +1325,8 @@ theorem car_branch_steps :
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
   obtain ⟨n'', ⟨hS, -⟩, hR⟩ := branch_simulates_at (flag := true) (sTest := .value ⟨0⟩) (src := ⟨1⟩)
-    (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨0⟩) rfl) car_branch_yes_clause rfl rfl rfl carCompat car_R_entry
+    (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨0⟩) rfl) car_branch_yes_clause rfl rfl rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) carCompat car_R_entry
+    (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
     ⟨rfl, rfl, by decide, by decide, rfl⟩ (v := T) (by with_unfolding_all rfl) rfl trivial [] rfl rfl rfl
     trivial hT hDB hCert (srcM := memBlk1) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
     (bodyB := []) (blkB := blkAt 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
