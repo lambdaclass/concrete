@@ -57,11 +57,14 @@ def decodeOptDest (base : Nat) (d : Option (Sigma (SSADest language.operands.Ty)
   d.map fun d => ⟨d.1, decodeDest base d.2⟩
 
 /-- **The call site of a saved frame is consistent with the witness**: the instruction at
-`(s.blk, s.idx)` of `fn` is a call to `s.mDst`, and its destination renamed from `s.rho1` to
-`s.rho2` as recorded (`OptDestRenames`), the clause the return replays. The operand clause
-(`OperandsRename` into `s.rho1`) is not recorded: nothing after the call reads it, and an
-existential `rho` before the call would not be anchored to the witness. The `rho1` the frame is
-related under is the one `call_progress` produced from the point relation at the site. -/
+`(s.blk, s.idx)` of `fn` is a call with destination `s.mDst`, and that destination renames from
+`s.rho1` to `s.rho2` as recorded (`OptDestRenames`), the clause the return replays.
+
+The operand clause (`OperandsRename` into `s.rho1`) is deliberately not recorded. The return reads
+no operand of the call, and the record is anchored to the witness without it: `CallerRel.point`
+pins `s.rho2` (the point relation at the resume point `(s.blk, s.idx + 1)` fixes the `rho` there
+from the witness), and `s.rho1` is tied to `s.rho2` by the destination clause. The `rho1` the saved
+frame is related under (`CallerRel.frame`) is the one `call_progress` produced at the site. -/
 def SiteRenames (mem : Memory lang profile) (fn : FnId) (s : SavedFrame lang) : Prop :=
   ∃ (mBlk : MemoryBlock lang) (orig : Origin) (callee : FnId)
     (mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))) (checks : List OperationCheck),
