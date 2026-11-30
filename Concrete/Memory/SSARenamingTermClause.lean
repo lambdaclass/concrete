@@ -105,7 +105,7 @@ taken arm's `EdgeRenaming` into the split block `S`), the `RegView` branches on 
 into `S` and runs the arm's split run: all `SpikeRegView.Step`s, ending in `R` under the arm
 target's entry `rho`. The carried roots of the arm are bound by the certificate after the test
 and argument reads (`CertBound.carried_branch`). -/
-theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+theorem branch_simulates_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
     {src T S C Sy Sn : BlockId} {tys : List language.operands.Ty}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
@@ -144,7 +144,8 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
     (hBodyB : rv.bodyAt q'.frame q'.block = some bodyB) (hBlkB : rv.metaView.blockAt q' = some blkB)
     (hEndB : blkB.ending = .branch (BIR.registerRead (lang := lang) base sTest) ⟨Sy, []⟩ ⟨Sn, []⟩)
     (hPCB : q'.instruction = bodyB.length) :
-    ∃ n'', rv.Steps q' n'' ∧ R mem rv base entry [] [] n n'' := by
+    ∃ n'', (rv.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+      R mem rv base entry [] [] n n'' := by
   have hRel := StateRel.of_R_nil hR0
   obtain ⟨afterRead', hRV, hRelT⟩ :=
     readValue_virtual_forward (hFrame ▸ hCompat) hRel hTestRen hTestReady hTest
@@ -152,7 +153,7 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
   have hCtxR := (readValue_evStep (mem := rv.metaView) hRV).1
   have hFA : afterRead.frame = fn := hCtxM.1.trans hFrame
   have hExA : afterRead.resourceExhausted = false := hCtxM.2.2.2.1.trans hEx
-  obtain ⟨qS', n'', h1, hES, hSt, hR⟩ := h.simulates_split hFA hCompat (R.of_stateRel hRelT) hArgsReady
+  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hFA hCompat (R.of_stateRel hRelT) hArgsReady
     slots hShape hRead hVals hOK hT
     (fun x t hI hC => by
       have hRd : mem.readOperands (if flag then yes else no).arguments afterRead = some (vals, qMid) := by
@@ -161,7 +162,7 @@ theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang pro
         (by rw [hArm]; rw [← hCtxM.1]; exact hI) (hCtxM.1 ▸ hC))
     hExA
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  refine ⟨n'', .step (rv.step_ctrl hBodyB hBlkB hPCB hEx' hES ?_) hSt, hR⟩
+  refine ⟨n'', ⟨.step (rv.step_ctrl hBodyB hBlkB hPCB hEx' hES ?_) hSt, hPt⟩, hR⟩
   rw [hEndB]
   exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact h1⟩
 

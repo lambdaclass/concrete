@@ -552,7 +552,8 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {rv : SpikeRegV
       mem.classAt q.frame x = some .virtual → VBound mem qMid.toMemoryFrame x t)
     (hEx : q.resourceExhausted = false) :
     ∃ qS' n'', rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧ qS'.resourceExhausted = false ∧
-      rv.Steps qS' n'' ∧ R mem rv base entry [] [] n n'' := by
+      (rv.Steps qS' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+      R mem rv base entry [] [] n n'' := by
   obtain ⟨ks, hKShape, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
     h.simulates_parts hFrame hCompat hR0 hArgsReady slots hShape hRead hVals hOK hT hBound
   refine ⟨qS', n'', h1, ?_, ?_, hR⟩
@@ -628,7 +629,8 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {rv : SpikeRegV
         rwa [jumpReads_shape, List.map_append, EdgeSlot.jumps_shape, hShape, List.map_map,
           show (JumpSlot.shape ∘ CarriedSlot.header) = CarriedSlot.header ∘ CarriedSlot.shape from rfl,
           ← List.map_map, hKShape] at hJ)
-  exact stL.trans (.step st2 (.step st3 (.single st4)))
+  obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx h6
+  exact ⟨stL.trans (.step st2 (.step st3 (.single st4))), hFn.trans (hFt.trans hCf), hBn, hIn⟩
 
 /-- **The edge clause gives the split run as program steps, and `R` under the target's entry
 `rho`.**
@@ -668,8 +670,9 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     {bodyB : List (MemoryViewOp lang)} {blkB : MemoryBlock lang}
     (hBodyB : rv.bodyAt q'.frame q'.block = some bodyB) (hBlkB : rv.metaView.blockAt q' = some blkB)
     (hEndB : blkB.ending = .jump ⟨S, []⟩) (hPCB : q'.instruction = bodyB.length) :
-    ∃ n'', rv.Steps q' n'' ∧ R mem rv base entry [] [] n n'' := by
-  obtain ⟨qS', n'', h1, hES, hSt, hR⟩ := h.simulates_split hFrame hCompat hR0 hArgsReady slots hShape hRead
+    ∃ n'', (rv.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+      R mem rv base entry [] [] n n'' := by
+  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hFrame hCompat hR0 hArgsReady slots hShape hRead
     hVals hOK hT (fun x t hI hC => CertBound.carried hDB hCert hSrc hEnd hPC hRead hI hC) hEx
   have hRel : StateRel mem rv base rhoEnd [] q q' := by
     obtain ⟨qm, pv, hrd, _, hRel⟩ := hR0
@@ -677,7 +680,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     obtain ⟨-, rfl⟩ := hrd
     exact hRel
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  exact ⟨n'', .step (rv.step_ctrl hBodyB hBlkB hPCB hEx' hES (by rw [hEndB]; exact h1)) hSt, hR⟩
+  exact ⟨n'', ⟨.step (rv.step_ctrl hBodyB hBlkB hPCB hEx' hES (by rw [hEndB]; exact h1)) hSt, hPt⟩, hR⟩
 
 /-! ## `RenamingOf` with the edge clause -/
 
@@ -699,7 +702,7 @@ def EdgeClause (mem : Memory lang profile) (rv : SpikeRegView lang profile) (bas
     EdgeRenaming mem rv base fn siteOf (w.entryRho T) T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM
 
-/-- **The terminator clause.** The source block `src` is lowered to `srcBlk`, whose terminator is:
+/-- **The terminator clause.** The lowered block `blkB` of the source block `src` ends in:
 - for a jump to `T`: a jump to the split block `S` with no arguments, and the edge meets
   `EdgeClause` from the body's end `rho`;
 - for a branch: a branch on the renamed test (`ReadRenames` with no loads, so the test is a
@@ -711,13 +714,10 @@ def EdgeClause (mem : Memory lang profile) (rv : SpikeRegView lang profile) (bas
   register;
 - for a trap: the same trap;
 - `invalid` has no lowering. -/
-def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat) (fn : FnId)
+def TermRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat) (fn : FnId)
     (w : RenamingWitness language.operands.Ty lang.literal) (src : BlockId)
-    (rhoEnd : Rho language.operands.Ty lang.literal) (ending : MemoryTerm lang) : Prop :=
-  ∃ (srcBlk : BlockId) (blkB : MemoryBlock lang),
-    w.blockMap src = some srcBlk ∧
-    (∀ s : MemoryRegisters language profile, s.frame = fn →
-      rv.metaView.blockAt { s with block := srcBlk } = some blkB) ∧
+    (rhoEnd : Rho language.operands.Ty lang.literal) (blkB : MemoryBlock lang) (ending : MemoryTerm lang) :
+    Prop :=
     match ending with
     | .jump ⟨T, mReads⟩ =>
       ∃ S, blkB.ending = .jump ⟨S, []⟩ ∧ EdgeClause mem rv base fn w (fun i => .jumpArg fn src T i) rhoEnd T mReads S
@@ -735,6 +735,17 @@ def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (ba
         blkB.ending = .ret (some ⟨ty, BIR.registerRead (lang := lang) base sOp⟩)
     | .trap kind origin => blkB.ending = .trap kind origin
     | .invalid => False
+
+/-- **The terminator clause of a source block**: `src` maps to a lowered block `srcBlk`, whose
+metadata block `blkB` (in every frame of `fn`) meets `TermRenames` for `src`'s terminator. -/
+def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat) (fn : FnId)
+    (w : RenamingWitness language.operands.Ty lang.literal) (src : BlockId)
+    (rhoEnd : Rho language.operands.Ty lang.literal) (ending : MemoryTerm lang) : Prop :=
+  ∃ (srcBlk : BlockId) (blkB : MemoryBlock lang),
+    w.blockMap src = some srcBlk ∧
+    (∀ s : MemoryRegisters language profile, s.frame = fn →
+      rv.metaView.blockAt { s with block := srcBlk } = some blkB) ∧
+    TermRenames mem rv base fn w src rhoEnd blkB ending
 
 /-- **The function-level `RenamingOf` relation.** Each source block maps to a lowered block
 whose body satisfies `InstsRename` from the witness's entry `rho`. Its terminator satisfies

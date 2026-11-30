@@ -1,0 +1,399 @@
+import Concrete.Memory.SSARenamingTermClause
+
+/-!
+# The point relation and the program renaming (IR1 spike, unsealed)
+
+Until now `R` related the two states' frame-local data only. The program points were tracked
+outside it, so `EdgeRenaming.simulates` and `branch_simulates_at` took the lowered block, its
+body and the lowered PC as hypotheses (`hBodyB`, `hBlkB`, `hPCB`), and `R` at the source block's
+end under that block's end `rho`. This file puts the program point inside the relation:
+
+- `ProgramRenaming`: the whole-program record. It holds the register base of every function
+  (`baseOf`), the lowered blocks and the renaming witness of every function, `ProgCompat`,
+  every function's `RenamingOf`, and the equality of the function inventories.
+- `PointRel`: the point relation of one frame. The `Memory` point `(blk, i)` maps to the
+  lowered block `blockMap blk` at the offset of instruction `i` in the lowered body. The
+  offset is carried by the *residual* renaming derivation: the source instructions from `i`
+  on rename from the current `rho` to some `rhoEnd` with lowered ops `opsSuf`, the lowered body
+  is `opsPre ++ opsSuf`, and the lowered PC is `opsPre.length` plus the number of synthetic
+  loads already run. `rhoEnd` meets the block's terminator clause.
+- `ActiveRel`: `R` plus the point relation of the active frame.
+
+The point relation holds only at images of `Memory` points. Inside a split edge the register
+view is at the split blocks `S` and `C`, which no `Memory` point maps to. Those states are covered
+by the macro-step: one `Memory` transfer is matched by the whole split run
+(`EdgeRenaming.simulates`), and the exhaustion variant gives the atomic outcome inside it.
+
+Consequences:
+- `PointRel.at_end`: at the end of a source block the residual derivation is empty, so `rho` is
+  the block's end `rho`, the lowered PC is the lowered body's length, and the terminator clause
+  holds. These were `hBodyB`, `hBlkB`, `hPCB` and the end-`rho` hypothesis.
+- `PointRel.entry`: at the entry of a block that the witness maps to itself, the point relation
+  holds under the block's entry `rho`, from `RenamingOf.blocksRename`.
+- `jump_simulates`, `branch_simulates`: the program-level edge theorems, from `ActiveRel` at
+  the source block's end to `ActiveRel` at the target's entry.
+-/
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+section Point
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-! ## Blocks by function and id -/
+
+/-- The block `b` of function `fn`, as `Memory.blockAt` finds it. -/
+def blockOf (mem : Memory lang profile) (fn : FnId) (b : BlockId) : Option (MemoryBlock lang) :=
+  (mem.graphAt fn).bind fun g => g.blocks.find? (·.id == b)
+
+theorem blockAt_eq_blockOf (mem : Memory lang profile) (s : MemoryRegisters language profile) :
+    mem.blockAt s = blockOf mem s.frame s.block := rfl
+
+theorem blockOf_mem {mem : Memory lang profile} {fn : FnId} {b : BlockId} {blk : MemoryBlock lang}
+    (h : blockOf mem fn b = some blk) :
+    ∃ g, mem.graphAt fn = some g ∧ blk ∈ g.blocks.toList ∧ blk.id = b := by
+  unfold blockOf at h
+  cases hg : mem.graphAt fn with
+  | none => rw [hg] at h; cases h
+  | some g =>
+    rw [hg] at h
+    have hF : g.blocks.find? (·.id == b) = some blk := h
+    refine ⟨g, rfl, ?_, ?_⟩
+    · exact Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hF)
+    · simpa using Array.find?_some hF
+
+/-! ## The program renaming -/
+
+/-- The lowered blocks of a function: each block id holds its lowered ops and boundary origins. -/
+abbrev LoweredBlocks {Ty : Type} (lang : LoweringLanguage Ty) :=
+  AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin)
+
+/-- **Every function's frame is compatible** at its own register base. -/
+def ProgCompat (mem : Memory lang profile) (rv : SpikeRegView lang profile) (baseOf : FnId → Nat) : Prop :=
+  ∀ fn, (mem.graphAt fn).isSome → FrameCompat mem rv fn (baseOf fn)
+
+/-- **The whole-program renaming**: the static data that relates a `Memory` program to its register
+view across every function. It is ghost data: no executable checker or lowering reads it. -/
+structure ProgramRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profile) where
+  /-- The register base of each function (`BIR.registerView`'s per-function base). -/
+  baseOf : FnId → Nat
+  /-- The lowered blocks of each function. -/
+  blocksOf : FnId → LoweredBlocks lang
+  /-- The renaming witness of each function. -/
+  witnessOf : FnId → RenamingWitness language.operands.Ty lang.literal
+  compat : ProgCompat mem rv baseOf
+  renamingOf : ∀ fn g, mem.graphAt fn = some g →
+    RenamingOf mem rv (baseOf fn) fn g (blocksOf fn) (witnessOf fn)
+  /-- The two programs define the same functions. -/
+  inventory : ∀ fn, (mem.graphAt fn).isSome = (rv.metaView.graphAt fn).isSome
+  entryEq : rv.metaView.entry = mem.entry
+
+/-! ## The point relation -/
+
+/-- **The point relation of one frame.** The `Memory` point `(f.block, f.instruction)` of
+`f.frame` maps to the register-view point `(f'.block, f'.instruction)`:
+- `f'.block` is the witness's image of `f.block`;
+- the source instructions from `f.instruction` on rename from `rho` to some `rhoEnd`
+  (`InstsRename`) with lowered ops `opsSuf`, and `rhoEnd` meets the block's terminator clause
+  (`JumpRenames`);
+- the lowered block is `opsPre ++ opsSuf`, and the lowered PC is `opsPre.length + k`, where `k`
+  counts the current instruction's synthetic loads that the register view has already run. -/
+def PointRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (P : ProgramRenaming mem rv)
+    (rho : Rho language.operands.Ty lang.literal) (k : Nat)
+    (f f' : MemoryFrame language.operands.Val) : Prop :=
+  f'.frame = f.frame ∧
+  ∃ (mBlk : MemoryBlock lang) (sBody opsPre opsSuf : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+    (sBnd bSuf : List Origin) (rhoEnd : Rho language.operands.Ty lang.literal),
+    blockOf mem f.frame f.block = some mBlk ∧
+    (P.witnessOf f.frame).blockMap f.block = some f'.block ∧
+    AList.lookup (P.blocksOf f.frame) f'.block = some (sBody, sBnd) ∧
+    sBody = opsPre ++ opsSuf ∧ f'.instruction = opsPre.length + k ∧
+    f.instruction ≤ mBlk.body.length ∧
+    InstsRename f.frame f.block f.instruction rho (mBlk.body.drop f.instruction) opsSuf bSuf rhoEnd ∧
+    JumpRenames mem rv (P.baseOf f.frame) f.frame (P.witnessOf f.frame) f.block rhoEnd mBlk.ending
+
+/-- **The relation of the active frame**: `R` (frame-local data, with the pending loads) and the
+point relation, where `k` is the number of loads already run. -/
+def ActiveRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (P : ProgramRenaming mem rv)
+    (rho : Rho language.operands.Ty lang.literal)
+    (preOps : List (Sigma (MemoryRead language.operands.Ty lang.literal)))
+    (pending : Pending language.operands.Ty language.operands.Val)
+    (q q' : MemoryRegisters language profile) : Prop :=
+  R mem rv (P.baseOf q.frame) rho preOps pending q q' ∧
+  PointRel mem rv P rho pending.length q.toMemoryFrame q'.toMemoryFrame
+
+/-! ## Consequences of the point relation -/
+
+/-- An empty instruction list renames only by `nil`. -/
+theorem InstsRename.nil_inv {fn : FnId} {blk : BlockId} {idx : Nat}
+    {rho rho' : Rho language.operands.Ty lang.literal}
+    {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {bnd : List Origin}
+    (h : InstsRename fn blk idx rho [] ops bnd rho') : ops = [] ∧ bnd = [] ∧ rho' = rho := by
+  cases h; exact ⟨rfl, rfl, rfl⟩
+
+/-- **At the end of a source block** (`hSrc`, `hPC`) the point relation gives what the edge
+theorems took as hypotheses: the lowered body `bodyB` at the register view's point, the lowered
+PC at its end, the lowered block `blkB` in every frame of the function, and the terminator clause
+of the source block's terminator under the current `rho`. -/
+theorem PointRel.at_end {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {P : ProgramRenaming mem rv} {rho : Rho language.operands.Ty lang.literal}
+    {f f' : MemoryFrame language.operands.Val}
+    (h : PointRel mem rv P rho 0 f f') {srcM : MemoryBlock lang}
+    (hSrc : blockOf mem f.frame f.block = some srcM) (hPC : f.instruction = srcM.body.length) :
+    ∃ (bodyB : List (MemoryViewOp lang)) (blkB : MemoryBlock lang),
+      rv.bodyAt f'.frame f'.block = some bodyB ∧ f'.instruction = bodyB.length ∧
+      (∀ s : MemoryRegisters language profile, s.frame = f.frame →
+        rv.metaView.blockAt { s with block := f'.block } = some blkB) ∧
+      TermRenames mem rv (P.baseOf f.frame) f.frame (P.witnessOf f.frame) f.block rho blkB srcM.ending := by
+  obtain ⟨hF, mBlk, sBody, opsPre, opsSuf, sBnd, bSuf, rhoEnd, hBlk, hMap, hLook, hBody, hI, -, hRen,
+    srcBlk, blkB, hMap', hBlkB, hTerm⟩ := h
+  cases hSrc.symm.trans hBlk
+  rw [hPC, List.drop_length] at hRen
+  obtain ⟨rfl, -, rfl⟩ := InstsRename.nil_inv hRen
+  cases (Option.some.inj (hMap.symm.trans hMap'))
+  obtain ⟨g, hg, -, -⟩ := blockOf_mem hSrc
+  have hBodies := (P.renamingOf f.frame g hg).bodiesEq _ sBody sBnd hLook
+  refine ⟨sBody.map (decodeRegOp (P.baseOf f.frame)), blkB, by rw [hF]; exact hBodies, ?_, hBlkB, hTerm⟩
+  rw [hI, List.length_map, hBody, List.append_nil, Nat.add_zero]
+
+/-- **At the entry of a block the witness maps to itself**, the point relation holds under the
+block's entry `rho`: `RenamingOf.blocksRename` gives the block's whole renaming derivation. -/
+theorem PointRel.entry {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {fn : FnId} {b : BlockId} {f f' : MemoryFrame language.operands.Val}
+    {mBlk : MemoryBlock lang} (hFr : f.frame = fn) (hFb : f.block = b)
+    (hF : f'.frame = fn) (hBlk : blockOf mem fn b = some mBlk)
+    (hMap : (P.witnessOf fn).blockMap b = some b)
+    (hB : f'.block = b) (hI : f.instruction = 0) (hI' : f'.instruction = 0) :
+    PointRel mem rv P ((P.witnessOf fn).entryRho b) 0 f f' := by
+  obtain ⟨g, hg, hMem, hId⟩ := blockOf_mem hBlk
+  obtain ⟨sBlkId, sBody, sBnd, rhoEnd, hMap', hLook, hRen, hTerm⟩ :=
+    (P.renamingOf fn g hg).blocksRename mBlk hMem
+  rw [hId] at hMap' hRen hTerm
+  cases (Option.some.inj (hMap.symm.trans hMap'))
+  subst hFr hFb
+  refine ⟨hF, mBlk, sBody, [], sBody, sBnd, sBnd, rhoEnd, hBlk, hB ▸ hMap, hB ▸ hLook, rfl,
+    by rw [hI']; rfl, by rw [hI]; exact Nat.zero_le _, ?_, hTerm⟩
+  rw [hI, List.drop_zero]; exact hRen
+
+/-- `drop` at a valid index starts with that element. -/
+theorem list_drop_of_getElem? {α : Type} {l : List α} {i : Nat} {a : α} (h : l[i]? = some a) :
+    l.drop i = a :: l.drop (i + 1) := by
+  obtain ⟨hlt, hEq⟩ := List.getElem?_eq_some_iff.mp h
+  rw [List.drop_eq_getElem_cons hlt, hEq]
+
+/-- **The point relation across one instruction.** At an instruction `op` of the source block,
+the point relation gives `op`'s renaming (ops `ops1`, `rho` after it `rho1`), the lowered body from
+the register view's PC on starts with the decoded `ops1`, and once `Memory` has advanced past `op`
+and the register view past `ops1` (in the same frame and blocks), the point relation holds again
+under `rho1`. -/
+theorem PointRel.next_inst {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {P : ProgramRenaming mem rv} {rho : Rho language.operands.Ty lang.literal}
+    {f f' : MemoryFrame language.operands.Val}
+    (h : PointRel mem rv P rho 0 f f') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem f.frame f.block = some mBlk) {op : LocatedOp (MemoryInst lang)}
+    (hOp : mBlk.body[f.instruction]? = some op) :
+    ∃ (ops1 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (b1 : List Origin)
+      (rho1 : Rho language.operands.Ty lang.literal) (body : List (MemoryViewOp lang)),
+      InstRenames f.frame f.block f.instruction rho op ops1 b1 rho1 ∧
+      rv.bodyAt f'.frame f'.block = some body ∧
+      (∃ rest, body.drop f'.instruction = ops1.map (decodeRegOp (P.baseOf f.frame)) ++ rest) ∧
+      ∀ g g' : MemoryFrame language.operands.Val, g.frame = f.frame → g.block = f.block →
+        g.instruction = f.instruction + 1 → g'.frame = f'.frame → g'.block = f'.block →
+        g'.instruction = f'.instruction + ops1.length →
+        PointRel mem rv P rho1 0 g g' := by
+  obtain ⟨hF, mBlk', sBody, opsPre, opsSuf, sBnd, bSuf, rhoEnd, hBlk', hMap, hLook, hBody, hI, hLe, hRen,
+    hTerm⟩ := h
+  cases hBlk.symm.trans hBlk'
+  rw [list_drop_of_getElem? hOp] at hRen
+  cases hRen with
+  | @cons _ _ rho1 _ _ _ ops1 ops2 b1 b2 hHead hTail =>
+    obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
+    have hBodies := (P.renamingOf f.frame g hg).bodiesEq _ sBody sBnd hLook
+    refine ⟨ops1, b1, rho1, sBody.map (decodeRegOp (P.baseOf f.frame)), hHead, by rw [hF]; exact hBodies,
+      ⟨ops2.map (decodeRegOp (P.baseOf f.frame)), ?_⟩, ?_⟩
+    · rw [hI, hBody, Nat.add_zero, List.map_append, List.map_append, ← List.length_map (f := decodeRegOp _),
+        List.drop_left]
+    · intro g0 g0' hgF hgB hgI hgF' hgB' hgI'
+      have hlt : f.instruction < mBlk.body.length := (List.getElem?_eq_some_iff.mp hOp).1
+      refine ⟨hgF'.trans (hF.trans hgF.symm), mBlk, sBody, opsPre ++ ops1, ops2, sBnd, b2, rhoEnd,
+        by rw [hgF, hgB]; exact hBlk, by rw [hgF, hgB, hgB']; exact hMap, by rw [hgF, hgB']; exact hLook,
+        by rw [hBody, List.append_assoc], by rw [hgI', hI, List.length_append]; omega, by rw [hgI]; omega,
+        by rw [hgF, hgB, hgI]; exact hTail, by rw [hgF, hgB]; exact hTerm⟩
+
+/-! ## The program-level edge theorems -/
+
+/-- The point relation at the target of an edge clause: the target keeps its id, and both sides
+are at its first instruction. -/
+theorem PointRel.of_edge {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {fn : FnId} {T : BlockId} {blkM : MemoryBlock lang}
+    (hBlockM : ∀ s : MemoryRegisters language profile, s.frame = fn → mem.blockAt { s with block := T } = some blkM)
+    (hMap : (P.witnessOf fn).blockMap T = some T)
+    {n n'' : MemoryRegisters language profile} (hFn : n.frame = fn) (hBn : n.block = T) (hIn : n.instruction = 0)
+    (hFn'' : n''.frame = fn) (hBn'' : n''.block = T) (hIn'' : n''.instruction = 0) :
+    PointRel mem rv P ((P.witnessOf fn).entryRho T) 0 n.toMemoryFrame n''.toMemoryFrame := by
+  have hBlk : blockOf mem fn T = some blkM := by
+    have := hBlockM n hFn
+    rwa [regs_with_block hBn, blockAt_eq_blockOf, hFn, hBn] at this
+  exact PointRel.entry P hFn hBn hFn'' hBlk hMap hBn'' hIn hIn''
+
+/-- **Jump simulation at the program level.** At the end of a source block whose terminator is a
+jump to `T`, `ActiveRel` gives the jump's edge clause (`EdgeRenaming` from the current `rho` into
+`T`'s entry `rho`). For every runtime filling of the clause's slots (the argument readiness, the
+argument reads and the slot values), the register view runs the whole split edge
+(`SpikeRegView.Steps`) into a state related to the `Memory` successor by `ActiveRel` under `T`'s
+entry `rho`. -/
+theorem jump_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' n : MemoryRegisters language profile}
+    (hA : ActiveRel mem rv P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
+    {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
+    (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
+    ∃ (S C : BlockId) (tys : List language.operands.Ty)
+      (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys)
+      (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+      (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
+      (rho1 : Rho language.operands.Ty lang.literal)
+      (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
+      (ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)) (blkS blkC blkT blkM : MemoryBlock lang),
+      mArgs.memoryReads = mReads ∧
+      EdgeRenaming mem rv (P.baseOf q.frame) q.frame (fun i => .jumpArg q.frame q.block T i)
+        ((P.witnessOf q.frame).entryRho T) T S C mArgs loads sArgs rho rho1 slots0 ps ks0 blkS blkC blkT blkM ∧
+      ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+        (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
+        slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem q mArgs →
+        mem.readOperands mArgs.memoryReads q = some (vals, qMid) →
+        (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem q slots →
+        ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+  obtain ⟨hR0, hPt⟩ := hA
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hSrc hPC
+  rw [hEnd] at hTerm
+  obtain ⟨S, hEndB, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hMap, hReads,
+    hEdge⟩ := hTerm
+  refine ⟨S, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge, ?_⟩
+  intro slots vals qMid hShape hReady hRead hVals hOK
+  have hRel := StateRel.of_R_nil hR0
+  have hF' : q'.frame = q.frame := hRel.frameEq
+  have hBlkB' : rv.metaView.blockAt q' = some blkB := by
+    have := hBlkB q' hF'
+    rwa [regs_with_block rfl] at this
+  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) :=
+    P.compat q.frame (by
+      obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
+      rw [hg]; rfl)
+  rw [← hReads] at hT hEnd
+  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates rfl hCompat hR0 hReady slots hShape hRead
+    hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB' hEndB hPCB
+  obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
+  refine ⟨n'', hSt, ?_, ?_⟩
+  · rw [hFn]; exact hR
+  · exact PointRel.of_edge P hEdge.blockM hMap hFn hBn hIn hFn'' hBn'' hIn'' 
+
+/-- The argument sites of a branch arm. -/
+def armSite (fn : FnId) (src : BlockId)
+    (yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) (flag : Bool) : Nat → CFGSite :=
+  if flag then fun i => .branchYesArg fn src yes.target i else fun i => .branchNoArg fn src no.target i
+
+/-- **Branch simulation at the program level.** At the end of a source block whose terminator is a
+branch, `ActiveRel` gives the renamed test and the taken arm's edge clause (`EdgeRenaming` from the
+`rho` after the test into the arm target's entry `rho`). For every runtime filling of the arm's
+slots, the register view branches on the renamed test and runs the arm's split edge into a state
+related to the `Memory` successor by `ActiveRel` under the arm target's entry `rho`. -/
+theorem branch_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {q q' afterRead n : MemoryRegisters language profile}
+    (hA : ActiveRel mem rv P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
+    (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    {v : language.operands.Val} {flag : Bool}
+    (hTestReady : VirtualReadReady mem q test) (hTest : mem.readValue q test = some (v, afterRead))
+    (hFlag : language.operands.test v = some flag)
+    (hT : mem.Transfer (if flag then yes else no) afterRead n false) :
+    ∃ (S C : BlockId) (tys : List language.operands.Ty)
+      (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys)
+      (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+      (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
+      (rhoT rho1 : Rho language.operands.Ty lang.literal)
+      (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
+      (ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)) (blkS blkC blkT blkM : MemoryBlock lang),
+      mArgs.memoryReads = (if flag then yes else no).arguments ∧
+      EdgeRenaming mem rv (P.baseOf q.frame) q.frame (armSite q.frame q.block yes no flag)
+        ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) (if flag then yes else no).target
+        S C mArgs loads sArgs rhoT rho1 slots0 ps ks0 blkS blkC blkT blkM ∧
+      ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+        (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
+        slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem afterRead mArgs →
+        mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid) →
+        (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem afterRead slots →
+        ∃ n'', rv.Steps q' n'' ∧
+          ActiveRel mem rv P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
+  obtain ⟨hR0, hPt⟩ := hA
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hSrc hPC
+  rw [hEnd] at hTerm
+  obtain ⟨Ty, rYes⟩ := yes
+  obtain ⟨Tn, rNo⟩ := no
+  obtain ⟨sTest, rhoT, Sy, Sn, hTestRen, hEndB, hYes, hNo⟩ := hTerm
+  have hRel := StateRel.of_R_nil hR0
+  have hF' : q'.frame = q.frame := hRel.frameEq
+  have hBlkB' : rv.metaView.blockAt q' = some blkB := by
+    have := hBlkB q' hF'
+    rwa [regs_with_block rfl] at this
+  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) :=
+    P.compat q.frame (by
+      obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
+      rw [hg]; rfl)
+  have hCtx := (readValue_evStep (mem := mem) hTest).1
+  -- one arm, given its clause
+  have arm : ∀ (T S : BlockId) (mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))),
+      EdgeClause mem rv (P.baseOf q.frame) q.frame (P.witnessOf q.frame)
+        (armSite q.frame q.block ⟨Ty, rYes⟩ ⟨Tn, rNo⟩ flag) rhoT T mReads S →
+      (if flag then (⟨Ty, rYes⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) else ⟨Tn, rNo⟩) =
+        ⟨T, mReads⟩ →
+      (if flag then (⟨Sy, []⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) else ⟨Sn, []⟩) =
+        ⟨S, []⟩ →
+      ∃ (S C : BlockId) (tys : List language.operands.Ty)
+        (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys)
+        (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+        (sArgs : Args (SSARead language.operands.Ty lang.literal) tys)
+        (rhoT rho1 : Rho language.operands.Ty lang.literal)
+        (slots0 : List (EdgeSlot language.operands.Ty Unit)) (ps : List Nat)
+        (ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)) (blkS blkC blkT blkM : MemoryBlock lang),
+        mArgs.memoryReads = mReads ∧
+        EdgeRenaming mem rv (P.baseOf q.frame) q.frame (armSite q.frame q.block ⟨Ty, rYes⟩ ⟨Tn, rNo⟩ flag)
+          ((P.witnessOf q.frame).entryRho T) T
+          S C mArgs loads sArgs rhoT rho1 slots0 ps ks0 blkS blkC blkT blkM ∧
+        ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+          (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
+          slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem afterRead mArgs →
+          mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid) →
+          (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem afterRead slots →
+          ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+    intro T S mReads hClause hArm hArmS
+    obtain ⟨C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hMap, hReads, hEdge⟩ :=
+      hClause
+    refine ⟨S, C, tys, mArgs, loads, sArgs, rhoT, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge, ?_⟩
+    intro slots vals qMid hShape hReady hRead hVals hOK
+    rw [← hReads] at hArm
+    rw [hArm] at hT
+    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hTestRen hEdge hArm hArmS rfl hCompat hR0
+      hTestReady hTest hFlag hReady slots hShape hRead hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB'
+      hEndB hPCB
+    obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
+    have hFn0 : n.frame = q.frame := hFn.trans hCtx.1
+    refine ⟨n'', hSt, ?_, ?_⟩
+    · rw [hFn0]; exact hR
+    · exact PointRel.of_edge P hEdge.blockM hMap hFn0 hBn hIn hFn'' hBn'' hIn''
+  cases flag
+  · exact arm Tn Sn rNo hNo rfl rfl
+  · exact arm Ty Sy rYes hYes rfl rfl
+
+end Point
+
+end Concrete.Memory.SSARenamingSpike

@@ -1252,7 +1252,7 @@ jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a sta
 `c12` under `B1`'s entry `rho`. -/
 theorem car_back_steps :
     ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n'' :=
-  car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
+  have h := car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
         have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
@@ -1268,6 +1268,8 @@ theorem car_back_steps :
       car_cert_c11 (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
     (blkB := blkAt 2) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl)
+  let ⟨n'', ⟨hS, _⟩, hR⟩ := h
+  ⟨n'', hS, hR⟩
 
 /-- `B1`'s branch arm to `B_store` meets the `RenamingOf` edge clause: split block `⟨8⟩`, capture
 block `⟨9⟩`, no parameters and no carried roots, so `B_store`'s entry `rho` is `rhoB1`. -/
@@ -1310,7 +1312,7 @@ theorem car_branch_yes_clause :
   keepLinear := fun _ _ _ h _ => h
   agree := fun _ _ _ h => h
 
-/-- **The branch at `B1` from the generic theorem** (`branch_simulates`): from `B1` entered by the
+/-- **The branch at `B1` from the generic theorem** (`branch_simulates_at`): from `B1` entered by the
 entry edge, the source branches to `B_store` (`first` is true); the lowering branches on register
 10 into the arm's split block and runs the split into `B_store`, all `SpikeRegView.Step`s, into a
 state related to `c8` under `B_store`'s entry `rho`. -/
@@ -1326,12 +1328,13 @@ theorem car_branch_steps :
     refine ⟨[], c7, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
-  exact branch_simulates (flag := true) (sTest := .value ⟨0⟩) (src := ⟨1⟩)
+  obtain ⟨n'', ⟨hS, -⟩, hR⟩ := branch_simulates_at (flag := true) (sTest := .value ⟨0⟩) (src := ⟨1⟩)
     (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨0⟩) rfl) car_branch_yes_clause rfl rfl rfl carCompat car_R_entry
     ⟨rfl, rfl, by decide, by decide, rfl⟩ (v := T) (by with_unfolding_all rfl) rfl trivial [] rfl rfl rfl
     trivial hT hDB hCert (srcM := memBlk1) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
     (bodyB := []) (blkB := blkAt 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) rfl
+  exact ⟨n'', hS, hR⟩
 
 /-! ### Without carried parameters the valid variant fails
 
