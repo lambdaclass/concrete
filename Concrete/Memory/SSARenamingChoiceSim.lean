@@ -27,6 +27,10 @@ choice. `StateRel.materializedEq` supplies the equal handles.
 - `op_target_step_safe` (rd20 task 1): the `.op` backward step. Source safety supplies the
   readiness, liveness and write-permission premises of `op_with_loads_simulates_at`
   (`op_source_ready`); the source takes the target's choice directly (same answer, no placement).
+- `bindAssign_target_step_safe` (rd21 task 1): a virtual `.bind`/`.assign` is a source stutter.
+  The register view runs only the synthetic load prefix of the read (none for a literal or a
+  virtual read); the source's own step supplies the read's definedness, liveness and the
+  after-read write permission (`bindAssign_source_ready`), and that step chooses nothing.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -362,5 +366,63 @@ theorem op_target_step_safe {mem : Memory lang profile}
   rw [Memory.DestOutcomeWith.flag hDest]
   change (Memory.prepareAddresses afterReads _).resourceExhausted = false
   rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+
+/-- **A virtual `.bind`/`.assign` from source safety (rd21 task 1).** At a checkpoint before a
+`.bind` or `.assign` into a virtual root, after the register view runs the read's synthetic load
+prefix (at most one load, none for a literal or virtual read), the source takes the instruction as
+a stutter: one step that places nothing and answers nothing (`⟨[], none⟩`), related by `R` at the
+next checkpoint. Source safety gives some source step, which supplies the read's definedness, the
+destination's liveness and its write permission after the read (`bindAssign_source_ready`); the
+self-move `x := move x` of a linear `x` is therefore included. -/
+theorem bindAssign_target_step_safe {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q'_loaded : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {ty : language.operands.Ty} {x : PlaceId}
+    {mSrc : MemoryRead language.operands.Ty lang.literal ty}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sSrc : SSARead language.operands.Ty lang.literal ty}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .bind ⟨⟨x, []⟩, .virtual⟩ mSrc ∨
+      o.instruction = .assign ⟨⟨x, []⟩, .virtual⟩ mSrc)
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hSafe : ∃ n₀, mem.Step q n₀)
+    (hLoadsExec : ExecSyntheticLoads rv base loads q' q'_loaded) :
+    ∃ q₁, mem.StepWith ⟨[], none⟩ q q₁ ∧
+      R mem rv base (updateRho rho1 x (some ⟨ty, sSrc⟩)) [] [] q₁ q'_loaded ∧
+      q₁.effects = q'_loaded.effects := by
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
+  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false o.instruction ex₀ := by
+    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+    · exact ⟨_, _, h⟩
+    · exact ⟨_, _, h⟩
+  obtain ⟨-, -, hDef, hXLive, hPerm⟩ :=
+    bindAssign_source_ready hInst hVF hWF hReadRen.whole hXCls hI
+  obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=
+    synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
+      hLoadsWF hLoadsExec
+  simp only [List.nil_append] at hRLoaded
+  obtain ⟨val, afterRead, stored, hRead, hWrites, hRel, hEff⟩ :=
+    virtual_zero_write_core hVF hWF hRLoaded hPM hReadRen hDef hXCls hXTy hXLive hPerm
+  have hFlag : stored.advance.resourceExhausted = false := by
+    change stored.resourceExhausted = false
+    rw [Memory.Writes.flag hWrites, (Memory.readValue_frame hRead).resourceExhausted, hQX]
+  refine ⟨stored.advance, Memory.StepWith.of_normal hQX hFlag ⟨srcM, hBlk, ?_⟩, hRel, hEff⟩
+  rw [hAt]
+  dsimp only
+  rcases hInst with h | h <;> rw [h]
+  · exact ⟨rfl, val, afterRead, stored, hRead, ⟨rfl, hWrites⟩, rfl⟩
+  · exact ⟨rfl, rfl, val, afterRead, stored, hRead, hWrites, rfl⟩
 
 end Concrete.Memory.SSARenamingSpike

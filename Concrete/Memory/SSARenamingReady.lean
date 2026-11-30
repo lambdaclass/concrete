@@ -529,6 +529,221 @@ theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters langu
     · subst ho; exact absurd he this
     · simp [ho]
 
+/-! ## The premises of a virtual `.bind`/`.assign` from the source's own step -/
+
+/-- A successful whole read defines its source: a literal encodes, and a virtual read names a
+ready root that holds a value (`virtual_loadValue_eq`). -/
+theorem SourceReadDefined.of_readValue {mem : Memory lang profile}
+    {q q1 : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {r : MemoryRead language.operands.Ty lang.literal ty} {v : language.operands.Val}
+    (hWF : mem.StateWF q) (hWhole : ReadWhole r) (h : mem.readValue q r = some (v, q1)) :
+    SourceReadDefined mem q r := by
+  have hReady := OperandReady.of_readValue hWhole h
+  have hLoad := readValue_some_load h
+  have val : ∀ (pl : MemoryPlace language.operands.Ty ty), PlaceWhole pl → pl.storage = .virtual →
+      mem.classAt q.frame pl.logical.root = some .virtual →
+      mem.rootType q.frame pl.logical.root = some ty → pl.logical.root ∈ q.live →
+      pl.logical.root ∈ q.initialized → ∀ w, mem.loadValue q pl = some w →
+      ∃ v, AList.lookup q.virtualValues pl.logical.root = some v := by
+    rintro ⟨⟨root, path⟩, st⟩ hW hS hC hT hL hI w hw
+    obtain rfl : path = [] := hW hS
+    obtain rfl : st = .virtual := hS
+    rw [virtual_loadValue_eq hC hT hL hI (hWF.current.noVirtMoved root · hC)] at hw
+    exact ⟨w, hw⟩
+  cases r with
+  | literal lit =>
+    simp only [SourceReadDefined]
+    rw [Memory.readLiteral_eq] at h
+    cases hl : language.literal ty lit.encoding with
+    | none => simp [hl] at h
+    | some w => exact ⟨w, rfl⟩
+  | copy pl =>
+    simp only [SourceReadDefined]
+    simp only [OperandReady] at hReady
+    cases hS : pl.storage with
+    | virtual =>
+      rw [hS] at hReady
+      obtain ⟨hC, hT, hL, hI, -⟩ := hReady
+      exact ⟨⟨hC, hT, hL, hI, readValue_copy_isCopy h⟩, val pl hWhole hS hC hT hL hI v hLoad⟩
+    | materialized => rw [hS] at hReady; exact hReady
+  | move pl =>
+    simp only [SourceReadDefined]
+    simp only [OperandReady] at hReady
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hLoad
+    cases hS : pl.storage with
+    | virtual =>
+      rw [hS] at hReady
+      obtain ⟨hC, hT, hL, hI, -⟩ := hReady
+      exact ⟨⟨hC, hT, hL, hI, readValue_move_not_isCopy h⟩, val pl hWhole hS hC hT hL hI w hw⟩
+    | materialized => rw [hS] at hReady; exact hReady
+
+/-- **A whole virtual move un-initializes its root.** After `move y` of a whole virtual root, `y`
+is not initialized: the self-move `x := move x` writes `x` fresh, so its after-read write
+permission holds whatever `x`'s mutability. -/
+theorem virtual_move_uninit {mem : Memory lang profile} {q a : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {y : PlaceId} {v : language.operands.Val}
+    (hWF : mem.StateWF q) (h : mem.readValue q (ty := ty) (.move ⟨⟨y, []⟩, .virtual⟩) = some (v, a)) :
+    y ∉ a.initialized := by
+  have hDef : SourceReadDefined mem q (ty := ty) (.move ⟨⟨y, []⟩, .virtual⟩) :=
+    SourceReadDefined.of_readValue hWF (fun _ => rfl) h
+  obtain ⟨⟨hC, hT, hL, hI, hLin⟩, w, hw⟩ := hDef
+  rw [virtual_move_readValue hWF hC hT hL hI hLin hw] at h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+  exact cf_nodup_not_mem_erase hWF.current.initNodup
+
+/-- **A virtual write after a read, read off the source's step (rd21 task 1).** A `Memory` read of
+`src` followed by the write of the virtual root `x` defines the source, makes `x` live, and makes
+`x` writable after the read (Copy and mutable when still initialized there): the premises
+`virtual_zero_write_core` takes. The permission is the after-read form the write checks, so the
+self-move `x := move x` of a linear `x` is covered (the read un-initializes `x`). -/
+theorem virtual_write_source_ready {mem : Memory lang profile}
+    {q afterRead stored : MemoryRegisters language profile} {ty : language.operands.Ty} {x : PlaceId}
+    {src : MemoryRead language.operands.Ty lang.literal ty} {val : language.operands.Val}
+    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q) (hW : ReadWhole src)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hRead : mem.readValue q src = some (val, afterRead))
+    (hDest : mem.Writes afterRead (⟨⟨x, []⟩, .virtual⟩ : MemoryPlace _ ty) val stored) :
+    SourceReadDefined mem q src ∧ x ∈ q.live ∧
+      (∀ v a, mem.readValue q src = some (v, a) → x ∈ a.initialized →
+        language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) := by
+  obtain ⟨-, hLR, -⟩ := readValue_initialized_subset hRead
+  have hFR : afterRead.frame = q.frame := (readValue_frame_effects_inst hRead).1
+  refine ⟨SourceReadDefined.of_readValue hWF hW hRead, ?_, ?_⟩
+  · have hL := Memory.writeValue_live hDest.2.2.1
+    rw [← hLR]
+    exact List.contains_iff_mem.mp hL
+  · intro v a hA hIn
+    rw [hRead] at hA
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)
+    have hWFA : mem.StateWF afterRead := hWF.readValue hVF hRead
+    have hClsA := hFR ▸ hXCls
+    refine ⟨hDest.1.2 ?_, hFR ▸ virtual_write_mutable hWFA hClsA hIn hDest.2.2.1⟩
+    unfold Memory.initializedAt
+    rw [List.contains_iff_mem.mpr hIn, Bool.true_and, Bool.not_eq_true']
+    apply List.any_eq_false.mpr
+    intro e he
+    have := hWFA.current.noVirtMoved x e.2 hClsA
+    obtain ⟨o, mp⟩ := e
+    by_cases ho : o = x
+    · subst ho; exact absurd he this
+    · simp [ho]
+
+/-- The premises of a virtual `.bind` or `.assign` from any `Memory` step of it (at any choice):
+`virtual_write_source_ready`, and the step is normal and chooses nothing (no placement, no
+answer). -/
+theorem bindAssign_source_ready {mem : Memory lang profile} {q p : MemoryRegisters language profile}
+    {c : StepChoice language} {ex : Bool} {ty : language.operands.Ty} {x : PlaceId}
+    {src : MemoryRead language.operands.Ty lang.literal ty}
+    {inst : MemoryInst lang}
+    (hInst : inst = .bind ⟨⟨x, []⟩, .virtual⟩ src ∨ inst = .assign ⟨⟨x, []⟩, .virtual⟩ src)
+    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q) (hW : ReadWhole src)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (h : mem.InstructionStepChoice c q p false false inst ex) :
+    ex = false ∧ c = ⟨[], none⟩ ∧ SourceReadDefined mem q src ∧ x ∈ q.live ∧
+      (∀ v a, mem.readValue q src = some (v, a) → x ∈ a.initialized →
+        language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) := by
+  obtain ⟨pls, ans⟩ := c
+  rcases hInst with rfl | rfl
+  · obtain ⟨hAns, val, afterRead, stored, hRead, hDest, -⟩ := h
+    cases ex
+    · obtain ⟨hPl, hWr⟩ := hDest
+      cases hPl; cases hAns
+      exact ⟨rfl, rfl, virtual_write_source_ready hVF hWF hW hXCls hRead hWr⟩
+    · exact hDest.elim
+  · cases ex
+    · obtain ⟨hPl, hAns, val, afterRead, stored, hRead, hWr, -⟩ := h
+      cases hPl; cases hAns
+      exact ⟨rfl, rfl, virtual_write_source_ready hVF hWF hW hXCls hRead hWr⟩
+    · exact h.elim
+
+/-! ## Witness: the self-move of an immutable linear root -/
+
+/-- **The self-move `x := move x` (rd21 task 1).** An immutable (`mutableLocals = []`) linear
+virtual root `⟨3⟩`, initialized and holding `v_y`, is bound to its own move. The before-read
+permission fails (`⟨3⟩` is initialized and not mutable), yet the step is accepted: the read
+un-initializes `⟨3⟩` (`virtual_move_uninit`), so the after-read permission holds and `Memory`
+writes `⟨3⟩` fresh. The register view takes zero steps, and `R` relates the result to the unchanged
+register state with `⟨3⟩` still renamed to `v_y`. -/
+theorem concrete_zero_linear_self_move_step :
+    let vY : SSAValue EarlyTy witnessLinTy := ⟨2⟩
+    let rho0 : Rho EarlyTy witnessLowering.literal :=
+      fun p => if p = ⟨3⟩ then some ⟨witnessLinTy, .value vY⟩ else none
+    let mem : Memory witnessLowering witnessProfile := {
+      r2MixMem with
+      layouts := [(witnessFn, [])]
+      storage := [(witnessFn, [(⟨0⟩, .virtual), (⟨3⟩, .virtual)])] }
+    let rv : SpikeRegView witnessLowering witnessProfile := r2MixRV
+    let q0 : MemoryRegisters r2Language witnessProfile :=
+      ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨3⟩, .other witnessLinDecl)], [], [⟨0⟩, ⟨3⟩], [⟨3⟩], [], [], []⟩,
+        Mem.Memory.empty, [], [], {}, 0, false⟩
+    let q0' : MemoryRegisters r2Language witnessProfile :=
+      ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨12⟩, .other witnessLinDecl)], [], [⟨12⟩], [⟨12⟩], [], [], []⟩,
+        Mem.Memory.empty, [], [], {}, 0, false⟩
+    (⟨3⟩ ∈ q0.initialized ∧ ((AList.lookup mem.mutableLocals q0.frame).getD []).contains ⟨3⟩ = false) ∧
+    ∃ q1,
+      mem.InstructionStepWith (language := r2Language) q0 q1 false false
+        (.bind (ty := witnessLinTy) ⟨⟨⟨3⟩, []⟩, .virtual⟩ (.move ⟨⟨⟨3⟩, []⟩, .virtual⟩)) false ∧
+      R (language := r2Language) mem rv r2Base
+        (updateRho (updateRho rho0 ⟨3⟩ none) ⟨3⟩ (some ⟨witnessLinTy, .value vY⟩))
+        [] [] q1 q0' := by
+  let vY : SSAValue EarlyTy witnessLinTy := ⟨2⟩
+  let rho0 : Rho EarlyTy witnessLowering.literal :=
+    fun p => if p = ⟨3⟩ then some ⟨witnessLinTy, .value vY⟩ else none
+  let mem : Memory witnessLowering witnessProfile := {
+    r2MixMem with
+    layouts := [(witnessFn, [])]
+    storage := [(witnessFn, [(⟨0⟩, .virtual), (⟨3⟩, .virtual)])] }
+  let q0 : MemoryRegisters r2Language witnessProfile :=
+    ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨3⟩, .other witnessLinDecl)], [], [⟨0⟩, ⟨3⟩], [⟨3⟩], [], [], []⟩,
+      Mem.Memory.empty, [], [], {}, 0, false⟩
+  let q0' : MemoryRegisters r2Language witnessProfile :=
+    ⟨⟨witnessFn, ⟨0⟩, 0, [(⟨12⟩, .other witnessLinDecl)], [], [⟨12⟩], [⟨12⟩], [], [], []⟩,
+      Mem.Memory.empty, [], [], {}, 0, false⟩
+  have hWF0 : mem.StateWF (language := r2Language) q0 :=
+    Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
+      (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+  have hR0 : R (language := r2Language) mem r2MixRV r2Base rho0 [] [] q0 q0' :=
+    R.of_checkpoint {
+      frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
+      addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
+      effectsEq := rfl, exhaustedEq := rfl, callersAddressedEq := rfl,
+      matLiveAgree := fun p hp => by
+        cases p with | mk n => match n with | 0 | 3 => cases hp | 1 | 2 => cases hp | n + 4 => cases hp
+      matInitAgree := fun p hp => by
+        cases p with | mk n => match n with | 0 | 3 => cases hp | 1 | 2 => cases hp | n + 4 => cases hp
+      regLiveValid := fun p hp => by
+        have hEq := List.mem_singleton.mp hp; subst hEq; exact Or.inr ⟨by decide, rfl⟩
+      virtAgree := fun x xTy hx hTy hxInit hTrk => by
+        have hEq := List.mem_singleton.mp hxInit; subst hEq
+        have hEqTy : witnessLinTy = xTy := Option.some.inj hTy; subst hEqTy
+        exact ⟨.value vY, rfl, rfl, List.mem_cons_self, List.mem_cons_self, rfl⟩
+      pendingAgree := fun _ h => nomatch h
+      pendingNodup := List.nodup_nil
+      pendingDisjointRho := fun _ h => nomatch h
+      linearOwned := fun w wTy hwTy hwLin hwInit => by
+        have hEq := List.mem_singleton.mp hwInit
+        have hw2 : w = 2 := by have := PlaceId.mk.inj hEq; dsimp [r2Base] at this; omega
+        subst hw2
+        have hEqTy : witnessLinTy = wTy := Option.some.inj hwTy; subst hEqTy
+        exact Or.inr ⟨⟨3⟩, rfl, rfl, List.mem_cons_self, rfl⟩
+      linearRhoUnique := fun x z _ _ _ _ _ _ _ _ _ _ _ _ hxR hzR _ => by
+        by_cases h3 : x = ⟨3⟩ <;> by_cases h3' : z = ⟨3⟩
+        · exact h3.trans h3'.symm
+        · simp [rho0, h3'] at hzR
+        · simp [rho0, h3] at hxR
+        · simp [rho0, h3] at hxR }
+  obtain ⟨q1, hStep, hR1, _⟩ :=
+    bind_virtual_zero_simulates (language := r2Language) (lang := witnessLowering)
+      (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨3⟩) (loads := []) (pending := [])
+      (mem := mem) (q := q0) (q' := q0')
+      (fun _ _ _ _ _ _ => rfl) hWF0
+      hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
+      ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩
+      rfl rfl (by decide) (fun _ _ h hIn => absurd hIn (virtual_move_uninit hWF0 h))
+  exact ⟨⟨by decide, rfl⟩, q1, hStep, hR1⟩
+
 end Ready
 
 end Concrete.Memory.SSARenamingSpike

@@ -956,6 +956,20 @@ theorem readArgs_writePerm {memory : Memory lang profile} {tys : List language.o
       ((AList.lookup memory.mutableLocals q.frame).getD []).contains x = true :=
   fun _ _ hr hIn => h ((readArgs_initialized_subset hr).1 x hIn)
 
+/-- The single-read form of `readArgs_writePerm`, for `.bind`/`.assign`: a permission stated before
+the source read holds after it. `virtual_zero_write_core` takes the after-read form, which is what
+the `Memory` write checks; it is strictly weaker, and is the only form under which the self-move
+`x := move x` of a linear `x` is admitted (the read un-initializes `x`, so the write is fresh). -/
+theorem readValue_writePerm {memory : Memory lang profile} {ty : language.operands.Ty}
+    {src : MemoryRead language.operands.Ty lang.literal ty}
+    {q : MemoryRegisters language profile} {x : PlaceId}
+    (h : x ∈ q.initialized → language.operands.isCopy ty = true ∧
+      ((AList.lookup memory.mutableLocals q.frame).getD []).contains x = true) :
+    ∀ v a, memory.readValue q src = some (v, a) → x ∈ a.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup memory.mutableLocals q.frame).getD []).contains x = true :=
+  fun _ _ hr hIn => h ((readValue_initialized_subset hr).1 x hIn)
+
 /-- A synthetic `load` targeting a virtual register can never exhaust physical allocation
 space (`freshLayouts = []` so `ParamSpaceFits` is trivially satisfied). -/
 theorem synthetic_load_cannot_exhaust {rv : SpikeRegView lang profile}
@@ -4222,6 +4236,36 @@ def SourceReadDefined (mem : Memory lang profile) (q : MemoryRegisters language 
           ∃ v, AList.lookup q.virtualValues pl.logical.root = some v
       | .materialized => mem.classAt q.frame pl.logical.root = some .materialized
 
+/-- **A whole virtual move read** of a linear root `y` returns its value and un-initializes it:
+the read erases `y` from the initialized roots and from the virtual values, and changes nothing
+else (an unaddressed root has no zero value and its ownership is untouched). -/
+theorem virtual_move_readValue {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {y : PlaceId} {val : language.operands.Val}
+    (hWF : mem.StateWF q) (hYCls : mem.classAt q.frame y = some .virtual)
+    (hYTy : mem.rootType q.frame y = some ty) (hYLive : y ∈ q.live) (hYInit : y ∈ q.initialized)
+    (hLin : language.operands.isCopy ty = false)
+    (hValY : AList.lookup q.virtualValues y = some val) :
+    mem.readValue q (ty := ty) (.move ⟨⟨y, []⟩, .virtual⟩) = some (val, { q with
+      initialized := q.initialized.erase y
+      virtualValues := AList.erase q.virtualValues y }) := by
+  have hNoAddrY : AList.lookup q.addressIds y = none := hWF.current.noVirtAddr y hYCls
+  have hZeroY : AList.erase q.zeroValues y = q.zeroValues :=
+    alist_erase_eq_self (fun v0 hm => hWF.current.noVirtZero y v0 hm hYCls)
+  obtain ⟨oY, hOwnMoveY⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddrY hWF.ownBounded
+  have hLoadY := virtual_loadValue_eq hYCls hYTy hYLive hYInit (hWF.current.noVirtMoved y · hYCls)
+  unfold Memory.readValue
+  simp only [hOwnMoveY, hLoadY, hValY, List.isEmpty_nil, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte, bind, Option.bind, pure, Option.some.injEq,
+    Prod.mk.injEq, true_and]
+  cases q with
+  | mk frame bytes callers effects ownership nextAddr exh =>
+    cases frame with
+    | mk fr blk pc vv mat lv init zv aIds mf =>
+      simp only [MemoryFrame.mk.injEq, MemoryState.mk.injEq, true_and, and_true]
+      refine ⟨by simpa using hZeroY, ?_⟩
+      change (match AList.lookup aIds y with | none => ownership | some _ => _) = ownership
+      rw [hNoAddrY]
+
 /-- Shared core for zero-instruction `InstRenames.bindVirtual` and `InstRenames.assignVirtual`
 source-only stutters: `Memory` reads `mSrc` and writes virtual root `x` while `RegView` takes
 **zero additional steps** (leaving `q'` unchanged!). Covers ALL 4 `ReadRenames` cases:
@@ -4229,7 +4273,8 @@ source-only stutters: `Memory` reads `mSrc` and writes virtual root `x` while `R
 - `virtualCopy` (`loads = []`, pure source stutter),
 - `virtualMove` (`loads = []`, pure source stutter; ownership moves with the `rho` alias — Item 8),
 - `materializedLoad` (`loads = [synthetic load]`, drains the single pending load to checkpoint `[]`).
-Takes actual-state `hXWritePerm : x ∈ q.initialized → Copy ∧ mutable` (Item 1). -/
+Takes the write permission after the source read (`hXWritePerm`), where the `Memory` write checks
+it; this admits the self-move `x := move x` of a linear `x` (`virtualMove` with `y = x`). -/
 theorem virtual_zero_write_core {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
@@ -4248,7 +4293,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ val a, mem.readValue q mSrc = some (val, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) :
     ∃ val afterRead stored,
@@ -4273,7 +4318,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
         virtualValues := (x, val) :: AList.erase q.virtualValues x }
       have hWrites := mem_write_virtual_only (mem := mem) (val := val) hXCls hXTy hXLive
-        (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls) hWF.ownBounded hXWritePerm
+        (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls) hWF.ownBounded (hXWritePerm _ _ hReadMem)
       have hStoredInitX : x ∈ stored.initialized := by
         dsimp only [stored]; split
         · rename_i hc; exact List.contains_iff_mem.mp hc
@@ -4337,7 +4382,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
               intro hEq; subst hEq
               have hTyEq : ty = wTy := Option.some.inj (hXTy.symm.trans hZTy)
               subst hTyEq
-              have hCopy := (hXWritePerm hZInit).1
+              have hCopy := (hXWritePerm _ _ hReadMem hZInit).1
               rw [hCopy] at hwLin; cases hwLin
             have hZStoredInit : z ∈ stored.advance.initialized := by
               dsimp only [stored, MemoryRegisters.advance]
@@ -4370,7 +4415,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
         initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
         virtualValues := (x, val) :: AList.erase q.virtualValues x }
       have hWrites := mem_write_virtual_only (mem := mem) (val := val) hXCls hXTy hXLive
-        (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls) hWF.ownBounded hXWritePerm
+        (hWF.current.noVirtAddr x hXCls) (hWF.current.noVirtMoved x · hXCls) hWF.ownBounded (hXWritePerm _ _ hReadMem)
       have hStoredInitX : x ∈ stored.initialized := by
         dsimp only [stored]; split
         · rename_i hc; exact List.contains_iff_mem.mp hc
@@ -4464,34 +4509,15 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
       obtain ⟨sr', hRhoY', hMatchY⟩ := hRel.virtAgree y ty hYCls hYTy hYInit (fun _ h => by rw [hRhoY] at h; cases h)
       have hSrEq : sSrc = sr' := eq_of_heq (Sigma.mk.inj (Option.some.inj (hRhoY.symm.trans hRhoY'))).2
       subst hSrEq
-      have hXNotInit : x ∉ q.initialized := fun hxIn => by
-        have hCopy := (hXWritePerm hxIn).1; rw [hCopy] at hLin; cases hLin
-      have hYNeX : y ≠ x := fun hEq => hXNotInit (hEq ▸ hYInit)
       have hYNotMat : ∀ p, mem.classAt q.frame p = some .materialized → p ≠ y := by
         intro p hp hEq; rw [hEq, hYCls] at hp; cases hp
-      have hNoAddrY : AList.lookup q.addressIds y = none := hWF.current.noVirtAddr y hYCls
-      have hZeroY : AList.erase q.zeroValues y = q.zeroValues :=
-        alist_erase_eq_self (fun v0 hm => hWF.current.noVirtZero y v0 hm hYCls)
-      obtain ⟨oY, hOwnMoveY⟩ := unaddressed_own_move_some (memory := mem) hLin hNoAddrY hWF.ownBounded
-      have hLoadY := virtual_loadValue_eq hYCls hYTy hYLive hYInit (hWF.current.noVirtMoved y · hYCls)
       let afterRead : MemoryRegisters language profile := { q with
         initialized := q.initialized.erase y
         virtualValues := AList.erase q.virtualValues y }
-      have hReadMem : mem.readValue q (ty := ty) (.move ⟨⟨y, []⟩, .virtual⟩) = some (val, afterRead) := by
-        unfold Memory.readValue
-        simp only [hOwnMoveY, hLoadY, hValY, List.isEmpty_nil, Bool.not_true,
-          Bool.false_eq_true, ↓reduceIte, bind, Option.bind, pure, Option.some.injEq,
-          Prod.mk.injEq, true_and]
-        cases q with
-        | mk frame bytes callers effects ownership nextAddr exh =>
-          cases frame with
-          | mk fr blk pc vv mat lv init zv aIds mf =>
-            simp only [afterRead, MemoryFrame.mk.injEq, MemoryState.mk.injEq, true_and, and_true]
-            refine ⟨by simpa using hZeroY, ?_⟩
-            change (match AList.lookup aIds y with | none => ownership | some _ => _) = ownership
-            rw [hNoAddrY]
-      have hXNotInitAfter : x ∉ afterRead.initialized :=
-        fun hIn => hXNotInit ((readValue_initialized_subset hReadMem).1 x hIn)
+      have hReadMem : mem.readValue q (ty := ty) (.move ⟨⟨y, []⟩, .virtual⟩) = some (val, afterRead) :=
+        virtual_move_readValue hWF hYCls hYTy hYLive hYInit hLin hValY
+      have hXNotInitAfter : x ∉ afterRead.initialized := fun hIn => by
+        have hCopy := (hXWritePerm _ _ hReadMem hIn).1; rw [hCopy] at hLin; cases hLin
       let stored : MemoryRegisters language profile := { afterRead with
         initialized := if afterRead.initialized.contains x then afterRead.initialized else x :: afterRead.initialized
         virtualValues := (x, val) :: AList.erase afterRead.virtualValues x }
@@ -4577,7 +4603,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                 have hInj := Option.some.inj (hRhoY.symm.trans hZRho)
                 cases (Sigma.mk.inj hInj).1
                 cases eq_of_heq (Sigma.mk.inj hInj).2
-              have hZNeX : z ≠ x := fun hEq => hXNotInit (hEq ▸ hZInit)
+              have hZNeX : z ≠ x := fun hEq => hXNotInitAfter (hEq ▸ (cf_mem_erase_of_ne hZNeY).mpr hZInit)
               have hZStored : z ∈ stored.advance.initialized := by
                 change z ∈ stored.initialized
                 rw [hStoredInitEq]
@@ -4595,7 +4621,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                   cases (Sigma.mk.inj hInj).1
                   have hVeq := SSAValue.mk.inj (SSARead.value.inj (eq_of_heq (Sigma.mk.inj hInj).2))
                   exact hWV hVeq.symm
-                have hZNeX : z ≠ x := fun hEq => hXNotInit (hEq ▸ hZInit)
+                have hZNeX : z ≠ x := fun hEq => hXNotInitAfter (hEq ▸ (cf_mem_erase_of_ne hZNeY).mpr hZInit)
                 have hZStored : z ∈ stored.advance.initialized := by
                   change z ∈ stored.initialized
                   rw [hStoredInitEq]
@@ -4655,7 +4681,7 @@ theorem virtual_zero_write_core {mem : Memory lang profile}
                 ((AList.lookup mem.mutableLocals afterRead.frame).getD []).contains x = true := by
               intro hIn
               rw [hFrameAfter]
-              exact hXWritePerm ((readValue_initialized_subset hRead1).1 x hIn)
+              exact hXWritePerm _ _ hRead1 hIn
             let stored : MemoryRegisters language profile := { afterRead with
               initialized := if afterRead.initialized.contains x then afterRead.initialized else x :: afterRead.initialized
               virtualValues := (x, eVal) :: AList.erase afterRead.virtualValues x }
@@ -4783,7 +4809,7 @@ theorem bind_virtual_zero_simulates {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ val a, mem.readValue q mSrc = some (val, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) :
     ∃ q₁,
@@ -4816,7 +4842,7 @@ theorem assign_virtual_zero_simulates {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ val a, mem.readValue q mSrc = some (val, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) :
     ∃ q₁,
@@ -6369,7 +6395,7 @@ theorem concrete_zero_linear_move_step :
         (fun _ _ h => nomatch h) rfl rfl rfl .empty)
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩
-      rfl rfl (by decide) (fun h => absurd h (by decide))
+      rfl rfl (by decide) (readValue_writePerm fun h => absurd h (by decide))
   exact ⟨q1, hStep, hR1⟩
 
 /-! ### Item 8: interference at a loop back-edge

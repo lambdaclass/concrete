@@ -2501,7 +2501,7 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
@@ -2589,7 +2589,7 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
     have hInPrep : x ∈ (Memory.prepareAddresses afterReads
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)).initialized := hIn
     rw [hInitPrep] at hInPrep
-    exact hXWritePerm ((readArgs_initialized_subset hReadMem).1 x hInPrep)
+    exact hXWritePerm _ _ hReadMem hInPrep
   -- 4. the defining register write
   obtain ⟨_, stored', hParam, -, -⟩ :=
     write_virtual_progress (v := v) (val := result) hCompatApply hRelApply
@@ -2615,7 +2615,7 @@ theorem op_progress_after_loads_at {mem : Memory lang profile}
       hRead', hNoTrap, hResolve', hOp', hAddrKeys', hDest, rfl⟩
   exact ⟨_, hOpStep,
     op_with_loads_simulates_at hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs
-      hXCls hXTy hXLive (readArgs_writePerm hXWritePerm) hRegVirt hNonInt hExec c hOpStep⟩
+      hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hExec c hOpStep⟩
 
 /-- `op_progress_after_loads_at` at some choice (the unindexed step). -/
 theorem op_progress_after_loads {mem : Memory lang profile}
@@ -2643,7 +2643,7 @@ theorem op_progress_after_loads {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
@@ -2701,7 +2701,7 @@ theorem op_with_loads_progress_at {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
@@ -2757,7 +2757,7 @@ theorem op_with_loads_progress {mem : Memory lang profile}
     (hXCls : mem.classAt q.frame x = some .virtual)
     (hXTy : mem.rootType q.frame x = some ty)
     (hXLive : x ∈ q.live)
-    (hXWritePerm : x ∈ q.initialized →
+    (hXWritePerm : ∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
       language.operands.isCopy ty = true ∧
       ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
@@ -4753,7 +4753,7 @@ theorem concrete_op_with_loads_progress (orig : Origin) :
   exact op_with_loads_progress (language := r2Language) (lang := witnessLowering) (orig := orig)
     (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
     r2MixCompat hR0 hWF0 hWF0' hWF hRen hReady
-    (fun _ h => nomatch h) rfl rfl (by decide) (fun h => absurd h (by decide)) rfl hNI hMem
+    (fun _ h => nomatch h) rfl rfl (by decide) (readArgs_writePerm fun h => absurd h (by decide)) rfl hNI hMem
 
 end ProgressWitness
 
