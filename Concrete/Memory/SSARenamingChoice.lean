@@ -521,42 +521,6 @@ theorem StepWith.det {memory : Memory lang profile} (wf : memory.LayoutsWF) {c :
   exhaustionRule_det (O := fun a b ex => memory.StepOutcomeChoice c a b ex sd)
     (StepOutcomeChoice.det hM) (StepOutcomeChoice.excl wf hM) h1 h2
 
-/-- A step at choice `c` that exhausts consumed no placement: a bad placement never exhausts. -/
-theorem StepWith.exhausted_placements {memory : Memory lang profile} {c : StepChoice language}
-    {s n : MemoryRegisters language profile} {sd : Bool}
-    (h : memory.StepWith c s n sd) (hx : n.resourceExhausted = true) : c.placements = [] := by
-  unfold StepWith at h
-  by_cases hs : s.resourceExhausted = true
-  · simp [hs] at h
-  simp only [hs, hx, Bool.false_eq_true, ↓reduceIte] at h
-  obtain ⟨-, p, b, -, h⟩ := h
-  have pow : ∀ {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs pls a q},
-      memory.ParamOutcomeWith ps vs pls a q true → pls = [] := fun h => h.1
-  have out : ∀ {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs pls a q} {b : Bool} {P : Prop},
-      (if b then memory.ParamOutcomeWith ps vs pls a q true else if true then False else pls = [] ∧ P) →
-      pls = [] := by
-    intro _ _ _ _ _ b _ h; cases b
-    · exact h.elim
-    · exact pow h
-  split at h
-  · rename_i op _
-    cases hi : op.instruction <;> rw [hi] at h
-    · obtain ⟨_, _, _, _, _, h, _⟩ := h; exact out h
-    · simp [InstructionStepChoice] at h
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h, _⟩ := h; exact out h
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, _⟩ := h; exact out h
-    · simp only [InstructionStepChoice, ↓reduceIte] at h; exact h.2.1
-    · simp [InstructionStepChoice] at h
-    · obtain ⟨_, _, _, _, _, _, _, _, h, _⟩ := h; exact pow h
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, h⟩ := h; exact pow h
-  · obtain ⟨-, -, h⟩ := h
-    cases hb : b.ending <;> rw [hb] at h
-    · obtain ⟨_, _, _, _, _, _, h⟩ := h; exact pow h
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, h⟩ := h; exact pow h
-    · obtain ⟨_, _, _, _, _, _, _, _, _, h⟩ := h; exact pow h
-    · exact h.elim
-    · exact h.elim
-
 end Concrete.Interfaces.Memory
 
 namespace Concrete.Memory.SSARenamingSpike

@@ -100,31 +100,34 @@ theorem BeginsAt.request {memory : Memory lang profile} {s n : MemoryRegisters l
     rw [hl]
     exact ⟨sp, base, [], block, bytes, rfl, alloc, rfl⟩
 
-/-- **Choice swap for a begin.** -/
-theorem BeginsAt.swap {memory : Memory lang profile} {s n₀ : MemoryRegisters language profile}
-    {p : PlaceId} {pl₀ pl : Option Placement} (h : memory.BeginsAt s p pl₀ n₀)
-    (fits : Fits s (memory.freshLayouts s [p]) pl.toList) : ∃ n, memory.BeginsAt s p pl n := by
-  obtain ⟨absent, ⟨cls, -, -⟩ | ⟨cls, l, shape, ⟨z, -, -⟩ | ⟨pos, -⟩⟩⟩ := h
+/-- A begin at any ceiling places the root at every placement list its request fits. -/
+theorem Begins.swap_at {memory : Memory lang profile} {s n₀ : MemoryRegisters language profile}
+    {p : PlaceId} {c : Nat} {pls : List Placement} (h : memory.Begins s p n₀ c)
+    (fits : Fits s (memory.freshLayouts s [p]) pls) :
+    ∃ pl n, pls = pl.toList ∧ memory.BeginsAt s p pl n := by
+  obtain ⟨absent, ⟨cls, -⟩ | ⟨cls, l, shape, ⟨z, -⟩ | ⟨pos, -⟩⟩⟩ := h
   · have hl : memory.freshLayouts s [p] = [] := by simp [freshLayouts, freshLayoutsFrom, absent, cls]
     rw [hl] at fits
-    cases pl with
-    | none => exact ⟨_, absent, .inl ⟨cls, rfl, rfl⟩⟩
-    | some _ => cases (fits : _ = [])
+    cases (fits : pls = [])
+    exact ⟨none, _, rfl, absent, .inl ⟨cls, rfl, rfl⟩⟩
   · have hl : memory.freshLayouts s [p] = [] := by simp [freshLayouts, freshLayoutsFrom, absent, cls, shape, z]
     rw [hl] at fits
-    cases pl with
-    | none => exact ⟨_, absent, .inr ⟨cls, l, shape, .inl ⟨z, rfl, rfl⟩⟩⟩
-    | some _ => cases (fits : _ = [])
+    cases (fits : pls = [])
+    exact ⟨none, _, rfl, absent, .inr ⟨cls, l, shape, .inl ⟨z, rfl, rfl⟩⟩⟩
   · have hl : memory.freshLayouts s [p] = [l] := by
       simp [freshLayouts, freshLayoutsFrom, absent, cls, shape, Nat.ne_of_gt pos]
     rw [hl] at fits
     obtain ⟨sp, base, rest, block, bytes, hpl, alloc, hrest⟩ := fits
     cases (hrest : rest = [])
-    cases pl with
-    | none => cases hpl
-    | some x =>
-      cases hpl
-      exact ⟨_, absent, .inr ⟨cls, l, shape, .inr ⟨pos, sp, base, block, bytes, rfl, alloc, rfl⟩⟩⟩
+    exact ⟨some (sp, base), _, hpl, absent, .inr ⟨cls, l, shape, .inr ⟨pos, sp, base, block, bytes, rfl, alloc, rfl⟩⟩⟩
+
+/-- **Choice swap for a begin.** -/
+theorem BeginsAt.swap {memory : Memory lang profile} {s n₀ : MemoryRegisters language profile}
+    {p : PlaceId} {pl₀ pl : Option Placement} (h : memory.BeginsAt s p pl₀ n₀)
+    (fits : Fits s (memory.freshLayouts s [p]) pl.toList) : ∃ n, memory.BeginsAt s p pl n := by
+  obtain ⟨pl', n, hpl, hb⟩ := Begins.swap_at h.begins fits
+  have e : pl = pl' := by cases pl <;> cases pl' <;> simp_all
+  exact ⟨n, e ▸ hb⟩
 
 /-! ## Control transfers -/
 

@@ -2,6 +2,7 @@ import Concrete.Memory.SSARenamingReady
 import Concrete.Memory.SSARenamingChoice
 import Concrete.Memory.SSARenamingChoiceSwap
 import Concrete.Memory.SSARenamingRequest
+import Concrete.Memory.SSARenamingExhaust
 
 /-!
 # Choice-indexed backward steps (IR1 spike, unsealed; rd15 task 2)
@@ -253,44 +254,43 @@ theorem return_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView l
     exact dest_request_agree hCompatC hRelC hOD (hDest c rest hCq)
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   -- each side's checkpoint comes from its own reachable invariant
-  have ckS := (rh.resume_transferCheckpoint hWF.core hCq hRead hEL (Nat.le_refl _)).2
   have ckT := (rh'.resume_transferCheckpoint hWF'.core hCq' hRead' hEL' (Nat.le_refl _)).2
+  have hReqS : mem.StepRequest c₀.answer q
+      (mem.writeRequest (Memory.ReturnAt.resume c rest e) c.destination.toList) :=
+    ⟨srcM, hBlkAt, by
+      rw [hPC, List.getElem?_eq_none (Nat.le_refl _)]
+      refine ⟨rfl, ?_⟩
+      rw [hEnd]
+      exact ⟨c, rest, values, aR, e, hCq, hRead, hEL, rfl⟩⟩
+  have hReqT : rv.StepRequest ch.answer q'
+      (rv.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList) :=
+    ⟨bodyB, blkB, hBodyB, hBlkB', by
+      rw [hPCB, List.getElem?_eq_none (Nat.le_refl _)]
+      refine ⟨rfl, ?_⟩
+      rw [hEndB]
+      exact ⟨c', rest', _, aR', e', hCq', hRead', hEL', rfl⟩⟩
+  -- the exhausted cases, once: both sides exhaust together, and then at the target's choice
+  obtain ⟨hFlag, hExh⟩ := exhaustion_bridge wf wf' hWF.core rh hWF'.core rh' hW₀ hT
+    (hAns₀.trans hAnsT.symm) fun rS rT hS' hT' => by
+      rw [Memory.StepRequest.det (Memory.StateWF.matSized hWF) hS' hReqS,
+        SpikeRegView.StepRequest.det (Memory.StateWF.matSized hWF') hT' hReqT]
+      exact hAgree
   rcases hNT with ⟨rfl, rfl, hNTx⟩ | ⟨rfl, rfl⟩
   · -- a normal target return: the target's placements fit the common request
     have fitT := Memory.WriteParamsWith.request wf' ckT hPOWT
     have fitS : (mem.writeRequest (Memory.ReturnAt.resume c rest e) c.destination.toList).Fits profile ch.placements := by
       rw [hAgree]; exact fitT
-    rcases hN₀ with ⟨rfl, rfl, hN₀x⟩ | ⟨rfl, -⟩
-    · have hReq : mem.StepRequest c₀.answer q (mem.writeRequest (Memory.ReturnAt.resume c rest e) c.destination.toList) :=
-        ⟨srcM, hBlkAt, by
-          rw [hPC, List.getElem?_eq_none (Nat.le_refl _)]
-          refine ⟨rfl, ?_⟩
-          rw [hEnd]
-          exact ⟨c, rest, values, aR, e, hCq, hRead, hEL, rfl⟩⟩
-      obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf hWF.core rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReq fitS
+    rcases hN₀ with ⟨rfl, rfl, hN₀x⟩ | ⟨-, hn⟩
+    · obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf hWF.core rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReqS fitS
       rw [StepChoice.eq_of_answers hAns₀ hAnsT] at hSw
       exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf' hDest
         ch hT hSw hNx⟩⟩
-    · -- an exhausted source return would have no joint placement for the same request
-      obtain ⟨-, -, -, hNoFit⟩ := hPOW₀
-      exact (hNoFit (Memory.reservationsFit_iff_at.mpr ⟨_, fitS⟩)).elim
-  · -- an exhausted target return
-    obtain ⟨hPlT, -, -, hNoFitT⟩ := hPOWT
-    rcases hN₀ with ⟨rfl, rfl, hN₀x⟩ | ⟨rfl, rfl⟩
-    · have fitS := Memory.WriteParamsWith.request wf ckS hPOW₀
-      have fitT : (rv.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList).Fits profile
-          c₀.placements := by
-        rw [← hAgree]; exact fitS
-      exact (hNoFitT (Memory.reservationsFit_iff_at.mpr ⟨_, fitT⟩)).elim
-    · have hP₀ : c₀.placements = [] := hPOW₀.1
-      have hc : c₀ = ch := by
-        obtain ⟨p₀, a₀⟩ := c₀
-        obtain ⟨p₁, a₁⟩ := ch
-        dsimp only at hAns₀ hAnsT hPlT hP₀
-        subst hAns₀ hAnsT hPlT hP₀
-        rfl
-      subst hc
-      exact ⟨_, hW₀, .inr ⟨rfl, rfl, hRel.effectsEq⟩⟩
+    · subst hn; rw [hNTx] at hFlag; cases hFlag
+  · -- an exhausted target return: the source exhausts too, at the target's choice
+    rcases hN₀ with ⟨-, -, hN₀x⟩ | ⟨-, hn⟩
+    · rw [hN₀x] at hFlag; cases hFlag
+    · subst hn
+      exact ⟨_, hExh rfl, .inr ⟨rfl, rfl, hRel.effectsEq⟩⟩
 
 /-- **The `.op` backward step from source safety (rd20 task 1).** At a checkpoint before an `.op`
 into a virtual root, the register view's synthetic load prefix and its `.op` at a choice `c` are
