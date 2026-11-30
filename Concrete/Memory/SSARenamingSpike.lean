@@ -1016,86 +1016,103 @@ theorem LinearRhoUnique.mono {mem : Memory lang profile} {fn : FnId} {init init'
   fun x z tx tz vx vz hxC hzC hxT hzT hxL hzL hxI hzI =>
     h x z tx tz vx vz hxC hzC hxT hzT hxL hzL (hI x hxC hxI) (hI z hzC hzI)
 
-/-- Pointwise state relation between a (post-pre-read) `Memory` state `q` and a `RegView`
-state `q'` under renaming `rho` and pending synthetic-load
-registers `pending`. -/
-structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
-    (base : Nat) (rho : Rho language.operands.Ty lang.literal) (pending : Pending language.operands.Ty language.operands.Val)
-    (q q' : MemoryRegisters language profile) : Prop where
-  frameEq : q'.frame = q.frame
+/-- `NoVirtualAddressIds` over a frame: no virtual root of the frame has an address identity. -/
+def NoVirtualAddressIdsF (memory : Memory lang profile) (f : MemoryFrame language.operands.Val) : Prop :=
+  ∀ root, memory.classAt f.frame root = some .virtual → AList.lookup f.addressIds root = none
+
+/-- **The shared part** of the state relation: the fields a callee's steps also change (bytes,
+ownership, effects, address counter, exhaustion), so they are equal on both sides across every
+frame. -/
+structure Shared (q q' : MemoryRegisters language profile) : Prop where
   bytesEq : q'.bytes = q.bytes
-  zeroValuesEq : q'.zeroValues = q.zeroValues
-  materializedEq : q'.materialized = q.materialized
-  addressIdsEq : q'.addressIds = q.addressIds
   nextAddressIdEq : q'.nextAddressId = q.nextAddressId
   ownershipEq : q'.ownership = q.ownership
-  movedFieldsEq : q'.movedFields = q.movedFields
   effectsEq : q'.effects = q.effects
   exhaustedEq : q'.resourceExhausted = q.resourceExhausted
-  callersAddressedEq :
-    q'.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
-      q.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues))
+  ownBounded : Own.OwnIdsBounded q.ownership
+
+/-- **The frame part** of the state relation: the frame-local fields of one activation, stated
+over a pair of `MemoryFrame`s, so that it applies to the active frame and to every saved caller
+frame alike. -/
+structure FrameRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
+    (base : Nat) (rho : Rho language.operands.Ty lang.literal) (pending : Pending language.operands.Ty language.operands.Val)
+    (f f' : MemoryFrame language.operands.Val) : Prop where
+  frameEq : f'.frame = f.frame
+  zeroValuesEq : f'.zeroValues = f.zeroValues
+  materializedEq : f'.materialized = f.materialized
+  addressIdsEq : f'.addressIds = f.addressIds
+  movedFieldsEq : f'.movedFields = f.movedFields
   /-- Every backing handle names a materialized root (needed to transfer the allocation
   checkpoint, which reads layouts of the handle keys, between the two frames). -/
-  matKeysMat : ∀ e ∈ q.materialized, mem.classAt q.frame e.1 = some .materialized
-  initNodupMem : q.initialized.Nodup
-  initNodupReg : q'.initialized.Nodup
-  ownBounded : Own.OwnIdsBounded q.ownership
-  noVirtAddrMem : NoVirtualAddressIds mem q
-  noVirtAddrReg : NoVirtualAddressIds rv.metaView q'
-  noVirtMovedMem : ∀ root path, mem.classAt q.frame root = some .virtual →
-    (root, path) ∉ q.movedFields
-  noVirtMovedReg : ∀ root path, rv.metaView.classAt q'.frame root = some .virtual →
-    (root, path) ∉ q'.movedFields
-  noVirtZeroMem : ∀ root val, (root, val) ∈ q.zeroValues →
-    mem.classAt q.frame root ≠ some .virtual
-  noVirtZeroReg : ∀ root val, (root, val) ∈ q'.zeroValues →
-    rv.metaView.classAt q'.frame root ≠ some .virtual
-  matLiveAgree : ∀ p, mem.classAt q.frame p = some .materialized →
-    (p ∈ q'.live ↔ p ∈ q.live)
-  matInitAgree : ∀ p, mem.classAt q.frame p = some .materialized →
-    (p ∈ q'.initialized ↔ p ∈ q.initialized)
-  regLiveValid : ∀ p, p ∈ q'.live →
-    (mem.classAt q.frame p = some .materialized ∧ p ∈ q.live) ∨
-    (base ≤ p.id ∧ rv.metaView.classAt q'.frame p = some .virtual)
+  matKeysMat : ∀ e ∈ f.materialized, mem.classAt f.frame e.1 = some .materialized
+  initNodupMem : f.initialized.Nodup
+  initNodupReg : f'.initialized.Nodup
+  noVirtAddrMem : NoVirtualAddressIdsF mem f
+  noVirtAddrReg : NoVirtualAddressIdsF rv.metaView f'
+  noVirtMovedMem : ∀ root path, mem.classAt f.frame root = some .virtual →
+    (root, path) ∉ f.movedFields
+  noVirtMovedReg : ∀ root path, rv.metaView.classAt f'.frame root = some .virtual →
+    (root, path) ∉ f'.movedFields
+  noVirtZeroMem : ∀ root val, (root, val) ∈ f.zeroValues →
+    mem.classAt f.frame root ≠ some .virtual
+  noVirtZeroReg : ∀ root val, (root, val) ∈ f'.zeroValues →
+    rv.metaView.classAt f'.frame root ≠ some .virtual
+  matLiveAgree : ∀ p, mem.classAt f.frame p = some .materialized →
+    (p ∈ f'.live ↔ p ∈ f.live)
+  matInitAgree : ∀ p, mem.classAt f.frame p = some .materialized →
+    (p ∈ f'.initialized ↔ p ∈ f.initialized)
+  regLiveValid : ∀ p, p ∈ f'.live →
+    (mem.classAt f.frame p = some .materialized ∧ p ∈ f.live) ∨
+    (base ≤ p.id ∧ rv.metaView.classAt f'.frame p = some .virtual)
   /-- Each initialized virtual root `rho` tracks has its value in the lowering. A linear root is
   always tracked (`linearOwned` also needs it). A Copy root may be pruned: `rho` drops it, and
   the lowering need not keep its value (gap 5). -/
-  virtAgree : ∀ x ty, mem.classAt q.frame x = some .virtual →
-    mem.rootType q.frame x = some ty → x ∈ q.initialized →
+  virtAgree : ∀ x ty, mem.classAt f.frame x = some .virtual →
+    mem.rootType f.frame x = some ty → x ∈ f.initialized →
     (language.operands.isCopy ty = true → rho x ≠ none) →
     ∃ sr : SSARead language.operands.Ty lang.literal ty,
       rho x = some ⟨ty, sr⟩ ∧
       match sr with
       | .literal lit =>
-        AList.lookup q.virtualValues x = language.literal ty lit.encoding
+        AList.lookup f.virtualValues x = language.literal ty lit.encoding
       | .value v =>
         let r : PlaceId := ⟨base + v.id⟩
-        rv.metaView.rootType q'.frame r = some ty ∧
-        r ∈ q'.live ∧ r ∈ q'.initialized ∧
-        AList.lookup q'.virtualValues r = AList.lookup q.virtualValues x
+        rv.metaView.rootType f'.frame r = some ty ∧
+        r ∈ f'.live ∧ r ∈ f'.initialized ∧
+        AList.lookup f'.virtualValues r = AList.lookup f.virtualValues x
   pendingAgree : ∀ e ∈ pending,
     let r : PlaceId := ⟨base + e.2.1.id⟩
-    rv.metaView.rootType q'.frame r = some e.1 ∧
-    r ∈ q'.live ∧ r ∈ q'.initialized ∧
-    AList.lookup q'.virtualValues r = some e.2.2
+    rv.metaView.rootType f'.frame r = some e.1 ∧
+    r ∈ f'.live ∧ r ∈ f'.initialized ∧
+    AList.lookup f'.virtualValues r = some e.2.2
   pendingNodup : (pending.map fun e => e.2.1.id).Nodup
   pendingDisjointRho : ∀ e ∈ pending, ∀ x sr, rho x = some sr →
     match sr.2 with
     | .value v => v.id ≠ e.2.1.id
     | .literal _ => True
   linearOwned : ∀ v ty,
-    rv.metaView.rootType q'.frame ⟨base + v⟩ = some ty →
+    rv.metaView.rootType f'.frame ⟨base + v⟩ = some ty →
     language.operands.isCopy ty = false →
-    ⟨base + v⟩ ∈ q'.initialized →
+    ⟨base + v⟩ ∈ f'.initialized →
     (∃ val, ⟨ty, ⟨v⟩, val⟩ ∈ pending) ∨
-    (∃ x, mem.classAt q.frame x = some .virtual ∧
-      mem.rootType q.frame x = some ty ∧
-      x ∈ q.initialized ∧
+    (∃ x, mem.classAt f.frame x = some .virtual ∧
+      mem.rootType f.frame x = some ty ∧
+      x ∈ f.initialized ∧
       rho x = some ⟨ty, .value ⟨v⟩⟩)
   /-- Linear ownership is unique: at most one initialized linear virtual root renames to a
   given register. This replaces a separate owner map, which `rho` determines. -/
-  linearRhoUnique : LinearRhoUnique mem q.frame q.initialized rho
+  linearRhoUnique : LinearRhoUnique mem f.frame f.initialized rho
+
+/-- Pointwise state relation between a (post-pre-read) `Memory` state `q` and a `RegView`
+state `q'` under renaming `rho` and pending synthetic-load
+registers `pending`. -/
+structure StateRel (mem : Memory lang profile) (rv : SpikeRegView lang profile)
+    (base : Nat) (rho : Rho language.operands.Ty lang.literal) (pending : Pending language.operands.Ty language.operands.Val)
+    (q q' : MemoryRegisters language profile) : Prop
+    extends Shared q q', FrameRel mem rv base rho pending q.toMemoryFrame q'.toMemoryFrame where
+  callersAddressedEq :
+    q'.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues)) =
+      q.callers.map (fun c => (c.caller.addressIds, c.caller.zeroValues))
 
 /-- Full simulation invariant `R`: relates `Memory` state `q` (which has not yet stepped
 through the current instruction's synthetic-load prefix `preOps`) to `RegView` state `q'`
@@ -1328,6 +1345,38 @@ inductive DestRenames (rho : Rho language.operands.Ty lang.literal) :
   | materialized {ty : language.operands.Ty} (p : Place language.operands.Ty ty) :
       DestRenames rho ⟨p, .materialized⟩ (.place p) rho
 
+/-- Left-to-right renaming of a call's operand list (`Memory.readOperands` order): the list
+counterpart of `ArgsRename`. -/
+inductive OperandsRename (siteOf : Nat → CFGSite) :
+    Nat →
+    Rho language.operands.Ty lang.literal →
+    List (Sigma (MemoryRead language.operands.Ty lang.literal)) →
+    List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
+    List (Sigma (SSARead language.operands.Ty lang.literal)) →
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {opIdx : Nat} {rho : Rho language.operands.Ty lang.literal} :
+      OperandsRename siteOf opIdx rho [] [] [] rho
+  | cons {opIdx : Nat} {ty : language.operands.Ty}
+      {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
+      {mArg : MemoryRead language.operands.Ty lang.literal ty}
+      {mRest : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {lHead lTail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {sArg : SSARead language.operands.Ty lang.literal ty}
+      {sRest : List (Sigma (SSARead language.operands.Ty lang.literal))} :
+      ReadRenames (siteOf opIdx) rho0 mArg lHead sArg rho1 →
+      OperandsRename siteOf (opIdx + 1) rho1 mRest lTail sRest rho2 →
+      OperandsRename siteOf opIdx rho0 (⟨ty, mArg⟩ :: mRest) (lHead ++ lTail) (⟨ty, sArg⟩ :: sRest) rho2
+
+/-- An optional destination renames as `DestRenames`, or is absent on both sides. -/
+inductive OptDestRenames (rho : Rho language.operands.Ty lang.literal) :
+    Option (Sigma (MemoryPlace language.operands.Ty)) →
+    Option (Sigma (SSADest language.operands.Ty)) →
+    Rho language.operands.Ty lang.literal → Prop where
+  | none : OptDestRenames rho none none rho
+  | some {ty : language.operands.Ty} {mDst : MemoryPlace language.operands.Ty ty}
+      {sDst : SSADest language.operands.Ty ty} {rho' : Rho language.operands.Ty lang.literal} :
+      DestRenames rho mDst sDst rho' → OptDestRenames rho (some ⟨ty, mDst⟩) (some ⟨ty, sDst⟩) rho'
+
 /-- Readable inductive relation for a single `MemoryInst` lowering to `RegOp`s plus
 boundary origins (for 0-instruction virtual renames / virtual lifetime erasures).
 Virtual `bind`/`assign` are zero-instruction renamings (`bindVirtual`/`assignVirtual`, a
@@ -1408,6 +1457,21 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {orig : Origin} {x : PlaceId} :
       InstRenames fn blk instIdx rho ⟨orig, .endLifetime x⟩
         [.located orig (.endLifetime x)] [] rho
+  /-- A call: the operands rename left to right with their synthetic loads (`OperandsRename`,
+  rho0 to rho1), the optional destination renames from rho1 (`OptDestRenames`, to rho2), and the
+  lowered call keeps the callee and the checks. The callee's entry is renamed once per function
+  (`EntryRenames`), not per call site. -/
+  | call {callee : FnId} {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
+      {orig : Origin} {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+      {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {checks : List OperationCheck}
+      {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))}
+      {sDst : Option (Sigma (SSADest language.operands.Ty))} :
+      OperandsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1 →
+      OptDestRenames rho1 mDst sDst rho2 →
+      InstRenames fn blk instIdx rho0 ⟨orig, .call callee mDst mArgs checks⟩
+        (loads ++ [.located orig (.call callee sDst sArgs checks)]) [] rho2
 
 /-- Sequence of instruction renamings along a basic block. -/
 inductive InstsRename (fn : FnId) (blk : BlockId) :
@@ -4961,8 +5025,8 @@ theorem prepareAddresses_preserves_stateRel {mem : Memory lang profile}
     initNodupMem := hIq ▸ hRel.initNodupMem
     initNodupReg := hIq' ▸ hRel.initNodupReg
     ownBounded := hOq ▸ hRel.ownBounded
-    noVirtAddrMem := hRel.noVirtAddrMem.prepareAddresses hNonVirtMem
-    noVirtAddrReg := hRel.noVirtAddrReg.prepareAddresses hNonVirtReg
+    noVirtAddrMem := NoVirtualAddressIds.prepareAddresses hRel.noVirtAddrMem hNonVirtMem
+    noVirtAddrReg := NoVirtualAddressIds.prepareAddresses hRel.noVirtAddrReg hNonVirtReg
     noVirtMovedMem := by rw [hFq, hMvq]; exact hRel.noVirtMovedMem
     noVirtMovedReg := by rw [hFq', hMvq']; exact hRel.noVirtMovedReg
     noVirtZeroMem := by rw [hFq, hZq]; exact hRel.noVirtZeroMem
