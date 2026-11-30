@@ -540,11 +540,12 @@ theorem jump_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hPP : mem.PromotionPlacesWF language)
     (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
     ∃ n'', ssa.regView.Steps q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
   obtain ⟨S, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
-    hGo⟩ := jump_simulates P hForm hA hSrc hEnd hPC hEx hDB hCert hWF hWF' hT
+    hGo⟩ := jump_simulates P hForm hA hSrc hEnd hPC hEx hDB hCert hPP hWF hWF' hT
   subst hReads
   obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := hEdge.fill_of_transfer rfl hVP hWF hT
   exact hGo _ vals qMid hShape hReady hRead hVals hOK
@@ -559,6 +560,7 @@ theorem branch_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang p
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hPP : mem.PromotionPlacesWF language)
     (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {v : language.operands.Val} {flag : Bool}
     (hTest : mem.readValue q test = some (v, afterRead))
@@ -575,7 +577,7 @@ theorem branch_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang p
     obtain ⟨sTest, rhoT, Sy, Sn, hTestRen, -⟩ := hTerm
     exact ⟨hTestRen.whole, VirtualReadReady.of_readValue hTestRen.whole hTestRen.isVirtual_of_nil hTest⟩
   obtain ⟨S, C, tys, mArgs, loads, sArgs, rhoT, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
-    hGo⟩ := branch_simulates P hForm hA hSrc hEnd hPC hEx hDB hCert hWF hWF' hTestReady hTest hFlag hT
+    hGo⟩ := branch_simulates P hForm hA hSrc hEnd hPC hEx hDB hCert hPP hWF hWF' hTestReady hTest hFlag hT
   have hFr : afterRead.frame = q.frame := (readValue_frame_effects_inst hTest).1
   have hT' : mem.Transfer ⟨(if flag then yes else no).target, mArgs.memoryReads⟩ afterRead n false := by
     rw [hReads]; exact hT

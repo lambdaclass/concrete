@@ -1060,7 +1060,7 @@ theorem car_back_clause :
       (blkAt 4) (blkAt 5) (blkAt 1) memBlk1 where
   argsRename := .cons (ReadRenames.virtualCopy ⟨6⟩ (.value ⟨16⟩) rfl)
     (.cons (ReadRenames.virtualMove ⟨3⟩ (.value ⟨25⟩) rfl) .nil)
-  loadsWF := trivial
+  loadsFresh := .nil
   tysEq := rfl
   blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
   paramsM := rfl
@@ -1162,7 +1162,7 @@ hypothesis. -/
 theorem car_R_back : R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n1 := by
   obtain ⟨ks, hks, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
     car_back_clause.simulates_parts (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl 
-      carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
+      carCompat (by decide) car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
         have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
@@ -1206,7 +1206,7 @@ jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a sta
 theorem car_back_steps :
     ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n'' :=
   have h := car_back_clause.simulates (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl 
-      carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
+      carCompat (by decide) car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
         have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
@@ -1232,7 +1232,7 @@ theorem car_branch_yes_clause :
       (fun i => .branchYesArg witnessFn ⟨1⟩ ⟨2⟩ i) rhoB1 ⟨2⟩ ⟨8⟩ ⟨9⟩ .nil [] .nil rhoB1 rhoB1 [] [] []
       (blkAt 8) (blkAt 9) (blkAt 2) memBlk2 where
   argsRename := .nil
-  loadsWF := trivial
+  loadsFresh := .nil
   tysEq := rfl
   blockM := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨2⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
   paramsM := rfl
@@ -1279,7 +1279,7 @@ theorem car_branch_steps :
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
   obtain ⟨n'', ⟨hS, -⟩, hR⟩ := branch_simulates_at (language := carLanguage) carFormed carHeader (flag := true) (sTest := .value ⟨10⟩) (src := ⟨1⟩)
-    (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨10⟩) rfl) car_branch_yes_clause rfl rfl rfl carCompat car_R_entry
+    (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨10⟩) rfl) car_branch_yes_clause rfl rfl rfl carCompat (fun _ h => nomatch h) car_R_entry
     (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
     ⟨rfl, rfl, by decide, by decide, rfl⟩ (v := T) (by with_unfolding_all rfl) rfl trivial [] rfl rfl rfl
     trivial hT hDB hCert (srcM := memBlk1) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl

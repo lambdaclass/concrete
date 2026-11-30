@@ -345,12 +345,11 @@ theorem PointRel.next_inst {mem : Memory lang profile} {ssa : SpikeSSA lang prof
   obtain ⟨ops1, b1, rho1, body, h1, -, h2, h3, -, h5⟩ := h.next_inst_lowered hBlk hOp
   exact ⟨ops1, b1, rho1, body, h1, h2, h3, h5⟩
 
-/-- **The handoff classifies every place of a source instruction**: under `PromotionPlacesWF`, each
-place an instruction of a block of `fn` names has the storage class its tag says. -/
-theorem promotionPlaces_classAt {mem : Memory lang profile} (hPP : mem.PromotionPlacesWF language)
-    {fn : FnId} {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk)
-    {op : LocatedOp (MemoryInst lang)} (hop : op ∈ mBlk.body) :
-    ∀ p ∈ op.instruction.promotionPlaces, mem.classAt fn p.2.logical.root = some p.2.storage := by
+/-- **The handoff classifies every place of a source block**: under `PromotionPlacesWF`, each
+place a block of `fn` names has the storage class its tag says. -/
+theorem blockPlaces_classAt {mem : Memory lang profile} (hPP : mem.PromotionPlacesWF language)
+    {fn : FnId} {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk) :
+    ∀ p ∈ mBlk.promotionPlaces, mem.classAt fn p.2.logical.root = some p.2.storage := by
   intro p hp
   obtain ⟨g, hg, hmb, -⟩ := blockOf_mem hBlk
   cases hl : AList.lookup mem.functions fn with
@@ -358,12 +357,59 @@ theorem promotionPlaces_classAt {mem : Memory lang profile} (hPP : mem.Promotion
   | some e =>
     have hgE : e.2 = g := by simpa [Memory.graphAt, hl] using hg
     have hmem := ConcreteSpec.Core.AList.lookup_mem hl
-    have h := (hPP _ hmem mBlk (hgE ▸ hmb) p (List.mem_append_left _ (List.mem_append_right _
-      (List.mem_flatMap.mpr ⟨op, hop, hp⟩)))).1
+    have h := (hPP _ hmem mBlk (hgE ▸ hmb) p hp).1
     unfold Memory.classAt
     cases hs : AList.lookup mem.storage fn with
     | none => rw [hs] at h; cases h
     | some cls => rw [hs] at h; exact h
+
+/-- **The handoff classifies every place of a source instruction** (`blockPlaces_classAt`). -/
+theorem promotionPlaces_classAt {mem : Memory lang profile} (hPP : mem.PromotionPlacesWF language)
+    {fn : FnId} {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk)
+    {op : LocatedOp (MemoryInst lang)} (hop : op ∈ mBlk.body) :
+    ∀ p ∈ op.instruction.promotionPlaces, mem.classAt fn p.2.logical.root = some p.2.storage :=
+  fun p hp => blockPlaces_classAt hPP hBlk p (List.mem_append_left _ (List.mem_append_right _
+    (List.mem_flatMap.mpr ⟨op, hop, hp⟩)))
+
+theorem Args.promotionPlaces_memoryReads {tys : List language.operands.Ty} :
+    ∀ (mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys),
+      (mArgs.memoryReads.flatMap fun a => a.2.promotionPlaces) = mArgs.promotionPlaces
+  | .nil => rfl
+  | .cons _ rest => by
+    rw [Args.memoryReads, List.flatMap_cons, Args.promotionPlaces, Args.promotionPlaces_memoryReads rest]
+
+/-- **The handoff classifies the arguments of a source edge** (`blockPlaces_classAt`): the edge
+`e` of the block's jump or of either side of its branch, whose arguments are `mArgs`. -/
+theorem edgeArgs_classAt {mem : Memory lang profile} (hPP : mem.PromotionPlacesWF language)
+    {fn : FnId} {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk)
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : mBlk.ending = .jump e ∨ ∃ test other, mBlk.ending = .branch test e other ∨
+      mBlk.ending = .branch test other e)
+    {tys : List language.operands.Ty} {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    (hArgs : e.arguments = mArgs.memoryReads) :
+    ∀ p ∈ mArgs.promotionPlaces, mem.classAt fn p.2.logical.root = some p.2.storage := by
+  intro p hp
+  refine blockPlaces_classAt hPP hBlk p (List.mem_append_right _ ?_)
+  rw [← Args.promotionPlaces_memoryReads, ← hArgs] at hp
+  rcases hEnd with h | ⟨test, other, h | h⟩ <;> rw [h] <;> simp only [MemoryTerm.promotionPlaces]
+  · exact hp
+  · obtain ⟨a, ha, hpa⟩ := List.mem_flatMap.mp hp
+    exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨a, List.mem_append_left _ ha, hpa⟩)
+  · obtain ⟨a, ha, hpa⟩ := List.mem_flatMap.mp hp
+    exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨a, List.mem_append_right _ ha, hpa⟩)
+
+/-- **The handoff classifies the arguments of a branch's taken arm** (`edgeArgs_classAt`). -/
+theorem branchArm_classAt {mem : Memory lang profile} (hPP : mem.PromotionPlacesWF language)
+    {fn : FnId} {b : BlockId} {mBlk : MemoryBlock lang} (hBlk : blockOf mem fn b = some mBlk)
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : mBlk.ending = .branch test yes no) {flag : Bool} {T : BlockId}
+    {tys : List language.operands.Ty} {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    (hArm : (if flag then yes else no) = ⟨T, mArgs.memoryReads⟩) :
+    ∀ p ∈ mArgs.promotionPlaces, mem.classAt fn p.2.logical.root = some p.2.storage :=
+  edgeArgs_classAt hPP hBlk (e := if flag then yes else no)
+    (.inr ⟨test, by cases flag <;> simp only [Bool.false_eq_true, ite_false, ite_true] <;>
+      first | exact ⟨_, .inl hEnd⟩ | exact ⟨_, .inr hEnd⟩⟩) (by rw [hArm])
 
 /-- **The lowered ops of one source instruction** at `fn`, as the point relation gives them
 (`PointRel.next_inst_lowered`): a sublist of one lowered block, with synthetic loads fresh against
@@ -443,6 +489,7 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hPP : mem.PromotionPlacesWF language)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
     ∃ (S C : BlockId) (tys : List language.operands.Ty)
@@ -478,7 +525,8 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
       obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
       rw [hg]; rfl)
   rw [← hReads] at hT hEnd
-  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates hForm P.header rfl hCompat hR0 hWF hWF' hReady slots hShape hRead
+  have hCls := edgeArgs_classAt hPP (show blockOf mem q.frame q.block = some srcM from hSrc) (.inl hEnd) rfl
+  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates hForm P.header rfl hCompat hCls hR0 hWF hWF' hReady slots hShape hRead
     hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB' hEndB hPCB
   obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
   refine ⟨n'', hSt, ?_, ?_⟩
@@ -503,6 +551,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hPP : mem.PromotionPlacesWF language)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {v : language.operands.Val} {flag : Bool}
     (hTestReady : VirtualReadReady mem q test) (hTest : mem.readValue q test = some (v, afterRead))
@@ -573,8 +622,9 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     refine ⟨S, C, tys, mArgs, loads, sArgs, rhoT, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge, ?_⟩
     intro slots vals qMid hShape hReady hRead hVals hOK
     rw [← hReads] at hArm
+    have hCls := branchArm_classAt hPP (show blockOf mem q.frame q.block = some srcM from hSrc) hEnd hArm
     rw [hArm] at hT
-    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hForm P.header hTestRen hEdge hArm hArmS rfl hCompat hR0 hWF hWF'
+    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hForm P.header hTestRen hEdge hArm hArmS rfl hCompat hCls hR0 hWF hWF'
       hTestReady hTest hFlag hReady slots hShape hRead hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB'
       hEndB hPCB
     obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT

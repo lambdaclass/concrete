@@ -488,6 +488,25 @@ theorem SpikeSSA.mem_of_blocksOf {b : BlockId} {body : List (SpikeOp lang)} {bnd
     cases hEq
     exact ⟨locals, g, blk, rfl, List.mem_of_find?_eq_some hFind, rfl⟩
 
+/-- **A body of the register view is a lowered block's decoded body** (the converse of
+`SpikeSSA.bodyAt_of_blocksOf`): the view has no other body carrier. -/
+theorem SpikeSSA.lowered_of_bodyAt {b : BlockId} {ops : List (MemoryViewOp lang)}
+    (h : ssa.regView.bodyAt fn b = some ops) :
+    ∃ (locals : LocalTypes language.operands.Ty) (g : SpikeGraph lang) (blk : SpikeBlock lang),
+      AList.lookup ssa.functions fn = some (locals, g) ∧ blk ∈ g.blocks.toList ∧
+      ops = blk.body.map (decodeRegOp (ssa.baseOf fn)) := by
+  cases hf : AList.lookup ssa.functions fn with
+  | none =>
+    unfold SpikeRegView.bodyAt at h
+    rw [show ssa.regView.bodies = List.map (fun e => (e.1, loweredBodies (entryBase e.2) e.2.2)) ssa.functions
+      from rfl, lookup_map_entry, hf] at h
+    cases h
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [SpikeSSA.regView_bodyAt hf] at h
+    obtain ⟨blk, hFind, hEq⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨locals, g, blk, rfl, List.mem_of_find?_eq_some hFind, by rw [← hEq, SpikeSSA.baseOf_eq hf]⟩
+
 /-- **A lowered call with destination `sDst`** in function `fn`: some lowered block of `fn` holds
 a located call writing `sDst`. The caller side of a call records it (`CallerRel.lowered`), so the
 return's register destination is typed by the program (`CallLowered.regType`). -/

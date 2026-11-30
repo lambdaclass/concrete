@@ -5109,6 +5109,50 @@ theorem MatLoadIn.mono {places places' : List (Sigma (MemoryPlace language.opera
   | .synthetic _ (.transfer ..), h => h.elim
   | .located _ _, h => h.elim
 
+/-- **A load is determined by its decoding**: an op decoding as the load `l` at the same base is
+`l` (the register `BIR.register base dst` determines `dst`). -/
+theorem MatLoadIn.decode_inj {places : List (Sigma (MemoryPlace language.operands.Ty))} {base : Nat} :
+    ∀ {l o : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}, MatLoadIn places l →
+      decodeRegOp base o = decodeRegOp base l → o = l
+  | .synthetic _ (.load _ ⟨_⟩ ⟨_, _⟩), .synthetic _ (.load _ ⟨_⟩ ⟨_, _⟩), _, h => by
+    simp only [decodeRegOp] at h
+    injection h with hs hl
+    injection hl with hm hty hd hp
+    subst hs hm hty
+    have hd' := eq_of_heq hd
+    have hp' := eq_of_heq hp
+    simp only [BIR.register, MemoryPlace.mk.injEq, Place.mk.injEq, PlaceId.mk.injEq, Nat.add_left_cancel_iff,
+      and_true] at hd' hp'
+    subst hd'; obtain ⟨rfl, rfl⟩ := hp'; rfl
+  | .synthetic _ (.load _ _ _), .synthetic _ (.transfer ..), _, h => by cases h
+  | .synthetic _ (.load _ _ _), .located _ _, _, h => by cases h
+  | .synthetic _ (.transfer ..), _, hl, _ => hl.elim
+  | .located _ _, _, hl, _ => hl.elim
+
+/-- An op loading a place of `places` is a synthetic load. -/
+theorem MatLoadIn.shape {places : List (Sigma (MemoryPlace language.operands.Ty))} :
+    ∀ {l : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}, MatLoadIn places l →
+      ∃ (site : CFGSite) (mode : ReadMode) (ty : language.operands.Ty)
+        (dst : SSAValue language.operands.Ty ty) (src : Place language.operands.Ty ty),
+        l = .synthetic site (.load mode dst src)
+  | .synthetic _ (.load _ _ _), _ => ⟨_, _, _, _, _, rfl⟩
+  | .synthetic _ (.transfer ..), h => h.elim
+  | .located _ _, h => h.elim
+
+/-- **Loads are determined by their decoded list**: a body decoding as the loads `loads` at the same
+base is `loads`. -/
+theorem MatLoadIn.map_decode_inj {places : List (Sigma (MemoryPlace language.operands.Ty))} {base : Nat} :
+    ∀ {loads body : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))},
+      (∀ l ∈ loads, MatLoadIn places l) → loads.map (decodeRegOp base) = body.map (decodeRegOp base) →
+      body = loads
+  | [], [], _, _ => rfl
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+  | l :: ls, o :: os, hS, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    rw [MatLoadIn.decode_inj (hS l List.mem_cons_self) h.1.symm,
+      MatLoadIn.map_decode_inj (fun x hx => hS x (List.mem_cons_of_mem _ hx)) h.2]
+
 /-- A renamed read's loads read the read's own place. -/
 theorem ReadRenames.matLoads {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
     {ty : language.operands.Ty} {m : MemoryRead language.operands.Ty lang.literal ty}
@@ -5152,6 +5196,11 @@ theorem OperandsRename.matLoads {siteOf : Nat → CFGSite} :
     · exact MatLoadIn.mono (fun _ hp => by
         obtain ⟨a, ha, hp⟩ := List.mem_flatMap.mp hp
         exact List.mem_flatMap.mpr ⟨a, List.mem_cons_of_mem _ ha, hp⟩) (OperandsRename.matLoads rest o ho)
+
+/-- No loads are fresh against any map. -/
+theorem LoadsFresh.nil {rho : Rho language.operands.Ty lang.literal} : LoadsFresh rho [] := by
+  intro z sr _ _
+  obtain ⟨_, _ | _⟩ := sr <;> simp [loadDests]
 
 theorem LoadsFresh.tail {rho : Rho language.operands.Ty lang.literal}
     {o : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}
