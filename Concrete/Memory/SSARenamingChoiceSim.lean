@@ -1,5 +1,6 @@
 import Concrete.Memory.SSARenamingReady
 import Concrete.Memory.SSARenamingChoice
+import Concrete.Memory.SSARenamingChoiceSwap
 
 /-!
 # Choice-indexed backward steps (IR1 spike, unsealed; rd15 task 2)
@@ -12,6 +13,9 @@ choice. `StateRel.materializedEq` supplies the equal handles.
 
 - `edge_transfer_simulates_at`: the source's `Transfer` is matched at the register view's
   synthetic transfer sub-step, at that sub-step's placements.
+- `return_target_step` (rd13 gap 4): a register-view return at a choice `ch`, with the source
+  stepping normally at `ch`, lands in `ProgRel`; progress at `ch` (`return_progress_at`) and
+  determinism per choice (`SpikeRegView.StepWith.det`) single out the target's successor.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -58,5 +62,26 @@ theorem edge_transfer_simulates_at {mem : Memory lang profile} {rv : SpikeRegVie
     rw [Memory.readOperands_materialized hRead']
     first | exact hRel.materializedEq | exact hRel.materializedEq.symm
   · first | exact hR.materializedEq | exact hR.materializedEq.symm
+
+/-- **The callee-return target step (rd13 gap 4).** At a returning block end related by
+`ProgRel` under `s :: stk`, every register-view step at a choice `ch` is matched: if the source
+steps normally at the same `ch` (source safety plus the choice swap, `ReturnWith.swap`), the
+target's successor is related to the source's by `ProgRel` under `stk`. Progress at `ch` gives
+one related register-view successor, and the register view is deterministic at `ch`. -/
+theorem return_target_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n qT : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
+    (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q') (wf' : rv.metaView.LayoutsWF)
+    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem rv (P.baseOf c.caller.frame) c.caller s)
+    (ch : StepChoice language) (hT : rv.StepWith ch q' qT)
+    (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
+    ProgRel mem rv P s.rho2 [] [] stk n qT := by
+  obtain ⟨n', hS', hR⟩ := return_progress_at P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hStep hNX
+  rwa [SpikeRegView.StepWith.det wf' hWF'.matSized hT hS']
 
 end Concrete.Memory.SSARenamingSpike
