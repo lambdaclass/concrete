@@ -1551,7 +1551,7 @@ inductive OptDestRenames (rho : Rho language.operands.Ty lang.literal) :
 boundary origins (for 0-instruction virtual renames / virtual lifetime erasures).
 Virtual `bind`/`assign` are zero-instruction renamings (`bindVirtual`/`assignVirtual`, a
 source-only stutter); this is the only form (Item 8, decided: ownership transfer by alias). -/
-inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
+inductive InstRenames (mem : Memory lang profile) (fn : FnId) (blk : BlockId) (instIdx : Nat) :
     Rho language.operands.Ty lang.literal →
     LocatedOp (MemoryInst lang) →
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
@@ -1564,7 +1564,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
       ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
-      InstRenames fn blk instIdx rho0
+      InstRenames mem fn blk instIdx rho0
         ⟨orig, .bind ⟨⟨x, []⟩, .virtual⟩ mSrc⟩ loads [orig]
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
   | bindMaterialized {ty : language.operands.Ty}
@@ -1574,7 +1574,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
       ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
-      InstRenames fn blk instIdx rho0
+      InstRenames mem fn blk instIdx rho0
         ⟨orig, .bind ⟨p, .materialized⟩ mSrc⟩
         (loads ++ [.located orig (.assign p sSrc)]) [] rho1
   | assignVirtual {ty : language.operands.Ty}
@@ -1584,7 +1584,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
       ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
-      InstRenames fn blk instIdx rho0
+      InstRenames mem fn blk instIdx rho0
         ⟨orig, .assign ⟨⟨x, []⟩, .virtual⟩ mSrc⟩ loads [orig]
         (updateRho rho1 x (some ⟨ty, sSrc⟩))
   | assignMaterialized {ty : language.operands.Ty}
@@ -1594,7 +1594,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {sSrc : SSARead language.operands.Ty lang.literal ty} :
       ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1 →
-      InstRenames fn blk instIdx rho0
+      InstRenames mem fn blk instIdx rho0
         ⟨orig, .assign ⟨p, .materialized⟩ mSrc⟩
         (loads ++ [.located orig (.assign p sSrc)]) [] rho1
   | op {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
@@ -1609,23 +1609,30 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {sDst : SSADest language.operands.Ty ty} :
       ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1 →
       DestRenames rho1 mDst sDst rho2 →
-      InstRenames fn blk instIdx rho0
+      InstRenames mem fn blk instIdx rho0
         ⟨orig, .op mDst fop mArgs checks (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)⟩
         (loads ++ [.located orig (.op sDst fop sArgs checks mAddrs)]) [] rho2
+  /-- The four lifetime constructors are tied to the source root's class (`mem.classAt fn x`): a
+  virtual root's begin/end is dropped, a materialized root's is kept. Bind/assign/op/call carry no
+  class premise: they are tag-driven, and `PromotionPlacesWF` ties the tag to the class. -/
   | beginVirtual {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho ⟨orig, .beginLifetime x⟩ [] [orig] rho
+      mem.classAt fn x = some .virtual →
+      InstRenames mem fn blk instIdx rho ⟨orig, .beginLifetime x⟩ [] [orig] rho
   | beginMaterialized {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho ⟨orig, .beginLifetime x⟩
+      mem.classAt fn x = some .materialized →
+      InstRenames mem fn blk instIdx rho ⟨orig, .beginLifetime x⟩
         [.located orig (.beginLifetime x)] [] rho
   | endVirtual {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho ⟨orig, .endLifetime x⟩ [] [orig]
+      mem.classAt fn x = some .virtual →
+      InstRenames mem fn blk instIdx rho ⟨orig, .endLifetime x⟩ [] [orig]
         (updateRho rho x none)
   | endMaterialized {rho : Rho language.operands.Ty lang.literal}
       {orig : Origin} {x : PlaceId} :
-      InstRenames fn blk instIdx rho ⟨orig, .endLifetime x⟩
+      mem.classAt fn x = some .materialized →
+      InstRenames mem fn blk instIdx rho ⟨orig, .endLifetime x⟩
         [.located orig (.endLifetime x)] [] rho
   /-- A call: the operands rename left to right with their synthetic loads (`OperandsRename`,
   rho0 to rho1), the optional destination renames from rho1 (`OptDestRenames`, to rho2), and the
@@ -1640,7 +1647,7 @@ inductive InstRenames (fn : FnId) (blk : BlockId) (instIdx : Nat) :
       {sDst : Option (Sigma (SSADest language.operands.Ty))} :
       OperandsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1 →
       OptDestRenames rho1 mDst sDst rho2 →
-      InstRenames fn blk instIdx rho0 ⟨orig, .call callee mDst mArgs checks⟩
+      InstRenames mem fn blk instIdx rho0 ⟨orig, .call callee mDst mArgs checks⟩
         (loads ++ [.located orig (.call callee sDst sArgs checks)]) [] rho2
 
 /-- The registers an instruction's synthetic loads write, in order. -/
@@ -1660,22 +1667,22 @@ def LoadsFresh (rho0 : Rho language.operands.Ty lang.literal)
 
 /-- Sequence of instruction renamings along a basic block. Each instruction's synthetic loads are
 fresh against the map at its start (`LoadsFresh`). -/
-inductive InstsRename (fn : FnId) (blk : BlockId) :
+inductive InstsRename (mem : Memory lang profile) (fn : FnId) (blk : BlockId) :
     Nat → Rho language.operands.Ty lang.literal →
     List (LocatedOp (MemoryInst lang)) →
     List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) →
     List Origin →
     Rho language.operands.Ty lang.literal → Prop where
   | nil {idx : Nat} {rho : Rho language.operands.Ty lang.literal} :
-      InstsRename fn blk idx rho [] [] [] rho
+      InstsRename mem fn blk idx rho [] [] [] rho
   | cons {idx : Nat} {rho0 rho1 rho2 : Rho language.operands.Ty lang.literal}
       {op : LocatedOp (MemoryInst lang)} {rest : List (LocatedOp (MemoryInst lang))}
       {ops1 ops2 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
       {b1 b2 : List Origin} :
-      InstRenames fn blk idx rho0 op ops1 b1 rho1 →
+      InstRenames mem fn blk idx rho0 op ops1 b1 rho1 →
       LoadsFresh rho0 ops1 →
-      InstsRename fn blk (idx + 1) rho1 rest ops2 b2 rho2 →
-      InstsRename fn blk idx rho0 (op :: rest) (ops1 ++ ops2) (b1 ++ b2) rho2
+      InstsRename mem fn blk (idx + 1) rho1 rest ops2 b2 rho2 →
+      InstsRename mem fn blk idx rho0 (op :: rest) (ops1 ++ ops2) (b1 ++ b2) rho2
 
 /-- Finite per-function renaming witness audited by `RenamingOf` (and checked by
 `checkRenaming` in Phase 3). -/

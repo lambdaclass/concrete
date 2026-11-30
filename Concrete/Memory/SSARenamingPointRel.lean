@@ -195,7 +195,7 @@ def PointRel (mem : Memory lang profile) (ssa : SpikeSSA lang profile) (P : Prog
     AList.lookup (ssa.blocksOf f.frame) f'.block = some (sBody, sBnd) ∧
     sBody = opsPre ++ opsSuf ∧ f'.instruction = opsPre.length + k ∧
     f.instruction ≤ mBlk.body.length ∧
-    InstsRename f.frame f.block f.instruction rho (mBlk.body.drop f.instruction) opsSuf bSuf rhoEnd ∧
+    InstsRename mem f.frame f.block f.instruction rho (mBlk.body.drop f.instruction) opsSuf bSuf rhoEnd ∧
     JumpRenames mem ssa.regView (ssa.baseOf f.frame) f.frame (P.witnessOf f.frame) f.block rhoEnd mBlk.ending
 
 /-- **The relation of the active frame**: `R` (frame-local data, with the pending loads) and the
@@ -211,10 +211,10 @@ def ActiveRel (mem : Memory lang profile) (ssa : SpikeSSA lang profile) (P : Pro
 /-! ## Consequences of the point relation -/
 
 /-- An empty instruction list renames only by `nil`. -/
-theorem InstsRename.nil_inv {fn : FnId} {blk : BlockId} {idx : Nat}
+theorem InstsRename.nil_inv {mem : Memory lang profile} {fn : FnId} {blk : BlockId} {idx : Nat}
     {rho rho' : Rho language.operands.Ty lang.literal}
     {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {bnd : List Origin}
-    (h : InstsRename fn blk idx rho [] ops bnd rho') : ops = [] ∧ bnd = [] ∧ rho' = rho := by
+    (h : InstsRename mem fn blk idx rho [] ops bnd rho') : ops = [] ∧ bnd = [] ∧ rho' = rho := by
   cases h; exact ⟨rfl, rfl, rfl⟩
 
 /-- **At the end of a source block** (`hSrc`, `hPC`) the point relation gives what the edge
@@ -280,7 +280,7 @@ theorem PointRel.next_inst_lowered {mem : Memory lang profile} {ssa : SpikeSSA l
     (hOp : mBlk.body[f.instruction]? = some op) :
     ∃ (ops1 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (b1 : List Origin)
       (rho1 : Rho language.operands.Ty lang.literal) (body : List (MemoryViewOp lang)),
-      InstRenames f.frame f.block f.instruction rho op ops1 b1 rho1 ∧ LoadsFresh rho ops1 ∧
+      InstRenames mem f.frame f.block f.instruction rho op ops1 b1 rho1 ∧ LoadsFresh rho ops1 ∧
       ssa.regView.bodyAt f'.frame f'.block = some body ∧
       (∃ rest, body.drop f'.instruction = ops1.map (decodeRegOp (ssa.baseOf f.frame)) ++ rest) ∧
       (∃ (sBody : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (sBnd : List Origin),
@@ -320,7 +320,7 @@ theorem PointRel.next_inst {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     (hOp : mBlk.body[f.instruction]? = some op) :
     ∃ (ops1 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (b1 : List Origin)
       (rho1 : Rho language.operands.Ty lang.literal) (body : List (MemoryViewOp lang)),
-      InstRenames f.frame f.block f.instruction rho op ops1 b1 rho1 ∧
+      InstRenames mem f.frame f.block f.instruction rho op ops1 b1 rho1 ∧
       ssa.regView.bodyAt f'.frame f'.block = some body ∧
       (∃ rest, body.drop f'.instruction = ops1.map (decodeRegOp (ssa.baseOf f.frame)) ++ rest) ∧
       ∀ g g' : MemoryFrame language.operands.Val, g.frame = f.frame → g.block = f.block →

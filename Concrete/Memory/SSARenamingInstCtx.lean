@@ -122,7 +122,7 @@ theorem ProgRel.inst_lowered {mem : Memory lang profile} {ssa : SpikeSSA lang pr
     mem.blockAt q = some mBlk ∧ FrameCompat mem ssa q.frame (ssa.baseOf q.frame) ∧
     ∃ (ops1 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (b1 : List Origin)
       (rho1 : Rho language.operands.Ty lang.literal) (body : List (MemoryViewOp lang)),
-      InstRenames q.frame q.block q.instruction rho o ops1 b1 rho1 ∧
+      InstRenames mem q.frame q.block q.instruction rho o ops1 b1 rho1 ∧
       InstLoweredAt ssa q.frame rho ops1 ∧
       ssa.regView.bodyAt q'.frame q'.block = some body ∧
       (∃ rest, body.drop q'.instruction = ops1.map (decodeRegOp (ssa.baseOf q.frame)) ++ rest) ∧

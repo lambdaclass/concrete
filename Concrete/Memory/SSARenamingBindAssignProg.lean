@@ -32,12 +32,12 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 
 /-- **A virtual `.bind`/`.assign` renames** by `bindVirtual`/`assignVirtual`: only the read's loads,
 and `rho` maps the root to the renamed read. -/
-theorem InstRenames.bindAssign_virtual_inv {fn : FnId} {blk : BlockId} {idx : Nat}
+theorem InstRenames.bindAssign_virtual_inv {mem : Memory lang profile} {fn : FnId} {blk : BlockId} {idx : Nat}
     {rho0 rho' : Rho language.operands.Ty lang.literal} {orig : Origin} {ty : language.operands.Ty}
     {x : PlaceId} {mSrc : MemoryRead language.operands.Ty lang.literal ty} {inst : MemoryInst lang}
     (hInst : inst = .bind ⟨⟨x, []⟩, .virtual⟩ mSrc ∨ inst = .assign ⟨⟨x, []⟩, .virtual⟩ mSrc)
     {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {b : List Origin}
-    (h : InstRenames fn blk idx rho0 ⟨orig, inst⟩ ops b rho') :
+    (h : InstRenames mem fn blk idx rho0 ⟨orig, inst⟩ ops b rho') :
     ∃ (rho1 : Rho language.operands.Ty lang.literal) (sSrc : SSARead language.operands.Ty lang.literal ty),
       ReadRenames (.instOperand fn blk idx 0) rho0 mSrc ops sSrc rho1 ∧
       rho' = updateRho rho1 x (some ⟨ty, sSrc⟩) := by
@@ -49,13 +49,13 @@ theorem InstRenames.bindAssign_virtual_inv {fn : FnId} {blk : BlockId} {idx : Na
 
 /-- **A materialized `.bind`/`.assign` renames** by `bindMaterialized`/`assignMaterialized`: the
 read's loads, then a located `.assign` of the renamed read. -/
-theorem InstRenames.bindAssign_mat_inv {fn : FnId} {blk : BlockId} {idx : Nat}
+theorem InstRenames.bindAssign_mat_inv {mem : Memory lang profile} {fn : FnId} {blk : BlockId} {idx : Nat}
     {rho0 rho' : Rho language.operands.Ty lang.literal} {orig : Origin} {ty : language.operands.Ty}
     {p : Place language.operands.Ty ty} {mSrc : MemoryRead language.operands.Ty lang.literal ty}
     {inst : MemoryInst lang}
     (hInst : inst = .bind ⟨p, .materialized⟩ mSrc ∨ inst = .assign ⟨p, .materialized⟩ mSrc)
     {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {b : List Origin}
-    (h : InstRenames fn blk idx rho0 ⟨orig, inst⟩ ops b rho') :
+    (h : InstRenames mem fn blk idx rho0 ⟨orig, inst⟩ ops b rho') :
     ∃ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
       (sSrc : SSARead language.operands.Ty lang.literal ty),
       ReadRenames (.instOperand fn blk idx 0) rho0 mSrc loads sSrc rho' ∧

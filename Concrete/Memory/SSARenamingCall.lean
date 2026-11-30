@@ -574,12 +574,12 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
 /-! ## The caller side: the pushed frame -/
 
 /-- **Inverting the call clause**: a call's renaming is `InstRenames.call`. -/
-theorem InstRenames.call_inv {fn : FnId} {blk : BlockId} {idx : Nat}
+theorem InstRenames.call_inv {mem : Memory lang profile} {fn : FnId} {blk : BlockId} {idx : Nat}
     {rho0 rho' : Rho language.operands.Ty lang.literal} {orig : Origin} {callee : FnId}
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
     {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {b : List Origin}
-    (h : InstRenames fn blk idx rho0 ⟨orig, .call callee mDst mArgs checks⟩ ops b rho') :
+    (h : InstRenames mem fn blk idx rho0 ⟨orig, .call callee mDst mArgs checks⟩ ops b rho') :
     ∃ (rho1 : Rho language.operands.Ty lang.literal)
       (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
       (sArgs : List (Sigma (SSARead language.operands.Ty lang.literal)))

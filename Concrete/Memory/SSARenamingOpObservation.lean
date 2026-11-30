@@ -19,14 +19,14 @@ open ConcreteSpec.StageInterface
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-- **Inverting the `.op` clause**: an `.op`'s renaming is `InstRenames.op`. -/
-theorem InstRenames.op_inv {fn : FnId} {blk : BlockId} {idx : Nat}
+theorem InstRenames.op_inv {mem : Memory lang profile} {fn : FnId} {blk : BlockId} {idx : Nat}
     {rho0 rho' : Rho language.operands.Ty lang.literal} {orig : Origin}
     {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
     {mDst : MemoryPlace language.operands.Ty ty} {fop : lang.operation opcode types ty}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types} {checks : List OperationCheck}
     {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
     {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {b : List Origin}
-    (h : InstRenames fn blk idx rho0 ⟨orig, .op mDst fop mArgs checks addrs⟩ ops b rho') :
+    (h : InstRenames mem fn blk idx rho0 ⟨orig, .op mDst fop mArgs checks addrs⟩ ops b rho') :
     ∃ (rho1 : Rho language.operands.Ty lang.literal)
       (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
       (sArgs : Args (SSARead language.operands.Ty lang.literal) types)

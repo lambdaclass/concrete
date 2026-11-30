@@ -4812,16 +4812,16 @@ Concrete.Memory.SSARenamingSpike.InstLoweredAt.defType	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstLoweredAt.defVirtual	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstLoweredAt.fresh	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstLoweredAt.loadsWellFormed	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.InstRenames.bindAssign_mat_inv	propext
-Concrete.Memory.SSARenamingSpike.InstRenames.bindAssign_virtual_inv	propext
-Concrete.Memory.SSARenamingSpike.InstRenames.call_inv	propext
-Concrete.Memory.SSARenamingSpike.InstRenames.op_inv	propext
+Concrete.Memory.SSARenamingSpike.InstRenames.bindAssign_mat_inv	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.InstRenames.bindAssign_virtual_inv	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.InstRenames.call_inv	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.InstRenames.op_inv	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstructionStepChoice.assign_ctx	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstructionStepChoice.bindAssign_ctx	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstructionStepChoice.bind_ctx	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.InstructionStepChoice.op_ctx	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.InstsRename.brecOn	propext
-Concrete.Memory.SSARenamingSpike.InstsRename.nil_inv	propext
+Concrete.Memory.SSARenamingSpike.InstsRename.brecOn	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.InstsRename.nil_inv	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.JumpSlot.shape.eq_1	
 Concrete.Memory.SSARenamingSpike.JumpSlotG.mk.inj	
 Concrete.Memory.SSARenamingSpike.JumpSlotG.mk.injEq	propext

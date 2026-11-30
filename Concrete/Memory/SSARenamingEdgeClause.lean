@@ -1031,7 +1031,7 @@ structure RenamingOf (mem : Memory lang profile) (rv : SpikeRegView lang profile
     ∃ sBlkId sBody sBoundary rhoEnd,
       w.blockMap mBlk.id = some sBlkId ∧
       AList.lookup sBlocks sBlkId = some (sBody, sBoundary) ∧
-      InstsRename fn mBlk.id 0 (w.entryRho mBlk.id) mBlk.body sBody sBoundary rhoEnd ∧
+      InstsRename mem fn mBlk.id 0 (w.entryRho mBlk.id) mBlk.body sBody sBoundary rhoEnd ∧
       JumpRenames mem rv base fn w mBlk.id rhoEnd mBlk.ending
 
 /-! ## Pruning a Copy root (gap 5)
