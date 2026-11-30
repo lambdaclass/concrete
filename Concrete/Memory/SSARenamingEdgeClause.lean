@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingCarriedEdge
+import Concrete.Memory.SSARenamingCertBound
 
 /-!
 # The `RenamingOf` edge clause (IR1 spike, unsealed)
@@ -336,6 +337,27 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
 
 /-! ## The clause gives the simulation of the edge -/
 
+/-- The carried roots' runtime values: each carried root of the clause is bound after the
+argument reads (`CertBound.carried`), so the slots can be filled with its value. -/
+theorem carried_slots_of_bound {qMid : MemoryRegisters language profile}
+    (ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit))
+    (hK : ∀ k ∈ ks0, k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
+      (AList.lookup qMid.virtualValues k.x).isSome) :
+    ∃ ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val),
+      ks.map CarriedSlot.shape = ks0 ∧ ∀ k ∈ ks, k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
+        AList.lookup qMid.virtualValues k.x = some k.v := by
+  induction ks0 with
+  | nil => exact ⟨[], rfl, fun _ h => nomatch h⟩
+  | cons k0 rest ih =>
+    obtain ⟨ks, hks, hB⟩ := ih fun k hk => hK k (List.mem_cons_of_mem _ hk)
+    obtain ⟨hl, hi, hv⟩ := hK k0 List.mem_cons_self
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hv
+    refine ⟨⟨k0.ty, k0.x, k0.cur, k0.cap, k0.param, v⟩ :: ks, ?_, fun k hk => ?_⟩
+    · simp only [List.map_cons, hks]; rfl
+    · rcases List.mem_cons.mp hk with rfl | hk
+      · exact ⟨hl, hi, hv⟩
+      · exact hB k hk
+
 /-- **The edge clause gives the split run and `R` under the target's entry `rho`.**
 
 The runtime facts are those of the `Memory` edge:
@@ -343,8 +365,11 @@ The runtime facts are those of the `Memory` edge:
 - the argument reads;
 - the parameter writes;
 - the runtime slot values;
-- for each carried root, that it is bound in the state after the reads.
+- the definite-binding certificate (`CertBound`, a reachable-state invariant of `Memory`) at the
+  jump, with the source block's jump terminator.
 
+The carried roots are bound after the argument reads by the certificate (`CertBound.carried`),
+so their slots are filled from the state; no hypothesis about them remains.
 The clause supplies every static hypothesis of `mixed_edge_carried_simulates`.
 `pfresh_of_static` gives its dynamic `hPFresh`, and `edge_join` re-bases the result on the
 entry `rho`. -/
@@ -365,14 +390,15 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     (hArgsReady : MixedArgsReady mem q mArgs)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (hShape : slots.map EdgeSlot.shape = slots0)
-    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
-    (hKShape : ks.map CarriedSlot.shape = ks0)
     (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
     (hOK : SlotsOK mem q slots)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
-    (hKBound : ∀ k ∈ ks, k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
-      AList.lookup qMid.virtualValues k.x = some k.v) :
+    {srcM : MemoryBlock lang} (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hSrc : mem.blockAt q = some srcM) (hEnd : srcM.ending = .jump ⟨T, mArgs.memoryReads⟩)
+    (hPC : q.instruction = srcM.body.length) :
+    ∃ ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val),
+    ks.map CarriedSlot.shape = ks0 ∧
     ∃ qS' qL' qC' qa qt n'' vs,
       rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
       ExecSyntheticLoads rv base loads qS' qL' ∧
@@ -384,6 +410,12 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
       rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base
         (EdgeSlot.jumps slots ps ++ ks.map CarriedSlot.header)⟩ qt n'' false ∧
       R mem rv base entry [] [] n n'' := by
+  obtain ⟨ks, hKShape, hKBound⟩ := carried_slots_of_bound (qMid := qMid) ks0 fun k hk => by
+    obtain ⟨g, hg, hm⟩ := h.carriedIncoming k hk
+    obtain ⟨hl, hi, hv, _⟩ := CertBound.carried hDB hCert hSrc hEnd hPC hRead
+      ⟨g, hFrame ▸ hg, hm⟩ (hFrame ▸ (h.carriedVirtual k hk).1)
+    exact ⟨hl, hi, hv⟩
+  refine ⟨ks, hKShape, ?_⟩
   subst hFrame
   let js := EdgeSlot.jumps slots ps
   let jsAll := js ++ ks.map CarriedSlot.header

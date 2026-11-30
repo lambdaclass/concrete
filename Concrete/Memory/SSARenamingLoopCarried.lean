@@ -1150,10 +1150,25 @@ theorem carRV_params_virtual (q : MemoryRegisters carLanguage witnessProfile) (h
     with_unfolding_all decide
   | n + 8 => cases hb
 
+/-- The back edge's source block `B2` of the source program. -/
+def memBlk2 : MemoryBlock witnessLowering :=
+  (carMem.functions.head?.map fun f => f.2.2.blocks[2]?).join.getD ⟨⟨0⟩, [], [], .ret none, []⟩
+
+/-- **The definite-binding certificate holds at the back-edge source**: `c11` is reached from
+`Initial` by fourteen `Memory` steps, each of which keeps `CertBound`. -/
+theorem car_cert_c11 : CertBound (language := carLanguage) carMem c11 := by
+  have hDB := (Memory.checkDefinitelyBound_iff (language := carLanguage) carMem).mp carMem_definitelyBound
+  obtain ⟨h0, s1, s2, s3, s4, s5, s6⟩ := car_b0
+  obtain ⟨t1, t2, t3, t4, t5, t6⟩ := car_store
+  exact (((((CertBound.initial hDB h0).step hDB s1).step hDB s2 |>.step hDB s3 |>.step hDB s4
+    |>.step hDB s5 |>.step hDB s6 |>.step hDB car_jump1 |>.step hDB car_branch1
+    |>.step hDB t1 |>.step hDB t2 |>.step hDB t3 |>.step hDB t4 |>.step hDB t5 |>.step hDB t6)))
+
 /-- **`R` after the back edge, from the generic theorem**, under the same entry `rho` of `B1`
-as the entry edge (`car_R_entry`). -/
+as the entry edge (`car_R_entry`). The carried root `x` is bound by the certificate, not by a
+hypothesis. -/
 theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n1 := by
-  obtain ⟨qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
+  obtain ⟨ks, hks, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
     car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
@@ -1161,14 +1176,18 @@ theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12
           with_unfolding_all rfl
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj (h.symm.trans h'))
         exact ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ _ _ => trivial⟩)
-      [.virt bt ⟨2⟩ ⟨9⟩ F, .virt tok ⟨1⟩ ⟨10⟩ K] rfl [⟨tok, ⟨0⟩, .value ⟨1⟩, ⟨11⟩, ⟨2⟩, K⟩] rfl
+      [.virt bt ⟨2⟩ ⟨9⟩ F, .virt tok ⟨1⟩ ⟨10⟩ K] rfl
       (by with_unfolding_all rfl) rfl
       ⟨rfl, rfl, fun _ => ⟨rfl, by decide⟩, by decide, rfl, rfl, fun h => absurd h (by decide), by decide, trivial⟩
       car_transfer2
-      (by
-        intro k hk
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
-        subst hk; exact ⟨by decide, by decide, rfl⟩)
+      (srcM := memBlk2)
+      ((Memory.checkDefinitelyBound_iff (language := carLanguage) carMem).mp carMem_definitelyBound)
+      car_cert_c11 (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
+  have hl := congrArg List.length hks
+  simp only [List.length_map, backKs0] at hl
+  obtain ⟨⟨kty, kx, kcur, kcap, kparam, kv⟩, rfl⟩ := List.length_eq_one_iff.mp hl
+  simp only [List.map_cons, List.map_nil, backKs0, CarriedSlot.shape] at hks
+  cases hks
   have e1 : qS' = qS := Transfer.unique_of_virtual
     (fun blk hb => carRV_params_virtual r11 rfl _ blk hb) h1 rvT_S
   subst e1
