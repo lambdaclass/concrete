@@ -87,7 +87,7 @@ theorem carried_literal_capture :
       (rho0 := litRho) (rho1 := litRho) (q := eQ) (q' := eQL') (qM := eQ)
       (siteOf := fun i => .jumpArg witnessFn ⟨0⟩ ⟨1⟩ i) eFormed (.jumpEdge witnessFn ⟨2⟩ ⟨3⟩)
       (S := ⟨2⟩) (C := ⟨3⟩) (mArgs := litArgs) (loads := []) (sArgs := litSArgs) (vals := [v7])
-      [⟨u8, ⟨8⟩⟩] litJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat litR0 (eQ_wf eQ.bytes)
+      [⟨u8, ⟨8⟩⟩] litJs eCompat litR0 (eQ_wf eQ.bytes)
       (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
         (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty) trivial
       (.cons (ReadRenames.literal _) .nil)

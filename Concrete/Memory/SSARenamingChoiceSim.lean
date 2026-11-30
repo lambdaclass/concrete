@@ -58,8 +58,7 @@ theorem edge_transfer_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA l
     (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)))
     {blk : MemoryBlock lang} {vals : List language.operands.Val} {vs : List language.operands.Val}
     {pls : List Placement}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem ssa q.frame base)
+    (hCompat : FrameCompat mem ssa q.frame base) (hEW : EdgeWhole edge)
     (hRead : mem.readOperands edge.arguments q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
     (hRel : StateRel mem ssa.regView base rho (EdgeSlot.allCaps slots) qMid q')
@@ -74,7 +73,7 @@ theorem edge_transfer_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA l
     ∃ n, mem.TransferWith edge pls q n false ∧
       StateRel mem ssa.regView base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
       n.frame = q.frame ∧ n.block = edge.target ∧ n.instruction = 0 := by
-  obtain ⟨n, hT, hR, rest⟩ := edge_transfer_simulates hForm hHdr slots edge hVF hVF' hCompat hRead hVals hRel
+  obtain ⟨n, hT, hR, rest⟩ := edge_transfer_simulates hForm hHdr slots edge hCompat (by whole) hRead hVals hRel
     hWF hWF' hBlock hParams hArgTys hOK hRead' (Memory.paramOutcome_iff.mpr ⟨pls, hW'⟩)
   obtain ⟨vals2, a2, blk2, hr2, hb2, hm2, hp2⟩ := hT
   obtain ⟨pls0, hw0⟩ := Memory.paramOutcome_iff.mp hp2
@@ -97,12 +96,11 @@ theorem return_target_step {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') (wf : mem.LayoutsWF)
     (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT)
     (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
     ProgRel mem ssa P s.rho2 [] [] stk n qT := by
-  obtain ⟨n', hS', hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' ch hStep hNX
+  obtain ⟨n', hS', hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hWF hWF' ch hStep hNX
   rwa [SpikeRegView.StepWith.det (ssa.regView_layoutsWF P.header.layoutsEq wf) hWF'.matSized hT hS']
 
 /-- A `Memory` step at a choice at the end of a block: a normal or an exhausting block ending. -/
@@ -207,7 +205,6 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
@@ -241,7 +238,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     obtain ⟨⟨v, a⟩, hr1, -⟩ := Option.bind_eq_some_iff.mp hRead
     exact VirtualReadReady.of_readValue hRR.whole hRR.isVirtual_of_nil hr1
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, -, hCq', hRead', hEL',
-    hC, -, hRelC, hWFC, -⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
+    hC, -, hRelC, hWFC, -⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hWF hWF' hCq hRead hEL
   -- the destination's `DestOK`, from the source's own destination outcome
   have hOK : DestOK mem (Memory.ReturnAt.resume c rest e).toMemoryFrame s :=
     DestOK.of_paramOutcome hWFC (by rw [← hC.destM]; exact Memory.paramOutcome_iff.mpr ⟨_, hPOW₀⟩)
@@ -297,7 +294,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     rcases hN₀ with ⟨rfl, rfl, hN₀x⟩ | ⟨-, hn⟩
     · obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf hWF.core rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReqS fitS
       rw [StepChoice.eq_of_answers hAns₀ hAnsT] at hSw
-      exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf
+      exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hForm hPR hBlk hPC hEnd hReady hWF hWF' wf
         ch hT hSw hNx⟩⟩
     · subst hn; rw [hNTx] at hFlag; cases hFlag
   · -- an exhausted target return: the source exhausts too, at the target's choice
@@ -329,7 +326,6 @@ theorem op_target_step_safe {mem : Memory lang profile}
     {addrs : List (Sigma (Place language.operands.Ty))}
     {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
     (hPresOwn : PreservesOwnIdsBounded language)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem ssa q.frame base)
     (hR0 : R mem ssa.regView base rho0 [] [] q q')
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
@@ -361,8 +357,8 @@ theorem op_target_step_safe {mem : Memory lang profile}
     · exact ⟨_, _, h⟩
   rw [hInst] at hI
   obtain ⟨hReady, hXLive, hPerm⟩ :=
-    op_source_ready hPresOwn hVF hWF hArgsRen.readsWhole hMatAddrs hXCls hI
-  obtain ⟨q₁, hM, hRel, hEff⟩ := op_with_loads_simulates_at hForm hHdr hPresOwn hVF hVF' hCompat hR0 hWF hWF'
+    op_source_ready hPresOwn hWF hArgsRen.readsWhole hMatAddrs hXCls hI
+  obtain ⟨q₁, hM, hRel, hEff⟩ := op_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hReady hMatAddrs hXCls hXTy hXLive hPerm hRegVirt hNonInt hLoadsExec c hOpStep
   refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hRel, hEff⟩
   obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
@@ -394,7 +390,6 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem ssa q.frame base)
     (hR0 : R mem ssa.regView base rho0 [] [] q q')
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
@@ -418,13 +413,13 @@ theorem bindAssign_target_step_safe {mem : Memory lang profile}
     · exact ⟨_, _, h⟩
     · exact ⟨_, _, h⟩
   obtain ⟨-, -, hDef, hXLive, hPerm⟩ :=
-    bindAssign_source_ready hInst hVF hWF hReadRen.whole hXCls hI
+    bindAssign_source_ready hInst hWF hReadRen.whole hXCls hI
   obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=
-    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
+    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hCompat (fun _ h => nomatch h) hR0 hWF hWF'
       hLoadsWF hLoadsExec
   simp only [List.nil_append] at hRLoaded
   obtain ⟨val, afterRead, stored, hRead, hWrites, hRel, hEff⟩ :=
-    virtual_zero_write_core hVF hWF hRLoaded hPM hReadRen hDef hXCls hXTy hXLive hPerm
+    virtual_zero_write_core hWF hRLoaded hPM hReadRen hDef hXCls hXTy hXLive hPerm
   have hFlag : stored.advance.resourceExhausted = false := by
     change stored.resourceExhausted = false
     rw [Memory.Writes.flag hWrites, (Memory.readValue_frame hRead).resourceExhausted, hQX]

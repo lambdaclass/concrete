@@ -195,7 +195,6 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
     (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
       ∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
@@ -221,7 +220,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
   have hOpL : body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
-  have hTrapEq := call_trap_agree hForm hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
+  have hTrapEq := call_trap_agree hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
     (decodeOptDest (ssa.baseOf q.frame) sDst) checks
   have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   refine ⟨?_, ?_⟩
@@ -245,7 +244,6 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : Sp
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {o : Observation} (hObs : mem.terminalObservation q = some o) :
     ssa.regView.terminalObservation q' = some o := by
@@ -285,7 +283,7 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : Sp
   have hRead : mem.readOperands (some (⟨ty, op⟩ : Sigma (MemoryRead language.operands.Ty lang.literal))).toList q =
       some ([value], aR) := by
     simp [Option.toList, Memory.readOperands, hRd, bind, Option.bind, pure]
-  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ :=
+  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA, hOW, hOW'⟩ :=
     ret_read_progress hForm hTerm hCompat hRel hWF hWF' (fun _ _ e => by cases e; exact hReady) hRead
   cases opR with
   | none => cases hTysR
@@ -312,8 +310,8 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : Sp
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
   have hFA : aR.frame = q.frame := hCtxA.1
   have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' :=
-    EndRel.of_stateRel_canEnd hRelA (hWF.readOperands hVF hRead).1 hAll
-  have hAll' := hE.all_canEnd P.header (hWF'.readOperands hVF' hRead').1 (hFA ▸ hCompat) hAll
+    EndRel.of_stateRel_canEnd hRelA (hWF.readOperands (by whole) hRead).1 hAll
+  have hAll' := hE.all_canEnd P.header (hWF'.readOperands (by whole) hRead').1 (hFA ▸ hCompat) hAll
   simp only [hAll, hAll', Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hObs ⊢
   exact hObs
 

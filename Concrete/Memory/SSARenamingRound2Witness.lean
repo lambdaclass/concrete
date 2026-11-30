@@ -405,7 +405,7 @@ theorem concrete_op_with_loads_immutable_linear_dest :
     (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   obtain ⟨q1, hMemStep, hR1, _⟩ :=
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
-      (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded 
       r2MixCompat hR0 hWF0 hWF0' hLoadsWF hArgsRen hArgsReady
       (fun _ h => nomatch h) rfl rfl (by decide)
       (readArgs_writePerm fun h => absurd h (by decide)) rfl hNonInt hExecLoads hOpStep
@@ -485,7 +485,6 @@ theorem concrete_zero_linear_move_step :
     bind_virtual_zero_simulates (language := r2Language) (lang := witnessLowering)
       (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨0⟩) (loads := []) (pending := [])
       (mem := mem) (q := q0) (q' := q0')
-      (fun _ _ _ _ _ _ => rfl)
       (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide) (fun _ h => nomatch h) (fun _ h => nomatch h)
         (fun _ _ h => nomatch h) rfl rfl rfl .empty)
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
@@ -829,7 +828,7 @@ theorem concrete_op_with_loads_progress :
     Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
       (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   exact op_with_loads_progress (language := r2Language) (lang := witnessLowering) (orig := r2Origin)
-    (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+    (addrs := []) r2MixFormed r2MixHeader r2Language_preservesOwnIdsBounded 
     r2MixCompat hR0 hWF0 hWF0' hWF hRen hReady
     (fun _ h => nomatch h) rfl rfl (by decide) (readArgs_writePerm fun h => absurd h (by decide)) rfl hNI hMem
 
@@ -918,7 +917,7 @@ theorem concrete_zero_linear_self_move_step :
     bind_virtual_zero_simulates (language := r2Language) (lang := witnessLowering)
       (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨3⟩) (loads := []) (pending := [])
       (mem := mem) (q := q0) (q' := q0')
-      (fun _ _ _ _ _ _ => rfl) hWF0
+      hWF0
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩
       rfl rfl (by decide) (fun _ _ h hIn => absurd hIn (virtual_move_uninit hWF0 h))

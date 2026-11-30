@@ -124,7 +124,7 @@ theorem branch_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA lang pro
       else ⟨Sn, []⟩) = ⟨S, []⟩)
     {q q' afterRead qMid n : MemoryRegisters language profile} {v : language.operands.Val}
     {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : q.frame = fn)
     (hCompat : FrameCompat mem ssa fn base)
     (hR0 : R mem ssa.regView base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hTestReady : VirtualReadReady mem q test)
@@ -153,8 +153,8 @@ theorem branch_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA lang pro
   have hCtxR := (readValue_evStep (mem := ssa.regView.metaView) hRV).1
   have hFA : afterRead.frame = fn := hCtxM.1.trans hFrame
   have hExA : afterRead.resourceExhausted = false := hCtxM.2.2.2.1.trans hEx
-  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFA hVF hVF' hCompat (R.of_stateRel hRelT)
-    (hWF.readValue hVF hTest) (hWF'.readValue hVF' hRV) hArgsReady
+  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFA hCompat (R.of_stateRel hRelT)
+    (hWF.readValue (by whole) hTest) (hWF'.readValue (by whole) hRV) hArgsReady
     slots hShape hRead hVals hOK hT
     (fun x t hI hC => by
       have hRd : mem.readOperands (if flag then yes else no).arguments afterRead = some (vals, qMid) := by

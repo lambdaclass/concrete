@@ -262,7 +262,7 @@ theorem concrete_mixed_edge_load :
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkT := ⟨⟨1⟩, [eReg 12], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
-      eSlots eJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eR0 (eQ_wf eQ.bytes)
+      eSlots eJs eCompat eR0 (eQ_wf eQ.bytes)
       (eQ'_wf eQ'.bytes)
       ⟨rfl, rfl, rfl, fun _ _ h => by simp [eRho0] at h, by decide, trivial⟩
       (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨9⟩ fun _ _ h => by simp [eRho0] at h)

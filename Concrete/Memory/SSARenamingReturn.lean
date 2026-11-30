@@ -48,8 +48,7 @@ their first use). That the register view's virtual roots are typed is the static
 `SpikeSSA.regView_virtTyped`.
 
 Side conditions of `return_progress`: `StateWF` of both states at the return (reachable
-invariants, `Memory.StateWF.step` and `SpikeRegView.stateWF_step`) with the static
-`VirtualRootsFieldless` of both programs; the return operand is ready (`VirtualReadReady`, as for
+invariants, `Memory.StateWF.step` and `SpikeRegView.stateWF_step`); the return operand is ready (`VirtualReadReady`, as for
 the branch test). The destination's `DestOK` is derived from `Memory`'s own destination write
 (`DestOK.of_writeParams`), and the register destination's type from the lowered call
 (`CallerRel.lowered`, `CallLowered.regType`).
@@ -1244,12 +1243,13 @@ theorem ret_read_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profi
     ∃ (opR : Option (Sigma (MemoryRead language.operands.Ty lang.literal))) (rho1 : Rho language.operands.Ty lang.literal)
       (aR' : MemoryRegisters language profile),
       blkB.ending = .ret opR ∧ opR.toList.map Sigma.fst = op.toList.map Sigma.fst ∧
-      ssa.regView.metaView.readOperands opR.toList q' = some (values, aR') ∧ StateRel mem ssa.regView base rho1 [] aR aR' := by
+      ssa.regView.metaView.readOperands opR.toList q' = some (values, aR') ∧ StateRel mem ssa.regView base rho1 [] aR aR' ∧
+      ReadsWhole op.toList ∧ ReadsWhole opR.toList := by
   cases op with
   | none =>
     simp only [Option.toList, Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hRead
     obtain ⟨rfl, rfl⟩ := hRead
-    exact ⟨none, rho, q', hTerm, rfl, rfl, hRel⟩
+    refine ⟨none, rho, q', hTerm, rfl, rfl, hRel, ?_, ?_⟩ <;> intro _ h <;> cases h
   | some pr =>
     obtain ⟨ty, rd⟩ := pr
     obtain ⟨sOp, rho1, hRR, hEndB⟩ := hTerm
@@ -1261,7 +1261,9 @@ theorem ret_read_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profi
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h4
     obtain ⟨rfl, rfl⟩ := h4
     obtain ⟨aR', hRV, hRelA⟩ := readValue_virtual_forward hForm hCompat hRel hWF hWF' hRR (hReady ty rd rfl) h1
-    refine ⟨some ⟨ty, BIR.registerRead base sOp⟩, rho1, aR', hEndB, rfl, ?_, hRelA⟩
+    refine ⟨some ⟨ty, BIR.registerRead base sOp⟩, rho1, aR', hEndB, rfl, ?_, hRelA,
+      fun r hr => by rcases List.mem_singleton.mp hr with rfl; exact hRR.whole,
+      fun r hr => by rcases List.mem_singleton.mp hr with rfl; exact registerRead_whole base sOp⟩
     simp [Memory.readOperands, hRV]
 
 /-- **The return site, up to the destination write.** At the end of a block that returns, related
@@ -1276,7 +1278,6 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {c : MemoryContinuation language.operands.Ty language.operands.Val}
     {rest : List (MemoryContinuation language.operands.Ty language.operands.Val)}
@@ -1309,10 +1310,10 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   -- the return operand
-  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ := ret_read_progress hForm hTerm hCompat hRel hWF hWF' hReady hRead
+  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA, hOW, hOW'⟩ := ret_read_progress hForm hTerm hCompat hRel hWF hWF' hReady hRead
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
-  obtain ⟨hWFA, hNA⟩ := hWF.readOperands hVF hRead
-  have hWFA' : ssa.regView.metaView.StateWF aR' := (hWF'.readOperands hVF' hRead').1
+  obtain ⟨hWFA, hNA⟩ := hWF.readOperands (by whole) hRead
+  have hWFA' : ssa.regView.metaView.StateWF aR' := (hWF'.readOperands (by whole) hRead').1
   have hFA : aR.frame = q.frame := hCtxA.1
   -- the ends
   have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' := EndRel.of_stateRel hRelA hWFA hEL
@@ -1328,7 +1329,7 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
       fun c0 hc0 => (hWF.callers c0 (hCq ▸ List.mem_cons_of_mem _ hc0)).mono hN, hWFE.ownBounded⟩
   have hWFC' : ssa.regView.metaView.StateWF (Memory.ReturnAt.resume c' rest' e') := by
     have hN : q'.nextAddressId ≤ e'.nextAddressId := by
-      have := (hWF'.readOperands hVF' hRead').2; omega
+      have := (hWF'.readOperands (by whole) hRead').2; omega
     exact ⟨(hWF'.callers c' (hCq' ▸ List.mem_cons_self)).mono hN,
       fun c0 hc0 => (hWF'.callers c0 (hCq' ▸ List.mem_cons_of_mem _ hc0)).mono hN, hWFE'.ownBounded⟩
   have hRelC : StateRel mem ssa.regView (ssa.baseOf c.caller.frame) s.rho1 [] (Memory.ReturnAt.resume c rest e) (Memory.ReturnAt.resume c' rest' e') :=
@@ -1378,7 +1379,7 @@ returns too (one `SpikeRegView.Step`), and `ProgRel` holds afterwards under `stk
 resume point `(s.blk, s.idx + 1)` with the `rho` after the destination write (`s.rho2`).
 
 Side conditions: `StateWF` of both states at the return (reachable invariants of `Memory` and of
-the register view) with the static `VirtualRootsFieldless` of both programs; the return operand is
+the register view); the return operand is
 ready (`VirtualReadReady`, as for the branch test); the destination's `DestOK` comes from
 `Memory`'s destination write (`DestOK.of_writeParams`). The
 register view's virtual roots are typed by `SpikeSSA.regView_virtTyped`. The `StateWF` of the
@@ -1394,7 +1395,6 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (ch : StepChoice language) (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
     ∃ n', ssa.regView.StepWith ch q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
@@ -1404,7 +1404,7 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
   obtain ⟨hAns, c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPOW⟩ := hCtl
   have hPO := Memory.paramOutcome_iff.mpr ⟨_, hPOW⟩
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, hTysR, hCq', hRead', hEL',
-    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
+    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hWF hWF' hCq hRead hEL
   -- the destination write
   obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
   have hPOw : mem.WriteParams s.mDst.toList values (Memory.ReturnAt.resume c rest e) n false := by
@@ -1447,12 +1447,11 @@ theorem return_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
     ∃ n', ssa.regView.Steps q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
   obtain ⟨ch, hc⟩ := Memory.step_iff_stepWith.mp hStep
-  obtain ⟨n', hS, hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' ch hc hNX
+  obtain ⟨n', hS, hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hWF hWF' ch hc hNX
   exact ⟨n', .single (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩), hR⟩
 
 /-- **Request agreement, return destination.** On the caller states after the ends, the register
@@ -1500,7 +1499,6 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = true)
     (rh' : ResidentHandles ssa.regView.metaView q') :
@@ -1510,7 +1508,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   rw [hEnd] at hCtl
   obtain ⟨c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPO⟩ := hCtl
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, hTysR, hCq', hRead', hEL',
-    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
+    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hWF hWF' hCq hRead hEL
   obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   let base := ssa.baseOf c.caller.frame

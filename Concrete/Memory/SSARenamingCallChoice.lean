@@ -29,16 +29,6 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- The operand list of a renamed call reads whole places. -/
-theorem OperandsRename.readsWhole {siteOf : Nat → CFGSite} {opIdx : Nat}
-    {rho rho' : Rho language.operands.Ty lang.literal}
-    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
-    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
-    {sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))}
-    (h : OperandsRename siteOf opIdx rho mArgs loads sArgs rho') : ReadsWhole (lang := lang) mArgs := by
-  obtain ⟨tys, mA, sA, h1, -, hA⟩ := h.toArgs
-  exact h1 ▸ hA.readsWhole
-
 /-- **The call backward step from source safety (rd22 task 3).** See the module doc. -/
 theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
@@ -50,7 +40,6 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
     (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
@@ -85,7 +74,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hReady := OperandsReady.of_readOperands hWhole hReadM
   -- the renamed call
   obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR⟩, hLoc, hSim⟩ :=
-    call_simulates P hForm hPR hBlk hOp hLoadsWF hReady hQX hVF hVF' hWF hWF'
+    call_simulates P hForm hPR hBlk hOp hLoadsWF hReady hQX hWF hWF'
   refine ⟨loads, fun q'L ch qT hExec hT => ?_⟩
   obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
   let base := ssa.baseOf q.frame
@@ -113,7 +102,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   obtain ⟨hAnsT, -, values', a', g', entry', hRead', hg', hEntry', -, hPOWT⟩ := hOpC'
   -- the source reads the same values (`call_reads_simulates hForm`)
   obtain ⟨a₂, hReadM₂, hRelA⟩ :=
-    call_reads_simulates hForm hVF hVF' hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
+    call_reads_simulates hForm hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
   rw [hReadM] at hReadM₂
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadM₂)
   -- the callee and its entry on both sides
@@ -136,7 +125,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hReqT : ssa.regView.StepRequest ch.answer q'L
       (ssa.regView.metaView.writeRequest (calleeStart callee g'.entry a' dDst) entry'.params) :=
     ⟨body, blkB, hBodyL, hBlkL, by rw [hCallOp]; exact ⟨values, a', g', entry', hRead', hg', hEntry', rfl⟩⟩
-  have hWFL' := hExec.stateWF hVF' hWF'
+  have hWFL' := hExec.stateWF hWF'
   obtain ⟨hFlag, hExh⟩ := exhaustion_bridge wf wf' hWF.core rh hWFL'.core (hExec.resident rh') hW₀ hT
     (hAns₀.trans hAnsT.symm) fun rS rT hS' hT' => by
       rw [Memory.StepRequest.det (Memory.StateWF.matSized hWF) hS' hReqS,

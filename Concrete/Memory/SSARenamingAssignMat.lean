@@ -86,7 +86,6 @@ theorem bindAssign_mat_simulates_at {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty} {inst : MemoryInst lang}
     (hInst : inst = .bind ⟨p, .materialized⟩ mSrc ∨ inst = .assign ⟨p, .materialized⟩ mSrc)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem ssa q.frame base)
     (hR0 : R mem ssa.regView base rho0 [] [] q q')
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
@@ -102,12 +101,12 @@ theorem bindAssign_mat_simulates_at {mem : Memory lang profile}
       R mem ssa.regView base rho1 [] [] q₁ q'' ∧ q₁.effects = q''.effects := by
   obtain ⟨hPl, hAns, val, afterRead', stored', hRead', hW', rfl⟩ := hStep
   obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=
-    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
+    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hCompat (fun _ h => nomatch h) hR0 hWF hWF'
       hLoadsWF hLoadsExec
   simp only [List.nil_append] at hRLoaded
-  have hWFL' := hLoadsExec.stateWF hVF' hWF'
+  have hWFL' := hLoadsExec.stateWF hWF'
   obtain ⟨q1, hRead, hR1, hF1, -, -⟩ :=
-    readArgs_head_simulates hForm (lTail := []) (pTail := []) hVF hCompat hWF hWFL'
+    readArgs_head_simulates hForm (lTail := []) (pTail := []) hCompat hWF hWFL'
       (by simpa [extractLoadPreOps] using loadsWellFormed_isMatRead hLoadsWF)
       (by simpa [extractLoadPreOps] using hRLoaded) hPM hReadRen hReady hRead'
   have hRel1 := R.to_checkpoint (by simpa [extractLoadPreOps] using hR1)
@@ -131,7 +130,6 @@ theorem bindAssign_mat_progress_after_loads_at {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty} {inst : MemoryInst lang}
     (hInst : inst = .bind ⟨p, .materialized⟩ mSrc ∨ inst = .assign ⟨p, .materialized⟩ mSrc)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem ssa q.frame base)
     (hR0 : R mem ssa.regView base rho0 [] [] q q')
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
@@ -148,20 +146,20 @@ theorem bindAssign_mat_progress_after_loads_at {mem : Memory lang profile}
     (bindAssign_mat_step_iff hInst).mp hMemStep
   have hReady := OperandReady.of_readValue hReadRen.whole hRead
   obtain ⟨pendNew, hRLoaded, hPM, -, -⟩ :=
-    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
+    synthetic_loads_prefix_simulates hForm (preOps := []) (pending := []) hCompat (fun _ h => nomatch h) hR0 hWF hWF'
       hLoadsWF hLoadsExec
   simp only [List.nil_append] at hRLoaded
-  have hWFL' := hLoadsExec.stateWF hVF' hWF'
+  have hWFL' := hLoadsExec.stateWF hWF'
   have hMatLoads : ∀ op ∈ extractLoadPreOps loads ++ extractLoadPreOps [],
       IsMatRead mem q.frame op := by
     simpa [extractLoadPreOps] using loadsWellFormed_isMatRead hLoadsWF
   have hRL : R mem ssa.regView base rho0 (extractLoadPreOps loads ++ extractLoadPreOps []) (pendNew ++ [])
       q q'_loaded := by simpa [extractLoadPreOps] using hRLoaded
   obtain ⟨s1', hRead'⟩ :=
-    readArgs_head_progress hForm (lTail := []) (pTail := []) hVF hCompat hWF hWFL' hMatLoads hRL hPM
+    readArgs_head_progress hForm (lTail := []) (pTail := []) hCompat hWF hWFL' hMatLoads hRL hPM
       hReadRen hReady hRead
   obtain ⟨q1, hRead1, hR1, hF1, -, -⟩ :=
-    readArgs_head_simulates hForm (lTail := []) (pTail := []) hVF hCompat hWF hWFL' hMatLoads hRL hPM
+    readArgs_head_simulates hForm (lTail := []) (pTail := []) hCompat hWF hWFL' hMatLoads hRL hPM
       hReadRen hReady hRead'
   rw [hRead] at hRead1
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
@@ -185,7 +183,6 @@ theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
     {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
     {sSrc : SSARead language.operands.Ty lang.literal ty}
     {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hCompat : FrameCompat mem ssa q.frame base)
     (hR0 : R mem ssa.regView base rho0 [] [] q q')
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
@@ -209,7 +206,7 @@ theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
     · exact ⟨_, _, h⟩
     · exact ⟨_, _, h⟩
   obtain ⟨-, -, -, v₀, a₀, s₀, hRead₀, -, -⟩ := (bindAssign_mat_step_iff hInst).mp hI
-  obtain ⟨q₁, hM, hRel, hEff⟩ := bindAssign_mat_simulates_at hForm hHdr hInst hVF hVF' hCompat hR0 hWF hWF'
+  obtain ⟨q₁, hM, hRel, hEff⟩ := bindAssign_mat_simulates_at hForm hHdr hInst hCompat hR0 hWF hWF'
     hLoadsWF hReadRen (OperandReady.of_readValue hReadRen.whole hRead₀) hPMat hLoadsExec c hStep
   refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; exact hM⟩, hRel, hEff⟩
   obtain ⟨-, -, -, val, afterRead, stored, hRead, hWrites, rfl⟩ := (bindAssign_mat_step_iff hInst).mp hM

@@ -218,7 +218,7 @@ theorem exhaust_after_load :
       (vals := [v5, v7])
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, [⟨u8, ⟨⟨⟨1⟩, []⟩, .materialized⟩⟩, ⟨u8, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [], eTerm, []⟩)
-      eFormed eHeader eSlots (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat eRX (eQ_wf eHeapX)
+      eFormed eHeader eSlots eCompat eRX (eQ_wf eHeapX)
       (eQ'_wf eHeapX)
       ⟨rfl, rfl, rfl, fun _ _ h => by simp [eRho0] at h, by decide, trivial⟩
       (.cons (ReadRenames.materializedLoad .copy ⟨⟨3⟩, []⟩ ⟨9⟩ fun _ _ h => by simp [eRho0] at h)

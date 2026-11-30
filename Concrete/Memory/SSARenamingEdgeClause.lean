@@ -311,6 +311,18 @@ def edgeCapArgs (base : Nat) {tys : List language.operands.Ty}
     List (Sigma (MemoryRead language.operands.Ty lang.literal)) :=
   (decodeArgs base sArgs).memoryReads ++ ks0.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩
 
+theorem edgeCapArgs_whole (base : Nat) {tys : List language.operands.Ty}
+    (sArgs : Args (SSARead language.operands.Ty lang.literal) tys) {Val : Type}
+    (ks0 : List (CarriedSlot language.operands.Ty lang.literal Val)) :
+    ReadsWhole (lang := lang) (edgeCapArgs base sArgs ks0) := by
+  intro r hr
+  rcases List.mem_append.mp hr with hr | hr
+  · exact (decodeArgs_whole base sArgs).memoryReads r hr
+  · obtain ⟨k, -, rfl⟩ := List.mem_map.mp hr
+    exact registerRead_whole (lang := lang) base k.cur
+
+macro_rules | `(tactic| whole) => `(tactic| exact edgeCapArgs_whole _ _ _)
+
 /-- **The `RenamingOf` edge clause** for a `Memory` jump to `T` reading `mArgs`, lowered
 through the split block `S` and the capture block `C`. `rhoEnd` is the source block's end
 `rho`, `rho1` the `rho` after the argument reads, and `entry` the entry `rho` of `T`. The
@@ -441,7 +453,7 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : q.frame = fn)
     (hCompat : FrameCompat mem ssa fn base)
     (hR0 : R mem ssa.regView base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
@@ -483,7 +495,7 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
     have := (List.nodup_append.mp hX).2.1
     rwa [List.map_map] at this
   obtain ⟨qS', qL', qC', hEnter, hLoads, hCap, caps, hRegs, hR1⟩ :=
-    capture_carried_split hForm (.jumpEdge q.frame S C) _ jsC hVF hVF' hCompat hR0 hWF hWF' h.loadsWF h.argsRename
+    capture_carried_split hForm (.jumpEdge q.frame S C) _ jsC hCompat hR0 hWF hWF' h.loadsWF h.argsRename
       hArgsReady (by rw [hCaps]; exact hCompat.blockParamsTyped hForm (s := { q with block := C }) rfl (h.blockC q rfl) h.paramsC) (by rw [hCaps]; exact h.capFresh)
       (by rw [hCaps]; exact h.capNodup) h.blockS h.paramsS h.blockC (by rw [hCaps]; exact h.paramsC) hTys
       (by rw [readArgs_eq_readOperands]; exact hRead)
@@ -503,7 +515,7 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
   have hCapsEq : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCapsEq
   exact ⟨qS', qC', hEnter, ⟨qL', hLoads, hCap⟩, hRel1,
-    (hLoads.stateWF hVF' (hWF'.transfer hVF' hEnter)).transfer hVF' hCap⟩
+    (hLoads.stateWF (hWF'.transfer (by whole) hEnter)).transfer (by whole) hCap⟩
 
 /-- **The jump half of the edge (rd23 Q1).** After the `Memory` edge `q → n` (normal) and the
 register view's synthetic transfer ending in `qt`, related by `StateRel` under `rhoAfter`, the
@@ -521,7 +533,7 @@ theorem EdgeRenaming.jump_half {mem : Memory lang profile} {ssa : SpikeSSA lang 
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q qMid n qt : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : q.frame = fn)
     (hCompat : FrameCompat mem ssa fn base) (hWF : mem.StateWF q)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (hShape : slots.map EdgeSlot.shape = slots0)
@@ -564,7 +576,7 @@ theorem EdgeRenaming.jump_half {mem : Memory lang profile} {ssa : SpikeSSA lang 
   have hStatic : RootsNonInterfering rhoEnd (jumpXs jsAll) (jsAll.map fun j => j.p.id) := by
     rw [hXs, hPs]; exact h.nonInterfering
   obtain ⟨n'', hJ, rho', hR, hAt, hOther⟩ :=
-    mixed_edge_carried_jump hForm (.jumpEdge q.frame C T) slots js ks hVF hVF' hCompat hWF hRead hVals (h.blockM q rfl)
+    mixed_edge_carried_jump hForm (.jumpEdge q.frame C T) slots js ks hCompat hWF hRead h.argsRename.readsWhole hVals (h.blockM q rfl)
       (by rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl)
       hOK hT hFN hRel2 hWFT'
       (fun k hk => ⟨(h.carriedVirtual k.shape (hMemK k hk)).1, (h.carriedVirtual k.shape (hMemK k hk)).2,
@@ -605,7 +617,7 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {ssa : SpikeSSA
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : q.frame = fn)
     (hCompat : FrameCompat mem ssa fn base)
     (hR0 : R mem ssa.regView base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
@@ -632,16 +644,16 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {ssa : SpikeSSA
         (EdgeSlot.jumps slots ps ++ ks.map CarriedSlot.header)⟩ qt n'' false ∧
       R mem ssa.regView base entry [] [] n n'' := by
   obtain ⟨ks, hKShape, hKBound, qS', qC', h1, ⟨qL', h2, h3⟩, hRel1, hWFC'⟩ :=
-    h.prefix_half hForm hFrame hVF hVF' hCompat hR0 hWF hWF' hArgsReady slots hShape hRead hVals hBound
+    h.prefix_half hForm hFrame hCompat hR0 hWF hWF' hArgsReady slots hShape hRead hVals hBound
   have hCompatQ : FrameCompat mem ssa q.frame base := hFrame ▸ hCompat
   obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
     edge_transfer_progress hForm hHdr (rho := rhoJump rho1 (ks.map CarriedSlot.capture)) slots ⟨T, mArgs.memoryReads⟩
-      hVF hVF' hCompatQ hRead hVals hRel1 hWF hWFC' (h.blockM q hFrame)
+      hCompatQ h.argsRename.readsWhole hRead hVals hRel1 hWF hWFC' (h.blockM q hFrame)
       (by rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl)
       hOK hT
-  have hWFT' : ssa.regView.metaView.StateWF qt := (hWFC'.readOperands hVF' hReadT).1.paramOutcome hPOT
+  have hWFT' : ssa.regView.metaView.StateWF qt := (hWFC'.readOperands (by whole) hReadT).1.paramOutcome hPOT
   obtain ⟨n'', hJ, hR⟩ :=
-    h.jump_half hForm hFrame hVF hVF' hCompat hWF slots hShape hRead hVals hOK hT hFN ks hKShape hKBound hRel2 hWFT'
+    h.jump_half hForm hFrame hCompat hWF slots hShape hRead hVals hOK hT hFN ks hKShape hKBound hRel2 hWFT'
   rw [← hKShape, edgeCapArgs_shape] at h3
   exact ⟨ks, hKShape, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, hReadT, hPOT, hJ, hR⟩
 
@@ -679,7 +691,7 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {ssa : SpikeSSA
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : q.frame = fn)
     (hCompat : FrameCompat mem ssa fn base)
     (hR0 : R mem ssa.regView base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
@@ -697,7 +709,7 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {ssa : SpikeSSA
       (ssa.regView.Steps qS' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem ssa.regView base entry [] [] n n'' := by
   obtain ⟨ks, hKShape, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
-    h.simulates_parts hForm hHdr hFrame hVF hVF' hCompat hR0 hWF hWF' hArgsReady slots hShape hRead hVals hOK hT hBound
+    h.simulates_parts hForm hHdr hFrame hCompat hR0 hWF hWF' hArgsReady slots hShape hRead hVals hOK hT hBound
   refine ⟨qS', n'', h1, ?_, ?_, hR⟩
   · have hRel : StateRel mem ssa.regView base rhoEnd [] q q' := by
       obtain ⟨qm, pv, hrd, _, hRel⟩ := hR0
@@ -793,7 +805,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {ssa : SpikeSSA lang 
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : q.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : q.frame = fn)
     (hCompat : FrameCompat mem ssa fn base)
     (hR0 : R mem ssa.regView base rhoEnd [] [] q q') (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hArgsReady : MixedArgsReady mem q mArgs)
@@ -811,7 +823,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {ssa : SpikeSSA lang 
     (hEndB : blkB.ending = .jump ⟨S, []⟩) (hPCB : q'.instruction = bodyB.length) :
     ∃ n'', (ssa.regView.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem ssa.regView base entry [] [] n n'' := by
-  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFrame hVF hVF' hCompat hR0 hWF hWF' hArgsReady slots hShape hRead
+  obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFrame hCompat hR0 hWF hWF' hArgsReady slots hShape hRead
     hVals hOK hT (fun x t hI hC => CertBound.carried hDB hCert hSrc hEnd hPC hRead hI hC) hEx
   have hRel : StateRel mem ssa.regView base rhoEnd [] q q' := by
     obtain ⟨qm, pv, hrd, _, hRel⟩ := hR0

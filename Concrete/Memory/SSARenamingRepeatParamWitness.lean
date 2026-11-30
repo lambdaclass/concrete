@@ -240,7 +240,7 @@ theorem concrete_repeat_edge :
       (blkS := ⟨⟨2⟩, [], [], eTerm, []⟩) (blkC := ⟨⟨3⟩, [eReg 10, eReg 11], [], eTerm, []⟩)
       (blkT := ⟨⟨1⟩, [], [], eTerm, []⟩)
       (blkM := ⟨⟨1⟩, rParams, [], eTerm, []⟩)
-      rSlots [] (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) rCompat rR0 (rQ_wf eQ.bytes)
+      rSlots [] rCompat rR0 (rQ_wf eQ.bytes)
       (rQ'_wf eQ'.bytes) trivial
       (.cons (ReadRenames.virtualCopy ⟨0⟩ (.value ⟨11⟩) rfl) (.cons (.literal _) .nil))
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ q1 h => ⟨trivial, fun _ _ _ => trivial⟩⟩

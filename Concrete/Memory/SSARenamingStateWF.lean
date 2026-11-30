@@ -17,9 +17,11 @@ every initialized root live, backing handles only
 for materialized roots with a nonempty layout, no address identity, moved field or zero-size value for a virtual root,
 and address identities that are distinct and below `next`.
 
-`Memory.VirtualRootsFieldless` is a static fact of a program (a virtual root has a scalar type,
-which has no fields). It is the one static fact the invariant needs: without it a field move out
-of a virtual root would record a moved field for that root.
+Wholeness of the read is the one static fact the invariant needs (`StateWF.readValue` takes
+`ReadWhole`): a field move out of a virtual root would record a moved field for that root. It is
+per read, from the read's own place, and holds for every place a program names when
+`Memory.VirtualPlacesWhole` does (from the handoff's `PromotionPlacesWF`,
+`VirtualPlacesWhole.of_promotionPlacesWF`; for the register view by construction).
 
 The relational invariants of the renaming proof (`StateRel`, `EndRel`) carry no unary facts:
 every fact about one state alone (duplicate-free lists, materialized keys, no address identity,
@@ -56,6 +58,10 @@ def ReadWhole {ty : language.operands.Ty} : MemoryRead language.operands.Ty lang
   | .literal _ => True
   | .copy pl => PlaceWhole pl
   | .move pl => PlaceWhole pl
+
+/-- Every read of a list is whole. -/
+def ReadsWhole (reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))) : Prop :=
+  ∀ r ∈ reads, ReadWhole (lang := lang) r.2
 
 /-- Every read of a typed argument list is whole. -/
 def ArgsWhole : {types : List language.operands.Ty} →
@@ -117,19 +123,80 @@ open Concrete.Memory.SSARenamingSpike (NoVirtualAddressIdsF AddressIdsDistinctF 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-- **Static: every `.virtual`-tagged place a program names is whole** (empty path), in every
-block of every function. It replaces `VirtualRootsFieldless` (rd21 gap 1). -/
+block of every function. It replaced `VirtualRootsFieldless` (rd21 gap 1, deleted in rd28). -/
 def VirtualPlacesWhole (memory : Memory lang profile) : Prop :=
   ∀ e ∈ memory.functions, ∀ b ∈ e.2.2.blocks.toList, Concrete.Memory.SSARenamingSpike.BlockWhole b
 
-/-- Static: a virtual root has no fields. Promotion makes only scalar roots virtual, and a scalar
-type has no fields. -/
-def VirtualRootsFieldless (memory : Memory lang profile) : Prop :=
-  ∀ fn root rt, memory.classAt fn root = some .virtual → memory.rootType fn root = some rt →
-    ∀ field, language.fieldType rt field = none
+open Concrete.Memory.SSARenamingSpike (PlaceWhole ReadWhole ArgsWhole InstWhole TermWhole BlockWhole EdgeWhole) in
+/-- **`VirtualPlacesWhole` from the handoff's `PromotionPlacesWF`**: every place a block names
+(parameters, instruction places and reads, terminator reads) is a promotion place, and
+`PromotionPlacesWF` makes every `.virtual` promotion place whole. -/
+theorem VirtualPlacesWhole.of_promotionPlacesWF {memory : Memory lang profile}
+    (h : memory.PromotionPlacesWF language) : memory.VirtualPlacesWhole := by
+  have hRead : ∀ {ty} (r : MemoryRead language.operands.Ty lang.literal ty),
+      (∀ p ∈ r.promotionPlaces, PlaceWhole p.2) → ReadWhole r := by
+    intro ty r hr
+    cases r with
+    | literal _ => trivial
+    | copy p => exact hr ⟨_, p⟩ (List.mem_singleton_self _)
+    | move p => exact hr ⟨_, p⟩ (List.mem_singleton_self _)
+  have hReads : ∀ (l : List (Sigma (MemoryRead language.operands.Ty lang.literal))),
+      (∀ p ∈ l.flatMap (fun a => a.2.promotionPlaces), PlaceWhole p.2) → ∀ a ∈ l, ReadWhole a.2 :=
+    fun l hl a ha => hRead a.2 fun p hp => hl p (List.mem_flatMap.mpr ⟨a, ha, hp⟩)
+  have hArgs : ∀ {tys} (args : Args (MemoryRead language.operands.Ty lang.literal) tys),
+      (∀ p ∈ args.promotionPlaces, PlaceWhole p.2) → ArgsWhole args := by
+    intro tys args
+    induction args with
+    | nil => intro _; trivial
+    | cons r rest ih =>
+      intro hl
+      exact ⟨hRead r fun p hp => hl p (List.mem_append_left _ hp),
+        ih fun p hp => hl p (List.mem_append_right _ hp)⟩
+  intro e he b hb
+  have hP : ∀ p ∈ MemoryBlock.promotionPlaces b, PlaceWhole p.2 := fun p hp => (h e he b hb p hp).2.1
+  unfold MemoryBlock.promotionPlaces at hP
+  refine ⟨fun p hp => hP p (List.mem_append_left _ (List.mem_append_left _ hp)), fun op hop => ?_, ?_⟩
+  · have hI : ∀ p ∈ op.instruction.promotionPlaces, PlaceWhole p.2 := fun p hp =>
+      hP p (List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨op, hop, hp⟩)))
+    generalize op.instruction = i at hI
+    cases i with
+    | bind d r | assign d r =>
+      exact ⟨hI ⟨_, d⟩ List.mem_cons_self, hRead r fun p hp => hI p (List.mem_cons_of_mem _ hp)⟩
+    | op d _ args _ addrs =>
+      exact ⟨hI ⟨_, d⟩ List.mem_cons_self,
+        hArgs args fun p hp => hI p (List.mem_cons_of_mem _ (List.mem_append_left _ hp)),
+        fun a ha => hI a (List.mem_cons_of_mem _ (List.mem_append_right _ ha))⟩
+    | addWithOverflow _ d f l r =>
+      exact ⟨hI ⟨_, d⟩ List.mem_cons_self, hI ⟨_, f⟩ (List.mem_cons_of_mem _ List.mem_cons_self),
+        hRead l fun p hp => hI p (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ hp))),
+        hRead r fun p hp => hI p (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ hp)))⟩
+    | beginLifetime _ => trivial
+    | endLifetime _ => trivial
+    | destructure src bindings =>
+      exact ⟨hI ⟨_, src⟩ List.mem_cons_self,
+        fun bd hbd => hI bd.2 (List.mem_cons_of_mem _ (List.mem_map_of_mem hbd))⟩
+    | call _ dst args _ =>
+      exact ⟨fun d hd => hI d (List.mem_append_left _ (Option.mem_toList.mpr hd)),
+        hReads args fun p hp => hI p (List.mem_append_right _ hp)⟩
+  · have hT : ∀ p ∈ b.ending.promotionPlaces, PlaceWhole p.2 := fun p hp => hP p (List.mem_append_right _ hp)
+    generalize b.ending = t at hT
+    cases t with
+    | ret arg => exact fun a ha => hReads arg.toList hT a (by simpa using ha)
+    | jump edge => exact hReads edge.arguments hT
+    | branch test yes no =>
+      exact ⟨hRead test fun p hp => hT p (List.mem_append_left _ hp),
+        hReads yes.arguments fun p hp => hT p (List.mem_append_right _ (by
+          obtain ⟨a, ha, hp'⟩ := List.mem_flatMap.mp hp
+          exact List.mem_flatMap.mpr ⟨a, List.mem_append_left _ ha, hp'⟩)),
+        hReads no.arguments fun p hp => hT p (List.mem_append_right _ (by
+          obtain ⟨a, ha, hp'⟩ := List.mem_flatMap.mp hp
+          exact List.mem_flatMap.mpr ⟨a, List.mem_append_right _ ha, hp'⟩))⟩
+    | trap _ _ => trivial
+    | invalid => trivial
 
 /-- **One well-formed activation** under the address counter `next`. It extends the
 hypothesis-free core `FrameCore` (`Concrete.Memory.FrameCore`); its own fields are the facts
-whose preservation needs a hypothesis (`VirtualRootsFieldless`, `PreservesOwnIdsBounded`).
+whose preservation needs a hypothesis (per-read `ReadWhole`, `PreservesOwnIdsBounded`).
 
 `FrameWF` holds at any allocator ceiling: `StateWF.writeParams` runs at an arbitrary `c`, and
 the exhaustion proofs use it on hypothetical parameter writes at the transfer ceiling, above the

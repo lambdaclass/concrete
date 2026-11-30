@@ -1167,7 +1167,7 @@ as the entry edge (`car_R_entry`). The carried root `x` is bound by the certific
 hypothesis. -/
 theorem car_R_back : R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n1 := by
   obtain ⟨ks, hks, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
-    car_back_clause.simulates_parts (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+    car_back_clause.simulates_parts (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl 
       carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
@@ -1211,7 +1211,7 @@ jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a sta
 `c12` under `B1`'s entry `rho`. -/
 theorem car_back_steps :
     ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n'' :=
-  have h := car_back_clause.simulates (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+  have h := car_back_clause.simulates (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl 
       carCompat car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
@@ -1287,7 +1287,7 @@ theorem car_branch_steps :
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
   obtain ⟨n'', ⟨hS, -⟩, hR⟩ := branch_simulates_at (language := carLanguage) carFormed carHeader (flag := true) (sTest := .value ⟨10⟩) (src := ⟨1⟩)
-    (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨10⟩) rfl) car_branch_yes_clause rfl rfl rfl (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) carCompat car_R_entry
+    (ReadRenames.virtualCopy ⟨2⟩ (.value ⟨10⟩) rfl) car_branch_yes_clause rfl rfl rfl carCompat car_R_entry
     (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
     ⟨rfl, rfl, by decide, by decide, rfl⟩ (v := T) (by with_unfolding_all rfl) rfl trivial [] rfl rfl rfl
     trivial hT hDB hCert (srcM := memBlk1) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl

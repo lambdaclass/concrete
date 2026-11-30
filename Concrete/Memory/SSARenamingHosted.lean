@@ -287,12 +287,11 @@ theorem hostedResult_call_agree {mem : Memory lang profile} {ssa : SpikeSSA lang
     (hLoadsWF : ∀ loads sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs
       loads sArgs rho1 → LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [])
     (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
       ∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
         ssa.regView.hostedResult q'L = memHostedResult mem q := by
-  obtain ⟨loads, h⟩ := terminalObservation_call_agree P hForm hPR hBlk hOp hLoadsWF hReady hEx hVF hVF' hWF hWF'
+  obtain ⟨loads, h⟩ := terminalObservation_call_agree P hForm hPR hBlk hOp hLoadsWF hReady hEx hWF hWF'
   exact ⟨loads, fun q'L hE => hostedResult_agree_of P.projectEq (h q'L hE).1 (h q'L hE).2⟩
 
 /-- **Top-level returns agree** in the hosted result (forward): when `Memory` reports a result at a
@@ -305,7 +304,6 @@ theorem hostedResult_returned_agree {mem : Memory lang profile} {ssa : SpikeSSA 
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {o : Concrete.Contracts.Observation} (hRes : memHostedResult mem q = some o) :
     ssa.regView.hostedResult q' = some o := by
@@ -313,7 +311,7 @@ theorem hostedResult_returned_agree {mem : Memory lang profile} {ssa : SpikeSSA 
   cases hObs : mem.terminalObservation q with
   | none => rw [hObs] at hRes; cases hRes
   | some ob =>
-    have hAgree := terminalObservation_returned_agree P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hObs
+    have hAgree := terminalObservation_returned_agree P hForm hPR hBlk hPC hEnd hReady hWF hWF' hObs
     rw [← hRes, hostedResult_agree_of P.projectEq (hAgree.trans hObs.symm)
       (trapOrigin_end_agree P hPR hBlk hPC), memHostedResult_eq]
 
@@ -438,7 +436,6 @@ theorem terminalObservation_returned_converse {mem : Memory lang profile} {ssa :
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {o : Observation} (hObs' : ssa.regView.terminalObservation q' = some o) :
     mem.terminalObservation q = some o := by
@@ -449,7 +446,7 @@ theorem terminalObservation_returned_converse {mem : Memory lang profile} {ssa :
     cases hCallers; exact ⟨rfl, rfl⟩
   cases hObs : mem.terminalObservation q with
   | some ob =>
-    have := terminalObservation_returned_agree P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hObs
+    have := terminalObservation_returned_agree P hForm hPR hBlk hPC hEnd hReady hWF hWF' hObs
     rw [hObs'] at this; exact this.symm
   | none =>
     exfalso
@@ -469,14 +466,13 @@ theorem hostedResult_returned_converse {mem : Memory lang profile} {ssa : SpikeS
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
     {ty : language.operands.Ty} {op : MemoryRead language.operands.Ty lang.literal ty}
     (hEnd : srcM.ending = .ret (some ⟨ty, op⟩)) (hReady : VirtualReadReady mem q op)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     {o : Concrete.Contracts.Observation} (hRes' : ssa.regView.hostedResult q' = some o) :
     memHostedResult mem q = some o := by
   cases hObs' : ssa.regView.terminalObservation q' with
   | none => simp [SpikeRegView.hostedResult, hostedOf, hObs'] at hRes'
   | some ob =>
-    have hObs := terminalObservation_returned_converse hSafe P hForm hFin hPR hBlk hPC hEnd hReady hVF hVF'
+    have hObs := terminalObservation_returned_converse hSafe P hForm hFin hPR hBlk hPC hEnd hReady
       hWF hWF' hObs'
     rw [← hRes', hostedResult_agree_of P.projectEq (hObs'.trans hObs.symm)
       (trapOrigin_end_agree P hPR hBlk hPC)]

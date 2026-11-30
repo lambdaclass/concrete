@@ -29,8 +29,9 @@ This file adds:
 - `SpikeRegView.stateWF_step`, `SpikeRegView.stateWF_steps`.
 
 Two hypotheses enter: `PreservesOwnIdsBounded language` (the opaque `language.operation`
-keeps ownership identities bounded) and the static fact `Memory.VirtualRootsFieldless` (a field
-move out of a virtual root would record a moved field for a virtual root).
+keeps ownership identities bounded) and the static wholeness of the program's places
+(`Memory.VirtualPlacesWhole`, `SpikeRegView.VirtualPlacesWhole`): the fetched op's or terminator's
+reads are whole (a field move out of a virtual root would record a moved field for it).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -74,21 +75,23 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.dst {memory : Memory lang prof
   | false => exact h.writes hW
 
 theorem _root_.Concrete.Interfaces.Memory.StateWF.call {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) {callee : FnId}
+    {callee : FnId}
     {dst : Option (Sigma (MemoryPlace language.operands.Ty))}
     {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {s n : MemoryRegisters language profile} {ex : Bool}
-    (h : memory.StateWF s) (hC : memory.Call callee dst args s n ex) : memory.StateWF n := by
+    (hW : ReadsWhole args) (h : memory.StateWF s) (hC : memory.Call callee dst args s n ex) :
+    memory.StateWF n := by
   obtain ⟨values, afterRead, graph, entry, hR, _, _, _, hP⟩ := hC
-  have h1 := (h.readOperands hVF hR).1
+  have h1 := (h.readOperands hW hR).1
   exact Memory.StateWF.paramOutcome (h1.calleeStart callee graph.entry dst) hP
 
 theorem _root_.Concrete.Interfaces.Memory.StateWF.ret {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) {operand : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {operand : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {s n : MemoryRegisters language profile} {ex : Bool}
-    (h : memory.StateWF s) (hRet : memory.Return operand s n ex) : memory.StateWF n := by
+    (hW : ReadsWhole operand.toList) (h : memory.StateWF s) (hRet : memory.Return operand s n ex) :
+    memory.StateWF n := by
   obtain ⟨caller, rest, values, afterRead, ended, hCs, hR, hE, _, hP⟩ := hRet
-  obtain ⟨h1, n1⟩ := h.readOperands hVF hR
+  obtain ⟨h1, n1⟩ := h.readOperands hW hR
   obtain ⟨h2, n2⟩ := h1.endLocals hE
   have hN : s.nextAddressId ≤ ended.nextAddressId := by omega
   refine Memory.StateWF.paramOutcome ?_ hP
@@ -97,21 +100,21 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.ret {memory : Memory lang prof
 
 /-- A physical instruction step (`logical = false`), for either `startDefinitions`. -/
 theorem _root_.Concrete.Interfaces.Memory.StateWF.instStep {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language) {sd : Bool}
+    (hOwn : PreservesOwnIdsBounded language) {sd : Bool}
     {inst : MemoryInst lang} {s n : MemoryRegisters language profile}
-    (h : memory.StateWF s) (hS : memory.InstructionStepWith s n false sd inst false) :
+    (hW : InstWhole inst) (h : memory.StateWF s) (hS : memory.InstructionStepWith s n false sd inst false) :
     memory.StateWF n := by
   cases inst with
   | bind dst src =>
-    obtain ⟨value, afterRead, stored, hR, hW, rfl⟩ := hS
-    exact ((h.readValue hVF hR).dst hW).congr
+    obtain ⟨value, afterRead, stored, hR, hW', rfl⟩ := hS
+    exact ((h.readValue hW.2 hR).dst hW').congr
   | assign dst src =>
     simp only [Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
-    obtain ⟨value, afterRead, stored, hR, hW, rfl⟩ := hS
-    exact ((h.readValue hVF hR).writes hW).congr
+    obtain ⟨value, afterRead, stored, hR, hW', rfl⟩ := hS
+    exact ((h.readValue hW.2 hR).writes hW').congr
   | op dst f args checks addrs =>
-    obtain ⟨values, afterReads, operands, result, effects, changed, stored, hA, _, hRes, hOp, _, hW, rfl⟩ := hS
-    have h1 := h.readArgs hVF hA
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored, hA, _, hRes, hOp, _, hW', rfl⟩ := hS
+    have h1 := h.readArgs hW.2.1 hA
     have hMat : ∀ o ∈ addrs, memory.classAt afterReads.frame o.2.logical.root ≠ some .virtual := by
       intro o ho
       have hs := mapM_isSome hRes o ho
@@ -123,15 +126,15 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.instStep {memory : Memory lang
         rw [hm]; exact fun e => by cases e
     have h2 := h1.prepareAddresses hMat
     have h3 := h2.applyOperation (logical := false) (hOwn _ _ _ _ _ _ _ _ _ _ _ hOp h2.ownBounded)
-    exact (h3.dst hW).congr
+    exact (h3.dst hW').congr
   | addWithOverflow t dst flag lhs rhs =>
-    obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hL, hR, _, _, hW, rfl⟩ := hS
-    have h1 := (h.readValue hVF hL).readValue hVF hR
+    obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hL, hR, _, _, hW', rfl⟩ := hS
+    have h1 := (h.readValue hW.2.2.1 hL).readValue hW.2.2.2 hR
     cases sd with
-    | true => simp only [Bool.false_or, ↓reduceIte] at hW; exact (h1.paramOutcome hW).congr
+    | true => simp only [Bool.false_or, ↓reduceIte] at hW'; exact (h1.paramOutcome hW').congr
     | false =>
-      simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hW
-      obtain ⟨mid, hw1, hw2⟩ := hW
+      simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hW'
+      obtain ⟨mid, hw1, hw2⟩ := hW'
       exact ((h1.writes hw1).writes hw2).congr
   | beginLifetime place =>
     simp only [Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
@@ -143,30 +146,50 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.instStep {memory : Memory lang
     exact (h.ends hE).congr
   | destructure src bindings =>
     obtain ⟨value, afterRead, fields, stored, hR, _, _, hP, rfl⟩ := hS
-    exact ((h.readValue hVF hR).paramOutcome hP).congr
-  | call callee dst args checks => exact h.call hVF hS.2
+    exact ((h.readValue (by split <;> exact hW.1) hR).paramOutcome hP).congr
+  | call callee dst args checks => exact h.call hW.2 hS.2
 
 theorem _root_.Concrete.Interfaces.Memory.StateWF.controlStep {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) {ending : MemoryTerm lang}
+    {ending : MemoryTerm lang}
     {s n : MemoryRegisters language profile} {ex : Bool}
-    (h : memory.StateWF s) (hS : memory.ControlStep s n ending ex) : memory.StateWF n := by
+    (hW : TermWhole ending) (h : memory.StateWF s) (hS : memory.ControlStep s n ending ex) :
+    memory.StateWF n := by
   cases ending with
-  | jump edge => exact h.transfer hVF hS
+  | jump edge => exact h.transfer hW hS
   | branch test yes no =>
     obtain ⟨value, afterRead, flag, hR, _, hT⟩ := hS
-    exact (h.readValue hVF hR).transfer hVF hT
-  | ret value => exact h.ret hVF hS
+    exact (h.readValue hW.1 hR).transfer (by cases flag with | true => exact hW.2.1 | false => exact hW.2.2) hT
+  | ret value => exact h.ret (fun a ha => hW a (by simpa using ha)) hS
   | trap => exact hS.elim
   | invalid => exact hS.elim
 
+/-- **Step-level wholeness**: a block a `Memory` state is at names whole virtual places only. -/
+theorem _root_.Concrete.Interfaces.Memory.VirtualPlacesWhole.block {memory : Memory lang profile}
+    (hVW : memory.VirtualPlacesWhole) {q : MemoryRegisters language profile} {blk : MemoryBlock lang}
+    (h : memory.blockAt q = some blk) : BlockWhole blk := by
+  obtain ⟨g, hg, hb, -⟩ := blockAt_spec h
+  unfold Memory.graphAt at hg
+  obtain ⟨⟨locals, g'⟩, hl, he⟩ := Option.map_eq_some_iff.mp hg
+  cases he
+  exact hVW _ (AList.lookup_mem hl) blk hb
+
+/-- The ops of a register-view body name whole virtual places only. -/
+theorem SpikeRegView.VirtualPlacesWhole.body {rv : SpikeRegView lang profile} (hVW : rv.VirtualPlacesWhole)
+    {fn : FnId} {b : BlockId} {body : List (MemoryViewOp lang)} (h : rv.bodyAt fn b = some body) :
+    ∀ op ∈ body, ViewOpWhole op := by
+  unfold SpikeRegView.bodyAt at h
+  obtain ⟨bs, hbs, hb⟩ := Option.bind_eq_some_iff.mp h
+  exact hVW.2 _ (AList.lookup_mem hbs) _ (AList.lookup_mem hb)
+
 theorem _root_.Concrete.Interfaces.Memory.StateWF.stepOutcome {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language) {sd : Bool}
+    (hOwn : PreservesOwnIdsBounded language) (hVW : memory.VirtualPlacesWhole) {sd : Bool}
     {s n : MemoryRegisters language profile}
     (h : memory.StateWF s) (hS : memory.StepOutcome s n false sd) : memory.StateWF n := by
-  obtain ⟨block, _, hB⟩ := hS
+  obtain ⟨block, hBlk, hB⟩ := hS
+  have hBW := hVW.block hBlk
   split at hB
-  · exact h.instStep hVF hOwn hB
-  · exact h.controlStep hVF hB.2
+  · next op hop => exact h.instStep hOwn (hBW.2.1 op (List.mem_of_getElem? hop)) hB
+  · exact h.controlStep hBW.2.2 hB.2
 
 /-! ## The reachable invariant of `Memory` -/
 
@@ -190,7 +213,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.initial {memory : Memory lang 
 /-- **Every `Memory` step preserves `StateWF`**, for either `startDefinitions`, including an
 exhausted step (which commits only the exhaustion flag). -/
 theorem _root_.Concrete.Interfaces.Memory.StateWF.step {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language) {sd : Bool}
+    (hOwn : PreservesOwnIdsBounded language) (hVW : memory.VirtualPlacesWhole) {sd : Bool}
     {q n : MemoryRegisters language profile}
     (h : memory.StateWF q) (hS : memory.Step q n sd) : memory.StateWF n := by
   unfold Memory.Step at hS
@@ -199,37 +222,37 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.step {memory : Memory lang pro
   · split at hS
     · obtain ⟨rfl, -⟩ := hS
       exact h.congr
-    · exact h.stepOutcome hVF hOwn hS
+    · exact h.stepOutcome hOwn hVW hS
 
 theorem _root_.Concrete.Interfaces.Memory.StateWF.steps {memory : Memory lang profile}
-    (hVF : memory.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language) {sd : Bool}
+    (hOwn : PreservesOwnIdsBounded language) (hVW : memory.VirtualPlacesWhole) {sd : Bool}
     {q n : MemoryRegisters language profile}
     (h : memory.StateWF q) (hS : Concrete.Contracts.Steps (fun a b => memory.Step a b sd) q n) :
     memory.StateWF n := by
   induction hS with
   | nil => exact h
-  | cons hStep _ ih => exact ih (h.step hVF hOwn hStep)
+  | cons hStep _ ih => exact ih (h.step hOwn hVW hStep)
 
 /-! ## The reachable invariant of the register view -/
 
 theorem SpikeRegView.stateWF_opStep {rv : SpikeRegView lang profile}
-    (hVF : rv.metaView.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language)
+    (hOwn : PreservesOwnIdsBounded language)
     {op : MemoryViewOp lang} {s n : MemoryRegisters language profile}
-    (h : rv.metaView.StateWF s) (hS : rv.opStep s n op false) : rv.metaView.StateWF n := by
+    (hW : ViewOpWhole op) (h : rv.metaView.StateWF s) (hS : rv.opStep s n op false) : rv.metaView.StateWF n := by
   cases op with
-  | located o inst => exact h.instStep hVF hOwn hS
+  | located o inst => exact h.instStep hOwn hW hS
   | synthetic site synth =>
     cases synth with
     | transfer dests args =>
       obtain ⟨values, afterRead, stored, hR, _, hP, rfl⟩ := hS
-      exact ((h.readOperands hVF hR).1.paramOutcome hP).congr
-    | load mode dst src => exact SpikeRegView.stateWF_load hVF h hS
+      exact ((h.readOperands hW hR).1.paramOutcome hP).congr
+    | load mode dst src => exact SpikeRegView.stateWF_load hW.2 h hS
 
 /-- **Every register-view step preserves `StateWF`** of its metadata, from the same primitive
 lemmas as `Memory.StateWF.step`: located instructions, synthetic transfers and loads, the
 terminator, and an exhausted step. -/
 theorem SpikeRegView.stateWF_step {rv : SpikeRegView lang profile}
-    (hVF : rv.metaView.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language)
+    (hOwn : PreservesOwnIdsBounded language) (hVW : rv.VirtualPlacesWhole)
     {s n : MemoryRegisters language profile}
     (h : rv.metaView.StateWF s) (hS : rv.Step s n) : rv.metaView.StateWF n := by
   unfold SpikeRegView.Step at hS
@@ -238,18 +261,18 @@ theorem SpikeRegView.stateWF_step {rv : SpikeRegView lang profile}
   · split at hS
     · obtain ⟨rfl, -⟩ := hS
       exact h.congr
-    · obtain ⟨body, blk, _, _, hB⟩ := hS
+    · obtain ⟨body, blk, hBody, hBlk, hB⟩ := hS
       split at hB
-      · exact SpikeRegView.stateWF_opStep hVF hOwn h hB
-      · exact h.controlStep hVF hB.2
+      · next op hop => exact SpikeRegView.stateWF_opStep hOwn (hVW.body hBody op (List.mem_of_getElem? hop)) h hB
+      · exact h.controlStep (hVW.1.block hBlk).2.2 hB.2
 
 theorem SpikeRegView.stateWF_steps {rv : SpikeRegView lang profile}
-    (hVF : rv.metaView.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language)
+    (hOwn : PreservesOwnIdsBounded language) (hVW : rv.VirtualPlacesWhole)
     {s n : MemoryRegisters language profile}
     (h : rv.metaView.StateWF s) (hS : rv.Steps s n) : rv.metaView.StateWF n := by
   induction hS with
   | refl => exact h
-  | step hStep _ ih => exact ih (SpikeRegView.stateWF_step hVF hOwn h hStep)
+  | step hStep _ ih => exact ih (SpikeRegView.stateWF_step hOwn hVW h hStep)
 
 /-! ## The reachable heap invariant of the register view
 
@@ -289,13 +312,13 @@ and the heap layer `StateCore ∧ ResidentHandles`, each from its own runs: the 
 (`Memory.StateWF.initial`, `ResidentHandles.initial`), then `SpikeRegView.stateWF_steps` and
 `SpikeRegView.residentHandles_steps`. -/
 theorem SpikeRegView.reachable {rv : SpikeRegView lang profile}
-    (hVF : rv.metaView.VirtualRootsFieldless) (hOwn : PreservesOwnIdsBounded language)
+    (hOwn : PreservesOwnIdsBounded language) (hVW : rv.VirtualPlacesWhole)
     {q₀ n : MemoryRegisters language profile} (hInit : rv.Initial q₀) (hS : rv.Steps q₀ n) :
     rv.metaView.StateWF n ∧ Memory.StateCore n ∧ ResidentHandles rv.metaView n := by
   have hWF₀ := Memory.StateWF.initial hInit.1
   obtain ⟨⟨_, hC, _, _, _, _, hM, _, _, _, hB, _⟩, -⟩ := hInit
   have hRes := SpikeRegView.residentHandles_steps ⟨hWF₀.core, ResidentHandles.initial ⟨hM, hB, hC⟩⟩ hS
-  exact ⟨SpikeRegView.stateWF_steps hVF hOwn hWF₀ hS, hRes⟩
+  exact ⟨SpikeRegView.stateWF_steps hOwn hVW hWF₀ hS, hRes⟩
 
 end StateWFStep
 

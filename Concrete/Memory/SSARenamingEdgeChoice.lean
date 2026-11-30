@@ -322,7 +322,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
     (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {qr qMid qC : MemoryRegisters language profile} {vals : List language.operands.Val}
-    (hFrame : qr.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
+    (hFrame : qr.frame = fn)
     (hCompat : FrameCompat mem ssa fn base) (hWF : mem.StateWF qr)
     (wf' : ssa.regView.metaView.LayoutsWF) (rhC : ResidentHandles ssa.regView.metaView qC)
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
@@ -392,7 +392,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
   -- the requests agree (`edge_request_agree`)
   have hFM : qMid.frame = qr.frame := readOperands_frame hRead
   have hCompatM : FrameCompat mem ssa qMid.frame base := hFM ▸ hCompat
-  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hForm hVF' hCompatM slots [] (by simpa using hRel1) hWFC hReadT
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hForm hCompatM slots [] (by simpa using hRel1) hWFC hReadT
   have hRelA0 : StateRel mem ssa.regView base (rhoJump rho1 (ks.map CarriedSlot.capture)) (EdgeSlot.captures slots)
       qMid qa := by simpa using hRelA
   have hOKT : SlotsOK mem { qMid with block := T, instruction := 0 } slots :=
@@ -420,7 +420,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
       vs qa st false := Memory.paramOutcome_iff.mpr ⟨_, hPOW⟩
   obtain ⟨n, hTW, hRel2, hFN, hBN, hIN⟩ :=
     edge_transfer_simulates_at hForm hHdr (rho := rhoJump rho1 (ks.map CarriedSlot.capture)) slots ⟨T, mArgs.memoryReads⟩
-      hVF hVF' hCompat hRead hVals hRel1 hWF hWFC hBlockM hParams hArgTys hOK hReadT hPOW
+      hCompat h.argsRename.readsWhole hRead hVals hRel1 hWF hWFC hBlockM hParams hArgTys hOK hReadT hPOW
   obtain ⟨hFt, hBt, hIt, hEt⟩ := readParams_ctx hReadT hPO
   have hSx : st.resourceExhausted = false := by rw [hpT] at hq; exact hq
   have hNx : n.resourceExhausted = false := by
@@ -429,9 +429,9 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
   have hTn : mem.Transfer ⟨T, mArgs.memoryReads⟩ qr n false := by
     obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW
     exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
-  have hWFT' : ssa.regView.metaView.StateWF st := (hWFC.readOperands hVF' hReadT).1.paramOutcome hPO
+  have hWFT' : ssa.regView.metaView.StateWF st := (hWFC.readOperands (by whole) hReadT).1.paramOutcome hPO
   obtain ⟨n'', hJ, hR⟩ :=
-    h.jump_half hForm rfl hVF hVF' hCompat hWF slots hShape hRead hVals hOK hTn hFN ks hKShape hKBound hRel2 hWFT'
+    h.jump_half hForm rfl hCompat hWF slots hShape hRead hVals hOK hTn hFN ks hKShape hKBound hRel2 hWFT'
   -- the register jump from `qT = st.advance`
   subst hpT
   have hBlkt : ssa.regView.metaView.blockAt st.advance = some blkC := by
@@ -479,7 +479,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩)
     (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
+    (hVP : mem.VirtualParamsWF)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
@@ -520,11 +520,11 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hTr₀ : mem.Transfer ⟨T, mArgs.memoryReads⟩ q p₀ ex₀ := by
     obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW₀
     exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
-  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := h.fill_of_transfer rfl hVF hVP hWF hTr₀
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := h.fill_of_transfer rfl hVP hWF hTr₀
   generalize EdgeSlot.fill slots0 vals = slots at hShape hVals hOK
   -- the prefix half
   obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
-    h.prefix_half hForm rfl hVF hVF' hCompat hPR.1.1 hWF hWF' hReady slots hShape hRead hVals
+    h.prefix_half hForm rfl hCompat hPR.1.1 hWF hWF' hReady slots hShape hRead hVals
       (fun x t hI hC => CertBound.carried hDB hCert hBlkAt hEnd hPC hRead hI hC)
   refine ⟨loads, C, edgeCapArgs (lang := lang) (ssa.baseOf q.frame) sArgs ks0,
     fun qS qC ch qT hStepS hPre hT => ?_⟩
@@ -551,7 +551,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans hF'))
   -- `C`'s synthetic transfer
   obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
-    h.transfer_target_step hForm P.header rfl hVF hVF' hCompat hWF wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
+    h.transfer_target_step hForm P.header rfl hCompat hWF wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
       hRel1 hWFC hFC' hBC hIC ch hT
   -- the source's request at `q` is its transfer's
   have hReqS : ∀ rS, mem.StepRequest c₀.answer q rS →
@@ -605,7 +605,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
     (hEnd : srcM.ending = .branch test yes no)
     (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
-    (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
+    (hVP : mem.VirtualParamsWF)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
@@ -662,17 +662,17 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     VirtualReadReady.of_readValue hTestRen.whole hTestRen.isVirtual_of_nil hTest
   obtain ⟨afterRead', hRV, hRelT⟩ := readValue_virtual_forward hForm hCompat hRel hWF hWF' hTestRen hTestReady hTest
   have hFA : afterRead.frame = q.frame := (readValue_frame_effects_inst hTest).1
-  have hWFA := hWF.readValue hVF hTest
-  have hWFA' := hWF'.readValue hVF' hRV
+  have hWFA := hWF.readValue (by whole) hTest
+  have hWFA' := hWF'.readValue (by whole) hRV
   -- the source's argument reads fill the slots
   have hTr₀ : mem.Transfer ⟨T, mArgs.memoryReads⟩ afterRead p₀ ex₀ := by
     obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW₀
     exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
-  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := h.fill_of_transfer hFA hVF hVP hWFA hTr₀
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := h.fill_of_transfer hFA hVP hWFA hTr₀
   generalize EdgeSlot.fill slots0 vals = slots at hShape hVals hOK
   -- the prefix half, from the states after the test reads
   obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
-    h.prefix_half hForm hFA hVF hVF' hCompat (R.of_stateRel hRelT) hWFA hWFA' hReady slots hShape hRead hVals
+    h.prefix_half hForm hFA hCompat (R.of_stateRel hRelT) hWFA hWFA' hReady slots hShape hRead hVals
       (fun x t hI hC => by
         have hRd : mem.readOperands (if flag then (⟨Ty, rYes⟩ : CFGEdge _) else ⟨Tn, rNo⟩).arguments afterRead =
             some (vals, qMid) := by rw [hArm]; exact hRead
@@ -706,7 +706,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans (hFA'.trans hF')))
   -- `C`'s synthetic transfer
   obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
-    h.transfer_target_step hForm P.header hFA hVF hVF' hCompat hWFA wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
+    h.transfer_target_step hForm P.header hFA hCompat hWFA wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
       hRel1 hWFC hFC' hBC hIC ch hT
   -- the source's request at `q` is its taken arm's transfer's
   have hReqS : ∀ rS, mem.StepRequest c₀.answer q rS →
