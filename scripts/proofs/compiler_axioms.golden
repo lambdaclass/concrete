@@ -5031,6 +5031,7 @@ Concrete.Memory.SSARenamingSpike.OperandReady.of_readValue	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.OperandsReady.of_readOperands	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.OperandsReady.toMixed	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.OperandsRename.brecOn	propext
+Concrete.Memory.SSARenamingSpike.OperandsRename.readsWhole	propext
 Concrete.Memory.SSARenamingSpike.OperandsRename.toArgs	propext
 Concrete.Memory.SSARenamingSpike.OperandsRename.tys	propext
 Concrete.Memory.SSARenamingSpike.OptDestRenames.slot	propext
@@ -5335,11 +5336,13 @@ Concrete.Memory.SSARenamingSpike.call_entry_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_entry_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_exhaustion_progress	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_loads_progress	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.call_lowered_at	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_progress	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_reads_after_loads	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_reads_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_simulates	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_site_run	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.call_target_step_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_trap_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.calleeStart.eq_1	propext
 Concrete.Memory.SSARenamingSpike.callers_sub_cert	Quot.sound propext

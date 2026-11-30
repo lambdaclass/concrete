@@ -321,6 +321,38 @@ theorem Memory.step_inst {mem : Memory lang profile} {q n : MemoryRegisters lang
 
 /-! ## The assembled call step -/
 
+/-- **The register view's run to a lowered instruction.** At a point where the register view's
+body continues with `loads ++ [op]`, any run of the synthetic loads stays in the block, is not
+exhausted, and stops at `op`. -/
+theorem call_lowered_at {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {P : ProgramRenaming mem rv} {rho : Rho language.operands.Ty lang.literal} {k : Nat}
+    {q q' : MemoryRegisters language profile}
+    (hPt : PointRel mem rv P rho k q.toMemoryFrame q'.toMemoryFrame) {base : Nat}
+    {body : List (MemoryViewOp lang)} (hBody : rv.bodyAt q'.frame q'.block = some body)
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {op : RegOp (SpikeSSAInst lang) (SyntheticInst lang)} {rest : List (MemoryViewOp lang)}
+    (hDrop : body.drop q'.instruction = (loads ++ [op]).map (decodeRegOp base) ++ rest)
+    (hEx : q'.resourceExhausted = false) {q'L : MemoryRegisters language profile}
+    (hExec : ExecSyntheticLoads rv base loads q' q'L) :
+    rv.Steps q' q'L ∧ q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
+      q'L.instruction = q'.instruction + loads.length ∧ q'L.resourceExhausted = false ∧
+      ∃ blkB : MemoryBlock lang, rv.bodyAt q'L.frame q'L.block = some body ∧
+        rv.metaView.blockAt q'L = some blkB ∧ body[q'L.instruction]? = some (decodeRegOp base op) := by
+  obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
+  have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
+      rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
+    fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
+  have hDropL : body.drop q'.instruction =
+      loads.map (decodeRegOp base) ++ body.drop (q'.instruction + loads.length) := by
+    rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
+  obtain ⟨hStepsL, hFL, hBL, hIL, hEL⟩ := hExec.steps hAt hDropL hEx
+  refine ⟨hStepsL, hFL, hBL, hIL, hEL, blkB, (hAt q'L hFL hBL).1, (hAt q'L hFL hBL).2, ?_⟩
+  rw [hIL]
+  have h2 := congrArg (fun l => l[loads.length]?) hDrop
+  simp only [List.getElem?_drop, List.map_append, List.append_assoc] at h2
+  rw [h2, List.getElem?_append_right (by simp)]
+  simp
+
 /-- **The register view's run to a lowered call.** At a call site related by `ActiveRel` (at a
 checkpoint), when `Memory` reads the call's operands, the register view runs the call's synthetic
 loads to the lowered call (`SpikeRegView.Steps`), fetches it there, reads the lowered operands to
@@ -369,26 +401,13 @@ theorem call_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profil
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   obtain ⟨q'L, hExec⟩ := call_loads_progress hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hReadM
-  obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
-  have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
-      rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
-    fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
-  have hDropL : body.drop q'.instruction =
-      loads.map (decodeRegOp (P.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
-    rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
-  obtain ⟨hStepsL, hFL, hBL, hIL, hEL⟩ := hExec.steps hAt hDropL (hRel.exhaustedEq.trans hEx)
+  obtain ⟨hStepsL, hFL, hBL, hIL, hEL, blkB, hBodyL, hBlkL, hCallOp⟩ :=
+    call_lowered_at hPt hBody hDrop (hRel.exhaustedEq.trans hEx) hExec
   obtain ⟨a', hRead', hRelA⟩ := call_reads_after_loads hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec hReadM
-  have hCallOp : body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
-      (.located orig (.call callee sDst sArgs checks))) := by
-    rw [hIL]
-    have h2 := congrArg (fun l => l[loads.length]?) hDrop
-    simp only [List.getElem?_drop, List.map_append, List.append_assoc] at h2
-    rw [h2, List.getElem?_append_right (by simp)]
-    simp
   have hCtxA := (readOperands_evStep (mem := mem) hReadM).1
   have hCtxA' := (readOperands_evStep (mem := rv.metaView) hRead').1
   refine ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hExec.callers,
-    (hAt q'L hFL hBL).1, (hAt q'L hFL hBL).2, hCallOp, hRead', hRelA, by rw [operand_tys, hOR.tys],
+    hBodyL, hBlkL, hCallOp, hRead', hRelA, by rw [operand_tys, hOR.tys],
     fun dDst => call_trap_agree hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst dDst checks, ?_,
     ((hExec.stateWF hVF' hWF').readOperands hVF' hRead').1⟩
   exact hNext _ _ hCtxA.1 hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
@@ -464,7 +483,9 @@ theorem call_progress {mem : Memory lang profile} {rv : SpikeRegView lang profil
 by `ProgRel` (at a checkpoint), the witness's renaming of the call gives its synthetic loads and
 lowered call. Whenever the register view runs those loads and steps through the lowered call into
 the callee, `Memory` steps through the call (`Memory.Step`), and `ProgRel` holds afterwards with the
-call site's record pushed on the ghost stack. Side conditions as for `call_progress`. -/
+call site's record pushed on the ghost stack. The call's operand renaming and the lowered call's
+location after any run of the loads (`call_lowered_at`) are returned too, for the backward step at
+a choice (`call_target_step_safe`). Side conditions as for `call_progress`. -/
 theorem call_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
@@ -481,6 +502,14 @@ theorem call_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
     ∃ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
       (sArgs : List (Sigma (SSARead language.operands.Ty lang.literal)))
       (sDst : Option (Sigma (SSADest language.operands.Ty))),
+      (∃ rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs loads sArgs rho1) ∧
+      (∀ q'L, ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L →
+        rv.Steps q' q'L ∧ q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
+        q'L.instruction = q'.instruction + loads.length ∧ q'L.resourceExhausted = false ∧
+        ∃ (body : List (MemoryViewOp lang)) (blkB : MemoryBlock lang),
+          rv.bodyAt q'L.frame q'L.block = some body ∧ rv.metaView.blockAt q'L = some blkB ∧
+          body[q'L.instruction]? = some (decodeRegOp (P.baseOf q.frame)
+            (.located orig (.call callee sDst sArgs checks)))) ∧
       ∀ q'L n', ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L →
         rv.opStep q'L n' (decodeRegOp (P.baseOf q.frame) (.located orig (.call callee sDst sArgs checks))) false →
         ∃ (s : SavedFrame lang) (g : MemoryGraph lang) (n : MemoryRegisters language profile),
@@ -490,7 +519,11 @@ theorem call_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
   have hRel := R.to_checkpoint hR
   obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
-  refine ⟨loads, sArgs, sDst, fun q'L n' hExec hCall => ?_⟩
+  have hLoc := fun q'L (hExec : ExecSyntheticLoads rv (P.baseOf q.frame) loads q' q'L) =>
+    call_lowered_at hPt hBody hDrop (hRel.exhaustedEq.trans hEx) hExec
+  refine ⟨loads, sArgs, sDst, ⟨rho1, hOR⟩, fun q'L hExec => ?_, fun q'L n' hExec hCall => ?_⟩
+  · obtain ⟨h1, h2, h3, h4, h5, blkB, h6, h7, h8⟩ := hLoc q'L hExec
+    exact ⟨h1, h2, h3, h4, h5, _, blkB, h6, h7, h8⟩
   have hLWF1 := hLoadsWF loads sArgs rho1 hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
@@ -514,17 +547,7 @@ theorem call_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profi
   -- the pushed frame
   have hCtxA := (readOperands_evStep (mem := mem) hReadM).1
   have hCtxA' := (readOperands_evStep (mem := rv.metaView) hRead').1
-  obtain ⟨hFL, hBL, hIL⟩ : q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
-      q'L.instruction = q'.instruction + loads.length := by
-    obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
-    have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
-        rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blkB :=
-      fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
-    have hDropL : body.drop q'.instruction =
-        loads.map (decodeRegOp (P.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
-      rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
-    obtain ⟨-, h1, h2, h3, -⟩ := hExec.steps hAt hDropL (hRel.exhaustedEq.trans hEx)
-    exact ⟨h1, h2, h3⟩
+  obtain ⟨-, hFL, hBL, hIL, -⟩ := hLoc q'L hExec
   have hPtA : PointRel mem rv P rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame :=
     hNext _ _ hCtxA.1 hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
       (by show a'.frame = _; rw [hCtxA'.1, hFL])
