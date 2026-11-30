@@ -5442,9 +5442,13 @@ Concrete.Memory.SSARenamingSpike.opStep_load_ctx	Classical.choice Quot.sound pro
 Concrete.Memory.SSARenamingSpike.opStep_transfer_ctx	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_bindingEvents	propext
 Concrete.Memory.SSARenamingSpike.op_progress_after_loads	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.op_progress_after_loads_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_virtual_step_simulates	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.op_virtual_step_simulates_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_with_loads_progress	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.op_with_loads_progress_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_with_loads_simulates	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.op_with_loads_simulates_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.operandEvents.eq_1	propext
 Concrete.Memory.SSARenamingSpike.operand_tys	propext
 Concrete.Memory.SSARenamingSpike.operationStore_eq_of_stateRel	Quot.sound propext
@@ -10102,38 +10106,12 @@ _private.Concrete.Memory.SSARenamingCallStep.0.Option.bind.match_1.eq_1
 _private.Concrete.Memory.SSARenamingCallStep.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingCarriedEdge.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCarriedEdge.0.Option.bind.match_1.eq_2	
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_1	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_2	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_3	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_4	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_5	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_6	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_7	propext
-_private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_8	propext
 _private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingCertBound.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCertBound.0.Option.bind.match_1.eq_2	
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_1	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_2	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_3	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_4	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_5	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_1	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_2	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_3	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_4	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_5	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_1	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_2	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_3	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_4	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_5	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_6	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_7	propext
-_private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_8	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.StepOutcomeChoice.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.StepOutcomeChoice.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingChoice.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
@@ -10345,6 +10323,32 @@ _private.Concrete.Memory.SSARenamingStateWFStep.0.Concrete.Interfaces.Memory.Ste
 _private.Concrete.Memory.SSARenamingStateWFStep.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingStateWFStep.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.StepOutcome.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingStateWFStep.0.Concrete.Memory.SSARenamingSpike.SpikeRegView.StepOutcome.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_3	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_4	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_5	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_3	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_4	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_5	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_1	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_2	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_3	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_4	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_5	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_6	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_7	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_8	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_1	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_2	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_3	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_4	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_5	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_6	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_7	propext
+_private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_8	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Backend.LCB.instReprTarget.repr.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Backend.LCB.instReprTarget.repr.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Backend.LCB.instReprTarget.repr.match_1.eq_3	

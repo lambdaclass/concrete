@@ -2421,12 +2421,15 @@ theorem write_virtual_progress {mem : Memory lang profile}
 reached from an `R` checkpoint by running the synthetic load prefix (not only one built
 here), if `Memory` performs the `.op` step then the `RegView` performs the consuming `.op`
 with `Memory`'s own operation outcome, and the run is related by `R` to a `Memory` `.op`
-step. -/
-theorem op_progress_after_loads {mem : Memory lang profile}
+step.
+
+Stated at `Memory`'s choice `c`: the register view's `.op` takes the same operation answer (equal
+arguments, equal operation store) and no placement (virtual destinations). -/
+theorem op_progress_after_loads_at {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'_loaded q₁ : MemoryRegisters language profile}
-    {fn : FnId} {blk : BlockId} {instIdx : Nat} {orig : Origin}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
     {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
     {x : PlaceId} {v : SSAValue language.operands.Ty ty}
     {fop : lang.operation opcode types ty}
@@ -2453,23 +2456,25 @@ theorem op_progress_after_loads {mem : Memory lang profile}
     (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
     (hNonInt : DefNonInterfering rho1 x v.id)
     (hExec : ExecSyntheticLoads rv base loads q' q'_loaded)
-    (hMemStep : mem.InstructionStepWith q q₁ false false
+    (c : StepChoice language)
+    (hMemStep : mem.InstructionStepChoice c q q₁ false false
         (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
           (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
     ∃ q'',
-      rv.opStep q'_loaded q''
-        (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
-          (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))) false ∧
+      rv.metaView.InstructionStepChoice c q'_loaded q'' false true
+        (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
+          (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
       ∃ q₁',
-        mem.InstructionStepWith q q₁' false false
+        mem.InstructionStepChoice c q q₁' false false
           (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
             (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
         R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
         q₁'.effects = q''.effects := by
   have hRel0 := R.to_checkpoint hR0
   have hMatLoads := loadsWellFormed_isMatRead hLoadsWF
-  obtain ⟨values, afterReads, operands, result, effects, changed, stored,
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, hAns,
     hReadMem, hNoTrap, hResolveMem, hOp, hAddrKeys, hWrites, -⟩ := hMemStep
+  have hPl : c.placements = [] := hWrites.1
   -- 1. the given run of the hoisted loads
   obtain ⟨pendNew, hRLoaded, hPM, _, hFLoaded⟩ :=
     synthetic_loads_prefix_simulates (preOps := []) (pending := []) hVF hVF' hCompat hR0 hWF hWF'
@@ -2540,16 +2545,76 @@ theorem op_progress_after_loads {mem : Memory lang profile}
       (hWFPrep.applyOperation hOwnChanged) (hWFPrep'.applyOperation hOwnChanged)
       (hFApply ▸ hXCls) (hFApply ▸ hXTy) ((hLivePrep x).mpr ((hLiveReads x).mpr hXLive))
       hXWritePermApply (hFApply' ▸ hRegTy) hNonInt
-  have hOpStep : rv.opStep q'_loaded {stored'.advance with effects := stored'.effects ++ effects}
-      (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
-        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))) false :=
-    ⟨values, afterReads', operands, result, effects, changed, stored',
-      hRead', hNoTrap, hResolve', hOp', hAddrKeys', by simpa using hParam, rfl⟩
   have hRegVirt : rv.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual :=
     hRel0.frameEq ▸ (hCompat.regVirtual v.id ty (hRel0.frameEq ▸ hRegTy)).1
+  have hDest : rv.metaView.DestOutcomeWith (BIR.register base v) result c.placements
+      (Memory.applyOperation (Memory.prepareAddresses afterReads'
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed) stored' (false || true) false := by
+    obtain ⟨pls, hw0⟩ := Memory.paramOutcome_iff.mp hParam
+    have hw : rv.metaView.DestOutcomeWith (BIR.register base v) result pls
+      (Memory.applyOperation (Memory.prepareAddresses afterReads'
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed) stored' (false || true) false := hw0
+    have h0 := Memory.DestOutcomeWith.nil_of_live_or_virtual hw (.inr (hFApply' ▸ hFLoaded ▸ hRegVirt))
+    subst h0
+    rw [hPl]; exact hw
+  have hOpStep : rv.metaView.InstructionStepChoice c q'_loaded {stored'.advance with effects := stored'.effects ++ effects}
+      false true (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false :=
+    ⟨values, afterReads', operands, result, effects, changed, stored', hAns,
+      hRead', hNoTrap, hResolve', hOp', hAddrKeys', hDest, rfl⟩
   exact ⟨_, hOpStep,
-    op_with_loads_simulates hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs
-      hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hExec hOpStep⟩
+    op_with_loads_simulates_at hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs
+      hXCls hXTy hXLive hXWritePerm hRegVirt hNonInt hExec c hOpStep⟩
+
+/-- `op_progress_after_loads_at` at some choice (the unindexed step). -/
+theorem op_progress_after_loads {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q'_loaded q₁ : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat} {orig : Origin}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck}
+    {addrs : List (Sigma (Place language.operands.Ty))}
+    (hPresOwn : PreservesOwnIdsBounded language)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hXLive : x ∈ q.live)
+    (hXWritePerm : x ∈ q.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hNonInt : DefNonInterfering rho1 x v.id)
+    (hExec : ExecSyntheticLoads rv base loads q' q'_loaded)
+    (hMemStep : mem.InstructionStepWith q q₁ false false
+        (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+          (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
+    ∃ q'',
+      rv.opStep q'_loaded q''
+        (.located orig (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
+          (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))) false ∧
+      ∃ q₁',
+        mem.InstructionStepWith q q₁' false false
+          (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+            (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
+        R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
+        q₁'.effects = q''.effects := by
+  obtain ⟨c, hc⟩ := Memory.instructionStepWith_iff.mp hMemStep
+  obtain ⟨q'', hOp, q₁', hM, rest⟩ := op_progress_after_loads_at hPresOwn hVF hVF' hCompat hR0 hWF hWF'
+    hLoadsWF hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt hExec c hc
+  exact ⟨q'', Memory.instructionStepWith_iff.mpr ⟨c, hOp⟩, q₁', Memory.instructionStepWith_iff.mpr ⟨c, hM⟩, rest⟩
 
 /-- **Theorem 3b progress (the target is not stuck at an `.op`).** From a checkpoint, if
 `Memory` performs the `.op` step (any non-trapping, non-exhausting run of the operation
@@ -2560,6 +2625,62 @@ to the same values (`readArgs_mixed_progress`), address preparation and resoluti
 the operation relation is instantiated with `Memory`'s own result and store, and the
 defining register write succeeds (`write_virtual_progress`). The resulting `RegView` run is
 related by `R` to a `Memory` `.op` step (`op_with_loads_simulates`). -/
+theorem op_with_loads_progress_at {mem : Memory lang profile}
+    {rv : SpikeRegView lang profile} {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q₁ : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck}
+    {addrs : List (Sigma (Place language.operands.Ty))}
+    (hPresOwn : PreservesOwnIdsBounded language)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv q.frame base)
+    (hR0 : R mem rv base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    (hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized)
+    (hXCls : mem.classAt q.frame x = some .virtual)
+    (hXTy : mem.rootType q.frame x = some ty)
+    (hXLive : x ∈ q.live)
+    (hXWritePerm : x ∈ q.initialized →
+      language.operands.isCopy ty = true ∧
+      ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true)
+    (hRegTy : rv.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty)
+    (hNonInt : DefNonInterfering rho1 x v.id)
+    (c : StepChoice language)
+    (hMemStep : mem.InstructionStepChoice c q q₁ false false
+        (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+          (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
+    ∃ q'_loaded q'',
+      ExecSyntheticLoads rv base loads q' q'_loaded ∧
+      rv.metaView.InstructionStepChoice c q'_loaded q'' false true
+        (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
+          (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
+      ∃ q₁',
+        mem.InstructionStepChoice c q q₁' false false
+          (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+            (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
+        R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
+        q₁'.effects = q''.effects := by
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -,
+    hReadMem, -⟩ := id hMemStep
+  obtain ⟨vsL, qL, hLoadReads⟩ :=
+    readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hReadMem
+  obtain ⟨q'_loaded, hExec⟩ := synthetic_loads_prefix_progress hVF hVF' loads (preOps := []) (pending := [])
+    hCompat hR0 hWF hWF' hLoadsWF (by simpa using hLoadReads)
+  obtain ⟨q'', hOp, hSim⟩ := op_progress_after_loads_at hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF
+    hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt hExec c hMemStep
+  exact ⟨q'_loaded, q'', hExec, hOp, hSim⟩
+
+/-- `op_with_loads_progress_at` at some choice (the unindexed step). -/
 theorem op_with_loads_progress {mem : Memory lang profile}
     {rv : SpikeRegView lang profile} {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
@@ -2604,15 +2725,11 @@ theorem op_with_loads_progress {mem : Memory lang profile}
             (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false ∧
         R mem rv base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁' q'' ∧
         q₁'.effects = q''.effects := by
-  obtain ⟨values, afterReads, operands, result, effects, changed, stored,
-    hReadMem, -⟩ := id hMemStep
-  obtain ⟨vsL, qL, hLoadReads⟩ :=
-    readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLoadsWF) hArgsRen hArgsReady hReadMem
-  obtain ⟨q'_loaded, hExec⟩ := synthetic_loads_prefix_progress hVF hVF' loads (preOps := []) (pending := [])
-    hCompat hR0 hWF hWF' hLoadsWF (by simpa using hLoadReads)
-  obtain ⟨q'', hOp, hSim⟩ := op_progress_after_loads (orig := orig) hPresOwn hVF hVF' hCompat hR0 hWF hWF' hLoadsWF
-    hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt hExec hMemStep
-  exact ⟨q'_loaded, q'', hExec, hOp, hSim⟩
+  obtain ⟨c, hc⟩ := Memory.instructionStepWith_iff.mp hMemStep
+  obtain ⟨q'_loaded, q'', hExec, hOp, q₁', hM, rest⟩ := op_with_loads_progress_at hPresOwn hVF hVF' hCompat
+    hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady hMatAddrs hXCls hXTy hXLive hXWritePerm hRegTy hNonInt c hc
+  exact ⟨q'_loaded, q'', hExec, Memory.instructionStepWith_iff.mpr ⟨c, hOp⟩, q₁',
+    Memory.instructionStepWith_iff.mpr ⟨c, hM⟩, rest⟩
 
 /-! ## Register jump `S → T`: re-pointing a parameter alias to the target register -/
 
