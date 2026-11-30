@@ -66,6 +66,68 @@ theorem blockOf_mem {mem : Memory lang profile} {fn : FnId} {b : BlockId} {blk :
     · exact Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hF)
     · simpa using Array.find?_some hF
 
+/-- One entry parameter of a function. -/
+inductive EntrySlot (Ty : Type) where
+  | virt (ty : Ty) (x : PlaceId) (p : SSAValue Ty ty)
+  | mat (ty : Ty) (pl : Place Ty ty)
+
+namespace EntrySlot
+
+variable {Ty : Type}
+
+def root : EntrySlot Ty → PlaceId
+  | .virt _ x _ => x
+  | .mat _ pl => pl.root
+
+/-- The `Memory` side of the parameter. -/
+def memParam : EntrySlot Ty → Sigma (MemoryPlace Ty)
+  | .virt ty x _ => ⟨ty, ⟨⟨x, []⟩, .virtual⟩⟩
+  | .mat ty pl => ⟨ty, ⟨pl, .materialized⟩⟩
+
+/-- The header register ids of the virtual parameters. -/
+def regIds : List (EntrySlot Ty) → List Nat
+  | [] => []
+  | .virt _ _ p :: rest => p.id :: regIds rest
+  | .mat .. :: rest => regIds rest
+
+end EntrySlot
+
+/-! ## Entry slots (used by `EntryRenames`) -/
+
+/-- The register-view side of the parameter at register base `base`. -/
+def EntrySlot.regParam (base : Nat) : EntrySlot language.operands.Ty → Sigma (MemoryPlace language.operands.Ty)
+  | .virt ty _ p => ⟨ty, BIR.register base p⟩
+  | .mat ty pl => ⟨ty, ⟨pl, .materialized⟩⟩
+
+/-- `rho` re-pointed at each virtual parameter's header register, in parameter order. -/
+def rhoAfterEntry : Rho language.operands.Ty lang.literal → List (EntrySlot language.operands.Ty) →
+    Rho language.operands.Ty lang.literal
+  | rho, [] => rho
+  | rho, .virt ty x p :: rest => rhoAfterEntry (updateRho rho x (some ⟨ty, .value p⟩)) rest
+  | rho, .mat .. :: rest => rhoAfterEntry rho rest
+
+/-- **The entry clause of a function**, stated once per function (not per call site): the
+register view's entry block keeps the `Memory` entry's id; its parameters are the `Memory` entry
+parameters in the same order, with each virtual parameter `x` replaced by its header register
+`p` at the function's base and each materialized parameter unchanged; the roots and the header
+registers are pairwise distinct; each root has its class (a virtual one its type and a typed
+header register); and the witness maps the entry to itself with the entry `rho` mapping exactly
+the virtual parameters to their header registers. The same order gives both sides the same
+layouts for `ParamSpaceFits`, since registers contribute none. -/
+def EntryRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat) (fn : FnId)
+    (w : RenamingWitness language.operands.Ty lang.literal) : Prop :=
+  ∃ (g g' : MemoryGraph lang) (entryM entryR : MemoryBlock lang) (slots : List (EntrySlot language.operands.Ty)),
+    mem.graphAt fn = some g ∧ rv.metaView.graphAt fn = some g' ∧ g'.entry = g.entry ∧
+    g.blocks.find? (·.id == g.entry) = some entryM ∧ g'.blocks.find? (·.id == g.entry) = some entryR ∧
+    entryM.params = slots.map EntrySlot.memParam ∧ entryR.params = slots.map (EntrySlot.regParam base) ∧
+    (slots.map EntrySlot.root).Nodup ∧ (EntrySlot.regIds slots).Nodup ∧
+    (∀ s ∈ slots, match s with
+      | .virt ty x p => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty ∧
+          rv.metaView.rootType fn ⟨base + p.id⟩ = some ty
+      | .mat _ pl => mem.classAt fn pl.root = some .materialized) ∧
+    w.blockMap g.entry = some g.entry ∧
+    w.entryRho g.entry = rhoAfterEntry (fun _ => none) slots
+
 /-! ## The program renaming -/
 
 /-- The lowered blocks of a function: each block id holds its lowered ops and boundary origins. -/
@@ -91,6 +153,8 @@ structure ProgramRenaming (mem : Memory lang profile) (rv : SpikeRegView lang pr
   /-- The two programs define the same functions. -/
   inventory : ∀ fn, (mem.graphAt fn).isSome = (rv.metaView.graphAt fn).isSome
   entryEq : rv.metaView.entry = mem.entry
+  /-- Every function's entry is renamed (`EntryRenames`), for the callee side of every call. -/
+  entries : ∀ fn g, mem.graphAt fn = some g → EntryRenames mem rv (baseOf fn) fn (witnessOf fn)
 
 /-! ## The point relation -/
 

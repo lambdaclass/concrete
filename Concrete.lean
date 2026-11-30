@@ -54,6 +54,7 @@ import Concrete.Memory.SSARenamingEdgeClause
 import Concrete.Memory.SSARenamingTermClause
 import Concrete.Memory.SSARenamingPointRel
 import Concrete.Memory.SSARenamingFrames
+import Concrete.Memory.SSARenamingCall
 import Concrete.Memory.SSARenamingCarriedLiteral
 import Concrete.Memory.SSARenamingEdgeWitness
 import Concrete.Memory.SSARenamingEdgeLoadWitness

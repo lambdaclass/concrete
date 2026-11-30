@@ -4199,6 +4199,7 @@ Concrete.Memory.SSARenamingSpike.CallerRel.destR	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.frame	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.pcEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.point	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallerRel.push	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.site	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.zeroUpdate	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallersRel.addressedEq	Quot.sound propext
@@ -4412,6 +4413,16 @@ Concrete.Memory.SSARenamingSpike.EdgeWitness.eWrites1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.eWrites1._simp_1_1	propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.eWritesX	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.eWritesX._simp_1_1	propext
+Concrete.Memory.SSARenamingSpike.EntryOK.mono	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EntryOK.of_static	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EntrySlot.mat.inj	
+Concrete.Memory.SSARenamingSpike.EntrySlot.mat.injEq	propext
+Concrete.Memory.SSARenamingSpike.EntrySlot.mat.sizeOf_spec	
+Concrete.Memory.SSARenamingSpike.EntrySlot.memParam.eq_1	
+Concrete.Memory.SSARenamingSpike.EntrySlot.memParam.eq_2	
+Concrete.Memory.SSARenamingSpike.EntrySlot.virt.inj	
+Concrete.Memory.SSARenamingSpike.EntrySlot.virt.injEq	propext
+Concrete.Memory.SSARenamingSpike.EntrySlot.virt.sizeOf_spec	
 Concrete.Memory.SSARenamingSpike.EvStep.adv	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EvStep.cast	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EvStep.nil_of_grows	Quot.sound propext
@@ -4474,6 +4485,7 @@ Concrete.Memory.SSARenamingSpike.FrameRel.pendingAgree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.pendingDisjointRho	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.pendingNodup	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.regLiveValid	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.FrameRel.setPC	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.virtAgree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.zeroUpdate	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameRel.zeroValuesEq	Quot.sound propext
@@ -4483,6 +4495,7 @@ Concrete.Memory.SSARenamingSpike.GrowsBut.weaken	propext
 Concrete.Memory.SSARenamingSpike.Holds.congr	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Holds.grow	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Holds.mono	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.InstRenames.call_inv	propext
 Concrete.Memory.SSARenamingSpike.InstsRename.brecOn	propext
 Concrete.Memory.SSARenamingSpike.InstsRename.nil_inv	propext
 Concrete.Memory.SSARenamingSpike.JumpSlot.shape.eq_1	
@@ -4697,6 +4710,7 @@ Concrete.Memory.SSARenamingSpike.PointRel.next_inst._proof_1_1	Quot.sound propex
 Concrete.Memory.SSARenamingSpike.PointRel.next_inst._proof_1_2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.PointRel.of_edge	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.compat	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgramRenaming.entries	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entryEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.inventory	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.mk.inj	Quot.sound propext
@@ -4774,6 +4788,7 @@ Concrete.Memory.SSARenamingSpike.StateRel.advance_both	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.advance_mem	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.append_effects	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.at_point	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.StateRel.calleeStart	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.callersAddressedEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.mat_root_update	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.StateRel.mat_root_update._proof_1_1	Quot.sound propext
@@ -4858,9 +4873,12 @@ Concrete.Memory.SSARenamingSpike.bindingWrites_virtual	propext
 Concrete.Memory.SSARenamingSpike.blockAt_eq_blockOf	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.blockAt_spec	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.blockOf_mem	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.blockOf_of_find	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.branch_simulates	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.branch_simulates_at	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.call_bindingEvents	propext
+Concrete.Memory.SSARenamingSpike.call_entry_progress	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.calleeStart.eq_1	propext
 Concrete.Memory.SSARenamingSpike.callers_sub_cert	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.canEnd_initialized_linear_virtual_false	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.canEnd_uninitialized_or_copy_virtual_true	Quot.sound propext
@@ -4913,6 +4931,7 @@ Concrete.Memory.SSARenamingSpike.ends_core	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ends_evStep	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ends_initialized_linear_virtual_impossible	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.entry_mem_bindingStarts	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.entry_params_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.eraseVirtual.eq_1	propext
 Concrete.Memory.SSARenamingSpike.extractLoadPreOps._sparseCasesOn_1.else_eq	propext
 Concrete.Memory.SSARenamingSpike.extractLoadPreOps._sparseCasesOn_2.else_eq	propext
@@ -5218,6 +5237,7 @@ Concrete.Memory.SSARenamingSpike.writeValue_frame_virtual	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_grows	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_grows._simp_1_2	propext
 Concrete.Memory.SSARenamingSpike.writeValue_grows._simp_1_3	propext
+Concrete.Memory.SSARenamingSpike.writeValue_initialized_virtual	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_mat_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_mat_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_virtual_reg_step	Quot.sound propext
@@ -9670,6 +9690,10 @@ _private.Concrete.Memory.Refinement.0.List.filterMap.match_1.eq_1
 _private.Concrete.Memory.Refinement.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Memory.Refinement.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.Refinement.0.Option.bind.match_1.eq_2	
+_private.Concrete.Memory.SSARenamingCall.0.Concrete.Memory.SSARenamingSpike.EntrySlot.root.match_1.eq_1	
+_private.Concrete.Memory.SSARenamingCall.0.Concrete.Memory.SSARenamingSpike.EntrySlot.root.match_1.eq_2	
+_private.Concrete.Memory.SSARenamingCall.0.Option.bind.match_1.eq_1	
+_private.Concrete.Memory.SSARenamingCall.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingCarriedEdge.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCarriedEdge.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.InstructionStepWith.match_3.eq_1	propext
