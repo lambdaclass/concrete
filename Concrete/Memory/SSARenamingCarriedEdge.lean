@@ -22,7 +22,8 @@ virtual parameters:
    (`register_jump_simulates`, unchanged: it never required a root to be a `Memory`
    parameter).
 
-`mixed_edge_carried_simulates` composes the three steps.
+`EdgeRenaming.simulates_parts` composes the three steps: `capture_carried_split` (1), the
+transfer sub-step (2) and `mixed_edge_carried_jump` (3).
 
 - **Static side condition.** `RootsNonInterfering rho X P` is the set-valued form of
   `DefNonInterfering`, which is its case `X = [dst]`, `P = [v]`. `pfresh_of_static` derives
@@ -403,62 +404,35 @@ theorem rhoAfter_congr {Ty Val : Type} {Literal : Ty → Type} :
     · subst hz; simp [updateRho]
     · simp [updateRho, hz, h]
 
-/-- **The mixed edge with carried roots, from checkpoint to checkpoint.** If `Memory` takes the
-source edge without exhaustion, the `RegView` runs the per-edge split. The capture jump
-captures the arguments and every carried root, the materialized `transfer` runs, and the
-register jump writes every header register of the target: the virtual parameters' (`js`) and
-the carried roots' (`ks`). `R` holds again at the target. Every re-pointed root, parameter or
-carried, is aliased to its header register, and every other initialized virtual root is
-aliased as after the `Memory` edge. -/
-theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
-    {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
-    {q q' qMid n : MemoryRegisters language profile}
-    {siteOf : Nat → CFGSite} (captureSite jumpSite : CFGSite) {S C T : BlockId}
-    {tys : List language.operands.Ty}
-    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
-    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
-    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
-    {vals : List language.operands.Val}
-    {blkS blkC blkT : MemoryBlock lang} {blkM : MemoryBlock lang}
+/-- **The register-jump half of a carried edge (step 3).** After the materialized `transfer`
+(the `Memory` edge `q → n`, normal, and the register view's synthetic transfer ending in `qt`,
+related by `StateRel` under `rhoAfter`), the register jump of `C` to `T` writes every header
+register, the parameters' and the carried roots', and lands in `R` with each re-pointed root at
+its header register and every other bound virtual root as `rhoAfter` leaves it. The prefix half is
+`capture_carried_split`, the transfer sub-step `edge_transfer_progress` (forward) or
+`edge_transfer_simulates_at` (at the target's choice); `EdgeRenaming.simulates_parts` composes
+them. -/
+theorem mixed_edge_carried_jump {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {rho1 : Rho language.operands.Ty lang.literal}
+    {q qMid n qt : MemoryRegisters language profile} (jumpSite : CFGSite) {T : BlockId}
+    {reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {vals : List language.operands.Val} {blkT blkM : MemoryBlock lang}
     (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
     (js : List (JumpSlot language.operands.Ty language.operands.Val))
     (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hCompat : FrameCompat mem rv q.frame base)
-    (hR0 : R mem rv base rho0 [] [] q q')
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
-    -- the source arguments and their split-block loads
-    (hLoadsWF : LoadsWellFormed mem rv q.frame base rho0 loads [])
-    (hArgsRen : ArgsRename siteOf 0 rho0 mArgs loads sArgs rho1)
-    (hArgsReady : MixedArgsReady mem q mArgs)
-    -- the capture registers: one per target parameter, then one per carried root
-    (hCapTy : ∀ c ∈ (EdgeSlot.allCaps slots).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue _))) ++
-        jumpTargets (ks.map CarriedSlot.capture),
-      rv.metaView.rootType q.frame ⟨base + c.2.id⟩ = some c.1)
-    (hCapFresh : ∀ c ∈ (EdgeSlot.allCaps slots).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue _))) ++
-        jumpTargets (ks.map CarriedSlot.capture), ∀ x sr, rho1 x = some sr →
-      match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True)
-    (hCapNodup : (((EdgeSlot.allCaps slots).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue _))) ++
-        jumpTargets (ks.map CarriedSlot.capture)).map fun c => c.2.id).Nodup)
-    (hBlockS : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := S } = some blkS)
-    (hParamsS : blkS.params = [])
-    (hBlockC : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
-      rv.metaView.blockAt { s with block := C } = some blkC)
-    (hParamsC : blkC.params =
-      ((EdgeSlot.allCaps slots).map (fun e => (⟨e.1, e.2.1⟩ : Sigma (SSAValue _))) ++
-        jumpTargets (ks.map CarriedSlot.capture)).map fun c => ⟨c.1, BIR.register base c.2⟩)
-    (hTys : tys = (EdgeSlot.allCaps slots).map Sigma.fst)
+    (hCompat : FrameCompat mem rv q.frame base) (hWF : mem.StateWF q)
     -- the `Memory` edge
-    (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
+    (hRead : mem.readOperands reads q = some (vals, qMid))
     (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
     (hBlockM : mem.blockAt { q with block := T } = some blkM)
     (hParamsM : blkM.params = slots.map EdgeSlot.memParam)
     (hOK : SlotsOK mem qMid slots)
-    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
-    -- the carried roots: bound after the argument reads, read from `cur`, not parameters
-    (hKRho : ∀ k ∈ ks, rho1 k.x = some ⟨k.ty, k.cur⟩)
-    (hKLit : ∀ k ∈ ks, ∀ lit, k.cur = .literal lit → language.operands.isCopy k.ty = true)
+    (hT : mem.Transfer ⟨T, reads⟩ q n false) (hFN : n.frame = q.frame)
+    -- the register view after its synthetic transfer
+    (hRel2 : StateRel mem rv base (EdgeSlot.rhoAfter (rhoJump rho1 (ks.map CarriedSlot.capture)) slots) [] n qt)
+    (hWFT' : rv.metaView.StateWF qt)
+    -- the carried roots: bound after the argument reads, not parameters
     (hKX : ∀ k ∈ ks, mem.classAt q.frame k.x = some .virtual ∧
       mem.rootType q.frame k.x = some k.ty ∧ k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
       AList.lookup qMid.virtualValues k.x = some k.v)
@@ -479,15 +453,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
     (hBlockT : ∀ s : MemoryRegisters language profile, s.frame = q.frame →
       rv.metaView.blockAt { s with block := T } = some blkT)
     (hParamsT : blkT.params = jumpParams base (js ++ ks.map CarriedSlot.header)) :
-    ∃ qS' qL' qC' qa qt n'' vs,
-      rv.metaView.Transfer ⟨S, []⟩ q' qS' false ∧
-      ExecSyntheticLoads rv base loads qS' qL' ∧
-      rv.metaView.Transfer ⟨C, (decodeArgs base sArgs).memoryReads ++
-        ks.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩⟩ qL' qC' false ∧
-      rv.metaView.readOperands (EdgeSlot.capReads (lang := lang) base slots) qC' = some (vs, qa) ∧
-      rv.metaView.ParamOutcome
-        ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) vs qa qt false ∧
-      rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base (js ++ ks.map CarriedSlot.header)⟩
+    ∃ n'', rv.metaView.Transfer ⟨T, jumpReads (lang := lang) base (js ++ ks.map CarriedSlot.header)⟩
         qt n'' false ∧
       ∃ rho' : Rho language.operands.Ty lang.literal,
         R mem rv base rho' [] [] n n'' ∧
@@ -497,39 +463,11 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
           rho' z = EdgeSlot.rhoAfter rho1 slots z) := by
   let jsC := ks.map CarriedSlot.capture
   let jsAll := js ++ ks.map CarriedSlot.header
-  let capRegs : List (Sigma (SSAValue language.operands.Ty)) :=
-    (EdgeSlot.allCaps slots).map fun e => ⟨e.1, e.2.1⟩
-  have hTysC : tys = capRegs.map Sigma.fst := by rw [hTys]; simp [capRegs]
-  have hMemRead : mem.readArgs mArgs q = some (vals, qMid) := by
-    rw [readArgs_eq_readOperands]; exact hRead
+  let rhoC := rhoJump rho1 jsC
   have hKXNodup : (jumpXs jsC).Nodup := by
     have h := hXNodup
     rw [jumpXs_append, jumpXs_header] at h
     rw [jumpXs_capture]; exact (List.nodup_append.mp h).2.1
-  -- step 1: the capture split, with the carried roots
-  obtain ⟨qS', qL', qC', hEnter, hLoads, hCap, caps, hRegs, hR1⟩ :=
-    capture_carried_split captureSite capRegs jsC hVF hVF' hCompat hR0 hWF hWF' hLoadsWF hArgsRen hArgsReady
-      hCapTy hCapFresh hCapNodup hBlockS hParamsS hBlockC hParamsC hTysC hMemRead
-      (fun j hj => by
-        obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKRho k hk)
-      (fun j hj => by
-        obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKLit k hk)
-      (fun j hj => by
-        obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hj; exact hKX k hk)
-      hKXNodup
-  rw [captureReads_carried] at hCap
-  let rhoC := rhoJump rho1 jsC
-  obtain ⟨qMid1, preVals, hRead1, hPV, hRel1⟩ := hR1
-  rw [hRead] at hRead1
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
-  have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
-  subst hCaps
-  have hWFC' : rv.metaView.StateWF qC' :=
-    (hLoads.stateWF hVF' (hWF'.transfer hVF' hEnter)).transfer hVF' hCap
-  -- step 2: the materialized `transfer` (the `Memory` edge)
-  obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
-    edge_transfer_progress (rho := rhoC) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead hVals hRel1
-      hWF hWFC' hBlockM hParamsM hOK hT
   have hNd := hOK.virtDistinct
   have hWPM : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value)
       { qMid with block := T, instruction := 0 } n false := by
@@ -555,7 +493,6 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
   -- step 3: the register jump
   have hCompatN : FrameCompat mem rv n.frame base := hFN ▸ hCompat
   have hWFN : mem.StateWF n := hWF.transfer hVF hT
-  have hWFT' : rv.metaView.StateWF qt := (hWFC'.readOperands hVF' hReadT).1.paramOutcome hPOT
   have hQT : qt.frame = q.frame := hRel2.frameEq.trans hFN
   have hRhoC : ∀ k ∈ ks, rhoC k.x = some ⟨k.ty, .value k.cap⟩ := fun k hk =>
     rhoJump_at jsC rho1 k.capture hKXNodup (List.mem_map_of_mem hk)
@@ -595,8 +532,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
   obtain ⟨rho', hRelF, hAt, hOther⟩ := register_jump_simulates jumpSite jsAll hVF hVF' hCompatN hRel2 hWFN hWFT' hRho2 hX
     hXNodup hXVals (fun j hj => (hCompatN.regVirtual j.p.id j.ty (hFN ▸ hPTy j hj)).1) hPNodup hPC
     (fun j hj z hz hzC => hPFresh j hj z hz (hFN ▸ hzC)) hJump (hBlockT qt hQT) hParamsT
-  refine ⟨qS', qL', qC', qa, qt, n'', vs, hEnter, hLoads, hCap, hReadT, hPOT, hJump,
-    rho', R.of_checkpoint hRelF, hAt, fun z hzC hzI hzX => ?_⟩
+  refine ⟨n'', hJump, rho', R.of_checkpoint hRelF, hAt, fun z hzC hzI hzX => ?_⟩
   rw [hOther z hzC hzI hzX]
   refine rhoAfter_congr _ _ slots z (rhoJump_ne jsC rho1 z ?_)
   rw [jumpXs_capture]

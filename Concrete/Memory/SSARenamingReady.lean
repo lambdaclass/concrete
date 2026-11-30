@@ -416,7 +416,8 @@ theorem EdgeSlot.fill_spec {Ty Val : Type} :
 
 /-- **The runtime filling of an edge clause, from the `Memory` transfer.** At the state `qMid`
 after the argument reads, the filled slots are `SlotsOK`, their capture values are the read
-values, and the arguments were ready. -/
+values, and the arguments were ready. The transfer may exhaust: an exhausted transfer is valid at
+its transfer ceiling (`ParamsValid`), and `SlotsOK` is read off that write. -/
 theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
     {T S C : BlockId} {tys : List language.operands.Ty}
@@ -430,7 +431,7 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
       blkS blkC blkT blkM)
     {q n : MemoryRegisters language profile} (hFrame : q.frame = fn)
     (hVF : mem.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q)
-    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false) :
+    {ex : Bool} (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n ex) :
     ∃ (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
       mem.readOperands mArgs.memoryReads q = some (vals, qMid) ∧
       MixedArgsReady mem q mArgs ∧
@@ -441,7 +442,13 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
   have hBlkM := h.blockM q hFrame
   rw [hBlkM] at hBlk
   cases Option.some.inj hBlk
-  simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte] at hPO
+  -- a normal write at the physical ceiling, or (exhausted) the valid write at the transfer ceiling
+  obtain ⟨c, nx, hPO⟩ : ∃ c nx, mem.WriteParams blkM.params vals { qMid with block := T, instruction := 0 }
+      nx false c := by
+    cases ex
+    · exact ⟨_, n, hPO⟩
+    · obtain ⟨-, ⟨-, nx, hW⟩, -⟩ := hPO
+      exact ⟨_, nx, hW⟩
   rw [h.paramsM] at hPO
   have hLen : vals.length = slots0.length := by
     simpa using (WriteParams.length_eq hPO).symm

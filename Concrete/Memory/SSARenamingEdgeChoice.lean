@@ -1,0 +1,743 @@
+import Concrete.Memory.SSARenamingCallChoice
+import Concrete.Memory.SSARenamingStateWFStep
+
+/-!
+# The backward edge step at the target's choice (IR1 spike, unsealed; rd23 task 1)
+
+Inside a split edge only `C`'s synthetic transfer chooses. Every other register-view sub-step of
+the edge (the entry jump into `S`, `S`'s loads, the capture jump into `C`, the register jump into
+`T`) writes registers only, so it requests no layout and answers nothing:
+
+- `SpikeRegView.ChoiceFree` and its generic inversion (`ChoiceFree.choice`, `ChoiceFree.det`): a
+  step whose request is empty runs only at the empty choice `⟨[], none⟩`, never exhausts, and is
+  deterministic. `SpikeRegView.choiceFree_jump` is the instance at a block end jumping into a block
+  whose parameters are virtual.
+- `EdgePrefix` (in `SSARenamingEdgeClause`) is the target's own run from `S`'s entry to `C`'s entry,
+  read off the clause's lowered code; `EdgeRenaming.prefix_det` shows it is deterministic
+  (`ExecSyntheticLoads.det`, `Transfer.unique_of_virtual`).
+- `edge_target_step_safe` (jump) and `branch_target_step_safe`: the backward edge step, shaped like
+  `call_target_step_safe`. Source safety gives a source step; its argument reads fill the clause's
+  slots (`EdgeRenaming.fill_of_transfer`, normal or exhausted). The forward prefix half
+  (`EdgeRenaming.prefix_half`) is identified with the target's actual run by determinism. At `C`'s
+  transfer the requests agree (`edge_request_agree`): an exhausted target transfer is matched by an
+  exhausted source step at the target's choice (`exhaustion_bridge`), a normal one by the source's
+  transfer at the target's placements (`edge_transfer_simulates_at`). The register jump is a forced
+  suffix (`ChoiceFree`): it exists, and every target step from there lands in `ProgRel` at `T`'s
+  entry (`EdgeRenaming.jump_half`).
+-/
+
+namespace Concrete.Interfaces.Memory
+
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- Virtual roots request no layout. -/
+theorem freshLayoutsFrom_nil_of_virtual (memory : Memory lang profile) (fn : FnId) :
+    ∀ (roots live : List PlaceId), (∀ r ∈ roots, memory.classAt fn r = some .virtual) →
+      memory.freshLayoutsFrom fn live roots = []
+  | [], _, _ => rfl
+  | r :: rest, live, h => by
+    have hr := h r List.mem_cons_self
+    have ih := fun l => freshLayoutsFrom_nil_of_virtual memory fn rest l
+      (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    unfold freshLayoutsFrom
+    by_cases hl : r ∈ live
+    · simp [hl, ih]
+    · simp [hl, hr, ih]
+
+end Concrete.Interfaces.Memory
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-! ## Choice-free steps -/
+
+/-- **A choice-free register-view state**: its steps answer nothing, and its step requests no
+layout. -/
+def SpikeRegView.ChoiceFree (rv : SpikeRegView lang profile) (s : MemoryRegisters language profile) : Prop :=
+  (∀ c n, rv.StepWith c s n → c.answer = none) ∧ ∀ r, rv.StepRequest none s r → r.layouts = []
+
+/-- **The generic inversion (rd23 Q1).** A step from a choice-free state runs only at the empty
+choice and does not exhaust: a normal step's placements fit the empty request, and an exhausting
+step's request would fit no placement list, but the empty request fits `[]`. -/
+theorem SpikeRegView.ChoiceFree.choice {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
+    {c : StepChoice language} {s n : MemoryRegisters language profile} (hF : rv.ChoiceFree s)
+    (hC : Memory.StateCore s) (rh : ResidentHandles rv.metaView s) (h : rv.StepWith c s n) :
+    c = ⟨[], none⟩ ∧ n.resourceExhausted = false := by
+  have hA := hF.1 c n h
+  cases hn : n.resourceExhausted
+  · obtain ⟨⟨heap, ls⟩, hr, fit⟩ := SpikeRegView.StepWith.request wf hC rh h hn
+    rw [hA] at hr
+    have hl : ls = [] := hF.2 _ hr
+    subst hl
+    have hp : c.placements = [] := Memory.Request.fits_nil.mp fit
+    obtain ⟨p, a⟩ := c
+    dsimp only at hA hp
+    subst hA hp
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨-, ⟨heap, ls⟩, hr, hu⟩ := SpikeRegView.StepWith.exhausted_request h hn
+    rw [hA] at hr
+    have hl : ls = [] := hF.2 _ hr
+    subst hl
+    exact (hu [] (Memory.Request.fits_nil.mpr rfl)).elim
+
+/-- A step from a choice-free state does not exhaust. -/
+theorem SpikeRegView.ChoiceFree.normal {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
+    {s n : MemoryRegisters language profile} (hF : rv.ChoiceFree s)
+    (hC : Memory.StateCore s) (rh : ResidentHandles rv.metaView s) (h : rv.Step s n) :
+    n.resourceExhausted = false := by
+  obtain ⟨c, h⟩ := SpikeRegView.step_iff_stepWith.mp h
+  exact (hF.choice wf hC rh h).2
+
+/-- **A choice-free step is deterministic**: both steps run at the empty choice
+(`ChoiceFree.choice`), and the register view is deterministic per choice. -/
+theorem SpikeRegView.ChoiceFree.det {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
+    {s n₁ n₂ : MemoryRegisters language profile} (hF : rv.ChoiceFree s)
+    (hC : Memory.StateCore s) (rh : ResidentHandles rv.metaView s) (hM : rv.metaView.MatSized s)
+    (h₁ : rv.Step s n₁) (h₂ : rv.Step s n₂) : n₁ = n₂ := by
+  obtain ⟨c₁, h₁⟩ := SpikeRegView.step_iff_stepWith.mp h₁
+  obtain ⟨c₂, h₂⟩ := SpikeRegView.step_iff_stepWith.mp h₂
+  obtain ⟨rfl, -⟩ := hF.choice wf hC rh h₁
+  obtain ⟨rfl, -⟩ := hF.choice wf hC rh h₂
+  exact SpikeRegView.StepWith.det wf hM h₁ h₂
+
+/-- **A block end jumping into a block with virtual parameters is choice-free**: a control step
+answers nothing, and the transfer requests the fresh layouts of virtual roots, which are none. -/
+theorem SpikeRegView.choiceFree_jump {rv : SpikeRegView lang profile} {s : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} {blk tgt : MemoryBlock lang}
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hB : rv.bodyAt s.frame s.block = some body) (hK : rv.metaView.blockAt s = some blk)
+    (hPC : s.instruction = body.length) (hEnd : blk.ending = .jump e)
+    (hT : rv.metaView.blockAt {s with block := e.target} = some tgt)
+    (hV : ∀ p ∈ tgt.params, rv.metaView.classAt s.frame p.2.logical.root = some .virtual) :
+    rv.ChoiceFree s := by
+  have hNone : body[s.instruction]? = none := by rw [hPC]; exact List.getElem?_eq_none (Nat.le_refl _)
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · unfold SpikeRegView.StepWith at h
+    split at h
+    · exact h.elim
+    have hO : ∃ p ex, rv.StepOutcomeChoice c s p ex := by
+      split at h
+      · obtain ⟨-, p, hp⟩ := h; exact ⟨p, _, hp⟩
+      · exact ⟨n, _, h⟩
+    obtain ⟨p, ex, body', blk', hB', -, hM⟩ := hO
+    rw [hB] at hB'; cases hB'
+    rw [hNone] at hM
+    exact hM.2.1
+  · obtain ⟨body', blk', hB', hK', hM⟩ := hr
+    rw [hB] at hB'; cases hB'
+    rw [hK] at hK'; cases hK'
+    rw [hNone] at hM
+    obtain ⟨-, hM⟩ := hM
+    rw [hEnd] at hM
+    obtain ⟨vs, a, tgt', hR, hT', rfl⟩ := hM
+    rw [hT] at hT'; cases hT'
+    apply Memory.freshLayoutsFrom_nil_of_virtual
+    intro r hr
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    show rv.metaView.classAt a.frame _ = _
+    rw [readOperands_frame hR]; exact hV p hp
+
+/-- **A block end branching into blocks with virtual parameters is choice-free**: a control step
+answers nothing, and either arm's transfer requests the fresh layouts of virtual roots. -/
+theorem SpikeRegView.choiceFree_branch {rv : SpikeRegView lang profile} {s : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hB : rv.bodyAt s.frame s.block = some body) (hK : rv.metaView.blockAt s = some blk)
+    (hPC : s.instruction = body.length) (hEnd : blk.ending = .branch test yes no)
+    (hV : ∀ (a : MemoryRegisters language profile) (flag : Bool) (tgt : MemoryBlock lang), a.frame = s.frame →
+      rv.metaView.blockAt {a with block := (if flag then yes else no).target} = some tgt →
+      ∀ p ∈ tgt.params, rv.metaView.classAt s.frame p.2.logical.root = some .virtual) :
+    rv.ChoiceFree s := by
+  have hNone : body[s.instruction]? = none := by rw [hPC]; exact List.getElem?_eq_none (Nat.le_refl _)
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · unfold SpikeRegView.StepWith at h
+    split at h
+    · exact h.elim
+    have hO : ∃ p ex, rv.StepOutcomeChoice c s p ex := by
+      split at h
+      · obtain ⟨-, p, hp⟩ := h; exact ⟨p, _, hp⟩
+      · exact ⟨n, _, h⟩
+    obtain ⟨p, ex, body', blk', hB', -, hM⟩ := hO
+    rw [hB] at hB'; cases hB'
+    rw [hNone] at hM
+    exact hM.2.1
+  · obtain ⟨body', blk', hB', hK', hM⟩ := hr
+    rw [hB] at hB'; cases hB'
+    rw [hK] at hK'; cases hK'
+    rw [hNone] at hM
+    obtain ⟨-, hM⟩ := hM
+    rw [hEnd] at hM
+    obtain ⟨v, ar, flag, hT, -, vs, a, tgt, hR, hTg, rfl⟩ := hM
+    have hFa : ar.frame = s.frame := (readValue_frame_effects_inst hT).1
+    apply Memory.freshLayoutsFrom_nil_of_virtual
+    intro r hr
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    show rv.metaView.classAt a.frame _ = _
+    rw [readOperands_frame hR, hFa]; exact hV ar flag tgt hFa hTg p hp
+
+/-- The split block of an edge clause has no parameters. -/
+theorem EdgeClause.paramsS_nil {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {fn : FnId} {w : RenamingWitness language.operands.Ty lang.literal} {siteOf : Nat → CFGSite}
+    {rhoEnd : Rho language.operands.Ty lang.literal} {T : BlockId}
+    {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {S : BlockId}
+    (h : EdgeClause mem rv base fn w siteOf rhoEnd T mReads S) (a : MemoryRegisters language profile)
+    (ha : a.frame = fn) (tgt : MemoryBlock lang) (hb : rv.metaView.blockAt {a with block := S} = some tgt) :
+    tgt.params = [] := by
+  obtain ⟨C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, -, -, hE⟩ := h
+  rw [hE.blockS a ha] at hb; cases hb
+  exact hE.paramsS
+
+/-! ## The edge prefix is the target's forced run -/
+
+theorem ExecSyntheticLoads.frame {rv : SpikeRegView lang profile} {base : Nat}
+    {L : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {q0 q2 : MemoryRegisters language profile}
+    (h : ExecSyntheticLoads rv base L q0 q2) : q2.frame = q0.frame := by
+  induction h with
+  | nil => rfl
+  | load hS _ ih => exact ih.trans (opStep_load_ctx hS).1
+
+/-- **A well-formed synthetic load prefix is deterministic**: each load writes one virtual register
+(`LoadsWellFormed`), and virtual writes have one result (`WriteParams.unique_of_virtual`). -/
+theorem ExecSyntheticLoads.det {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {fn : FnId} {base : Nat} {rho : Rho language.operands.Ty lang.literal} :
+    ∀ {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {seen : List Nat}
+      {q0 q1 q2 : MemoryRegisters language profile},
+      LoadsWellFormed mem rv fn base rho loads seen → q0.frame = fn →
+      ExecSyntheticLoads rv base loads q0 q1 → ExecSyntheticLoads rv base loads q0 q2 → q1 = q2 := by
+  intro loads seen q0 q1 q2 hW hF h1 h2
+  induction h1 generalizing seen q2 with
+  | nil => exact (ExecSyntheticLoads.nil_eq h2).symm
+  | @load site mode ty dst src rest a b c hS1 _ ih =>
+    cases h2 with
+    | load hS2 hR2 =>
+      obtain ⟨-, hV, -, -, -, hRest⟩ := hW
+      have hFb : b.frame = a.frame := (opStep_load_ctx hS1).1
+      obtain ⟨v1, a1, s1, hr1, hp1, rfl⟩ := hS1
+      obtain ⟨v2, a2, s2, hr2, hp2, rfl⟩ := hS2
+      obtain ⟨rfl, rfl⟩ := Memory.readValue_det hr1 hr2
+      simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte] at hp1 hp2
+      have hFa : a1.frame = a.frame := (readValue_frame_effects_inst hr1).1
+      obtain ⟨rfl, -⟩ := WriteParams.unique_of_virtual _ _ (fun p hp => by
+        rw [List.mem_singleton] at hp; subst hp
+        exact ⟨rfl, by rw [hFa, hF]; exact hV⟩) hp1 hp2
+      exact ih hRest (hFb.trans hF) hR2
+
+theorem Transfer.callers {memory : Memory lang profile}
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile} (h : memory.Transfer e s n false) : n.callers = s.callers := by
+  obtain ⟨vs, a, b, hr, -, -, hp⟩ := h
+  have hp' : memory.WriteParams b.params vs {a with block := e.target, instruction := 0} n false := hp
+  rw [WriteParams.callers hp']; exact (readOperands_callers (s' := a) hr :)
+
+/-- **The edge prefix is deterministic**: its loads are (`ExecSyntheticLoads.det`), and its capture
+jump writes `C`'s parameters, which are registers (`Transfer.unique_of_virtual`). -/
+theorem EdgeRenaming.prefix_det {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hCompat : FrameCompat mem rv fn base)
+    {qS qC₁ qC₂ : MemoryRegisters language profile} (hF : qS.frame = fn)
+    (h₁ : EdgePrefix rv base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC₁)
+    (h₂ : EdgePrefix rv base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC₂) : qC₁ = qC₂ := by
+  obtain ⟨qL₁, hL₁, hT₁⟩ := h₁
+  obtain ⟨qL₂, hL₂, hT₂⟩ := h₂
+  cases ExecSyntheticLoads.det h.loadsWF hF hL₁ hL₂
+  have hFL : qL₁.frame = fn := hL₁.frame.trans hF
+  refine Transfer.unique_of_virtual (fun blk hb p hp => ?_) hT₁ hT₂
+  rw [h.blockC qL₁ hFL] at hb; cases hb
+  rw [h.paramsC] at hp
+  obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hp
+  exact ⟨rfl, by rw [hFL]; exact (hCompat.regVirtual c.2.id c.1 (h.capTy c hc)).1⟩
+
+theorem EdgePrefix.resident {rv : SpikeRegView lang profile} {base : Nat}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {C : BlockId}
+    {capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {qS qC : MemoryRegisters language profile} (h : EdgePrefix rv base loads C capArgs qS qC)
+    (rh : ResidentHandles rv.metaView qS) : ResidentHandles rv.metaView qC := by
+  obtain ⟨qL, hL, hT⟩ := h
+  exact (hL.resident rh).transfer hT
+
+theorem EdgePrefix.callers {rv : SpikeRegView lang profile} {base : Nat}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {C : BlockId}
+    {capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {qS qC : MemoryRegisters language profile} (h : EdgePrefix rv base loads C capArgs qS qC) :
+    qC.callers = qS.callers := by
+  obtain ⟨qL, hL, hT⟩ := h
+  exact (Transfer.callers hT).trans hL.callers
+
+/-! ## The backward edge step -/
+
+/-- **The backward step at `C`'s synthetic transfer, from a source transfer (rd23 Q1).** The
+source state `qr` reads the edge's arguments and transfers into `T` (at some choice, normal or
+exhausted: source safety); the register view has run the clause's prefix into `qC`, related to
+the source after its reads (`EdgeRenaming.prefix_half`). Every register-view step at a choice `ch`
+from `qC` is matched by a source transfer at `ch`: an exhausted one by an exhausted source step
+(`exhaustion_bridge`), a normal one by the source's transfer at the target's placements
+(`edge_transfer_simulates_at`), after which the register jump is forced (`ChoiceFree`) and lands in
+`R` under `T`'s entry `rho` (`EdgeRenaming.jump_half`). Jump and branch share it; they differ only
+in how the source reaches `qr` and the target reaches `S`. -/
+theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {qr qMid qC : MemoryRegisters language profile} {vals : List language.operands.Val}
+    (hFrame : qr.frame = fn) (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
+    (hCompat : FrameCompat mem rv fn base) (hWF : mem.StateWF qr)
+    (wf' : rv.metaView.LayoutsWF) (rhC : ResidentHandles rv.metaView qC)
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (hShape : slots.map EdgeSlot.shape = slots0)
+    (hRead : mem.readOperands mArgs.memoryReads qr = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hOK : SlotsOK mem qMid slots)
+    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
+    (hKShape : ks.map CarriedSlot.shape = ks0)
+    (hKBound : ∀ k ∈ ks, k.x ∈ qMid.live ∧ k.x ∈ qMid.initialized ∧
+      AList.lookup qMid.virtualValues k.x = some k.v)
+    (hRel1 : StateRel mem rv base (rhoJump rho1 (ks.map CarriedSlot.capture)) (EdgeSlot.allCaps slots) qMid qC)
+    (hWFC : rv.metaView.StateWF qC)
+    (hFC : qC.frame = fn) (hBC : qC.block = C) (hIC : qC.instruction = 0)
+    (ch : StepChoice language) {qT : MemoryRegisters language profile} (hT : rv.StepWith ch qC qT) :
+    ch.answer = none ∧
+    (∀ rT, rv.StepRequest ch.answer qC rT → rT = mem.writeRequest { qMid with block := T, instruction := 0 } blkM.params) ∧
+    (qT.resourceExhausted = true → qT = {qC with resourceExhausted := true}) ∧
+    (qT.resourceExhausted = false → ∃ n n'',
+      mem.TransferWith ⟨T, mArgs.memoryReads⟩ ch.placements qr n false ∧ n.resourceExhausted = false ∧
+      rv.Step qT n'' ∧ (∀ n₂, rv.Step qT n₂ → n₂ = n'') ∧ R mem rv base entry [] [] n n'' ∧
+      n.frame = fn ∧ n.block = T ∧ n.instruction = 0 ∧
+      n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0 ∧ n''.callers = qC.callers) := by
+  subst hFrame
+  obtain ⟨site, hBodyC⟩ := h.bodyC
+  have hBlkC : rv.metaView.blockAt qC = some blkC := by
+    have := h.blockC qC hFC
+    rwa [regs_with_block hBC] at this
+  have hBodyC' : rv.bodyAt qC.frame qC.block = some (captureBody (lang := lang) base site slots0) := by
+    rw [hFC, hBC]; exact hBodyC
+  have hOpC : (captureBody (lang := lang) base site slots0)[qC.instruction]? =
+      some (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0))) := by
+    rw [hIC]; rfl
+  have hBlockM := h.blockM qr rfl
+  have hParams : blkM.params = slots.map EdgeSlot.memParam := by
+    rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl
+  have hArgTys : mArgs.memoryReads.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst := by
+    rw [Args.memoryReads_types, h.tysEq, ← hShape]
+    have := congrArg (List.map Sigma.fst) (EdgeSlot.allCaps_shape slots)
+    simpa [List.map_map, Function.comp_def] using this
+  -- the target's sub-step at `C`: its synthetic transfer, normal or exhausted
+  obtain ⟨exT, pT, hOp, hNT⟩ : ∃ exT pT, rv.opStepChoice ch qC pT
+      (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0))) exT ∧
+      ((exT = false ∧ pT = qT ∧ qT.resourceExhausted = false) ∨
+        (exT = true ∧ qT = {qC with resourceExhausted := true})) := by
+    have hT' := hT
+    unfold SpikeRegView.StepWith at hT'
+    cases hq0 : qC.resourceExhausted
+    · rw [hq0] at hT'
+      cases hq : qT.resourceExhausted
+      · simp only [hq, Bool.false_eq_true, ↓reduceIte] at hT'
+        obtain ⟨b, k, hb, -, hM⟩ := hT'
+        rw [hBodyC'] at hb; cases hb
+        rw [hOpC] at hM
+        exact ⟨false, qT, hM, .inl ⟨rfl, rfl, rfl⟩⟩
+      · simp only [hq, Bool.false_eq_true, ↓reduceIte] at hT'
+        obtain ⟨rfl, p, b, k, hb, -, hM⟩ := hT'
+        rw [hBodyC'] at hb; cases hb
+        rw [hOpC] at hM
+        exact ⟨true, p, hM, .inr ⟨rfl, rfl⟩⟩
+    · rw [hq0] at hT'; simp at hT'
+  obtain ⟨hAns, vs, qa, st, hReadT0, -, hPOW0, hpT⟩ := hOp
+  have hReadT := hReadT0
+  rw [← hShape, ← EdgeSlot.capReads_eq] at hReadT
+  have hPOW := hPOW0
+  rw [← hShape, EdgeSlot.matDests_shape] at hPOW
+  -- the requests agree (`edge_request_agree`)
+  have hFM : qMid.frame = qr.frame := readOperands_frame hRead
+  have hCompatM : FrameCompat mem rv qMid.frame base := hFM ▸ hCompat
+  obtain ⟨hvs, hRelA⟩ := transfer_reads_simulates hVF' hCompatM slots [] (by simpa using hRel1) hWFC hReadT
+  have hRelA0 : StateRel mem rv base (rhoJump rho1 (ks.map CarriedSlot.capture)) (EdgeSlot.captures slots)
+      qMid qa := by simpa using hRelA
+  have hOKT : SlotsOK mem { qMid with block := T, instruction := 0 } slots :=
+    SlotsOK.mono_sub (q := qMid) (n := { qMid with block := T, instruction := 0 }) rfl (fun _ hr => hr) hOK
+  have hAgree : rv.metaView.writeRequest qa
+      ((EdgeSlot.matDests slots0).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) =
+      mem.writeRequest { qMid with block := T, instruction := 0 } blkM.params := by
+    rw [hParams, ← hShape, EdgeSlot.matDests_shape]
+    exact (edge_request_agree (qT := { qMid with block := T, instruction := 0 }) slots hCompatM
+      (hRelA0.at_point T 0) hOKT).symm
+  have hReqT : rv.StepRequest ch.answer qC (rv.metaView.writeRequest qa
+      ((EdgeSlot.matDests slots0).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)) :=
+    ⟨_, blkC, hBodyC', hBlkC, by rw [hOpC]; exact ⟨vs, qa, hReadT0, rfl⟩⟩
+  refine ⟨hAns, fun rT hr => ?_, fun hq => ?_, fun hq => ?_⟩
+  · rw [SpikeRegView.StepRequest.det (Memory.StateWF.matSized hWFC) hr hReqT]; exact hAgree
+  · rcases hNT with ⟨-, -, hx⟩ | ⟨-, hx⟩
+    · rw [hx] at hq; cases hq
+    · exact hx
+  -- a normal target transfer: the source's transfer at the target's placements
+  obtain ⟨rfl, rfl, -⟩ : exT = false ∧ pT = qT ∧ qT.resourceExhausted = false := by
+    rcases hNT with h' | ⟨-, hx⟩
+    · exact h'
+    · rw [hx] at hq; simp at hq
+  have hPO : rv.metaView.ParamOutcome ((EdgeSlot.matDests slots).map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩)
+      vs qa st false := Memory.paramOutcome_iff.mpr ⟨_, hPOW⟩
+  obtain ⟨n, hTW, hRel2, hFN, hBN, hIN⟩ :=
+    edge_transfer_simulates_at (rho := rhoJump rho1 (ks.map CarriedSlot.capture)) slots ⟨T, mArgs.memoryReads⟩
+      hVF hVF' hCompat hRead hVals hRel1 hWF hWFC hBlockM hParams hArgTys hOK hReadT hPOW
+  obtain ⟨hFt, hBt, hIt, hEt⟩ := readParams_ctx hReadT hPO
+  have hSx : st.resourceExhausted = false := by rw [hpT] at hq; exact hq
+  have hNx : n.resourceExhausted = false := by
+    have := hRel2.exhaustedEq
+    first | exact this.symm.trans hSx | exact this.trans hSx
+  have hTn : mem.Transfer ⟨T, mArgs.memoryReads⟩ qr n false := by
+    obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW
+    exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
+  have hWFT' : rv.metaView.StateWF st := (hWFC.readOperands hVF' hReadT).1.paramOutcome hPO
+  obtain ⟨n'', hJ, hR⟩ :=
+    h.jump_half rfl hVF hVF' hCompat hWF slots hShape hRead hVals hOK hTn hFN ks hKShape hKBound hRel2 hWFT'
+  -- the register jump from `qT = st.advance`
+  subst hpT
+  have hBlkt : rv.metaView.blockAt st.advance = some blkC := by
+    have := h.blockC st.advance (hFt.trans hFC)
+    rwa [regs_with_block (show st.advance.block = C from hBt.trans hBC)] at this
+  have hBodyt : rv.bodyAt st.advance.frame st.advance.block = some (captureBody (lang := lang) base site slots0) := by
+    show rv.bodyAt st.frame st.block = _
+    rw [hFt, hBt]; exact hBodyC'
+  have hPCt : st.advance.instruction = (captureBody (lang := lang) base site slots0).length := by
+    show st.instruction + 1 = 1; rw [hIt, hIC]
+  obtain ⟨hFn'', hBn'', hIn'', hEn''⟩ := transfer_ctx hJ
+  have hJt : rv.metaView.ControlStep st.advance n'' blkC.ending false := by
+    rw [h.endC]
+    have hJ' := Transfer.setPC (st.instruction + 1) hJ
+    rwa [jumpReads_shape, List.map_append, EdgeSlot.jumps_shape, hShape, List.map_map,
+      show (JumpSlot.shape ∘ CarriedSlot.header) = CarriedSlot.header ∘ CarriedSlot.shape from rfl,
+      ← List.map_map, hKShape] at hJ'
+  have hStep : rv.Step st.advance n'' :=
+    rv.step_ctrl hBodyt hBlkt hPCt hSx (hEn''.trans hSx) hJt
+  -- it is forced: the register jump writes `T`'s header registers, which are virtual
+  have hCF : rv.ChoiceFree st.advance :=
+    SpikeRegView.choiceFree_jump hBodyt hBlkt hPCt h.endC (h.blockT _ (hFt.trans hFC)) (fun p hp => by
+      rw [h.paramsT] at hp
+      obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hp
+      show rv.metaView.classAt st.frame _ = _
+      rw [hFt, hFC]; exact (hCompat.regVirtual j.p.id j.ty (h.pTy j hj)).1)
+  obtain ⟨hCT, rhT⟩ := SpikeRegView.residentHandles_step ⟨hWFC.core, rhC⟩
+    (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hT⟩)
+  have hMT : rv.metaView.MatSized st.advance := fun e he => Memory.StateWF.matSized hWFT' e he
+  have hCallers : n''.callers = qC.callers := by
+    rw [Transfer.callers hJ, WriteParams.callers (Memory.WriteParamsWith.writeParams hPOW)]
+    exact (readOperands_callers (s' := qa) hReadT :)
+  exact ⟨n, n'', hTW, hNx, hStep, fun n₂ h₂ => hCF.det wf' hCT rhT hMT h₂ hStep, hR, hFN, hBN, hIN,
+    hFn''.trans (hFt.trans hFC), hBn'', hIn'', hCallers⟩
+
+/-- **The backward jump step from source safety (rd23 Q1).** At the end of a source block that
+jumps to `T`, related by `ProgRel`, the register view runs the forced entry jump into `S`, the
+clause's forced `EdgePrefix` into `C`, then `C`'s synthetic transfer at a choice `ch`. That step is
+matched by one source step at `ch`: a normal target transfer by the source's normal jump, after
+which the register jump is forced and every target successor is related by `ProgRel` at `T`'s
+entry; an exhausted one by the source's exhausted jump (`ExhaustedRel`). The source's step is not
+assumed: source safety gives some step, whose argument reads fill the clause's slots. Each side's
+checkpoint (`StateWF`, `ResidentHandles`) is its own reachable invariant. -/
+theorem edge_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .jump ⟨T, mReads⟩)
+    (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (wf : mem.LayoutsWF) (wf' : rv.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (rh' : ResidentHandles rv.metaView q')
+    (hSafe : ∃ n₀, mem.Step q n₀) :
+    ∃ (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (C : BlockId)
+      (capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))),
+      ∀ qS qC ch qT, rv.Step q' qS → EdgePrefix rv (P.baseOf q.frame) loads C capArgs qS qC →
+        rv.StepWith ch qC qT →
+        ∃ n, mem.StepWith ch q n ∧
+          ((qT.resourceExhausted = false ∧ (∃ n'', rv.Step qT n'') ∧
+              ∀ n'', rv.Step qT n'' → ProgRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
+            ExhaustedRel n qT) := by
+  have hRel := R.to_checkpoint hPR.1.1
+  have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
+  obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
+  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hg]; rfl)
+  -- source safety: the source's jump at some choice
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨hRun, hCtl₀⟩ := Memory.StepWith.ctrl hBlk hPC hW₀
+  obtain ⟨ex₀, p₀, hCtl, hN₀⟩ : ∃ ex₀ p₀, mem.ControlStepChoice c₀ q p₀ srcM.ending ex₀ ∧
+      ((ex₀ = false ∧ p₀ = n₀ ∧ n₀.resourceExhausted = false) ∨
+        (ex₀ = true ∧ n₀ = {q with resourceExhausted := true})) := by
+    rcases hCtl₀ with ⟨hN, h⟩ | ⟨hN, p, h⟩
+    · exact ⟨false, n₀, h, .inl ⟨rfl, rfl, hN⟩⟩
+    · exact ⟨true, p, h, .inr ⟨rfl, hN⟩⟩
+  rw [hEnd] at hCtl
+  obtain ⟨hAns₀, hTW₀⟩ := hCtl
+  -- the jump's clause
+  obtain ⟨-, hPt⟩ := hPR.1
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
+  rw [hEnd] at hTerm
+  obtain ⟨S, hEndB, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hMap, hReads,
+    h⟩ := hTerm
+  subst hReads
+  -- the source's argument reads fill the slots
+  have hTr₀ : mem.Transfer ⟨T, mArgs.memoryReads⟩ q p₀ ex₀ := by
+    obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW₀
+    exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := h.fill_of_transfer rfl hVF hVP hWF hTr₀
+  generalize EdgeSlot.fill slots0 vals = slots at hShape hVals hOK
+  -- the prefix half
+  obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
+    h.prefix_half rfl hVF hVF' hCompat hPR.1.1 hWF hWF' hReady slots hShape hRead hVals
+      (fun x t hI hC => CertBound.carried hDB hCert hBlkAt hEnd hPC hRead hI hC)
+  refine ⟨loads, C, edgeCapArgs (lang := lang) (P.baseOf q.frame) sArgs ks0,
+    fun qS qC ch qT hStepS hPre hT => ?_⟩
+  -- the entry jump into `S` is forced
+  have hF' : q'.frame = q.frame := hRel.frameEq
+  have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hRun
+  have hBlkB' : rv.metaView.blockAt q' = some blkB := by
+    have := hBlkB q' hF'; rwa [regs_with_block rfl] at this
+  obtain ⟨hFS, -, -, hES⟩ := transfer_ctx hEnter
+  have hStep₁ : rv.Step q' qS₁ :=
+    rv.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact hEnter)
+  have hCF : rv.ChoiceFree q' :=
+    SpikeRegView.choiceFree_jump hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
+      (fun p hp => by rw [h.paramsS] at hp; cases hp)
+  have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
+  subst eS
+  -- the prefix is forced
+  have eC : qC = qC₁ := h.prefix_det hCompat (hFS.trans hF') hPre hPre₁
+  subst eC
+  have rhC : ResidentHandles rv.metaView qC :=
+    hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
+  have hCallC : qC.callers = q'.callers := hPre.callers.trans (Transfer.callers hEnter)
+  obtain ⟨qL, hL, hCap⟩ := hPre
+  obtain ⟨hFC, hBC, hIC, -⟩ := transfer_ctx hCap
+  have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans hF'))
+  -- `C`'s synthetic transfer
+  obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
+    h.transfer_target_step rfl hVF hVF' hCompat hWF wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
+      hRel1 hWFC hFC' hBC hIC ch hT
+  -- the source's request at `q` is its transfer's
+  have hReqS : ∀ rS, mem.StepRequest c₀.answer q rS →
+      rS = mem.writeRequest { qMid with block := T, instruction := 0 } blkM.params := by
+    rintro rS ⟨b, hb, hr⟩
+    rw [hBlkAt] at hb; cases hb
+    rw [hPC, List.getElem?_eq_none (Nat.le_refl _)] at hr
+    obtain ⟨-, hr⟩ := hr
+    rw [hEnd] at hr
+    obtain ⟨v, a, b', h1, h2, rfl⟩ := hr
+    rw [hRead] at h1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
+    rw [h.blockM q rfl] at h2; cases h2; rfl
+  obtain ⟨hFlag, hExh⟩ := exhaustion_bridge wf wf' hWF.core rh hWFC.core rhC hW₀ hT
+    (hAns₀.trans hAnsT.symm) fun rS rT hS' hT' => (hReqS rS hS').trans (hReqT rT hT').symm
+  cases hq : qT.resourceExhausted
+  · -- a normal target transfer: the source's normal jump at `ch`, then the forced register jump
+    obtain ⟨n, n'', hTW, hNx, hStep, hForced, hR, hFN, hBN, hIN, hFn'', hBn'', hIn'', hCallers⟩ := hNormT hq
+    have hTn : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false := by
+      obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW
+      exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
+    refine ⟨n, Memory.StepWith.of_normal hRun hNx ⟨srcM, hBlkAt, ?_⟩, .inl ⟨rfl, ⟨n'', hStep⟩, fun n₂ h₂ => ?_⟩⟩
+    · rw [hPC, List.getElem?_eq_none (Nat.le_refl _)]
+      exact ⟨rfl, hAnsT, by rw [hEnd]; exact hTW⟩
+    · rw [hForced n₂ h₂]
+      refine ⟨⟨by rw [hFN]; exact hR, PointRel.of_edge P h.blockM hMap hFN hBN hIN hFn'' hBn'' hIn''⟩, ?_⟩
+      exact CallersRel.of_callers_eq hPR.2 (Transfer.callers hTn) (hCallers.trans hCallC)
+  · -- an exhausted target transfer: the source exhausts too, at the target's choice
+    have hN₀x : n₀.resourceExhausted = true := hFlag.trans hq
+    refine ⟨n₀, hExh hq, .inr ⟨hN₀x, hq, ?_⟩⟩
+    rcases hN₀ with ⟨-, -, hx⟩ | ⟨-, rfl⟩
+    · rw [hx] at hN₀x; cases hN₀x
+    rw [hExT hq]
+    show qC.effects = q.effects
+    have e1 := hRel1.effectsEq
+    have e2 := readOperands_effects hRead
+    first | exact e1.trans e2 | exact e1.symm.trans e2
+
+/-- **The backward branch step from source safety (rd23 Q1).** As `edge_target_step_safe`, with
+the test read: the source reads the test and takes the arm its value selects; the register view's
+branch reads the renamed test, which agrees (`readValue_virtual_forward`), so its forced first step
+enters the same arm's split block `S` (`choiceFree_branch`: both arms' split blocks have no
+parameters). The arm's clause then gives the prefix, `C`'s transfer at the target's choice and the
+forced register jump, from the state after the test read. -/
+theorem branch_target_step_safe {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem rv P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {test : MemoryRead language.operands.Ty lang.literal lang.bool}
+    {yes no : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hEnd : srcM.ending = .branch test yes no)
+    (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF)
+    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (wf : mem.LayoutsWF) (wf' : rv.metaView.LayoutsWF) (rh : ResidentHandles mem q)
+    (rh' : ResidentHandles rv.metaView q')
+    (hSafe : ∃ n₀, mem.Step q n₀) :
+    ∃ (T : BlockId) (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (C : BlockId)
+      (capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))),
+      ∀ qS qC ch qT, rv.Step q' qS → EdgePrefix rv (P.baseOf q.frame) loads C capArgs qS qC →
+        rv.StepWith ch qC qT →
+        ∃ n, mem.StepWith ch q n ∧
+          ((qT.resourceExhausted = false ∧ (∃ n'', rv.Step qT n'') ∧
+              ∀ n'', rv.Step qT n'' → ProgRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] stk n n'') ∨
+            ExhaustedRel n qT) := by
+  have hRel := R.to_checkpoint hPR.1.1
+  have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
+  obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
+  have hCompat : FrameCompat mem rv q.frame (P.baseOf q.frame) := P.compat q.frame (by rw [hg]; rfl)
+  -- source safety: the source's branch at some choice
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨hRun, hCtl₀⟩ := Memory.StepWith.ctrl hBlk hPC hW₀
+  obtain ⟨ex₀, p₀, hCtl, hN₀⟩ : ∃ ex₀ p₀, mem.ControlStepChoice c₀ q p₀ srcM.ending ex₀ ∧
+      ((ex₀ = false ∧ p₀ = n₀ ∧ n₀.resourceExhausted = false) ∨
+        (ex₀ = true ∧ n₀ = {q with resourceExhausted := true})) := by
+    rcases hCtl₀ with ⟨hN, h⟩ | ⟨hN, p, h⟩
+    · exact ⟨false, n₀, h, .inl ⟨rfl, rfl, hN⟩⟩
+    · exact ⟨true, p, h, .inr ⟨rfl, hN⟩⟩
+  rw [hEnd] at hCtl
+  obtain ⟨hAns₀, v, afterRead, flag, hTest, hFlag, hTW₀⟩ := hCtl
+  -- the renamed test and the taken arm's clause
+  obtain ⟨-, hPt⟩ := hPR.1
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
+  rw [hEnd] at hTerm
+  obtain ⟨Ty, rYes⟩ := yes
+  obtain ⟨Tn, rNo⟩ := no
+  obtain ⟨sTest, rhoT, Sy, Sn, hTestRen, hEndB, hYes, hNo⟩ := hTerm
+  obtain ⟨T, S, mReads, hClause, hArm, hArmS⟩ : ∃ T S mReads,
+      EdgeClause mem rv (P.baseOf q.frame) q.frame (P.witnessOf q.frame)
+        (armSite q.frame q.block ⟨Ty, rYes⟩ ⟨Tn, rNo⟩ flag) rhoT T mReads S ∧
+      (if flag then (⟨Ty, rYes⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) else ⟨Tn, rNo⟩) =
+        ⟨T, mReads⟩ ∧
+      (if flag then (⟨Sy, []⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) else ⟨Sn, []⟩) =
+        ⟨S, []⟩ := by
+    cases flag
+    · exact ⟨Tn, Sn, rNo, hNo, rfl, rfl⟩
+    · exact ⟨Ty, Sy, rYes, hYes, rfl, rfl⟩
+  have hClause' := hClause
+  obtain ⟨C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hMap, hReads, h⟩ :=
+    hClause'
+  rw [hArm] at hTW₀
+  subst hReads
+  -- the test read agrees
+  have hTestReady : VirtualReadReady mem q test :=
+    VirtualReadReady.of_readValue hTestRen.whole hTestRen.isVirtual_of_nil hTest
+  obtain ⟨afterRead', hRV, hRelT⟩ := readValue_virtual_forward hCompat hRel hWF hWF' hTestRen hTestReady hTest
+  have hFA : afterRead.frame = q.frame := (readValue_frame_effects_inst hTest).1
+  have hWFA := hWF.readValue hVF hTest
+  have hWFA' := hWF'.readValue hVF' hRV
+  -- the source's argument reads fill the slots
+  have hTr₀ : mem.Transfer ⟨T, mArgs.memoryReads⟩ afterRead p₀ ex₀ := by
+    obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW₀
+    exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := h.fill_of_transfer hFA hVF hVP hWFA hTr₀
+  generalize EdgeSlot.fill slots0 vals = slots at hShape hVals hOK
+  -- the prefix half, from the states after the test reads
+  obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
+    h.prefix_half hFA hVF hVF' hCompat (R.of_stateRel hRelT) hWFA hWFA' hReady slots hShape hRead hVals
+      (fun x t hI hC => by
+        have hRd : mem.readOperands (if flag then (⟨Ty, rYes⟩ : CFGEdge _) else ⟨Tn, rNo⟩).arguments afterRead =
+            some (vals, qMid) := by rw [hArm]; exact hRead
+        exact CertBound.carried_branch (flag := flag) hDB hCert hBlkAt hEnd hPC hTest hRd
+          (by rw [hArm]; rw [← hFA]; exact hI) (hFA ▸ hC))
+  refine ⟨T, loads, C, edgeCapArgs (lang := lang) (P.baseOf q.frame) sArgs ks0,
+    fun qS qC ch qT hStepS hPre hT => ?_⟩
+  -- the branch into `S` is forced
+  have hF' : q'.frame = q.frame := hRel.frameEq
+  have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hRun
+  have hBlkB' : rv.metaView.blockAt q' = some blkB := by
+    have := hBlkB q' hF'; rwa [regs_with_block rfl] at this
+  have hFA' : afterRead'.frame = q'.frame := (readValue_frame_effects_inst hRV).1
+  obtain ⟨hFS, -, -, hES⟩ := transfer_ctx hEnter
+  have hStep₁ : rv.Step q' qS₁ :=
+    rv.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans ((readValue_evStep (mem := rv.metaView) hRV).1.2.2.2.1.trans hEx'))
+      (by rw [hEndB]; exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact hEnter⟩)
+  have hCF : rv.ChoiceFree q' :=
+    SpikeRegView.choiceFree_branch hBodyB hBlkB' hPCB hEndB (fun a fl tgt ha hb p hp => by
+      have hNil : tgt.params = [] := by
+        cases fl
+        · exact hNo.paramsS_nil a (ha.trans hF') tgt hb
+        · exact hYes.paramsS_nil a (ha.trans hF') tgt hb
+      rw [hNil] at hp; cases hp)
+  have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
+  subst eS
+  -- the prefix is forced
+  have eC : qC = qC₁ := h.prefix_det hCompat (hFS.trans (hFA'.trans hF')) hPre hPre₁
+  subst eC
+  have rhC : ResidentHandles rv.metaView qC :=
+    hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
+  have hCallC : qC.callers = q'.callers :=
+    hPre.callers.trans ((Transfer.callers hEnter).trans (readValue_callers hRV))
+  obtain ⟨qL, hL, hCap⟩ := hPre
+  obtain ⟨hFC, hBC, hIC, -⟩ := transfer_ctx hCap
+  have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans (hFA'.trans hF')))
+  -- `C`'s synthetic transfer
+  obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
+    h.transfer_target_step hFA hVF hVF' hCompat hWFA wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
+      hRel1 hWFC hFC' hBC hIC ch hT
+  -- the source's request at `q` is its taken arm's transfer's
+  have hReqS : ∀ rS, mem.StepRequest c₀.answer q rS →
+      rS = mem.writeRequest { qMid with block := T, instruction := 0 } blkM.params := by
+    rintro rS ⟨b, hb, hr⟩
+    rw [hBlkAt] at hb; cases hb
+    rw [hPC, List.getElem?_eq_none (Nat.le_refl _)] at hr
+    obtain ⟨-, hr⟩ := hr
+    rw [hEnd] at hr
+    obtain ⟨v', ar, fl, ht, hf, hr⟩ := hr
+    rw [hTest] at ht
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ht)
+    rw [hFlag] at hf; cases hf
+    rw [hArm] at hr
+    obtain ⟨vs, a, b', h1, h2, rfl⟩ := hr
+    rw [hRead] at h1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
+    rw [h.blockM afterRead hFA] at h2; cases h2; rfl
+  obtain ⟨hFlagX, hExh⟩ := exhaustion_bridge wf wf' hWF.core rh hWFC.core rhC hW₀ hT
+    (hAns₀.trans hAnsT.symm) fun rS rT hS' hT' => (hReqS rS hS').trans (hReqT rT hT').symm
+  cases hq : qT.resourceExhausted
+  · -- a normal target transfer: the source's normal branch at `ch`, then the forced register jump
+    obtain ⟨n, n'', hTW, hNx, hStep, hForced, hR, hFN, hBN, hIN, hFn'', hBn'', hIn'', hCallers⟩ := hNormT hq
+    have hTn : mem.Transfer ⟨T, mArgs.memoryReads⟩ afterRead n false := by
+      obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW
+      exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
+    refine ⟨n, Memory.StepWith.of_normal hRun hNx ⟨srcM, hBlkAt, ?_⟩, .inl ⟨rfl, ⟨n'', hStep⟩, fun n₂ h₂ => ?_⟩⟩
+    · rw [hPC, List.getElem?_eq_none (Nat.le_refl _)]
+      exact ⟨rfl, hAnsT, by rw [hEnd]; exact ⟨v, afterRead, flag, hTest, hFlag, by rw [hArm]; exact hTW⟩⟩
+    · rw [hForced n₂ h₂]
+      refine ⟨⟨by rw [hFN]; exact hR, PointRel.of_edge P h.blockM hMap hFN hBN hIN hFn'' hBn'' hIn''⟩, ?_⟩
+      exact CallersRel.of_callers_eq hPR.2 ((Transfer.callers hTn).trans (readValue_callers hTest))
+        (hCallers.trans hCallC)
+  · -- an exhausted target transfer: the source exhausts too, at the target's choice
+    have hN₀x : n₀.resourceExhausted = true := hFlagX.trans hq
+    refine ⟨n₀, hExh hq, .inr ⟨hN₀x, hq, ?_⟩⟩
+    rcases hN₀ with ⟨-, -, hx⟩ | ⟨-, rfl⟩
+    · rw [hx] at hN₀x; cases hN₀x
+    rw [hExT hq]
+    show qC.effects = q.effects
+    have e1 := hRel1.effectsEq
+    have e2 := (readOperands_effects hRead).trans (readValue_frame_effects_inst hTest).2.1
+    first | exact e1.trans e2 | exact e1.symm.trans e2
+
+end Concrete.Memory.SSARenamingSpike
