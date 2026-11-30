@@ -453,11 +453,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
     ssa.regView.step_ctrl hBodyt hBlkt hPCt hSx (hEn''.trans hSx) hJt
   -- it is forced: the register jump writes `T`'s header registers, which are virtual
   have hCF : ssa.regView.ChoiceFree st.advance :=
-    SpikeRegView.choiceFree_jump hBodyt hBlkt hPCt h.endC (h.blockT _ (hFt.trans hFC)) (fun p hp => by
-      rw [h.paramsT] at hp
-      obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hp
-      show ssa.regView.metaView.classAt st.frame _ = _
-      rw [hFt, hFC]; exact (hCompat.regVirtual hForm j.p.id j.ty (h.pTy j hj)).1)
+    SpikeSSA.choiceFree_jump hForm hBodyt hBlkt hPCt h.endC (h.blockT _ (hFt.trans hFC))
   obtain ⟨hCT, rhT⟩ := SpikeRegView.residentHandles_step ⟨hWFC.core, rhC⟩
     (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hT⟩)
   have hMT : ssa.regView.metaView.MatSized st.advance := fun e he => Memory.StateWF.matSized hWFT' e he

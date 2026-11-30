@@ -352,7 +352,6 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   paramsT : blkT.params = (edgeJumps slots0 ps ks0).map fun j => ⟨j.ty, BIR.register base j.p⟩
   psLen : (EdgeSlot.captures slots0).length ≤ ps.length
   -- the capture registers
-  capTy : ∀ c ∈ edgeCaps slots0 ks0, rv.metaView.rootType fn ⟨base + c.2.id⟩ = some c.1
   capFresh : ∀ c ∈ edgeCaps slots0 ks0, ∀ x sr, rho1 x = some sr →
     match sr.2 with | .value v => v.id ≠ c.2.id | .literal _ => True
   capNodup : ((edgeCaps slots0 ks0).map fun c => c.2.id).Nodup
@@ -368,7 +367,6 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   carriedLitCopy : ∀ k ∈ ks0, ∀ lit, k.cur = .literal lit → language.operands.isCopy k.ty = true
   -- the header registers
   xNodup : ((edgeJumps slots0 ps ks0).map (·.x)).Nodup
-  pTy : ∀ j ∈ edgeJumps slots0 ps ks0, rv.metaView.rootType fn ⟨base + j.p.id⟩ = some j.ty
   pNodup : ((edgeJumps slots0 ps ks0).map fun j => j.p.id).Nodup
   pc : ∀ j ∈ edgeJumps slots0 ps ks0, ∀ j' ∈ edgeJumps slots0 ps ks0, j'.c.id ≠ j.p.id
   -- non-interference and agreement
@@ -486,7 +484,7 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
     rwa [List.map_map] at this
   obtain ⟨qS', qL', qC', hEnter, hLoads, hCap, caps, hRegs, hR1⟩ :=
     capture_carried_split hForm (.jumpEdge q.frame S C) _ jsC hVF hVF' hCompat hR0 hWF hWF' h.loadsWF h.argsRename
-      hArgsReady (by rw [hCaps]; exact h.capTy) (by rw [hCaps]; exact h.capFresh)
+      hArgsReady (by rw [hCaps]; exact hCompat.blockParamsTyped hForm (s := { q with block := C }) rfl (h.blockC q rfl) h.paramsC) (by rw [hCaps]; exact h.capFresh)
       (by rw [hCaps]; exact h.capNodup) h.blockS h.paramsS h.blockC (by rw [hCaps]; exact h.paramsC) hTys
       (by rw [readArgs_eq_readOperands]; exact hRead)
       (fun j hj => by
@@ -576,7 +574,7 @@ theorem EdgeRenaming.jump_half {mem : Memory lang profile} {ssa : SpikeSSA lang 
         rwa [EdgeSlot.root_shape] at this)
       (fun j hj => EdgeSlot.jumps_mem slots ps j hj)
       (by rw [hXs]; exact h.xNodup)
-      (fun j hj => h.pTy j.shape (hMemJ j hj))
+      (fun j hj => hCompat.blockParamsTyped hForm (s := { q with block := T }) rfl (h.blockT q rfl) h.paramsT j.shape (hMemJ j hj))
       (by rw [hPs]; exact h.pNodup)
       (fun j hj j' hj' => h.pc j.shape (hMemJ j hj) j'.shape (hMemJ j' hj'))
       (pfresh_of_static slots js ks hStatic hSub hSlotsJs)

@@ -969,6 +969,21 @@ theorem FrameCompat.regClassAboveBase {mem : Memory lang profile} {ssa : SpikeSS
     (hc : ssa.regView.metaView.classAt fn p = some .virtual) : base ≤ p.id :=
   h.baseEq ▸ SpikeSSA.regView_classAboveBase fn p hc
 
+/-- **Register-view block parameters are typed registers**: when a block's parameters are the
+registers `regOf c` at types `tyOf c` for `c ∈ L`, each such register has root type `tyOf c`
+(`SpikeSSA.regView_blockParamType`). -/
+theorem FrameCompat.blockParamsTyped {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {fn : FnId} {base : Nat} (h : FrameCompat mem ssa fn base) (hF : ssa.Formed)
+    {s : MemoryRegisters language profile} (hs : s.frame = fn) {blk : MemoryBlock lang}
+    (hb : ssa.regView.metaView.blockAt s = some blk) {α : Type} {L : List α}
+    {tyOf : α → language.operands.Ty} {regOf : (c : α) → SSAValue language.operands.Ty (tyOf c)}
+    (hP : blk.params = L.map fun c => ⟨tyOf c, BIR.register base (regOf c)⟩) :
+    ∀ c ∈ L, ssa.regView.metaView.rootType fn ⟨base + (regOf c).id⟩ = some (tyOf c) := by
+  intro c hc
+  subst hs; obtain rfl := h.baseEq
+  exact SpikeSSA.regView_blockParamType hF s hb (hP ▸ List.mem_map_of_mem (f := fun c =>
+    (⟨tyOf c, BIR.register (ssa.baseOf s.frame) (regOf c)⟩ : Sigma (MemoryPlace language.operands.Ty))) hc)
+
 /-- **The program header agreement** between a `Memory` program and its lowered program, stated
 once per program: the same entry, the same project (trap diagnostics render alike), the same declarations and the
 same layout tables (so the register view's layouts are well formed, `SpikeSSA.regView_layoutsWF`). -/

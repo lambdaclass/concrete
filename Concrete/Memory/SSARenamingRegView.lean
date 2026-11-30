@@ -460,12 +460,53 @@ theorem opDef_mem_graphDefs {b : SpikeBlock lang} (hb : b ∈ g.blocks.toList) {
     (hop : op ∈ b.body) {d : Sigma (SSAValue language.operands.Ty)} (hd : d ∈ opDefs op) : d ∈ graphDefs g :=
   List.mem_flatMap.mpr ⟨b, hb, List.mem_append_right _ (List.mem_flatMap.mpr ⟨op, hop, hd⟩)⟩
 
-/-- **The register type of a block parameter** (`capTy`, `pTy`, the entry typing). -/
+/-- **The register type of a block parameter.** -/
 theorem SpikeSSA.regView_paramType (hF : ssa.Formed) (h : AList.lookup ssa.functions fn = some (locals, g))
     {b : SpikeBlock lang} (hb : b ∈ g.blocks.toList) {p : Sigma (SSAValue language.operands.Ty)}
     (hp : p ∈ b.params) :
     ssa.regView.metaView.rootType fn ⟨ssa.baseOf fn + p.2.id⟩ = some p.1 :=
   SpikeSSA.regView_rootType_def hF h (param_mem_graphDefs hb hp)
+
+/-- **The register type of a metadata block parameter**: a parameter `BIR.register base v` at
+type `ty` of a block of the register view's graph is a register of type `ty` (the capture and
+header registers of an edge, the entry registers). Stated on the graph lookup, for any block
+predicate. -/
+theorem SpikeSSA.regView_graphParamType (hF : ssa.Formed) {fn : FnId} {g' : MemoryGraph lang}
+    (hg' : ssa.regView.metaView.graphAt fn = some g') {pr : MemoryBlock lang → Bool}
+    {blk : MemoryBlock lang} (hb : g'.blocks.find? pr = some blk) {ty : language.operands.Ty}
+    {v : SSAValue language.operands.Ty ty}
+    (hp : (⟨ty, BIR.register (ssa.baseOf fn) v⟩ : Sigma (MemoryPlace language.operands.Ty)) ∈ blk.params) :
+    ssa.regView.metaView.rootType fn ⟨ssa.baseOf fn + v.id⟩ = some ty := by
+  cases h : AList.lookup ssa.functions fn with
+  | none => rw [SpikeSSA.regView_graphAt_none h] at hg'; cases hg'
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [SpikeSSA.regView_graphAt h] at hg'
+    cases (Option.some.inj hg')
+    change (Array.map (metaBlock (graphBase locals g)) g.blocks).find? pr = some blk at hb
+    rw [← Array.find?_toList, Array.toList_map, List.find?_map] at hb
+    obtain ⟨sb, hbf, rfl⟩ := Option.map_eq_some_iff.mp hb
+    obtain ⟨⟨pt, pv⟩, hpm, hEq⟩ := List.mem_map.mp hp
+    rw [SpikeSSA.baseOf_eq h] at hEq ⊢
+    obtain ⟨rfl, hh⟩ := Sigma.mk.inj hEq
+    have hid : pv.id = v.id := by
+      have := eq_of_heq hh
+      simp only [BIR.register, MemoryPlace.mk.injEq, Place.mk.injEq, PlaceId.mk.injEq] at this
+      omega
+    have hT := SpikeSSA.regView_paramType hF h (List.mem_of_find?_eq_some hbf) hpm
+    rw [SpikeSSA.baseOf_eq h] at hT
+    rw [← hid]; exact hT
+
+/-- `regView_graphParamType` on the block lookup of a state. -/
+theorem SpikeSSA.regView_blockParamType (hF : ssa.Formed) (s : MemoryRegisters language profile)
+    {blk : MemoryBlock lang} (hb : ssa.regView.metaView.blockAt s = some blk) {ty : language.operands.Ty}
+    {v : SSAValue language.operands.Ty ty}
+    (hp : (⟨ty, BIR.register (ssa.baseOf s.frame) v⟩ : Sigma (MemoryPlace language.operands.Ty)) ∈ blk.params) :
+    ssa.regView.metaView.rootType s.frame ⟨ssa.baseOf s.frame + v.id⟩ = some ty := by
+  unfold Memory.blockAt at hb
+  cases hg : ssa.regView.metaView.graphAt s.frame with
+  | none => rw [hg] at hb; cases hb
+  | some g' => rw [hg] at hb; exact SpikeSSA.regView_graphParamType hF hg hb hp
 
 /-- A root at or above the base is virtual iff it is a register root, and then it is typed. -/
 theorem SpikeSSA.regView_classAt_virtual (h : AList.lookup ssa.functions fn = some (locals, g)) {p : PlaceId}

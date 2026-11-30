@@ -682,6 +682,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lan
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (ssa.baseOf q.frame) sDst
   obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, -, -⟩ :=
     P.entries callee g hg
+  replace hCls := entrySlots_typed P.formed hg' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
   have hCompatC : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)

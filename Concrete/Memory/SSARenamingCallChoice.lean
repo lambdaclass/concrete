@@ -119,6 +119,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   -- the callee and its entry on both sides
   obtain ⟨g0, g'', entryM, entryR, slots, hg0, hg'', hEq, hfM, hfR, hpM, hpR, -, -, hCls, -, -⟩ :=
     P.entries callee g hg
+  replace hCls := entrySlots_typed P.formed hg'' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
   cases (Option.some.inj (hg'.symm.trans hg''))

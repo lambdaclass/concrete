@@ -1079,11 +1079,6 @@ theorem car_back_clause :
   blockT := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
   paramsT := by with_unfolding_all rfl
   psLen := by decide
-  capTy := by
-    intro c hc
-    simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil, List.map,
-      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hc
-    rcases hc with rfl | rfl | rfl <;> with_unfolding_all rfl
   capFresh := by
     intro c hc x sr hx
     simp only [edgeCaps, backSlots0, backKs0, EdgeSlot.allCaps, List.map_cons, List.map_nil, List.map,
@@ -1116,11 +1111,6 @@ theorem car_back_clause :
     obtain rfl := List.mem_singleton.mp hk
     cases hl
   xNodup := by decide
-  pTy := by
-    intro j hj
-    simp only [edgeJumps, backSlots0, backKs0, EdgeSlot.jumps, List.map_cons, List.map_nil, List.map,
-      List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hj
-    rcases hj with rfl | rfl | rfl <;> with_unfolding_all rfl
   pNodup := by decide
   pc := by
     intro j hj j' hj'
@@ -1263,7 +1253,6 @@ theorem car_branch_yes_clause :
   blockT := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨2⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; with_unfolding_all rfl
   paramsT := by with_unfolding_all rfl
   psLen := by decide
-  capTy := fun c hc => by simp [edgeCaps, EdgeSlot.allCaps] at hc
   capFresh := fun c hc => by simp [edgeCaps, EdgeSlot.allCaps] at hc
   capNodup := by decide
   carriedIncoming := fun k hk => nomatch hk
@@ -1272,7 +1261,6 @@ theorem car_branch_yes_clause :
   carriedRho := fun k hk => nomatch hk
   carriedLitCopy := fun k hk => nomatch hk
   xNodup := by decide
-  pTy := fun j hj => by simp [edgeJumps, EdgeSlot.jumps] at hj
   pNodup := by decide
   pc := fun j hj => by simp [edgeJumps, EdgeSlot.jumps] at hj
   nonInterfering := fun z sr _ _ => by

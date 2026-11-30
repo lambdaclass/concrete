@@ -497,6 +497,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
       ActiveRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] n n' := by
   obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, hMap,
     hRho⟩ := P.entries callee g hg
+  replace hCls := entrySlots_typed P.formed hg' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
   have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
@@ -544,6 +545,7 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
     exact Option.isSome_iff_exists.mp (by simpa using h)
   obtain ⟨g0, g1, entryM, entryR, slots, hg0, hg1, hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, hMap,
     hRho⟩ := P.entries callee g hg
+  replace hCls := entrySlots_typed P.formed hg1 hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hg'.symm.trans hg1))
   rw [hEq] at hEntry'

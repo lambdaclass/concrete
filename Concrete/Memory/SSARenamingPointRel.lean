@@ -125,11 +125,33 @@ def EntryRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (b
     entryM.params = slots.map EntrySlot.memParam ∧ entryR.params = slots.map (EntrySlot.regParam base) ∧
     (slots.map EntrySlot.root).Nodup ∧ (EntrySlot.regIds slots).Nodup ∧
     (∀ s ∈ slots, match s with
-      | .virt ty x p => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty ∧
-          rv.metaView.rootType fn ⟨base + p.id⟩ = some ty
+      | .virt ty x _ => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty
       | .mat _ pl => mem.classAt fn pl.root = some .materialized) ∧
     w.blockMap g.entry = some g.entry ∧
     w.entryRho g.entry = rhoAfterEntry (fun _ => none) slots
+
+/-- **The entry slots with their register types**: `EntryRenames`'s slot facts, plus each virtual
+slot's header register typed by the construction (`SpikeSSA.regView_graphParamType`) when the
+lowered program is formed. -/
+theorem entrySlots_typed {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hF : ssa.Formed)
+    {fn : FnId} {g' : MemoryGraph lang} {b : BlockId} {entryR : MemoryBlock lang}
+    {slots : List (EntrySlot language.operands.Ty)}
+    (hg' : ssa.regView.metaView.graphAt fn = some g') (hfR : g'.blocks.find? (·.id == b) = some entryR)
+    (hpR : entryR.params = slots.map (EntrySlot.regParam (ssa.baseOf fn)))
+    (hCls : ∀ s ∈ slots, match s with
+      | .virt ty x _ => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty
+      | .mat _ pl => mem.classAt fn pl.root = some .materialized) :
+    ∀ s ∈ slots, match s with
+      | .virt ty x p => mem.classAt fn x = some .virtual ∧ mem.rootType fn x = some ty ∧
+          ssa.regView.metaView.rootType fn ⟨ssa.baseOf fn + p.id⟩ = some ty
+      | .mat _ pl => mem.classAt fn pl.root = some .materialized := by
+  intro s hs
+  have hc := hCls s hs
+  cases s with
+  | virt ty x p =>
+    exact ⟨hc.1, hc.2, SpikeSSA.regView_graphParamType hF hg' hfR
+      (hpR ▸ List.mem_map_of_mem (f := EntrySlot.regParam (ssa.baseOf fn)) hs)⟩
+  | mat _ _ => exact hc
 
 /-! ## The program renaming -/
 
