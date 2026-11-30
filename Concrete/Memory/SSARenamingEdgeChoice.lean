@@ -751,4 +751,170 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     have e2 := (readOperands_effects hRead).trans (readValue_frame_effects_inst hTest).2.1
     first | exact e1.trans e2 | exact e1.symm.trans e2
 
+/-! ## Inside an edge: forced sub-steps and no result (rd28 task 3)
+
+Every register-view state strictly inside a split edge, other than `C`'s transfer, is
+choice-free (`SpikeRegView.choiceFree_load` for `S`'s loads, `SpikeSSA.choiceFree_jump` for the
+two jumps), so its step is forced (`ChoiceFree.det`, `ChoiceFree.choice`): the interior inversion
+`EdgeRenaming.interior_choiceFree`. No state inside an edge is a result (C3(b),
+`EdgeRenaming.interior_not_result`): its PC is at a synthetic op or at a jump. -/
+
+/-- **A synthetic load into a virtual register is choice-free**: the op answers nothing, and the
+single-register write requests the fresh layout of a virtual root, which is none. -/
+theorem SpikeRegView.choiceFree_load {rv : SpikeRegView lang profile} {s : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
+    {dst src : MemoryPlace language.operands.Ty ty}
+    (hB : rv.bodyAt s.frame s.block = some body)
+    (hOp : body[s.instruction]? = some (.synthetic site (.load mode dst src)))
+    (hV : rv.metaView.classAt s.frame dst.logical.root = some .virtual) :
+    rv.ChoiceFree s := by
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · unfold SpikeRegView.StepWith at h
+    split at h
+    · exact h.elim
+    have hO : ∃ p ex, rv.StepOutcomeChoice c s p ex := by
+      split at h
+      · obtain ⟨-, p, hp⟩ := h; exact ⟨p, _, hp⟩
+      · exact ⟨n, _, h⟩
+    obtain ⟨p, ex, body', blk', hB', -, hM⟩ := hO
+    rw [hB] at hB'; cases hB'
+    rw [hOp] at hM
+    exact hM.1
+  · obtain ⟨body', blk', hB', -, hM⟩ := hr
+    rw [hB] at hB'; cases hB'
+    rw [hOp] at hM
+    obtain ⟨v, a, hR, rfl⟩ := hM
+    show rv.metaView.freshLayoutsFrom a.frame a.live _ = []
+    apply Memory.freshLayoutsFrom_nil_of_virtual
+    intro r hr
+    simp only [List.map_cons, List.map_nil, List.mem_singleton] at hr; subst hr
+    rw [(readValue_frame_effects_inst hR).1]; exact hV
+
+/-- **A register-view state at a synthetic op or at a jump is not a result** (`terminalObservation`
+is `none` unless the state is exhausted). -/
+theorem SpikeRegView.terminalObservation_inside {rv : SpikeRegView lang profile}
+    {q : MemoryRegisters language profile} (hX : q.resourceExhausted = false)
+    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
+    (hB : rv.bodyAt q.frame q.block = some body) (hK : rv.metaView.blockAt q = some blk)
+    (hI : (∃ site synth, body[q.instruction]? = some (.synthetic site synth)) ∨
+      (q.instruction = body.length ∧ ∃ e, blk.ending = .jump e)) :
+    rv.terminalObservation q = none := by
+  unfold SpikeRegView.terminalObservation
+  simp only [hX, Bool.false_eq_true, ↓reduceIte, hB, hK, Option.bind_eq_bind, Option.bind_some]
+  rcases hI with ⟨site, synth, hOp⟩ | ⟨hPC, e, hEnd⟩
+  · simp only [hOp]
+  · simp [hPC, hEnd]
+
+/-- The ops of a well-formed load prefix are synthetic loads into virtual registers. -/
+theorem LoadsWellFormed.get {mem : Memory lang profile} {rv : SpikeRegView lang profile} {fn : FnId}
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {seen : List Nat} {i : Nat}
+    {l : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}
+    (hW : LoadsWellFormed mem rv fn base rho loads seen) (h : loads[i]? = some l) :
+    ∃ (site : CFGSite) (mode : ReadMode) (ty : language.operands.Ty)
+      (dst : SSAValue language.operands.Ty ty) (src : Place language.operands.Ty ty),
+      l = .synthetic site (.load mode dst src) ∧
+      rv.metaView.classAt fn ⟨base + dst.id⟩ = some .virtual := by
+  induction loads generalizing seen i with
+  | nil => cases h
+  | cons o rest ih =>
+    cases o with
+    | located => exact (hW : False).elim
+    | synthetic site si =>
+      cases si with
+      | load mode dst src =>
+        obtain ⟨-, hV, -, -, -, hRest⟩ := hW
+        cases i with
+        | zero =>
+          cases h
+          exact ⟨site, mode, _, dst, src, rfl, hV⟩
+        | succ i => exact ih hRest h
+      | _ => exact (hW : False).elim
+
+/-- A state of the split block `S` at `blkS` (`EdgeRenaming.blockS`). -/
+theorem EdgeRenaming.blockAt_S {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {q : MemoryRegisters language profile} (hF : q.frame = fn) (hS : q.block = S) :
+    ssa.regView.metaView.blockAt q = some blkS := by
+  have := h.blockS q hF
+  rw [← hS] at this; exact this
+
+/-- **Interior inversion (rd23 Q1, rd28 task 3).** Every register-view state of the split block `S`
+(at a load or at its end) is choice-free: its step runs at the empty choice, never exhausts, and is
+deterministic (`ChoiceFree.choice`, `ChoiceFree.det`). So the target's run through `S` is forced,
+and only `C`'s transfer chooses. -/
+theorem EdgeRenaming.interior_choiceFree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM) (hFm : ssa.Formed)
+    {q : MemoryRegisters language profile} (hF : q.frame = fn) (hS : q.block = S)
+    (hI : q.instruction ≤ loads.length) :
+    ssa.regView.ChoiceFree q := by
+  have hB : ssa.regView.bodyAt q.frame q.block = some (loads.map (decodeRegOp base)) := by
+    rw [hF, hS]; exact h.bodyS
+  rcases Nat.lt_or_ge q.instruction loads.length with hlt | hge
+  · obtain ⟨l, hl⟩ : ∃ l, loads[q.instruction]? = some l := ⟨_, List.getElem?_eq_getElem hlt⟩
+    obtain ⟨site, mode, ty, dst, src, rfl, hV⟩ := h.loadsWF.get hl
+    refine SpikeRegView.choiceFree_load (site := site) (mode := mode)
+      (dst := BIR.register base dst) (src := ⟨src, .materialized⟩) hB ?_ (by rw [hF]; exact hV)
+    rw [List.getElem?_map, hl]; rfl
+  · have hPC : q.instruction = (loads.map (decodeRegOp base)).length := by
+      rw [List.length_map]; omega
+    obtain ⟨tgt, hT⟩ : ∃ tgt, ssa.regView.metaView.blockAt {q with block := C} = some tgt :=
+      ⟨blkC, h.blockC q hF⟩
+    exact SpikeSSA.choiceFree_jump hFm hB (h.blockAt_S hF hS) hPC h.endS hT
+
+/-- **States inside an edge are not results (C3(b)).** A non-exhausted register-view state of the
+split block `S` (at a load or at its end) or of the capture block `C` (at its transfer or at its
+end) has no terminal observation: it is at a synthetic op or at a jump. -/
+theorem EdgeRenaming.interior_not_result {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {q : MemoryRegisters language profile} (hX : q.resourceExhausted = false) (hF : q.frame = fn)
+    (hIn : (q.block = S ∧ q.instruction ≤ loads.length) ∨ (q.block = C ∧ q.instruction ≤ 1)) :
+    ssa.regView.terminalObservation q = none := by
+  rcases hIn with ⟨hS, hI⟩ | ⟨hC, hI⟩
+  · have hB : ssa.regView.bodyAt q.frame q.block = some (loads.map (decodeRegOp base)) := by
+      rw [hF, hS]; exact h.bodyS
+    refine SpikeRegView.terminalObservation_inside hX hB (h.blockAt_S hF hS) ?_
+    rcases Nat.lt_or_ge q.instruction loads.length with hlt | hge
+    · obtain ⟨l, hl⟩ : ∃ l, loads[q.instruction]? = some l := ⟨_, List.getElem?_eq_getElem hlt⟩
+      obtain ⟨site, mode, ty, dst, src, rfl, -⟩ := h.loadsWF.get hl
+      exact .inl ⟨site, _, by rw [List.getElem?_map, hl]; rfl⟩
+    · exact .inr ⟨by rw [List.length_map]; omega, _, h.endS⟩
+  · obtain ⟨site, hBodyC⟩ := h.bodyC
+    have hB : ssa.regView.bodyAt q.frame q.block = some (captureBody (lang := lang) base site slots0) := by
+      rw [hF, hC]; exact hBodyC
+    have hK : ssa.regView.metaView.blockAt q = some blkC := by
+      have := h.blockC q hF; rw [← hC] at this; exact this
+    refine SpikeRegView.terminalObservation_inside hX hB hK ?_
+    rcases Nat.lt_or_ge q.instruction 1 with hlt | hge
+    · have h0 : q.instruction = 0 := by omega
+      exact .inl ⟨site, _, by rw [h0]; rfl⟩
+    · exact .inr ⟨by simp [captureBody]; omega, _, h.endC⟩
+
 end Concrete.Memory.SSARenamingSpike
