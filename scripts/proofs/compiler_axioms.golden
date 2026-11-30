@@ -4376,6 +4376,29 @@ Concrete.Memory.SSARenamingSpike.EdgeWitness.eWritesX	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.eWritesX._simp_1_1	propext
 Concrete.Memory.SSARenamingSpike.ExecSyntheticLoads.brecOn	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ExecSyntheticLoads.nil_eq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.ExecSyntheticLoads.cons_inv	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.Memory.step_exhausted_eq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eBeginsX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eNoSpace	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eNoSpace._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eNoSpace._proof_1_2	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eNoSpace._proof_1_3	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eQX'.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eQX.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eRX	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eRX._proof_1_13	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eRX._simp_1_8	propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eRX._simp_1_9	propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eReadM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eTransferXM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eTransferXM._proof_1_3	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eWPX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eWritesX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.eWritesX._simp_1_1	propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.exhaust_after_load	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.exhaust_after_load._simp_1_3	propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.exhaust_after_load._simp_1_4	propext
+Concrete.Memory.SSARenamingSpike.ExhaustLoadWitness.terminalObservation_exhausted	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameCompat.declsEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameCompat.matClass	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.FrameCompat.matLayout	Quot.sound propext
