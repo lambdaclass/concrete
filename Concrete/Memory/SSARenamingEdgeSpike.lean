@@ -839,36 +839,94 @@ theorem memParam_types : ∀ (slots : List (EdgeSlot Ty Val)),
 
 end EdgeSlot
 
-/-- Static and write-permission side conditions of the slots, on the state at the write. -/
+/-- Static and write-permission side conditions of the slots, on the state at the write.
+A virtual slot's root differs from every later slot's root; materialized slots may share a root
+(the sealed `VirtualParamDestinations`: materialized destinations are written in order and may
+overlap), and both sides write them in the same order on the same heap. -/
 def SlotsOK (mem : Memory lang profile) (q : MemoryRegisters language profile) :
     List (EdgeSlot language.operands.Ty language.operands.Val) → Prop
   | [] => True
-  | .mat _ p _ _ :: rest => mem.classAt q.frame p.root = some .materialized ∧
-      (∀ s ∈ rest, s.root ≠ p.root) ∧ SlotsOK mem q rest
+  | .mat _ p _ _ :: rest => mem.classAt q.frame p.root = some .materialized ∧ SlotsOK mem q rest
   | .virt ty x _ _ :: rest => mem.classAt q.frame x = some .virtual ∧
       mem.rootType q.frame x = some ty ∧
       (x ∈ q.initialized → language.operands.isCopy ty = true ∧
         ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
       (∀ s ∈ rest, s.root ≠ x) ∧ SlotsOK mem q rest
 
+theorem SlotsOK.virt_mem {mem : Memory lang profile} {q : MemoryRegisters language profile} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
+      SlotsOK mem q slots →
+      ∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
+        mem.classAt q.frame x = some .virtual ∧ mem.rootType q.frame x = some ty
+  | [], _, _, _, _, _, h => nomatch h
+  | .mat .. :: rest, ⟨_, hOK⟩, ty, x, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · exact SlotsOK.virt_mem rest hOK ty x c v h
+  | .virt .. :: rest, ⟨hC, hT, _, _, hOK⟩, ty, x, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h; exact ⟨hC, hT⟩
+    · exact SlotsOK.virt_mem rest hOK ty x c v h
+
+theorem SlotsOK.mat_mem {mem : Memory lang profile} {q : MemoryRegisters language profile} :
+    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
+      SlotsOK mem q slots →
+      ∀ ty (p : Place language.operands.Ty ty) (c : SSAValue language.operands.Ty ty) v,
+        EdgeSlot.mat ty p c v ∈ slots → mem.classAt q.frame p.root = some .materialized
+  | [], _, _, _, _, _, h => nomatch h
+  | .mat .. :: rest, ⟨hC, hOK⟩, ty, p, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h; exact hC
+    · exact SlotsOK.mat_mem rest hOK ty p c v h
+  | .virt .. :: rest, ⟨_, _, _, _, hOK⟩, ty, p, c, v, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · exact SlotsOK.mat_mem rest hOK ty p c v h
+
+/-- A virtual slot's root is not a materialized root: `classAt` is a function. -/
+theorem SlotsOK.virt_ne_mat {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {slots : List (EdgeSlot language.operands.Ty language.operands.Val)} (hOK : SlotsOK mem q slots)
+    {r : PlaceId} (hr : mem.classAt q.frame r = some .materialized) :
+    ∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots → x ≠ r := by
+  intro ty x c v hm hx
+  have := (SlotsOK.virt_mem slots hOK ty x c v hm).1
+  rw [hx, hr] at this; cases this
+
+/-- The write permission of a virtual slot depends on its root's initialization only, so `SlotsOK`
+survives any change of `initialized` away from `root0` when no virtual slot names `root0`. -/
 theorem SlotsOK.mono {mem : Memory lang profile} {q n : MemoryRegisters language profile}
     {root0 : PlaceId} (hF : n.frame = q.frame)
     (hI : ∀ r, r ≠ root0 → r ∈ n.initialized → r ∈ q.initialized) :
     ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},
-      (∀ s ∈ slots, s.root ≠ root0) → SlotsOK mem q slots → SlotsOK mem n slots
+      (∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots → x ≠ root0) →
+      SlotsOK mem q slots → SlotsOK mem n slots
   | [], _, _ => trivial
-  | .mat _ _ _ _ :: _, hNot, ⟨h1, h2, h3⟩ =>
-    ⟨hF ▸ h1, h2, SlotsOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h3⟩
+  | .mat _ _ _ _ :: _, hNot, ⟨h1, h3⟩ =>
+    ⟨hF ▸ h1, SlotsOK.mono hF hI (fun ty x c v hs => hNot ty x c v (List.mem_cons_of_mem _ hs)) h3⟩
   | .virt _ x _ _ :: _, hNot, ⟨h1, h2, h3, h4, h5⟩ =>
-    ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x (hNot _ List.mem_cons_self) hx), h4,
-      SlotsOK.mono hF hI (fun s hs => hNot s (List.mem_cons_of_mem _ hs)) h5⟩
+    ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x (hNot _ _ _ _ List.mem_cons_self) hx), h4,
+      SlotsOK.mono hF hI (fun ty x c v hs => hNot ty x c v (List.mem_cons_of_mem _ hs)) h5⟩
+
+/-- **Virtual distinctness** (static): each virtual slot's root differs from every later slot's
+root. Materialized slots may repeat a root. -/
+def EdgeSlot.VirtDistinct {Ty Val : Type} : List (EdgeSlot Ty Val) → Prop
+  | [] => True
+  | .mat .. :: rest => EdgeSlot.VirtDistinct rest
+  | .virt _ x _ _ :: rest => (∀ s ∈ rest, s.root ≠ x) ∧ EdgeSlot.VirtDistinct rest
+
+theorem SlotsOK.virtDistinct {mem : Memory lang profile} {q : MemoryRegisters language profile} :
+    ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},
+      SlotsOK mem q slots → EdgeSlot.VirtDistinct slots
+  | [], _ => trivial
+  | .mat _ _ _ _ :: rest, ⟨_, h⟩ => SlotsOK.virtDistinct (slots := rest) h
+  | .virt _ _ _ _ :: rest, ⟨_, _, _, hNot, h⟩ => ⟨hNot, SlotsOK.virtDistinct (slots := rest) h⟩
 
 theorem SlotsOK.mono_sub {mem : Memory lang profile} {q n : MemoryRegisters language profile}
     (hF : n.frame = q.frame) (hI : ∀ r, r ∈ n.initialized → r ∈ q.initialized) :
     ∀ {slots : List (EdgeSlot language.operands.Ty language.operands.Val)},
       SlotsOK mem q slots → SlotsOK mem n slots
   | [], _ => trivial
-  | .mat _ _ _ _ :: _, ⟨h1, h2, h3⟩ => ⟨hF ▸ h1, h2, SlotsOK.mono_sub hF hI h3⟩
+  | .mat _ _ _ _ :: _, ⟨h1, h3⟩ => ⟨hF ▸ h1, SlotsOK.mono_sub hF hI h3⟩
   | .virt _ x _ _ :: _, ⟨h1, h2, h3, h4, h5⟩ =>
     ⟨hF ▸ h1, hF ▸ h2, fun hx => hF ▸ h3 (hI x hx), h4, SlotsOK.mono_sub hF hI h5⟩
 
@@ -895,7 +953,7 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
   | [], rho, q, q', n', _, hRel, _, _, hW' => by
     cases hW'
     exact ⟨q, .nil q, hRel, rfl, rfl, rfl⟩
-  | .mat ty p _ v :: rest, rho, q, q', n', hCompat, hRel, hWF, ⟨hMat, hNot, hOK⟩, hW' => by
+  | .mat ty p _ v :: rest, rho, q, q', n', hCompat, hRel, hWF, ⟨hMat, hOK⟩, hW' => by
     obtain ⟨started', stored', hBeg', hWr', hRest'⟩ := WriteParams.cons_inv hW'
     have hBegin : ∃ started, (if q.live.contains p.root then started = q
           else mem.Begins q p.root started ceiling) ∧
@@ -921,7 +979,7 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
       writes_mat_simulates (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr'
     have hOK' : SlotsOK mem stored rest :=
       SlotsOK.mono (root0 := p.root) (hFW.trans hFS)
-        (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) hNot hOK
+        (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) (hOK.virt_ne_mat hMat) hOK
     obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
       writeParams_edge_simulates rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW
         ((hWF.start hBeg).writes hWr) hOK' hRest'
@@ -949,7 +1007,7 @@ theorem writeParams_edge_simulates {mem : Memory lang profile} {rv : SpikeRegVie
         virtualValues := (x, v) :: AList.erase started.virtualValues x }
     have hFSt : stored.frame = q.frame := hFS
     have hOK' : SlotsOK mem stored rest := by
-      refine SlotsOK.mono (root0 := x) hFSt (fun r hr hm => ?_) hNot hOK
+      refine SlotsOK.mono (root0 := x) hFSt (fun r hr hm => ?_) (fun _ _ _ _ hs => hNot _ hs) hOK
       rw [← hInitS]
       dsimp only [stored] at hm
       split at hm
@@ -980,7 +1038,7 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
   | [], rho, q, q', n, _, hRel, _, _, hW => by
     cases hW
     exact ⟨q', .nil q', hRel, rfl, rfl, rfl⟩
-  | .mat ty p _ v :: rest, rho, q, q', n, hCompat, hRel, hWF, ⟨hMat, hNot, hOK⟩, hW => by
+  | .mat ty p _ v :: rest, rho, q, q', n, hCompat, hRel, hWF, ⟨hMat, hOK⟩, hW => by
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv hW
     have eL := contains_agree (hRel.matLiveAgree p.root hMat)
     have hBegin : ∃ started', (if q'.live.contains p.root then started' = q'
@@ -1006,7 +1064,7 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
       writes_mat_progress (hFS ▸ hCompat) hRelS p (hFS ▸ hMat) hWr
     have hOK' : SlotsOK mem stored rest :=
       SlotsOK.mono (root0 := p.root) (hFW.trans hFS)
-        (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) hNot hOK
+        (fun r hr hm => hInitS ▸ (hInW r hr).mp hm) (hOK.virt_ne_mat hMat) hOK
     obtain ⟨n', hWP', hRelN, hFN, hBN, hIN⟩ :=
       writeParams_edge_progress rest (((hFW.trans hFS)).symm ▸ hCompat) hRelW
         ((hWF.start hBeg).writes hWr) hOK' hRest
@@ -1038,7 +1096,7 @@ theorem writeParams_edge_progress {mem : Memory lang profile} {rv : SpikeRegView
     subst hSt
     have hFSt : stored0.frame = q.frame := hFS
     have hOK' : SlotsOK mem stored0 rest := by
-      refine SlotsOK.mono (root0 := x) hFSt (fun r hr hm => ?_) hNot hOK
+      refine SlotsOK.mono (root0 := x) hFSt (fun r hr hm => ?_) (fun _ _ _ _ hs => hNot _ hs) hOK
       rw [← hInitS]
       dsimp only [stored0] at hm
       split at hm
@@ -1527,7 +1585,7 @@ theorem freshLayouts_edge {mem : Memory lang profile} {rv : SpikeRegView lang pr
             (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))).map
               fun p => p.2.logical.root)
   | [], _, _, _, _ => rfl
-  | .mat ty p _ _ :: rest, liveA, liveB, ⟨hMat, _, hOK⟩, hAgree => by
+  | .mat ty p _ _ :: rest, liveA, liveB, ⟨hMat, hOK⟩, hAgree => by
     simp only [List.map_cons, EdgeSlot.memParam, EdgeSlot.matDests, Memory.freshLayoutsFrom]
     by_cases hIn : p.root ∈ liveA
     · have hIn' := (hAgree p.root hMat).mp hIn
@@ -4333,44 +4391,34 @@ theorem writeParams_other_facts {memory : Memory lang profile} {ceiling : Nat} (
     exact ⟨fun h => hL2 (hL x h), fun h => hI2 ((hI x).mpr (Or.inr h)),
       by rw [hV2, hV x (Ne.symm hxr)]⟩
 
-theorem SlotsOK.nodup {mem : Memory lang profile} {q : MemoryRegisters language profile} :
-    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
-      SlotsOK mem q slots → (slots.map EdgeSlot.root).Nodup
-  | [], _ => List.nodup_nil
-  | .mat _ p _ _ :: rest, ⟨_, hNot, hOK⟩ =>
-    List.nodup_cons.mpr ⟨fun h => by
-      obtain ⟨s, hs, hEq⟩ := List.mem_map.mp h
-      exact hNot s hs hEq, SlotsOK.nodup rest hOK⟩
-  | .virt _ x _ _ :: rest, ⟨_, _, _, hNot, hOK⟩ =>
-    List.nodup_cons.mpr ⟨fun h => by
-      obtain ⟨s, hs, hEq⟩ := List.mem_map.mp h
-      exact hNot s hs hEq, SlotsOK.nodup rest hOK⟩
-
 /-- **The virtual parameters after the `Memory` parameter writes** are live, initialized and
-hold their slot values (the roots are pairwise distinct, so no later write disturbs them). -/
+hold their slot values (a virtual root differs from every later slot's root, so no later write disturbs it). -/
 theorem writeParams_virt_facts {memory : Memory lang profile} {ceiling : Nat} :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       {s n : MemoryRegisters language profile},
       memory.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value) s n false ceiling →
-      (slots.map EdgeSlot.root).Nodup →
+      EdgeSlot.VirtDistinct slots →
       ∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
         x ∈ n.live ∧ x ∈ n.initialized ∧ AList.lookup n.virtualValues x = some v
   | [], _, _, _, _, _, _, _, _, h => nomatch h
   | sl :: rest, s, n, h, hNd, ty, x, c, v, hMem => by
-    simp only [List.map_cons, List.nodup_cons] at hNd h
+    simp only [List.map_cons] at h
     obtain ⟨started, stored, hBeg, hWr, hRest⟩ := WriteParams.cons_inv h
+    have hNdR : EdgeSlot.VirtDistinct rest := by
+      cases sl with
+      | mat => exact hNd
+      | virt => exact hNd.2
     rcases List.mem_cons.mp hMem with hEq | hMem'
     · subst hEq
       obtain ⟨-, hR, hI, -, hVR⟩ := param_write_facts hBeg hWr
       have hOther : ∀ p ∈ rest.map EdgeSlot.memParam, p.2.logical.root ≠ x := by
         intro p hp hpx
         obtain ⟨s', hs', rfl⟩ := List.mem_map.mp hp
-        apply hNd.1
-        refine List.mem_map.mpr ⟨s', hs', ?_⟩
+        apply hNd.1 s' hs'
         cases s' <;> exact hpx
       obtain ⟨hL2, hI2, hV2⟩ := writeParams_other_facts x _ _ hRest hOther
       exact ⟨hL2 hR, hI2 ((hI x).mpr (Or.inl rfl)), by rw [hV2]; exact hVR rfl rfl⟩
-    · exact writeParams_virt_facts rest hRest hNd.2 ty x c v hMem'
+    · exact writeParams_virt_facts rest hRest hNdR ty x c v hMem'
 
 theorem rhoAfter_ne {Ty Val : Type} {Literal : Ty → Type} :
     ∀ (rho : Rho Ty Literal) (slots : List (EdgeSlot Ty Val)) (z : PlaceId),
@@ -4386,20 +4434,18 @@ theorem rhoAfter_ne {Ty Val : Type} {Literal : Ty → Type} :
 
 theorem rhoAfter_virt {Ty Val : Type} {Literal : Ty → Type} :
     ∀ (rho : Rho Ty Literal) (slots : List (EdgeSlot Ty Val)),
-      (slots.map EdgeSlot.root).Nodup →
+      EdgeSlot.VirtDistinct slots →
       ∀ ty x (c : SSAValue Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
         EdgeSlot.rhoAfter rho slots x = some ⟨ty, .value c⟩
   | _, [], _, _, _, _, _, h => nomatch h
   | rho, sl :: rest, hNd, ty, x, c, v, hMem => by
-    simp only [List.map_cons, List.nodup_cons] at hNd
     rcases List.mem_cons.mp hMem with hEq | hMem'
     · subst hEq
       simp only [EdgeSlot.rhoAfter]
-      rw [rhoAfter_ne _ rest x (fun ty' x' c' v' hm hx => hNd.1
-        (List.mem_map.mpr ⟨_, hm, hx⟩))]
+      rw [rhoAfter_ne _ rest x (fun ty' x' c' v' hm hx => hNd.1 _ hm hx)]
       simp [updateRho]
     · cases sl with
-      | mat => exact rhoAfter_virt rho rest hNd.2 ty x c v hMem'
+      | mat => exact rhoAfter_virt rho rest hNd ty x c v hMem'
       | virt => exact rhoAfter_virt _ rest hNd.2 ty x c v hMem'
 
 theorem pending_ext : ∀ (a b : Pending language.operands.Ty language.operands.Val),
@@ -4416,21 +4462,6 @@ theorem pending_ext : ∀ (a b : Pending language.operands.Ty language.operands.
     cases hh
     subst hv
     rw [pending_ext as bs ht hvt]
-
-theorem SlotsOK.virt_mem {mem : Memory lang profile} {q : MemoryRegisters language profile} :
-    ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val)),
-      SlotsOK mem q slots →
-      ∀ ty x (c : SSAValue language.operands.Ty ty) v, EdgeSlot.virt ty x c v ∈ slots →
-        mem.classAt q.frame x = some .virtual ∧ mem.rootType q.frame x = some ty
-  | [], _, _, _, _, _, h => nomatch h
-  | .mat .. :: rest, ⟨_, _, hOK⟩, ty, x, c, v, h => by
-    rcases List.mem_cons.mp h with h | h
-    · cases h
-    · exact SlotsOK.virt_mem rest hOK ty x c v h
-  | .virt .. :: rest, ⟨hC, hT, _, _, hOK⟩, ty, x, c, v, h => by
-    rcases List.mem_cons.mp h with h | h
-    · cases h; exact ⟨hC, hT⟩
-    · exact SlotsOK.virt_mem rest hOK ty x c v h
 
 /-- **The mixed edge, from checkpoint to checkpoint.** If `Memory` takes the source edge
 (reading the source arguments and writing the target parameters, materialized and virtual
@@ -4542,7 +4573,7 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {rv : SpikeRegView lang
       hWF hWFC'
       hBlockM hParamsM hOK hT
   -- the virtual parameters after the `Memory` parameter writes
-  have hNd := SlotsOK.nodup slots hOK
+  have hNd := hOK.virtDistinct
   have hWPM : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value)
       { qMid with block := T, instruction := 0 } n false := by
     obtain ⟨vals2, qMid2, blk2, hRead2, hBlock2, _, hPO⟩ := hT

@@ -530,7 +530,7 @@ theorem mixed_edge_carried_simulates {mem : Memory lang profile} {rv : SpikeRegV
   obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
     edge_transfer_progress (rho := rhoC) slots ⟨T, mArgs.memoryReads⟩ hVF hVF' hCompat hRead hVals hRel1
       hWF hWFC' hBlockM hParamsM hOK hT
-  have hNd := SlotsOK.nodup slots hOK
+  have hNd := hOK.virtDistinct
   have hWPM : mem.WriteParams (slots.map EdgeSlot.memParam) (slots.map EdgeSlot.value)
       { qMid with block := T, instruction := 0 } n false := by
     obtain ⟨vals2, qMid2, blk2, hRead2, hBlock2, _, hPO⟩ := hT

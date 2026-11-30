@@ -12,7 +12,8 @@ The simulation and progress lemmas take runtime side conditions (`VirtualReadRea
 - a successful `readOperands` makes the whole operand list ready (`OperandsReady.of_readOperands`,
   `MixedArgsReady.of_readOperands`);
 - a successful non-exhausting parameter write makes its slots `SlotsOK` at the written state
-  (`SlotsOK.of_writeParams`), given the static distinctness of the target's parameter roots.
+  (`SlotsOK.of_writeParams`), given the sealed distinctness of the target's virtual parameter
+  roots (`VirtualParamDestinations`); materialized parameter roots may repeat.
   The write permission of an initialized virtual parameter (Copy and mutable) is read off
   `authorizeWrite` (`virtual_write_mutable`).
 
@@ -271,19 +272,35 @@ theorem writeParams_head {mem : Memory lang profile} {c : Nat} {ty : language.op
   exact ⟨started, stored, hS.1.1, hC1.1.trans hS.1.1, fun r hr => (hS.2.2 r id).2.1 hr,
     fun r hr => (hG1.2 r id).2.1 ((hS.2.2 r id).2.1 hr), hWFs, hW, hWFs.writes hW, hRest⟩
 
+theorem EdgeSlot.virtualParamDestinations_tail {Ty Val : Type} (sl : EdgeSlot Ty Val)
+    (rest : List (EdgeSlot Ty Val))
+    (h : VirtualParamDestinations ((sl :: rest).map EdgeSlot.memParam)) :
+    VirtualParamDestinations (rest.map EdgeSlot.memParam) := by
+  cases sl <;> simp_all [VirtualParamDestinations, EdgeSlot.memParam]
+
+theorem EdgeSlot.virtualParamDestinations_head {Ty Val : Type} {ty : Ty} {x : PlaceId}
+    {c : SSAValue Ty ty} {v : Val} (rest : List (EdgeSlot Ty Val))
+    (h : VirtualParamDestinations ((EdgeSlot.virt ty x c v :: rest).map EdgeSlot.memParam)) :
+    ∀ ty' x' (c' : SSAValue Ty ty') v', EdgeSlot.virt ty' x' c' v' ∈ rest → x' ≠ x := by
+  intro ty' x' c' v' hm hx
+  subst hx
+  simp only [VirtualParamDestinations, List.map_cons, EdgeSlot.memParam, List.filter_cons, beq_self_eq_true,
+    ↓reduceIte, List.map_cons, List.nodup_cons, List.mem_map, List.mem_filter] at h
+  exact h.1.1 ⟨_, ⟨⟨_, hm, rfl⟩, rfl⟩, rfl⟩
+
 /-- **The slots of a successful non-exhausting parameter write are `SlotsOK` at the state it
-starts from**, given distinct parameter roots (a static fact of the target block). -/
+starts from**, given the sealed `VirtualParamDestinations` of the target block's parameters
+(distinct virtual roots). A virtual root differs from every materialized root because
+`classAt` is a function; materialized roots may repeat. -/
 theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
     ∀ (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
       {vals : List language.operands.Val} {q n : MemoryRegisters language profile},
-      (slots.map EdgeSlot.root).Nodup → mem.StateWF q →
+      VirtualParamDestinations (slots.map EdgeSlot.memParam) → mem.StateWF q →
       mem.WriteParams (slots.map EdgeSlot.memParam) vals q n false c → SlotsOK mem q slots
   | [], _, _, _, _, _, _ => trivial
-  | sl :: rest, vals, q, n, hNd, hWF, h => by
+  | sl :: rest, vals, q, n, hVP, hWF, h => by
     letI := language.typeDecidableEq
-    have hNd' := (List.nodup_cons.mp hNd)
-    have hDist : ∀ s ∈ rest, s.root ≠ sl.root := fun s hs hEq =>
-      hNd'.1 (hEq ▸ List.mem_map_of_mem hs)
+    have hVP' := EdgeSlot.virtualParamDestinations_tail sl rest hVP
     cases vals with
     | nil => cases sl <;> cases h
     | cons v vs =>
@@ -292,18 +309,27 @@ theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
         obtain ⟨started, stored, hFs, hFt, -, hIt, hWFs, hW, hWFt, hRest⟩ := writeParams_head h hWF
         have hRestQ : SlotsOK mem q rest :=
           SlotsOK.mono_sub (q := stored) (n := q) hFt.symm hIt
-            (SlotsOK.of_writeParams rest hNd'.2 hWFt hRest)
+            (SlotsOK.of_writeParams rest hVP' hWFt hRest)
         have hDec := of_decide_eq_true hW.1.1
         rw [hFs] at hDec
-        exact ⟨hDec.1, hDist, hRestQ⟩
+        exact ⟨hDec.1, hRestQ⟩
       | virt ty x cap val =>
         obtain ⟨started, stored, hFs, hFt, hIs, hIt, hWFs, hW, hWFt, hRest⟩ := writeParams_head h hWF
         have hRestQ : SlotsOK mem q rest :=
           SlotsOK.mono_sub (q := stored) (n := q) hFt.symm hIt
-            (SlotsOK.of_writeParams rest hNd'.2 hWFt hRest)
+            (SlotsOK.of_writeParams rest hVP' hWFt hRest)
         have hDec := of_decide_eq_true hW.1.1
         rw [hFs] at hDec
         obtain ⟨hCls, hTy⟩ := hDec
+        have hDist : ∀ s ∈ rest, s.root ≠ x := by
+          intro s hs hEq
+          cases s with
+          | mat ty' p' c' v' =>
+            have hM := SlotsOK.mat_mem rest hRestQ ty' p' c' v' hs
+            simp only [EdgeSlot.root] at hEq
+            rw [hEq, hCls] at hM; cases hM
+          | virt ty' x' c' v' =>
+            exact EdgeSlot.virtualParamDestinations_head rest hVP ty' x' c' v' hs hEq
         have hTy' : mem.rootType q.frame x = some ty := by
           simp only [bind, List.foldlM_nil] at hTy
           cases hr : mem.rootType q.frame x with
@@ -317,6 +343,16 @@ theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
         refine ⟨hCopy, ?_⟩
         have := virtual_write_mutable hWFs hClsS hIs' hW.2.2.1
         rwa [hFs] at this
+
+/-- The sealed `VirtualParamsWF` at a block reached by `blockAt`. -/
+theorem virtualParamDestinations_of_blockAt {mem : Memory lang profile}
+    (hVP : mem.VirtualParamsWF) {q : MemoryRegisters language profile} {blk : MemoryBlock lang}
+    (h : mem.blockAt q = some blk) : VirtualParamDestinations blk.params := by
+  obtain ⟨g, hg, hb, -⟩ := blockAt_spec h
+  unfold Memory.graphAt at hg
+  obtain ⟨⟨locals, g'⟩, hl, he⟩ := Option.map_eq_some_iff.mp hg
+  cases he
+  exact hVP _ (alist_lookup_mem hl) blk hb
 
 /-! ## Static wholeness of renamed reads -/
 
@@ -393,7 +429,7 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
     (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
       blkS blkC blkT blkM)
     {q n : MemoryRegisters language profile} (hFrame : q.frame = fn)
-    (hVF : mem.VirtualRootsFieldless) (hWF : mem.StateWF q)
+    (hVF : mem.VirtualRootsFieldless) (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q)
     (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false) :
     ∃ (vals : List language.operands.Val) (qMid : MemoryRegisters language profile),
       mem.readOperands mArgs.memoryReads q = some (vals, qMid) ∧
@@ -415,15 +451,12 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
         (EdgeSlot.fill slots0 vals).map EdgeSlot.memParam := by
       rw [List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl
     rw [hShape] at e; exact e.symm
-  have hRoots : (EdgeSlot.fill slots0 vals).map EdgeSlot.root = slots0.map EdgeSlot.root := by
-    have e : ((EdgeSlot.fill slots0 vals).map EdgeSlot.shape).map EdgeSlot.root =
-        (EdgeSlot.fill slots0 vals).map EdgeSlot.root := by
-      rw [List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.root_shape sl
-    rw [hShape] at e; exact e.symm
   rw [← hParams] at hPO
   have hWFT : mem.StateWF { qMid with block := T, instruction := 0 } :=
     (hWF.readOperands hVF hRead).1.congr
-  have hOKT := SlotsOK.of_writeParams _ (hRoots ▸ h.paramsNodup) hWFT hPO
+  have hVPT : VirtualParamDestinations ((EdgeSlot.fill slots0 vals).map EdgeSlot.memParam) := by
+    rw [hParams, ← h.paramsM]; exact virtualParamDestinations_of_blockAt hVP hBlkM
+  have hOKT := SlotsOK.of_writeParams _ hVPT hWFT hPO
   refine ⟨vals, qMid, hRead, MixedArgsReady.of_readOperands h.argsRename.readsWhole hRead, hShape, hVals,
     SlotsOK.mono_sub (q := { qMid with block := T, instruction := 0 }) (n := qMid) rfl (fun _ h => h) hOKT⟩
 
@@ -452,13 +485,13 @@ theorem jump_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lang 
     (hEnd : srcM.ending = .jump ⟨T, mReads⟩) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
     ∃ n'', rv.Steps q' n'' ∧ ActiveRel mem rv P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
   obtain ⟨S, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
     hGo⟩ := jump_simulates P hA hSrc hEnd hPC hEx hDB hCert hVF hVF' hWF hWF' hT
   subst hReads
-  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := hEdge.fill_of_transfer rfl hVF hWF hT
+  obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ := hEdge.fill_of_transfer rfl hVF hVP hWF hT
   exact hGo _ vals qMid hShape hReady hRead hVals hOK
 
 /-- **Branch simulation from the `Memory` step alone (rd14 C2).** `branch_simulates` with the
@@ -472,7 +505,7 @@ theorem branch_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lan
     (hEnd : srcM.ending = .branch test yes no) (hPC : q.instruction = srcM.body.length)
     (hEx : q.resourceExhausted = false) (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
     (hVF : mem.VirtualRootsFieldless) (hVF' : rv.metaView.VirtualRootsFieldless)
-    (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
+    (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : rv.metaView.StateWF q')
     {v : language.operands.Val} {flag : Bool}
     (hTest : mem.readValue q test = some (v, afterRead))
     (hFlag : language.operands.test v = some flag)
@@ -493,7 +526,7 @@ theorem branch_simulates_step {mem : Memory lang profile} {rv : SpikeRegView lan
   have hT' : mem.Transfer ⟨(if flag then yes else no).target, mArgs.memoryReads⟩ afterRead n false := by
     rw [hReads]; exact hT
   obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ :=
-    hEdge.fill_of_transfer hFr hVF (hWF.readValue hVF hTest) hT'
+    hEdge.fill_of_transfer hFr hVF hVP (hWF.readValue hVF hTest) hT'
   exact hGo _ vals qMid hShape hReady hRead hVals hOK
 
 end StepForms

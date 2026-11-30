@@ -325,9 +325,6 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   -- the `Memory` target
   blockM : ∀ s : MemoryRegisters language profile, s.frame = fn → mem.blockAt { s with block := T } = some blkM
   paramsM : blkM.params = slots0.map EdgeSlot.memParam
-  /-- The target's parameter roots are distinct (a static fact; `Memory` alone admits a repeated
-  Copy root). -/
-  paramsNodup : (slots0.map EdgeSlot.root).Nodup
   -- the split shape
   blockS : ∀ s : MemoryRegisters language profile, s.frame = fn →
     rv.metaView.blockAt { s with block := S } = some blkS

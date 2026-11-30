@@ -308,7 +308,6 @@ theorem concrete_mixed_edge_load :
       (fun s hs => (eRV_blockAt _ s hs).trans (by with_unfolding_all rfl)) rfl rfl
       (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl) rfl
       ⟨by with_unfolding_all rfl,
-        (by intro s hs; rw [List.mem_singleton.mp hs]; decide),
         ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, fun h => absurd h (by decide),
           fun _ h => (nomatch h), trivial⟩⟩
       eTransfer
