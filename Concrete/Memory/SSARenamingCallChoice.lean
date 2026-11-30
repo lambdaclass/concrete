@@ -29,8 +29,10 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- **The call backward step from source safety (rd22 task 3).** See the module doc. -/
-theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+/-- **The call backward step from source safety, per load run (rd22 task 3).** See the module doc.
+It also gives the call's loads' facts, the lowered block they lie in, and a run of them; the
+restatement over the target's own runs is `call_target_step_safe` (SSARenamingCallForced). -/
+theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
@@ -44,6 +46,13 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     (rh' : ResidentHandles ssa.regView.metaView q')
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
+      LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [] ∧
+      (∃ (body : List (MemoryViewOp lang)) (blkB : MemoryBlock lang),
+        (∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
+          ssa.regView.bodyAt s.frame s.block = some body ∧ ssa.regView.metaView.blockAt s = some blkB) ∧
+        body.drop q'.instruction = loads.map (decodeRegOp (ssa.baseOf q.frame)) ++
+          body.drop (q'.instruction + loads.length)) ∧
+      (∃ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L) ∧
       ∀ q'L ch qT, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L → ssa.regView.StepWith ch q'L qT →
         ∃ n, mem.StepWith ch q n ∧
           ((qT.resourceExhausted = false ∧ ∃ (s : SavedFrame lang) (g : MemoryGraph lang),
@@ -72,9 +81,10 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     exact hOR.readsWhole
   have hReady := OperandsReady.of_readOperands hWhole hReadM
   -- the renamed call
-  obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR, hLWF⟩, hLoc, hSim⟩ :=
+  obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR, hLWF⟩, hLow, hLoc, hSim⟩ :=
     call_simulates P hForm hPR hBlk hOp hPP hReady hQX hWF hWF'
-  refine ⟨loads, fun q'L ch qT hExec hT => ?_⟩
+  refine ⟨loads, hLWF, hLow, call_loads_progress hForm hCompat hRel hWF hWF' hLWF hOR hReady hReadM,
+    fun q'L ch qT hExec hT => ?_⟩
   obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
   let base := ssa.baseOf q.frame
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest base sDst
