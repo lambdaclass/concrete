@@ -45,6 +45,7 @@ import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 
 import Concrete.Memory.ReferenceSSAValidation
+import Concrete.Memory.SSARenamingStateWF
 import Concrete.Memory.SSARenamingSpike
 import Concrete.Memory.SSARenamingEdgeSpike
 import Concrete.Memory.SSARenamingCarriedEdge
@@ -58,6 +59,7 @@ import Concrete.Memory.SSARenamingCall
 import Concrete.Memory.SSARenamingCallStep
 import Concrete.Memory.SSARenamingReturn
 import Concrete.Memory.SSARenamingObservation
+import Concrete.Memory.SSARenamingStateWFStep
 import Concrete.Memory.SSARenamingCarriedLiteral
 import Concrete.Memory.SSARenamingEdgeWitness
 import Concrete.Memory.SSARenamingEdgeLoadWitness

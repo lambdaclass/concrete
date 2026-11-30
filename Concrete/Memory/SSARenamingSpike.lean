@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Contracts
+import Concrete.Memory.SSARenamingStateWF
 import Concrete.Interfaces.Formation
 import Concrete.Memory.Placement
 
@@ -1015,10 +1016,6 @@ theorem LinearRhoUnique.mono {mem : Memory lang profile} {fn : FnId} {init init'
     LinearRhoUnique mem fn init' rho :=
   fun x z tx tz vx vz hxC hzC hxT hzT hxL hzL hxI hzI =>
     h x z tx tz vx vz hxC hzC hxT hzT hxL hzL (hI x hxC hxI) (hI z hzC hzI)
-
-/-- `NoVirtualAddressIds` over a frame: no virtual root of the frame has an address identity. -/
-def NoVirtualAddressIdsF (memory : Memory lang profile) (f : MemoryFrame language.operands.Val) : Prop :=
-  ∀ root, memory.classAt f.frame root = some .virtual → AList.lookup f.addressIds root = none
 
 /-- **The shared part** of the state relation: the fields a callee's steps also change (bytes,
 ownership, effects, address counter, exhaustion), so they are equal on both sides across every
@@ -3001,6 +2998,11 @@ theorem StateRel.memMicroInv {mem : Memory lang profile} {rv : SpikeRegView lang
     (hRel : StateRel mem rv base rho pending q q') :
     MemMicroInv mem q :=
   ⟨hRel.initNodupMem, hRel.ownBounded, hRel.noVirtAddrMem, hRel.noVirtMovedMem, hRel.noVirtZeroMem⟩
+
+/-- The micro-invariants are a projection of the reachable-state invariant `Memory.StateWF`. -/
+theorem _root_.Concrete.Interfaces.Memory.StateWF.memMicroInv {mem : Memory lang profile}
+    {q : MemoryRegisters language profile} (h : mem.StateWF q) : MemMicroInv mem q :=
+  ⟨h.current.initNodup, h.ownBounded, h.current.noVirtAddr, h.current.noVirtMoved, h.current.noVirtZero⟩
 
 /-- Predicate identifying a materialized `MemoryRead` whose root is materialized in `fn`. -/
 def IsMatRead (mem : Memory lang profile) (fn : FnId) :

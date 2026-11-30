@@ -310,11 +310,9 @@ theorem loadBacking_root_congr {m1 m2 : Memory lang profile} {a q : MemoryRegist
 
 /-! ## `Ends` commutation -/
 
-/-- **Distinct roots have distinct address identities.** A reachable invariant of `Memory`: an
-identity is drawn fresh from `nextAddressId` and erased with its root. It is the one fact the
-commutation needs that the two `Ends` steps do not give. -/
-def AddressIdsDistinct (q : MemoryRegisters language profile) : Prop :=
-  ∀ x y i, AList.lookup q.addressIds x = some i → AList.lookup q.addressIds y = some i → x = y
+/- `AddressIdsDistinct` (distinct roots have distinct address identities) is defined in
+`SSARenamingStateWF` and is a projection of `Memory.StateWF`. It is the one fact the commutation
+needs that the two `Ends` steps do not give. -/
 
 private theorem lookup_erase_ne {κ α : Type} [DecidableEq κ] {k q : κ} (l : AList κ α) (h : q ≠ k) :
     AList.lookup (AList.erase l k) q = AList.lookup l q := by
