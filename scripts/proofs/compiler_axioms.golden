@@ -4901,18 +4901,10 @@ Concrete.Memory.SSARenamingSpike.LoopCarried.stepT_inst	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopWitness.RL.eq_1	
 Concrete.Memory.SSARenamingSpike.LoopWitness.XL.eq_1	
 Concrete.Memory.SSARenamingSpike.LoopWitness.begins_virtual_eq	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.LoopWitness.loopBase_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_10	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_11	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_12	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_17	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_3	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_4	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_5	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_6	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_7	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_8	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat._proof_1_9	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.LoopWitness.loopCompat'	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.LoopWitness.loopFormed	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopWitness.loopJs.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopWitness.loopLanguage._proof_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopWitness.loopMem_not_mat	Quot.sound propext
@@ -5213,6 +5205,7 @@ Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_blockAt_body	Quot.sound propex
 Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_bodyAt	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_classAboveBase	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_classAt	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_classAt_materialized	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_classAt_none	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_classAt_virtual	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeSSA.regView_graphAt	Quot.sound propext

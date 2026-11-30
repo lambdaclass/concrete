@@ -1,4 +1,6 @@
 import Concrete.Memory.SSARenamingEdgeSpike
+import Concrete.Memory.SSARenamingRegView
+import Concrete.Memory.SSARenamingObservation
 
 /-!
 # Loop witness through the capture split (IR1 spike, unsealed)
@@ -320,41 +322,63 @@ def rm (i : Nat) {ty : EarlyTy} : MemoryRead EarlyTy witnessLowering.literal ty 
 section
 variable (o : Origin)
 
-/-- Registers (base 10): `first` 10, `y` 11, `w` 12, `t` 13, `f` 14, `r` 15, capture registers
-`c_first` 16, `c_y` 17, and (only with `ext`) the displaced-alias capture `c_x` 18. `bind x (.move y)`
-lowers to no instruction (`x` re-points to `y`'s register 11). The back edge `B_store → B1` goes
-`B_store → S` (`⟨4⟩`, no loads: no materialized argument) `→ C` (`⟨5⟩`, the capture jump reads
-only registers) `→ B1` (the register jump writes `B1`'s parameter registers 10 and 11). With
-`ext = false` this is design (c) as specified: the capture jump captures only the jump arguments.
-With `ext = true` the capture jump also moves the displaced alias `x` (register 11) into `c_x`. -/
-def loopRV (ext : Bool) : SpikeRegView witnessLowering witnessProfile where
-  metaView := {
-    project := witnessProject
-    entry := witnessFn
-    signatures := [(witnessFn, ⟨[], some u8⟩)]
-    functions := [(witnessFn,
-      [(⟨10⟩, bt), (⟨11⟩, tok), (⟨12⟩, tok), (⟨13⟩, bt), (⟨14⟩, bt), (⟨15⟩, u8), (⟨16⟩, bt),
-        (⟨17⟩, tok), (⟨18⟩, tok)],
-      ⟨⟨0⟩, #[
-        ⟨⟨0⟩, [], [nullOp o "makeTok" tok 12, nullOp o "yes" bt 13],
-          .jump ⟨⟨1⟩, [⟨bt, rp 13⟩, ⟨tok, rm 12⟩]⟩, []⟩,
-        ⟨⟨1⟩, [⟨bt, vp 10⟩, ⟨tok, vp 11⟩], [], .branch (rp 10 (ty := bt)) ⟨⟨2⟩, []⟩ ⟨⟨3⟩, []⟩, []⟩,
-        ⟨⟨2⟩, [], [nullOp o "makeTok" tok 12, nullOp o "no" bt 14], .jump ⟨⟨4⟩, []⟩, []⟩,
-        ⟨⟨3⟩, [], [⟨o, .beginLifetime ⟨15⟩⟩, ⟨o, .op (ty := u8) (vp 15) (opcode := .named ⟨"consume"⟩) ()
-            (.cons (rm 18 (ty := tok)) (.cons (rm 11 (ty := tok)) .nil)) [] []⟩],
-          .ret (some ⟨u8, rp 15⟩), []⟩,
-        ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩,
-          if ext then [⟨bt, rp 14⟩, ⟨tok, rm 12⟩, ⟨tok, rm 11⟩] else [⟨bt, rp 14⟩, ⟨tok, rm 12⟩]⟩, []⟩,
-        ⟨⟨5⟩, if ext then [⟨bt, vp 16⟩, ⟨tok, vp 17⟩, ⟨tok, vp 18⟩] else [⟨bt, vp 16⟩, ⟨tok, vp 17⟩],
-          [], .jump ⟨⟨1⟩, [⟨bt, rp 16⟩, ⟨tok, rm 17⟩]⟩, []⟩
-      ]⟩)]
-    layouts := [(witnessFn, [])]
-    storage := [(witnessFn,
-      [(⟨10⟩, .virtual), (⟨11⟩, .virtual), (⟨12⟩, .virtual), (⟨13⟩, .virtual), (⟨14⟩, .virtual),
-        (⟨15⟩, .virtual), (⟨16⟩, .virtual), (⟨17⟩, .virtual), (⟨18⟩, .virtual)])]
-    mutableLocals := [(witnessFn, [⟨10⟩, ⟨11⟩, ⟨12⟩, ⟨13⟩, ⟨14⟩, ⟨15⟩, ⟨16⟩, ⟨17⟩, ⟨18⟩])]
-    declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)] }
-  bodies := []
+/-- An SSA read of register `i` (a copy or a move, by the type, as `BIR.registerRead` decodes it). -/
+def sv (i : Nat) {ty : EarlyTy} : SSARead EarlyTy witnessLowering.literal ty := .value ⟨i⟩
+
+/-- A located nullary op defining register `i`. -/
+def snull (name : String) (ty : EarlyTy) (i : Nat) : SpikeOp witnessLowering :=
+  .located o (.op (ty := ty) (.reg ⟨i⟩) (opcode := .named ⟨name⟩) () .nil)
+
+/-- The lowered program. It has no materialized local and no lifetime op, so the computed register
+base is `0` and register `v` lives at root `v`: `first` 10, `y` 11, `w` 12 (in `B0`), `t` 13,
+`f` 14, `r` 15, capture registers `c_first` 16, `c_y` 17, (only with `ext`) the displaced-alias
+capture `c_x` 18, and `w` 19 (in `B_store`: one definition per register, formation clause 6).
+The source's lifetime ops on virtual roots lower to nothing: a register is begun by its definition.
+`bind x (.move y)` lowers to no instruction (`x` re-points to `y`'s register 11). The back edge
+`B_store → B1` goes `B_store → S` (`⟨4⟩`, no loads: no materialized argument) `→ C` (`⟨5⟩`, the
+capture jump reads only registers) `→ B1` (the register jump writes `B1`'s parameter registers 10
+and 11). With `ext = false` this is design (c) as specified: the capture jump captures only the jump
+arguments. With `ext = true` the capture jump also moves the displaced alias `x` (register 11) into
+`c_x`. -/
+def loopSSA (ext : Bool) : SpikeSSA witnessLowering witnessProfile where
+  project := witnessProject
+  entry := witnessFn
+  signatures := [(witnessFn, ⟨[], some u8⟩)]
+  functions := [(witnessFn, [],
+    ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], [snull o "makeTok" tok 12, snull o "yes" bt 13],
+        .jump ⟨⟨1⟩, [⟨bt, sv 13⟩, ⟨tok, sv 12⟩]⟩, []⟩,
+      ⟨⟨1⟩, [⟨bt, ⟨10⟩⟩, ⟨tok, ⟨11⟩⟩], [], .branch (sv 10 (ty := bt)) ⟨⟨2⟩, []⟩ ⟨⟨3⟩, []⟩, []⟩,
+      ⟨⟨2⟩, [], [snull o "makeTok" tok 19, snull o "no" bt 14], .jump ⟨⟨4⟩, []⟩, []⟩,
+      ⟨⟨3⟩, [], [.located o (.op (ty := u8) (.reg ⟨15⟩) (opcode := .named ⟨"consume"⟩) ()
+          (.cons (sv 18 (ty := tok)) (.cons (sv 11 (ty := tok)) .nil)))],
+        .ret (some ⟨u8, sv 15⟩), []⟩,
+      ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩,
+        if ext then [⟨bt, sv 14⟩, ⟨tok, sv 19⟩, ⟨tok, sv 11⟩] else [⟨bt, sv 14⟩, ⟨tok, sv 19⟩]⟩, []⟩,
+      ⟨⟨5⟩, if ext then [⟨bt, ⟨16⟩⟩, ⟨tok, ⟨17⟩⟩, ⟨tok, ⟨18⟩⟩] else [⟨bt, ⟨16⟩⟩, ⟨tok, ⟨17⟩⟩],
+        [], .jump ⟨⟨1⟩, [⟨bt, sv 16⟩, ⟨tok, sv 17⟩]⟩, []⟩
+    ]⟩)]
+  layouts := [(witnessFn, [])]
+  declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
+
+theorem loopFormed (ext : Bool) : (loopSSA o ext).Formed where
+  defsNodup := fun e he => by
+    have he : e = _ := List.mem_singleton.mp he
+    subst he
+    cases ext
+    · show ([12, 13, 10, 11, 19, 14, 15, 16, 17] : List Nat).Nodup; decide
+    · show ([12, 13, 10, 11, 19, 14, 15, 16, 17, 18] : List Nat).Nodup; decide
+  layoutSlotsLocal := fun l hl => by
+    have hl : l = _ := List.mem_singleton.mp hl
+    subst hl
+    intro _ h; nomatch h
+
+abbrev loopRV (ext : Bool) : SpikeRegView witnessLowering witnessProfile := (loopSSA o ext).regView
+
+/-- The computed register base. -/
+abbrev loopBase (ext : Bool) : Nat := (loopSSA o ext).baseOf witnessFn
+
+theorem loopBase_eq (ext : Bool) : loopBase o ext = 0 := by cases ext <;> rfl
 
 theorem loopMem_not_mat (p : PlaceId) : (loopMem o).classAt witnessFn p ≠ some .materialized := by
   intro hp
@@ -365,8 +389,8 @@ theorem loopMem_not_mat (p : PlaceId) : (loopMem o).classAt witnessFn p ≠ some
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 => cases hp
   | n + 7 => cases hp
 
-theorem loopCompat (ext : Bool) :
-    FrameCompat (language := loopLanguage) (loopMem o) (loopRV o ext) witnessFn 10 where
+theorem loopCompat' (ext : Bool) :
+    FrameCompat (language := loopLanguage) (loopMem o) (loopRV o ext) witnessFn (loopBase o ext) where
   declsEq := rfl
   memMatRootsBelowBase := fun p _ hp => absurd hp (loopMem_not_mat o p)
   memMatClassBelowBase := fun p hp => absurd hp (loopMem_not_mat o p)
@@ -378,34 +402,14 @@ theorem loopCompat (ext : Bool) :
     unfold Memory.layoutAt loopMem
     simp only [AList.lookup]
     rfl
-  regVirtual := fun v ty hTy => by
-    unfold Memory.rootType loopRV at hTy
-    unfold Memory.classAt Memory.layoutAt loopRV
-    simp only [AList.lookup] at hTy ⊢
-    match v with
-    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => exact ⟨rfl, rfl, rfl⟩
-    | v + 9 =>
-      have hne : ∀ k, k < 19 → (({ id := k } : PlaceId) ≠ { id := 10 + (v + 9) }) := by
-        intro k hk h; cases h; omega
-      simp [Option.bind, AList.lookup, hne 10 (by omega), hne 11 (by omega), hne 12 (by omega),
-        hne 13 (by omega), hne 14 (by omega), hne 15 (by omega), hne 16 (by omega),
-        hne 17 (by omega), hne 18 (by omega)] at hTy
-  regVirtTyped := fun p hp => by
-    unfold Memory.classAt loopRV at hp
-    unfold Memory.rootType loopRV
-    simp only [AList.lookup] at hp ⊢
-    cases p with | mk n =>
-    match n with
-    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
-    | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 => exact ⟨_, rfl⟩
-    | n + 19 => cases hp
-  regClassAboveBase := fun p hp => by
-    unfold Memory.classAt loopRV at hp
-    simp only [AList.lookup] at hp
-    cases p with | mk n =>
-    match n with
-    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => cases hp
-    | n + 10 => show 10 ≤ n + 10; omega
+  regVirtual := (loopSSA o ext).regView_regVirtual (loopFormed o ext) witnessFn
+  regVirtTyped := (loopSSA o ext).regView_virtTyped witnessFn
+  regClassAboveBase := (loopSSA o ext).regView_classAboveBase witnessFn
+
+/-- The frame compatibility at the computed base, which is `0`. -/
+theorem loopCompat (ext : Bool) :
+    FrameCompat (language := loopLanguage) (loopMem o) (loopRV o ext) witnessFn 0 :=
+  loopBase_eq o ext ▸ loopCompat' o ext
 end
 
 /-! ### The back edge under design (c) -/
@@ -413,21 +417,21 @@ end
 /-- `rho` at the back-edge source `s11` under the zero-instruction `bind x (.move y)`:
 `x` is re-pointed to `y`'s header register (value 1, register 11). `y` was moved. -/
 def rho11 : Rho EarlyTy witnessLowering.literal := fun p =>
-  if p = ⟨0⟩ then some ⟨tok, .value ⟨1⟩⟩
-  else if p = ⟨2⟩ then some ⟨bt, .value ⟨0⟩⟩
-  else if p = ⟨3⟩ then some ⟨tok, .value ⟨2⟩⟩
-  else if p = ⟨5⟩ then some ⟨bt, .value ⟨3⟩⟩
-  else if p = ⟨6⟩ then some ⟨bt, .value ⟨4⟩⟩
+  if p = ⟨0⟩ then some ⟨tok, .value ⟨11⟩⟩
+  else if p = ⟨2⟩ then some ⟨bt, .value ⟨10⟩⟩
+  else if p = ⟨3⟩ then some ⟨tok, .value ⟨19⟩⟩
+  else if p = ⟨5⟩ then some ⟨bt, .value ⟨13⟩⟩
+  else if p = ⟨6⟩ then some ⟨bt, .value ⟨14⟩⟩
   else none
 
-def RL : List Nat := [14, 12, 11, 10, 13]
+def RL : List Nat := [14, 19, 11, 10, 13]
 /-- The `RegView` state at the end of `B_store` (no instruction for the `bind`). -/
 def r11 : MemoryRegisters loopLanguage witnessProfile :=
-  mq 2 2 [(14, F), (12, K), (11, K), (10, T), (13, T)] RL RL
+  mq 2 2 [(14, F), (19, K), (11, K), (10, T), (13, T)] RL RL
 
 theorem rho11_linear (x : PlaceId) (t : EarlyTy) (v : SSAValue EarlyTy t)
     (h : rho11 x = some ⟨t, .value v⟩) (hl : loopLanguage.operands.isCopy t = false) :
-    (x = ⟨0⟩ ∧ v.id = 1) ∨ (x = ⟨3⟩ ∧ v.id = 2) := by
+    (x = ⟨0⟩ ∧ v.id = 11) ∨ (x = ⟨3⟩ ∧ v.id = 19) := by
   unfold rho11 at h
   split at h
   · rename_i hx; cases h; exact Or.inl ⟨hx, rfl⟩
@@ -446,7 +450,7 @@ variable (o : Origin)
 
 /-- **`R` holds at the back-edge source** under the zero-instruction move. -/
 theorem loop_R11 (ext : Bool) :
-    R (language := loopLanguage) (loopMem o) (loopRV o ext) 10 rho11 [] [] s11 r11 :=
+    R (language := loopLanguage) (loopMem o) (loopRV o ext) 0 rho11 [] [] s11 r11 :=
   R.of_checkpoint {
     frameEq := rfl, bytesEq := rfl, zeroValuesEq := rfl, materializedEq := rfl,
     addressIdsEq := rfl, nextAddressIdEq := rfl, ownershipEq := rfl, movedFieldsEq := rfl,
@@ -463,19 +467,19 @@ theorem loop_R11 (ext : Bool) :
       rcases hxInit with rfl | rfl | rfl | rfl | rfl
       · have hEq : bt = xTy := Option.some.inj hTy
         subst hEq
-        exact ⟨.value ⟨4⟩, rfl, rfl, by decide, by decide, rfl⟩
+        exact ⟨.value ⟨14⟩, rfl, rfl, by decide, by decide, rfl⟩
       · have hEq : tok = xTy := Option.some.inj hTy
         subst hEq
-        exact ⟨.value ⟨2⟩, rfl, rfl, by decide, by decide, rfl⟩
+        exact ⟨.value ⟨19⟩, rfl, rfl, by decide, by decide, rfl⟩
       · have hEq : tok = xTy := Option.some.inj hTy
         subst hEq
-        exact ⟨.value ⟨1⟩, rfl, rfl, by decide, by decide, rfl⟩
+        exact ⟨.value ⟨11⟩, rfl, rfl, by decide, by decide, rfl⟩
       · have hEq : bt = xTy := Option.some.inj hTy
         subst hEq
-        exact ⟨.value ⟨0⟩, rfl, rfl, by decide, by decide, rfl⟩
+        exact ⟨.value ⟨10⟩, rfl, rfl, by decide, by decide, rfl⟩
       · have hEq : bt = xTy := Option.some.inj hTy
         subst hEq
-        exact ⟨.value ⟨3⟩, rfl, rfl, by decide, by decide, rfl⟩
+        exact ⟨.value ⟨13⟩, rfl, rfl, by decide, by decide, rfl⟩
     pendingAgree := fun _ h => nomatch h
     pendingNodup := List.nodup_nil
     pendingDisjointRho := fun _ h => nomatch h
@@ -483,21 +487,21 @@ theorem loop_R11 (ext : Bool) :
       simp only [r11, mq, RL, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
         or_false, PlaceId.mk.injEq] at hwInit
       rcases hwInit with h | h | h | h | h
-      · have hw : w = 4 := by omega
+      · have hw : w = 14 := by omega
         subst hw
         have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 2 := by omega
+      · have hw : w = 19 := by omega
         subst hw
         have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
         exact Or.inr ⟨⟨3⟩, rfl, rfl, by decide, rfl⟩
-      · have hw : w = 1 := by omega
+      · have hw : w = 11 := by omega
         subst hw
         have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
         exact Or.inr ⟨⟨0⟩, rfl, rfl, by decide, rfl⟩
-      · have hw : w = 0 := by omega
+      · have hw : w = 10 := by omega
         subst hw
         have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-      · have hw : w = 3 := by omega
+      · have hw : w = 13 := by omega
         subst hw
         have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
     linearRhoUnique := fun x z tx tz vx vz _ _ _ _ hlx hlz _ _ hrx hrz hid => by
@@ -553,8 +557,8 @@ theorem virtual_params_fit {language : CoreLanguage} {lang : LoweringLanguage la
   rw [h]
   exact trivial
 
-def loopSlots : List (EdgeSlot EarlyTy V) := [.virt bt ⟨2⟩ ⟨6⟩ F, .virt tok ⟨1⟩ ⟨7⟩ K]
-def loopJs : List (JumpSlot EarlyTy V) := [⟨bt, ⟨2⟩, ⟨6⟩, ⟨0⟩, F⟩, ⟨tok, ⟨1⟩, ⟨7⟩, ⟨1⟩, K⟩]
+def loopSlots : List (EdgeSlot EarlyTy V) := [.virt bt ⟨2⟩ ⟨16⟩ F, .virt tok ⟨1⟩ ⟨17⟩ K]
+def loopJs : List (JumpSlot EarlyTy V) := [⟨bt, ⟨2⟩, ⟨16⟩, ⟨10⟩, F⟩, ⟨tok, ⟨1⟩, ⟨17⟩, ⟨11⟩, K⟩]
 
 section
 variable (o : Origin)
@@ -570,24 +574,20 @@ theorem loop_pfresh_fails :
           EdgeSlot.rhoAfter rho11 loopSlots z = some ⟨tz, .value r⟩ → r.id = j.p.id →
           z ∈ jumpXs (language := loopLanguage) loopJs) := by
   intro h
-  have hx := h ⟨tok, ⟨1⟩, ⟨7⟩, ⟨1⟩, K⟩ (by simp [loopJs]) ⟨0⟩ (by decide)
-    (by with_unfolding_all rfl) tok ⟨1⟩ (by with_unfolding_all rfl) rfl
+  have hx := h ⟨tok, ⟨1⟩, ⟨17⟩, ⟨11⟩, K⟩ (by simp [loopJs]) ⟨0⟩ (by decide)
+    (by with_unfolding_all rfl) tok ⟨11⟩ (by with_unfolding_all rfl) rfl
   exact absurd hx (by decide)
 
 def qS0 : MemoryRegisters loopLanguage witnessProfile :=
-  mq 4 0 [(14, F), (12, K), (11, K), (10, T), (13, T)] RL RL
+  mq 4 0 [(14, F), (19, K), (11, K), (10, T), (13, T)] RL RL
 def qC0 : MemoryRegisters loopLanguage witnessProfile :=
   mq 5 0 [(17, K), (16, F), (14, F), (11, K), (10, T), (13, T)] (17 :: 16 :: RL) [17, 16, 14, 11, 10, 13]
 
 theorem rv_not_mat (ext : Bool) (p : PlaceId) :
     (loopRV o ext).metaView.classAt witnessFn p ≠ some .materialized := by
   intro hp
-  unfold Memory.classAt loopRV at hp
-  simp only [AList.lookup] at hp
-  cases p with | mk n =>
-  match n with
-  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 => cases hp
-  | n + 19 => cases hp
+  obtain ⟨_, hm⟩ := (loopSSA o ext).regView_classAt_materialized rfl hp
+  nomatch hm
 
 /-- **Every `RegView` run of design (c) through the split is stuck at the register jump.**
 From `r11` (related to `s11` by `R`, `loop_R11`), entering the split block and taking the
@@ -599,7 +599,7 @@ theorem loop_split_stuck :
     ∀ qS qC e1 e2,
       (loopRV o false).metaView.Transfer (language := loopLanguage) ⟨⟨4⟩, []⟩ r11 qS e1 →
       (loopRV o false).metaView.Transfer (language := loopLanguage)
-        ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 12⟩]⟩ qS qC e2 →
+        ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 19⟩]⟩ qS qC e2 →
       ¬ ∃ n e, (loopRV o false).metaView.Transfer (language := loopLanguage)
         ⟨⟨1⟩, [⟨bt, rp 16⟩, ⟨tok, rm 17⟩]⟩ qC n e := by
   intro qS qC e1 e2 h1 h2
@@ -609,7 +609,7 @@ theorem loop_split_stuck :
   rw [hR1] at hRead1
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1)
   have hB1 : (loopRV o false).metaView.blockAt (language := loopLanguage) { r11 with block := ⟨4⟩ } =
-      some ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 12⟩]⟩, []⟩ := by
+      some ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 19⟩]⟩, []⟩ := by
     with_unfolding_all rfl
   rw [hB1] at hBlk1
   obtain rfl := Option.some.inj hBlk1
@@ -623,7 +623,7 @@ theorem loop_split_stuck :
   -- the capture jump
   obtain ⟨vals2, aR2, blk2, hRead2, hBlk2, _, hPO2⟩ := h2
   have hR2 : (loopRV o false).metaView.readOperands (language := loopLanguage)
-      [⟨bt, rp 14⟩, ⟨tok, rm 12⟩] qS0 =
+      [⟨bt, rp 14⟩, ⟨tok, rm 19⟩] qS0 =
       some ([F, K], mq 4 0 [(14, F), (11, K), (10, T), (13, T)] RL [14, 11, 10, 13]) := by
     with_unfolding_all rfl
   rw [hR2] at hRead2
@@ -702,12 +702,12 @@ end
 /-! ### The proposed extension: capture the displaced alias -/
 
 def rho12 : Rho EarlyTy witnessLowering.literal := fun p =>
-  if p = ⟨0⟩ then some ⟨tok, .value ⟨8⟩⟩
-  else if p = ⟨1⟩ then some ⟨tok, .value ⟨1⟩⟩
-  else if p = ⟨2⟩ then some ⟨bt, .value ⟨0⟩⟩
-  else if p = ⟨3⟩ then some ⟨tok, .value ⟨2⟩⟩
-  else if p = ⟨5⟩ then some ⟨bt, .value ⟨3⟩⟩
-  else if p = ⟨6⟩ then some ⟨bt, .value ⟨4⟩⟩
+  if p = ⟨0⟩ then some ⟨tok, .value ⟨18⟩⟩
+  else if p = ⟨1⟩ then some ⟨tok, .value ⟨11⟩⟩
+  else if p = ⟨2⟩ then some ⟨bt, .value ⟨10⟩⟩
+  else if p = ⟨3⟩ then some ⟨tok, .value ⟨19⟩⟩
+  else if p = ⟨5⟩ then some ⟨bt, .value ⟨13⟩⟩
+  else if p = ⟨6⟩ then some ⟨bt, .value ⟨14⟩⟩
   else none
 
 def XL : List Nat := 18 :: 17 :: 16 :: RL
@@ -718,14 +718,13 @@ def n1 : MemoryRegisters loopLanguage witnessProfile :=
   mq 1 0 [(11, K), (10, F), (18, K), (16, F), (14, F), (13, T)] XL [11, 18, 16, 14, 10, 13]
 def n2 : MemoryRegisters loopLanguage witnessProfile :=
   mq 3 0 [(11, K), (10, F), (18, K), (16, F), (14, F), (13, T)] XL [11, 18, 16, 14, 10, 13]
+/-- After `B_exit`'s one op: `r`'s register holds the result. -/
 def n3 : MemoryRegisters loopLanguage witnessProfile :=
-  mq 3 1 [(11, K), (10, F), (18, K), (16, F), (14, F), (13, T)] (15 :: XL) [11, 18, 16, 14, 10, 13]
-def n4 : MemoryRegisters loopLanguage witnessProfile :=
-  mq 3 2 [(15, Z), (10, F), (16, F), (14, F), (13, T)] (15 :: XL) [15, 16, 14, 10, 13]
+  mq 3 1 [(15, Z), (10, F), (16, F), (14, F), (13, T)] (15 :: XL) [15, 16, 14, 10, 13]
 
 theorem rho12_linear (x : PlaceId) (t : EarlyTy) (v : SSAValue EarlyTy t)
     (h : rho12 x = some ⟨t, .value v⟩) (hl : loopLanguage.operands.isCopy t = false) :
-    (x = ⟨0⟩ ∧ v.id = 8) ∨ (x = ⟨1⟩ ∧ v.id = 1) ∨ (x = ⟨3⟩ ∧ v.id = 2) := by
+    (x = ⟨0⟩ ∧ v.id = 18) ∨ (x = ⟨1⟩ ∧ v.id = 11) ∨ (x = ⟨3⟩ ∧ v.id = 19) := by
   unfold rho12 at h
   split at h
   · rename_i hx; cases h; exact Or.inl ⟨hx, rfl⟩
@@ -749,22 +748,24 @@ enter `S`, the capture jump also moving register 11 into `c_x` = 18, the registe
 `Memory` takes the source edge `s11 → s12`; `R` holds at both ends, with `x` re-pointed to
 `c_x` and `y` to its header register. -/
 theorem loop_ext_edge :
-    R (language := loopLanguage) (loopMem o) (loopRV o true) 10 rho11 [] [] s11 r11 ∧
+    R (language := loopLanguage) (loopMem o) (loopRV o true) 0 rho11 [] [] s11 r11 ∧
     (loopMem o).Step (language := loopLanguage) s11 s12 ∧
-    (loopRV o true).metaView.Step (language := loopLanguage) r11 qS0 ∧
-    (loopRV o true).metaView.Step (language := loopLanguage) qS0 qCx ∧
-    (loopRV o true).metaView.Step (language := loopLanguage) qCx n1 ∧
-    R (language := loopLanguage) (loopMem o) (loopRV o true) 10 rho12 [] [] s12 n1 := by
+    (loopRV o true).Step (language := loopLanguage) r11 qS0 ∧
+    (loopRV o true).Step (language := loopLanguage) qS0 qCx ∧
+    (loopRV o true).Step (language := loopLanguage) qCx n1 ∧
+    R (language := loopLanguage) (loopMem o) (loopRV o true) 0 rho12 [] [] s12 n1 := by
   refine ⟨loop_R11 o true, run_jump2 o, ?_, ?_, ?_, ?_⟩
-  · refine step_ctrl (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+  · refine SpikeRegView.step_ctrl (language := loopLanguage)
+      (blk := ⟨⟨2⟩, [], [], .jump ⟨⟨4⟩, []⟩, []⟩) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[], r11, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
+    refine ⟨[], r11, (⟨⟨4⟩, [], [], .jump ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 19⟩, ⟨tok, rm 11⟩]⟩, []⟩ : MemoryBlock witnessLowering), rfl, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
-  · refine step_ctrl (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+  · refine SpikeRegView.step_ctrl (language := loopLanguage)
+      (blk := ⟨⟨4⟩, [], [], .jump ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 19⟩, ⟨tok, rm 11⟩]⟩, []⟩) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[F, K, K], mq 4 0 [(14, F), (10, T), (13, T)] RL [14, 10, 13], _, by with_unfolding_all rfl,
-      by with_unfolding_all rfl, rfl, ?_⟩
+    refine ⟨[F, K, K], mq 4 0 [(14, F), (10, T), (13, T)] RL [14, 10, 13], (⟨⟨5⟩, [⟨bt, vp 16⟩, ⟨tok, vp 17⟩, ⟨tok, vp 18⟩], [], .jump ⟨⟨1⟩, [⟨bt, rp 16⟩, ⟨tok, rm 17⟩]⟩, []⟩ : MemoryBlock witnessLowering), by with_unfolding_all rfl,
+      by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     refine .cons (started := mq 5 0 [(14, F), (10, T), (13, T)] (16 :: RL) [14, 10, 13])
       (stored := mq 5 0 [(16, F), (14, F), (10, T), (13, T)] (16 :: RL) [16, 14, 10, 13]) ?_ (by vwrites) ?_
@@ -786,10 +787,12 @@ theorem loop_ext_edge :
     rw [show (mq 5 0 [(17, K), (16, F), (14, F), (10, T), (13, T)] (17 :: 16 :: RL)
       [17, 16, 14, 10, 13]).live.contains ⟨18⟩ = false by decide]
     exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
-  · refine step_ctrl (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+  · refine SpikeRegView.step_ctrl (language := loopLanguage)
+      (blk := ⟨⟨5⟩, [⟨bt, vp 16⟩, ⟨tok, vp 17⟩, ⟨tok, vp 18⟩], [], .jump ⟨⟨1⟩, [⟨bt, rp 16⟩, ⟨tok, rm 17⟩]⟩, []⟩) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[F, K], mq 5 0 [(18, K), (16, F), (14, F), (10, T), (13, T)] XL [18, 16, 14, 10, 13], _,
-      by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
+    refine ⟨[F, K], mq 5 0 [(18, K), (16, F), (14, F), (10, T), (13, T)] XL [18, 16, 14, 10, 13],
+      (⟨⟨1⟩, [⟨bt, vp 10⟩, ⟨tok, vp 11⟩], [], .branch (rp 10 (ty := bt)) ⟨⟨2⟩, []⟩ ⟨⟨3⟩, []⟩, []⟩ : MemoryBlock witnessLowering),
+      by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     refine .cons (started := mq 1 0 [(18, K), (16, F), (14, F), (10, T), (13, T)] XL [18, 16, 14, 10, 13])
       (stored := mq 1 0 [(10, F), (18, K), (16, F), (14, F), (13, T)] XL [18, 16, 14, 10, 13])
@@ -823,19 +826,19 @@ theorem loop_ext_edge :
         rcases hxInit with rfl | rfl | rfl | rfl | rfl
         · have hEq : tok = xTy := Option.some.inj hTy
           subst hEq
-          exact ⟨.value ⟨1⟩, rfl, rfl, by decide, by decide, rfl⟩
+          exact ⟨.value ⟨11⟩, rfl, rfl, by decide, by decide, rfl⟩
         · have hEq : bt = xTy := Option.some.inj hTy
           subst hEq
-          exact ⟨.value ⟨4⟩, rfl, rfl, by decide, by decide, rfl⟩
+          exact ⟨.value ⟨14⟩, rfl, rfl, by decide, by decide, rfl⟩
         · have hEq : tok = xTy := Option.some.inj hTy
           subst hEq
-          exact ⟨.value ⟨8⟩, rfl, rfl, by decide, by decide, rfl⟩
+          exact ⟨.value ⟨18⟩, rfl, rfl, by decide, by decide, rfl⟩
         · have hEq : bt = xTy := Option.some.inj hTy
           subst hEq
-          exact ⟨.value ⟨0⟩, rfl, rfl, by decide, by decide, rfl⟩
+          exact ⟨.value ⟨10⟩, rfl, rfl, by decide, by decide, rfl⟩
         · have hEq : bt = xTy := Option.some.inj hTy
           subst hEq
-          exact ⟨.value ⟨3⟩, rfl, rfl, by decide, by decide, rfl⟩
+          exact ⟨.value ⟨13⟩, rfl, rfl, by decide, by decide, rfl⟩
       pendingAgree := fun _ h => nomatch h
       pendingNodup := List.nodup_nil
       pendingDisjointRho := fun _ h => nomatch h
@@ -843,24 +846,24 @@ theorem loop_ext_edge :
         simp only [n1, mq, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
           or_false, PlaceId.mk.injEq] at hwInit
         rcases hwInit with h | h | h | h | h | h
-        · have hw : w = 1 := by omega
+        · have hw : w = 11 := by omega
           subst hw
           have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
           exact Or.inr ⟨⟨1⟩, rfl, rfl, by decide, rfl⟩
-        · have hw : w = 8 := by omega
+        · have hw : w = 18 := by omega
           subst hw
           have hEqTy : tok = wTy := Option.some.inj hwTy; subst hEqTy
           exact Or.inr ⟨⟨0⟩, rfl, rfl, by decide, rfl⟩
-        · have hw : w = 6 := by omega
+        · have hw : w = 16 := by omega
           subst hw
           have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-        · have hw : w = 4 := by omega
+        · have hw : w = 14 := by omega
           subst hw
           have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-        · have hw : w = 0 := by omega
+        · have hw : w = 10 := by omega
           subst hw
           have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
-        · have hw : w = 3 := by omega
+        · have hw : w = 13 := by omega
           subst hw
           have hEqTy : bt = wTy := Option.some.inj hwTy; subst hEqTy; cases hwLin
       linearRhoUnique := fun x z tx tz vx vz _ _ _ _ hlx hlz hix hiz hrx hrz hid => by
@@ -869,29 +872,38 @@ theorem loop_ext_edge :
           first | rfl | omega | exact absurd hix (by decide) | exact absurd hiz (by decide) }
 
 /-- **The extended lowering then finishes like the source.** From `n1`, `RegView` branches to
-`B_exit`, consumes `c_x` and `y`'s register, and reaches a `returned` observation. -/
+`B_exit`, consumes `c_x` and `y`'s register into `r`'s register (which its definition begins), and
+reaches a `returned` observation. -/
 theorem loop_ext_returns :
-    (loopRV o true).metaView.Step (language := loopLanguage) n1 n2 ∧
-    (loopRV o true).metaView.Step (language := loopLanguage) n2 n3 ∧
-    (loopRV o true).metaView.Step (language := loopLanguage) n3 n4 ∧
-    ∃ status, (loopRV o true).metaView.terminalObservation (language := loopLanguage) n4 =
+    (loopRV o true).Step (language := loopLanguage) n1 n2 ∧
+    (loopRV o true).Step (language := loopLanguage) n2 n3 ∧
+    ∃ status, (loopRV o true).terminalObservation (language := loopLanguage) n3 =
       some (.returned status ByteArray.empty) := by
-  refine ⟨?_, ?_, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-  · refine step_ctrl (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) rfl rfl ?_
+  refine ⟨?_, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
+  · refine SpikeRegView.step_ctrl (language := loopLanguage)
+      (blk := ⟨⟨1⟩, [⟨bt, vp 10⟩, ⟨tok, vp 11⟩], [], .branch (rp 10 (ty := bt)) ⟨⟨2⟩, []⟩ ⟨⟨3⟩, []⟩, []⟩) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨F, n1, false, by with_unfolding_all rfl, rfl, ?_⟩
-    refine ⟨[], n1, _, rfl, by with_unfolding_all rfl, rfl, ?_⟩
+    refine ⟨[], n1, (⟨⟨3⟩, [], [], .ret (some ⟨u8, rp 15⟩), []⟩ : MemoryBlock witnessLowering), rfl, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     exact .nil _
-  · refine step_inst (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
-    exact ⟨_, ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩, rfl⟩
-  · refine step_inst (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
-    refine ⟨[K, K], mq 3 1 [(10, F), (16, F), (14, F), (13, T)] (15 :: XL) [16, 14, 10, 13], [], Z, [],
-      Memory.operationStore (mq 3 1 [(10, F), (16, F), (14, F), (13, T)] (15 :: XL) [16, 14, 10, 13]) false,
-      mq 3 1 [(15, Z), (10, F), (16, F), (14, F), (13, T)] (15 :: XL) [15, 16, 14, 10, 13],
+  · refine SpikeRegView.step_op (language := loopLanguage)
+      (op := .located o (.op (ty := u8) (vp 15) (opcode := .named ⟨"consume"⟩) ()
+        (.cons (rm 18 (ty := tok)) (.cons (rm 11 (ty := tok)) .nil)) [] [])) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
+    refine ⟨[K, K], mq 3 0 [(10, F), (16, F), (14, F), (13, T)] XL [16, 14, 10, 13], [], Z, [],
+      Memory.operationStore (mq 3 0 [(10, F), (16, F), (14, F), (13, T)] XL [16, 14, 10, 13]) false,
+      mq 3 0 [(15, Z), (10, F), (16, F), (14, F), (13, T)] (15 :: XL) [15, 16, 14, 10, 13],
       by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inr ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)), rfl, ?_, rfl⟩
-    vwrites
+    simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
+    refine .cons (started := mq 3 0 [(10, F), (16, F), (14, F), (13, T)] (15 :: XL) [16, 14, 10, 13])
+      ?_ (by vwrites) (.nil _)
+    show (if (mq 3 0 [(10, F), (16, F), (14, F), (13, T)] XL [16, 14, 10, 13]).live.contains ⟨15⟩
+      then _ else _)
+    rw [show (mq 3 0 [(10, F), (16, F), (14, F), (13, T)] XL [16, 14, 10, 13]).live.contains ⟨15⟩
+      = false by decide]
+    exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
 end
 
 section
@@ -904,7 +916,7 @@ theorem loop_capture_split_obstruction :
     (loopMem o).Initial (language := loopLanguage) (mq 0 0 [] [] []) ∧
     (∃ status, (loopMem o).terminalObservation (language := loopLanguage) s15 =
       some (.returned status ByteArray.empty)) ∧
-    R (language := loopLanguage) (loopMem o) (loopRV o false) 10 rho11 [] [] s11 r11 ∧
+    R (language := loopLanguage) (loopMem o) (loopRV o false) 0 rho11 [] [] s11 r11 ∧
     (loopMem o).Step (language := loopLanguage) s11 s12 ∧
     ¬ (∀ j ∈ loopJs, ∀ z ∈ s12.initialized,
         (loopMem o).classAt (language := loopLanguage) s11.frame z = some .virtual →
@@ -914,10 +926,10 @@ theorem loop_capture_split_obstruction :
     (∀ qS qC e1 e2,
       (loopRV o false).metaView.Transfer (language := loopLanguage) ⟨⟨4⟩, []⟩ r11 qS e1 →
       (loopRV o false).metaView.Transfer (language := loopLanguage)
-        ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 12⟩]⟩ qS qC e2 →
+        ⟨⟨5⟩, [⟨bt, rp 14⟩, ⟨tok, rm 19⟩]⟩ qS qC e2 →
       ¬ ∃ n e, (loopRV o false).metaView.Transfer (language := loopLanguage)
         ⟨⟨1⟩, [⟨bt, rp 16⟩, ⟨tok, rm 17⟩]⟩ qC n e) ∧
-    R (language := loopLanguage) (loopMem o) (loopRV o true) 10 rho12 [] [] s12 n1 :=
+    R (language := loopLanguage) (loopMem o) (loopRV o true) 0 rho12 [] [] s12 n1 :=
   ⟨(run_b0 o).1, run_returns o, loop_R11 o false, run_jump2 o, loop_pfresh_fails o,
     loop_split_stuck o, (loop_ext_edge o).2.2.2.2.2⟩
 end

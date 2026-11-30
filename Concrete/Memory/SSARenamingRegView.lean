@@ -483,6 +483,21 @@ theorem SpikeSSA.regView_classAt_virtual (h : AList.lookup ssa.functions fn = so
     simp only [Prod.mk.injEq] at hEq
     exact ⟨r.2, by rw [← hEq.1]; exact hr⟩
 
+/-- A materialized root of the register view is a declared local of the lowered program. -/
+theorem SpikeSSA.regView_classAt_materialized (h : AList.lookup ssa.functions fn = some (locals, g))
+    {p : PlaceId} (hc : ssa.regView.metaView.classAt fn p = some .materialized) :
+    ∃ ty, (p, ty) ∈ locals := by
+  rw [SpikeSSA.regView_classAt h] at hc
+  cases hl : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals) p with
+  | some c =>
+    obtain ⟨l, hlm, hEq⟩ := List.mem_map.mp (ConcreteSpec.Core.AList.lookup_mem hl)
+    simp only [Prod.mk.injEq] at hEq
+    exact ⟨l.2, by rw [← hEq.1]; exact hlm⟩
+  | none =>
+    rw [lookup_append_of_none hl] at hc
+    obtain ⟨r, -, hEq⟩ := List.mem_map.mp (ConcreteSpec.Core.AList.lookup_mem hc)
+    simp only [Prod.mk.injEq] at hEq; cases hEq.2
+
 /-- **`regVirtTyped`**: every virtual root of the register view is typed. -/
 theorem SpikeSSA.regView_virtTyped (fn : FnId) (p : PlaceId)
     (hc : ssa.regView.metaView.classAt fn p = some .virtual) :
