@@ -869,7 +869,7 @@ private theorem residentHandles_of_writeValue {memory : Interfaces.Memory lang p
                     (fun id _ blk hblk hl => hbsLive id blk hblk hl),
                   h.provsNodup⟩
 
-private theorem residentHandles_of_readValue {memory : Interfaces.Memory lang profile}
+theorem residentHandles_of_readValue {memory : Interfaces.Memory lang profile}
     {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
     {read : MemoryRead _ lang.literal ty} {v : language.operands.Val}
     (h : ResidentHandles memory q)
@@ -894,7 +894,7 @@ private theorem residentHandles_of_readValue {memory : Interfaces.Memory lang pr
       split at hr <;> obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hr) <;> rfl
   exact residentHandles_of_same_layout h hrf.frame hlive hrf.materialized hbytes hrf.callers
 
-private theorem residentHandles_of_readOperands {memory : Interfaces.Memory lang profile}
+theorem residentHandles_of_readOperands {memory : Interfaces.Memory lang profile}
     {ops : List (Sigma (MemoryRead _ lang.literal))} {q next : MemoryRegisters language profile} {vs}
     (h : ResidentHandles memory q) (hr : memory.readOperands ops q = some (vs, next)) :
     ResidentHandles memory next := by
@@ -907,7 +907,7 @@ private theorem residentHandles_of_readOperands {memory : Interfaces.Memory lang
     cases eq
     exact ih (residentHandles_of_readValue h h1) h3
 
-private theorem residentHandles_of_readArgs {memory : Interfaces.Memory lang profile}
+theorem residentHandles_of_readArgs {memory : Interfaces.Memory lang profile}
     {types : List language.operands.Ty} {args : Args (MemoryRead _ lang.literal) types}
     {q next : MemoryRegisters language profile} {vs}
     (h : ResidentHandles memory q) (hr : memory.readArgs args q = some (vs, next)) :
@@ -920,7 +920,7 @@ private theorem residentHandles_of_readArgs {memory : Interfaces.Memory lang pro
     cases eq
     exact ih (residentHandles_of_readValue h h1) h3
 
-private theorem residentHandles_of_prepareAddresses {memory : Interfaces.Memory lang profile}
+theorem residentHandles_of_prepareAddresses {memory : Interfaces.Memory lang profile}
     {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
     {q : MemoryRegisters language profile} (h : ResidentHandles memory q) :
     ResidentHandles memory (Interfaces.Memory.prepareAddresses q addrs) := by

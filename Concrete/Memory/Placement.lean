@@ -290,11 +290,6 @@ private theorem at_congr {target c ls m n pls} (eq : occupied m = occupied n) :
       exact congrArg (_ :: ·) eq
     · contradiction
 
-private theorem fit_congr {target c ls m n} (eq : occupied m = occupied n)
-    (fits : ReservationsFit target c ls m) : ReservationsFit target c ls n :=
-  have ⟨pls, pa⟩ := reservationsFit_iff_at.mp fits
-  reservationsFit_iff_at.mpr ⟨pls, at_congr eq pa⟩
-
 private theorem Projection.storeRuns {memory : Memory lang profile} {fn rs ss c d m n}
     {ty} {p : Place language.operands.Ty ty} {a b : Hybrid.Range}
     (w : Projection memory fn rs ss p a b) (h : Rel memory fn c d rs ss m n)
