@@ -4793,6 +4793,13 @@ Concrete.Memory.SSARenamingSpike.Memory.step_ctrl	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.step_ctrl_exhausted	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.step_inst	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.NoVirtualAddressIds.initial	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.begins16	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.begins32	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.mem_step_at	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.memory_step_nondeterministic	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.regview_step_nondeterministic	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.rv_step_at	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.NondetWitness.startedAt_ne	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.OperandsReady.toMixed	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.OperandsRename.brecOn	propext
 Concrete.Memory.SSARenamingSpike.OperandsRename.toArgs	propext

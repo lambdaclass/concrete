@@ -60,6 +60,7 @@ import Concrete.Memory.SSARenamingCallStep
 import Concrete.Memory.SSARenamingReturn
 import Concrete.Memory.SSARenamingObservation
 import Concrete.Memory.SSARenamingHosted
+import Concrete.Memory.SSARenamingNondetWitness
 import Concrete.Memory.SSARenamingStateWFStep
 import Concrete.Memory.SSARenamingCarriedLiteral
 import Concrete.Memory.SSARenamingEdgeWitness
