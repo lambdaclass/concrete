@@ -106,6 +106,31 @@ theorem InstructionStepChoice.bindAssign_ctx {memory : Memory lang profile} {c :
   · exact InstructionStepChoice.bind_ctx h
   · exact InstructionStepChoice.assign_ctx h
 
+/-- **The context of a normal `beginLifetime` step** (either semantics): the frame and block stay,
+the instruction advances, and the saved frames are untouched. -/
+theorem InstructionStepChoice.begin_ctx {memory : Memory lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} {sd : Bool} {x : PlaceId}
+    (h : memory.InstructionStepChoice c s n false sd (.beginLifetime x) false) :
+    n.frame = s.frame ∧ n.block = s.block ∧ n.instruction = s.instruction + 1 ∧ n.callers = s.callers := by
+  obtain ⟨-, pl, started, -, hB, rfl⟩ := h
+  obtain ⟨⟨hF, hBk, hI, -, -⟩, -⟩ := begins_grows hB.begins
+  have hC := Begins.callers hB.begins
+  exact ⟨hF, hBk, congrArg (· + 1) hI, hC⟩
+
+/-- **The context of a normal `endLifetime` step** (either semantics). -/
+theorem InstructionStepChoice.end_ctx {memory : Memory lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} {sd : Bool} {x : PlaceId}
+    (h : memory.InstructionStepChoice c s n false sd (.endLifetime x) false) :
+    n.frame = s.frame ∧ n.block = s.block ∧ n.instruction = s.instruction + 1 ∧ n.callers = s.callers := by
+  obtain ⟨-, -, ended, hE, rfl⟩ := h
+  obtain ⟨hF, hBk, hI, hC, -⟩ := hE.frame
+  exact ⟨hF, hBk, congrArg (· + 1) hI, hC⟩
+
+/-- An `endLifetime` step never exhausts (either semantics). -/
+theorem InstructionStepChoice.end_not_exhausting {memory : Memory lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} {sd : Bool} {x : PlaceId}
+    (h : memory.InstructionStepChoice c s n false sd (.endLifetime x) true) : False := h
+
 /-! ## The program relation at one instruction -/
 
 /-- **The point relation at an instruction, packaged for the backward steps.** At an instruction

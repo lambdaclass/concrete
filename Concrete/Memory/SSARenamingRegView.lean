@@ -327,6 +327,23 @@ theorem SpikeSSA.regView_blockAt_body (s : MemoryRegisters language profile) {bl
     obtain ⟨b, -, rfl⟩ := Option.map_eq_some_iff.mp hb
     rfl
 
+/-- A body at the running block means a metadata block there: the two are built from the same
+lowered block. -/
+theorem SpikeSSA.regView_blockAt_of_bodyAt {s : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} (hb : ssa.regView.bodyAt s.frame s.block = some body) :
+    ∃ blk, ssa.regView.metaView.blockAt s = some blk := by
+  cases h : AList.lookup ssa.functions s.frame with
+  | none =>
+    unfold SpikeRegView.bodyAt at hb
+    rw [show ssa.regView.bodies = List.map (fun e => (e.1, loweredBodies (entryBase e.2) e.2.2)) ssa.functions
+      from rfl, lookup_map_entry, h] at hb
+    cases hb
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [SpikeSSA.regView_bodyAt h] at hb
+    obtain ⟨b, hf, -⟩ := Option.map_eq_some_iff.mp hb
+    exact ⟨_, by rw [SpikeSSA.regView_blockAt h s rfl, hf]; rfl⟩
+
 theorem SpikeSSA.regView_rootType (h : AList.lookup ssa.functions fn = some (locals, g)) (p : PlaceId) :
     ssa.regView.metaView.rootType fn p = AList.lookup (locals ++ registerDecls (graphBase locals g) g) p := by
   simp [SpikeSSA.regView, Memory.rootType, lookup_map_entry, h]
