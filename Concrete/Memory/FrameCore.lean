@@ -36,26 +36,6 @@ theorem alist_erase_sublist {α β : Type} [DecidableEq α] (xs : AList α β) (
     · exact ih.cons x
     · exact ih.cons_cons x
 
-theorem erase_mem_iff_nodup {α : Type} [BEq α] [LawfulBEq α] {xs : List α}
-    (hnd : xs.Nodup) (x y : α) : y ∈ xs.erase x ↔ y ∈ xs ∧ y ≠ x := by
-  induction xs with
-  | nil => simp
-  | cons a rest ih =>
-    obtain ⟨hnot, hrest⟩ := List.nodup_cons.mp hnd
-    simp only [List.erase_cons]
-    cases hbeq : (a == x) with
-    | true =>
-      have rfl_ax : a = x := eq_of_beq hbeq
-      subst rfl_ax
-      simp only [↓reduceIte, List.mem_cons]
-      exact ⟨fun hy => ⟨.inr hy, fun h => hnot (h ▸ hy)⟩,
-        fun ⟨h1, h2⟩ => h1.elim (fun h => (h2 h).elim) id⟩
-    | false =>
-      have hne : a ≠ x := ne_of_beq_false hbeq
-      simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih hrest]
-      exact ⟨fun h => h.elim (fun h => ⟨.inl h, h ▸ hne⟩) (fun ⟨hm, hn⟩ => ⟨.inr hm, hn⟩),
-        fun ⟨h1, h2⟩ => h1.elim .inl (fun hm => .inr ⟨hm, h2⟩)⟩
-
 /-- Membership in an erased association list. -/
 theorem alist_erase_mem_iff {α β : Type} [DecidableEq α] (xs : AList α β) (k : α)
     (e : α × β) : e ∈ AList.erase xs k ↔ e ∈ xs ∧ e.1 ≠ k := by
@@ -279,7 +259,7 @@ theorem FrameCore.erase {Value : Type} {f f' : MemoryFrame Value} {place : Place
   rw [hM] at hm
   rw [hL]
   obtain ⟨hm0, hne⟩ := (Concrete.Memory.alist_erase_mem_iff f.materialized place (p, r)).mp hm
-  exact (Concrete.Memory.erase_mem_iff_nodup h.liveNodup place p).mpr ⟨h.matSubLive p r hm0, hne⟩
+  exact (List.Nodup.mem_erase_iff h.liveNodup).mpr ⟨hne, h.matSubLive p r hm0⟩
 
 theorem StateCore.ends {memory : Memory lang profile} {s s' : MemoryRegisters language profile}
     {place : PlaceId} (h : StateCore s) (he : memory.Ends s place s') : StateCore s' := by

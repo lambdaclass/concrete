@@ -37,7 +37,7 @@ So the register view's `EndLocals` is not `Memory`'s replayed. This file proves:
 - **return progress** (`return_progress`): from `ProgRel` under `s :: stk` at a returning block end,
   the register view returns in one step and `ProgRel` holds under `stk` at the caller's resume
   point, with `CallerRel.point` giving the point relation. `return_site_run` is the shared part
-  (operand read and ends, up to the caller state `retState`).
+  (operand read and ends, up to the caller state `ReturnAt.resume`).
 - **return exhaustion** (`return_exhaustion_progress`): when `Memory`'s destination write exhausts,
   the register view's return exhausts too, and the two land in `ExhaustedRel` (equal effects).
 
@@ -641,9 +641,6 @@ structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (b
     (rv.metaView.classAt q'.frame p = some .virtual ∧ base ≤ p.id ∧
       ∃ ty, rv.metaView.rootType q'.frame p = some ty ∧ (p ∉ q'.initialized ∨ language.operands.isCopy ty = true))
 
-theorem nodup_mem_erase_iff {l : List PlaceId} (h : l.Nodup) {a b : PlaceId} :
-    a ∈ l.erase b ↔ a ≠ b ∧ a ∈ l := List.Nodup.mem_erase_iff h
-
 /-- **A materialized root can end on both sides alike**: its type, class, mutability, identity,
 ownership slot, initialization, moved fields and backing bytes agree. -/
 theorem EndRel.canEnd_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
@@ -716,10 +713,10 @@ theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang prof
       show q'.movedFields.filter _ = q.movedFields.filter _; rw [hE.movedFieldsEq]
     matLiveAgree := fun p hp => by
       show p ∈ q'.live.erase r ↔ p ∈ q.live.erase r
-      rw [nodup_mem_erase_iff hWF'.current.liveNodup, nodup_mem_erase_iff hWF.current.liveNodup, hE.matLiveAgree p hp]
+      rw [List.Nodup.mem_erase_iff hWF'.current.liveNodup, List.Nodup.mem_erase_iff hWF.current.liveNodup, hE.matLiveAgree p hp]
     matInitAgree := fun p hp => by
       show p ∈ q'.initialized.erase r ↔ p ∈ q.initialized.erase r
-      rw [nodup_mem_erase_iff hWF'.current.initNodup, nodup_mem_erase_iff hWF.current.initNodup, hE.matInitAgree p hp]
+      rw [List.Nodup.mem_erase_iff hWF'.current.initNodup, List.Nodup.mem_erase_iff hWF.current.initNodup, hE.matInitAgree p hp]
     regLive := fun p hp => by
       rcases hE.regLive p (List.mem_of_mem_erase hp) with h1 | ⟨h1, h2, ty, h3, h4⟩
       · exact .inl h1
@@ -1083,19 +1080,10 @@ theorem ret_read_progress {mem : Memory lang profile} {rv : SpikeRegView lang pr
     refine ⟨some ⟨ty, BIR.registerRead base sOp⟩, rho1, aR', hEndB, rfl, ?_, hRelA⟩
     simp [Memory.readOperands, hRV]
 
-/-- The caller's registers after a return's ends, before the destination write: the saved frame
-`c`, the rest of the stack, and the shared fields of the ended state `e` (as `Memory.Return` builds
-them). -/
-def retState (c : MemoryContinuation language.operands.Ty language.operands.Val)
-    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
-    (e : MemoryRegisters language profile) : MemoryRegisters language profile :=
-  { toMemoryFrame := c.caller, bytes := e.bytes, callers := rest, effects := e.effects,
-    ownership := e.ownership, nextAddressId := e.nextAddressId }
-
 /-- **The return site, up to the destination write.** At the end of a block that returns, related
 by `ProgRel` under `s :: stk`, given `Memory`'s return operand read and ends, the register view
 reads its renamed operand to the same values and ends its locals; the two caller states after the
-ends (`retState`) are related by `StateRel` under the saved `s.rho1`, and both are `StateWF`. Shared
+ends (`ReturnAt.resume`) are related by `StateRel` under the saved `s.rho1`, and both are `StateWF`. Shared
 by `return_progress` and `return_exhaustion_progress`. -/
 theorem return_site_run {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     (P : ProgramRenaming mem rv) {rho : Rho language.operands.Ty lang.literal}
@@ -1122,8 +1110,8 @@ theorem return_site_run {mem : Memory lang profile} {rv : SpikeRegView lang prof
       q'.callers = c' :: rest' ∧ rv.metaView.readOperands opR.toList q' = some (values, aR') ∧
       rv.metaView.EndLocals aR'.live aR' e' ∧
       CallerRel mem rv P s c c' ∧ CallersRel mem rv P stk rest rest' ∧
-      StateRel mem rv (P.baseOf c.caller.frame) s.rho1 [] (retState c rest e) (retState c' rest' e') ∧
-      mem.StateWF (retState c rest e) ∧ rv.metaView.StateWF (retState c' rest' e') := by
+      StateRel mem rv (P.baseOf c.caller.frame) s.rho1 [] (Memory.ReturnAt.resume c rest e) (Memory.ReturnAt.resume c' rest' e') ∧
+      mem.StateWF (Memory.ReturnAt.resume c rest e) ∧ rv.metaView.StateWF (Memory.ReturnAt.resume c' rest' e') := by
   obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
   have hRel := R.to_checkpoint hR
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
@@ -1150,16 +1138,16 @@ theorem return_site_run {mem : Memory lang profile} {rv : SpikeRegView lang prof
   have hEf := EndLocals.keeps hEL
   have hEf' := EndLocals.keeps hEL'
   -- the saved frames are well formed under the counter after the ends
-  have hWFC : mem.StateWF (retState c rest e) := by
+  have hWFC : mem.StateWF (Memory.ReturnAt.resume c rest e) := by
     have hN : q.nextAddressId ≤ e.nextAddressId := by omega
     exact ⟨(hWF.callers c (hCq ▸ List.mem_cons_self)).mono hN,
       fun c0 hc0 => (hWF.callers c0 (hCq ▸ List.mem_cons_of_mem _ hc0)).mono hN, hWFE.ownBounded⟩
-  have hWFC' : rv.metaView.StateWF (retState c' rest' e') := by
+  have hWFC' : rv.metaView.StateWF (Memory.ReturnAt.resume c' rest' e') := by
     have hN : q'.nextAddressId ≤ e'.nextAddressId := by
       have := (hWF'.readOperands hVF' hRead').2; omega
     exact ⟨(hWF'.callers c' (hCq' ▸ List.mem_cons_self)).mono hN,
       fun c0 hc0 => (hWF'.callers c0 (hCq' ▸ List.mem_cons_of_mem _ hc0)).mono hN, hWFE'.ownBounded⟩
-  have hRelC : StateRel mem rv (P.baseOf c.caller.frame) s.rho1 [] (retState c rest e) (retState c' rest' e') :=
+  have hRelC : StateRel mem rv (P.baseOf c.caller.frame) s.rho1 [] (Memory.ReturnAt.resume c rest e) (Memory.ReturnAt.resume c' rest' e') :=
     { toShared := ⟨hBy, hNa, hOw, by
         show e'.effects = e.effects
         rw [hEf'.1, hEf.1, hRelA.effectsEq], rfl⟩
@@ -1235,23 +1223,23 @@ theorem return_progress_at {mem : Memory lang profile} {rv : SpikeRegView lang p
     hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
   -- the destination write
   obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
-  have hPOw : mem.WriteParams s.mDst.toList values (retState c rest e) n false := by
+  have hPOw : mem.WriteParams s.mDst.toList values (Memory.ReturnAt.resume c rest e) n false := by
     rw [← hC.destM]; exact paramOutcome_false hPO
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
-  have hCompatC : FrameCompat mem rv (retState c rest e).frame (P.baseOf c.caller.frame) :=
+  have hCompatC : FrameCompat mem rv (Memory.ReturnAt.resume c rest e).frame (P.baseOf c.caller.frame) :=
     P.compat c.caller.frame (by rw [hgc]; rfl)
   obtain ⟨n', hW', hRelN⟩ := dest_write_progress hCompatC hRelC hWFC hWFC' hOD (hDest c rest hCq) hPOw
   -- the register view's return step
   have hTysD : opR.toList.map Sigma.fst = c'.destination.toList.map Sigma.fst := by
     rw [hTysR, hTys, hC.destM, hC.destR, hOD.tys]
-  have hW'' : rv.metaView.WriteParams c'.destination.toList values (retState c' rest' e') n' false := by
+  have hW'' : rv.metaView.WriteParams c'.destination.toList values (Memory.ReturnAt.resume c' rest' e') n' false := by
     rw [hC.destR]; exact hW'
   have hCtxW := (writeParams_grows hPOw rfl).1
   have hCtxW' := (writeParams_grows hW'' rfl).1
   have hNX' : n'.resourceExhausted = false := hCtxW'.2.2.2.1
   -- matching allocation requests: the register view's write consumes the same placements
   obtain ⟨pls, hWW⟩ := Memory.writeParams_iff.mp hW''
-  have hPOW' : mem.WriteParamsWith s.mDst.toList values ch.placements (retState c rest e) n := by
+  have hPOW' : mem.WriteParamsWith s.mDst.toList values ch.placements (Memory.ReturnAt.resume c rest e) n := by
     rw [← hC.destM]; exact hPOW
   have hPl : ch.placements = pls :=
     Memory.WriteParamsWith.placements_eq hPOW' hWW hRelC.materializedEq.symm hRelN.materializedEq.symm
@@ -1343,8 +1331,8 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {rv : SpikeRegVie
   obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   let base := P.baseOf c.caller.frame
-  let cs := retState c rest e
-  let cs' := retState c' rest' e'
+  let cs := Memory.ReturnAt.resume c rest e
+  let cs' := Memory.ReturnAt.resume c' rest' e'
   have hCompatC : FrameCompat mem rv cs.frame base := P.compat c.caller.frame (by rw [hgc]; rfl)
   -- `Memory`'s destination outcome: a valid write with no joint placement
   have hPO' : mem.ParamOutcome s.mDst.toList values cs pX true := by rw [← hC.destM]; exact hPO

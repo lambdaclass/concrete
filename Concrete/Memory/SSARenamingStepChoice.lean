@@ -102,13 +102,7 @@ def CallWith (memory : Memory lang profile) (callee : FnId)
     memory.readOperands args state = some (values, afterRead) ∧
     memory.graphAt callee = some graph ∧ graph.blocks.find? (·.id == graph.entry) = some entry ∧
     args.map Sigma.fst = entry.params.map Sigma.fst ∧
-    memory.ParamOutcomeWith entry.params values pls
-      { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
-        bytes := afterRead.bytes
-        ownership := afterRead.ownership
-        nextAddressId := afterRead.nextAddressId
-        effects := afterRead.effects
-        callers := ⟨afterRead.advance.toMemoryFrame, dst⟩ :: afterRead.callers } next exhausting
+    memory.ParamOutcomeWith entry.params values pls (calleeStart callee graph.entry afterRead dst) next exhausting
 
 def ReturnWith (memory : Memory lang profile) (operand : Option (Sigma (MemoryRead _ lang.literal)))
     (pls : List Placement) (state next : MemoryRegisters language profile) (exhausting : Bool) : Prop :=

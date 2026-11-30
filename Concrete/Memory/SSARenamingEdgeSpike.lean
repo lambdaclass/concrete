@@ -4255,6 +4255,7 @@ theorem writeValue_facts {memory : Memory lang profile} {s n : MemoryRegisters l
     n.live = s.live ∧ (∀ y, y ∈ n.initialized ↔ y = pl.root ∨ y ∈ s.initialized) ∧
     (∀ y, y ≠ pl.root → AList.lookup n.virtualValues y = AList.lookup s.virtualValues y) ∧
     (st = .virtual → pl.path = [] → AList.lookup n.virtualValues pl.root = some val) := by
+  refine ⟨(Memory.writeValue_layout h).1, ?_⟩
   unfold Memory.writeValue at h
   dsimp only at h
   by_cases hG : (!s.live.contains pl.root || !memory.mayInitialize s ⟨pl, st⟩ ceiling) = true
@@ -4267,7 +4268,6 @@ theorem writeValue_facts {memory : Memory lang profile} {s n : MemoryRegisters l
     rw [hA] at h
     simp only [bind, Option.bind] at h
     generalize hMdef : Memory.markWritten s ⟨pl, st⟩ owners = M at h
-    have hML : M.live = s.live := by rw [← hMdef]; rfl
     have hMV : M.virtualValues = s.virtualValues := by rw [← hMdef]; rfl
     have hMI : ∀ y, y ∈ M.initialized ↔ y = pl.root ∨ y ∈ s.initialized := by
       intro y; rw [← hMdef]
@@ -4286,7 +4286,7 @@ theorem writeValue_facts {memory : Memory lang profile} {s n : MemoryRegisters l
         simp only [pure, Option.some.injEq] at h
         subst h
         obtain ⟨stored, rfl, hSt⟩ := replaceLocal_eq hR
-        refine ⟨hML, hMI, fun y hy => ?_, fun _ hp => ?_⟩
+        refine ⟨hMI, fun y hy => ?_, fun _ hp => ?_⟩
         · show AList.lookup ((pl.root, stored) :: AList.erase M.virtualValues pl.root) y = _
           rw [alist_lookup_cons_ne (Ne.symm hy), alist_lookup_erase_ne (Ne.symm hy), hMV]
         · show AList.lookup ((pl.root, stored) :: AList.erase M.virtualValues pl.root) pl.root = _
@@ -4300,7 +4300,7 @@ theorem writeValue_facts {memory : Memory lang profile} {s n : MemoryRegisters l
           rw [hR] at h
           simp only [pure, Option.some.injEq] at h
           subst h
-          exact ⟨hML, hMI, fun y _ => by rw [← hMV], fun h => nomatch h⟩
+          exact ⟨hMI, fun y _ => by rw [← hMV], fun h => nomatch h⟩
       · cases hRg : memory.rangeAt M pl with
         | none => rw [hRg] at h; cases h
         | some range =>
@@ -4317,7 +4317,7 @@ theorem writeValue_facts {memory : Memory lang profile} {s n : MemoryRegisters l
               rw [hSt] at h
               simp only [pure, Option.some.injEq] at h
               subst h
-              exact ⟨hML, hMI, fun y _ => by rw [← hMV], fun h => nomatch h⟩
+              exact ⟨hMI, fun y _ => by rw [← hMV], fun h => nomatch h⟩
 
 /-- What a `Memory` begin does to liveness, initialization and the virtual values. -/
 theorem begins_facts {memory : Memory lang profile} {s n : MemoryRegisters language profile}

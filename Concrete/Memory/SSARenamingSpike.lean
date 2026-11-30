@@ -1757,29 +1757,13 @@ theorem readOperands_append {memory : Memory lang profile}
         rw [ih ht]
         rfl
 
+/-- The frame part of `Memory.readOperands_frame`. -/
 theorem readOperands_frame {memory : Memory lang profile}
     {xs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
     {s0 s1 : MemoryRegisters language profile} {vs : List language.operands.Val}
     (h : memory.readOperands xs s0 = some (vs, s1)) :
-    s1.frame = s0.frame := by
-  induction xs generalizing s0 vs with
-  | nil =>
-    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at h
-    exact congrArg (fun s => s.frame) h.2.symm
-  | cons a rest ih =>
-    simp only [Memory.readOperands, bind, Option.bind] at h
-    cases hr : memory.readValue s0 a.2 with
-    | none => simp [hr] at h
-    | some p =>
-      obtain ⟨_, s'⟩ := p
-      simp only [hr] at h
-      cases ht : memory.readOperands rest s' with
-      | none => simp [ht] at h
-      | some p2 =>
-        obtain ⟨vt, sEnd⟩ := p2
-        simp only [ht, pure, Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨_, rfl⟩ := h
-        exact (ih ht).trans (readValue_frame_effects_inst hr).1
+    s1.frame = s0.frame :=
+  (Memory.readOperands_frame h).frame
 
 /-- Operand reads keep the effects. -/
 theorem readOperands_effects {memory : Memory lang profile}
