@@ -481,7 +481,7 @@ callee's `EntryRenames`) into its fresh frame, and the two callee states are rel
 `ActiveRel` under the callee entry's `rho`: `StateRel` from the entry writes, and the point
 relation at the entry block's first instruction. -/
 theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {a a' n : MemoryRegisters language profile} (hRel : StateRel mem ssa.regView base rho [] a a')
     (hWF : mem.StateWF a) (hWF' : ssa.regView.metaView.StateWF a')
     {callee : FnId} {g : MemoryGraph lang} {entry : MemoryBlock lang}
@@ -497,7 +497,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
       ActiveRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] n n' := by
   obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, hMap,
     hRho⟩ := P.entries callee g hg
-  replace hCls := entrySlots_typed P.formed hg' hfR hpR hCls
+  replace hCls := entrySlots_typed hForm hg' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
   have hCompat : FrameCompat mem ssa callee (ssa.baseOf callee) := P.compat callee (by rw [hg]; rfl)
@@ -508,7 +508,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
   have hW' : mem.WriteParams (slots.map EntrySlot.memParam) values
       (SSARenamingSpike.calleeStart callee g.entry a dst) n false := by
     rw [← hpM]; exact paramOutcome_false hW
-  obtain ⟨n', hWR, hRelN⟩ := entry_params_progress P.formed P.header slots hCompat hRel0 (hWF.calleeStart _ _ _)
+  obtain ⟨n', hWR, hRelN⟩ := entry_params_progress hForm P.header slots hCompat hRel0 (hWF.calleeStart _ _ _)
     (hWF'.calleeStart _ _ _) hOK hW'
   have hCtx := (writeParams_grows hW' rfl).1
   have hCtx' := (writeParams_grows hWR rfl).1
@@ -526,7 +526,7 @@ theorem call_entry_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
 the register view's call finds the lowered callee and writes its entry parameters, `Memory`'s call
 finds the callee and writes its entry parameters, and `ActiveRel` holds at the callee entry. -/
 theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
     {a a' n' : MemoryRegisters language profile} (hRel : StateRel mem ssa.regView base rho [] a a')
     (hWF : mem.StateWF a) (hWF' : ssa.regView.metaView.StateWF a')
     {callee : FnId} {g' : MemoryGraph lang} {entry' : MemoryBlock lang}
@@ -545,7 +545,7 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
     exact Option.isSome_iff_exists.mp (by simpa using h)
   obtain ⟨g0, g1, entryM, entryR, slots, hg0, hg1, hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, hMap,
     hRho⟩ := P.entries callee g hg
-  replace hCls := entrySlots_typed P.formed hg1 hfR hpR hCls
+  replace hCls := entrySlots_typed hForm hg1 hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hg'.symm.trans hg1))
   rw [hEq] at hEntry'
@@ -558,7 +558,7 @@ theorem call_entry_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   have hW' : ssa.regView.metaView.WriteParams (slots.map (EntrySlot.regParam (ssa.baseOf callee))) values
       (SSARenamingSpike.calleeStart callee g.entry a' dst') n' false := by
     rw [← hpR, ← hEq]; exact paramOutcome_false hW
-  obtain ⟨n, hWM, hRelN⟩ := entry_params_simulates P.formed P.header slots hCompat hRel0 (hWF.calleeStart _ _ _)
+  obtain ⟨n, hWM, hRelN⟩ := entry_params_simulates hForm P.header slots hCompat hRel0 (hWF.calleeStart _ _ _)
     (hWF'.calleeStart _ _ _) hOK hW'
   have hCtx := (writeParams_grows hWM rfl).1
   have hCtx' := (writeParams_grows hW' rfl).1

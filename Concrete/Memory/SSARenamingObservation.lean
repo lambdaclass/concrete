@@ -184,7 +184,7 @@ observes at the source call: the two traps agree (`call_trap_agree`) and so do t
 Before the loads have all run, the register view is at a synthetic op and observes nothing; the
 agreement point is the lowered call. Side conditions as for `call_progress`. -/
 theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa)
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed)
     {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
@@ -221,7 +221,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
   have hOpL : body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
-  have hTrapEq := call_trap_agree P.formed hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
+  have hTrapEq := call_trap_agree hForm hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
     (decodeOptDest (ssa.baseOf q.frame) sDst) checks
   have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   refine ⟨?_, ?_⟩
@@ -239,7 +239,7 @@ and every register-view live root can end when every `Memory` one can (`EndRel.a
 registers left live are dead or `Copy`, because `canEnd` refuses an initialized linear virtual
 root on the `Memory` side). Side conditions as for `return_progress`. -/
 theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] [] q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -286,7 +286,7 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : Sp
       some ([value], aR) := by
     simp [Option.toList, Memory.readOperands, hRd, bind, Option.bind, pure]
   obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ :=
-    ret_read_progress P.formed hTerm hCompat hRel hWF hWF' (fun _ _ e => by cases e; exact hReady) hRead
+    ret_read_progress hForm hTerm hCompat hRel hWF hWF' (fun _ _ e => by cases e; exact hReady) hRead
   cases opR with
   | none => cases hTysR
   | some x =>

@@ -472,7 +472,7 @@ entry; an exhausted one by the source's exhausted jump (`ExhaustedRel`). The sou
 assumed: source safety gives some step, whose argument reads fill the clause's slots. Each side's
 checkpoint (`StateWF`, `ResidentHandles`) is its own reachable invariant. -/
 theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -524,7 +524,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   generalize EdgeSlot.fill slots0 vals = slots at hShape hVals hOK
   -- the prefix half
   obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
-    h.prefix_half P.formed rfl hVF hVF' hCompat hPR.1.1 hWF hWF' hReady slots hShape hRead hVals
+    h.prefix_half hForm rfl hVF hVF' hCompat hPR.1.1 hWF hWF' hReady slots hShape hRead hVals
       (fun x t hI hC => CertBound.carried hDB hCert hBlkAt hEnd hPC hRead hI hC)
   refine ⟨loads, C, edgeCapArgs (lang := lang) (ssa.baseOf q.frame) sArgs ks0,
     fun qS qC ch qT hStepS hPre hT => ?_⟩
@@ -537,11 +537,11 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hStep₁ : ssa.regView.Step q' qS₁ :=
     ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact hEnter)
   have hCF : ssa.regView.ChoiceFree q' :=
-    SpikeSSA.choiceFree_jump P.formed hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
+    SpikeSSA.choiceFree_jump hForm hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
   have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
   subst eS
   -- the prefix is forced
-  have eC : qC = qC₁ := h.prefix_det P.formed (hFS.trans hF') hPre hPre₁
+  have eC : qC = qC₁ := h.prefix_det hForm (hFS.trans hF') hPre hPre₁
   subst eC
   have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
@@ -551,7 +551,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans hF'))
   -- `C`'s synthetic transfer
   obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
-    h.transfer_target_step P.formed P.header rfl hVF hVF' hCompat hWF wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
+    h.transfer_target_step hForm P.header rfl hVF hVF' hCompat hWF wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
       hRel1 hWFC hFC' hBC hIC ch hT
   -- the source's request at `q` is its transfer's
   have hReqS : ∀ rS, mem.StepRequest c₀.answer q rS →
@@ -597,7 +597,7 @@ enters the same arm's split block `S` (`choiceFree_branch`: both arms' split blo
 parameters). The arm's clause then gives the prefix, `C`'s transfer at the target's choice and the
 forced register jump, from the state after the test read. -/
 theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -660,7 +660,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   -- the test read agrees
   have hTestReady : VirtualReadReady mem q test :=
     VirtualReadReady.of_readValue hTestRen.whole hTestRen.isVirtual_of_nil hTest
-  obtain ⟨afterRead', hRV, hRelT⟩ := readValue_virtual_forward P.formed hCompat hRel hWF hWF' hTestRen hTestReady hTest
+  obtain ⟨afterRead', hRV, hRelT⟩ := readValue_virtual_forward hForm hCompat hRel hWF hWF' hTestRen hTestReady hTest
   have hFA : afterRead.frame = q.frame := (readValue_frame_effects_inst hTest).1
   have hWFA := hWF.readValue hVF hTest
   have hWFA' := hWF'.readValue hVF' hRV
@@ -672,7 +672,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   generalize EdgeSlot.fill slots0 vals = slots at hShape hVals hOK
   -- the prefix half, from the states after the test reads
   obtain ⟨ks, hKShape, hKBound, qS₁, qC₁, hEnter, hPre₁, hRel1, hWFC⟩ :=
-    h.prefix_half P.formed hFA hVF hVF' hCompat (R.of_stateRel hRelT) hWFA hWFA' hReady slots hShape hRead hVals
+    h.prefix_half hForm hFA hVF hVF' hCompat (R.of_stateRel hRelT) hWFA hWFA' hReady slots hShape hRead hVals
       (fun x t hI hC => by
         have hRd : mem.readOperands (if flag then (⟨Ty, rYes⟩ : CFGEdge _) else ⟨Tn, rNo⟩).arguments afterRead =
             some (vals, qMid) := by rw [hArm]; exact hRead
@@ -691,11 +691,11 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans ((readValue_evStep (mem := ssa.regView.metaView) hRV).1.2.2.2.1.trans hEx'))
       (by rw [hEndB]; exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact hEnter⟩)
   have hCF : ssa.regView.ChoiceFree q' :=
-    SpikeSSA.choiceFree_branch P.formed hBodyB hBlkB' hPCB hEndB
+    SpikeSSA.choiceFree_branch hForm hBodyB hBlkB' hPCB hEndB
   have eS : qS = qS₁ := hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hStepS hStep₁
   subst eS
   -- the prefix is forced
-  have eC : qC = qC₁ := h.prefix_det P.formed (hFS.trans (hFA'.trans hF')) hPre hPre₁
+  have eC : qC = qC₁ := h.prefix_det hForm (hFS.trans (hFA'.trans hF')) hPre hPre₁
   subst eC
   have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
@@ -706,7 +706,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans (hFA'.trans hF')))
   -- `C`'s synthetic transfer
   obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
-    h.transfer_target_step P.formed P.header hFA hVF hVF' hCompat hWFA wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
+    h.transfer_target_step hForm P.header hFA hVF hVF' hCompat hWFA wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
       hRel1 hWFC hFC' hBC hIC ch hT
   -- the source's request at `q` is its taken arm's transfer's
   have hReqS : ∀ rS, mem.StepRequest c₀.answer q rS →

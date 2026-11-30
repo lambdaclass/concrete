@@ -41,7 +41,7 @@ theorem OperandsRename.readsWhole {siteOf : Nat → CFGSite} {opIdx : Nat}
 
 /-- **The call backward step from source safety (rd22 task 3).** See the module doc. -/
 theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
@@ -85,7 +85,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hReady := OperandsReady.of_readOperands hWhole hReadM
   -- the renamed call
   obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR⟩, hLoc, hSim⟩ :=
-    call_simulates P hPR hBlk hOp hLoadsWF hReady hQX hVF hVF' hWF hWF'
+    call_simulates P hForm hPR hBlk hOp hLoadsWF hReady hQX hVF hVF' hWF hWF'
   refine ⟨loads, fun q'L ch qT hExec hT => ?_⟩
   obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
   let base := ssa.baseOf q.frame
@@ -111,15 +111,15 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
       exact ⟨true, p, hM, .inr ⟨rfl, rfl⟩⟩
   have hOpC' := hOpC
   obtain ⟨hAnsT, -, values', a', g', entry', hRead', hg', hEntry', -, hPOWT⟩ := hOpC'
-  -- the source reads the same values (`call_reads_simulates P.formed`)
+  -- the source reads the same values (`call_reads_simulates hForm`)
   obtain ⟨a₂, hReadM₂, hRelA⟩ :=
-    call_reads_simulates P.formed hVF hVF' hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
+    call_reads_simulates hForm hVF hVF' hCompat hRel hWF hWF' (hLoadsWF _ _ _ hOR) hOR hReady hExec hRead'
   rw [hReadM] at hReadM₂
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadM₂)
   -- the callee and its entry on both sides
   obtain ⟨g0, g'', entryM, entryR, slots, hg0, hg'', hEq, hfM, hfR, hpM, hpR, -, -, hCls, -, -⟩ :=
     P.entries callee g hg
-  replace hCls := entrySlots_typed P.formed hg'' hfR hpR hCls
+  replace hCls := entrySlots_typed hForm hg'' hfR hpR hCls
   cases (Option.some.inj (hg.symm.trans hg0))
   cases (Option.some.inj (hEntry.symm.trans hfM))
   cases (Option.some.inj (hg'.symm.trans hg''))
@@ -130,7 +130,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hAgree : mem.writeRequest (calleeStart callee g.entry a mDst) entry.params =
       ssa.regView.metaView.writeRequest (calleeStart callee g'.entry a' dDst) entry'.params := by
     rw [hpM, hpR, hEq]
-    exact entry_request_agree P.formed hCompatC slots hCls hRelA.bytesEq
+    exact entry_request_agree hForm hCompatC slots hCls hRelA.bytesEq
   have hReqS : mem.StepRequest c₀.answer q (mem.writeRequest (calleeStart callee g.entry a mDst) entry.params) :=
     ⟨mBlk, hBlkAt, by rw [hOp]; exact ⟨values, a, g, entry, hReadM, hg, hEntry, rfl⟩⟩
   have hReqT : ssa.regView.StepRequest ch.answer q'L

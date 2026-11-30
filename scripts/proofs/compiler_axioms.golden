@@ -5032,7 +5032,6 @@ Concrete.Memory.SSARenamingSpike.ProgramRenaming.compat	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.defined	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entries	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entryEq	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.ProgramRenaming.formed	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.header	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.inventory	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.mk.inj	Quot.sound propext

@@ -1104,7 +1104,7 @@ reads its renamed operand to the same values and ends its locals; the two caller
 ends (`ReturnAt.resume`) are related by `StateRel` under the saved `s.rho1`, and both are `StateWF`. Shared
 by `return_progress` and `return_exhaustion_progress`. -/
 theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -1143,7 +1143,7 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.compat q.frame (by rw [hgq]; rfl)
   -- the return operand
-  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ := ret_read_progress P.formed hTerm hCompat hRel hWF hWF' hReady hRead
+  obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA⟩ := ret_read_progress hForm hTerm hCompat hRel hWF hWF' hReady hRead
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
   obtain ⟨hWFA, hNA⟩ := hWF.readOperands hVF hRead
   have hWFA' : ssa.regView.metaView.StateWF aR' := (hWF'.readOperands hVF' hRead').1
@@ -1221,7 +1221,7 @@ Stated at `Memory`'s choice `ch`: the register view's return consumes the same p
 (matching allocation requests, `WriteParamsWith.placements_eq`, over the equal backing handles
 before and after the destination write). -/
 theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -1238,7 +1238,7 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
   obtain ⟨hAns, c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPOW⟩ := hCtl
   have hPO := Memory.paramOutcome_iff.mpr ⟨_, hPOW⟩
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, hTysR, hCq', hRead', hEL',
-    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
+    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
   -- the destination write
   obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
   have hPOw : mem.WriteParams s.mDst.toList values (Memory.ReturnAt.resume c rest e) n false := by
@@ -1246,7 +1246,7 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   have hCompatC : FrameCompat mem ssa (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
     P.compat c.caller.frame (by rw [hgc]; rfl)
-  obtain ⟨n', hW', hRelN⟩ := dest_write_progress P.formed P.header hCompatC hRelC hWFC hWFC' hOD (hDest c rest hCq) hPOw
+  obtain ⟨n', hW', hRelN⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD (hDest c rest hCq) hPOw
   -- the register view's return step
   have hTysD : opR.toList.map Sigma.fst = c'.destination.toList.map Sigma.fst := by
     rw [hTysR, hTys, hC.destM, hC.destR, hOD.tys]
@@ -1275,7 +1275,7 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
 
 /-- `return_progress_at` at some choice (the unindexed steps). -/
 theorem return_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -1287,7 +1287,7 @@ theorem return_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
     ∃ n', ssa.regView.Steps q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
   obtain ⟨ch, hc⟩ := Memory.step_iff_stepWith.mp hStep
-  obtain ⟨n', hS, hR⟩ := return_progress_at P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hc hNX
+  obtain ⟨n', hS, hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hc hNX
   exact ⟨n', .single (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩), hR⟩
 
 /-- **Request agreement, return destination.** On the caller states after the ends, the register
@@ -1328,7 +1328,7 @@ coincide (`freshLayouts_entry` over the destination slot), the register view's c
 from its own `ResidentHandles`, and validity through `dest_write_progress` at the common transfer ceiling.
 Both sides land in `ExhaustedRel`. Side conditions as for `return_progress`. -/
 theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' n : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
     (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
@@ -1345,7 +1345,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   rw [hEnd] at hCtl
   obtain ⟨c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPO⟩ := hCtl
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, hTysR, hCq', hRead', hEL',
-    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
+    hC, hRest, hRelC, hWFC, hWFC'⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
   obtain ⟨mBlkS, orig, callee, mArgs, checks, hBlkS, hOpS, hOD⟩ := hC.site
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   let base := ssa.baseOf c.caller.frame
@@ -1359,7 +1359,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   have hFresh : mem.freshLayouts cs (s.mDst.toList.map fun p => p.2.logical.root) =
       ssa.regView.metaView.freshLayouts cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     rw [hC.destR]
-    exact congrArg Memory.Request.layouts (dest_request_agree P.formed hCompatC hRelC hOD hOK)
+    exact congrArg Memory.Request.layouts (dest_request_agree hForm hCompatC hRelC hOD hOK)
   have hCeil : mem.transferCeiling cs (s.mDst.toList.map fun p => p.2.logical.root) =
       ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling; rw [hFresh]
@@ -1367,7 +1367,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   -- the register view's destination outcome: valid (same write, same checkpoint), no joint placement
   have hWVd : mem.WriteParams s.mDst.toList values cs next false
       (ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) := hWV
-  obtain ⟨next', hWV', -⟩ := dest_write_progress P.formed P.header hCompatC hRelC hWFC hWFC' hOD hOK hWVd
+  obtain ⟨next', hWV', -⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD hOK hWVd
   -- the register view's checkpoint comes from its own reachable invariant
   have hCk' : ssa.regView.metaView.TransferCheckpoint cs'
       (ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) :=

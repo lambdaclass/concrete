@@ -12,8 +12,10 @@ end under that block's end `rho`. This file puts the program point inside the re
 - `ProgramRenaming mem ssa`: the whole-program record, indexed by the lowered program `ssa`.
   The target is `ssa.regView`; the register base (`ssa.baseOf`) and the lowered blocks
   (`ssa.blocksOf`) are computed from `ssa`, not chosen. It holds the renaming witness of every
-  function, formation of `ssa`, the header agreement, `ProgCompat`, every function's
-  `RenamingOf`, and the equality of the function inventories.
+  function, the header agreement, `ProgCompat`, every function's `RenamingOf`, and the
+  equality of the function inventories. Formation of `ssa` (`SpikeSSA.Formed`) is not a field:
+  it is the lowering's formation output, a separate premise of the theorems that use it, so the
+  renaming check does not re-check formation.
 - `PointRel`: the point relation of one frame. The `Memory` point `(blk, i)` maps to the
   lowered block `blockMap blk` at the offset of instruction `i` in the lowered body. The
   offset is carried by the *residual* renaming derivation: the source instructions from `i`
@@ -166,8 +168,6 @@ checker or lowering reads it. -/
 structure ProgramRenaming (mem : Memory lang profile) (ssa : SpikeSSA lang profile) where
   /-- The renaming witness of each function. -/
   witnessOf : FnId → RenamingWitness language.operands.Ty lang.literal
-  /-- The lowered program is formed (the ported register-formation clauses). -/
-  formed : ssa.Formed
   header : HeaderAgree mem ssa
   compat : ProgCompat mem ssa
   renamingOf : ∀ fn g, mem.graphAt fn = some g →
@@ -344,7 +344,7 @@ argument reads and the slot values), the register view runs the whole split edge
 (`SpikeRegView.Steps`) into a state related to the `Memory` successor by `ActiveRel` under `T`'s
 entry `rho`. -/
 theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {q q' n : MemoryRegisters language profile}
     (hA : ActiveRel mem ssa P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
     {T : BlockId} {mReads : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
@@ -386,7 +386,7 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
       obtain ⟨g, hg, -, -⟩ := blockOf_mem (show blockOf mem q.frame q.block = some srcM from hSrc)
       rw [hg]; rfl)
   rw [← hReads] at hT hEnd
-  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates P.formed P.header rfl hVF hVF' hCompat hR0 hWF hWF' hReady slots hShape hRead
+  obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := hEdge.simulates hForm P.header rfl hVF hVF' hCompat hR0 hWF hWF' hReady slots hShape hRead
     hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB' hEndB hPCB
   obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
   refine ⟨n'', hSt, ?_, ?_⟩
@@ -404,7 +404,7 @@ branch, `ActiveRel` gives the renamed test and the taken arm's edge clause (`Edg
 slots, the register view branches on the renamed test and runs the arm's split edge into a state
 related to the `Memory` successor by `ActiveRel` under the arm target's entry `rho`. -/
 theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {q q' afterRead n : MemoryRegisters language profile}
     (hA : ActiveRel mem ssa P rho [] [] q q') {srcM : MemoryBlock lang} (hSrc : mem.blockAt q = some srcM)
     {test : MemoryRead language.operands.Ty lang.literal lang.bool}
@@ -483,7 +483,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     intro slots vals qMid hShape hReady hRead hVals hOK
     rw [← hReads] at hArm
     rw [hArm] at hT
-    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at P.formed P.header hTestRen hEdge hArm hArmS rfl hVF hVF' hCompat hR0 hWF hWF'
+    obtain ⟨n'', ⟨hSt, hFn'', hBn'', hIn''⟩, hR⟩ := branch_simulates_at hForm P.header hTestRen hEdge hArm hArmS rfl hVF hVF' hCompat hR0 hWF hWF'
       hTestReady hTest hFlag hReady slots hShape hRead hVals hOK hT hDB hCert hSrc hEnd hPC hEx hBodyB hBlkB'
       hEndB hPCB
     obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
