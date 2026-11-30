@@ -2063,7 +2063,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.begins {memory : Memory lang p
   have hLN : (root :: s.live).Nodup := List.nodup_cons.mpr ⟨hB.1, h.current.liveNodup⟩
   have hIL : ∀ x ∈ s.initialized, x ∈ root :: s.live :=
     fun x hx => List.mem_cons_of_mem _ (h.current.initLive x hx)
-  rcases hB.2 with ⟨_, rfl⟩ | ⟨hm, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩
+  rcases hB.2 with ⟨_, rfl⟩ | ⟨hm, l, hl, ⟨_, rfl⟩ | ⟨hpos, _, _, _, _, _, rfl⟩⟩
   · exact h.of_frame (h.current.transport rfl hLN h.current.initNodup hIL (fun e he => .inl he)
       (fun _ _ hx => hx) (fun e he => .inl he) (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
   · exact h.of_frame (h.current.transport rfl hLN h.current.initNodup hIL (fun e he => .inl he)
@@ -2071,7 +2071,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.begins {memory : Memory lang p
   · refine h.of_frame (h.current.transport rfl hLN h.current.initNodup hIL (fun e he => ?_)
       (fun _ _ hx => hx) (fun e he => .inl he) (fun r v hm => .inl ⟨v, hm⟩) (Nat.le_refl _)) h.ownBounded
     rcases List.mem_cons.mp he with rfl | he
-    · exact .inr hm
+    · exact .inr ⟨hm, l, hl, hpos⟩
     · exact .inl he
 
 /-- The start of a parameter write (`WriteParams.cons`: the root is live already, or it begins)
@@ -2153,7 +2153,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.prepareAddresses {memory : Mem
       have hFresh : ∀ y, AList.lookup s.addressIds y ≠ some ⟨s.nextAddressId⟩ := fun y hy =>
         Nat.lt_irrefl _ (h.current.addrFresh y _ hy)
       refine ⟨⟨h.current.liveNodup, h.current.initNodup, h.current.initLive, h.current.matKeysMat,
-        fun r hv => ?_, h.current.noVirtMoved, h.current.noVirtZero, fun x y i hx hy => ?_,
+        h.current.matNonempty, fun r hv => ?_, h.current.noVirtMoved, h.current.noVirtZero, fun x y i hx hy => ?_,
         fun x i hx => ?_⟩, fun c hc => (h.callers c hc).mono (Nat.le_succ _), h.ownBounded⟩
       · have hne : op.2.logical.root ≠ r := fun e => hNV (e ▸ hv)
         show AList.lookup ((op.2.logical.root, _) :: s.addressIds) r = none
@@ -6096,9 +6096,9 @@ theorem concrete_op_with_loads_immutable_linear_dest (orig : Origin) :
     rw [hF]
     rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR) <;> simp [h2, h3]
   have hWF0 : Memory.StateWF (language := r2Language) r2MixMem q0 := Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
-    (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
+    (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   have hWF0' : Memory.StateWF (language := r2Language) r2MixRV.metaView q0' := Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
-    (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
+    (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   obtain ⟨q1, hMemStep, hR1, _⟩ :=
     op_with_loads_simulates (language := r2Language) (lang := witnessLowering)
       (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
@@ -6181,7 +6181,7 @@ theorem concrete_zero_linear_move_step :
       (fn := witnessFn) (blk := ⟨0⟩) (instIdx := 0) (x := ⟨0⟩) (loads := []) (pending := [])
       (mem := mem) (q := q0) (q' := q0')
       (fun _ _ _ _ _ _ => rfl)
-      (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide) (fun _ h => nomatch h)
+      (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide) (fun _ h => nomatch h) (fun _ h => nomatch h)
         (fun _ _ h => nomatch h) rfl rfl rfl .empty)
       hR0 trivial (.virtualMove ⟨3⟩ (.value vY) rfl)
       ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, .other witnessLinDecl, rfl⟩

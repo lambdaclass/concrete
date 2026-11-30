@@ -216,13 +216,13 @@ theorem eQ_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) eMem { eQ with bytes := bytes } :=
   Memory.StateWF.of_unaddressed (language := r2Language) (show eQ.live.Nodup by decide)
     (show eQ.initialized.Nodup by decide) (show ∀ p ∈ eQ.initialized, p ∈ eQ.live by decide)
-    (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+    (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
 theorem eQ'_wf (bytes : Mem.Memory) :
     Memory.StateWF (language := r2Language) eRV.metaView { eQ' with bytes := bytes } :=
   Memory.StateWF.of_unaddressed (language := r2Language) (show eQ'.live.Nodup by decide)
     (show eQ'.initialized.Nodup by decide) (show ∀ p ∈ eQ'.initialized, p ∈ eQ'.live by decide)
-    (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+    (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
 def eRho0 : Rho EarlyTy witnessLowering.literal :=
   fun p => if p = ⟨0⟩ then some ⟨u8, .value ⟨3⟩⟩ else none

@@ -89,7 +89,7 @@ theorem carried_literal_capture :
       (S := ⟨2⟩) (C := ⟨3⟩) (mArgs := litArgs) (loads := []) (sArgs := litSArgs) (vals := [v7])
       [⟨u8, ⟨0⟩⟩] litJs (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl) eCompat litR0 (eQ_wf eQ.bytes)
       (Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
-        (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty) trivial
+        (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty) trivial
       (.cons (ReadRenames.literal _) .nil)
       ⟨trivial, fun _ _ _ => trivial⟩
       (by

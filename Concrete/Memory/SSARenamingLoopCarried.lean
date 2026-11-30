@@ -985,7 +985,7 @@ theorem cq_wf (memory : Memory witnessLowering witnessProfile) {blk instr : Nat}
     (hIL : ∀ p ∈ init.map PlaceId.mk, p ∈ live.map PlaceId.mk) :
     Memory.StateWF (language := carLanguage) memory (cq blk instr vv live init) :=
   Memory.StateWF.of_unaddressed (language := carLanguage) hLN hIN hIL
-    (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
+    (fun _ h => nomatch h) (fun _ h => nomatch h) (fun _ _ h => nomatch h) rfl rfl rfl .empty
 
 theorem carCompat : FrameCompat (language := carLanguage) carMem carRV witnessFn 10 where
   declsEq := rfl

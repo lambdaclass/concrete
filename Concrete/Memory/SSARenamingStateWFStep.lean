@@ -173,10 +173,11 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.stepOutcome {memory : Memory l
 theorem _root_.Concrete.Interfaces.Memory.StateWF.initial {memory : Memory lang profile}
     {q : MemoryRegisters language profile} (hInit : memory.Initial q) : memory.StateWF q := by
   obtain ⟨_, hC, _, _, _, _, hM, hL, hI, hZ, _, _, hO, hA, _, hMv, _⟩ := hInit
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩
   · show q.live.Nodup; rw [hL]; exact List.nodup_nil
   · show q.initialized.Nodup; rw [hI]; exact List.nodup_nil
   · show ∀ p ∈ q.initialized, p ∈ q.live; rw [hI]; exact fun _ h => nomatch h
+  · show ∀ e ∈ q.materialized, _; rw [hM]; exact fun _ h => nomatch h
   · show ∀ e ∈ q.materialized, _; rw [hM]; exact fun _ h => nomatch h
   · intro r _; show AList.lookup q.addressIds r = none; rw [hA]; rfl
   · intro r p _ hm; change (r, p) ∈ q.movedFields at hm; rw [hMv] at hm; exact nomatch hm

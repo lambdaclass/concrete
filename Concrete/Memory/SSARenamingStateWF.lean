@@ -11,7 +11,7 @@ register view's metadata `rv.metaView`.
 
 `Memory.FrameWF memory f next`, for one activation `f` under the address counter `next`:
 duplicate-free live and initialized lists with every initialized root live, backing handles only
-for materialized roots, no address identity, moved field or zero-size value for a virtual root,
+for materialized roots with a nonempty layout, no address identity, moved field or zero-size value for a virtual root,
 and address identities that are distinct and below `next`.
 
 `Memory.VirtualRootsFieldless` is a static fact of a program (a virtual root has a scalar type,
@@ -73,6 +73,8 @@ structure FrameWF (memory : Memory lang profile) (f : MemoryFrame language.opera
   initNodup : f.initialized.Nodup
   initLive : ∀ p ∈ f.initialized, p ∈ f.live
   matKeysMat : ∀ e ∈ f.materialized, memory.classAt f.frame e.1 = some .materialized
+  /-- A backing handle belongs to a nonempty layout: `Begins` backs only nonempty roots. -/
+  matNonempty : ∀ e ∈ f.materialized, ∃ l, memory.layoutAt f.frame e.1 = some l ∧ 0 < l.size
   noVirtAddr : NoVirtualAddressIdsF memory f
   noVirtMoved : ∀ root path, memory.classAt f.frame root = some .virtual → (root, path) ∉ f.movedFields
   noVirtZero : ∀ root val, (root, val) ∈ f.zeroValues → memory.classAt f.frame root ≠ some .virtual
@@ -112,7 +114,8 @@ theorem FrameWF.transport {memory : Memory lang profile}
     {f f' : MemoryFrame language.operands.Val} {n n' : Nat} (h : memory.FrameWF f n)
     (hF : f'.frame = f.frame) (hLN : f'.live.Nodup) (hIN : f'.initialized.Nodup)
     (hIL : ∀ p ∈ f'.initialized, p ∈ f'.live)
-    (hMat : ∀ e ∈ f'.materialized, e ∈ f.materialized ∨ memory.classAt f.frame e.1 = some .materialized)
+    (hMat : ∀ e ∈ f'.materialized, e ∈ f.materialized ∨ (memory.classAt f.frame e.1 = some .materialized ∧
+      ∃ l, memory.layoutAt f.frame e.1 = some l ∧ 0 < l.size))
     (hAddr : ∀ x i, AList.lookup f'.addressIds x = some i → AList.lookup f.addressIds x = some i)
     (hMoved : ∀ e ∈ f'.movedFields, e ∈ f.movedFields ∨ memory.classAt f.frame e.1 ≠ some .virtual)
     (hZero : ∀ r v, (r, v) ∈ f'.zeroValues →
@@ -125,7 +128,12 @@ theorem FrameWF.transport {memory : Memory lang profile}
     rw [hF]
     rcases hMat e he with h1 | h1
     · exact h.matKeysMat e h1
-    · exact h1
+    · exact h1.1
+  matNonempty := fun e he => by
+    rw [hF]
+    rcases hMat e he with h1 | h1
+    · exact h.matNonempty e h1
+    · exact h1.2
   noVirtAddr := fun root hv => by
     rw [hF] at hv
     cases hl : AList.lookup f'.addressIds root with
@@ -174,6 +182,7 @@ theorem FrameWF.empty (memory : Memory lang profile) (fn : FnId)
   initNodup := List.nodup_nil
   initLive := fun _ h => nomatch h
   matKeysMat := fun _ h => nomatch h
+  matNonempty := fun _ h => nomatch h
   noVirtAddr := fun _ _ => rfl
   noVirtMoved := fun _ _ _ h => nomatch h
   noVirtZero := fun _ _ h => nomatch h
@@ -204,6 +213,7 @@ are: the usual shape of a witness state. -/
 theorem StateWF.of_unaddressed {memory : Memory lang profile} {q : MemoryRegisters language profile}
     (hLN : q.live.Nodup) (hIN : q.initialized.Nodup) (hIL : ∀ p ∈ q.initialized, p ∈ q.live)
     (hMat : ∀ e ∈ q.materialized, memory.classAt q.frame e.1 = some .materialized)
+    (hMatNE : ∀ e ∈ q.materialized, ∃ l, memory.layoutAt q.frame e.1 = some l ∧ 0 < l.size)
     (hZ : ∀ root val, (root, val) ∈ q.zeroValues → memory.classAt q.frame root ≠ some .virtual)
     (hA : q.addressIds = []) (hMv : q.movedFields = []) (hC : q.callers = [])
     (hO : Own.OwnIdsBounded q.ownership) : memory.StateWF q where
@@ -212,6 +222,7 @@ theorem StateWF.of_unaddressed {memory : Memory lang profile} {q : MemoryRegiste
       initNodup := hIN
       initLive := hIL
       matKeysMat := hMat
+      matNonempty := hMatNE
       noVirtAddr := fun _ _ => by
         change AList.lookup q.addressIds _ = none
         rw [hA]; rfl

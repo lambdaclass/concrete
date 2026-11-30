@@ -4604,10 +4604,10 @@ theorem concrete_op_with_loads_progress (orig : Origin) :
     rcases hm with hEq | hEq <;> (have hR := (Prod.mk.inj hEq).1; subst hR) <;> simp [h2, h3]
   have hWF0 : Memory.StateWF (language := r2Language) r2MixMem q0 :=
     Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
-      (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
+      (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   have hWF0' : Memory.StateWF (language := r2Language) r2MixRV.metaView q0' :=
     Memory.StateWF.of_unaddressed (language := r2Language) (by decide) (by decide) (by decide)
-      (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
+      (fun _ h => nomatch h) (fun _ h => nomatch h) (hZeroNV _ _ rfl rfl rfl rfl) rfl rfl rfl .empty
   exact op_with_loads_progress (language := r2Language) (lang := witnessLowering) (orig := orig)
     (addrs := []) r2Language_preservesOwnIdsBounded (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
     r2MixCompat hR0 hWF0 hWF0' hWF hRen hReady
