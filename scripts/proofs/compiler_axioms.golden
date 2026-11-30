@@ -4500,11 +4500,13 @@ Concrete.Memory.SSARenamingSpike.EdgeClause.paramsS_nil	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.concrete_mixed_edge_load	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.concrete_mixed_edge_load._simp_1_5	propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.concrete_mixed_edge_load._simp_1_6	propext
+Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eArgs.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eBase_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eBegins1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eCompat	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eFormed	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eHeader	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eLoads.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eN.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eQ'.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eQ'_wf	Quot.sound propext
@@ -4529,6 +4531,13 @@ Concrete.Memory.SSARenamingSpike.EdgeLoadWitness.eWrites1._simp_1_1	propext
 Concrete.Memory.SSARenamingSpike.EdgePrefix.callers	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgePrefix.det	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgePrefix.resident	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lBase	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lEdge	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lEdge._simp_1_6	propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lEdge._simp_1_7	propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lFormed	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lLoadsWF	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lSlots.eq_1	
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.argsRename	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockAt_S	Quot.sound propext

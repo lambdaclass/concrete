@@ -82,6 +82,7 @@ import Concrete.Memory.SSARenamingRepeatParamWitness
 import Concrete.Memory.SSARenamingRegViewRequest
 import Concrete.Memory.SSARenamingExhaust
 import Concrete.Memory.SSARenamingEdgeLoadWitness
+import Concrete.Memory.SSARenamingEdgeRealLoadWitness
 import Concrete.Memory.SSARenamingExhaustLoadWitness
 import Concrete.Memory.SSARenamingLoopWitness
 import Concrete.Memory.SSARenamingLoopCarried
