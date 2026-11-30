@@ -383,9 +383,7 @@ theorem TransferWith.swap' {memory : Memory lang profile} (wf : memory.LayoutsWF
 /-- **The request of a block ending** fits the placements it consumes. -/
 theorem ControlStepChoice.request {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {s n : MemoryRegisters language profile} {blk : MemoryBlock lang}
-    (rh : ResidentHandles memory s) (hRun : s.resourceExhausted = false)
-    (hB : memory.blockAt s = some blk) (hPC : s.instruction = blk.body.length)
-    (h : memory.ControlStepChoice c s n blk.ending false) :
+    (rh : ResidentHandles memory s) (h : memory.ControlStepChoice c s n blk.ending false) :
     ∃ r, memory.ControlRequest s r blk.ending ∧ r.Fits profile c.placements := by
   obtain ⟨-, h⟩ := h
   generalize hE : blk.ending = ending at h
@@ -397,8 +395,7 @@ theorem ControlStepChoice.request {memory : Memory lang profile} (wf : memory.La
     exact ⟨r, ⟨v, a, f, hr, ht, hr'⟩, fits⟩
   | ret operand =>
     obtain ⟨caller, rest, vs, a, ended, hc, hr, he, hm, hw⟩ := h
-    have ret : memory.ReturnAt s a ended operand caller rest vs := ⟨hRun, ⟨blk, hB, hPC, hE⟩, hc, hr, he, hm⟩
-    have ck := (Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint rh ret (Nat.le_refl _)).2
+    have ck := (rh.resume_transferCheckpoint hc hr he (Nat.le_refl _)).2
     exact ⟨_, ⟨caller, rest, vs, a, ended, hc, hr, he, rfl⟩, ParamOutcomeWith.request wf ck hw⟩
   | trap => exact h.elim
   | invalid => exact h.elim
@@ -406,8 +403,7 @@ theorem ControlStepChoice.request {memory : Memory lang profile} (wf : memory.La
 /-- **Choice swap for a block ending.** -/
 theorem ControlStepChoice.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     {c : StepChoice language} {pls : List Placement} {s n₀ : MemoryRegisters language profile}
-    {blk : MemoryBlock lang} (rh : ResidentHandles memory s) (hRun : s.resourceExhausted = false)
-    (hB : memory.blockAt s = some blk) (hPC : s.instruction = blk.body.length)
+    {blk : MemoryBlock lang} (rh : ResidentHandles memory s)
     (h : memory.ControlStepChoice c s n₀ blk.ending false)
     (fits : ∀ r, memory.ControlRequest s r blk.ending → r.Fits profile pls) :
     ∃ n, memory.ControlStepChoice {c with placements := pls} s n blk.ending false ∧
@@ -425,8 +421,7 @@ theorem ControlStepChoice.swap {memory : Memory lang profile} (wf : memory.Layou
     exact ⟨n, ⟨ha, v, a, f, hr, ht, h'⟩, hf⟩
   | ret operand =>
     obtain ⟨caller, rest, vs, a, ended, hc, hr, he, hm, hw⟩ := h
-    have ret : memory.ReturnAt s a ended operand caller rest vs := ⟨hRun, ⟨blk, hB, hPC, hE⟩, hc, hr, he, hm⟩
-    have ck := (Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint rh ret (Nat.le_refl _)).2
+    have ck := (rh.resume_transferCheckpoint hc hr he (Nat.le_refl _)).2
     obtain ⟨n, hw'⟩ := ParamOutcomeWith.swap wf ck hw (fits _ ⟨caller, rest, vs, a, ended, hc, hr, he, rfl⟩)
     exact ⟨n, ⟨ha, caller, rest, vs, a, ended, hc, hr, he, hm, hw'⟩,
       (WriteParamsWith.flag hw').trans (WriteParamsWith.flag hw).symm⟩
@@ -464,7 +459,7 @@ theorem StepWith.request {memory : Memory lang profile} (wf : memory.LayoutsWF)
     exact ⟨r, ⟨b, hb, by rw [hop]; exact hr⟩, fits⟩
   | none =>
     rw [hop] at h
-    obtain ⟨r, hr, fits⟩ := ControlStepChoice.request wf rh hRun hb h.1 h.2
+    obtain ⟨r, hr, fits⟩ := ControlStepChoice.request wf rh h.2
     exact ⟨r, ⟨b, hb, by rw [hop]; exact ⟨h.1, hr⟩⟩, fits⟩
 
 /-- **Choice swap for a step**: a normal step at `c` runs normally at every placement list its
@@ -484,7 +479,7 @@ theorem StepWith.swap {memory : Memory lang profile} (wf : memory.LayoutsWF)
     exact ⟨n, StepWith.of_normal hRun hn' ⟨b, hb, by rw [hop]; exact h'⟩, hn'⟩
   | none =>
     rw [hop] at h
-    obtain ⟨n, h', hf⟩ := ControlStepChoice.swap wf rh hRun hb h.1 h.2
+    obtain ⟨n, h', hf⟩ := ControlStepChoice.swap wf rh h.2
       (fun r hr => fits r ⟨b, hb, by rw [hop]; exact ⟨h.1, hr⟩⟩)
     have hn' : n.resourceExhausted = false := hf.trans hn
     exact ⟨n, StepWith.of_normal hRun hn' ⟨b, hb, by rw [hop]; exact ⟨h.1, h'⟩⟩, hn'⟩

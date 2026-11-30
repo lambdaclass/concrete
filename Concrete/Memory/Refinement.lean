@@ -1414,20 +1414,22 @@ theorem reachable_bir_residentHandles {bir : BIR lang profile}
 /-- At a non-entry return (`ReturnAt`), releasing callee locals leaves the resumed
 suspended caller with `ResidentHandles` and a valid `TransferCheckpoint` (`ISS-0125`,
 connecting to U02's `ReturnAt` transfer-progress corollaries). -/
-theorem ResidentHandles.return_resume_transferCheckpoint {memory : Interfaces.Memory lang profile}
+theorem ResidentHandles.resume_transferCheckpoint {memory : Interfaces.Memory lang profile}
     {q read ended : MemoryRegisters language profile}
-    {operand caller rest vs}
-    (h : ResidentHandles memory q)
-    (ret : memory.ReturnAt (language := language) q read ended operand caller rest vs)
+    {operand : Option (Sigma (MemoryRead _ lang.literal))} {caller rest}
+    {vs : List language.operands.Val}
+    (h : ResidentHandles memory q) (hc : q.callers = caller :: rest)
+    (hr : memory.readOperands operand.toList q = some (vs, read))
+    (he : memory.EndLocals read.live read ended)
     {ceiling : Nat} (hge : profile.memoryTarget.addressCeiling ≤ ceiling) :
     ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) ∧
       memory.TransferCheckpoint (Interfaces.Memory.ReturnAt.resume caller rest ended) ceiling := by
-  have h1 := residentHandles_of_readOperands h ret.args
-  have h2 := residentHandles_of_endLocals h1 ret.release
+  have h1 := residentHandles_of_readOperands h hr
+  have h2 := residentHandles_of_endLocals h1 he
   have hEmptyMat : ended.materialized = [] :=
-    endLocals_clears_materialized h1.active.matSubLive ret.release
+    endLocals_clears_materialized h1.active.matSubLive he
   have hCallEq : ended.callers = caller :: rest :=
-    ret.release.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame ret.args).callers.trans ret.callers)
+    he.frame.2.2.2.1.trans ((Interfaces.Memory.readOperands_frame hr).callers.trans hc)
   have hRes : ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) := by
     refine ⟨h2.bytesWF, h2.callers caller (hCallEq ▸ .head _),
       fun c hc => h2.callers c (hCallEq ▸ .tail _ hc), ?_⟩
@@ -1436,6 +1438,17 @@ theorem ResidentHandles.return_resume_transferCheckpoint {memory : Interfaces.Me
     rw [hCallEq, residentFrameProvIds, hEmptyMat] at hProvs
     exact hProvs
   exact ⟨hRes, hRes.transferCheckpoint hge⟩
+
+/-- `resume_transferCheckpoint` at a `ReturnAt`. -/
+theorem ResidentHandles.return_resume_transferCheckpoint {memory : Interfaces.Memory lang profile}
+    {q read ended : MemoryRegisters language profile}
+    {operand caller rest vs}
+    (h : ResidentHandles memory q)
+    (ret : memory.ReturnAt (language := language) q read ended operand caller rest vs)
+    {ceiling : Nat} (hge : profile.memoryTarget.addressCeiling ≤ ceiling) :
+    ResidentHandles memory (Interfaces.Memory.ReturnAt.resume caller rest ended) ∧
+      memory.TransferCheckpoint (Interfaces.Memory.ReturnAt.resume caller rest ended) ceiling :=
+  h.resume_transferCheckpoint ret.callers ret.args ret.release hge
 
 /-- Reachable target states of a safe `LowersMemory` refinement simultaneously satisfy
 `RepresentsCheckpoint`, `ResidentHandles`, `TransferCheckpoint`, and `ZeroUnbacked`

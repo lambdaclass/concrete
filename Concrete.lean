@@ -70,6 +70,7 @@ import Concrete.Memory.SSARenamingStateWFStep
 import Concrete.Memory.SSARenamingCarriedLiteral
 import Concrete.Memory.SSARenamingEdgeWitness
 import Concrete.Memory.SSARenamingRepeatParamWitness
+import Concrete.Memory.SSARenamingRegViewRequest
 import Concrete.Memory.SSARenamingEdgeLoadWitness
 import Concrete.Memory.SSARenamingExhaustLoadWitness
 import Concrete.Memory.SSARenamingLoopWitness
