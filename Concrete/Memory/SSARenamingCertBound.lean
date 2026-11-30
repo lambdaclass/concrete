@@ -262,17 +262,20 @@ theorem callers_sub_cert {mem : Memory lang profile}
 /-- The context a frame-local sub-operation keeps: the running function, block and instruction,
 and the saved caller frames up to addressed values. -/
 def Ctx (s s' : MemoryRegisters language profile) : Prop :=
-  s'.frame = s.frame ∧ s'.block = s.block ∧ s'.instruction = s.instruction ∧ CallersSub s.callers s'.callers
+  s'.frame = s.frame ∧ s'.block = s.block ∧ s'.instruction = s.instruction ∧
+    s'.resourceExhausted = s.resourceExhausted ∧ CallersSub s.callers s'.callers
 
 theorem Ctx.refl (s : MemoryRegisters language profile) : Ctx s s :=
-  ⟨rfl, rfl, rfl, CallersSub.refl _⟩
+  ⟨rfl, rfl, rfl, rfl, CallersSub.refl _⟩
 
 theorem Ctx.trans {a b c : MemoryRegisters language profile} (h1 : Ctx a b) (h2 : Ctx b c) : Ctx a c :=
-  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h1.2.2.2.trans h2.2.2.2⟩
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1, h2.2.2.2.1.trans h1.2.2.2.1,
+    h1.2.2.2.2.trans h2.2.2.2.2⟩
 
 theorem Ctx.of_eq {s s' : MemoryRegisters language profile} (hF : s'.frame = s.frame)
-    (hB : s'.block = s.block) (hI : s'.instruction = s.instruction) (hC : s'.callers = s.callers) :
-    Ctx s s' := ⟨hF, hB, hI, hC ▸ CallersSub.refl _⟩
+    (hB : s'.block = s.block) (hI : s'.instruction = s.instruction) (hC : s'.callers = s.callers)
+    (hE : s'.resourceExhausted = s.resourceExhausted := by rfl) :
+    Ctx s s' := ⟨hF, hB, hI, hE, hC ▸ CallersSub.refl _⟩
 
 /-- A sub-operation with binding events `es`: it keeps the context, and moves the scan by `es`. -/
 def EvStep (mem : Memory lang profile) (es : List (BindingEvent language.operands.Ty))
@@ -524,8 +527,9 @@ theorem ends_core {mem : Memory lang profile} {s st : MemoryRegisters language p
     (hF : st.frame = s.frame) (hB : st.block = s.block) (hI : st.instruction = s.instruction)
     (hC : st.callers = s.callers) (hL : st.live = s.live.erase root)
     (hIn : st.initialized = s.initialized.erase root)
-    (hV : st.virtualValues = AList.erase s.virtualValues root) : EvStep mem [.forget root] s st := by
-  refine ⟨Ctx.of_eq hF hB hI hC, fun A hA r t hr hc => ?_⟩
+    (hV : st.virtualValues = AList.erase s.virtualValues root)
+    (hE : st.resourceExhausted = s.resourceExhausted) : EvStep mem [.forget root] s st := by
+  refine ⟨Ctx.of_eq hF hB hI hC hE, fun A hA r t hr hc => ?_⟩
   obtain ⟨hne, hr⟩ := after_forget hr
   exact (hA r t hr (hF ▸ hc)).grow (P := (· = root))
     ⟨hF, fun r hr => ⟨fun hl => hL ▸ (List.mem_erase_of_ne hr).mpr hl,
@@ -536,7 +540,7 @@ theorem ends_core {mem : Memory lang profile} {s st : MemoryRegisters language p
 theorem ends_evStep {mem : Memory lang profile} {s s' : MemoryRegisters language profile}
     {root : PlaceId} (h : mem.Ends s root s') : EvStep mem [.forget root] s s' := by
   rcases h.2 with ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;>
-    exact ends_core rfl rfl rfl rfl rfl rfl rfl
+    exact ends_core rfl rfl rfl rfl rfl rfl rfl rfl
 
 theorem endLocals_ctx {mem : Memory lang profile} {rs : List PlaceId}
     {s s' : MemoryRegisters language profile} (h : mem.EndLocals rs s s') : Ctx s s' := by
@@ -593,10 +597,11 @@ theorem prepareAddresses_ctx (s : MemoryRegisters language profile)
     (addrs : List (Sigma (MemoryPlace language.operands.Ty))) :
     let p := Memory.prepareAddresses s addrs
     p.frame = s.frame ∧ p.block = s.block ∧ p.instruction = s.instruction ∧ p.callers = s.callers ∧
-      p.live = s.live ∧ p.initialized = s.initialized ∧ p.virtualValues = s.virtualValues := by
+      p.live = s.live ∧ p.initialized = s.initialized ∧ p.virtualValues = s.virtualValues ∧
+      p.resourceExhausted = s.resourceExhausted := by
   unfold Memory.prepareAddresses
   induction addrs generalizing s with
-  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | cons a rest ih =>
     simp only [List.foldl_cons]
     split
@@ -608,14 +613,14 @@ theorem prepareAddresses_ctx (s : MemoryRegisters language profile)
 theorem prepareAddresses_evStep {mem : Memory lang profile} (s : MemoryRegisters language profile)
     (addrs : List (Sigma (MemoryPlace language.operands.Ty))) :
     EvStep mem [] s (Memory.prepareAddresses s addrs) := by
-  obtain ⟨hF, hB, hI, hC, hL, hIn, hV⟩ := prepareAddresses_ctx s addrs
-  exact ⟨Ctx.of_eq hF hB hI hC, fun _ hA => hA.congr hF hL hIn hV⟩
+  obtain ⟨hF, hB, hI, hC, hL, hIn, hV, hE⟩ := prepareAddresses_ctx s addrs
+  exact ⟨Ctx.of_eq hF hB hI hC hE, fun _ hA => hA.congr hF hL hIn hV⟩
 
 /-- A physical operation (`logical = false`) changes only zero-size addressed values. -/
 theorem applyOperation_evStep {mem : Memory lang profile} (s : MemoryRegisters language profile)
     (st : OperationStore language.operands.Val) :
     EvStep mem [] s (Memory.applyOperation s false st) := by
-  refine EvStep.nil_of_grows ⟨rfl, rfl, rfl, fun c' hc' => ?_⟩ ⟨rfl, fun _ _ => ⟨id, id, id⟩⟩
+  refine EvStep.nil_of_grows ⟨rfl, rfl, rfl, rfl, fun c' hc' => ?_⟩ ⟨rfl, fun _ _ => ⟨id, id, id⟩⟩
   simp only [Memory.applyOperation, List.mem_map] at hc'
   obtain ⟨c, hc, rfl⟩ := hc'
   exact ⟨c, hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -645,7 +650,7 @@ theorem EvStep.adv {mem : Memory lang profile} {es : List (BindingEvent language
     (hF : n.frame = m.frame) (hB : n.block = m.block) (hI : n.instruction = m.instruction + 1)
     (hC : n.callers = m.callers) (hL : n.live = m.live) (hIn : n.initialized = m.initialized)
     (hV : n.virtualValues = m.virtualValues) : AdvStep mem es s n :=
-  ⟨hF.trans h.1.1, hB.trans h.1.2.1, hI.trans (congrArg (· + 1) h.1.2.2.1), hC ▸ h.1.2.2.2,
+  ⟨hF.trans h.1.1, hB.trans h.1.2.1, hI.trans (congrArg (· + 1) h.1.2.2.1), hC ▸ h.1.2.2.2.2,
     fun A hA => (h.2 A hA).congr hF hL hIn hV⟩
 
 theorem writeParams_one {mem : Memory lang profile} {ty : language.operands.Ty}
@@ -822,7 +827,7 @@ theorem transfer_cert {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
     rw [← hInc] at h1
     obtain ⟨hl, hi, hv, hT⟩ := hAfter r t h1 (hCtx.1 ▸ hc')
     exact ⟨hl, hi, hv, hT⟩
-  · exact callers_sub_cert (hCtx.2.2.2.trans hC2.2.2.2) hCallers
+  · exact callers_sub_cert (hCtx.2.2.2.2.trans hC2.2.2.2.2) hCallers
 
 theorem bindingRoutes_jump {blk : MemoryBlock lang}
     {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))} (h : blk.ending = .jump e) :
@@ -902,7 +907,7 @@ theorem CertBound.step {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
         exact (certIncoming_entry_false hDB hgc (Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some hfind))
           (by simpa using Array.find?_some hfind) r t hr).elim
       · intro c hc
-        obtain ⟨c0, hc0, hs⟩ := hC2.2.2.2 c hc
+        obtain ⟨c0, hc0, hs⟩ := hC2.2.2.2.2 c hc
         refine (CallerCert.same ?_ hs)
         rcases List.mem_cons.mp hc0 with rfl | hc0
         · refine ⟨blk, op, callee, args, checks, ?_, Nat.succ_pos _, ?_, hI, ?_⟩
@@ -915,7 +920,7 @@ theorem CertBound.step {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
               (prefixEvents blk (afterRead.instruction + 1 - 1) ++ operandEvents args))
             rw [Nat.add_sub_cancel, hCtx.1, hCtx.2.1, hCtx.2.2.1, BindingEvent.after_append]
             exact hEv _ hCur
-        · exact callers_sub_cert hCtx.2.2.2 hC.callers c0 hc0
+        · exact callers_sub_cert hCtx.2.2.2.2 hC.callers c0 hc0
     · have hAdv := instStep_adv hm (fun callee dst args checks hE => hc ⟨callee, dst, args, checks, hE⟩)
       obtain ⟨hF, hBl, hI, hCs, hH⟩ := hAdv
       refine ⟨fun b hb => ?_, callers_sub_cert hCs hC.callers⟩
@@ -941,7 +946,7 @@ theorem CertBound.step {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
       obtain ⟨value, afterRead, flag, hR, _, hT⟩ := hctl
       obtain ⟨hCtx, hEv⟩ := readValue_evStep hR
       refine transfer_cert hDB (hCtx.1 ▸ hg) hmem (hid.trans hCtx.2.1.symm) (bindingRoutes_branch hEnd flag)
-        ?_ (callers_sub_cert hCtx.2.2.2 hC.callers) hT
+        ?_ (callers_sub_cert hCtx.2.2.2.2 hC.callers) hT
       rw [hCtx.1, hCtx.2.1, BindingEvent.after_append]
       exact hEv _ hCur'
     | ret operand =>
@@ -965,7 +970,7 @@ theorem CertBound.step {mem : Memory lang profile} (hDB : mem.DefinitelyBound)
         exact writeParams_holds hW hH (fun p hp => hp) r t hr hcl
       · have hsub : CallersSub q.callers rest := fun c hc => ⟨c, hcs ▸ List.mem_cons_of_mem _ hc,
           rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        exact callers_sub_cert (hsub.trans hC2.2.2.2) hC.callers
+        exact callers_sub_cert (hsub.trans hC2.2.2.2.2) hC.callers
     | trap _ _ => intro hctl; exact hctl.elim
     | invalid => intro hctl; exact hctl.elim
 

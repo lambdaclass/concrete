@@ -1,5 +1,5 @@
 import Concrete.Memory.SSARenamingCarriedEdge
-import Concrete.Memory.SSARenamingCertBound
+import Concrete.Memory.SSARenamingProgramStep
 
 /-!
 # The `RenamingOf` edge clause (IR1 spike, unsealed)
@@ -29,8 +29,11 @@ The clause names static data only. The slot lists carry placeholder values, and 
 simulation lemma re-fills them with the runtime values (`EdgeSlot.withVals`,
 `CarriedSlot.withVals`). Every projection the clause uses ignores values.
 
+- **lowered bodies**: `S`'s body (in `rv.bodies`) is the decoded argument loads, and `C`'s body
+  is one synthetic `transfer` of the materialized captures into their `Memory` places.
 - `EdgeRenaming.simulates`: the clause plus the runtime facts of the `Memory` edge give the
-  whole `RegView` split run, and `R` under `T`'s entry `rho` after it.
+  whole `RegView` split run as program steps (`SpikeRegView.Steps`, from the source block's
+  terminator to `T`'s entry), and `R` under `T`'s entry `rho` after it.
 - `Transfer.unique_of_virtual`: a `Transfer` into a block whose parameters are all virtual
   has one successor. This identifies the run's states with a concrete run.
 -/
@@ -253,6 +256,38 @@ theorem jumpReads_shape (base : Nat) (js : List (JumpSlot language.operands.Ty l
   | nil => rfl
   | cons j rest ih => simp [jumpReads, ih, JumpSlot.shape]
 
+/-- `EdgeSlot.capReads` on value-free slots: the reads of the materialized captures. -/
+def EdgeSlot.capReadsOf (base : Nat) {Val : Type} :
+    List (EdgeSlot language.operands.Ty Val) → List (Sigma (MemoryRead language.operands.Ty lang.literal))
+  | [] => []
+  | .mat ty _ c _ :: rest => ⟨ty, BIR.registerRead (lang := lang) base (.value c)⟩ :: capReadsOf base rest
+  | .virt .. :: rest => capReadsOf base rest
+
+theorem EdgeSlot.capReads_eq (base : Nat) :
+    ∀ slots : List (EdgeSlot language.operands.Ty language.operands.Val),
+      EdgeSlot.capReads (lang := lang) base slots = EdgeSlot.capReadsOf (lang := lang) base (slots.map shape)
+  | [] => rfl
+  | .mat .. :: rest => by simp [EdgeSlot.capReads, EdgeSlot.capReadsOf, shape, capReads_eq base rest]
+  | .virt .. :: rest => by simp [EdgeSlot.capReads, EdgeSlot.capReadsOf, shape, capReads_eq base rest]
+
+theorem EdgeSlot.matDests_shape {Ty Val : Type} :
+    ∀ slots : List (EdgeSlot Ty Val), EdgeSlot.matDests (slots.map shape) = EdgeSlot.matDests slots
+  | [] => rfl
+  | .mat .. :: rest => by simp [EdgeSlot.matDests, shape, matDests_shape rest]
+  | .virt .. :: rest => by simp [EdgeSlot.matDests, shape, matDests_shape rest]
+
+theorem EdgeSlot.capReadsOf_tys (base : Nat) {Val : Type} :
+    ∀ slots : List (EdgeSlot language.operands.Ty Val),
+      (EdgeSlot.capReadsOf (lang := lang) base slots).map Sigma.fst = (EdgeSlot.matDests slots).map Sigma.fst
+  | [] => rfl
+  | .mat .. :: rest => by simp [EdgeSlot.capReadsOf, EdgeSlot.matDests, capReadsOf_tys base rest]
+  | .virt .. :: rest => by simp [EdgeSlot.capReadsOf, EdgeSlot.matDests, capReadsOf_tys base rest]
+
+/-- The capture block's body: one synthetic `transfer` of the materialized captures. -/
+def captureBody (base : Nat) (site : CFGSite) (slots0 : List (EdgeSlot language.operands.Ty Unit)) :
+    List (MemoryViewOp lang) :=
+  [.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0))]
+
 /-! ## The edge clause -/
 
 /-- The register jump's slots of the static data: one per virtual parameter, then one per
@@ -294,11 +329,15 @@ structure EdgeRenaming (mem : Memory lang profile) (rv : SpikeRegView lang profi
   blockS : ∀ s : MemoryRegisters language profile, s.frame = fn →
     rv.metaView.blockAt { s with block := S } = some blkS
   paramsS : blkS.params = []
+  /-- `S`'s lowered body is the argument loads. -/
+  bodyS : rv.bodyAt fn S = some (loads.map (decodeRegOp base))
   endS : blkS.ending = .jump ⟨C, (decodeArgs base sArgs).memoryReads ++
     ks0.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩⟩
   blockC : ∀ s : MemoryRegisters language profile, s.frame = fn →
     rv.metaView.blockAt { s with block := C } = some blkC
   paramsC : blkC.params = (edgeCaps slots0 ks0).map fun c => ⟨c.1, BIR.register base c.2⟩
+  /-- `C`'s lowered body moves the materialized captures into their places. -/
+  bodyC : ∃ site, rv.bodyAt fn C = some (captureBody (lang := lang) base site slots0)
   endC : blkC.ending = .jump ⟨T, (edgeJumps slots0 ps ks0).map fun j =>
     ⟨j.ty, BIR.registerRead (lang := lang) base (.value j.c)⟩⟩
   blockT : ∀ s : MemoryRegisters language profile, s.frame = fn →
@@ -358,22 +397,9 @@ theorem carried_slots_of_bound {qMid : MemoryRegisters language profile}
       · exact ⟨hl, hi, hv⟩
       · exact hB k hk
 
-/-- **The edge clause gives the split run and `R` under the target's entry `rho`.**
-
-The runtime facts are those of the `Memory` edge:
-- `R` at the source;
-- the argument reads;
-- the parameter writes;
-- the runtime slot values;
-- the definite-binding certificate (`CertBound`, a reachable-state invariant of `Memory`) at the
-  jump, with the source block's jump terminator.
-
-The carried roots are bound after the argument reads by the certificate (`CertBound.carried`),
-so their slots are filled from the state; no hypothesis about them remains.
-The clause supplies every static hypothesis of `mixed_edge_carried_simulates`.
-`pfresh_of_static` gives its dynamic `hPFresh`, and `edge_join` re-bases the result on the
-entry `rho`. -/
-theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+/-- The split run's parts, as sub-relations of `Memory` (`EdgeRenaming.simulates` assembles them
+into program steps). -/
+theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {rv : SpikeRegView lang profile}
     {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
     {T S C : BlockId} {tys : List language.operands.Ty}
     {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
@@ -477,6 +503,129 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView la
     (fun z e hz he => h.agree z e (hXs ▸ hz) he)
   rw [jumpXs_append]; exact List.mem_append_left _ (hSlotsJs ty x c v hm)
 
+theorem regs_with_block {s : MemoryRegisters language profile} {b : BlockId} (h : s.block = b) :
+    { s with block := b } = s := by
+  cases s; cases h; rfl
+
+/-- **The edge clause gives the split run as program steps, and `R` under the target's entry
+`rho`.**
+
+The `RegView` starts at the end of the lowered source block, whose terminator jumps to `S` with
+no arguments. It runs `S`'s loads, `S`'s jump to `C`, `C`'s synthetic `transfer` and `C`'s jump to
+`T`: each is one `SpikeRegView.Step`, fetched from `rv.bodies`.
+
+The runtime facts are those of the `Memory` edge:
+- `R` at the source;
+- the argument reads;
+- the parameter writes;
+- the runtime slot values;
+- the definite-binding certificate (`CertBound`, a reachable-state invariant of `Memory`) at the
+  jump, with the source block's jump terminator.
+
+The carried roots are bound after the argument reads by the certificate (`CertBound.carried`),
+so their slots are filled from the state; no hypothesis about them remains. -/
+theorem EdgeRenaming.simulates {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem rv base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {q q' qMid n : MemoryRegisters language profile} {vals : List language.operands.Val}
+    (hFrame : q.frame = fn) (hCompat : FrameCompat mem rv fn base)
+    (hR0 : R mem rv base rhoEnd [] [] q q')
+    (hArgsReady : MixedArgsReady mem q mArgs)
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (hShape : slots.map EdgeSlot.shape = slots0)
+    (hRead : mem.readOperands mArgs.memoryReads q = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hOK : SlotsOK mem q slots)
+    (hT : mem.Transfer ⟨T, mArgs.memoryReads⟩ q n false)
+    {srcM : MemoryBlock lang} (hDB : mem.DefinitelyBound) (hCert : CertBound mem q)
+    (hSrc : mem.blockAt q = some srcM) (hEnd : srcM.ending = .jump ⟨T, mArgs.memoryReads⟩)
+    (hPC : q.instruction = srcM.body.length) (hEx : q.resourceExhausted = false)
+    {bodyB : List (MemoryViewOp lang)} {blkB : MemoryBlock lang}
+    (hBodyB : rv.bodyAt q'.frame q'.block = some bodyB) (hBlkB : rv.metaView.blockAt q' = some blkB)
+    (hEndB : blkB.ending = .jump ⟨S, []⟩) (hPCB : q'.instruction = bodyB.length) :
+    ∃ n'', rv.Steps q' n'' ∧ R mem rv base entry [] [] n n'' := by
+  obtain ⟨ks, hKShape, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
+    h.simulates_parts hFrame hCompat hR0 hArgsReady slots hShape hRead hVals hOK hT hDB hCert hSrc hEnd hPC
+  refine ⟨n'', ?_, hR⟩
+  have hRel : StateRel mem rv base rhoEnd [] q q' := by
+    obtain ⟨qm, pv, hrd, _, hRel⟩ := hR0
+    simp only [Memory.readOperands, Option.some.injEq, Prod.mk.injEq] at hrd
+    obtain ⟨-, rfl⟩ := hrd
+    exact hRel
+  have hF' : q'.frame = fn := hRel.frameEq.trans hFrame
+  have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
+  -- the source block's terminator: jump to `S`
+  obtain ⟨hFS, hBS, hIS, hES⟩ := transfer_ctx h1
+  have st1 : rv.Step q' qS' :=
+    rv.step_ctrl hBodyB hBlkB hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact h1)
+  -- `S`'s loads
+  have hAtS : ∀ s : MemoryRegisters language profile, s.frame = qS'.frame → s.block = qS'.block →
+      rv.bodyAt s.frame s.block = some (loads.map (decodeRegOp base)) ∧ rv.metaView.blockAt s = some blkS := by
+    intro s hs hb
+    have hsf : s.frame = fn := hs.trans (hFS.trans hF')
+    have hsb : s.block = S := hb.trans hBS
+    refine ⟨by rw [hsf, hsb]; exact h.bodyS, ?_⟩
+    have := h.blockS s hsf
+    rwa [regs_with_block hsb] at this
+  obtain ⟨stL, hFL, hBL, hIL, hEL⟩ := ExecSyntheticLoads.steps h2 hAtS
+    (by rw [hIS, List.drop_zero, Nat.zero_add, ← List.length_map (f := decodeRegOp base),
+      List.drop_length, List.append_nil]) (hES.trans hEx')
+  -- `S`'s jump to `C`
+  have hBodyL := (hAtS qL' hFL hBL).1
+  have hBlkL := (hAtS qL' hFL hBL).2
+  have hKReads : ks.map (fun k => (⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩ :
+      Sigma (MemoryRead language.operands.Ty lang.literal))) =
+      ks0.map fun k => ⟨k.ty, BIR.registerRead (lang := lang) base k.cur⟩ := by
+    rw [← hKShape, List.map_map]; rfl
+  obtain ⟨hFC, hBC, hIC, hEC⟩ := transfer_ctx h3
+  have st2 : rv.Step qL' qC' :=
+    rv.step_ctrl hBodyL hBlkL (by rw [hIL, hIS, Nat.zero_add, List.length_map]) hEL (hEC.trans hEL)
+      (by rw [h.endS, ← hKReads]; exact h3)
+  -- `C`'s synthetic transfer
+  obtain ⟨site, hBodyC⟩ := h.bodyC
+  have hCf : qC'.frame = fn := hFC.trans (hFL.trans (hFS.trans hF'))
+  have hBlkC : rv.metaView.blockAt qC' = some blkC := by
+    have := h.blockC qC' hCf
+    rwa [regs_with_block hBC] at this
+  have hBodyC' : rv.bodyAt qC'.frame qC'.block = some (captureBody (lang := lang) base site slots0) := by
+    rw [hCf, hBC]; exact hBodyC
+  have hOp : rv.opStep qC' qt.advance
+      (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReadsOf (lang := lang) base slots0)))
+      false := by
+    refine ⟨vs, qa, qt, ?_, EdgeSlot.capReadsOf_tys base slots0, ?_, rfl⟩
+    · rw [← hShape, ← EdgeSlot.capReads_eq]; exact h4
+    · rw [← hShape, EdgeSlot.matDests_shape]; exact h5
+  obtain ⟨hFt, hBt, hIt, hEt⟩ := readParams_ctx h4 h5
+  have st3 : rv.Step qC' qt.advance :=
+    rv.step_op hBodyC' hBlkC (by rw [hIC]; rfl) (hEC.trans hEL) (hEt.trans (hEC.trans hEL)) hOp
+  -- `C`'s jump to `T`
+  have hBlkt : rv.metaView.blockAt qt.advance = some blkC := by
+    have := h.blockC qt.advance (hFt.trans hCf)
+    rwa [regs_with_block (show qt.advance.block = C from hBt.trans hBC)] at this
+  have hBodyt : rv.bodyAt qt.advance.frame qt.advance.block =
+      some (captureBody (lang := lang) base site slots0) := by
+    show rv.bodyAt qt.frame qt.block = _
+    rw [hFt, hBt]; exact hBodyC'
+  obtain ⟨_, _, _, hEn⟩ := transfer_ctx h6
+  have st4 : rv.Step qt.advance n'' :=
+    rv.step_ctrl hBodyt hBlkt (by show qt.instruction + 1 = 1; rw [hIt, hIC])
+      (hEt.trans (hEC.trans hEL)) (hEn.trans (hEt.trans (hEC.trans hEL)))
+      (by
+        rw [h.endC]
+        have hJ := Transfer.setPC (qt.instruction + 1) h6
+        rwa [jumpReads_shape, List.map_append, EdgeSlot.jumps_shape, hShape, List.map_map,
+          show (JumpSlot.shape ∘ CarriedSlot.header) = CarriedSlot.header ∘ CarriedSlot.shape from rfl,
+          ← List.map_map, hKShape] at hJ)
+  exact .step st1 (stL.trans (.step st2 (.step st3 (.single st4))))
+
 /-! ## `RenamingOf` with the edge clause -/
 
 /-- **The terminator clause.** A `Memory` jump `src → T` is lowered as:
@@ -507,12 +656,15 @@ def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (ba
 
 /-- **The function-level `RenamingOf` relation.** Each source block maps to a lowered block
 whose body satisfies `InstsRename` from the witness's entry `rho`. Its terminator satisfies
-`JumpRenames` from the `rho` at the end of the body. -/
+`JumpRenames` from the `rho` at the end of the body. The register view's `bodies` hold the
+decoded lowered blocks (`bodiesEq`), so `SpikeRegView.Step` runs exactly the lowered code. -/
 structure RenamingOf (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
     (fn : FnId) (mGraph : MemoryGraph lang)
     (sBlocks : AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin))
     (w : RenamingWitness language.operands.Ty lang.literal) : Prop where
   entryMapped : w.blockMap mGraph.entry ≠ none
+  bodiesEq : ∀ sBlkId sBody sBoundary, AList.lookup sBlocks sBlkId = some (sBody, sBoundary) →
+    rv.bodyAt fn sBlkId = some (sBody.map (decodeRegOp base))
   blocksRename : ∀ mBlk ∈ mGraph.blocks.toList,
     ∃ sBlkId sBody sBoundary rhoEnd,
       w.blockMap mBlk.id = some sBlkId ∧

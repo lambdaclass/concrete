@@ -335,6 +335,14 @@ def regTys : List (PlaceId × EarlyTy) :=
     (⟨17⟩, u8), (⟨18⟩, u8), (⟨19⟩, bt), (⟨20⟩, tok), (⟨21⟩, tok), (⟨22⟩, bt), (⟨23⟩, tok),
     (⟨24⟩, tok), (⟨25⟩, tok)]
 
+/-- A located `Memory` op as a register-view op. -/
+def viewOp (op : LocatedOp (MemoryInst witnessLowering)) : MemoryViewOp witnessLowering :=
+  .located op.origin op.instruction
+
+/-- The lowering. `bodies` holds each block's code for `SpikeRegView.Step`: the located ops of
+the original blocks, nothing in the split blocks (`⟨4⟩`, `⟨6⟩`: no materialized arguments to
+load), and an empty synthetic `transfer` in the capture blocks (`⟨5⟩`, `⟨7⟩`: no materialized
+captures). -/
 def carRV : SpikeRegView witnessLowering witnessProfile where
   metaView := {
     project := witnessProject
@@ -364,7 +372,17 @@ def carRV : SpikeRegView witnessLowering witnessProfile where
     storage := [(witnessFn, regTys.map fun e => (e.1, .virtual))]
     mutableLocals := [(witnessFn, regTys.map Prod.fst)]
     declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)] }
-  bodies := []
+  bodies := [(witnessFn, [
+    (⟨0⟩, [nullOp oc "makeTok" tok 13, nullOp oc "makeTok" tok 14, nullOp oc "yes" bt 15].map viewOp),
+    (⟨1⟩, []),
+    (⟨2⟩, [⟨oc, .op (ty := u8) (vp 17) (opcode := .named ⟨"eat"⟩) () (.cons (rm 12 (ty := tok)) .nil) [] []⟩,
+      nullOp oc "makeTok" tok 25, nullOp oc "no" bt 16].map viewOp),
+    (⟨3⟩, [⟨oc, .op (ty := u8) (vp 18) (opcode := .named ⟨"consume"⟩) ()
+      (.cons (rm 12 (ty := tok)) (.cons (rm 11 (ty := tok)) .nil)) [] []⟩].map viewOp),
+    (⟨4⟩, []),
+    (⟨5⟩, [.synthetic (.jumpEdge witnessFn ⟨4⟩ ⟨5⟩) (.transfer [] [])]),
+    (⟨6⟩, []),
+    (⟨7⟩, [.synthetic (.jumpEdge witnessFn ⟨6⟩ ⟨7⟩) (.transfer [] [])])])]
 
 abbrev RV := carRV.metaView
 
@@ -1054,9 +1072,11 @@ theorem car_back_clause :
   paramsM := rfl
   blockS := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨4⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsS := rfl
+  bodyS := by with_unfolding_all rfl
   endS := by with_unfolding_all rfl
   blockC := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨5⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsC := by with_unfolding_all rfl
+  bodyC := ⟨.jumpEdge witnessFn ⟨4⟩ ⟨5⟩, by with_unfolding_all rfl⟩
   endC := by with_unfolding_all rfl
   blockT := fun s hs => by unfold Memory.blockAt; rw [show ({ s with block := ⟨1⟩ } : MemoryRegisters carLanguage witnessProfile).frame = witnessFn from hs]; rfl
   paramsT := by with_unfolding_all rfl
@@ -1169,7 +1189,7 @@ as the entry edge (`car_R_entry`). The carried root `x` is bound by the certific
 hypothesis. -/
 theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n1 := by
   obtain ⟨ks, hks, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
-    car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
+    car_back_clause.simulates_parts (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
       (by
         refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
         have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
@@ -1204,6 +1224,29 @@ theorem car_R_back : R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12
     (fun blk hb => carRV_params_virtual qC rfl _ blk hb) h6 (by with_unfolding_all exact rvT_T)
   subst e6
   exact hR
+
+/-- **The back edge as register-view program steps.** From the end of the lowered `B2`, the
+`RegView` runs `B2`'s jump, the split block, the capture block's synthetic `transfer` and its
+jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a state related to
+`c12` under `B1`'s entry `rho`. -/
+theorem car_back_steps :
+    ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 10 rhoB1 [] [] c12 n'' :=
+  car_back_clause.simulates (q := c11) (qMid := c11r) (vals := [F, K]) rfl carCompat car_R_back_src
+      (by
+        refine ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun v q1 h => ?_⟩
+        have h' : carMem.readValue (language := carLanguage) c11 (.copy (vp 6 (ty := bt))) = some (F, c11) := by
+          with_unfolding_all rfl
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj (h.symm.trans h'))
+        exact ⟨⟨rfl, rfl, by decide, by decide, rfl⟩, fun _ _ _ => trivial⟩)
+      [.virt bt ⟨2⟩ ⟨9⟩ F, .virt tok ⟨1⟩ ⟨10⟩ K] rfl
+      (by with_unfolding_all rfl) rfl
+      ⟨rfl, rfl, fun _ => ⟨rfl, by decide⟩, by decide, rfl, rfl, fun h => absurd h (by decide), by decide, trivial⟩
+      car_transfer2
+      (srcM := memBlk2)
+      ((Memory.checkDefinitelyBound_iff (language := carLanguage) carMem).mp carMem_definitelyBound)
+      car_cert_c11 (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
+    (blkB := blkAt 2) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
 /-! ### Without carried parameters the valid variant fails
 
