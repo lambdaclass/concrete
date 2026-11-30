@@ -420,6 +420,26 @@ structure InstLoweredAt (ssa : SpikeSSA lang profile) (fn : FnId) (rho : Rho lan
     AList.lookup (ssa.blocksOf fn) b' = some (sBody, sBnd) ∧ List.Sublist ops sBody
   fresh : LoadsFresh rho ops
 
+/-- **A register an instruction's lowered ops define is typed** at the function's base: it is a
+defined register of the lowered block they lie in (`opDefs`, `graphDefs`), so formation types it. -/
+theorem InstLoweredAt.defType {ssa : SpikeSSA lang profile} {fn : FnId} {rho : Rho language.operands.Ty lang.literal}
+    {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} (hLow : InstLoweredAt ssa fn rho ops)
+    (hForm : ssa.Formed) {op : RegOp (SpikeSSAInst lang) (SyntheticInst lang)} (hop : op ∈ ops)
+    {d : Sigma (SSAValue language.operands.Ty)} (hd : d ∈ opDefs op) :
+    ssa.regView.metaView.rootType fn ⟨ssa.baseOf fn + d.2.id⟩ = some d.1 := by
+  obtain ⟨⟨b', sBody, sBnd, hLook, hSub⟩, -⟩ := hLow
+  obtain ⟨locals, g, blk, hL, hb, hBody⟩ := SpikeSSA.mem_of_blocksOf hLook
+  exact SpikeSSA.regView_rootType_def hForm hL (opDef_mem_graphDefs hb (hBody ▸ hSub.subset hop) hd)
+
+/-- **A register an instruction's lowered ops define is virtual** (`InstLoweredAt.defType`,
+`SpikeSSA.regView_regVirtual`). -/
+theorem InstLoweredAt.defVirtual {ssa : SpikeSSA lang profile} {fn : FnId} {rho : Rho language.operands.Ty lang.literal}
+    {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} (hLow : InstLoweredAt ssa fn rho ops)
+    (hForm : ssa.Formed) {op : RegOp (SpikeSSAInst lang) (SyntheticInst lang)} (hop : op ∈ ops)
+    {d : Sigma (SSAValue language.operands.Ty)} (hd : d ∈ opDefs op) :
+    ssa.regView.metaView.classAt fn ⟨ssa.baseOf fn + d.2.id⟩ = some .virtual :=
+  (SpikeSSA.regView_regVirtual hForm fn d.2.id d.1 (hLow.defType hForm hop hd)).1
+
 /-- **The loads of a source instruction are well formed** (`LoadsWellFormed`, derived): the
 renaming gives their freshness, formation their distinctness, type and class (they lie in one
 lowered block), and the handoff (`PromotionPlacesWF`) the class of the places they read. `loads` is

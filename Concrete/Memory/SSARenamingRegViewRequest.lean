@@ -133,6 +133,32 @@ theorem SpikeRegView.StepWith.of_normal {rv : SpikeRegView lang profile} {c : St
   unfold SpikeRegView.StepWith
   rw [hs, hn]; simp only [Bool.false_eq_true, ↓reduceIte]; exact h
 
+/-- **A register-view step at a located instruction** is the instruction's step at the same choice:
+normal, or exhausting from some outcome. -/
+theorem SpikeRegView.StepWith.located_inv {rv : SpikeRegView lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} {body : List (MemoryViewOp lang)} {orig : Origin}
+    {inst : MemoryInst lang} (hB : rv.bodyAt s.frame s.block = some body)
+    (hOp : body[s.instruction]? = some (.located orig inst)) (h : rv.StepWith c s n) :
+    s.resourceExhausted = false ∧
+      ((n.resourceExhausted = false ∧ rv.metaView.InstructionStepChoice c s n false true inst false) ∨
+        (n = {s with resourceExhausted := true} ∧
+          ∃ p, rv.metaView.InstructionStepChoice c s p false true inst true)) := by
+  unfold SpikeRegView.StepWith at h
+  cases hs : s.resourceExhausted
+  · refine ⟨rfl, ?_⟩
+    cases hn : n.resourceExhausted
+    · simp only [hs, hn, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b, k, hb, -, hM⟩ := h
+      rw [hB] at hb; cases hb
+      rw [hOp] at hM
+      exact .inl ⟨rfl, hM⟩
+    · simp only [hs, hn, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨rfl, p, b, k, hb, -, hM⟩ := h
+      rw [hB] at hb; cases hb
+      rw [hOp] at hM
+      exact .inr ⟨rfl, p, hM⟩
+  · simp [hs] at h
+
 /-- **The request of a register-view step** fits the placements a normal step consumes. -/
 theorem SpikeRegView.StepWith.request {rv : SpikeRegView lang profile} (wf : rv.metaView.LayoutsWF)
     {c : StepChoice language} {s n : MemoryRegisters language profile}

@@ -31,29 +31,6 @@ the edge (the entry jump into `S`, `S`'s loads, the capture jump into `C`, the r
   before `C`'s transfer.
 -/
 
-namespace Concrete.Interfaces.Memory
-
-open ConcreteSpec.Core
-open ConcreteSpec.StageInterface
-
-variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-
-/-- Virtual roots request no layout. -/
-theorem freshLayoutsFrom_nil_of_virtual (memory : Memory lang profile) (fn : FnId) :
-    ∀ (roots live : List PlaceId), (∀ r ∈ roots, memory.classAt fn r = some .virtual) →
-      memory.freshLayoutsFrom fn live roots = []
-  | [], _, _ => rfl
-  | r :: rest, live, h => by
-    have hr := h r List.mem_cons_self
-    have ih := fun l => freshLayoutsFrom_nil_of_virtual memory fn rest l
-      (fun x hx => h x (List.mem_cons_of_mem _ hx))
-    unfold freshLayoutsFrom
-    by_cases hl : r ∈ live
-    · simp [hl, ih]
-    · simp [hl, hr, ih]
-
-end Concrete.Interfaces.Memory
-
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
@@ -225,13 +202,6 @@ theorem EdgeClause.paramsS_nil {mem : Memory lang profile} {rv : SpikeRegView la
   exact hE.paramsS
 
 /-! ## The edge prefix is the target's forced run -/
-
-theorem ExecSyntheticLoads.frame {rv : SpikeRegView lang profile} {base : Nat}
-    {L : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {q0 q2 : MemoryRegisters language profile}
-    (h : ExecSyntheticLoads rv base L q0 q2) : q2.frame = q0.frame := by
-  induction h with
-  | nil => rfl
-  | load hS _ ih => exact ih.trans (opStep_load_ctx hS).1
 
 /-- **A well-formed synthetic load prefix is deterministic**: each load writes one virtual register
 (`LoadsWellFormed`), and virtual writes have one result (`WriteParams.unique_of_virtual`). -/

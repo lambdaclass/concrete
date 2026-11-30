@@ -303,6 +303,31 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     · subst hn
       exact ⟨_, hExh rfl, .inr ⟨rfl, rfl, hRel.effectsEq⟩⟩
 
+/-- **An `.op` into a virtual root never exhausts**: its request writes only the virtual root, so it
+requests no layout (`freshLayoutsFrom_nil_of_virtual`), and the empty request fits `[]`, while an
+exhausting step's request fits nothing (`InstructionStepChoice.exhausted_request`). -/
+theorem op_virtual_not_exhausted {mem : Memory lang profile} {c : StepChoice language}
+    {s p : MemoryRegisters language profile} {logical : Bool} {opcode : Operator}
+    {types : List language.operands.Ty} {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty}
+    {fop : lang.operation opcode types ty} {args : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck} {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
+    (h : mem.InstructionStepChoice c s p logical true (.op dst fop args checks addrs) true)
+    (hV : mem.classAt s.frame dst.logical.root = some .virtual) : False := by
+  obtain ⟨-, r, hr, hu⟩ := Memory.InstructionStepChoice.exhausted_request h
+  obtain ⟨values, afterReads, result, effects, changed, -, hRead, rfl⟩ := hr
+  refine hu [] ?_
+  rw [readArgs_eq_readOperands] at hRead
+  have hF : (Memory.applyOperation (Memory.prepareAddresses afterReads addrs) logical changed).frame = s.frame :=
+    (show _ = (Memory.prepareAddresses afterReads addrs).frame by cases logical <;> rfl).trans
+      ((prepareAddresses_fields afterReads addrs).1.trans (readOperands_frame hRead))
+  have hL := Memory.freshLayoutsFrom_nil_of_virtual mem
+    (Memory.applyOperation (Memory.prepareAddresses afterReads addrs) logical changed).frame
+    [dst.logical.root] (Memory.applyOperation (Memory.prepareAddresses afterReads addrs) logical changed).live
+    (fun r hr => by rw [List.mem_singleton.mp hr, hF]; exact hV)
+  simp only [Memory.destRequest, Bool.or_true, ↓reduceIte, Memory.writeRequest, Memory.freshLayouts,
+    List.map_cons, List.map_nil]
+  rw [hL]; exact Memory.Request.fits_nil.mpr rfl
+
 /-- **The `.op` backward step from source safety (rd20 task 1).** At a checkpoint before an `.op`
 into a virtual root, the register view's synthetic load prefix and its `.op` at a choice `c` are
 matched by one source step at the same `c` (same answer, no placement), related by `R` at the next
@@ -310,11 +335,14 @@ checkpoint. Nothing about the source's run is assumed: source safety gives some 
 that step supplies the readiness, liveness and write-permission premises of
 `op_with_loads_simulates_at` (`op_source_ready`). No choice swap is needed: the source admits the
 target's answer because both sides apply the operation to equal arguments and stores, and an `.op`
-into a virtual root places nothing. -/
+into a virtual root places nothing. The target's step is any register-view step at `c` from the
+loaded state (`hStep`): it is the lowered `.op` (`located_inv`), never exhausting
+(`op_virtual_not_exhausted`), and its register `v` is virtual by formation (`InstLoweredAt.defVirtual`,
+the op being the tail of the instruction's lowered ops). -/
 theorem op_target_step_safe {mem : Memory lang profile}
     {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
-    {q q' q'_loaded q'' : MemoryRegisters language profile}
+    {q q' q'_loaded qT : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
     {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
     {x : PlaceId} {v : SSAValue language.operands.Ty ty}
@@ -332,21 +360,21 @@ theorem op_target_step_safe {mem : Memory lang profile}
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
       (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
-    (hPP : mem.PromotionPlacesWF language) {tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
-    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ tail))
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.op (.reg v) fop sArgs checks addrs)]))
     (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
     (hXTy : mem.rootType q.frame x = some ty)
-    (hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual)
     (hNonInt : DefNonInterfering rho1 x v.id)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
-    (c : StepChoice language)
-    (hOpStep : ssa.regView.metaView.InstructionStepChoice c q'_loaded q'' false true
-      (.op (BIR.register base v) fop (decodeArgs base sArgs) checks
-        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) :
+    {body : List (MemoryViewOp lang)}
+    (hBodyL : ssa.regView.bodyAt q'_loaded.frame q'_loaded.block = some body)
+    (hOpL : body[q'_loaded.instruction]? =
+      some (decodeRegOp base (.located orig (.op (.reg v) fop sArgs checks addrs))))
+    (c : StepChoice language) (hStep : ssa.regView.StepWith c q'_loaded qT) :
     ∃ q₁, mem.StepWith c q q₁ ∧
-      R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁ q'' ∧
-      q₁.effects = q''.effects := by
+      R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁ qT ∧
+      q₁.effects = qT.effects := by
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
   obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
@@ -358,6 +386,21 @@ theorem op_target_step_safe {mem : Memory lang profile}
   have hLoadsWF : LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] :=
     hCompat.baseEq ▸ hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hAt)
       (hInst ▸ hArgsRen.matLoads_op)
+  -- the register `v` is virtual: the op defines it in a lowered block (`InstLoweredAt.defVirtual`)
+  have hFL : q'_loaded.frame = q.frame := (ExecSyntheticLoads.frame hLoadsExec).trans (R.to_checkpoint hR0).frameEq
+  have hRegVirtQ : ssa.regView.metaView.classAt q.frame ⟨base + v.id⟩ = some .virtual :=
+    hCompat.baseEq ▸ hLow.defVirtual hForm (List.mem_append_right _ List.mem_cons_self) (d := ⟨ty, v⟩)
+      (by simp [opDefs, destDefs])
+  have hRegVirt : ssa.regView.metaView.classAt q'.frame ⟨base + v.id⟩ = some .virtual := by
+    rw [(R.to_checkpoint hR0).frameEq]; exact hRegVirtQ
+  -- the target's `.op` at `c` is normal: an `.op` into a register never exhausts
+  obtain ⟨-, hCase⟩ := SpikeRegView.StepWith.located_inv (orig := orig)
+    (inst := decodeInst base (.op (.reg v) fop sArgs checks addrs)) hBodyL hOpL hStep
+  obtain ⟨-, hOpStep⟩ : qT.resourceExhausted = false ∧ ssa.regView.metaView.InstructionStepChoice c q'_loaded qT
+      false true (decodeInst base (.op (.reg v) fop sArgs checks addrs)) false := by
+    rcases hCase with h | ⟨-, p, h⟩
+    · exact h
+    · exact (op_virtual_not_exhausted h (by rw [hFL]; exact hRegVirtQ)).elim
   rw [hInst] at hCls
   have hXCls : mem.classAt q.frame x = some .virtual := hCls _ List.mem_cons_self
   have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>

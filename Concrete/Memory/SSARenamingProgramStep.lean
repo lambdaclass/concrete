@@ -158,6 +158,13 @@ theorem opStep_load_ctx {rv : SpikeRegView lang profile} {s n : MemoryRegisters 
   exact ⟨hC2.1.trans hC1.1, hC2.2.1.trans hC1.2.1,
     congrArg (· + 1) (hC2.2.2.1.trans hC1.2.2.1), hC2.2.2.2.1.trans hC1.2.2.2.1⟩
 
+theorem ExecSyntheticLoads.frame {rv : SpikeRegView lang profile} {base : Nat}
+    {L : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {q0 q2 : MemoryRegisters language profile}
+    (h : ExecSyntheticLoads rv base L q0 q2) : q2.frame = q0.frame := by
+  induction h with
+  | nil => rfl
+  | load hS _ ih => exact ih.trans (opStep_load_ctx hS).1
+
 theorem opStep_transfer_ctx {rv : SpikeRegView lang profile} {s n : MemoryRegisters language profile}
     {site : CFGSite} {dests : List (Sigma (Place language.operands.Ty))}
     {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))}

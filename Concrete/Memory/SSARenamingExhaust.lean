@@ -125,6 +125,20 @@ theorem StepWith.exhausted_request {memory : Memory lang profile} {c : StepChoic
     obtain ⟨hP, r, hr, hu⟩ := ControlStepChoice.exhausted_request h.2
     exact ⟨hP, r, ⟨b, hb, by rw [hop]; exact ⟨h.1, hr⟩⟩, hu⟩
 
+/-- Virtual roots request no layout. -/
+theorem freshLayoutsFrom_nil_of_virtual (memory : Memory lang profile) (fn : FnId) :
+    ∀ (roots live : List PlaceId), (∀ r ∈ roots, memory.classAt fn r = some .virtual) →
+      memory.freshLayoutsFrom fn live roots = []
+  | [], _, _ => rfl
+  | r :: rest, live, h => by
+    have hr := h r List.mem_cons_self
+    have ih := fun l => freshLayoutsFrom_nil_of_virtual memory fn rest l
+      (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    unfold freshLayoutsFrom
+    by_cases hl : r ∈ live
+    · simp [hl, ih]
+    · simp [hl, hr, ih]
+
 end Concrete.Interfaces.Memory
 
 namespace Concrete.Memory.SSARenamingSpike

@@ -172,11 +172,13 @@ theorem bindAssign_mat_progress_after_loads_at {mem : Memory lang profile}
 `.assign` into a materialized place, after the register view runs the read's synthetic load
 prefix, its `.assign` at a choice `c` is matched by the source's step at `c`, related by `R` at
 the next checkpoint. Source safety gives some source step, whose read makes the operand ready
-(`OperandReady.of_readValue`); `bindAssign_mat_simulates_at` does the rest. -/
+(`OperandReady.of_readValue`); `bindAssign_mat_simulates_at` does the rest. The target's step is any
+register-view step at `c` from the loaded state: it is the lowered `.assign` (`located_inv`), which
+never exhausts. -/
 theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
     {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
     {rho0 rho1 : Rho language.operands.Ty lang.literal}
-    {q q' q'_loaded q'' : MemoryRegisters language profile}
+    {q q' q'_loaded qT : MemoryRegisters language profile}
     {fn : FnId} {blk : BlockId} {instIdx : Nat}
     {ty : language.operands.Ty} {p : Place language.operands.Ty ty}
     {mSrc : MemoryRead language.operands.Ty lang.literal ty}
@@ -189,15 +191,16 @@ theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
     (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
     (hInst : o.instruction = .bind ⟨p, .materialized⟩ mSrc ∨
       o.instruction = .assign ⟨p, .materialized⟩ mSrc)
-    (hPP : mem.PromotionPlacesWF language) {tail : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
-    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ tail))
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.assign p sSrc)]))
     (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
-    (c : StepChoice language)
-    (hStep : ssa.regView.metaView.InstructionStepChoice c q'_loaded q'' false true
-      (.assign ⟨p, .materialized⟩ (BIR.registerRead base sSrc)) false) :
-    ∃ q₁, mem.StepWith c q q₁ ∧ R mem ssa.regView base rho1 [] [] q₁ q'' ∧ q₁.effects = q''.effects := by
+    {body : List (MemoryViewOp lang)}
+    (hBodyL : ssa.regView.bodyAt q'_loaded.frame q'_loaded.block = some body)
+    (hOpL : body[q'_loaded.instruction]? = some (decodeRegOp base (.located orig (.assign p sSrc))))
+    (c : StepChoice language) (hStepT : ssa.regView.StepWith c q'_loaded qT) :
+    ∃ q₁, mem.StepWith c q q₁ ∧ R mem ssa.regView base rho1 [] [] q₁ qT ∧ q₁.effects = qT.effects := by
   obtain ⟨n₀, hS₀⟩ := hSafe
   obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
   obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlk hAt hW₀
@@ -212,6 +215,14 @@ theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
       (hReadRen.matLoads_bindAssign hInst)
   have hPMat : mem.classAt q.frame p.root = some .materialized := by
     rcases hInst with h | h <;> rw [h] at hCls <;> exact hCls _ List.mem_cons_self
+  -- the target's `.assign` at `c` is normal: an `.assign` never exhausts
+  obtain ⟨-, hCase⟩ := SpikeRegView.StepWith.located_inv (orig := orig)
+    (inst := decodeInst base (.assign p sSrc)) hBodyL hOpL hStepT
+  have hStep : ssa.regView.metaView.InstructionStepChoice c q'_loaded qT false true
+      (decodeInst base (.assign p sSrc)) false := by
+    rcases hCase with ⟨-, h⟩ | ⟨-, p, h⟩
+    · exact h
+    · simp [decodeInst, Memory.InstructionStepChoice] at h
   obtain ⟨q₁, hM, hRel, hEff⟩ := bindAssign_mat_simulates_at hForm hHdr hInst hCompat hR0 hWF hWF'
     hLoadsWF hReadRen (OperandReady.of_readValue hReadRen.whole hRead₀) hPMat hLoadsExec c hStep
   refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; exact hM⟩, hRel, hEff⟩
