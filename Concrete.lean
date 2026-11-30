@@ -47,6 +47,7 @@ import Concrete.IntegratedCore.Controls
 import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.FrameCore
 import Concrete.Memory.SSARenamingStateWF
+import Concrete.Memory.SSARenamingCarrier
 import Concrete.Memory.SSARenamingSpike
 import Concrete.Memory.SSARenamingEdgeSpike
 import Concrete.Memory.SSARenamingCarriedEdge

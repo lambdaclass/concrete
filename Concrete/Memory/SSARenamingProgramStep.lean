@@ -11,8 +11,6 @@ file gives the register view its program semantics:
   `opStep`; at the end of the body run the block's terminator with `ControlStep`. Exhaustion
   commits nothing, exactly as in `Memory.Step`.
 - `SpikeRegView.Steps`: its reflexive-transitive closure.
-- `decodeRegOp`: the decoding of a lowered SSA op into the register view (`BIR.register` for
-  registers), which `SpikeSSA.regView` uses to build `bodies` from the lowered blocks.
 - step lemmas for the shapes the edge clause uses: a synthetic load prefix
   (`ExecSyntheticLoads.steps`), a terminator, and a synthetic transfer.
 -/
@@ -27,41 +25,7 @@ section Program
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-! ## Decoding lowered ops -/
-
-def decodeDest (base : Nat) {ty : language.operands.Ty} :
-    SSADest language.operands.Ty ty → MemoryPlace language.operands.Ty ty
-  | .reg v => BIR.register base v
-  | .place p => ⟨p, .materialized⟩
-
-def decodeInst (base : Nat) : SpikeSSAInst lang → MemoryInst lang
-  | .op dst f args checks addrs =>
-    .op (decodeDest base dst) f (decodeArgs base args) checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)
-  | .destructure src bindings =>
-    .destructure (match src with
-      | .register v => BIR.register base v
-      | .materialized p => ⟨p, .materialized⟩)
-      (bindings.map fun b => (b.1, ⟨b.2.1, decodeDest base b.2.2⟩))
-  | .assign dst src => .assign ⟨dst, .materialized⟩ (BIR.registerRead base src)
-  | .beginLifetime p => .beginLifetime p
-  | .endLifetime p => .endLifetime p
-  | .call callee dst args checks =>
-    .call callee (dst.map fun d => ⟨d.1, decodeDest base d.2⟩) (args.map (BIR.operand base)) checks
-
-/-- Decode one lowered op into the register view at `base`. -/
-def decodeRegOp (base : Nat) : RegOp (SpikeSSAInst lang) (SyntheticInst lang) → MemoryViewOp lang
-  | .located o i => .located o (decodeInst base i)
-  | .synthetic site (.transfer dests args) =>
-    .synthetic site (.transfer dests (args.map (BIR.operand base)))
-  | .synthetic site (.load mode dst src) =>
-    .synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)
-
 /-! ## The step relation -/
-
-/-- The lowered body of block `b` of function `fn`. -/
-def SpikeRegView.bodyAt (rv : SpikeRegView lang profile) (fn : FnId) (b : BlockId) :
-    Option (List (MemoryViewOp lang)) :=
-  (AList.lookup rv.bodies fn).bind fun bs => AList.lookup bs b
 
 /-- Instruction fetch from `bodies`, terminators from the metadata's block. -/
 def SpikeRegView.StepOutcome (rv : SpikeRegView lang profile)

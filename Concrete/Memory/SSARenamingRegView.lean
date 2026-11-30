@@ -1,4 +1,4 @@
-import Concrete.Memory.SSARenamingProgramStep
+import Concrete.Memory.SSARenamingCarrier
 
 /-!
 # The register view of a lowered program (IR1 spike, unsealed)
