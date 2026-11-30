@@ -391,11 +391,13 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
       (∀ dDst : Option (Sigma (MemoryPlace language.operands.Ty)),
         ssa.regView.metaView.instructionTrap q'L (.call callee dDst (sArgs.map (BIR.operand (ssa.baseOf q.frame))) checks) =
           mem.instructionTrap q (.call callee mDst mArgs checks)) ∧
+      CallLowered ssa q.frame sDst ∧
       PointRel mem ssa P rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame ∧
       ssa.regView.metaView.StateWF a' := by
   obtain ⟨hR, hPt⟩ := hA
   have hRel := R.to_checkpoint hR
-  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
+  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, ⟨sBody, sBnd, hLook, hMem⟩, hNext⟩ :=
+    hPt.next_inst_lowered hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
   have hLWF1 := hLoadsWF loads sArgs rho1 hOR
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
@@ -408,7 +410,8 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   have hCtxA' := (readOperands_evStep (mem := ssa.regView.metaView) hRead').1
   refine ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hExec.callers,
     hBodyL, hBlkL, hCallOp, hRead', hRelA, by rw [operand_tys, hOR.tys],
-    fun dDst => call_trap_agree hForm hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst dDst checks, ?_,
+    fun dDst => call_trap_agree hForm hVF hVF' hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst dDst checks,
+    ⟨_, sBody, sBnd, orig, callee, sArgs, checks, hLook, hMem _ (by simp)⟩, ?_,
     ((hExec.stateWF hVF' hWF').readOperands hVF' hRead').1⟩
   exact hNext _ _ hCtxA.1 hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
     (by show a'.frame = _; rw [hCtxA'.1, hFL])
@@ -448,7 +451,7 @@ theorem call_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   obtain ⟨hEx, hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ :=
     Memory.step_inst hBlk hOp hStep hNX
   obtain ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', hOD, hStepsL, hFL, hEL, hCL, hBodyL, hBlkL, hCallOp,
-    hRead', hRelA, hTys, hTrapEq, hPtA, hWFA'⟩ := call_site_run P hForm hA hBlk hOp hLoadsWF hReady hEx hVF hVF' hWF hWF' hReadM
+    hRead', hRelA, hTys, hTrapEq, hLow, hPtA, hWFA'⟩ := call_site_run P hForm hA hBlk hOp hLoadsWF hReady hEx hVF hVF' hWF hWF' hReadM
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (ssa.baseOf q.frame) sDst
   obtain ⟨g', entry', n', hg', hEq, hfR, hpTys, hPO', hAct⟩ :=
     call_entry_progress P hForm hRelA (hWF.readOperands hVF hReadM).1 hWFA' hg hEntry mDst dDst hPO
@@ -465,7 +468,7 @@ theorem call_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   have hSite : SiteRenames mem a.frame s :=
     ⟨mBlk, orig, callee, mArgs, checks, by rw [hAF]; exact hBlk, hOp, hOD⟩
   have hRelA0 : StateRel mem ssa.regView (ssa.baseOf a.frame) s.rho1 [] a a' := by rw [hAF]; exact hRelA
-  have hPush := CallerRel.push P hRelA0 hCtxA.2.1 hCtxA.2.2.1 hSite hPtA
+  have hPush := CallerRel.push P hRelA0 hCtxA.2.1 hCtxA.2.2.1 hSite (by rw [hAF]; exact hLow) hPtA
   rw [hAF] at hPush
   have hCN : n.callers = ⟨a.advance.toMemoryFrame, mDst⟩ :: q.callers := by
     rw [WriteParams.callers (paramOutcome_false hPO)]
@@ -517,8 +520,10 @@ theorem call_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
           ProgRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] (s :: stk) n n' := by
   obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
   have hRel := R.to_checkpoint hR
-  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, hNext⟩ := hPt.next_inst hBlk hOp
+  obtain ⟨ops1, b1, rho2, body, hIR, hBody, ⟨rest, hDrop⟩, ⟨sBody, sBnd, hLook, hMem⟩, hNext⟩ :=
+    hPt.next_inst_lowered hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, hOR, hOD, rfl, rfl⟩ := InstRenames.call_inv hIR
+  have hLow : CallLowered ssa q.frame sDst := ⟨_, sBody, sBnd, orig, callee, sArgs, checks, hLook, hMem _ (by simp)⟩
   have hLoc := fun q'L (hExec : ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L) =>
     call_lowered_at hPt hBody hDrop (hRel.exhaustedEq.trans hEx) hExec
   refine ⟨loads, sArgs, sDst, ⟨rho1, hOR⟩, fun q'L hExec => ?_, fun q'L n' hExec hCall => ?_⟩
@@ -558,7 +563,7 @@ theorem call_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   have hSite : SiteRenames mem a.frame s :=
     ⟨mBlk, orig, callee, mArgs, checks, by rw [hAF]; exact hBlk, hOp, hOD⟩
   have hRelA0 : StateRel mem ssa.regView (ssa.baseOf a.frame) s.rho1 [] a a' := by rw [hAF]; exact hRelA
-  have hPush := CallerRel.push P hRelA0 hCtxA.2.1 hCtxA.2.2.1 hSite hPtA
+  have hPush := CallerRel.push P hRelA0 hCtxA.2.1 hCtxA.2.2.1 hSite (by rw [hAF]; exact hLow) hPtA
   rw [hAF] at hPush
   have hCN : n.callers = ⟨a.advance.toMemoryFrame, mDst⟩ :: q.callers := by
     rw [WriteParams.callers (paramOutcome_false hPO)]
@@ -678,7 +683,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lan
   rw [hOp] at hM
   obtain ⟨hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ := hM
   obtain ⟨rho1, rho2, sArgs, sDst, body, blkB, q'L, a', -, hStepsL, -, hEL, -, hBodyL, hBlkL, hCallOp,
-    hRead', hRelA, hTys, hTrapEq, -, hWFA'⟩ := call_site_run P hForm hA hBlk hOp hLoadsWF hReady hQ hVF hVF' hWF hWF' hReadM
+    hRead', hRelA, hTys, hTrapEq, -, -, hWFA'⟩ := call_site_run P hForm hA hBlk hOp hLoadsWF hReady hQ hVF hVF' hWF hWF' hReadM
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (ssa.baseOf q.frame) sDst
   obtain ⟨g0, g', entryM, entryR, slots, hg0, hg', hEq, hfM, hfR, hpM, hpR, hRoots, hRegs, hCls, -, -⟩ :=
     P.entries callee g hg

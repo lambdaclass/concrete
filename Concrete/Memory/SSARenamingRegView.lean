@@ -460,6 +460,43 @@ theorem opDef_mem_graphDefs {b : SpikeBlock lang} (hb : b ∈ g.blocks.toList) {
     (hop : op ∈ b.body) {d : Sigma (SSAValue language.operands.Ty)} (hd : d ∈ opDefs op) : d ∈ graphDefs g :=
   List.mem_flatMap.mpr ⟨b, hb, List.mem_append_right _ (List.mem_flatMap.mpr ⟨op, hop, hd⟩)⟩
 
+/-- A lowered block of a function is a block of its graph. -/
+theorem SpikeSSA.mem_of_blocksOf {b : BlockId} {body : List (SpikeOp lang)} {bnd : List Origin}
+    (h : AList.lookup (ssa.blocksOf fn) b = some (body, bnd)) :
+    ∃ (locals : LocalTypes language.operands.Ty) (g : SpikeGraph lang) (blk : SpikeBlock lang),
+      AList.lookup ssa.functions fn = some (locals, g) ∧ blk ∈ g.blocks.toList ∧ blk.body = body := by
+  unfold SpikeSSA.blocksOf at h
+  cases hf : AList.lookup ssa.functions fn with
+  | none => rw [hf] at h; cases h
+  | some e =>
+    obtain ⟨locals, g⟩ := e
+    rw [hf] at h
+    simp only at h
+    rw [lookup_map_find] at h
+    obtain ⟨blk, hFind, hEq⟩ := Option.map_eq_some_iff.mp h
+    cases hEq
+    exact ⟨locals, g, blk, rfl, List.mem_of_find?_eq_some hFind, rfl⟩
+
+/-- **A lowered call with destination `sDst`** in function `fn`: some lowered block of `fn` holds
+a located call writing `sDst`. The caller side of a call records it (`CallerRel.lowered`), so the
+return's register destination is typed by the program (`CallLowered.regType`). -/
+def CallLowered (ssa : SpikeSSA lang profile) (fn : FnId) (sDst : Option (Sigma (SSADest language.operands.Ty))) :
+    Prop :=
+  ∃ (b : BlockId) (sBody : List (SpikeOp lang)) (sBnd : List Origin) (orig : Origin) (callee : FnId)
+    (sArgs : List (Sigma (SSARead language.operands.Ty lang.literal))) (checks : List OperationCheck),
+    AList.lookup (ssa.blocksOf fn) b = some (sBody, sBnd) ∧
+    (RegOp.located orig (.call callee sDst sArgs checks) : SpikeOp lang) ∈ sBody
+
+/-- **The register destination of a lowered call is typed** at the function's base: it is a
+defined register (`opDefs`, `graphDefs`), so formation types it. -/
+theorem CallLowered.regType (hF : ssa.Formed) {ty : language.operands.Ty} {v : SSAValue language.operands.Ty ty}
+    (h : CallLowered ssa fn (some ⟨ty, .reg v⟩)) :
+    ssa.regView.metaView.rootType fn ⟨ssa.baseOf fn + v.id⟩ = some ty := by
+  obtain ⟨b, sBody, sBnd, orig, callee, sArgs, checks, hLook, hMem⟩ := h
+  obtain ⟨locals, g, blk, hf, hb, rfl⟩ := SpikeSSA.mem_of_blocksOf hLook
+  exact SpikeSSA.regView_rootType_def (d := ⟨ty, v⟩) hF hf
+    (opDef_mem_graphDefs hb hMem (by simp [opDefs, destDefs]))
+
 /-- **The register type of a block parameter.** -/
 theorem SpikeSSA.regView_paramType (hF : ssa.Formed) (h : AList.lookup ssa.functions fn = some (locals, g))
     {b : SpikeBlock lang} (hb : b ∈ g.blocks.toList) {p : Sigma (SSAValue language.operands.Ty)}

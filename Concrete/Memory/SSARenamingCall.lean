@@ -605,13 +605,14 @@ theorem CallerRel.push {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) {s : SavedFrame lang} {a a' : MemoryRegisters language profile}
     (hRel : StateRel mem ssa.regView (ssa.baseOf a.frame) s.rho1 [] a a')
     (hB : a.block = s.blk) (hI : a.instruction = s.idx) (hSite : SiteRenames mem a.frame s)
-    (hPt : PointRel mem ssa P s.rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame) :
+    (hLow : CallLowered ssa a.frame s.sDst) (hPt : PointRel mem ssa P s.rho2 0 a.advance.toMemoryFrame a'.advance.toMemoryFrame) :
     CallerRel mem ssa P s ⟨a.advance.toMemoryFrame, s.mDst⟩
       ⟨a'.advance.toMemoryFrame, decodeOptDest (ssa.baseOf a.frame) s.sDst⟩ where
   frame := hRel.toFrameRel.setPC _ _
   blockEq := hB
   pcEq := by show a.instruction + 1 = s.idx + 1; rw [hI]
   site := hSite
+  lowered := hLow
   point := hPt
   destM := rfl
   destR := rfl

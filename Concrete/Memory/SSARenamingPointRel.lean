@@ -287,6 +287,45 @@ the point relation gives `op`'s renaming (ops `ops1`, `rho` after it `rho1`), th
 the register view's PC on starts with the decoded `ops1`, and once `Memory` has advanced past `op`
 and the register view past `ops1` (in the same frame and blocks), the point relation holds again
 under `rho1`. -/
+theorem PointRel.next_inst_lowered {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {f f' : MemoryFrame language.operands.Val}
+    (h : PointRel mem ssa P rho 0 f f') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem f.frame f.block = some mBlk) {op : LocatedOp (MemoryInst lang)}
+    (hOp : mBlk.body[f.instruction]? = some op) :
+    ∃ (ops1 : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (b1 : List Origin)
+      (rho1 : Rho language.operands.Ty lang.literal) (body : List (MemoryViewOp lang)),
+      InstRenames f.frame f.block f.instruction rho op ops1 b1 rho1 ∧
+      ssa.regView.bodyAt f'.frame f'.block = some body ∧
+      (∃ rest, body.drop f'.instruction = ops1.map (decodeRegOp (ssa.baseOf f.frame)) ++ rest) ∧
+      (∃ (sBody : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))) (sBnd : List Origin),
+        AList.lookup (ssa.blocksOf f.frame) f'.block = some (sBody, sBnd) ∧ ∀ o ∈ ops1, o ∈ sBody) ∧
+      ∀ g g' : MemoryFrame language.operands.Val, g.frame = f.frame → g.block = f.block →
+        g.instruction = f.instruction + 1 → g'.frame = f'.frame → g'.block = f'.block →
+        g'.instruction = f'.instruction + ops1.length →
+        PointRel mem ssa P rho1 0 g g' := by
+  obtain ⟨hF, mBlk', sBody, opsPre, opsSuf, sBnd, bSuf, rhoEnd, hBlk', hMap, hLook, hBody, hI, hLe, hRen,
+    hTerm⟩ := h
+  cases hBlk.symm.trans hBlk'
+  rw [list_drop_of_getElem? hOp] at hRen
+  cases hRen with
+  | @cons _ _ rho1 _ _ _ ops1 ops2 b1 b2 hHead hTail =>
+    obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
+    have hBodies := SpikeSSA.bodyAt_of_blocksOf hLook
+    refine ⟨ops1, b1, rho1, sBody.map (decodeRegOp (ssa.baseOf f.frame)), hHead, by rw [hF]; exact hBodies,
+      ⟨ops2.map (decodeRegOp (ssa.baseOf f.frame)), ?_⟩,
+      ⟨sBody, sBnd, hLook, fun o ho => by
+        rw [hBody]; exact List.mem_append_right _ (List.mem_append_left _ ho)⟩, ?_⟩
+    · rw [hI, hBody, Nat.add_zero, List.map_append, List.map_append, ← List.length_map (f := decodeRegOp _),
+        List.drop_left]
+    · intro g0 g0' hgF hgB hgI hgF' hgB' hgI'
+      have hlt : f.instruction < mBlk.body.length := (List.getElem?_eq_some_iff.mp hOp).1
+      refine ⟨hgF'.trans (hF.trans hgF.symm), mBlk, sBody, opsPre ++ ops1, ops2, sBnd, b2, rhoEnd,
+        by rw [hgF, hgB]; exact hBlk, by rw [hgF, hgB, hgB']; exact hMap, by rw [hgF, hgB']; exact hLook,
+        by rw [hBody, List.append_assoc], by rw [hgI', hI, List.length_append]; omega, by rw [hgI]; omega,
+        by rw [hgF, hgB, hgI]; exact hTail, by rw [hgF, hgB]; exact hTerm⟩
+
+/-- `PointRel.next_inst_lowered` without the lowered block's ops. -/
 theorem PointRel.next_inst {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
     {f f' : MemoryFrame language.operands.Val}
@@ -302,24 +341,8 @@ theorem PointRel.next_inst {mem : Memory lang profile} {ssa : SpikeSSA lang prof
         g.instruction = f.instruction + 1 → g'.frame = f'.frame → g'.block = f'.block →
         g'.instruction = f'.instruction + ops1.length →
         PointRel mem ssa P rho1 0 g g' := by
-  obtain ⟨hF, mBlk', sBody, opsPre, opsSuf, sBnd, bSuf, rhoEnd, hBlk', hMap, hLook, hBody, hI, hLe, hRen,
-    hTerm⟩ := h
-  cases hBlk.symm.trans hBlk'
-  rw [list_drop_of_getElem? hOp] at hRen
-  cases hRen with
-  | @cons _ _ rho1 _ _ _ ops1 ops2 b1 b2 hHead hTail =>
-    obtain ⟨g, hg, -, -⟩ := blockOf_mem hBlk
-    have hBodies := SpikeSSA.bodyAt_of_blocksOf hLook
-    refine ⟨ops1, b1, rho1, sBody.map (decodeRegOp (ssa.baseOf f.frame)), hHead, by rw [hF]; exact hBodies,
-      ⟨ops2.map (decodeRegOp (ssa.baseOf f.frame)), ?_⟩, ?_⟩
-    · rw [hI, hBody, Nat.add_zero, List.map_append, List.map_append, ← List.length_map (f := decodeRegOp _),
-        List.drop_left]
-    · intro g0 g0' hgF hgB hgI hgF' hgB' hgI'
-      have hlt : f.instruction < mBlk.body.length := (List.getElem?_eq_some_iff.mp hOp).1
-      refine ⟨hgF'.trans (hF.trans hgF.symm), mBlk, sBody, opsPre ++ ops1, ops2, sBnd, b2, rhoEnd,
-        by rw [hgF, hgB]; exact hBlk, by rw [hgF, hgB, hgB']; exact hMap, by rw [hgF, hgB']; exact hLook,
-        by rw [hBody, List.append_assoc], by rw [hgI', hI, List.length_append]; omega, by rw [hgI]; omega,
-        by rw [hgF, hgB, hgI]; exact hTail, by rw [hgF, hgB]; exact hTerm⟩
+  obtain ⟨ops1, b1, rho1, body, h1, h2, h3, -, h5⟩ := h.next_inst_lowered hBlk hOp
+  exact ⟨ops1, b1, rho1, body, h1, h2, h3, h5⟩
 
 /-! ## The program-level edge theorems -/
 

@@ -83,6 +83,10 @@ structure CallerRel (mem : Memory lang profile) (ssa : SpikeSSA lang profile) (P
   pcEq : c.caller.instruction = s.idx + 1
   /-- The call at the site renamed to exactly the recorded data. -/
   site : SiteRenames mem c.caller.frame s
+  /-- The lowered program holds the call: a lowered block of the caller's function has a located
+  call writing `s.sDst` (the register view's side of the site; it types a register destination,
+  `CallLowered.regType`). -/
+  lowered : CallLowered ssa c.caller.frame s.sDst
   /-- The register view resumes at the lowered point of `(blk, idx + 1)`, under the `rho` after
   the destination write. -/
   point : PointRel mem ssa P s.rho2 0 c.caller c'.caller
@@ -167,6 +171,7 @@ theorem CallerRel.zeroUpdate {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   blockEq := h.blockEq
   pcEq := h.pcEq
   site := h.site
+  lowered := h.lowered
   point := h.point
   destM := h.destM
   destR := h.destR

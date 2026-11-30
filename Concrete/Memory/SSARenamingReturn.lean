@@ -50,7 +50,9 @@ their first use). That the register view's virtual roots are typed is the static
 Side conditions of `return_progress`: `StateWF` of both states at the return (reachable
 invariants, `Memory.StateWF.step` and `SpikeRegView.stateWF_step`) with the static
 `VirtualRootsFieldless` of both programs; the return operand is ready (`VirtualReadReady`, as for
-the branch test); the destination meets `DestOK`.
+the branch test). The destination's `DestOK` is derived from `Memory`'s own destination write
+(`DestOK.of_writeParams`), and the register destination's type from the lowered call
+(`CallerRel.lowered`, `CallLowered.regType`).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -997,19 +999,183 @@ inductive DestSlot :
   | mat {ty : language.operands.Ty} (p : Place language.operands.Ty ty) :
       DestSlot (some ⟨ty, ⟨p, .materialized⟩⟩) (some ⟨ty, .place p⟩) [.mat ty p]
 
+/-! ## Write permission of a virtual destination -/
+
+/-- The converse of `unaddressed_own_reinitialize_some` at `.owned`: reinitializing the fresh
+slot of an unaddressed owned root needs a mutable root. -/
+theorem unaddressed_own_reinitialize_mutable {memory : Memory lang profile}
+    {state : MemoryRegisters language profile}
+    {root : PlaceId} {ty : language.operands.Ty}
+    (hNoAddr : AList.lookup state.addressIds root = none)
+    (hBound : Own.OwnIdsBounded state.ownership) {owners : Own.State}
+    (h : Own.reinitialize (memory.ownerView state root ty .owned).1
+      (memory.ownerView state root ty .owned).2 = some owners) :
+    ((AList.lookup memory.mutableLocals state.frame).getD []).contains root = true := by
+  have hFresh := ownerView_unaddressed_fresh (memory := memory) (state := state)
+    (root := root) (ty := ty) (status := .owned) hNoAddr hBound
+  have hSlotNone : Own.slot state.ownership ⟨max state.nextAddressId state.ownership.nextPlace⟩ = none := by
+    simpa [Memory.ownerView, hNoAddr] using hFresh.1
+  unfold Own.reinitialize Memory.ownerView at h
+  simp only [hNoAddr, Option.getD, hSlotNone, Option.map] at h
+  simp only [Own.slot, List.find?_cons, beq_self_eq_true, bind, Option.bind] at h
+  cases hM : ((AList.lookup memory.mutableLocals state.frame).getD []).contains root with
+  | true => rfl
+  | false =>
+    exfalso
+    simp at h
+    have hc := List.contains_iff_mem.mpr h.1.1.2
+    simp only [Option.getD] at hM
+    rw [hM] at hc; cases hc
+
+/-- **An initialized virtual destination that `Memory` writes is mutable.** -/
+theorem virtual_write_mutable {mem : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {x : PlaceId} {v : language.operands.Val} {c : Nat}
+    (hWF : mem.StateWF s) (hCls : mem.classAt s.frame x = some .virtual) (hInit : x ∈ s.initialized)
+    (h : mem.writeValue s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ v c = some n) :
+    ((AList.lookup mem.mutableLocals s.frame).getD []).contains x = true := by
+  have hNoAddr : AList.lookup s.addressIds x = none := hWF.current.noVirtAddr x hCls
+  have hNoMoved : ∀ path, (x, path) ∉ s.movedFields := fun path => hWF.current.noVirtMoved x path hCls
+  have hDiscFalse : ∀ allowCopy, mem.discardRemainder s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ allowCopy c = false := by
+    intro allowCopy
+    unfold Memory.discardRemainder
+    have hEmpty : (s.movedFields.filterMap fun (owner, moved) =>
+        if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none) = [] := by
+      apply List.filterMap_eq_nil_iff.mpr
+      intro e he
+      obtain ⟨o, mp⟩ := e
+      by_cases ho : o = x
+      · subst ho; exact absurd he (hNoMoved mp)
+      · simp [ho]
+    change (!((s.movedFields.filterMap fun (owner, moved) =>
+        if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none).isEmpty) && _) = false
+    rw [hEmpty]; rfl
+  have hAnyFalse : (s.movedFields.any fun (owner, moved) => owner == x && moved.isPrefixOf []) = false := by
+    apply List.any_eq_false.mpr
+    intro e he
+    obtain ⟨o, mp⟩ := e
+    by_cases ho : o = x
+    · subst ho; exact absurd he (hNoMoved mp)
+    · simp [ho]
+  unfold Memory.writeValue at h
+  dsimp only at h
+  by_cases hG : (!s.live.contains x || !mem.mayInitialize s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ c) = true
+  · simp only [hG, ↓reduceIte] at h; cases h
+  simp only [Bool.eq_false_iff.mpr hG, Bool.false_eq_true, ↓reduceIte] at h
+  cases hA : mem.authorizeWrite s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ c with
+  | none => rw [hA] at h; cases h
+  | some owners =>
+    unfold Memory.authorizeWrite Memory.writeOwnerView at hA
+    rw [hDiscFalse true, hDiscFalse false] at hA
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at hA
+    rw [hAnyFalse, Bool.or_false, List.contains_iff_mem.mpr hInit] at hA
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hA
+    exact unaddressed_own_reinitialize_mutable hNoAddr hWF.ownBounded hA
+
+/-- The head write of a non-exhausting parameter write, with its frame and growth facts. -/
+theorem writeParams_head {mem : Memory lang profile} {c : Nat} {ty : language.operands.Ty}
+    {place : MemoryPlace language.operands.Ty ty} {ps : List (Sigma (MemoryPlace language.operands.Ty))}
+    {v : language.operands.Val} {vs : List language.operands.Val} {q n : MemoryRegisters language profile}
+    (h : mem.WriteParams (⟨ty, place⟩ :: ps) (v :: vs) q n false c) (hWF : mem.StateWF q) :
+    ∃ started stored, started.frame = q.frame ∧ stored.frame = q.frame ∧
+      (∀ r, r ∈ q.initialized → r ∈ started.initialized) ∧
+      (∀ r, r ∈ q.initialized → r ∈ stored.initialized) ∧
+      mem.StateWF started ∧ mem.Writes started place v stored c ∧ mem.StateWF stored ∧
+      mem.WriteParams ps vs stored n false c := by
+  obtain ⟨started, stored, hStart, hW, hRest⟩ := WriteParams.cons_inv h
+  have hS : Ctx q started ∧ Grows q.toMemoryFrame started.toMemoryFrame := by
+    split at hStart
+    · subst hStart; exact ⟨Ctx.refl _, GrowsBut.refl _ _⟩
+    · exact begins_grows hStart
+  have hWFs : mem.StateWF started := hWF.start hStart
+  obtain ⟨⟨hC1, -⟩, hG1, -⟩ := writes_evStep hW
+  exact ⟨started, stored, hS.1.1, hC1.1.trans hS.1.1, fun r hr => (hS.2.2 r id).2.1 hr,
+    fun r hr => (hG1.2 r id).2.1 ((hS.2.2 r id).2.1 hr), hWFs, hW, hWFs.writes hW, hRest⟩
+
 /-- **The runtime conditions of a return's destination write** in the caller frame `f`: the
-destination root has its class (a virtual one its type, a typed register, and a write permission
-when already initialized). -/
-def DestOK (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
-    (f : MemoryFrame language.operands.Val) (s : SavedFrame lang) : Prop :=
+destination root has its class (a virtual one its type and a write permission when already
+initialized). They are `Memory`-side facts only: the register a virtual destination is renamed to
+is typed by the lowered program (`CallerRel.lowered`, `CallLowered.regType`). -/
+def DestOK (mem : Memory lang profile) (f : MemoryFrame language.operands.Val) (s : SavedFrame lang) : Prop :=
   (∀ ty x (v : SSAValue language.operands.Ty ty), s.mDst = some ⟨ty, ⟨⟨x, []⟩, .virtual⟩⟩ →
       s.sDst = some ⟨ty, .reg v⟩ →
       mem.classAt f.frame x = some .virtual ∧ mem.rootType f.frame x = some ty ∧
       (x ∈ f.initialized → language.operands.isCopy ty = true ∧
-        ((AList.lookup mem.mutableLocals f.frame).getD []).contains x = true) ∧
-      rv.metaView.rootType f.frame ⟨base + v.id⟩ = some ty) ∧
+        ((AList.lookup mem.mutableLocals f.frame).getD []).contains x = true)) ∧
   (∀ ty (p : Place language.operands.Ty ty), s.mDst = some ⟨ty, ⟨p, .materialized⟩⟩ →
       mem.classAt f.frame p.root = some .materialized)
+
+/-- **The facts a virtual head write establishes** at the state `q` it starts from (`started` is
+`q` or its `Begins`): the root's class and type (`validPlace`), and, when already initialized, the
+Copy requirement (`Writes`) and mutability (`authorizeWrite`, `virtual_write_mutable`). Shared by
+`DestOK.of_writeParams` and `SlotsOK.of_writeParams`. -/
+theorem virtual_head_write_ok {mem : Memory lang profile} {q started stored : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {x : PlaceId} {v : language.operands.Val} {c : Nat}
+    (hFs : started.frame = q.frame) (hIs : ∀ r, r ∈ q.initialized → r ∈ started.initialized)
+    (hWFs : mem.StateWF started) (hW : mem.Writes started (⟨⟨x, []⟩, .virtual⟩ : MemoryPlace _ ty) v stored c) :
+    mem.classAt q.frame x = some .virtual ∧ mem.rootType q.frame x = some ty ∧
+      (x ∈ q.initialized → language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) := by
+  letI := language.typeDecidableEq
+  have hDec := of_decide_eq_true hW.1.1
+  rw [hFs] at hDec
+  obtain ⟨hCls, hTy⟩ := hDec
+  have hTy' : mem.rootType q.frame x = some ty := by
+    simp only [bind, List.foldlM_nil] at hTy
+    cases hr : mem.rootType q.frame x with
+    | none => rw [hr] at hTy; cases hTy
+    | some rt => rw [hr] at hTy; simpa using hTy
+  refine ⟨hCls, hTy', fun hI => ?_⟩
+  have hIs' : x ∈ started.initialized := hIs x hI
+  have hClsS : mem.classAt started.frame x = some .virtual := by rw [hFs]; exact hCls
+  refine ⟨hW.1.2 (initializedAt_of_no_moved hIs' fun path => hWFs.current.noVirtMoved x path hClsS), ?_⟩
+  have := virtual_write_mutable hWFs hClsS hIs' hW.2.2.1
+  rwa [hFs] at this
+
+/-- The class of a materialized head write's root, at the state it starts from (`validPlace`). -/
+theorem mat_head_write_class {mem : Memory lang profile} {q started stored : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {p : Place language.operands.Ty ty} {v : language.operands.Val} {c : Nat}
+    (hFs : started.frame = q.frame) (hW : mem.Writes started (⟨p, .materialized⟩ : MemoryPlace _ ty) v stored c) :
+    mem.classAt q.frame p.root = some .materialized := by
+  letI := language.typeDecidableEq
+  have hDec := of_decide_eq_true hW.1.1
+  rw [hFs] at hDec
+  exact hDec.1
+
+/-- **The `DestOK` producer**: a successful non-exhausting write of the destination (at any
+ceiling) from a `StateWF` caller state meets `DestOK` (`virtual_head_write_ok`,
+`mat_head_write_class`). -/
+theorem DestOK.of_writeParams {mem : Memory lang profile} {s : SavedFrame lang}
+    {values : List language.operands.Val} {cs n : MemoryRegisters language profile} {c : Nat}
+    (hWF : mem.StateWF cs) (hW : mem.WriteParams s.mDst.toList values cs n false c) :
+    DestOK mem cs.toMemoryFrame s := by
+  have hHead : ∀ {ty : language.operands.Ty} {place : MemoryPlace language.operands.Ty ty},
+      s.mDst = some ⟨ty, place⟩ → ∃ started v,
+        started.frame = cs.frame ∧ (∀ r, r ∈ cs.initialized → r ∈ started.initialized) ∧
+        mem.StateWF started ∧ ∃ stored, mem.Writes started place v stored c := by
+    intro ty place hM
+    rw [hM] at hW
+    cases values with
+    | nil => cases hW
+    | cons v vs =>
+      obtain ⟨started, stored, hFs, -, hIs, -, hWFs, hW1, -, -⟩ := writeParams_head hW hWF
+      exact ⟨started, v, hFs, hIs, hWFs, stored, hW1⟩
+  refine ⟨fun ty x v hM _ => ?_, fun ty p hM => ?_⟩
+  · obtain ⟨started, val, hFs, hIs, hWFs, stored, hW1⟩ := hHead hM
+    exact virtual_head_write_ok hFs hIs hWFs hW1
+  · obtain ⟨started, val, hFs, -, -, stored, hW1⟩ := hHead hM
+    exact mat_head_write_class hFs hW1
+
+/-- `DestOK.of_writeParams` from either outcome of the destination write: an exhausted outcome is
+still a valid write at the transfer ceiling (`ParamsValid`). -/
+theorem DestOK.of_paramOutcome {mem : Memory lang profile} {s : SavedFrame lang}
+    {values : List language.operands.Val} {cs n : MemoryRegisters language profile} {ex : Bool}
+    (hWF : mem.StateWF cs) (hPO : mem.ParamOutcome s.mDst.toList values cs n ex) :
+    DestOK mem cs.toMemoryFrame s := by
+  cases ex with
+  | false => exact DestOK.of_writeParams hWF hPO
+  | true =>
+    obtain ⟨-, ⟨-, next, hWV⟩, -⟩ := hPO
+    exact DestOK.of_writeParams hWF hWV
 
 theorem OptDestRenames.slot {rho rho' : Rho language.operands.Ty lang.literal}
     {mDst : Option (Sigma (MemoryPlace language.operands.Ty))} {sDst : Option (Sigma (SSADest language.operands.Ty))}
@@ -1043,8 +1209,8 @@ theorem dest_write_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     {s : SavedFrame lang} {cs cs' n : MemoryRegisters language profile} {values : List language.operands.Val}
     (hCompat : FrameCompat mem ssa cs.frame base) (hRel : StateRel mem ssa.regView base s.rho1 [] cs cs')
     (hWF : mem.StateWF cs) (hWF' : ssa.regView.metaView.StateWF cs')
-    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem ssa.regView base cs.toMemoryFrame s)
-    {ceiling : Nat} (hW : mem.WriteParams s.mDst.toList values cs n false ceiling) :
+    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem cs.toMemoryFrame s)
+    (hLow : CallLowered ssa cs.frame s.sDst) {ceiling : Nat} (hW : mem.WriteParams s.mDst.toList values cs n false ceiling) :
     ∃ n', ssa.regView.metaView.WriteParams (decodeOptDest base s.sDst).toList values cs' n' false ceiling ∧
       StateRel mem ssa.regView base s.rho2 [] n n' := by
   obtain ⟨blk, idx, rho1, mDst, sDst, rho2⟩ := s
@@ -1056,8 +1222,8 @@ theorem dest_write_progress {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     cases hSl with
     | none => trivial
     | @virt ty x v =>
-      obtain ⟨h1, h2, h3, h4⟩ := hOK.1 ty x v rfl rfl
-      exact ⟨h1, h2, h3, h4, hNI, fun _ h => (List.not_mem_nil h).elim, trivial⟩
+      obtain ⟨h1, h2, h3⟩ := hOK.1 ty x v rfl rfl
+      exact ⟨h1, h2, h3, hCompat.baseEq ▸ hLow.regType hForm, hNI, fun _ h => (List.not_mem_nil h).elim, trivial⟩
     | @mat ty p =>
       exact ⟨hOK.2 ty p rfl, fun _ h => (List.not_mem_nil h).elim, trivial⟩
   exact entry_params_progress hForm hHdr slots hCompat hRel hWF hWF' hEOK hW
@@ -1213,7 +1379,8 @@ resume point `(s.blk, s.idx + 1)` with the `rho` after the destination write (`s
 
 Side conditions: `StateWF` of both states at the return (reachable invariants of `Memory` and of
 the register view) with the static `VirtualRootsFieldless` of both programs; the return operand is
-ready (`VirtualReadReady`, as for the branch test); the destination meets `DestOK`. The
+ready (`VirtualReadReady`, as for the branch test); the destination's `DestOK` comes from
+`Memory`'s destination write (`DestOK.of_writeParams`). The
 register view's virtual roots are typed by `SpikeSSA.regView_virtTyped`. The `StateWF` of the
 states after the return comes from `Memory.StateWF.step` and `SpikeRegView.stateWF_step`.
 
@@ -1229,7 +1396,6 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (ch : StepChoice language) (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
     ∃ n', ssa.regView.StepWith ch q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
   have hRel := R.to_checkpoint hPR.1.1
@@ -1246,7 +1412,7 @@ theorem return_progress_at {mem : Memory lang profile} {ssa : SpikeSSA lang prof
   obtain ⟨gc, hgc, -, -⟩ := blockOf_mem hBlkS
   have hCompatC : FrameCompat mem ssa (Memory.ReturnAt.resume c rest e).frame (ssa.baseOf c.caller.frame) :=
     P.compat c.caller.frame (by rw [hgc]; rfl)
-  obtain ⟨n', hW', hRelN⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD (hDest c rest hCq) hPOw
+  obtain ⟨n', hW', hRelN⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD (DestOK.of_writeParams hWFC hPOw) hC.lowered hPOw
   -- the register view's return step
   have hTysD : opR.toList.map Sigma.fst = c'.destination.toList.map Sigma.fst := by
     rw [hTysR, hTys, hC.destM, hC.destR, hOD.tys]
@@ -1283,11 +1449,10 @@ theorem return_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
     ∃ n', ssa.regView.Steps q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
   obtain ⟨ch, hc⟩ := Memory.step_iff_stepWith.mp hStep
-  obtain ⟨n', hS, hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hc hNX
+  obtain ⟨n', hS, hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' ch hc hNX
   exact ⟨n', .single (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩), hR⟩
 
 /-- **Request agreement, return destination.** On the caller states after the ends, the register
@@ -1296,7 +1461,8 @@ view's destination write requests what the source's does: the same fresh layouts
 theorem dest_request_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
     {s : SavedFrame lang} {cs cs' : MemoryRegisters language profile}
     (hCompat : FrameCompat mem ssa cs.frame base) (hRel : StateRel mem ssa.regView base s.rho1 [] cs cs')
-    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem ssa.regView base cs.toMemoryFrame s) :
+    (hOD : OptDestRenames s.rho1 s.mDst s.sDst s.rho2) (hOK : DestOK mem cs.toMemoryFrame s)
+    (hLow : CallLowered ssa cs.frame s.sDst) :
     mem.writeRequest cs s.mDst.toList = ssa.regView.metaView.writeRequest cs' (decodeOptDest base s.sDst).toList := by
   obtain ⟨slots, hSl, -, -⟩ := hOD.slot
   obtain ⟨hM, hR⟩ := hSl.params base
@@ -1308,10 +1474,10 @@ theorem dest_request_agree {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     cases hSl with
     | none => exact fun _ h => nomatch h
     | @virt ty x v =>
-      obtain ⟨h1, h2, -, h4⟩ := hOK.1 ty x v rfl rfl
+      obtain ⟨h1, h2, -⟩ := hOK.1 ty x v rfl rfl
       intro sl hsl
       rw [List.mem_singleton] at hsl; subst hsl
-      exact ⟨h1, h2, h4⟩
+      exact ⟨h1, h2, hCompat.baseEq ▸ hLow.regType hForm⟩
     | @mat ty p =>
       intro sl hsl
       rw [List.mem_singleton] at hsl; subst hsl
@@ -1336,7 +1502,6 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = true)
     (rh' : ResidentHandles ssa.regView.metaView q') :
     ∃ n', ssa.regView.Steps q' n' ∧ ExhaustedRel n n' := by
@@ -1355,11 +1520,11 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   -- `Memory`'s destination outcome: a valid write with no joint placement
   have hPO' : mem.ParamOutcome s.mDst.toList values cs pX true := by rw [← hC.destM]; exact hPO
   obtain ⟨-, ⟨-, next, hWV⟩, hNoFit⟩ := hPO'
-  have hOK := hDest c rest hCq
+  have hOK : DestOK mem cs.toMemoryFrame s := DestOK.of_writeParams hWFC hWV
   have hFresh : mem.freshLayouts cs (s.mDst.toList.map fun p => p.2.logical.root) =
       ssa.regView.metaView.freshLayouts cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     rw [hC.destR]
-    exact congrArg Memory.Request.layouts (dest_request_agree hForm hCompatC hRelC hOD hOK)
+    exact congrArg Memory.Request.layouts (dest_request_agree hForm hCompatC hRelC hOD hOK hC.lowered)
   have hCeil : mem.transferCeiling cs (s.mDst.toList.map fun p => p.2.logical.root) =
       ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root) := by
     unfold Memory.transferCeiling; rw [hFresh]
@@ -1367,7 +1532,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
   -- the register view's destination outcome: valid (same write, same checkpoint), no joint placement
   have hWVd : mem.WriteParams s.mDst.toList values cs next false
       (ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) := hWV
-  obtain ⟨next', hWV', -⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD hOK hWVd
+  obtain ⟨next', hWV', -⟩ := dest_write_progress hForm P.header hCompatC hRelC hWFC hWFC' hOD hOK hC.lowered hWVd
   -- the register view's checkpoint comes from its own reachable invariant
   have hCk' : ssa.regView.metaView.TransferCheckpoint cs'
       (ssa.regView.metaView.transferCeiling cs' (c'.destination.toList.map fun p => p.2.logical.root)) :=

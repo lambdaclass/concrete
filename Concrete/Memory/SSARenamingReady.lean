@@ -15,7 +15,7 @@ The simulation and progress lemmas take runtime side conditions (`VirtualReadRea
   (`SlotsOK.of_writeParams`), given the sealed distinctness of the target's virtual parameter
   roots (`VirtualParamDestinations`); materialized parameter roots may repeat.
   The write permission of an initialized virtual parameter (Copy and mutable) is read off
-  `authorizeWrite` (`virtual_write_mutable`).
+  `authorizeWrite` (`virtual_head_write_ok`, shared with the return's `DestOK.of_writeParams`).
 
 `SlotsOK` is stated at the state after the argument reads (`qMid`), not before them: a jump may
 move a root into its own parameter (`jump T(move x)` with `T(x)`), so a linear `x` initialized
@@ -168,99 +168,7 @@ theorem MixedArgsReady.of_readOperands {mem : Memory lang profile} {tys : List l
     MixedArgsReady mem q mA :=
   OperandsReady.toMixed mA (OperandsReady.of_readOperands hW h)
 
-/-! ## Write permission of a virtual destination -/
-
-/-- The converse of `unaddressed_own_reinitialize_some` at `.owned`: reinitializing the fresh
-slot of an unaddressed owned root needs a mutable root. -/
-theorem unaddressed_own_reinitialize_mutable {memory : Memory lang profile}
-    {state : MemoryRegisters language profile}
-    {root : PlaceId} {ty : language.operands.Ty}
-    (hNoAddr : AList.lookup state.addressIds root = none)
-    (hBound : Own.OwnIdsBounded state.ownership) {owners : Own.State}
-    (h : Own.reinitialize (memory.ownerView state root ty .owned).1
-      (memory.ownerView state root ty .owned).2 = some owners) :
-    ((AList.lookup memory.mutableLocals state.frame).getD []).contains root = true := by
-  have hFresh := ownerView_unaddressed_fresh (memory := memory) (state := state)
-    (root := root) (ty := ty) (status := .owned) hNoAddr hBound
-  have hSlotNone : Own.slot state.ownership ⟨max state.nextAddressId state.ownership.nextPlace⟩ = none := by
-    simpa [Memory.ownerView, hNoAddr] using hFresh.1
-  unfold Own.reinitialize Memory.ownerView at h
-  simp only [hNoAddr, Option.getD, hSlotNone, Option.map] at h
-  simp only [Own.slot, List.find?_cons, beq_self_eq_true, bind, Option.bind] at h
-  cases hM : ((AList.lookup memory.mutableLocals state.frame).getD []).contains root with
-  | true => rfl
-  | false =>
-    exfalso
-    simp at h
-    have hc := List.contains_iff_mem.mpr h.1.1.2
-    simp only [Option.getD] at hM
-    rw [hM] at hc; cases hc
-
-/-- **An initialized virtual destination that `Memory` writes is mutable.** -/
-theorem virtual_write_mutable {mem : Memory lang profile} {s n : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {x : PlaceId} {v : language.operands.Val} {c : Nat}
-    (hWF : mem.StateWF s) (hCls : mem.classAt s.frame x = some .virtual) (hInit : x ∈ s.initialized)
-    (h : mem.writeValue s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ v c = some n) :
-    ((AList.lookup mem.mutableLocals s.frame).getD []).contains x = true := by
-  have hNoAddr : AList.lookup s.addressIds x = none := hWF.current.noVirtAddr x hCls
-  have hNoMoved : ∀ path, (x, path) ∉ s.movedFields := fun path => hWF.current.noVirtMoved x path hCls
-  have hDiscFalse : ∀ allowCopy, mem.discardRemainder s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ allowCopy c = false := by
-    intro allowCopy
-    unfold Memory.discardRemainder
-    have hEmpty : (s.movedFields.filterMap fun (owner, moved) =>
-        if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none) = [] := by
-      apply List.filterMap_eq_nil_iff.mpr
-      intro e he
-      obtain ⟨o, mp⟩ := e
-      by_cases ho : o = x
-      · subst ho; exact absurd he (hNoMoved mp)
-      · simp [ho]
-    change (!((s.movedFields.filterMap fun (owner, moved) =>
-        if owner == x && [].isPrefixOf moved then some (moved.drop 0) else none).isEmpty) && _) = false
-    rw [hEmpty]; rfl
-  have hAnyFalse : (s.movedFields.any fun (owner, moved) => owner == x && moved.isPrefixOf []) = false := by
-    apply List.any_eq_false.mpr
-    intro e he
-    obtain ⟨o, mp⟩ := e
-    by_cases ho : o = x
-    · subst ho; exact absurd he (hNoMoved mp)
-    · simp [ho]
-  unfold Memory.writeValue at h
-  dsimp only at h
-  by_cases hG : (!s.live.contains x || !mem.mayInitialize s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ c) = true
-  · simp only [hG, ↓reduceIte] at h; cases h
-  simp only [Bool.eq_false_iff.mpr hG, Bool.false_eq_true, ↓reduceIte] at h
-  cases hA : mem.authorizeWrite s (ty := ty) ⟨⟨x, []⟩, .virtual⟩ c with
-  | none => rw [hA] at h; cases h
-  | some owners =>
-    unfold Memory.authorizeWrite Memory.writeOwnerView at hA
-    rw [hDiscFalse true, hDiscFalse false] at hA
-    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at hA
-    rw [hAnyFalse, Bool.or_false, List.contains_iff_mem.mpr hInit] at hA
-    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hA
-    exact unaddressed_own_reinitialize_mutable hNoAddr hWF.ownBounded hA
-
 /-! ## `SlotsOK` from the parameter writes -/
-
-/-- The head write of a non-exhausting parameter write, with its frame and growth facts. -/
-theorem writeParams_head {mem : Memory lang profile} {c : Nat} {ty : language.operands.Ty}
-    {place : MemoryPlace language.operands.Ty ty} {ps : List (Sigma (MemoryPlace language.operands.Ty))}
-    {v : language.operands.Val} {vs : List language.operands.Val} {q n : MemoryRegisters language profile}
-    (h : mem.WriteParams (⟨ty, place⟩ :: ps) (v :: vs) q n false c) (hWF : mem.StateWF q) :
-    ∃ started stored, started.frame = q.frame ∧ stored.frame = q.frame ∧
-      (∀ r, r ∈ q.initialized → r ∈ started.initialized) ∧
-      (∀ r, r ∈ q.initialized → r ∈ stored.initialized) ∧
-      mem.StateWF started ∧ mem.Writes started place v stored c ∧ mem.StateWF stored ∧
-      mem.WriteParams ps vs stored n false c := by
-  obtain ⟨started, stored, hStart, hW, hRest⟩ := WriteParams.cons_inv h
-  have hS : Ctx q started ∧ Grows q.toMemoryFrame started.toMemoryFrame := by
-    split at hStart
-    · subst hStart; exact ⟨Ctx.refl _, GrowsBut.refl _ _⟩
-    · exact begins_grows hStart
-  have hWFs : mem.StateWF started := hWF.start hStart
-  obtain ⟨⟨hC1, -⟩, hG1, -⟩ := writes_evStep hW
-  exact ⟨started, stored, hS.1.1, hC1.1.trans hS.1.1, fun r hr => (hS.2.2 r id).2.1 hr,
-    fun r hr => (hG1.2 r id).2.1 ((hS.2.2 r id).2.1 hr), hWFs, hW, hWFs.writes hW, hRest⟩
 
 theorem EdgeSlot.virtualParamDestinations_tail {Ty Val : Type} (sl : EdgeSlot Ty Val)
     (rest : List (EdgeSlot Ty Val))
@@ -289,7 +197,6 @@ theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
       mem.WriteParams (slots.map EdgeSlot.memParam) vals q n false c → SlotsOK mem q slots
   | [], _, _, _, _, _, _ => trivial
   | sl :: rest, vals, q, n, hVP, hWF, h => by
-    letI := language.typeDecidableEq
     have hVP' := EdgeSlot.virtualParamDestinations_tail sl rest hVP
     cases vals with
     | nil => cases sl <;> cases h
@@ -300,17 +207,13 @@ theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
         have hRestQ : SlotsOK mem q rest :=
           SlotsOK.mono_sub (q := stored) (n := q) hFt.symm hIt
             (SlotsOK.of_writeParams rest hVP' hWFt hRest)
-        have hDec := of_decide_eq_true hW.1.1
-        rw [hFs] at hDec
-        exact ⟨hDec.1, hRestQ⟩
+        exact ⟨mat_head_write_class hFs hW, hRestQ⟩
       | virt ty x cap val =>
         obtain ⟨started, stored, hFs, hFt, hIs, hIt, hWFs, hW, hWFt, hRest⟩ := writeParams_head h hWF
         have hRestQ : SlotsOK mem q rest :=
           SlotsOK.mono_sub (q := stored) (n := q) hFt.symm hIt
             (SlotsOK.of_writeParams rest hVP' hWFt hRest)
-        have hDec := of_decide_eq_true hW.1.1
-        rw [hFs] at hDec
-        obtain ⟨hCls, hTy⟩ := hDec
+        obtain ⟨hCls, hTy', hPerm⟩ := virtual_head_write_ok hFs hIs hWFs hW
         have hDist : ∀ s ∈ rest, s.root ≠ x := by
           intro s hs hEq
           cases s with
@@ -320,19 +223,7 @@ theorem SlotsOK.of_writeParams {mem : Memory lang profile} {c : Nat} :
             rw [hEq, hCls] at hM; cases hM
           | virt ty' x' c' v' =>
             exact EdgeSlot.virtualParamDestinations_head rest hVP ty' x' c' v' hs hEq
-        have hTy' : mem.rootType q.frame x = some ty := by
-          simp only [bind, List.foldlM_nil] at hTy
-          cases hr : mem.rootType q.frame x with
-          | none => rw [hr] at hTy; cases hTy
-          | some rt => rw [hr] at hTy; simpa using hTy
-        refine ⟨hCls, hTy', fun hI => ?_, hDist, hRestQ⟩
-        have hIs' : x ∈ started.initialized := hIs x hI
-        have hClsS : mem.classAt started.frame x = some .virtual := by rw [hFs]; exact hCls
-        have hCopy : language.operands.isCopy ty = true :=
-          hW.1.2 (initializedAt_of_no_moved hIs' fun path => hWFs.current.noVirtMoved x path hClsS)
-        refine ⟨hCopy, ?_⟩
-        have := virtual_write_mutable hWFs hClsS hIs' hW.2.2.1
-        rwa [hFs] at this
+        exact ⟨hCls, hTy', hPerm, hDist, hRestQ⟩
 
 /-- The sealed `VirtualParamsWF` at a block reached by `blockAt`. -/
 theorem virtualParamDestinations_of_blockAt {mem : Memory lang profile}

@@ -99,11 +99,10 @@ theorem return_target_step {mem : Memory lang profile} {ssa : SpikeSSA lang prof
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hVF : mem.VirtualRootsFieldless) (hVF' : ssa.regView.metaView.VirtualRootsFieldless)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') (wf : mem.LayoutsWF)
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT)
     (hStep : mem.StepWith ch q n) (hNX : n.resourceExhausted = false) :
     ProgRel mem ssa P s.rho2 [] [] stk n qT := by
-  obtain ⟨n', hS', hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hDest ch hStep hNX
+  obtain ⟨n', hS', hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' ch hStep hNX
   rwa [SpikeRegView.StepWith.det (ssa.regView_layoutsWF P.header.layoutsEq wf) hWF'.matSized hT hS']
 
 /-- A `Memory` step at a choice at the end of a block: a normal or an exhausting block ending. -/
@@ -200,7 +199,8 @@ the successors related by `ProgRel` under `stk`, an exhausted one by an exhauste
 (`ExhaustedRel`). The source's step is not assumed: source safety (`hSafe`) gives some step, and
 the choice swap moves it to `ch`. The return operand's readiness is derived from the source's
 read. Side conditions: the reachable invariants (`StateWF` and `ResidentHandles` of each side,
-each from its own runs), the layouts of both programs, and `DestOK` of the saved destination. -/
+each from its own runs) and the layouts of both programs. The destination's `DestOK` comes from
+the source's own destination outcome (`DestOK.of_paramOutcome`). -/
 theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' qT : MemoryRegisters language profile}
@@ -211,7 +211,6 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
-    (hDest : ∀ c rest, q.callers = c :: rest → DestOK mem ssa.regView (ssa.baseOf c.caller.frame) c.caller s)
     (hSafe : ∃ n₀, mem.Step q n₀)
     (ch : StepChoice language) (hT : ssa.regView.StepWith ch q' qT) :
     ∃ n, mem.StepWith ch q n ∧
@@ -243,6 +242,9 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     exact VirtualReadReady.of_readValue hRR.whole hRR.isVirtual_of_nil hr1
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, -, hCq', hRead', hEL',
     hC, -, hRelC, hWFC, -⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' hCq hRead hEL
+  -- the destination's `DestOK`, from the source's own destination outcome
+  have hOK : DestOK mem (Memory.ReturnAt.resume c rest e).toMemoryFrame s :=
+    DestOK.of_paramOutcome hWFC (by rw [← hC.destM]; exact Memory.paramOutcome_iff.mpr ⟨_, hPOW₀⟩)
   -- the target's return at `ch`: the same caller, reads and ends (determinism)
   obtain ⟨exT, pT, hCtlT, hNT⟩ : ∃ exT pT, ssa.regView.metaView.ControlStepChoice ch q' pT blkB.ending exT ∧
       ((exT = false ∧ pT = qT ∧ qT.resourceExhausted = false) ∨
@@ -263,7 +265,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   have hAgree : mem.writeRequest (Memory.ReturnAt.resume c rest e) c.destination.toList =
       ssa.regView.metaView.writeRequest (Memory.ReturnAt.resume c' rest' e') c'.destination.toList := by
     rw [hC.destM, hC.destR]
-    exact dest_request_agree hForm hCompatC hRelC hOD (hDest c rest hCq)
+    exact dest_request_agree hForm hCompatC hRelC hOD hOK hC.lowered
   have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
   -- each side's checkpoint comes from its own reachable invariant
   have ckT := (rh'.resume_transferCheckpoint hWF'.core hCq' hRead' hEL' (Nat.le_refl _)).2
@@ -295,7 +297,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     rcases hN₀ with ⟨rfl, rfl, hN₀x⟩ | ⟨-, hn⟩
     · obtain ⟨n, hSw, hNx⟩ := Memory.StepWith.swap_at wf hWF.core rh (Memory.StateWF.matSized hWF) hW₀ hN₀x hReqS fitS
       rw [StepChoice.eq_of_answers hAns₀ hAnsT] at hSw
-      exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf hDest
+      exact ⟨n, hSw, .inl ⟨hNTx, return_target_step P hForm hPR hBlk hPC hEnd hReady hVF hVF' hWF hWF' wf
         ch hT hSw hNx⟩⟩
     · subst hn; rw [hNTx] at hFlag; cases hFlag
   · -- an exhausted target return: the source exhausts too, at the target's choice
