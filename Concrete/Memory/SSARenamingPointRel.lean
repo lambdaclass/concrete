@@ -153,6 +153,8 @@ structure ProgramRenaming (mem : Memory lang profile) (rv : SpikeRegView lang pr
   /-- The two programs define the same functions. -/
   inventory : ∀ fn, (mem.graphAt fn).isSome = (rv.metaView.graphAt fn).isSome
   entryEq : rv.metaView.entry = mem.entry
+  /-- The two programs carry the same project, so trap diagnostics render alike. -/
+  projectEq : rv.metaView.project = mem.project
   /-- Every function's entry is renamed (`EntryRenames`), for the callee side of every call. -/
   entries : ∀ fn g, mem.graphAt fn = some g → EntryRenames mem rv (baseOf fn) fn (witnessOf fn)
 

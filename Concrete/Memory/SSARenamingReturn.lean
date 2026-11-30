@@ -27,7 +27,11 @@ So the register view's `EndLocals` is not `Memory`'s replayed. This file proves:
   virtual roots, which change no shared field.
 - **`EndRel` at a return** (`EndRel.of_stateRel`): since `Memory`'s `EndLocals` succeeds, it has no
   initialized linear virtual root, so by `linearOwned` the register view has no initialized linear
-  register, and every register can end (`canEnd_uninitialized_or_copy_virtual_true`).
+  register, and every register can end (`canEnd_uninitialized_or_copy_virtual_true`). The core
+  (`EndRel.of_stateRel_noLin`) takes the absence of initialized linear virtual roots directly;
+  `EndRel.of_stateRel_canEnd` gets it from every live root passing `canEnd` (the top-level return
+  observation), and `EndRel.all_canEnd` then gives the same for the register view's live roots
+  (`EndRel.canEnd_mat` for materialized roots).
 - **the destination write** (`dest_write_progress`): the caller's destination is written as a
   one-slot `entry_params_progress` under the saved `OptDestRenames` (from `s.rho1` to `s.rho2`).
 - **return progress** (`return_progress`): from `ProgRel` under `s :: stk` at a returning block end,
@@ -604,6 +608,42 @@ structure EndRel (mem : Memory lang profile) (rv : SpikeRegView lang profile) (b
 theorem nodup_mem_erase_iff {l : List PlaceId} (h : l.Nodup) {a b : PlaceId} :
     a ∈ l.erase b ↔ a ≠ b ∧ a ∈ l := List.Nodup.mem_erase_iff h
 
+/-- **A materialized root can end on both sides alike**: its type, class, mutability, identity,
+ownership slot, initialization, moved fields and backing bytes agree. -/
+theorem EndRel.canEnd_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' : MemoryRegisters language profile} (hE : EndRel mem rv base q q')
+    (hCompat : FrameCompat mem rv q.frame base) {r : PlaceId}
+    (hMat : mem.classAt q.frame r = some .materialized) :
+    rv.metaView.canEnd q' r = mem.canEnd q r := by
+  have hF := hE.frameEq
+  have hCls' : rv.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
+  have hLay : rv.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
+  apply canEnd_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat])
+    hCompat.declsEq (by rw [hF]; exact hCompat.matMutable r hMat)
+    (by unfold endId; rw [hE.addressIdsEq, hE.nextAddressIdEq, hE.ownershipEq])
+    (by rw [hE.ownershipEq]) (by rw [hE.ownershipEq])
+    (contains_agree (hE.matInitAgree r hMat))
+    (by unfold movedOf; rw [hE.movedFieldsEq])
+  intro ty st
+  exact loadBacking_root_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat]) hLay
+    (contains_agree (hE.matLiveAgree r hMat)) (fun hv => by rw [hMat] at hv; cases hv)
+    (by rw [hE.zeroValuesEq]) (by rw [hE.materializedEq])
+    (fun _ _ _ _ _ _ _ => by rw [hE.bytesEq]) ty st
+
+/-- **Every register-view live root can end** when every `Memory` live root can: materialized
+roots by `canEnd_mat`, registers by `regLive` (dead or `Copy`). -/
+theorem EndRel.all_canEnd {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {q q' : MemoryRegisters language profile} (hE : EndRel mem rv base q q')
+    (hCompat : FrameCompat mem rv q.frame base) (h : q.live.all (mem.canEnd q) = true) :
+    q'.live.all (rv.metaView.canEnd q') = true := by
+  rw [List.all_eq_true] at h ⊢
+  intro p hp
+  rcases hE.regLive p hp with hMat | ⟨hv, -, ty, hTy, hOk⟩
+  · rw [hE.canEnd_mat hCompat hMat]
+    exact h p ((hE.matLiveAgree p hMat).mp hp)
+  · exact canEnd_uninitialized_or_copy_virtual_true hTy (hE.noVirtAddr' p hv)
+      (hE.ownershipEq ▸ hE.ownBounded) hOk
+
 /-- **A materialized root ends on both sides alike.** -/
 theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
     {q q' a : MemoryRegisters language profile} (hCompat : FrameCompat mem rv q.frame base)
@@ -615,18 +655,7 @@ theorem EndRel.ends_mat {mem : Memory lang profile} {rv : SpikeRegView lang prof
   have hF := hE.frameEq
   have hCls' : rv.metaView.classAt q'.frame r = some .materialized := by rw [hF]; exact hCompat.matClass r hMat
   have hLay : rv.metaView.layoutAt q'.frame r = mem.layoutAt q.frame r := by rw [hF]; exact hCompat.matLayout r hMat
-  have hCan : rv.metaView.canEnd q' r = mem.canEnd q r := by
-    apply canEnd_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat])
-      hCompat.declsEq (by rw [hF]; exact hCompat.matMutable r hMat)
-      (by unfold endId; rw [hE.addressIdsEq, hE.nextAddressIdEq, hE.ownershipEq])
-      (by rw [hE.ownershipEq]) (by rw [hE.ownershipEq])
-      (contains_agree (hE.matInitAgree r hMat))
-      (by unfold movedOf; rw [hE.movedFieldsEq])
-    intro ty st
-    exact loadBacking_root_congr (by rw [hF]; exact hCompat.matRootType r hMat) (by rw [hCls', hMat]) hLay
-      (contains_agree (hE.matLiveAgree r hMat)) (fun hv => by rw [hMat] at hv; cases hv)
-      (by rw [hE.zeroValuesEq]) (by rw [hE.materializedEq])
-      (fun _ _ _ _ _ _ _ => by rw [hE.bytesEq]) ty st
+  have hCan : rv.metaView.canEnd q' r = mem.canEnd q r := hE.canEnd_mat hCompat hMat
   have hB' : EndsBytes rv.metaView q' r B := by
     rcases hB with ⟨hv, _⟩ | ⟨_, ⟨⟨l, hl, hl0⟩, e⟩ | ⟨rr, br, hrr, hpr, hfr⟩⟩
     · rw [hMat] at hv; cases hv
@@ -864,19 +893,15 @@ duplicate-free with its initialized roots live (`BytesWF`) and distinct address 
 register view's live list is duplicate-free and its virtual roots are typed. Because `Memory`'s
 `EndLocals` succeeds, it has no initialized linear virtual root (such a root cannot end), so by
 `linearOwned` the register view has no initialized linear register: every register can end. -/
-theorem EndRel.of_stateRel {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
-    {rho : Rho language.operands.Ty lang.literal} {q q' e : MemoryRegisters language profile}
+theorem EndRel.of_stateRel_noLin {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} {q q' : MemoryRegisters language profile}
     (hRel : StateRel mem rv base rho [] q q') (hLiveNd : q.live.Nodup)
-    (hInitLive : ∀ x ∈ q.initialized, x ∈ q.live) (hInj : AddressIdsDistinct q) (hLiveNd' : q'.live.Nodup)
+    (hInj : AddressIdsDistinct q) (hLiveNd' : q'.live.Nodup)
     (hRegTyped : ∀ p, rv.metaView.classAt q'.frame p = some .virtual → ∃ ty, rv.metaView.rootType q'.frame p = some ty)
-    (hM : mem.EndLocals q.live q e) :
-    EndRel mem rv base q q' := by
-  have hNoLin : ∀ x ty, mem.classAt q.frame x = some .virtual → mem.rootType q.frame x = some ty →
-      language.operands.isCopy ty = false → x ∉ q.initialized := fun x ty hC hT hL hI => by
-    obtain ⟨a, hEa, -⟩ := EndLocals.pull hM (hInitLive x hI) hInj hRel.ownBounded
-    exact ends_initialized_linear_virtual_impossible hT hL hI (fun path => hRel.noVirtMovedMem x path hC)
-      (hRel.noVirtAddrMem x hC) hRel.ownBounded hEa
-  exact {
+    (hNoLin : ∀ x ty, mem.classAt q.frame x = some .virtual → mem.rootType q.frame x = some ty →
+      language.operands.isCopy ty = false → x ∉ q.initialized) :
+    EndRel mem rv base q q' :=
+  {
     frameEq := hRel.frameEq
     bytesEq := hRel.bytesEq
     ownershipEq := hRel.ownershipEq
@@ -914,6 +939,35 @@ theorem EndRel.of_stateRel {mem : Memory lang profile} {rv : SpikeRegView lang p
           rcases hRel.linearOwned (p.id - base) ty hTy hC hI with ⟨_, hpd⟩ | ⟨x, hxC, hxT, hxI, -⟩
           · cases hpd
           · exact hNoLin x ty hxC hxT hC hxI }
+
+/-- **The ends relation before a successful `EndLocals`**: no initialized linear virtual root
+survives to the return (`EndLocals` would have to end it). -/
+theorem EndRel.of_stateRel {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} {q q' e : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho [] q q') (hLiveNd : q.live.Nodup)
+    (hInitLive : ∀ x ∈ q.initialized, x ∈ q.live) (hInj : AddressIdsDistinct q) (hLiveNd' : q'.live.Nodup)
+    (hRegTyped : ∀ p, rv.metaView.classAt q'.frame p = some .virtual → ∃ ty, rv.metaView.rootType q'.frame p = some ty)
+    (hM : mem.EndLocals q.live q e) :
+    EndRel mem rv base q q' :=
+  EndRel.of_stateRel_noLin hRel hLiveNd hInj hLiveNd' hRegTyped fun x ty hC hT hL hI => by
+    obtain ⟨a, hEa, -⟩ := EndLocals.pull hM (hInitLive x hI) hInj hRel.ownBounded
+    exact ends_initialized_linear_virtual_impossible hT hL hI (fun path => hRel.noVirtMovedMem x path hC)
+      (hRel.noVirtAddrMem x hC) hRel.ownBounded hEa
+
+/-- **The ends relation when every live root can end** (the top-level return observation): no
+initialized linear virtual root is live (`canEnd` refuses it). -/
+theorem EndRel.of_stateRel_canEnd {mem : Memory lang profile} {rv : SpikeRegView lang profile} {base : Nat}
+    {rho : Rho language.operands.Ty lang.literal} {q q' : MemoryRegisters language profile}
+    (hRel : StateRel mem rv base rho [] q q') (hLiveNd : q.live.Nodup)
+    (hInitLive : ∀ x ∈ q.initialized, x ∈ q.live) (hInj : AddressIdsDistinct q) (hLiveNd' : q'.live.Nodup)
+    (hRegTyped : ∀ p, rv.metaView.classAt q'.frame p = some .virtual → ∃ ty, rv.metaView.rootType q'.frame p = some ty)
+    (hAll : q.live.all (mem.canEnd q) = true) :
+    EndRel mem rv base q q' :=
+  EndRel.of_stateRel_noLin hRel hLiveNd hInj hLiveNd' hRegTyped fun x ty hC hT hL hI => by
+    have hCan := List.all_eq_true.mp hAll x (hInitLive x hI)
+    rw [canEnd_initialized_linear_virtual_false hT hL hI (fun path => hRel.noVirtMovedMem x path hC)
+      (hRel.noVirtAddrMem x hC) hRel.ownBounded] at hCan
+    cases hCan
 
 end EndsCross
 
