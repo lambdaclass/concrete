@@ -2751,7 +2751,7 @@ Concrete.Interfaces.Memory.alloc_store_load._proof_1_3	Quot.sound propext
 Concrete.Interfaces.Memory.alloc_store_load._proof_1_4	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.allocated_project_access	Quot.sound propext
 Concrete.Interfaces.Memory.applyOperation.eq_1	propext
-Concrete.Interfaces.Memory.applyOperation_id	propext
+Concrete.Interfaces.Memory.applyOperation_id	Quot.sound propext
 Concrete.Interfaces.Memory.atOffset.eq_1	
 Concrete.Interfaces.Memory.authorizeWrite.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.begins_fresh	Quot.sound propext
@@ -9497,6 +9497,7 @@ _private.Concrete.Interfaces.Formation.0.List.findSome?.match_1.eq_1
 _private.Concrete.Interfaces.Formation.0.List.findSome?.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Option.bind.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Option.bind.match_1.eq_2	
+_private.Concrete.Interfaces.Operation.0.Concrete.Interfaces.Memory.map_getD_none	Quot.sound propext
 _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.IRPass.runOrIdentity.match_1.eq_1	Quot.sound propext
 _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.IRPass.runOrIdentity.match_1.eq_2	Quot.sound propext
 _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.IRPass.toStage.match_1.eq_1	Quot.sound propext
