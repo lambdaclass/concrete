@@ -114,6 +114,19 @@ theorem terminalObservation_none_of_past {memory : Memory lang profile} {q : Mem
     have hne : q.instruction ≠ blk.body.length := by omega
     simp [hEx, List.getElem?_eq_none (by omega : blk.body.length ≤ q.instruction), hne]
 
+/-- **A safe program steps where it has no hosted result** (the rd37 safety ruling's bridge,
+option (i)). At a reachable state (`finite`) of a safe `Memory` program (`ProgramSafe`, the stage
+hypothesis of `BehaviorRefinement`) with no hosted result, some `Memory` step exists: otherwise the
+state is stuck. This is how a lift's `hSafe` premise is discharged inside `targetAdvance`, at the
+related source state and at every state on a source run from it, which is reachable too. -/
+theorem Memory.step_of_safe {memory : Memory lang profile}
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) memory)
+    {p : MemoryRegisters language profile} (hFin : (Memory.Execution (language := language)).finite memory p)
+    (hRes : memHostedResult memory p = none) : ∃ n₀, memory.Step p n₀ :=
+  Classical.byContradiction fun hNo =>
+    hSafe p ⟨hFin, fun n hn => hNo ⟨n, (execution_step hn).2⟩,
+      fun o ho => by rw [execution_result_iff, hRes] at ho; cases ho⟩
+
 /-- **The hosted entry is an initial state of a safe program.** Each junk entry (no entry graph or
 block, or an entry block with parameters, whose PC is then past the end) is stuck. -/
 theorem entry_initial_of_safe {memory : Memory lang profile}
@@ -122,10 +135,10 @@ theorem entry_initial_of_safe {memory : Memory lang profile}
   have hFin : (Memory.Execution (language := language)).finite memory (memEntryState memory) :=
     ⟨memEntryState memory, rfl, .nil _⟩
   have hStuck : (∀ blk, memory.blockAt (memEntryState memory) = some blk →
-      blk.body.length < (memEntryState memory).instruction) → False := fun h =>
-    hSafe _ ⟨hFin, fun n hn => step_none_of_past h (execution_step hn).2, fun o ho => by
-      rw [execution_result_iff] at ho
-      simp [memHostedResult, terminalObservation_none_of_past rfl h] at ho⟩
+      blk.body.length < (memEntryState memory).instruction) → False := fun h => by
+    obtain ⟨n, hn⟩ := Memory.step_of_safe hSafe hFin
+      (by simp [memHostedResult, terminalObservation_none_of_past rfl h])
+    exact step_none_of_past h hn
   cases hg : memory.graphAt memory.entry with
   | none =>
     exact (hStuck fun blk hb => by simp [Memory.blockAt, memEntryState, hg] at hb).elim
@@ -188,19 +201,6 @@ theorem memHostedResult_eq (memory : Memory lang profile) (q : MemoryRegisters l
         | some _ => rfl
         | none => cases b.ending <;> rfl
     | _ => rfl
-
-/-- **A safe program steps where it has no hosted result** (the rd37 safety ruling's bridge,
-option (i)). At a reachable state (`finite`) of a safe `Memory` program (`ProgramSafe`, the stage
-hypothesis of `BehaviorRefinement`) with no hosted result, some `Memory` step exists: otherwise the
-state is stuck. This is how a lift's `hSafe` premise is discharged inside `targetAdvance`, at the
-related source state and at every state on a source run from it, which is reachable too. -/
-theorem Memory.step_of_safe {memory : Memory lang profile}
-    (hSafe : ProgramSafe (Memory.Execution (language := language)) memory)
-    {p : MemoryRegisters language profile} (hFin : (Memory.Execution (language := language)).finite memory p)
-    (hRes : memHostedResult memory p = none) : ∃ n₀, memory.Step p n₀ :=
-  Classical.byContradiction fun hNo =>
-    hSafe p ⟨hFin, fun n hn => hNo ⟨n, (execution_step hn).2⟩,
-      fun o ho => by rw [execution_result_iff, hRes] at ho; cases ho⟩
 
 /-- **`Memory.step_of_safe` at a state with no terminal observation**: no observation means no
 hosted result (`memHostedResult_eq`). -/

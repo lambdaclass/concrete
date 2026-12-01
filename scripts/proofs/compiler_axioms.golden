@@ -2802,6 +2802,7 @@ Concrete.Interfaces.Memory.instructionTrap_destructure	Quot.sound propext
 Concrete.Interfaces.Memory.jump_exhausted_of_no_space	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.jump_exhausted_of_no_space._proof_1_1	Quot.sound propext
 Concrete.Interfaces.Memory.layoutAt.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.liftPlan.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.liftPlan_inst	Quot.sound propext
 Concrete.Interfaces.Memory.liftPlan_term	Quot.sound propext
 Concrete.Interfaces.Memory.loadBacking.eq_1	Quot.sound propext
@@ -5144,6 +5145,7 @@ Concrete.Memory.SSARenamingSpike.ProgRel.call_stack	Classical.choice Quot.sound 
 Concrete.Memory.SSARenamingSpike.ProgRel.call_stack._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.inst_lowered	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.liftPlan_some	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgRel.liftStep	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.loads_forced	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.of_next_inst	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgRel.ret_none_top	Classical.choice Quot.sound propext
