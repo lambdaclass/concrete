@@ -115,7 +115,7 @@ theorem Landed.simPos {P : ProgramRenaming mem ssa} {post : Nat} {n qT : MemoryR
 theorem Left.eq_zero_of_exhausted {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile}
     {m : Nat} (h : Left P p q m) (hX : q.resourceExhausted = true) : m = 0 := by
   cases h with
-  | «prefix» _ _ _ _ left =>
+  | inPrefix _ _ _ _ left =>
     cases left with
     | refl => rfl
     | step _ hS _ _ => rw [SpikeRegView.not_exhausted_of_step hS] at hX; cases hX
@@ -145,7 +145,7 @@ theorem simRank_le_liftPre (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
           hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hX) hPl
         obtain ⟨L, toL⟩ := lift.run
         rw [Memory.liftPre_of_plan hPl]
-        exact simRank_le (.prefix h hPl lift toL toL)
+        exact simRank_le (.inPrefix h hPl lift toL toL)
   · unfold simRank
     rw [dite_eq_right hL]
     exact Nat.zero_le _
@@ -192,7 +192,7 @@ theorem SimState.descendVia (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
   | exhausted h => exact exhaustedAgree h.exhausted (hostedResult_exhausted_agree h)
   | @pending m h =>
     cases h with
-    | «prefix» h hPlan lift toLift left =>
+    | inPrefix h hPlan lift toLift left =>
       cases m with
       | zero => obtain rfl := left.zero; exact atLift lift toLift
       | succ m =>
@@ -200,7 +200,7 @@ theorem SimState.descendVia (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
         cases left' with
         | step _ hT _ _ =>
           exact ⟨p, .nil _, hS, .steps hT fun _ hT' =>
-            hS.target H.toSimStatic hT' (.pending (.prefix h hPlan lift toLift (left.next hT')))⟩
+            hS.target H.toSimStatic hT' (.pending (.inPrefix h hPlan lift toLift (left.next hT')))⟩
     | @suffix rho stk qR k run h =>
       have run' := run
       cases run' with
@@ -233,7 +233,7 @@ theorem SimState.descendVia (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
             have toL'' := toL
             rw [hpre] at toL''
             exact ⟨p, .nil _, hS, .steps hT fun _ hT' =>
-              hS.target H.toSimStatic hT' (.pending (.prefix h hPl lift toL (toL''.next hT')))⟩
+              hS.target H.toSimStatic hT' (.pending (.inPrefix h hPl lift toL (toL''.next hT')))⟩
 
 /-- The outcome of `SimState.descendFrom` is a descent. -/
 theorem Descent.ofFrom {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
@@ -346,9 +346,9 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
       right
       generalize hm : m + 1 = idx at hk
       cases hk with
-      | «prefix» h hPlan lift toLift left =>
+      | inPrefix h hPlan lift toLift left =>
         subst hm
-        have hL' := Left.prefix h hPlan lift toLift (left.next hT)
+        have hL' := Left.inPrefix h hPlan lift toLift (left.next hT)
         exact ⟨hS.target H.toSimStatic hT (.pending hL'), by have := simRank_le hL'; omega⟩
       | @suffix rho stk qR k run h =>
         cases k with
@@ -363,7 +363,7 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
       left
       generalize hm : 0 = idx at hk
       cases hk with
-      | «prefix» h hPlan lift toLift left =>
+      | inPrefix h hPlan lift toLift left =>
         subst hm
         obtain rfl := left.zero
         exact catchUp H hFin lift toLift hS hT
@@ -386,7 +386,7 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
         obtain ⟨L, toL⟩ := lift.run
         cases hpre : plan.pre with
         | zero => exact catchUp H hFin lift (by rw [hpre]; exact .refl _) hS hT
-        | succ j => exact (hL ⟨_, .prefix h hPl lift toL toL⟩).elim
+        | succ j => exact (hL ⟨_, .inPrefix h hPl lift toL toL⟩).elim
 
 /-- **The `targetFinish` core** (rd42 observing ruling), a corollary of `SimState.descend`: at a
 related pair whose target has a hosted result, the source reaches, by stutters each related to the

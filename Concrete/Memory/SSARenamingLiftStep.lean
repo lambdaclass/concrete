@@ -530,7 +530,7 @@ theorem exists_least {Q : Nat → Prop} (h : ∃ m, Q m) : ∃ m, Q m ∧ ∀ k,
     · exact ⟨m, hm, fun k hk => Nat.le_of_not_lt fun hlt => hl ⟨k, hlt, hk⟩⟩
 
 /-- **The target is `m` forced steps from where the source moves next** (rd39 rank ruling). Either
-inside a lift's forced prefix (`prefix`): the lift (`LiftStep`, built while `q0` was the current
+inside a lift's forced prefix (`inPrefix`): the lift (`LiftStep`, built while `q0` was the current
 target state, under the same ghost stack as `h`) runs `plan.pre` forced steps from `q0` to `L`, and
 the target has `m` forced steps left to the same `L`; or before a matched lift's forced suffix
 (`suffix`): `k + 1` forced steps to a state `qR` related to `p`, then `p`'s `liftPre` (its plan's
@@ -539,7 +539,7 @@ the target has `m` forced steps left to the same `L`; or before a matched lift's
 The index is the number of forced steps REMAINING (no position from the start, no subtraction);
 the rank is its least value (`simRank`). -/
 inductive Left (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Nat → Prop where
-  | prefix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
+  | inPrefix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
       {q0 L : MemoryRegisters language profile} {plan : LiftPlan} {m : Nat}
       (h : ProgRel mem ssa P rho [] [] stk p q0) (hPlan : mem.liftPlan p = some plan)
       (lift : LiftStep P stk p q0 plan) (toLift : ssa.regView.ForcedRun ssa.Forced plan.pre q0 L)
@@ -585,7 +585,7 @@ theorem ProgRel.effectsEq {P : ProgramRenaming mem ssa} {rho : Rho language.oper
 theorem Left.effectsEq {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile} {m : Nat}
     (h : Left P p q m) : q.effects = p.effects := by
   cases h with
-  | «prefix» h _ _ toLift left => exact left.effects.symm.trans (toLift.effects.trans h.effectsEq)
+  | inPrefix h _ _ toLift left => exact left.effects.symm.trans (toLift.effects.trans h.effectsEq)
   | suffix run h => exact run.effects.symm.trans h.effectsEq
 
 /-- **The two runs have the same effects at every position.** -/

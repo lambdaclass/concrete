@@ -226,7 +226,7 @@ theorem Left.none_of_noPlan {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     {m : Nat} : ¬ Left P p q m := by
   intro h
   cases h with
-  | «prefix» _ hPlan _ _ _ => rw [hNo] at hPlan; cases hPlan
+  | inPrefix _ hPlan _ _ _ => rw [hNo] at hPlan; cases hPlan
   | suffix run _ =>
     cases run with
     | step _ hS _ _ => exact hPR.noPlan_noStep P hSafe hFin hNo hS
