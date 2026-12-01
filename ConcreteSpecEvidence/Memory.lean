@@ -97,6 +97,16 @@ def mutatedAllocSpace : Target → Memory → AddrSpace → Nat → Nat → Nat 
 
 def badLoadNone : Target → Memory → Ptr → Nat → Nat → Option (List MByte) :=
   fun tgt m p n a => if n < 2 then none else m.load tgt p n a
+/-- Fault: a load honours only alignment 1, the store alignment of every same-alignment control, and
+refuses any coarser alignment that the address also meets. -/
+def badLoadAlign : Target → Memory → Ptr → Nat → Nat → Option (List MByte) :=
+  fun tgt m p n a => if 1 < a then none else m.load tgt p n a
+/-- Fault: a load refuses every empty read, which the store-then-load law once excluded. -/
+def badLoadEmpty : Target → Memory → Ptr → Nat → Nat → Option (List MByte) :=
+  fun tgt m p n a => if n = 0 then none else m.load tgt p n a
+/-- Fault: a load honours only the target's default address ceiling and refuses under any other. -/
+def badLoadCeiling : Target → Memory → Ptr → Nat → Nat → Nat → Option (List MByte) :=
+  fun tgt m p n a ceiling => if ceiling = tgt.addressCeiling then m.load tgt p n a ceiling else none
 /-- Fault: a load serializes the block table, including exposure metadata, rather than its slice. -/
 def badLoadDiff : Target → Memory → Ptr → Nat → Nat → Option (List MByte) :=
   fun _ m _ _ _ => some (m.blocks.flatMap fun e =>
@@ -473,13 +483,64 @@ theorem store_load_aligned_example_rootAlign :
   store_load_aligned (m := memory) (al := 1) rfl (by decide)
     fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm
 
-/-- Planted (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `rootAlign`, subject `ConcreteSpec.Core.Mem.Memory.load`, mutant `ConcreteSpec.Core.Mem.Audit.badLoadNone`). -/
-theorem store_load_aligned_planted_rootAlign_badLoadNone :
+/-- Planted (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `rootAlign`, subject `ConcreteSpec.Core.Mem.Memory.load`, mutant `ConcreteSpec.Core.Mem.Audit.badLoadAlign`). -/
+theorem store_load_aligned_planted_rootAlign_badLoadAlign :
     memory.store target ptr [.init 7 none] 1 = some storedMemory ∧ ptr.addr % 8 = 0 ∧
     (∀ b x, ptr.prov = some b → memory.block b = some x → x.size ≤ x.bytes.length) ∧
-    ¬ (badLoadNone target storedMemory ptr ([MByte.init 7 none]).length 8 =
+    ¬ (badLoadAlign target storedMemory ptr ([MByte.init 7 none]).length 8 =
       some [MByte.init 7 none]) :=
   ⟨rfl, by decide, fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm, by decide⟩
+
+/-- Instance (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `empty`). An empty store at an
+aligned non-null address leaves the memory unchanged and reads back empty. -/
+theorem store_load_aligned_example_empty :
+    memory.load target ptr ([] : List MByte).length 1 = some [] :=
+  store_load_aligned (m := memory) (al := 1) rfl (by decide)
+    fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm
+
+/-- Planted (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `empty`, subject `ConcreteSpec.Core.Mem.Memory.load`, mutant `ConcreteSpec.Core.Mem.Audit.badLoadEmpty`). -/
+theorem store_load_aligned_planted_empty_badLoadEmpty :
+    memory.store target ptr [] 1 = some memory ∧ ptr.addr % 1 = 0 ∧
+    (∀ b x, ptr.prov = some b → memory.block b = some x → x.size ≤ x.bytes.length) ∧
+    ¬ (badLoadEmpty target memory ptr ([] : List MByte).length 1 = some []) :=
+  ⟨rfl, by decide, fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm, by decide⟩
+
+/-- Instance (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `tightCeiling`). Under the address
+ceiling 41, one above the pointer and below the target's default, a stored byte reads back. -/
+theorem store_load_aligned_example_tightCeiling :
+    storedMemory.load target ptr ([MByte.init 7 none]).length 1 41 = some [MByte.init 7 none] :=
+  store_load_aligned (m := memory) (al := 1) rfl (by decide)
+    fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm
+
+/-- Planted (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `tightCeiling`, subject `ConcreteSpec.Core.Mem.Memory.load`, mutant `ConcreteSpec.Core.Mem.Audit.badLoadCeiling`). -/
+theorem store_load_aligned_planted_tightCeiling_badLoadCeiling :
+    memory.store target ptr [.init 7 none] 1 41 = some storedMemory ∧ ptr.addr % 1 = 0 ∧
+    (∀ b x, ptr.prov = some b → memory.block b = some x → x.size ≤ x.bytes.length) ∧
+    ¬ (badLoadCeiling target storedMemory ptr ([MByte.init 7 none]).length 1 41 =
+      some [MByte.init 7 none]) :=
+  ⟨rfl, by decide, fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm, by decide⟩
+
+/-! Each `store_load_aligned` mutant is killed by its own case only: it meets the store-then-load
+conclusion in every other case it applies to, including the same-alignment `store_load` case
+(`badLoadAlign` and `badLoadEmpty` take no ceiling, so they apply only at the default one). -/
+
+example : (41 : Nat) ≠ target.addressCeiling := by decide
+
+example : badLoadAlign target storedMemory ptr ([MByte.init 7 none]).length 1 =
+    some [MByte.init 7 none] := by decide
+example : badLoadAlign target memory ptr ([] : List MByte).length 1 = some [] := by decide
+
+example : badLoadEmpty target storedMemory ptr ([MByte.init 7 none]).length 1 =
+    some [MByte.init 7 none] := by decide
+example : badLoadEmpty target storedMemory ptr ([MByte.init 7 none]).length 8 =
+    some [MByte.init 7 none] := by decide
+
+example : badLoadCeiling target storedMemory ptr ([MByte.init 7 none]).length 1
+    target.addressCeiling = some [MByte.init 7 none] := by decide
+example : badLoadCeiling target storedMemory ptr ([MByte.init 7 none]).length 8
+    target.addressCeiling = some [MByte.init 7 none] := by decide
+example : badLoadCeiling target memory ptr ([] : List MByte).length 1
+    target.addressCeiling = some [] := by decide
 
 -- 23. store_other_block
 /-- Instance (law `ConcreteSpec.Core.Mem.store_other_block`, case `otherBlock`). -/

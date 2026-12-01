@@ -829,8 +829,12 @@ ConcreteSpec.Core.Mem.Audit.load_prefix_example_twoToOne	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.load_prefix_planted_twoToOne_badLoadPrefix	propext
 ConcreteSpec.Core.Mem.Audit.store_geometry_example_live	propext
 ConcreteSpec.Core.Mem.Audit.store_geometry_planted_live_corruptStoreGeometry	propext
+ConcreteSpec.Core.Mem.Audit.store_load_aligned_example_empty	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_aligned_example_rootAlign	Quot.sound propext
-ConcreteSpec.Core.Mem.Audit.store_load_aligned_planted_rootAlign_badLoadNone	Quot.sound propext
+ConcreteSpec.Core.Mem.Audit.store_load_aligned_example_tightCeiling	Quot.sound propext
+ConcreteSpec.Core.Mem.Audit.store_load_aligned_planted_empty_badLoadEmpty	Quot.sound propext
+ConcreteSpec.Core.Mem.Audit.store_load_aligned_planted_rootAlign_badLoadAlign	Quot.sound propext
+ConcreteSpec.Core.Mem.Audit.store_load_aligned_planted_tightCeiling_badLoadCeiling	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_example_oneByte	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_other_example_disjointProv	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_other_planted_disjointProv_badLoadDiff	propext
