@@ -654,6 +654,36 @@ theorem alloc_access {heap next : Mem.Memory} {root : Layout} {space base id c o
   obtain ⟨rfl, rfl, fits⟩ := alloc_inv (l := root) allocatedRoot
   exact (backed_new fits positive).access bounds aligned
 
+/-- **A store reads back at every alignment its address meets** (the store's own and, say, the
+root's): the one owner of store-then-load at alignment. Only the addressed block's bytes must cover
+its size (`Mem.Memory.WellFormed.sized` gives it for a whole well-formed heap; a fresh block has it
+by construction). -/
+theorem store_load_align {tgt : Target} {c : Nat} {m m' : Mem.Memory} {p : Mem.Ptr}
+    {bs : List Mem.MByte} {al a : Nat} (stored : m.store tgt p bs al c = some m')
+    (nonempty : bs.length ≠ 0) (aligned : p.addr % a = 0)
+    (sized : ∀ b x, p.prov = some b → m.block b = some x → x.size ≤ x.bytes.length) :
+    m'.load tgt p bs.length a c = some bs := by
+  unfold Mem.Memory.store at stored
+  cases ha : m.access tgt p bs.length al c with
+  | none => simp [ha] at stored
+  | some v =>
+    rw [ha] at stored
+    cases v with
+    | none =>
+      unfold Mem.Memory.access at ha
+      simp only [ite_eq_right nonempty] at ha
+      split at ha <;> (try split at ha) <;> (try split at ha) <;> cases ha
+    | some pair =>
+      obtain ⟨b, off⟩ := pair
+      cases stored
+      obtain ⟨x, hp, hx, hn, hv, hs, hlo, hhi, _, hoff⟩ := Mem.access_some_inv tgt m p bs.length al b off ha
+      have hsize := sized b x hp hx
+      have ha' : (m.modify b (fun y => { y with bytes := y.bytes.take off ++ bs ++ y.bytes.drop (off + bs.length) })).access tgt p bs.length a c =
+          some (some (b, off)) := by
+        simp [Mem.Memory.access, hn, hp, hx, hv, hs, hlo, hhi, aligned, hoff]
+      simp only [Mem.Memory.load, ha', Mem.block_modify, ↓reduceIte, hx, Option.map_some]
+      exact congrArg some (Mem.splice_read _ bs off (by omega))
+
 /-- **A store inside a fresh block** at any fitting base succeeds, the bytes read back at every
 alignment the address meets (the store's own and, say, the root's), and the block stays live with
 its geometry. -/
@@ -674,21 +704,18 @@ theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id
       ((allocated heap space base root).modify ⟨heap.next⟩ f).block ⟨heap.next⟩ =
         some (f (Mem.candidate space base root.size root.align)) := fun f => by
     simp [allocated, Mem.Memory.modify, Mem.Memory.block, AList.update, AList.lookup]
-  have hlen : off ≤ (Mem.candidate space base root.size root.align).bytes.length := by
-    simp only [Mem.candidate, List.length_replicate]; omega
-  let splice : Mem.Block → Mem.Block := fun x =>
-    { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) }
-  refine ⟨by simp only [Mem.Memory.store, acc], fun align' aligned' => ?_, _, hblk _, rfl, rfl, rfl, rfl⟩
-  have acc' : ((allocated heap space base root).modify ⟨heap.next⟩ splice).access
-      profile.memoryTarget ⟨space, base + off, some ⟨heap.next⟩⟩ bs.length align' c =
-        some (some (⟨heap.next⟩, off)) := by
-    have hm := Nat.mod_eq_zero_of_dvd aligned'
-    simp only [Mem.Memory.access, nonempty, ↓reduceIte, hblk, splice, Mem.candidate, hm]
-    split
-    · congr 3; omega
-    · next h => exact absurd (by simp only [true_and, and_true]; omega) h
-  simp only [Mem.Memory.load, acc', hblk, Option.map_some, splice]
-  exact congrArg some (Mem.splice_read _ bs off hlen)
+  have hstore : (allocated heap space base root).store profile.memoryTarget
+      ⟨space, base + off, some ⟨heap.next⟩⟩ bs align c =
+      some ((allocated heap space base root).modify ⟨heap.next⟩ fun x =>
+        { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) }) := by
+    simp only [Mem.Memory.store, acc]
+  have sized : ∀ b x, (some ⟨heap.next⟩ : Option BlockId) = some b →
+      (allocated heap space base root).block b = some x → x.size ≤ x.bytes.length := by
+    rintro b x ⟨⟩ hx
+    simp [allocated, Mem.Memory.block, AList.lookup] at hx
+    subst hx; simp [Mem.candidate]
+  exact ⟨hstore, fun align' aligned' =>
+    store_load_align hstore nonempty (Nat.mod_eq_zero_of_dvd aligned') sized, _, hblk _, rfl, rfl, rfl, rfl⟩
 
 /-- **Releasing a live block** succeeds, marking it dead and unexposed. -/
 theorem free_of_live {m : Mem.Memory} {id : BlockId} {x : Mem.Block} (found : m.block id = some x)

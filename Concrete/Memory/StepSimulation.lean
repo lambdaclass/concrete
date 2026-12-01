@@ -1,5 +1,6 @@
 import Concrete.Memory.Refinement
 import Concrete.Interfaces.Operation
+import Concrete.Memory.Placement
 import ConcreteSpec.Proofs.Hybrid
 import ConcreteSpec.Proofs.Memory
 import ConcreteSpec.Proofs.Scalar
@@ -4682,32 +4683,6 @@ private theorem writes_target_to_source (hl : StepLanguage language profile Vali
 
 /-! ### Arbitrary-ceiling source-to-target writes and parameter validation -/
 
-private theorem mem_store_load_align_at {tgt : Target} {c : Nat} {m m' : Mem.Memory}
-    (hw : m.WellFormed tgt c) {p : Mem.Ptr} {bs : List Mem.MByte} {a : Nat}
-    (h : m.store tgt p bs 1 c = some m') (hpos : bs.length ≠ 0) (halign : p.addr % a = 0) :
-    m'.load tgt p bs.length a c = some bs := by
-  unfold Mem.Memory.store at h
-  cases ha : m.access tgt p bs.length 1 c with
-  | none => simp [ha] at h
-  | some v =>
-    rw [ha] at h
-    cases v with
-    | none =>
-      unfold Mem.Memory.access at ha
-      simp only [ite_eq_right hpos] at ha
-      split at ha <;> (try split at ha) <;> (try split at ha) <;> cases ha
-    | some pair =>
-      obtain ⟨b, off⟩ := pair
-      cases h
-      obtain ⟨x, hp, hx, hn, hv, hs, hlo, hhi, _, hoff⟩ := Mem.access_some_inv tgt m p bs.length 1 b off ha
-      have hsize := hw.sized b x hx
-      have ha' : (m.modify b (fun y => { y with bytes := y.bytes.take off ++ bs ++ y.bytes.drop (off + bs.length) })).access tgt p bs.length a c =
-          some (some (b, off)) := by
-        simp [Mem.Memory.access, hn, hp, hx, hv, hs, hlo, hhi, halign, hoff]
-      simp only [Mem.Memory.load, ha', Mem.block_modify, ↓reduceIte, hx, Option.map_some]
-      congr 1
-      exact list_splice_read _ _ _ (by omega)
-
 private theorem valueShape_inv {A B : Type} (h : A = B) {x : A} {y : B}
     (hxy : h ▸ x = y) : h.symm ▸ y = x := by
   subst h; exact hxy.symm
@@ -5172,8 +5147,8 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
         mem_store_load_at hb.bytesWF hstore1
       have hloadAlign : bytes'.load profile.memoryTarget rg.ptr rg.extent rg.align c = some bs := by
         rw [← hbsLen]
-        exact mem_store_load_align_at hb.bytesWF hstore1 (by rw [hbsLen, hext]; exact hz)
-          (by rw [hral]; exact Nat.mod_eq_zero_of_dvd hald)
+        exact Concrete.Interfaces.Memory.store_load_align hstore1 (by rw [hbsLen, hext]; exact hz)
+          (by rw [hral]; exact Nat.mod_eq_zero_of_dvd hald) fun b x _ hx => Nat.le_of_eq (hb.bytesWF.sized b x hx).symm
       have hstoresQ : memory.StoresValue q' physPl v c := by
         refine ⟨?_, fun _ => .inr ⟨rg, [(0, bs)], ?_, hbyteRuns, ?_, ?_⟩⟩
         · have hia : Interfaces.Memory.initializedAt q' physPl.logical.root physPl.logical.path = true := by
