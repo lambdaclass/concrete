@@ -3,6 +3,7 @@ import Concrete.Memory.Lifetimes
 import Concrete.Memory.TransferProgress
 import ConcreteSpec.Proofs.Memory
 import Concrete.Memory.FrameCore
+import Concrete.Interfaces.CheckpointRefinement
 
 namespace Concrete.Memory
 
@@ -339,31 +340,6 @@ theorem LocalCorrespondence.matchStep {mir : MIR lang profile} {memory : Interfa
       exact .inr ⟨rel, by simpa only [stutterRank, hf, running, Bool.false_eq_true, ite_false,
         Nat.add_lt_add_iff_right] using begin_decreases hb ho hi raw⟩
 
-theorem finite_invariant {A E : Type} (sem : Semantics A E) (program : A) (P : sem.State → Prop)
-    (initial : ∀ q, sem.initial program q → P q)
-    (advance : ∀ p q, P p → sem.step program p q → P q) {q} (finite : sem.finite program q) : P q := by
-  obtain ⟨start, atStart, path⟩ := finite
-  have follow {p q} (steps : Steps (sem.step program) p q) (h : P p) : P q := by
-    induction steps with
-    | nil => exact h
-    | cons tick _ ih => exact ih (advance _ _ h tick)
-  exact follow path (initial _ atStart)
-
-theorem finite_next {A E : Type} {s : Semantics A E} {a : A} {p q : s.State}
-    (reached : s.finite a p) (tick : s.step a p q) : s.finite a q := by
-  obtain ⟨start, atEntry, path⟩ := reached
-  refine ⟨start, atEntry, ?_⟩
-  clear atEntry
-  induction path with
-  | nil => exact .cons tick (.nil _)
-  | cons h _ ih => exact .cons h (ih tick)
-
-private theorem run_finite {A E : Type} {s : Semantics A E} {a : A} {run}
-    (infinite : s.diverges a run) (i : Nat) : s.finite a (run i) := by
-  induction i with
-  | zero => exact ⟨_, infinite.1, .nil _⟩
-  | succ i ih => exact finite_next ih (infinite.2 i)
-
 private theorem LocalCorrespondence.reached {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (localSteps : LocalCorrespondence (language := language) mir memory) {q}
     (finite : Dst.finite memory q) : ∃ p, Src.finite mir p ∧ Related memory p q := by
@@ -399,19 +375,6 @@ private theorem trace_on_run {mir : MIR lang profile} {memory : Interfaces.Memor
   change p.effects.map _ ++ (Option.map _ _).getD [] =
     q.effects.map _ ++ (Option.map _ _).getD []
   rw [noSource, noTarget, r.effects]
-
-private theorem prefix_trans {α : Type} {xs ys zs : List α}
-    (a : TracePrefix xs ys) (b : TracePrefix ys zs) : TracePrefix xs zs := by
-  obtain ⟨left, rfl⟩ := a
-  obtain ⟨right, rfl⟩ := b
-  exact ⟨left ++ right, (List.append_assoc ..).symm⟩
-
-private theorem run_trace_mono {A E : Type} {s : Semantics A E} {a : A} {run}
-    (infinite : s.diverges a run) {i j : Nat} (order : i ≤ j) :
-    TracePrefix (s.trace a (run i)) (s.trace a (run j)) := by
-  induction order with
-  | refl => exact ⟨[], List.append_nil _⟩
-  | step _ ih => exact prefix_trans ih (s.traceGrows _ _ _ (infinite.2 _))
 
 /-- Actual target times at which the chosen logical run has advanced. -/
 private structure Checkpoint (mir : MIR lang profile) (memory : Interfaces.Memory lang profile)
@@ -455,7 +418,7 @@ theorem LocalCorrespondence.divergence {mir : MIR lang profile} {memory : Interf
   · rintro ⟨i, h⟩
     exact ⟨(points i).time, by simpa only [← traces i] using h⟩
   · rintro ⟨i, h⟩
-    exact ⟨i, by simpa only [traces i] using prefix_trans h (run_trace_mono infinite (cofinal i))⟩
+    exact ⟨i, by simpa only [traces i] using tracePrefix_trans h (run_trace_mono infinite (cofinal i))⟩
 
 /-- All dynamic premises refer to individual reachable steps or results. The
 trace and divergence clauses follow for the exact programs that lowerGraph relates. -/
@@ -1418,30 +1381,9 @@ theorem LowersMemory.reachable_represents_resident {mir : MIR lang profile}
       (∀ ceiling, profile.memoryTarget.addressCeiling ≤ ceiling → memory.TransferCheckpoint q ceiling) ∧
       ∃ p, Src.finite mir p ∧ memory.RepresentsCheckpoint p q ∧ memory.ZeroUnbacked q ∧ p.effects = q.effects := by
   obtain ⟨sim, hSimRep⟩ := contract.2.2.2.2.2.2.2.2.2.2.2 safe
-  have hSimReach : ∀ q, Dst.finite memory q → ∃ p, Src.finite mir p ∧ sim.related p q := by
-    intro q hfin
-    obtain ⟨start, hinit, path⟩ := hfin
-    obtain ⟨p0, hp0, hr0⟩ := sim.targetInitial start hinit
-    have follow : ∀ {a b}, Steps (Dst.step memory) a b → Dst.finite memory a →
-        ∀ p, Src.finite mir p → sim.related p a → ∃ p', Src.finite mir p' ∧ sim.related p' b := by
-      intro a b steps
-      induction steps with
-      | nil => exact fun _ p hp hr => ⟨p, hp, hr⟩
-      | cons tick _ ih =>
-        intro ha p hp hr
-        rcases sim.targetAdvance p _ _ hp ha hr tick with
-          ⟨before, after, hOld, hStep, hRel⟩ | ⟨hRel, _⟩
-        · have hBefore : Src.finite mir before := by
-            clear hStep hRel ih tick ha hr
-            induction hOld with
-            | nil => exact hp
-            | cons h1 _ ihOld => exact ihOld (finite_next hp h1.1)
-          exact ih (finite_next ha tick) after (finite_next hBefore hStep) hRel
-        · exact ih (finite_next ha tick) p hp hRel
-    exact follow path ⟨start, hinit, .nil _⟩ p0 ⟨p0, hp0, .nil _⟩ hr0
   intro q hfin
   have hRes := reachable_residentHandles hfin
-  obtain ⟨p, hp, hrel⟩ := hSimReach q hfin
+  obtain ⟨p, hp, hrel⟩ := sim.reached hfin
   obtain ⟨hRep, hEff⟩ := hSimRep p q hp hfin hrel
   exact ⟨hRes, fun _ hge => hRes.2.transferCheckpoint hge, p, hp, hRep, hRep.zeroUnbacked, hEff⟩
 

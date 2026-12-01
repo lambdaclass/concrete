@@ -2113,12 +2113,15 @@ Concrete.Interfaces.CFGEdge.mk.sizeOf_spec
 Concrete.Interfaces.CheckDisposition.discharged.sizeOf_spec	
 Concrete.Interfaces.CheckDisposition.ofNat_ctorIdx	
 Concrete.Interfaces.CheckDisposition.residual.sizeOf_spec	
+Concrete.Interfaces.CheckpointSimulation.divergence	Classical.choice propext
 Concrete.Interfaces.CheckpointSimulation.mk.inj	
 Concrete.Interfaces.CheckpointSimulation.mk.injEq	propext
 Concrete.Interfaces.CheckpointSimulation.mk.sizeOf_spec	
+Concrete.Interfaces.CheckpointSimulation.reached	
 Concrete.Interfaces.CheckpointSimulation.targetAdvance	
 Concrete.Interfaces.CheckpointSimulation.targetFinish	
 Concrete.Interfaces.CheckpointSimulation.targetInitial	
+Concrete.Interfaces.CheckpointSimulation.toBehaviorRefinement	Classical.choice propext
 Concrete.Interfaces.ComponentOwnsSymbols.of_component_globals	Quot.sound propext
 Concrete.Interfaces.ComponentOwnsSymbols.of_component_globals._simp_1_1	propext
 Concrete.Interfaces.ComponentOwnsSymbols.of_component_globals._simp_1_2	propext
@@ -3395,6 +3398,9 @@ Concrete.Interfaces.eligibilityEntry.eq_1	Quot.sound propext
 Concrete.Interfaces.eligibilityEntry_validated	Quot.sound propext
 Concrete.Interfaces.eraseDups_nodup	Quot.sound propext
 Concrete.Interfaces.eraseDups_nodup.unique	Quot.sound propext
+Concrete.Interfaces.finite_invariant	
+Concrete.Interfaces.finite_next	
+Concrete.Interfaces.finite_steps	
 Concrete.Interfaces.firstUnsupportedRule.eq_1	Quot.sound propext
 Concrete.Interfaces.firstUnsupported_checkFeature_error	Quot.sound propext
 Concrete.Interfaces.firstUnsupported_is_earliest	propext
@@ -3633,6 +3639,8 @@ Concrete.Interfaces.reconstruct_tokensOrdered	Quot.sound propext
 Concrete.Interfaces.reconstruct_tokensOrdered._proof_1_1	Quot.sound propext
 Concrete.Interfaces.reconstruct_tokensOrdered._proof_1_2	Quot.sound propext
 Concrete.Interfaces.registeredLCBEndToEnd	Classical.choice Quot.sound propext
+Concrete.Interfaces.run_finite	
+Concrete.Interfaces.run_trace_mono	propext
 Concrete.Interfaces.runtimeSite.eq_1	Quot.sound propext
 Concrete.Interfaces.runtimeSite_of_binds	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage.eq_1	Quot.sound propext
@@ -3643,6 +3651,9 @@ Concrete.Interfaces.sliceLoweringLanguage_intTy_isCopy	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage_intTy_ne_bool	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage_intTy_scalar	Quot.sound propext
 Concrete.Interfaces.slice_literal_scalar	Quot.sound propext
+Concrete.Interfaces.steps_append	
+Concrete.Interfaces.steps_weaken	
+Concrete.Interfaces.tracePrefix_trans	propext
 Concrete.Interfaces.trapDiagnostic.eq_1	Quot.sound propext
 Concrete.Interfaces.trapDiagnostic_origin	Quot.sound propext
 Concrete.Interfaces.typeValid.eq_1	propext
@@ -6423,8 +6434,6 @@ Concrete.Memory.escapes_iff	Quot.sound propext
 Concrete.Memory.escapes_iff._simp_1_3	Quot.sound propext
 Concrete.Memory.escapes_iff._simp_1_4	Quot.sound propext
 Concrete.Memory.findBlock_of_mem	Quot.sound propext
-Concrete.Memory.finite_invariant	
-Concrete.Memory.finite_next	
 Concrete.Memory.logicalView_origins	Quot.sound propext
 Concrete.Memory.lower.eq_1	Quot.sound propext
 Concrete.Memory.lowerGraph_correspondence	Quot.sound propext
@@ -8711,6 +8720,14 @@ _private.Concrete.Interfaces.Carriers.0.Concrete.Interfaces.removeAll_flatMap_fi
 _private.Concrete.Interfaces.Carriers.0.Concrete.Interfaces.removeAll_self_eq_nil	propext
 _private.Concrete.Interfaces.Carriers.0.Option.bind.match_1.eq_1	
 _private.Concrete.Interfaces.Carriers.0.Option.bind.match_1.eq_2	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.Pending.commit	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.Pending.finite	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.Pending.mk.inj	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.Pending.mk.injEq	propext
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.Pending.mk.sizeOf_spec	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.Pending.related	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.StepsN.brecOn	
+_private.Concrete.Interfaces.CheckpointRefinement.0.Concrete.Interfaces.StepsN.of_steps	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Args.bindingEvents.eq_1	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Args.bindingEvents.eq_2	
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Args.bindingEvents.eq_def	
@@ -10674,10 +10691,7 @@ _private.Concrete.Memory.Refinement.0.Concrete.Memory.frameResident_of_same_fiel
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.load_after_begin	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.mem_residentFrameProvIds	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.not_mem_filterMap_erase_of_nodup	Quot.sound propext
-_private.Concrete.Memory.Refinement.0.Concrete.Memory.prefix_trans	propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_id_lt_next	Quot.sound propext
-_private.Concrete.Memory.Refinement.0.Concrete.Memory.run_finite	
-_private.Concrete.Memory.Refinement.0.Concrete.Memory.run_trace_mono	propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.storeRuns_preserves	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.store_preserves_live_blocks	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.target_null_eq_zero	
