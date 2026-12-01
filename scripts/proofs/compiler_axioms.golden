@@ -11214,7 +11214,6 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.authori
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.begins	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.canEnd_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.classAt_eq	Quot.sound propext
-_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.declarations	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.discardRemainder_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.endLocals	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.endOwnerView_eq	Quot.sound propext
@@ -11222,14 +11221,11 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.ends	Qu
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.entry	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.freshLayoutsFrom_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.instructionTrap_eq	Quot.sound propext
-_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.inventories	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.layoutAt_eq	Quot.sound propext
-_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.layouts	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.loadBacking_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.loadMaterialized_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.loadValue_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.mayInitialize_eq	Quot.sound propext
-_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.mutableLocals	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.ownerView_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.paramOutcome	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.paramSpaceFits_iff	Quot.sound propext
@@ -11242,9 +11238,9 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.residen
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.resolveAddress_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.rootType_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.signatures	Quot.sound propext
-_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.storage	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.storesValue_iff	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.symm	Quot.sound propext
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.toTablesAgree	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.transferCeiling_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.transferCheckpoint_iff	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.TablesAgree.validPlace_eq	Quot.sound propext

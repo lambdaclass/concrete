@@ -3,6 +3,7 @@ import Concrete.Memory.BindingStarts
 import Concrete.Memory.Promotion
 import Concrete.Interfaces.Pipeline
 import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Memory.TablesAgree
 
 /-!
 # Production MIR-to-Memory lowering and universal stage validation
@@ -1886,18 +1887,15 @@ theorem lowerGraph_specializeMIR_ok {language : CoreLanguage}
 
 /-! ### 5c. Exact bisimulation for `MIRCovering` and constructive `LowersMemory` transport -/
 
+/-- The public `Memory.TablesAgree` (the five tables the place accessors read, its congruence
+lemmas in `Concrete/Memory/TablesAgree.lean`) plus the program header. The lemmas below add the
+context swap (`swapCtx`) on top of the public ones. -/
 private structure TablesAgree {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (m1 m2 : Interfaces.Memory lang profile) : Prop where
-  declarations : m1.declarations = m2.declarations
+    (m1 m2 : Interfaces.Memory lang profile) : Prop extends Interfaces.Memory.TablesAgree m1 m2 where
   project : m1.project = m2.project
   entry : m1.entry = m2.entry
   signatures : m1.signatures = m2.signatures
-  layouts : m1.layouts = m2.layouts
-  mutableLocals : m1.mutableLocals = m2.mutableLocals
-  storage : m1.storage = m2.storage
-  inventories : List.map (fun e => (e.1, e.2.1)) m1.functions =
-    List.map (fun e => (e.1, e.2.1)) m2.functions
 
 private theorem TablesAgree.symm {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -1961,78 +1959,50 @@ private theorem swapCtx_markWritten {language : CoreLanguage} {profile : Profile
 private theorem TablesAgree.rootType_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2) (fn : FnId) (root : PlaceId) :
-    m1.rootType fn root = m2.rootType fn root := by
-  have hLu : (AList.lookup m1.functions fn).map Prod.fst = (AList.lookup m2.functions fn).map Prod.fst := by
-    have aux : ∀ (xs ys : AList FnId (LocalTypes language.operands.Ty × MemoryGraph lang)),
-        List.map (fun e => (e.1, e.2.1)) xs = List.map (fun e => (e.1, e.2.1)) ys →
-        (AList.lookup xs fn).map Prod.fst = (AList.lookup ys fn).map Prod.fst := by
-      intro xs ys heq
-      induction xs generalizing ys with
-      | nil => cases ys with | nil => rfl | cons _ _ => cases heq
-      | cons a rest ih =>
-        cases ys with
-        | nil => cases heq
-        | cons b rest' =>
-          simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at heq
-          obtain ⟨⟨hf, hl⟩, htail⟩ := heq
-          simp only [AList.lookup, hf]
-          by_cases hfn : b.1 = fn
-          · simp only [hfn, ↓reduceIte, Option.map_some, hl]
-          · simp only [hfn, ↓reduceIte]; exact ih rest' htail
-    exact aux m1.functions m2.functions h.inventories
-  unfold Interfaces.Memory.rootType
-  cases h1 : AList.lookup m1.functions fn <;> cases h2 : AList.lookup m2.functions fn <;>
-    simp [h1, h2] at hLu ⊢
-  rw [hLu]
+    m1.rootType fn root = m2.rootType fn root :=
+  h.toTablesAgree.rootType_eq fn root
 
 private theorem TablesAgree.classAt_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2) (fn : FnId) (root : PlaceId) :
-    m1.classAt fn root = m2.classAt fn root := by
-  unfold Interfaces.Memory.classAt; rw [h.storage]
+    m1.classAt fn root = m2.classAt fn root :=
+  h.toTablesAgree.classAt_eq fn root
 
 private theorem TablesAgree.layoutAt_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2) (fn : FnId) (root : PlaceId) :
-    m1.layoutAt fn root = m2.layoutAt fn root := by
-  unfold Interfaces.Memory.layoutAt; rw [h.layouts]
+    m1.layoutAt fn root = m2.layoutAt fn root :=
+  h.toTablesAgree.layoutAt_eq fn root
 
 private theorem TablesAgree.zeroRoot_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2) (fn : FnId) (root : PlaceId) :
-    m1.zeroRoot fn root = m2.zeroRoot fn root := by
-  unfold Interfaces.Memory.zeroRoot; rw [h.layoutAt_eq]
+    m1.zeroRoot fn root = m2.zeroRoot fn root :=
+  h.toTablesAgree.zeroRoot_eq fn root
 
 private theorem TablesAgree.validPlace_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty) :
-    m2.validPlace (swapCtx blk cs s) p = m1.validPlace s p := by
-  unfold Interfaces.Memory.validPlace
-  apply decide_eq_decide.mpr
-  dsimp only [swapCtx]
-  rw [← h.classAt_eq, ← h.rootType_eq]
+    m2.validPlace (swapCtx blk cs s) p = m1.validPlace s p :=
+  (h.toTablesAgree.validPlace_eq _ p).symm
 
 private theorem TablesAgree.rangeAt_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : Place _ ty) :
-    m2.rangeAt (swapCtx blk cs s) p = m1.rangeAt s p := by
-  unfold Interfaces.Memory.rangeAt
-  dsimp only [swapCtx]
-  rw [← h.layoutAt_eq]
+    m2.rangeAt (swapCtx blk cs s) p = m1.rangeAt s p :=
+  (h.toTablesAgree.rangeAt_eq _ p).symm
 
 private theorem TablesAgree.ownerView_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) (r : PlaceId) (ty : language.operands.Ty) (st : Own.Status) :
-    m2.ownerView (swapCtx blk cs s) r ty st = m1.ownerView s r ty st := by
-  unfold Interfaces.Memory.ownerView
-  dsimp only [swapCtx]
-  rw [← h.mutableLocals]
+    m2.ownerView (swapCtx blk cs s) r ty st = m1.ownerView s r ty st :=
+  (h.toTablesAgree.ownerView_eq _ r ty st).symm
 
 private theorem TablesAgree.loadMaterialized_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2040,27 +2010,24 @@ private theorem TablesAgree.loadMaterialized_eq {language : CoreLanguage}
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty)
     (tgt : Target) (c : Nat) :
-    m2.loadMaterialized (swapCtx blk cs s) p tgt c = m1.loadMaterialized s p tgt c := by
-  unfold Interfaces.Memory.loadMaterialized
-  rw [h.rangeAt_eq]; rfl
+    m2.loadMaterialized (swapCtx blk cs s) p tgt c = m1.loadMaterialized s p tgt c :=
+  (h.toTablesAgree.loadMaterialized_eq _ p tgt c).symm
 
 private theorem TablesAgree.loadBacking_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty) (c : Nat) :
-    m2.loadBacking (swapCtx blk cs s) p c = m1.loadBacking s p c := by
-  unfold Interfaces.Memory.loadBacking
-  rw [h.validPlace_eq, h.zeroRoot_eq, h.loadMaterialized_eq]; rfl
+    m2.loadBacking (swapCtx blk cs s) p c = m1.loadBacking s p c :=
+  (h.toTablesAgree.loadBacking_eq _ p c).symm
 
 private theorem TablesAgree.loadValue_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty) (c : Nat) :
-    m2.loadValue (swapCtx blk cs s) p c = m1.loadValue s p c := by
-  unfold Interfaces.Memory.loadValue
-  rw [h.loadBacking_eq]; rfl
+    m2.loadValue (swapCtx blk cs s) p c = m1.loadValue s p c :=
+  (h.toTablesAgree.loadValue_eq _ p c).symm
 
 private theorem TablesAgree.storesValue_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2068,9 +2035,8 @@ private theorem TablesAgree.storesValue_iff {language : CoreLanguage}
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty)
     (v : language.operands.Val) (c : Nat) :
-    m2.StoresValue (swapCtx blk cs s) p v c ↔ m1.StoresValue s p v c := by
-  unfold Interfaces.Memory.StoresValue
-  rw [h.loadValue_eq, h.zeroRoot_eq, h.rangeAt_eq]; rfl
+    m2.StoresValue (swapCtx blk cs s) p v c ↔ m1.StoresValue s p v c :=
+  (h.toTablesAgree.storesValue_iff _ p v c).symm
 
 private theorem TablesAgree.discardRemainder_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2078,36 +2044,32 @@ private theorem TablesAgree.discardRemainder_eq {language : CoreLanguage}
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty)
     (allowCopy : Bool) (c : Nat) :
-    m2.discardRemainder (swapCtx blk cs s) p allowCopy c = m1.discardRemainder s p allowCopy c := by
-  unfold Interfaces.Memory.discardRemainder
-  rw [h.loadBacking_eq, h.declarations]; rfl
+    m2.discardRemainder (swapCtx blk cs s) p allowCopy c = m1.discardRemainder s p allowCopy c :=
+  (h.toTablesAgree.discardRemainder_eq _ p allowCopy c).symm
 
 private theorem TablesAgree.mayInitialize_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty) (c : Nat) :
-    m2.mayInitialize (swapCtx blk cs s) p c = m1.mayInitialize s p c := by
-  unfold Interfaces.Memory.mayInitialize
-  rw [h.discardRemainder_eq]; rfl
+    m2.mayInitialize (swapCtx blk cs s) p c = m1.mayInitialize s p c :=
+  (h.toTablesAgree.mayInitialize_eq _ p c).symm
 
 private theorem TablesAgree.writeOwnerView_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty) (c : Nat) :
-    m2.writeOwnerView (swapCtx blk cs s) p c = m1.writeOwnerView s p c := by
-  unfold Interfaces.Memory.writeOwnerView
-  rw [h.discardRemainder_eq, h.ownerView_eq]; rfl
+    m2.writeOwnerView (swapCtx blk cs s) p c = m1.writeOwnerView s p c :=
+  (h.toTablesAgree.writeOwnerView_eq _ p c).symm
 
 private theorem TablesAgree.authorizeWrite_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) {ty : language.operands.Ty} (p : MemoryPlace _ ty) (c : Nat) :
-    m2.authorizeWrite (swapCtx blk cs s) p c = m1.authorizeWrite s p c := by
-  unfold Interfaces.Memory.authorizeWrite
-  rw [h.writeOwnerView_eq, h.discardRemainder_eq]
+    m2.authorizeWrite (swapCtx blk cs s) p c = m1.authorizeWrite s p c :=
+  (h.toTablesAgree.authorizeWrite_eq _ p c).symm
 
 private theorem TablesAgree.writeValue_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2393,30 +2355,16 @@ private theorem TablesAgree.endOwnerView_eq {language : CoreLanguage}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) (r : PlaceId) :
-    m2.endOwnerView (swapCtx blk cs s) r = m1.endOwnerView s r := by
-  unfold Interfaces.Memory.endOwnerView
-  have hRt : m2.rootType (swapCtx blk cs s).frame r = m1.rootType s.frame r := (h.rootType_eq s.frame r).symm
-  rw [hRt]
-  cases m1.rootType s.frame r with
-  | none => rfl
-  | some ty =>
-    simp only [Option.map_some]
-    have hCls : m2.classAt (swapCtx blk cs s).frame r = m1.classAt s.frame r := (h.classAt_eq s.frame r).symm
-    have hLb : ∀ st, m2.loadBacking (swapCtx blk cs s) (ty := ty) ⟨⟨r, []⟩, st⟩ =
-        m1.loadBacking s (ty := ty) ⟨⟨r, []⟩, st⟩ := fun st => h.loadBacking_eq blk cs s _ _
-    have hD : m2.declarations = m1.declarations := h.declarations.symm
-    have hOv : ∀ st, m2.ownerView (swapCtx blk cs s) r ty st = m1.ownerView s r ty st :=
-      fun st => h.ownerView_eq blk cs s r ty st
-    simp only [hCls, hLb, hD, hOv]
-    rfl
+    m2.endOwnerView (swapCtx blk cs s) r = m1.endOwnerView s r :=
+  (h.toTablesAgree.endOwnerView_eq _ r).symm
 
 private theorem TablesAgree.canEnd_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {m1 m2 : Interfaces.Memory lang profile} (h : TablesAgree m1 m2)
     (blk : BlockId) (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
     (s : MemoryRegisters language profile) (r : PlaceId) :
-    m2.canEnd (swapCtx blk cs s) r = m1.canEnd s r := by
-  unfold Interfaces.Memory.canEnd; rw [h.endOwnerView_eq]
+    m2.canEnd (swapCtx blk cs s) r = m1.canEnd s r :=
+  (h.toTablesAgree.canEnd_eq _ r).symm
 
 private theorem TablesAgree.ends {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}

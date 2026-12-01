@@ -2,7 +2,7 @@ import Concrete.Interfaces.Contracts
 import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
-# The place accessors read only a `Memory`'s tables (unsealed; ISS rd60 follow-up 2)
+# The place accessors read only a `Memory`'s tables (unsealed)
 
 `Memory.validPlace`, `layoutAt`, `loadValue`, `writeValue` and the accessors between them read a
 `Memory` through five of its fields only: `storage` (`classAt`), `layouts` (`layoutAt`),
