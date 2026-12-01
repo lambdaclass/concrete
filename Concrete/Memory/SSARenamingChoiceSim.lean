@@ -359,8 +359,8 @@ theorem return_target_progress_safe {mem : Memory lang profile} {ssa : SpikeSSA 
     have hQX' : q'.resourceExhausted = false :=
       (R.to_checkpoint hPR.1.1).exhaustedEq.trans (Memory.not_exhausted_of_step hS₀)
     cases hSteps with
-    | refl => rw [hX] at hQX'; cases hQX'
-    | step hS _ => exact ⟨_, hS⟩
+    | nil => rw [hX] at hQX'; cases hQX'
+    | cons hS _ => exact ⟨_, hS⟩
 
 /-- **An `.op` into a virtual root never exhausts**: its request writes only the virtual root, so it
 requests no layout (`freshLayoutsFrom_nil_of_virtual`), and the empty request fits `[]`, while an

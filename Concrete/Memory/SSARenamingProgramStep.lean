@@ -10,7 +10,8 @@ file gives the register view its program semantics:
 - `SpikeRegView.Step`: fetch the op at the state's point from `rv.bodies`, dispatch it with
   `opStep`; at the end of the body run the block's terminator with `ControlStep`. Exhaustion
   commits nothing, exactly as in `Memory.Step`.
-- `SpikeRegView.Steps`: its reflexive-transitive closure.
+- runs are the generic `Steps rv.Step` (`Concrete.Contracts.Steps`), the one closure every
+  semantics uses.
 - step lemmas for the shapes the edge clause uses: a synthetic load prefix
   (`ExecSyntheticLoads.steps`), a terminator, and a synthetic transfer.
 -/
@@ -18,6 +19,7 @@ file gives the register view its program semantics:
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -40,21 +42,6 @@ def SpikeRegView.Step (rv : SpikeRegView lang profile) (s n : MemoryRegisters la
   if s.resourceExhausted then False else if n.resourceExhausted then
     n = {s with resourceExhausted := true} ∧ ∃ p, rv.StepOutcome s p true
   else rv.StepOutcome s n false
-
-inductive SpikeRegView.Steps (rv : SpikeRegView lang profile) :
-    MemoryRegisters language profile → MemoryRegisters language profile → Prop where
-  | refl (s : MemoryRegisters language profile) : SpikeRegView.Steps rv s s
-  | step {s m n : MemoryRegisters language profile} :
-      rv.Step s m → SpikeRegView.Steps rv m n → SpikeRegView.Steps rv s n
-
-theorem SpikeRegView.Steps.trans {rv : SpikeRegView lang profile} {a b c : MemoryRegisters language profile}
-    (h1 : rv.Steps a b) (h2 : rv.Steps b c) : rv.Steps a c := by
-  induction h1 with
-  | refl => exact h2
-  | step h _ ih => exact .step h (ih h2)
-
-theorem SpikeRegView.Steps.single {rv : SpikeRegView lang profile} {a b : MemoryRegisters language profile}
-    (h : rv.Step a b) : rv.Steps a b := .step h (.refl b)
 
 /-! ## The initial state, read against `bodies`
 
@@ -217,11 +204,11 @@ theorem ExecSyntheticLoads.steps {rv : SpikeRegView lang profile} {base : Nat} :
         rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blk) →
       body.drop q0.instruction = L.map (decodeRegOp base) ++ body.drop (q0.instruction + L.length) →
       q0.resourceExhausted = false →
-      rv.Steps q0 q2 ∧ q2.frame = q0.frame ∧ q2.block = q0.block ∧
+      Steps rv.Step q0 q2 ∧ q2.frame = q0.frame ∧ q2.block = q0.block ∧
         q2.instruction = q0.instruction + L.length ∧ q2.resourceExhausted = false := by
   intro L q0 q2 body blk h hAt hDrop hEx
   induction h generalizing body blk with
-  | nil => exact ⟨.refl _, rfl, rfl, rfl, hEx⟩
+  | nil => exact ⟨.nil _, rfl, rfl, rfl, hEx⟩
   | @load site mode ty dst src rest q0 q1 q2 hStep _ ih =>
     obtain ⟨hF, hB, hI, hE⟩ := opStep_load_ctx hStep
     obtain ⟨hBody, hBlk⟩ := hAt q0 rfl rfl
@@ -238,7 +225,7 @@ theorem ExecSyntheticLoads.steps {rv : SpikeRegView lang profile} {base : Nat} :
       simpa [Nat.add_assoc, Nat.add_comm 1] using h1
     obtain ⟨hS, hF2, hB2, hI2, hE2⟩ := ih (fun s hs hb => hAt s (hs.trans hF) (hb.trans hB)) hDrop'
       (hE.trans hEx)
-    refine ⟨.step (rv.step_op hBody hBlk hOp hEx (hE.trans hEx) hStep) hS, hF2.trans hF, hB2.trans hB,
+    refine ⟨.cons (rv.step_op hBody hBlk hOp hEx (hE.trans hEx) hStep) hS, hF2.trans hF, hB2.trans hB,
       ?_, hE2⟩
     simp only [hI2, hI, List.length_cons]; omega
 

@@ -57,6 +57,7 @@ the branch test). The destination's `DestOK` is derived from `Memory`'s own dest
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -1466,10 +1467,10 @@ theorem return_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     (hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ → VirtualReadReady mem q rd)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
-    ∃ n', ssa.regView.Steps q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
+    ∃ n', Steps ssa.regView.Step q' n' ∧ ProgRel mem ssa P s.rho2 [] [] stk n n' := by
   obtain ⟨ch, hc⟩ := Memory.step_iff_stepWith.mp hStep
   obtain ⟨n', hS, hR⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hWF hWF' ch hc hNX
-  exact ⟨n', .single (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩), hR⟩
+  exact ⟨n', .cons (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hS⟩) (.nil _), hR⟩
 
 /-- **Request agreement, return destination.** On the caller states after the ends, the register
 view's destination write requests what the source's does: the same fresh layouts
@@ -1519,7 +1520,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = true)
     (rh' : ResidentHandles ssa.regView.metaView q') :
-    ∃ n', ssa.regView.Steps q' n' ∧ ExhaustedRel n n' := by
+    ∃ n', Steps ssa.regView.Step q' n' ∧ ExhaustedRel n n' := by
   have hRel := R.to_checkpoint hPR.1.1
   obtain ⟨hEx, rfl, pX, hCtl⟩ := Memory.step_ctrl_exhausted hBlk hPC hStep hNX
   rw [hEnd] at hCtl
@@ -1564,7 +1565,7 @@ theorem return_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA l
     rw [hEndB]
     exact ⟨c', rest', values, aR', e', hCq', hRead', hEL', hTysD, hValid'.exhausted_of_no_space hNoFit'⟩
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  refine ⟨_, .single (ssa.regView.step_ctrl_exhausted hBodyB hBlkB' hPCB hEx' hRet), rfl, rfl, hRel.effectsEq⟩
+  refine ⟨_, .cons (ssa.regView.step_ctrl_exhausted hBodyB hBlkB' hPCB hEx' hRet) (.nil _), rfl, rfl, hRel.effectsEq⟩
 
 end ReturnStep
 

@@ -33,6 +33,7 @@ The program is closed (origin `oc`) so that the kernel evaluates the checker on 
 namespace Concrete.Memory.SSARenamingSpike
 namespace LoopCarried
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 open LoopWitness (u8 tok bt vp nullOp)
@@ -1204,7 +1205,7 @@ theorem car_R_back : R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 
 jump to `B1`, each a `SpikeRegView.Step` fetched from `carRV.bodies`, into a state related to
 `c12` under `B1`'s entry `rho`. -/
 theorem car_back_steps :
-    ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV r11 n'' ∧ R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n'' :=
+    ∃ n'', Steps (carRV.Step (language := carLanguage)) r11 n'' ∧ R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c12 n'' :=
   have h := car_back_clause.simulates (language := carLanguage) carFormed carHeader (q := c11) (qMid := c11r) (vals := [F, K]) rfl 
       carCompat (by decide) car_R_back_src (cq_wf carMem (by decide) (by decide) (by decide)) (cq_wf carRV.metaView (by decide) (by decide) (by decide))
       (by
@@ -1267,7 +1268,7 @@ entry edge, the source branches to `B_store` (`first` is true); the lowering bra
 10 into the arm's split block and runs the split into `B_store`, all `SpikeRegView.Step`s, into a
 state related to `c8` under `B_store`'s entry `rho`. -/
 theorem car_branch_steps :
-    ∃ n'', SpikeRegView.Steps (language := carLanguage) carRV e3 n'' ∧
+    ∃ n'', Steps (carRV.Step (language := carLanguage)) e3 n'' ∧
       R (language := carLanguage) carMem carRV 0 rhoB1 [] [] c8 n'' := by
   have hDB := (Memory.checkDefinitelyBound_iff (language := carLanguage) carMem).mp carMem_definitelyBound
   have hCert : CertBound (language := carLanguage) carMem c7 := by

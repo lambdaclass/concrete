@@ -32,7 +32,7 @@ simulation lemma re-fills them with the runtime values (`EdgeSlot.withVals`,
 - **lowered bodies**: `S`'s body (in `rv.bodies`) is the decoded argument loads, and `C`'s body
   is one synthetic `transfer` of the materialized captures into their `Memory` places.
 - `EdgeRenaming.simulates`: the clause plus the runtime facts of the `Memory` edge give the
-  whole `RegView` split run as program steps (`SpikeRegView.Steps`, from the source block's
+  whole `RegView` split run as program steps (`Steps rv.Step`, from the source block's
   terminator to `T`'s entry), and `R` under `T`'s entry `rho` after it.
 - `Transfer.unique_of_virtual`: a `Transfer` into a block whose parameters are all virtual
   has one successor. This identifies the run's states with a concrete run.
@@ -41,6 +41,7 @@ simulation lemma re-fills them with the runtime values (`EdgeSlot.withVals`,
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -761,7 +762,7 @@ theorem EdgeRenaming.c_site {mem : Memory lang profile} {ssa : SpikeSSA lang pro
 
 /-- **The edge clause gives the split run from `S` as program steps.** The `RegView`'s entry
 transfer into `S` (from a jump or a branch arm) is returned, the rest of the run is
-`SpikeRegView.Steps`.
+`Steps rv.Step`.
 
 The `RegView` starts at the end of the lowered source block, whose terminator jumps to `S` with
 no arguments. It runs `S`'s loads, `S`'s jump to `C`, `C`'s synthetic `transfer` and `C`'s jump to
@@ -805,7 +806,7 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {ssa : SpikeSSA
       mem.classAt q.frame x = some .virtual → VBound mem qMid.toMemoryFrame x t)
     (hEx : q.resourceExhausted = false) :
     ∃ qS' n'', ssa.regView.metaView.Transfer ⟨S, []⟩ q' qS' false ∧ qS'.resourceExhausted = false ∧
-      (ssa.regView.Steps qS' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+      (Steps ssa.regView.Step qS' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem ssa.regView base entry [] [] n n'' := by
   obtain ⟨ks, hKShape, qS', qL', qC', qa, qt, n'', vs, h1, h2, h3, h4, h5, h6, hR⟩ :=
     h.simulates_parts hForm hHdr hFrame hCompat hCls hR0 hWF hWF' hArgsReady slots hShape hRead hVals hOK hT hBound
@@ -879,7 +880,7 @@ theorem EdgeRenaming.simulates_split {mem : Memory lang profile} {ssa : SpikeSSA
           show (JumpSlot.shape ∘ CarriedSlot.header) = CarriedSlot.header ∘ CarriedSlot.shape from rfl,
           ← List.map_map, hKShape] at hJ)
   obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx h6
-  exact ⟨stL.trans (.step st2 (.step st3 (.single st4))), hFn.trans (hFt.trans hCf), hBn, hIn⟩
+  exact ⟨steps_append stL (.cons st2 (.cons st3 (.cons st4 (.nil _)))), hFn.trans (hFt.trans hCf), hBn, hIn⟩
 
 /-- **The edge clause gives the split run as program steps, and `R` under the target's entry
 `rho`.**
@@ -921,7 +922,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {ssa : SpikeSSA lang 
     {bodyB : List (MemoryViewOp lang)} {blkB : MemoryBlock lang}
     (hBodyB : ssa.regView.bodyAt q'.frame q'.block = some bodyB) (hBlkB : ssa.regView.metaView.blockAt q' = some blkB)
     (hEndB : blkB.ending = .jump ⟨S, []⟩) (hPCB : q'.instruction = bodyB.length) :
-    ∃ n'', (ssa.regView.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+    ∃ n'', (Steps ssa.regView.Step q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem ssa.regView base entry [] [] n n'' := by
   obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFrame hCompat hCls hR0 hWF hWF' hArgsReady slots hShape hRead
     hVals hOK hT (fun x t hI hC => CertBound.carried hDB hCert hSrc hEnd hPC hRead hI hC) hEx
@@ -931,7 +932,7 @@ theorem EdgeRenaming.simulates {mem : Memory lang profile} {ssa : SpikeSSA lang 
     obtain ⟨-, rfl⟩ := hrd
     exact hRel
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  exact ⟨n'', ⟨.step (ssa.regView.step_ctrl hBodyB hBlkB hPCB hEx' hES (by rw [hEndB]; exact h1)) hSt, hPt⟩, hR⟩
+  exact ⟨n'', ⟨.cons (ssa.regView.step_ctrl hBodyB hBlkB hPCB hEx' hES (by rw [hEndB]; exact h1)) hSt, hPt⟩, hR⟩
 
 /-! ## `RenamingOf` with the edge clause -/
 

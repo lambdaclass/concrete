@@ -8,7 +8,7 @@ import Concrete.Memory.SSARenamingEdgeClause
 - `readValue_virtual_forward`: a literal or virtual-root read that `Memory` performs, the
   register view performs on the renamed read, with the same value and `StateRel` after.
 - `branch_simulates`: a `Memory` branch step is matched by the `RegView` branch on the renamed
-  test into the taken arm's split block, followed by that arm's split run (`SpikeRegView.Steps`),
+  test into the taken arm's split block, followed by that arm's split run (`Steps rv.Step`),
   with `R` under the arm target's entry `rho`.
 - `trap_stuck`, `invalid_stuck`: at a trap or `invalid` terminator neither side steps.
 
@@ -18,6 +18,7 @@ Return needs the caller frames of the call design and is not simulated here (gap
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -145,7 +146,7 @@ theorem branch_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     (hBodyB : ssa.regView.bodyAt q'.frame q'.block = some bodyB) (hBlkB : ssa.regView.metaView.blockAt q' = some blkB)
     (hEndB : blkB.ending = .branch (BIR.registerRead (lang := lang) base sTest) ⟨Sy, []⟩ ⟨Sn, []⟩)
     (hPCB : q'.instruction = bodyB.length) :
-    ∃ n'', (ssa.regView.Steps q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
+    ∃ n'', (Steps ssa.regView.Step q' n'' ∧ n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0) ∧
       R mem ssa.regView base entry [] [] n n'' := by
   have hRel := StateRel.of_R_nil hR0
   obtain ⟨afterRead', hRV, hRelT⟩ :=
@@ -164,7 +165,7 @@ theorem branch_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA lang pro
         (by rw [hArm]; rw [← hCtxM.1]; exact hI) (hCtxM.1 ▸ hC))
     hExA
   have hEx' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hEx
-  refine ⟨n'', ⟨.step (ssa.regView.step_ctrl hBodyB hBlkB hPCB hEx' hES ?_) hSt, hPt⟩, hR⟩
+  refine ⟨n'', ⟨.cons (ssa.regView.step_ctrl hBodyB hBlkB hPCB hEx' hES ?_) hSt, hPt⟩, hR⟩
   rw [hEndB]
   exact ⟨v, afterRead', flag, hRV, hFlag, by rw [hArmS]; exact h1⟩
 

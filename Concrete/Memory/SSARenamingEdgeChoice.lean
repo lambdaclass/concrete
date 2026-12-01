@@ -34,6 +34,7 @@ the edge (the entry jump into `S`, `S`'s loads, the capture jump into `C`, the r
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -796,11 +797,11 @@ theorem EdgeRenaming.prefix_run_not_result {mem : Memory lang profile} {ssa : Sp
     (hF : qS.frame = fn) (hS : qS.block = S) (hI : qS.instruction = 0) (hX : qS.resourceExhausted = false)
     (hWF : ssa.regView.metaView.StateWF qS) (rh : ResidentHandles ssa.regView.metaView qS)
     (hP : EdgePrefix ssa.regView base loads C (edgeCapArgs (lang := lang) base sArgs ks0) qS qC)
-    (hR : ssa.regView.Steps qS q) :
-    ssa.regView.terminalObservation q = none ∨ ssa.regView.Steps qC q := by
+    (hR : Steps ssa.regView.Step qS q) :
+    ssa.regView.terminalObservation q = none ∨ Steps ssa.regView.Step qC q := by
   rcases (h.prefix_forcedRun hFm hLW wf' hF hS hI hX hWF rh hP).of_steps hR with ⟨j, -, hJ⟩ | hP
   · cases j with
-    | zero => exact .inr (hJ.zero ▸ .refl _)
+    | zero => exact .inr (hJ.zero ▸ .nil _)
     | succ j =>
       obtain ⟨⟨hf, hIn⟩, hx⟩ := hJ.head
       refine .inl (h.interior_not_result hx hf ?_)

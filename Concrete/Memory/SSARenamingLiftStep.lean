@@ -31,6 +31,7 @@ one result type, `LiftStep`, indexed by a source-only, computable plan (`Memory.
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -116,10 +117,10 @@ inductive SpikeRegView.ForcedRun (rv : SpikeRegView lang profile) (P : MemoryReg
 variable {P : MemoryRegisters language profile → Prop}
 
 theorem SpikeRegView.ForcedRun.steps {rv : SpikeRegView lang profile} {k : Nat}
-    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) : rv.Steps a c := by
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) : Steps rv.Step a c := by
   induction h with
-  | refl => exact .refl _
-  | step _ hS _ _ ih => exact .step hS ih
+  | refl => exact .nil _
+  | step _ hS _ _ ih => exact .cons hS ih
 
 /-- A state with forced steps left is a `P`-state that is not exhausted (it steps). -/
 theorem SpikeRegView.ForcedRun.head {rv : SpikeRegView lang profile} {k : Nat}
@@ -155,13 +156,13 @@ theorem SpikeRegView.ForcedRun.trans {rv : SpikeRegView lang profile} {j k : Nat
 a forced run is either still on it (a forced run of at most `k` steps is left) or has passed
 through its end. -/
 theorem SpikeRegView.ForcedRun.of_steps {rv : SpikeRegView lang profile} {k : Nat}
-    {a c q : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : rv.Steps a q) :
-    (∃ j ≤ k, rv.ForcedRun P j q c) ∨ rv.Steps c q := by
+    {a c q : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : Steps rv.Step a q) :
+    (∃ j ≤ k, rv.ForcedRun P j q c) ∨ Steps rv.Step c q := by
   induction hR generalizing k with
-  | refl => exact .inl ⟨k, Nat.le_refl _, h⟩
-  | step hS hT ih =>
+  | nil => exact .inl ⟨k, Nat.le_refl _, h⟩
+  | cons hS hT ih =>
     cases h with
-    | refl => exact .inr (.step hS hT)
+    | refl => exact .inr (.cons hS hT)
     | step _ _ hU hRest =>
       rw [← hU _ hS] at hRest
       rcases ih hRest with ⟨j, hj, hJ⟩ | hP
@@ -173,29 +174,29 @@ theorem SpikeRegView.ForcedRun.of_steps {rv : SpikeRegView lang profile} {k : Na
 start to a state that is not `P` and steps has passed the end, so the end steps (it is that state,
 or the run's first step from it). -/
 theorem SpikeRegView.ForcedRun.step_of_unforced {rv : SpikeRegView lang profile} {k : Nat}
-    {a c b m : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : rv.Steps a b)
+    {a c b m : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : Steps rv.Step a b)
     (hb : ¬ P b) (hS : rv.Step b m) : ∃ n, rv.Step c n := by
   rcases h.of_steps hR with ⟨j, -, hJ⟩ | hP
   · cases j with
     | zero => exact ⟨m, hJ.zero ▸ hS⟩
     | succ j => exact (hb hJ.head.1).elim
   · cases hP with
-    | refl => exact ⟨m, hS⟩
-    | step hS' _ => exact ⟨_, hS'⟩
+    | nil => exact ⟨m, hS⟩
+    | cons hS' _ => exact ⟨_, hS'⟩
 
 /-- **Progress at a forced run's end, through an exhausted state**: a run from the forced run's
 start to an exhausted state has passed the end (forced states with steps left are not exhausted),
 and it left the end, which is not exhausted, by a step. -/
 theorem SpikeRegView.ForcedRun.step_of_exhausted {rv : SpikeRegView lang profile} {k : Nat}
-    {a c b : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : rv.Steps a b)
+    {a c b : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : Steps rv.Step a b)
     (hb : b.resourceExhausted = true) (hc : c.resourceExhausted = false) : ∃ n, rv.Step c n := by
   rcases h.of_steps hR with ⟨j, -, hJ⟩ | hP
   · cases j with
     | zero => rw [hJ.zero, hc] at hb; cases hb
     | succ j => rw [hJ.head.2] at hb; cases hb
   · cases hP with
-    | refl => rw [hc] at hb; cases hb
-    | step hS' _ => exact ⟨_, hS'⟩
+    | nil => rw [hc] at hb; cases hb
+    | cons hS' _ => exact ⟨_, hS'⟩
 
 theorem SpikeRegView.ForcedRun.mono {rv : SpikeRegView lang profile} {Q : MemoryRegisters language profile → Prop}
     (hPQ : ∀ s, P s → Q s) {k : Nat} {a c : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) :

@@ -42,6 +42,7 @@ Consequences:
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -485,7 +486,7 @@ theorem PointRel.of_edge {mem : Memory lang profile} {ssa : SpikeSSA lang profil
 jump to `T`, `ActiveRel` gives the jump's edge clause (`EdgeRenaming` from the current `rho` into
 `T`'s entry `rho`). For every runtime filling of the clause's slots (the argument readiness, the
 argument reads and the slot values), the register view runs the whole split edge
-(`SpikeRegView.Steps`) into a state related to the `Memory` successor by `ActiveRel` under `T`'s
+(`Steps rv.Step`) into a state related to the `Memory` successor by `ActiveRel` under `T`'s
 entry `rho`. -/
 theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
@@ -512,7 +513,7 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
         slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem q mArgs →
         mem.readOperands mArgs.memoryReads q = some (vals, qMid) →
         (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem qMid slots →
-        ∃ n'', ssa.regView.Steps q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+        ∃ n'', Steps ssa.regView.Step q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
   obtain ⟨hR0, hPt⟩ := hA
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hSrc hPC
   rw [hEnd] at hTerm
@@ -576,7 +577,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
         slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem afterRead mArgs →
         mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid) →
         (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem qMid slots →
-        ∃ n'', ssa.regView.Steps q' n'' ∧
+        ∃ n'', Steps ssa.regView.Step q' n'' ∧
           ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
   obtain ⟨hR0, hPt⟩ := hA
   obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hSrc hPC
@@ -616,7 +617,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
           slots.map EdgeSlot.shape = slots0 → MixedArgsReady mem afterRead mArgs →
           mem.readOperands mArgs.memoryReads afterRead = some (vals, qMid) →
           (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals → SlotsOK mem qMid slots →
-          ∃ n'', ssa.regView.Steps q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+          ∃ n'', Steps ssa.regView.Step q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
     intro T S mReads hClause hArm hArmS
     obtain ⟨C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hMap, hReads, hEdge⟩ :=
       hClause

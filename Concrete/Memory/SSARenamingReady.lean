@@ -579,6 +579,7 @@ end Concrete.Memory.SSARenamingSpike
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -599,7 +600,7 @@ theorem jump_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang pro
     (hPP : mem.PromotionPlacesWF language)
     (hVP : mem.VirtualParamsWF) (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hT : mem.Transfer ⟨T, mReads⟩ q n false) :
-    ∃ n'', ssa.regView.Steps q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
+    ∃ n'', Steps ssa.regView.Step q' n'' ∧ ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho T) [] [] n n'' := by
   obtain ⟨S, C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, hReads, hEdge,
     hGo⟩ := jump_simulates P hForm hA hSrc hEnd hPC hEx hDB hCert hPP hWF hWF' hT
   subst hReads
@@ -622,7 +623,7 @@ theorem branch_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang p
     (hTest : mem.readValue q test = some (v, afterRead))
     (hFlag : language.operands.test v = some flag)
     (hT : mem.Transfer (if flag then yes else no) afterRead n false) :
-    ∃ n'', ssa.regView.Steps q' n'' ∧
+    ∃ n'', Steps ssa.regView.Step q' n'' ∧
       ActiveRel mem ssa P ((P.witnessOf q.frame).entryRho (if flag then yes else no).target) [] [] n n'' := by
   obtain ⟨hTestW, hTestReady⟩ : ReadWhole test ∧ VirtualReadReady mem q test := by
     obtain ⟨-, hPt⟩ := hA

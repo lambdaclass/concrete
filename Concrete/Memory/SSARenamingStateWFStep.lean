@@ -37,6 +37,7 @@ reads are whole (a field move out of a virtual root would record a moved field f
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -227,7 +228,7 @@ theorem _root_.Concrete.Interfaces.Memory.StateWF.step {memory : Memory lang pro
 theorem _root_.Concrete.Interfaces.Memory.StateWF.steps {memory : Memory lang profile}
     (hOwn : PreservesOwnIdsBounded language) (hVW : memory.VirtualPlacesWhole) {sd : Bool}
     {q n : MemoryRegisters language profile}
-    (h : memory.StateWF q) (hS : Concrete.Contracts.Steps (fun a b => memory.Step a b sd) q n) :
+    (h : memory.StateWF q) (hS : Steps (fun a b => memory.Step a b sd) q n) :
     memory.StateWF n := by
   induction hS with
   | nil => exact h
@@ -269,10 +270,10 @@ theorem SpikeRegView.stateWF_step {rv : SpikeRegView lang profile}
 theorem SpikeRegView.stateWF_steps {rv : SpikeRegView lang profile}
     (hOwn : PreservesOwnIdsBounded language) (hVW : rv.VirtualPlacesWhole)
     {s n : MemoryRegisters language profile}
-    (h : rv.metaView.StateWF s) (hS : rv.Steps s n) : rv.metaView.StateWF n := by
+    (h : rv.metaView.StateWF s) (hS : Steps rv.Step s n) : rv.metaView.StateWF n := by
   induction hS with
-  | refl => exact h
-  | step hStep _ ih => exact ih (SpikeRegView.stateWF_step hOwn hVW h hStep)
+  | nil => exact h
+  | cons hStep _ ih => exact ih (SpikeRegView.stateWF_step hOwn hVW h hStep)
 
 /-! ## The reachable heap invariant of the register view
 
@@ -300,11 +301,11 @@ theorem SpikeRegView.residentHandles_step {rv : SpikeRegView lang profile}
 
 theorem SpikeRegView.residentHandles_steps {rv : SpikeRegView lang profile}
     {s n : MemoryRegisters language profile}
-    (h : Memory.StateCore s ∧ ResidentHandles rv.metaView s) (hS : rv.Steps s n) :
+    (h : Memory.StateCore s ∧ ResidentHandles rv.metaView s) (hS : Steps rv.Step s n) :
     Memory.StateCore n ∧ ResidentHandles rv.metaView n := by
   induction hS with
-  | refl => exact h
-  | step hStep _ ih => exact ih (SpikeRegView.residentHandles_step h hStep)
+  | nil => exact h
+  | cons hStep _ ih => exact ih (SpikeRegView.residentHandles_step h hStep)
 
 /-- **The register view's reachable invariants (rd22 task 4).** Every state the register view
 reaches from one of its initial states (`SpikeRegView.Initial`, read against `bodies`) satisfies `StateWF` (the physical-step invariant)
@@ -313,7 +314,7 @@ and the heap layer `StateCore ∧ ResidentHandles`, each from its own runs: the 
 `SpikeRegView.residentHandles_steps`. -/
 theorem SpikeRegView.reachable {rv : SpikeRegView lang profile}
     (hOwn : PreservesOwnIdsBounded language) (hVW : rv.VirtualPlacesWhole)
-    {q₀ n : MemoryRegisters language profile} (hInit : rv.Initial q₀) (hS : rv.Steps q₀ n) :
+    {q₀ n : MemoryRegisters language profile} (hInit : rv.Initial q₀) (hS : Steps rv.Step q₀ n) :
     rv.metaView.StateWF n ∧ Memory.StateCore n ∧ ResidentHandles rv.metaView n := by
   have hWF₀ := Memory.StateWF.initial hInit.1
   obtain ⟨⟨_, hC, _, _, _, _, hM, _, _, _, hB, _⟩, -⟩ := hInit

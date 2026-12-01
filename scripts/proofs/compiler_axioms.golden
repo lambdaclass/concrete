@@ -5560,9 +5560,6 @@ Concrete.Memory.SSARenamingSpike.SpikeRegView.StepWith.normal	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.StepWith.of_normal	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.StepWith.request	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.StepWith.swap	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.brecOn	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.single	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SpikeRegView.Steps.trans	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.VirtualPlacesWhole.body	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.choiceFree_branch	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SpikeRegView.choiceFree_jump	Quot.sound propext

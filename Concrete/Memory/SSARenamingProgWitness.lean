@@ -36,6 +36,7 @@ call (C6).
 namespace Concrete.Memory.SSARenamingSpike
 namespace ProgWitness
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 open EdgeWitness (u8)
@@ -347,13 +348,13 @@ theorem pWF_step {q n : MemoryRegisters pLanguage witnessProfile} {ch : StepChoi
     (Memory.step_iff_stepWith.mpr ⟨ch, hM⟩)
 
 /-- The target's invariants at a state its runs reach from the entry (`SpikeRegView.reachable`). -/
-theorem pReach {n : MemoryRegisters pLanguage witnessProfile} (hS : (pRV o).Steps (language := pLanguage) (pQ0 o) n) :
+theorem pReach {n : MemoryRegisters pLanguage witnessProfile} (hS : Steps ((pRV o).Step (language := pLanguage)) (pQ0 o) n) :
     (pRV o).metaView.StateWF (language := pLanguage) n ∧ Memory.StateCore n ∧ ResidentHandles (language := pLanguage) (pRV o).metaView n :=
   SpikeRegView.reachable pLanguage_preservesOwnIdsBounded ((pSSA o).regView_virtualPlacesWhole (language := pLanguage)) (pInitial o) hS
 
 theorem pWF1 : (pMem o).StateWF (language := pLanguage) (pN1 o) := pWF_step o (Memory.StateWF.initial (pProgRel0 o).1) (pM1 o)
 
-theorem pSteps1 : (pRV o).Steps (language := pLanguage) (pQ0 o) (pN1 o) := .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.refl _)
+theorem pSteps1 : Steps ((pRV o).Step (language := pLanguage)) (pQ0 o) (pN1 o) := .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.nil _)
 
 /-- **The `.op` lift at the state after the begin** (plan by computation). -/
 theorem pOp {rho stk} (hPR : ProgRel (language := pLanguage) (pMem o) (pSSA o) (pP o) rho [] [] stk (pN1 o) (pN1 o)) :
@@ -504,8 +505,8 @@ theorem pTF : (pRV o).StepWith (language := pLanguage) pC2 (pL o) (pF' o) := by
 
 theorem pWF2 : (pMem o).StateWF (language := pLanguage) (pN2 o) := pWF_step o (pWF1 o) (pM2 o)
 
-theorem pSteps2 : (pRV o).Steps (language := pLanguage) (pQ0 o) (pN2 o) :=
-  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT2 o⟩) (.refl _))
+theorem pSteps2 : Steps ((pRV o).Step (language := pLanguage)) (pQ0 o) (pN2 o) :=
+  .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT2 o⟩) (.nil _))
 
 theorem pWFB : (pMem o).StateWF (language := pLanguage) (pB o) := pWF_step o (pWF2 o) (pMB o)
 theorem pWFX : (pMem o).StateWF (language := pLanguage) (pX o) := pWF_step o (pWFB o) (pMX o)
@@ -521,9 +522,9 @@ theorem pRC2 : Memory.StateCore (pN2 o) ∧ ResidentHandles (language := pLangua
 
 theorem pRes2 : ResidentHandles (language := pLanguage) (pMem o) (pN2 o) := (pRC2 o).2
 
-theorem pStepsL : (pRV o).Steps (language := pLanguage) (pQ0 o) (pL o) :=
-  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT2 o⟩)
-    (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pTL o⟩) (.refl _)))
+theorem pStepsL : Steps ((pRV o).Step (language := pLanguage)) (pQ0 o) (pL o) :=
+  .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT2 o⟩)
+    (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pTL o⟩) (.nil _)))
 
 /-! ### The lifts and their landings -/
 
@@ -591,9 +592,9 @@ same entry state to `pF'` (seven steps: begin, op, the bind's load, end m; the s
 stutters have no target step), and the two states at the block's `.ret none` are related. -/
 theorem pChain :
     (pMem o).Initial (language := pLanguage) (pQ0 o) ∧
-      (pRV o).Steps (language := pLanguage) (pQ0 o) (pF' o) ∧
+      Steps ((pRV o).Step (language := pLanguage)) (pQ0 o) (pF' o) ∧
       ∃ rho stk, ProgRel (language := pLanguage) (pMem o) (pSSA o) (pP o) rho [] [] stk (pF o) (pF' o) :=
-  ⟨(pProgRel0 o).1, (pStepsL o).trans (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pTF o⟩) (.refl _)), pRelF o⟩
+  ⟨(pProgRel0 o).1, steps_append (pStepsL o) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, pTF o⟩) (.nil _)), pRelF o⟩
 
 /-! ### The return, and the explicit related state there -/
 

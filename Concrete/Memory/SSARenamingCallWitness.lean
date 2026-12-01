@@ -35,6 +35,7 @@ f:     B0: begin m; m := seven(); v0 := seven(); jump S
 namespace Concrete.Memory.SSARenamingSpike
 namespace CallWitness
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 open EdgeWitness (u8)
@@ -404,7 +405,7 @@ theorem CSrc.step {q n : MemoryRegisters pLanguage witnessProfile} {ch : StepCho
   ⟨h.wf.step pLanguage_preservesOwnIdsBounded (Memory.VirtualPlacesWhole.of_promotionPlacesWF cPP) hS,
     hRC.1, hRC.2, h.cert.step cDB hS⟩
 
-theorem cReach {n : MemoryRegisters pLanguage witnessProfile} (hS : cRV.Steps (language := pLanguage) cQ0 n) :
+theorem cReach {n : MemoryRegisters pLanguage witnessProfile} (hS : Steps (cRV.Step (language := pLanguage)) cQ0 n) :
     cRV.metaView.StateWF (language := pLanguage) n ∧ Memory.StateCore n ∧
       ResidentHandles (language := pLanguage) cRV.metaView n :=
   SpikeRegView.reachable pLanguage_preservesOwnIdsBounded (cSSA.regView_virtualPlacesWhole (language := pLanguage))
@@ -414,7 +415,7 @@ theorem cReach {n : MemoryRegisters pLanguage witnessProfile} (hS : cRV.Steps (l
 theorem cLift {rho : Rho EarlyTy witnessLowering.literal} {stk : List (SavedFrame witnessLowering)}
     {q q' : MemoryRegisters pLanguage witnessProfile}
     (hPR : ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk q q') (hS : CSrc q)
-    (hT : cRV.Steps (language := pLanguage) cQ0 q') (hSafe : ∃ n, cMem.Step (language := pLanguage) q n)
+    (hT : Steps (cRV.Step (language := pLanguage)) cQ0 q') (hSafe : ∃ n, cMem.Step (language := pLanguage) q n)
     {plan : LiftPlan} (hPlan : cMem.liftPlan (language := pLanguage) q = some plan) :
     LiftStep (language := pLanguage) cP stk q q' plan :=
   ProgRel.liftStep cP cFormed pLanguage_preservesOwnIdsBounded cDB cVP cPP cLayoutsWF hPR hS.wf hS.res
@@ -440,7 +441,7 @@ theorem cSrc1 : CSrc cA1 := CSrc.initial.step cM1
 
 theorem cRel1 : ∃ rho, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] [] cA1 cQ0 := by
   obtain ⟨rho0, h0⟩ := cProgRel0
-  exact (cLift h0 CSrc.initial (.refl _) ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM1⟩⟩
+  exact (cLift h0 CSrc.initial (.nil _) ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM1⟩⟩
     (plan := ⟨.stutter, 0, 0⟩) (by with_unfolding_all rfl)).stutter_land (Q := cSSA.Forced)
     cLayoutsWF CSrc.initial.wf.matSized (.refl _) cM1
 
@@ -466,12 +467,12 @@ theorem cT2 : cRV.StepWith (language := pLanguage) cC cQ0 cF0' := by
   exact ⟨rfl, by with_unfolding_all rfl, [], cQ0, _, cBlkF 0, rfl, by with_unfolding_all rfl,
     by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all exact .nil _⟩
 
-theorem cSteps2 : cRV.Steps (language := pLanguage) cQ0 cF0' :=
-  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.refl _)
+theorem cSteps2 : Steps (cRV.Step (language := pLanguage)) cQ0 cF0' :=
+  .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.nil _)
 
 theorem cRel2' : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cF0 cF0' := by
   obtain ⟨rho1, h1⟩ := cRel1
-  have hL := cLift h1 cSrc1 (.refl _) ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM2⟩⟩
+  have hL := cLift h1 cSrc1 (.nil _) ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM2⟩⟩
     (plan := ⟨.matched, 0, 0⟩) (by with_unfolding_all rfl)
   exact hL.matched_land (Q := cSSA.Forced) (Q' := cSSA.Forced) cLayoutsWF cSrc1.wf.matSized (.refl _) cT2
     (by with_unfolding_all rfl) (.refl _) cM2
@@ -523,8 +524,8 @@ theorem cT3 : cRV.StepWith (language := pLanguage) cCh0 cF0' cG1' := by
     by with_unfolding_all rfl, Or.inr ⟨by decide, ⟨0⟩, 16, ⟨0⟩, _, rfl, by with_unfolding_all rfl, rfl⟩⟩⟩, rfl⟩
 
 theorem cSrc2 : CSrc cF0 := cSrc1.step cM2
-theorem cSteps3 : cRV.Steps (language := pLanguage) cQ0 cG1' :=
-  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩) (.refl _))
+theorem cSteps3 : Steps (cRV.Step (language := pLanguage)) cQ0 cG1' :=
+  .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩) (.nil _))
 
 theorem cRel3 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG1 cG1' := by
   obtain ⟨rho, stk, hR⟩ := cRel2'
@@ -575,9 +576,9 @@ theorem cT4 : cRV.StepWith (language := pLanguage) cCh1 cG1' cG2' := by
     .cons (pl := none) (by with_unfolding_all exact ⟨rfl, rfl⟩) cWrites4' (.nil _), rfl⟩
 
 theorem cSrc3 : CSrc cG1 := cSrc2.step cM3
-theorem cSteps4 : cRV.Steps (language := pLanguage) cQ0 cG2' :=
-  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩)
-    (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT4⟩) (.refl _)))
+theorem cSteps4 : Steps (cRV.Step (language := pLanguage)) cQ0 cG2' :=
+  .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩)
+    (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT4⟩) (.nil _)))
 
 theorem cRel4 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG2 cG2' := by
   obtain ⟨rho, stk, hR⟩ := cRel3
@@ -662,10 +663,10 @@ theorem cT6 : cRV.StepWith (language := pLanguage) cCh2 cG2' cG4' := by
       (by with_unfolding_all decide) (fun h => absurd h (by with_unfolding_all decide)) _
 
 theorem cSrc5 : CSrc cG3 := cSrc4.step cM5
-theorem cSteps6 : cRV.Steps (language := pLanguage) cQ0 cG4' :=
-  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩)
-    (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT4⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT6⟩)
-      (.refl _))))
+theorem cSteps6 : Steps (cRV.Step (language := pLanguage)) cQ0 cG4' :=
+  .cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩)
+    (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT4⟩) (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT6⟩)
+      (.nil _))))
 
 /-- **At the end of `f`'s `B0` the two runs are related again**, after `y` was renamed to `v0`. -/
 theorem cRel6 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG4 cG4' := by
@@ -902,14 +903,14 @@ theorem cT12 : cRV.StepWith (language := pLanguage) cC cT' cN' := by
 theorem cSrc7 : CSrc cH0 := cSrc6.step cM7
 theorem cSrc8 : CSrc cN := cSrc7.step cM8
 
-theorem cSteps11 : cRV.Steps (language := pLanguage) cQ0 cT' := by
+theorem cSteps11 : Steps (cRV.Step (language := pLanguage)) cQ0 cT' := by
   have st := fun {a b : MemoryRegisters pLanguage witnessProfile} {ch : StepChoice pLanguage}
     (h : cRV.StepWith (language := pLanguage) ch a b) => SpikeRegView.step_iff_stepWith.mpr ⟨_, h⟩
-  exact .step (st cT2) (.step (st cT3) (.step (st cT4) (.step (st cT6) (.step (st cT7) (.step (st cT8)
-    (.step (st cT9) (.step (st cT10) (.step (st cT11) (.refl _)))))))))
+  exact .cons (st cT2) (.cons (st cT3) (.cons (st cT4) (.cons (st cT6) (.cons (st cT7) (.cons (st cT8)
+    (.cons (st cT9) (.cons (st cT10) (.cons (st cT11) (.nil _)))))))))
 
-theorem cSteps12 : cRV.Steps (language := pLanguage) cQ0 cN' :=
-  SpikeRegView.Steps.trans cSteps11 (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT12⟩) (.refl _))
+theorem cSteps12 : Steps (cRV.Step (language := pLanguage)) cQ0 cN' :=
+  steps_append cSteps11 (.cons (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT12⟩) (.nil _))
 
 /-- **At `f`'s `ret z` the ghost stack holds `main`'s frame** (`ProgRel.ret_stack`: the source has
 one caller). -/

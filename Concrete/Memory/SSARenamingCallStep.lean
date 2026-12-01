@@ -28,6 +28,7 @@ Not here yet: the reverse direction of the assembled step (a register-view call 
 namespace Concrete.Memory.SSARenamingSpike
 
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
@@ -372,7 +373,7 @@ theorem call_lowered_at {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     (hDrop : body.drop q'.instruction = (loads ++ [op]).map (decodeRegOp base) ++ rest)
     (hEx : q'.resourceExhausted = false) {q'L : MemoryRegisters language profile}
     (hExec : ExecSyntheticLoads ssa.regView base loads q' q'L) :
-    ssa.regView.Steps q' q'L ∧ q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
+    Steps ssa.regView.Step q' q'L ∧ q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
       q'L.instruction = q'.instruction + loads.length ∧ q'L.resourceExhausted = false ∧
       ∃ blkB : MemoryBlock lang, ssa.regView.bodyAt q'L.frame q'L.block = some body ∧
         ssa.regView.metaView.blockAt q'L = some blkB ∧ body[q'L.instruction]? = some (decodeRegOp base op) := by
@@ -412,7 +413,7 @@ theorem loads_lowered_block {mem : Memory lang profile} {ssa : SpikeSSA lang pro
 
 /-- **The register view's run to a lowered call.** At a call site related by `ActiveRel` (at a
 checkpoint), when `Memory` reads the call's operands, the register view runs the call's synthetic
-loads to the lowered call (`SpikeRegView.Steps`), fetches it there, reads the lowered operands to
+loads to the lowered call (`Steps rv.Step`), fetches it there, reads the lowered operands to
 the same values (`StateRel` after them under the `rho` after the reads), and traps exactly when
 `Memory` does. The call's renaming (operands to `rho1`, destination from `rho1` to `rho2`) and the
 point relation after the call, under `rho2`, are returned, with the `StateWF` of the register
@@ -437,7 +438,7 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
       (sDst : Option (Sigma (SSADest language.operands.Ty)))
       (body : List (MemoryViewOp lang)) (blkB : MemoryBlock lang) (q'L a' : MemoryRegisters language profile),
       OptDestRenames rho1 mDst sDst rho2 ∧
-      ssa.regView.Steps q' q'L ∧ q'L.frame = q'.frame ∧ q'L.resourceExhausted = false ∧ q'L.callers = q'.callers ∧
+      Steps ssa.regView.Step q' q'L ∧ q'L.frame = q'.frame ∧ q'L.resourceExhausted = false ∧ q'L.callers = q'.callers ∧
       ssa.regView.bodyAt q'L.frame q'L.block = some body ∧ ssa.regView.metaView.blockAt q'L = some blkB ∧
       body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame) (.located orig (.call callee sDst sArgs checks))) ∧
       ssa.regView.metaView.readOperands (sArgs.map (BIR.operand (ssa.baseOf q.frame))) q'L = some (values, a') ∧
@@ -475,7 +476,7 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
 
 /-- **Call progress at the program level.** At a call site related by `ProgRel` (at a checkpoint,
 under the ghost stack `stk`), when `Memory` steps through the call into the callee, the register
-view runs the call's synthetic loads to the lowered call `q'C` (`SpikeRegView.Steps`, ending at a
+view runs the call's synthetic loads to the lowered call `q'C` (`Steps rv.Step`, ending at a
 located op) and steps through it, and `ProgRel` holds afterwards:
 - the active frame is the callee's, related by `ActiveRel` at its entry under the entry `rho`;
 - the ghost stack grows by the call site's record `s` (`s.blk`, `s.idx` the call site), and the
@@ -498,7 +499,7 @@ theorem call_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
     ∃ (s : SavedFrame lang) (g : MemoryGraph lang) (q'C n' : MemoryRegisters language profile),
       s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g ∧
-      ssa.regView.Steps q' q'C ∧ ssa.regView.Step q'C n' ∧
+      Steps ssa.regView.Step q' q'C ∧ ssa.regView.Step q'C n' ∧
       (∃ (body : List (MemoryViewOp lang)) (o : Origin) (i : MemoryInst lang),
         ssa.regView.bodyAt q'C.frame q'C.block = some body ∧ body[q'C.instruction]? = some (.located o i)) ∧
       ProgRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] (s :: stk) n n' := by
@@ -567,7 +568,7 @@ theorem call_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
         body.drop q'.instruction = loads.map (decodeRegOp (ssa.baseOf q.frame)) ++
           body.drop (q'.instruction + loads.length)) ∧
       (∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
-        ssa.regView.Steps q' q'L ∧ q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
+        Steps ssa.regView.Step q' q'L ∧ q'L.frame = q'.frame ∧ q'L.block = q'.block ∧
         q'L.instruction = q'.instruction + loads.length ∧ q'L.resourceExhausted = false ∧
         ∃ (body : List (MemoryViewOp lang)) (blkB : MemoryBlock lang),
           ssa.regView.bodyAt q'L.frame q'L.block = some body ∧ ssa.regView.metaView.blockAt q'L = some blkB ∧
@@ -729,7 +730,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lan
     (hReady : OperandsReady mem q mArgs)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = true) :
-    ∃ n', ssa.regView.Steps q' n' ∧ ExhaustedRel n n' := by
+    ∃ n', Steps ssa.regView.Step q' n' ∧ ExhaustedRel n n' := by
   obtain ⟨hA, -⟩ := hPR
   have hRel := R.to_checkpoint hA.1
   unfold Memory.Step at hStep
@@ -796,7 +797,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lan
     rw [hEL]
     simp only [Bool.false_eq_true, ↓reduceIte, true_and]
     exact ⟨_, body, blkB, hBodyL, hBlkL, by rw [hCallOp]; exact hCallX⟩
-  exact ⟨_, hStepsL.trans (.single hStepX), rfl, rfl,
+  exact ⟨_, steps_append hStepsL (.cons hStepX (.nil _)), rfl, rfl,
     show q'L.effects = q.effects from
       (readOperands_effects hRead').symm.trans (hRelA.effectsEq.trans (readOperands_effects hReadM))⟩
 
