@@ -15,7 +15,9 @@ carrier-generic register view, starting at `SpikeRegView.entryState`. Until the 
 - `SpikeRegView.Execution` is `hostedSem` over the register view's own step, entry state and
   hosted result; `SpikeSSA.Execution` is it on the lowered program's register view.
 - The ONLY access lemmas, which survive the reseal: `SpikeSSA.execution_initial_iff`,
-  `SpikeSSA.execution_step_iff`, `SpikeSSA.execution_result_iff` and `trace_agree`. No proof outside
+  `SpikeSSA.execution_step_iff`, `Memory.execution_step_iff` (both plain: a hosted step is a raw
+  step, through the private `hostedSem_step_iff`), `SpikeSSA.execution_result_iff` and
+  `trace_agree`. No proof outside
   this file unfolds `SpikeSSA.Execution`, `SpikeRegView.Execution` or `hostedSem`.
 -/
 
@@ -108,12 +110,41 @@ theorem SpikeSSA.execution_initial_iff {ssa : SpikeSSA lang profile} {q : Memory
     (SpikeSSA.Execution (language := language)).initial ssa q ↔ q = ssa.regView.entryState :=
   Iff.rfl
 
+/-- **A hosted step is a raw step** wherever a raw step only appends effects and steps only from a
+state with no result: the other two conjuncts of the hosted step then hold. Private: the two plain
+`execution_step_iff` lemmas below are the access surface. -/
+private theorem hostedSem_step_iff {A S E : Type} {effects : S → List E}
+    {step : A → S → S → Prop} {start : A → S}
+    {observe : A → S → Option Concrete.Contracts.Observation}
+    (hGrow : ∀ a s n, step a s n → ∃ l, effects n = effects s ++ l)
+    (hNone : ∀ a s n, step a s n → observe a s = none) {a : A} {s n : S} :
+    (hostedSem effects step start observe).step a s n ↔ step a s n := by
+  refine ⟨fun h => h.2.1, fun h => ⟨hNone _ _ _ h, h, ?_⟩⟩
+  obtain ⟨l, hl⟩ := hGrow _ _ _ h
+  show TracePrefix (hostedTrace effects observe a s) (hostedTrace effects observe a n)
+  unfold hostedTrace
+  rw [hNone _ _ _ h, hl]
+  exact ⟨l.map ProcessEvent.effect ++ ((observe a n).map fun o =>
+    o.stderr.data.toList.map ProcessEvent.stderr).getD [], by simp⟩
+
+/-- **The lowered program's hosted step is the register view's step.** -/
 theorem SpikeSSA.execution_step_iff {ssa : SpikeSSA lang profile} {q q' : MemoryRegisters language profile} :
-    (SpikeSSA.Execution (language := language)).step ssa q q' ↔
-      ssa.regView.hostedResult q = none ∧ ssa.regView.Step q q' ∧
-        TracePrefix ((SpikeSSA.Execution (language := language)).trace ssa q)
-          ((SpikeSSA.Execution (language := language)).trace ssa q') :=
-  Iff.rfl
+    (SpikeSSA.Execution (language := language)).step ssa q q' ↔ ssa.regView.Step q q' := by
+  show (hostedSem (fun s : MemoryRegisters language profile => s.effects) (fun rv s n => rv.Step s n)
+    (fun rv => rv.entryState) (fun rv q => rv.hostedResult q)).step ssa.regView q q' ↔ _
+  refine hostedSem_step_iff ?_ ?_
+  · intro _ _ _ h; exact SpikeRegView.step_effects h
+  · intro _ _ _ h; exact SpikeRegView.hostedResult_none_of_step h
+
+/-- **`Memory`'s hosted step is its step**, through `memory_execution_eq` (the `show` is that pin's
+`rfl`; a `rw` with it cannot type its motive, as the state type depends on the semantics). -/
+theorem Memory.execution_step_iff {mem : Memory lang profile} {p n : MemoryRegisters language profile} :
+    (Memory.Execution (language := language)).step mem p n ↔ mem.Step p n := by
+  show (hostedSem (fun s : MemoryRegisters language profile => s.effects)
+    (fun memory state next => memory.Step state next) memEntryState memHostedResult).step mem p n ↔ _
+  refine hostedSem_step_iff ?_ ?_
+  · intro _ _ _ h; exact step_effects h
+  · intro _ _ _ h; exact memHostedResult_none_of_step h
 
 theorem SpikeSSA.execution_result_iff {ssa : SpikeSSA lang profile} {q : MemoryRegisters language profile}
     {o : Concrete.Contracts.Observation} :

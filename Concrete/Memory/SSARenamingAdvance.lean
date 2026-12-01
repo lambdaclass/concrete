@@ -1,5 +1,5 @@
 import Concrete.Memory.SSARenamingLiftAll
-import Concrete.Memory.SSARenamingEffects
+import Concrete.Memory.SSARenamingTarget
 
 /-!
 # The target advances (IR1 spike, unsealed; rd39 rank ruling, rd42 observing ruling)
@@ -57,11 +57,10 @@ theorem SpikeRegView.not_exhausted_of_step {rv : SpikeRegView lang profile}
   | false => rfl
   | true => unfold SpikeRegView.Step at h; rw [hX] at h; exact h.elim
 
-/-- A source step at a choice is a hosted step (`Memory.execution_step_of_step`). -/
+/-- A source step at a choice is a hosted step (`Memory.execution_step_iff`). -/
 theorem Memory.execution_step_of_stepWith {c : StepChoice language} {p n : MemoryRegisters language profile}
     (h : mem.StepWith c p n) : (Memory.Execution (language := language)).step mem p n :=
-  have hS : mem.Step p n := Memory.step_iff_stepWith.mpr ⟨c, h⟩
-  Memory.execution_step_of_step (memHostedResult_none_of_step hS) hS
+  Memory.execution_step_iff.mpr (Memory.step_iff_stepWith.mpr ⟨c, h⟩)
 
 /-- **A source step moves the source's invariants**, each by its own step lemma. -/
 theorem SimState.sourceInv (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}

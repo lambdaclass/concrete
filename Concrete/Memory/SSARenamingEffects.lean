@@ -12,8 +12,9 @@ preparation, the operation store); only an `.op` appends, its operation's own ef
 - `Memory.instStep_effects`, `Memory.controlStep_effects`, `Memory.step_effects`: over any
   `Memory` (so over the register view's metadata too), for either `startDefinitions`;
 - `SpikeRegView.step_effects`: the register view's step (located ops delegate to the metadata's
-  instruction step; synthetic loads and transfers keep the effects);
-- `Memory.execution_step_of_step`: a raw step from a state with no hosted result is a hosted step.
+  instruction step; synthetic loads and transfers keep the effects).
+
+`SSARenamingTarget` turns these into the plain `execution_step_iff` lemmas.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -181,21 +182,6 @@ theorem SpikeRegView.step_effects {rv : SpikeRegView lang profile}
             exact ⟨[], by simp [MemoryRegisters.advance, ParamOutcome.effects hP,
               (Memory.readValue_frame hR).effects]⟩
       · exact ⟨[], by simp [controlStep_effects hB.2]⟩
-
-/-- **A raw step from a state with no hosted result is a hosted step** (`Memory.Execution.step`):
-with no result, the trace before the step is the effects, and the step only appends effects
-(`step_effects`). -/
-theorem Memory.execution_step_of_step {memory : Memory lang profile}
-    {q n : MemoryRegisters language profile} (hNo : memHostedResult memory q = none)
-    (hS : memory.Step q n) : (Memory.Execution (language := language)).step memory q n := by
-  obtain ⟨l, hl⟩ := step_effects hS
-  refine ⟨hNo, hS, ?_⟩
-  show Concrete.Contracts.TracePrefix
-    (q.effects.map Concrete.Contracts.ProcessEvent.effect ++ ((memHostedResult memory q).map fun o => o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD [])
-    (n.effects.map Concrete.Contracts.ProcessEvent.effect ++ ((memHostedResult memory n).map fun o => o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD [])
-  rw [hNo, hl]
-  exact ⟨l.map Concrete.Contracts.ProcessEvent.effect ++ ((memHostedResult memory n).map fun o =>
-    o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD [], by simp⟩
 
 end Effects
 

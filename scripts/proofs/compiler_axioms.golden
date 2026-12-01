@@ -5207,7 +5207,7 @@ Concrete.Memory.SSARenamingSpike.Memory.StepWith.end_inv	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.StepWith.inst	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.acts_of_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.acts_of_step	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.Memory.execution_step_of_step	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.Memory.execution_step_iff	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.execution_step_of_stepWith	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.not_exhausted_of_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.step_ctrl	Quot.sound propext
@@ -11228,6 +11228,7 @@ _private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.Inst
 _private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_6	propext
 _private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_7	propext
 _private.Concrete.Memory.SSARenamingStepChoice.0.Concrete.Interfaces.Memory.InstructionStepChoice.match_3.eq_8	propext
+_private.Concrete.Memory.SSARenamingTarget.0.Concrete.Memory.SSARenamingSpike.hostedSem_step_iff	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Backend.LCB.instReprTarget.repr.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Backend.LCB.instReprTarget.repr.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Backend.LCB.instReprTarget.repr.match_1.eq_3	
