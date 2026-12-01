@@ -14,7 +14,7 @@
 # overrides the count). A leg exits 1 on a wrong verdict and 2 on a harness error; a timeout is
 # INCOMPLETE (scripts/checks/lib/bounded.sh), never a pass. Both legs always run.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 work=$(mktemp -d)
 trap 'rc=$?; bounded_summary || true
   if [ "$rc" = 0 ] && grep -Eqs "^(incomplete|runner-failed)" "${BOUNDED_LOG:-/nonexistent}"; then
@@ -35,7 +35,11 @@ bounded_run -i /dev/null 1800 -- lake build >"$work/lake-build.log" 2>&1 \
 failed=0
 # leg NAME SECS SCRIPT: run one leg with one Lean thread per process, print its log and wall time.
 leg() {
-  local name=$1 secs=$2 script=$3 rc=0 start=$SECONDS
+  local name=$1
+  local secs=$2
+  local script=$3
+  local rc=0
+  local start=$SECONDS
   LEAN_NUM_THREADS=1 bounded_run -i /dev/null "$secs" -- lake env python3 -B "$script" \
     >"$work/$name.log" 2>&1 || rc=$?
   cat "$work/$name.log"

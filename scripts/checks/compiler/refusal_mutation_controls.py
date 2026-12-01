@@ -2,7 +2,7 @@
 policy revision controls against mutated specification and interface modules.
 
 Run with `lake env python3 -B` after building the workspace, under the mutation-controls gate's
-time and memory bounds (scripts/checks/mutation_controls.sh). Each mutant rebuilds the mutated
+time and memory bounds (scripts/checks/compiler/mutation_controls.sh). Each mutant rebuilds the mutated
 module and every module the observing files load that imports it, in every library of the
 workspace, from Lean's import graph; all mutants of the run share one bounded build pool
 (scripts/checks/lib/mutant_build.py). A mutant whose loaded modules are inconsistent, or whose

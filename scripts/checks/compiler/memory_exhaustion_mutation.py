@@ -2,7 +2,7 @@
 placement sequence (Concrete/Interfaces/Contracts.lean).
 
 Run with `lake env python3 -B` after building the workspace, under the mutation-controls gate's
-bounds (scripts/checks/mutation_controls.sh). The observed module is
+bounds (scripts/checks/compiler/mutation_controls.sh). The observed module is
 Concrete/Memory/TransferRollbackControl.lean. Its import closure must not reach a module that
 proves anything about `Memory.Step` or `WriteParams` other than Contracts itself, so that a
 one-site mutant of Contracts leaves every other module of the closure type-correct. Each mutant

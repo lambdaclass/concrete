@@ -349,7 +349,7 @@ jobs:
       - name: Manifest tests (LLVM and LCB, native)
         run: nix develop --command bash scripts/checks/compiler/tests.sh
 
-  # The specification and interface mutation controls (scripts/checks/mutation_controls.sh): each
+  # The specification and interface mutation controls (scripts/checks/compiler/mutation_controls.sh): each
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
   # that the stage audits, the unreachable-statement fixture, the backend policy revisions and the
   # memory-exhaustion rollback proof reject it. No native code runs, so the job runs once, on Linux;
@@ -371,7 +371,7 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Mutation controls (refusal and memory exhaustion)
-        run: nix develop --command bash scripts/checks/mutation_controls.sh
+        run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh
 
   artifacts:
     name: Slice 0 artifacts (${{ matrix.arch }})

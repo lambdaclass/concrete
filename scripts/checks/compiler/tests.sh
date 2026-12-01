@@ -114,7 +114,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   # The specification and interface mutation controls run no native code: they are the Linux-only
-  # gate scripts/checks/mutation_controls.sh (CI job "Mutation controls (Lean)").
+  # gate scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
   missing_import="$work/missing_import.lean"
   printf '%s\n' 'import ConcreteSpec.NoSuchControlModule' >"$missing_import"
   missing_rc=0
