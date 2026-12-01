@@ -2289,3 +2289,5 @@ end ConcreteSpec.Core
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqBlockId.decEq.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqPlaceId.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqPlaceId.decEq.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.PathIndex.ofFiles.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.Project.mk.congr_simp

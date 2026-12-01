@@ -976,3 +976,6 @@ end Concrete.Memory
 #guard_msgs (drop info) in #print axioms Concrete.Memory.definitionRoot._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Memory.hasAmbiguousJoin.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.walkEntries.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.entryDomain.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.lifetimeChange.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.nextEntries.eq_1

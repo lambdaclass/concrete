@@ -387,3 +387,4 @@ end ConcreteSpec.Surface1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourcePermitted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.processResult.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.processResult._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.fixed.congr_simp

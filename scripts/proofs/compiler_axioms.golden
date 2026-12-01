@@ -9709,12 +9709,30 @@ _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.PlacedGraph.wf	propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.definitionRoot.match_1.eq_1	propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.definitionRoot.match_1.eq_2	propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.definitionRoot.match_1.eq_3	propext
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.entryDomain.eq_1	
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.entryLifetime.eq_1	propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.entryLifetime_isSome_of_rootUnambiguousAt	Quot.sound propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.length_erase_lt_of_mem	propext
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_1	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_2	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_3	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_4	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_5	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_6	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_7	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.eq_8	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_1	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_2	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_3	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_4	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_5	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_6	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_7	
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.lifetimeChange.match_1.eq_8	
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.list_mapM_ok_of_forall	Quot.sound propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.mem_erase_of_ne_constructive	propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.mem_of_mem_erase_constructive	propext
+_private.Concrete.Memory.Lifetimes.0.Concrete.Memory.nextEntries.eq_1	propext
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.nextEntries.match_1.eq_1	
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.nextEntries.match_1.eq_2	
 _private.Concrete.Memory.Lifetimes.0.Concrete.Memory.placeBody.eq_1	propext
@@ -11306,6 +11324,7 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirDefinedRoot.eq_3
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirDefinedRoot.match_1.eq_1	propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirDefinedRoot.match_1.eq_2	propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirDefinedRoot.match_1.eq_3	propext
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirEdges.eq_1	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirInstChange.match_1.eq_1	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirInstChange.match_1.eq_2	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.mirInstChange.match_1.eq_3	
@@ -11340,11 +11359,14 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitGraphForRoot_w
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitGraphForRoots_definitelyBound	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitGraph_starts	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitGraph_starts._proof_1_1	Quot.sound propext
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitStates.eq_1	propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitStates_cover	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitStates_paths	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitStates_start	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.splitStates_step	Quot.sound propext
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.stateDomain.eq_1	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.stateDomain_mem	Quot.sound propext
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.stateNext.eq_1	propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.stateNext.match_1.eq_1	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.stateNext.match_1.eq_2	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.storageShapeEq_entryPath	Quot.sound propext
@@ -11401,11 +11423,19 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalInst.match
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalInst.match_3.eq_5	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalInst.match_3.eq_6	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalPlace.eq_1	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.eq_1	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.eq_2	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.eq_3	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.eq_def	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.match_1.eq_1	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.match_1.eq_2	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalRead.match_1.eq_3	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.eq_1	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.eq_2	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.eq_3	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.eq_4	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.eq_5	
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.eq_def	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.match_1.eq_1	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.match_1.eq_2	
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.toLogicalTerm.match_1.eq_3	
