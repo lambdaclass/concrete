@@ -12,6 +12,8 @@ import Concrete.Memory.SSARenamingTarget
   view the same entry function and block with no parameters (its parameters are the `Memory`
   entry's, slot by slot), so both entry states are the same empty state at PC 0; the entry block's
   lowered body comes from the entry's point relation (`PointRel.entry`).
+- `SimState.initial`: the two entry states are related by the program-level simulation's explicit
+  related state, every component from its own initial lemma.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -54,6 +56,26 @@ theorem entry_agree_of_safe (P : ProgramRenaming mem ssa)
       PointRel.entry P (f := (memEntryState mem).toMemoryFrame) (f' := (memEntryState mem).toMemoryFrame)
         rfl hgE.symm rfl hBlkM hMap hgE.symm hPC hPC
     exact ⟨_, SpikeSSA.bodyAt_of_blocksOf hLook⟩
+
+/-- **The initial related state.** Under source safety, the two hosted entry states (equal by
+`entry_agree_of_safe`) are related by `SimState`: at a checkpoint (`initial_progRel`, under the
+entry map and the empty ghost stack), with each side's physical-step invariant
+(`Memory.StateWF.initial`) and heap layer (`StateCore`, `ResidentHandles.initial`) and the source's
+certificate bound (`CertBound.initial`). -/
+theorem SimState.initial (P : ProgramRenaming mem ssa) (hDB : mem.DefinitelyBound)
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) mem) :
+    SimState P (memEntryState mem) ssa.regView.entryState := by
+  obtain ⟨hE, hInitR⟩ := entry_agree_of_safe P hSafe
+  rw [hE]
+  obtain ⟨_, _, hI, hPR⟩ := initial_progRel P hInitR
+  have hWF := Memory.StateWF.initial hI
+  have hWF' := Memory.StateWF.initial hInitR.1
+  have hEmpty : (memEntryState mem).materialized = [] ∧ (memEntryState mem).bytes = Mem.Memory.empty ∧
+      (memEntryState mem).callers = [] := by
+    obtain ⟨_, hC, _, _, _, _, hM, _, _, _, hB, _⟩ := hI
+    exact ⟨hM, hB, hC⟩
+  exact ⟨.rel hPR, hWF, hWF.core, ResidentHandles.initial hEmpty, hWF', hWF'.core,
+    ResidentHandles.initial hEmpty, CertBound.initial hDB hI⟩
 
 end Initial
 
