@@ -1,4 +1,5 @@
 import Concrete.Memory.Placement
+import Concrete.Memory.StepOutcome
 import Concrete.InterfaceEquations
 
 namespace Concrete.Interfaces.Memory
@@ -31,30 +32,6 @@ theorem Step.exists_outcome {memory : Memory lang profile} {q next : MemoryRegis
   · obtain ⟨_, s, failed⟩ := tick
     exact ⟨s, true, failed⟩
   · exact ⟨next, false, tick⟩
-
-theorem StepOutcome.instructionAtWith {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {startDefinitions exhausting block op} (tick : memory.StepOutcome q next exhausting startDefinitions)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
-    memory.InstructionStepWith q next false startDefinitions op.instruction exhausting := by
-  obtain ⟨_, lookup, body⟩ := tick
-  cases Option.some.inj (lookup.symm.trans found)
-  rw [pc] at body
-  exact body
-
-theorem StepOutcome.instructionAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {exhausting block op} (tick : memory.StepOutcome q next exhausting)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
-    memory.InstructionStep q next false op.instruction exhausting :=
-  tick.instructionAtWith found pc
-
-theorem StepOutcome.terminatorAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {startDefinitions exhausting block} (tick : memory.StepOutcome q next exhausting startDefinitions)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = none) :
-    memory.ControlStep q next block.ending exhausting := by
-  obtain ⟨_, lookup, body⟩ := tick
-  cases Option.some.inj (lookup.symm.trans found)
-  rw [pc] at body
-  exact body.2
 
 theorem blockAt_congr {memory : Memory lang profile} {a b : MemoryRegisters language profile}
     (frame : a.frame = b.frame) (block : a.block = b.block) :

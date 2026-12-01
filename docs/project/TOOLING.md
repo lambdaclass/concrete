@@ -50,6 +50,7 @@ Paths are relative to `scripts/`.
 - `checks/compiler/slice0_repro.sh` Compares independent builds to catch nondeterministic outputs.
 - `checks/compiler/slice0_trusted_base.lean` Prints the compiler premises and axioms for baseline comparison.
 - `checks/compiler/slice0_trusted_base.sh` Checks the premise and axiom baseline so trust changes are visible.
+- `checks/compiler/memory_exhaustion_mutation.py` Rebuilds the transfer-rollback control against mutants of the committed step and of the placement sequence; each mutant must be killed by a compiling kernel refutation, with every other declaration intact.
 - `checks/compiler/refusal_mutation_controls.py` Compares the working audit and supplied historical audits on each compiled pipeline mutation, checks the unreachable-statement fixture against a changed specification span, and checks backend-policy refusal controls against changed rule revisions.
 - `checks/compiler/tests.sh` Checks native LLVM and LCB execution against the test manifest.
 - `checks/lib/mutant_build.py` Builds every mutant of a mutation control in one bounded pool: each variant rebuilds the dependents of the mutated module from Lean's import graph with the options lakefile.toml gives them, and a variant that does not compile is a named failure, never a rejection.
