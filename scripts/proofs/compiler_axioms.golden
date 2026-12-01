@@ -5072,6 +5072,8 @@ Concrete.Memory.SSARenamingSpike.Memory.step_ctrl	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.step_ctrl_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.step_ctrl_exhausted	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.Memory.step_inst	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.Memory.step_of_safe	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.Memory.step_of_safe_of_observation	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.MixedArgsReady.of_readOperands	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.NoVirtualAddressIds.initial	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.NondetWitness.begin_choices_differ	Classical.choice Quot.sound propext

@@ -189,6 +189,27 @@ theorem memHostedResult_eq (memory : Memory lang profile) (q : MemoryRegisters l
         | none => cases b.ending <;> rfl
     | _ => rfl
 
+/-- **A safe program steps where it has no hosted result** (the rd37 safety ruling's bridge,
+option (i)). At a reachable state (`finite`) of a safe `Memory` program (`ProgramSafe`, the stage
+hypothesis of `BehaviorRefinement`) with no hosted result, some `Memory` step exists: otherwise the
+state is stuck. This is how a lift's `hSafe` premise is discharged inside `targetAdvance`, at the
+related source state and at every state on a source run from it, which is reachable too. -/
+theorem Memory.step_of_safe {memory : Memory lang profile}
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) memory)
+    {p : MemoryRegisters language profile} (hFin : (Memory.Execution (language := language)).finite memory p)
+    (hRes : memHostedResult memory p = none) : ∃ n₀, memory.Step p n₀ :=
+  Classical.byContradiction fun hNo =>
+    hSafe p ⟨hFin, fun n hn => hNo ⟨n, (execution_step hn).2⟩,
+      fun o ho => by rw [execution_result_iff, hRes] at ho; cases ho⟩
+
+/-- **`Memory.step_of_safe` at a state with no terminal observation**: no observation means no
+hosted result (`memHostedResult_eq`). -/
+theorem Memory.step_of_safe_of_observation {memory : Memory lang profile}
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) memory)
+    {p : MemoryRegisters language profile} (hFin : (Memory.Execution (language := language)).finite memory p)
+    (hObs : memory.terminalObservation p = none) : ∃ n₀, memory.Step p n₀ :=
+  Memory.step_of_safe hSafe hFin (by rw [memHostedResult_eq, hObs]; rfl)
+
 /-- **The register view's hosted result**: `hostedOf` its terminal observation and its trap
 origin, read from the lowered body at its own PC. -/
 def SpikeRegView.hostedResult (rv : SpikeRegView lang profile) (q : MemoryRegisters language profile) :
@@ -448,11 +469,8 @@ theorem terminalObservation_returned_converse {mem : Memory lang profile} {ssa :
     have := terminalObservation_returned_agree P hForm hPR hBlk hPC hEnd hReady hWF hWF' hObs
     rw [hObs'] at this; exact this.symm
   | none =>
-    exfalso
-    refine hSafe q ⟨hFin, fun n hn => step_ret_no_caller hBlk hPC hEnd hC (execution_step hn).2,
-      fun r hr => ?_⟩
-    rw [execution_result_iff, memHostedResult_eq, hObs] at hr
-    cases hr
+    obtain ⟨n, hn⟩ := Memory.step_of_safe_of_observation hSafe hFin hObs
+    exact (step_ret_no_caller hBlk hPC hEnd hC hn).elim
 
 /-- **Hosted form of the converse**: a register-view hosted result at a top-level return is
 `Memory`'s. -/
