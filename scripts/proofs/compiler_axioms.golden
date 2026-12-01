@@ -5938,6 +5938,7 @@ Concrete.Memory.SSARenamingSpike.ends_iff	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ends_initialized_linear_virtual_impossible	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ends_next	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.entrySlots_typed	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.entry_agree_of_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.entry_initial_of_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.entry_mem_bindingStarts	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.entry_params_progress	Quot.sound propext
