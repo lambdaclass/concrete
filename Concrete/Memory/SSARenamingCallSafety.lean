@@ -1,5 +1,6 @@
 import Concrete.Memory.SSARenamingCallWitness
 import Concrete.Memory.SSARenamingExhaust
+import Concrete.Memory.SSARenamingRefines
 
 /-!
 # Source safety of the call witness (IR1 spike, unsealed; C6)
@@ -15,11 +16,19 @@ pinned by its choice.
 - **The answered and allocating steps.** `begin m` places `m` at a base that fits and never
   exhausts (`cInvBegin`); the two `seven()` steps take `seven`'s forced answer with no placement
   (`cInvG1`, `cInvG3`, through the generic `Memory.StepWith.op_choice`).
+- **The shapes.** `CShape` lists the reachable source states, every one after `begin m` indexed
+  by a fitting base; `CShape.step` closes them under the source's steps, `cShape_of_finite` reaches
+  every finite state (`finite_invariant`). No exhausted shape exists: `begin m` always has a
+  placement. The bases range up to `2^64 - 2` (`cFitsTop`, `cRunTop`).
+- **Safety and refinement.** `cSafe : ProgramSafe Memory.Execution cMem`; `cRefines` is
+  `ssaRenaming_refines cStatic cP`; `cTargetSafe` and `cTargetReturn` (every target result is the
+  source's return of `7`) are its corollaries at `cSafe`.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
 namespace CallWitness
 open Concrete.Interfaces
+open Concrete.Contracts (Steps)
 open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 open EdgeWitness (u8)
@@ -139,6 +148,155 @@ theorem cInvG3 {b : Nat} (fits : CFits b) {c : StepChoice pLanguage} {n : Memory
   have hc : c = cCh2 b := cInvSeven (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl h
   subst hc
   exact ⟨rfl, Memory.StepWith.det (language := pLanguage) cLayoutsWF (cSrc5 fits).wf.matSized h (cM6 (b := b))⟩
+
+/-! ## The reachable source states, and source safety -/
+
+/-- **The source's reachable shapes**: the fixed prefix up to `begin m`, then every state after it
+at a base `b` the allocator may pick (`CFits b`). No shape is exhausted: `begin m` always has a
+placement (`cBeginAvailable`), and every other step is choice-free or consumes no placement. -/
+inductive CShape : MemoryRegisters pLanguage witnessProfile → Prop
+  | q0 : CShape cQ0
+  | a1 : CShape cA1
+  | f0 : CShape cF0
+  | g1 {b : Nat} : CFits b → CShape (cG1 b)
+  | g2 {b : Nat} : CFits b → CShape (cG2 b)
+  | g3 {b : Nat} : CFits b → CShape (cG3 b)
+  | g4 {b : Nat} : CFits b → CShape (cG4 b)
+  | h0 {b : Nat} : CFits b → CShape (cH0 b)
+  | n {b : Nat} : CFits b → CShape (cN b)
+
+/-- Every shape carries the source's invariants. -/
+theorem CShape.src {q : MemoryRegisters pLanguage witnessProfile} : CShape q → CSrc q
+  | .q0 => CSrc.initial
+  | .a1 => cSrc1
+  | .f0 => cSrc2
+  | .g1 fits => cSrc3 fits
+  | .g2 fits => cSrc4 fits
+  | .g3 fits => cSrc5 fits
+  | .g4 fits => cSrc6 fits
+  | .h0 fits => cSrc7 fits
+  | .n fits => cSrc8 fits
+
+/-- `main`'s return from `cN b` observes `7` at every base. -/
+theorem cObsN (b : Nat) :
+    cMem.terminalObservation (language := pLanguage) (cN b) = some (.returned 7 ByteArray.empty) := by
+  with_unfolding_all rfl
+
+theorem cHostedN (b : Nat) : memHostedResult (language := pLanguage) cMem (cN b) = some (.returned 7 ByteArray.empty) := by
+  refine (memHostedResult_eq (language := pLanguage) cMem (cN b)).trans ?_
+  exact congrArg (fun o => hostedOf cMem.project o _) (cObsN b)
+
+/-- A choice-free shape steps only to the successor its empty-choice step names. -/
+theorem cFreeNext {q n m : MemoryRegisters pLanguage witnessProfile} (hS : CSrc q)
+    (hF : cMem.ChoiceFree (language := pLanguage) q) (hM : cMem.StepWith (language := pLanguage) cC q m)
+    (h : cMem.Step (language := pLanguage) q n) : n = m :=
+  Memory.ChoiceFree.det (language := pLanguage) cLayoutsWF hF hS.core hS.res hS.wf.matSized h (Memory.step_iff_stepWith.mpr ⟨_, hM⟩)
+
+/-- **The shapes are closed under the source's steps.** Each step goes through `step_iff_stepWith`:
+a choice-free shape runs at the empty choice, `begin m` at a fitting base, and the two `seven()`
+steps at `seven`'s forced answer; per-choice determinism names the successor. `main`'s return
+does not step. -/
+theorem CShape.step {q n : MemoryRegisters pLanguage witnessProfile} (hq : CShape q)
+    (h : cMem.Step (language := pLanguage) q n) : CShape n := by
+  cases hq with
+  | q0 => rw [cFreeNext CSrc.initial cFree0 cM1 h]; exact .a1
+  | a1 => rw [cFreeNext cSrc1 cFree1 cM2 h]; exact .f0
+  | f0 =>
+    obtain ⟨c, h⟩ := Memory.step_iff_stepWith.mp h
+    obtain ⟨b, fits, -, rfl⟩ := cInvBegin h
+    exact .g1 fits
+  | g1 fits =>
+    obtain ⟨c, h⟩ := Memory.step_iff_stepWith.mp h
+    rw [(cInvG1 fits h).2]; exact .g2 fits
+  | g2 fits => rw [cFreeNext (cSrc4 fits) (cFree2 _) cM5 h]; exact .g3 fits
+  | g3 fits =>
+    obtain ⟨c, h⟩ := Memory.step_iff_stepWith.mp h
+    rw [(cInvG3 fits h).2]; exact .g4 fits
+  | g4 fits => rw [cFreeNext (cSrc6 fits) (cFree4 _) (cM7 fits) h]; exact .h0 fits
+  | h0 fits => rw [cFreeNext (cSrc7 fits) (cFree7 _) cM8 h]; exact .n fits
+  | n fits =>
+    have := Memory.terminalObservation_none_of_step h
+    rw [cObsN] at this
+    cases this
+
+/-- **Every finite source state has a shape** (`finite_invariant`). -/
+theorem cShape_of_finite {q : MemoryRegisters pLanguage witnessProfile}
+    (h : (Memory.Execution (language := pLanguage)).finite cMem q) : CShape q :=
+  finite_invariant _ _ CShape
+    (fun q hq => by
+      rw [Memory.execution_initial_iff.mp hq, show memEntryState (language := pLanguage) cMem = cQ0 by with_unfolding_all rfl]
+      exact .q0)
+    (fun _ _ hp hs => hp.step (Memory.execution_step_iff.mp hs)) h
+
+/-- **The source is safe at every allocator choice**: every finite state has a shape, and every
+shape steps (`cM1` … `cM8`, at its base) or, at `main`'s return, observes `7`. -/
+theorem cSafe : ProgramSafe (Memory.Execution (language := pLanguage)) cMem := by
+  rintro q ⟨hFin, hNoStep, hNoRes⟩
+  have go : ∀ {c n}, cMem.StepWith (language := pLanguage) c q n → False := fun hM =>
+    hNoStep _ (Memory.execution_step_iff.mpr (Memory.step_iff_stepWith.mpr ⟨_, hM⟩))
+  cases cShape_of_finite hFin with
+  | q0 => exact go cM1
+  | a1 => exact go cM2
+  | f0 => exact go (cM3 cFits16)
+  | g1 fits => exact go (cM4 fits)
+  | g2 fits => exact go cM5
+  | g3 fits => exact go cM6
+  | g4 fits => exact go (cM7 fits)
+  | h0 fits => exact go cM8
+  | n fits => exact hNoRes _ (Memory.execution_result_iff.mpr (cHostedN _))
+
+/-! ### Edge bases
+
+The shapes are indexed by every fitting base, up to the last one below the ceiling. -/
+
+/-- The highest base `m` fits at: its one byte ends one below the 64-bit ceiling. -/
+theorem cFitsTop : CFits (2 ^ 64 - 2) := by decide
+/-- One higher, `m`'s one-past address is the ceiling: no fit. -/
+theorem cFitsTop_not : ¬ CFits (2 ^ 64 - 1) := by decide
+/-- The null address never fits a nonempty block. -/
+theorem cFitsNull_not : ¬ CFits 0 := by decide
+
+/-- **The run at the top base** reaches `main`'s return. -/
+theorem cRunTop : Steps (cMem.Step (language := pLanguage)) cQ0 (cN (2 ^ 64 - 2)) :=
+  have s := fun {c q n} (h : cMem.StepWith (language := pLanguage) c q n) => Memory.step_iff_stepWith.mpr ⟨c, h⟩
+  .cons (s cM1) (.cons (s cM2) (.cons (s (cM3 cFitsTop)) (.cons (s (cM4 cFitsTop)) (.cons (s cM5)
+    (.cons (s cM6) (.cons (s (cM7 cFitsTop)) (.cons (s cM8) (.nil _))))))))
+
+/-! ## The refinement, end to end -/
+
+/-- **The call witness refines**: `ssaRenaming_refines` at the witness's one `SimStatic`, its
+`ProgramRenaming`, and its source safety. -/
+theorem cRefines : BehaviorRefinement (Memory.Execution (language := pLanguage))
+    (SpikeSSA.Execution (language := pLanguage)) (Memory.Execution (language := pLanguage)).result
+    (SpikeSSA.Execution (language := pLanguage)).result cMem cSSA :=
+  ssaRenaming_refines cStatic cP
+
+/-- **The lowered program is safe**, from the refinement at the source's safety. -/
+theorem cTargetSafe : ProgramSafe (SpikeSSA.Execution (language := pLanguage)) cSSA :=
+  (cRefines cSafe).2.2
+
+/-- **The target's observed return is the source's**: every finite target state with a result
+observes `main`'s return of `7`, the result of the source's only final shape `cN b` (at every base). -/
+theorem cTargetReturn {q : MemoryRegisters pLanguage witnessProfile} {o : Concrete.Contracts.Observation}
+    (hF : (SpikeSSA.Execution (language := pLanguage)).finite cSSA q)
+    (hR : (SpikeSSA.Execution (language := pLanguage)).result cSSA q o) :
+    o = .returned 7 ByteArray.empty ∧ ∃ p, (Memory.Execution (language := pLanguage)).finite cMem p ∧
+      (Memory.Execution (language := pLanguage)).result cMem p o := by
+  obtain ⟨p, hp, hr, -⟩ := (cRefines cSafe).1 q o hF hR
+  refine ⟨?_, p, hp, hr⟩
+  have hr' := Memory.execution_result_iff.mp hr
+  have stepped : ∀ {c n}, cMem.StepWith (language := pLanguage) c p n → False := fun hM => by
+    rw [memHostedResult_none_of_step (Memory.step_iff_stepWith.mpr ⟨_, hM⟩)] at hr'; cases hr'
+  cases cShape_of_finite hp with
+  | q0 => exact (stepped cM1).elim
+  | a1 => exact (stepped cM2).elim
+  | f0 => exact (stepped (cM3 cFits16)).elim
+  | g1 fits => exact (stepped (cM4 fits)).elim
+  | g2 fits => exact (stepped cM5).elim
+  | g3 fits => exact (stepped cM6).elim
+  | g4 fits => exact (stepped (cM7 fits)).elim
+  | h0 fits => exact (stepped cM8).elim
+  | n fits => rw [cHostedN] at hr'; exact (Option.some.inj hr').symm
 
 end CallWitness
 end Concrete.Memory.SSARenamingSpike
