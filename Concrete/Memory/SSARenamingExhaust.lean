@@ -139,6 +139,49 @@ theorem freshLayoutsFrom_nil_of_virtual (memory : Memory lang profile) (fn : FnI
     · simp [hl, ih]
     · simp [hl, hr, ih]
 
+/-! ## Choice-free source steps -/
+
+/-- **A choice-free `Memory` state**, the source's counterpart of `SpikeRegView.ChoiceFree`: its
+steps answer nothing, and its step requests no layout. -/
+def ChoiceFree (memory : Memory lang profile) (s : MemoryRegisters language profile) : Prop :=
+  (∀ c n, memory.StepWith c s n → c.answer = none) ∧ ∀ r, memory.StepRequest none s r → r.layouts = []
+
+/-- **The generic inversion, for the source.** A step from a choice-free state runs only at the
+empty choice and does not exhaust: a normal step's placements fit the empty request, and an
+exhausting step's request would fit no placement list, but the empty request fits `[]`. -/
+theorem ChoiceFree.choice {memory : Memory lang profile} (wf : memory.LayoutsWF)
+    {c : StepChoice language} {s n : MemoryRegisters language profile} (hF : memory.ChoiceFree s)
+    (hC : StateCore s) (rh : Concrete.Memory.ResidentHandles memory s) (h : memory.StepWith c s n) :
+    c = ⟨[], none⟩ ∧ n.resourceExhausted = false := by
+  have hA := hF.1 c n h
+  cases hn : n.resourceExhausted
+  · obtain ⟨⟨heap, ls⟩, hr, fit⟩ := StepWith.request wf hC rh h hn
+    rw [hA] at hr
+    have hl : ls = [] := hF.2 _ hr
+    subst hl
+    have hp : c.placements = [] := Request.fits_nil.mp fit
+    obtain ⟨p, a⟩ := c
+    dsimp only at hA hp
+    subst hA hp
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨-, ⟨heap, ls⟩, hr, hu⟩ := StepWith.exhausted_request h hn
+    rw [hA] at hr
+    have hl : ls = [] := hF.2 _ hr
+    subst hl
+    exact (hu [] (Request.fits_nil.mpr rfl)).elim
+
+/-- **A choice-free source step is deterministic**: both steps run at the empty choice
+(`ChoiceFree.choice`), and `Memory` is deterministic per choice. -/
+theorem ChoiceFree.det {memory : Memory lang profile} (wf : memory.LayoutsWF)
+    {s n₁ n₂ : MemoryRegisters language profile} (hF : memory.ChoiceFree s)
+    (hC : StateCore s) (rh : Concrete.Memory.ResidentHandles memory s) (hM : memory.MatSized s)
+    (h₁ : memory.Step s n₁) (h₂ : memory.Step s n₂) : n₁ = n₂ := by
+  obtain ⟨c₁, h₁⟩ := step_iff_stepWith.mp h₁
+  obtain ⟨c₂, h₂⟩ := step_iff_stepWith.mp h₂
+  obtain ⟨rfl, -⟩ := hF.choice wf hC rh h₁
+  obtain ⟨rfl, -⟩ := hF.choice wf hC rh h₂
+  exact StepWith.det wf hM h₁ h₂
+
 end Concrete.Interfaces.Memory
 
 namespace Concrete.Memory.SSARenamingSpike

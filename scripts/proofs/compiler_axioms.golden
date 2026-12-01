@@ -2399,6 +2399,8 @@ Concrete.Interfaces.Memory.CallAt.types	Quot.sound propext
 Concrete.Interfaces.Memory.CallWith.det	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.CallWith.excl	Quot.sound propext
 Concrete.Interfaces.Memory.CallWith.swap	Quot.sound propext
+Concrete.Interfaces.Memory.ChoiceFree.choice	Classical.choice Quot.sound propext
+Concrete.Interfaces.Memory.ChoiceFree.det	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.ControlRequest.det	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.ControlStep.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.ControlStep.eq_2	Quot.sound propext
