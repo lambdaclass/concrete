@@ -18,7 +18,9 @@ universally across every slice and compilation profile.
    that `lowerMemory` never refuses a `MIR.HandoffWF` input (matching the frozen
    `refusal := fun _ _ => False` contract on `(registry passes).lowerMemory`).
 3. `MIRCovering` proves an exact 1-to-1 bisimulation between `mir` and `specializeMIR mir`,
-   composing constructively (zero `Classical.choice`, zero `sorry`) with U03's
+   composing (zero `sorry`; the transport itself is constructive, and the lowering's
+   divergence clause uses `Classical.choice` through the generic
+   `CheckpointSimulation.toBehaviorRefinement`, rd41 ruling Q2) with U03's
    `slice_lowerGraph_lowersMemory` / `slice_lowerGraph_correspondence`, F7's
    `lowerGraph_formation` (`RetainsTypedRoots`, `Memory.HandoffWF`), and `ISS-0125`'s
    `ResidentHandles` / U02 `TransferProgress` bridges in `Concrete/Memory/Refinement.lean`.
@@ -4292,8 +4294,8 @@ private theorem MIRCovering.compose_formation {language : CoreLanguage}
   exact ⟨hGH.viewWF, h.retainsTypedRoots_of_dst hGH.retainedRoots,
     hGH.mutability.trans h.mutableLocals⟩
 
-/-- Constructively transport `LowersMemory` across a `MIRCovering` from `dst` back to `src`
-without using `Classical.choice`, combining U03's `slice_lowerGraph_lowersMemory` and
+/-- Transport `LowersMemory` across a `MIRCovering` from `dst` back to `src` (the transport adds no
+`Classical.choice` of its own), combining U03's `slice_lowerGraph_lowersMemory` and
 `slice_lowerGraph_correspondence` with the exact block-projection bisimulation. -/
 private theorem MIRCovering.compose_lowersMemory {slice : Slice} {profile : Profile}
     {proj : FnId → BlockId → BlockId}

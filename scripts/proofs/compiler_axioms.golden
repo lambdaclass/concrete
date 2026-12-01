@@ -6437,7 +6437,7 @@ Concrete.Memory.Validate.lowerMemory_eq_lowerGraph_of_ok	Quot.sound propext
 Concrete.Memory.Validate.lowerMemory_error_impossible_of_wf	Quot.sound propext
 Concrete.Memory.Validate.lowerMemory_handoff	Quot.sound propext
 Concrete.Memory.Validate.lowerMemory_instructionsFormed	Quot.sound propext
-Concrete.Memory.Validate.lowerMemory_lowersMemory	Quot.sound propext
+Concrete.Memory.Validate.lowerMemory_lowersMemory	Classical.choice Quot.sound propext
 Concrete.Memory.Validate.lowerMemory_ok_of_wf	Quot.sound propext
 Concrete.Memory.Validate.lowerMemory_promotionPlacesWF	Quot.sound propext
 Concrete.Memory.Validate.lowerMemory_reachable_represents_resident	Classical.choice Quot.sound propext
@@ -6562,7 +6562,7 @@ Concrete.Memory.lowerGraph_formation	Quot.sound propext
 Concrete.Memory.lowerGraph_formation._simp_1_1	Quot.sound propext
 Concrete.Memory.lowerGraph_handoff	Quot.sound propext
 Concrete.Memory.lowerGraph_instructionsFormed	Quot.sound propext
-Concrete.Memory.lowerGraph_lowersMemory	Quot.sound propext
+Concrete.Memory.lowerGraph_lowersMemory	Classical.choice Quot.sound propext
 Concrete.Memory.lowerGraph_ok_of_unambiguous	Quot.sound propext
 Concrete.Memory.lowerGraph_promotionPlacesWF	Quot.sound propext
 Concrete.Memory.lowerGraph_refines	Classical.choice Quot.sound propext
@@ -6611,7 +6611,7 @@ Concrete.Memory.run.eq_1	propext
 Concrete.Memory.runFrom.eq_1	propext
 Concrete.Memory.sliceLanguage_stepLanguage	Quot.sound propext
 Concrete.Memory.slice_lowerGraph_correspondence	Quot.sound propext
-Concrete.Memory.slice_lowerGraph_lowersMemory	Quot.sound propext
+Concrete.Memory.slice_lowerGraph_lowersMemory	Classical.choice Quot.sound propext
 Concrete.Memory.storageClass.eq_1	Quot.sound propext
 Concrete.Memory.storageClass_virtual_iff	Quot.sound propext
 Concrete.Memory.stutterRank.eq_1	Quot.sound propext
@@ -11268,9 +11268,6 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.TargetStateWF.noEffect
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.TargetStateWF.noNextAddr	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.TargetStateWF.noOwn	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.TargetStateWF.provsNodup	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.advanceMatchingPoint.eq_def	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.advanceMatchingPoint.match_1.eq_1	
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.advanceMatchingPoint.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_erase_nodup	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_erase_of_not_mem	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_lookup_eq_of_mem_nodup	Quot.sound propext
@@ -11297,49 +11294,10 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.bodyPlacement_at_pc._p
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.bodyPlacement_at_pc._proof_1_7	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.bodyPlacement_dynamicFold_eq	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.callerDest_reclass	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_3	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_4	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_5	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_6	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_7	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_5.eq_8	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_7.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_7.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_9.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_9.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_9.eq_3	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_9.eq_4	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep.match_9.eq_5	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep_of_step	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSourceStep_of_step._simp_1_7	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcBegin.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.eq_def	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.match_1.eq_1	
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.match_1.eq_2	
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.match_3.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals.match_3.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcEndLocals_of_endLocals	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcTransfer.eq_1	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcTransfer_of_transfer	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.eq_1	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.eq_2	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.eq_3	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.eq_def	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.match_1.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.match_1.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams.match_1.eq_3	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.computeSrcWriteParams_of_writeParams	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_advance	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_advance._proof_1_46	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_advance._simp_1_4	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_advance._simp_1_50	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_advance_begin	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_advance_begin._simp_1_2	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_divergence	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_finish	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_initial	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.correspondence_progress	Quot.sound propext
@@ -11390,7 +11348,6 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.endLocals_target_of_ca
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.endLocals_target_to_source	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.ends_canEnd_ne	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.ends_fields	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.ends_fields.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.ends_preserves_caller_bytes	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.ends_source_to_target	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.ends_target_to_source	Quot.sound propext
@@ -11742,7 +11699,7 @@ _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.call_fo
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.call_forward._simp_1_2	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.classifyLocals_eq	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.compose_formation	Quot.sound propext
-_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.compose_lowersMemory	Quot.sound propext
+_private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.compose_lowersMemory	Classical.choice Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.entryState_project	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.entryState_project._simp_1_2	Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Memory.Validate.MIRCovering.escapes_iff	Quot.sound propext
