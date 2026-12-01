@@ -2760,6 +2760,7 @@ Concrete.Interfaces.Memory.atOffset.eq_1
 Concrete.Interfaces.Memory.authorizeWrite.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.begins_fresh	Quot.sound propext
 Concrete.Interfaces.Memory.begins_iff_beginsAt	Quot.sound propext
+Concrete.Interfaces.Memory.begins_virtual	Quot.sound propext
 Concrete.Interfaces.Memory.bind_cannot_exhaust	Quot.sound propext
 Concrete.Interfaces.Memory.bir_step_of_memory	Quot.sound propext
 Concrete.Interfaces.Memory.blockAt.eq_1	Quot.sound propext
@@ -2857,6 +2858,7 @@ Concrete.Interfaces.Memory.outcome_excl	Quot.sound propext
 Concrete.Interfaces.Memory.outcome_iff	Quot.sound propext
 Concrete.Interfaces.Memory.ownerView.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.paramOutcome_iff	Quot.sound propext
+Concrete.Interfaces.Memory.paramStart_virtual	Quot.sound propext
 Concrete.Interfaces.Memory.paramsValid_iff_some_ceiling	Quot.sound propext
 Concrete.Interfaces.Memory.prepareAddresses_nil	propext
 Concrete.Interfaces.Memory.rangeAt.eq_1	Quot.sound propext
@@ -2917,6 +2919,7 @@ Concrete.Interfaces.Memory.writes_fresh_whole._proof_1_1	Quot.sound propext
 Concrete.Interfaces.Memory.writes_fresh_whole._proof_1_2	Quot.sound propext
 Concrete.Interfaces.Memory.writes_fresh_whole._proof_1_5	Quot.sound propext
 Concrete.Interfaces.Memory.writes_fresh_whole._simp_1_4	propext
+Concrete.Interfaces.Memory.writes_virtual	Quot.sound propext
 Concrete.Interfaces.Memory.zeroRoot.eq_1	Quot.sound propext
 Concrete.Interfaces.MemoryBlock.bindingRoutes.eq_1	
 Concrete.Interfaces.MemoryBlock.promotionPlaces.eq_1	
@@ -5218,7 +5221,6 @@ Concrete.Memory.SSARenamingSpike.LoopCarried.car_b0	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.car_back_clause	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.car_back_clause._simp_1_3	propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.car_back_clause._simp_1_4	propext
-Concrete.Memory.SSARenamingSpike.LoopCarried.car_back_clause._simp_1_5	propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.car_back_steps	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.car_branch1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoopCarried.car_branch_steps	Classical.choice Quot.sound propext

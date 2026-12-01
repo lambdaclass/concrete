@@ -708,6 +708,24 @@ theorem begins_fresh {memory : Memory lang profile} {q : MemoryRegisters languag
       c :=
   ⟨fresh, .inr ⟨cls, l, lay, .inr ⟨positive, space, base, _, _, alloc_of_fits fits, rfl⟩⟩⟩
 
+/-- **A virtual root begins** by becoming live: a fresh root of the virtual class has no storage
+to place. -/
+theorem begins_virtual {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {place : PlaceId} {c : Nat}
+    (fresh : place ∉ q.live) (cls : memory.classAt q.frame place = some .virtual) :
+    memory.Begins q place { q with live := place :: q.live } c :=
+  ⟨fresh, .inl ⟨cls, rfl⟩⟩
+
+/-- **A parameter write starts a virtual root that is not live** (the start premise of
+`WriteParams.cons`): the root is not live, so the start is its `Begins` (`begins_virtual`). -/
+theorem paramStart_virtual {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {place : PlaceId} {c : Nat}
+    (notLive : q.live.contains place = false) (cls : memory.classAt q.frame place = some .virtual) :
+    (if q.live.contains place then { q with live := place :: q.live } = q
+      else memory.Begins q place { q with live := place :: q.live } c) := by
+  rw [notLive]
+  exact begins_virtual (by simpa using notLive) cls
+
 /-- **A materialized root whose block is live ends**, releasing its block (`free_of_live`). -/
 theorem ends_materialized {memory : Memory lang profile} {q : MemoryRegisters language profile}
     {place : PlaceId} {range : Hybrid.Range} {block : BlockId} {x : Mem.Block}
@@ -765,6 +783,24 @@ theorem readValue_copy_of_load {memory : Memory lang profile} {st : MemoryRegist
     memory.readValue st (.copy place) = some (value, st) :=
   (copyRead_iff memory st place value st).mpr
     ⟨copy, shared, loadValue_of_load init valid live mat nonzero found load back, rfl⟩
+
+/-- **A virtual place is written** when the write's logical checks pass and the written state
+loads the value back: a virtual place has no backing storage, so `Writes`' layout and byte-run
+clauses are vacuous. `copyOk` is the write's reinitialization check as one Boolean (the place is
+not yet initialized, or its type is Copy). -/
+theorem writes_virtual {memory : Memory lang profile} {s next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value : language.operands.Val} {c : Nat}
+    (valid : memory.validPlace s place = true)
+    (copyOk : (!initializedAt s place.logical.root place.logical.path ||
+      language.operands.isCopy ty) = true)
+    (virt : place.storage = .virtual)
+    (write : memory.writeValue s place value c = some next)
+    (load : memory.loadValue next place c = some value) :
+    memory.Writes s place value next c := by
+  refine ⟨⟨valid, fun init => ?_⟩, fun mat => ?_, write, load, fun mat => ?_⟩
+  · simpa [init] using copyOk
+  · rw [virt] at mat; cases mat
+  · rw [virt] at mat; cases mat
 
 /-- **A whole materialized root in a fresh block is written** at any fitting base: the value is one
 byte run `bs` that fills the root, stored at the block's start (`alloc_store_load`); the result is
