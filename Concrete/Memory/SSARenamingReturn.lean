@@ -193,6 +193,44 @@ def endedWith (q : MemoryRegisters language profile) (place : PlaceId) (bytes : 
     MemoryRegisters language profile :=
   {endedState q place with bytes}
 
+/-! The fields of `endedWith`, each by `rfl`: a goal about an ended state rewrites to its fields
+without evaluating the state. -/
+
+theorem endedWith_toMemoryFrame (q : MemoryRegisters language profile) (place : PlaceId)
+    (bytes : Mem.Memory) :
+    (endedWith q place bytes).toMemoryFrame =
+      {q.toMemoryFrame with
+        live := q.live.erase place
+        initialized := q.initialized.erase place
+        zeroValues := AList.erase q.zeroValues place
+        virtualValues := AList.erase q.virtualValues place
+        materialized := AList.erase q.materialized place
+        addressIds := AList.erase q.addressIds place
+        movedFields := q.movedFields.filter (fun (owner, _) => owner != place)} := rfl
+
+theorem endedWith_bytes (q : MemoryRegisters language profile) (place : PlaceId) (bytes : Mem.Memory) :
+    (endedWith q place bytes).bytes = bytes := rfl
+
+theorem endedWith_ownership (q : MemoryRegisters language profile) (place : PlaceId)
+    (bytes : Mem.Memory) :
+    (endedWith q place bytes).ownership = match AList.lookup q.addressIds place with
+      | none => q.ownership
+      | some id => Own.erasePlaces q.ownership [id] := rfl
+
+theorem endedWith_callers (q : MemoryRegisters language profile) (place : PlaceId) (bytes : Mem.Memory) :
+    (endedWith q place bytes).callers = q.callers := rfl
+
+theorem endedWith_effects (q : MemoryRegisters language profile) (place : PlaceId) (bytes : Mem.Memory) :
+    (endedWith q place bytes).effects = q.effects := rfl
+
+theorem endedWith_nextAddressId (q : MemoryRegisters language profile) (place : PlaceId)
+    (bytes : Mem.Memory) :
+    (endedWith q place bytes).nextAddressId = q.nextAddressId := rfl
+
+theorem endedWith_resourceExhausted (q : MemoryRegisters language profile) (place : PlaceId)
+    (bytes : Mem.Memory) :
+    (endedWith q place bytes).resourceExhausted = q.resourceExhausted := rfl
+
 /-- The bytes after `Ends`: unchanged for a virtual or zero-sized root, the backing block released
 for a byte-backed one. -/
 def EndsBytes (memory : Memory lang profile) (q : MemoryRegisters language profile) (place : PlaceId)

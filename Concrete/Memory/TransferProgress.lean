@@ -405,6 +405,44 @@ def ReturnAt.resume (caller : MemoryContinuation language.operands.Ty language.o
     ownership := ended.ownership
     nextAddressId := ended.nextAddressId }
 
+/-! The fields of `ReturnAt.resume`, each by `rfl`: the caller's frame, and the ended state's store. -/
+
+theorem ReturnAt.resume_toMemoryFrame (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).toMemoryFrame = caller.caller := rfl
+
+theorem ReturnAt.resume_bytes (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).bytes = ended.bytes := rfl
+
+theorem ReturnAt.resume_callers (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).callers = rest := rfl
+
+theorem ReturnAt.resume_effects (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).effects = ended.effects := rfl
+
+theorem ReturnAt.resume_ownership (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).ownership = ended.ownership := rfl
+
+theorem ReturnAt.resume_nextAddressId (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).nextAddressId = ended.nextAddressId := rfl
+
+theorem ReturnAt.resume_resourceExhausted
+    (caller : MemoryContinuation language.operands.Ty language.operands.Val)
+    (rest : List (MemoryContinuation language.operands.Ty language.operands.Val))
+    (ended : MemoryRegisters language profile) :
+    (ReturnAt.resume caller rest ended).resourceExhausted = false := rfl
+
 theorem ReturnAt.forward {memory : Memory lang profile} {q read ended operand caller rest vs}
     (ret : memory.ReturnAt (language := language) q read ended operand caller rest vs)
     (startDefinitions : Bool := false) :

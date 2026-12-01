@@ -1,6 +1,8 @@
 import Concrete.Memory.SSARenamingRetWitness
 import Concrete.Memory.SSARenamingLiftAll
 import Concrete.Memory.SSARenamingEdgeClause
+import Concrete.Interfaces.Operation
+import Lean.Elab.Tactic.Basic
 
 /-!
 # A two-function program renaming (IR1 spike, unsealed; C6)
@@ -509,6 +511,192 @@ def cStartM (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) : MemoryReg
     bytes := ⟨[(⟨0⟩, Mem.candidate ⟨0⟩ b 1 1)], 1⟩
     materialized := [(⟨0⟩, ⟨⟨⟨0⟩, b, some ⟨0⟩⟩, 1, 1⟩)] }
 
+open ProgWitness (p7) in
+/-- The state after `seven()` from `s` (no address, the store unchanged). -/
+def cAfterOp (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
+  Memory.applyOperation (Memory.prepareAddresses s []) false (Memory.operationStore (Memory.prepareAddresses s []) false)
+
+/-- `7`'s byte run. -/
+def cBytes : List Mem.MByte := [.init 7 none]
+
+/-- The write's owner state (it does not read the bytes). -/
+def cOwners (s : MemoryRegisters pLanguage witnessProfile) : Own.State :=
+  (cMem.authorizeWrite (language := pLanguage) (cAfterOp s) mP).getD {}
+
+/-- After `m := seven()` from `s`: `m` written, its byte stored (`Memory.writes_fresh_whole`). -/
+def cStored (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
+  { Memory.markWritten (cAfterOp s) mP (cOwners s) with
+    bytes := (cAfterOp s).bytes.modify ⟨0⟩ fun x => { x with bytes := cBytes ++ x.bytes.drop cBytes.length } }
+
+open ProgWitness (p7) in
+/-- The virtual write of `7` into root `x` from `q` (`mem_write_virtual_only`'s state). -/
+def cVWrite (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) : MemoryRegisters pLanguage witnessProfile :=
+  { q with
+    initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
+    virtualValues := (x, p7) :: AList.erase q.virtualValues x }
+
+/-! ### No evaluation under the base `b`
+
+Every source state from `begin m` on carries `b` only in its `bytes` and `materialized` fields. A
+check that reads other fields is proved by rewriting the state to those fields with the `rfl` field
+lemmas of its step functions below (`cfield`); only a goal that no longer mentions `b` is then
+evaluated. A check that reads `bytes` or `materialized` goes through a lemma about the store
+(`Memory.writes_fresh_whole`, `Memory.readValue_copy_of_load`). -/
+
+section AdvanceFields
+
+/-! Generic field lemmas for `MemoryRegisters.advance` and the owner commit of `Memory.markWritten`
+(reseal decision L14): they are about sealed `Contracts` definitions, so they stay here until the
+reseal and then move next to their definitions. -/
+
+variable {language : CoreLanguage} {profile : Profile}
+
+theorem advance_toMemoryFrame (s : MemoryRegisters language profile) :
+    s.advance.toMemoryFrame = {s.toMemoryFrame with instruction := s.instruction + 1} := rfl
+theorem advance_bytes (s : MemoryRegisters language profile) : s.advance.bytes = s.bytes := rfl
+theorem advance_callers (s : MemoryRegisters language profile) : s.advance.callers = s.callers := rfl
+theorem advance_effects (s : MemoryRegisters language profile) : s.advance.effects = s.effects := rfl
+theorem advance_ownership (s : MemoryRegisters language profile) : s.advance.ownership = s.ownership := rfl
+theorem advance_nextAddressId (s : MemoryRegisters language profile) :
+    s.advance.nextAddressId = s.nextAddressId := rfl
+theorem advance_resourceExhausted (s : MemoryRegisters language profile) :
+    s.advance.resourceExhausted = s.resourceExhausted := rfl
+
+/-- **A write to an unaddressed state keeps its owners**: the owner commit of `Memory.markWritten`
+looks the root up among the address ids, and there are none. -/
+theorem markWritten_ownership_of_unaddressed {state : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {owners : Own.State}
+    (h : state.addressIds = []) : (Memory.markWritten state place owners).ownership = state.ownership := by
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
+  cases h
+  show (if place.logical.path.isEmpty then _ else _) = _
+  split
+  · exact rfl
+  · rfl
+
+/-- **Nothing moved, nothing to discard**: `Memory.discardRemainder` collects the moved fields under
+the place first, and there are none. -/
+theorem discardRemainder_of_unmoved {lang : LoweringLanguage language.operands.Ty}
+    {memory : Memory lang profile} {state : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {allowCopy : Bool} {ceiling : Nat}
+    (h : state.movedFields = []) : memory.discardRemainder state place allowCopy ceiling = false := by
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
+  cases h
+  rfl
+
+end AdvanceFields
+
+/-! The fields of the witness's own step functions, each by `rfl`. -/
+
+theorem cStartM_toMemoryFrame (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).toMemoryFrame =
+      {s.toMemoryFrame with live := [⟨0⟩], materialized := [(⟨0⟩, ⟨⟨⟨0⟩, b, some ⟨0⟩⟩, 1, 1⟩)]} := rfl
+theorem cStartM_bytes (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).bytes = ⟨[(⟨0⟩, Mem.candidate ⟨0⟩ b 1 1)], 1⟩ := rfl
+theorem cStartM_callers (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).callers = s.callers := rfl
+theorem cStartM_effects (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).effects = s.effects := rfl
+theorem cStartM_ownership (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).ownership = s.ownership := rfl
+theorem cStartM_nextAddressId (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).nextAddressId = s.nextAddressId := rfl
+theorem cStartM_resourceExhausted (b : Nat) (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStartM b s).resourceExhausted = s.resourceExhausted := rfl
+
+/-- **`seven()` changes nothing when no frame holds an address id** (`Memory.applyOperation_id`). -/
+theorem cAfterOp_eq {s : MemoryRegisters pLanguage witnessProfile} (h : s.addressIds = [])
+    (hc : ∀ c ∈ s.callers, c.caller.addressIds = []) : cAfterOp s = s :=
+  Memory.applyOperation_id (Memory.operationStore_addressed_nil h hc)
+
+theorem cStored_toMemoryFrame (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStored s).toMemoryFrame =
+      {(cAfterOp s).toMemoryFrame with
+        initialized := if (cAfterOp s).initialized.contains ⟨0⟩ then (cAfterOp s).initialized
+          else ⟨0⟩ :: (cAfterOp s).initialized
+        movedFields := (cAfterOp s).movedFields.filter (fun (owner, moved) =>
+          owner != ⟨0⟩ || !([] : List FieldId).isPrefixOf moved)} := rfl
+theorem cStored_callers (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStored s).callers = (cAfterOp s).callers := rfl
+theorem cStored_effects (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStored s).effects = (cAfterOp s).effects := rfl
+theorem cStored_nextAddressId (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStored s).nextAddressId = (cAfterOp s).nextAddressId := rfl
+theorem cStored_resourceExhausted (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStored s).resourceExhausted = (cAfterOp s).resourceExhausted := rfl
+/-- The owners after the write: those of `seven()`'s state when it holds no address id. -/
+theorem cStored_ownership {s : MemoryRegisters pLanguage witnessProfile} (h : (cAfterOp s).addressIds = []) :
+    (cStored s).ownership = (cAfterOp s).ownership := by
+  show (Memory.markWritten (language := pLanguage) (cAfterOp s) mP (cOwners s)).ownership = _
+  exact markWritten_ownership_of_unaddressed h
+
+theorem cVWrite_toMemoryFrame (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).toMemoryFrame =
+      {q.toMemoryFrame with
+        initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
+        virtualValues := (x, ProgWitness.p7) :: AList.erase q.virtualValues x} := rfl
+theorem cVWrite_bytes (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).bytes = q.bytes := rfl
+theorem cVWrite_callers (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).callers = q.callers := rfl
+theorem cVWrite_effects (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).effects = q.effects := rfl
+theorem cVWrite_ownership (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).ownership = q.ownership := rfl
+theorem cVWrite_nextAddressId (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).nextAddressId = q.nextAddressId := rfl
+theorem cVWrite_resourceExhausted (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
+    (cVWrite q x).resourceExhausted = q.resourceExhausted := rfl
+
+/-- `discardRemainder_of_unmoved` at the witness's lowering and `m` (the lowering's types are the
+language's only up to unfolding, so the generic lemma does not rewrite there). -/
+theorem cDiscard_unmoved {memory : Memory witnessLowering witnessProfile}
+    {s : MemoryRegisters pLanguage witnessProfile} {allowCopy : Bool} {ceiling : Nat}
+    (h : s.movedFields = []) : memory.discardRemainder (language := pLanguage) s mP allowCopy ceiling = false :=
+  discardRemainder_of_unmoved h
+
+/-- Fails unless the main goal mentions no local (in particular not the base `b`). -/
+elab "closed_goal" : tactic => Lean.Elab.Tactic.withMainContext do
+  let t ← Lean.instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
+  if t.hasFVar || t.hasMVar then
+    throwError "closed_goal: the goal still mentions a local:\n{t}"
+
+/-- **Rewrite a source state to its fields**: the step functions' field lemmas (and the extra
+rewrites given), with the propositional and list facts that drop a branch the rewritten fields
+decide. -/
+syntax "cfields" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
+/-- **A check on the base-free fields of a source state**: `cfields`, then require that the goal no
+longer mentions a local, then evaluate the closed goal. -/
+syntax "cfield" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
+macro_rules
+  | `(tactic| cfields) => `(tactic| cfields [])
+  | `(tactic| cfields [$extra,*]) => `(tactic|
+      simp only [advance_toMemoryFrame, advance_bytes, advance_callers, advance_effects,
+          advance_ownership, advance_nextAddressId, advance_resourceExhausted,
+          calleeStart_toMemoryFrame, calleeStart_bytes, calleeStart_callers, calleeStart_effects,
+          calleeStart_ownership, calleeStart_nextAddressId, calleeStart_resourceExhausted,
+          cStartM_toMemoryFrame, cStartM_bytes, cStartM_callers, cStartM_effects, cStartM_ownership,
+          cStartM_nextAddressId, cStartM_resourceExhausted,
+          cStored_toMemoryFrame, cStored_callers, cStored_effects, cStored_nextAddressId,
+          cStored_resourceExhausted,
+          cVWrite_toMemoryFrame, cVWrite_bytes, cVWrite_callers, cVWrite_effects, cVWrite_ownership,
+          cVWrite_nextAddressId, cVWrite_resourceExhausted,
+          endedWith_toMemoryFrame, endedWith_bytes, endedWith_ownership, endedWith_callers,
+          endedWith_effects, endedWith_nextAddressId, endedWith_resourceExhausted,
+          Memory.ReturnAt.resume_toMemoryFrame, Memory.ReturnAt.resume_bytes,
+          Memory.ReturnAt.resume_callers, Memory.ReturnAt.resume_effects,
+          Memory.ReturnAt.resume_ownership, Memory.ReturnAt.resume_nextAddressId,
+          Memory.ReturnAt.resume_resourceExhausted,
+          List.filterMap_nil, List.isEmpty_nil, List.any_nil, List.contains_nil, List.filter_nil,
+          Bool.not_true, Bool.not_false, Bool.false_and, Bool.true_and, Bool.false_or, Bool.true_or,
+          Bool.false_eq_true, decide_eq_true_eq, eq_self_iff_true, ↓reduceIte, $extra,*])
+  | `(tactic| cfield) => `(tactic| cfield [])
+  | `(tactic| cfield [$extra,*]) => `(tactic|
+      (cfields [$extra,*] <;> closed_goal <;> first
+        | with_unfolding_all decide
+        | with_unfolding_all rfl
+        | (letI := pLanguage.typeDecidableEq; with_unfolding_all decide)))
+
 def cCh0 (b : Nat) : StepChoice pLanguage := ⟨[(⟨0⟩, b)], none⟩
 
 /-- **The allocator may place `m` at `b`**: the one-byte candidate fits the empty heap. -/
@@ -520,10 +708,21 @@ theorem cFits16 : CFits 16 := by decide
 abbrev cG1 (b : Nat) : MemoryRegisters pLanguage witnessProfile := (cStartM b cF0).advance
 abbrev cG1' : MemoryRegisters pLanguage witnessProfile := (cStartM 16 cF0').advance
 
+/-- `seven()` from `cG1 b` addresses nothing. -/
+theorem cAfterOp_G1 (b : Nat) : cAfterOp (cG1 b) = cG1 b := cAfterOp_eq (by cfield) (by cfield)
+theorem cAfterOp_G1' : cAfterOp cG1' = cG1' := cAfterOp_eq (by cfield) (by cfield)
+/-- Nothing is moved at `cG1 b`, so a write there discards nothing. -/
+theorem cDiscard_G1 (b : Nat) {allowCopy : Bool} {ceiling : Nat} :
+    cMem.discardRemainder (language := pLanguage) (cG1 b) mP allowCopy ceiling = false :=
+  cDiscard_unmoved (by cfields)
+theorem cDiscard_G1' {allowCopy : Bool} {ceiling : Nat} :
+    cRV.metaView.discardRemainder (language := pLanguage) cG1' mP allowCopy ceiling = false :=
+  cDiscard_unmoved (by cfields)
+
 theorem cM3 {b : Nat} (fits : CFits b) : cMem.StepWith (language := pLanguage) (cCh0 b) cF0 (cG1 b) := by
   unfold Memory.StepWith
   simp only [show cF0.resourceExhausted = false from rfl,
-    show (cG1 b).resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
+    show (cG1 b).resourceExhausted = false by cfield, Bool.false_eq_true, ↓reduceIte]
   refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
   rw [show cF0.instruction = 0 by with_unfolding_all rfl]
   refine ⟨rfl, ?_⟩
@@ -554,18 +753,10 @@ theorem cRel3 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho []
     (by with_unfolding_all rfl) (.refl _) (cM3 cFits16)
 
 open ProgWitness (p7) in
-/-- The state after `seven()` from `s` (no address, the store unchanged). -/
-def cAfterOp (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
-  Memory.applyOperation (Memory.prepareAddresses s []) false (Memory.operationStore (Memory.prepareAddresses s []) false)
-
-open ProgWitness (p7) in
 /-- `seven`'s answer at `cG1 b`: the value `7`, no effects, the store unchanged. At `b = 16` it is
 the answer the target fixes at `cG1'`. -/
 def cCh1 (b : Nat) : StepChoice pLanguage :=
   ⟨[], some (p7, [], Memory.operationStore (Memory.prepareAddresses (cG1 b) []) false)⟩
-
-/-- `7`'s byte run. -/
-def cBytes : List Mem.MByte := [.init 7 none]
 
 open ProgWitness (p7) in
 /-- **The codec reads `7`'s byte back as `7`** at `m`, on either side and at every ceiling. -/
@@ -573,46 +764,39 @@ theorem cBack (memory : Memory witnessLowering witnessProfile) (c : Nat) :
     memory.ReadsBack (language := pLanguage) mP cBytes p7 c := fun st h => by
   unfold Memory.loadMaterialized; rw [h]; rfl
 
-/-- The write's owner state (it does not read the bytes). -/
-def cOwners (s : MemoryRegisters pLanguage witnessProfile) : Own.State :=
-  (cMem.authorizeWrite (language := pLanguage) (cAfterOp s) mP).getD {}
-
-/-- After `m := seven()` from `s`: `m` written, its byte stored (`Memory.writes_fresh_whole`). -/
-def cStored (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
-  { Memory.markWritten (cAfterOp s) mP (cOwners s) with
-    bytes := (cAfterOp s).bytes.modify ⟨0⟩ fun x => { x with bytes := cBytes ++ x.bytes.drop cBytes.length } }
-
 abbrev cG2 (b : Nat) : MemoryRegisters pLanguage witnessProfile :=
   { (cStored (cG1 b)).advance with effects := (cStored (cG1 b)).effects ++ [] }
 abbrev cG2' : MemoryRegisters pLanguage witnessProfile := { (cStored cG1').advance with effects := (cStored cG1').effects ++ [] }
 
 /-- `m := seven()` from `st`, where `m`'s block was allocated at a base that `fits`
 (`Memory.writes_fresh_whole`): the store, the write, and the stored byte read back. -/
-macro "cwrites" mem:term:max st:term:max fits:term:max : term => `(
-  Memory.writes_fresh_whole (memory := $mem) (s := cAfterOp $st) (place := mP) (value := ProgWitness.p7)
-    (owners := cOwners $st) (l := ⟨1, 1, .nil⟩) (heap := ⟨[], 0⟩) (bs := cBytes) (by with_unfolding_all rfl)
-    (fun _ => rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl
-    (by with_unfolding_all rfl) Nat.one_pos (by with_unfolding_all rfl) (Memory.alloc_of_fits $fits) rfl rfl
+macro "cwrites" mem:term:max st:term:max fits:term:max hop:term:max disc:term:max : term => `(
+  Memory.writes_fresh_whole (language := pLanguage) (lang := witnessLowering) (memory := $mem)
+    (s := cAfterOp $st) (place := mP) (value := ProgWitness.p7) (c := witnessProfile.memoryTarget.addressCeiling)
+    (owners := cOwners $st) (l := ⟨1, 1, .nil⟩) (heap := ⟨[], 0⟩) (bs := cBytes)
+    (by cfield [$hop:term, Memory.validPlace]) (fun _ => rfl) (by cfield [$hop:term])
+    (by cfield [$hop:term, Memory.mayInitialize, $disc:term]) (by cfield [$hop:term, cOwners, Memory.authorizeWrite, Memory.writeOwnerView,
+      $disc:term, Memory.ownerView]) rfl rfl
+    (by cfield [$hop:term]) Nat.one_pos (by cfields [$hop:term, AList.lookup]) (Memory.alloc_of_fits $fits) rfl rfl
     (by simp [cBytes]) (cBack _ _))
 
 open ProgWitness (p7) in
 theorem cWrites4 {b : Nat} (fits : CFits b) :
     cMem.Writes (language := pLanguage) (cAfterOp (cG1 b)) mP p7 (cStored (cG1 b)) :=
-  (cwrites cMem (cG1 b) fits).2.1
+  (cwrites cMem (cG1 b) fits (cAfterOp_G1 b) (cDiscard_G1 b)).2.1
 
 open ProgWitness (p7) in
 theorem cWrites4' : cRV.metaView.Writes (language := pLanguage) (cAfterOp cG1') mP p7 (cStored cG1') :=
-  (cwrites cRV.metaView cG1' cFits16).2.1
+  (cwrites cRV.metaView cG1' cFits16 cAfterOp_G1' cDiscard_G1').2.1
 
 open ProgWitness (p7) in
 theorem cM4 {b : Nat} (fits : CFits b) : cMem.StepWith (language := pLanguage) (cCh1 b) (cG1 b) (cG2 b) := by
   unfold Memory.StepWith
-  simp only [show (cG1 b).resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
-  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
-  rw [show (cG1 b).instruction = 1 by with_unfolding_all rfl]
+  simp only [show (cG1 b).resourceExhausted = false by cfield, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB0, by cfield [Memory.blockAt], ?_⟩
+  rw [show (cG1 b).instruction = 1 by cfield]
   exact ⟨[], cG1 b, [], p7, [], _, cStored (cG1 b), rfl, rfl, rfl, rfl,
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by with_unfolding_all rfl⟩, by with_unfolding_all rfl,
-    ⟨rfl, cWrites4 fits⟩, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ⟨rfl, cWrites4 fits⟩, rfl⟩
 
 open ProgWitness (p7) in
 theorem cT4 : cRV.StepWith (language := pLanguage) (cCh1 16) cG1' cG2' := by
@@ -663,13 +847,6 @@ open ProgWitness (p7) in
 /-- `seven`'s answer at `y := seven()` from `cG3 b`; at `b = 16` the target fixes it at `cG2'`. -/
 def cCh2 (b : Nat) : StepChoice pLanguage :=
   ⟨[], some (p7, [], Memory.operationStore (Memory.prepareAddresses (cG3 b) []) false)⟩
-
-open ProgWitness (p7) in
-/-- The virtual write of `7` into root `x` from `q` (`mem_write_virtual_only`'s state). -/
-def cVWrite (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) : MemoryRegisters pLanguage witnessProfile :=
-  { q with
-    initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
-    virtualValues := (x, p7) :: AList.erase q.virtualValues x }
 
 /-- Source, after `y := seven()`: `y` holds `7`. -/
 abbrev cG4 (b : Nat) : MemoryRegisters pLanguage witnessProfile :=
@@ -764,7 +941,7 @@ theorem cReadM {b : Nat} (fits : CFits b) :
     (bs := cBytes) (range := ⟨⟨⟨0⟩, b, some ⟨0⟩⟩, 1, 1⟩) rfl (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
     (by with_unfolding_all rfl) (by with_unfolding_all rfl)
-    ((cwrites cMem (cG1 b) fits).2.2.1 1 (Nat.one_dvd _)) (cBack _ _)
+    ((cwrites cMem (cG1 b) fits (cAfterOp_G1 b) (cDiscard_G1 b)).2.2.1 1 (Nat.one_dvd _)) (cBack _ _)
   show cMem.readOperands (language := pLanguage) [⟨u8, .copy mP⟩] (cG4 b) = _
   simp only [Memory.readOperands]
   erw [h]

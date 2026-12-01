@@ -39,6 +39,26 @@ def calleeStart {language : CoreLanguage} {profile : Profile} (callee : FnId) (e
     effects := a.effects
     callers := ⟨a.advance.toMemoryFrame, dst⟩ :: a.callers }
 
+section CalleeStartFields
+
+/-! The fields of `calleeStart`, each by `rfl`: a goal about the callee's state rewrites to its
+fields without evaluating the caller's. -/
+
+variable {language : CoreLanguage} {profile : Profile} (callee : FnId) (entry : BlockId)
+  (a : MemoryRegisters language profile) (dst : Option (Sigma (MemoryPlace language.operands.Ty)))
+
+theorem calleeStart_toMemoryFrame :
+    (calleeStart callee entry a dst).toMemoryFrame = ⟨callee, entry, 0, [], [], [], [], [], [], []⟩ := rfl
+theorem calleeStart_bytes : (calleeStart callee entry a dst).bytes = a.bytes := rfl
+theorem calleeStart_callers :
+    (calleeStart callee entry a dst).callers = ⟨a.advance.toMemoryFrame, dst⟩ :: a.callers := rfl
+theorem calleeStart_effects : (calleeStart callee entry a dst).effects = a.effects := rfl
+theorem calleeStart_ownership : (calleeStart callee entry a dst).ownership = a.ownership := rfl
+theorem calleeStart_nextAddressId : (calleeStart callee entry a dst).nextAddressId = a.nextAddressId := rfl
+theorem calleeStart_resourceExhausted : (calleeStart callee entry a dst).resourceExhausted = false := rfl
+
+end CalleeStartFields
+
 end Concrete.Memory.SSARenamingSpike
 
 namespace Concrete.Interfaces.Memory
