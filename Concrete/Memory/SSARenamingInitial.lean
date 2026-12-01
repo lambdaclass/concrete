@@ -14,6 +14,8 @@ import Concrete.Memory.SSARenamingTarget
   lowered body comes from the entry's point relation (`PointRel.entry`).
 - `SimState.initial`: the two entry states are related by the program-level simulation's explicit
   related state, every component from its own initial lemma.
+- `SimState.targetInitial`: the `targetInitial` core over `SpikeSSA.Execution` and
+  `Memory.Execution`, through the access lemma `SpikeSSA.execution_initial_iff` only.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -76,6 +78,16 @@ theorem SimState.initial (P : ProgramRenaming mem ssa) (hDB : mem.DefinitelyBoun
     exact ⟨hM, hB, hC⟩
   exact ⟨.rel hPR, hWF, hWF.core, ResidentHandles.initial hEmpty, hWF', hWF'.core,
     ResidentHandles.initial hEmpty, CertBound.initial hDB hI⟩
+
+/-- **The `targetInitial` core**, in `CheckpointSimulation`'s shape over the stage's executions:
+every initial state of `SpikeSSA.Execution` (the register view's hosted entry state) has a related
+initial state of `Memory.Execution` (`Memory`'s hosted entry state, `SimState.initial`). It reads
+the target execution only through `SpikeSSA.execution_initial_iff`. -/
+theorem SimState.targetInitial (H : SimHyps mem ssa) (P : ProgramRenaming mem ssa)
+    {q : MemoryRegisters language profile} (hq : (SpikeSSA.Execution (language := language)).initial ssa q) :
+    ∃ p, (Memory.Execution (language := language)).initial mem p ∧ SimState P p q := by
+  rw [SpikeSSA.execution_initial_iff.mp hq]
+  exact ⟨memEntryState mem, execution_initial_iff.mpr rfl, SimState.initial P H.db H.safe⟩
 
 end Initial
 

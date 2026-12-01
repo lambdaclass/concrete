@@ -5504,6 +5504,7 @@ Concrete.Memory.SSARenamingSpike.SimState.settle._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.source	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.sourceInv	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.target	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.targetInitial	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.targetInv	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.wf	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.wf'	Quot.sound propext
