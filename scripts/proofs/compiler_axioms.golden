@@ -4614,6 +4614,7 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cT6	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT7	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT8	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT9	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cTargetObserves	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cTargetReturn	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cTargetSafe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cVP	Quot.sound propext

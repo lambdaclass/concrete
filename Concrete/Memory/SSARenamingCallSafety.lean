@@ -22,7 +22,8 @@ pinned by its choice.
   placement. The bases range up to `2^64 - 2` (`cFitsTop`, `cRunTop`).
 - **Safety and refinement.** `cSafe : ProgramSafe Memory.Execution cMem`; `cRefines` is
   `ssaRenaming_refines cStatic cP`; `cTargetSafe` and `cTargetReturn` (every target result is the
-  source's return of `7`) are its corollaries at `cSafe`.
+  source's return of `7`) are its corollaries at `cSafe`; `cTargetObserves` shows a target run
+  that does return `7` (`Semantics.observes`), through the execution access lemmas only.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -297,6 +298,25 @@ theorem cTargetReturn {q : MemoryRegisters pLanguage witnessProfile} {o : Concre
   | g4 fits => exact (stepped (cM7 fits)).elim
   | h0 fits => exact (stepped cM8).elim
   | n fits => rw [cHostedN] at hr'; exact (Option.some.inj hr').symm
+
+/-- **The lowered program returns `7`, at the execution level** (rd53 item 5): some reachable
+target state has the hosted result `main`'s return of `7` (`Semantics.observes`, which is
+`∃ q, finite ∧ result`). The run is the register view's matched run `cSteps12`, lifted through
+`SpikeSSA.execution_step_iff`; the result is the source's at the related state `cN 16` (`cHostedN`), carried over
+by `hostedResult_returned_agree` and read through `SpikeSSA.execution_result_iff`. -/
+theorem cTargetObserves :
+    (SpikeSSA.Execution (language := pLanguage)).observes cSSA (.returned 7 ByteArray.empty) := by
+  have lift : ∀ {a c}, Steps (cRV.Step (language := pLanguage)) a c →
+      Steps ((SpikeSSA.Execution (language := pLanguage)).step cSSA) a c := fun h => by
+    induction h with
+    | nil s => exact .nil s
+    | cons hs _ ih => exact .cons (SpikeSSA.execution_step_iff.mpr hs) ih
+  obtain ⟨rho, hR⟩ := cRel8
+  exact ⟨cN', ⟨cQ0, SpikeSSA.execution_initial_iff.mpr rfl, lift cSteps12⟩,
+    SpikeSSA.execution_result_iff.mpr (hostedResult_returned_agree cP cFormed hR (srcM := mBlk)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
+      ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all decide,
+        by with_unfolding_all decide, rfl⟩ (cSrc8 cFits16).wf (cReach cSteps12).1 (cHostedN 16))⟩
 
 end CallWitness
 end Concrete.Memory.SSARenamingSpike
