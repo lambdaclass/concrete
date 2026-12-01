@@ -961,7 +961,8 @@ def JumpRenames (mem : Memory lang profile) (rv : SpikeRegView lang profile) (ba
 whose body satisfies `InstsRename` from the witness's entry `rho`. Its terminator satisfies
 `JumpRenames` from the `rho` at the end of the body. The register view's `bodies` hold the
 decoded lowered blocks by construction (`SpikeSSA.bodyAt_of_blocksOf`), so `SpikeRegView.Step`
-runs exactly the lowered code. -/
+runs exactly the lowered code. It is not a block inventory: it constrains the lowered blocks that
+source blocks map to and says nothing about other lowered blocks. -/
 structure RenamingOf (mem : Memory lang profile) (rv : SpikeRegView lang profile) (base : Nat)
     (fn : FnId) (mGraph : MemoryGraph lang)
     (sBlocks : AList BlockId (List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)) × List Origin))

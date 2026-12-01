@@ -45,8 +45,10 @@ located op, a return, a trap and an invalid terminator are not forced.
 `forcedAt` is a syntactic label, not a position: it holds at the edge interiors and `C`'s register
 jump, but also at checkpoints (a source block's own jump or branch into `S`, the first synthetic
 load of an op). It never says "not a checkpoint". Which states a run passes through, and that each
-has one successor, is carried by `ForcedRun` itself; that the lowered jumps and branches are only
-the split edges' jumps is not claimed here (rd37 task 3, open). -/
+has one successor, is carried by `ForcedRun` itself. That the lowered jumps and branches are only
+the split edges' jumps is not claimed, by design: the `LiftPlan` counts together with
+`ForcedRun.det` already fix which jumps a related run takes; `BuildsSSA` permits dead blocks; and
+the reference lowering adds prologue, guard, trap, continuation and sink blocks. -/
 def SpikeRegView.forcedAt (rv : SpikeRegView lang profile) (s : MemoryRegisters language profile) : Bool :=
   match rv.bodyAt s.frame s.block with
   | none => false
