@@ -58,6 +58,7 @@ MEASUREMENTS = [
     Measurement(1256, 1, "x86-64 Linux, CI run 46692076757"),
     Measurement(1252, 3, "x86-64 Linux, local run 2026-12-01"),
     Measurement(1257, 1, "x86-64 Linux, CI run 46719872288"),
+    Measurement(1264, 1, "x86-64 Linux, CI run 46759460320"),
 ]
 
 CONTROL = Path("Concrete/Memory/TransferRollbackControl.lean")

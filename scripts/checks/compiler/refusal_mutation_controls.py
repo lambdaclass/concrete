@@ -25,6 +25,7 @@ MEASUREMENTS = [
     Measurement(1632, 1, "x86-64 Linux, CI run 46709097858"),
     Measurement(1588, 3, "x86-64 Linux, local run 2026-12-01"),
     Measurement(1630, 1, "x86-64 Linux, CI run 46719872288"),
+    Measurement(1639, 1, "x86-64 Linux, CI run 46759460320"),
 ]
 
 
