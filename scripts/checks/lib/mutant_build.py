@@ -22,13 +22,18 @@ harness observes (an audit, a fixture, an emitter) is checked with the options o
 owns it, or else of the libraries that own its direct workspace imports, which must agree
 (`observer_options`).
 
-Every leg declares the largest peak resident set any of its Lean processes reached, as measured,
-with the run that measured it (`configure`). Its per-process budget is that peak times
-`BUDGET_MARGIN`, rounded up to 64 MB, and every Lean process of the leg (module compiles,
-observations, import-graph reads) runs with `-M` equal to the budget and `-j` equal to the leg's
-thread count (`lean_limits`). Every one of them runs through `run_measured`, which records its peak
-and is stopped with the pool; a leg whose measured peak exceeds its budget is a harness error
-(`harness_main`), so the declared peak cannot silently fall behind the code.
+Every leg records its measurements: each a peak resident set of its Lean processes, the Lean thread
+count it ran with, and the run that measured it (`configure`). Its declared peak is the largest
+measured peak, its thread cap the largest measured thread count, and its per-process budget the
+declared peak times `BUDGET_MARGIN`, rounded up to 64 MB. Every Lean process of the leg (module
+compiles, observations, import-graph reads) runs through `run_measured`, which records its peak and
+is stopped with the pool, with `-M` equal to the budget and `-j` equal to the leg's thread count,
+never above the thread cap (`lean_limits`). What is enforced:
+- a peak above the budget is a harness error, reported whatever the leg's verdicts were, and it
+  takes precedence over them (exit 2, `harness_main`);
+- Lean's own abort at `-M` ("excessive memory consumption") is a harness error where it occurs;
+- a peak above the declared peak but within the budget passes with a CI warning to re-measure: the
+  declared peak can fall behind the code by at most the margin before the leg fails.
 
 `build_variants` compiles every (variant, module) task of a run in one ready-queue pool of `jobs`
 workers, earlier variants first, and runs each variant's observation as soon as its own modules
@@ -47,6 +52,7 @@ is the harness-error case. A harness error exits with status 2 (`harness_main`).
 
 from collections import namedtuple
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import functools
 import heapq
 import json
 import os
@@ -70,15 +76,27 @@ class HarnessError(Exception):
 
 
 def harness_main(main):
-    """Run `main`, then report the leg's measured peak against its budget; a harness error (an
-    exceeded budget included) prints its cause and exits 2."""
+    """Run `main`, then report the leg's measured peak against its budget however `main` ended (a
+    wrong verdict raises SystemExit). A harness error, an exceeded budget included, prints its cause
+    and exits 2; an exceeded budget replaces whatever `main` raised, whose cause is printed too."""
     try:
-        main()
-        if _budget is not None:
-            _budget.report()
+        try:
+            main()
+        finally:
+            if _budget is not None:
+                _budget.report()
     except HarnessError as error:
         print(f"harness error: {error}", file=sys.stderr, flush=True)
+        if error.__context__ is not None and error.__context__ is not error:
+            print(f"(raised while the leg was ending with: {error.__context__!r})", file=sys.stderr, flush=True)
         sys.exit(2)
+
+
+# Lean prints this when a process passes its `-M` limit.
+LEAN_MEMORY_ABORT = "excessive memory consumption"
+
+
+Measurement = namedtuple("Measurement", "peak_mb threads where")
 
 
 # A leg's per-process budget is its measured peak times this margin (rounded up to 64 MB).
@@ -89,9 +107,15 @@ class Budget:
     """The per-process memory budget of one leg, the worker and thread counts it implies on this
     machine, and the largest peak its Lean processes have reached so far."""
 
-    def __init__(self, peak_mb, measured):
-        if not isinstance(peak_mb, int) or peak_mb < 1:
-            raise HarnessError(f"a leg's measured peak must be a positive number of MB, not {peak_mb!r}")
+    def __init__(self, measurements):
+        if not measurements or not all(
+                isinstance(m, Measurement) and isinstance(m.peak_mb, int) and m.peak_mb > 0
+                and isinstance(m.threads, int) and m.threads > 0 and m.where for m in measurements):
+            raise HarnessError(f"a leg's measurements must be Measurement(peak MB, threads, run), not {measurements!r}")
+        peak_mb = max(m.peak_mb for m in measurements)
+        self.max_threads = max(m.threads for m in measurements)
+        measured = "; ".join(f"{m.peak_mb} MB at {m.threads} thread{'s' if m.threads > 1 else ''}, {m.where}"
+                             for m in measurements)
         self.declared_mb, self.measured = peak_mb, measured
         self.memory_mb = -(-int(peak_mb * BUDGET_MARGIN) // 64) * 64
         cpus = os.cpu_count() or 1
@@ -106,8 +130,9 @@ class Budget:
             self.jobs = max(1, min(cpus, memory // self.memory_mb))
             basis = (f"{cpus} CPUs, {memory} MB available / {self.memory_mb} MB per Lean process "
                      f"({peak_mb} MB measured peak x {BUDGET_MARGIN}, {measured})")
-        self.threads = max(1, cpus // self.jobs)
-        self.basis = f"{basis}; {self.threads} Lean threads per process"
+        self.threads = max(1, min(cpus // self.jobs, self.max_threads))
+        self.basis = (f"{basis}; {self.threads} Lean threads per process (at most {self.max_threads}, "
+                      "the most a measurement ran with)")
         self.peak_mb, self.peak_command = 0.0, None
         self._lock = threading.Lock()
 
@@ -128,18 +153,21 @@ class Budget:
         print(line, flush=True)
         if self.peak_mb > self.memory_mb:
             raise HarnessError(f"a Lean process exceeded the leg's budget: re-measure its declared peak ({line})")
+        if self.peak_mb > self.declared_mb:
+            print(f"::warning::mutant_build: peak {self.peak_mb:.0f} MB exceeds the declared peak "
+                  f"{self.declared_mb} MB at {self.threads} threads; re-measure and record it", flush=True)
 
 
 _budget = None
 
 
-def configure(peak_mb, measured):
-    """Set the leg's budget from its measured peak (MB) and the run that measured it (text). Every
-    harness calls it once, before any Lean process."""
+def configure(measurements):
+    """Set the leg's budget from its measurements ([Measurement]). Every harness calls it once,
+    before any Lean process."""
     global _budget
     if _budget is not None:
         raise HarnessError("the leg's budget is configured twice")
-    _budget = Budget(peak_mb, measured)
+    _budget = Budget(measurements)
     print(f"mutant_build: {_budget.jobs} workers ({_budget.basis})", flush=True)
     return _budget
 
@@ -293,14 +321,18 @@ def _owner_options(module):
 def observer_options(path):
     """The `-D` options for checking the observed file `path` (relative to the repository root):
     those of the library that owns it when it is a workspace module, else those of the libraries
-    that own its direct workspace imports, which must all agree."""
-    path = Path(path)
+    that own its direct workspace imports, which must all agree. Computed once per path."""
+    return list(_observer_options(Path(path)))
+
+
+@functools.cache
+def _observer_options(path):
     if path.is_absolute() and path.resolve().is_relative_to(ROOT):
         path = path.resolve().relative_to(ROOT)
     if not path.is_absolute():
         options = _owner_options(".".join(path.with_suffix("").parts))
         if options is not None:
-            return options
+            return tuple(options)
     graph, headers = _read_graph([path])
     imported = [name for name in headers[str(path)] if name in graph]
     found = {name: _owner_options(name) for name in imported}
@@ -308,7 +340,7 @@ def observer_options(path):
     if not imported or None in found.values() or len(distinct) != 1:
         raise HarnessError(f"{path}: its direct workspace imports {found} do not determine one set of "
                            "Lean options")
-    return list(distinct.pop())
+    return distinct.pop()
 
 
 def dependents(graph, changed):
@@ -373,6 +405,9 @@ def run_measured(command, env, merge=True):
     peak = usage.ru_maxrss / 1024 if platform.system() == "Linux" else usage.ru_maxrss / 2**20
     if Path(str(command[0])).name == "lean":
         budget().record(peak, command)
+        if process.returncode != 0 and LEAN_MEMORY_ABORT.encode() in stdout + stderr:
+            raise HarnessError(f"a Lean process reached its -M {budget().memory_mb} MB limit "
+                               f"(peak {peak:.0f} MB): re-measure the leg ({' '.join(map(str, command[:6]))})")
     return process.returncode, stdout, stderr, peak
 
 

@@ -296,8 +296,10 @@ every mutant it kills, so a kill comes from the written prefix and not from coll
 initial state the u16 always fits and no run of `headOnly` arrives at `headState`. The observer
 does not need reachability. Its role is specificity: `Step` and `StepOutcome` are defined on every
 state, so `head_only_rollback` is a statement about the committed step's rule (an exhausted jump
-that cannot write keeps the checkpoint's bytes) and fails under a mutant exactly when that rule
-changes, wherever the state comes from. Behaviour of reachable runs is `rollback_after_write`'s
+that cannot write keeps the checkpoint's bytes) and fails only when the rule changes what an
+exhausted step that wrote nothing keeps, wherever the state comes from. A mutant that changes the
+rule elsewhere can leave it true: the bytes-only mutant does, because with nothing written the
+partial bytes are the checkpoint's. Behaviour of reachable runs is `rollback_after_write`'s
 claim, whose fixture state `forced` is reached (`exec.finite (program true) forced`). -/
 
 def headEdge : CFGEdge (Sigma (MemoryRead _ Lowering.literal)) := ⟨⟨1⟩, [⟨u16Ty, .literal ⟨[42, 0]⟩⟩]⟩

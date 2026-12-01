@@ -53,6 +53,23 @@ standard_only() {
 }
 # golden_diff VIEW GOLDEN → the differing lines, empty when equal
 golden_diff() { diff <(grep -v '^#' "$2") "$1" | grep '^[<>]'; }
+# source_shaped GENERATED → the range-less theorems whose last name component is not one Lean
+# generates (an auxiliary proof or simp auxiliary; a reserved equation, induction, case or
+# congruence name; a constructor's injectivity or sizeOf lemma; a structural recursor of a
+# proposition and its equation; a well-founded or matcher helper); empty when there are none. Declaration ranges are what tell a generated theorem
+# from a written one, so a written name among the range-less ones means ranges did not load (a
+# `module` file keeps them in its server part; a toolchain can move them), and the fold would
+# treat written theorems as generated.
+GENERATED_SHAPE='^(_proof_[0-9]+(_[0-9]+)*|_simp_[0-9]+(_[0-9]+)*|eq_[0-9]+|eq_def|eq_unfold|else_eq|congr_simp|congr_eq_[0-9]+|hcongr_[0-9]+|induct|induct_unfolding|mutual_induct|fun_cases|fun_cases_unfolding|splitter|hinj|inj|injEq|sizeOf_spec|_sizeOf_[0-9]+_eq|ofNat_ctorIdx|brecOn(_[0-9]+)?|_arg_pusher|_unary)$'
+source_shaped() {
+  awk -v shape="$GENERATED_SHAPE" '{
+    n = split($1, part, ".")
+    # `T.brecOn.eq` (`T.brecOn_<i>.eq`): the unfolding equation of a structural recursor.
+    if (part[n] == "eq" && n > 1 && part[n - 1] ~ /^brecOn(_[0-9]+)?$/) next
+    if (part[n] !~ shape) print $1
+  }' "$1"
+}
+
 # fold_auxiliaries INVENTORY GENERATED → its golden view (G above). GENERATED lists the theorems
 # without declaration ranges. A simp auxiliary that is not among them, names no theorem of the
 # inventory, or uses an axiom its parent does not, keeps its own row.
@@ -111,6 +128,11 @@ audit_library() {
   fi
   ok "every $pkg theorem's transitive axioms are among $STANDARD_AXIOMS"
   population generated > "$TMP/$pkg.generated.txt" || { no "$pkg generated-theorem enumeration failed"; return; }
+  bad=$(source_shaped "$TMP/$pkg.generated.txt")
+  if [ -n "$bad" ]; then
+    no "$pkg theorems without declaration ranges but with written names (ranges did not load?): $(echo "$bad" | head -5 | tr '\n' ' ')"
+    return
+  fi
   fold_auxiliaries "$inventory" "$TMP/$pkg.generated.txt" > "$TMP/$pkg.view.tsv" || { no "$pkg golden view failed"; return; }
 
   if [ "${3:-}" = --update ]; then
@@ -359,5 +381,15 @@ if fold_auxiliaries "$TMP/fold.tsv" "$TMP/fold.generated" | cmp -s - "$TMP/fold.
   ok "control: the golden view folds only generated simp auxiliaries whose parent's axioms cover theirs"
 else
   no "control: unexpected golden view of the fold control: $(fold_auxiliaries "$TMP/fold.tsv" "$TMP/fold.generated" | tr '\t\n' ' |')"
+fi
+
+# A range-less theorem with a written name is reported (declaration ranges did not load); a
+# generated shape, a recursor equation included, is not, and `eq` alone is a written name.
+printf '%s\n' Shape.parent._simp_1_2 Shape.f.eq_1 Shape.f.match_1.splitter Shape.T.brecOn.eq \
+  Shape.T.mk.injEq Shape.written Shape.eq > "$TMP/shape.generated"
+if [ "$(source_shaped "$TMP/shape.generated")" = "$(printf 'Shape.written\nShape.eq')" ]; then
+  ok "control: a range-less theorem with a written name is refused, generated shapes are not"
+else
+  no "control: the generated-shape check reported: $(source_shaped "$TMP/shape.generated" | tr '\n' ' ')"
 fi
 finish

@@ -16,14 +16,16 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import (HarnessError, Variant, build_variants, configure, errors,  # noqa: E402
+from mutant_build import (HarnessError, Measurement, Variant, build_variants, configure, errors,  # noqa: E402
                           harness_main, module_graph, observer_options, run_lean)
 
-# The largest peak resident set of any Lean process of this leg (module compiles and observations),
-# and the run that measured it.
-PEAK_MB = 1632
-MEASURED = ("x86-64 Linux, 1 Lean thread, CI run 46709097858 (2026-12-01): 1632 MB; "
-            "3 threads, local run 2026-12-01: 1588 MB")
+# Measured peak resident sets of this leg's Lean processes, each with its Lean thread count and run
+# (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
+MEASUREMENTS = [
+    Measurement(1632, 1, "x86-64 Linux, CI run 46709097858"),
+    Measurement(1588, 3, "x86-64 Linux, local run 2026-12-01"),
+    Measurement(1630, 1, "x86-64 Linux, CI run 46719872288"),
+]
 
 
 PIPELINE = Path("Concrete/Interfaces/Pipeline.lean")
@@ -311,7 +313,7 @@ def backend_policy_cases():
 
 
 def main():
-    configure(PEAK_MB, MEASURED)
+    configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
     cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases()]
     observers = {case.variant.label: case.observe for case in cases}

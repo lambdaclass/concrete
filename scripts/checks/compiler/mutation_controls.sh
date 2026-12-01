@@ -18,9 +18,10 @@
 # exits 1 on a wrong verdict and 2 on a harness error; a timeout is INCOMPLETE
 # (scripts/checks/lib/bounded.sh), never a pass. Every leg named runs.
 #
-# Each leg's bound against its measured time on the CI runners (2026-12-01): refusal 669 s of
-# 1500 s (45%) and memory exhaustion 59 s of 300 s (20%) on x86-64 Linux (CI run 46709097858);
-# llvm 565 s of 900 s (63%) on aarch64-macos, 3 CPUs (same run, inside Tests).
+# Each leg's bound against its measured time on the CI runners (CI run 46719872288, 2026-12-01):
+# refusal 637 s of 1500 s (42%) and memory exhaustion 80 s of 300 s (27%) on x86-64 Linux (job
+# Mutation controls (Lean)); llvm 622 s of 900 s (69%) on aarch64-macos, 3 CPUs, and 286 s (32%)
+# on x86-64 Linux (jobs LLVM mutation controls).
 # bounded.sh re-runs a timed-out leg once with twice the bound; that is INCOMPLETE if it times out.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."

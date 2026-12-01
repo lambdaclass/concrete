@@ -13,14 +13,17 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import (HarnessError, Variant, build_variants, configure, harness_main,  # noqa: E402
+from mutant_build import (HarnessError, Measurement, Variant, build_variants, configure, harness_main,  # noqa: E402
                           module_graph, observer_options, run_lean, run_measured)
 
-# The largest peak resident set of any Lean process of this leg (module compiles and `emit`
-# observations), and the run that measured it.
-PEAK_MB = 1250
-MEASURED = ("x86-64 Linux, 2 Lean threads, local run 2026-12-01: 1246 MB; "
-            "aarch64-macos, 1 thread, CI run 46692076757: 1098 MB")
+# Measured peak resident sets of this leg's Lean processes, each with its Lean thread count and run
+# (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
+MEASUREMENTS = [
+    Measurement(1246, 2, "x86-64 Linux, local run 2026-12-01"),
+    Measurement(1098, 1, "aarch64-macos, CI run 46692076757"),
+    Measurement(1257, 1, "x86-64 Linux, CI run 46719872288"),
+    Measurement(1097, 1, "aarch64-macos, CI run 46719872288"),
+]
 
 
 LLVM = Path("Concrete/Backend/LLVM.lean")
@@ -275,7 +278,7 @@ def skipped_dependent(graph):
 
 
 def main():
-    configure(PEAK_MB, MEASURED)
+    configure(MEASUREMENTS)
     missing = DIFFERENTIAL.keys() - {description for description, *_ in MUTATIONS}
     if missing:
         raise HarnessError(f"differential controls without mutations: {', '.join(sorted(missing))}")

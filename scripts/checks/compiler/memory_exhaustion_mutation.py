@@ -21,8 +21,10 @@ A mutant's verdict is one of:
   proof that the target's statement is false under the mutant) compiles without `sorryAx`;
   declarations tainted by the target (its pin, a theorem that cites it) are reported;
 - survived: the target compiles under the mutant;
-- not-refuted: the target fails but the probe does not compile, or compiles only through a failed
-  declaration, so the failure may be a proof script's, not a false statement's;
+- not-refuted: the target fails but the probe does not compile, so the failure may be a proof
+  script's, not a false statement's;
+- tainted: the target fails and the probe compiles, but only through a failed declaration
+  (`sorryAx`), so it refutes nothing;
 - overkilled: a declaration other than the target and the probe fails, or `head_only_rollback`
   (which every mutant must leave true, independently of the target) or its pin is tainted, so the
   kill is not specific;
@@ -47,14 +49,16 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import (HarnessError, Variant, build_variants, configure, dependents,  # noqa: E402
+from mutant_build import (HarnessError, Measurement, Variant, build_variants, configure, dependents,  # noqa: E402
                           errors, harness_main, module_graph, observer_options, run_lean)
 
-# The largest peak resident set of any Lean process of this leg (module compiles and observations),
-# and the run that measured it.
-PEAK_MB = 1260
-MEASURED = ("x86-64 Linux, 1 Lean thread, CI run 46692076757: 1256 MB; "
-            "3 threads, local run 2026-12-01: 1252 MB")
+# Measured peak resident sets of this leg's Lean processes, each with its Lean thread count and run
+# (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
+MEASUREMENTS = [
+    Measurement(1256, 1, "x86-64 Linux, CI run 46692076757"),
+    Measurement(1252, 3, "x86-64 Linux, local run 2026-12-01"),
+    Measurement(1257, 1, "x86-64 Linux, CI run 46719872288"),
+]
 
 CONTROL = Path("Concrete/Memory/TransferRollbackControl.lean")
 CONTRACTS = Path("Concrete/Interfaces/Contracts.lean")
@@ -165,7 +169,8 @@ NO_FAILURE = ("WriteParams.exhausted impossible", UNAVAILABLE, "False →")
 # target's proof script breaks but its probe cannot compile, so it is not a kill (`not-refuted`),
 # and `head_only_rollback`, whose proof does not depend on the branch's shape, still compiles. The
 # bytes-only mutant observed through a probe that cites the failed target is not a kill either:
-# the probe compiles, but only through `sorryAx` (`not-refuted`). A
+# the probe compiles, but only through `sorryAx` (`tainted`, distinct from a probe that does not
+# compile, so the control proves the taint branch is reached). A
 # Step whose docstring changes survives: rebuilding the closure alone kills nothing.
 STEP_DOC = "A failed reservation inside a compound transfer commits no partial writes or effects."
 CONTROLS = [
@@ -176,7 +181,7 @@ CONTROLS = [
     ("control: a probe that compiles only through its failed target", STEP_CLAUSE,
      "    ∃ partialState, memory.StepOutcome state partialState true startDefinitions ∧\n"
      "      next = {state with resourceExhausted := true, bytes := partialState.bytes}",
-     "rollback_after_write", "probe_cites_target", "not-refuted"),
+     "rollback_after_write", "probe_cites_target", "tainted"),
     ("control: Step docstring reworded", STEP_DOC,
      "A failed reservation inside a compound transfer commits none of its writes or effects.",
      "rollback_after_write", "probe_rollback_keeps_written_bytes", "survived"),
@@ -195,6 +200,11 @@ def code(text):
     return re.sub(r"--[^\n]*", "", text)
 
 
+# An equation-lemma owner line (ISS-0085) for a family every definition has. It realizes the
+# equations of whatever definition the name denotes, a mutant's included, so it cannot break.
+OWNER_LINE = re.compile(r"^#guard_msgs \(drop info\) in #print axioms \S+\.(?:eq_def|eq_1|eq_unfold)$", re.M)
+
+
 def check_closure(graph):
     reached = [module for module in EXCLUDED if module in graph]
     if reached:
@@ -204,7 +214,7 @@ def check_closure(graph):
         if module == CONTRACTS_MODULE:
             continue
         path = Path(*module.split(".")).with_suffix(".lean")
-        if re.search(r"\bStep\b|\bWriteParams\b", code(path.read_text(encoding="utf-8"))):
+        if re.search(r"\bStep\b|\bWriteParams\b", OWNER_LINE.sub("", code(path.read_text(encoding="utf-8")))):
             raise SystemExit(f"{path} imports Contracts, is in the control's closure and names Step or "
                              "WriteParams: a mutant of either would break it")
     print(f"ok   {CONTROL}: {len(graph)} modules in its closure, none of {', '.join(EXCLUDED)}; "
@@ -295,7 +305,7 @@ def mutant_verdict(variant, target, probe):
     if probe in failing:
         return "not-refuted", f"{target} fails but {probe} does not compile: {first_lines({probe: failing[probe]})}"
     if probe in tainted:
-        return "not-refuted", f"{target} fails but {probe} compiles only through a failed declaration (sorryAx)"
+        return "tainted", f"{target} fails but {probe} compiles only through a failed declaration (sorryAx)"
     through = sorted(tainted - {target})
     return "killed", (f"{target} fails ({failing[target][0].splitlines()[0]}), {probe} compiles without sorryAx, "
                       f"every other declaration compiles"
@@ -327,7 +337,7 @@ def pristine_verdict(variant):
 
 
 def main():
-    configure(PEAK_MB, MEASURED)
+    configure(MEASUREMENTS)
     source = CONTRACTS.read_text(encoding="utf-8")
     graph = module_graph([CONTROL])
     check_closure(graph)
