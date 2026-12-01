@@ -554,6 +554,13 @@ theorem ProgRel.ret_stack {P : ProgramRenaming mem ssa} {rho : Rho language.oper
   cases h with
   | cons _ _ => exact ⟨_, _, rfl⟩
 
+/-- **Top-level landing.** At a state with no callers, `ProgRel` forces the ghost stack to be empty
+(`CallersRel` is positional): the counterpart of `ProgRel.ret_stack` once the last frame returned. -/
+theorem ProgRel.stack_nil {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') (hC : q.callers = []) : stk = [] :=
+  List.eq_nil_of_length_eq_zero ((CallersRel.length hPR.2).2.trans (by rw [hC]; rfl))
+
 /-- **Call landing (ruling (a)).** A normal source call step at `q` pushes the call site: whatever
 ghost stack `stk'` relates its successor `n`, `stk'` is the pushed record `s` (at the call's block
 and index) on some stack, and the callee has a graph. -/

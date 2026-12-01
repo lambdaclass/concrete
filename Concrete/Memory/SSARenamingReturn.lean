@@ -219,6 +219,23 @@ theorem ends_iff {memory : Memory lang profile} {q next : MemoryRegisters langua
     · exact .inr ⟨hm, .inl ⟨l, hl, hz, rfl⟩⟩
     · exact .inr ⟨hm, .inr ⟨r, b, bytes, hr, hp, hf, rfl⟩⟩
 
+/-- **A virtual root ends** without touching the bytes. -/
+theorem Ends.virtual_at {memory : Memory lang profile} {q : MemoryRegisters language profile} {place : PlaceId}
+    (hL : place ∈ q.live) (hC : memory.canEnd q place = true)
+    (hV : memory.classAt q.frame place = some .virtual) :
+    memory.Ends q place (endedWith q place q.bytes) :=
+  ends_iff.mpr ⟨⟨hL, hC⟩, _, .inl ⟨hV, rfl⟩, rfl⟩
+
+/-- **A byte-backed root ends** by releasing its block. -/
+theorem Ends.freed_at {memory : Memory lang profile} {q : MemoryRegisters language profile} {place : PlaceId}
+    {range : Hybrid.Range} {block} {bytes : Mem.Memory}
+    (hL : place ∈ q.live) (hC : memory.canEnd q place = true)
+    (hM : memory.classAt q.frame place = some .materialized)
+    (hR : AList.lookup q.materialized place = some range) (hP : range.ptr.prov = some block)
+    (hF : q.bytes.free block = some bytes) :
+    memory.Ends q place (endedWith q place bytes) :=
+  ends_iff.mpr ⟨⟨hL, hC⟩, _, .inr ⟨hM, .inr ⟨range, block, hR, hP, hF⟩⟩, rfl⟩
+
 /-- The owner identity `canEnd` checks. -/
 def endId (q : MemoryRegisters language profile) (place : PlaceId) : Hybrid.Place :=
   (AList.lookup q.addressIds place).getD ⟨max q.nextAddressId q.ownership.nextPlace⟩

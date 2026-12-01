@@ -813,5 +813,136 @@ theorem cRel7 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho []
   | exhausted h => exact absurd h.exhausted' (by with_unfolding_all decide)
   | rel _ run2 hR' => cases (run2.next (st cT11)).zero; exact ⟨_, _, hR'⟩
 
+/-! ### `f`'s `ret z` lands in `main`; `main`'s top-level return agrees
+
+Both sides end the returning frame's live roots in order (`EndLocals`, each step by
+`Ends.virtual_at` or `Ends.freed_at`): the source ends `z`, `y` (virtual) and `m` (its block freed),
+the target its registers `v3`..`v0` (virtual roots `4..1`) and `m`. The caller's destination `x` is
+live in the source's `main` (`begin x`); in the target it is the call's register root `0 + 0`, begun
+by the write. -/
+
+open ProgWitness (p7)
+
+/-- Source, `f`'s locals ended: `z`, then `y` (virtual), then `m` (its block freed). -/
+abbrev cE1 : MemoryRegisters pLanguage witnessProfile := endedWith cH0 ⟨2⟩ cH0.bytes
+abbrev cE2 : MemoryRegisters pLanguage witnessProfile := endedWith cE1 ⟨1⟩ cE1.bytes
+abbrev cE3 : MemoryRegisters pLanguage witnessProfile := endedWith cE2 ⟨0⟩ ((cE2.bytes.free ⟨0⟩).getD cE2.bytes)
+
+theorem cEnds : cMem.EndLocals (language := pLanguage) cH0.live cH0 cE3 := by
+  rw [show cH0.live = [⟨2⟩, ⟨1⟩, ⟨0⟩] by with_unfolding_all rfl]
+  refine .cons (Ends.virtual_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl))
+    (.cons (Ends.virtual_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl))
+    (.cons (Ends.freed_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl)) (.nil _)))
+
+
+/-- `main`'s saved continuation (the call pushed it): resume after the call, write `x`. -/
+abbrev cK : MemoryContinuation EarlyTy pLanguage.operands.Val := ⟨cA1.advance.toMemoryFrame, some ⟨u8, xP⟩⟩
+
+/-- Source, back in `main` after `ret z`: `x` holds `7`. -/
+abbrev cN0 : MemoryRegisters pLanguage witnessProfile := Memory.ReturnAt.resume cK [] cE3
+abbrev cN : MemoryRegisters pLanguage witnessProfile := cVWrite cN0 ⟨0⟩
+
+theorem cM8 : cMem.StepWith (language := pLanguage) cC cH0 cN := by
+  unfold Memory.StepWith
+  simp only [show cH0.resourceExhausted = false by with_unfolding_all rfl,
+    show cN.resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB1, by with_unfolding_all rfl, ?_⟩
+  rw [show cH0.instruction = 0 by with_unfolding_all rfl]
+  refine ⟨rfl, rfl, cK, [], [p7], cH0, cE3, by with_unfolding_all rfl, by with_unfolding_all rfl, cEnds, rfl, ?_⟩
+  refine .cons (pl := none) (started := cN0) ?_ ?_ (.nil _)
+  · show (if cN0.live.contains ⟨0⟩ then _ else _)
+    rw [show cN0.live.contains ⟨0⟩ = true by with_unfolding_all decide]
+    exact ⟨rfl, rfl⟩
+  · exact mem_write_virtual_only (mem := cMem) (ty := u8) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all decide) rfl (fun _ h => absurd h (by with_unfolding_all exact List.not_mem_nil))
+      (by with_unfolding_all decide) (fun h => absurd h (by with_unfolding_all decide)) _
+
+
+/-- Target, `f`'s registers ended (`v3`, `v2`, `v1`, `v0`: virtual roots `4..1`), then `m`. -/
+abbrev cE1' : MemoryRegisters pLanguage witnessProfile := endedWith cT' ⟨4⟩ cT'.bytes
+abbrev cE2' : MemoryRegisters pLanguage witnessProfile := endedWith cE1' ⟨3⟩ cE1'.bytes
+abbrev cE3' : MemoryRegisters pLanguage witnessProfile := endedWith cE2' ⟨2⟩ cE2'.bytes
+abbrev cE4' : MemoryRegisters pLanguage witnessProfile := endedWith cE3' ⟨1⟩ cE3'.bytes
+abbrev cE5' : MemoryRegisters pLanguage witnessProfile :=
+  endedWith cE4' ⟨0⟩ ((cE4'.bytes.free ⟨0⟩).getD cE4'.bytes)
+
+theorem cEnds' : cRV.metaView.EndLocals (language := pLanguage) cT'.live cT' cE5' := by
+  rw [show cT'.live = [⟨4⟩, ⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨0⟩] by with_unfolding_all rfl]
+  refine .cons (Ends.virtual_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl))
+    (.cons (Ends.virtual_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl))
+    (.cons (Ends.virtual_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl))
+    (.cons (Ends.virtual_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl))
+    (.cons (Ends.freed_at (by with_unfolding_all decide) (by with_unfolding_all decide) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl)) (.nil _)))))
+
+abbrev cK' : MemoryContinuation EarlyTy pLanguage.operands.Val := ⟨cQ0.advance.toMemoryFrame, some ⟨u8, xP⟩⟩
+abbrev cN0' : MemoryRegisters pLanguage witnessProfile := Memory.ReturnAt.resume cK' [] cE5'
+/-- Target, back in `main`: the call's register root `0 + 0` is begun, then written. -/
+abbrev cNb' : MemoryRegisters pLanguage witnessProfile := { cN0' with live := ⟨0⟩ :: cN0'.live }
+abbrev cN' : MemoryRegisters pLanguage witnessProfile := cVWrite cNb' ⟨0⟩
+
+theorem cT12 : cRV.StepWith (language := pLanguage) cC cT' cN' := by
+  unfold SpikeRegView.StepWith
+  rw [show cT'.resourceExhausted = false by with_unfolding_all rfl,
+    show cN'.resourceExhausted = false by with_unfolding_all rfl]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine ⟨[], cBlkF 1, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
+  rw [show cT'.instruction = 0 by with_unfolding_all rfl]
+  with_unfolding_all refine ⟨rfl, rfl, cK', [], [p7], cT', cE5', by with_unfolding_all rfl, by with_unfolding_all rfl,
+    cEnds', by with_unfolding_all rfl, .cons (pl := none) (started := cNb') ?_ ?_ (.nil _)⟩
+  · show (if cN0'.live.contains ⟨0⟩ then _ else _)
+    rw [show cN0'.live.contains ⟨0⟩ = false by with_unfolding_all decide]
+    exact ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, rfl, rfl⟩⟩
+  · exact mem_write_virtual_only (mem := cRV.metaView) (ty := u8) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all decide) rfl (fun _ h => absurd h (by with_unfolding_all exact List.not_mem_nil))
+      (by with_unfolding_all decide) (fun h => absurd h (by with_unfolding_all decide)) _
+
+
+theorem cSrc7 : CSrc cH0 := cSrc6.step cM7
+theorem cSrc8 : CSrc cN := cSrc7.step cM8
+
+theorem cSteps11 : cRV.Steps (language := pLanguage) cQ0 cT' := by
+  have st := fun {a b : MemoryRegisters pLanguage witnessProfile} {ch : StepChoice pLanguage}
+    (h : cRV.StepWith (language := pLanguage) ch a b) => SpikeRegView.step_iff_stepWith.mpr ⟨_, h⟩
+  exact .step (st cT2) (.step (st cT3) (.step (st cT4) (.step (st cT6) (.step (st cT7) (.step (st cT8)
+    (.step (st cT9) (.step (st cT10) (.step (st cT11) (.refl _)))))))))
+
+theorem cSteps12 : cRV.Steps (language := pLanguage) cQ0 cN' :=
+  SpikeRegView.Steps.trans cSteps11 (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT12⟩) (.refl _))
+
+/-- **At `f`'s `ret z` the ghost stack holds `main`'s frame** (`ProgRel.ret_stack`: the source has
+one caller). -/
+theorem cRel7_stack {rho : Rho EarlyTy witnessLowering.literal} {stk : List (SavedFrame witnessLowering)}
+    (hR : ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cH0 cT') : ∃ s stk', stk = s :: stk' :=
+  hR.ret_stack (c := cK) (cs := []) (by with_unfolding_all rfl)
+
+/-- **The return lands related in `main`**, under the empty ghost stack. The lift of `ret z` (plan:
+matched, no forced steps) is applied at the target's own return (`cT12`), the source's return at
+the same choice is pinned by per-choice determinism (`LiftStep.matched_land`), and the source has no
+caller left, so the ghost stack is empty. -/
+theorem cRel8 : ∃ rho, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] [] cN cN' := by
+  obtain ⟨rho, stk, hR⟩ := cRel7
+  have hL := cLift hR cSrc7 cSteps11 ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM8⟩⟩
+    (plan := ⟨.matched, 0, 0⟩) (by with_unfolding_all rfl)
+  obtain ⟨rho', stk', hR'⟩ := hL.matched_land (Q := cSSA.Forced) (Q' := cSSA.Forced) (q'L := cT') (qT := cN') (qR := cN') (n := cN) (ch := cC) cLayoutsWF
+    cSrc7.wf.matSized (.refl _) cT12 (show cN'.resourceExhausted = false by with_unfolding_all rfl) (.refl _) cM8
+  cases hR'.stack_nil (show cN.callers = [] by with_unfolding_all rfl)
+  exact ⟨rho', hR'⟩
+
+/-- **`main`'s top-level return agrees.** The source at `ret x` observes the return of `7` (by
+computation), and the register view at the related state observes the same outcome
+(`terminalObservation_returned_agree`). -/
+theorem cObs : ∃ status,
+    cMem.terminalObservation (language := pLanguage) cN = some (.returned status ByteArray.empty) ∧
+      cRV.terminalObservation (language := pLanguage) cN' = some (.returned status ByteArray.empty) := by
+  obtain ⟨status, hObs⟩ : ∃ status, cMem.terminalObservation (language := pLanguage) cN =
+      some (.returned status ByteArray.empty) := ⟨_, by with_unfolding_all rfl⟩
+  refine ⟨status, hObs, ?_⟩
+  obtain ⟨rho, hR⟩ := cRel8
+  exact terminalObservation_returned_agree cP cFormed hR (srcM := mBlk) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) rfl ⟨by with_unfolding_all rfl, by with_unfolding_all rfl,
+      by with_unfolding_all decide, by with_unfolding_all decide, rfl⟩ cSrc8.wf (cReach cSteps12).1 hObs
+
 end CallWitness
 end Concrete.Memory.SSARenamingSpike
