@@ -715,12 +715,12 @@ theorem cM3 {b : Nat} (fits : CFits b) : cMem.StepWith (language := pLanguage) (
   unfold Memory.StepWith
   simp only [show cF0.resourceExhausted = false from rfl,
     show (cG1 b).resourceExhausted = false by cfield, Bool.false_eq_true, ↓reduceIte]
-  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
-  rw [show cF0.instruction = 0 by with_unfolding_all rfl]
+  refine ⟨fB0, by cfield, ?_⟩
+  rw [show cF0.instruction = 0 by cfield]
   refine ⟨rfl, ?_⟩
   simp only [Bool.false_eq_true, ↓reduceIte]
-  exact ⟨some (⟨0⟩, b), _, rfl, ⟨List.not_mem_nil, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩,
-    by with_unfolding_all rfl, Or.inr ⟨by decide, ⟨0⟩, b, ⟨0⟩, _, rfl, Memory.alloc_of_fits fits, rfl⟩⟩⟩, rfl⟩
+  exact ⟨some (⟨0⟩, b), _, rfl, ⟨List.not_mem_nil, Or.inr ⟨by cfield, ⟨1, 1, .nil⟩,
+    by cfield, Or.inr ⟨by cfield, ⟨0⟩, b, ⟨0⟩, _, rfl, Memory.alloc_of_fits fits, rfl⟩⟩⟩, rfl⟩
 
 theorem cT3 : cRV.StepWith (language := pLanguage) (cCh0 16) cF0' cG1' := by
   unfold SpikeRegView.StepWith
