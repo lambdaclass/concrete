@@ -1,25 +1,25 @@
 """Qualify the pipeline audit, the independent unreachable-statement fixture and the backend
 policy revision controls against mutated specification and interface modules.
 
-Run with `lake env python3 -B` after building the workspace, under the compiler gate's time and
-memory bounds. Each mutant rebuilds the mutated module and every module the observing files load
-that imports it, in every library of the workspace, from Lean's import graph
-(scripts/checks/lib/mutant_build.py); a mutant whose loaded modules are inconsistent, or whose
-library does not compile, is a harness error and never counts as a rejection.
+Run with `lake env python3 -B` after building the workspace, under the mutation-controls gate's
+time and memory bounds (scripts/checks/mutation_controls.sh). Each mutant rebuilds the mutated
+module and every module the observing files load that imports it, in every library of the
+workspace, from Lean's import graph; all mutants of the run share one bounded build pool
+(scripts/checks/lib/mutant_build.py). A mutant whose loaded modules are inconsistent, or whose
+library does not compile, is a harness error (exit 2) and never counts as a rejection.
 
-The compiler gate checks the working audit. For differential qualification, pass
-audit files from other revisions as positional arguments to the same command.
+The gate checks the working audit. For differential qualification, pass audit files from other
+revisions as positional arguments to the same command.
 """
 
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import Variant, module_graph  # noqa: E402
+from mutant_build import (LEAN_LIMITS, HarnessError, Variant, build_variants, errors,  # noqa: E402
+                          harness_main, module_graph)
 
 
 PIPELINE = Path("Concrete/Interfaces/Pipeline.lean")
@@ -130,60 +130,75 @@ MUTATIONS = [
 ]
 
 
-LEAN = ["lean", "-DwarningAsError=true", "-DautoImplicit=false"]
+# The observing files are not library modules; they are checked with the options of the libraries
+# whose modules they read, and the per-process limits of every Lean run of the harness.
+CHECK = ["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", *LEAN_LIMITS]
 
 
 def verdict(audit, env):
-    result = subprocess.run(["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", audit],
-                            env=env, capture_output=True, text=True)
+    result = subprocess.run([*CHECK, audit], env=env, capture_output=True, text=True)
     if result.returncode == 0:
         return "accepted"
-    diagnostics = [json.loads(line) for line in result.stdout.splitlines()]
-    errors = [row["data"] for row in diagnostics if row.get("severity") == "error"]
-    if result.returncode != 1 or not errors or not all(
+    found = [error for _, error in errors(result.stdout)]
+    if result.returncode != 1 or not found or not all(
             "open semantic binder" in error or
             ("unsolved goals" in error and ("FixedTrust" in error or "AllowedTrust" in error))
-            for error in errors):
-        raise SystemExit(f"{audit}: unexpected Lean failure\n{result.stdout}{result.stderr}")
+            for error in found):
+        raise HarnessError(f"{audit}: unexpected Lean failure\n{result.stdout}{result.stderr}")
     return "rejected"
 
 
-def build_variant(directory, roots, graph, path, source, old, new):
-    """The workspace with one site of `path` replaced and every module `roots` load that imports
-    it rebuilt against it; refused unless Lean would load exactly that library."""
+def variant(label, roots, graph, path, source, old, new):
+    """The workspace with one site of `path` replaced; every module `roots` load that imports it is
+    rebuilt against it by `build_variants`."""
     if source.count(old) != 1:
-        raise SystemExit(f"{path}: expected one occurrence of {old!r}")
-    variant = Variant(directory, roots, {path: source.replace(old, new)}, LEAN, os.environ, graph)
-    problems = variant.problems()
-    if problems:
-        raise SystemExit(f"harness error: the {path} variant is inconsistent: {'; '.join(problems)}")
-    return variant
+        raise HarnessError(f"{path}: expected one occurrence of {old!r}")
+    return Variant(label, roots, {path: source.replace(old, new)}, graph)
 
 
-def compare_audits(audits):
+class Case:
+    """One variant, what to observe once it is built, and how to judge the observation."""
+
+    def __init__(self, variant, observe, judge):
+        self.variant, self.observe, self.judge = variant, observe, judge
+
+
+def built(observe):
+    """Observe only a variant that compiled and that Lean would load as built."""
+    def run(variant):
+        variant.require_built()
+        return observe(variant)
+    return run
+
+
+def audit_cases(audits):
     source = PIPELINE.read_text()
     if source.count(PPRINT_INLINE_EXAMPLE) != 1:
-        raise SystemExit(f"{PIPELINE}: expected one occurrence of PPRINT_INLINE_EXAMPLE")
+        raise HarnessError(f"{PIPELINE}: expected one occurrence of PPRINT_INLINE_EXAMPLE")
     graph = module_graph(audits)
     print("mutation", *(audit.name for audit in audits), sep="\t")
     passing = [("pristine", LEXER, LEXER),
                ("wrapped-true", LEXER, lexer("trust", "fun _ _ => id True"))]
+    cases = []
     for label, old, new in [*passing, *MUTATIONS]:
         variant_src = source
         if old in (PRINT, PPRINT_DECL):
             variant_src = variant_src.replace(PPRINT_INLINE_EXAMPLE, "")
-        with TemporaryDirectory() as temp:
-            env = build_variant(temp, audits, graph, PIPELINE, variant_src, old, new).env
-            outcomes = [verdict(audit, env) for audit in audits]
-        print(label, *outcomes, sep="\t", flush=True)
-        if (label, old, new) in passing:
-            if any(result != "accepted" for result in outcomes):
-                raise SystemExit(f"an audit failed on the {label} pipeline")
-        elif outcomes[-1] != "rejected":
-            raise SystemExit(f"working audit accepted {label}")
+
+        def judge(outcomes, label=label, accepted=(label, old, new) in passing):
+            print(label, *outcomes, sep="\t", flush=True)
+            if accepted:
+                if any(result != "accepted" for result in outcomes):
+                    raise SystemExit(f"an audit failed on the {label} pipeline")
+            elif outcomes[-1] != "rejected":
+                raise SystemExit(f"working audit accepted {label}")
+
+        cases.append(Case(variant(f"audit {label}", audits, graph, PIPELINE, variant_src, old, new),
+                          built(lambda v: [verdict(audit, v.env) for audit in audits]), judge))
+    return cases
 
 
-def check_unreachable_fixture():
+def unreachable_cases():
     spec = Path("ConcreteSpec/Spec/Surface0.lean")
     source = spec.read_text()
     emitter = Path("scripts/checks/compiler/slice0_bir.lean")
@@ -194,40 +209,54 @@ def check_unreachable_fixture():
     old = "| .ret _ _ :: next :: _ => .error (.unreachable next.span)"
     operand = "| .ret _ _ :: .ret (.integer _ _ operand) _ :: _ => .error (.unreachable operand)"
     graph = module_graph([emitter])
+    cases = []
     for label, replacement in [("pristine", old), ("operand", operand + "\n    " + old)]:
-        with TemporaryDirectory() as temp:
-            variant = build_variant(Path(temp) / "variant", [emitter], graph, spec, source, old, replacement)
-            output = Path(temp) / "output"
+        def observe(variant):
+            output = variant.directory / "output"
             output.mkdir()
-            result = subprocess.run(["lean", "--run", emitter, "source", path, path,
-                                     output, "x86_64-linux", *expectation.split()],
-                                    env=variant.env, capture_output=True, text=True)
-        expected = 0 if label == "pristine" else 14
-        if result.returncode != expected or (expected and "spec reports" not in result.stderr):
-            raise SystemExit(f"{label}: unexpected fixture result {result.returncode}\n"
-                             f"{result.stdout}{result.stderr}")
-        print(f"unreachable fixture ({label}, {len(variant.rebuilt)} modules rebuilt): "
-              f"{result.returncode} {result.stderr.strip()}", flush=True)
+            return variant.summary(), subprocess.run(
+                ["lean", *LEAN_LIMITS, "--run", emitter, "source", path, path, output, "x86_64-linux",
+                 *expectation.split()], env=variant.env, capture_output=True, text=True)
+
+        def judge(observation, label=label, expected=0 if label == "pristine" else 14):
+            rebuilt, result = observation
+            if result.returncode != expected or (expected and "spec reports" not in result.stderr):
+                raise SystemExit(f"{label}: unexpected fixture result {result.returncode}\n"
+                                 f"{result.stdout}{result.stderr}")
+            print(f"unreachable fixture ({label}, {rebuilt}): {result.returncode} {result.stderr.strip()}",
+                  flush=True)
+
+        cases.append(Case(variant(f"unreachable {label}", [emitter], graph, spec, source, old, replacement),
+                          built(observe), judge))
+    return cases
 
 
-def check_unbuildable_dependent(roots, graph, policy, source):
+def unbuildable_dependent_case(roots, graph, policy, source):
     """Negative control: hiding a definition that a dependent uses (Rules lists
-    `BackendPolicy.rules`) leaves a library that does not compile. The harness must stop on it,
-    naming the dependent, never count it as a rejection."""
+    `BackendPolicy.rules`) leaves a library that does not compile. The pool must report the
+    dependent as the variant's failure, which `require_built` turns into a harness error; it is
+    never a rejection."""
     site = "def rules : List RuleId :="
-    with TemporaryDirectory() as temp:
+
+    def observe(variant):
         try:
-            build_variant(temp, roots, graph, policy, source, site, "private " + site)
-        except SystemExit as stop:
-            message = str(stop)
-            if not (message.startswith("harness error: ") and "a dependent of the changed modules" in message):
-                raise SystemExit(f"an unbuildable dependent was not reported as a harness error:\n{message}")
-            print(f"ok   control: {message.splitlines()[0]}", flush=True)
-            return
-    raise SystemExit("a mutant whose dependents cannot use it built anyway")
+            variant.require_built()
+        except HarnessError as stop:
+            return str(stop)
+        return None
+
+    def judge(message):
+        if message is None:
+            raise SystemExit("a mutant whose dependents cannot use it built anyway")
+        if "a dependent of the changed modules" not in message:
+            raise SystemExit(f"an unbuildable dependent was not reported as a harness error:\n{message}")
+        print(f"ok   control: harness error: {message.splitlines()[0]}", flush=True)
+
+    return Case(variant("backend unbuildable-dependent", roots, graph, policy, source, site, "private " + site),
+                observe, judge)
 
 
-def check_backend_policy_revision_controls():
+def backend_policy_cases():
     policy = Path("ConcreteSpec/Spec/BackendPolicy.lean")
     source = policy.read_text()
     targets = [
@@ -248,34 +277,47 @@ def check_backend_policy_revision_controls():
          "def callRule : RuleId := ⟨``CallSupported, 3⟩", "BackendPolicy.CallSupported"),
     ]
     graph = module_graph(roots)
-    check_unbuildable_dependent(roots, graph, policy, source)
+    cases = [unbuildable_dependent_case(roots, graph, policy, source)]
     for label, old, new, expected_rule in mutations:
-        with TemporaryDirectory() as temp:
-            variant = build_variant(temp, roots, graph, policy, source, old, new)
-            results = [(target, min_errors, subprocess.run(
-                ["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", target],
-                env=variant.env, capture_output=True, text=True)) for target, min_errors in targets]
-        rebuilt = f"{len(variant.rebuilt)} modules rebuilt"
-        for target, min_errors, result in results:
-            if expected_rule is None:
-                if result.returncode != 0:
-                    raise SystemExit(f"{label} ({target}): pristine check failed\n"
-                                     f"{result.stdout}{result.stderr}")
-                print(f"backend policy revision ({label}, {target.name}, {rebuilt}): accepted", flush=True)
-            else:
-                diagnostics = [json.loads(line) for line in result.stdout.splitlines()
-                               if line.startswith("{")]
-                errors = [row["data"] for row in diagnostics if row.get("severity") == "error"]
-                if (result.returncode != 1 or len(errors) < min_errors
-                        or not all("Tactic `decide` proved that the proposition" in error
-                                   and expected_rule in error for error in errors)):
-                    raise SystemExit(f"{label} ({target}): expected {min_errors}+ decide failures "
-                                     f"(rc={result.returncode})\n{result.stdout}{result.stderr}")
-                print(f"backend policy revision ({label}, {target.name}, {rebuilt}): "
-                      f"rejected ({len(errors)} controls)", flush=True)
+        def observe(variant):
+            return variant.summary(), [(target, min_errors, subprocess.run([*CHECK, target], env=variant.env,
+                                                                           capture_output=True, text=True))
+                                       for target, min_errors in targets]
+
+        def judge(observation, label=label, expected_rule=expected_rule):
+            rebuilt, results = observation
+            for target, min_errors, result in results:
+                if expected_rule is None:
+                    if result.returncode != 0:
+                        raise SystemExit(f"{label} ({target}): pristine check failed\n"
+                                         f"{result.stdout}{result.stderr}")
+                    print(f"backend policy revision ({label}, {target.name}, {rebuilt}): accepted", flush=True)
+                else:
+                    found = [error for _, error in errors(result.stdout)]
+                    if (result.returncode != 1 or len(found) < min_errors
+                            or not all("Tactic `decide` proved that the proposition" in error
+                                       and expected_rule in error for error in found)):
+                        raise SystemExit(f"{label} ({target}): expected {min_errors}+ decide failures "
+                                         f"(rc={result.returncode})\n{result.stdout}{result.stderr}")
+                    print(f"backend policy revision ({label}, {target.name}, {rebuilt}): "
+                          f"rejected ({len(found)} controls)", flush=True)
+
+        cases.append(Case(variant(f"backend {label}", roots, graph, policy, source, old, new),
+                          built(observe), judge))
+    return cases
+
+
+def main():
+    audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
+    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases()]
+    observers = {case.variant.label: case.observe for case in cases}
+    if len(observers) != len(cases):
+        raise HarnessError("two variants share a label")
+    results = build_variants([case.variant for case in cases],
+                             lambda variant: observers[variant.label](variant))
+    for case, result in zip(cases, results):
+        case.judge(result)
 
 
 if __name__ == "__main__":
-    compare_audits([Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()])
-    check_unreachable_fixture()
-    check_backend_policy_revision_controls()
+    harness_main(main)

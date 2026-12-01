@@ -52,6 +52,7 @@ Paths are relative to `scripts/`.
 - `checks/compiler/slice0_trusted_base.sh` Checks the premise and axiom baseline so trust changes are visible.
 - `checks/compiler/refusal_mutation_controls.py` Compares the working audit and supplied historical audits on each compiled pipeline mutation, checks the unreachable-statement fixture against a changed specification span, and checks backend-policy refusal controls against changed rule revisions.
 - `checks/compiler/tests.sh` Checks native LLVM and LCB execution against the test manifest.
+- `checks/lib/mutant_build.py` Builds every mutant of a mutation control in one bounded pool: each variant rebuilds the dependents of the mutated module from Lean's import graph with the options lakefile.toml gives them, and a variant that does not compile is a named failure, never a rejection.
 - `checks/lib/repro_compare.py` Compares outputs by build stage to locate reproducibility failures.
 - `checks/lib/slice0_common.sh` Shares Slice 0 setup and checks so compiler gates use consistent inputs.
 - `checks/lib/slice0_native.sh` Builds and runs native artifacts with the intended tools and target.
@@ -92,6 +93,7 @@ Paths are relative to `scripts/`.
 - `checks/lib/retention.py` Checks retention rows and resolves which row governs each file.
 - `checks/lib/shell_assignments.py` Parses Bash to catch declarations whose initializers can read stale values.
 - `checks/lib/workflow_checks.py` Matches workflow job names to the gate inventory, checks dependency cache and retry wiring across workflows and local actions, and requires an explicit success from each landing job.
+- `checks/mutation_controls.sh` Runs the Lean-only mutation controls (refusal and memory exhaustion) once, on Linux, as its own required CI job.
 - `checks/oracle_fetch.sh` Tests fetch failures so missing or corrupt oracle artifacts block CI.
 - `checks/retention_manifest.sh` Checks that all files have a governing retention row.
 - `checks/root_inventory.sh` Checks the permitted root layout so additions are deliberate.

@@ -113,11 +113,8 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   echo "ok   stage-interface inventory detects omissions with a warm cache"
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
-  # Each mutant rebuilds every module the observing files load that imports the mutated one, in
-  # every workspace library (a Surface0 or BackendPolicy mutant rebuilds 43-46 modules); the whole
-  # run took 715 s at LEAN_NUM_THREADS=4 on a loaded 32-thread host.
-  build refusal-mutations "$work/refusal-mutations.log" bounded 2100 \
-    lake env python3 scripts/checks/compiler/refusal_mutation_controls.py
+  # The specification and interface mutation controls run no native code: they are the Linux-only
+  # gate scripts/checks/mutation_controls.sh (CI job "Mutation controls (Lean)").
   missing_import="$work/missing_import.lean"
   printf '%s\n' 'import ConcreteSpec.NoSuchControlModule' >"$missing_import"
   missing_rc=0
@@ -155,14 +152,12 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"
-  # Each mutant rebuilds every module the fixtures load that imports the mutated one (an LLVMIR
-  # mutant rebuilds 13); the whole run took 310 s at LEAN_NUM_THREADS=4 on a loaded 32-thread host.
-  build llvm-mutation-controls "$work/llvm-mutation-controls.log" bounded 900 \
+  # The LLVM printer mutants run native executables, so they stay on every platform. Each mutant
+  # rebuilds every module the fixtures load that imports the mutated one (an LLVMIR mutant rebuilds
+  # 13), all mutants in one pool (scripts/checks/lib/mutant_build.py) of one-thread Lean processes.
+  LEAN_NUM_THREADS=1 build llvm-mutation-controls "$work/llvm-mutation-controls.log" bounded 900 \
     lake env python3 -B scripts/checks/compiler/llvm_mutation_controls.py
   cat "$work/llvm-mutation-controls.log"
-  build memory-exhaustion-mutation "$work/memory-exhaustion.log" bounded 300 \
-    python3 -B scripts/checks/compiler/memory_exhaustion_mutation.py
-  cat "$work/memory-exhaustion.log"
 fi
 
 fail=0

@@ -349,6 +349,30 @@ jobs:
       - name: Manifest tests (LLVM and LCB, native)
         run: nix develop --command bash scripts/checks/compiler/tests.sh
 
+  # The specification and interface mutation controls (scripts/checks/mutation_controls.sh): each
+  # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
+  # that the stage audits, the unreachable-statement fixture, the backend policy revisions and the
+  # memory-exhaustion rollback proof reject it. No native code runs, so the job runs once, on Linux;
+  # the LLVM printer mutants run native executables and stay in Tests on both platforms.
+  mutation-controls:
+    name: Mutation controls (Lean)
+    # The compiler's devshell (flake.nix default), entered per step; the gates shell has no Lean.
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Mutation controls (refusal and memory exhaustion)
+        run: nix develop --command bash scripts/checks/mutation_controls.sh
+
   artifacts:
     name: Slice 0 artifacts (${{ matrix.arch }})
     # The compiler's devshell (flake.nix default: Lean, clang, LLVM, gdb/lldb), entered per step;
@@ -482,6 +506,7 @@ jobs:
       - external-recheck
       - oracle-hosted
       - tests
+      - mutation-controls
       - artifacts
       - trusted-base
       - reproducibility
