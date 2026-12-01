@@ -4508,12 +4508,16 @@ Concrete.Memory.SSARenamingSpike.CallWitness.CSrc.initial	Classical.choice Quot.
 Concrete.Memory.SSARenamingSpike.CallWitness.CSrc.res	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.CSrc.step	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.CSrc.wf	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cBack	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cBaseF	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cBaseM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cBytes._proof_1	propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cBytes.eq_1	propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cDB	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cDB._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cEnds	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cEnds'	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cFits16	propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cFormed	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cGraphAt	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cGraphAt._simp_1_1	propext
@@ -4526,10 +4530,10 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cLoadsFresh	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cM1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cM2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cM3	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cM4	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cM4	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cM5	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cM6	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cM7	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cM7	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cM8	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cMatF	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cMem.eq_1	Quot.sound propext
@@ -4544,6 +4548,7 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cP._proof_5	Classical.choice Quot.s
 Concrete.Memory.SSARenamingSpike.CallWitness.cPP	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cProgRel0	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cReach	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cReadM	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cRel1	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cRel2	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cRel2'	Classical.choice Quot.sound propext
@@ -4564,18 +4569,18 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cSrc6	Classical.choice Quot.sound p
 Concrete.Memory.SSARenamingSpike.CallWitness.cSrc7	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSrc8	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cStatic	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cSteps11	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cSteps12	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cSteps11	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cSteps12	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSteps2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSteps3	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cSteps4	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cSteps6	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cSteps4	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cSteps6	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT10	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT11	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT12	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT3	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cT4	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cT4	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT6	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT7	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cT8	Quot.sound propext
@@ -4585,8 +4590,8 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cVP._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cW.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cW_f	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cW_main	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4'	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4'	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.fCompat	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.fEdge	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.fEdge._simp_1_4	propext

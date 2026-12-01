@@ -661,7 +661,8 @@ theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id
     {bs : List Mem.MByte} (positive : 0 < root.size)
     (allocatedRoot : heap.alloc profile.memoryTarget space base root.size root.align c = .ok (id, next))
     (bounds : off + bs.length ≤ root.size) (aligned : align ∣ base + off) (nonempty : bs.length ≠ 0) :
-    ∃ stored, next.store profile.memoryTarget ⟨space, base + off, some id⟩ bs align c = some stored ∧
+    let stored := next.modify id fun x => { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) }
+    next.store profile.memoryTarget ⟨space, base + off, some id⟩ bs align c = some stored ∧
       (∀ align', align' ∣ base + off →
         stored.load profile.memoryTarget ⟨space, base + off, some id⟩ bs.length align' c = some bs) ∧
       ∃ x, stored.block id = some x ∧ x.live = true ∧ x.space = space ∧ x.base = base ∧
@@ -677,8 +678,7 @@ theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id
     simp only [Mem.candidate, List.length_replicate]; omega
   let splice : Mem.Block → Mem.Block := fun x =>
     { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) }
-  refine ⟨(allocated heap space base root).modify ⟨heap.next⟩ splice,
-    by simp only [Mem.Memory.store, acc]; rfl, fun align' aligned' => ?_, _, hblk _, rfl, rfl, rfl, rfl⟩
+  refine ⟨by simp only [Mem.Memory.store, acc], fun align' aligned' => ?_, _, hblk _, rfl, rfl, rfl, rfl⟩
   have acc' : ((allocated heap space base root).modify ⟨heap.next⟩ splice).access
       profile.memoryTarget ⟨space, base + off, some ⟨heap.next⟩⟩ bs.length align' c =
         some (some (⟨heap.next⟩, off)) := by
@@ -790,7 +790,8 @@ theorem writes_fresh_whole {memory : Memory lang profile} {s : MemoryRegisters l
     (allocatedRoot : heap.alloc profile.memoryTarget space base l.size l.align c = .ok (id, s.bytes))
     (runs : byteRuns profile.memoryTarget ty value = some [(0, bs)]) (len : bs.length = l.size)
     (init : ∀ byte ∈ bs, byte ≠ .uninit) (back : memory.ReadsBack place bs value c) :
-    ∃ stored, s.bytes.store profile.memoryTarget ⟨space, base, some id⟩ bs 1 c = some stored ∧
+    let stored := s.bytes.modify id fun x => { x with bytes := bs ++ x.bytes.drop bs.length }
+    s.bytes.store profile.memoryTarget ⟨space, base, some id⟩ bs 1 c = some stored ∧
       memory.Writes s place value { markWritten s place owners with bytes := stored } c ∧
       (∀ align', align' ∣ base →
         stored.load profile.memoryTarget ⟨space, base, some id⟩ bs.length align' c = some bs) ∧
@@ -800,9 +801,10 @@ theorem writes_fresh_whole {memory : Memory lang profile} {s : MemoryRegisters l
   cases mat
   cases whole
   have nonempty : bs.length ≠ 0 := by omega
-  obtain ⟨stored, hstore, hload, x, hx⟩ :=
+  obtain ⟨hstore, hload, x, hx⟩ :=
     alloc_store_load (off := 0) positive allocatedRoot (by omega) (Nat.one_dvd _) nonempty
-  simp only [Nat.add_zero] at hstore hload
+  simp only [Nat.add_zero, Nat.zero_add, List.take_zero, List.nil_append] at hstore hload hx
+  intro stored
   have nonzero : memory.zeroRoot s.frame root = false := by
     simp only [zeroRoot, lay, Option.any_some, beq_eq_false_iff_ne]; omega
   have hwrite : memory.writeValue s (⟨⟨root, []⟩, .materialized⟩ : MemoryPlace _ ty) value c =
@@ -811,11 +813,12 @@ theorem writes_fresh_whole {memory : Memory lang profile} {s : MemoryRegisters l
     simp only [writeValue, live, mayInit, Bool.not_true, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
       auth]
     simp [markWritten, nonzero, rangeAt, found, runs, storeRuns, atOffset, len, hstore]
+    simp [stored, len]
   have aligned : l.align ∣ base := Nat.dvd_of_mod_eq_zero (alloc_inv allocatedRoot).2.2.2.1
   have hrange : memory.rangeAt { markWritten s (⟨⟨root, []⟩, .materialized⟩ : MemoryPlace _ ty) owners with
       bytes := stored } (⟨root, []⟩ : Place _ ty) = some ⟨⟨space, base, some id⟩, l.size, l.align⟩ := by
     simp [rangeAt, markWritten, found]
-  refine ⟨stored, hstore, ⟨⟨valid, copyOk⟩, fun _ => ⟨l, lay, by simp [found]; omega⟩, hwrite,
+  refine ⟨hstore, ⟨⟨valid, copyOk⟩, fun _ => ⟨l, lay, by simp [found]; omega⟩, hwrite,
     loadValue_of_load (by
       simp only [initializedAt, markWritten]; simp; exact ⟨by split <;> simp_all, fun _ _ _ ne eq => absurd eq ne⟩) valid live rfl nonzero hrange
       (by rw [← len]; exact hload _ aligned) back,
