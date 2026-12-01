@@ -21,9 +21,9 @@ from mutant_build import (HarnessError, Variant, build_variants, configure, erro
 
 # The largest peak resident set of any Lean process of this leg (module compiles and observations),
 # and the run that measured it.
-PEAK_MB = 1590
-MEASURED = ("x86-64 Linux, 3 Lean threads, local run 2026-12-01: 1588 MB; "
-            "1 thread, CI run 46692076757: 1343 MB")
+PEAK_MB = 1632
+MEASURED = ("x86-64 Linux, 1 Lean thread, CI run 46709097858 (2026-12-01): 1632 MB; "
+            "3 threads, local run 2026-12-01: 1588 MB")
 
 
 PIPELINE = Path("Concrete/Interfaces/Pipeline.lean")

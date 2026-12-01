@@ -51,7 +51,7 @@ Paths are relative to `scripts/`.
 - `checks/compiler/slice0_repro.sh` Compares independent builds to catch nondeterministic outputs.
 - `checks/compiler/slice0_trusted_base.lean` Prints the compiler premises and axioms for baseline comparison.
 - `checks/compiler/slice0_trusted_base.sh` Checks the premise and axiom baseline so trust changes are visible.
-- `checks/compiler/mutation_controls.sh` Runs the Lean-only mutation controls (refusal and memory exhaustion) once, on Linux, as its own required CI job.
+- `checks/compiler/mutation_controls.sh` Runs the named mutation-control legs: refusal and memory exhaustion (Lean only, CI job "Mutation controls (Lean)", Linux) and the LLVM printer mutants (CI job "LLVM mutation controls", both platforms).
 - `checks/compiler/memory_exhaustion_mutation.py` Rebuilds the transfer-rollback control against mutants of the committed step and of the placement sequence; each mutant must be killed by a compiling kernel refutation, with every other declaration intact.
 - `checks/compiler/refusal_mutation_controls.py` Compares the working audit and supplied historical audits on each compiled pipeline mutation, checks the unreachable-statement fixture against a changed specification span, and checks backend-policy refusal controls against changed rule revisions.
 - `checks/compiler/tests.sh` Checks native LLVM and LCB execution against the test manifest.

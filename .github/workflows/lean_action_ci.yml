@@ -353,7 +353,7 @@ jobs:
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
   # that the stage audits, the unreachable-statement fixture, the backend policy revisions and the
   # memory-exhaustion rollback proof reject it. No native code runs, so the job runs once, on Linux;
-  # the LLVM printer mutants run native executables and stay in Tests on both platforms.
+  # the LLVM printer mutants run native executables and have their own job on both platforms.
   mutation-controls:
     name: Mutation controls (Lean)
     # The compiler's devshell (flake.nix default), entered per step; the gates shell has no Lean.
@@ -371,7 +371,37 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Mutation controls (refusal and memory exhaustion)
-        run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh
+        run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh refusal memory-exhaustion
+
+  # The LLVM printer mutants (scripts/checks/compiler/mutation_controls.sh llvm): each mutant rebuilds
+  # the modules the fixtures load that import the mutated printer module, and the differential
+  # controls run the emitted LLVM natively, so the job runs on both platforms. It is separate from
+  # Tests so that each keeps its run under 80% of its time limit on the macOS runner.
+  llvm-mutation-controls:
+    name: LLVM mutation controls (${{ matrix.arch }})
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-latest
+          - arch: aarch64-macos
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: LLVM mutation controls
+        run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh llvm
 
   artifacts:
     name: Slice 0 artifacts (${{ matrix.arch }})
@@ -507,6 +537,7 @@ jobs:
       - oracle-hosted
       - tests
       - mutation-controls
+      - llvm-mutation-controls
       - artifacts
       - trusted-base
       - reproducibility
