@@ -312,14 +312,16 @@ inductive Landed (P : ProgramRenaming mem ssa) (post : Nat) (n qT : MemoryRegist
 stack `stk`, the target first runs `pre` forced steps to `q'L`. Then either the source stutters
 (`stutter`: one step at the empty choice to `n`, decreasing `remainingInstructions`, related to
 `q'L` under the same stack), or every target step from `q'L` at a choice `ch` is matched by one
-source step at `ch` that lands (`matched`). -/
+source step at `ch` that lands (`matched`). A stutter has no forced suffix: its index pins
+`post = 0` (every stuttering plan, a virtual bind/assign/begin/end, has `post = 0`), so a rank read
+off the plan never depends on a field the constructor ignores. -/
 inductive LiftStep (P : ProgramRenaming mem ssa) (stk : List (SavedFrame lang))
     (q q' : MemoryRegisters language profile) : LiftPlan → Prop where
-  | stutter {pre post : Nat} {q'L n : MemoryRegisters language profile}
+  | stutter {pre : Nat} {q'L n : MemoryRegisters language profile}
       {rho' : Rho language.operands.Ty lang.literal}
       (run : ssa.regView.ForcedRun ssa.Forced pre q' q'L) (hM : mem.StepWith ⟨[], none⟩ q n)
       (dec : remainingInstructions mem n < remainingInstructions mem q)
-      (hR : ProgRel mem ssa P rho' [] [] stk n q'L) : LiftStep P stk q q' ⟨.stutter, pre, post⟩
+      (hR : ProgRel mem ssa P rho' [] [] stk n q'L) : LiftStep P stk q q' ⟨.stutter, pre, 0⟩
   | matched {pre post : Nat} {q'L : MemoryRegisters language profile}
       (run : ssa.regView.ForcedRun ssa.Forced pre q' q'L)
       (sim : ∀ ch qT, ssa.regView.StepWith ch q'L qT → ∃ n, mem.StepWith ch q n ∧ Landed P post n qT) :
@@ -328,11 +330,11 @@ inductive LiftStep (P : ProgramRenaming mem ssa) (stk : List (SavedFrame lang))
 theorem LiftStep.stutter_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
     {q q' : MemoryRegisters language profile} {pre post : Nat}
     (h : LiftStep P stk q q' ⟨.stutter, pre, post⟩) :
-    ∃ (q'L n : MemoryRegisters language profile) (rho' : Rho language.operands.Ty lang.literal),
+    post = 0 ∧ ∃ (q'L n : MemoryRegisters language profile) (rho' : Rho language.operands.Ty lang.literal),
       ssa.regView.ForcedRun ssa.Forced pre q' q'L ∧ mem.StepWith ⟨[], none⟩ q n ∧
       remainingInstructions mem n < remainingInstructions mem q ∧ ProgRel mem ssa P rho' [] [] stk n q'L := by
   cases h with
-  | stutter run hM dec hR => exact ⟨_, _, _, run, hM, dec, hR⟩
+  | stutter run hM dec hR => exact ⟨rfl, _, _, _, run, hM, dec, hR⟩
 
 theorem LiftStep.matched_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
     {q q' : MemoryRegisters language profile} {pre post : Nat}
@@ -341,6 +343,43 @@ theorem LiftStep.matched_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFra
       ∀ ch qT, ssa.regView.StepWith ch q'L qT → ∃ n, mem.StepWith ch q n ∧ Landed P post n qT := by
   cases h with
   | matched run sim => exact ⟨_, run, sim⟩
+
+/-- **A matched lift at a known target step lands at the source's own successor.** Given the
+target's forced run to the matched point (`hRun`, any predicate: `ForcedRun.det`), a normal target
+step from there at a choice `ch` followed by its forced suffix (`hRun'`), and any source step at
+`ch` (`hM`), the source successor is the one the lift matched (per-choice determinism,
+`Memory.StepWith.det`), and it is related by `ProgRel` to the end of the suffix. This is how a
+concrete run threads the lifts: the target fixes the choice, the source is pinned by it. -/
+theorem LiftStep.matched_land {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {q q' q'L qT qR n : MemoryRegisters language profile} {pre post : Nat}
+    {Q Q' : MemoryRegisters language profile → Prop}
+    (h : LiftStep P stk q q' ⟨.matched, pre, post⟩) (wf : mem.LayoutsWF) (hMS : mem.MatSized q)
+    (hRun : ssa.regView.ForcedRun Q pre q' q'L) {ch : StepChoice language}
+    (hT : ssa.regView.StepWith ch q'L qT) (hNX : qT.resourceExhausted = false)
+    (hRun' : ssa.regView.ForcedRun Q' post qT qR) (hM : mem.StepWith ch q n) :
+    ∃ (rho' : Rho language.operands.Ty lang.literal) (stk' : List (SavedFrame lang)),
+      ProgRel mem ssa P rho' [] [] stk' n qR := by
+  obtain ⟨q'L', run, sim⟩ := h.matched_inv
+  cases run.det hRun
+  obtain ⟨n', hM', hL⟩ := sim ch qT hT
+  cases Memory.StepWith.det wf hMS hM' hM
+  cases hL with
+  | exhausted hE => rw [hE.exhausted'] at hNX; cases hNX
+  | rel _ run2 hR => cases run2.det hRun'; exact ⟨_, _, hR⟩
+
+/-- **A stuttering lift at a known target run lands at the source's own successor.** The source
+step at the empty choice is pinned by per-choice determinism, and the target stays at the end of
+its forced run. -/
+theorem LiftStep.stutter_land {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {q q' q'L n : MemoryRegisters language profile} {pre post : Nat}
+    {Q : MemoryRegisters language profile → Prop}
+    (h : LiftStep P stk q q' ⟨.stutter, pre, post⟩) (wf : mem.LayoutsWF) (hMS : mem.MatSized q)
+    (hRun : ssa.regView.ForcedRun Q pre q' q'L) (hM : mem.StepWith ⟨[], none⟩ q n) :
+    ∃ rho' : Rho language.operands.Ty lang.literal, ProgRel mem ssa P rho' [] [] stk n q'L := by
+  obtain ⟨-, q'L', n', rho', run, hM', -, hR⟩ := h.stutter_inv
+  cases run.det hRun
+  cases Memory.StepWith.det wf hMS hM' hM
+  exact ⟨rho', hR⟩
 
 /-! ## The landing lemmas (the ruling's branch condition) -/
 
