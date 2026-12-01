@@ -764,7 +764,9 @@ theorem cStepFields :
 
 /-! Controls for the closing `with_unfolding_all decide` of the field checks: it accepts a closed
 goal and refuses a free variable, an unassigned metavariable, and a free variable visible only as
-an instance argument, each with its own error and no other message (pinned by `#guard_msgs`). -/
+an instance argument, each with its own error and no other message (pinned by `#guard_msgs`).
+The refusals are `#check`ed terms, not `example`s: a refused proof declares nothing, so the trust
+scan's kernel leg never meets the `sorry` an error leaves behind. -/
 
 example : (2 : Nat) + 2 = 4 := by
   with_unfolding_all decide
@@ -772,24 +774,18 @@ example : (2 : Nat) + 2 = 4 := by
   b = b
 
 Hint: Use the `+revert` option to automatically clean up and revert free variables -/
-#guard_msgs in
-example (b : Nat) : b = b := by
-  with_unfolding_all decide
+#guard_msgs (error, drop info) in
+#check fun (b : Nat) => (by with_unfolding_all decide : b = b)
 /-- error: Expected type must not contain metavariables
-  ?n = 0 -/
-#guard_msgs in
-example : ∃ n : Nat, n = 0 := by
-  refine ⟨?n, ?h⟩
-  case h => with_unfolding_all decide
-  -- `case h` recovers from the refusal; close `?n` so that refusal is the only error.
-  case n => exact 0
+  ?n✝ = 0 -/
+#guard_msgs (error, drop info) in
+#check (by with_unfolding_all decide : ?n = 0)
 /-- error: Expected type must not contain free variables
   decide True = true
 
 Hint: Use the `+revert` option to automatically clean up and revert free variables -/
-#guard_msgs in
-example (d : Decidable True) : @decide True d = true := by
-  with_unfolding_all decide
+#guard_msgs (error, drop info) in
+#check fun (d : Decidable True) => (by with_unfolding_all decide : @decide True d = true)
 
 /-- `f`'s blocks, found by id as `Memory.blockAt` finds them: closed facts, evaluated once at no
 base. -/
