@@ -4874,6 +4874,7 @@ Concrete.Memory.SSARenamingSpike.LinearRhoUnique.update_literal	Quot.sound prope
 Concrete.Memory.SSARenamingSpike.LinearRhoUnique.update_none	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoadsFresh.nil	propext
 Concrete.Memory.SSARenamingSpike.LoadsFresh.of_append_left	propext
+Concrete.Memory.SSARenamingSpike.LoadsFresh.of_loadDests_nil	propext
 Concrete.Memory.SSARenamingSpike.LoadsFresh.tail	propext
 Concrete.Memory.SSARenamingSpike.LoadsWellFormed.get	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.LoadsWellFormed.mono	Quot.sound propext
@@ -5148,7 +5149,6 @@ Concrete.Memory.SSARenamingSpike.ProgWitness.pEndM	Classical.choice Quot.sound p
 Concrete.Memory.SSARenamingSpike.ProgWitness.pEndX	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pEntries	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pFormed	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.ProgWitness.pFresh	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pGraph	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pGraphAt	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pInitial	Quot.sound propext

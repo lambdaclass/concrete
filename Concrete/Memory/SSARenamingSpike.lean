@@ -5239,10 +5239,17 @@ theorem OperandsRename.matLoads {siteOf : Nat → CFGSite} :
         obtain ⟨a, ha, hp⟩ := List.mem_flatMap.mp hp
         exact List.mem_flatMap.mpr ⟨a, List.mem_cons_of_mem _ ha, hp⟩) (OperandsRename.matLoads rest o ho)
 
-/-- No loads are fresh against any map. -/
-theorem LoadsFresh.nil {rho : Rho language.operands.Ty lang.literal} : LoadsFresh rho [] := by
+/-- **Ops with no synthetic load are fresh against any map** (`loadDests ops = []`): a located op,
+a transfer, or any list of them. -/
+theorem LoadsFresh.of_loadDests_nil {rho : Rho language.operands.Ty lang.literal}
+    {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    (h : loadDests (lang := lang) ops = []) : LoadsFresh rho ops := by
   intro z sr _ _
-  obtain ⟨_, _ | _⟩ := sr <;> simp [loadDests]
+  obtain ⟨_, _ | _⟩ := sr <;> simp [h]
+
+/-- No loads are fresh against any map. -/
+theorem LoadsFresh.nil {rho : Rho language.operands.Ty lang.literal} : LoadsFresh rho [] :=
+  LoadsFresh.of_loadDests_nil rfl
 
 theorem LoadsFresh.tail {rho : Rho language.operands.Ty lang.literal}
     {o : RegOp (SpikeSSAInst lang) (SyntheticInst lang)}

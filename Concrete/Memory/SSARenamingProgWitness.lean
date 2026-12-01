@@ -129,24 +129,17 @@ theorem pGraph : (pMem o).graphAt (language := pLanguage) witnessFn =
 def pRhoEnd : Rho EarlyTy witnessLowering.literal :=
   updateRho (updateRho (fun _ => none) ⟨1⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩ none
 
-/-- An instruction with no synthetic load is fresh against any map. -/
-theorem pFresh {rho : Rho EarlyTy witnessLowering.literal}
-    {ops : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering))}
-    (h : loadDests (language := pLanguage) ops = []) : LoadsFresh (language := pLanguage) rho ops := by
-  intro z sr _ _
-  obtain ⟨_, _ | _⟩ := sr <;> simp [h]
-
 /-- The source block's body renames to the lowered body, from the empty map: the bind's load of
 `m` is fresh against the map at its start (`LoadsFresh`). -/
 theorem pInsts :
     InstsRename (language := pLanguage) (pMem o) witnessFn ⟨0⟩ 0 (fun _ => none) (pBody o) (pSBody o)
       [o, o, o] pRhoEnd :=
-  .cons (.beginMaterialized rfl) (pFresh rfl)
-    (.cons (.op (mAddrs := []) .nil (.materialized _)) (pFresh rfl)
-      (.cons (.beginVirtual rfl) (pFresh rfl)
+  .cons (.beginMaterialized rfl) (.of_loadDests_nil rfl)
+    (.cons (.op (mAddrs := []) .nil (.materialized _)) (.of_loadDests_nil rfl)
+      (.cons (.beginVirtual rfl) (.of_loadDests_nil rfl)
         (.cons (.bindVirtual (.materializedLoad .copy ⟨⟨0⟩, []⟩ ⟨0⟩)) (fun _ _ _ h => nomatch h)
-          (.cons (.endVirtual rfl) (pFresh rfl)
-            (.cons (.endMaterialized rfl) (pFresh rfl) .nil)))))
+          (.cons (.endVirtual rfl) (.of_loadDests_nil rfl)
+            (.cons (.endMaterialized rfl) (.of_loadDests_nil rfl) .nil)))))
 
 /-- The lowered block's metadata (empty body: `bodies` is the only body carrier). -/
 def pBlkB : MemoryBlock witnessLowering :=
