@@ -27,7 +27,7 @@ every block end (`trapOrigin_end_agree`) and at every located instruction whose 
 (`terminalObservation_located_agree`).
 
 The converse of the return agreement is discharged by source safety in
-`SSARenamingHosted` (`terminalObservation_returned_converse`).
+`SSARenamingSafety` (`terminalObservation_returned_converse`).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike

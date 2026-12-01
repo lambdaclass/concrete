@@ -14,11 +14,13 @@ carrier-generic register view, starting at `SpikeRegView.entryState`. Until the 
   `SSA.Execution`.
 - `SpikeRegView.Execution` is `hostedSem` over the register view's own step, entry state and
   hosted result; `SpikeSSA.Execution` is it on the lowered program's register view.
-- The ONLY access lemmas, which survive the reseal: `SpikeSSA.execution_initial_iff`,
-  `SpikeSSA.execution_step_iff`, `Memory.execution_step_iff` (both plain: a hosted step is a raw
-  step, through the private `hostedSem_step_iff`), `SpikeSSA.execution_result_iff` and
-  `trace_agree`. No proof outside
-  this file unfolds `SpikeSSA.Execution`, `SpikeRegView.Execution` or `hostedSem`.
+- The ONLY access lemmas, which survive the reseal, one per semantics and kind:
+  `SpikeSSA.execution_initial_iff` / `Memory.execution_initial_iff`, `SpikeSSA.execution_step_iff` /
+  `Memory.execution_step_iff` (both plain: a hosted step is a raw step, through the private
+  `hostedSem_step_iff`), `SpikeSSA.execution_result_iff` / `Memory.execution_result_iff`, and
+  `trace_agree`. No proof outside this file unfolds `Memory.Execution`, `SpikeSSA.Execution`,
+  `SpikeRegView.Execution` or `hostedSem`, so only this file's pins depend on Contracts' private
+  definitions.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -110,6 +112,12 @@ theorem SpikeSSA.execution_initial_iff {ssa : SpikeSSA lang profile} {q : Memory
     (SpikeSSA.Execution (language := language)).initial ssa q ↔ q = ssa.regView.entryState :=
   Iff.rfl
 
+/-- **`Memory`'s hosted initial state is the public mirror of its entry state** (through
+`memory_execution_eq`). -/
+theorem Memory.execution_initial_iff {mem : Memory lang profile} {q : MemoryRegisters language profile} :
+    (Memory.Execution (language := language)).initial mem q ↔ q = memEntryState mem :=
+  Iff.rfl
+
 /-- **A hosted step is a raw step** wherever a raw step only appends effects and steps only from a
 state with no result: the other two conjuncts of the hosted step then hold. Private: the two plain
 `execution_step_iff` lemmas below are the access surface. -/
@@ -149,6 +157,13 @@ theorem Memory.execution_step_iff {mem : Memory lang profile} {p n : MemoryRegis
 theorem SpikeSSA.execution_result_iff {ssa : SpikeSSA lang profile} {q : MemoryRegisters language profile}
     {o : Concrete.Contracts.Observation} :
     (SpikeSSA.Execution (language := language)).result ssa q o ↔ ssa.regView.hostedResult q = some o :=
+  Iff.rfl
+
+/-- **`Memory`'s hosted result is the public mirror of its result** (through
+`memory_execution_eq`). -/
+theorem Memory.execution_result_iff {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {o : Concrete.Contracts.Observation} :
+    (Memory.Execution (language := language)).result mem q o ↔ memHostedResult mem q = some o :=
   Iff.rfl
 
 /-- **Traces agree** where the effects and the hosted results agree. -/

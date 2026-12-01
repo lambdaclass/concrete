@@ -2,7 +2,7 @@ import Concrete.Memory.SSARenamingOpProg
 import Concrete.Memory.SSARenamingBindAssignProg
 import Concrete.Memory.SSARenamingLifetimeProg
 import Concrete.Memory.SSARenamingCallForced
-import Concrete.Memory.SSARenamingHosted
+import Concrete.Memory.SSARenamingSafety
 
 /-!
 # Every safe checkpoint lifts (IR1 spike, unsealed)

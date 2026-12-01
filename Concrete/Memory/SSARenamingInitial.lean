@@ -87,7 +87,7 @@ theorem SimState.targetInitial (H : SimHyps mem ssa) (P : ProgramRenaming mem ss
     {q : MemoryRegisters language profile} (hq : (SpikeSSA.Execution (language := language)).initial ssa q) :
     ∃ p, (Memory.Execution (language := language)).initial mem p ∧ SimState P p q := by
   rw [SpikeSSA.execution_initial_iff.mp hq]
-  exact ⟨memEntryState mem, execution_initial_iff.mpr rfl, SimState.initial P H.db H.safe⟩
+  exact ⟨memEntryState mem, Memory.execution_initial_iff.mpr rfl, SimState.initial P H.db H.safe⟩
 
 end Initial
 

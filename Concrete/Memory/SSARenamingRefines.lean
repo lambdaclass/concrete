@@ -17,7 +17,7 @@ progress ruling).
 
 The executions are read only through the access lemmas of `SSARenamingTarget`
 (`SpikeSSA.execution_step_iff`, `SpikeSSA.execution_result_iff`, `Memory.execution_step_iff`,
-`trace_agree`) and `SSARenamingHosted` (`execution_result_iff`).
+`Memory.execution_result_iff`, `trace_agree`).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -45,7 +45,7 @@ theorem ssaRenaming_simulation (H : SimHyps mem ssa) (P : ProgramRenaming mem ss
      targetFinish := fun p q o hFin _ hS hRes => by
        have hR := SpikeSSA.execution_result_iff.mp hRes
        obtain ⟨p', hSteps, hEq, hS'⟩ := SimState.settle H hFin hS (by rw [hR]; exact Option.some_ne_none o)
-       exact ⟨p', hSteps, execution_result_iff.mpr (hEq.trans hR), trace_agree hS'.pos.effectsEq hEq.symm⟩ },
+       exact ⟨p', hSteps, Memory.execution_result_iff.mpr (hEq.trans hR), trace_agree hS'.pos.effectsEq hEq.symm⟩ },
     rfl⟩
 
 /-- **The SSA renaming refines `Memory`**: BuildsSSA's last clause, with `SpikeSSA`. Source safety
