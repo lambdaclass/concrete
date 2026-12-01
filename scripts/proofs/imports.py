@@ -41,10 +41,13 @@ def is_tactics_module(module):
     return module == 'ConcreteSpec.Tactics' or module.startswith('ConcreteSpec.Tactics.')
 
 
-def drop_import(source, module):
+def drop_import(source, module, replacement=None):
+    """Remove the import command of `module`, or replace it by `import replacement`."""
     actual, spans, _ = module_imports(source, MODULES)
     for mod, (start, end) in zip(actual, spans):
         if mod == module:
+            if replacement is not None:
+                return source[:start] + f'import {replacement}' + source[end:]
             line_end = source.find('\n', end)
             line_end = len(source) if line_end < 0 else line_end + 1
             stop = line_end if not source[end:line_end].strip() else end
@@ -98,7 +101,8 @@ def dependencies(source, temp, built_module=None, *, dropped=None):
 # realizes the equation lemmas of the sealed `<Root>.<rest>`, ConcreteSpec.CoreEquations those of Lean
 # core definitions. A module imports the owner of every definition whose equations elaboration
 # realizes, whether or not its proof terms cite them, and the owner imports the definer. So an
-# owner import stands for its definer here, and CoreEquations for no project module.
+# owner import stands for its definer in the constant comparison, and CoreEquations for no project
+# module; that it is needed at all is witnessed by elaboration (owner_import_needed).
 CORE_EQUATIONS = 'ConcreteSpec.CoreEquations'
 
 
@@ -112,12 +116,45 @@ def stands_for(module):
     return module
 
 
+def owner_import_needed(source, module, temp, search):
+    """An equation owner contributes realized names, which its importer's proof terms need not cite;
+    witness necessity by elaboration, as for tactic modules. Without the owner import (its definer
+    imported in its place, unless already imported), the module either fails to elaborate or
+    realizes, and so exports, a declaration the owner exports."""
+    actual, _, _ = module_imports(source, MODULES)
+    definer = stands_for(module)
+    without = drop_import(source, module, definer if definer is not None and definer not in actual else None)
+    probe = temp.with_name('ProbeWithoutOwner.lean')
+    probe.write_text(rename_examples(without, lambda line: f'⟪import-example⟫{line}'))
+    result = subprocess.run(
+        ['bash', str(ROOT / 'scripts/checks/lib/bounded.sh'), '300',
+         'lake', 'env', 'env', 'LEAN_PATH=' + search, 'lean',
+         '-DwarningAsError=true', '-DautoImplicit=false', '-R', str(temp.parent),
+         '-o', str(probe.with_suffix('.olean')), str(probe)],
+        cwd=ROOT, text=True, capture_output=True)
+    if result.returncode != 0:
+        return True
+    shared = run(['lake', 'env', 'env', 'LEAN_PATH=' + search, 'lean', '--run',
+                  str(ROOT / 'scripts/proofs/imports.lean'), 'shared', probe.stem, module])
+    return any(line.startswith('SHARED ') for line in shared.splitlines())
+
+
+def unneeded_owner_imports(source, temp):
+    """The equation-owner imports (ISS-0085) the module does not need, in source order."""
+    actual, _, _ = module_imports(source, MODULES)
+    owners = [m for m in actual if stands_for(m) != m]
+    if not owners:
+        return []
+    search = str(temp.parent) + ':' + run(['lake', 'env', 'printenv', 'LEAN_PATH']).strip()
+    return [m for m in owners if not owner_import_needed(source, m, temp, search)]
+
+
 def matches(source, deps):
     actual, _, _ = module_imports(source, MODULES)
     return sorted({m for m in map(stands_for, actual) if m is not None}) == deps
 
 
-def rewrite(source, deps):
+def rewrite(source, deps, unneeded=()):
     actual, spans, _ = module_imports(source, MODULES)
     if not spans:
         raise SystemExit('imports: missing import header')
@@ -126,10 +163,12 @@ def rewrite(source, deps):
     remaining = set(deps)
     edits = []
     for module, (start, end) in zip(actual, spans):
-        if stands_for(module) is None or (stands_for(module) != module and stands_for(module) in deps):
+        if module in unneeded:
+            pass  # an unneeded equation owner: removed; its definer is imported if used
+        elif stands_for(module) is None or (stands_for(module) != module and stands_for(module) in deps):
             remaining.discard(stands_for(module))  # an equation owner: kept, and it covers its definer
             continue
-        if module in remaining:
+        elif module in remaining:
             remaining.remove(module)
             continue
         line_end = source.find('\n', end)
@@ -235,6 +274,27 @@ def controls(temp):
         raise SystemExit('equation-owner import control rejected')
     if matches('import ConcreteSpec.SealedEquations.Spec.GrammarVocab\n' + good, dependencies(good, temp)):
         raise SystemExit('an equation owner of an unused definer accepted')
+    # An equation-owner import is needed only if, without it, the module realizes a name the owner
+    # exports: a use of the realized lemma (needed), a use of the definition alone (unneeded).
+    owner = 'ConcreteSpec.SealedEquations.Spec.GrammarVocab'
+    owner_header = f'import {owner}\nopen ConcreteSpec\nset_option linter.defProp false in\n'
+    owner_used = owner_header + 'def ownerUse := @Surface0.Radix.basePrefix.eq_1\n'
+    owner_unused = owner_header + 'def ownerUse := @Surface0.Radix.basePrefix\n'
+    if unneeded_owner_imports(owner_used, temp) or not matches(owner_used, dependencies(owner_used, temp)):
+        raise SystemExit('needed equation-owner import control rejected')
+    if unneeded_owner_imports(owner_unused, temp) != [owner]:
+        raise SystemExit('unneeded equation-owner import control accepted')
+    fixed = rewrite(owner_unused, dependencies(owner_unused, temp), [owner])
+    if (module_imports(fixed, MODULES)[0] != ['ConcreteSpec.Spec.GrammarVocab'] or
+            unneeded_owner_imports(fixed, temp) or not matches(fixed, dependencies(fixed, temp))):
+        raise SystemExit(f'unneeded equation-owner rewrite failed:\n{fixed}')
+    core_header = ('import ConcreteSpec.CoreEquations\nimport ConcreteSpec.Spec.Basics\n'
+                   'open ConcreteSpec\ndef coreControl : Name := ⟨"core"⟩\n')
+    core_used = core_header + 'set_option linter.defProp false in def coreUse := @List.any.eq_def\n'
+    if unneeded_owner_imports(core_used, temp):
+        raise SystemExit('needed core-equation import control rejected')
+    if unneeded_owner_imports(core_header, temp) != ['ConcreteSpec.CoreEquations']:
+        raise SystemExit('unneeded core-equation import control accepted')
     deps = dependencies(good, temp)
     if not matches(good, deps):
         raise SystemExit('positive direct-import control rejected')
@@ -296,7 +356,7 @@ def controls(temp):
             raise SystemExit('used ConcreteSpec.Tactics import control rejected')
         if matches(unused_tactics, dependencies(unused_tactics, temp)):
             raise SystemExit('unused ConcreteSpec.Tactics import control accepted')
-    print('imports: extra, transitive-only, commented-header, tactics and rewrite controls pass')
+    print('imports: extra, transitive-only, commented-header, tactics, equation-owner necessity and rewrite controls pass')
 
 
 def main():
@@ -314,13 +374,17 @@ def main():
                 deps = dependencies(source, temp, '.'.join(path.relative_to(ROOT).with_suffix('').parts))
             except LexError as e:
                 raise SystemExit(f'imports: {path.relative_to(ROOT)}:{e}') from None
+            unneeded = unneeded_owner_imports(source, temp)
             print(f'{path.relative_to(ROOT)}: {", ".join(deps)}', flush=True)
-            if not matches(source, deps):
+            if not matches(source, deps) or unneeded:
                 if args.write:
-                    path.write_bytes(rewrite(source, deps).encode('utf-8'))
+                    path.write_bytes(rewrite(source, deps, unneeded).encode('utf-8'))
                 else:
                     failed = True
-                    print('  import header differs from direct constant dependencies', flush=True)
+                    if unneeded:
+                        print(f'  unneeded equation-owner imports: {", ".join(unneeded)}', flush=True)
+                    if not matches(source, deps):
+                        print('  import header differs from direct constant dependencies', flush=True)
     return int(failed)
 
 

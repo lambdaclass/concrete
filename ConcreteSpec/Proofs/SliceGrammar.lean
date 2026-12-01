@@ -19,11 +19,7 @@ import ConcreteSpec.Spec.VerifyMachine
 import ConcreteSpec.StageGrammarCore
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Surface1
-import ConcreteSpec.SealedEquations.Spec.GrammarData
-import ConcreteSpec.SealedEquations.Spec.GrammarVocab
 import ConcreteSpec.SealedEquations.Spec.SliceGrammar
-import ConcreteSpec.SealedEquations.StageGrammarCore
-import ConcreteSpec.SealedEquations.StageInterface
 
 /-! Production grammar proofs for the 78-production early recognition grammar:
 1. Generic `SharedGrammar` ↔ `RawGrammar` certified table bridge and `TableVerifier`

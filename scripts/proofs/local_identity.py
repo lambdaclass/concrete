@@ -18,6 +18,15 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+# Equation lemmas the scan marks but admits because their definition is clean (local_identity.lean,
+# ISS-XXXX: a generated statement's re-elaborated `List Nat` binder). Growth is reviewed here.
+EXEMPTED = sorted([
+    'ConcreteSpec.Borrow.elem.eq_1',
+    'ConcreteSpec.Borrow.vrun.eq_3',
+    'ConcreteSpec.Borrow.vrun.eq_5',
+    'ConcreteSpec.Borrow.vrun.eq_def',
+    'ConcreteSpec.Brand.State.bind.eq_1',
+])
 
 
 def run(args, *, env=None):
@@ -266,6 +275,14 @@ def main():
             'structure': 'structure Hidden where\n  key : ConcreteSpec.Var\n  spelling : String\ndef leak : Hidden := ⟨⟨0⟩, "x"⟩',
             'nested structure alias': 'structure Hidden where\n  entries : List (ConcreteSpec.Var × String)\nabbrev Alias := Hidden\ndef leak : Alias := ⟨[]⟩',
         }
+        # The equation-lemma exemption admits only lemmas of a clean definition: the realized lemma
+        # of a refused definition is refused under its own name.
+        module, namespace = semantic_file(
+            'import ConcreteSpec.Diagnostics.Types\nimport ConcreteSpec.Spec.Slice1Syntax\n'
+            'def leak : ConcreteSpec.Var → String := fun _ => "x"\n'
+            '#guard_msgs (drop info) in #print axioms leak.eq_1')
+        scan_later(module, namespace, 'equation lemma of a refused definition',
+                   'semantic diagnostics dependency: leak.eq_1')
         for label, declaration in controls.items():
             module, namespace = semantic_file(
                 'import ConcreteSpec.Diagnostics.Types\nimport ConcreteSpec.Spec.Slice1Syntax\n' + declaration)
@@ -295,6 +312,10 @@ def main():
             records = [json.loads(line) for line in result.stdout.splitlines()]
             if [record['module'] for record in records] != [item[0] for item in scans]:
                 raise ValueError('missing, reordered or duplicate batch results')
+            exempted = sorted(records[0]['exempted'])
+            if scans[0][0] != 'ConcreteSpec' or exempted != EXEMPTED:
+                raise SystemExit(f'equation-lemma exemption changed: admitted {exempted}, pinned {EXEMPTED}')
+            print(f'control: the semantic scan admits exactly the {len(EXEMPTED)} pinned equation lemmas')
             for record, (_, label, expected) in zip(records, scans):
                 names = record['refusals']
                 if not isinstance(names, list) or not all(isinstance(n, str) for n in names):

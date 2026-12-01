@@ -3,8 +3,6 @@ import ConcreteSpec.Spec.ConstructiveUInt64
 import ConcreteSpec.Spec.LL1
 import ConcreteSpec.Spec.TableVerifier
 import ConcreteSpec.Spec.VerifyMachine
-import ConcreteSpec.SealedEquations.Spec.TableVerifier
-import ConcreteSpec.SealedEquations.Spec.VerifyMachine
 
 namespace ConcreteSpec.GrammarVerification
 open ConcreteSpec.StageGrammar
