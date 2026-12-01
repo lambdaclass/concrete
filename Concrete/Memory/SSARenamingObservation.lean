@@ -278,8 +278,8 @@ theorem terminalObservation_returned_agree {mem : Memory lang profile} {ssa : Sp
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
   have hFA : aR.frame = q.frame := hCtxA.1
   have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' :=
-    EndRel.of_stateRel_canEnd hRelA (hWF.readOperands (by whole) hRead).1 hAll
-  have hAll' := hE.all_canEnd P.header (hWF'.readOperands (by whole) hRead').1 (hFA ▸ hCompat) hAll
+    EndRel.of_stateRel_canEnd hRelA (hWF.readOperands hOW hRead).1 hAll
+  have hAll' := hE.all_canEnd P.header (hWF'.readOperands hOW' hRead').1 (hFA ▸ hCompat) hAll
   simp only [hAll, hAll', Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hObs ⊢
   exact hObs
 

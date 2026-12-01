@@ -84,6 +84,17 @@ def InstWhole : MemoryInst lang → Prop
 def EdgeWhole (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) : Prop :=
   ∀ a ∈ edge.arguments, ReadWhole a.2
 
+/-- An edge without arguments reads nothing, so its reads are whole. -/
+theorem EdgeWhole.nil (target : BlockId) :
+    EdgeWhole (lang := lang) (⟨target, []⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) :=
+  fun _ h => nomatch h
+
+/-- An edge whose argument reads are whole. -/
+theorem EdgeWhole.of_readsWhole {target : BlockId}
+    {reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))} (h : ReadsWhole (lang := lang) reads) :
+    EdgeWhole (lang := lang) (⟨target, reads⟩ : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) :=
+  h
+
 /-- Every read a terminator names is whole. -/
 def TermWhole : MemoryTerm lang → Prop
   | .jump edge => EdgeWhole edge

@@ -316,8 +316,6 @@ theorem edgeCapArgs_whole (base : Nat) {tys : List language.operands.Ty}
   · obtain ⟨k, -, rfl⟩ := List.mem_map.mp hr
     exact registerRead_whole (lang := lang) base k.cur
 
-macro_rules | `(tactic| whole) => `(tactic| exact edgeCapArgs_whole _ _ _)
-
 /-- **The `RenamingOf` edge clause** for a `Memory` jump to `T` reading `mArgs`, lowered
 through the split block `S` and the capture block `C`. `rhoEnd` is the source block's end
 `rho`, `rho1` the `rho` after the argument reads, and `entry` the entry `rho` of `T`. The
@@ -572,7 +570,8 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
   have hCapsEq : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCapsEq
   exact ⟨qS', qC', hEnter, ⟨qL', hLoads, hCap⟩, hRel1,
-    (hLoads.stateWF (hWF'.transfer (by whole) hEnter)).transfer (by whole) hCap⟩
+    (hLoads.stateWF (hWF'.transfer (EdgeWhole.nil _) hEnter)).transfer
+      (EdgeWhole.of_readsWhole (edgeCapArgs_whole base sArgs ks0)) hCap⟩
 
 /-- **The parameters of the edge's target block are the slots' parameters.** -/
 theorem EdgeRenaming.params_eq {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
@@ -725,7 +724,8 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {ssa : SpikeSSA
       hCompatQ h.argsRename.readsWhole hRead hVals hRel1 hWF hWFC' ((blockAt_with h.blockOfM) q hFrame)
       (h.params_eq hShape)
       hOK hT
-  have hWFT' : ssa.regView.metaView.StateWF qt := (hWFC'.readOperands (by whole) hReadT).1.paramOutcome hPOT
+  have hWFT' : ssa.regView.metaView.StateWF qt :=
+    (hWFC'.readOperands (EdgeSlot.capReads_whole base slots) hReadT).1.paramOutcome hPOT
   obtain ⟨n'', hJ, hR⟩ :=
     h.jump_half hForm hFrame hCompat hWF slots hShape hRead hVals hOK hT hFN ks hKShape hKBound hRel2 hWFT'
   rw [← hKShape, edgeCapArgs_shape] at h3

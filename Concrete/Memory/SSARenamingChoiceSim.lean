@@ -73,7 +73,7 @@ theorem edge_transfer_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA l
     ∃ n, mem.TransferWith edge pls q n false ∧
       StateRel mem ssa.regView base (EdgeSlot.rhoAfter rho slots) [] n n' ∧
       n.frame = q.frame ∧ n.block = edge.target ∧ n.instruction = 0 := by
-  obtain ⟨n, hT, hR, rest⟩ := edge_transfer_simulates hForm hHdr slots edge hCompat (by whole) hRead hVals hRel
+  obtain ⟨n, hT, hR, rest⟩ := edge_transfer_simulates hForm hHdr slots edge hCompat hEW hRead hVals hRel
     hWF hWF' hBlock hParams hArgTys hOK hRead' (Memory.paramOutcome_iff.mpr ⟨pls, hW'⟩)
   obtain ⟨vals2, a2, blk2, hr2, hb2, hm2, hp2⟩ := hT
   obtain ⟨pls0, hw0⟩ := Memory.paramOutcome_iff.mp hp2

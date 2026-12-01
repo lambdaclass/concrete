@@ -398,9 +398,11 @@ theorem op_source_ready {mem : Memory lang profile} {q p : MemoryRegisters langu
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)
     have hWFA : mem.StateWF (Memory.applyOperation (Memory.prepareAddresses afterReads
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed) :=
-      ((hWF.readArgs (by whole) hRead).prepareAddresses_mat fun p hp => hFR ▸ hMatAddrs p hp).applyOperation
+      ((hWF.readArgs (ArgsWhole.of_memoryReads hW) hRead).prepareAddresses_mat
+          fun p hp => hFR ▸ hMatAddrs p hp).applyOperation
         (hPresOwn _ _ _ _ _ _ _ _ _ _ _ hOp
-          ((hWF.readArgs (by whole) hRead).prepareAddresses_mat fun p hp => hFR ▸ hMatAddrs p hp).ownBounded)
+          ((hWF.readArgs (ArgsWhole.of_memoryReads hW) hRead).prepareAddresses_mat
+            fun p hp => hFR ▸ hMatAddrs p hp).ownBounded)
     have hInA : x ∈ (Memory.applyOperation (Memory.prepareAddresses afterReads
         (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false changed).initialized := by
       change x ∈ (Memory.prepareAddresses afterReads _).initialized
@@ -507,7 +509,7 @@ theorem virtual_write_source_ready {mem : Memory lang profile}
   · intro v a hA hIn
     rw [hRead] at hA
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hA)
-    have hWFA : mem.StateWF afterRead := hWF.readValue (by whole) hRead
+    have hWFA : mem.StateWF afterRead := hWF.readValue hW hRead
     have hClsA := hFR ▸ hXCls
     refine ⟨hDest.1.2 ?_, hFR ▸ virtual_write_mutable hWFA hClsA hIn hDest.2.2.1⟩
     unfold Memory.initializedAt
@@ -639,7 +641,7 @@ theorem branch_simulates_step {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hT' : mem.Transfer ⟨(if flag then yes else no).target, mArgs.memoryReads⟩ afterRead n false := by
     rw [hReads]; exact hT
   obtain ⟨vals, qMid, hRead, hReady, hShape, hVals, hOK⟩ :=
-    hEdge.fill_of_transfer hFr hVP (hWF.readValue (by whole) hTest) hT'
+    hEdge.fill_of_transfer hFr hVP (hWF.readValue hTestW hTest) hT'
   exact hGo _ vals qMid hShape hReady hRead hVals hOK
 
 end StepForms

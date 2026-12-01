@@ -258,8 +258,8 @@ theorem capture_carried_split {mem : Memory lang profile}
       hArgsReady hRead'
   rw [hMemRead] at hReadMem
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hReadMem)
-  have hWFM : mem.StateWF qM := hWF.readArgs (by whole) hMemRead
-  have hWFA' : ssa.regView.metaView.StateWF afterRead' := hWFL'.readArgs (by whole) hRead'
+  have hWFM : mem.StateWF qM := hWF.readArgs (ArgsRename.argsWhole hArgsRen) hMemRead
+  have hWFA' : ssa.regView.metaView.StateWF afterRead' := hWFL'.readArgs (decodeArgs_whole base sArgs) hRead'
   have hFA' : afterRead'.frame = q.frame := hFReads'.trans (hFL.trans hF')
   have hCompatM : FrameCompat mem ssa qM.frame base := hFReads ▸ hCompat
   have hCXM : ∀ j ∈ jsC, mem.classAt qM.frame j.x = some .virtual ∧
@@ -289,7 +289,7 @@ theorem capture_carried_split {mem : Memory lang profile}
   have hRelGC := hRelG.with_pc g.block g.instruction C 0
   have hWFG : mem.StateWF g := hWFM.ghostState jsC
   have hWFR' : ssa.regView.metaView.StateWF { qr' with block := C, instruction := 0 } :=
-    (hWFA'.readOperands (by whole) hReadC).1.congr
+    (hWFA'.readOperands (captureReads_whole base jsC) hReadC).1.congr
   obtain ⟨n, hWP⟩ := writeParams_registers_progress hForm hCompatG regs valsAll hRelGC hWFR' hLen
     (fun c hc => hGF ▸ hFReads ▸ hCapTy c hc) hFreshG (fun _ _ _ h => nomatch h) hCapNodup
   have hRegs := capsOf_regs regs valsAll hLen
@@ -490,7 +490,7 @@ theorem mixed_edge_carried_jump {mem : Memory lang profile} {ssa : SpikeSSA lang
     exact ⟨hL2 hL, hI2 hI, by rw [hV2]; exact hV⟩
   -- step 3: the register jump
   have hCompatN : FrameCompat mem ssa n.frame base := hFN ▸ hCompat
-  have hWFN : mem.StateWF n := hWF.transfer (by whole) hT
+  have hWFN : mem.StateWF n := hWF.transfer (EdgeWhole.of_readsWhole hRW) hT
   have hQT : qt.frame = q.frame := hRel2.frameEq.trans hFN
   have hRhoC : ∀ k ∈ ks, rhoC k.x = some ⟨k.ty, .value k.cap⟩ := fun k hk =>
     rhoJump_at jsC rho1 k.capture hKXNodup (List.mem_map_of_mem hk)

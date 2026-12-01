@@ -413,7 +413,8 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
   have hTn : mem.Transfer ⟨T, mArgs.memoryReads⟩ qr n false := by
     obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW
     exact ⟨v, a, b, h1, h2, h3, Memory.paramOutcome_iff.mpr ⟨_, h4⟩⟩
-  have hWFT' : ssa.regView.metaView.StateWF st := (hWFC.readOperands (by whole) hReadT).1.paramOutcome hPO
+  have hWFT' : ssa.regView.metaView.StateWF st :=
+    (hWFC.readOperands (EdgeSlot.capReads_whole base slots) hReadT).1.paramOutcome hPO
   obtain ⟨n'', hJ, hR⟩ :=
     h.jump_half hForm rfl hCompat hWF slots hShape hRead hVals hOK hTn hFN ks hKShape hKBound hRel2 hWFT'
   -- the register jump from `qT = st.advance`
@@ -751,7 +752,7 @@ theorem EdgeRenaming.prefix_forcedRun {mem : Memory lang profile} {ssa : SpikeSS
     refine .step ⟨hf, .inl ⟨hs, hi⟩⟩ hStep (fun n hn => hdet q0 n q1 hf hs hi hW r hStep hn) ?_
     exact ih hT (hF1.trans hf) (hB1.trans hs) (by omega)
       (by rw [hI1, ← List.drop_drop, hd]; rfl) (hE1.trans hx)
-      (SpikeRegView.stateWF_load (by whole) hW hOp) (SpikeRegView.residentHandles_load r hOp)
+      (SpikeRegView.stateWF_load (materialized_whole src) hW hOp) (SpikeRegView.residentHandles_load r hOp)
 
 /-- **The edge prefix ends at a state that is not a result**: `C`'s synthetic transfer
 (`EdgeRenaming.interior_not_result`). -/
@@ -848,7 +849,8 @@ theorem ExecSyntheticLoads.forcedRun {mem : Memory lang profile} {rv : SpikeRegV
     refine .step (SpikeRegView.forcedAt_load hBody hOp) hS1
       (fun n hn => hCF.det wf' hWF.core rh (fun e he => Memory.StateWF.matSized hWF e he) hn hS1) ?_
     exact ih (by rw [hF]; exact hRest) (fun s hs hb => hAt s (hs.trans hF) (hb.trans hB)) hDrop'
-      (hE.trans hEx) (SpikeRegView.stateWF_load (by whole) hWF hStep) (SpikeRegView.residentHandles_load rh hStep)
+      (hE.trans hEx) (SpikeRegView.stateWF_load (materialized_whole src) hWF hStep)
+      (SpikeRegView.residentHandles_load rh hStep)
 
 /-- **The interior of a split edge is forced** (`SpikeSSA.Forced`): `S`'s loads, `S`'s capture
 jump and `C`'s register jump. -/
@@ -1111,8 +1113,8 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     VirtualReadReady.of_readValue hTestRen.whole hTestRen.isVirtual_of_nil hTest
   obtain ⟨afterRead', hRV, hRelT⟩ := readValue_virtual_forward hForm hCompat hRel hWF hWF' hTestRen hTestReady hTest
   have hFA : afterRead.frame = q.frame := (readValue_frame_effects_inst hTest).1
-  have hWFA := hWF.readValue (by whole) hTest
-  have hWFA' := hWF'.readValue (by whole) hRV
+  have hWFA := hWF.readValue (ReadRenames.whole hTestRen) hTest
+  have hWFA' := hWF'.readValue (registerRead_whole (ssa.baseOf q.frame) sTest) hRV
   -- the source's argument reads fill the slots
   have hTr₀ : mem.Transfer ⟨T, mArgs.memoryReads⟩ afterRead p₀ ex₀ := by
     obtain ⟨v, a, b, h1, h2, h3, h4⟩ := hTW₀

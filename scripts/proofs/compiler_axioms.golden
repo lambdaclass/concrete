@@ -4947,6 +4947,8 @@ Concrete.Memory.SSARenamingSpike.EdgeSlot.virtualParamDestinations_head._simp_1_
 Concrete.Memory.SSARenamingSpike.EdgeSlot.virtualParamDestinations_head._simp_1_2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeSlot.virtualParamDestinations_head._simp_1_3	propext
 Concrete.Memory.SSARenamingSpike.EdgeSlot.virtualParamDestinations_tail	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.EdgeWhole.nil	propext
+Concrete.Memory.SSARenamingSpike.EdgeWhole.of_readsWhole	propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge._simp_1_4	propext
 Concrete.Memory.SSARenamingSpike.EdgeWitness.concrete_mixed_edge._simp_1_5	propext

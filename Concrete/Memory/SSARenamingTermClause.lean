@@ -156,7 +156,7 @@ theorem branch_simulates_at {mem : Memory lang profile} {ssa : SpikeSSA lang pro
   have hFA : afterRead.frame = fn := hCtxM.1.trans hFrame
   have hExA : afterRead.resourceExhausted = false := hCtxM.2.2.2.1.trans hEx
   obtain ⟨qS', n'', h1, hES, ⟨hSt, hPt⟩, hR⟩ := h.simulates_split hForm hHdr hFA hCompat hCls (R.of_stateRel hRelT)
-    (hWF.readValue (by whole) hTest) (hWF'.readValue (by whole) hRV) hArgsReady
+    (hWF.readValue (ReadRenames.whole hTestRen) hTest) (hWF'.readValue (registerRead_whole base sTest) hRV) hArgsReady
     slots hShape hRead hVals hOK hT
     (fun x t hI hC => by
       have hRd : mem.readOperands (if flag then yes else no).arguments afterRead = some (vals, qMid) := by

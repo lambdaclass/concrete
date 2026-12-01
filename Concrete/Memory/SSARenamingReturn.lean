@@ -1368,8 +1368,8 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
   -- the return operand
   obtain ⟨opR, rho1, aR', hEndB, hTysR, hRead', hRelA, hOW, hOW'⟩ := ret_read_progress hForm hTerm hCompat hRel hWF hWF' hReady hRead
   have hCtxA := (readOperands_evStep (mem := mem) hRead).1
-  obtain ⟨hWFA, hNA⟩ := hWF.readOperands (by whole) hRead
-  have hWFA' : ssa.regView.metaView.StateWF aR' := (hWF'.readOperands (by whole) hRead').1
+  obtain ⟨hWFA, hNA⟩ := hWF.readOperands hOW hRead
+  have hWFA' : ssa.regView.metaView.StateWF aR' := (hWF'.readOperands hOW' hRead').1
   have hFA : aR.frame = q.frame := hCtxA.1
   -- the ends
   have hE : EndRel mem ssa.regView (ssa.baseOf q.frame) aR aR' := EndRel.of_stateRel hRelA hWFA hEL
@@ -1385,7 +1385,7 @@ theorem return_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile
       fun c0 hc0 => (hWF.callers c0 (hCq ▸ List.mem_cons_of_mem _ hc0)).mono hN, hWFE.ownBounded⟩
   have hWFC' : ssa.regView.metaView.StateWF (Memory.ReturnAt.resume c' rest' e') := by
     have hN : q'.nextAddressId ≤ e'.nextAddressId := by
-      have := (hWF'.readOperands (by whole) hRead').2; omega
+      have := (hWF'.readOperands hOW' hRead').2; omega
     exact ⟨(hWF'.callers c' (hCq' ▸ List.mem_cons_self)).mono hN,
       fun c0 hc0 => (hWF'.callers c0 (hCq' ▸ List.mem_cons_of_mem _ hc0)).mono hN, hWFE'.ownBounded⟩
   have hRelC : StateRel mem ssa.regView (ssa.baseOf c.caller.frame) s.rho1 [] (Memory.ReturnAt.resume c rest e) (Memory.ReturnAt.resume c' rest' e') :=

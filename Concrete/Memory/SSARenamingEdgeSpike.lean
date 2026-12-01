@@ -1133,8 +1133,6 @@ theorem EdgeSlot.capReads_whole (base : Nat) :
     · exact EdgeSlot.capReads_whole base rest r hr
   | .virt .. :: rest => EdgeSlot.capReads_whole base rest
 
-macro_rules | `(tactic| whole) => `(tactic| exact EdgeSlot.capReads_whole _ _)
-
 /-- The `transfer` reads of the materialized captures are `RegView`-only: they consume the
 materialized entries of `pending` and return exactly the materialized parameter values. -/
 theorem transfer_reads_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
@@ -1169,7 +1167,7 @@ theorem transfer_reads_simulates {mem : Memory lang profile} {ssa : SpikeSSA lan
         obtain ⟨hv, hRel1, -⟩ := readValue_pending_simulates hForm (pendL := pendL)
           (pendR := EdgeSlot.allCaps rest) hCompat hRel hWF' hr
         obtain ⟨hvt, hRel2⟩ := transfer_reads_simulates hForm hCompat rest pendL hRel1
-          (hWF'.readValue (by whole) hr) ht
+          (hWF'.readValue (registerRead_whole base (SSARead.value c)) hr) ht
         exact ⟨by rw [hv, hvt]; rfl, hRel2⟩
   | .virt ty x c v :: rest, pendL, q', q'a, vs, hRel, hWF', h => by
     simp only [EdgeSlot.capReads] at h
@@ -1447,7 +1445,7 @@ theorem readArgs_mixed_progress {mem : Memory lang profile}
         rw [h1] at hRead1'
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hRead1')
         obtain ⟨sEnd', ht⟩ :=
-          ih (hF1 ▸ hCompat) (hWF.readValue (by whole) h1) (hWF'.readValue (by whole) hr)
+          ih (hF1 ▸ hCompat) (hWF.readValue (ReadRenames.whole hHead) h1) (hWF'.readValue (registerRead_whole base sArg) hr)
             (fun op hop => hF1 ▸ hMatLoads op (List.mem_append_right _ hop))
             hR1 hPMTail (hReady.2 v q1 h1) h2
         exact ⟨sEnd', by simp [decodeArgs, Memory.readArgs, hr, ht]⟩
@@ -1472,7 +1470,8 @@ theorem transfer_reads_progress {mem : Memory lang profile} {ssa : SpikeSSA lang
     obtain ⟨s1, hr⟩ := readValue_pending_progress hForm hCompat hRel hWF' hIn
     obtain ⟨-, hRel1, -⟩ := readValue_pending_simulates hForm (pendL := pendL)
       (pendR := EdgeSlot.allCaps rest) hCompat (by simpa [EdgeSlot.allCaps] using hRel) hWF' hr
-    obtain ⟨vt, sEnd, ht⟩ := transfer_reads_progress hForm hCompat rest pendL hRel1 (hWF'.readValue (by whole) hr)
+    obtain ⟨vt, sEnd, ht⟩ := transfer_reads_progress hForm hCompat rest pendL hRel1
+      (hWF'.readValue (registerRead_whole base (SSARead.value c)) hr)
     exact ⟨v :: vt, sEnd, by simp [EdgeSlot.capReads, Memory.readOperands, bind, Option.bind, hr, ht]⟩
   | .virt ty x c v :: rest, pendL, q', hRel, hWF' => by
     have hRel' : StateRel mem ssa.regView base rho ((pendL ++ [⟨ty, c, v⟩]) ++ EdgeSlot.allCaps rest) q q' := by
@@ -1530,7 +1529,7 @@ theorem edge_transfer_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
   obtain ⟨n, hWP, hRelN, hFN, hBN, hIN⟩ :=
     writeParams_edge_simulates hForm hHdr (q := qT) slots hCompatT hRelT
-      (hWF.readOperands (by whole) hRead).1.congr hOKT hW'
+      (hWF.readOperands hEW hRead).1.congr hOKT hW'
   refine ⟨n, ⟨vals, qMid, blk, hRead, hBlock, ?_, ?_⟩, hRelN, hFN.trans hFT, hBN, hIN⟩
   · rw [hParams, hArgTys, EdgeSlot.memParam_types]
   · show mem.WriteParams blk.params vals _ n false
@@ -1584,7 +1583,7 @@ theorem edge_transfer_progress {mem : Memory lang profile} {ssa : SpikeSSA lang 
     exact h
   obtain ⟨n', hW', hRelN, hFN, hBN, hIN⟩ :=
     writeParams_edge_progress hForm hHdr (q := qT) slots (hFT ▸ hCompat) hRelT
-      (hWF.readOperands (by whole) hRead).1.congr hOKT hWP'
+      (hWF.readOperands hEW hRead).1.congr hOKT hWP'
   exact ⟨_, q'a, n', hRead', hW', hRelN, hFN.trans hFT, hBN, hIN⟩
 
 /-! ## Joint exhaustion of the edge -/
@@ -1679,7 +1678,7 @@ theorem edge_transfer_exhaustion_simulates {mem : Memory lang profile}
   have hRelT : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qT q'a :=
     hRelA0.at_point _ _
   have hFT : qT.frame = q.frame := hFM
-  have hWFT : mem.StateWF qT := (hWF.readOperands (by whole) hRead).1.congr
+  have hWFT : mem.StateWF qT := (hWF.readOperands hEW hRead).1.congr
   have hCompatT : FrameCompat mem ssa qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
@@ -1757,7 +1756,7 @@ theorem edge_transfer_exhaustion_progress {mem : Memory lang profile}
   have hRelT : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qT q'a :=
     (by simpa using hRelA : StateRel mem ssa.regView base rho (EdgeSlot.captures slots) qMid q'a).at_point _ _
   have hFT : qT.frame = q.frame := hFM
-  have hWFT : mem.StateWF qT := (hWF.readOperands (by whole) hRead).1.congr
+  have hWFT : mem.StateWF qT := (hWF.readOperands hEW hRead).1.congr
   have hCompatT : FrameCompat mem ssa qT.frame base := hCompatM
   have hOKT : SlotsOK mem qT slots :=
     SlotsOK.mono_sub (q := qMid) (n := qT) rfl (fun _ hr => hr) hOK
@@ -1874,7 +1873,7 @@ theorem synthetic_load_progress {mem : Memory lang profile}
     ∃ q'', ssa.regView.opStep q' q''
       (.synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)) false := by
   obtain ⟨afterRead', hRead'⟩ := readValue_materialized_progress hCompat hRel mode src hMat hRead
-  have hWFA' : ssa.regView.metaView.StateWF afterRead' := hWF'.readValue (by whole) hRead'
+  have hWFA' : ssa.regView.metaView.StateWF afterRead' := hWF'.readValue (toMemoryRead_whole mode src) hRead'
   have hOps : ssa.regView.metaView.readOperands [⟨ty, mode.toMemoryRead ⟨src, .materialized⟩⟩] q' =
       some ([val], afterRead') := by
     simp [Memory.readOperands, hRead', bind, Option.bind, pure]
@@ -2388,7 +2387,7 @@ theorem synthetic_loads_prefix_progress {mem : Memory lang profile}
       obtain ⟨q'', hExec⟩ := synthetic_loads_prefix_progress hForm rest hCompat
         (fun r hr => (List.mem_append.mp hr).elim (hPreW r) fun h => by
           rcases List.mem_singleton.mp h with rfl; exact toMemoryRead_whole _ _) hR1 hWF
-        (SpikeRegView.stateWF_load (by whole) hWF' hStep) hWFRest' hReads'
+        (SpikeRegView.stateWF_load (materialized_whole src) hWF' hStep) hWFRest' hReads'
       exact ⟨q'', .load hStep hExec⟩
 
 /-- **Definition re-entry is safe.** At a checkpoint, if a virtual root `x` is defined
@@ -3045,7 +3044,7 @@ theorem capture_split_simulates {mem : Memory lang profile}
   have hCompatR : FrameCompat mem ssa afterReads.frame base := hFReads ▸ hCompat
   have hRelW := writeParams_pending_registers hCompatR (capsOf capRegs vals)
     (hRelReads.with_pc afterReads.block afterReads.instruction C 0)
-    (hWFL'.readArgs (by whole) hRead').congr
+    (hWFL'.readArgs (decodeArgs_whole base sArgs) hRead').congr
     (fun e he => hFReads ▸ hCapVirt _ (hMemC e he))
     (fun e he => hCapFresh _ (hMemC e he))
     (fun _ _ _ h => nomatch h)
@@ -3219,7 +3218,7 @@ theorem capture_split_progress {mem : Memory lang profile}
     rw [hTysC, List.length_map] at h; exact h
   obtain ⟨n, hWP⟩ := writeParams_registers_progress hForm (hFReads ▸ hCompat) capRegs vals
     (hRelReads.with_pc afterReads.block afterReads.instruction C 0)
-    (hWFL'.readArgs (by whole) hRead').congr hLen
+    (hWFL'.readArgs (decodeArgs_whole base sArgs) hRead').congr hLen
     (fun c hc => hFReads ▸ hCapTy c hc) hCapFresh (fun _ _ _ h => nomatch h) hCapNodup
   refine ⟨_, qL', n, hEnter, hExec, vals, afterRead', blkC, ?_, hBlockC qL' (hFL.trans hF'), ?_, ?_⟩
   · rw [← readArgs_eq_readOperands]; exact hRead'
@@ -3364,8 +3363,6 @@ theorem jumpReads_whole (base : Nat) :
     rcases List.mem_cons.mp hr with rfl | hr
     · exact registerRead_whole (lang := lang) base (SSARead.value j.c)
     · exact jumpReads_whole base rest r hr
-
-macro_rules | `(tactic| whole) => `(tactic| exact jumpReads_whole _ _)
 
 /-- The target block's parameters: the parameter registers. -/
 def jumpParams (base : Nat) :
@@ -3689,8 +3686,6 @@ theorem captureReads_whole (base : Nat)
   obtain ⟨j, -, rfl⟩ := List.mem_map.mp hr
   exact registerRead_whole (lang := lang) base _
 
-macro_rules | `(tactic| whole) => `(tactic| exact captureReads_whole _ _)
-
 /-- **The ghost capture reads.** Each `RegView` capture read is matched by a `Memory` read of
 its root (a `.copy` for a `Copy` type, which leaves the state unchanged, and a `.move`
 otherwise, which erases the root), and returns the root's value.
@@ -3736,7 +3731,7 @@ theorem ghost_jump_reads {mem : Memory lang profile} {ssa : SpikeSSA lang profil
         obtain ⟨rfl, rfl⟩ := h
         obtain ⟨hCls, hTy, hLive, hInit, hVal⟩ := hX j List.mem_cons_self
         have hInv : MemMicroInv mem g := hWF.memMicroInv
-        have hWF1' : ssa.regView.metaView.StateWF s1 := hWF'.readValue (by whole) hr
+        have hWF1' : ssa.regView.metaView.StateWF s1 := hWF'.readValue (registerRead_whole base j.c) hr
         have hXRest : ∀ j' ∈ rest, j'.x ≠ j.x := fun j' hj' hEq =>
           hNd.1 (by rw [← hEq]; exact mem_jumpXs hj')
         have ht' : ssa.regView.metaView.readOperands (captureReads (lang := lang) base rest) s1 =
@@ -4064,7 +4059,7 @@ theorem register_jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang
     rw [jumpParams_eq, jumpVals_eq, ← hParamsT]; exact hParam
   have hCompatG : FrameCompat mem ssa g.frame base := hGF ▸ hCompat
   have hRelW := writeParams_pending_registers hCompatG (jumpPend js) hRelL
-    (hWF'.readOperands (by whole) hRead').1.congr
+    (hWF'.readOperands (jumpReads_whole base js) hRead').1.congr
     (fun e he => by
       obtain ⟨j, hj, rfl⟩ := mem_jumpPend he
       rw [hGF]; exact hPVirt j hj)
@@ -4145,7 +4140,7 @@ theorem ghost_jump_reads_progress {mem : Memory lang profile} {ssa : SpikeSSA la
         exact hNd.1 (by rw [← hEq]; exact mem_jumpXs hj')
     have hGF := ghostState_frame [j] g
     obtain ⟨qr', ht⟩ := ghost_jump_reads_progress hForm site rest (g := ghostState g [j])
-      (hGF.1 ▸ hC) hRel1 (hWF.ghostState [j]) (hWF'.readOperands (by whole) hRead1).1
+      (hGF.1 ▸ hC) hRel1 (hWF.ghostState [j]) (hWF'.readOperands (captureReads_whole base [j]) hRead1).1
       (fun j' hj' => by
         rw [ghostRho_eq [j] rho j'.x (hXRest j' hj')]
         exact hRho j' (List.mem_cons_of_mem _ hj'))
@@ -4245,7 +4240,7 @@ theorem register_jump_progress {mem : Memory lang profile} {ssa : SpikeSSA lang 
   have hGF := ghostState_frame js n
   have hRelL := (hRelG.restrict_live).reg_at_point T 0
   obtain ⟨n'', hWP⟩ := writeParams_registers_progress hForm (hGF.1 ▸ hCompat) (jumpRegs js) (jumpVals js)
-    hRelL (hWF'.readOperands (by whole) hRead').1.congr (jumpRegs_length js)
+    hRelL (hWF'.readOperands (jumpReads_whole base js) hRead').1.congr (jumpRegs_length js)
     (fun c hc => by obtain ⟨j, hj, rfl⟩ := mem_jumpRegs hc; rw [hGF.1]; exact hPTy j hj)
     (fun c hc z sr hZ => by
       obtain ⟨j, hj, rfl⟩ := mem_jumpRegs hc
@@ -4584,10 +4579,12 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCaps
   have hWFC' : ssa.regView.metaView.StateWF qC' :=
-    (hLoads.stateWF (hWF'.transfer (by whole) hEnter)).transfer (by whole) hCap
+    (hLoads.stateWF (hWF'.transfer (EdgeWhole.nil _) hEnter)).transfer
+      (EdgeWhole.of_readsWhole (ArgsWhole.memoryReads (decodeArgs_whole base sArgs))) hCap
   -- step 2: the materialized `transfer` (the `Memory` edge)
   obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
-    edge_transfer_progress hForm hHdr (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hCompat (by whole) hRead hVals hRel1
+    edge_transfer_progress hForm hHdr (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hCompat
+      (ArgsWhole.memoryReads (ArgsRename.argsWhole hArgsRen)) hRead hVals hRel1
       hWF hWFC'
       hBlockM hParamsM hOK hT
   -- the virtual parameters after the `Memory` parameter writes
@@ -4603,8 +4600,10 @@ theorem mixed_edge_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang pr
     rw [hParamsM, ← hVals, EdgeSlot.allCaps_values] at h
     exact h
   have hVirt := writeParams_virt_facts slots hWPM hNd
-  have hWFN : mem.StateWF n := hWF.transfer (by whole) hT
-  have hWFT' : ssa.regView.metaView.StateWF qt := (hWFC'.readOperands (by whole) hReadT).1.paramOutcome hPOT
+  have hWFN : mem.StateWF n :=
+    hWF.transfer (EdgeWhole.of_readsWhole (ArgsWhole.memoryReads (ArgsRename.argsWhole hArgsRen))) hT
+  have hWFT' : ssa.regView.metaView.StateWF qt :=
+    (hWFC'.readOperands (EdgeSlot.capReads_whole base slots) hReadT).1.paramOutcome hPOT
   -- step 3: the register jump
   have hCompatN : FrameCompat mem ssa n.frame base := hFN ▸ hCompat
   have hQT : qt.frame = q.frame := hRel2.frameEq.trans hFN
@@ -4705,9 +4704,11 @@ theorem mixed_edge_exhaustion {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hCaps : caps = EdgeSlot.allCaps slots := pending_ext _ _ hRegs (hPV.trans hVals.symm)
   subst hCaps
   have hWFC' : ssa.regView.metaView.StateWF qC' :=
-    (hLoads.stateWF (hWF'.transfer (by whole) hEnter)).transfer (by whole) hCap
+    (hLoads.stateWF (hWF'.transfer (EdgeWhole.nil _) hEnter)).transfer
+      (EdgeWhole.of_readsWhole (ArgsWhole.memoryReads (decodeArgs_whole base sArgs))) hCap
   obtain ⟨vs, qa, hReadT, hPOT⟩ :=
-    edge_transfer_exhaustion_progress hForm hHdr (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hCompat (by whole) hRead
+    edge_transfer_exhaustion_progress hForm hHdr (rho := rho1) slots ⟨T, mArgs.memoryReads⟩ hCompat
+      (ArgsWhole.memoryReads (ArgsRename.argsWhole hArgsRen)) hRead
       hVals hRel1 hWF hWFC' hBlockM hParamsM hOK hT
       ((hLoads.resident (rh'.transfer hEnter)).transfer hCap)
   exact ⟨qS', qL', qC', qa, vs, hEnter, hLoads, hCap, hReadT, hPOT⟩

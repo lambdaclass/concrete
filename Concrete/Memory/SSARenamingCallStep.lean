@@ -468,7 +468,7 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     hBodyL, hBlkL, hCallOp, hRead', hRelA, by rw [operand_tys, hOR.tys],
     fun dDst => call_trap_agree hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst dDst checks,
     ⟨_, sBody, sBnd, orig, callee, sArgs, checks, hLook, hSub.subset (by simp)⟩, ?_,
-    ((hExec.stateWF hWF').readOperands (by whole) hRead').1, hOR.readsWhole⟩
+    ((hExec.stateWF hWF').readOperands (operands_whole (ssa.baseOf q.frame) sArgs) hRead').1, hOR.readsWhole⟩
   exact hNext _ _ hCtxA.1 hCtxA.2.1 (by show a.instruction + 1 = _; rw [hCtxA.2.2.1])
     (by show a'.frame = _; rw [hCtxA'.1, hFL])
     (by show a'.block = _; rw [hCtxA'.2.1, hBL])
@@ -511,7 +511,7 @@ theorem call_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     hRead', hRelA, hTys, hTrapEq, hLow, hPtA, hWFA', hMW⟩ := call_site_run P hForm hA hBlk hOp hPP hReady hEx hWF hWF' hReadM
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest (ssa.baseOf q.frame) sDst
   obtain ⟨g', entry', n', hg', hEq, hfR, hpTys, hPO', hAct⟩ :=
-    call_entry_progress P hForm hRelA (hWF.readOperands (by whole) hReadM).1 hWFA' hg hEntry mDst dDst hPO
+    call_entry_progress P hForm hRelA (hWF.readOperands hMW hReadM).1 hWFA' hg hEntry mDst dDst hPO
   have hCallStep : ssa.regView.opStep q'L n' (decodeRegOp (ssa.baseOf q.frame)
       (.located orig (.call callee sDst sArgs checks))) false :=
     ⟨by rw [hTrapEq]; exact hTrap, values, a', g', entry', hRead', hg', hfR, by rw [hTys, hArity, hpTys], hPO'⟩
@@ -600,8 +600,9 @@ theorem call_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   have hTrapEq := call_trap_agree hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
     (decodeOptDest (ssa.baseOf q.frame) sDst) checks
   obtain ⟨g, entry, n, hg, hEq, hEntry, hTysE, hPO, hAct⟩ :=
-    call_entry_simulates P hForm hRelA (hWF.readOperands (by whole) hReadM).1
-      ((hExec.stateWF hWF').readOperands (by whole) hRead').1 hg' hfR mDst (decodeOptDest (ssa.baseOf q.frame) sDst) hPO'
+    call_entry_simulates P hForm hRelA (hWF.readOperands (OperandsRename.readsWhole hOR) hReadM).1
+      ((hExec.stateWF hWF').readOperands (operands_whole (ssa.baseOf q.frame) sArgs) hRead').1 hg' hfR mDst
+      (decodeOptDest (ssa.baseOf q.frame) sDst) hPO'
   have hNX : n.resourceExhausted = false := by
     rw [(writeParams_grows (paramOutcome_false hPO) rfl).1.2.2.2.1]; rfl
   have hStep : mem.Step q n := by
@@ -772,7 +773,7 @@ theorem call_exhaustion_progress {mem : Memory lang profile} {ssa : SpikeSSA lan
     unfold Memory.transferCeiling; rw [hFresh]
   rw [hCeil] at hCk hWV
   obtain ⟨next', hWV', -⟩ := entry_params_progress hForm P.header slots hCompatC hRel0
-    ((hWF.readOperands (by whole) hReadM).1.calleeStart _ _ _)
+    ((hWF.readOperands hMW hReadM).1.calleeStart _ _ _)
     (hWFA'.calleeStart _ _ _) hOK hWV
   have hBytes : (SSARenamingSpike.calleeStart callee g.entry a' dDst).bytes =
       (SSARenamingSpike.calleeStart callee g.entry a mDst).bytes := hRelA.bytesEq
