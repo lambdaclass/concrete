@@ -448,7 +448,8 @@ theorem looping_diverges : ∃ m, lowerGraph (language := Language) looping = .o
     target.diverges m physicalLoop ∧ ∃ matching, source.diverges looping matching ∧
       Concrete.Contracts.SameInfiniteTrace (fun i => source.trace looping (matching i))
         (fun i => target.trace m (physicalLoop i)) :=
-  ⟨loopMemory, by with_unfolding_all rfl, physicalLoop_run, loop_correspondence.divergence physicalLoop_run⟩
+  ⟨loopMemory, by with_unfolding_all rfl, physicalLoop_run, loop_correspondence.simulation.divergence
+    (fun _ _ _ _ _ _ r hs ht => Related.trace_on_run r hs ht) physicalLoop_run⟩
 
 private def arithmetic (right : UInt8) (declareResult : Bool) : MIR Lowering profile :=
   let op : MIRInst Lowering := .op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) root.logical ()

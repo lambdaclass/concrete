@@ -186,6 +186,31 @@ theorem CheckpointSimulation.divergence
       obtain ⟨i, le⟩ := cofinal j
       exact ⟨i, by simpa only [traces i] using tracePrefix_trans h (run_trace_mono infinite le)⟩
 
+/-- **Termination from a checkpoint simulation**: a reachable target result is matched by a reachable
+source result with the same trace (`reached`, then `targetFinish`). Constructive. -/
+theorem CheckpointSimulation.termination
+    (sim : CheckpointSimulation s t sourceResult targetResult a b) :
+    ∀ q o, t.finite b q → targetResult b q o →
+      ∃ p, s.finite a p ∧ sourceResult a p o ∧ s.trace a p = t.trace b q := by
+  intro q o finite outcome
+  obtain ⟨p, hp, r⟩ := sim.reached finite
+  obtain ⟨p', path, result, sameTrace⟩ := sim.targetFinish p q o hp finite r outcome
+  exact ⟨p', finite_steps hp (steps_weaken (fun _ _ h => h.1) path), result, sameTrace⟩
+
+/-- **Target safety from a checkpoint simulation**: every reachable target state is related to a
+reachable source state (`reached`), where the stage's progress says it steps or has a result.
+Constructive. -/
+theorem CheckpointSimulation.targetSafe
+    (sim : CheckpointSimulation s t sourceResult targetResult a b)
+    (progress : ∀ p q, s.finite a p → t.finite b q → sim.related p q →
+      (∃ o, t.result b q o) ∨ ∃ q', t.step b q q') :
+    ProgramSafe t b := by
+  intro q stuck
+  obtain ⟨p, hp, r⟩ := sim.reached stuck.1
+  rcases progress p q hp stuck.1 r with ⟨o, outcome⟩ | ⟨q', tick⟩
+  · exact stuck.2.2 o outcome
+  · exact stuck.2.1 q' tick
+
 /-- **Behavior refinement from a checkpoint simulation.** The stage supplies trace agreement at
 related states that both step, and progress of the target at related states; source safety is not
 used here because the stage uses it to build `sim`. -/
@@ -195,18 +220,8 @@ theorem CheckpointSimulation.toBehaviorRefinement
       s.step a p p' → t.step b q q' → s.trace a p = t.trace b q)
     (progress : ∀ p q, s.finite a p → t.finite b q → sim.related p q →
       (∃ o, t.result b q o) ∨ ∃ q', t.step b q q') :
-    BehaviorRefinement s t sourceResult targetResult a b := by
-  intro _
-  refine ⟨?_, fun _ run => sim.divergence trace run, ?_⟩
-  · intro q o finite outcome
-    obtain ⟨p, hp, r⟩ := sim.reached finite
-    obtain ⟨p', path, result, sameTrace⟩ := sim.targetFinish p q o hp finite r outcome
-    exact ⟨p', finite_steps hp (steps_weaken (fun _ _ h => h.1) path), result, sameTrace⟩
-  · intro q stuck
-    obtain ⟨p, hp, r⟩ := sim.reached stuck.1
-    rcases progress p q hp stuck.1 r with ⟨o, outcome⟩ | ⟨q', tick⟩
-    · exact stuck.2.2 o outcome
-    · exact stuck.2.1 q' tick
+    BehaviorRefinement s t sourceResult targetResult a b :=
+  fun _ => ⟨sim.termination, fun _ run => sim.divergence trace run, sim.targetSafe progress⟩
 
 end
 

@@ -340,24 +340,7 @@ theorem LocalCorrespondence.matchStep {mir : MIR lang profile} {memory : Interfa
       exact .inr ⟨rel, by simpa only [stutterRank, hf, running, Bool.false_eq_true, ite_false,
         Nat.add_lt_add_iff_right] using begin_decreases hb ho hi raw⟩
 
-private theorem LocalCorrespondence.reached {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
-    (localSteps : LocalCorrespondence (language := language) mir memory) {q}
-    (finite : Dst.finite memory q) : ∃ p, Src.finite mir p ∧ Related memory p q := by
-  obtain ⟨start, initial, path⟩ := finite
-  obtain ⟨p, atEntry, related⟩ := localSteps.initial _ initial
-  have follow {a b} (steps : Steps (Dst.step memory) a b) :
-      Dst.finite memory a → ∀ p, Src.finite mir p → Related memory p a →
-        ∃ next, Src.finite mir next ∧ Related memory next b := by
-    induction steps with
-    | nil => exact fun _ p h r => ⟨p, h, r⟩
-    | cons tick _ ih =>
-      intro finite p hs r
-      rcases localSteps.matchStep hs finite r tick with ⟨p', step, r'⟩ | ⟨r', _⟩
-      · exact ih (finite_next finite tick) _ (finite_next hs step) r'
-      · exact ih (finite_next finite tick) _ hs r'
-  exact follow path ⟨start, initial, .nil _⟩ p ⟨p, atEntry, .nil _⟩ related
-
-private theorem trace_at_result {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
+theorem Related.trace_at_result {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     {p q : MemoryRegisters language profile} {o} (r : Related memory p q)
     (hs : Src.result mir p o) (ht : Dst.result memory q o) :
     Src.trace mir p = Dst.trace memory q := by
@@ -366,7 +349,7 @@ private theorem trace_at_result {mir : MIR lang profile} {memory : Interfaces.Me
     q.effects.map _ ++ (Option.map _ _).getD []
   rw [hs, ht, r.effects]
 
-private theorem trace_on_run {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
+theorem Related.trace_on_run {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     {p p' q q' : MemoryRegisters language profile} (r : Related memory p q)
     (hs : Src.step mir p p') (ht : Dst.step memory q q') :
     Src.trace mir p = Dst.trace memory q := by
@@ -376,49 +359,32 @@ private theorem trace_on_run {mir : MIR lang profile} {memory : Interfaces.Memor
     q.effects.map _ ++ (Option.map _ _).getD []
   rw [noSource, noTarget, r.effects]
 
-/-- Actual target times at which the chosen logical run has advanced. -/
-private structure Checkpoint (mir : MIR lang profile) (memory : Interfaces.Memory lang profile)
-    (run : Nat → MemoryRegisters language profile) where
-  time : Nat
-  logical : MemoryRegisters language profile
-  finite : Src.finite mir logical
-  related : Related memory logical (run time)
+/-- **The checkpoint simulation of a local correspondence**: related by `Related`, ranked by
+`stutterRank`, and every target step matched or a stutter (`LocalCorrespondence.matchStep`).
+Reachability, divergence and termination come from the generic `CheckpointSimulation` lemmas
+(`reached`, `divergence`, `toBehaviorRefinement`), so this stage has no derivation of its own. -/
+def LocalCorrespondence.simulation {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
+    (corr : LocalCorrespondence (language := language) mir memory) :
+    CheckpointSimulation Src Dst Src.result (Interfaces.Memory.MatchingResult (language := language)) mir memory where
+  related := Related memory
+  rank := fun _ q => stutterRank memory q
+  targetInitial := corr.initial
+  targetAdvance := by
+    intro p q q' hp hq r tick
+    rcases corr.matchStep hp hq r tick with ⟨p', step, rel⟩ | pause
+    · exact .inl ⟨p, p', .nil _, step, rel⟩
+    · exact .inr pause
+  targetFinish := by
+    intro p q o hp hq r obs
+    have finish := corr.finish _ _ _ hp hq r obs
+    exact ⟨p, .nil _, finish, r.trace_at_result finish (Interfaces.Memory.matchingResult_result obs)⟩
 
-theorem LocalCorrespondence.divergence {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
-    (localSteps : LocalCorrespondence (language := language) mir memory) {run}
-    (infinite : Dst.diverges memory run) :
-    ∃ matching, Src.diverges mir matching ∧ SameInfiniteTrace
-      (fun i => Src.trace mir (matching i)) (fun i => Dst.trace memory (run i)) := by
-  let Point := Checkpoint (language := language) mir memory run
-  obtain ⟨p, initial, related⟩ := localSteps.initial _ infinite.1
-  let start : Point := ⟨0, p, ⟨p, initial, .nil _⟩, related⟩
-  have advance (a : Point) : ∃ b : Point, a.time < b.time ∧ Src.step mir a.logical b.logical := by
-    generalize rankEq : stutterRank memory (run a.time) = n
-    induction n using Nat.strongRecOn generalizing a with
-    | ind n ih =>
-      have tick := infinite.2 a.time
-      rcases localSteps.matchStep a.finite (run_finite infinite _) a.related tick with
-        ⟨next, step, r⟩ | ⟨r, lower⟩
-      · exact ⟨⟨a.time + 1, next, finite_next a.finite step, r⟩, Nat.lt_succ_self _, step⟩
-      · let later : Point := ⟨a.time + 1, a.logical, a.finite, r⟩
-        obtain ⟨b, lt, step⟩ := ih _ (rankEq ▸ lower) later rfl
-        exact ⟨b, Nat.lt_trans (Nat.lt_succ_self _) lt, step⟩
-  let points : Nat → Point := Nat.rec start (fun _ a => (advance a).choose)
-  have moves (i : Nat) : (points i).time < (points (i+1)).time ∧
-      Src.step mir (points i).logical (points (i+1)).logical := (advance (points i)).choose_spec
-  have cofinal (i : Nat) : i ≤ (points i).time := by
-    induction i with
-    | zero => exact Nat.zero_le _
-    | succ i ih => exact Nat.lt_of_le_of_lt ih (moves i).1
-  have traces (i : Nat) : Src.trace mir (points i).logical = Dst.trace memory (run (points i).time) :=
-    trace_on_run (points i).related (moves i).2 (infinite.2 _)
-  refine ⟨fun i => (points i).logical, ⟨initial, fun i => (moves i).2⟩, ?_⟩
-  intro events
-  constructor
-  · rintro ⟨i, h⟩
-    exact ⟨(points i).time, by simpa only [← traces i] using h⟩
-  · rintro ⟨i, h⟩
-    exact ⟨i, by simpa only [traces i] using tracePrefix_trans h (run_trace_mono infinite (cofinal i))⟩
+/-- **Behavior refinement of a local correspondence**, by `CheckpointSimulation.toBehaviorRefinement`. -/
+theorem LocalCorrespondence.refines {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
+    (corr : LocalCorrespondence (language := language) mir memory) :
+    BehaviorRefinement Src Dst Src.result (Interfaces.Memory.MatchingResult (language := language)) mir memory :=
+  corr.simulation.toBehaviorRefinement (fun _ _ _ _ _ _ r hs ht => Related.trace_on_run r hs ht)
+    (fun _ _ hp hq r => corr.progress _ _ hp hq r)
 
 /-- All dynamic premises refer to individual reachable steps or results. The
 trace and divergence clauses follow for the exact programs that lowerGraph relates. -/
@@ -431,28 +397,9 @@ theorem lowerGraph_refines {mir : MIR lang profile} {memory : Interfaces.Memory 
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
     static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, source.1, ?_, ?_⟩
   · intro safe
-    have corr := steps safe
-    refine ⟨?_, fun _ run => corr.divergence run, ?_⟩
-    · intro q o finite obs
-      obtain ⟨p, hp, r⟩ := corr.reached finite
-      have finish := corr.finish _ _ _ hp finite r obs
-      exact ⟨p, hp, finish, trace_at_result r finish (Interfaces.Memory.matchingResult_result obs)⟩
-    · intro q stuck
-      obtain ⟨p, hp, r⟩ := corr.reached stuck.1
-      rcases corr.progress _ _ hp stuck.1 r with ⟨o, obs⟩ | ⟨q', tick⟩
-      · exact stuck.2.2 o obs
-      · exact stuck.2.1 q' tick
+    exact (steps safe).refines safe
   · intro safe
-    have corr := steps safe
-    refine ⟨⟨Related memory, fun _ q => stutterRank memory q, corr.initial, ?_, ?_⟩,
-      fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
-    · intro p q q' hp hq r tick
-      rcases corr.matchStep hp hq r tick with ⟨p', step, rel⟩ | pause
-      · exact .inl ⟨p, p', .nil _, step, rel⟩
-      · exact .inr pause
-    · intro p q o hp hq r obs
-      have finish := corr.finish _ _ _ hp hq r obs
-      exact ⟨p, .nil _, finish, trace_at_result r finish (Interfaces.Memory.matchingResult_result obs)⟩
+    exact ⟨(steps safe).simulation, fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
 
 /-- Classify every observed result of the production Memory execution. Ordinary
 returns and traps match an actual MIR execution, including its trace. -/

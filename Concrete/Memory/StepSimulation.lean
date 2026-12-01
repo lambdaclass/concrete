@@ -8620,41 +8620,6 @@ private def advanceMatchingPoint (mir : MIR lang profile) (memory : Interfaces.M
     else
       (t + 1, (computeSourceStep mir memory p (run t) (run (t + 1))).getD p)
 
-private theorem run_finite_local {A E : Type} {s : Semantics A E} {a : A} {run}
-    (infinite : s.diverges a run) (i : Nat) : s.finite a (run i) := by
-  induction i with
-  | zero => exact ⟨_, infinite.1, .nil _⟩
-  | succ i ih => exact finite_next ih (infinite.2 i)
-
-private theorem run_trace_mono_local {A E : Type} {s : Semantics A E} {a : A} {run}
-    (infinite : s.diverges a run) {i j : Nat} (order : i ≤ j) :
-    TracePrefix (s.trace a (run i)) (s.trace a (run j)) := by
-  induction order with
-  | refl => exact ⟨[], List.append_nil _⟩
-  | step _ ih =>
-    obtain ⟨l, hl⟩ := ih
-    obtain ⟨r, hr⟩ := s.traceGrows _ _ _ (infinite.2 _)
-    exact ⟨l ++ r, by rw [← List.append_assoc, hl, hr]⟩
-
-private theorem trace_on_run_local {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
-    {p p' q q' : MemoryRegisters language profile} (r : Related memory p q)
-    (hs : Src.step mir p p') (ht : Dst.step memory q q') :
-    Src.trace mir p = Dst.trace memory q := by
-  have noSource := hs.1
-  have noTarget := ht.1
-  change p.effects.map _ ++ (Option.map _ _).getD [] =
-    q.effects.map _ ++ (Option.map _ _).getD []
-  rw [noSource, noTarget, r.effects]
-
-private theorem trace_at_result_local {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
-    {p q : MemoryRegisters language profile} {o} (r : Related memory p q)
-    (hs : Src.result mir p o) (ht : Dst.result memory q o) :
-    Src.trace mir p = Dst.trace memory q := by
-  change (_ : Option Concrete.Contracts.Observation) = some o at hs ht
-  change p.effects.map _ ++ (Option.map _ _).getD [] =
-    q.effects.map _ ++ (Option.map _ _).getD []
-  rw [hs, ht, r.effects]
-
 private theorem correspondence_divergence (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
@@ -8700,14 +8665,14 @@ private theorem correspondence_divergence (hl : StepLanguage language profile Va
       | true =>
         simp only [↓reduceIte]
         obtain ⟨hr', hrank⟩ := correspondence_advance_begin hl ok sourceWF safe hp
-          (run_finite_local infinite t) hr (infinite.2 t) (hnotExhRun (t + 1)) hb
+          (run_finite infinite t) hr (infinite.2 t) (hnotExhRun (t + 1)) hb
         have hlt' : stutterRank memory (run (t + 1)) < f := Nat.lt_of_lt_of_le hrank (Nat.le_of_lt_succ hlt)
         obtain ⟨ht', hstep', hfin', hr''⟩ := ih (t + 1) p hp hr' hlt'
         exact ⟨Nat.lt_trans (Nat.lt_succ_self t) ht', hstep', hfin', hr''⟩
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
         have hstep := correspondence_advance hl ok sourceWF safe p (run t) (run (t + 1))
-          hp (run_finite_local infinite t) hr (infinite.2 t) (hnotExhRun (t + 1))
+          hp (run_finite infinite t) hr (infinite.2 t) (hnotExhRun (t + 1))
         rcases hstep with ⟨p', hstepP, hr'⟩ | ⟨_, blk, op, root, hblk, hget, hbi⟩
         · have hs := sourceInv_reachable hl ok sourceWF safe hp
           have hcomp := computeSourceStep_of_step hl ok sourceWF hs hr hstepP hr'
@@ -8740,7 +8705,7 @@ private theorem correspondence_divergence (hl : StepLanguage language profile Va
     | succ k ih => exact Nat.lt_of_le_of_lt ih (hmoves k).1
   have htraces : ∀ i, Src.trace mir (points i).2 = Dst.trace memory (run (points i).1) := by
     intro i
-    exact trace_on_run_local (hinv i).2 (hmoves i).2 (infinite.2 _)
+    exact Related.trace_on_run (hinv i).2 (hmoves i).2 (infinite.2 _)
   refine ⟨fun i => (points i).2, ⟨hsrcInit, fun i => (hmoves i).2⟩, ?_⟩
   intro events
   constructor
@@ -8751,7 +8716,7 @@ private theorem correspondence_divergence (hl : StepLanguage language profile Va
     exact h
   · rintro ⟨i, h⟩
     obtain ⟨l, hl⟩ := h
-    obtain ⟨r, hr⟩ := run_trace_mono_local infinite (hcofinal i)
+    obtain ⟨r, hr⟩ := run_trace_mono infinite (hcofinal i)
     refine ⟨i, l ++ r, ?_⟩
     dsimp only at hl ⊢
     rw [← List.append_assoc, hl, hr, htraces i]
@@ -8783,71 +8748,15 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
     (sourceWF : mir.logicalView.ViewWF (language := language)) :
     LowersMemory (language := language) mir memory := by
   have static := lowerGraph_formation ok sourceWF
-  let Src := Interfaces.MIR.Execution (language := language) (lang := lang) (profile := profile)
-  let Dst := Interfaces.Memory.Execution (language := language) (lang := lang) (profile := profile)
-  have matchStep (safe : ProgramSafe Src mir) {p q q'}
-      (hp : Src.finite mir p) (hq : Dst.finite memory q)
-      (r : Related memory p q) (tick : Dst.step memory q q') :
-      (∃ p', Src.step mir p p' ∧ Related memory p' q') ∨
-        (Related memory p q' ∧ stutterRank memory q' < stutterRank memory q) := by
-    have running : q.resourceExhausted = false := by
-      cases hf : q.resourceExhausted
-      · rfl
-      · exact (Dst.terminal _ _ _ (memory.exhausted_result hf) _ tick).elim
-    have raw : memory.Step q q' := tick.2.1
-    unfold Interfaces.Memory.Step at raw
-    rw [ite_eq_right (by simp [running])] at raw
-    cases hf : q'.resourceExhausted with
-    | true =>
-      rw [ite_eq_left hf] at raw
-      obtain ⟨rfl, _⟩ := raw
-      exact .inr ⟨⟨r.representation, r.active, r.suspended, r.effects⟩, by simp [stutterRank, running]⟩
-    | false =>
-      rcases correspondence_advance hl ok sourceWF safe p q q' hp hq r tick hf with
-        matched | ⟨rel, _, _, _, hb, ho, hi⟩
-      · exact .inl matched
-      · rw [ite_eq_right (by simp [hf])] at raw
-        exact .inr ⟨rel, by simpa only [stutterRank, hf, running, Bool.false_eq_true, ite_false,
-          Nat.add_lt_add_iff_right] using begin_decreases hb ho hi raw⟩
-  have reached (safe : ProgramSafe Src mir) {q} (hfin : Dst.finite memory q) :
-      ∃ p, Src.finite mir p ∧ Related memory p q := by
-    obtain ⟨start, init, path⟩ := hfin
-    obtain ⟨p, atEntry, rel⟩ := correspondence_initial ok sourceWF safe _ init
-    have follow {a b} (steps : Steps (Dst.step memory) a b) :
-        Dst.finite memory a → ∀ p, Src.finite mir p → Related memory p a →
-          ∃ next, Src.finite mir next ∧ Related memory next b := by
-      induction steps with
-      | nil => exact fun _ p h r => ⟨p, h, r⟩
-      | cons tick _ ih =>
-        intro fin p hs r
-        rcases matchStep safe hs fin r tick with ⟨p', step, r'⟩ | ⟨r', _⟩
-        · exact ih (finite_next fin tick) _ (finite_next hs step) r'
-        · exact ih (finite_next fin tick) _ hs r'
-    exact follow path ⟨start, init, .nil _⟩ p ⟨p, atEntry, .nil _⟩ rel
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
     static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, sourceWF.1, ?_, ?_⟩
   · intro safe
-    refine ⟨?_, fun _ run => correspondence_divergence hl ok sourceWF safe run, ?_⟩
-    · intro q o fin obs
-      obtain ⟨p, hp, r⟩ := reached safe fin
-      have hfin := correspondence_finish hl ok sourceWF safe p q o hp fin r obs
-      exact ⟨p, hp, hfin, trace_at_result_local r hfin (Interfaces.Memory.matchingResult_result obs)⟩
-    · intro q stuck
-      obtain ⟨p, hp, r⟩ := reached safe stuck.1
-      rcases correspondence_progress hl ok sourceWF safe p q hp stuck.1 r with ⟨o, obs⟩ | ⟨q', tick⟩
-      · exact stuck.2.2 o obs
-      · exact stuck.2.1 q' tick
+    have corr := lowerGraph_correspondence hl ok sourceWF safe
+    exact ⟨corr.simulation.termination, fun _ run => correspondence_divergence hl ok sourceWF safe run,
+      corr.simulation.targetSafe fun _ _ hp hq r => corr.progress _ _ hp hq r⟩
   · intro safe
-    refine ⟨⟨Related memory, fun _ q => stutterRank memory q,
-      correspondence_initial ok sourceWF safe, ?_, ?_⟩,
+    exact ⟨(lowerGraph_correspondence hl ok sourceWF safe).simulation,
       fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
-    · intro p q q' hp hq r tick
-      rcases matchStep safe hp hq r tick with ⟨p', step, rel⟩ | pause
-      · exact .inl ⟨p, p', .nil _, step, rel⟩
-      · exact .inr pause
-    · intro p q o hp hq r obs
-      have hfin := correspondence_finish hl ok sourceWF safe p q o hp hq r obs
-      exact ⟨p, .nil _, hfin, trace_at_result_local r hfin (Interfaces.Memory.matchingResult_result obs)⟩
 
 /-- `LocalCorrespondence` for `lowerGraph` on every safe Slice-language MIR program (including Slice 0). -/
 theorem slice_lowerGraph_correspondence {slice : Slice} {profile : Profile}
