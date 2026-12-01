@@ -534,7 +534,7 @@ theorem jump_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
   obtain ⟨hFn, hBn, hIn, -⟩ := transfer_ctx hT
   refine ⟨n'', hSt, ?_, ?_⟩
   · rw [hFn]; exact hR
-  · exact PointRel.of_edge P hEdge.blockM hMap hFn hBn hIn hFn'' hBn'' hIn'' 
+  · exact PointRel.of_edge P (blockAt_with hEdge.blockOfM) hMap hFn hBn hIn hFn'' hBn'' hIn'' 
 
 /-- The argument sites of a branch arm. -/
 def armSite (fn : FnId) (src : BlockId)
@@ -632,7 +632,7 @@ theorem branch_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     have hFn0 : n.frame = q.frame := hFn.trans hCtx.1
     refine ⟨n'', hSt, ?_, ?_⟩
     · rw [hFn0]; exact hR
-    · exact PointRel.of_edge P hEdge.blockM hMap hFn0 hBn hIn hFn'' hBn'' hIn''
+    · exact PointRel.of_edge P (blockAt_with hEdge.blockOfM) hMap hFn0 hBn hIn hFn'' hBn'' hIn''
   cases flag
   · exact arm Tn Sn rNo hNo rfl rfl
   · exact arm Ty Sy rYes hYes rfl rfl

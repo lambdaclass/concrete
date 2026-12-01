@@ -106,6 +106,13 @@ def blockOf (mem : Memory lang profile) (fn : FnId) (b : BlockId) : Option (Memo
 theorem blockAt_eq_blockOf (mem : Memory lang profile) (s : MemoryRegisters language profile) :
     mem.blockAt s = blockOf mem s.frame s.block := rfl
 
+/-- **A block of a function, at any state of that function moved to the block** (one lemma for
+every `blockOf` fact, e.g. the edge clause's `blockOfM`/`blockOfS`/`blockOfC`/`blockOfT`). -/
+theorem blockAt_with {mem : Memory lang profile} {fn : FnId} {b : BlockId} {blk : MemoryBlock lang}
+    (h : blockOf mem fn b = some blk) (s : MemoryRegisters language profile) (hs : s.frame = fn) :
+    mem.blockAt { s with block := b } = some blk := by
+  subst hs; exact h
+
 theorem blockOf_mem {mem : Memory lang profile} {fn : FnId} {b : BlockId} {blk : MemoryBlock lang}
     (h : blockOf mem fn b = some blk) :
     ∃ g, mem.graphAt fn = some g ∧ blk ∈ g.blocks.toList ∧ blk.id = b := by

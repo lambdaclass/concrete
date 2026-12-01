@@ -290,7 +290,7 @@ theorem EdgeRenaming.fill_of_transfer {mem : Memory lang profile} {rv : SpikeReg
       (EdgeSlot.allCaps (EdgeSlot.fill slots0 vals)).map (fun e => e.2.2) = vals ∧
       SlotsOK mem qMid (EdgeSlot.fill slots0 vals) := by
   obtain ⟨vals, qMid, blk, hRead, hBlk, -, hPO⟩ := hT
-  have hBlkM := h.blockM q hFrame
+  have hBlkM := (blockAt_with h.blockOfM) q hFrame
   rw [hBlkM] at hBlk
   cases Option.some.inj hBlk
   -- a normal write at the physical ceiling, or (exhausted) the valid write at the transfer ceiling

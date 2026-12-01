@@ -4557,14 +4557,10 @@ Concrete.Memory.SSARenamingSpike.EdgeRealLoadWitness.lSlots.eq_1
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.argsRename	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockAt_S	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockC	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockM	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfC	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfM	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfS	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockOfT	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockS	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.EdgeRenaming.blockT	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.bodyC	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.bodyS	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.EdgeRenaming.capFresh	Quot.sound propext
@@ -5531,6 +5527,7 @@ Concrete.Memory.SSARenamingSpike.bindingWrites_materialized	propext
 Concrete.Memory.SSARenamingSpike.bindingWrites_virtual	propext
 Concrete.Memory.SSARenamingSpike.blockAt_eq_blockOf	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.blockAt_spec	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.blockAt_with	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.blockDefs.eq_1	propext
 Concrete.Memory.SSARenamingSpike.blockOf_mem	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.blockOf_of_find	Quot.sound propext
@@ -5954,6 +5951,7 @@ Concrete.Memory.SSARenamingSpike.readArgs_evStep	Classical.choice Quot.sound pro
 Concrete.Memory.SSARenamingSpike.readArgs_head_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_head_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_initialized_subset	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.readArgs_isSome_of_opTrap	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_length	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_loads_readable	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.readArgs_mixed_progress	Quot.sound propext

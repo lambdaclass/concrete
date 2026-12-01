@@ -270,7 +270,16 @@ view's trap at the lowered `.op` is `Memory`'s at the source `.op`, whatever the
 whenever the source reads its arguments (`hSrcRead`: a source trap reads them first, and a safe
 source is never stuck on them). The read makes the arguments ready
 (`MixedArgsReady.of_readOperands`), so both sides read the same values
-(`readArgs_mixed_progress`), and `firstTrap` depends on the values only. -/
+(`readArgs_mixed_progress`), and `firstTrap` depends on the values only.
+
+The destinations `dM`, `dT` and the address lists `addrsM`, `addrsT` are arbitrary because
+`instructionTrap` ignores them for `.op`: it reads the arguments and consults the checks only.
+
+`hSrcRead` is the narrowest premise: its only use is to make the source's arguments ready
+(`MixedArgsReady.of_readOperands`), which the register view's read needs to agree; it is not
+derivable from the relation alone (an unready source place reads to `none`). Both callers have it:
+a source trap reads the arguments first (`readArgs_isSome_of_opTrap`), and a safe source steps
+through the `.op`, which reads them (`op_source_ready`). -/
 theorem op_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
     {base : Nat} {rho0 rho1 : Rho language.operands.Ty lang.literal}
     {q q' q'L : MemoryRegisters language profile} {fn : FnId} {blk : BlockId} {instIdx : Nat}
@@ -300,5 +309,17 @@ theorem op_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile} 
     MixedArgsReady.of_readOperands hArgsRen.readsWhole (by rw [← readArgs_eq_readOperands]; exact hM)
   obtain ⟨a', h'⟩ := readArgs_mixed_progress hForm hCompat hWF hWFL' hML hRL hPM hArgsRen hArgsReady hM
   simp only [Memory.instructionTrap, bind, Option.bind, hM, h']
+
+/-- **A source `.op` trap reads the arguments**: `instructionTrap` of an `.op` is `none` unless
+`readArgs` succeeds, so a trap discharges `op_trap_agree`'s `hSrcRead`. -/
+theorem readArgs_isSome_of_opTrap {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {d : MemoryPlace language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {args : Args (MemoryRead language.operands.Ty lang.literal) types} {checks : List OperationCheck}
+    {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
+    (h : (mem.instructionTrap q (.op d fop args checks addrs)).isSome) : (mem.readArgs args q).isSome := by
+  cases hr : mem.readArgs args q with
+  | none => simp [Memory.instructionTrap, bind, Option.bind, hr] at h
+  | some _ => rfl
 
 end Concrete.Memory.SSARenamingSpike

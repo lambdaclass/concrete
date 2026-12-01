@@ -198,7 +198,7 @@ theorem EdgeClause.paramsS_nil {mem : Memory lang profile} {rv : SpikeRegView la
     (ha : a.frame = fn) (tgt : MemoryBlock lang) (hb : rv.metaView.blockAt {a with block := S} = some tgt) :
     tgt.params = [] := by
   obtain ⟨C, tys, mArgs, loads, sArgs, rho1, slots0, ps, ks0, blkS, blkC, blkT, blkM, -, -, hE⟩ := h
-  rw [hE.blockS a ha] at hb; cases hb
+  rw [(blockAt_with hE.blockOfS) a ha] at hb; cases hb
   exact hE.paramsS
 
 /-! ## The edge prefix is the target's forced run -/
@@ -287,8 +287,8 @@ theorem EdgeRenaming.capJump_choiceFree {mem : Memory lang profile} {ssa : Spike
   have hB : ssa.regView.bodyAt q.frame q.block = some (captureBody (lang := lang) base site slots0) := by
     rw [hF, hC]; exact hBodyC
   have hK : ssa.regView.metaView.blockAt q = some blkC := by
-    have := h.blockC q hF; rw [← hC] at this; exact this
-  exact SpikeSSA.choiceFree_jump hFm hB hK (by simp [captureBody, hI]) h.endC (h.blockT _ hF)
+    have := (blockAt_with h.blockOfC) q hF; rw [← hC] at this; exact this
+  exact SpikeSSA.choiceFree_jump hFm hB hK (by simp [captureBody, hI]) h.endC ((blockAt_with h.blockOfT) _ hF)
 
 /-! ## The backward edge step -/
 
@@ -341,14 +341,14 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
   subst hFrame
   obtain ⟨site, hBodyC⟩ := h.bodyC
   have hBlkC : ssa.regView.metaView.blockAt qC = some blkC := by
-    have := h.blockC qC hFC
+    have := (blockAt_with h.blockOfC) qC hFC
     rwa [regs_with_block hBC] at this
   have hBodyC' : ssa.regView.bodyAt qC.frame qC.block = some (captureBody (lang := lang) base site slots0) := by
     rw [hFC, hBC]; exact hBodyC
   have hOpC : (captureBody (lang := lang) base site slots0)[qC.instruction]? =
       some (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0))) := by
     rw [hIC]; rfl
-  have hBlockM := h.blockM qr rfl
+  have hBlockM := (blockAt_with h.blockOfM) qr rfl
   have hParams : blkM.params = slots.map EdgeSlot.memParam := by
     rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl
   have hArgTys : mArgs.memoryReads.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst := by
@@ -427,7 +427,7 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
   -- the register jump from `qT = st.advance`
   subst hpT
   have hBlkt : ssa.regView.metaView.blockAt st.advance = some blkC := by
-    have := h.blockC st.advance (hFt.trans hFC)
+    have := (blockAt_with h.blockOfC) st.advance (hFt.trans hFC)
     rwa [regs_with_block (show st.advance.block = C from hBt.trans hBC)] at this
   have hBodyt : ssa.regView.bodyAt st.advance.frame st.advance.block = some (captureBody (lang := lang) base site slots0) := by
     show ssa.regView.bodyAt st.frame st.block = _
@@ -536,7 +536,7 @@ theorem LoadsWellFormed.get {mem : Memory lang profile} {rv : SpikeRegView lang 
         | succ i => exact ih hRest h
       | _ => exact (hW : False).elim
 
-/-- A state of the split block `S` at `blkS` (`EdgeRenaming.blockS`). -/
+/-- A state of the split block `S` at `blkS` (`blockAt_with`). -/
 theorem EdgeRenaming.blockAt_S {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
     {T S C : BlockId} {tys : List language.operands.Ty}
@@ -550,7 +550,7 @@ theorem EdgeRenaming.blockAt_S {mem : Memory lang profile} {ssa : SpikeSSA lang 
       blkS blkC blkT blkM)
     {q : MemoryRegisters language profile} (hF : q.frame = fn) (hS : q.block = S) :
     ssa.regView.metaView.blockAt q = some blkS := by
-  have := h.blockS q hF
+  have := (blockAt_with h.blockOfS) q hF
   rw [← hS] at this; exact this
 
 /-- **Interior inversion (rd23 Q1, rd28 task 3).** Every register-view state of the split block `S`
@@ -586,7 +586,7 @@ theorem EdgeRenaming.interior_choiceFree {mem : Memory lang profile} {ssa : Spik
   · have hPC : q.instruction = (loads.map (decodeRegOp base)).length := by
       rw [List.length_map]; omega
     obtain ⟨tgt, hT⟩ : ∃ tgt, ssa.regView.metaView.blockAt {q with block := C} = some tgt :=
-      ⟨blkC, h.blockC q hF⟩
+      ⟨blkC, (blockAt_with h.blockOfC) q hF⟩
     exact SpikeSSA.choiceFree_jump hFm hB (h.blockAt_S hF hS) hPC h.endS hT
 
 /-- **States inside an edge are not results (C3(b)).** A non-exhausted register-view state of the
@@ -619,7 +619,7 @@ theorem EdgeRenaming.interior_not_result {mem : Memory lang profile} {ssa : Spik
     have hB : ssa.regView.bodyAt q.frame q.block = some (captureBody (lang := lang) base site slots0) := by
       rw [hF, hC]; exact hBodyC
     have hK : ssa.regView.metaView.blockAt q = some blkC := by
-      have := h.blockC q hF; rw [← hC] at this; exact this
+      have := (blockAt_with h.blockOfC) q hF; rw [← hC] at this; exact this
     refine SpikeRegView.terminalObservation_inside hX hB hK ?_
     rcases Nat.lt_or_ge q.instruction 1 with hlt | hge
     · have h0 : q.instruction = 0 := by omega
@@ -811,7 +811,7 @@ theorem EdgeRenaming.interior_forced {mem : Memory lang profile} {ssa : SpikeSSA
     have hB : ssa.regView.bodyAt q.frame q.block = some (captureBody (lang := lang) base site slots0) := by
       rw [hF, hC]; exact hBodyC
     have hK : ssa.regView.metaView.blockAt q = some blkC := by
-      have := h.blockC q hF; rw [← hC] at this; exact this
+      have := (blockAt_with h.blockOfC) q hF; rw [← hC] at this; exact this
     exact SpikeRegView.forcedAt_end hB (by rw [hi]; rfl) hK (.inl ⟨_, h.endC⟩)
 
 /-- **The edge's whole prefix is forced (rd30).** From the register-view state `q'` at the source
@@ -914,7 +914,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   have hStepS : ssa.regView.Step q' qS₁ :=
     ssa.regView.step_ctrl hBodyB hBlkB' hPCB hEx' (hES.trans hEx') (by rw [hEndB]; exact hEnter)
   have hCF : ssa.regView.ChoiceFree q' :=
-    SpikeSSA.choiceFree_jump hForm hBodyB hBlkB' hPCB hEndB (h.blockS q' hF')
+    SpikeSSA.choiceFree_jump hForm hBodyB hBlkB' hPCB hEndB ((blockAt_with h.blockOfS) q' hF')
   -- the whole prefix, from `q'` to `C`'s transfer state, is forced
   have hPre := hPre₁
   have hFwd := h.entry_forcedRun hForm hLW wf' hWF' (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
@@ -944,7 +944,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     obtain ⟨v, a, b', h1, h2, rfl⟩ := hr
     rw [hRead] at h1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
-    rw [h.blockM q rfl] at h2; cases h2; rfl
+    rw [(blockAt_with h.blockOfM) q rfl] at h2; cases h2; rfl
   obtain ⟨hFlag, hExh⟩ := exhaustion_bridge wf wf' hWF.core rh hWFC.core rhC hW₀ hT
     (hAns₀.trans hAnsT.symm) fun rS rT hS' hT' => (hReqS rS hS').trans (hReqT rT hT').symm
   cases hq : qT.resourceExhausted
@@ -957,7 +957,7 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
       .rel (rho' := (P.witnessOf q.frame).entryRho T) (stk' := stk) hq (.step hFq hStep hForced (.refl _)) ?_⟩
     · rw [hPC, List.getElem?_eq_none (Nat.le_refl _)]
       exact ⟨rfl, hAnsT, by rw [hEnd]; exact hTW⟩
-    · refine ⟨⟨by rw [hFN]; exact hR, PointRel.of_edge P h.blockM hMap hFN hBN hIN hFn'' hBn'' hIn''⟩, ?_⟩
+    · refine ⟨⟨by rw [hFN]; exact hR, PointRel.of_edge P (blockAt_with h.blockOfM) hMap hFN hBN hIN hFn'' hBn'' hIn''⟩, ?_⟩
       exact CallersRel.of_callers_eq hPR.2 (Transfer.callers hTn) (hCallers.trans hCallC)
   · -- an exhausted target transfer: the source exhausts too, at the target's choice
     have hN₀x : n₀.resourceExhausted = true := hFlag.trans hq
@@ -1108,7 +1108,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     obtain ⟨vs, a, b', h1, h2, rfl⟩ := hr
     rw [hRead] at h1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h1)
-    rw [h.blockM afterRead hFA] at h2; cases h2; rfl
+    rw [(blockAt_with h.blockOfM) afterRead hFA] at h2; cases h2; rfl
   obtain ⟨hFlagX, hExh⟩ := exhaustion_bridge wf wf' hWF.core rh hWFC.core rhC hW₀ hT
     (hAns₀.trans hAnsT.symm) fun rS rT hS' hT' => (hReqS rS hS').trans (hReqT rT hT').symm
   cases hq : qT.resourceExhausted
@@ -1121,7 +1121,7 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
       .rel (rho' := (P.witnessOf q.frame).entryRho T) (stk' := stk) hq (.step hFq hStep hForced (.refl _)) ?_⟩
     · rw [hPC, List.getElem?_eq_none (Nat.le_refl _)]
       exact ⟨rfl, hAnsT, by rw [hEnd]; exact ⟨v, afterRead, flag, hTest, hFlag, by rw [hArm]; exact hTW⟩⟩
-    · refine ⟨⟨by rw [hFN]; exact hR, PointRel.of_edge P h.blockM hMap hFN hBN hIN hFn'' hBn'' hIn''⟩, ?_⟩
+    · refine ⟨⟨by rw [hFN]; exact hR, PointRel.of_edge P (blockAt_with h.blockOfM) hMap hFN hBN hIN hFn'' hBn'' hIn''⟩, ?_⟩
       exact CallersRel.of_callers_eq hPR.2 ((Transfer.callers hTn).trans (readValue_callers hTest))
         (hCallers.trans hCallC)
   · -- an exhausted target transfer: the source exhausts too, at the target's choice
