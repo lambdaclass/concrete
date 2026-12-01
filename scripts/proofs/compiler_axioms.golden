@@ -5502,12 +5502,14 @@ Concrete.Memory.SSARenamingSpike.SimState.both	Classical.choice Quot.sound prope
 Concrete.Memory.SSARenamingSpike.SimState.cert	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.core	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.core'	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.descend	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.descend._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.initial	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.pos	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.progress	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.res	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.res'	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.settle	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimState.settle._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.source	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.sourceInv	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.target	Classical.choice Quot.sound propext
