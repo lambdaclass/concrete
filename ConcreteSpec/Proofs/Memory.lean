@@ -620,11 +620,12 @@ theorem access_success (tgt : Target) (m : Memory) (p : Ptr) (n a : Nat)
     m.access tgt p n a = some (some (b, p.addr - x.base)) := by
   simp [Memory.access, hn, hp, hx, hl, hs, hlo, hhi, ha]
 
-/-- Representation lemma. Replacing a range reads back exactly that range. -/
+/-- Representation lemma. Replacing a range reads back exactly that range. Proved by rewriting
+alone, so it and the store-then-load laws built on it stay free of `Classical.choice`. -/
 theorem splice_read (xs bs : List MByte) (off : Nat) (h : off ≤ xs.length) :
     ((xs.take off ++ bs ++ xs.drop (off + bs.length)).drop off).take bs.length = bs := by
-  rw [List.append_assoc, List.drop_append_of_le_length (by simp [List.length_take, Nat.min_eq_left h])]
-  simp
+  have hl : (xs.take off).length = off := by rw [List.length_take]; exact Nat.min_eq_left h
+  rw [List.append_assoc, List.drop_left' hl, List.take_left' rfl]
 
 /-- Representation lemma. The bytes before and after a splice are unchanged, including uninitialized bytes and fragments. -/
 theorem splice_frame (xs bs : List MByte) (off i : Nat)

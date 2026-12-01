@@ -572,13 +572,13 @@ ConcreteSpec.Core.Hybrid.Audit.materialize_idempotent_example_secondCall	Quot.so
 ConcreteSpec.Core.Hybrid.Audit.materialize_idempotent_planted_firstAllocation_badMaterializeReallocate	propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_projection_example_firstMat	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_projection_planted_firstMat_badMaterializeEmpty	propext
-ConcreteSpec.Core.Hybrid.Audit.materialize_read_example_firstMat	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Hybrid.Audit.materialize_read_example_firstMat	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_read_planted_firstMat_badReadStructOnly	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_reuse_example_alreadyMat	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_reuse_planted_alreadyMat_badMaterializeReallocate	propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_wellFormed_example_firstMat	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.materialize_wellFormed_planted_firstMat_badMaterializeWf	Quot.sound propext
-ConcreteSpec.Core.Hybrid.Audit.rawWrite_read_example_overwrite	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Hybrid.Audit.rawWrite_read_example_overwrite	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.rawWrite_read_planted_overwrite	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.rawWrite_wellFormed_example_oneByte	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.rawWrite_wellFormed_planted_oneByte_badRawWriteWf	Quot.sound propext
@@ -590,7 +590,7 @@ ConcreteSpec.Core.Hybrid.Audit.rep_roundtrip_planted_u8One_badRep	propext
 ConcreteSpec.Core.Hybrid.Audit.structState.eq_1	
 ConcreteSpec.Core.Hybrid.Audit.typed_store_frame_example_trailingPad	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.typed_store_frame_planted_trailingPad_badWriteClobber	Quot.sound propext
-ConcreteSpec.Core.Hybrid.Audit.write_read_example_u8One	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Hybrid.Audit.write_read_example_u8One	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.write_read_planted_u8One_badReadStructOnly	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.write_wellFormed_example_u8One	Quot.sound propext
 ConcreteSpec.Core.Hybrid.Audit.write_wellFormed_planted_u8One_badWriteWf	Quot.sound propext
@@ -829,9 +829,9 @@ ConcreteSpec.Core.Mem.Audit.load_prefix_example_twoToOne	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.load_prefix_planted_twoToOne_badLoadPrefix	propext
 ConcreteSpec.Core.Mem.Audit.store_geometry_example_live	propext
 ConcreteSpec.Core.Mem.Audit.store_geometry_planted_live_corruptStoreGeometry	propext
-ConcreteSpec.Core.Mem.Audit.store_load_aligned_example_rootAlign	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Mem.Audit.store_load_aligned_example_rootAlign	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_aligned_planted_rootAlign_badLoadNone	Quot.sound propext
-ConcreteSpec.Core.Mem.Audit.store_load_example_oneByte	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Mem.Audit.store_load_example_oneByte	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_other_example_disjointProv	Quot.sound propext
 ConcreteSpec.Core.Mem.Audit.store_load_other_planted_disjointProv_badLoadDiff	propext
 ConcreteSpec.Core.Mem.Audit.store_load_planted_oneByte_badLoadNone	Quot.sound propext

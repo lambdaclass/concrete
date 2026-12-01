@@ -2062,7 +2062,7 @@ ConcreteSpec.Core.Hybrid.materialize_cases	Quot.sound propext
 ConcreteSpec.Core.Hybrid.materialize_frame	Quot.sound propext
 ConcreteSpec.Core.Hybrid.materialize_idempotent	Quot.sound propext
 ConcreteSpec.Core.Hybrid.materialize_projection	Quot.sound propext
-ConcreteSpec.Core.Hybrid.materialize_read	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Hybrid.materialize_read	Quot.sound propext
 ConcreteSpec.Core.Hybrid.materialize_read._proof_1_10	Quot.sound propext
 ConcreteSpec.Core.Hybrid.materialize_read._proof_1_9	Quot.sound propext
 ConcreteSpec.Core.Hybrid.materialize_reuse	Quot.sound propext
@@ -2078,7 +2078,7 @@ ConcreteSpec.Core.Hybrid.rangesDisjoint_separated._proof_1_23	Classical.choice Q
 ConcreteSpec.Core.Hybrid.rangesDisjoint_separated._proof_1_24	Classical.choice Quot.sound propext
 ConcreteSpec.Core.Hybrid.rangesDisjoint_separated._proof_1_25	Classical.choice Quot.sound propext
 ConcreteSpec.Core.Hybrid.rangesDisjoint_separated._proof_1_26	Classical.choice Quot.sound propext
-ConcreteSpec.Core.Hybrid.rawWrite_read	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Hybrid.rawWrite_read	Quot.sound propext
 ConcreteSpec.Core.Hybrid.rawWrite_wellFormed	Quot.sound propext
 ConcreteSpec.Core.Hybrid.read_structured	propext
 ConcreteSpec.Core.Hybrid.rep_roundtrip	Quot.sound propext
@@ -2100,7 +2100,7 @@ ConcreteSpec.Core.Hybrid.sliceIntTy.eq_8
 ConcreteSpec.Core.Hybrid.typed_store_frame	Quot.sound propext
 ConcreteSpec.Core.Hybrid.write_frame	Quot.sound propext
 ConcreteSpec.Core.Hybrid.write_frame_disjoint	Classical.choice Quot.sound propext
-ConcreteSpec.Core.Hybrid.write_read	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Hybrid.write_read	Quot.sound propext
 ConcreteSpec.Core.Hybrid.write_wellFormed	Quot.sound propext
 ConcreteSpec.Core.InstanceId.mk.inj	
 ConcreteSpec.Core.InstanceId.mk.injEq	propext
@@ -2582,11 +2582,11 @@ ConcreteSpec.Core.Mem.splice_frame._proof_1_1	Quot.sound propext
 ConcreteSpec.Core.Mem.splice_frame._proof_1_2	Quot.sound propext
 ConcreteSpec.Core.Mem.splice_frame._proof_1_3	Quot.sound propext
 ConcreteSpec.Core.Mem.splice_frame._proof_1_4	Quot.sound propext
-ConcreteSpec.Core.Mem.splice_read	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Mem.splice_read	propext
 ConcreteSpec.Core.Mem.store_geometry	propext
 ConcreteSpec.Core.Mem.store_geometry_inv	propext
-ConcreteSpec.Core.Mem.store_load	Classical.choice Quot.sound propext
-ConcreteSpec.Core.Mem.store_load_aligned	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Mem.store_load	Quot.sound propext
+ConcreteSpec.Core.Mem.store_load_aligned	Quot.sound propext
 ConcreteSpec.Core.Mem.store_load_aligned._proof_1_5	Quot.sound propext
 ConcreteSpec.Core.Mem.store_load_other	Quot.sound propext
 ConcreteSpec.Core.Mem.store_other_block	Quot.sound propext
