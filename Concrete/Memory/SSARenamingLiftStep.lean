@@ -181,6 +181,50 @@ theorem SpikeRegView.ForcedRun.det {rv : SpikeRegView lang profile} {Q : MemoryR
     cases h2 with
     | step _ hS2 _ hR2 => rw [hU _ hS2] at hR2; exact ih hR2
 
+/-- **A forced step is silent**: a synthetic load reads and writes registers, and a jump or a branch
+reads its operands and transfers, so the successor (normal or exhausted) has the same effects. -/
+theorem SpikeSSA.forced_step_effects {ssa : SpikeSSA lang profile} {s n : MemoryRegisters language profile}
+    (hF : ssa.Forced s) (hS : ssa.regView.Step s n) : n.effects = s.effects := by
+  unfold SpikeRegView.Step at hS
+  split at hS
+  · exact hS.elim
+  split at hS
+  · rw [hS.1]
+  obtain ⟨body, blk, hB, hBlk, hM⟩ := hS
+  unfold SpikeSSA.Forced SpikeRegView.forcedAt at hF
+  rw [hB] at hF
+  cases hOp : body[s.instruction]? with
+  | some op =>
+    simp only [hOp] at hF hM
+    cases op with
+    | located o i => simp at hF
+    | synthetic site syn =>
+      cases syn with
+      | transfer d a => simp at hF
+      | load mode dst src =>
+        obtain ⟨v, a, st, hR, hP, rfl⟩ := hM
+        exact (ParamOutcome.effects hP).trans (readValue_frame_effects_inst hR).2.1
+  | none =>
+    simp only [hOp, hBlk] at hF hM
+    obtain ⟨-, hC⟩ := hM
+    cases hE : blk.ending with
+    | jump e => rw [hE] at hC; exact Transfer.effects hC
+    | branch t y no =>
+      rw [hE] at hC
+      obtain ⟨v, a, f, hR, -, hT⟩ := hC
+      exact (Transfer.effects hT).trans (readValue_frame_effects_inst hR).2.1
+    | _ => rw [hE] at hF; simp at hF
+
+/-- **A forced run is silent** (`SpikeSSA.forced_step_effects` at each step): its end has the
+effects of its start, so a state inside a forced prefix or suffix has the trace of the checkpoint it
+is forced from or to. -/
+theorem SpikeRegView.ForcedRun.effects {ssa : SpikeSSA lang profile} {k : Nat}
+    {a c : MemoryRegisters language profile} (h : ssa.regView.ForcedRun ssa.Forced k a c) :
+    c.effects = a.effects := by
+  induction h with
+  | refl => rfl
+  | step hP hS _ _ ih => exact ih.trans (ssa.forced_step_effects hP hS)
+
 /-! ## Counting materialized reads -/
 
 /-- `1` for a read of a materialized place (one synthetic load), `0` otherwise. -/
@@ -390,22 +434,81 @@ theorem LiftStep.stutter_land {P : ProgramRenaming mem ssa} {stk : List (SavedFr
 
 /-! ## The explicit related state (B) -/
 
-/-- **Where the two runs stand relative to each other.** At a checkpoint (`ProgRel` under some map
-and ghost stack); both exhausted; inside a forced prefix (the target has run `j` forced steps from a
-checkpoint-related state while the source has not moved: the `pre` run of a lift); or before a
-forced suffix (the target has `k + 1` forced steps left to a checkpoint-related state: the `post`
-run of a matched lift). The two pending forms are the rd23 wrapper's "checkpoint plus forced
-prefix, or forced suffix plus checkpoint"; the wrapper's rank (task 5) counts their forced steps. -/
-inductive SimPos (P : ProgramRenaming mem ssa) (q q' : MemoryRegisters language profile) : Prop where
-  | rel {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
-      (h : ProgRel mem ssa P rho [] [] stk q q')
-  | exhausted (h : ExhaustedRel q q')
+/-- **A hand-rolled least witness** (classical, no `Nat.find`): a satisfiable predicate on `Nat` has
+a least witness. -/
+theorem exists_least {Q : Nat → Prop} (h : ∃ m, Q m) : ∃ m, Q m ∧ ∀ k, Q k → m ≤ k := by
+  obtain ⟨m, hm⟩ := h
+  induction m using Nat.strongRecOn with
+  | ind m ih =>
+    by_cases hl : ∃ k, k < m ∧ Q k
+    · obtain ⟨k, hk, hQ⟩ := hl
+      exact ih k hk hQ
+    · exact ⟨m, hm, fun k hk => Nat.le_of_not_lt fun hlt => hl ⟨k, hlt, hk⟩⟩
+
+/-- **The target is `m` forced steps from where the source moves next** (rd39 rank ruling). Either
+inside a lift's forced prefix (`prefix`): the lift (`LiftStep`, built while `q0` was the current
+target state, under the same ghost stack as `h`) runs `plan.pre` forced steps from `q0` to `L`, and
+the target has `m` forced steps left to the same `L`; or before a matched lift's forced suffix
+(`suffix`): `k + 1` forced steps to a state `qR` related to `p`, then the next lift's `plan.pre`.
+The index is the number of forced steps REMAINING (no position from the start, no subtraction);
+the rank is its least value (`simRank`). -/
+inductive Left (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Nat → Prop where
   | prefix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
-      {q0 : MemoryRegisters language profile} {j : Nat}
-      (h : ProgRel mem ssa P rho [] [] stk q q0) (run : ssa.regView.ForcedRun ssa.Forced j q0 q')
+      {q0 L : MemoryRegisters language profile} {plan : LiftPlan} {m : Nat}
+      (h : ProgRel mem ssa P rho [] [] stk p q0) (hPlan : mem.liftPlan p = some plan)
+      (lift : LiftStep P stk p q0 plan) (toLift : ssa.regView.ForcedRun ssa.Forced plan.pre q0 L)
+      (left : ssa.regView.ForcedRun ssa.Forced m q L) : Left P p q m
   | suffix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
-      {qR : MemoryRegisters language profile} {k : Nat}
-      (run : ssa.regView.ForcedRun ssa.Forced (k + 1) q' qR) (h : ProgRel mem ssa P rho [] [] stk q qR)
+      {qR : MemoryRegisters language profile} {k : Nat} {plan : LiftPlan}
+      (run : ssa.regView.ForcedRun ssa.Forced (k + 1) q qR) (h : ProgRel mem ssa P rho [] [] stk p qR)
+      (hPlan : mem.liftPlan p = some plan) : Left P p q (k + 1 + plan.pre)
+
+/-- **Where the two runs stand relative to each other.** At a checkpoint (`rel`: `ProgRel` under some
+map and ghost stack, with no index, since a trap or an invalid end has no plan); both exhausted; or
+pending (`Left`: the target has forced steps to run before the source moves). -/
+inductive SimPos (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Prop where
+  | rel {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
+      (h : ProgRel mem ssa P rho [] [] stk p q)
+  | exhausted (h : ExhaustedRel p q)
+  | pending {m : Nat} (h : Left P p q m)
+
+open Classical in
+/-- **The rank of the program-level simulation**: the least index at which the target is pending
+(`Left`), and `0` when it is not pending. -/
+noncomputable def simRank (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Nat :=
+  if h : ∃ m, Left P p q m then Classical.choose (exists_least h) else 0
+
+theorem simRank_spec {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile}
+    (h : ∃ m, Left P p q m) : Left P p q (simRank P p q) ∧ ∀ k, Left P p q k → simRank P p q ≤ k := by
+  unfold simRank
+  rw [dite_eq_left_of_eq_true (eq_true h)]
+  exact Classical.choose_spec (exists_least h)
+
+theorem simRank_le {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile} {m : Nat}
+    (h : Left P p q m) : simRank P p q ≤ m :=
+  (simRank_spec ⟨m, h⟩).2 m h
+
+/-- A checkpoint pair has equal effects. -/
+theorem ProgRel.effectsEq {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {p q : MemoryRegisters language profile}
+    (h : ProgRel mem ssa P rho [] [] stk p q) : q.effects = p.effects :=
+  (R.to_checkpoint h.1.1).effectsEq
+
+/-- **A pending target has the source's effects**: it is forced (silently,
+`SpikeRegView.ForcedRun.effects`) from or to a state related to the source. -/
+theorem Left.effectsEq {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile} {m : Nat}
+    (h : Left P p q m) : q.effects = p.effects := by
+  cases h with
+  | «prefix» h _ _ toLift left => exact left.effects.symm.trans (toLift.effects.trans h.effectsEq)
+  | suffix run h _ => exact run.effects.symm.trans h.effectsEq
+
+/-- **The two runs have the same effects at every position.** -/
+theorem SimPos.effectsEq {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile}
+    (h : SimPos P p q) : q.effects = p.effects := by
+  cases h with
+  | rel h => exact h.effectsEq
+  | exhausted h => exact h.effectsEq
+  | pending h => exact h.effectsEq
 
 /-- **The explicit related state of the program-level simulation (B)**: the position (`SimPos`),
 each side's physical-step invariant (`StateWF`) and heap layer (`StateCore ∧ ResidentHandles`),

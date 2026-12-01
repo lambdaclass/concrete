@@ -102,11 +102,11 @@ theorem StateCore.of_empty {q : MemoryRegisters language profile}
 
 /-! ## Primitives -/
 
-/-- A write changes neither the live roots, the materialized handles nor the callers. -/
+/-- A write changes neither the live roots, the materialized handles, the callers nor the effects. -/
 theorem writeValue_layout {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
     {c : Nat} (h : memory.writeValue s p v c = some n) :
-    n.live = s.live ∧ n.materialized = s.materialized ∧ n.callers = s.callers := by
+    n.live = s.live ∧ n.materialized = s.materialized ∧ n.callers = s.callers ∧ n.effects = s.effects := by
   unfold Concrete.Interfaces.Memory.writeValue at h
   dsimp only at h
   split at h
@@ -119,11 +119,11 @@ theorem writeValue_layout {memory : Memory lang profile} {s n : MemoryRegisters 
     split at h
     · split at h
       · cases h
-      · cases h; exact ⟨rfl, rfl, rfl⟩
+      · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
     · split at h
       · split at h
         · cases h
-        · cases h; exact ⟨rfl, rfl, rfl⟩
+        · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
       · split at h
         · cases h
         · cases hb : byteRuns profile.memoryTarget ty v with
@@ -132,7 +132,7 @@ theorem writeValue_layout {memory : Memory lang profile} {s n : MemoryRegisters 
             simp only [hb] at h
             split at h
             · cases h
-            · cases h; exact ⟨rfl, rfl, rfl⟩
+            · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem StateCore.readValue {memory : Memory lang profile} {s s' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {rd : MemoryRead language.operands.Ty lang.literal ty}
@@ -196,7 +196,7 @@ theorem StateCore.writeValue {memory : Memory lang profile} {s s' : MemoryRegist
     {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
     {c : Nat} (h : StateCore s) (hW : memory.writeValue s p v c = some s') : StateCore s' :=
   have hl := writeValue_layout hW
-  h.congr hl.1 hl.2.1 hl.2.2
+  h.congr hl.1 hl.2.1 hl.2.2.1
 
 theorem StateCore.writes {memory : Memory lang profile} {s s' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}

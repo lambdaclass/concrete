@@ -84,7 +84,7 @@ theorem writeValue_callers {memory : Memory lang profile} {s n : MemoryRegisters
     {ty : language.operands.Ty} {place : MemoryPlace language.operands.Ty ty}
     {val : language.operands.Val} {ceiling : Nat}
     (h : memory.writeValue s place val ceiling = some n) : n.callers = s.callers :=
-  (Memory.writeValue_layout h).2.2
+  (Memory.writeValue_layout h).2.2.1
 
 theorem Begins.callers {memory : Memory lang profile} {s n : MemoryRegisters language profile}
     {place : PlaceId} {ceiling : Nat} (h : memory.Begins s place n ceiling) : n.callers = s.callers := by
@@ -106,6 +106,44 @@ theorem WriteParams.callers {memory : Memory lang profile} {ceiling : Nat} :
     exact ih.trans ((writeValue_callers hW.2.2.1).trans h1)
   | exhausted => rfl
 
+
+/-! ## Parameter writes keep the effects (the silent forced steps) -/
+
+theorem Begins.effects {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {place : PlaceId} {ceiling : Nat} (h : memory.Begins s place n ceiling) : n.effects = s.effects := by
+  obtain ⟨-, hCase⟩ := h
+  rcases hCase with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
+
+theorem WriteParams.effects {memory : Memory lang profile} {ceiling : Nat} :
+    ∀ {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+      {s n : MemoryRegisters language profile} {ex : Bool},
+      memory.WriteParams ps vs s n ex ceiling → n.effects = s.effects := by
+  intro ps vs s n ex h
+  induction h with
+  | nil => rfl
+  | @cons _ _ _ _ _ st started stored _ _ _ hBeg hW _ ih =>
+    have h1 : started.effects = st.effects := by
+      split at hBeg
+      · subst hBeg; rfl
+      · exact Begins.effects hBeg
+    exact ih.trans ((Memory.writeValue_layout hW.2.2.1).2.2.2.trans h1)
+  | exhausted => rfl
+
+theorem ParamOutcome.effects {memory : Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {s n : MemoryRegisters language profile} {ex : Bool} (h : memory.ParamOutcome ps vs s n ex) :
+    n.effects = s.effects := by
+  unfold Memory.ParamOutcome at h
+  split at h
+  · exact WriteParams.effects h.1
+  · exact WriteParams.effects h
+
+theorem Transfer.effects {memory : Memory lang profile}
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile} {ex : Bool} (h : memory.Transfer e s n ex) :
+    n.effects = s.effects := by
+  obtain ⟨vs, a, b, hr, -, -, hp⟩ := h
+  exact (ParamOutcome.effects hp).trans (readOperands_effects (s1 := a) hr :)
 
 /-! ## The call's operands: the list form as the `Args` form -/
 
