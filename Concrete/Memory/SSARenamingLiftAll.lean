@@ -144,58 +144,64 @@ theorem ProgRel.liftStep {mem : Memory lang profile} {ssa : SpikeSSA lang profil
 
 /-! ## A planless source state (rd41 ruling Q1) -/
 
-/-- **The target does not step where a safe source has no plan.** At a reachable source state of a
-safe program related by `ProgRel`, with no plan (`Memory.liftPlan p = none`), the target takes no
-step. A source state that steps has a plan (`ProgRel.liftPlan_some`), so a safe one has a result
-there (`Memory.step_of_safe_of_observation`): an exhausted pair (the target is exhausted too), or a
-trap terminator, where the lowered block ends in the same trap and observes what `Memory` observes
-(`terminalObservation_trap_agree`). Every instruction that observes (an `.op` or a `.call` trap) has
-a plan, and the other observing block end, a top-level return, does too. A step observes nothing
-(`SpikeRegView.terminalObservation_none_of_step`). An invalid end or an unreadable test has neither
-a step nor a result, which safety excludes. -/
+/-- **A safe planless source state has a result, and the target agrees with it.** At a reachable
+source state of a safe program related by `ProgRel`, with no plan (`Memory.liftPlan p = none`): a
+source state that steps has a plan (`ProgRel.liftPlan_some`), so a safe one has a hosted result
+(`Memory.step_of_safe`). It is an exhausted pair (both report exhaustion,
+`hostedResult_exhausted_agree`), or a trap terminator, where the lowered block ends in the same
+trap (`hostedResult_trap_agree`). Every instruction that observes (an `.op` or a `.call` trap) has
+a plan, and so does the other observing block end, a top-level return; an invalid end or an
+unreadable test has neither a step nor a result, which safety excludes. -/
+theorem ProgRel.noPlan_result_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) (hSafe : ProgramSafe (Memory.Execution (language := language)) mem)
+    {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
+    {p q : MemoryRegisters language profile} (hPR : ProgRel mem ssa P rho [] [] stk p q)
+    (hFin : (Memory.Execution (language := language)).finite mem p) (hNo : mem.liftPlan p = none) :
+    ssa.regView.hostedResult q = memHostedResult mem p ∧ memHostedResult mem p ≠ none := by
+  have hRes : memHostedResult mem p ≠ none := fun h => by
+    obtain ⟨plan, hPl⟩ := hPR.liftPlan_some P (Memory.step_of_safe hSafe hFin h)
+    rw [hNo] at hPl; cases hPl
+  refine ⟨?_, hRes⟩
+  have hRel := R.to_checkpoint hPR.1.1
+  cases hX : p.resourceExhausted with
+  | true => exact hostedResult_exhausted_agree ⟨hX, hRel.exhaustedEq.trans hX, hPR.effectsEq⟩
+  | false =>
+    have hObs : mem.terminalObservation p ≠ none := fun h => hRes (by simp [memHostedResult_eq, hostedOf, h])
+    cases hB : mem.blockAt p with
+    | none => simp [Memory.terminalObservation, hX, hB] at hObs
+    | some blk =>
+      cases hOp : blk.body[p.instruction]? with
+      | some op =>
+        rw [Memory.liftPlan_inst hB hOp] at hNo
+        obtain ⟨orig, inst⟩ := op
+        cases inst with
+        | op => simp [Memory.instPlan] at hNo
+        | call => simp [Memory.instPlan] at hNo
+        | _ => simp [Memory.terminalObservation, hX, hB, hOp, Memory.instructionTrap] at hObs
+      | none =>
+        by_cases hPC : p.instruction = blk.body.length
+        · rw [Memory.liftPlan_term hB hPC] at hNo
+          have hBlk : blockOf mem p.frame p.block = some blk := by
+            rw [← blockAt_eq_blockOf]; exact hB
+          cases hEnd : blk.ending with
+          | trap kind origin => exact hostedResult_trap_agree P hPR hBlk hPC hEnd
+          | jump e => rw [hEnd] at hNo; cases hNo
+          | ret v => rw [hEnd] at hNo; cases hNo
+          | branch t y n => simp [Memory.terminalObservation, hX, hB, hPC, hEnd] at hObs
+          | invalid => simp [Memory.terminalObservation, hX, hB, hPC, hEnd] at hObs
+        · simp [Memory.terminalObservation, hX, hB, hOp, hPC] at hObs
+
+/-- **The target does not step where a safe source has no plan** (rd41 ruling Q1): it has the
+source's hosted result there (`ProgRel.noPlan_result_agree`), and a step observes nothing
+(`SpikeRegView.hostedResult_none_of_step`). -/
 theorem ProgRel.noPlan_noStep {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hSafe : ProgramSafe (Memory.Execution (language := language)) mem)
     {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
     {p q : MemoryRegisters language profile} (hPR : ProgRel mem ssa P rho [] [] stk p q)
     (hFin : (Memory.Execution (language := language)).finite mem p) (hNo : mem.liftPlan p = none)
-    {q' : MemoryRegisters language profile} : ¬ ssa.regView.Step q q' := by
-  intro hT
-  have hObs' := SpikeRegView.terminalObservation_none_of_step hT
-  cases hObs : mem.terminalObservation p with
-  | none =>
-    obtain ⟨plan, hPl⟩ := hPR.liftPlan_some P (Memory.step_of_safe_of_observation hSafe hFin hObs)
-    rw [hNo] at hPl; cases hPl
-  | some o =>
-    have hRel := R.to_checkpoint hPR.1.1
-    cases hX : p.resourceExhausted with
-    | true =>
-      rw [terminalObservation_exhausted_agree hRel.exhaustedEq hX, hObs] at hObs'; cases hObs'
-    | false =>
-      cases hB : mem.blockAt p with
-      | none => simp [Memory.terminalObservation, hX, hB] at hObs
-      | some blk =>
-        cases hOp : blk.body[p.instruction]? with
-        | some op =>
-          rw [Memory.liftPlan_inst hB hOp] at hNo
-          obtain ⟨orig, inst⟩ := op
-          cases inst with
-          | op => simp [Memory.instPlan] at hNo
-          | call => simp [Memory.instPlan] at hNo
-          | _ =>
-            simp [Memory.terminalObservation, hX, hB, hOp, Memory.instructionTrap] at hObs
-        | none =>
-          by_cases hPC : p.instruction = blk.body.length
-          · rw [Memory.liftPlan_term hB hPC] at hNo
-            have hBlk : blockOf mem p.frame p.block = some blk := by
-              rw [← blockAt_eq_blockOf]; exact hB
-            cases hEnd : blk.ending with
-            | trap kind origin =>
-              rw [terminalObservation_trap_agree P hPR hBlk hPC hEnd, hObs] at hObs'; cases hObs'
-            | jump e => rw [hEnd] at hNo; cases hNo
-            | ret v => rw [hEnd] at hNo; cases hNo
-            | branch t y n => simp [Memory.terminalObservation, hX, hB, hPC, hEnd] at hObs
-            | invalid => simp [Memory.terminalObservation, hX, hB, hPC, hEnd] at hObs
-          · simp [Memory.terminalObservation, hX, hB, hOp, hPC] at hObs
+    {q' : MemoryRegisters language profile} : ¬ ssa.regView.Step q q' := fun hT =>
+  have h := hPR.noPlan_result_agree P hSafe hFin hNo
+  h.2 (h.1.symm.trans (SpikeRegView.hostedResult_none_of_step hT))
 
 /-- **A checkpoint at a planless safe source state is not pending**: a prefix needs a plan, and a
 suffix needs a target step from the checkpoint, which `ProgRel.noPlan_noStep` excludes. So its rank

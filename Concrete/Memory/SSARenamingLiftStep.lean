@@ -429,6 +429,14 @@ theorem LiftStep.matched_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFra
   cases h with
   | matched run res sim => exact ⟨_, run, res, sim⟩
 
+/-- **Every lift starts with the target's forced run of the plan's `pre` steps** (either class). -/
+theorem LiftStep.run {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {q q' : MemoryRegisters language profile} {plan : LiftPlan} (h : LiftStep P stk q q' plan) :
+    ∃ L, ssa.regView.ForcedRun ssa.Forced plan.pre q' L := by
+  cases h with
+  | stutter run => exact ⟨_, run⟩
+  | matched run => exact ⟨_, run⟩
+
 /-- **A matched lift at a known target step lands at the source's own successor.** Given the
 target's forced run to the matched point (`hRun`, any predicate: `ForcedRun.det`), a normal target
 step from there at a choice `ch` followed by its forced suffix (`hRun'`), and any source step at
