@@ -32,7 +32,12 @@ source): every constant in the selected library. The proof-integrity checks
   PROOF_MODE=decls PROOF_NAMES=<file> PROOF_OUT=<out> …
       writes to <out> every constant whose name is listed in <file> (one per line; the declarations
       of a lean4export stream), rendered in the canonical declaration form `export_inventory.py decls` renders from
-      that stream. The two must be equal: that is the check that the exporter handed the external
+      that stream. The constants are read from the environment the export was made from: the
+      export root (`ConcreteSpecEvidence` for SpecAndEvidence, else the package) imported alone,
+      as lean4export imports it, not this file's header, which also imports Concrete. Two modules
+      may realize the same equation lemma with different private support (ISS-0085), and the
+      environment that imports both keeps whichever it loaded last.
+      The two must be equal: that is the check that the exporter handed the external
       checkers the declarations Lean checked (types, definition bodies, proofs, inductive types,
       constructors and recursors), not merely declarations of the same names.
 
@@ -213,8 +218,13 @@ def rowSafe : Name → Bool
     let some out ← IO.getEnv "PROOF_OUT" | throwError "PROOF_MODE=decls needs PROOF_OUT"
     let wanted : Std.HashSet String := Std.HashSet.ofList
       ((← IO.FS.lines path).toList.filter (· != ""))
+    let root := if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg
+    let arts ← match ← IO.getEnv "PROOF_SETUP" with
+      | some path => pure (← ModuleSetup.load path).importArts
+      | none => pure {}
+    let exported ← importModules #[{ module := root }] {} (arts := arts)
     let mut found : Std.HashMap String (Name × ConstantInfo) := {}
-    for (n, ci) in env.constants.map₁.toList ++ env.constants.map₂.toList do
+    for (n, ci) in exported.constants.map₁.toList ++ exported.constants.map₂.toList do
       let s := enc n
       if wanted.contains s then
         if found.contains s then throwError s!"two constants encode as {s}"

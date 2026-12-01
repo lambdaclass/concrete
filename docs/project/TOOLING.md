@@ -42,6 +42,7 @@ Paths are relative to `scripts/`.
 
 - `checks/compiler/build_identity.sh` Records source, toolchain and dependency identity and verifies Lake dependency checkouts against the manifest.
 - `checks/compiler/f31_census.sh` Runs the F31 migration census controls on disposable inputs to verify that census defects are detected.
+- `checks/compiler/import_fidelity.sh` Checks that no two modules of the default targets export one declaration with different bodies (ISS-0085), except the listed exceptions, with planted controls.
 - `checks/compiler/llvm_mutation_controls.py` Kernel-checks Lean counterexamples against deliberately mutated LLVM backend definitions.
 - `checks/compiler/llvm_rendering.lean` Exercises LLVM text rendering to catch changes in emitted code.
 - `checks/compiler/slice0_artifacts.sh` Reports native artifact sizes and checks sanitizers and stack bounds.
