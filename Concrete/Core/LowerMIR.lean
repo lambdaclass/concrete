@@ -1,4 +1,5 @@
 import Concrete.Memory.Lowering
+import Concrete.Interfaces.Operation
 import Concrete.IntegratedCore.Agreement
 import ConcreteSpec.IntegratedCore
 
@@ -3661,19 +3662,6 @@ private theorem sbm_exec_step_to_raw
     MIR.Step mir s next := by
   with_unfolding_all exact h.2.1
 
-private theorem sbm_applyOperation_id
-    (pc : Nat) (live init : List PlaceId) (vals : AList PlaceId EarlyValue) :
-    Memory.applyOperation (flatState (slice := slice) (profile := profile) pc live init vals) true
-      (Memory.operationStore (flatState (slice := slice) (profile := profile) pc live init vals) true) =
-      flatState pc live init vals := by
-  have hmap : List.map (fun (p : PlaceId × (sliceLanguage slice).operands.Val) => (p.1, p.2)) vals = vals := by
-    induction vals with
-    | nil => rfl
-    | cons x xs ih => exact congrArg (List.cons x) ih
-  unfold Memory.applyOperation Memory.operationStore
-  dsimp only [flatState, ↓reduceIte]
-  exact congrArg (fun v => flatState (slice := slice) (profile := profile) pc live init v) hmap
-
 private theorem sbm_instAt (hsbm : SingleBlockMir mir mirLocals block)
     {pc : Nat} {live init : List PlaceId} {vals : AList PlaceId EarlyValue}
     {op : LocatedOp (MIRInst (sliceLoweringLanguage slice))}
@@ -3793,7 +3781,8 @@ private theorem sbm_step_add_ok_det (hsbm : SingleBlockMir mir mirLocals block)
       simp [List.find?_nil, sliceLanguage, hdisp, hdisc, hnoOv]
   have hplain : plain .u8 .add a b = .ok (a + b) := by
     simp [plain, checked, inRangeOr, hfits]
-  have happlyId := sbm_applyOperation_id (slice := slice) (profile := profile) pc live init vals
+  have happlyId := Memory.applyOperation_id (s := flatState (slice := slice) (profile := profile) pc live init vals)
+    (logical := true) (Memory.operationStore_addressed_nil rfl fun _ hc => by cases hc)
   have hstepRaw : ∀ d, MIR.Step mir s d ↔
       ((mir.logicalView (language := sliceLanguage slice)).instructionTrap s
           (.op (opcode := .arithmetic (.plain .add)) (ty := byteTy) ⟨⟨dst, []⟩, .virtual⟩ ()
@@ -3820,7 +3809,7 @@ private theorem sbm_step_add_ok_det (hsbm : SingleBlockMir mir mirLocals block)
         simp only [and_self, ↓reduceIte, hplain, Res.map, Res.bind, Function.comp_apply] at hopOk
         exact (Res.ok.inj hopOk).symm
       subst hresEq
-      have hprep : Memory.prepareAddresses s [] = s := rfl
+      have hprep := Memory.prepareAddresses_nil s
       rw [hprep, happlyId] at hpo
       have hsEq := (sbm_writeFresh_iff hsbm pc live init vals sum hnotLive hnotInit hlu stored).mp hpo
       subst hsEq; rfl
@@ -3833,7 +3822,7 @@ private theorem sbm_step_add_ok_det (hsbm : SingleBlockMir mir mirLocals block)
               Core.IntTy.u8 = Core.IntTy.u8 ∧ Core.IntTy.u8 = Core.IntTy.u8 then
             (plain .u8 .add a b).map (CoreValue.scalar ∘ CVal.int .u8) else Res.stuck) = Res.ok sum
         simp only [and_self, ↓reduceIte, hplain, Res.map, Res.bind, Function.comp_apply, sum]
-      · have hprep : Memory.prepareAddresses s [] = s := rfl
+      · have hprep := Memory.prepareAddresses_nil s
         rw [hprep, happlyId]
         exact (sbm_writeFresh_iff hsbm pc live init vals sum hnotLive hnotInit hlu sStored).mpr rfl
   have htermNone : (mir.logicalView (language := sliceLanguage slice)).terminalObservation s = none := by
@@ -3883,7 +3872,8 @@ private theorem sbm_step_construct_det (hsbm : SingleBlockMir mir mirLocals bloc
     ((dst, tok) :: AList.erase vals dst)
   let next := flatState (slice := slice) (profile := profile) (pc + 1) (dst :: live) (dst :: init)
     ((dst, tok) :: AList.erase vals dst)
-  have happlyId := sbm_applyOperation_id (slice := slice) (profile := profile) pc live init vals
+  have happlyId := Memory.applyOperation_id (s := flatState (slice := slice) (profile := profile) pc live init vals)
+    (logical := true) (Memory.operationStore_addressed_nil rfl fun _ hc => by cases hc)
   have hstepRaw : ∀ d, MIR.Step mir s d ↔
       ((mir.logicalView (language := sliceLanguage slice)).instructionTrap s
           (.op (opcode := .named ⟨"constructEmpty"⟩) (ty := nominalTy name) ⟨⟨dst, []⟩, .virtual⟩ () .nil [] []) = none ∧
@@ -3907,7 +3897,7 @@ private theorem sbm_step_construct_det (hsbm : SingleBlockMir mir mirLocals bloc
         simp only [hemp, ↓reduceIte] at hopOk
         exact (Res.ok.inj hopOk).symm
       subst hresEq
-      have hprep : Memory.prepareAddresses s [] = s := rfl
+      have hprep := Memory.prepareAddresses_nil s
       rw [hprep, happlyId] at hpo
       have hsEq := (sbm_writeFresh_iff hsbm pc live init vals tok hnotLive hnotInit hlu stored).mp hpo
       subst hsEq; rfl
@@ -3917,7 +3907,7 @@ private theorem sbm_step_construct_det (hsbm : SingleBlockMir mir mirLocals bloc
       · with_unfolding_all
           change (if mir.declarations.emptyLinear (nominalId name) then Res.ok tok else Res.stuck) = Res.ok tok
         simp only [hemp, ↓reduceIte]
-      · have hprep : Memory.prepareAddresses s [] = s := rfl
+      · have hprep := Memory.prepareAddresses_nil s
         rw [hprep, happlyId]
         exact (sbm_writeFresh_iff hsbm pc live init vals tok hnotLive hnotInit hlu sStored).mpr rfl
   have htermNone : (mir.logicalView (language := sliceLanguage slice)).terminalObservation s = none := by

@@ -2741,6 +2741,7 @@ Concrete.Interfaces.Memory.addWithOverflow_step_advances	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_virtual_cannot_exhaust	Quot.sound propext
 Concrete.Interfaces.Memory.allocated_project_access	Quot.sound propext
 Concrete.Interfaces.Memory.applyOperation.eq_1	propext
+Concrete.Interfaces.Memory.applyOperation_id	propext
 Concrete.Interfaces.Memory.atOffset.eq_1	
 Concrete.Interfaces.Memory.authorizeWrite.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.begins_iff_beginsAt	Quot.sound propext
@@ -2824,6 +2825,8 @@ Concrete.Interfaces.Memory.mk.injEq	Quot.sound propext
 Concrete.Interfaces.Memory.mk.sizeOf_spec	Quot.sound propext
 Concrete.Interfaces.Memory.moveRead_iff	Quot.sound propext
 Concrete.Interfaces.Memory.op_cannot_exhaust	Quot.sound propext
+Concrete.Interfaces.Memory.operationStore_addressed_nil	Quot.sound propext
+Concrete.Interfaces.Memory.operationStore_addressed_nil_of_values	Quot.sound propext
 Concrete.Interfaces.Memory.origins.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.outcome_det	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.outcome_excl	Quot.sound propext
@@ -2831,6 +2834,7 @@ Concrete.Interfaces.Memory.outcome_iff	Quot.sound propext
 Concrete.Interfaces.Memory.ownerView.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.paramOutcome_iff	Quot.sound propext
 Concrete.Interfaces.Memory.paramsValid_iff_some_ceiling	Quot.sound propext
+Concrete.Interfaces.Memory.prepareAddresses_nil	propext
 Concrete.Interfaces.Memory.rangeAt.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.readArgs.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.readArgs.eq_2	Quot.sound propext
@@ -7831,13 +7835,12 @@ _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.SimInv.at
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.SimInv.env	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.SimInv.envSz	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.SimInv.pure	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.addressed_nil_of_pure	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.alist_lookup_append_none_left	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.alist_lookup_erase_ne	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.alist_lookup_map_key	Quot.sound
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.alist_lookup_mem	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.alist_lookup_of_mem_nodup	Quot.sound propext
-_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.applyOperation_pure_callers_zero	Quot.sound propext
-_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.applyOperation_pure_eq	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.birArgs.eq_1	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.birArgs.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.birArgs.eq_def	propext
@@ -8374,7 +8377,6 @@ _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.eq_3
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.match_1.eq_1	
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.match_1.eq_2	
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.match_1.eq_3	
-_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_applyOperation_id	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_blockAt_find	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_canEnd_all	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_classAt	Quot.sound propext
@@ -11367,7 +11369,6 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_lookup_erase_ne	
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_lookup_erase_self	Quot.sound
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.alist_lookup_map	Quot.sound
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.allProvIds.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.applyOperation_id	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.array_find_id_iff	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.begins_at_ceiling	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.begins_at_ceiling._proof_1_6	Quot.sound propext

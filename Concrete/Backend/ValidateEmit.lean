@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.Interfaces.Operation
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB
 import Concrete.Backend.LCBWordLemmas
@@ -2774,25 +2775,12 @@ private theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → L
     | head => exact h.1
     | tail _ htl => exact ih h.2.1 htl
 
-private theorem applyOperation_pure_callers_zero {slice : Slice} {profile : Profile}
+/-- A pure state's operation addresses nothing (`Memory.applyOperation_id`). -/
+private theorem addressed_nil_of_pure {slice : Slice} {profile : Profile}
     {p : MemoryRegisters (sliceLanguage slice) profile}
     (hCall : p.callers = []) (hZero : p.zeroValues = []) :
-    Memory.applyOperation (Memory.prepareAddresses p []) false
-      (Memory.operationStore (Memory.prepareAddresses p []) false) = p := by
-  cases p with
-  | mk frame bytes callers effects ownership nextAddr exh =>
-    cases frame with
-    | mk f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 =>
-      subst hCall; subst hZero
-      rfl
-
-private theorem applyOperation_pure_eq {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
-    {p : MemoryRegisters (sliceLanguage slice) profile}
-    (hPure : FramePure bir p) :
-    Memory.applyOperation (Memory.prepareAddresses p []) false
-      (Memory.operationStore (Memory.prepareAddresses p []) false) = p :=
-  applyOperation_pure_callers_zero hPure.callers hPure.zeroValues
+    (Memory.operationStore p false).addressedValues = [] :=
+  Memory.operationStore_addressed_nil_of_values hZero (by rw [hCall]; exact fun _ h => nomatch h)
 
 private theorem readValue_preserves_pure_base {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2980,7 +2968,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                   refine ⟨values, afterReads, [], result, [], Memory.operationStore (Memory.prepareAddresses afterReads []) false,
                     stored, hRA, rfl, rfl, execEarlyOp_sound hEO, rfl, ?_, ?_⟩
                   · simp only [Bool.false_or, ↓reduceIte]
-                    rw [applyOperation_pure_callers_zero (hC.trans hPure.callers) hZ]
+                    rw [Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure (hC.trans hPure.callers) hZ)]
                     exact hWPOk
                   · simp [MemoryRegisters.advance]
         | addWithOverflow t dst flag lhs rhs =>
@@ -3180,7 +3168,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
               obtain ⟨_, rfl⟩ := hRead
               have hPr := (readValue_virtual_inv hPure hR0).1
               simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
-              rw [← hStoreEq, applyOperation_pure_eq hPr] at hPO
+              rw [← hStoreEq, Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure hPr.callers hPr.zeroValues)] at hPO
               have hFits := bir_paramSpaceFits_regs hPr.frame hEntry
                 [⟨ty, birReg (birBase locals graph) dst⟩]
                 (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨dst.id, rfl⟩)
@@ -3201,7 +3189,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
                 have hPr0 := (readValue_virtual_inv hPure hR0).1
                 have hPr1 := (readValue_virtual_inv hPr0 hR1).1
                 simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
-                rw [← hStoreEq, applyOperation_pure_eq hPr1] at hPO
+                rw [← hStoreEq, Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure hPr1.callers hPr1.zeroValues)] at hPO
                 have hFits := bir_paramSpaceFits_regs hPr1.frame hEntry
                   [⟨.scalar (.int t), birReg (birBase locals graph) dst⟩]
                   (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨dst.id, rfl⟩)
@@ -3344,7 +3332,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
           obtain ⟨_, rfl⟩ := hRead
           have hPr := readValue_virtual_inv hPure hR0
           simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
-          rw [← hStoreEq, applyOperation_pure_eq hPr.1] at hPO
+          rw [← hStoreEq, Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure hPr.1.callers hPr.1.zeroValues)] at hPO
           obtain ⟨hPureS, hBlkS, _, _, _⟩ := writeParams_one_reg_inv hEntry hPr.1 hPO
           subst hEffNil
           refine ⟨⟨hPureS.frame, hPureS.callers, hPureS.exhausted, by simp [hPureS.effects],
@@ -3367,7 +3355,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
             have hPr0 := readValue_virtual_inv hPure hR0
             have hPr1 := readValue_virtual_inv hPr0.1 hR1
             simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
-            rw [← hStoreEq, applyOperation_pure_eq hPr1.1] at hPO
+            rw [← hStoreEq, Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure hPr1.1.callers hPr1.1.zeroValues)] at hPO
             obtain ⟨hPureS, hBlkS, _, _, _⟩ := writeParams_one_reg_inv hEntry hPr1.1 hPO
             subst hEffNil
             refine ⟨⟨hPureS.frame, hPureS.callers, hPureS.exhausted, by simp [hPureS.effects],
@@ -4896,7 +4884,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     cases hResEqV0
     have hPr0 := readValue_virtual_inv hSim.pure hR0
     simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
-    rw [← hStoreEq, applyOperation_pure_eq hPr0.1] at hPO
+    rw [← hStoreEq, Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure hPr0.1.callers hPr0.1.zeroValues)] at hPO
     obtain ⟨hPureS, hBlkS, hInstS, hLkDst, hLkOther⟩ := writeParams_one_reg_inv ctx.hEntry hPr0.1 hPO
     have hP'Eq : p' = stored.advance := by
       subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
@@ -5070,7 +5058,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
       have hPr0 := readValue_virtual_inv hSim.pure hR0
       have hPr1 := readValue_virtual_inv hPr0.1 hR1
       simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
-      rw [← hStoreEq, applyOperation_pure_eq hPr1.1] at hPO
+      rw [← hStoreEq, Memory.prepareAddresses_nil, Memory.applyOperation_id (addressed_nil_of_pure hPr1.1.callers hPr1.1.zeroValues)] at hPO
       obtain ⟨hPureS, hBlkS, hInstS, hLkDst, hLkOther⟩ := writeParams_one_reg_inv ctx.hEntry hPr1.1 hPO
       have hP'Eq : p' = stored.advance := by
         subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
