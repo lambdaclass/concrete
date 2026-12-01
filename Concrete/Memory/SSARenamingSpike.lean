@@ -46,8 +46,14 @@ No sealed file is edited.
      `OwnIdsBounded`, taken as the explicit hypothesis `PreservesOwnIdsBounded`).
 5. Concrete instantiations (section 6) and the item-8 loop witnesses.
 
-Not covered here: materialized destinations of `op`/`bind`/`assign`, `call`, `destructure`,
-terminators and block-parameter edges, and exhaustion except where stated.
+The remaining cases live in later modules: materialized destinations of `op`
+(`SSARenamingOpMat`) and of `bind`/`assign` (`SSARenamingAssignMat`), lifetimes
+(`SSARenamingEnd`), `call` and `ret` (`SSARenamingCallChoice`, `SSARenamingReturn`), jumps and
+branches with their block-parameter edges (`SSARenamingEdgeChoice`, `SSARenamingEdgeClause`) and
+exhaustion (`SSARenamingExhaust`); they are assembled in `ProgRel.liftStep`
+(`SSARenamingLiftAll`) and the program-level result is `ssaRenaming_refines`
+(`SSARenamingRefines`). Out of the spike's scope: `destructure` and `addWithOverflow`
+(`InstRenames` has no case for them; landing item L3).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike

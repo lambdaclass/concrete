@@ -15,6 +15,13 @@ progress ruling).
   `trace_agree` (equal effects, and no result on either side of a step), progress from
   `SimState.progress`.
 
+**Coverage scope.** `ProgramRenaming` requires `RenamingOf` for every function, and
+`InstRenames` has cases for `bind`, `assign`, `op`, `call`, `beginLifetime` and `endLifetime`
+only, so the theorem covers source programs without `destructure` and `addWithOverflow`; a program
+using either has no `ProgramRenaming` and the theorem says nothing about it. Adding them is
+landing item L3. The `jump`, `branch` and `ret` steps are lifted; at a related state with no lift
+the two results agree (`ProgRel.noPlan_result_agree`).
+
 The executions are read only through the access lemmas of `SSARenamingTarget`
 (`SpikeSSA.execution_step_iff`, `SpikeSSA.execution_result_iff`, `Memory.execution_step_iff`,
 `Memory.execution_result_iff`, `trace_agree`).
