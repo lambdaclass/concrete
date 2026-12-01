@@ -486,5 +486,194 @@ theorem cRel2 : ∃ rho s stk, ProgRel (language := pLanguage) cMem cSSA cP rho 
   obtain ⟨s, stk', g, rfl, hB, hI, -⟩ := ProgRel.call_stack (language := pLanguage) (ssa := cSSA) (P := cP) (qR := cF0') hBlk hOp cM2 (show cF0.resourceExhausted = false by with_unfolding_all rfl) hR
   exact ⟨rho, s, stk', hR, hB.trans (by with_unfolding_all rfl), hI.trans (by with_unfolding_all rfl)⟩
 
+/-! ### `f`'s `B0`: `begin m` and `m := seven()` are matched -/
+
+/-- `m` placed at address `16` (the two heaps agree, so both sides use it). -/
+def cStartM (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
+  { s with
+    live := [⟨0⟩]
+    bytes := ⟨[(⟨0⟩, Mem.candidate ⟨0⟩ 16 1 1)], 1⟩
+    materialized := [(⟨0⟩, ⟨⟨⟨0⟩, 16, some ⟨0⟩⟩, 1, 1⟩)] }
+
+def cCh0 : StepChoice pLanguage := ⟨[(⟨0⟩, 16)], none⟩
+
+abbrev cG1 : MemoryRegisters pLanguage witnessProfile := (cStartM cF0).advance
+abbrev cG1' : MemoryRegisters pLanguage witnessProfile := (cStartM cF0').advance
+
+theorem cM3 : cMem.StepWith (language := pLanguage) cCh0 cF0 cG1 := by
+  unfold Memory.StepWith
+  simp only [show cF0.resourceExhausted = false from rfl,
+    show cG1.resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
+  rw [show cF0.instruction = 0 by with_unfolding_all rfl]
+  refine ⟨rfl, ?_⟩
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact ⟨some (⟨0⟩, 16), _, rfl, ⟨List.not_mem_nil, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩,
+    by with_unfolding_all rfl, Or.inr ⟨by decide, ⟨0⟩, 16, ⟨0⟩, _, rfl, by with_unfolding_all rfl, rfl⟩⟩⟩, rfl⟩
+
+theorem cT3 : cRV.StepWith (language := pLanguage) cCh0 cF0' cG1' := by
+  unfold SpikeRegView.StepWith
+  simp only [show cF0'.resourceExhausted = false from rfl,
+    show cG1'.resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fSBody.map (decodeRegOp 1), cBlkF 0, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
+  rw [show cF0'.instruction = 0 by with_unfolding_all rfl]
+  refine ⟨rfl, ?_⟩
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact ⟨some (⟨0⟩, 16), _, rfl, ⟨List.not_mem_nil, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩,
+    by with_unfolding_all rfl, Or.inr ⟨by decide, ⟨0⟩, 16, ⟨0⟩, _, rfl, by with_unfolding_all rfl, rfl⟩⟩⟩, rfl⟩
+
+theorem cSrc2 : CSrc cF0 := cSrc1.step cM2
+theorem cSteps3 : cRV.Steps (language := pLanguage) cQ0 cG1' :=
+  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩) (.refl _))
+
+theorem cRel3 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG1 cG1' := by
+  obtain ⟨rho, stk, hR⟩ := cRel2'
+  have hL := cLift hR cSrc2 cSteps2 ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM3⟩⟩
+    (plan := ⟨.matched, 0, 0⟩) (by with_unfolding_all rfl)
+  exact hL.matched_land (Q := cSSA.Forced) (Q' := cSSA.Forced) cLayoutsWF cSrc2.wf.matSized (.refl _) cT3
+    (by with_unfolding_all rfl) (.refl _) cM3
+
+open ProgWitness (p7) in
+/-- The state after `seven()` from `s` (no address, the store unchanged). -/
+def cAfterOp (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
+  Memory.applyOperation (Memory.prepareAddresses s []) false (Memory.operationStore (Memory.prepareAddresses s []) false)
+
+open ProgWitness (p7) in
+/-- `seven`'s answer, as the target fixes it at `cG1'`. -/
+def cCh1 : StepChoice pLanguage :=
+  ⟨[], some (p7, [], Memory.operationStore (Memory.prepareAddresses cG1' []) false)⟩
+
+open ProgWitness (p7) in
+def cStored (s : MemoryRegisters pLanguage witnessProfile) : MemoryRegisters pLanguage witnessProfile :=
+  (cMem.writeValue (language := pLanguage) (cAfterOp s) mP p7).getD s
+
+abbrev cG2 : MemoryRegisters pLanguage witnessProfile := { (cStored cG1).advance with effects := (cStored cG1).effects ++ [] }
+abbrev cG2' : MemoryRegisters pLanguage witnessProfile := { (cStored cG1').advance with effects := (cStored cG1').effects ++ [] }
+
+open ProgWitness (p7) in
+theorem cWrites4 : cMem.Writes (language := pLanguage) (cAfterOp cG1) mP p7 (cStored cG1) := by pwrites
+open ProgWitness (p7) in
+theorem cWrites4' : cRV.metaView.Writes (language := pLanguage) (cAfterOp cG1') mP p7 (cStored cG1') := by pwrites
+
+open ProgWitness (p7) in
+theorem cM4 : cMem.StepWith (language := pLanguage) cCh1 cG1 cG2 := by
+  unfold Memory.StepWith
+  simp only [show cG1.resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
+  rw [show cG1.instruction = 1 by with_unfolding_all rfl]
+  exact ⟨[], cG1, [], p7, [], _, cStored cG1, rfl, rfl, rfl, rfl,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by with_unfolding_all rfl⟩, by with_unfolding_all rfl, ⟨rfl, cWrites4⟩, rfl⟩
+
+open ProgWitness (p7) in
+theorem cT4 : cRV.StepWith (language := pLanguage) cCh1 cG1' cG2' := by
+  unfold SpikeRegView.StepWith
+  simp only [show cG1'.resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fSBody.map (decodeRegOp 1), cBlkF 0, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
+  rw [show cG1'.instruction = 1 by with_unfolding_all rfl]
+  exact ⟨[], cG1', [], p7, [], _, cStored cG1', rfl, rfl, rfl, rfl,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+    .cons (pl := none) (by with_unfolding_all exact ⟨rfl, rfl⟩) cWrites4' (.nil _), rfl⟩
+
+theorem cSrc3 : CSrc cG1 := cSrc2.step cM3
+theorem cSteps4 : cRV.Steps (language := pLanguage) cQ0 cG2' :=
+  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩)
+    (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT4⟩) (.refl _)))
+
+theorem cRel4 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG2 cG2' := by
+  obtain ⟨rho, stk, hR⟩ := cRel3
+  have hL := cLift hR cSrc3 cSteps3 ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM4⟩⟩
+    (plan := ⟨.matched, 0, 0⟩) (by with_unfolding_all rfl)
+  exact hL.matched_land (Q := cSSA.Forced) (Q' := cSSA.Forced) cLayoutsWF cSrc3.wf.matSized (.refl _) cT4
+    (by with_unfolding_all rfl) (.refl _) cM4
+
+/-! ### `begin y` stutters, `y := seven()` renames `y` to the register `v0` -/
+
+/-- Source, after `begin y` (virtual: only `live` changes). -/
+abbrev cG3 : MemoryRegisters pLanguage witnessProfile := MemoryRegisters.advance { cG2 with live := ⟨1⟩ :: cG2.live }
+
+theorem cM5 : cMem.StepWith (language := pLanguage) cC cG2 cG3 := by
+  unfold Memory.StepWith
+  simp only [show cG3.resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
+  rw [show cG2.instruction = 2 by with_unfolding_all rfl]
+  refine ⟨rfl, ?_⟩
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact ⟨none, _, rfl, ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, rfl, rfl⟩⟩, rfl⟩
+
+theorem cSrc4 : CSrc cG2 := cSrc3.step cM4
+
+theorem cRel5 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG3 cG2' := by
+  obtain ⟨rho, stk, hR⟩ := cRel4
+  have h5 : ∃ rho', ProgRel (language := pLanguage) cMem cSSA cP rho' [] [] stk cG3 cG2' := (cLift hR cSrc4 cSteps4 ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM5⟩⟩
+    (plan := ⟨.stutter, 0, 0⟩) (by with_unfolding_all rfl)).stutter_land (Q := cSSA.Forced)
+    cLayoutsWF cSrc4.wf.matSized (.refl _) cM5
+  obtain ⟨rho', hR'⟩ := h5
+  exact ⟨rho', stk, hR'⟩
+
+open ProgWitness (p7) in
+/-- `seven`'s answer at `y := seven()`, as the target fixes it at `cG2'`. -/
+def cCh2 : StepChoice pLanguage :=
+  ⟨[], some (p7, [], Memory.operationStore (Memory.prepareAddresses cG2' []) false)⟩
+
+open ProgWitness (p7) in
+/-- The virtual write of `7` into root `x` from `q` (`mem_write_virtual_only`'s state). -/
+def cVWrite (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) : MemoryRegisters pLanguage witnessProfile :=
+  { q with
+    initialized := if q.initialized.contains x then q.initialized else x :: q.initialized
+    virtualValues := (x, p7) :: AList.erase q.virtualValues x }
+
+/-- Source, after `y := seven()`: `y` holds `7`. -/
+abbrev cG4 : MemoryRegisters pLanguage witnessProfile :=
+  { (cVWrite (cAfterOp cG3) ⟨1⟩).advance with effects := (cVWrite (cAfterOp cG3) ⟨1⟩).effects ++ [] }
+
+/-- Target, at `v0 := seven()`: the register's root `1 + 0` is begun, then written. -/
+abbrev cStartR : MemoryRegisters pLanguage witnessProfile :=
+  { cAfterOp cG2' with live := ⟨1⟩ :: (cAfterOp cG2').live }
+abbrev cG4' : MemoryRegisters pLanguage witnessProfile :=
+  { (cVWrite cStartR ⟨1⟩).advance with effects := (cVWrite cStartR ⟨1⟩).effects ++ [] }
+
+open ProgWitness (p7) in
+theorem cM6 : cMem.StepWith (language := pLanguage) cCh2 cG3 cG4 := by
+  unfold Memory.StepWith
+  simp only [show cG3.resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
+  rw [show cG3.instruction = 3 by with_unfolding_all rfl]
+  exact ⟨[], cG3, [], p7, [], _, cVWrite (cAfterOp cG3) ⟨1⟩, rfl, rfl, rfl, rfl,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by with_unfolding_all rfl⟩, by with_unfolding_all rfl,
+    ⟨rfl, mem_write_virtual_only (mem := cMem) (ty := u8) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all decide) rfl (fun _ h => absurd h (by with_unfolding_all exact List.not_mem_nil))
+      (by with_unfolding_all decide) (fun h => absurd h (by with_unfolding_all decide)) _⟩, rfl⟩
+
+open ProgWitness (p7) in
+theorem cT6 : cRV.StepWith (language := pLanguage) cCh2 cG2' cG4' := by
+  unfold SpikeRegView.StepWith
+  rw [show cG2'.resourceExhausted = false by with_unfolding_all rfl,
+    show cG4'.resourceExhausted = false by with_unfolding_all rfl]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fSBody.map (decodeRegOp 1), cBlkF 0, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
+  rw [show cG2'.instruction = 2 by with_unfolding_all rfl]
+  refine ⟨[], cG2', [], p7, [], _, cVWrite cStartR ⟨1⟩, rfl, rfl, rfl, rfl,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, .cons (pl := none) (started := cStartR) ?_ ?_ (.nil _), rfl⟩
+  · show (if (cAfterOp cG2').live.contains ⟨1⟩ then _ else _)
+    rw [show (cAfterOp cG2').live.contains ⟨1⟩ = false by with_unfolding_all decide]
+    exact ⟨by with_unfolding_all decide, Or.inl ⟨by with_unfolding_all rfl, rfl, rfl⟩⟩
+  · exact mem_write_virtual_only (mem := cRV.metaView) (ty := u8) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all decide) rfl (fun _ h => absurd h (by with_unfolding_all exact List.not_mem_nil))
+      (by with_unfolding_all decide) (fun h => absurd h (by with_unfolding_all decide)) _
+
+theorem cSrc5 : CSrc cG3 := cSrc4.step cM5
+theorem cSteps6 : cRV.Steps (language := pLanguage) cQ0 cG4' :=
+  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT3⟩)
+    (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT4⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT6⟩)
+      (.refl _))))
+
+/-- **At the end of `f`'s `B0` the two runs are related again**, after `y` was renamed to `v0`. -/
+theorem cRel6 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cG4 cG4' := by
+  obtain ⟨rho, stk, hR⟩ := cRel5
+  have hL := cLift hR cSrc5 cSteps4 ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM6⟩⟩
+    (plan := ⟨.matched, 0, 0⟩) (by with_unfolding_all rfl)
+  exact hL.matched_land (Q := cSSA.Forced) (Q' := cSSA.Forced) cLayoutsWF cSrc5.wf.matSized (.refl _) cT6
+    (by with_unfolding_all rfl) (.refl _) cM6
+
 end CallWitness
 end Concrete.Memory.SSARenamingSpike
