@@ -52,7 +52,7 @@ def main():
         with probe.open("a") as stream:
             stream.write("""
 namespace Concrete.Memory.TransferControl
-example : (program true).HandoffWF ∧ exec.finite (program true) forced ∧
+example : (program true).HandoffWF (language := Language) ∧ exec.finite (program true) forced ∧
     (writtenByte 2).bytes ≠ forced.bytes ∧
     exec.step (program true) forced {forced with resourceExhausted := true} ∧
     exec.result (program true) {forced with resourceExhausted := true} .resourceExhausted ∧
