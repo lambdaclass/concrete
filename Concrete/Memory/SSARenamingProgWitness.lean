@@ -303,23 +303,35 @@ def pStored : MemoryRegisters pLanguage witnessProfile :=
 
 abbrev pN2 : MemoryRegisters pLanguage witnessProfile := { (pStored o).advance with effects := (pStored o).effects ++ [] }
 
-set_option hygiene false in
-/-- The write of `7` into `m`'s byte, by computation (shared by both sides). -/
-macro "pwrites" : tactic => `(tactic| (
-    refine ⟨⟨by with_unfolding_all rfl, fun _ => by with_unfolding_all rfl⟩,
-      fun _ => ⟨⟨1, 1, .nil⟩, by with_unfolding_all rfl, ⟨fun h => absurd h (by decide), fun h => nomatch (show false = true from h)⟩⟩,
-      by with_unfolding_all rfl, by with_unfolding_all rfl, fun _ => Or.inr ?_⟩
-    refine ⟨_, _, by with_unfolding_all rfl, by with_unfolding_all rfl,
-      fun _ => ⟨_, _, List.mem_singleton_self _, by with_unfolding_all decide⟩, ?_⟩
-    intro off bs hm
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp hm)
-    exact ⟨by with_unfolding_all decide, by with_unfolding_all decide, by with_unfolding_all rfl⟩))
+/-- **The write of `7` into `m`'s byte** on a memory that agrees with the source on `m`: valid,
+one byte of layout, the write lands in `pStored o`, and `m` loads `7` back there. The other
+conjuncts of `Writes` read only the state and the target, so both sides share them. -/
+theorem pWrites_of {memory : Memory witnessLowering witnessProfile}
+    (valid : memory.validPlace (language := pLanguage) (pAfterOp o)
+      (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) = true)
+    (lay : memory.layoutAt (language := pLanguage) (pAfterOp o).frame ⟨0⟩ = some ⟨1, 1, .nil⟩)
+    (write : memory.writeValue (language := pLanguage) (pAfterOp o)
+      (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) p7 = some (pStored o))
+    (load : memory.loadValue (language := pLanguage) (pStored o)
+      (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) = some p7) :
+    memory.Writes (language := pLanguage) (pAfterOp o) (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) p7
+      (pStored o) := by
+  refine ⟨⟨valid, fun _ => rfl⟩,
+    fun _ => ⟨⟨1, 1, .nil⟩, lay, ⟨fun h => absurd h (by decide), fun h => nomatch (show false = true from h)⟩⟩,
+    write, load, fun _ => Or.inr ?_⟩
+  refine ⟨_, _, by with_unfolding_all rfl, by with_unfolding_all rfl,
+    fun _ => ⟨_, _, List.mem_singleton_self _, by with_unfolding_all decide⟩, ?_⟩
+  intro off bs hm
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp hm)
+  exact ⟨by with_unfolding_all decide, by with_unfolding_all decide, by with_unfolding_all rfl⟩
 
-theorem pWrites2 : (pMem o).Writes (language := pLanguage) (pAfterOp o) (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) p7 (pStored o) := by
-  pwrites
+theorem pWrites2 : (pMem o).Writes (language := pLanguage) (pAfterOp o) (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) p7 (pStored o) :=
+  pWrites_of o (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
-theorem pWrites2' : (pRV o).metaView.Writes (language := pLanguage) (pAfterOp o) (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) p7 (pStored o) := by
-  pwrites
+theorem pWrites2' : (pRV o).metaView.Writes (language := pLanguage) (pAfterOp o) (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ u8) p7 (pStored o) :=
+  pWrites_of o (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
 theorem pM2 : (pMem o).StepWith (language := pLanguage) (pC1 o) (pN1 o) (pN2 o) := by
   unfold Memory.StepWith
@@ -445,12 +457,6 @@ abbrev pF' : MemoryRegisters pLanguage witnessProfile := (pFreed (pL o)).advance
 
 abbrev pC2 : StepChoice pLanguage := ⟨[], none⟩
 
-set_option hygiene false in
-/-- The end of `m` from a state where its block `0` is live, by computation (both sides). -/
-macro "pends" live:term : tactic => `(tactic| (
-    refine ⟨⟨show (⟨0⟩ : PlaceId) ∈ $live by decide, by with_unfolding_all rfl⟩, Or.inr ⟨by with_unfolding_all rfl, Or.inr ?_⟩⟩
-    exact ⟨_, ⟨0⟩, _, by with_unfolding_all rfl, rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩))
-
 theorem pMB : (pMem o).StepWith (language := pLanguage) pC2 (pN2 o) (pB o) := by
   unfold Memory.StepWith
   simp only [show (pB o).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
@@ -482,7 +488,8 @@ theorem pMF : (pMem o).StepWith (language := pLanguage) pC2 (pE o) (pF o) := by
   simp only [show (pF o).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
   refine ⟨⟨⟨0⟩, [], pBody o, .ret none, []⟩, by with_unfolding_all rfl, ?_⟩
   rw [show (pE o).instruction = 5 by with_unfolding_all rfl]
-  exact ⟨rfl, rfl, _, by pends [⟨0⟩], rfl⟩
+  exact ⟨rfl, rfl, _, Memory.ends_freed (show (⟨0⟩ : PlaceId) ∈ [⟨0⟩] by decide) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl) rfl, rfl⟩
 
 theorem pTL : (pRV o).StepWith (language := pLanguage) pC2 (pN2 o) (pL o) := by
   unfold SpikeRegView.StepWith
@@ -499,7 +506,9 @@ theorem pTF : (pRV o).StepWith (language := pLanguage) pC2 (pL o) (pF' o) := by
   simp only [show (pF' o).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
   refine ⟨(pSBody o).map (decodeRegOp 1), pBlkB o, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
   rw [show (pL o).instruction = 3 by with_unfolding_all rfl]
-  exact ⟨rfl, rfl, _, by pends [⟨1⟩, ⟨0⟩], rfl⟩
+  exact ⟨rfl, rfl, _, Memory.ends_freed (show (⟨0⟩ : PlaceId) ∈ [⟨1⟩, ⟨0⟩] by decide)
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl) rfl,
+    rfl⟩
 
 /-! ### The invariants along the run, from the step lemmas -/
 

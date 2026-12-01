@@ -737,6 +737,29 @@ theorem ends_materialized {memory : Memory lang profile} {q : MemoryRegisters la
       next.bytes = q.bytes.modify block fun x => { x with live := false, exposed := false } :=
   ⟨_, ⟨⟨live, can⟩, .inr ⟨cls, .inr ⟨range, block, _, found, prov, free_of_live hx hlive, rfl⟩⟩⟩, rfl⟩
 
+/-- **A materialized root whose block is freed ends** in the state `Ends` describes: the root is
+dead (no longer live, initialized, valued or addressed) and the store is the one `free` returned. -/
+theorem ends_freed {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {place : PlaceId} {range : Hybrid.Range} {block : BlockId} {bytes : Mem.Memory}
+    (live : place ∈ q.live) (can : memory.canEnd q place = true)
+    (cls : memory.classAt q.frame place = some .materialized)
+    (found : AList.lookup q.materialized place = some range) (prov : range.ptr.prov = some block)
+    (freed : q.bytes.free block = some bytes)
+    (dead : next = { q with
+      ownership := match AList.lookup q.addressIds place with
+        | none => q.ownership
+        | some id => Own.erasePlaces q.ownership [id]
+      live := q.live.erase place
+      initialized := q.initialized.erase place
+      zeroValues := AList.erase q.zeroValues place
+      virtualValues := AList.erase q.virtualValues place
+      materialized := AList.erase q.materialized place
+      addressIds := AList.erase q.addressIds place
+      movedFields := q.movedFields.filter (fun (owner, _) => owner != place)
+      bytes := bytes }) :
+    memory.Ends q place next :=
+  ⟨⟨live, can⟩, .inr ⟨cls, .inr ⟨range, block, bytes, found, prov, freed, dead⟩⟩⟩
+
 /-- **The codec reads `bs` back as `value`** at `place`: every state whose range at `place` loads
 `bs` decodes it to `value`. `loadMaterialized` reads the state only through that load, so this is a
 fact about the codec and the place, not about where the block sits; a witness proves it by

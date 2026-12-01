@@ -2797,6 +2797,7 @@ Concrete.Interfaces.Memory.destRequest.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.discardRemainder_of_noMoved	Quot.sound propext
 Concrete.Interfaces.Memory.endLocals_clears_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.endOwnerView.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.ends_freed	Quot.sound propext
 Concrete.Interfaces.Memory.ends_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.exhausted_result	Quot.sound propext
 Concrete.Interfaces.Memory.exhaustionRule_det	propext
@@ -5515,6 +5516,7 @@ Concrete.Memory.SSARenamingSpike.ProgWitness.pWrites2	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pWrites2'	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pWritesL	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgWitness.pWritesX	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ProgWitness.pWrites_of	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.compat	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.defined	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ProgramRenaming.entries	Quot.sound propext
