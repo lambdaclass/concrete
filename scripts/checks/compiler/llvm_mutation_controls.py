@@ -208,7 +208,7 @@ def build_mutant(directory, graph, path, before, after, skip=()):
     source = path.read_text(encoding="utf-8")
     if source.count(before) != 1 or before == after:
         raise SystemExit(f"{path}: mutation must change exactly one definition site")
-    return Variant(directory, "Concrete", [FIXTURES], {path: source.replace(before, after)},
+    return Variant(directory, [FIXTURES], {path: source.replace(before, after)},
                    [*LEAN, "-DautoImplicit=false"], os.environ, graph, skip)
 
 
@@ -287,7 +287,7 @@ def main():
             if observe_native(native, fixture) != oracles[fixture]:
                 raise SystemExit(f"unmodified LLVM disagrees with the BIR oracle on {fixture}")
             print(f"ok   unmodified LLVM agrees with the BIR oracle on {fixture}", flush=True)
-        graph = module_graph("Concrete", [FIXTURES])
+        graph = module_graph([FIXTURES])
         check_skipped_dependent(directory, graph)
         for mutation in MUTATIONS:
             check_mutation(directory, graph, expected, mutation, oracles)

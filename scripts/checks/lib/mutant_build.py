@@ -1,16 +1,21 @@
-"""Build a variant of the built library in which some module sources change.
+"""Build a variant of the built workspace in which some module sources change.
 
-Lean resolves every module of a package (say `Concrete`) under the first `LEAN_PATH` entry that
-holds the package's directory, and it never checks that an imported `.olean` was built against
-the `.olean` files it now finds. So a variant directory placed first on `LEAN_PATH` must hold, for
-every module of the package that the run loads: the changed module rebuilt, every module that
-imports one of those (transitively) rebuilt after it, and every other module linked to the built
-library. A dependent that is linked instead keeps the code it was built with against the old
-definitions, and the run observes a library that never existed.
+Lean resolves every module under the first `LEAN_PATH` entry that holds its root package's
+directory (`Concrete/`, `ConcreteSpec/`, ...), and it never checks that an imported `.olean` was
+built against the `.olean` files it now finds. So a variant directory placed first on `LEAN_PATH`
+must hold, for every workspace module that the run loads, whatever library it belongs to: the
+changed module rebuilt, every module that imports one of those (transitively) rebuilt after it,
+and every other module linked to the built workspace. A dependent that is linked instead keeps
+the code it was built with against the old definitions, and the run observes a library that never
+existed.
 
 The import graph is Lean's (scripts/checks/lib/module_graph.lean reads it from the `.olean`
-files), never a hand-written module list, and `Variant.problems` re-reads the variant's own graph
-to find a module that is missing, rebuilt without cause, or linked although it imports a rebuilt one.
+files), never a hand-written module or package list: it covers every module built in this
+workspace's `.lake/build/lib/lean`. `Variant.problems` re-reads the variant's own graph to find a
+module that is missing, rebuilt without cause, or linked although it imports a rebuilt one.
+
+A variant whose changed module or one of its dependents does not compile is a harness error, never
+an observation: the run stops and names the module.
 """
 
 from pathlib import Path
@@ -18,19 +23,35 @@ import os
 import subprocess
 
 GRAPH = Path(__file__).with_name("module_graph.lean")
+WORKSPACE_LIBRARY = Path(__file__).resolve().parents[3] / ".lake/build/lib/lean"
 
 
-def module_graph(package, roots, env=None):
-    """{module: (olean path, [direct imports])} for the modules of `package` reached from `roots`
-    (module names or `.lean` files), as Lean resolves them under `env`'s LEAN_PATH."""
-    result = subprocess.run(["lean", "--run", GRAPH, package, *map(str, roots)],
+def workspace_library(env):
+    """The `LEAN_PATH` entry of `env` that is this workspace's build library, spelled as Lean
+    will report the `.olean` files found under it."""
+    entries = [entry for entry in env["LEAN_PATH"].split(os.pathsep)
+               if entry and Path(entry).resolve() == WORKSPACE_LIBRARY]
+    if not entries:
+        raise SystemExit(f"LEAN_PATH does not name the workspace library {WORKSPACE_LIBRARY}; "
+                         "run under `lake env`")
+    return entries[0]
+
+
+def module_graph(roots, env=None, libraries=None):
+    """{module: (olean path, [direct imports])} for the workspace modules reached from `roots`
+    (module names or `.lean` files), as Lean resolves them under `env`'s LEAN_PATH (by default
+    the process environment). `libraries` are the directories whose `.olean` files count as the
+    workspace's; by default the workspace library alone."""
+    env = os.environ if env is None else env
+    libraries = [workspace_library(env)] if libraries is None else libraries
+    result = subprocess.run(["lean", "--run", GRAPH, os.pathsep.join(map(str, libraries)), *map(str, roots)],
                             env=env, stdout=subprocess.PIPE, text=True, check=True)
     graph = {}
     for line in result.stdout.splitlines():
         module, olean, imports = line.split("\t")
         graph[module] = (Path(olean), imports.split())
     if not graph:
-        raise SystemExit(f"no module of {package} is reached from {' '.join(map(str, roots))}")
+        raise SystemExit(f"no workspace module is reached from {' '.join(map(str, roots))}")
     return graph
 
 
@@ -69,14 +90,14 @@ def source_path(module):
 
 
 class Variant:
-    """A variant library in `directory` for the run whose imports are `roots`, with `changes`
+    """A variant workspace in `directory` for the run whose imports are `roots`, with `changes`
     ({source path: new text}) applied. `lean` is the compiler command line (with its options);
-    `env` carries the built library's LEAN_PATH; `graph` is `module_graph(package, roots, env)`,
+    `env` carries the built workspace's LEAN_PATH; `graph` is `module_graph(roots, env)`,
     computed once by the caller. `skip` names dependents to link instead of rebuilding: only the
     negative control uses it, to show that `problems` reports such a variant."""
 
-    def __init__(self, directory, package, roots, changes, lean, env, graph, skip=()):
-        self.directory, self.package, self.roots = Path(directory), package, roots
+    def __init__(self, directory, roots, changes, lean, env, graph, skip=()):
+        self.directory, self.roots = Path(directory).absolute(), roots
         changed = {".".join(path.with_suffix("").parts) for path in changes}
         outside = changed - graph.keys()
         if outside:
@@ -89,26 +110,30 @@ class Variant:
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(olean.resolve())
         changes = {Path(path): text for path, text in changes.items()}
-        # A compilation failure aborts the caller: a variant that does not build kills nothing.
         for module in self.rebuilt:
             path = source_path(module)
             shadow = self.directory / path
             shadow.parent.mkdir(parents=True, exist_ok=True)
             shadow.write_text(changes[path] if path in changes else path.read_text(encoding="utf-8"),
                               encoding="utf-8")
-            subprocess.run([*lean, f"--root={self.directory}", "-o", shadow.with_suffix(".olean"), shadow],
-                           env=self.env, check=True)
+            result = subprocess.run([*lean, f"--root={self.directory}", "-o", shadow.with_suffix(".olean"), shadow],
+                                    env=self.env, capture_output=True, text=True)
+            if result.returncode != 0:
+                cause = "the changed module" if path in changes else "a dependent of the changed modules"
+                raise SystemExit(f"harness error: {module} ({cause}) does not compile in the variant "
+                                 f"(exit {result.returncode}); a variant that does not build observes "
+                                 f"nothing\n{result.stdout}{result.stderr}")
         self.graph, self.expected = graph, set(dependents(graph, changed))
 
     def problems(self):
         """What Lean would load wrongly from this variant: read back from the variant's `.olean`s."""
-        graph = module_graph(self.package, self.roots, self.env)
+        graph = module_graph(self.roots, self.env, [self.directory, workspace_library(self.env)])
         found = []
         if graph.keys() != self.graph.keys():
             found.append(f"the variant reaches {sorted(graph.keys() ^ self.graph.keys())} differently")
         rebuilt = {module for module, (olean, _) in graph.items() if not olean.is_symlink()}
         for module, (olean, imports) in graph.items():
-            if not olean.absolute().is_relative_to(self.directory.absolute()):
+            if not olean.absolute().is_relative_to(self.directory):
                 found.append(f"{module} is loaded from {olean}, outside the variant")
             if (module in rebuilt) != (module in self.expected):
                 found.append(f"{module} is {'rebuilt' if module in rebuilt else 'linked'}, "
