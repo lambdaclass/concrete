@@ -2739,11 +2739,18 @@ Concrete.Interfaces.Memory.addWithOverflow_distinct	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_no_trap	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_step_advances	Quot.sound propext
 Concrete.Interfaces.Memory.addWithOverflow_virtual_cannot_exhaust	Quot.sound propext
+Concrete.Interfaces.Memory.alloc_access	Quot.sound propext
+Concrete.Interfaces.Memory.alloc_of_fits	propext
+Concrete.Interfaces.Memory.alloc_store_load	Classical.choice Quot.sound propext
+Concrete.Interfaces.Memory.alloc_store_load._proof_1_2	Quot.sound propext
+Concrete.Interfaces.Memory.alloc_store_load._proof_1_3	Quot.sound propext
+Concrete.Interfaces.Memory.alloc_store_load._proof_1_4	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.allocated_project_access	Quot.sound propext
 Concrete.Interfaces.Memory.applyOperation.eq_1	propext
 Concrete.Interfaces.Memory.applyOperation_id	propext
 Concrete.Interfaces.Memory.atOffset.eq_1	
 Concrete.Interfaces.Memory.authorizeWrite.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.begins_fresh	Quot.sound propext
 Concrete.Interfaces.Memory.begins_iff_beginsAt	Quot.sound propext
 Concrete.Interfaces.Memory.bind_cannot_exhaust	Quot.sound propext
 Concrete.Interfaces.Memory.bir_step_of_memory	Quot.sound propext
@@ -2776,10 +2783,12 @@ Concrete.Interfaces.Memory.destOutcome_iff	Quot.sound propext
 Concrete.Interfaces.Memory.destRequest.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.endLocals_clears_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.endOwnerView.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.ends_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.exhausted_result	Quot.sound propext
 Concrete.Interfaces.Memory.exhaustionRule_det	propext
 Concrete.Interfaces.Memory.fieldRange.eq_1	
 Concrete.Interfaces.Memory.firstTrap.eq_1	propext
+Concrete.Interfaces.Memory.free_of_live	propext
 Concrete.Interfaces.Memory.freshLayouts.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.freshLayoutsFrom.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.freshLayoutsFrom.eq_2	Quot.sound propext

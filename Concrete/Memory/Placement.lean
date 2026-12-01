@@ -628,6 +628,98 @@ theorem allocated_project_access {heap next : Mem.Memory} {root leaf : Layout} {
   obtain ⟨rfl, rfl, fits⟩ := alloc_inv (l := root) allocatedRoot
   exact (backed_new fits positive).project_access wf found
 
+/-! ### A fresh block at any fitting base (rd48 ruling Q1)
+
+The allocator may place a nonempty root at any base that fits. These lemmas state what the memory
+primitives do on the fresh block at every such base (allocation, access, store, load after the
+store, release), and the `Begins`/`Ends` wrappers lift them to the `Memory` instructions, so a
+witness need not fix one base. They are stated over `Mem.Memory.alloc`'s result, as
+`allocated_project_access` is. -/
+
+/-- **Allocation at a fitting candidate succeeds** with the next identity. -/
+theorem alloc_of_fits {target : Target} {c : Nat} {m : Mem.Memory} {space : AddrSpace} {base size align : Nat}
+    (fits : m.Fits target (Mem.candidate space base size align) c) :
+    m.alloc target space base size align c =
+      .ok (⟨m.next⟩, ⟨(⟨m.next⟩, Mem.candidate space base size align) :: m.blocks, m.next + 1⟩) := by
+  simp only [Mem.Memory.alloc, fits, ↓reduceIte]
+
+/-- **An access inside a fresh block** at any fitting base: in bounds and aligned, it is the block
+at the same block-relative offset (the one-past rule for an empty access). -/
+theorem alloc_access {heap next : Mem.Memory} {root : Layout} {space base id c off size align}
+    (positive : 0 < root.size)
+    (allocatedRoot : heap.alloc profile.memoryTarget space base root.size root.align c = .ok (id, next))
+    (bounds : off + size ≤ root.size) (aligned : align ∣ base + off) :
+    next.access profile.memoryTarget ⟨space, base + off, some id⟩ size align c =
+      some (if size = 0 then none else some (id, off)) := by
+  obtain ⟨rfl, rfl, fits⟩ := alloc_inv (l := root) allocatedRoot
+  exact (backed_new fits positive).access bounds aligned
+
+/-- **A store inside a fresh block** at any fitting base succeeds, the bytes read back, and the
+block stays live with its geometry. -/
+theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id c off align}
+    {bs : List Mem.MByte} (positive : 0 < root.size)
+    (allocatedRoot : heap.alloc profile.memoryTarget space base root.size root.align c = .ok (id, next))
+    (bounds : off + bs.length ≤ root.size) (aligned : align ∣ base + off) (nonempty : bs.length ≠ 0) :
+    ∃ stored, next.store profile.memoryTarget ⟨space, base + off, some id⟩ bs align c = some stored ∧
+      stored.load profile.memoryTarget ⟨space, base + off, some id⟩ bs.length align c = some bs ∧
+      ∃ x, stored.block id = some x ∧ x.live = true ∧ x.space = space ∧ x.base = base ∧
+        x.size = root.size := by
+  have acc := alloc_access positive allocatedRoot bounds aligned
+  simp only [nonempty, ↓reduceIte] at acc
+  obtain ⟨rfl, rfl, -⟩ := alloc_inv (l := root) allocatedRoot
+  have hblk : ∀ f : Mem.Block → Mem.Block,
+      ((allocated heap space base root).modify ⟨heap.next⟩ f).block ⟨heap.next⟩ =
+        some (f (Mem.candidate space base root.size root.align)) := fun f => by
+    simp [allocated, Mem.Memory.modify, Mem.Memory.block, AList.update, AList.lookup]
+  have hlen : off ≤ (Mem.candidate space base root.size root.align).bytes.length := by
+    simp only [Mem.candidate, List.length_replicate]; omega
+  let splice : Mem.Block → Mem.Block := fun x =>
+    { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) }
+  have acc' : ((allocated heap space base root).modify ⟨heap.next⟩ splice).access
+      profile.memoryTarget ⟨space, base + off, some ⟨heap.next⟩⟩ bs.length align c =
+        some (some (⟨heap.next⟩, off)) := by
+    have hm := Nat.mod_eq_zero_of_dvd aligned
+    simp only [Mem.Memory.access, nonempty, ↓reduceIte, hblk, splice, Mem.candidate, hm]
+    split
+    · congr 3; omega
+    · next h => exact absurd (by simp only [true_and, and_true]; omega) h
+  refine ⟨(allocated heap space base root).modify ⟨heap.next⟩ splice,
+    by simp only [Mem.Memory.store, acc]; rfl, ?_, _, hblk _, rfl, rfl, rfl, rfl⟩
+  simp only [Mem.Memory.load, acc', hblk, Option.map_some, splice]
+  exact congrArg some (Mem.splice_read _ bs off hlen)
+
+/-- **Releasing a live block** succeeds, marking it dead and unexposed. -/
+theorem free_of_live {m : Mem.Memory} {id : BlockId} {x : Mem.Block} (found : m.block id = some x)
+    (live : x.live = true) :
+    m.free id = some (m.modify id fun x => { x with live := false, exposed := false }) := by
+  simp [Mem.Memory.free, found, live]
+
+/-- **A materialized root begins at any fitting base**: a fresh nonempty root is placed at the
+candidate the allocator chose, with the next block identity. -/
+theorem begins_fresh {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {place : PlaceId} {l : Layout} {space : AddrSpace} {base c : Nat}
+    (fresh : place ∉ q.live) (cls : memory.classAt q.frame place = some .materialized)
+    (lay : memory.layoutAt q.frame place = some l) (positive : 0 < l.size)
+    (fits : q.bytes.Fits profile.memoryTarget (Mem.candidate space base l.size l.align) c) :
+    memory.Begins q place
+      { q with live := place :: q.live,
+               bytes := ⟨(⟨q.bytes.next⟩, Mem.candidate space base l.size l.align) :: q.bytes.blocks,
+                 q.bytes.next + 1⟩,
+               materialized := (place, ⟨⟨space, base, some ⟨q.bytes.next⟩⟩, l.size, l.align⟩) :: q.materialized }
+      c :=
+  ⟨fresh, .inr ⟨cls, l, lay, .inr ⟨positive, space, base, _, _, alloc_of_fits fits, rfl⟩⟩⟩
+
+/-- **A materialized root whose block is live ends**, releasing its block (`free_of_live`). -/
+theorem ends_materialized {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {place : PlaceId} {range : Hybrid.Range} {block : BlockId} {x : Mem.Block}
+    (live : place ∈ q.live) (can : memory.canEnd q place = true)
+    (cls : memory.classAt q.frame place = some .materialized)
+    (found : AList.lookup q.materialized place = some range) (prov : range.ptr.prov = some block)
+    (hx : q.bytes.block block = some x) (hlive : x.live = true) :
+    ∃ next, memory.Ends q place next ∧
+      next.bytes = q.bytes.modify block fun x => { x with live := false, exposed := false } :=
+  ⟨_, ⟨⟨live, can⟩, .inr ⟨cls, .inr ⟨range, block, _, found, prov, free_of_live hx hlive, rfl⟩⟩⟩, rfl⟩
+
 private theorem Rel.extend {memory : Memory lang profile} {fn c d rs ss m n}
     (h : Rel memory fn c d rs ss m n) {root l} (shape : memory.layoutAt fn root = some l)
     (wf : l.WellFormed profile.memoryTarget) (pos : 0 < l.size) {sp base sp' base'}
