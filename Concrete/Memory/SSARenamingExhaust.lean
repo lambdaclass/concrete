@@ -294,6 +294,44 @@ theorem choiceFree_ret {memory : Memory lang profile} {s : MemoryRegisters langu
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
     exact hV p hp
 
+/-- **A source operation step consumes no placement and does not exhaust**, and its answer is an
+outcome of the language's operation on the step's reads: a `Memory` step neither starts nor
+logically writes, so the destination is written in place (`DestOutcomeWith` at `start = false`). -/
+theorem StepWith.op_choice {memory : Memory lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} {blk : MemoryBlock lang} {op : LocatedOp (MemoryInst lang)}
+    {opcode types ty dst opv args checks addresses}
+    (hK : memory.blockAt s = some blk) (hO : blk.body[s.instruction]? = some op)
+    (hI : op.instruction = @MemoryInst.op _ _ opcode types ty dst opv args checks addresses)
+    (h : memory.StepWith c s n) :
+    c.placements = [] ∧ n.resourceExhausted = false ∧ ∃ values afterReads operands result effects changed,
+      c.answer = some (result, effects, changed) ∧ memory.readArgs args s = some (values, afterReads) ∧
+      addresses.mapM (memory.resolveAddress (prepareAddresses afterReads addresses) false) = some operands ∧
+      language.operation memory.declarations opcode types ty values profile.memoryTarget operands
+        (operationStore (prepareAddresses afterReads addresses) false) result effects changed := by
+  have hOp : ∀ p ex, memory.StepOutcomeChoice c s p ex → c.placements = [] ∧ ex = false ∧
+      ∃ values afterReads operands result effects changed,
+        c.answer = some (result, effects, changed) ∧ memory.readArgs args s = some (values, afterReads) ∧
+        addresses.mapM (memory.resolveAddress (prepareAddresses afterReads addresses) false) = some operands ∧
+        language.operation memory.declarations opcode types ty values profile.memoryTarget operands
+          (operationStore (prepareAddresses afterReads addresses) false) result effects changed := by
+    rintro p ex ⟨blk', hK', hM⟩
+    rw [hK] at hK'; cases hK'
+    rw [hO] at hM; dsimp only at hM; rw [hI] at hM; dsimp only [InstructionStepChoice] at hM
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored, hA, hR, -, hAd, hOpn, -, hD, -⟩ := hM
+    simp only [Bool.or_false, DestOutcomeWith, Bool.false_eq_true, ↓reduceIte] at hD
+    cases ex
+    · exact ⟨hD.1, rfl, values, afterReads, operands, result, effects, changed, hA, hR, hAd, hOpn⟩
+    · exact hD.elim
+  unfold StepWith at h
+  split at h
+  · exact h.elim
+  split at h
+  · obtain ⟨-, p, hp⟩ := h
+    exact Bool.noConfusion (hOp p true hp).2.1
+  · rename_i hx
+    obtain ⟨hP, -, rest⟩ := hOp n false h
+    exact ⟨hP, by simpa using hx, rest⟩
+
 end Concrete.Interfaces.Memory
 
 namespace Concrete.Memory.SSARenamingSpike
