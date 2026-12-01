@@ -27,8 +27,9 @@ synthetic load of `m` into register `0` (`x` renames to it).
   (`pBeginX`), the bind after the target's one forced load (`pBind`, `pLoadRun`), end x (`pEndX`).
   The states at the block's `.ret none` are related by `ProgRel`.
 
-Not yet here: the top-level return's converse (the register view's terminal state matches the
-source's), and a call (C6).
+At the block's top-level `.ret none` neither side steps nor observes (`pRet`, the sealed
+semantics observes a top-level return only with a value), and the explicit related state holds
+there (`pSimF`). Not yet here: a call (C6).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -506,11 +507,13 @@ theorem pWFE : (pMem o).StateWF (language := pLanguage) (pE o) := pWF_step o (pW
 
 /-- The source's heap layer at `pN2`, from the initial state through its two steps
 (`ResidentHandles.reachableStep`). -/
-theorem pRes2 : ResidentHandles (language := pLanguage) (pMem o) (pN2 o) :=
+theorem pRC2 : Memory.StateCore (pN2 o) ∧ ResidentHandles (language := pLanguage) (pMem o) (pN2 o) :=
   have h0 : Memory.StateCore (pQ0 o) ∧ ResidentHandles (language := pLanguage) (pMem o) (pQ0 o) :=
     ⟨(Memory.StateWF.initial (pProgRel0 o).1).core, ResidentHandles.initial ⟨rfl, rfl, rfl⟩⟩
-  (ResidentHandles.reachableStep (ResidentHandles.reachableStep h0
-    (Memory.step_iff_stepWith.mpr ⟨_, pM1 o⟩)) (Memory.step_iff_stepWith.mpr ⟨_, pM2 o⟩)).2
+  ResidentHandles.reachableStep (ResidentHandles.reachableStep h0
+    (Memory.step_iff_stepWith.mpr ⟨_, pM1 o⟩)) (Memory.step_iff_stepWith.mpr ⟨_, pM2 o⟩)
+
+theorem pRes2 : ResidentHandles (language := pLanguage) (pMem o) (pN2 o) := (pRC2 o).2
 
 theorem pStepsL : (pRV o).Steps (language := pLanguage) (pQ0 o) (pL o) :=
   .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT1 o⟩) (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pT2 o⟩)
@@ -585,6 +588,37 @@ theorem pChain :
       (pRV o).Steps (language := pLanguage) (pQ0 o) (pF' o) ∧
       ∃ rho stk, ProgRel (language := pLanguage) (pMem o) (pSSA o) (pP o) rho [] [] stk (pF o) (pF' o) :=
   ⟨(pProgRel0 o).1, (pStepsL o).trans (.step (SpikeRegView.step_iff_stepWith.mpr ⟨_, pTF o⟩) (.refl _)), pRelF o⟩
+
+/-! ### The return, and the explicit related state there -/
+
+/-- **The top-level `.ret none` converse at the witness's return** (`ProgRel.ret_none_top`): neither
+side steps and neither observes an outcome. -/
+theorem pRet :
+    (∀ n, ¬ (pMem o).Step (language := pLanguage) (pF o) n) ∧
+      (pMem o).terminalObservation (language := pLanguage) (pF o) = none ∧
+      (∀ n, ¬ (pRV o).Step (language := pLanguage) (pF' o) n) ∧
+      (pRV o).terminalObservation (language := pLanguage) (pF' o) = none := by
+  obtain ⟨rho, stk, h⟩ := pRelF o
+  exact h.ret_none_top (srcM := ⟨⟨0⟩, [], pBody o, .ret none, []⟩) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+
+theorem pDB : (pMem o).DefinitelyBound (language := pLanguage) :=
+  (Memory.checkDefinitelyBound_iff (language := pLanguage) (pMem o)).mp (by with_unfolding_all rfl)
+
+/-- **The explicit related state at the return** (`SimState`): related by `ProgRel`, every
+invariant on both sides from its own step lemma, and the source's certificate bound from
+`CertBound.initial` and `CertBound.step` along the source's six steps. -/
+theorem pSimF : SimState (language := pLanguage) (pP o) (pF o) (pF' o) :=
+  have step := fun {q n : MemoryRegisters pLanguage witnessProfile} {ch : StepChoice pLanguage}
+    (h : (pMem o).StepWith (language := pLanguage) ch q n) => Memory.step_iff_stepWith.mpr ⟨ch, h⟩
+  have hRC := ResidentHandles.reachableStep (ResidentHandles.reachableStep (ResidentHandles.reachableStep
+    (ResidentHandles.reachableStep (pRC2 o) (step (pMB o))) (step (pMX o))) (step (pME o))) (step (pMF o))
+  have hCert := CertBound.step (pDB o) (CertBound.step (pDB o) (CertBound.step (pDB o) (CertBound.step (pDB o)
+    (CertBound.step (pDB o) (CertBound.step (pDB o) (CertBound.initial (pDB o) (pProgRel0 o).1)
+      (step (pM1 o))) (step (pM2 o))) (step (pMB o))) (step (pMX o))) (step (pME o))) (step (pMF o))
+  have hT := pReach o (pChain o).2.1
+  have ⟨_, _, hR⟩ := pRelF o
+  ⟨.rel hR, pWF_step o (pWFE o) (pMF o), hRC.1, hRC.2, hT.1, hT.2.1, hT.2.2, hCert⟩
 
 end ProgWitness
 end Concrete.Memory.SSARenamingSpike

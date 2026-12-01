@@ -94,4 +94,45 @@ theorem return_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA
   · exact .rel hN (.refl _) hR
   · exact .exhausted hEx
 
+/-- **The top-level `.ret none` converse (B).** At the end of a block ending in `.ret none`, with
+no callers, related by `ProgRel` and not exhausted: neither side steps (a return needs a caller) and
+neither observes an outcome (the sealed `terminalObservation` observes a top-level return only with
+a value). So the target is stuck exactly where the source is, and a matched `LiftStep` at such a
+state is vacuous on both sides, not only on the target's. The exhausted case is
+`terminalObservation_exhausted_agree`. -/
+theorem ProgRel.ret_none_top {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    (hEnd : srcM.ending = .ret none) (hC : q.callers = []) (hNX : q.resourceExhausted = false) :
+    (∀ n, ¬ mem.Step q n) ∧ mem.terminalObservation q = none ∧
+      (∀ n, ¬ ssa.regView.Step q' n) ∧ ssa.regView.terminalObservation q' = none := by
+  obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
+  have hRel := R.to_checkpoint hR
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
+  rw [hEnd] at hTerm
+  simp only [TermRenames] at hTerm
+  have hBlkQ' : ssa.regView.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
+  have hBodyB' : ssa.regView.bodyAt q'.frame q'.block = some bodyB := hBodyB
+  have hC' : q'.callers = [] := by
+    rw [hC] at hCallers
+    generalize q'.callers = L' at hCallers
+    cases hCallers; rfl
+  have hX' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hNX
+  have hBM : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
+  refine ⟨fun n hS => ?_, ?_, fun n hS => ?_, ?_⟩
+  · obtain ⟨ch, hW⟩ := Memory.step_iff_stepWith.mp hS
+    rcases (Memory.StepWith.ctrl hBlk hPC hW).2 with ⟨-, h⟩ | ⟨-, p, h⟩ <;>
+    · rw [hEnd] at h
+      obtain ⟨_, _, _, _, _, hc, -⟩ := h.2
+      rw [hC] at hc; cases hc
+  · simp [Memory.terminalObservation, hNX, hBM, hPC, hEnd, bind, Option.bind]
+  · obtain ⟨ch, hW⟩ := SpikeRegView.step_iff_stepWith.mp hS
+    rcases SpikeRegView.StepWith.ctrl hBodyB' hBlkQ' hPCB hW with ⟨-, h⟩ | ⟨-, p, h⟩ <;>
+    · rw [hTerm] at h
+      obtain ⟨_, _, _, _, _, hc, -⟩ := h.2
+      rw [hC'] at hc; cases hc
+  · simp [SpikeRegView.terminalObservation, hX', hBlkQ', hBodyB', hPCB, hTerm, bind, Option.bind]
+
 end Concrete.Memory.SSARenamingSpike

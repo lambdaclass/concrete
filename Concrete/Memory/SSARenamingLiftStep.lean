@@ -17,9 +17,11 @@ one result type, `LiftStep`, indexed by a source-only, computable plan (`Memory.
   `S` and into the capture block `C`; `post` is `C`'s register jump (`1`) at a jump or branch, and
   `0` otherwise.
 - The runs are forced runs through `SpikeSSA.Forced` (a decidable syntactic predicate: a synthetic
-  load, or a jump or branch terminator). The end of a run is pinned by its count and
-  `ForcedRun.det`, never by a `¬Forced` exit: a virtual bind followed by an op's loads leaves the
-  target at a forced state.
+  load, or a jump or branch terminator). `Forced` only labels the steps a run may take; it does NOT
+  mean "not a checkpoint": it also holds at checkpoints (a source block's own jump or branch into
+  `S`, an op's first synthetic load). A run's meaning comes from the unique-step facts in
+  `ForcedRun`, and its end is pinned by its count and `ForcedRun.det`, never by a `¬Forced` exit: a
+  virtual bind followed by an op's loads leaves the target at a forced state.
 - `Landed` is the related outcome of a matched step: both exhausted, or the target runs `post`
   forced steps to a state related by `ProgRel` under some map and some ghost stack. The ghost stack
   is existential; the call and return landing lemmas (`Landed.call_stack`, `ProgRel.ret_stack`)
@@ -37,11 +39,14 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 /-! ## The forced-state predicate -/
 
 /-- **A forced register-view state**, decided syntactically: the op at the PC is a synthetic load,
-or the PC is at the block's end and the terminator is a jump or a branch. In a lowered program every
-jump or branch terminator belongs to a split edge (the source block's jump or branch into `S`,
-`S`'s capture jump into `C`, `C`'s register jump into `T`), so these are exactly the synthetic
-loads, the edge interiors and `C`'s register jump. A synthetic transfer, a located op, a return, a
-trap and an invalid terminator are not forced. -/
+or the PC is at the block's end and the terminator is a jump or a branch. A synthetic transfer, a
+located op, a return, a trap and an invalid terminator are not forced.
+
+`forcedAt` is a syntactic label, not a position: it holds at the edge interiors and `C`'s register
+jump, but also at checkpoints (a source block's own jump or branch into `S`, the first synthetic
+load of an op). It never says "not a checkpoint". Which states a run passes through, and that each
+has one successor, is carried by `ForcedRun` itself; that the lowered jumps and branches are only
+the split edges' jumps is not claimed here (rd37 task 3, open). -/
 def SpikeRegView.forcedAt (rv : SpikeRegView lang profile) (s : MemoryRegisters language profile) : Bool :=
   match rv.bodyAt s.frame s.block with
   | none => false
@@ -380,6 +385,40 @@ theorem LiftStep.stutter_land {P : ProgramRenaming mem ssa} {stk : List (SavedFr
   cases run.det hRun
   cases Memory.StepWith.det wf hMS hM' hM
   exact ⟨rho', hR⟩
+
+/-! ## The explicit related state (B) -/
+
+/-- **Where the two runs stand relative to each other.** At a checkpoint (`ProgRel` under some map
+and ghost stack); both exhausted; inside a forced prefix (the target has run `j` forced steps from a
+checkpoint-related state while the source has not moved: the `pre` run of a lift); or before a
+forced suffix (the target has `k + 1` forced steps left to a checkpoint-related state: the `post`
+run of a matched lift). The two pending forms are the rd23 wrapper's "checkpoint plus forced
+prefix, or forced suffix plus checkpoint"; the wrapper's rank (task 5) counts their forced steps. -/
+inductive SimPos (P : ProgramRenaming mem ssa) (q q' : MemoryRegisters language profile) : Prop where
+  | rel {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
+      (h : ProgRel mem ssa P rho [] [] stk q q')
+  | exhausted (h : ExhaustedRel q q')
+  | prefix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
+      {q0 : MemoryRegisters language profile} {j : Nat}
+      (h : ProgRel mem ssa P rho [] [] stk q q0) (run : ssa.regView.ForcedRun ssa.Forced j q0 q')
+  | suffix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
+      {qR : MemoryRegisters language profile} {k : Nat}
+      (run : ssa.regView.ForcedRun ssa.Forced (k + 1) q' qR) (h : ProgRel mem ssa P rho [] [] stk q qR)
+
+/-- **The explicit related state of the program-level simulation (B)**: the position (`SimPos`),
+each side's physical-step invariant (`StateWF`) and heap layer (`StateCore ∧ ResidentHandles`),
+and the source's certificate bound (`CertBound`). Every component has its own step lemma
+(`Memory.StateWF.step`, `SpikeRegView.reachable`, `ResidentHandles.reachableStep`,
+`CertBound.step`); only the position moves with the lifts. -/
+structure SimState (P : ProgramRenaming mem ssa) (q q' : MemoryRegisters language profile) : Prop where
+  pos : SimPos P q q'
+  wf : mem.StateWF q
+  core : Memory.StateCore q
+  res : ResidentHandles mem q
+  wf' : ssa.regView.metaView.StateWF q'
+  core' : Memory.StateCore q'
+  res' : ResidentHandles ssa.regView.metaView q'
+  cert : CertBound mem q
 
 /-! ## The landing lemmas (the ruling's branch condition) -/
 
