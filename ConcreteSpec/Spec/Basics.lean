@@ -108,9 +108,6 @@ section
 attribute [local simp] lookup.eq_def lookup.eq_1
 attribute [local simp] update.eq_def update.eq_1
 attribute [local simp] erase.eq_def erase.eq_1
--- The project's one realization of the core `List.lookup` equations (an import-fidelity exception
--- pairs it with the pinned backend's own realization, which ConcreteSpec cannot import).
-attribute [local simp] _root_.List.lookup.eq_def _root_.List.lookup.eq_1
 end
 
 end AList

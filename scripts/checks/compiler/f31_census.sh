@@ -26,7 +26,11 @@ bounded_run -i /dev/null 1800 -- lake build ConcreteSpec ConcreteSpecEvidence Co
 #   interfaces, Concrete/InterfaceEquations.lean) realizes them until a reseal moves them to the
 #   definer, and every module that unfolds them imports it.
 # - import_fidelity_exceptions.tsv lists only definitions this project cannot own: those of Lean
-#   itself and of pinned dependencies that the realizing module cannot import.
+#   itself and of pinned dependencies that the realizing module cannot import. Such a row is not
+#   harmless when one side is in the ConcreteSpec/ConcreteSpecEvidence closure: the external
+#   re-check (scripts/proofs/external.sh) exports that closure alone but renders declarations in an
+#   environment that also imports Concrete, where the later realization replaces the earlier one, so
+#   its declaration-fidelity step fails on the pair.
 
 cat >"$work/import_fidelity.lean" <<'LEAN'
 module

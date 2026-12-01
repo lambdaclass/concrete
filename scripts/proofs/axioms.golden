@@ -9865,10 +9865,6 @@ _private.ConcreteSpec.Spec.Basics.0.ConcreteSpec.Core.AList.lookup.match_1.eq_1
 _private.ConcreteSpec.Spec.Basics.0.ConcreteSpec.Core.AList.lookup.match_1.eq_2	
 _private.ConcreteSpec.Spec.Basics.0.ConcreteSpec.Core.AList.update.match_1.eq_1	
 _private.ConcreteSpec.Spec.Basics.0.ConcreteSpec.Core.AList.update.match_1.eq_2	
-_private.ConcreteSpec.Spec.Basics.0.List.filter.match_1.eq_1	
-_private.ConcreteSpec.Spec.Basics.0.List.filter.match_1.eq_2	
-_private.ConcreteSpec.Spec.Basics.0.List.lookup.match_1.eq_1	
-_private.ConcreteSpec.Spec.Basics.0.List.lookup.match_1.eq_2	
 _private.ConcreteSpec.Spec.Borrow.0.ConcreteSpec.Borrow.isScalar.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Borrow.0.ConcreteSpec.Borrow.isScalar.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Borrow.0.ConcreteSpec.Borrow.isScalar.match_1.eq_3	propext
@@ -10381,6 +10377,8 @@ _private.ConcreteSpec.StageInterface.0.Except.map.match_1.eq_1
 _private.ConcreteSpec.StageInterface.0.Except.map.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.List.filter.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.List.filter.match_1.eq_2	
+_private.ConcreteSpec.StageInterface.0.List.lookup.match_1.eq_1	
+_private.ConcreteSpec.StageInterface.0.List.lookup.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.Option.bind.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.Option.bind.match_1.eq_2	
 _private.ConcreteSpec.Surface1.0.ConcreteSpec.Surface1.State.site.eq_1	
