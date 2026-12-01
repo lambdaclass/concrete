@@ -15,8 +15,8 @@ notions:
   a safe program excludes.
 - **hosted results** (`hostedOf`, `memHostedResult_eq`, `SpikeRegView.hostedResult`): the hosted
   result is a function of the terminal observation and the trap origin read at the PC. Agreement
-  for exhausted pairs, trap terminators, calls (the lowered call's origin, read at its PC shifted by
-  the synthetic loads, is the source call's) and top-level returns (forward).
+  for exhausted pairs, trap terminators, located instructions whose traps agree, and top-level
+  returns (forward).
 - **a register-view step observes nothing** (`SpikeRegView.terminalObservation_none_of_step`,
   `SpikeRegView.hostedResult_none_of_step`), the C3-side fact `targetFinish` needs.
 - **the converse return observation, by source safety** (`terminalObservation_returned_converse`,
