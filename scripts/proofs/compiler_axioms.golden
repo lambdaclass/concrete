@@ -4469,6 +4469,43 @@ Concrete.Memory.SSARenamingSpike.CFGSite.returnVal.inj
 Concrete.Memory.SSARenamingSpike.CFGSite.returnVal.injEq	propext
 Concrete.Memory.SSARenamingSpike.CFGSite.returnVal.sizeOf_spec	
 Concrete.Memory.SSARenamingSpike.CallLowered.regType	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cBaseF	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cBaseM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cFormed	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cGraphAt	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cGraphAt._simp_1_1	propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cLoadsFresh	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cMatF	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cMem.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cNoMatM	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cP._proof_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cP._proof_2	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cP._proof_3	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cP._proof_4	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cP._proof_5	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cSSA.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cW.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cW_f	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cW_main	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fCompat	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fEdge	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fEdge._simp_1_4	propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fEdge._simp_1_5	propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fEntries	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fInsts	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fRenamingOf	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fRhoEnd.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fRhoEnd_ne	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fSlots.eq_1	
+Concrete.Memory.SSARenamingSpike.CallWitness.fW.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.fnF._proof_1	
+Concrete.Memory.SSARenamingSpike.CallWitness.fnF_ne	
+Concrete.Memory.SSARenamingSpike.CallWitness.mCall	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.mCompat	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.mEntries	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.mInsts	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.mRenamingOf	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.mW.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerCert.same	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.blockEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallerRel.destM	Quot.sound propext
@@ -10745,6 +10782,8 @@ _private.Concrete.Memory.SSARenamingCallStep.0.Concrete.Interfaces.Memory.freshL
 _private.Concrete.Memory.SSARenamingCallStep.0.Concrete.Interfaces.Memory.freshLayoutsFrom.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingCallStep.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCallStep.0.Option.bind.match_1.eq_2	
+_private.Concrete.Memory.SSARenamingCallWitness.0.Concrete.Memory.SSARenamingSpike.EntrySlot.regParam.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingCallWitness.0.Concrete.Memory.SSARenamingSpike.EntrySlot.regParam.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingCarriedEdge.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingCarriedEdge.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingCertBound.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext

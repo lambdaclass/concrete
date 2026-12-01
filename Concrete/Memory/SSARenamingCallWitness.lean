@@ -1,0 +1,355 @@
+import Concrete.Memory.SSARenamingRetWitness
+import Concrete.Memory.SSARenamingLiftAll
+import Concrete.Memory.SSARenamingEdgeClause
+
+/-!
+# A two-function program renaming (IR1 spike, unsealed; C6)
+
+`main` calls `f` and returns what `f` returns; `f` crosses an edge with a real load before it
+returns a register value.
+
+```
+main:  B0: begin x; x := call f(); ret x                (x virtual)
+f:     B0: begin m; m := seven(); begin y; y := seven(); jump B1(copy m)
+       B1(z): ret z                                     (m materialized; y, z virtual)
+```
+
+The lowered program (`main`'s base `0`, `f`'s base `1`):
+
+```
+main:  B0: v0 := call f(); ret v0
+f:     B0: begin m; m := seven(); v0 := seven(); jump S
+       S = B2: v1 <- load copy m; jump C(v1)
+       C = B3(v2): transfer [] []; jump T(v2)
+       T = B1(v3): ret v3
+```
+
+- `y := seven()` renames the virtual root `y` to the register `v0` (`DestRenames.virtual`), so the
+  map at the end of `f`'s `B0` is not empty, and the edge's load into `v1` is fresh against it
+  (`LoadsFresh` on a nonempty map: `cLoadsFresh`). `y` is a Copy root the entry map of `B1`
+  prunes.
+- The call's destination `x` renames to `main`'s register `v0` (`OptDestRenames.some`).
+- `cP`: the `ProgramRenaming` of the two functions.
+-/
+
+namespace Concrete.Memory.SSARenamingSpike
+namespace CallWitness
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+open EdgeWitness (u8)
+open ProgWitness (pLanguage pLanguage_preservesOwnIdsBounded)
+
+/-- A concrete origin (the kernel evaluates the source checkers on the program). -/
+def co : Origin := ⟨⟨0⟩, ⟨⟨0⟩, 0, 2, 1, 1⟩, ⟨.function witnessFn, ⟨[]⟩⟩⟩
+
+/-- The callee. -/
+def fnF : FnId := ⟨⟨⟨⟨"spike"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"f"⟩], by decide⟩, ⟨"f"⟩⟩
+
+theorem fnF_ne : fnF ≠ witnessFn := by decide
+
+/-- `main`'s `x` (root `0`, virtual). -/
+abbrev xP : MemoryPlace EarlyTy u8 := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+/-- `f`'s `m` (root `0`, materialized). -/
+abbrev mP : MemoryPlace EarlyTy u8 := ⟨⟨⟨0⟩, []⟩, .materialized⟩
+/-- `f`'s `y` (root `1`, virtual). -/
+abbrev yP : MemoryPlace EarlyTy u8 := ⟨⟨⟨1⟩, []⟩, .virtual⟩
+/-- `f`'s `z` (root `2`, virtual), `B1`'s parameter. -/
+abbrev zP : MemoryPlace EarlyTy u8 := ⟨⟨⟨2⟩, []⟩, .virtual⟩
+
+/-- `main`'s body: `begin x; x := call f()`. -/
+def mBody : List (LocatedOp (MemoryInst witnessLowering)) :=
+  [⟨co, .beginLifetime ⟨0⟩⟩, ⟨co, .call fnF (some ⟨u8, xP⟩) [] []⟩]
+
+def mBlk : MemoryBlock witnessLowering := ⟨⟨0⟩, [], mBody, .ret (some ⟨u8, .copy xP⟩), []⟩
+
+/-- `f`'s `B0` body: `begin m; m := seven(); begin y; y := seven()`. -/
+def fBody : List (LocatedOp (MemoryInst witnessLowering)) :=
+  [⟨co, .beginLifetime ⟨0⟩⟩,
+   ⟨co, .op (ty := u8) mP (opcode := .named ⟨"seven"⟩) () .nil [] []⟩,
+   ⟨co, .beginLifetime ⟨1⟩⟩,
+   ⟨co, .op (ty := u8) yP (opcode := .named ⟨"seven"⟩) () .nil [] []⟩]
+
+/-- The edge's source arguments: `copy m`. -/
+def fArgs : Args (MemoryRead EarlyTy witnessLowering.literal) [u8] := .cons (.copy mP) .nil
+
+def fB0 : MemoryBlock witnessLowering := ⟨⟨0⟩, [], fBody, .jump ⟨⟨1⟩, fArgs.memoryReads⟩, []⟩
+def fB1 : MemoryBlock witnessLowering := ⟨⟨1⟩, [⟨u8, zP⟩], [], .ret (some ⟨u8, .copy zP⟩), []⟩
+
+/-- The source program. -/
+def cMem : Memory witnessLowering witnessProfile where
+  project := witnessProject
+  entry := witnessFn
+  signatures := [(witnessFn, ⟨[], some u8⟩), (fnF, ⟨[], some u8⟩)]
+  functions := [(witnessFn, [(⟨0⟩, u8)], ⟨⟨0⟩, #[mBlk]⟩),
+    (fnF, [(⟨0⟩, u8), (⟨1⟩, u8), (⟨2⟩, u8)], ⟨⟨0⟩, #[fB0, fB1]⟩)]
+  layouts := [(witnessFn, []), (fnF, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
+  storage := [(witnessFn, [(⟨0⟩, .virtual)]),
+    (fnF, [(⟨0⟩, .materialized), (⟨1⟩, .virtual), (⟨2⟩, .virtual)])]
+  mutableLocals := [(witnessFn, []), (fnF, [])]
+  declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
+
+/-- The edge's load site and its one load `v1 <- load copy m`. -/
+def fSite : Nat → CFGSite := fun i => .jumpArg fnF ⟨0⟩ ⟨1⟩ i
+def fLoads : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering)) :=
+  [.synthetic (fSite 0) (.load .copy (⟨1⟩ : SSAValue EarlyTy u8) ⟨⟨0⟩, []⟩)]
+def fSArgs : Args (SSARead EarlyTy witnessLowering.literal) [u8] := .cons (.value ⟨1⟩) .nil
+def cSite : CFGSite := .jumpEdge fnF ⟨2⟩ ⟨3⟩
+
+/-- `main`'s lowered body: the call into `v0`. -/
+def mSBody : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering)) :=
+  [.located co (.call fnF (some ⟨u8, .reg ⟨0⟩⟩) [] [])]
+
+/-- `f`'s lowered `B0` body: `begin m; m := seven(); v0 := seven()`. -/
+def fSBody : List (RegOp (SpikeSSAInst witnessLowering) (SyntheticInst witnessLowering)) :=
+  [.located co (.beginLifetime ⟨0⟩),
+   .located co (.op (ty := u8) (.place ⟨⟨0⟩, []⟩) (opcode := .named ⟨"seven"⟩) () .nil),
+   .located co (.op (ty := u8) (.reg ⟨0⟩) (opcode := .named ⟨"seven"⟩) () .nil)]
+
+/-- The lowered program. -/
+def cSSA : SpikeSSA witnessLowering witnessProfile where
+  project := witnessProject
+  entry := witnessFn
+  signatures := [(witnessFn, ⟨[], some u8⟩), (fnF, ⟨[], some u8⟩)]
+  functions := [(witnessFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], mSBody, .ret (some ⟨u8, .value ⟨0⟩⟩), [co]⟩]⟩),
+    (fnF, [(⟨0⟩, u8)], ⟨⟨0⟩, #[⟨⟨0⟩, [], fSBody, .jump ⟨⟨2⟩, []⟩, [co]⟩,
+      ⟨⟨1⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩,
+      ⟨⟨2⟩, [], fLoads, .jump ⟨⟨3⟩, [⟨u8, .value ⟨1⟩⟩]⟩, []⟩,
+      ⟨⟨3⟩, [⟨u8, ⟨2⟩⟩], [.synthetic cSite (.transfer [] [])], .jump ⟨⟨1⟩, [⟨u8, .value ⟨2⟩⟩]⟩, []⟩]⟩)]
+  layouts := [(witnessFn, []), (fnF, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
+  declarations := [(witnessLinDecl, ⟨witnessLinDecl.name, false, []⟩)]
+
+theorem cFormed : SpikeSSA.Formed (language := pLanguage) cSSA :=
+  SpikeSSA.Formed.of_decide (language := pLanguage) cSSA (by decide)
+
+abbrev cRV : SpikeRegView witnessLowering witnessProfile := cSSA.regView (language := pLanguage)
+
+theorem cBaseM : cSSA.baseOf (language := pLanguage) witnessFn = 0 := by decide
+theorem cBaseF : cSSA.baseOf (language := pLanguage) fnF = 1 := by decide
+
+theorem cGraphAt {fn : FnId} (h : (cMem.graphAt (language := pLanguage) fn).isSome) :
+    fn = witnessFn ∨ fn = fnF := by
+  refine Classical.byContradiction fun hf => ?_
+  simp only [not_or] at hf
+  simp [Memory.graphAt, cMem, AList.lookup, Ne.symm hf.1, Ne.symm hf.2] at h
+
+/-! ## The renaming witnesses -/
+
+/-- `B1`'s entry map: `z` is its header register `v3`. -/
+def fEntry1 : Rho EarlyTy witnessLowering.literal := fun p =>
+  if p = ⟨2⟩ then some ⟨u8, .value ⟨3⟩⟩ else none
+
+def mW : RenamingWitness EarlyTy witnessLowering.literal := ⟨some, fun _ _ => none⟩
+def fW : RenamingWitness EarlyTy witnessLowering.literal :=
+  ⟨some, fun b => if b = ⟨1⟩ then fEntry1 else fun _ => none⟩
+
+def cW (fn : FnId) : RenamingWitness EarlyTy witnessLowering.literal := if fn = fnF then fW else mW
+
+theorem cW_main : cW witnessFn = mW := by simp [cW, Ne.symm fnF_ne]
+theorem cW_f : cW fnF = fW := by simp [cW]
+
+/-- `main`'s map after its body: `x` renamed to `v0` by the call. -/
+def mRhoEnd : Rho EarlyTy witnessLowering.literal := updateRho (fun _ => none) ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)
+
+/-- `f`'s map at the end of `B0`: `y` renamed to `v0` by the op (not empty). -/
+def fRhoEnd : Rho EarlyTy witnessLowering.literal := updateRho (fun _ => none) ⟨1⟩ (some ⟨u8, .value ⟨0⟩⟩)
+
+/-- The call renames its destination `x` to `main`'s register `v0`. -/
+theorem mCall :
+    InstRenames (language := pLanguage) cMem witnessFn ⟨0⟩ 1 (fun _ => none) ⟨co, .call fnF (some ⟨u8, xP⟩) [] []⟩
+      [.located co (.call fnF (some ⟨u8, .reg ⟨0⟩⟩) [] [])] [] mRhoEnd :=
+  InstRenames.call (loads := []) .nil (.some (.virtual ⟨0⟩ ⟨0⟩ (by intro _ _ _ h; cases h)))
+
+theorem mInsts :
+    InstsRename (language := pLanguage) cMem witnessFn ⟨0⟩ 0 (fun _ => none) mBody mSBody [co] mRhoEnd :=
+  .cons (.beginVirtual rfl) (.of_loadDests_nil rfl)
+    (.cons mCall (.of_loadDests_nil rfl) .nil)
+
+theorem fInsts :
+    InstsRename (language := pLanguage) cMem fnF ⟨0⟩ 0 (fun _ => none) fBody fSBody [co] fRhoEnd :=
+  .cons (.beginMaterialized rfl) (.of_loadDests_nil rfl)
+    (.cons (.op (mAddrs := []) .nil (.materialized _)) (.of_loadDests_nil rfl)
+      (.cons (.beginVirtual rfl) (.of_loadDests_nil rfl)
+        (.cons (.op (mAddrs := []) .nil (.virtual ⟨1⟩ ⟨0⟩ (by intro _ _ _ h; cases h)))
+          (.of_loadDests_nil rfl) .nil)))
+
+/-- **The edge's load is fresh against a nonempty map**: `fRhoEnd` maps `y` to `v0`, and the load
+writes `v1`. -/
+theorem cLoadsFresh : LoadsFresh (language := pLanguage) fRhoEnd fLoads := by
+  intro z sr _ h
+  unfold fRhoEnd updateRho at h
+  split at h
+  · cases h; decide
+  · cases h
+
+theorem fRhoEnd_ne : fRhoEnd ⟨1⟩ ≠ none := by simp [fRhoEnd, updateRho]
+
+def fSlots : List (EdgeSlot EarlyTy Unit) := [.virt u8 ⟨2⟩ ⟨2⟩ ()]
+
+def cBlkF (i : Nat) : MemoryBlock witnessLowering :=
+  ((cRV.metaView.functions[1]?.map fun f => f.2.2.blocks[i]?)).join.getD ⟨⟨0⟩, [], [], .invalid, []⟩
+def cBlkM : MemoryBlock witnessLowering :=
+  ((cRV.metaView.functions[0]?.map fun f => f.2.2.blocks[0]?)).join.getD ⟨⟨0⟩, [], [], .invalid, []⟩
+
+/-- **The edge `B0 → B1` meets the edge clause**, through `S = B2` and `C = B3`. -/
+theorem fEdge :
+    EdgeRenaming (language := pLanguage) cMem cRV 1 fnF fSite fEntry1 ⟨1⟩ ⟨2⟩ ⟨3⟩ fArgs fLoads fSArgs
+      fRhoEnd fRhoEnd fSlots [3] [] (cBlkF 2) (cBlkF 3) (cBlkF 1) fB1 where
+  argsRename := .cons (ReadRenames.materializedLoad .copy ⟨⟨0⟩, []⟩ ⟨1⟩) .nil
+  loadsFresh := cLoadsFresh
+  tysEq := rfl
+  blockOfM := by with_unfolding_all rfl
+  paramsM := rfl
+  blockOfS := by with_unfolding_all rfl
+  paramsS := by with_unfolding_all rfl
+  bodyS := by with_unfolding_all rfl
+  endS := by with_unfolding_all rfl
+  blockOfC := by with_unfolding_all rfl
+  paramsC := by with_unfolding_all rfl
+  bodyC := ⟨cSite, by with_unfolding_all rfl⟩
+  endC := by with_unfolding_all rfl
+  blockOfT := by with_unfolding_all rfl
+  paramsT := by with_unfolding_all rfl
+  psLen := by decide
+  capFresh := by
+    intro c hc x sr h
+    simp only [edgeCaps, fSlots, EdgeSlot.allCaps, List.mem_cons, List.not_mem_nil,
+      or_false, List.map, List.append_nil] at hc
+    unfold fRhoEnd updateRho at h
+    split at h
+    · cases h; subst hc; decide
+    · cases h
+  carriedIncoming := fun _ hk => nomatch hk
+  carriedVirtual := fun _ hk => nomatch hk
+  carriedNotParam := fun _ hk => nomatch hk
+  carriedRho := fun _ hk => nomatch hk
+  carriedLitCopy := fun _ hk => nomatch hk
+  xNodup := by decide
+  pc := by decide
+  nonInterfering := by
+    intro z sr _ h
+    unfold fRhoEnd updateRho at h
+    split at h
+    · cases h; decide
+    · cases h
+  entryAt := by
+    intro j hj
+    simp only [edgeJumps, fSlots, EdgeSlot.jumps, List.map_nil, List.append_nil, List.mem_cons,
+      List.not_mem_nil, or_false] at hj
+    subst hj; rfl
+  keepLinear := by
+    intro z e _ h hL
+    unfold fRhoEnd updateRho at h
+    split at h
+    · cases h; exact absurd hL (by decide)
+    · cases h
+  agree := by
+    intro z e hz h
+    unfold fEntry1 at h
+    split at h
+    · rename_i hp; subst hp; exact absurd (by decide) hz
+    · cases h
+
+theorem mRenamingOf {g : MemoryGraph witnessLowering}
+    (hg : cMem.graphAt (language := pLanguage) witnessFn = some g) :
+    RenamingOf (language := pLanguage) cMem cRV 0 witnessFn g (cSSA.blocksOf witnessFn) mW := by
+  cases (show cMem.graphAt (language := pLanguage) witnessFn = some ⟨⟨0⟩, #[mBlk]⟩ from rfl).symm.trans hg
+  refine ⟨by simp [mW], ?_⟩
+  intro b hb
+  obtain rfl : b = mBlk := List.mem_singleton.mp hb
+  exact ⟨⟨0⟩, mSBody, [co], mRhoEnd, rfl, by with_unfolding_all rfl, mInsts,
+    ⟨⟨0⟩, cBlkM, rfl, fun s hs => by rw [blockAt_eq_blockOf]; simp only [hs]; with_unfolding_all rfl,
+      ⟨.value ⟨0⟩, mRhoEnd, .virtualCopy ⟨0⟩ _ rfl, by with_unfolding_all rfl⟩⟩⟩
+
+theorem fRenamingOf {g : MemoryGraph witnessLowering}
+    (hg : cMem.graphAt (language := pLanguage) fnF = some g) :
+    RenamingOf (language := pLanguage) cMem cRV 1 fnF g (cSSA.blocksOf fnF) fW := by
+  cases (show cMem.graphAt (language := pLanguage) fnF = some ⟨⟨0⟩, #[fB0, fB1]⟩ from rfl).symm.trans hg
+  refine ⟨by simp [fW], ?_⟩
+  intro b hb
+  change b ∈ [fB0, fB1] at hb
+  rcases List.mem_cons.mp hb with rfl | hb
+  · exact ⟨⟨0⟩, fSBody, [co], fRhoEnd, rfl, by with_unfolding_all rfl, fInsts,
+      ⟨⟨0⟩, cBlkF 0, rfl, fun s hs => by rw [blockAt_eq_blockOf]; simp only [hs]; with_unfolding_all rfl,
+        ⟨2⟩, by with_unfolding_all rfl,
+        ⟨⟨3⟩, [u8], fArgs, fLoads, fSArgs, fRhoEnd, fSlots, [3], [], cBlkF 2, cBlkF 3, cBlkF 1, fB1,
+          rfl, rfl, fEdge⟩⟩⟩
+  · obtain rfl : b = fB1 := List.mem_singleton.mp hb
+    exact ⟨⟨1⟩, [], [], fEntry1, rfl, by with_unfolding_all rfl, .nil,
+      ⟨⟨1⟩, cBlkF 1, rfl, fun s hs => by rw [blockAt_eq_blockOf]; simp only [hs]; with_unfolding_all rfl,
+        ⟨.value ⟨3⟩, fEntry1, .virtualCopy ⟨2⟩ _ rfl, by with_unfolding_all rfl⟩⟩⟩
+
+theorem mEntries {g : MemoryGraph witnessLowering}
+    (hg : cMem.graphAt (language := pLanguage) witnessFn = some g) :
+    EntryRenames (language := pLanguage) cMem cRV 0 witnessFn mW := by
+  cases (show cMem.graphAt (language := pLanguage) witnessFn = some ⟨⟨0⟩, #[mBlk]⟩ from rfl).symm.trans hg
+  unfold EntryRenames
+  exact ⟨⟨⟨0⟩, #[mBlk]⟩, (cRV.metaView.graphAt witnessFn).getD ⟨⟨0⟩, #[]⟩, mBlk,
+    cBlkM, [], rfl, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl,
+    by with_unfolding_all rfl, rfl, by with_unfolding_all rfl, List.nodup_nil, List.nodup_nil,
+    by simp, rfl, rfl⟩
+
+theorem fEntries {g : MemoryGraph witnessLowering}
+    (hg : cMem.graphAt (language := pLanguage) fnF = some g) :
+    EntryRenames (language := pLanguage) cMem cRV 1 fnF fW := by
+  cases (show cMem.graphAt (language := pLanguage) fnF = some ⟨⟨0⟩, #[fB0, fB1]⟩ from rfl).symm.trans hg
+  unfold EntryRenames
+  exact ⟨⟨⟨0⟩, #[fB0, fB1]⟩, (cRV.metaView.graphAt fnF).getD ⟨⟨0⟩, #[]⟩, fB0,
+    cBlkF 0, [], rfl, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl,
+    by with_unfolding_all rfl, rfl, by with_unfolding_all rfl, List.nodup_nil, List.nodup_nil,
+    by simp, rfl, by funext p; simp only [fW, show ((⟨0⟩ : BlockId) = ⟨1⟩) = False by simp, ite_false]; rfl⟩
+
+theorem cNoMatM {p : PlaceId} (h : cMem.classAt (language := pLanguage) witnessFn p = some .materialized) :
+    False := by
+  by_cases hp : p = ⟨0⟩
+  · subst hp; simp [Memory.classAt, cMem, AList.lookup] at h
+  · simp [Memory.classAt, cMem, AList.lookup, Ne.symm hp] at h
+
+theorem cMatF {p : PlaceId} (h : cMem.classAt (language := pLanguage) fnF p = some .materialized) :
+    p = ⟨0⟩ := by
+  refine Classical.byContradiction fun hp => ?_
+  by_cases h1 : p = ⟨1⟩
+  · subst h1; simp [Memory.classAt, cMem, AList.lookup, Ne.symm fnF_ne] at h
+  by_cases h2 : p = ⟨2⟩
+  · subst h2; simp [Memory.classAt, cMem, AList.lookup, Ne.symm fnF_ne] at h
+  simp [Memory.classAt, cMem, AList.lookup, Ne.symm fnF_ne, Ne.symm hp, Ne.symm h1, Ne.symm h2] at h
+
+theorem mCompat : FrameCompat (language := pLanguage) cMem cSSA witnessFn (cSSA.baseOf witnessFn) where
+  baseEq := rfl
+  matRootType := fun _ hp => (cNoMatM hp).elim
+  matClass := fun _ hp => (cNoMatM hp).elim
+  matLayout := fun _ hp => (cNoMatM hp).elim
+  matMutable := fun _ hp => (cNoMatM hp).elim
+
+theorem fCompat : FrameCompat (language := pLanguage) cMem cSSA fnF (cSSA.baseOf fnF) where
+  baseEq := rfl
+  matRootType := fun p hp => by cases cMatF hp; with_unfolding_all rfl
+  matClass := fun p hp => by cases cMatF hp; with_unfolding_all rfl
+  matLayout := fun p hp => by cases cMatF hp; with_unfolding_all rfl
+  matMutable := fun p hp => by cases cMatF hp; with_unfolding_all rfl
+
+/-- **The two-function `ProgramRenaming`.** -/
+def cP : ProgramRenaming (language := pLanguage) cMem cSSA where
+  witnessOf := cW
+  header := ⟨rfl, rfl, rfl, rfl⟩
+  compat := fun fn h => by
+    rcases cGraphAt h with rfl | rfl
+    · exact mCompat
+    · exact fCompat
+  renamingOf := fun fn g hg => by
+    rcases cGraphAt (by rw [hg]; rfl) with rfl | rfl
+    · rw [cW_main, cBaseM]; exact mRenamingOf hg
+    · rw [cW_f, cBaseF]; exact fRenamingOf hg
+  defined := fun fn => by
+    by_cases hm : fn = witnessFn
+    · subst hm; rfl
+    by_cases hf : fn = fnF
+    · subst hf; rfl
+    simp [Memory.graphAt, cMem, cSSA, AList.lookup, Ne.symm hm, Ne.symm hf]
+  entries := fun fn g hg => by
+    rcases cGraphAt (by rw [hg]; rfl) with rfl | rfl
+    · rw [cW_main, cBaseM]; exact mEntries hg
+    · rw [cW_f, cBaseF]; exact fEntries hg
+
+end CallWitness
+end Concrete.Memory.SSARenamingSpike
