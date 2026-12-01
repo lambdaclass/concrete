@@ -1,4 +1,3 @@
-import Concrete.Memory.SSARenamingOpObservation
 import Concrete.Memory.SSARenamingInstCtx
 
 /-!
@@ -22,6 +21,26 @@ open ConcreteSpec.Core
 open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-- **Inverting the `.op` clause**: an `.op`'s renaming is `InstRenames.op`. -/
+theorem InstRenames.op_inv {mem : Memory lang profile} {fn : FnId} {blk : BlockId} {idx : Nat}
+    {rho0 rho' : Rho language.operands.Ty lang.literal} {orig : Origin}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {mDst : MemoryPlace language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types} {checks : List OperationCheck}
+    {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
+    {ops : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))} {b : List Origin}
+    (h : InstRenames mem fn blk idx rho0 ⟨orig, .op mDst fop mArgs checks addrs⟩ ops b rho') :
+    ∃ (rho1 : Rho language.operands.Ty lang.literal)
+      (loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)))
+      (sArgs : Args (SSARead language.operands.Ty lang.literal) types)
+      (sDst : SSADest language.operands.Ty ty) (mAddrs : List (Sigma (Place language.operands.Ty))),
+      ArgsRename (.instOperand fn blk idx) 0 rho0 mArgs loads sArgs rho1 ∧
+      DestRenames rho1 mDst sDst rho' ∧
+      addrs = mAddrs.map (fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩) ∧
+      ops = loads ++ [.located orig (.op sDst fop sArgs checks mAddrs)] ∧ b = [] := by
+  cases h with
+  | op hArgs hDst => exact ⟨_, _, _, _, _, hArgs, hDst, rfl, rfl, rfl⟩
 
 /-- **The `.op` backward step at `ProgRel`, as a `LiftStep` (C1).** At an `.op` related by `ProgRel`
 at a checkpoint of a source that acts (`Memory.Acts`: it steps or traps), the register view's run from `q'` to the lowered `.op` is a forced

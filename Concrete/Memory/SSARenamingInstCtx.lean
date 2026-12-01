@@ -1,4 +1,5 @@
-import Concrete.Memory.SSARenamingOpObservation
+import Concrete.Memory.SSARenamingOpMat
+import Concrete.Memory.SSARenamingObservation
 import Concrete.Memory.SSARenamingCallForced
 
 /-!

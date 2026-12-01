@@ -5963,7 +5963,6 @@ Concrete.Memory.SSARenamingSpike.graphDefs.eq_1	propext
 Concrete.Memory.SSARenamingSpike.graph_definitelyBound	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedOf.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_agree_of	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.hostedResult_call_agree	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_exhausted_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_quiet_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.hostedResult_returned_agree	Classical.choice Quot.sound propext
@@ -6319,13 +6318,11 @@ Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_progress	Quot.sound prop
 Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_progress._simp_1_4	propext
 Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.synthetic_loads_prefix_simulates._simp_1_5	propext
-Concrete.Memory.SSARenamingSpike.terminalObservation_call_agree	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_exhausted_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_located_agree	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_none_of_past	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_none_of_past._proof_1_5	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_none_of_past._proof_1_6	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.terminalObservation_op_agree	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_returned_agree	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_returned_converse	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.terminalObservation_trap_agree	Quot.sound propext

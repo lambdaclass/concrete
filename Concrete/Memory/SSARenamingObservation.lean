@@ -14,8 +14,8 @@ Agreement, at related states (`ProgRel` at a checkpoint):
   sides;
 - `terminalObservation_trap_agree`: at a `.trap` terminator both observe the same trap (the
   diagnostic reads the project, `ProgramRenaming.projectEq`);
-- `terminalObservation_call_agree`: at a call, after ANY run of its synthetic loads, the register
-  view observes what `Memory` observes at the source call;
+- `terminalObservation_located_agree`: at a located instruction whose traps agree (the `.op` and
+  `.call` lifts observe through it, after the target's own forced run of the loads);
 - `terminalObservation_returned_agree`: at a top-level return, when `Memory` observes an outcome,
   the register view observes the same one (forward direction only).
 
@@ -23,10 +23,10 @@ Agreement, at related states (`ProgRel` at a checkpoint):
 state under `ProgRel` at the entry.
 
 Trap origins (`memTrapOrigin`, `SpikeRegView.trapOrigin`), what the hosted result reads, agree at
-every block end (`trapOrigin_end_agree`) and at the lowered call (`terminalObservation_call_agree`).
+every block end (`trapOrigin_end_agree`) and at every located instruction whose traps agree
+(`terminalObservation_located_agree`).
 
-Not here: agreement at a trapping `.op` (its operand reads go through `readArgs`, which has no
-trap-agreement lemma yet). The converse of the return agreement is discharged by source safety in
+The converse of the return agreement is discharged by source safety in
 `SSARenamingHosted` (`terminalObservation_returned_converse`).
 -/
 
@@ -198,53 +198,6 @@ theorem terminalObservation_located_agree {mem : Memory lang profile} {rv : Spik
       hBodyL, hOp, hOpL, hProj, Bool.false_eq_true, ↓reduceIte, bind, Option.bind, pure]
     exact congrArg (fun t => Option.bind t _) hTrap
   · simp only [SpikeRegView.trapOrigin, memTrapOrigin, hBM, hBlkL, hBodyL, hOp, hOpL, bind, Option.bind]
-
-/-- **Calls agree.** At a call site related by `ProgRel` at a checkpoint, after ANY run of the
-call's synthetic loads, the register view (at the lowered call, same origin) observes what `Memory`
-observes at the source call: the two traps agree (`call_trap_agree`) and so do the diagnostics.
-Before the loads have all run, the register view is at a synthetic op and observes nothing; the
-agreement point is the lowered call. Side conditions as for `call_progress`. -/
-theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed)
-    {rho : Rho language.operands.Ty lang.literal}
-    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
-    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
-    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
-    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
-    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hPP : mem.PromotionPlacesWF language)
-    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
-    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
-    ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
-      ∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
-        ssa.regView.terminalObservation q'L = mem.terminalObservation q ∧
-          ssa.regView.trapOrigin q'L = memTrapOrigin mem q := by
-  obtain ⟨⟨hR, hPt⟩, -⟩ := hPR
-  have hRel := R.to_checkpoint hR
-  obtain ⟨ops1, b1, rho2, body, hIR, hFresh, hBody, ⟨rest, hDrop⟩, ⟨sBody, sBnd, hLook, hSub⟩, -⟩ :=
-    hPt.next_inst_lowered hBlk hOp
-  obtain ⟨rho1, loads, sArgs, sDst, hOR, -, rfl, rfl⟩ := InstRenames.call_inv hIR
-  refine ⟨loads, fun q'L hExec => ?_⟩
-  have hLWF1 := call_loadsWellFormed hForm hPP hBlk hOp hLook hSub hFresh hOR
-  obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
-  have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
-  obtain ⟨blkB, hBlkB⟩ := hPt.rvBlock
-  have hAt : ∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
-      ssa.regView.bodyAt s.frame s.block = some body ∧ ssa.regView.metaView.blockAt s = some blkB :=
-    fun s hs hb => ⟨by rw [hs, hb]; exact hBody, hBlkB s hs hb⟩
-  have hDropL : body.drop q'.instruction =
-      loads.map (decodeRegOp (ssa.baseOf q.frame)) ++ body.drop (q'.instruction + loads.length) := by
-    rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
-  obtain ⟨-, hFL, hBL, hIL, hXL⟩ := hExec.steps hAt hDropL (hRel.exhaustedEq.trans hEx)
-  obtain ⟨hBodyL, hBlkL⟩ := hAt q'L hFL hBL
-  have hOpL : body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame)
-      (.located orig (.call callee sDst sArgs checks))) := by
-    rw [hIL, ← List.getElem?_drop, hDrop]; simp
-  have hTrapEq := call_trap_agree hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
-    (decodeOptDest (ssa.baseOf q.frame) sDst) checks
-  have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
-  exact terminalObservation_located_agree P.projectEq hEx hXL hBM hOp hBodyL hBlkL hOpL hTrapEq
 
 /-- **Top-level returns agree** (forward). At the end of the entry function's block ending in
 `.ret (some op)`, with no callers, related by `ProgRel` at a checkpoint: when `Memory` observes an

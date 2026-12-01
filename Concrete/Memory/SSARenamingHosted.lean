@@ -295,25 +295,6 @@ theorem hostedResult_trap_agree {mem : Memory lang profile} {ssa : SpikeSSA lang
   hostedResult_agree_of P.projectEq (terminalObservation_trap_agree P hPR hBlk hPC hEnd)
     (trapOrigin_end_agree P hPR hBlk hPC)
 
-/-- **Calls agree** in the hosted result: after any run of the call's synthetic loads, the lowered
-call (at its shifted PC) reads the source call's origin, so a call trap reports the same site. -/
-theorem hostedResult_call_agree {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
-    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
-    (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
-    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
-    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
-    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
-    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
-    (hPP : mem.PromotionPlacesWF language)
-    (hReady : OperandsReady mem q mArgs) (hEx : q.resourceExhausted = false)
-    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q') :
-    ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
-      ∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
-        ssa.regView.hostedResult q'L = memHostedResult mem q := by
-  obtain ⟨loads, h⟩ := terminalObservation_call_agree P hForm hPR hBlk hOp hPP hReady hEx hWF hWF'
-  exact ⟨loads, fun q'L hE => hostedResult_agree_of P.projectEq (h q'L hE).1 (h q'L hE).2⟩
-
 /-- **Top-level returns agree** in the hosted result (forward): when `Memory` reports a result at a
 top-level `.ret`, the register view reports the same one. Side conditions as for
 `terminalObservation_returned_agree`. -/
