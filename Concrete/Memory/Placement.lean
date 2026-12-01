@@ -654,14 +654,16 @@ theorem alloc_access {heap next : Mem.Memory} {root : Layout} {space base id c o
   obtain ⟨rfl, rfl, fits⟩ := alloc_inv (l := root) allocatedRoot
   exact (backed_new fits positive).access bounds aligned
 
-/-- **A store inside a fresh block** at any fitting base succeeds, the bytes read back, and the
-block stays live with its geometry. -/
+/-- **A store inside a fresh block** at any fitting base succeeds, the bytes read back at every
+alignment the address meets (the store's own and, say, the root's), and the block stays live with
+its geometry. -/
 theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id c off align}
     {bs : List Mem.MByte} (positive : 0 < root.size)
     (allocatedRoot : heap.alloc profile.memoryTarget space base root.size root.align c = .ok (id, next))
     (bounds : off + bs.length ≤ root.size) (aligned : align ∣ base + off) (nonempty : bs.length ≠ 0) :
     ∃ stored, next.store profile.memoryTarget ⟨space, base + off, some id⟩ bs align c = some stored ∧
-      stored.load profile.memoryTarget ⟨space, base + off, some id⟩ bs.length align c = some bs ∧
+      (∀ align', align' ∣ base + off →
+        stored.load profile.memoryTarget ⟨space, base + off, some id⟩ bs.length align' c = some bs) ∧
       ∃ x, stored.block id = some x ∧ x.live = true ∧ x.space = space ∧ x.base = base ∧
         x.size = root.size := by
   have acc := alloc_access positive allocatedRoot bounds aligned
@@ -675,16 +677,16 @@ theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id
     simp only [Mem.candidate, List.length_replicate]; omega
   let splice : Mem.Block → Mem.Block := fun x =>
     { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) }
+  refine ⟨(allocated heap space base root).modify ⟨heap.next⟩ splice,
+    by simp only [Mem.Memory.store, acc]; rfl, fun align' aligned' => ?_, _, hblk _, rfl, rfl, rfl, rfl⟩
   have acc' : ((allocated heap space base root).modify ⟨heap.next⟩ splice).access
-      profile.memoryTarget ⟨space, base + off, some ⟨heap.next⟩⟩ bs.length align c =
+      profile.memoryTarget ⟨space, base + off, some ⟨heap.next⟩⟩ bs.length align' c =
         some (some (⟨heap.next⟩, off)) := by
-    have hm := Nat.mod_eq_zero_of_dvd aligned
+    have hm := Nat.mod_eq_zero_of_dvd aligned'
     simp only [Mem.Memory.access, nonempty, ↓reduceIte, hblk, splice, Mem.candidate, hm]
     split
     · congr 3; omega
     · next h => exact absurd (by simp only [true_and, and_true]; omega) h
-  refine ⟨(allocated heap space base root).modify ⟨heap.next⟩ splice,
-    by simp only [Mem.Memory.store, acc]; rfl, ?_, _, hblk _, rfl, rfl, rfl, rfl⟩
   simp only [Mem.Memory.load, acc', hblk, Option.map_some, splice]
   exact congrArg some (Mem.splice_read _ bs off hlen)
 
@@ -719,6 +721,109 @@ theorem ends_materialized {memory : Memory lang profile} {q : MemoryRegisters la
     ∃ next, memory.Ends q place next ∧
       next.bytes = q.bytes.modify block fun x => { x with live := false, exposed := false } :=
   ⟨_, ⟨⟨live, can⟩, .inr ⟨cls, .inr ⟨range, block, _, found, prov, free_of_live hx hlive, rfl⟩⟩⟩, rfl⟩
+
+/-- **The codec reads `bs` back as `value`** at `place`: every state whose range at `place` loads
+`bs` decodes it to `value`. `loadMaterialized` reads the state only through that load, so this is a
+fact about the codec and the place, not about where the block sits; a witness proves it by
+unfolding `loadMaterialized`. The write and read wrappers below share it. -/
+def ReadsBack (memory : Memory lang profile) {ty : language.operands.Ty} (place : MemoryPlace _ ty)
+    (bs : List Mem.MByte) (value : language.operands.Val) (c : Nat) : Prop :=
+  ∀ st : MemoryRegisters language profile,
+    ((memory.rangeAt st place.logical).bind fun range =>
+      st.bytes.load profile.memoryTarget range.ptr range.extent range.align c) = some bs →
+    memory.loadMaterialized st place profile.memoryTarget c = some value
+
+/-- **A materialized place loads its value** where its range loads bytes the codec reads back. -/
+theorem loadValue_of_load {memory : Memory lang profile} {st : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value : language.operands.Val}
+    {bs : List Mem.MByte} {c : Nat} {range : Hybrid.Range}
+    (init : initializedAt st place.logical.root place.logical.path = true)
+    (valid : memory.validPlace st place = true) (live : st.live.contains place.logical.root = true)
+    (mat : place.storage = .materialized) (nonzero : memory.zeroRoot st.frame place.logical.root = false)
+    (found : memory.rangeAt st place.logical = some range)
+    (load : st.bytes.load profile.memoryTarget range.ptr range.extent range.align c = some bs)
+    (back : memory.ReadsBack place bs value c) :
+    memory.loadValue st place c = some value := by
+  obtain ⟨logical, storage⟩ := place
+  cases mat
+  simp only [loadValue, init, ↓reduceIte, loadBacking, valid, live, nonzero, Bool.not_true,
+    Bool.false_eq_true]
+  exact back st (by rw [found]; exact load)
+
+/-- **A copy read after the write**: a Copy place with shared owner access, whose range loads bytes
+the codec reads back, reads its value and leaves the state unchanged (`copyRead_iff`). -/
+theorem readValue_copy_of_load {memory : Memory lang profile} {st : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value : language.operands.Val}
+    {bs : List Mem.MByte} {range : Hybrid.Range}
+    (copy : language.operands.isCopy ty = true)
+    (shared : Own.ownerAccess (memory.ownerView st place.logical.root ty .owned).1
+      (memory.ownerView st place.logical.root ty .owned).2 .shared = true)
+    (init : initializedAt st place.logical.root place.logical.path = true)
+    (valid : memory.validPlace st place = true) (live : st.live.contains place.logical.root = true)
+    (mat : place.storage = .materialized) (nonzero : memory.zeroRoot st.frame place.logical.root = false)
+    (found : memory.rangeAt st place.logical = some range)
+    (load : st.bytes.load profile.memoryTarget range.ptr range.extent range.align
+      profile.memoryTarget.addressCeiling = some bs)
+    (back : memory.ReadsBack place bs value profile.memoryTarget.addressCeiling) :
+    memory.readValue st (.copy place) = some (value, st) :=
+  (copyRead_iff memory st place value st).mpr
+    ⟨copy, shared, loadValue_of_load init valid live mat nonzero found load back, rfl⟩
+
+/-- **A whole materialized root in a fresh block is written** at any fitting base: the value is one
+byte run `bs` that fills the root, stored at the block's start (`alloc_store_load`); the result is
+`Writes`, and the stored bytes read back at every alignment the base meets. The remaining premises
+are the write's logical checks, which do not read the bytes. -/
+theorem writes_fresh_whole {memory : Memory lang profile} {s : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value : language.operands.Val}
+    {owners : Own.State} {heap : Mem.Memory} {l : Layout} {space : AddrSpace} {base : Nat}
+    {id : BlockId} {c : Nat} {bs : List Mem.MByte}
+    (valid : memory.validPlace s place = true)
+    (copyOk : initializedAt s place.logical.root place.logical.path = true →
+      language.operands.isCopy ty = true)
+    (live : s.live.contains place.logical.root = true)
+    (mayInit : memory.mayInitialize s place c = true)
+    (auth : memory.authorizeWrite s place c = some owners)
+    (mat : place.storage = .materialized) (whole : place.logical.path = [])
+    (lay : memory.layoutAt s.frame place.logical.root = some l) (positive : 0 < l.size)
+    (found : AList.lookup s.materialized place.logical.root =
+      some ⟨⟨space, base, some id⟩, l.size, l.align⟩)
+    (allocatedRoot : heap.alloc profile.memoryTarget space base l.size l.align c = .ok (id, s.bytes))
+    (runs : byteRuns profile.memoryTarget ty value = some [(0, bs)]) (len : bs.length = l.size)
+    (init : ∀ byte ∈ bs, byte ≠ .uninit) (back : memory.ReadsBack place bs value c) :
+    ∃ stored, s.bytes.store profile.memoryTarget ⟨space, base, some id⟩ bs 1 c = some stored ∧
+      memory.Writes s place value { markWritten s place owners with bytes := stored } c ∧
+      (∀ align', align' ∣ base →
+        stored.load profile.memoryTarget ⟨space, base, some id⟩ bs.length align' c = some bs) ∧
+      ∃ x, stored.block id = some x ∧ x.live = true ∧ x.space = space ∧ x.base = base ∧
+        x.size = l.size := by
+  obtain ⟨⟨root, path⟩, storage⟩ := place
+  cases mat
+  cases whole
+  have nonempty : bs.length ≠ 0 := by omega
+  obtain ⟨stored, hstore, hload, x, hx⟩ :=
+    alloc_store_load (off := 0) positive allocatedRoot (by omega) (Nat.one_dvd _) nonempty
+  simp only [Nat.add_zero] at hstore hload
+  have nonzero : memory.zeroRoot s.frame root = false := by
+    simp only [zeroRoot, lay, Option.any_some, beq_eq_false_iff_ne]; omega
+  have hwrite : memory.writeValue s (⟨⟨root, []⟩, .materialized⟩ : MemoryPlace _ ty) value c =
+      some { markWritten s (⟨⟨root, []⟩, .materialized⟩ : MemoryPlace _ ty) owners with bytes := stored } := by
+    simp only at live mayInit auth found
+    simp only [writeValue, live, mayInit, Bool.not_true, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
+      auth]
+    simp [markWritten, nonzero, rangeAt, found, runs, storeRuns, atOffset, len, hstore]
+  have aligned : l.align ∣ base := Nat.dvd_of_mod_eq_zero (alloc_inv allocatedRoot).2.2.2.1
+  have hrange : memory.rangeAt { markWritten s (⟨⟨root, []⟩, .materialized⟩ : MemoryPlace _ ty) owners with
+      bytes := stored } (⟨root, []⟩ : Place _ ty) = some ⟨⟨space, base, some id⟩, l.size, l.align⟩ := by
+    simp [rangeAt, markWritten, found]
+  refine ⟨stored, hstore, ⟨⟨valid, copyOk⟩, fun _ => ⟨l, lay, by simp [found]; omega⟩, hwrite,
+    loadValue_of_load (by
+      simp only [initializedAt, markWritten]; simp; exact ⟨by split <;> simp_all, fun _ _ _ ne eq => absurd eq ne⟩) valid live rfl nonzero hrange
+      (by rw [← len]; exact hload _ aligned) back,
+    fun _ => Or.inr ⟨_, _, hrange, runs, fun _ => ⟨0, bs, List.mem_singleton_self _, by
+      intro h; simp [h] at nonempty⟩, ?_⟩⟩, hload, x, hx⟩
+  intro off bytes hm
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp hm)
+  exact ⟨by simp only [Nat.zero_add]; exact Nat.le_of_eq len, init, by simpa [atOffset] using hload 1 (Nat.one_dvd _)⟩
 
 private theorem Rel.extend {memory : Memory lang profile} {fn c d rs ss m n}
     (h : Rel memory fn c d rs ss m n) {root l} (shape : memory.layoutAt fn root = some l)

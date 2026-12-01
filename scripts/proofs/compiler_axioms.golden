@@ -2825,6 +2825,7 @@ Concrete.Interfaces.Memory.loadBacking.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.loadMaterialized._proof_1	propext
 Concrete.Interfaces.Memory.loadMaterialized.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.loadValue.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.loadValue_of_load	Quot.sound propext
 Concrete.Interfaces.Memory.markWritten.eq_1	propext
 Concrete.Interfaces.Memory.matchingResult_result	Quot.sound propext
 Concrete.Interfaces.Memory.materializedMutableLocals.eq_1	Quot.sound propext
@@ -2858,6 +2859,7 @@ Concrete.Interfaces.Memory.readOperands_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_2	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_3	Quot.sound propext
+Concrete.Interfaces.Memory.readValue_copy_of_load	Quot.sound propext
 Concrete.Interfaces.Memory.readValue_det	Quot.sound propext
 Concrete.Interfaces.Memory.readValue_frame	Quot.sound propext
 Concrete.Interfaces.Memory.readValue_frame_materialized	Quot.sound propext
@@ -2896,6 +2898,11 @@ Concrete.Interfaces.Memory.writeValue_layout	Quot.sound propext
 Concrete.Interfaces.Memory.writeValue_live	Quot.sound propext
 Concrete.Interfaces.Memory.writeValue_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.write_authorized	Quot.sound propext
+Concrete.Interfaces.Memory.writes_fresh_whole	Classical.choice Quot.sound propext
+Concrete.Interfaces.Memory.writes_fresh_whole._proof_1_1	Quot.sound propext
+Concrete.Interfaces.Memory.writes_fresh_whole._proof_1_2	Quot.sound propext
+Concrete.Interfaces.Memory.writes_fresh_whole._proof_1_5	Quot.sound propext
+Concrete.Interfaces.Memory.writes_fresh_whole._simp_1_4	propext
 Concrete.Interfaces.Memory.zeroRoot.eq_1	Quot.sound propext
 Concrete.Interfaces.MemoryBlock.bindingRoutes.eq_1	
 Concrete.Interfaces.MemoryBlock.promotionPlaces.eq_1	
@@ -6480,8 +6487,8 @@ Concrete.Memory.SSARenamingSpike.writeValue_mat_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writeValue_virtual_reg_step	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.write_virtual_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.write_virtual_simulates	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.write_virtual_simulates._proof_1_5	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.write_virtual_simulates._simp_1_8	propext
+Concrete.Memory.SSARenamingSpike.write_virtual_simulates._proof_1_4	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.write_virtual_simulates._simp_1_7	propext
 Concrete.Memory.SSARenamingSpike.writes_evStep	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writes_mat_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.writes_mat_simulates	Quot.sound propext
@@ -11699,10 +11706,10 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_paramsVali
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_target_to_source	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writeParams_target_to_source._proof_1_1	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_source_to_target_at_ceiling	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_source_to_target_at_ceiling._simp_1_10	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_source_to_target_at_ceiling._simp_1_22	propext
+_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_source_to_target_at_ceiling._simp_1_19	propext
+_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_source_to_target_at_ceiling._simp_1_8	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_target_to_source	Quot.sound propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_target_to_source._simp_1_13	Quot.sound propext
+_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.writes_target_to_source._simp_1_10	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.match_3.eq_1	
