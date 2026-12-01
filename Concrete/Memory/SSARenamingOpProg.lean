@@ -23,10 +23,11 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- **The `.op` backward step at `ProgRel` (C1).** At an `.op` related by `ProgRel` at a checkpoint
-of a safe source, the register view's run from `q'` to the lowered `.op` is a forced run (its
-loads, in `q'`'s frame and block), and every target step from there at a choice `ch` is matched by
-one source step at `ch`, landing in `ProgRel` at the next instruction. Virtual and materialized
+/-- **The `.op` backward step at `ProgRel`, as a `LiftStep` (C1).** At an `.op` related by `ProgRel`
+at a checkpoint of a safe source, the register view's run from `q'` to the lowered `.op` is a forced
+run of `plan.pre` loads (one per materialized argument), and every target step from there at a
+choice `ch` is matched by one source step at `ch`, landing in `ProgRel` at the next instruction
+with no forced steps after. Virtual and materialized
 destinations alike (`DestRenames`). No lowering fact is a premise: all come from `ProgRel`,
 formation and source safety. -/
 theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
@@ -43,17 +44,17 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
     (hPP : mem.PromotionPlacesWF language)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh' : ResidentHandles ssa.regView.metaView q')
-    (hSafe : ∃ n₀, mem.Step q n₀) :
-    ∃ (k : Nat) (q'L : MemoryRegisters language profile),
-      ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) k q' q'L ∧
-      ∀ ch qT, ssa.regView.StepWith ch q'L qT →
-        ∃ n rho', mem.StepWith ch q n ∧ ProgRel mem ssa P rho' [] [] stk n qT := by
+    (hSafe : ∃ n₀, mem.Step q n₀) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    LiftStep P stk q q' plan := by
   have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hR0 := hPR.1.1
   -- the lowering, from the point relation
   obtain ⟨hBlkAt, hCompat, ops1, b1, rho2, body, hIR, hLow, hBody, ⟨rest, hDrop⟩, hNext⟩ :=
     hPR.inst_lowered P hBlk hOp
   obtain ⟨rho1, loads, sArgs, sDst, mAddrs, hAR, hDR, rfl, rfl, rfl⟩ := InstRenames.op_inv hIR
+  rw [Memory.liftPlan_inst hBlkAt hOp] at hPlan
+  simp only [Memory.instPlan, Option.some.injEq] at hPlan
+  subst hPlan
   have hLWF : LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [] :=
     hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hOp) hAR.matLoads_op
   -- the source reads the arguments (safety), so the target's loads run, forced
@@ -73,7 +74,8 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
     rw [hDrop, ← List.drop_drop, hDrop, List.map_append, List.append_assoc, List.drop_left' (by simp)]
   obtain ⟨q'L, hExec, hRun, hBodyL, hFL, hBL, hIL, hLC⟩ :=
     hPR.loads_forced hForm hCompat hWF hWF' wf' rh' hQX hBody hDropL hLWF hL
-  refine ⟨loads.length, q'L, hRun, fun ch qT hT => ?_⟩
+  rw [hAR.loadCount] at hRun
+  refine .matched hRun fun ch qT hT => ?_
   have hOpL : body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame)
       (.located orig (.op sDst fop sArgs checks mAddrs))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
@@ -106,8 +108,11 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
   obtain ⟨r', e', chg', hA', hFT, hBT, hIT', hCT⟩ := InstructionStepChoice.op_ctx hIT
   have hChg : chg' = chg := by
     rw [hA] at hA'; cases hA'; rfl
-  refine ⟨q₁, rho2, hM, ProgRel.of_next_inst hNext hR1 hFM hBM hIM' (hFT.trans hFL) (hBT.trans hBL)
-    (by rw [hIT', hIL, List.length_append, List.length_singleton, Nat.add_assoc]) ?_⟩
+  have hNT : qT.resourceExhausted = false := by
+    have e := hRel1.exhaustedEq
+    first | exact e.trans hN | exact e.symm.trans hN
+  refine ⟨q₁, hM, .rel (stk' := stk) hNT (.refl _) (ProgRel.of_next_inst hNext hR1 hFM hBM hIM' (hFT.trans hFL) (hBT.trans hBL)
+    (by rw [hIT', hIL, List.length_append, List.length_singleton, Nat.add_assoc]) ?_)⟩
   rw [hCM, hCT, applyOperation_callers_false q'L, hLC, ← applyOperation_callers_false q', hChg]
   exact CallersRel.applyOperation hPR.2 chg chg rfl
 

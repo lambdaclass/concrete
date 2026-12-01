@@ -17,11 +17,13 @@ relation (`ProgRel.inst_lowered`):
   one source step at `ch` (`begin_mat_target_step_safe`, `end_mat_target_step_safe`), landing in
   `ProgRel` at the next instruction, or, for a begin, both exhausted (`ExhaustedRel`).
 
-Both lifts have the one shape every program-level lift has (`ProgRel → ForcedRun k → ProgRel`,
-as `bindAssign_virtual_prog_target_step_safe` and `op_prog_target_step_safe`): a forced target
-prefix from `q'` to `q'L` (here always empty, `ForcedRun 0`: a lifetime instruction lowers to no
-loads), then either a source stutter against `q'L`, which decreases `remainingInstructions`, or a
-matched step at every target choice from `q'L`. The updated map is existential, as in the other lifts.
+Both lifts are `LiftStep`s, the one result type of every program-level lift (`SSARenamingLiftStep`).
+Their plan (`Memory.liftPlan`) is `⟨.ofStorage c, 0, 0⟩` for the root's class `c`: a lifetime
+instruction lowers to no loads, so the target's forced prefix is empty (`ForcedRun 0`), and a matched
+begin or end leaves no forced steps after it. A virtual root's step is a source `stutter` against
+`q'` that decreases `remainingInstructions`; a materialized root's is `matched` at every target
+choice, landing in `ProgRel` (`Landed.rel`) or, for a begin, both exhausted (`Landed.exhausted`).
+The updated map and the stack in `Landed` are existential, as in every lift.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -62,8 +64,8 @@ theorem InstRenames.end_inv {mem : Memory lang profile} {fn : FnId} {blk : Block
 
 /-! ## The lifts -/
 
-/-- **The `beginLifetime` backward step at `ProgRel` (C1).** At a `beginLifetime x` related by
-`ProgRel` at a checkpoint of a safe source, the target's forced prefix is empty (`ForcedRun 0`), and
+/-- **The `beginLifetime` backward step at `ProgRel`, as a `LiftStep` (C1).** At a `beginLifetime x`
+related by `ProgRel` at a checkpoint of a safe source, the plan's forced prefix is empty, and
 either the root is virtual and the source stutters (one step at `⟨[], none⟩`, `ProgRel` against
 the unchanged `q'`), or it is materialized and every target
 step from `q'` at a choice `ch` is matched by one source step at `ch`, landing in `ProgRel` at the
@@ -78,35 +80,29 @@ theorem begin_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA 
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .beginLifetime x⟩)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q) (rh' : ResidentHandles ssa.regView.metaView q')
-    (hSafe : ∃ n₀, mem.Step q n₀) :
-    ∃ (k : Nat) (q'L : MemoryRegisters language profile),
-      ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) k q' q'L ∧
-      ((∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧
-          remainingInstructions mem n < remainingInstructions mem q ∧
-          ProgRel mem ssa P rho' [] [] stk n q'L) ∨
-        ∀ ch qT, ssa.regView.StepWith ch q'L qT →
-          ∃ n rho', mem.StepWith ch q n ∧
-            ((qT.resourceExhausted = false ∧ ProgRel mem ssa P rho' [] [] stk n qT) ∨
-              ExhaustedRel n qT)) := by
-  refine ⟨0, q', .refl _, ?_⟩
+    (hSafe : ∃ n₀, mem.Step q n₀) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    LiftStep P stk q q' plan := by
   obtain ⟨hBlkAt, hCompat, ops1, b1, rho1, body, hIR, -, hBody, ⟨rest, hDrop⟩, hNext⟩ :=
     hPR.inst_lowered P hBlk hOp
+  rw [Memory.liftPlan_inst hBlkAt hOp] at hPlan
   obtain ⟨rfl, ⟨hX, rfl⟩ | ⟨hMat, rfl⟩⟩ := InstRenames.begin_inv hIR
   · -- a virtual root: the source stutters
-    left
+    simp only [Memory.instPlan, hX, Option.map_some, Option.some.injEq] at hPlan
+    subst hPlan
     obtain ⟨q₁, hM, hR1, -⟩ := begin_virtual_target_step_safe hPR.1.1 hBlkAt hOp rfl hX hSafe
     obtain ⟨-, ⟨-, hIM⟩ | ⟨hq, -⟩⟩ := Memory.StepWith.inst hBlkAt hOp hM
     · obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.begin_ctx hIM
-      exact ⟨q₁, _, hM, remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM', ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl
-        (by rw [hCM]; exact hPR.2)⟩
+      exact .stutter (.refl _) hM (remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM')
+        (ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl (by rw [hCM]; exact hPR.2))
     · have hE := (R.to_checkpoint hR1).exhaustedEq
       have hE0 := (R.to_checkpoint hPR.1.1).exhaustedEq
       obtain ⟨hQX, -⟩ := Memory.StepWith.inst hBlkAt hOp hM
       have h := hE.symm.trans hE0
       rw [hq, hQX] at h; cases h
   · -- a materialized root: the target's located begin is matched
-    right
-    intro ch qT hT
+    simp only [Memory.instPlan, hMat, Option.map_some, Option.some.injEq] at hPlan
+    subst hPlan
+    refine .matched (.refl _) fun ch qT hT => ?_
     have hAtR : body[q'.instruction]? = some (decodeRegOp (ssa.baseOf q.frame) (.located orig (.beginLifetime x))) := by
       have h0 := congrArg (fun l => l[0]?) hDrop
       simpa [List.getElem?_drop] using h0
@@ -114,22 +110,22 @@ theorem begin_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA 
     have hMat' : mem.classAt q.frame x = some .materialized := hMat
     obtain ⟨n, hM, hCase⟩ := begin_mat_target_step_safe hForm hCompat hPR.1.1 hWF hWF' P.header wf rh rh'
       hBlkAt hOp rfl hBody hBlkR hAtR hMat' hSafe ch hT
-    refine ⟨n, rho1, hM, ?_⟩
+    refine ⟨n, hM, ?_⟩
     rcases hCase with ⟨hN, hR1, -⟩ | hEx
     · obtain ⟨-, ⟨-, hIM⟩ | ⟨hq, -⟩⟩ := Memory.StepWith.inst hBlkAt hOp hM
       · obtain ⟨-, hCaseT⟩ := SpikeRegView.StepWith.located_inv hBody hAtR hT
         obtain ⟨-, hIT⟩ | ⟨hq, -⟩ := hCaseT
         · obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.begin_ctx hIM
           obtain ⟨hFT, hBT, hIT', hCT⟩ := InstructionStepChoice.begin_ctx hIT
-          exact .inl ⟨hN, ProgRel.of_next_inst hNext hR1 hFM hBM hIM' hFT hBT hIT'
-            (by rw [hCM, hCT]; exact hPR.2)⟩
+          exact .rel (stk' := stk) hN (.refl _) (ProgRel.of_next_inst hNext hR1 hFM hBM hIM' hFT hBT hIT'
+            (by rw [hCM, hCT]; exact hPR.2))
         · rw [hq] at hN; cases hN
       · have hE := (R.to_checkpoint hR1).exhaustedEq
         rw [hq, hN] at hE; cases hE
-    · exact .inr hEx
+    · exact .exhausted hEx
 
-/-- **The `endLifetime` backward step at `ProgRel` (C1).** At an `endLifetime x` related by
-`ProgRel` at a checkpoint of a safe source, the target's forced prefix is empty (`ForcedRun 0`), and
+/-- **The `endLifetime` backward step at `ProgRel`, as a `LiftStep` (C1).** At an `endLifetime x`
+related by `ProgRel` at a checkpoint of a safe source, the plan's forced prefix is empty, and
 either the root is virtual and the source stutters (one step at `⟨[], none⟩`, `ProgRel` under `rho`
 forgetting `x`, against the unchanged `q'`), or it is
 materialized and every target step from `q'` at a choice `ch` is matched by one source step at
@@ -143,42 +139,38 @@ theorem end_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA la
     (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {x : PlaceId}
     (hOp : mBlk.body[q.instruction]? = some ⟨orig, .endLifetime x⟩)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
-    (hSafe : ∃ n₀, mem.Step q n₀) :
-    ∃ (k : Nat) (q'L : MemoryRegisters language profile),
-      ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) k q' q'L ∧
-      ((∃ n rho', mem.StepWith ⟨[], none⟩ q n ∧
-          remainingInstructions mem n < remainingInstructions mem q ∧
-          ProgRel mem ssa P rho' [] [] stk n q'L) ∨
-        ∀ ch qT, ssa.regView.StepWith ch q'L qT →
-          ∃ n rho', mem.StepWith ch q n ∧ ProgRel mem ssa P rho' [] [] stk n qT) := by
-  refine ⟨0, q', .refl _, ?_⟩
+    (hSafe : ∃ n₀, mem.Step q n₀) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    LiftStep P stk q q' plan := by
   obtain ⟨hBlkAt, hCompat, ops1, b1, rho1, body, hIR, -, hBody, ⟨rest, hDrop⟩, hNext⟩ :=
     hPR.inst_lowered P hBlk hOp
+  rw [Memory.liftPlan_inst hBlkAt hOp] at hPlan
   obtain ⟨hX, rfl, rfl⟩ | ⟨hMat, rfl, rfl⟩ := InstRenames.end_inv hIR
   · -- a virtual root: the source stutters
-    left
+    simp only [Memory.instPlan, hX, Option.map_some, Option.some.injEq] at hPlan
+    subst hPlan
     obtain ⟨q₁, hM, hR1, -⟩ := end_virtual_target_step_safe hPR.1.1 hWF hBlkAt hOp rfl hX hSafe
     obtain ⟨-, ⟨-, hIM⟩ | ⟨-, p, hIM⟩⟩ := Memory.StepWith.inst hBlkAt hOp hM
     · obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.end_ctx hIM
-      exact ⟨q₁, _, hM, remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM', ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl
-        (by rw [hCM]; exact hPR.2)⟩
+      exact .stutter (.refl _) hM (remainingInstructions_lt_of_next hBlkAt hOp hFM hBM hIM')
+        (ProgRel.of_next_inst hNext hR1 hFM hBM hIM' rfl rfl rfl (by rw [hCM]; exact hPR.2))
     · exact (InstructionStepChoice.end_not_exhausting hIM).elim
   · -- a materialized root: the target's located end is matched
-    right
-    intro ch qT hT
+    simp only [Memory.instPlan, hMat, Option.map_some, Option.some.injEq] at hPlan
+    subst hPlan
+    refine .matched (.refl _) fun ch qT hT => ?_
     have hAtR : body[q'.instruction]? = some (decodeRegOp (ssa.baseOf q.frame) (.located orig (.endLifetime x))) := by
       have h0 := congrArg (fun l => l[0]?) hDrop
       simpa [List.getElem?_drop] using h0
     obtain ⟨blkR, hBlkR⟩ := ssa.regView_blockAt_of_bodyAt hBody
     obtain ⟨n, hM, hR1, -⟩ := end_mat_target_step_safe P.header hCompat hPR.1.1 hWF hWF'
       hBlkAt hOp rfl hBody hBlkR hAtR hMat hSafe hT
-    refine ⟨n, rho1, hM, ?_⟩
+    refine ⟨n, hM, ?_⟩
     obtain ⟨-, ⟨-, hIM⟩ | ⟨-, p, hIM⟩⟩ := Memory.StepWith.inst hBlkAt hOp hM
-    · obtain ⟨-, ⟨-, hIT⟩ | ⟨-, p', hIT⟩⟩ := SpikeRegView.StepWith.located_inv hBody hAtR hT
+    · obtain ⟨-, ⟨hNT, hIT⟩ | ⟨-, p', hIT⟩⟩ := SpikeRegView.StepWith.located_inv hBody hAtR hT
       · obtain ⟨hFM, hBM, hIM', hCM⟩ := InstructionStepChoice.end_ctx hIM
         obtain ⟨hFT, hBT, hIT', hCT⟩ := InstructionStepChoice.end_ctx hIT
-        exact ProgRel.of_next_inst hNext hR1 hFM hBM hIM' hFT hBT hIT'
-          (by rw [hCM, hCT]; exact hPR.2)
+        exact .rel (stk' := stk) hNT (.refl _) (ProgRel.of_next_inst hNext hR1 hFM hBM hIM' hFT hBT hIT'
+          (by rw [hCM, hCT]; exact hPR.2))
       · exact (InstructionStepChoice.end_not_exhausting hIT).elim
     · exact (InstructionStepChoice.end_not_exhausting hIM).elim
 

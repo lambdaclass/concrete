@@ -47,6 +47,7 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
     (hSafe : ∃ n₀, mem.Step q n₀) :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
       LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [] ∧
+      (∃ sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs loads sArgs rho1) ∧
       (∃ (body : List (MemoryViewOp lang)) (blkB : MemoryBlock lang),
         (∀ s : MemoryRegisters language profile, s.frame = q'.frame → s.block = q'.block →
           ssa.regView.bodyAt s.frame s.block = some body ∧ ssa.regView.metaView.blockAt s = some blkB) ∧
@@ -83,7 +84,7 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
   -- the renamed call
   obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR, hLWF⟩, hLow, hLoc, hSim⟩ :=
     call_simulates P hForm hPR hBlk hOp hPP hReady hQX hWF hWF'
-  refine ⟨loads, hLWF, hLow, call_loads_progress hForm hCompat hRel hWF hWF' hLWF hOR hReady hReadM,
+  refine ⟨loads, hLWF, ⟨sArgs, rho1, hOR⟩, hLow, call_loads_progress hForm hCompat hRel hWF hWF' hLWF hOR hReady hReadM,
     fun q'L ch qT hExec hT => ?_⟩
   obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
   let base := ssa.baseOf q.frame

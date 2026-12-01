@@ -221,7 +221,7 @@ theorem ReadRenames.loads_readable {mem : Memory lang profile} {site : CFGSite}
 /-- **The target's run of an instruction's synthetic loads is forced**, from the source's reads.
 At an instruction related by `ProgRel` at a checkpoint whose lowered ops start with `loads` (`hDropL`,
 well formed: `hLWF`), if `Memory` can read the loads' hoisted reads (`hL`), the register view runs
-the loads to some `q'L`, the run is forced (each load is the only step, in `q'`'s frame and block),
+the loads to some `q'L`, the run is forced (each load is the only step, `SpikeSSA.Forced`),
 and `q'L` is at the op after the loads with the saved frames untouched. -/
 theorem ProgRel.loads_forced {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (hForm : ssa.Formed) {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
@@ -239,7 +239,7 @@ theorem ProgRel.loads_forced {mem : Memory lang profile} {ssa : SpikeSSA lang pr
     (hL : mem.readOperands (extractLoadPreOps loads) q = some (vs, qL)) :
     ∃ q'L : MemoryRegisters language profile,
       ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L ∧
-      ssa.regView.ForcedRun (fun s => s.frame = q'.frame ∧ s.block = q'.block) loads.length q' q'L ∧
+      ssa.regView.ForcedRun ssa.Forced loads.length q' q'L ∧
       ssa.regView.bodyAt q'L.frame q'L.block = some body ∧
       q'L.frame = q'.frame ∧ q'L.block = q'.block ∧ q'L.instruction = q'.instruction + loads.length ∧
       q'L.callers = q'.callers := by
@@ -257,5 +257,52 @@ theorem ProgRel.loads_forced {mem : Memory lang profile} {ssa : SpikeSSA lang pr
   obtain ⟨-, hFL, hBL, hIL, -⟩ := hExec.steps hAt hDropL hEx'
   exact ⟨q'L, hExec, ExecSyntheticLoads.forcedRun wf' hExec hLWF' hAt hDropL hEx' hWF' rh',
     (hAt q'L hFL hBL).1, hFL, hBL, hIL, ExecSyntheticLoads.callers hExec⟩
+
+/-! ## Every safe related state has a plan -/
+
+/-- **A safe related state has a plan** (`Memory.liftPlan`, the lift-shape ruling's `liftPlan_some`).
+The source steps, so it is at an instruction or a stepping block end. An instruction related by
+`ProgRel` is renamed (`ProgRel.inst_lowered`), so it is a bind, assign, op, call, or a begin or end
+whose root has a class (the lifetime clauses carry it); a stepping block end is a jump, a branch
+whose test the source reads to a flag, or a return. -/
+theorem ProgRel.liftPlan_some {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') (hSafe : ∃ n, mem.Step q n) :
+    ∃ plan, mem.liftPlan q = some plan := by
+  obtain ⟨n, hS⟩ := hSafe
+  obtain ⟨c, hW⟩ := Memory.step_iff_stepWith.mp hS
+  obtain ⟨p, ex, blk, hBlk, hO⟩ : ∃ p ex blk, mem.blockAt q = some blk ∧
+      match blk.body[q.instruction]? with
+      | some op => mem.InstructionStepChoice c q p false false op.instruction ex
+      | none => q.instruction = blk.body.length ∧ mem.ControlStepChoice c q p blk.ending ex := by
+    unfold Memory.StepWith at hW
+    split at hW
+    · exact hW.elim
+    split at hW
+    · obtain ⟨-, p, b, hb, h⟩ := hW; exact ⟨p, true, b, hb, h⟩
+    · obtain ⟨b, hb, h⟩ := hW; exact ⟨n, false, b, hb, h⟩
+  cases hOp : blk.body[q.instruction]? with
+  | some o =>
+    rw [Memory.liftPlan_inst hBlk hOp]
+    have hBlk' : blockOf mem q.frame q.block = some blk := by rw [← blockAt_eq_blockOf]; exact hBlk
+    obtain ⟨-, -, _, _, _, _, hIR, -⟩ := hPR.inst_lowered P hBlk' hOp
+    obtain ⟨orig, inst⟩ := o
+    cases hIR <;> first
+      | exact ⟨_, rfl⟩
+      | (rename_i hX; exact ⟨_, by simp only [Memory.instPlan, hX, Option.map_some]; rfl⟩)
+  | none =>
+    rw [hOp] at hO
+    obtain ⟨hPC, -, hC⟩ := hO
+    rw [Memory.liftPlan_term hBlk hPC]
+    revert hC
+    cases blk.ending with
+    | jump e => intro; exact ⟨_, rfl⟩
+    | ret v => intro; exact ⟨_, rfl⟩
+    | branch t y no =>
+      rintro ⟨v, a, f, hr, ht, -⟩
+      exact ⟨_, by simp only [Memory.termPlan, hr, ht, Option.map_some]; rfl⟩
+    | trap => intro h; exact h.elim
+    | invalid => intro h; exact h.elim
 
 end Concrete.Memory.SSARenamingSpike

@@ -215,24 +215,19 @@ theorem pSafe0 : ∃ n, (pMem o).Step (language := pLanguage) (pQ0 o) n := by
   rw [show (pQ0 o).instruction = 0 by with_unfolding_all rfl]
   exact ⟨_, pBegins o, rfl⟩
 
+/-- **The source plan at the entry**: a matched begin with no forced steps (`m` is materialized). -/
+theorem pPlan0 : (pMem o).liftPlan (language := pLanguage) (pQ0 o) = some ⟨.matched, 0, 0⟩ := by
+  with_unfolding_all rfl
+
 /-- **The `beginLifetime` lift at a concrete `ProgRel` state**: every premise of
-`begin_prog_target_step_safe` is discharged at the entry. -/
-theorem pBegin :
-    ∃ (k : Nat) (q'L : MemoryRegisters pLanguage witnessProfile),
-      SpikeRegView.ForcedRun (language := pLanguage) (pRV o) (fun s => s.frame = (pQ0 o).frame ∧ s.block = (pQ0 o).block) k (pQ0 o) q'L ∧
-      ((∃ n rho', Memory.StepWith (language := pLanguage) (pMem o) ⟨[], none⟩ (pQ0 o) n ∧
-          remainingInstructions (pMem o) n < remainingInstructions (pMem o) (pQ0 o) ∧
-          ProgRel (language := pLanguage) (pMem o) (pSSA o) (pP o) rho' [] [] [] n q'L) ∨
-        ∀ (ch : StepChoice pLanguage) qT, SpikeRegView.StepWith (language := pLanguage) (pRV o) ch q'L qT →
-          ∃ n rho', Memory.StepWith (language := pLanguage) (pMem o) ch (pQ0 o) n ∧
-            ((qT.resourceExhausted = false ∧ ProgRel (language := pLanguage) (pMem o) (pSSA o) (pP o) rho' [] [] [] n qT) ∨
-              ExhaustedRel n qT)) :=
+`begin_prog_target_step_safe` is discharged at the entry, and the plan is computed (`pPlan0`). -/
+theorem pBegin : LiftStep (language := pLanguage) (pP o) [] (pQ0 o) (pQ0 o) ⟨.matched, 0, 0⟩ :=
   have hI := (pProgRel0 o).1
   have hI' := (pInitial o).1
   begin_prog_target_step_safe (pP o) (pFormed o) (pProgRel0 o).2 (mBlk := ⟨⟨0⟩, [], pBody o, .ret none, []⟩)
     (by with_unfolding_all rfl) (orig := o) (x := ⟨0⟩) (by with_unfolding_all rfl)
     (Memory.StateWF.initial hI) (Memory.StateWF.initial hI') (pLayoutsWF o)
-    (ResidentHandles.initial ⟨rfl, rfl, rfl⟩) (ResidentHandles.initial ⟨rfl, rfl, rfl⟩) (pSafe0 o)
+    (ResidentHandles.initial ⟨rfl, rfl, rfl⟩) (ResidentHandles.initial ⟨rfl, rfl, rfl⟩) (pSafe0 o) (pPlan0 o)
 
 
 end ProgWitness

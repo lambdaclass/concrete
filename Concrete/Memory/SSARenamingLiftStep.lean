@@ -1,0 +1,417 @@
+import Concrete.Memory.SSARenamingCallChoice
+
+/-!
+# The one program-level lift shape (IR1 spike, unsealed; rd35 lift-shape ruling)
+
+Every program-level backward step (op, bind/assign, begin, end, jump, branch, call, return) has
+one result type, `LiftStep`, indexed by a source-only, computable plan (`Memory.liftPlan`):
+
+- `LiftPlan` is the class of the step (`stutter`: the source steps alone, the target does not move
+  past its forced prefix; `matched`: every target step at a choice is matched by one source step at
+  that choice) and two counts: `pre`, the length of the target's forced run before the stutter or
+  the matched step, and `post`, the length of the target's forced run after a matched step before
+  the related state.
+- The counts are read off the source: `pre` is the number of materialized reads of the source
+  instruction's operands (one synthetic load each, `InstRenames.loadCount`), or, at a jump or the
+  selected arm of a branch, the edge's materialized reads plus the two jumps into the split block
+  `S` and into the capture block `C`; `post` is `C`'s register jump (`1`) at a jump or branch, and
+  `0` otherwise.
+- The runs are forced runs through `SpikeSSA.Forced` (a decidable syntactic predicate: a synthetic
+  load, or a jump or branch terminator). The end of a run is pinned by its count and
+  `ForcedRun.det`, never by a `¬Forced` exit: a virtual bind followed by an op's loads leaves the
+  target at a forced state.
+- `Landed` is the related outcome of a matched step: both exhausted, or the target runs `post`
+  forced steps to a state related by `ProgRel` under some map and some ghost stack. The ghost stack
+  is existential; the call and return landing lemmas (`Landed.call_stack`, `ProgRel.ret_stack`)
+  recover the pushed or popped frame, so one fixed `Landed` serves every lift.
+-/
+
+namespace Concrete.Memory.SSARenamingSpike
+
+open Concrete.Interfaces
+open ConcreteSpec.Core
+open ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+/-! ## The forced-state predicate -/
+
+/-- **A forced register-view state**, decided syntactically: the op at the PC is a synthetic load,
+or the PC is at the block's end and the terminator is a jump or a branch. In a lowered program every
+jump or branch terminator belongs to a split edge (the source block's jump or branch into `S`,
+`S`'s capture jump into `C`, `C`'s register jump into `T`), so these are exactly the synthetic
+loads, the edge interiors and `C`'s register jump. A synthetic transfer, a located op, a return, a
+trap and an invalid terminator are not forced. -/
+def SpikeRegView.forcedAt (rv : SpikeRegView lang profile) (s : MemoryRegisters language profile) : Bool :=
+  match rv.bodyAt s.frame s.block with
+  | none => false
+  | some body =>
+    match body[s.instruction]? with
+    | some (.synthetic _ (.load _ _ _)) => true
+    | some _ => false
+    | none =>
+      decide (s.instruction = body.length) &&
+        match rv.metaView.blockAt s with
+        | some blk =>
+          match blk.ending with
+          | .jump _ => true
+          | .branch _ _ _ => true
+          | _ => false
+        | none => false
+
+/-- **The forced states of a lowered program** (`SpikeRegView.forcedAt` of its register view). -/
+def SpikeSSA.Forced (ssa : SpikeSSA lang profile) (s : MemoryRegisters language profile) : Prop :=
+  ssa.regView.forcedAt s = true
+
+instance (ssa : SpikeSSA lang profile) : DecidablePred ssa.Forced :=
+  fun s => inferInstanceAs (Decidable (ssa.regView.forcedAt s = true))
+
+theorem SpikeRegView.forcedAt_load {rv : SpikeRegView lang profile} {s : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} (hB : rv.bodyAt s.frame s.block = some body) {site : CFGSite}
+    {mode : ReadMode} {ty : language.operands.Ty} {dst src : MemoryPlace language.operands.Ty ty}
+    (hOp : body[s.instruction]? = some (.synthetic site (.load mode dst src))) :
+    rv.forcedAt s = true := by
+  unfold SpikeRegView.forcedAt; rw [hB]; simp only [hOp]
+
+theorem SpikeRegView.forcedAt_end {rv : SpikeRegView lang profile} {s : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} (hB : rv.bodyAt s.frame s.block = some body)
+    (hPC : s.instruction = body.length) {blk : MemoryBlock lang} (hK : rv.metaView.blockAt s = some blk)
+    (hE : (∃ e, blk.ending = .jump e) ∨ ∃ t y n, blk.ending = .branch t y n) :
+    rv.forcedAt s = true := by
+  unfold SpikeRegView.forcedAt; rw [hB]
+  simp only [hPC, List.getElem?_eq_none (Nat.le_refl _), decide_true, Bool.true_and, hK]
+  rcases hE with ⟨e, he⟩ | ⟨t, y, n, he⟩ <;> rw [he]
+
+/-! ## Forced runs (rd29)
+
+A forced run is a register-view run on which every state before its end satisfies `P` and has
+exactly one successor, the next state of the run. `ForcedRun.of_steps` folds the per-state
+inversion to the run level: every target run from a forced run's start either is still on it or
+has passed its end. The edge prefix is a forced run inside the edge (`EdgeRenaming.prefix_forcedRun`),
+and so is `C`'s register jump (`ChoiceFree.forcedRun`); the target-advance wrapper's rank is the
+number of forced steps left. A state with forced steps left steps, so it is not exhausted. -/
+
+/-- **A forced run of `k` register-view steps from `a` to `c` through `P`-states.** -/
+inductive SpikeRegView.ForcedRun (rv : SpikeRegView lang profile) (P : MemoryRegisters language profile → Prop) :
+    Nat → MemoryRegisters language profile → MemoryRegisters language profile → Prop where
+  | refl (s : MemoryRegisters language profile) : SpikeRegView.ForcedRun rv P 0 s s
+  | step {k : Nat} {s m t : MemoryRegisters language profile} :
+      P s → rv.Step s m → (∀ n, rv.Step s n → n = m) → SpikeRegView.ForcedRun rv P k m t →
+        SpikeRegView.ForcedRun rv P (k + 1) s t
+
+variable {P : MemoryRegisters language profile → Prop}
+
+theorem SpikeRegView.ForcedRun.steps {rv : SpikeRegView lang profile} {k : Nat}
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) : rv.Steps a c := by
+  induction h with
+  | refl => exact .refl _
+  | step _ hS _ _ ih => exact .step hS ih
+
+/-- A state with forced steps left is a `P`-state that is not exhausted (it steps). -/
+theorem SpikeRegView.ForcedRun.head {rv : SpikeRegView lang profile} {k : Nat}
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P (k + 1) a c) :
+    P a ∧ a.resourceExhausted = false := by
+  cases h with
+  | step hP hS _ _ =>
+    refine ⟨hP, ?_⟩
+    cases hx : a.resourceExhausted
+    · rfl
+    · unfold SpikeRegView.Step at hS; rw [hx] at hS; exact hS.elim
+
+/-- A forced step: the only successor of a state with forced steps left is the next state of the
+run, and one fewer forced step is left. -/
+theorem SpikeRegView.ForcedRun.next {rv : SpikeRegView lang profile} {k : Nat}
+    {a c q : MemoryRegisters language profile} (h : rv.ForcedRun P (k + 1) a c) (hS : rv.Step a q) :
+    rv.ForcedRun P k q c := by
+  cases h with
+  | step _ _ hU hR => rw [hU _ hS]; exact hR
+
+theorem SpikeRegView.ForcedRun.zero {rv : SpikeRegView lang profile}
+    {a c : MemoryRegisters language profile} (h : rv.ForcedRun P 0 a c) : a = c := by
+  cases h; rfl
+
+theorem SpikeRegView.ForcedRun.trans {rv : SpikeRegView lang profile} {j k : Nat}
+    {a b c : MemoryRegisters language profile} (h1 : rv.ForcedRun P j a b) (h2 : rv.ForcedRun P k b c) :
+    rv.ForcedRun P (k + j) a c := by
+  induction h1 with
+  | refl => exact h2
+  | step hP hS hU _ ih => exact .step hP hS hU (ih h2)
+
+/-- **The run-level fold of the interior inversion.** Every register-view run from the start of
+a forced run is either still on it (a forced run of at most `k` steps is left) or has passed
+through its end. -/
+theorem SpikeRegView.ForcedRun.of_steps {rv : SpikeRegView lang profile} {k : Nat}
+    {a c q : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) (hR : rv.Steps a q) :
+    (∃ j ≤ k, rv.ForcedRun P j q c) ∨ rv.Steps c q := by
+  induction hR generalizing k with
+  | refl => exact .inl ⟨k, Nat.le_refl _, h⟩
+  | step hS hT ih =>
+    cases h with
+    | refl => exact .inr (.step hS hT)
+    | step _ _ hU hRest =>
+      rw [← hU _ hS] at hRest
+      rcases ih hRest with ⟨j, hj, hJ⟩ | hP
+      · exact .inl ⟨j, by omega, hJ⟩
+      · exact .inr hP
+
+
+theorem SpikeRegView.ForcedRun.mono {rv : SpikeRegView lang profile} {Q : MemoryRegisters language profile → Prop}
+    (hPQ : ∀ s, P s → Q s) {k : Nat} {a c : MemoryRegisters language profile} (h : rv.ForcedRun P k a c) :
+    rv.ForcedRun Q k a c := by
+  induction h with
+  | refl => exact .refl _
+  | step hP hS hU _ ih => exact .step (hPQ _ hP) hS hU ih
+
+
+/-- **A forced run is determined by its start and its length** (each forced state has one
+successor). The predicates may differ. -/
+theorem SpikeRegView.ForcedRun.det {rv : SpikeRegView lang profile} {Q : MemoryRegisters language profile → Prop}
+    {k : Nat} {a b c : MemoryRegisters language profile} (h1 : rv.ForcedRun P k a b) (h2 : rv.ForcedRun Q k a c) :
+    b = c := by
+  induction h1 generalizing c with
+  | refl => exact h2.zero
+  | step _ _ hU _ ih =>
+    cases h2 with
+    | step _ hS2 _ hR2 => rw [hU _ hS2] at hR2; exact ih hR2
+
+/-! ## Counting materialized reads -/
+
+/-- `1` for a read of a materialized place (one synthetic load), `0` otherwise. -/
+def _root_.Concrete.Interfaces.MemoryRead.matCount {Ty : Type} {Literal : Ty → Type} {ty : Ty} : MemoryRead Ty Literal ty → Nat
+  | .copy p | .move p =>
+    match p.storage with
+    | .materialized => 1
+    | .virtual => 0
+  | .literal _ => 0
+
+/-- The number of materialized reads in an operand list. -/
+def readsMatCount {Ty : Type} {Literal : Ty → Type} : List (Sigma (MemoryRead Ty Literal)) → Nat
+  | [] => 0
+  | r :: rest => r.2.matCount + readsMatCount rest
+
+theorem readsMatCount_append {Ty : Type} {Literal : Ty → Type} (l₁ l₂ : List (Sigma (MemoryRead Ty Literal))) :
+    readsMatCount (l₁ ++ l₂) = readsMatCount l₁ + readsMatCount l₂ := by
+  induction l₁ with
+  | nil => simp [readsMatCount]
+  | cons r rest ih => simp only [List.cons_append, readsMatCount, ih]; omega
+
+/-- **A renamed read emits one synthetic load per materialized read.** -/
+theorem ReadRenames.loadCount {site : CFGSite} {rho rho' : Rho language.operands.Ty lang.literal}
+    {ty : language.operands.Ty} {m : MemoryRead language.operands.Ty lang.literal ty}
+    {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sr : SSARead language.operands.Ty lang.literal ty}
+    (h : ReadRenames site rho m ls sr rho') : ls.length = m.matCount := by
+  cases h with
+  | literal => rfl
+  | virtualCopy => rfl
+  | virtualMove => rfl
+  | materializedLoad mode => cases mode <;> rfl
+
+theorem ArgsRename.loadCount {siteOf : Nat → CFGSite} :
+    ∀ {opIdx : Nat} {rho rho' : Rho language.operands.Ty lang.literal} {tys : List language.operands.Ty}
+      {ms : Args (MemoryRead language.operands.Ty lang.literal) tys}
+      {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {ss : Args (SSARead language.operands.Ty lang.literal) tys},
+      ArgsRename siteOf opIdx rho ms ls ss rho' → ls.length = readsMatCount ms.memoryReads
+  | _, _, _, _, _, _, _, .nil => rfl
+  | _, _, _, _, _, _, _, .cons hr rest => by
+    rw [List.length_append, hr.loadCount, ArgsRename.loadCount rest]; rfl
+
+theorem OperandsRename.loadCount {siteOf : Nat → CFGSite} :
+    ∀ {opIdx : Nat} {rho rho' : Rho language.operands.Ty lang.literal}
+      {ms : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+      {ls : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+      {ss : List (Sigma (SSARead language.operands.Ty lang.literal))},
+      OperandsRename siteOf opIdx rho ms ls ss rho' → ls.length = readsMatCount ms
+  | _, _, _, _, _, _, .nil => rfl
+  | _, _, _, _, _, _, .cons hr rest => by
+    rw [List.length_append, hr.loadCount, OperandsRename.loadCount rest]; rfl
+
+/-! ## The plan -/
+
+/-- **The class of a lift**: the source stutters alone, or every target step is matched. -/
+inductive LiftClass where
+  | stutter
+  | matched
+  deriving DecidableEq, Repr
+
+/-- **The plan of a lift**: its class, the forced target steps before (`pre`) and after (`post`). -/
+structure LiftPlan where
+  cls : LiftClass
+  pre : Nat
+  post : Nat
+  deriving DecidableEq, Repr
+
+/-- The class of a destination or lifetime root by its storage: a virtual root is renamed (the
+source stutters), a materialized one is kept (matched). -/
+def LiftClass.ofStorage : StorageClass → LiftClass
+  | .virtual => .stutter
+  | .materialized => .matched
+
+/-- **The plan of an instruction.** `pre` counts its operands' materialized reads. Bind and assign
+take their class from the destination's storage tag (`PromotionPlacesWF` ties the tag to the root's
+class), begin and end from the root's class (`mem.classAt`, as `InstRenames` does); op and call are
+matched. The spike renames no `destructure` or `addWithOverflow`, so they have no plan. -/
+def _root_.Concrete.Interfaces.Memory.instPlan (mem : Memory lang profile) (fn : FnId) : MemoryInst lang → Option LiftPlan
+  | .bind dst src | .assign dst src => some ⟨.ofStorage dst.storage, src.matCount, 0⟩
+  | .op _ _ args _ _ => some ⟨.matched, readsMatCount args.memoryReads, 0⟩
+  | .call _ _ args _ => some ⟨.matched, readsMatCount args, 0⟩
+  | .beginLifetime x | .endLifetime x => (mem.classAt fn x).map fun c => ⟨.ofStorage c, 0, 0⟩
+  | .addWithOverflow .. | .destructure .. => none
+
+/-- **The plan of a block end.** A jump runs the entry jump into `S`, the edge's loads and the
+capture jump into `C` before `C`'s transfer, then `C`'s register jump; a branch does the same on the
+arm its test selects in the source state. A return is matched with no forced steps. A trap or an
+invalid end does not step. -/
+def _root_.Concrete.Interfaces.Memory.termPlan (mem : Memory lang profile) (q : MemoryRegisters language profile) :
+    MemoryTerm lang → Option LiftPlan
+  | .jump e => some ⟨.matched, readsMatCount e.arguments + 2, 1⟩
+  | .branch test yes no =>
+    match mem.readValue q test with
+    | some (v, _) => (language.operands.test v).map fun flag =>
+        ⟨.matched, readsMatCount (if flag then yes else no).arguments + 2, 1⟩
+    | none => none
+  | .ret _ => some ⟨.matched, 0, 0⟩
+  | .trap .. | .invalid => none
+
+/-- **The plan of the step at a source state** (source-only and computable). -/
+def _root_.Concrete.Interfaces.Memory.liftPlan (mem : Memory lang profile) (q : MemoryRegisters language profile) : Option LiftPlan :=
+  match mem.blockAt q with
+  | none => none
+  | some blk =>
+    match blk.body[q.instruction]? with
+    | some op => mem.instPlan q.frame op.instruction
+    | none => mem.termPlan q blk.ending
+
+theorem _root_.Concrete.Interfaces.Memory.liftPlan_inst {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {blk : MemoryBlock lang} (hBlk : mem.blockAt q = some blk) {o : LocatedOp (MemoryInst lang)}
+    (hOp : blk.body[q.instruction]? = some o) : mem.liftPlan q = mem.instPlan q.frame o.instruction := by
+  unfold Memory.liftPlan; rw [hBlk]; simp only [hOp]
+
+theorem _root_.Concrete.Interfaces.Memory.liftPlan_term {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {blk : MemoryBlock lang} (hBlk : mem.blockAt q = some blk) (hPC : q.instruction = blk.body.length) :
+    mem.liftPlan q = mem.termPlan q blk.ending := by
+  unfold Memory.liftPlan; rw [hBlk, hPC]; simp only [List.getElem?_eq_none (Nat.le_refl _)]
+
+/-! ## The lift result -/
+
+section Lift
+
+variable {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+
+/-- **The related outcome of a matched step** from the source's `n` and the target's `qT`: both
+exhausted, or the target is not exhausted and runs `post` forced steps to `qR`, related to `n` by
+`ProgRel` under some map and some ghost stack. -/
+inductive Landed (P : ProgramRenaming mem ssa) (post : Nat) (n qT : MemoryRegisters language profile) : Prop where
+  | exhausted (h : ExhaustedRel n qT)
+  | rel {qR : MemoryRegisters language profile} {rho' : Rho language.operands.Ty lang.literal}
+      {stk' : List (SavedFrame lang)} (hN : qT.resourceExhausted = false)
+      (run : ssa.regView.ForcedRun ssa.Forced post qT qR) (hR : ProgRel mem ssa P rho' [] [] stk' n qR)
+
+/-- **The one program-level lift shape.** From a source state `q` related to `q'` under the ghost
+stack `stk`, the target first runs `pre` forced steps to `q'L`. Then either the source stutters
+(`stutter`: one step at the empty choice to `n`, decreasing `remainingInstructions`, related to
+`q'L` under the same stack), or every target step from `q'L` at a choice `ch` is matched by one
+source step at `ch` that lands (`matched`). -/
+inductive LiftStep (P : ProgramRenaming mem ssa) (stk : List (SavedFrame lang))
+    (q q' : MemoryRegisters language profile) : LiftPlan → Prop where
+  | stutter {pre post : Nat} {q'L n : MemoryRegisters language profile}
+      {rho' : Rho language.operands.Ty lang.literal}
+      (run : ssa.regView.ForcedRun ssa.Forced pre q' q'L) (hM : mem.StepWith ⟨[], none⟩ q n)
+      (dec : remainingInstructions mem n < remainingInstructions mem q)
+      (hR : ProgRel mem ssa P rho' [] [] stk n q'L) : LiftStep P stk q q' ⟨.stutter, pre, post⟩
+  | matched {pre post : Nat} {q'L : MemoryRegisters language profile}
+      (run : ssa.regView.ForcedRun ssa.Forced pre q' q'L)
+      (sim : ∀ ch qT, ssa.regView.StepWith ch q'L qT → ∃ n, mem.StepWith ch q n ∧ Landed P post n qT) :
+      LiftStep P stk q q' ⟨.matched, pre, post⟩
+
+theorem LiftStep.stutter_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {q q' : MemoryRegisters language profile} {pre post : Nat}
+    (h : LiftStep P stk q q' ⟨.stutter, pre, post⟩) :
+    ∃ (q'L n : MemoryRegisters language profile) (rho' : Rho language.operands.Ty lang.literal),
+      ssa.regView.ForcedRun ssa.Forced pre q' q'L ∧ mem.StepWith ⟨[], none⟩ q n ∧
+      remainingInstructions mem n < remainingInstructions mem q ∧ ProgRel mem ssa P rho' [] [] stk n q'L := by
+  cases h with
+  | stutter run hM dec hR => exact ⟨_, _, _, run, hM, dec, hR⟩
+
+theorem LiftStep.matched_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {q q' : MemoryRegisters language profile} {pre post : Nat}
+    (h : LiftStep P stk q q' ⟨.matched, pre, post⟩) :
+    ∃ q'L : MemoryRegisters language profile, ssa.regView.ForcedRun ssa.Forced pre q' q'L ∧
+      ∀ ch qT, ssa.regView.StepWith ch q'L qT → ∃ n, mem.StepWith ch q n ∧ Landed P post n qT := by
+  cases h with
+  | matched run sim => exact ⟨_, run, sim⟩
+
+/-! ## The landing lemmas (the ruling's branch condition) -/
+
+/-- **Return landing (ruling (b)).** At a state whose caller list is non-empty, `ProgRel` forces the
+ghost stack to be non-empty (`CallersRel` is positional). -/
+theorem ProgRel.ret_stack {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q')
+    {c : MemoryContinuation language.operands.Ty language.operands.Val}
+    {cs : List (MemoryContinuation language.operands.Ty language.operands.Val)} (hC : q.callers = c :: cs) :
+    ∃ s stk', stk = s :: stk' := by
+  have h := hPR.2
+  rw [hC] at h
+  generalize q'.callers = cs' at h
+  cases h with
+  | cons _ _ => exact ⟨_, _, rfl⟩
+
+/-- **Call landing (ruling (a)).** A normal source call step at `q` pushes the call site: whatever
+ghost stack `stk'` relates its successor `n`, `stk'` is the pushed record `s` (at the call's block
+and index) on some stack, and the callee has a graph. -/
+theorem ProgRel.call_stack {P : ProgramRenaming mem ssa} {q n qR : MemoryRegisters language profile}
+    {mBlk : MemoryBlock lang} (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    {ch : StepChoice language} (hM : mem.StepWith ch q n) (hNX : n.resourceExhausted = false)
+    {rho' : Rho language.operands.Ty lang.literal} {stk' : List (SavedFrame lang)}
+    (hR : ProgRel mem ssa P rho' [] [] stk' n qR) :
+    ∃ (s : SavedFrame lang) (stk'' : List (SavedFrame lang)) (g : MemoryGraph lang),
+      stk' = s :: stk'' ∧ s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g := by
+  obtain ⟨-, -, values, a, g, entry, hReadM, hg, -, -, hPO⟩ :=
+    Memory.step_inst hBlk hOp (Memory.step_iff_stepWith.mpr ⟨ch, hM⟩) hNX
+  have hCtxA := (readOperands_evStep (mem := mem) hReadM).1
+  have hCN : n.callers = ⟨a.advance.toMemoryFrame, mDst⟩ :: q.callers := by
+    rw [WriteParams.callers (paramOutcome_false hPO)]
+    show _ :: a.callers = _
+    rw [readOperands_callers hReadM]
+  have h := hR.2
+  rw [hCN] at h
+  generalize qR.callers = cs' at h
+  cases h with
+  | @cons s stk'' _ _ _ _ hc _ =>
+    have hB := hc.blockEq
+    have hI := hc.pcEq
+    refine ⟨s, stk'', g, rfl, ?_, ?_, hg⟩
+    · rw [← hB]; exact hCtxA.2.1
+    · have : a.instruction + 1 = s.idx + 1 := hI
+      have h2 : a.instruction = q.instruction := hCtxA.2.2.1
+      omega
+
+/-- **Call landing on `Landed`.** A matched source call step lands exhausted, or related under a
+ghost stack that is the call site's record on some stack. -/
+theorem Landed.call_stack {P : ProgramRenaming mem ssa} {q n qT : MemoryRegisters language profile}
+    (hL : Landed P 0 n qT) {mBlk : MemoryBlock lang} (hBlk : blockOf mem q.frame q.block = some mBlk)
+    {orig : Origin} {callee : FnId} {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    {ch : StepChoice language} (hM : mem.StepWith ch q n) :
+    ExhaustedRel n qT ∨
+      ∃ (rho' : Rho language.operands.Ty lang.literal)
+        (s : SavedFrame lang) (stk'' : List (SavedFrame lang)) (g : MemoryGraph lang),
+        qT.resourceExhausted = false ∧ ProgRel mem ssa P rho' [] [] (s :: stk'') n qT ∧
+        s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g := by
+  cases hL with
+  | exhausted h => exact .inl h
+  | rel hN run hR =>
+    rw [← run.zero] at hR
+    have hNX : n.resourceExhausted = false := (R.to_checkpoint hR.1.1).exhaustedEq.symm.trans hN
+    obtain ⟨s, stk'', g, rfl, hB, hI, hg⟩ := ProgRel.call_stack hBlk hOp hM hNX hR
+    exact .inr ⟨_, s, stk'', g, hN, hR, hB, hI, hg⟩
+
+end Lift
+
+end Concrete.Memory.SSARenamingSpike
