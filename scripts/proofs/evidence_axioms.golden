@@ -1,5 +1,6 @@
 # Per-theorem transitive axioms of ConcreteSpecEvidence (scripts/proofs/axioms.sh). Regenerate with
-# bash scripts/proofs/axioms.sh --update; review every changed line.
+# bash scripts/proofs/axioms.sh --update; review every changed line. A third column counts
+# the simp auxiliaries folded into a theorem's row (their axioms are among its own).
 Array.empty.eq_1	
 Array.emptyWithCapacity.eq_1	
 Array.toList.eq_1	
@@ -306,8 +307,7 @@ ConcreteSpec.Core.Exec.CoreEvidence.two_defers_register_instance	propext
 ConcreteSpec.Core.Exec.CoreEvidence.two_defers_register_planted	propext
 ConcreteSpec.Core.Exec.CoreEvidence.two_defers_register_preservation_instance	propext
 ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_instance	propext
-ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_planted	propext
-ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_planted._simp_1_1	propext
+ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_planted	propext	+1 simp auxiliaries
 ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_populated_instance	propext
 ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_reversed	Quot.sound propext
 ConcreteSpec.Core.Exec.CoreEvidence.unwind_runs_plan_skipDrop	propext
@@ -443,8 +443,7 @@ ConcreteSpec.Core.Exec.DestructionEvidence.sequence_storage_planted	propext
 ConcreteSpec.Core.Exec.DestructionEvidence.validator_instance	propext
 ConcreteSpec.Core.Exec.DeterminismEvidence.continuation_refusal_instance	Quot.sound propext
 ConcreteSpec.Core.Exec.DeterminismEvidence.no_dispatch_no_rule	Quot.sound propext
-ConcreteSpec.Core.Exec.DeterminismEvidence.no_transition_agreement	Quot.sound propext
-ConcreteSpec.Core.Exec.DeterminismEvidence.no_transition_agreement._simp_1_1	Quot.sound propext
+ConcreteSpec.Core.Exec.DeterminismEvidence.no_transition_agreement	Quot.sound propext	+1 simp auxiliaries
 ConcreteSpec.Core.Exec.DeterminismEvidence.primitive_agreement_instance	Quot.sound propext
 ConcreteSpec.Core.Exec.DeterminismEvidence.primitive_determinism_instance	Classical.choice Quot.sound propext
 ConcreteSpec.Core.Exec.DeterminismEvidence.refusal_agreement_instance	Quot.sound propext
@@ -1507,10 +1506,7 @@ ConcreteSpec.Core.SourcePath.Project.Controls.ignoreFileDirectory_violates_safet
 ConcreteSpec.Core.SourcePath.Project.Controls.lowerFile._proof_1	Quot.sound propext
 ConcreteSpec.Core.SourcePath.Project.Controls.onlyFileBeforeDirectory_violates_order_independence	Quot.sound propext
 ConcreteSpec.Core.SourcePath.Project.Controls.prematureProjectCheck_violates_local_first	Quot.sound propext
-ConcreteSpec.Core.SourcePath.Project.Controls.rejectSharedDirectory_violates_progress	Classical.choice Quot.sound propext
-ConcreteSpec.Core.SourcePath.Project.Controls.rejectSharedDirectory_violates_progress._simp_1_1	propext
-ConcreteSpec.Core.SourcePath.Project.Controls.rejectSharedDirectory_violates_progress._simp_1_2	propext
-ConcreteSpec.Core.SourcePath.Project.Controls.rejectSharedDirectory_violates_progress._simp_1_3	propext
+ConcreteSpec.Core.SourcePath.Project.Controls.rejectSharedDirectory_violates_progress	Classical.choice Quot.sound propext	+3 simp auxiliaries
 ConcreteSpec.Core.SourcePath.Project.Controls.sameDirectory._proof_1	Quot.sound propext
 ConcreteSpec.Core.SourcePath.Project.Controls.skipProjectCheck_violates_checks_locally_parsed	Quot.sound propext
 ConcreteSpec.Core.SourcePath.Project.Controls.wrongSecondOccurrence_violates_refusal_evidence	Classical.choice Quot.sound propext
@@ -1793,9 +1789,7 @@ ConcreteSpec.Core.eval_total_planted_same_type_range_outOfRangeEval	Classical.ch
 ConcreteSpec.Core.eval_total_planted_wrap_refuseWrappingAdd	Classical.choice Quot.sound propext
 ConcreteSpec.Core.eval_wellTyped_progress_example_div_zero	Classical.choice Quot.sound propext
 ConcreteSpec.Core.eval_wellTyped_progress_planted_div_zero_divisionAsFuel	Classical.choice Quot.sound propext
-ConcreteSpec.Core.eval_wellTyped_progress_planted_same_type_range_outOfRangeEval	Classical.choice Quot.sound propext
-ConcreteSpec.Core.eval_wellTyped_progress_planted_same_type_range_outOfRangeEval._simp_1_1	Quot.sound propext
-ConcreteSpec.Core.eval_wellTyped_progress_planted_same_type_range_outOfRangeEval._simp_1_2	propext
+ConcreteSpec.Core.eval_wellTyped_progress_planted_same_type_range_outOfRangeEval	Classical.choice Quot.sound propext	+2 simp auxiliaries
 ConcreteSpec.Core.example_both_directions_admission_are_populated_and	Classical.choice Quot.sound propext
 ConcreteSpec.Core.example_equivalence_holds_in_both_directions_at	Quot.sound propext
 ConcreteSpec.Core.example_implementation_tie_break_selects_B_before	
@@ -1816,8 +1810,7 @@ ConcreteSpec.Core.semantic_failure_refuses_example_unused_overflow	Classical.cho
 ConcreteSpec.Core.semantic_failure_refuses_planted_unused_after_prefix_skipUnusedEvalConsts	Classical.choice Quot.sound propext
 ConcreteSpec.Core.semantic_failure_refuses_planted_unused_overflow_skipUnusedEvalConsts	Classical.choice Quot.sound propext
 ConcreteSpec.Core.sortConsts.eq_1	
-ConcreteSpec.Core.tabSpan_badCoordinates	Quot.sound propext
-ConcreteSpec.Core.tabSpan_badCoordinates._simp_1_1	propext
+ConcreteSpec.Core.tabSpan_badCoordinates	Quot.sound propext	+1 simp auxiliaries
 ConcreteSpec.Core.tabSpan_location	Quot.sound propext
 ConcreteSpec.Core.tabSpan_otherSource	Quot.sound propext
 ConcreteSpec.Core.typeConsts_refuses_nonCopy_example_mixed_declarations	propext
@@ -1971,21 +1964,15 @@ _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.CExpr.refs.match
 _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.CExpr.refs.match_1.eq_9	
 _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.ReferencesEarlier.match_1.eq_1	
 _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.ReferencesEarlier.match_1.eq_2	
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution._simp_1_1	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution._simp_1_2	propext
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution	propext	+2 simp auxiliaries
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.call_raw	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.callee_raw	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.drop_performed	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.empty_passes	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.empty_passes._simp_1_1	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.inner_passes	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.inner_passes._simp_1_1	propext
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.empty_passes	propext	+1 simp auxiliaries
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.inner_passes	propext	+1 simp auxiliaries
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.logSegment	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.mutant_base_execution	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.nested_passes	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.nested_passes._simp_1_1	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.nested_passes._simp_1_2	propext
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.nested_passes	propext	+2 simp auxiliaries
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.no_dispatch	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.performed	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.raw_scope	propext
@@ -2024,18 +2011,13 @@ _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.missing
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.missing_blocked	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.missing_next	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.missing_trace	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.passes_nested_scopes	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.passes_nested_scopes._simp_1_1	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.passes_nested_scopes._simp_1_2	propext
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.passes_nested_scopes	propext	+2 simp auxiliaries
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.populatedCleanup	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.populatedPasses	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.populatedPasses._simp_1_2	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.populatedPasses._simp_1_3	propext
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.populatedPasses	propext	+2 simp auxiliaries
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.realCalls	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.realCleanup	Quot.sound propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.teardownCleans	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.teardownPasses	propext
-_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.teardownPasses._simp_1_1	propext
+_private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CoreEvidence.teardownPasses	propext	+1 simp auxiliaries
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.Demo.DState.life.match_1.eq_1	
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.Demo.DState.life.match_1.eq_2	
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.Demo.DState.life.match_1.eq_3	

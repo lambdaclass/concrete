@@ -787,6 +787,20 @@ Hint: Use the `+revert` option to automatically clean up and revert free variabl
 #guard_msgs (error, drop info) in
 #check fun (d : Decidable True) => (by with_unfolding_all decide : @decide True d = true)
 
+/-! The same controls for the variant the field checks use on types, `letI` of the witness
+language's type equality before `with_unfolding_all decide`: it accepts a closed type equation and
+refuses a free type variable with the free-variable error. -/
+
+example : (witnessU8Ty : pLanguage.operands.Ty) = witnessU8Ty := by
+  letI := pLanguage.typeDecidableEq; with_unfolding_all decide
+/-- error: Expected type must not contain free variables
+  t = t
+
+Hint: Use the `+revert` option to automatically clean up and revert free variables -/
+#guard_msgs (error, drop info) in
+#check fun (t : pLanguage.operands.Ty) =>
+  (by letI := pLanguage.typeDecidableEq; with_unfolding_all decide : t = t)
+
 /-- `f`'s blocks, found by id as `Memory.blockAt` finds them: closed facts, evaluated once at no
 base. -/
 theorem cBlockF0 :

@@ -183,24 +183,21 @@ theorem car_b0 :
     refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 1 [] [0] []) false,
       cq 0 1 [(0, K)] [0] [0], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
   · exact c_begin 0 2 _ _ _ 3 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide)
   · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 3 [(0, K)] [3, 0] [0]) false,
       cq 0 3 [(3, K), (0, K)] [3, 0] [3, 0], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
   · exact c_begin 0 4 _ _ _ 5 ⟨_, by with_unfolding_all rfl, rfl⟩ (by with_unfolding_all rfl) (by decide)
   · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], T, [], Memory.operationStore (cq 0 5 [(3, K), (0, K)] [5, 3, 0] [3, 0]) false,
       cq 0 5 [(5, T), (3, K), (0, K)] [5, 3, 0] [5, 3, 0], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
 
 theorem car_jump1 : carMem.Step (language := carLanguage) c6 c7 := by
   refine LoopWitness.step_ctrl (language := carLanguage) (by with_unfolding_all rfl)
@@ -210,14 +207,12 @@ theorem car_jump1 : carMem.Step (language := carLanguage) c6 c7 := by
   simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
   refine .cons (started := cq 1 0 [(5, T), (0, K)] [2, 5, 3, 0] [5, 0])
     (stored := cq 1 0 [(2, T), (5, T), (0, K)] [2, 5, 3, 0] [2, 5, 0]) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · show (if (cq 1 0 [(5, T), (0, K)] [5, 3, 0] [5, 0]).live.contains ⟨2⟩ then _ else _)
     rw [show (cq 1 0 [(5, T), (0, K)] [5, 3, 0] [5, 0]).live.contains ⟨2⟩ = false by decide]
     exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
   refine .cons (started := cq 1 0 [(2, T), (5, T), (0, K)] L1 [2, 5, 0]) (stored := c7) ?_
-    (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil c7)
+    (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil c7)
   show (if (cq 1 0 [(2, T), (5, T), (0, K)] [2, 5, 3, 0] [2, 5, 0]).live.contains ⟨1⟩ then _ else _)
   rw [show (cq 1 0 [(2, T), (5, T), (0, K)] [2, 5, 3, 0] [2, 5, 0]).live.contains ⟨1⟩ = false by decide]
   exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
@@ -245,28 +240,24 @@ theorem car_store :
       Memory.operationStore (cq 2 1 [(1, K), (2, T), (5, T)] (7 :: L1) [1, 2, 5]) false,
       cq 2 1 [(7, Z), (1, K), (2, T), (5, T)] (7 :: L1) [7, 1, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
   · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨K, cq 2 2 [(7, Z), (2, T), (5, T)] (7 :: L1) [7, 2, 5], cq 2 2 [(0, K), (7, Z), (2, T), (5, T)] (7 :: L1) [0, 7, 2, 5],
       by with_unfolding_all rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
   · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], K, [], Memory.operationStore c11b false,
       cq 2 3 [(3, K), (0, K), (7, Z), (2, T), (5, T)] (7 :: L1) [3, 0, 7, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
   · refine LoopWitness.step_inst (language := carLanguage) (by with_unfolding_all rfl)
       (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], F, [], Memory.operationStore (cq 2 5 [(3, K), (0, K), (7, Z), (2, T), (5, T)] L2 [3, 0, 7, 2, 5]) false,
       cq 2 5 [(6, F), (3, K), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 3, 0, 7, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
 
 /-- The `Memory` back edge as a transfer. -/
 theorem car_transfer2 : carMem.Transfer (language := carLanguage)
@@ -276,8 +267,7 @@ theorem car_transfer2 : carMem.Transfer (language := carLanguage)
   simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
   refine .cons (started := cq 1 0 [(6, F), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 0, 7, 2, 5])
     (stored := cq 1 0 [(2, F), (6, F), (0, K), (7, Z), (5, T)] L2 [6, 0, 7, 2, 5]) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · show (if (cq 1 0 [(6, F), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 0, 7, 2, 5]).live.contains ⟨2⟩
       then _ else _)
     rw [show (cq 1 0 [(6, F), (0, K), (7, Z), (2, T), (5, T)] L2 [6, 0, 7, 2, 5]).live.contains ⟨2⟩
@@ -285,8 +275,7 @@ theorem car_transfer2 : carMem.Transfer (language := carLanguage)
     rfl
   refine .cons (started := cq 1 0 [(2, F), (6, F), (0, K), (7, Z), (5, T)] L2 [6, 0, 7, 2, 5])
     (stored := c12) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil c12)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil c12)
   show (if (cq 1 0 [(2, F), (6, F), (0, K), (7, Z), (5, T)] L2 [6, 0, 7, 2, 5]).live.contains ⟨1⟩
     then _ else _)
   rw [show (cq 1 0 [(2, F), (6, F), (0, K), (7, Z), (5, T)] L2 [6, 0, 7, 2, 5]).live.contains ⟨1⟩
@@ -314,8 +303,7 @@ theorem car_exit : carMem.Step (language := carLanguage) c12 c13 ∧
       Memory.operationStore (cq 3 1 [(2, F), (6, F), (7, Z), (5, T)] (4 :: L2) [6, 7, 2, 5]) false,
       cq 3 1 [(4, Z), (2, F), (6, F), (7, Z), (5, T)] (4 :: L2) [4, 6, 7, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)
 
 theorem car_returns : ∃ status,
     carMem.terminalObservation (language := carLanguage) c15 = some (.returned status ByteArray.empty) :=
@@ -485,24 +473,21 @@ theorem rv_b0 :
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
   · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], K, [], Memory.operationStore (cq 0 1 [(13, K)] [13] [13]) false,
       cq 0 1 [(14, K), (13, K)] [14, 13] [14, 13], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
   · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], T, [], Memory.operationStore (cq 0 2 [(14, K), (13, K)] [14, 13] [14, 13]) false,
       cq 0 2 [(15, T), (14, K), (13, K)] [15, 14, 13] [15, 14, 13], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩), rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
 
 /-- An argument-free jump. -/
 theorem rv_goto (s : MemoryRegisters carLanguage witnessProfile) (b : BlockId) {body : List (MemoryViewOp witnessLowering)}
@@ -527,17 +512,14 @@ theorem rvT_E : RV.Transfer (language := carLanguage)
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     refine .cons (started := cq 1 0 [(22, T), (15, T)] (10 :: EL) [22, 15])
       (stored := cq 1 0 [(10, T), (22, T), (15, T)] (10 :: EL) [10, 22, 15]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
     refine .cons (started := cq 1 0 [(10, T), (22, T), (15, T)] (11 :: 10 :: EL) [10, 22, 15])
       (stored := cq 1 0 [(11, K), (10, T), (22, T), (15, T)] (11 :: 10 :: EL) [11, 10, 22, 15]) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
     refine .cons (started := cq 1 0 [(11, K), (10, T), (22, T), (15, T)] BL [11, 10, 22, 15]) (stored := e3) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil e3)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil e3)
     exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
 
 /-- **The entry edge** `B0 → S0 → C0 → B1`: the split block captures `first`, `y` and the
@@ -558,17 +540,14 @@ theorem rv_entry_edge :
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     refine .cons (started := cq 7 0 [(15, T)] [22, 15, 14, 13] [15])
       (stored := cq 7 0 [(22, T), (15, T)] [22, 15, 14, 13] [22, 15]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
     refine .cons (started := cq 7 0 [(22, T), (15, T)] [23, 22, 15, 14, 13] [22, 15])
       (stored := cq 7 0 [(23, K), (22, T), (15, T)] [23, 22, 15, 14, 13] [23, 22, 15]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
     refine .cons (started := cq 7 0 [(23, K), (22, T), (15, T)] EL [23, 22, 15]) (stored := eC) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil eC)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil eC)
     exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
 
 /-- **`B1` and `B_store` in the lowering**, from the entry-edge state to the back-edge source:
@@ -604,8 +583,7 @@ theorem rv_store :
       Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))), rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
   · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], K, [], Memory.operationStore
         (cq 2 1 [(17, Z), (11, K), (10, T), (22, T), (15, T)] (17 :: BL) [17, 11, 10, 22, 15]) false,
@@ -613,8 +591,7 @@ theorem rv_store :
       by with_unfolding_all rfl, rfl, rfl, Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
   · refine stepT_inst (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], F, [], Memory.operationStore
         (cq 2 2 [(25, K), (17, Z), (11, K), (10, T), (22, T), (15, T)] (25 :: 17 :: BL)
@@ -624,8 +601,7 @@ theorem rv_store :
       rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
 
 /-- The back edge's three transfers: `B_store → S` (no arguments), the capture jump
 `S → C`, and the register jump `C → B1`. -/
@@ -642,20 +618,17 @@ theorem rvT_C : RV.Transfer (language := carLanguage)
   refine .cons (started := cq 5 0 [(16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc) [16, 17, 10, 22, 15])
     (stored := cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (19 :: RLc)
       [19, 16, 17, 10, 22, 15]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
   refine .cons (started := cq 5 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
       [19, 16, 17, 10, 22, 15])
     (stored := cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] (20 :: 19 :: RLc)
       [20, 19, 16, 17, 10, 22, 15]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
   refine .cons (started := cq 5 0 [(20, K), (19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
       [20, 19, 16, 17, 10, 22, 15]) (stored := qC) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil qC)
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil qC)
   exact Memory.paramStart_virtual (by decide) (by with_unfolding_all rfl)
 
 theorem rvT_T : RV.Transfer (language := carLanguage)
@@ -667,8 +640,7 @@ theorem rvT_T : RV.Transfer (language := carLanguage)
       [19, 16, 17, 10, 22, 15])
     (stored := cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL [19, 16, 17, 10, 22, 15])
     ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · show (if (cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
       [19, 16, 17, 10, 22, 15]).live.contains ⟨10⟩ then _ else _)
     rw [show (cq 1 0 [(19, F), (16, F), (17, Z), (10, T), (22, T), (15, T)] XL
@@ -678,8 +650,7 @@ theorem rvT_T : RV.Transfer (language := carLanguage)
       [19, 16, 17, 10, 22, 15])
     (stored := cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
       [11, 19, 16, 17, 10, 22, 15]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · show (if (cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
       [19, 16, 17, 10, 22, 15]).live.contains ⟨11⟩ then _ else _)
     rw [show (cq 1 0 [(10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
@@ -687,8 +658,7 @@ theorem rvT_T : RV.Transfer (language := carLanguage)
     rfl
   refine .cons (started := cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
       [11, 19, 16, 17, 10, 22, 15]) (stored := n1) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil n1)
+        (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil n1)
   show (if (cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
     [11, 19, 16, 17, 10, 22, 15]).live.contains ⟨12⟩ then _ else _)
   rw [show (cq 1 0 [(11, K), (10, F), (19, F), (16, F), (17, Z), (22, T), (15, T)] XL
@@ -740,8 +710,7 @@ theorem rv_returns :
       Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))), rfl, ?_, rfl⟩
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     exact .cons (Memory.paramStart_virtual (by with_unfolding_all decide) (by with_unfolding_all rfl))
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+      (LoopWitness.writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
 
 /-! ### `R` at both ends of both edges, with one entry `rho` at `B1` -/
 

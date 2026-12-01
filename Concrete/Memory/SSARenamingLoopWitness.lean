@@ -152,6 +152,22 @@ theorem step_ctrl {language : CoreLanguage} {lang : LoweringLanguage language.op
   simp only [Bool.false_eq_true, ↓reduceIte]
   exact ⟨blk, hB, by rw [hOp]; exact ⟨hLen, h⟩⟩
 
+/-- **A virtual write checked by evaluation**: `Memory.writes_virtual` with its five premises as one
+tuple equation, which a witness closes by one computation (`with_unfolding_all rfl`) instead of five. -/
+theorem writes_virtual_eval {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {memory : Memory lang profile} {s next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value : language.operands.Val} {c : Nat}
+    (h : (memory.validPlace s place,
+        !Memory.initializedAt s place.logical.root place.logical.path || language.operands.isCopy ty,
+        place.storage, memory.writeValue s place value c, memory.loadValue next place c) =
+      (true, true, .virtual, some next, some value)) :
+    memory.Writes s place value next c :=
+  have ⟨valid, h⟩ := Prod.mk.inj h
+  have ⟨copyOk, h⟩ := Prod.mk.inj h
+  have ⟨virt, h⟩ := Prod.mk.inj h
+  have ⟨write, load⟩ := Prod.mk.inj h
+  Memory.writes_virtual valid copyOk virt write load
+
 section
 variable (o : Origin)
 
@@ -210,16 +226,14 @@ theorem run_b0 :
     refine ⟨[], _, [], K, [], Memory.operationStore (mq 0 2 [] [3, 0] []) false,
       mq 0 2 [(3, K)] [3, 0] [3], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact writes_virtual_eval (by with_unfolding_all rfl)
   · exact s_begin o 0 3 [(3, K)] [3, 0] [3] 5 ⟨_, by with_unfolding_all rfl, rfl⟩
       (by with_unfolding_all rfl) (by decide)
   · refine step_inst (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], T, [], Memory.operationStore (mq 0 4 [(3, K)] [5, 3, 0] [3]) false,
       mq 0 4 [(5, T), (3, K)] [5, 3, 0] [5, 3], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact writes_virtual_eval (by with_unfolding_all rfl)
 end
 
 section
@@ -233,14 +247,12 @@ theorem run_jump1 : (loopMem o).Step (language := loopLanguage) s5 s6 := by
   simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
   refine .cons (started := mq 1 0 [(5, T)] [2, 5, 3, 0] [5])
     (stored := mq 1 0 [(2, T), (5, T)] [2, 5, 3, 0] [2, 5]) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+      (writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · show (if (mq 1 0 [(5, T)] [5, 3, 0] [5]).live.contains ⟨2⟩ then _ else _)
     rw [show (mq 1 0 [(5, T)] [5, 3, 0] [5]).live.contains ⟨2⟩ = false by decide]
     exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
   refine .cons (started := mq 1 0 [(2, T), (5, T)] L1 [2, 5]) (stored := s6) ?_
-    (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil s6)
+    (writes_virtual_eval (by with_unfolding_all rfl)) (.nil s6)
   show (if (mq 1 0 [(2, T), (5, T)] [2, 5, 3, 0] [2, 5]).live.contains ⟨1⟩ then _ else _)
   rw [show (mq 1 0 [(2, T), (5, T)] [2, 5, 3, 0] [2, 5]).live.contains ⟨1⟩ = false by decide]
   exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
@@ -257,8 +269,7 @@ theorem run_bind : (loopMem o).Step (language := loopLanguage) s7 s8 := by
   refine step_inst (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
   refine ⟨K, mq 2 0 [(2, T), (5, T)] L1 [2, 5], mq 2 0 [(0, K), (2, T), (5, T)] L1 [0, 2, 5],
     by with_unfolding_all rfl, ?_, rfl⟩
-  exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-    (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+  exact writes_virtual_eval (by with_unfolding_all rfl)
 
 theorem run_store : (loopMem o).Step (language := loopLanguage) s8 s9 ∧
     (loopMem o).Step (language := loopLanguage) s9 s10 ∧
@@ -268,14 +279,12 @@ theorem run_store : (loopMem o).Step (language := loopLanguage) s8 s9 ∧
     refine ⟨[], _, [], K, [], Memory.operationStore s8 false,
       mq 2 1 [(3, K), (0, K), (2, T), (5, T)] L1 [3, 0, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact writes_virtual_eval (by with_unfolding_all rfl)
   · refine step_inst (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl rfl ?_
     refine ⟨[], _, [], F, [], Memory.operationStore s10 false,
       mq 2 3 [(6, F), (3, K), (0, K), (2, T), (5, T)] L2 [6, 3, 0, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact writes_virtual_eval (by with_unfolding_all rfl)
 
 theorem run_jump2 : (loopMem o).Step (language := loopLanguage) s11 s12 := by
   refine step_ctrl (language := loopLanguage) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
@@ -285,14 +294,12 @@ theorem run_jump2 : (loopMem o).Step (language := loopLanguage) s11 s12 := by
   simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
   refine .cons (started := mq 1 0 [(6, F), (0, K), (2, T), (5, T)] L2 [6, 0, 2, 5])
     (stored := mq 1 0 [(2, F), (6, F), (0, K), (5, T)] L2 [6, 0, 2, 5]) ?_
-      (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-        (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+      (writes_virtual_eval (by with_unfolding_all rfl)) ?_
   · show (if (mq 1 0 [(6, F), (0, K), (2, T), (5, T)] L2 [6, 0, 2, 5]).live.contains ⟨2⟩ then _ else _)
     rw [show (mq 1 0 [(6, F), (0, K), (2, T), (5, T)] L2 [6, 0, 2, 5]).live.contains ⟨2⟩ = true by decide]
     rfl
   refine .cons (started := mq 1 0 [(2, F), (6, F), (0, K), (5, T)] L2 [6, 0, 2, 5]) (stored := s12) ?_
-    (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil s12)
+    (writes_virtual_eval (by with_unfolding_all rfl)) (.nil s12)
   show (if (mq 1 0 [(2, F), (6, F), (0, K), (5, T)] L2 [6, 0, 2, 5]).live.contains ⟨1⟩ then _ else _)
   rw [show (mq 1 0 [(2, F), (6, F), (0, K), (5, T)] L2 [6, 0, 2, 5]).live.contains ⟨1⟩ = true by decide]
   rfl
@@ -312,8 +319,7 @@ theorem run_exit : (loopMem o).Step (language := loopLanguage) s12 s13 ∧
       Memory.operationStore (mq 3 1 [(2, F), (6, F), (5, T)] (4 :: L2) [6, 2, 5]) false,
       mq 3 1 [(4, Z), (2, F), (6, F), (5, T)] (4 :: L2) [4, 6, 2, 5], by with_unfolding_all rfl, rfl, rfl,
       Or.inr (Or.inr (Or.inr ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)), rfl, ?_, rfl⟩
-    exact Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact writes_virtual_eval (by with_unfolding_all rfl)
 
 theorem run_returns : ∃ status,
     (loopMem o).terminalObservation (language := loopLanguage) s15 = some (.returned status ByteArray.empty) :=
@@ -767,16 +773,14 @@ theorem loop_ext_edge :
     simp only [Memory.ParamOutcome, Bool.false_eq_true, ↓reduceIte]
     refine .cons (started := mq 5 0 [(14, F), (10, T), (13, T)] (16 :: RL) [14, 10, 13])
       (stored := mq 5 0 [(16, F), (14, F), (10, T), (13, T)] (16 :: RL) [16, 14, 10, 13]) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · show (if (mq 5 0 [(14, F), (10, T), (13, T)] RL [14, 10, 13]).live.contains ⟨16⟩ then _ else _)
       rw [show (mq 5 0 [(14, F), (10, T), (13, T)] RL [14, 10, 13]).live.contains ⟨16⟩ = false by decide]
       exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
     refine .cons (started := mq 5 0 [(16, F), (14, F), (10, T), (13, T)] (17 :: 16 :: RL) [16, 14, 10, 13])
       (stored := mq 5 0 [(17, K), (16, F), (14, F), (10, T), (13, T)] (17 :: 16 :: RL) [17, 16, 14, 10, 13])
       ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · show (if (mq 5 0 [(16, F), (14, F), (10, T), (13, T)] (16 :: RL) [16, 14, 10, 13]).live.contains ⟨17⟩
         then _ else _)
       rw [show (mq 5 0 [(16, F), (14, F), (10, T), (13, T)] (16 :: RL) [16, 14, 10, 13]).live.contains ⟨17⟩
@@ -784,8 +788,7 @@ theorem loop_ext_edge :
       exact ⟨by decide, Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩
     refine .cons (started := mq 5 0 [(17, K), (16, F), (14, F), (10, T), (13, T)] XL [17, 16, 14, 10, 13])
       (stored := qCx) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil qCx)
+        (writes_virtual_eval (by with_unfolding_all rfl)) (.nil qCx)
     show (if (mq 5 0 [(17, K), (16, F), (14, F), (10, T), (13, T)] (17 :: 16 :: RL)
       [17, 16, 14, 10, 13]).live.contains ⟨18⟩ then _ else _)
     rw [show (mq 5 0 [(17, K), (16, F), (14, F), (10, T), (13, T)] (17 :: 16 :: RL)
@@ -801,8 +804,7 @@ theorem loop_ext_edge :
     refine .cons (started := mq 1 0 [(18, K), (16, F), (14, F), (10, T), (13, T)] XL [18, 16, 14, 10, 13])
       (stored := mq 1 0 [(10, F), (18, K), (16, F), (14, F), (13, T)] XL [18, 16, 14, 10, 13])
       ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) ?_
+        (writes_virtual_eval (by with_unfolding_all rfl)) ?_
     · show (if (mq 1 0 [(18, K), (16, F), (14, F), (10, T), (13, T)] XL [18, 16, 14, 10, 13]).live.contains
         ⟨10⟩ then _ else _)
       rw [show (mq 1 0 [(18, K), (16, F), (14, F), (10, T), (13, T)] XL [18, 16, 14, 10, 13]).live.contains
@@ -810,8 +812,7 @@ theorem loop_ext_edge :
       rfl
     refine .cons (started := mq 1 0 [(10, F), (18, K), (16, F), (14, F), (13, T)] XL [18, 16, 14, 10, 13])
       (stored := n1) ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil n1)
+        (writes_virtual_eval (by with_unfolding_all rfl)) (.nil n1)
     show (if (mq 1 0 [(10, F), (18, K), (16, F), (14, F), (13, T)] XL [18, 16, 14, 10, 13]).live.contains
       ⟨11⟩ then _ else _)
     rw [show (mq 1 0 [(10, F), (18, K), (16, F), (14, F), (13, T)] XL [18, 16, 14, 10, 13]).live.contains
@@ -907,8 +908,7 @@ theorem loop_ext_returns :
     simp only [Bool.false_or, ↓reduceIte, Memory.ParamOutcome, Bool.false_eq_true]
     refine .cons (started := mq 3 0 [(10, F), (16, F), (14, F), (13, T)] (15 :: XL) [16, 14, 10, 13])
       ?_
-        (Memory.writes_virtual (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-          (by with_unfolding_all rfl) (by with_unfolding_all rfl)) (.nil _)
+        (writes_virtual_eval (by with_unfolding_all rfl)) (.nil _)
     show (if (mq 3 0 [(10, F), (16, F), (14, F), (13, T)] XL [16, 14, 10, 13]).live.contains ⟨15⟩
       then _ else _)
     rw [show (mq 3 0 [(10, F), (16, F), (14, F), (13, T)] XL [16, 14, 10, 13]).live.contains ⟨15⟩
