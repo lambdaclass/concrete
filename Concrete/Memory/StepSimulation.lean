@@ -5088,11 +5088,11 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
         simp only [bind, Option.bind, pure, hsr]
         rfl
       have hload1 : bytes'.load profile.memoryTarget rg.ptr bs.length 1 c = some bs :=
-        Concrete.Interfaces.Memory.store_load_align hstore1 (by rw [hbsLen, hext]; exact hz) (Nat.mod_one _)
+        Mem.store_load_aligned hstore1 (Nat.mod_one _)
           fun b x _ hx => Nat.le_of_eq (hb.bytesWF.sized b x hx).symm
       have hloadAlign : bytes'.load profile.memoryTarget rg.ptr rg.extent rg.align c = some bs := by
         rw [← hbsLen]
-        exact Concrete.Interfaces.Memory.store_load_align hstore1 (by rw [hbsLen, hext]; exact hz)
+        exact Mem.store_load_aligned hstore1
           (by rw [hral]; exact Nat.mod_eq_zero_of_dvd hald) fun b x _ hx => Nat.le_of_eq (hb.bytesWF.sized b x hx).symm
       have hstoresQ : memory.StoresValue q' physPl v c := by
         refine ⟨?_, fun _ => .inr ⟨rg, [(0, bs)], ?_, hbyteRuns, ?_, ?_⟩⟩

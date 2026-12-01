@@ -2448,6 +2448,7 @@ ConcreteSpec.Core.Mem.Ptr.mk.inj
 ConcreteSpec.Core.Mem.Ptr.mk.injEq	propext
 ConcreteSpec.Core.Mem.Ptr.mk.sizeOf_spec	
 ConcreteSpec.Core.Mem.access_after_free	propext
+ConcreteSpec.Core.Mem.access_aligned_inv	propext
 ConcreteSpec.Core.Mem.access_no_provenance	propext
 ConcreteSpec.Core.Mem.access_some_inv	propext
 ConcreteSpec.Core.Mem.access_success	propext
@@ -2585,8 +2586,8 @@ ConcreteSpec.Core.Mem.splice_read	Classical.choice Quot.sound propext
 ConcreteSpec.Core.Mem.store_geometry	propext
 ConcreteSpec.Core.Mem.store_geometry_inv	propext
 ConcreteSpec.Core.Mem.store_load	Classical.choice Quot.sound propext
-ConcreteSpec.Core.Mem.store_load._proof_1_4	Quot.sound propext
-ConcreteSpec.Core.Mem.store_load._proof_1_6	Quot.sound propext
+ConcreteSpec.Core.Mem.store_load_aligned	Classical.choice Quot.sound propext
+ConcreteSpec.Core.Mem.store_load_aligned._proof_1_5	Quot.sound propext
 ConcreteSpec.Core.Mem.store_load_other	Quot.sound propext
 ConcreteSpec.Core.Mem.store_other_block	Quot.sound propext
 ConcreteSpec.Core.Mem.store_same_block_frame	Quot.sound propext

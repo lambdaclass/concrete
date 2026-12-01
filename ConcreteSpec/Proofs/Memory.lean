@@ -641,37 +641,74 @@ theorem splice_frame (xs bs : List MByte) (off i : Nat)
     congr 1
     omega
 
-/-- Law (subject `ConcreteSpec.Core.Mem.Memory.load`). Reading back a stored byte slice at the same pointer and alignment recovers the stored bytes. -/
-theorem store_load (tgt : Target) (m m' : Memory) (hw : m.WellFormed tgt)
-    (p : Ptr) (bs : List MByte) (a : Nat) (h : m.store tgt p bs a = some m') :
-    m'.load tgt p bs.length a = some bs := by
+/-- Helper (inversion). Any successful access, empty or not, has its address aligned. -/
+theorem access_aligned_inv (tgt : Target) (m : Memory) (p : Ptr) (n a : Nat) {ceiling : Nat}
+    {r : Option (BlockId × Nat)} (h : m.access tgt p n a ceiling = some r) : p.addr % a = 0 := by
+  unfold Memory.access at h
+  split at h
+  · split at h
+    · next hv => exact hv.1
+    · cases h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        · next hv => exact hv.2.2.2.2
+        · cases h
+
+/-- Law (subject `ConcreteSpec.Core.Mem.Memory.load`). The one owner of store-then-load: at any
+address ceiling, a stored byte slice (empty or not) reads back at every alignment its address meets
+(the store's own, or another such as the root's). Only the addressed block's bytes must cover its
+size; `Memory.WellFormed.sized` gives that for a whole well-formed memory, and a fresh block has it by
+construction. -/
+theorem store_load_aligned {tgt : Target} {ceiling : Nat} {m m' : Memory} {p : Ptr}
+    {bs : List MByte} {al a : Nat} (h : m.store tgt p bs al ceiling = some m')
+    (aligned : p.addr % a = 0)
+    (sized : ∀ b x, p.prov = some b → m.block b = some x → x.size ≤ x.bytes.length) :
+    m'.load tgt p bs.length a ceiling = some bs := by
   unfold Memory.store at h
-  cases ha : m.access tgt p bs.length a with
+  cases ha : m.access tgt p bs.length al ceiling with
   | none => simp [ha] at h
   | some v =>
     rw [ha] at h
     cases v with
     | none =>
       cases h
-      have hz : bs.length = 0 := by
-        unfold Memory.access at ha
+      unfold Memory.access at ha
+      split at ha
+      next hz =>
         split at ha
-        next hn => exact hn
-        next => split at ha <;> (try split at ha) <;> (try split at ha) <;> cases ha
-      have he : bs = [] := List.eq_nil_of_length_eq_zero hz
-      subst bs
-      simp only [Memory.load, ha]
-    | some v =>
-      obtain ⟨b, off⟩ := v
+        next hv =>
+          have he : bs = [] := List.eq_nil_of_length_eq_zero hz
+          subst bs
+          simp only [Memory.load, Memory.access, List.length_nil, ↓reduceIte, aligned, hv.2.1, hv.2.2,
+            ne_eq, not_false_eq_true, and_self]
+        next => cases ha
+      next => split at ha <;> (try split at ha) <;> (try split at ha) <;> cases ha
+    | some pair =>
+      obtain ⟨b, off⟩ := pair
       cases h
-      obtain ⟨x, hp, hx, hn, hv, hs, hlo, hhi, hal, hoff⟩ := access_some_inv tgt m p bs.length a b off ha
-      have hsize := hw.sized b x hx
-      have hbound : off + bs.length ≤ x.bytes.length := by omega
-      have ha' : (m.modify b (fun x => { x with bytes := x.bytes.take off ++ bs ++ x.bytes.drop (off + bs.length) })).access tgt p bs.length a = some (some (b, off)) := by
-        simp [Memory.access, hn, hp, hx, hv, hs, hlo, hhi, hal, hoff]
+      obtain ⟨x, hp, hx, hn, hv, hs, hlo, hhi, _, hoff⟩ := access_some_inv tgt m p bs.length al b off ha
+      have hsize := sized b x hp hx
+      have ha' : (m.modify b (fun y => { y with bytes := y.bytes.take off ++ bs ++ y.bytes.drop (off + bs.length) })).access tgt p bs.length a ceiling =
+          some (some (b, off)) := by
+        simp [Memory.access, hn, hp, hx, hv, hs, hlo, hhi, aligned, hoff]
       simp only [Memory.load, ha', block_modify, ↓reduceIte, hx, Option.map_some]
-      congr 1
-      exact splice_read _ _ _ (by omega)
+      exact congrArg some (splice_read _ bs off (by omega))
+
+/-- Law (subject `ConcreteSpec.Core.Mem.Memory.load`). Reading back a stored byte slice at the same pointer and alignment recovers the stored bytes. The well-formed, same-alignment corollary of `store_load_aligned`. -/
+theorem store_load (tgt : Target) (m m' : Memory) {ceiling : Nat} (hw : m.WellFormed tgt ceiling)
+    (p : Ptr) (bs : List MByte) (a : Nat) (h : m.store tgt p bs a ceiling = some m') :
+    m'.load tgt p bs.length a ceiling = some bs := by
+  have hacc : ∃ r, m.access tgt p bs.length a ceiling = some r := by
+    unfold Memory.store at h
+    cases ha : m.access tgt p bs.length a ceiling with
+    | none => simp [ha] at h
+    | some r => exact ⟨r, rfl⟩
+  obtain ⟨_, hacc⟩ := hacc
+  exact store_load_aligned h (access_aligned_inv tgt m p bs.length a hacc)
+    fun b x _ hx => Nat.le_of_eq (hw.sized b x hx).symm
 
 /-- Law (subject `ConcreteSpec.Core.Mem.Memory.store`). A store frames every block except its access block. -/
 theorem store_other_block (tgt : Target) (m : Memory) (p : Ptr) (bs : List MByte)

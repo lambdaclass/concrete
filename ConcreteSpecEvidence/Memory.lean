@@ -466,6 +466,21 @@ theorem store_load_planted_oneByte_badLoadNone : memory.WellFormed target ∧
       some [MByte.init 7 none]) :=
   ⟨memory_wf, rfl, by decide⟩
 
+-- 22a. store_load_aligned
+/-- Instance (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `rootAlign`). A byte stored at alignment 1 reads back at alignment 8, which its address also meets. -/
+theorem store_load_aligned_example_rootAlign :
+    storedMemory.load target ptr ([MByte.init 7 none]).length 8 = some [MByte.init 7 none] :=
+  store_load_aligned (m := memory) (al := 1) rfl (by decide)
+    fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm
+
+/-- Planted (law `ConcreteSpec.Core.Mem.store_load_aligned`, case `rootAlign`, subject `ConcreteSpec.Core.Mem.Memory.load`, mutant `ConcreteSpec.Core.Mem.Audit.badLoadNone`). -/
+theorem store_load_aligned_planted_rootAlign_badLoadNone :
+    memory.store target ptr [.init 7 none] 1 = some storedMemory ∧ ptr.addr % 8 = 0 ∧
+    (∀ b x, ptr.prov = some b → memory.block b = some x → x.size ≤ x.bytes.length) ∧
+    ¬ (badLoadNone target storedMemory ptr ([MByte.init 7 none]).length 8 =
+      some [MByte.init 7 none]) :=
+  ⟨rfl, by decide, fun b x _ hx => Nat.le_of_eq (memory_wf.sized b x hx).symm, by decide⟩
+
 -- 23. store_other_block
 /-- Instance (law `ConcreteSpec.Core.Mem.store_other_block`, case `otherBlock`). -/
 theorem store_other_block_example_otherBlock : (frameMemory.store target ptr [.init 7 none] 1).bind (fun m' => m'.block ⟨1⟩) =

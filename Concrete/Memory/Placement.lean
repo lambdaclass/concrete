@@ -654,36 +654,6 @@ theorem alloc_access {heap next : Mem.Memory} {root : Layout} {space base id c o
   obtain ⟨rfl, rfl, fits⟩ := alloc_inv (l := root) allocatedRoot
   exact (backed_new fits positive).access bounds aligned
 
-/-- **A store reads back at every alignment its address meets** (the store's own and, say, the
-root's): the one owner of store-then-load at alignment. Only the addressed block's bytes must cover
-its size (`Mem.Memory.WellFormed.sized` gives it for a whole well-formed heap; a fresh block has it
-by construction). -/
-theorem store_load_align {tgt : Target} {c : Nat} {m m' : Mem.Memory} {p : Mem.Ptr}
-    {bs : List Mem.MByte} {al a : Nat} (stored : m.store tgt p bs al c = some m')
-    (nonempty : bs.length ≠ 0) (aligned : p.addr % a = 0)
-    (sized : ∀ b x, p.prov = some b → m.block b = some x → x.size ≤ x.bytes.length) :
-    m'.load tgt p bs.length a c = some bs := by
-  unfold Mem.Memory.store at stored
-  cases ha : m.access tgt p bs.length al c with
-  | none => simp [ha] at stored
-  | some v =>
-    rw [ha] at stored
-    cases v with
-    | none =>
-      unfold Mem.Memory.access at ha
-      simp only [ite_eq_right nonempty] at ha
-      split at ha <;> (try split at ha) <;> (try split at ha) <;> cases ha
-    | some pair =>
-      obtain ⟨b, off⟩ := pair
-      cases stored
-      obtain ⟨x, hp, hx, hn, hv, hs, hlo, hhi, _, hoff⟩ := Mem.access_some_inv tgt m p bs.length al b off ha
-      have hsize := sized b x hp hx
-      have ha' : (m.modify b (fun y => { y with bytes := y.bytes.take off ++ bs ++ y.bytes.drop (off + bs.length) })).access tgt p bs.length a c =
-          some (some (b, off)) := by
-        simp [Mem.Memory.access, hn, hp, hx, hv, hs, hlo, hhi, aligned, hoff]
-      simp only [Mem.Memory.load, ha', Mem.block_modify, ↓reduceIte, hx, Option.map_some]
-      exact congrArg some (Mem.splice_read _ bs off (by omega))
-
 /-- **A store inside a fresh block** at any fitting base succeeds, the bytes read back at every
 alignment the address meets (the store's own and, say, the root's), and the block stays live with
 its geometry. -/
@@ -715,7 +685,7 @@ theorem alloc_store_load {heap next : Mem.Memory} {root : Layout} {space base id
     simp [allocated, Mem.Memory.block, AList.lookup] at hx
     subst hx; simp [Mem.candidate]
   exact ⟨hstore, fun align' aligned' =>
-    store_load_align hstore nonempty (Nat.mod_eq_zero_of_dvd aligned') sized, _, hblk _, rfl, rfl, rfl, rfl⟩
+    Mem.store_load_aligned hstore (Nat.mod_eq_zero_of_dvd aligned') sized, _, hblk _, rfl, rfl, rfl, rfl⟩
 
 /-- **Releasing a live block** succeeds, marking it dead and unexposed. -/
 theorem free_of_live {m : Mem.Memory} {id : BlockId} {x : Mem.Block} (found : m.block id = some x)
