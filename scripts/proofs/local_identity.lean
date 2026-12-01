@@ -2,7 +2,14 @@ import Lean
 
 open Lean Meta
 
+/-- The longest proper prefix of `n` that is a declaration: the definition a reserved name such as
+`f.eq_1` belongs to. -/
+partial def reservedBase (env : Environment) : Name → Option Name
+  | .str p _ | .num p _ => if env.contains p then some p else reservedBase env p
+  | .anonymous => none
+
 -- Normalize aliases and dependent field families in their instantiated contexts.
+
 def normalType (e : Expr) : MetaM Expr := do
   withTransparency .all <| whnf (← instantiateMVars e)
 
@@ -370,6 +377,12 @@ def main (args : List String) : IO Unit := do
         (presentationRecord ci.type ||
          n == `ConcreteSpec.Examples.namesBound.match_1 ||
          n == `ConcreteSpec.Examples.namesBound) then continue
+    -- A realized equation lemma (ISS-0085: its definer realizes it, so it lives in a Spec
+    -- module) states its definition's own unfolding. It is refused exactly when that definition
+    -- is, which this scan inspects itself.
+    if isReservedName env n then
+      if let some b := reservedBase env n then
+        if !tainted.contains b then continue
     if tainted.contains n then
       if !batch then IO.eprintln s!"semantic diagnostics dependency: {n}"
       refusals := refusals.insert m ((refusals[m]?.getD #[]).push (toJson n.toString))

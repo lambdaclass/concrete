@@ -94,9 +94,27 @@ def dependencies(source, temp, built_module=None, *, dropped=None):
     return deps
 
 
+# Equation owners (ISS-0085, scripts/checks/compiler/import_fidelity.sh): `<Root>.SealedEquations.<rest>`
+# realizes the equation lemmas of the sealed `<Root>.<rest>`, ConcreteSpec.CoreEquations those of Lean
+# core definitions. A module imports the owner of every definition whose equations elaboration
+# realizes, whether or not its proof terms cite them, and the owner imports the definer. So an
+# owner import stands for its definer here, and CoreEquations for no project module.
+CORE_EQUATIONS = 'ConcreteSpec.CoreEquations'
+
+
+def stands_for(module):
+    """The module an import counts as in the exactness comparison (None: no project module)."""
+    if module == CORE_EQUATIONS:
+        return None
+    parts = module.split('.')
+    if len(parts) > 2 and parts[1] == 'SealedEquations':
+        return '.'.join([parts[0], *parts[2:]])
+    return module
+
+
 def matches(source, deps):
     actual, _, _ = module_imports(source, MODULES)
-    return sorted(actual) == deps
+    return sorted({m for m in map(stands_for, actual) if m is not None}) == deps
 
 
 def rewrite(source, deps):
@@ -108,6 +126,9 @@ def rewrite(source, deps):
     remaining = set(deps)
     edits = []
     for module, (start, end) in zip(actual, spans):
+        if stands_for(module) is None or (stands_for(module) != module and stands_for(module) in deps):
+            remaining.discard(stands_for(module))  # an equation owner: kept, and it covers its definer
+            continue
         if module in remaining:
             remaining.remove(module)
             continue
@@ -206,6 +227,14 @@ def controls(temp):
         raise SystemExit('unneeded realization-module import accepted')
     if not matches(rewrite(minimal, eq_deps), dependencies(rewrite(minimal, eq_deps), temp)):
         raise SystemExit('canonical equation imports rejected')
+    # An equation owner stands for its definer: importing it (instead of or beside the definer)
+    # is exact, importing it without using the definer is an extra import.
+    owner_import = 'import ConcreteSpec.SealedEquations.Spec.GrammarVocab\n' + good.replace(
+        'import ConcreteSpec.Spec.Basics -- keep me\n', 'import ConcreteSpec.Spec.Basics -- keep me\nimport ConcreteSpec.Spec.GrammarVocab\n')
+    if not matches(owner_import, sorted(set(dependencies(good, temp)) | {'ConcreteSpec.Spec.GrammarVocab'})):
+        raise SystemExit('equation-owner import control rejected')
+    if matches('import ConcreteSpec.SealedEquations.Spec.GrammarVocab\n' + good, dependencies(good, temp)):
+        raise SystemExit('an equation owner of an unused definer accepted')
     deps = dependencies(good, temp)
     if not matches(good, deps):
         raise SystemExit('positive direct-import control rejected')
