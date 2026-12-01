@@ -1480,62 +1480,6 @@ private theorem mem_store_wellFormed_at {tgt : Target} {c : Nat} {m m' : Mem.Mem
         omega
       · intro y hy; exact hy
 
-private theorem list_splice_read {α : Type} (xs ys : List α) (off : Nat)
-    (h : off + ys.length ≤ xs.length) :
-    ((xs.take off ++ ys ++ xs.drop (off + ys.length)).drop off).take ys.length = ys := by
-  induction xs generalizing off with
-  | nil =>
-    cases off with
-    | zero =>
-      have h0 : ys.length ≤ 0 := by rw [Nat.zero_add] at h; exact h
-      have hy0 : ys = [] := List.eq_nil_of_length_eq_zero (Nat.le_zero.mp h0)
-      subst hy0; rfl
-    | succ _ => exact absurd h (by simp only [List.length_nil]; omega)
-  | cons x rest ih =>
-    cases off with
-    | zero =>
-      simp only [List.take_zero, List.nil_append, List.drop_zero]
-      have htakeApp : ∀ (a b : List α), (a ++ b).take a.length = a := by
-        intro a b; induction a with | nil => rfl | cons c cs ihc => exact congrArg (c :: ·) ihc
-      exact htakeApp ys _
-    | succ k =>
-      simp only [List.take_succ_cons, List.cons_append, List.drop_succ_cons]
-      rw [Nat.add_right_comm k 1 ys.length, List.drop_succ_cons]
-      have hk : k + ys.length ≤ rest.length := by
-        simp only [List.length_cons] at h; omega
-      exact ih k hk
-
-private theorem mem_store_load_at {tgt : Target} {c : Nat} {m m' : Mem.Memory}
-    (hw : m.WellFormed tgt c) {p : Mem.Ptr} {bs : List Mem.MByte} {a : Nat}
-    (h : m.store tgt p bs a c = some m') : m'.load tgt p bs.length a c = some bs := by
-  unfold Mem.Memory.store at h
-  cases ha : m.access tgt p bs.length a c with
-  | none => simp [ha] at h
-  | some v =>
-    rw [ha] at h
-    cases v with
-    | none =>
-      cases h
-      have hz : bs.length = 0 := by
-        unfold Mem.Memory.access at ha
-        split at ha
-        · assumption
-        · split at ha <;> (try split at ha) <;> (try split at ha) <;> cases ha
-      have he := List.eq_nil_of_length_eq_zero hz
-      subst bs
-      simp only [Mem.Memory.load, ha]
-    | some pair =>
-      obtain ⟨b, off⟩ := pair
-      cases h
-      obtain ⟨x, hp, hx, hn, hv, hs, hlo, hhi, hal, hoff⟩ := Mem.access_some_inv tgt m p bs.length a b off ha
-      have hsize := hw.sized b x hx
-      have ha' : (m.modify b (fun y => { y with bytes := y.bytes.take off ++ bs ++ y.bytes.drop (off + bs.length) })).access tgt p bs.length a c =
-          some (some (b, off)) := by
-        simp [Mem.Memory.access, hn, hp, hx, hv, hs, hlo, hhi, hal, hoff]
-      simp only [Mem.Memory.load, ha', Mem.block_modify, ↓reduceIte, hx, Option.map_some]
-      congr 1
-      exact list_splice_read _ _ _ (by omega)
-
 private theorem mem_store_meta_at {tgt : Target} {c : Nat} {m m' : Mem.Memory}
     {p : Mem.Ptr} {bs : List Mem.MByte} {a : Nat}
     (h : m.store tgt p bs a c = some m') :
@@ -5144,7 +5088,8 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
         simp only [bind, Option.bind, pure, hsr]
         rfl
       have hload1 : bytes'.load profile.memoryTarget rg.ptr bs.length 1 c = some bs :=
-        mem_store_load_at hb.bytesWF hstore1
+        Concrete.Interfaces.Memory.store_load_align hstore1 (by rw [hbsLen, hext]; exact hz) (Nat.mod_one _)
+          fun b x _ hx => Nat.le_of_eq (hb.bytesWF.sized b x hx).symm
       have hloadAlign : bytes'.load profile.memoryTarget rg.ptr rg.extent rg.align c = some bs := by
         rw [← hbsLen]
         exact Concrete.Interfaces.Memory.store_load_align hstore1 (by rw [hbsLen, hext]; exact hz)
