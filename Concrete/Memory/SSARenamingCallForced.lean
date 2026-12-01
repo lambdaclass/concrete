@@ -20,6 +20,38 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
+/-- **Forward progress at a call from source safety** (rd45 progress ruling): at the end `q'L` of
+the target's forced run from `q'` (the call's synthetic loads), the register view steps. A normal
+source call is matched by the register view's run through the lowered call (`call_progress`),
+which is a located op, so not forced: the run has passed `q'L`
+(`ForcedRun.step_of_unforced`). An exhausting source call is matched by an exhausting run
+(`call_exhaustion_progress`), which has left the unexhausted `q'L` (`ForcedRun.step_of_exhausted`). -/
+theorem call_target_progress_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    (hPP : mem.PromotionPlacesWF language)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hRead : ∃ values a, mem.readOperands mArgs q = some (values, a))
+    {k : Nat} {q'L : MemoryRegisters language profile} (hF : ssa.regView.ForcedRun ssa.Forced k q' q'L)
+    (hLX : q'L.resourceExhausted = false) {n : MemoryRegisters language profile} (hS : mem.Step q n) :
+    ∃ qT, ssa.regView.Step q'L qT := by
+  obtain ⟨values, a, hReadM⟩ := hRead
+  have hReady := hPR.call_ready hBlk hOp hReadM
+  cases hN : n.resourceExhausted
+  · obtain ⟨-, -, q'C, n', -, -, -, hSt, hStep, ⟨body, o, i, hB, hO⟩, -⟩ :=
+      call_progress P hForm hPR hBlk hOp hPP hReady hWF hWF' hS hN
+    refine hF.step_of_unforced hSt (fun hP => ?_) hStep
+    unfold SpikeSSA.Forced at hP
+    rw [SpikeRegView.forcedAt_located hB hO] at hP
+    cases hP
+  · obtain ⟨n', hSt, -, hX, -⟩ := call_exhaustion_progress P hForm hPR hBlk hOp hPP hReady hWF hWF' hS hN
+    exact hF.step_of_exhausted hSt hX hLX
+
 /-- **The call backward step from source safety (rd30), as a `LiftStep`.** At a call site related
 by `ProgRel`, the register view's run from `q'` over the call's synthetic loads to the lowered call
 `q'L` is a forced run of `plan.pre` steps (one load per materialized operand), and every target
@@ -68,7 +100,8 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   rcases hActs.2 with hSafe | hObs
   rotate_left
   · exact LiftStep.observe hF (hHost q'L hExec) hObs
-  refine .matched hF (hHost q'L hExec) fun ch qT hT => ?_
+  refine .matched hF (hHost q'L hExec) (prog := fun _ hS => call_target_progress_safe P hForm hPR hBlk hOp hPP
+    hWF hWF' hRead hF (hExec.exhausted.trans (hRel.exhaustedEq.trans hQX)) hS) fun ch qT hT => ?_
   obtain ⟨n, hM, hCase⟩ := hRun hSafe q'L ch qT hExec hT
   refine ⟨n, hM, ?_⟩
   rcases hCase with ⟨hN, s, g, -, -, -, hR⟩ | hEx
@@ -135,7 +168,8 @@ theorem return_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA
     rw [hPR.ret_caller_not_result hBlk hPC hEnd hC (Memory.StepWith.ctrl hBlk hPC hW₀).1,
       memHostedResult_none_of_step hS₀]
   obtain ⟨s, stk', rfl⟩ := hPR.ret_stack hC
-  refine .matched (.refl _) hRes fun ch qT hT => ?_
+  refine .matched (.refl _) hRes (prog := fun _ _ => return_target_progress_safe P hForm hPR hBlk hPC hEnd
+    hWF hWF' rh' hSafe) fun ch qT hT => ?_
   obtain ⟨n, hM, hCase⟩ :=
     return_target_step_safe P hForm hPR hBlk hPC hEnd hWF hWF' wf rh rh' hSafe ch hT
   refine ⟨n, hM, ?_⟩

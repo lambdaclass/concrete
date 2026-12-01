@@ -475,8 +475,8 @@ theorem call_site_run {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
 
 /-- **Call progress at the program level.** At a call site related by `ProgRel` (at a checkpoint,
 under the ghost stack `stk`), when `Memory` steps through the call into the callee, the register
-view runs the call's synthetic loads and the lowered call (`SpikeRegView.Steps`), and `ProgRel`
-holds afterwards:
+view runs the call's synthetic loads to the lowered call `q'C` (`SpikeRegView.Steps`, ending at a
+located op) and steps through it, and `ProgRel` holds afterwards:
 - the active frame is the callee's, related by `ActiveRel` at its entry under the entry `rho`;
 - the ghost stack grows by the call site's record `s` (`s.blk`, `s.idx` the call site), and the
   pushed caller frames satisfy `CallerRel` under it.
@@ -496,9 +496,12 @@ theorem call_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (hReady : OperandsReady mem q mArgs)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (hStep : mem.Step q n) (hNX : n.resourceExhausted = false) :
-    ∃ (s : SavedFrame lang) (g : MemoryGraph lang) (n' : MemoryRegisters language profile),
+    ∃ (s : SavedFrame lang) (g : MemoryGraph lang) (q'C n' : MemoryRegisters language profile),
       s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g ∧
-      ssa.regView.Steps q' n' ∧ ProgRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] (s :: stk) n n' := by
+      ssa.regView.Steps q' q'C ∧ ssa.regView.Step q'C n' ∧
+      (∃ (body : List (MemoryViewOp lang)) (o : Origin) (i : MemoryInst lang),
+        ssa.regView.bodyAt q'C.frame q'C.block = some body ∧ body[q'C.instruction]? = some (.located o i)) ∧
+      ProgRel mem ssa P ((P.witnessOf callee).entryRho g.entry) [] [] (s :: stk) n n' := by
   obtain ⟨hA, hCallers⟩ := hPR
   have hRel := R.to_checkpoint hA.1
   obtain ⟨hEx, hTrap, values, a, g, entry, hReadM, hg, hEntry, hArity, hPO⟩ :=
@@ -531,7 +534,7 @@ theorem call_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     rw [WriteParams.callers (paramOutcome_false hPO')]
     show _ :: a'.callers = _
     rw [readOperands_callers hRead', hCL]
-  refine ⟨s, g, n', rfl, rfl, hg, hStepsL.trans (.single hStepC), hAct, ?_⟩
+  refine ⟨s, g, q'L, n', rfl, rfl, hg, hStepsL, hStepC, ⟨body, _, _, hBodyL, hCallOp⟩, hAct, ?_⟩
   rw [hCN, hCN']
   exact .cons hPush hCallers
 

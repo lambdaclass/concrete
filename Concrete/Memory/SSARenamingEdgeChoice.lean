@@ -339,18 +339,9 @@ theorem EdgeRenaming.transfer_target_step {mem : Memory lang profile} {ssa : Spi
       n.frame = fn ∧ n.block = T ∧ n.instruction = 0 ∧
       n''.frame = fn ∧ n''.block = T ∧ n''.instruction = 0 ∧ n''.callers = qC.callers) := by
   subst hFrame
-  obtain ⟨site, hBodyC⟩ := h.bodyC
-  have hBlkC : ssa.regView.metaView.blockAt qC = some blkC := by
-    have := (blockAt_with h.blockOfC) qC hFC
-    rwa [regs_with_block hBC] at this
-  have hBodyC' : ssa.regView.bodyAt qC.frame qC.block = some (captureBody (lang := lang) base site slots0) := by
-    rw [hFC, hBC]; exact hBodyC
-  have hOpC : (captureBody (lang := lang) base site slots0)[qC.instruction]? =
-      some (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0))) := by
-    rw [hIC]; rfl
+  obtain ⟨site, hBlkC, hBodyC', hOpC⟩ := h.c_site hFC hBC hIC
   have hBlockM := (blockAt_with h.blockOfM) qr rfl
-  have hParams : blkM.params = slots.map EdgeSlot.memParam := by
-    rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl
+  have hParams := h.params_eq hShape
   have hArgTys : mArgs.memoryReads.map Sigma.fst = (EdgeSlot.allCaps slots).map Sigma.fst := by
     rw [Args.memoryReads_types, h.tysEq, ← hShape]
     have := congrArg (List.map Sigma.fst) (EdgeSlot.allCaps_shape slots)
@@ -463,6 +454,71 @@ choice-free (`SpikeRegView.choiceFree_load` for `S`'s loads, `SpikeSSA.choiceFre
 two jumps), so its step is forced (`ChoiceFree.det`, `ChoiceFree.choice`): the interior inversion
 `EdgeRenaming.interior_choiceFree`. No state inside an edge is a result (C3(b),
 `EdgeRenaming.interior_not_result`): its PC is at a synthetic op or at a jump. -/
+
+
+/-- **Forward progress at `C`'s synthetic transfer, from a source transfer** (rd45 progress
+ruling; the forward mirror of `EdgeRenaming.transfer_target_step`). The source state `qr` reads
+the edge's arguments and transfers into `T` (normal or exhausted); the register view's synthetic
+transfer at `qC` then steps: normally (`edge_transfer_progress`) or exhausting
+(`edge_transfer_exhaustion_progress`). -/
+theorem EdgeRenaming.transfer_target_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa)
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {qr qMid qC : MemoryRegisters language profile} {vals : List language.operands.Val}
+    (hFrame : qr.frame = fn)
+    (hCompat : FrameCompat mem ssa fn base) (hWF : mem.StateWF qr)
+    (rhC : ResidentHandles ssa.regView.metaView qC)
+    (slots : List (EdgeSlot language.operands.Ty language.operands.Val))
+    (hShape : slots.map EdgeSlot.shape = slots0)
+    (hRead : mem.readOperands mArgs.memoryReads qr = some (vals, qMid))
+    (hVals : (EdgeSlot.allCaps slots).map (fun e => e.2.2) = vals)
+    (hOK : SlotsOK mem qMid slots)
+    (ks : List (CarriedSlot language.operands.Ty lang.literal language.operands.Val))
+    (hRel1 : StateRel mem ssa.regView base (rhoJump rho1 (ks.map CarriedSlot.capture)) (EdgeSlot.allCaps slots) qMid qC)
+    (hWFC : ssa.regView.metaView.StateWF qC)
+    (hFC : qC.frame = fn) (hBC : qC.block = C) (hIC : qC.instruction = 0)
+    (hX : qr.resourceExhausted = false) {p : MemoryRegisters language profile} {ex : Bool}
+    (hTr : mem.Transfer ⟨T, mArgs.memoryReads⟩ qr p ex) :
+    ∃ qT, ssa.regView.Step qC qT := by
+  subst hFrame
+  obtain ⟨site, hBlkC, hBodyC', hOpC⟩ := h.c_site hFC hBC hIC
+  have hBlockM := (blockAt_with h.blockOfM) qr rfl
+  have hCX : qC.resourceExhausted = false :=
+    hRel1.exhaustedEq.trans ((Memory.readOperands_frame hRead).resourceExhausted.trans hX)
+  cases ex with
+  | false =>
+    obtain ⟨vs, qa, qt, hReadT, hPOT, -⟩ :=
+      edge_transfer_progress hForm hHdr (rho := rhoJump rho1 (ks.map CarriedSlot.capture)) slots
+        ⟨T, mArgs.memoryReads⟩ hCompat h.argsRename.readsWhole hRead hVals hRel1 hWF hWFC hBlockM
+        (h.params_eq hShape) hOK hTr
+    have hOp : ssa.regView.opStep qC qt.advance
+        (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0)))
+        false := by
+      refine ⟨vs, qa, qt, ?_, EdgeSlot.capReads_tys base slots0, ?_, rfl⟩
+      · rw [← hShape, ← EdgeSlot.capReads_eq]; exact hReadT
+      · rw [← hShape, EdgeSlot.matDests_shape]; exact hPOT
+    obtain ⟨-, -, -, hEt⟩ := readParams_ctx hReadT hPOT
+    exact ⟨qt.advance, ssa.regView.step_op (n := qt.advance) hBodyC' hBlkC hOpC hCX (hEt.trans hCX) hOp⟩
+  | true =>
+    obtain ⟨vs, qa, hReadT, hPOT⟩ :=
+      edge_transfer_exhaustion_progress hForm hHdr (rho := rhoJump rho1 (ks.map CarriedSlot.capture)) slots
+        ⟨T, mArgs.memoryReads⟩ hCompat h.argsRename.readsWhole hRead hVals hRel1 hWF hWFC hBlockM
+        (h.params_eq hShape) hOK hTr rhC
+    have hOp : ssa.regView.opStep qC qa.advance
+        (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0)))
+        true := by
+      refine ⟨vs, qa, qa, ?_, EdgeSlot.capReads_tys base slots0, ?_, rfl⟩
+      · rw [← hShape, ← EdgeSlot.capReads_eq]; exact hReadT
+      · rw [← hShape, EdgeSlot.matDests_shape]; exact hPOT
+    exact ⟨_, ssa.regView.step_op_exhausted hBodyC' hBlkC hOpC hCX hOp⟩
 
 /-- **A synthetic load into a virtual register is choice-free**: the op answers nothing, and the
 single-register write requests the fresh layout of a virtual root, which is none. -/
@@ -931,14 +987,16 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   rw [h.argsRename.loadCount] at hFwd
   have hRes : ssa.regView.hostedResult qC₁ = memHostedResult mem q := by
     rw [h.prefix_end_not_result (hFS.trans hF') (hES.trans hEx') hPre₁, memHostedResult_none_of_step hS₀]
-  refine .matched hFwd hRes fun ch qT hT => ?_
-  generalize qC₁ = qC at hPre hT hRel1 hWFC
-  have rhC : ResidentHandles ssa.regView.metaView qC :=
+  have rhC : ResidentHandles ssa.regView.metaView qC₁ :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
-  have hCallC : qC.callers = q'.callers := hPre.callers.trans (Transfer.callers hEnter)
+  have hCallC : qC₁.callers = q'.callers := hPre.callers.trans (Transfer.callers hEnter)
   obtain ⟨qL, hL, hCap⟩ := hPre
   obtain ⟨hFC, hBC, hIC, -⟩ := transfer_ctx hCap
-  have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans hF'))
+  have hFC' : qC₁.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans hF'))
+  -- forward progress at `C`'s synthetic transfer, from the source's transfer
+  refine .matched hFwd hRes (prog := fun _ _ => h.transfer_target_progress hForm P.header rfl hCompat hWF rhC
+    slots hShape hRead hVals hOK ks hRel1 hWFC hFC' hBC hIC hRun hTr₀) fun ch qT hT => ?_
+  generalize qC₁ = qC at hT hRel1 hWFC rhC hCallC hCap hFC hBC hIC hFC'
   -- `C`'s synthetic transfer
   obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
     h.transfer_target_step hForm P.header rfl hCompat hWF wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound
@@ -1092,15 +1150,18 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   have hRes : ssa.regView.hostedResult qC₁ = memHostedResult mem q := by
     rw [h.prefix_end_not_result (hFS.trans (hFA'.trans hF')) (hES.trans hExA') hPre₁,
       memHostedResult_none_of_step hS₀]
-  refine .matched hFwd hRes fun ch qT hT => ?_
-  generalize qC₁ = qC at hPre hT hRel1 hWFC
-  have rhC : ResidentHandles ssa.regView.metaView qC :=
+  have rhC : ResidentHandles ssa.regView.metaView qC₁ :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
-  have hCallC : qC.callers = q'.callers :=
+  have hCallC : qC₁.callers = q'.callers :=
     hPre.callers.trans ((Transfer.callers hEnter).trans (readValue_callers hRV))
   obtain ⟨qL, hL, hCap⟩ := hPre
   obtain ⟨hFC, hBC, hIC, -⟩ := transfer_ctx hCap
-  have hFC' : qC.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans (hFA'.trans hF')))
+  have hFC' : qC₁.frame = q.frame := hFC.trans (hL.frame.trans (hFS.trans (hFA'.trans hF')))
+  -- forward progress at `C`'s synthetic transfer, from the source's transfer after the test read
+  refine .matched hFwd hRes (prog := fun _ _ => h.transfer_target_progress hForm P.header hFA hCompat hWFA rhC
+    slots hShape hRead hVals hOK ks hRel1 hWFC hFC' hBC hIC
+    ((Memory.readValue_frame hTest).resourceExhausted.trans hRun) hTr₀) fun ch qT hT => ?_
+  generalize qC₁ = qC at hT hRel1 hWFC rhC hCallC hCap hFC hBC hIC hFC'
   -- `C`'s synthetic transfer
   obtain ⟨hAnsT, hReqT, hExT, hNormT⟩ :=
     h.transfer_target_step hForm P.header hFA hCompat hWFA wf' rhC slots hShape hRead hVals hOK ks hKShape hKBound

@@ -573,6 +573,22 @@ theorem EdgeRenaming.prefix_half {mem : Memory lang profile} {ssa : SpikeSSA lan
   exact ⟨qS', qC', hEnter, ⟨qL', hLoads, hCap⟩, hRel1,
     (hLoads.stateWF (hWF'.transfer (by whole) hEnter)).transfer (by whole) hCap⟩
 
+/-- **The parameters of the edge's target block are the slots' parameters.** -/
+theorem EdgeRenaming.params_eq {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {slots : List (EdgeSlot language.operands.Ty language.operands.Val)}
+    (hShape : slots.map EdgeSlot.shape = slots0) : blkM.params = slots.map EdgeSlot.memParam := by
+  rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl
+
 /-- **The jump half of the edge (rd23 Q1).** After the `Memory` edge `q → n` (normal) and the
 register view's synthetic transfer ending in `qt`, related by `StateRel` under `rhoAfter`, the
 register jump of `C` to `T` lands in `R` under `T`'s entry `rho` (`mixed_edge_carried_jump`,
@@ -633,7 +649,7 @@ theorem EdgeRenaming.jump_half {mem : Memory lang profile} {ssa : SpikeSSA lang 
     rw [hXs, hPs]; exact h.nonInterfering
   obtain ⟨n'', hJ, rho', hR, hAt, hOther⟩ :=
     mixed_edge_carried_jump hForm (.jumpEdge q.frame C T) slots js ks hCompat hWF hRead h.argsRename.readsWhole hVals ((blockAt_with h.blockOfM) q rfl)
-      (by rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl)
+      (h.params_eq hShape)
       hOK hT hFN hRel2 hWFT'
       (fun k hk => ⟨(h.carriedVirtual k.shape (hMemK k hk)).1, (h.carriedVirtual k.shape (hMemK k hk)).2,
         hKBound k hk⟩)
@@ -706,7 +722,7 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {ssa : SpikeSSA
   obtain ⟨vs, qa, qt, hReadT, hPOT, hRel2, hFN, -, -⟩ :=
     edge_transfer_progress hForm hHdr (rho := rhoJump rho1 (ks.map CarriedSlot.capture)) slots ⟨T, mArgs.memoryReads⟩
       hCompatQ h.argsRename.readsWhole hRead hVals hRel1 hWF hWFC' ((blockAt_with h.blockOfM) q hFrame)
-      (by rw [h.paramsM, ← hShape, List.map_map]; exact List.map_congr_left fun sl _ => EdgeSlot.memParam_shape sl)
+      (h.params_eq hShape)
       hOK hT
   have hWFT' : ssa.regView.metaView.StateWF qt := (hWFC'.readOperands (by whole) hReadT).1.paramOutcome hPOT
   obtain ⟨n'', hJ, hR⟩ :=
@@ -717,6 +733,31 @@ theorem EdgeRenaming.simulates_parts {mem : Memory lang profile} {ssa : SpikeSSA
 theorem regs_with_block {s : MemoryRegisters language profile} {b : BlockId} (h : s.block = b) :
     { s with block := b } = s := by
   cases s; cases h; rfl
+
+/-- **`C`'s synthetic transfer site**: at `C`'s first instruction the register view's block is
+`C`'s, its body is the capture body, and the op there is the synthetic transfer. -/
+theorem EdgeRenaming.c_site {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {qC : MemoryRegisters language profile}
+    (hFC : qC.frame = fn) (hBC : qC.block = C) (hIC : qC.instruction = 0) :
+    ∃ site, ssa.regView.metaView.blockAt qC = some blkC ∧
+      ssa.regView.bodyAt qC.frame qC.block = some (captureBody (lang := lang) base site slots0) ∧
+      (captureBody (lang := lang) base site slots0)[qC.instruction]? =
+        some (.synthetic site (.transfer (EdgeSlot.matDests slots0) (EdgeSlot.capReads (lang := lang) base slots0))) := by
+  obtain ⟨site, hBodyC⟩ := h.bodyC
+  refine ⟨site, ?_, by rw [hFC, hBC]; exact hBodyC, by rw [hIC]; rfl⟩
+  have := (blockAt_with h.blockOfC) qC hFC
+  rwa [regs_with_block hBC] at this
+
 
 /-- **The edge clause gives the split run from `S` as program steps.** The `RegView`'s entry
 transfer into `S` (from a jump or a branch arm) is returned, the rest of the run is

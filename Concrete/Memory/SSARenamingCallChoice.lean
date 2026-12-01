@@ -29,6 +29,24 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
+/-- **A call's operands are ready where the source reads them**: a renamed call reads whole
+places (`OperandsRename.readsWhole`), so the source's read makes them ready. -/
+theorem ProgRel.call_ready {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {mBlk : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some mBlk) {orig : Origin} {callee : FnId}
+    {mDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {mArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks : List OperationCheck}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, .call callee mDst mArgs checks⟩)
+    {values : List language.operands.Val} {a : MemoryRegisters language profile}
+    (hReadM : mem.readOperands mArgs q = some (values, a)) : OperandsReady mem q mArgs := by
+  have hWhole : ReadsWhole (lang := lang) mArgs := by
+    obtain ⟨_, _, _, _, hIR, -, -, -⟩ := hPR.1.2.next_inst hBlk hOp
+    obtain ⟨_, _, _, _, hOR, -, -, -⟩ := InstRenames.call_inv hIR
+    exact hOR.readsWhole
+  exact OperandsReady.of_readOperands hWhole hReadM
+
 /-- **The call backward step from source safety, per load run (rd22 task 3).** See the module doc.
 It also gives the call's loads' facts, the lowered block they lie in, and a run of them; the
 restatement over the target's own runs is `call_target_step_safe` (SSARenamingCallForced). Only
@@ -73,11 +91,7 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
   have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
   obtain ⟨values, a, hReadM⟩ := hRead
   -- the operands are ready: the source read them, and a renamed call reads whole places
-  have hWhole : ReadsWhole (lang := lang) mArgs := by
-    obtain ⟨_, _, _, _, hIR, -, -, -⟩ := hPR.1.2.next_inst hBlk hOp
-    obtain ⟨_, _, _, _, hOR, -, -, -⟩ := InstRenames.call_inv hIR
-    exact hOR.readsWhole
-  have hReady := OperandsReady.of_readOperands hWhole hReadM
+  have hReady := hPR.call_ready hBlk hOp hReadM
   -- the renamed call
   obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR, hLWF⟩, hLow, hLoc, hSim⟩ :=
     call_simulates P hForm hPR hBlk hOp hPP hReady hQX hWF hWF'

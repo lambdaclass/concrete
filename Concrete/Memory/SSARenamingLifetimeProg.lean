@@ -111,8 +111,9 @@ theorem begin_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA 
       exact hostedResult_quiet_agree hS₀
         ((R.to_checkpoint hPR.1.1).exhaustedEq.trans (Memory.not_exhausted_of_step hS₀)) hBody hBlkR hAtR
         fun _ => rfl
-    refine .matched (.refl _) hRes fun ch qT hT => ?_
     have hMat' : mem.classAt q.frame x = some .materialized := hMat
+    refine .matched (.refl _) hRes (prog := fun _ _ => begin_mat_target_progress_safe hForm hCompat hPR.1.1
+      hBlkAt hOp rfl hBody hAtR hMat' hSafe) fun ch qT hT => ?_
     obtain ⟨n, hM, hCase⟩ := begin_mat_target_step_safe hForm hCompat hPR.1.1 hWF hWF' P.header wf rh rh'
       hBlkAt hOp rfl hBody hBlkR hAtR hMat' hSafe ch hT
     refine ⟨n, hM, ?_⟩
@@ -171,7 +172,8 @@ theorem end_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA la
       exact hostedResult_quiet_agree hS₀
         ((R.to_checkpoint hPR.1.1).exhaustedEq.trans (Memory.not_exhausted_of_step hS₀)) hBody hBlkR hAtR
         fun _ => rfl
-    refine .matched (.refl _) hRes fun ch qT hT => ?_
+    refine .matched (.refl _) hRes (prog := fun _ _ => end_mat_target_progress_safe P.header hCompat hPR.1.1
+      hWF hWF' hBlkAt hOp rfl hBody hBlkR hAtR hMat hSafe) fun ch qT hT => ?_
     obtain ⟨n, hM, hR1, -⟩ := end_mat_target_step_safe P.header hCompat hPR.1.1 hWF hWF'
       hBlkAt hOp rfl hBody hBlkR hAtR hMat hSafe hT
     refine ⟨n, hM, ?_⟩

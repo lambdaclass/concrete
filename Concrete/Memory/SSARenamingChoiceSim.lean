@@ -207,6 +207,29 @@ theorem ProgRel.ret_operand_ready {mem : Memory lang profile} {ssa : SpikeSSA la
   obtain ⟨sOp, rho1, hRR, -⟩ := hTerm
   exact VirtualReadReady.of_readValue hRR.whole hRR.isVirtual_of_nil hr
 
+/-- **The return operand is ready at a returning source step**: the source's return at any choice
+(normal or exhausting) read its operand (`ProgRel.ret_operand_ready`). -/
+theorem ProgRel.ret_ready_of_step {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' n₀ : MemoryRegisters language profile} {c₀ : StepChoice language}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
+    (hW₀ : mem.StepWith c₀ q n₀) :
+    ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ →
+      VirtualReadReady mem q rd := by
+  obtain ⟨-, hCtl₀⟩ := Memory.StepWith.ctrl hBlk hPC hW₀
+  obtain ⟨ex₀, p₀, hCtl⟩ : ∃ ex₀ p₀, mem.ControlStepChoice c₀ q p₀ srcM.ending ex₀ := by
+    rcases hCtl₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+    · exact ⟨false, n₀, h⟩
+    · exact ⟨true, p, h⟩
+  rw [hEnd] at hCtl
+  obtain ⟨-, c, rest, values, aR, e, hCq, hRead, -⟩ := hCtl
+  intro ty rd hop
+  subst hop
+  obtain ⟨⟨v, a⟩, hr1, -⟩ := Option.bind_eq_some_iff.mp hRead
+  exact hPR.ret_operand_ready hBlk hPC hEnd hr1
+
 /-- **The callee-return target step from source safety (rd16 gap 3; review C3b).** At a returning
 block end related by `ProgRel` under `s :: stk`, every register-view step at a choice `ch` is
 matched by a source step at the same `ch`: a normal target return by a normal source return with
@@ -244,12 +267,7 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
   rw [hEnd] at hCtl
   obtain ⟨hAns₀, c, rest, values, aR, e, hCq, hRead, hEL, hTys, hPOW₀⟩ := hCtl
   -- the return operand is ready: the source read it
-  have hReady : ∀ ty (rd : MemoryRead language.operands.Ty lang.literal ty), op = some ⟨ty, rd⟩ →
-      VirtualReadReady mem q rd := by
-    intro ty rd hop
-    subst hop
-    obtain ⟨⟨v, a⟩, hr1, -⟩ := Option.bind_eq_some_iff.mp hRead
-    exact hPR.ret_operand_ready hBlk hPC hEnd hr1
+  have hReady := hPR.ret_ready_of_step hBlk hPC hEnd hW₀
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, -, hCq', hRead', hEL',
     hC, -, hRelC, hWFC, -⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hWF hWF' hCq hRead hEL
   -- the destination's `DestOK`, from the source's own destination outcome
@@ -315,6 +333,34 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     · rw [hN₀x] at hFlag; cases hFlag
     · subst hn
       exact ⟨_, hExh rfl, .inr ⟨rfl, rfl, hRel.effectsEq⟩⟩
+
+
+/-- **Forward progress at a return to a caller from source safety** (rd45 progress ruling): the
+register view steps from `q'`. A normal source return at its choice is matched there
+(`return_progress_at`); an exhausting one by the register view's exhausting return
+(`return_exhaustion_progress`), whose run leaves `q'` (it ends exhausted, `q'` is not). -/
+theorem return_target_progress_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
+    {s : SavedFrame lang} {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] (s :: stk) q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (rh' : ResidentHandles ssa.regView.metaView q')
+    (hSafe : ∃ n₀, mem.Step q n₀) : ∃ qT, ssa.regView.Step q' qT := by
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  have hReady := hPR.ret_ready_of_step hBlk hPC hEnd hW₀
+  cases hN : n₀.resourceExhausted
+  · obtain ⟨n', hT, -⟩ := return_progress_at P hForm hPR hBlk hPC hEnd hReady hWF hWF' c₀ hW₀ hN
+    exact ⟨n', SpikeRegView.step_iff_stepWith.mpr ⟨c₀, hT⟩⟩
+  · obtain ⟨n', hSteps, -, hX, -⟩ :=
+      return_exhaustion_progress P hForm hPR hBlk hPC hEnd hReady hWF hWF' hS₀ hN rh'
+    have hQX' : q'.resourceExhausted = false :=
+      (R.to_checkpoint hPR.1.1).exhaustedEq.trans (Memory.not_exhausted_of_step hS₀)
+    cases hSteps with
+    | refl => rw [hX] at hQX'; cases hQX'
+    | step hS _ => exact ⟨_, hS⟩
 
 /-- **An `.op` into a virtual root never exhausts**: its request writes only the virtual root, so it
 requests no layout (`freshLayoutsFrom_nil_of_virtual`), and the empty request fits `[]`, while an
@@ -727,6 +773,51 @@ theorem BeginsAt.mat_simulates {mem : Memory lang profile} {ssa : SpikeSSA lang 
     exact congrArg some e
   exact ⟨n, this ▸ hB₀, hRelN⟩
 
+/-- **A materialized begin at a placement, forward** (the mirror of `BeginsAt.mat_simulates`):
+the source's begin at placement `pl` is matched by the register view's begin at the same `pl`
+(`begins_mat_progress`, then the two allocation traces over equal handle tables). -/
+theorem BeginsAt.mat_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile} (hForm : ssa.Formed)
+    {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' n : MemoryRegisters language profile} {p : PlaceId} {pl : Option Placement}
+    (hCompat : FrameCompat mem ssa q.frame base) (hRel : StateRel mem ssa.regView base rho pending q q')
+    (hMat : mem.classAt q.frame p = some .materialized) (hBeg : mem.BeginsAt q p pl n) :
+    ∃ n', ssa.regView.metaView.BeginsAt q' p pl n' ∧ StateRel mem ssa.regView base rho pending n n' := by
+  obtain ⟨n', hB, hRelN, -⟩ := begins_mat_progress hForm hCompat hRel p hMat hBeg.begins
+  obtain ⟨pl₀, hB₀⟩ := Memory.begins_iff_beginsAt.mp hB
+  obtain ⟨new, hN, hPl⟩ := Memory.BeginsAt.trace hB₀
+  obtain ⟨new', hN', hPl'⟩ := Memory.BeginsAt.trace hBeg
+  have hNew : new = new' := by
+    have e := hRelN.materializedEq
+    rw [hN, hN', hRel.materializedEq] at e
+    first | exact List.append_cancel_right e | exact (List.append_cancel_right e).symm
+  have : pl₀ = pl := by
+    have e : pl₀.toList = pl.toList := by rw [hPl, hPl', hNew]
+    cases pl₀ <;> cases pl <;> simp only [Option.toList, List.cons.injEq, and_true, reduceCtorEq] at e ⊢
+    exact congrArg some e
+  exact ⟨n', this ▸ hB₀, hRelN⟩
+
+/-- **An exhausted materialized begin, forward**: where the source's begin of a materialized root
+exhausts, so does the register view's. The fresh layouts agree (`begin_request_agree`), so the
+transfer ceilings do; the valid begin moves forward (`begins_mat_progress`) and an available
+target begin would give an available source begin (`begins_mat_simulates`). -/
+theorem begin_mat_exhausted_progress {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (hForm : ssa.Formed) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {pending : Pending language.operands.Ty language.operands.Val}
+    {q q' : MemoryRegisters language profile} {x : PlaceId}
+    (hCompat : FrameCompat mem ssa q.frame base) (hRel : StateRel mem ssa.regView base rho pending q q')
+    (hMat : mem.classAt q.frame x = some .materialized) (hE : mem.BeginExhausted q x) :
+    ssa.regView.metaView.BeginExhausted q' x := by
+  have hFresh : mem.freshLayouts q [x] = ssa.regView.metaView.freshLayouts q' [x] :=
+    congrArg Memory.Request.layouts (begin_request_agree hCompat hRel hMat)
+  have hCeil : mem.transferCeiling q [x] = ssa.regView.metaView.transferCeiling q' [x] := by
+    unfold Memory.transferCeiling; rw [hFresh]
+  obtain ⟨n, hB⟩ := hE.valid
+  obtain ⟨n', hB', -⟩ := begins_mat_progress hForm hCompat hRel x hMat hB
+  refine ⟨⟨n', by rw [← hCeil]; exact hB'⟩, fun ⟨m', hM'⟩ => hE.unavailable ?_⟩
+  obtain ⟨m, hM, -⟩ := begins_mat_simulates hForm hCompat hRel x hMat hM'
+  exact ⟨m, hM⟩
+
 /-- **A materialized `beginLifetime` at the target's choice, from source safety (rd21 task 2).**
 The register view runs `.located (.beginLifetime x)` at `ch`. A normal target begin is matched by
 the source's begin at `ch`'s placement, related by `R`; an exhausted target begin by the source's
@@ -813,5 +904,48 @@ theorem begin_mat_target_step_safe {mem : Memory lang profile}
     · simp only [hs, hq, Bool.false_eq_true, ↓reduceIte] at hT
       rw [hT.1]
       exact hRel.effectsEq
+
+
+/-- **Forward progress at a materialized `beginLifetime` from source safety** (rd45 progress
+ruling): the register view steps from `q'`. Source safety gives a source begin at some choice; a
+normal one is matched by the register view's begin at the same placement (`BeginsAt.mat_progress`),
+an exhausted one by the register view's exhausted begin (`begin_mat_exhausted_progress`). -/
+theorem begin_mat_target_progress_safe {mem : Memory lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile} {x : PlaceId} {orig : Origin}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)} {body : List (MemoryViewOp lang)}
+    (hCompat : FrameCompat mem ssa q.frame base) (hR0 : R mem ssa.regView base rho [] [] q q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .beginLifetime x)
+    (hBody : ssa.regView.bodyAt q'.frame q'.block = some body)
+    (hAtR : body[q'.instruction]? = some (.located orig (.beginLifetime x)))
+    (hMat : mem.classAt q.frame x = some .materialized)
+    (hSafe : ∃ n₀, mem.Step q n₀) :
+    ∃ qT, ssa.regView.Step q' qT := by
+  have hRel := R.to_checkpoint hR0
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨hQX, hI⟩ := Memory.StepWith.inst hBlk hAt hW₀
+  have hQX' : q'.resourceExhausted = false := hRel.exhaustedEq.trans hQX
+  have key : ∀ {ex : Bool} {p : MemoryRegisters language profile},
+      mem.InstructionStepChoice c₀ q p false false o.instruction ex → ∃ n, ssa.regView.StepWith c₀ q' n := by
+    intro ex p h
+    rw [hInst] at h
+    cases ex with
+    | false =>
+      obtain ⟨hAns, pl, started, hPl, hB, rfl⟩ := h
+      obtain ⟨started', hB', -⟩ := BeginsAt.mat_progress hForm hCompat hRel hMat hB
+      exact SpikeSSA.stepWith_located hBody hAtR hQX' (p := started'.advance) (ex := false)
+        ⟨hAns, pl, started', hPl, hB', rfl⟩
+        fun _ => by change started'.resourceExhausted = false; rw [Memory.BeginsAt.flag hB', hQX']
+    | true =>
+      obtain ⟨hAns, hPl, hE⟩ := h
+      exact SpikeSSA.stepWith_located hBody hAtR hQX' (p := q') (ex := true)
+        ⟨hAns, hPl, begin_mat_exhausted_progress hForm hCompat hRel hMat hE⟩ fun h => by cases h
+  obtain ⟨n, hW⟩ : ∃ n, ssa.regView.StepWith c₀ q' n := by
+    rcases hI with ⟨-, h⟩ | ⟨-, p, h⟩
+    · exact key h
+    · exact key h
+  exact ⟨n, SpikeRegView.step_iff_stepWith.mpr ⟨c₀, hW⟩⟩
 
 end Concrete.Memory.SSARenamingSpike

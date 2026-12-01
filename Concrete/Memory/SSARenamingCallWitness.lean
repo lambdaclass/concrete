@@ -803,7 +803,7 @@ theorem cRel7 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho []
   obtain ⟨rho, stk, hR⟩ := cRel6
   have hL := cLift hR cSrc6 cSteps6 ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM7⟩⟩
     (plan := ⟨.matched, 3, 1⟩) (by with_unfolding_all rfl)
-  obtain ⟨q'L, run, -, sim⟩ := hL.matched_inv
+  obtain ⟨q'L, run, -, sim, -⟩ := hL.matched_inv
   have st := fun {a b : MemoryRegisters pLanguage witnessProfile}
     (h : cRV.StepWith (language := pLanguage) cC a b) => SpikeRegView.step_iff_stepWith.mpr ⟨_, h⟩
   cases (((run.next (st cT7)).next (st cT8)).next (st cT9)).zero

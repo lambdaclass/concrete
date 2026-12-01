@@ -136,6 +136,20 @@ theorem SpikeRegView.step_ctrl_exhausted {rv : SpikeRegView lang profile} {s p :
   rw [hLen, List.getElem?_eq_none (Nat.le_refl _)]
   exact ⟨rfl, h⟩
 
+/-- An exhausting op step from a state that is not exhausted: the register view steps to the
+exhausted state. -/
+theorem SpikeRegView.step_op_exhausted {rv : SpikeRegView lang profile} {s p : MemoryRegisters language profile}
+    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang} {op : MemoryViewOp lang}
+    (hBody : rv.bodyAt s.frame s.block = some body) (hBlk : rv.metaView.blockAt s = some blk)
+    (hOp : body[s.instruction]? = some op) (hEx : s.resourceExhausted = false)
+    (h : rv.opStep s p op true) : rv.Step s {s with resourceExhausted := true} := by
+  unfold SpikeRegView.Step
+  rw [hEx]
+  simp only [Bool.false_eq_true, ↓reduceIte, true_and]
+  refine ⟨p, body, blk, hBody, hBlk, ?_⟩
+  rw [hOp]
+  exact h
+
 /-! ## Context of register-view sub-steps -/
 
 theorem transfer_ctx {mem : Memory lang profile} {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}

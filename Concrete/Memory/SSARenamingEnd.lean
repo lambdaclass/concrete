@@ -369,4 +369,25 @@ theorem end_mat_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
   rw [Memory.Ends.det (Memory.StateWF.matSized hWF') hE₁ hE₂]
   exact ⟨n₀, hW₀, hR, hEff⟩
 
+
+/-- **Forward progress at a materialized `endLifetime` from source safety** (rd45 progress
+ruling): the register view steps from `q'`, by `end_mat_simulates` at the source's own choice. -/
+theorem end_mat_target_progress_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (hHdr : HeaderAgree mem ssa) {base : Nat} {rho : Rho language.operands.Ty lang.literal}
+    {q q' : MemoryRegisters language profile} {x : PlaceId}
+    {orig : Origin} {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    {body : List (MemoryViewOp lang)} {blkR : MemoryBlock lang}
+    (hCompat : FrameCompat mem ssa q.frame base) (hR0 : R mem ssa.regView base rho [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .endLifetime x)
+    (hBody : ssa.regView.bodyAt q'.frame q'.block = some body) (hBlkR : ssa.regView.metaView.blockAt q' = some blkR)
+    (hAtR : body[q'.instruction]? = some (.located orig (.endLifetime x)))
+    (hMat : mem.classAt q.frame x = some .materialized)
+    (hSafe : ∃ n₀, mem.Step q n₀) : ∃ qT, ssa.regView.Step q' qT := by
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨-, qT, hT, -⟩ := end_mat_simulates hHdr hCompat hR0 hWF hWF' hBlk hAt hInst hBody hBlkR hAtR hMat hW₀
+  exact ⟨qT, SpikeRegView.step_iff_stepWith.mpr ⟨_, hT⟩⟩
+
 end Concrete.Memory.SSARenamingSpike

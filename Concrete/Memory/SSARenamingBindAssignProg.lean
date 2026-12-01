@@ -179,7 +179,8 @@ private theorem bindAssign_mat_lift {mem : Memory lang profile} {ssa : SpikeSSA 
     obtain ⟨blkL, hBlkL⟩ := ssa.regView_blockAt_of_bodyAt hBodyL
     exact hostedResult_quiet_agree hS₀
       (hExec.exhausted.trans ((R.to_checkpoint hPR.1.1).exhaustedEq.trans hQX)) hBodyL hBlkL hOpL fun _ => rfl
-  refine .matched hRun hRes fun ch qT hT => ?_
+  refine .matched hRun hRes (prog := fun _ _ => bindAssign_mat_target_progress_safe hForm P.header hCompat
+    hPR.1.1 hWF hWF' hBlkAt hOp hInst hPP hLow hReadRen ⟨n₀, hS₀⟩ hExec hBodyL hOpL) fun ch qT hT => ?_
   obtain ⟨q₁, hM, hR1, -⟩ := bindAssign_mat_target_step_safe hForm P.header hCompat hPR.1.1 hWF hWF'
     hBlkAt hOp hInst hPP hLow hReadRen ⟨n₀, hS₀⟩ hExec hBodyL hOpL ch hT
   -- both steps are normal, in the frame and block, one instruction on

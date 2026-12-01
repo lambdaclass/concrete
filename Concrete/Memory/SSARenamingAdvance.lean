@@ -193,7 +193,7 @@ theorem catchUp (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k : Nat) :
           have toL' := toL
           rw [hpre] at toL'
           exact ⟨p, n, .nil _, hEx, hSN.target H hT (.pending (.prefix hR hPl lift' toL (toL'.next hT)))⟩
-    | matched run res sim =>
+    | matched run res sim _ =>
       obtain rfl := run.det toLift
       obtain ⟨ch, hTW⟩ := SpikeRegView.step_iff_stepWith.mp hT
       obtain ⟨n, hM, hL⟩ := sim ch q' hTW
@@ -304,7 +304,7 @@ theorem SimState.settle (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k :
         have hSN : SimState P n q'L := hS.source H (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) (.rel hR)
         obtain ⟨p', hSteps, hEq, hS'⟩ := ih (by omega) (finite_next hFin hEx) hSN hRes
         exact ⟨p', .cons ⟨hEx, hSN⟩ hSteps, hEq, hS'⟩
-      | matched run res _ =>
+      | matched run res _ _ =>
         obtain rfl := run.det toLift
         exact ⟨p, .nil _, res.symm, hS⟩
     cases hS.pos with

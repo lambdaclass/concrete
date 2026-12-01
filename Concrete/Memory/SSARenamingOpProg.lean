@@ -117,7 +117,16 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
   rcases hActs.2 with ⟨n₀, hS₀⟩ | hObs
   rotate_left
   · exact LiftStep.observe hRun hRes hObs
-  refine .matched hRun hRes fun ch qT hT => ?_
+  -- forward progress at the lowered `.op`, by destination
+  have hProg : ∀ n, mem.Step q n → ∃ qT, ssa.regView.Step q'L qT := fun _ _ => by
+    cases hDR with
+    | virtual x v hNI =>
+      exact op_target_progress_safe hForm P.header hPresOwn hCompat hR0 hWF hWF' hBlkAt hOp rfl hPP hLow hAR hNI
+        ⟨n₀, hS₀⟩ hExec hBodyL hOpL
+    | materialized p =>
+      exact op_mat_target_progress_safe hForm P.header hPresOwn hCompat hR0 hWF hWF' hBlkAt hOp rfl hPP hLow hAR
+        ⟨n₀, hS₀⟩ hExec hBodyL hOpL
+  refine .matched hRun hRes (prog := hProg) fun ch qT hT => ?_
   -- the matched source step, by destination
   obtain ⟨q₁, hM, hN, hR1⟩ : ∃ q₁, mem.StepWith ch q q₁ ∧ q₁.resourceExhausted = false ∧
       R mem ssa.regView (ssa.baseOf q.frame) rho2 [] [] q₁ qT := by
