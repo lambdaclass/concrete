@@ -182,6 +182,118 @@ theorem ChoiceFree.det {memory : Memory lang profile} (wf : memory.LayoutsWF)
   obtain ⟨rfl, -⟩ := hF.choice wf hC rh h₂
   exact StepWith.det wf hM h₁ h₂
 
+/-- A step at a choice has an outcome at that choice: the next state, or the partial state of an
+exhausting step. -/
+theorem StepWith.outcome {memory : Memory lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} (h : memory.StepWith c s n) :
+    ∃ p ex, memory.StepOutcomeChoice c s p ex := by
+  unfold StepWith at h
+  split at h
+  · exact h.elim
+  split at h
+  · obtain ⟨-, p, hp⟩ := h; exact ⟨p, _, hp⟩
+  · exact ⟨n, _, h⟩
+
+/-- **`begin` of a virtual root is choice-free**: it answers nothing and requests no layout. -/
+theorem choiceFree_begin {memory : Memory lang profile} {s : MemoryRegisters language profile}
+    {blk : MemoryBlock lang} {op : LocatedOp (MemoryInst lang)} {place : PlaceId}
+    (hK : memory.blockAt s = some blk) (hO : blk.body[s.instruction]? = some op)
+    (hI : op.instruction = .beginLifetime place)
+    (hV : memory.classAt s.frame place = some .virtual) : memory.ChoiceFree s := by
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · obtain ⟨p, ex, blk', hK', hM⟩ := h.outcome
+    rw [hK] at hK'; cases hK'
+    rw [hO] at hM; dsimp only at hM; rw [hI] at hM
+    exact hM.1
+  · obtain ⟨blk', hK', hM⟩ := hr
+    rw [hK] at hK'; cases hK'
+    rw [hO] at hM; dsimp only at hM; rw [hI] at hM
+    rw [hM]
+    exact freshLayoutsFrom_nil_of_virtual memory _ _ _ (by simpa using hV)
+
+/-- **A call into an entry block with virtual parameters is choice-free**: it answers nothing, and
+its request is the fresh layouts of the entry's virtual roots, which are none. -/
+theorem choiceFree_call {memory : Memory lang profile} {s : MemoryRegisters language profile}
+    {blk : MemoryBlock lang} {op : LocatedOp (MemoryInst lang)} {callee : FnId}
+    {dst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))} {checks}
+    (hK : memory.blockAt s = some blk) (hO : blk.body[s.instruction]? = some op)
+    (hI : op.instruction = .call callee dst args checks)
+    (hV : ∀ graph entry, memory.graphAt callee = some graph →
+      graph.blocks.find? (·.id == graph.entry) = some entry →
+      ∀ p ∈ entry.params, memory.classAt callee p.2.logical.root = some .virtual) :
+    memory.ChoiceFree s := by
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · obtain ⟨p, ex, blk', hK', hM⟩ := h.outcome
+    rw [hK] at hK'; cases hK'
+    rw [hO] at hM; dsimp only at hM; rw [hI] at hM
+    exact hM.1
+  · obtain ⟨blk', hK', hM⟩ := hr
+    rw [hK] at hK'; cases hK'
+    rw [hO] at hM; dsimp only at hM; rw [hI] at hM
+    obtain ⟨vs, a, graph, entry, -, hG, hE, rfl⟩ := hM
+    apply freshLayoutsFrom_nil_of_virtual
+    intro r hr
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    exact hV graph entry hG hE p hp
+
+/-- **A block end jumping into a block with virtual parameters is choice-free**, the source's
+counterpart of `SpikeRegView.choiceFree_jump`: a control step answers nothing, and the transfer
+requests the fresh layouts of virtual roots, which are none. -/
+theorem choiceFree_jump {memory : Memory lang profile} {s : MemoryRegisters language profile}
+    {blk tgt : MemoryBlock lang} {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    (hK : memory.blockAt s = some blk) (hPC : s.instruction = blk.body.length) (hEnd : blk.ending = .jump e)
+    (hT : memory.blockAt {s with block := e.target} = some tgt)
+    (hV : ∀ p ∈ tgt.params, memory.classAt s.frame p.2.logical.root = some .virtual) :
+    memory.ChoiceFree s := by
+  have hNone : blk.body[s.instruction]? = none := by rw [hPC]; exact List.getElem?_eq_none (Nat.le_refl _)
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · obtain ⟨p, ex, blk', hK', hM⟩ := h.outcome
+    rw [hK] at hK'; cases hK'
+    rw [hNone] at hM
+    exact hM.2.1
+  · obtain ⟨blk', hK', hM⟩ := hr
+    rw [hK] at hK'; cases hK'
+    rw [hNone] at hM
+    obtain ⟨-, hM⟩ := hM
+    rw [hEnd] at hM
+    obtain ⟨vs, a, tgt', hR, hT', rfl⟩ := hM
+    rw [hT] at hT'; cases hT'
+    apply freshLayoutsFrom_nil_of_virtual
+    intro r hr
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    show memory.classAt a.frame _ = _
+    rw [Concrete.Memory.SSARenamingSpike.readOperands_frame hR]; exact hV p hp
+
+/-- **A return into a virtual destination is choice-free**: a control step answers nothing, and the
+return requests the fresh layouts of the caller's destination root in the caller's frame, which is
+virtual. -/
+theorem choiceFree_ret {memory : Memory lang profile} {s : MemoryRegisters language profile}
+    {blk : MemoryBlock lang} {operand : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {caller : MemoryContinuation language.operands.Ty language.operands.Val}
+    {rest : List (MemoryContinuation language.operands.Ty language.operands.Val)}
+    (hK : memory.blockAt s = some blk) (hPC : s.instruction = blk.body.length) (hEnd : blk.ending = .ret operand)
+    (hC : s.callers = caller :: rest)
+    (hV : ∀ p ∈ caller.destination.toList, memory.classAt caller.caller.frame p.2.logical.root = some .virtual) :
+    memory.ChoiceFree s := by
+  have hNone : blk.body[s.instruction]? = none := by rw [hPC]; exact List.getElem?_eq_none (Nat.le_refl _)
+  refine ⟨fun c n h => ?_, fun r hr => ?_⟩
+  · obtain ⟨p, ex, blk', hK', hM⟩ := h.outcome
+    rw [hK] at hK'; cases hK'
+    rw [hNone] at hM
+    exact hM.2.1
+  · obtain ⟨blk', hK', hM⟩ := hr
+    rw [hK] at hK'; cases hK'
+    rw [hNone] at hM
+    obtain ⟨-, hM⟩ := hM
+    rw [hEnd] at hM
+    obtain ⟨caller', rest', vs, a, ended, hC', -, -, rfl⟩ := hM
+    rw [hC] at hC'; cases hC'
+    apply freshLayoutsFrom_nil_of_virtual
+    intro r hr
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr
+    exact hV p hp
+
 end Concrete.Interfaces.Memory
 
 namespace Concrete.Memory.SSARenamingSpike
