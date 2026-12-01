@@ -29,7 +29,8 @@ synthetic load of `m` into register `0` (`x` renames to it).
 
 At the block's top-level `.ret none` neither side steps nor observes (`pRet`, the sealed
 semantics observes a top-level return only with a value), and the explicit related state holds
-there (`pSimF`). Not yet here: a call (C6).
+there (`pSimF`). The observed `ret (some _)` variant is `SSARenamingRetWitness`. Not yet here: a
+call (C6).
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -405,9 +406,15 @@ abbrev pX0 : MemoryPlace EarlyTy u8 := ⟨⟨⟨1⟩, []⟩, .virtual⟩
 abbrev pB : MemoryRegisters pLanguage witnessProfile :=
   MemoryRegisters.advance { pN2 o with live := ⟨1⟩ :: (pN2 o).live }
 
-/-- Source, after `bind x := copy m`: `x`'s virtual value is `7`. -/
+/-- Source, after `bind x := copy m`: `x` is initialized with virtual value `7`. Stated as a
+record, not as the `writeValue` result, so the later steps never re-evaluate the write
+(`pWritesX` ties the two). -/
 def pXs : MemoryRegisters pLanguage witnessProfile :=
-  ((pMem o).writeValue (language := pLanguage) (pB o) pX0 p7).getD (pB o)
+  { pB o with initialized := ⟨1⟩ :: (pB o).initialized, virtualValues := [(⟨1⟩, p7)] }
+
+/-- **`x`'s source write is `pXs`.** -/
+theorem pWritesX : (pMem o).writeValue (language := pLanguage) (pB o) pX0 p7 = some (pXs o) := by
+  with_unfolding_all rfl
 
 abbrev pX : MemoryRegisters pLanguage witnessProfile := (pXs o).advance
 
@@ -419,7 +426,16 @@ abbrev pF : MemoryRegisters pLanguage witnessProfile := (pFreed (pE o)).advance
 
 /-- Target, after the bind's synthetic load of `m` into register `0` (place `1`). -/
 def pLs : MemoryRegisters pLanguage witnessProfile :=
-  ((pRV o).metaView.writeValue (language := pLanguage) { pN2 o with live := ⟨1⟩ :: (pN2 o).live } pX0 p7).getD (pN2 o)
+  { pN2 o with
+    live := ⟨1⟩ :: (pN2 o).live
+    initialized := ⟨1⟩ :: (pN2 o).initialized
+    virtualValues := [(⟨1⟩, p7)] }
+
+/-- **The register write of the load is `pLs`** (as `pWritesX`). -/
+theorem pWritesL :
+    (pRV o).metaView.writeValue (language := pLanguage) { pN2 o with live := ⟨1⟩ :: (pN2 o).live } pX0 p7 =
+      some (pLs o) := by
+  with_unfolding_all rfl
 
 abbrev pL : MemoryRegisters pLanguage witnessProfile := (pLs o).advance
 
@@ -452,7 +468,6 @@ theorem pMX : (pMem o).StepWith (language := pLanguage) pC2 (pB o) (pX o) := by
     ⟨rfl, ⟨⟨by with_unfolding_all rfl, fun _ => by with_unfolding_all rfl⟩, ⟨(fun h => nomatch h),
       by with_unfolding_all rfl, ⟨by with_unfolding_all rfl, fun h => nomatch h⟩⟩⟩⟩, rfl⟩
 
-set_option maxHeartbeats 800000 in -- evaluates `x`'s virtual write (`pXs`) by `whnf`
 theorem pME : (pMem o).StepWith (language := pLanguage) pC2 (pX o) (pE o) := by
   unfold Memory.StepWith
   simp only [show (pE o).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
@@ -461,7 +476,6 @@ theorem pME : (pMem o).StepWith (language := pLanguage) pC2 (pX o) (pE o) := by
   exact ⟨rfl, rfl, _, ⟨⟨show (⟨1⟩ : PlaceId) ∈ [⟨1⟩, ⟨0⟩] by decide, by with_unfolding_all rfl⟩,
     Or.inl ⟨by with_unfolding_all rfl, rfl⟩⟩, rfl⟩
 
-set_option maxHeartbeats 800000 in -- evaluates `x`'s virtual write (`pXs`) by `whnf`
 theorem pMF : (pMem o).StepWith (language := pLanguage) pC2 (pE o) (pF o) := by
   unfold Memory.StepWith
   simp only [show (pF o).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
@@ -479,7 +493,6 @@ theorem pTL : (pRV o).StepWith (language := pLanguage) pC2 (pN2 o) (pL o) := by
       ⟨⟨by with_unfolding_all rfl, fun _ => by with_unfolding_all rfl⟩, ⟨(fun h => nomatch h),
         by with_unfolding_all rfl, ⟨by with_unfolding_all rfl, fun h => nomatch h⟩⟩⟩ (.nil _), rfl⟩
 
-set_option maxHeartbeats 800000 in -- evaluates the register write (`pLs`) by `whnf`
 theorem pTF : (pRV o).StepWith (language := pLanguage) pC2 (pL o) (pF' o) := by
   unfold SpikeRegView.StepWith
   simp only [show (pF' o).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
