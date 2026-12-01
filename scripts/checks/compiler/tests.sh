@@ -152,7 +152,9 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build lexer-stream "$work/lexer-stream.log" bounded 120 \
     lake lean scripts/checks/compiler/lexer_stream.lean -- --run scripts/checks/compiler/lexer_stream.lean
   echo "ok   lexer stream controls"
-  build llvm-mutation-controls "$work/llvm-mutation-controls.log" bounded 120 \
+  # Each mutant rebuilds every module the fixtures load that imports the mutated one (an LLVMIR
+  # mutant rebuilds 13); the whole run took 310 s at LEAN_NUM_THREADS=4 on a loaded 32-thread host.
+  build llvm-mutation-controls "$work/llvm-mutation-controls.log" bounded 900 \
     lake env python3 -B scripts/checks/compiler/llvm_mutation_controls.py
   cat "$work/llvm-mutation-controls.log"
   build memory-exhaustion-mutation "$work/memory-exhaustion.log" bounded 300 \

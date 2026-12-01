@@ -1,20 +1,25 @@
 """Qualify exact LLVM output and the BIR oracle against isolated printer mutations.
 
 Run with `lake env python3 -B` after building Concrete, inside the Nix devshell
-and under the compiler test gate's time and memory bounds.
+and under the compiler test gate's time and memory bounds. Each mutant rebuilds the mutated
+module and every module the fixtures load that imports it, from Lean's import graph
+(scripts/checks/lib/mutant_build.py); a mutant whose loaded modules are inconsistent fails.
 """
 
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from mutant_build import Variant, module_graph  # noqa: E402
 
 
 LLVM = Path("Concrete/Backend/LLVM.lean")
 IR = Path("Concrete/Backend/LLVMIR.lean")
 RUNTIME = Path("Concrete/Backend/Runtime.lean")
-PROVISIONAL_RUNTIME = Path("Concrete/Backend/ProvisionalRuntime.lean")
 RETURN_LOCAL = "(.integer .u8, operandAt 8 a) (.integer .u32)"
 TOKEN = "def Immediate.token (v : Immediate) : String := decimal v.value"
 PIECE = "  | .immediate v before after => String.singleton before.char ++ v.token ++ String.singleton after.char"
@@ -176,7 +181,6 @@ BENIGN = (
 FIXTURES = "scripts/checks/compiler/llvm_rendering.lean"
 GOLDEN = Path("tests/golden/slice0_llvm.txt")
 NATIVE = "scripts/checks/lib/slice0_native.sh"
-MODULES = (IR, RUNTIME, PROVISIONAL_RUNTIME, LLVM)
 LEAN = ["lean", "-DwarningAsError=true", "-j", os.environ.get("LEAN_NUM_THREADS", "2"), "-M", "2048"]
 
 
@@ -198,35 +202,14 @@ def compare_output(actual, expected):
     return False
 
 
-def build_mutant(directory, path, before, after):
+def build_mutant(directory, graph, path, before, after, skip=()):
+    """The library with one definition site of `path` changed and every module the fixtures load
+    that imports it (from Lean's import graph) rebuilt against it."""
     source = path.read_text(encoding="utf-8")
     if source.count(before) != 1 or before == after:
         raise SystemExit(f"{path}: mutation must change exactly one definition site")
-
-    env = os.environ.copy()
-    search_path = env["LEAN_PATH"].split(os.pathsep)
-    # Lean resolves modules under the first search entry that owns Concrete.
-    # Supply the unchanged imports there as well as the rebuilt modules.
-    library = next(Path(entry) for entry in search_path
-                   if (Path(entry) / "Concrete/BIR.olean").is_file())
-    env["LEAN_PATH"] = os.pathsep.join((str(directory), *search_path))
-    split = MODULES.index(path)
-    for module in (Path("Concrete/BIR.lean"), *MODULES[:split]):
-        artifact = module.with_suffix(".olean")
-        link = directory / artifact
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to((library / artifact).resolve())
-
-    # Re-elaborate downstream backend modules against the changed definitions.
-    # Compilation failures abort the gate and cannot count as mutation kills.
-    for module in MODULES[split:]:
-        shadow = directory / module
-        shadow.parent.mkdir(parents=True, exist_ok=True)
-        shadow.write_text(source.replace(before, after) if module == path
-                          else module.read_text(encoding="utf-8"), encoding="utf-8")
-        subprocess.run([*LEAN, f"--root={directory}", "-DautoImplicit=false", "-o", shadow.with_suffix(".olean"), shadow],
-                       env=env, check=True)
-    return env
+    return Variant(directory, "Concrete", [FIXTURES], {path: source.replace(before, after)},
+                   [*LEAN, "-DautoImplicit=false"], os.environ, graph, skip)
 
 
 def observe_native(directory, fixture, env=None):
@@ -245,12 +228,16 @@ DIFFERENTIAL = {
 }
 
 
-def check_mutation(directory, expected, mutation, oracles, *, benign=False):
+def check_mutation(directory, graph, expected, mutation, oracles, *, benign=False):
     description, path, before, after = mutation
     start = time.monotonic()
     with tempfile.TemporaryDirectory(dir=directory) as scratch:
         shadow = Path(scratch)
-        env = build_mutant(shadow, path, before, after)
+        variant = build_mutant(shadow, graph, path, before, after)
+        problems = variant.problems()
+        if problems:
+            raise SystemExit(f"{description}: the mutant library is inconsistent: {'; '.join(problems)}")
+        env = variant.env
         matches = compare_output(emit(env=env), expected)
         if matches != benign:
             raise SystemExit(f"{description}: unexpected exact-output result")
@@ -262,6 +249,23 @@ def check_mutation(directory, expected, mutation, oracles, *, benign=False):
             print(f"ok   differential control: {fixture} observation disagrees with the BIR oracle")
     verdict = "preserves exact output" if benign else "rejected by exact output"
     print(f"ok   {description}: {verdict} ({time.monotonic() - start:.2f}s)", flush=True)
+
+
+def check_skipped_dependent(directory, graph):
+    """Negative control: a mutant that links a dependent of the changed module instead of
+    rebuilding it is reported, so a harness that skips one cannot pass."""
+    description, path, before, after = next(m for m in MUTATIONS if m[1] == IR)
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        rebuilt = build_mutant(Path(scratch) / "full", graph, path, before, after).rebuilt
+        if len(rebuilt) < 2:
+            raise SystemExit(f"{path} has no dependent among the fixtures' modules to skip")
+        # The last module in build order is imported by no other rebuilt module.
+        skipped = rebuilt[-1]
+        problems = build_mutant(Path(scratch) / "skip", graph, path, before, after, skip={skipped}).problems()
+        if not any(skipped in problem for problem in problems):
+            raise SystemExit(f"skipping {skipped} when {path} changes went unreported: {problems}")
+    print(f"ok   control: a mutant of {path} that links its dependent {skipped} is refused "
+          f"({len(rebuilt)} modules rebuilt: {', '.join(rebuilt)})", flush=True)
 
 
 def main():
@@ -283,9 +287,11 @@ def main():
             if observe_native(native, fixture) != oracles[fixture]:
                 raise SystemExit(f"unmodified LLVM disagrees with the BIR oracle on {fixture}")
             print(f"ok   unmodified LLVM agrees with the BIR oracle on {fixture}", flush=True)
+        graph = module_graph("Concrete", [FIXTURES])
+        check_skipped_dependent(directory, graph)
         for mutation in MUTATIONS:
-            check_mutation(directory, expected, mutation, oracles)
-        check_mutation(directory, expected, BENIGN, oracles, benign=True)
+            check_mutation(directory, graph, expected, mutation, oracles)
+        check_mutation(directory, graph, expected, BENIGN, oracles, benign=True)
 
 
 if __name__ == "__main__":
