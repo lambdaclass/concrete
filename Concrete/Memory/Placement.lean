@@ -1141,4 +1141,15 @@ theorem paramsValid_iff_some_ceiling {memory : Memory lang profile} (wf : memory
     {ps vs q} : memory.ParamsValid (language := language) ps vs q ↔ ∃ c, memory.ParamsValid ps vs q c :=
   ⟨fun valid => ⟨_, valid⟩, fun ⟨_, valid⟩ => valid.at_bound wf⟩
 
+/-- **Nothing moved, nothing to discard**: `Memory.discardRemainder` collects the moved fields under
+the place first, and there are none. The one owner of this fact (reseal decision L15: it moves next
+to `discardRemainder` in Contracts at the reseal). -/
+theorem discardRemainder_of_noMoved {memory : Memory lang profile}
+    {state : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : MemoryPlace _ ty} {allowCopy : Bool} {ceiling : Nat}
+    (h : state.movedFields = []) : memory.discardRemainder state place allowCopy ceiling = false := by
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
+  cases h
+  rfl
+
 end Concrete.Interfaces.Memory

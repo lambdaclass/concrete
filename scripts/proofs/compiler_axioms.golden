@@ -2793,6 +2793,7 @@ Concrete.Interfaces.Memory.copyRead_iff	Quot.sound propext
 Concrete.Interfaces.Memory.copyRead_iff._simp_1_5	propext
 Concrete.Interfaces.Memory.destOutcome_iff	Quot.sound propext
 Concrete.Interfaces.Memory.destRequest.eq_1	Quot.sound propext
+Concrete.Interfaces.Memory.discardRemainder_of_noMoved	Quot.sound propext
 Concrete.Interfaces.Memory.endLocals_clears_materialized	Quot.sound propext
 Concrete.Interfaces.Memory.endOwnerView.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.ends_materialized	Quot.sound propext
@@ -4699,7 +4700,6 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4'	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4'._simp_1_2	propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cWrites4._simp_1_2	propext
-Concrete.Memory.SSARenamingSpike.CallWitness.discardRemainder_of_unmoved	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.fCompat	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.fEdge	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.fEdge._simp_1_4	propext
@@ -11564,7 +11564,6 @@ _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.definitionRoot.match_1
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.definitionRoot.match_1.eq_2	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.definitionRoot.match_1.eq_3	propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.definitionRoot_reclass	propext
-_private.Concrete.Memory.StepSimulation.0.Concrete.Memory.discardRemainder_of_noMoved	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.dst_result_iff	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.dst_step_obs_none	Quot.sound propext
 _private.Concrete.Memory.StepSimulation.0.Concrete.Memory.dst_step_of_raw	Quot.sound propext

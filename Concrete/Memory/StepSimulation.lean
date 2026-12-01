@@ -4212,15 +4212,6 @@ private theorem source_begins_representsCheckpoint {mir : MIR lang profile}
   · exact hqLive
   · exact hliveSub r hr'
 
-private theorem discardRemainder_of_noMoved {memory : Interfaces.Memory lang profile}
-    {st : MemoryRegisters language profile} {ty : language.operands.Ty}
-    (pl : MemoryPlace _ ty) (allow : Bool) (c : Nat) (h : st.movedFields = []) :
-    memory.discardRemainder st pl allow c = false := by
-  cases st with | mk frame bytes callers effects ownership nextAddressId exhausted =>
-  cases frame with | mk fr bl pc vv mat lv ini zv addr mf =>
-  dsimp only at h; subst h
-  with_unfolding_all rfl
-
 private theorem related_write_permits
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
@@ -4237,12 +4228,12 @@ private theorem related_write_permits
       mir.logicalView.authorizeWrite p srcPl := by
   have hdiscQ : memory.discardRemainder q (reclassPlace (fnCls mir q.frame locals) srcPl) true c = false ∧
       memory.discardRemainder q (reclassPlace (fnCls mir q.frame locals) srcPl) false c = false :=
-    ⟨discardRemainder_of_noMoved _ true c ht.active.noMoved,
-     discardRemainder_of_noMoved _ false c ht.active.noMoved⟩
+    ⟨Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := true) ht.active.noMoved,
+     Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := false) ht.active.noMoved⟩
   have hdiscP : mir.logicalView.discardRemainder p srcPl true = false ∧
       mir.logicalView.discardRemainder p srcPl false = false :=
-    ⟨discardRemainder_of_noMoved _ true _ hs.active.noMoved,
-     discardRemainder_of_noMoved _ false _ hs.active.noMoved⟩
+    ⟨Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := true) hs.active.noMoved,
+     Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := false) hs.active.noMoved⟩
   have hmayQ : memory.mayInitialize q (reclassPlace (fnCls mir q.frame locals) srcPl) c = true := by
     simp only [Interfaces.Memory.mayInitialize, reclassPlace, hpath, List.isEmpty_nil,
       Interfaces.Memory.initializedAt, ht.active.noMoved, List.any_nil, Bool.not_false, Bool.and_true]
@@ -4873,9 +4864,9 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
     simp only [Interfaces.Memory.ownerView, hfn, hs.active.noAddr, hb.noAddr, hs.noNextAddr, hb.noNextAddr,
       hs.noOwn, hb.noOwn, hmut]
   have hdiscQ : memory.discardRemainder q physPl true c = false ∧ memory.discardRemainder q physPl false c = false :=
-    ⟨discardRemainder_of_noMoved _ true c hb.noMoved, discardRemainder_of_noMoved _ false c hb.noMoved⟩
+    ⟨Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := true) hb.noMoved, Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := false) hb.noMoved⟩
   have hdiscP : mir.logicalView.discardRemainder p srcPl true = false ∧ mir.logicalView.discardRemainder p srcPl false = false :=
-    ⟨discardRemainder_of_noMoved _ true _ hs.active.noMoved, discardRemainder_of_noMoved _ false _ hs.active.noMoved⟩
+    ⟨Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := true) hs.active.noMoved, Interfaces.Memory.discardRemainder_of_noMoved (allowCopy := false) hs.active.noMoved⟩
   have hmayQ : memory.mayInitialize q physPl c = true := by
     simp only [Interfaces.Memory.mayInitialize, physPl, reclassPlace, hpath, List.isEmpty_nil,
       Interfaces.Memory.initializedAt, hb.noMoved, List.any_nil, Bool.not_false, Bool.and_true]

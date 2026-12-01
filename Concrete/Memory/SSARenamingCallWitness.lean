@@ -570,16 +570,6 @@ theorem markWritten_ownership_of_unaddressed {state : MemoryRegisters language p
   · exact rfl
   · rfl
 
-/-- **Nothing moved, nothing to discard**: `Memory.discardRemainder` collects the moved fields under
-the place first, and there are none. -/
-theorem discardRemainder_of_unmoved {lang : LoweringLanguage language.operands.Ty}
-    {memory : Memory lang profile} {state : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {allowCopy : Bool} {ceiling : Nat}
-    (h : state.movedFields = []) : memory.discardRemainder state place allowCopy ceiling = false := by
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
-  cases h
-  rfl
-
 end AdvanceFields
 
 /-! The fields of the witness's own step functions, each by `rfl`. -/
@@ -647,12 +637,12 @@ theorem cVWrite_nextAddressId (q : MemoryRegisters pLanguage witnessProfile) (x 
 theorem cVWrite_resourceExhausted (q : MemoryRegisters pLanguage witnessProfile) (x : PlaceId) :
     (cVWrite q x).resourceExhausted = q.resourceExhausted := rfl
 
-/-- `discardRemainder_of_unmoved` at the witness's lowering and `m` (the lowering's types are the
+/-- `Interfaces.Memory.discardRemainder_of_noMoved` at the witness's lowering and `m` (the lowering's types are the
 language's only up to unfolding, so the generic lemma does not rewrite there). -/
 theorem cDiscard_unmoved {memory : Memory witnessLowering witnessProfile}
     {s : MemoryRegisters pLanguage witnessProfile} {allowCopy : Bool} {ceiling : Nat}
     (h : s.movedFields = []) : memory.discardRemainder (language := pLanguage) s mP allowCopy ceiling = false :=
-  discardRemainder_of_unmoved h
+  Concrete.Interfaces.Memory.discardRemainder_of_noMoved h
 
 /-- Fails unless the main goal mentions no local (in particular not the base `b`). -/
 elab "closed_goal" : tactic => Lean.Elab.Tactic.withMainContext do
