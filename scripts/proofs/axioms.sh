@@ -7,9 +7,11 @@
 #      declares a theorem contributes one, so the population cannot shrink unnoticed;
 #   A  every theorem's transitive axioms (Lean.collectAxioms) are among the standard three;
 #   G  the inventory's golden view equals its golden byte for byte. The view is the inventory
-#      (`<theorem>\t<axioms>`) with every simp auxiliary `<parent>._simp_<i>_<j>` whose parent is a
-#      theorem of the inventory and whose axioms are among the parent's folded into the parent's
-#      row, which counts them in a third column (`fold_auxiliaries`). A theorem added, removed or
+#      (`<theorem>\t<axioms>`) with every simp auxiliary `<parent>._simp_<i>_<j>` that Lean
+#      generated (it has no declaration ranges: theorems.lean PROOF_MODE=generated), whose parent is
+#      a theorem of the inventory and whose axioms are among the parent's folded into the parent's
+#      row, which counts them in a third column (`fold_auxiliaries`). A theorem written in a source
+#      file keeps its own row whatever its name. A theorem added, removed or
 #      renamed, one that starts or stops using an axiom, or a change in a theorem's number of simp
 #      auxiliaries changes the golden in the same commit, where review sees it; A still checks every
 #      auxiliary. `--update` rewrites it from the build.
@@ -20,9 +22,10 @@
 # persisted with declarations in oleans, never names or manual review. Compiler provenance is
 # decided; toolchain implementation and task allocation remain prerequisites. Until validated
 # persistent provenance and its consumer exist, the full-theorem G above is an interim safeguard.
-# Its name-based fold of simp auxiliaries is presentation only: it exempts nothing from A, and a
-# fold that hides an axiom is impossible (an auxiliary keeps its row unless its parent's axioms
-# cover its own). Provenance replaces the name match when it exists.
+# Its fold of simp auxiliaries is presentation only: it exempts nothing from A, a fold that hides
+# an axiom is impossible (an auxiliary keeps its row unless its parent's axioms cover its own), and
+# it folds only declarations without source ranges, so a source-written theorem cannot hide behind
+# an auxiliary's name. Provenance replaces the name match when it exists.
 # No baseline-SHA removal exception is the end state.
 #
 # NEGATIVE CONTROLS run the same code on bad inputs and require the failure: an axiom declared and
@@ -50,18 +53,20 @@ standard_only() {
 }
 # golden_diff VIEW GOLDEN → the differing lines, empty when equal
 golden_diff() { diff <(grep -v '^#' "$2") "$1" | grep '^[<>]'; }
-# fold_auxiliaries INVENTORY → its golden view (G above). A simp auxiliary that names no theorem of
-# the inventory, or uses an axiom its parent does not, keeps its own row.
+# fold_auxiliaries INVENTORY GENERATED → its golden view (G above). GENERATED lists the theorems
+# without declaration ranges. A simp auxiliary that is not among them, names no theorem of the
+# inventory, or uses an axiom its parent does not, keeps its own row.
 fold_auxiliaries() {
-  awk -F'\t' '
+  awk -F'\t' -v generatedFile="$2" '
     function among(axioms, parent,   n, i, mine, theirs, have) {
       n = split(parent, theirs, " "); for (i = 1; i <= n; i++) have[theirs[i]] = 1
       n = split(axioms, mine, " "); for (i = 1; i <= n; i++) if (!(mine[i] in have)) return 0
       return 1
     }
+    BEGIN { while ((getline name < generatedFile) > 0) generated[name] = 1; close(generatedFile) }
     NR == FNR { axioms[$1] = $2; next }
     {
-      if (match($1, /\._simp_[0-9]+_[0-9]+$/)) {
+      if (($1 in generated) && match($1, /\._simp_[0-9]+_[0-9]+$/)) {
         parent = substr($1, 1, RSTART - 1)
         if ((parent in axioms) && among($2, axioms[parent])) { folded[parent]++; next }
       }
@@ -105,7 +110,8 @@ audit_library() {
     return
   fi
   ok "every $pkg theorem's transitive axioms are among $STANDARD_AXIOMS"
-  fold_auxiliaries "$inventory" > "$TMP/$pkg.view.tsv" || { no "$pkg golden view failed"; return; }
+  population generated > "$TMP/$pkg.generated.txt" || { no "$pkg generated-theorem enumeration failed"; return; }
+  fold_auxiliaries "$inventory" "$TMP/$pkg.generated.txt" > "$TMP/$pkg.view.tsv" || { no "$pkg golden view failed"; return; }
 
   if [ "${3:-}" = --update ]; then
     {
@@ -303,17 +309,21 @@ EOF
     ok "control: $PROOF_PKG refuses only the theorem using the declared axiom"
   fi
 
+  # A source-written theorem named like a simp auxiliary of `clean` keeps its own row.
   cat > "$TMP/c-clean.lean" <<EOF
 theorem $namespace.clean : 1 = 1 := rfl
+theorem $namespace.clean._simp_1_1 : 3 = 3 := rfl
 private theorem $namespace.hidden : 2 = 2 := rfl
 EOF
   if population theorems "$TMP/c-clean.lean" > "$TMP/c-clean.tsv" && standard_only "$TMP/c-clean.tsv" &&
-     fold_auxiliaries "$TMP/c-clean.tsv" > "$TMP/c-clean.view.tsv"; then
+     population generated "$TMP/c-clean.lean" > "$TMP/c-clean.generated.txt" &&
+     fold_auxiliaries "$TMP/c-clean.tsv" "$TMP/c-clean.generated.txt" > "$TMP/c-clean.view.tsv"; then
     # A private name includes the random filename of the temporary enumerator.
     delta=$(golden_diff "$TMP/c-clean.view.tsv" "$golden" |
       sed -E "s/^> _private\\..*\\.0\\.$namespace\\./> _private.0.$namespace./")
-    [ "$delta" = "$(printf '> %s.clean\t\n> _private.0.%s.hidden\t' "$namespace" "$namespace")" ] \
-      && ok "control: new $PROOF_PKG public and private theorems change the golden" \
+    [ "$delta" = "$(printf '> %s.clean\t\n> %s.clean._simp_1_1\t\n> _private.0.%s.hidden\t' \
+        "$namespace" "$namespace" "$namespace")" ] \
+      && ok "control: new $PROOF_PKG public and private theorems change the golden; a source-written _simp_ name is not folded" \
       || no "control: new $PROOF_PKG public and private theorems gave the diff '$delta'"
   else
     no "control: $PROOF_PKG axiom-free theorem enumeration or axiom check failed"
@@ -334,17 +344,20 @@ axiom_controls ConcreteSpec "$GOLDEN"
 axiom_controls ConcreteSpecEvidence "$EVIDENCE_GOLDEN"
 axiom_controls Concrete "$COMPILER_GOLDEN"
 
-# The golden view folds a simp auxiliary only into a theorem of the inventory whose axioms include
-# its own, and counts it there; every other row is kept as it is.
+# The golden view folds a generated simp auxiliary only into a theorem of the inventory whose
+# axioms include its own, and counts it there; every other row, a source-written one with an
+# auxiliary's name (Fold.parent._simp_4_1) included, is kept as it is.
 printf '%s\t%s\n' Fold.parent propext Fold.parent._simp_1_2 propext Fold.parent._simp_3_1 '' \
-  Fold.bare '' Fold.bare._simp_1_1 propext Fold.orphan._simp_1_1 propext Fold.parentish_simp_1_1 '' \
-  > "$TMP/fold.tsv"
+  Fold.parent._simp_4_1 '' Fold.bare '' Fold.bare._simp_1_1 propext Fold.orphan._simp_1_1 propext \
+  Fold.parentish_simp_1_1 '' > "$TMP/fold.tsv"
+printf '%s\n' Fold.parent._simp_1_2 Fold.parent._simp_3_1 Fold.bare._simp_1_1 Fold.orphan._simp_1_1 \
+  Fold.parentish_simp_1_1 > "$TMP/fold.generated"
 printf '%s\t%s\t%s\n' Fold.parent propext '+2 simp auxiliaries' > "$TMP/fold.expected"
-printf '%s\t%s\n' Fold.bare '' Fold.bare._simp_1_1 propext Fold.orphan._simp_1_1 propext \
+printf '%s\t%s\n' Fold.parent._simp_4_1 '' Fold.bare '' Fold.bare._simp_1_1 propext Fold.orphan._simp_1_1 propext \
   Fold.parentish_simp_1_1 '' >> "$TMP/fold.expected"
-if fold_auxiliaries "$TMP/fold.tsv" | cmp -s - "$TMP/fold.expected"; then
-  ok "control: the golden view folds only simp auxiliaries whose parent's axioms cover theirs"
+if fold_auxiliaries "$TMP/fold.tsv" "$TMP/fold.generated" | cmp -s - "$TMP/fold.expected"; then
+  ok "control: the golden view folds only generated simp auxiliaries whose parent's axioms cover theirs"
 else
-  no "control: unexpected golden view of the fold control: $(fold_auxiliaries "$TMP/fold.tsv" | tr '\t\n' ' |')"
+  no "control: unexpected golden view of the fold control: $(fold_auxiliaries "$TMP/fold.tsv" "$TMP/fold.generated" | tr '\t\n' ' |')"
 fi
 finish

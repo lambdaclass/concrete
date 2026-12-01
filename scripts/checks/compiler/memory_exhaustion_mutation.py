@@ -11,14 +11,21 @@ compiles the control with every pinned statement appended (`pin_*`, so that weak
 fails the run) and with the mutant's refutation probe. Errors are attributed to the declaration
 that contains them.
 
+Lean keeps a declaration whose proof fails in the environment, proved by `sorryAx`, and a
+declaration that cites it compiles without an error. So the observed text also asks
+`#print axioms` of every pinned declaration, its pin and the probe: a declaration that compiles
+but depends on `sorryAx` is tainted, it compiles only through a failed one.
+
 A mutant's verdict is one of:
 - killed: its target declaration fails, and nothing else does, and its refutation probe (a kernel
-  proof that the target's statement is false under the mutant) compiles;
+  proof that the target's statement is false under the mutant) compiles without `sorryAx`;
+  declarations tainted by the target (its pin, a theorem that cites it) are reported;
 - survived: the target compiles under the mutant;
-- not-refuted: the target fails but the probe does not compile, so the failure may be a proof
-  script's, not a false statement's;
-- overkilled: a declaration other than the target and the probe fails (in particular
-  `head_only_rollback`, which every mutant must leave true), so the kill is not specific;
+- not-refuted: the target fails but the probe does not compile, or compiles only through a failed
+  declaration, so the failure may be a proof script's, not a false statement's;
+- overkilled: a declaration other than the target and the probe fails, or `head_only_rollback`
+  (which every mutant must leave true, independently of the target) or its pin is tainted, so the
+  kill is not specific;
 - mutant-inconsistent: a rebuilt module of the closure does not compile under the mutant;
 - anchor-missing: the mutated text does not occur exactly once in Contracts.
 Every mutant must be killed; two controls must not be (`CONTROLS`). Without a mutant, every
@@ -34,6 +41,7 @@ claim true and never tested a write followed by a rollback. Its successors are t
 mutant (no exhaustion after a write), each killed by a compiling kernel refutation.
 """
 
+import json
 from pathlib import Path
 import re
 import sys
@@ -65,7 +73,8 @@ PINS = {
       partialState.bytes ≠ forced.bytes""",
     "rollback_after_write": """
     (program true).HandoffWF (language := Language) ∧ exec.finite (program true) forced ∧
-    (writtenByte 2).bytes ≠ forced.bytes ∧
+    (∃ partialState, (program true).StepOutcome (language := Language) forced partialState true ∧
+      partialState.bytes ≠ forced.bytes) ∧
     exec.step (program true) forced {forced with resourceExhausted := true} ∧
     exec.result (program true) {forced with resourceExhausted := true} .resourceExhausted ∧
     ∀ next, exec.step (program true) forced next → next = {forced with resourceExhausted := true}""",
@@ -94,6 +103,17 @@ theorem probe_no_exhaustion_after_write :
   obtain ⟨path, -⟩ := jump_outcome true rfl outcome
   cases path with
   | exhausted _ => exact differs rfl""",
+    # Not a refutation: it compiles under the bytes-only mutant only by citing the failed target,
+    # whose uniqueness clause is false there. The taint check must refuse it (`CONTROLS`).
+    "probe_cites_target": """
+theorem probe_cites_target : False := by
+  obtain ⟨partialState, outcome, differs⟩ := exhausting_write_path
+  let kept : State := {forced with resourceExhausted := true, bytes := partialState.bytes}
+  have step : exec.step (program true) forced kept := by
+    with_unfolding_all exact ⟨rfl, ⟨partialState, outcome, rfl⟩, [], rfl⟩
+  have unique := rollback_after_write.2.2.2.2.2 kept step
+  have restored : kept.bytes = forced.bytes := by rw [unique]
+  exact differs restored""",
 }
 
 STEP_CLAUSE = (
@@ -108,10 +128,25 @@ CONS = (
     "      WriteParams memory params values stored next exhausting ceiling →\n"
     "      WriteParams memory (⟨ty, place⟩ :: params) (value :: values) state next exhausting ceiling"
 )
+
+
+def replace_once(text, old, new):
+    """`text` with its one occurrence of `old` replaced; anything else is a harness error, so an
+    edit to the anchor cannot turn a replacement into a silent no-op."""
+    if text.count(old) != 1:
+        raise HarnessError(f"expected one occurrence of {old!r} in {text!r}")
+    return text.replace(old, new)
+
+
 # The binder stays, in its place and typed, so positional patterns over `cons` keep their meaning.
-CONS_FALSE_ONLY = (CONS.replace("stored next exhausting ceiling}", "stored next} {exhausting : Bool} {ceiling}")
-                   .replace("next exhausting ceiling →", "next false ceiling →")
-                   .replace("state next exhausting ceiling", "state next false ceiling"))
+# Every occurrence of `exhausting` in CONS is replaced, each exactly once.
+def cons_false_only():
+    text = replace_once(CONS, "stored next exhausting ceiling}", "stored next} {exhausting : Bool} {ceiling}")
+    text = replace_once(text, "params values stored next exhausting ceiling →", "params values stored next false ceiling →")
+    text = replace_once(text, "state next exhausting ceiling", "state next false ceiling")
+    if "exhausting ceiling" in text:
+        raise HarnessError(f"the false-only mutant still threads `exhausting`: {text!r}")
+    return text
 UNAVAILABLE = "(¬ memory.ParamSpaceFits (⟨ty, place⟩ :: params) state) →"
 
 # (label, old, new, target, probe); every one must be killed.
@@ -120,7 +155,7 @@ MUTANTS = [
      "    ∃ partialState, memory.StepOutcome state partialState true startDefinitions ∧\n"
      "      next = {state with resourceExhausted := true, bytes := partialState.bytes}",
      "rollback_after_write", "probe_rollback_keeps_written_bytes"),
-    ("WriteParams.cons false-only: no exhaustion after a write", CONS, CONS_FALSE_ONLY,
+    ("WriteParams.cons false-only: no exhaustion after a write", CONS, cons_false_only,
      "exhausting_write_path", "probe_no_exhaustion_after_write"),
 ]
 # Disabling failure altogether: Contracts' own progress theorem (ParamsValid.exhausted_of_no_space)
@@ -128,7 +163,9 @@ MUTANTS = [
 NO_FAILURE = ("WriteParams.exhausted impossible", UNAVAILABLE, "False →")
 # Controls, with their expected verdicts. A Step whose conjuncts are swapped means the same: its
 # target's proof script breaks but its probe cannot compile, so it is not a kill (`not-refuted`),
-# and `head_only_rollback`, whose proof does not depend on the branch's shape, still compiles. A
+# and `head_only_rollback`, whose proof does not depend on the branch's shape, still compiles. The
+# bytes-only mutant observed through a probe that cites the failed target is not a kill either:
+# the probe compiles, but only through `sorryAx` (`not-refuted`). A
 # Step whose docstring changes survives: rebuilding the closure alone kills nothing.
 STEP_DOC = "A failed reservation inside a compound transfer commits no partial writes or effects."
 CONTROLS = [
@@ -136,11 +173,18 @@ CONTROLS = [
      "    (∃ partialState, memory.StepOutcome state partialState true startDefinitions) ∧\n"
      "      next = {state with resourceExhausted := true}",
      "rollback_after_write", "probe_rollback_keeps_written_bytes", "not-refuted"),
+    ("control: a probe that compiles only through its failed target", STEP_CLAUSE,
+     "    ∃ partialState, memory.StepOutcome state partialState true startDefinitions ∧\n"
+     "      next = {state with resourceExhausted := true, bytes := partialState.bytes}",
+     "rollback_after_write", "probe_cites_target", "not-refuted"),
     ("control: Step docstring reworded", STEP_DOC,
      "A failed reservation inside a compound transfer commits none of its writes or effects.",
      "rollback_after_write", "probe_rollback_keeps_written_bytes", "survived"),
 ]
 
+# Must compile without `sorryAx` under every mutant: they cannot depend on any target.
+INDEPENDENT = ("head_only_rollback", "pin_head_only_rollback")
+AXIOMS = "#print axioms "
 DECLARATION = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial)\s+)*"
                          r"(?:theorem|lemma|def|abbrev|instance|example|structure|inductive|opaque)\b\s*([^\s:({\[]*)")
 
@@ -167,19 +211,31 @@ def check_closure(graph):
           f"no rebuilt module but Contracts names Step or WriteParams", flush=True)
 
 
+def queried(probes):
+    """The declarations whose axioms the observed text prints."""
+    return [*PINS, *(f"pin_{name}" for name in PINS), *probes]
+
+
 def observed_text(probes):
     pins = "\n".join(f"theorem pin_{name} :{statement} :=\n  {name}\n" for name, statement in PINS.items())
+    queries = "".join(f"{AXIOMS}{name}\n" for name in queried(probes))
     return (CONTROL.read_text(encoding="utf-8") + f"\nnamespace {NAMESPACE}\n\n"
             "open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface\n\n"
-            + pins + "".join(PROBES[probe] + "\n" for probe in probes) + f"\nend {NAMESPACE}\n")
+            + pins + "".join(PROBES[probe] + "\n" for probe in probes) + "\n" + queries
+            + f"\nend {NAMESPACE}\n")
 
 
 def failing_declarations(text, output):
-    """{declaration name: [error, ...]} for the errors of a `lean --json` run on `text`."""
-    starts = []
+    """({declaration name: [error, ...]}, {queried name: depends on sorryAx}) for a `lean --json`
+    run on `text`. An error in a `#print axioms` query belongs to the queried name, so a queried
+    declaration that does not exist fails; a queried name without an answer is a harness error."""
+    starts, queries = [], {}
     for number, line in enumerate(text.splitlines(), start=1):
         match = DECLARATION.match(line)
-        if match:
+        if line.startswith(AXIOMS):
+            queries[number] = line.removeprefix(AXIOMS).strip()
+            starts.append((number, queries[number]))
+        elif match:
             starts.append((number, match.group(1) or f"example@{number}"))
     found = {}
     for line, error in errors(output):
@@ -187,11 +243,22 @@ def failing_declarations(text, output):
         if owner is None:
             raise HarnessError(f"an error outside every declaration (line {line}): {error}")
         found.setdefault(owner, []).append(error)
-    return found
+    tainted = {}
+    for row in output.splitlines():
+        if row.startswith("{"):
+            message = json.loads(row)
+            line = message.get("pos", {}).get("line")
+            if message.get("severity") == "information" and line in queries:
+                tainted[queries[line]] = "sorryAx" in message["data"]
+    missing = [name for line, name in queries.items() if name not in tainted and name not in found]
+    if missing:
+        raise HarnessError(f"no `#print axioms` answer for {', '.join(missing)}")
+    return found, {name for name, sorry in tainted.items() if sorry}
 
 
 def observe_control(variant, probes):
-    """{declaration: errors} for the control compiled with the pins and `probes` in `variant`."""
+    """({declaration: errors}, tainted declarations) for the control compiled with the pins and
+    `probes` in `variant`."""
     text = observed_text(probes)
     observed = variant.directory / "observed" / CONTROL.name
     observed.parent.mkdir()
@@ -216,16 +283,23 @@ def mutant_verdict(variant, target, probe):
     problems = variant.problems()
     if problems:
         raise HarnessError(f"{variant.label}: the variant is inconsistent: {'; '.join(problems)}")
-    failing = observe_control(variant, [probe])
+    failing, tainted = observe_control(variant, [probe])
     others = {name: errs for name, errs in failing.items() if name not in (target, probe)}
     if others:
         return "overkilled", f"also fails at {first_lines(others)}"
+    dependent = sorted(name for name in INDEPENDENT if name in tainted)
+    if dependent:
+        return "overkilled", f"{', '.join(dependent)} compile only through a failed declaration"
     if target not in failing:
         return "survived", f"{target} compiles"
     if probe in failing:
         return "not-refuted", f"{target} fails but {probe} does not compile: {first_lines({probe: failing[probe]})}"
-    return "killed", (f"{target} fails ({failing[target][0].splitlines()[0]}), {probe} compiles, "
-                      f"every other declaration compiles")
+    if probe in tainted:
+        return "not-refuted", f"{target} fails but {probe} compiles only through a failed declaration (sorryAx)"
+    through = sorted(tainted - {target})
+    return "killed", (f"{target} fails ({failing[target][0].splitlines()[0]}), {probe} compiles without sorryAx, "
+                      f"every other declaration compiles"
+                      + (f"; tainted by {target}: {', '.join(through)}" if through else ""))
 
 
 def no_failure_verdict(variant):
@@ -240,10 +314,12 @@ def no_failure_verdict(variant):
 
 def pristine_verdict(variant):
     variant.require_built()
-    failing = observe_control(variant, list(PROBES))
+    failing, tainted = observe_control(variant, list(PROBES))
     unexpected = {name: errs for name, errs in failing.items() if name not in PROBES}
     if unexpected:
         raise SystemExit(f"the pristine control fails: {first_lines(unexpected)}")
+    if tainted - set(PROBES):
+        raise SystemExit(f"pristine declarations depend on sorryAx: {', '.join(sorted(tainted - set(PROBES)))}")
     compiled = [probe for probe in PROBES if probe not in failing]
     if compiled:
         raise SystemExit(f"probes compile without their mutants: {', '.join(compiled)}")
@@ -263,6 +339,7 @@ def main():
     expected.update({label: verdict for label, *_, verdict in CONTROLS})
     for label, old, new, target, probe in [*MUTANTS, (*NO_FAILURE, None, None),
                                            *(control[:5] for control in CONTROLS)]:
+        new = new() if callable(new) else new
         count = source.count(old)
         if count != 1:
             print(f"verdict\t{label}\tanchor-missing\t{count} occurrences of the mutated text in {CONTRACTS}",

@@ -248,16 +248,18 @@ theorem exhausting_write_path :
     written_bytes_differ⟩
 
 /-- A live first destination admits the u8 write at 2, and the later reservation fails for
-every placement; the jump may also abort at its head (`exhaustion_at_head`). Whichever derivation
-exhausts, execution terminates at the original jump with the entire register state restored,
-including the bytes a written prefix changed (`exhausting_write_path`), and no other step exists. -/
+every placement; the jump may also abort at its head (`exhaustion_at_head`). The theorem states
+that an exhausting derivation of the reachable jump abandons bytes that differ from the
+checkpoint's (`exhausting_write_path`), and that execution nevertheless terminates at the original
+jump with the entire register state restored, bytes included, by the only step there is. -/
 theorem rollback_after_write :
     (program true).HandoffWF (language := Language) ∧ exec.finite (program true) forced ∧
-    (writtenByte 2).bytes ≠ forced.bytes ∧
+    (∃ partialState, (program true).StepOutcome (language := Language) forced partialState true ∧
+      partialState.bytes ≠ forced.bytes) ∧
     exec.step (program true) forced {forced with resourceExhausted := true} ∧
     exec.result (program true) {forced with resourceExhausted := true} .resourceExhausted ∧
     ∀ next, exec.step (program true) forced next → next = {forced with resourceExhausted := true} := by
-  refine ⟨handoff true, finite_next (reach_jump true) ?_, written_bytes_differ, ?_, by with_unfolding_all rfl, ?_⟩
+  refine ⟨handoff true, finite_next (reach_jump true) ?_, exhausting_write_path, ?_, by with_unfolding_all rfl, ?_⟩
   · with_unfolding_all
       exact ⟨rfl, ⟨_, rfl, _, ⟨by decide, .inr ⟨rfl, _, rfl, .inr
         ⟨by decide, ⟨0⟩, 2, ⟨1⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
@@ -288,7 +290,15 @@ theorem rollback_after_write :
 The jump passes the u16 alone, from a state whose byte at 2 is written: no placement of the u16
 exists (`fragmented`), so `WriteParams.cons` never applies and every exhausting derivation is
 `WriteParams.exhausted` at the checkpoint. The harness requires `head_only_rollback` to hold under
-every mutant it kills, so a kill comes from the written prefix and not from collateral breakage. -/
+every mutant it kills, so a kill comes from the written prefix and not from collateral breakage.
+
+`headState` is constructed, not reached: `headOnly`'s entry block is the jump alone, so from its
+initial state the u16 always fits and no run of `headOnly` arrives at `headState`. The observer
+does not need reachability. Its role is specificity: `Step` and `StepOutcome` are defined on every
+state, so `head_only_rollback` is a statement about the committed step's rule (an exhausted jump
+that cannot write keeps the checkpoint's bytes) and fails under a mutant exactly when that rule
+changes, wherever the state comes from. Behaviour of reachable runs is `rollback_after_write`'s
+claim, whose fixture state `forced` is reached (`exec.finite (program true) forced`). -/
 
 def headEdge : CFGEdge (Sigma (MemoryRead _ Lowering.literal)) := ⟨⟨1⟩, [⟨u16Ty, .literal ⟨[42, 0]⟩⟩]⟩
 def headEntry : MemoryBlock Lowering := ⟨⟨0⟩, [], [], .jump headEdge, []⟩
