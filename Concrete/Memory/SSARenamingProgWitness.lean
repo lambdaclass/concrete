@@ -361,7 +361,7 @@ theorem pOp {rho stk} (hPR : ProgRel (language := pLanguage) (pMem o) (pSSA o) (
   op_prog_target_step_safe (pP o) (pFormed o) pLanguage_preservesOwnIdsBounded hPR
     (mBlk := ⟨⟨0⟩, [], pBody o, .ret none, []⟩) (by with_unfolding_all rfl) (orig := o) (by with_unfolding_all rfl)
     (pPP o) (pWF1 o) (pReach o (pSteps1 o)).1 (pLayoutsWF o) (pReach o (pSteps1 o)).2.2
-    ⟨_, Memory.step_iff_stepWith.mpr ⟨_, pM2 o⟩⟩ (by with_unfolding_all rfl)
+    (Memory.acts_of_step (Memory.step_iff_stepWith.mpr ⟨_, pM2 o⟩)) (by with_unfolding_all rfl)
 
 /-- **The `.op`'s trap agrees** (`op_trap_agree`, no loads): the lowered op traps exactly when the
 source op does, and neither does. -/

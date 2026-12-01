@@ -102,11 +102,16 @@ theorem begin_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA 
   · -- a materialized root: the target's located begin is matched
     simp only [Memory.instPlan, hMat, Option.map_some, Option.some.injEq] at hPlan
     subst hPlan
-    refine .matched (.refl _) fun ch qT hT => ?_
     have hAtR : body[q'.instruction]? = some (decodeRegOp (ssa.baseOf q.frame) (.located orig (.beginLifetime x))) := by
       have h0 := congrArg (fun l => l[0]?) hDrop
       simpa [List.getElem?_drop] using h0
     obtain ⟨blkR, hBlkR⟩ := ssa.regView_blockAt_of_bodyAt hBody
+    have hRes : ssa.regView.hostedResult q' = memHostedResult mem q := by
+      obtain ⟨n₀, hS₀⟩ := hSafe
+      exact hostedResult_quiet_agree hS₀
+        ((R.to_checkpoint hPR.1.1).exhaustedEq.trans (Memory.not_exhausted_of_step hS₀)) hBody hBlkR hAtR
+        fun _ => rfl
+    refine .matched (.refl _) hRes fun ch qT hT => ?_
     have hMat' : mem.classAt q.frame x = some .materialized := hMat
     obtain ⟨n, hM, hCase⟩ := begin_mat_target_step_safe hForm hCompat hPR.1.1 hWF hWF' P.header wf rh rh'
       hBlkAt hOp rfl hBody hBlkR hAtR hMat' hSafe ch hT
@@ -157,11 +162,16 @@ theorem end_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA la
   · -- a materialized root: the target's located end is matched
     simp only [Memory.instPlan, hMat, Option.map_some, Option.some.injEq] at hPlan
     subst hPlan
-    refine .matched (.refl _) fun ch qT hT => ?_
     have hAtR : body[q'.instruction]? = some (decodeRegOp (ssa.baseOf q.frame) (.located orig (.endLifetime x))) := by
       have h0 := congrArg (fun l => l[0]?) hDrop
       simpa [List.getElem?_drop] using h0
     obtain ⟨blkR, hBlkR⟩ := ssa.regView_blockAt_of_bodyAt hBody
+    have hRes : ssa.regView.hostedResult q' = memHostedResult mem q := by
+      obtain ⟨n₀, hS₀⟩ := hSafe
+      exact hostedResult_quiet_agree hS₀
+        ((R.to_checkpoint hPR.1.1).exhaustedEq.trans (Memory.not_exhausted_of_step hS₀)) hBody hBlkR hAtR
+        fun _ => rfl
+    refine .matched (.refl _) hRes fun ch qT hT => ?_
     obtain ⟨n, hM, hR1, -⟩ := end_mat_target_step_safe P.header hCompat hPR.1.1 hWF hWF'
       hBlkAt hOp rfl hBody hBlkR hAtR hMat hSafe hT
     refine ⟨n, hM, ?_⟩

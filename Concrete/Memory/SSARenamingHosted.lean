@@ -418,6 +418,154 @@ theorem SpikeRegView.hostedResult_none_of_step {rv : SpikeRegView lang profile}
     {s n : MemoryRegisters language profile} (h : rv.Step s n) : rv.hostedResult s = none := by
   simp [SpikeRegView.hostedResult, hostedOf, SpikeRegView.terminalObservation_none_of_step h]
 
+/-- The register view's hosted result is `none` where it observes nothing. -/
+theorem SpikeRegView.hostedResult_none_of_observation {rv : SpikeRegView lang profile}
+    {s : MemoryRegisters language profile} (h : rv.terminalObservation s = none) :
+    rv.hostedResult s = none := by
+  simp [SpikeRegView.hostedResult, hostedOf, h]
+
+/-- **A `Memory` step observes nothing**, as for the register view
+(`SpikeRegView.terminalObservation_none_of_step`): an exhausted state does not step, an instruction
+that steps has no instruction trap, and a terminator that steps is a jump, a branch, or a return
+with a caller. -/
+theorem Memory.terminalObservation_none_of_step {memory : Memory lang profile}
+    {s n : MemoryRegisters language profile} (h : memory.Step s n) : memory.terminalObservation s = none := by
+  have key : ∀ {ex : Bool} {p : MemoryRegisters language profile}, s.resourceExhausted = false →
+      memory.StepOutcome s p ex → memory.terminalObservation s = none := by
+    intro ex p hEx ⟨blk, hBlk, hM⟩
+    unfold Memory.terminalObservation
+    simp only [hEx, hBlk, Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+    cases hOp : blk.body[s.instruction]? with
+    | some op =>
+      rw [hOp] at hM
+      simp only [instructionTrap_none_of_step hM]
+    | none =>
+      rw [hOp] at hM
+      obtain ⟨hLen, hCtl⟩ := hM
+      simp only [hLen, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      rcases controlStep_no_observation hCtl with hC | ⟨hR, hT⟩
+      · cases hE : blk.ending with
+        | ret v =>
+          cases v with
+          | none => rfl
+          | some x =>
+            have : s.callers.isEmpty = false := by
+              cases hcs : s.callers with
+              | nil => exact absurd hcs hC
+              | cons _ _ => rfl
+            simp [this]
+        | trap k o => rw [hE] at hCtl; exact hCtl.elim
+        | _ => rfl
+      · cases hE : blk.ending with
+        | ret v => exact absurd hE (hR v)
+        | trap k o => exact absurd hE (hT k o)
+        | _ => rfl
+  unfold Memory.Step at h
+  split at h
+  · exact h.elim
+  rename_i hEx
+  have hEx' : s.resourceExhausted = false := by simpa using hEx
+  split at h
+  · obtain ⟨-, p, hP⟩ := h
+    exact key hEx' hP
+  · exact key hEx' h
+
+/-- **A quiet register-view state is not a result**: unexhausted, at a synthetic op, at a located
+instruction with no instruction trap (anything but an `.op` or a `.call`), or at a block end that
+jumps, branches, or returns to a caller. -/
+theorem SpikeRegView.terminalObservation_quiet {rv : SpikeRegView lang profile}
+    {q : MemoryRegisters language profile} (hX : q.resourceExhausted = false)
+    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
+    (hB : rv.bodyAt q.frame q.block = some body) (hK : rv.metaView.blockAt q = some blk)
+    (hI : (∃ site synth, body[q.instruction]? = some (.synthetic site synth)) ∨
+      (∃ origin inst, body[q.instruction]? = some (.located origin inst) ∧
+        ∀ t, rv.metaView.instructionTrap t inst = none) ∨
+      (q.instruction = body.length ∧ ((∃ e, blk.ending = .jump e) ∨
+        (∃ t y n, blk.ending = .branch t y n) ∨ (∃ v, blk.ending = .ret v ∧ q.callers ≠ [])))) :
+    rv.terminalObservation q = none := by
+  unfold SpikeRegView.terminalObservation
+  simp only [hX, Bool.false_eq_true, ↓reduceIte, hB, hK, Option.bind_eq_bind, Option.bind_some]
+  rcases hI with ⟨site, synth, hOp⟩ | ⟨origin, inst, hOp, hT⟩ | ⟨hPC, ⟨e, hEnd⟩ | ⟨t, y, n, hEnd⟩ | ⟨v, hEnd, hC⟩⟩
+  · simp only [hOp]
+  · simp [hOp, hT]
+  · simp [hPC, hEnd]
+  · simp [hPC, hEnd]
+  · have hE : q.callers.isEmpty = false := by
+      cases hcs : q.callers with
+      | nil => exact absurd hcs hC
+      | cons _ _ => rfl
+    cases v with
+    | none => simp [hPC, hEnd]
+    | some x => simp [hPC, hEnd, hE]
+
+/-- `Memory`'s hosted result is `none` at a state that steps. -/
+theorem memHostedResult_none_of_step {memory : Memory lang profile}
+    {s n : MemoryRegisters language profile} (h : memory.Step s n) : memHostedResult memory s = none := by
+  simp [memHostedResult_eq, hostedOf, Memory.terminalObservation_none_of_step h]
+
+/-- **A source with a hosted result at an instruction traps there**: an unexhausted state at an
+instruction observes only its instruction trap. -/
+theorem instructionTrap_of_result {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (hX : q.resourceExhausted = false) {blk : MemoryBlock lang} (hB : memory.blockAt q = some blk)
+    {op : LocatedOp (MemoryInst lang)} (hOp : blk.body[q.instruction]? = some op)
+    (h : memHostedResult memory q ≠ none) : memory.instructionTrap q op.instruction ≠ none := by
+  intro hT; apply h
+  simp [memHostedResult_eq, hostedOf, Memory.terminalObservation, hX, hB, hOp, hT]
+
+/-- A state that steps is not exhausted. -/
+theorem Memory.not_exhausted_of_step {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    (h : memory.Step s n) : s.resourceExhausted = false := by
+  cases hX : s.resourceExhausted with
+  | false => rfl
+  | true => unfold Memory.Step at h; rw [hX] at h; exact h.elim
+
+/-- **A stepping source against a quiet located target instruction**: both hosted results are
+`none` (`memHostedResult_none_of_step`, `SpikeRegView.terminalObservation_quiet`). -/
+theorem hostedResult_quiet_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {q n s : MemoryRegisters language profile} (hS : mem.Step q n) (hX : s.resourceExhausted = false)
+    {body : List (MemoryViewOp lang)} (hB : rv.bodyAt s.frame s.block = some body)
+    {blk : MemoryBlock lang} (hK : rv.metaView.blockAt s = some blk) {origin : Origin} {inst : MemoryInst lang}
+    (hOp : body[s.instruction]? = some (.located origin inst)) (hT : ∀ t, rv.metaView.instructionTrap t inst = none) :
+    rv.hostedResult s = memHostedResult mem q := by
+  rw [memHostedResult_none_of_step hS]
+  exact SpikeRegView.hostedResult_none_of_observation
+    (SpikeRegView.terminalObservation_quiet hX hB hK (.inr (.inl ⟨origin, inst, hOp, hT⟩)))
+
+/-! ## The source acts (rd42 observing ruling) -/
+
+/-- **The source acts at `q`**: it is not exhausted, and it steps or has a hosted result. This is
+what `ProgRel.liftStep` needs of the source; a safe program acts at every reachable unexhausted
+state (`Memory.acts_of_safe`). The exhausted pair is handled outside the lifts (exhausted
+agreement). -/
+def _root_.Concrete.Interfaces.Memory.Acts (memory : Memory lang profile)
+    (q : MemoryRegisters language profile) : Prop :=
+  q.resourceExhausted = false ∧ ((∃ n, memory.Step q n) ∨ memHostedResult memory q ≠ none)
+
+/-- **A safe program acts at every reachable unexhausted state** (`Memory.step_of_safe`). -/
+theorem Memory.acts_of_safe {memory : Memory lang profile}
+    (hSafe : ProgramSafe (Memory.Execution (language := language)) memory)
+    {p : MemoryRegisters language profile} (hFin : (Memory.Execution (language := language)).finite memory p)
+    (hNX : p.resourceExhausted = false) : memory.Acts p := by
+  refine ⟨hNX, ?_⟩
+  by_cases h : memHostedResult memory p = none
+  · exact .inl (Memory.step_of_safe hSafe hFin h)
+  · exact .inr h
+
+/-- A source that steps acts. -/
+theorem Memory.acts_of_step {memory : Memory lang profile} {p n : MemoryRegisters language profile}
+    (h : memory.Step p n) : memory.Acts p :=
+  ⟨Memory.not_exhausted_of_step h, .inl ⟨n, h⟩⟩
+
+/-- A source that acts and has no hosted result steps. -/
+theorem _root_.Concrete.Interfaces.Memory.Acts.step {memory : Memory lang profile} {p : MemoryRegisters language profile}
+    (h : memory.Acts p) (hR : memHostedResult memory p = none) : ∃ n, memory.Step p n :=
+  h.2.resolve_right fun h' => h' hR
+
+/-- A source that acts and observes nothing steps (`memHostedResult_eq`). -/
+theorem _root_.Concrete.Interfaces.Memory.Acts.step_of_observation {memory : Memory lang profile} {p : MemoryRegisters language profile}
+    (h : memory.Acts p) (hObs : memory.terminalObservation p = none) : ∃ n, memory.Step p n :=
+  Memory.Acts.step h (by simp [memHostedResult_eq, hostedOf, hObs])
+
 /-- A top-level return does not step: `Memory.Return` needs a caller, in the exhausting outcome
 too. -/
 theorem step_ret_no_caller {mem : Memory lang profile} {q n : MemoryRegisters language profile}

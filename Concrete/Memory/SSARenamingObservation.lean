@@ -178,6 +178,27 @@ theorem trapOrigin_end_agree {mem : Memory lang profile} {ssa : SpikeSSA lang pr
     | trap k o => rw [(hEndB k o).mp hB] at hS; cases hS
     | _ => rfl
 
+/-- **Observations agree at a located instruction** whose traps agree. The register view at `s`
+is at a located op carrying the source instruction's origin, both sides are unexhausted, and the
+lowered instruction traps exactly when the source instruction does: then the terminal
+observations and the trap origins agree. The `.op` and `.call` agreements (and the lifts that
+observe through them) reduce to this one fact. -/
+theorem terminalObservation_located_agree {mem : Memory lang profile} {rv : SpikeRegView lang profile}
+    {q s : MemoryRegisters language profile} (hProj : rv.metaView.project = mem.project)
+    (hEx : q.resourceExhausted = false) (hExS : s.resourceExhausted = false)
+    {mBlk : MemoryBlock lang} (hBM : mem.blockAt q = some mBlk) {orig : Origin} {inst : MemoryInst lang}
+    (hOp : mBlk.body[q.instruction]? = some ⟨orig, inst⟩)
+    {body : List (MemoryViewOp lang)} {blkL : MemoryBlock lang}
+    (hBodyL : rv.bodyAt s.frame s.block = some body) (hBlkL : rv.metaView.blockAt s = some blkL)
+    {instT : MemoryInst lang} (hOpL : body[s.instruction]? = some (.located orig instT))
+    (hTrap : rv.metaView.instructionTrap s instT = mem.instructionTrap q inst) :
+    rv.terminalObservation s = mem.terminalObservation q ∧ rv.trapOrigin s = memTrapOrigin mem q := by
+  refine ⟨?_, ?_⟩
+  · simp only [SpikeRegView.terminalObservation, Memory.terminalObservation, hEx, hExS, hBM, hBlkL,
+      hBodyL, hOp, hOpL, hProj, Bool.false_eq_true, ↓reduceIte, bind, Option.bind, pure]
+    exact congrArg (fun t => Option.bind t _) hTrap
+  · simp only [SpikeRegView.trapOrigin, memTrapOrigin, hBM, hBlkL, hBodyL, hOp, hOpL, bind, Option.bind]
+
 /-- **Calls agree.** At a call site related by `ProgRel` at a checkpoint, after ANY run of the
 call's synthetic loads, the register view (at the lowered call, same origin) observes what `Memory`
 observes at the source call: the two traps agree (`call_trap_agree`) and so do the diagnostics.
@@ -223,13 +244,7 @@ theorem terminalObservation_call_agree {mem : Memory lang profile} {ssa : SpikeS
   have hTrapEq := call_trap_agree hForm hCompat hRel hWF hWF' hLWF1 hOR hReady hExec callee mDst
     (decodeOptDest (ssa.baseOf q.frame) sDst) checks
   have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
-  refine ⟨?_, ?_⟩
-  · simp only [SpikeRegView.terminalObservation, Memory.terminalObservation, hEx, hXL, hBM, hBlkL,
-      hBodyL, hOp, hOpL, decodeRegOp, decodeInst, P.projectEq, Bool.false_eq_true, ↓reduceIte, bind,
-      Option.bind, pure]
-    exact congrArg (fun t => Option.bind t _) hTrapEq
-  · simp only [SpikeRegView.trapOrigin, memTrapOrigin, hBM, hBlkL, hBodyL, hOp, hOpL, decodeRegOp,
-      bind, Option.bind]
+  exact terminalObservation_located_agree P.projectEq hEx hXL hBM hOp hBodyL hBlkL hOpL hTrapEq
 
 /-- **Top-level returns agree** (forward). At the end of the entry function's block ending in
 `.ret (some op)`, with no callers, related by `ProgRel` at a checkpoint: when `Memory` observes an

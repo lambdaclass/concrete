@@ -172,10 +172,14 @@ private theorem bindAssign_mat_lift {mem : Memory lang profile} {ssa : SpikeSSA 
   obtain ⟨q'L, hExec, hRun, hBodyL, hFL, hBL, hIL, hCL⟩ :=
     hPR.loads_forced hForm hCompat hWF hWF' wf' rh' hQX hBody hDropL hLWF hL
   rw [hReadRen.loadCount] at hRun
-  refine .matched hRun fun ch qT hT => ?_
   have hOpL : body[q'L.instruction]? =
       some (decodeRegOp (ssa.baseOf q.frame) (.located orig (.assign p sSrc))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
+  have hRes : ssa.regView.hostedResult q'L = memHostedResult mem q := by
+    obtain ⟨blkL, hBlkL⟩ := ssa.regView_blockAt_of_bodyAt hBodyL
+    exact hostedResult_quiet_agree hS₀
+      (hExec.exhausted.trans ((R.to_checkpoint hPR.1.1).exhaustedEq.trans hQX)) hBodyL hBlkL hOpL fun _ => rfl
+  refine .matched hRun hRes fun ch qT hT => ?_
   obtain ⟨q₁, hM, hR1, -⟩ := bindAssign_mat_target_step_safe hForm P.header hCompat hPR.1.1 hWF hWF'
     hBlkAt hOp hInst hPP hLow hReadRen ⟨n₀, hS₀⟩ hExec hBodyL hOpL ch hT
   -- both steps are normal, in the frame and block, one instruction on

@@ -10,9 +10,10 @@ import Concrete.Memory.SSARenamingHosted
 `ProgRel.liftStep` dispatches on the source instruction or block end at a checkpoint and applies
 the one lift for it: bind/assign, op, call, begin, end, jump, branch or return. Its premises are the
 program-level facts (formation and the source program's well-formedness), each side's checkpoint
-invariant at the related states (the components of `SimState`), and source safety as a step. A
-plan with no lift (`destructure`, `addWithOverflow`, a trap or an invalid end) is impossible because
-`Memory.liftPlan` has none; a return with no caller and a PC past the block end cannot step.
+invariant at the related states (the components of `SimState`), and that the source acts
+(`Memory.Acts`, rd42 observing ruling). A plan with no lift (`destructure`, `addWithOverflow`, a
+trap or an invalid end) is impossible because `Memory.liftPlan` has none; a PC past the block end
+neither steps nor observes.
 -/
 
 namespace Concrete.Memory.SSARenamingSpike
@@ -23,8 +24,49 @@ open ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- **Every safe checkpoint lifts.** At a `ProgRel` checkpoint of a source state that steps, the
-state's plan (`Memory.liftPlan`) is lifted by the lift of its instruction or block end. -/
+/-- **The top-level return lift (rd42 observing ruling).** At a block's `.ret` with no caller,
+related by `ProgRel` (so the ghost stack is empty, `ProgRel.stack_nil`), a source that acts cannot
+step (`step_ret_no_caller`), so it has a hosted result; that is a top-level return of a value the
+source reads (a `.ret none` observes nothing), and the register view observes the same result at
+`q'` (`hostedResult_returned_agree`). The plan `⟨matched, 0, 0⟩` lifts by `LiftStep.observe` with
+the empty run. -/
+theorem return_top_lift {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {v : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret v)
+    (hC : q.callers = []) (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hActs : mem.Acts q) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    LiftStep P stk q q' plan := by
+  have hBlkAt : mem.blockAt q = some srcM := by rw [blockAt_eq_blockOf]; exact hBlk
+  rw [Memory.liftPlan_term hBlkAt hPC, hEnd] at hPlan
+  simp only [Memory.termPlan, Option.some.injEq] at hPlan
+  subst hPlan
+  have hObs : memHostedResult mem q ≠ none :=
+    hActs.2.resolve_left fun ⟨_, hn⟩ => step_ret_no_caller hBlk hPC hEnd hC hn
+  obtain rfl := hPR.stack_nil hC
+  obtain ⟨o, ho⟩ := Option.ne_none_iff_exists'.mp hObs
+  cases v with
+  | none =>
+    exact (hObs (by simp [memHostedResult_eq, hostedOf, Memory.terminalObservation, hActs.1, hBlkAt,
+      hPC, hEnd, bind, Option.bind])).elim
+  | some x =>
+    obtain ⟨ty, rd⟩ := x
+    have hReady : VirtualReadReady mem q rd := by
+      cases hRd : mem.readValue q rd with
+      | none =>
+        exact (hObs (by simp [memHostedResult_eq, hostedOf, Memory.terminalObservation, hActs.1, hBlkAt,
+          hPC, hEnd, hC, hRd, bind, Option.bind])).elim
+      | some p => exact hPR.ret_operand_ready hBlk hPC hEnd (v := p.1) (q1 := p.2) hRd
+    exact LiftStep.observe (.refl _)
+      ((hostedResult_returned_agree P hForm hPR hBlk hPC hEnd hReady hWF hWF' ho).trans ho.symm) hObs
+
+/-- **Every checkpoint where the source acts lifts.** At a `ProgRel` checkpoint of a source state
+that acts (`Memory.Acts`: unexhausted, and it steps or has a hosted result; `Memory.acts_of_safe`),
+the state's plan (`Memory.liftPlan`) is lifted by the lift of its instruction or block end. An
+observing source is lifted by `LiftStep.observe`: a trapping `.op` or `.call`, or a top-level return
+(`return_top_lift`). -/
 theorem ProgRel.liftStep {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) (hPresOwn : PreservesOwnIdsBounded language)
     (hDB : mem.DefinitelyBound) (hVP : mem.VirtualParamsWF) (hPP : mem.PromotionPlacesWF language)
@@ -33,7 +75,7 @@ theorem ProgRel.liftStep {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     (hPR : ProgRel mem ssa P rho [] [] stk q q')
     (hWF : mem.StateWF q) (rh : ResidentHandles mem q) (hCert : CertBound mem q)
     (hWF' : ssa.regView.metaView.StateWF q') (rh' : ResidentHandles ssa.regView.metaView q')
-    (hSafe : ∃ n₀, mem.Step q n₀) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    (hActs : mem.Acts q) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
     LiftStep P stk q q' plan := by
   cases hB : mem.blockAt q with
   | none => simp [Memory.liftPlan, hB] at hPlan
@@ -42,40 +84,61 @@ theorem ProgRel.liftStep {mem : Memory lang profile} {ssa : SpikeSSA lang profil
     cases hOp : blk.body[q.instruction]? with
     | some o =>
       obtain ⟨orig, inst⟩ := o
+      -- an instruction with no trap observes nothing, so the source steps there
+      have hStep : (∀ t, mem.instructionTrap t inst = none) → ∃ n₀, mem.Step q n₀ := fun hT =>
+        Memory.Acts.step_of_observation hActs
+          (by simp [Memory.terminalObservation, hActs.1, hB, hOp, hT, bind, Option.bind])
       cases inst with
       | bind dst src =>
         exact bindAssign_prog_target_step_safe P hForm hPR hBlk (.inl rfl) hOp hPP hWF hWF' wf rh'
-          hSafe hPlan
+          (hStep fun _ => rfl) hPlan
       | assign dst src =>
         exact bindAssign_prog_target_step_safe P hForm hPR hBlk (.inr rfl) hOp hPP hWF hWF' wf rh'
-          hSafe hPlan
+          (hStep fun _ => rfl) hPlan
       | op dst fop args checks addrs =>
-        exact op_prog_target_step_safe P hForm hPresOwn hPR hBlk hOp hPP hWF hWF' wf rh' hSafe hPlan
+        exact op_prog_target_step_safe P hForm hPresOwn hPR hBlk hOp hPP hWF hWF' wf rh' hActs hPlan
       | call callee dst args checks =>
-        exact call_target_step_safe P hForm hPR hBlk hOp hPP hWF hWF' wf rh rh' hSafe hPlan
+        exact call_target_step_safe P hForm hPR hBlk hOp hPP hWF hWF' wf rh rh' hActs hPlan
       | beginLifetime x =>
-        exact begin_prog_target_step_safe P hForm hPR hBlk hOp hWF hWF' wf rh rh' hSafe hPlan
-      | endLifetime x => exact end_prog_target_step_safe P hPR hBlk hOp hWF hWF' hSafe hPlan
+        exact begin_prog_target_step_safe P hForm hPR hBlk hOp hWF hWF' wf rh rh' (hStep fun _ => rfl)
+          hPlan
+      | endLifetime x => exact end_prog_target_step_safe P hPR hBlk hOp hWF hWF' (hStep fun _ => rfl) hPlan
       | _ => rw [Memory.liftPlan_inst hB hOp] at hPlan; simp [Memory.instPlan] at hPlan
     | none =>
       have hPC : q.instruction = blk.body.length := by
         rcases Nat.lt_or_ge blk.body.length q.instruction with hgt | hle
-        · obtain ⟨n, hn⟩ := hSafe
-          exact (step_none_of_past (fun b hb => by rw [hB] at hb; cases hb; exact hgt) hn).elim
+        · have hPast : ∀ b, mem.blockAt q = some b → b.body.length < q.instruction := fun b hb => by
+            rw [hB] at hb; cases hb; exact hgt
+          obtain ⟨n, hn⟩ := Memory.Acts.step_of_observation hActs (terminalObservation_none_of_past hActs.1 hPast)
+          exact (step_none_of_past hPast hn).elim
         · exact Nat.le_antisymm hle (List.getElem?_eq_none_iff.mp hOp)
+      -- a jump, a branch or a return to a caller observes nothing, so the source steps there
+      have hStep : mem.terminalObservation q = none → ∃ n₀, mem.Step q n₀ :=
+        Memory.Acts.step_of_observation hActs
+      have hObsEnd : ∀ e, blk.ending = e → (∀ v, e ≠ .ret v) → (∀ k o, e ≠ .trap k o) →
+          mem.terminalObservation q = none := by
+        intro e hE hR hT
+        cases e with
+        | ret v => exact absurd rfl (hR v)
+        | trap k o => exact absurd rfl (hT k o)
+        | _ => simp [Memory.terminalObservation, hActs.1, hB, hPC, hE, bind, Option.bind]
       cases hEnd : blk.ending with
       | jump e =>
         cases e
         exact edge_target_step_safe P hForm hPR hBlk hPC hEnd hDB hCert hVP hPP hWF hWF' wf rh rh'
-          hSafe hPlan
+          (hStep (hObsEnd _ hEnd (fun _ h => nomatch h) (fun _ _ h => nomatch h))) hPlan
       | branch test yes no =>
         exact branch_target_step_safe P hForm hPR hBlk hPC hEnd hDB hCert hVP hPP hWF hWF' wf rh rh'
-          hSafe hPlan
+          (hStep (hObsEnd _ hEnd (fun _ h => nomatch h) (fun _ _ h => nomatch h))) hPlan
       | ret v =>
         cases hC : q.callers with
-        | nil => obtain ⟨n, hn⟩ := hSafe; exact (step_ret_no_caller hBlk hPC hEnd hC hn).elim
+        | nil => exact return_top_lift P hForm hPR hBlk hPC hEnd hC hWF hWF' hActs hPlan
         | cons c cs =>
-          exact return_prog_target_step_safe P hForm hPR hBlk hPC hEnd hC hWF hWF' wf rh rh' hSafe
+          have hObs : mem.terminalObservation q = none := by
+            cases v with
+            | none => simp [Memory.terminalObservation, hActs.1, hB, hPC, hEnd, bind, Option.bind]
+            | some x => simp [Memory.terminalObservation, hActs.1, hB, hPC, hEnd, hC, bind, Option.bind]
+          exact return_prog_target_step_safe P hForm hPR hBlk hPC hEnd hC hWF hWF' wf rh rh' (hStep hObs)
             hPlan
       | _ => rw [Memory.liftPlan_term hB hPC, hEnd] at hPlan; simp [Memory.termPlan] at hPlan
 

@@ -24,10 +24,12 @@ open ConcreteSpec.StageInterface
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-- **The `.op` backward step at `ProgRel`, as a `LiftStep` (C1).** At an `.op` related by `ProgRel`
-at a checkpoint of a safe source, the register view's run from `q'` to the lowered `.op` is a forced
+at a checkpoint of a source that acts (`Memory.Acts`: it steps or traps), the register view's run from `q'` to the lowered `.op` is a forced
 run of `plan.pre` loads (one per materialized argument), and every target step from there at a
 choice `ch` is matched by one source step at `ch`, landing in `ProgRel` at the next instruction
-with no forced steps after. Virtual and materialized
+with no forced steps after; the hosted results agree at the lowered `.op`
+(`op_trap_agree`, `terminalObservation_located_agree`), and a trapping source lifts by
+`LiftStep.observe`. Virtual and materialized
 destinations alike (`DestRenames`). No lowering fact is a premise: all come from `ProgRel`,
 formation and source safety. -/
 theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
@@ -44,7 +46,7 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
     (hPP : mem.PromotionPlacesWF language)
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh' : ResidentHandles ssa.regView.metaView q')
-    (hSafe : ∃ n₀, mem.Step q n₀) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    (hActs : mem.Acts q) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
     LiftStep P stk q q' plan := by
   have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hR0 := hPR.1.1
@@ -57,14 +59,19 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
   subst hPlan
   have hLWF : LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [] :=
     hLow.loadsWellFormed hForm hPP hBlk (List.mem_of_getElem? hOp) hAR.matLoads_op
-  -- the source reads the arguments (safety), so the target's loads run, forced
-  obtain ⟨n₀, hS₀⟩ := hSafe
-  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlkAt hOp hW₀
+  -- the source reads the arguments, whether it steps or traps, so the target's loads run, forced
+  have hQX : q.resourceExhausted = false := hActs.1
   obtain ⟨values, afterReads, hReadM⟩ : ∃ values afterReads, mem.readArgs mArgs q = some (values, afterReads) := by
-    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
-    · obtain ⟨values, afterReads, -, -, -, -, -, -, hReadM, -⟩ := h; exact ⟨_, _, hReadM⟩
-    · obtain ⟨values, afterReads, -, -, -, -, -, -, hReadM, -⟩ := h; exact ⟨_, _, hReadM⟩
+    rcases hActs.2 with ⟨n₀, hS₀⟩ | hRes
+    · obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+      obtain ⟨-, hI₀⟩ := Memory.StepWith.inst hBlkAt hOp hW₀
+      rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+      · obtain ⟨values, afterReads, -, -, -, -, -, -, hReadM, -⟩ := h; exact ⟨_, _, hReadM⟩
+      · obtain ⟨values, afterReads, -, -, -, -, -, -, hReadM, -⟩ := h; exact ⟨_, _, hReadM⟩
+    · have hT := instructionTrap_of_result hQX hBlkAt hOp hRes
+      cases h : mem.readArgs mArgs q with
+      | none => simp [Memory.instructionTrap, h, bind, Option.bind] at hT
+      | some p => exact ⟨p.1, p.2, rfl⟩
   have hArgsReady : MixedArgsReady mem q mArgs :=
     MixedArgsReady.of_readOperands hAR.readsWhole (by rw [← readArgs_eq_readOperands]; exact hReadM)
   obtain ⟨vsL, qL, hL⟩ := readArgs_loads_readable hWF.memMicroInv (loadsWellFormed_isMatRead hLWF) hAR
@@ -75,10 +82,23 @@ theorem op_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lan
   obtain ⟨q'L, hExec, hRun, hBodyL, hFL, hBL, hIL, hLC⟩ :=
     hPR.loads_forced hForm hCompat hWF hWF' wf' rh' hQX hBody hDropL hLWF hL
   rw [hAR.loadCount] at hRun
-  refine .matched hRun fun ch qT hT => ?_
   have hOpL : body[q'L.instruction]? = some (decodeRegOp (ssa.baseOf q.frame)
       (.located orig (.op sDst fop sArgs checks mAddrs))) := by
     rw [hIL, ← List.getElem?_drop, hDrop]; simp
+  -- the hosted results agree at the lowered `.op`, whether the source steps or traps
+  have hRes : ssa.regView.hostedResult q'L = memHostedResult mem q := by
+    obtain ⟨blkL, hBlkL⟩ := ssa.regView_blockAt_of_bodyAt hBodyL
+    have hXL : q'L.resourceExhausted = false :=
+      hExec.exhausted.trans ((R.to_checkpoint hR0).exhaustedEq.trans hQX)
+    have h := terminalObservation_located_agree P.projectEq hQX hXL hBlkAt hOp hBodyL hBlkL hOpL
+      (op_trap_agree hForm hCompat hR0 hWF hWF' hLWF hAR (by rw [hReadM]; rfl) hExec mDst
+        (decodeDest (ssa.baseOf q.frame) sDst) fop checks
+        (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩) (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
+    exact hostedResult_agree_of P.projectEq h.1 h.2
+  rcases hActs.2 with ⟨n₀, hS₀⟩ | hObs
+  rotate_left
+  · exact LiftStep.observe hRun hRes hObs
+  refine .matched hRun hRes fun ch qT hT => ?_
   -- the matched source step, by destination
   obtain ⟨q₁, hM, hN, hR1⟩ : ∃ q₁, mem.StepWith ch q q₁ ∧ q₁.resourceExhausted = false ∧
       R mem ssa.regView (ssa.baseOf q.frame) rho2 [] [] q₁ qT := by

@@ -373,10 +373,14 @@ inductive Landed (P : ProgramRenaming mem ssa) (post : Nat) (n qT : MemoryRegist
 /-- **The one program-level lift shape.** From a source state `q` related to `q'` under the ghost
 stack `stk`, the target first runs `pre` forced steps to `q'L`. Then either the source stutters
 (`stutter`: one step at the empty choice to `n`, decreasing `remainingInstructions`, related to
-`q'L` under the same stack), or every target step from `q'L` at a choice `ch` is matched by one
-source step at `ch` that lands (`matched`). A stutter has no forced suffix: its index pins
-`post = 0` (every stuttering plan, a virtual bind/assign/begin/end, has `post = 0`), so a rank read
-off the plan never depends on a field the constructor ignores. -/
+`q'L` under the same stack), or the target's next event at `q'L`, a step or a result, is matched
+(`matched`, rd42 observing ruling): the hosted results agree there (`res`), and every target step
+from `q'L` at a choice `ch` is matched by one source step at `ch` that lands (`sim`). Where the
+source observes, `sim` is vacuous: the target has a result at `q'L` by `res`, so it does not step
+there (`SpikeRegView.noStepWith_of_result`; `LiftStep.observe` derives it, it is never assumed).
+A stutter has no forced suffix: its index pins `post = 0` (every stuttering plan, a virtual
+bind/assign/begin/end, has `post = 0`), so a rank read off the plan never depends on a field the
+constructor ignores. -/
 inductive LiftStep (P : ProgramRenaming mem ssa) (stk : List (SavedFrame lang))
     (q q' : MemoryRegisters language profile) : LiftPlan → Prop where
   | stutter {pre : Nat} {q'L n : MemoryRegisters language profile}
@@ -386,8 +390,26 @@ inductive LiftStep (P : ProgramRenaming mem ssa) (stk : List (SavedFrame lang))
       (hR : ProgRel mem ssa P rho' [] [] stk n q'L) : LiftStep P stk q q' ⟨.stutter, pre, 0⟩
   | matched {pre post : Nat} {q'L : MemoryRegisters language profile}
       (run : ssa.regView.ForcedRun ssa.Forced pre q' q'L)
+      (res : ssa.regView.hostedResult q'L = memHostedResult mem q)
       (sim : ∀ ch qT, ssa.regView.StepWith ch q'L qT → ∃ n, mem.StepWith ch q n ∧ Landed P post n qT) :
       LiftStep P stk q q' ⟨.matched, pre, post⟩
+
+/-- **A register-view state with a hosted result takes no step**, at any choice
+(`SpikeRegView.hostedResult_none_of_step`). -/
+theorem SpikeRegView.noStepWith_of_result {rv : SpikeRegView lang profile}
+    {s t : MemoryRegisters language profile} {ch : StepChoice language} (h : rv.hostedResult s ≠ none) :
+    ¬ rv.StepWith ch s t :=
+  fun hW => h (SpikeRegView.hostedResult_none_of_step (SpikeRegView.step_iff_stepWith.mpr ⟨ch, hW⟩))
+
+/-- **An observing source lifts as a matched step** (rd42 observing ruling). Given the target's
+forced run to `q'L` and agreeing hosted results there, at a source state with a hosted result the
+target has one too, so it takes no step at `q'L` and `sim` holds vacuously. Any suffix length. -/
+theorem LiftStep.observe {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {q q' q'L : MemoryRegisters language profile} {pre post : Nat}
+    (run : ssa.regView.ForcedRun ssa.Forced pre q' q'L)
+    (res : ssa.regView.hostedResult q'L = memHostedResult mem q) (hObs : memHostedResult mem q ≠ none) :
+    LiftStep P stk q q' ⟨.matched, pre, post⟩ :=
+  .matched run res fun _ _ hT => (SpikeRegView.noStepWith_of_result (res ▸ hObs) hT).elim
 
 theorem LiftStep.stutter_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
     {q q' : MemoryRegisters language profile} {pre post : Nat}
@@ -402,9 +424,10 @@ theorem LiftStep.matched_inv {P : ProgramRenaming mem ssa} {stk : List (SavedFra
     {q q' : MemoryRegisters language profile} {pre post : Nat}
     (h : LiftStep P stk q q' ⟨.matched, pre, post⟩) :
     ∃ q'L : MemoryRegisters language profile, ssa.regView.ForcedRun ssa.Forced pre q' q'L ∧
+      ssa.regView.hostedResult q'L = memHostedResult mem q ∧
       ∀ ch qT, ssa.regView.StepWith ch q'L qT → ∃ n, mem.StepWith ch q n ∧ Landed P post n qT := by
   cases h with
-  | matched run sim => exact ⟨_, run, sim⟩
+  | matched run res sim => exact ⟨_, run, res, sim⟩
 
 /-- **A matched lift at a known target step lands at the source's own successor.** Given the
 target's forced run to the matched point (`hRun`, any predicate: `ForcedRun.det`), a normal target
@@ -421,7 +444,7 @@ theorem LiftStep.matched_land {P : ProgramRenaming mem ssa} {stk : List (SavedFr
     (hRun' : ssa.regView.ForcedRun Q' post qT qR) (hM : mem.StepWith ch q n) :
     ∃ (rho' : Rho language.operands.Ty lang.literal) (stk' : List (SavedFrame lang)),
       ProgRel mem ssa P rho' [] [] stk' n qR := by
-  obtain ⟨q'L', run, sim⟩ := h.matched_inv
+  obtain ⟨q'L', run, -, sim⟩ := h.matched_inv
   cases run.det hRun
   obtain ⟨n', hM', hL⟩ := sim ch qT hT
   cases Memory.StepWith.det wf hMS hM' hM

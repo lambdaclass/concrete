@@ -87,12 +87,6 @@ theorem terminalObservation_op_agree {mem : Memory lang profile} {ssa : SpikeSSA
     (decodeDest (ssa.baseOf q.frame) sDst) fop checks
     (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩) (mAddrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)
   have hBM : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
-  refine ⟨?_, ?_⟩
-  · simp only [SpikeRegView.terminalObservation, Memory.terminalObservation, hEx, hXL, hBM, hBlkL,
-      hBodyL, hOp, hOpL, decodeRegOp, decodeInst, P.projectEq, Bool.false_eq_true, ↓reduceIte, bind,
-      Option.bind, pure]
-    exact congrArg (fun t => Option.bind t _) hTrapEq
-  · simp only [SpikeRegView.trapOrigin, memTrapOrigin, hBM, hBlkL, hBodyL, hOp, hOpL, decodeRegOp,
-      bind, Option.bind]
+  exact terminalObservation_located_agree P.projectEq hEx hXL hBM hOp hBodyL hBlkL hOpL hTrapEq
 
 end Concrete.Memory.SSARenamingSpike

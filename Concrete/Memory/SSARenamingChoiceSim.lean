@@ -190,6 +190,23 @@ theorem StepChoice.eq_of_answers {c₀ c : StepChoice language} (h₀ : c₀.ans
   obtain ⟨p, a⟩ := c
   cases h₀; cases h; rfl
 
+/-- **A return operand the source reads is ready**: the lowered return renames it to a whole,
+virtual read (`ReadRenames`), so a successful read is a ready one (`VirtualReadReady.of_readValue`). -/
+theorem ProgRel.ret_operand_ready {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {ty : language.operands.Ty} {rd : MemoryRead language.operands.Ty lang.literal ty}
+    (hEnd : srcM.ending = .ret (some ⟨ty, rd⟩)) {v : language.operands.Val}
+    {q1 : MemoryRegisters language profile} (hr : mem.readValue q rd = some (v, q1)) :
+    VirtualReadReady mem q rd := by
+  obtain ⟨-, hPt⟩ := hPR.1
+  obtain ⟨bodyB, blkB, -, -, -, hTerm⟩ := hPt.at_end hBlk hPC
+  rw [hEnd] at hTerm
+  obtain ⟨sOp, rho1, hRR, -⟩ := hTerm
+  exact VirtualReadReady.of_readValue hRR.whole hRR.isVirtual_of_nil hr
+
 /-- **The callee-return target step from source safety (rd16 gap 3; review C3b).** At a returning
 block end related by `ProgRel` under `s :: stk`, every register-view step at a choice `ch` is
 matched by a source step at the same `ch`: a normal target return by a normal source return with
@@ -231,12 +248,8 @@ theorem return_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
       VirtualReadReady mem q rd := by
     intro ty rd hop
     subst hop
-    obtain ⟨-, hPt⟩ := hPR.1
-    obtain ⟨bodyB, blkB, h1, h2, h3, hTerm⟩ := hPt.at_end hBlk hPC
-    rw [hEnd] at hTerm
-    obtain ⟨sOp, rho1, hRR, -⟩ := hTerm
     obtain ⟨⟨v, a⟩, hr1, -⟩ := Option.bind_eq_some_iff.mp hRead
-    exact VirtualReadReady.of_readValue hRR.whole hRR.isVirtual_of_nil hr1
+    exact hPR.ret_operand_ready hBlk hPC hEnd hr1
   obtain ⟨bodyB, blkB, opR, c', rest', aR', e', hBodyB, hPCB, hBlkB', hEndB, -, hCq', hRead', hEL',
     hC, -, hRelC, hWFC, -⟩ := return_site_run P hForm hPR hBlk hPC hEnd hReady hWF hWF' hCq hRead hEL
   -- the destination's `DestOK`, from the source's own destination outcome

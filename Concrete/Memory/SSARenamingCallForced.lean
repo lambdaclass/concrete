@@ -38,7 +38,7 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
-    (hSafe : ∃ n₀, mem.Step q n₀) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
+    (hActs : mem.Acts q) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
     LiftStep P stk q q' plan := by
   have wf' := ssa.regView_layoutsWF P.header.layoutsEq wf
   have hRel := R.to_checkpoint hPR.1.1
@@ -46,22 +46,66 @@ theorem call_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
   rw [Memory.liftPlan_inst hBlkAt hOp] at hPlan
   simp only [Memory.instPlan, Option.some.injEq] at hPlan
   subst hPlan
-  have hQX : q.resourceExhausted = false := by
-    obtain ⟨n₀, hS₀⟩ := hSafe
-    obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-    exact (Memory.StepWith.inst hBlkAt hOp hW₀).1
-  obtain ⟨loads, hLWF, ⟨sArgs, rho1, hOR⟩, ⟨body, blkB, hAt, hDrop⟩, ⟨q'L, hExec⟩, hRun⟩ :=
-    call_target_step_safe_runs P hForm hPR hBlk hOp hPP hWF hWF' wf rh rh' hSafe
+  have hQX : q.resourceExhausted = false := hActs.1
+  -- the source reads the operands, whether it steps or traps
+  have hRead : ∃ values a, mem.readOperands mArgs q = some (values, a) := by
+    rcases hActs.2 with ⟨n₀, hS₀⟩ | hRes
+    · obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+      obtain ⟨-, hI₀⟩ := Memory.StepWith.inst hBlkAt hOp hW₀
+      rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+      · obtain ⟨-, -, values, a, -, -, hReadM, -⟩ := h; exact ⟨values, a, hReadM⟩
+      · obtain ⟨-, -, values, a, -, -, hReadM, -⟩ := h; exact ⟨values, a, hReadM⟩
+    · have hT := instructionTrap_of_result hQX hBlkAt hOp hRes
+      cases h : mem.readOperands mArgs q with
+      | none => simp [Memory.instructionTrap, h, bind, Option.bind] at hT
+      | some p => exact ⟨p.1, p.2, rfl⟩
+  obtain ⟨loads, hLWF, ⟨sArgs, rho1, hOR⟩, ⟨body, blkB, hAt, hDrop⟩, ⟨q'L, hExec⟩, hHost, hRun⟩ :=
+    call_target_step_safe_runs P hForm hPR hBlk hOp hPP hWF hWF' wf rh rh' hQX hRead
   have hLWF' : LoadsWellFormed mem ssa.regView q'.frame (ssa.baseOf q.frame) rho loads [] := by
     rw [hRel.frameEq]; exact hLWF
   have hF := ExecSyntheticLoads.forcedRun wf' hExec hLWF' hAt hDrop (hRel.exhaustedEq.trans hQX) hWF' rh'
   rw [hOR.loadCount] at hF
-  refine .matched hF fun ch qT hT => ?_
-  obtain ⟨n, hM, hCase⟩ := hRun q'L ch qT hExec hT
+  rcases hActs.2 with hSafe | hObs
+  rotate_left
+  · exact LiftStep.observe hF (hHost q'L hExec) hObs
+  refine .matched hF (hHost q'L hExec) fun ch qT hT => ?_
+  obtain ⟨n, hM, hCase⟩ := hRun hSafe q'L ch qT hExec hT
   refine ⟨n, hM, ?_⟩
   rcases hCase with ⟨hN, s, g, -, -, -, hR⟩ | hEx
   · exact .rel hN (.refl _) hR
   · exact .exhausted hEx
+
+/-- **A return to a caller is not a result on the target side**: the lowered block ends in a
+return too, and a register-view return with a caller observes nothing
+(`SpikeRegView.terminalObservation_quiet`). -/
+theorem ProgRel.ret_caller_not_result {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {P : ProgramRenaming mem ssa} {rho : Rho language.operands.Ty lang.literal}
+    {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
+    (hPR : ProgRel mem ssa P rho [] [] stk q q') {srcM : MemoryBlock lang}
+    (hBlk : blockOf mem q.frame q.block = some srcM) (hPC : q.instruction = srcM.body.length)
+    {op : Option (Sigma (MemoryRead language.operands.Ty lang.literal))} (hEnd : srcM.ending = .ret op)
+    {c : MemoryContinuation language.operands.Ty language.operands.Val}
+    {cs : List (MemoryContinuation language.operands.Ty language.operands.Val)} (hC : q.callers = c :: cs)
+    (hNX : q.resourceExhausted = false) : ssa.regView.hostedResult q' = none := by
+  obtain ⟨⟨hR, hPt⟩, hCallers⟩ := hPR
+  have hRel := R.to_checkpoint hR
+  obtain ⟨bodyB, blkB, hBodyB, hPCB, hBlkB, hTerm⟩ := hPt.at_end hBlk hPC
+  rw [hEnd] at hTerm
+  have hBlkQ' : ssa.regView.metaView.blockAt q' = some blkB := hBlkB q' hRel.frameEq
+  have hC' : q'.callers ≠ [] := by
+    rw [hC] at hCallers
+    generalize q'.callers = L' at hCallers
+    cases hCallers; exact List.cons_ne_nil _ _
+  have hEndB : ∃ v, blkB.ending = .ret v := by
+    cases op with
+    | none => simp only [TermRenames] at hTerm; exact ⟨_, hTerm⟩
+    | some x =>
+      simp only [TermRenames] at hTerm
+      obtain ⟨sOp, rho2, -, hE⟩ := hTerm; exact ⟨_, hE⟩
+  obtain ⟨v, hE⟩ := hEndB
+  exact SpikeRegView.hostedResult_none_of_observation
+    (SpikeRegView.terminalObservation_quiet (hRel.exhaustedEq.trans hNX) hBodyB hBlkQ'
+      (.inr (.inr ⟨hPCB, .inr (.inr ⟨v, hE, hC'⟩)⟩)))
 
 /-- **The return backward step, as a `LiftStep` (ruling (b)).** At a block's `.ret` related by
 `ProgRel`, with a caller to return to, the ghost stack is the returning frame's record on some stack
@@ -85,8 +129,13 @@ theorem return_prog_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA
   rw [Memory.liftPlan_term hBlkAt hPC, hEnd] at hPlan
   simp only [Memory.termPlan, Option.some.injEq] at hPlan
   subst hPlan
+  have hRes : ssa.regView.hostedResult q' = memHostedResult mem q := by
+    obtain ⟨n₀, hS₀⟩ := hSafe
+    obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+    rw [hPR.ret_caller_not_result hBlk hPC hEnd hC (Memory.StepWith.ctrl hBlk hPC hW₀).1,
+      memHostedResult_none_of_step hS₀]
   obtain ⟨s, stk', rfl⟩ := hPR.ret_stack hC
-  refine .matched (.refl _) fun ch qT hT => ?_
+  refine .matched (.refl _) hRes fun ch qT hT => ?_
   obtain ⟨n, hM, hCase⟩ :=
     return_target_step_safe P hForm hPR hBlk hPC hEnd hWF hWF' wf rh rh' hSafe ch hT
   refine ⟨n, hM, ?_⟩

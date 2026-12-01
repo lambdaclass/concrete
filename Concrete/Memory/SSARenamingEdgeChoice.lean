@@ -495,21 +495,6 @@ theorem SpikeRegView.choiceFree_load {rv : SpikeRegView lang profile} {s : Memor
     simp only [List.map_cons, List.map_nil, List.mem_singleton] at hr; subst hr
     rw [(readValue_frame_effects_inst hR).1]; exact hV
 
-/-- **A register-view state at a synthetic op or at a jump is not a result** (`terminalObservation`
-is `none` unless the state is exhausted). -/
-theorem SpikeRegView.terminalObservation_inside {rv : SpikeRegView lang profile}
-    {q : MemoryRegisters language profile} (hX : q.resourceExhausted = false)
-    {body : List (MemoryViewOp lang)} {blk : MemoryBlock lang}
-    (hB : rv.bodyAt q.frame q.block = some body) (hK : rv.metaView.blockAt q = some blk)
-    (hI : (∃ site synth, body[q.instruction]? = some (.synthetic site synth)) ∨
-      (q.instruction = body.length ∧ ∃ e, blk.ending = .jump e)) :
-    rv.terminalObservation q = none := by
-  unfold SpikeRegView.terminalObservation
-  simp only [hX, Bool.false_eq_true, ↓reduceIte, hB, hK, Option.bind_eq_bind, Option.bind_some]
-  rcases hI with ⟨site, synth, hOp⟩ | ⟨hPC, e, hEnd⟩
-  · simp only [hOp]
-  · simp [hPC, hEnd]
-
 /-- The ops of a well-formed load prefix are synthetic loads into virtual registers. -/
 theorem LoadsWellFormed.get {mem : Memory lang profile} {rv : SpikeRegView lang profile} {fn : FnId}
     {base : Nat} {rho : Rho language.operands.Ty lang.literal}
@@ -609,22 +594,22 @@ theorem EdgeRenaming.interior_not_result {mem : Memory lang profile} {ssa : Spik
   rcases hIn with ⟨hS, hI⟩ | ⟨hC, hI⟩
   · have hB : ssa.regView.bodyAt q.frame q.block = some (loads.map (decodeRegOp base)) := by
       rw [hF, hS]; exact h.bodyS
-    refine SpikeRegView.terminalObservation_inside hX hB (h.blockAt_S hF hS) ?_
+    refine SpikeRegView.terminalObservation_quiet hX hB (h.blockAt_S hF hS) ?_
     rcases Nat.lt_or_ge q.instruction loads.length with hlt | hge
     · obtain ⟨l, hl⟩ : ∃ l, loads[q.instruction]? = some l := ⟨_, List.getElem?_eq_getElem hlt⟩
       obtain ⟨site, mode, ty, dst, src, rfl⟩ := (h.argsRename.matLoads _ (List.mem_of_getElem? hl)).shape
       exact .inl ⟨site, _, by rw [List.getElem?_map, hl]; rfl⟩
-    · exact .inr ⟨by rw [List.length_map]; omega, _, h.endS⟩
+    · exact .inr (.inr ⟨by rw [List.length_map]; omega, .inl ⟨_, h.endS⟩⟩)
   · obtain ⟨site, hBodyC⟩ := h.bodyC
     have hB : ssa.regView.bodyAt q.frame q.block = some (captureBody (lang := lang) base site slots0) := by
       rw [hF, hC]; exact hBodyC
     have hK : ssa.regView.metaView.blockAt q = some blkC := by
       have := (blockAt_with h.blockOfC) q hF; rw [← hC] at this; exact this
-    refine SpikeRegView.terminalObservation_inside hX hB hK ?_
+    refine SpikeRegView.terminalObservation_quiet hX hB hK ?_
     rcases Nat.lt_or_ge q.instruction 1 with hlt | hge
     · have h0 : q.instruction = 0 := by omega
       exact .inl ⟨site, _, by rw [h0]; rfl⟩
-    · exact .inr ⟨by simp [captureBody]; omega, _, h.endC⟩
+    · exact .inr (.inr ⟨by simp [captureBody]; omega, .inl ⟨_, h.endC⟩⟩)
 
 variable {P : MemoryRegisters language profile → Prop}
 
@@ -710,6 +695,29 @@ theorem EdgeRenaming.prefix_forcedRun {mem : Memory lang profile} {ssa : SpikeSS
     exact ih hT (hF1.trans hf) (hB1.trans hs) (by omega)
       (by rw [hI1, ← List.drop_drop, hd]; rfl) (hE1.trans hx)
       (SpikeRegView.stateWF_load (by whole) hW hOp) (SpikeRegView.residentHandles_load r hOp)
+
+/-- **The edge prefix ends at a state that is not a result**: `C`'s synthetic transfer
+(`EdgeRenaming.interior_not_result`). -/
+theorem EdgeRenaming.prefix_end_not_result {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
+    {base : Nat} {fn : FnId} {siteOf : Nat → CFGSite} {entry : Rho language.operands.Ty lang.literal}
+    {T S C : BlockId} {tys : List language.operands.Ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) tys}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) tys}
+    {rhoEnd rho1 : Rho language.operands.Ty lang.literal}
+    {slots0 : List (EdgeSlot language.operands.Ty Unit)} {ps : List Nat}
+    {ks0 : List (CarriedSlot language.operands.Ty lang.literal Unit)} {blkS blkC blkT blkM : MemoryBlock lang}
+    (h : EdgeRenaming mem ssa.regView base fn siteOf entry T S C mArgs loads sArgs rhoEnd rho1 slots0 ps ks0
+      blkS blkC blkT blkM)
+    {capArgs : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {qS qC : MemoryRegisters language profile} (hF : qS.frame = fn) (hX : qS.resourceExhausted = false)
+    (hP : EdgePrefix ssa.regView base loads C capArgs qS qC) :
+    ssa.regView.hostedResult qC = none := by
+  obtain ⟨qL, hL, hCap⟩ := hP
+  obtain ⟨hFC, hBC, hIC, hEC⟩ := transfer_ctx hCap
+  refine SpikeRegView.hostedResult_none_of_observation (h.interior_not_result ?_ ?_ (.inr ⟨hBC, by omega⟩))
+  · rw [hEC, hL.exhausted, hX]
+  · rw [hFC, hL.frame, hF]
 
 /-- **No result before `C`'s transfer (C3(b) on runs, rd29).** Every register-view run from `S`'s
 entry either is at a state with no terminal observation (inside the edge, `interior_not_result`)
@@ -921,7 +929,9 @@ theorem edge_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang p
     (hFS.trans hF') hEx' hEnter (SpikeRegView.forcedAt_end hBodyB hPCB hBlkB' (.inl ⟨_, hEndB⟩)) hStepS
     (fun n hn => hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hn hStepS) hPre
   rw [h.argsRename.loadCount] at hFwd
-  refine .matched hFwd fun ch qT hT => ?_
+  have hRes : ssa.regView.hostedResult qC₁ = memHostedResult mem q := by
+    rw [h.prefix_end_not_result (hFS.trans hF') (hES.trans hEx') hPre₁, memHostedResult_none_of_step hS₀]
+  refine .matched hFwd hRes fun ch qT hT => ?_
   generalize qC₁ = qC at hPre hT hRel1 hWFC
   have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2
@@ -1079,7 +1089,10 @@ theorem branch_target_step_safe {mem : Memory lang profile} {ssa : SpikeSSA lang
     (SpikeRegView.forcedAt_end hBodyB hPCB hBlkB' (.inr ⟨_, _, _, hEndB⟩)) hStepS
     (fun n hn => hCF.det wf' hWF'.core rh' (Memory.StateWF.matSized hWF') hn hStepS) hPre
   rw [h.argsRename.loadCount] at hFwd
-  refine .matched hFwd fun ch qT hT => ?_
+  have hRes : ssa.regView.hostedResult qC₁ = memHostedResult mem q := by
+    rw [h.prefix_end_not_result (hFS.trans (hFA'.trans hF')) (hES.trans hExA') hPre₁,
+      memHostedResult_none_of_step hS₀]
+  refine .matched hFwd hRes fun ch qT hT => ?_
   generalize qC₁ = qC at hPre hT hRel1 hWFC
   have rhC : ResidentHandles ssa.regView.metaView qC :=
     hPre.resident (SpikeRegView.residentHandles_step ⟨hWF'.core, rh'⟩ hStepS).2

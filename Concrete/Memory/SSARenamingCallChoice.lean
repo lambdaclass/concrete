@@ -31,7 +31,10 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 
 /-- **The call backward step from source safety, per load run (rd22 task 3).** See the module doc.
 It also gives the call's loads' facts, the lowered block they lie in, and a run of them; the
-restatement over the target's own runs is `call_target_step_safe` (SSARenamingCallForced). -/
+restatement over the target's own runs is `call_target_step_safe` (SSARenamingCallForced). Only
+the source's operand read is needed for the loads, their run and the hosted agreement at the
+lowered call (`call_trap_agree`, `terminalObservation_located_agree`), which hold whether the
+source steps or traps there (rd42 observing ruling); the matched step needs the source step. -/
 theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
     (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
@@ -44,7 +47,8 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
     (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
     (wf : mem.LayoutsWF) (rh : ResidentHandles mem q)
     (rh' : ResidentHandles ssa.regView.metaView q')
-    (hSafe : ∃ n₀, mem.Step q n₀) :
+    (hQX : q.resourceExhausted = false)
+    (hRead : ∃ values a, mem.readOperands mArgs q = some (values, a)) :
     ∃ loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang)),
       LoadsWellFormed mem ssa.regView q.frame (ssa.baseOf q.frame) rho loads [] ∧
       (∃ sArgs rho1, OperandsRename (.instOperand q.frame q.block q.instruction) 0 rho mArgs loads sArgs rho1) ∧
@@ -54,7 +58,9 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
         body.drop q'.instruction = loads.map (decodeRegOp (ssa.baseOf q.frame)) ++
           body.drop (q'.instruction + loads.length)) ∧
       (∃ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L) ∧
-      ∀ q'L ch qT, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L → ssa.regView.StepWith ch q'L qT →
+      (∀ q'L, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L →
+        ssa.regView.hostedResult q'L = memHostedResult mem q) ∧
+      ∀ (_ : ∃ n₀, mem.Step q n₀) q'L ch qT, ExecSyntheticLoads ssa.regView (ssa.baseOf q.frame) loads q' q'L → ssa.regView.StepWith ch q'L qT →
         ∃ n, mem.StepWith ch q n ∧
           ((qT.resourceExhausted = false ∧ ∃ (s : SavedFrame lang) (g : MemoryGraph lang),
               s.blk = q.block ∧ s.idx = q.instruction ∧ mem.graphAt callee = some g ∧
@@ -65,16 +71,7 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
   have hBlkAt : mem.blockAt q = some mBlk := by rw [blockAt_eq_blockOf]; exact hBlk
   obtain ⟨gq, hgq, -, -⟩ := blockOf_mem hBlk
   have hCompat : FrameCompat mem ssa q.frame (ssa.baseOf q.frame) := P.frameCompat hgq
-  -- the source's call, from safety
-  obtain ⟨n₀, hS₀⟩ := hSafe
-  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
-  obtain ⟨hQX, hI₀⟩ := Memory.StepWith.inst hBlkAt hOp hW₀
-  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false
-      (.call callee mDst mArgs checks) ex₀ := by
-    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
-    · exact ⟨_, _, h⟩
-    · exact ⟨_, _, h⟩
-  obtain ⟨hAns₀, -, values, a, g, entry, hReadM, hg, hEntry, -, -⟩ := hI
+  obtain ⟨values, a, hReadM⟩ := hRead
   -- the operands are ready: the source read them, and a renamed call reads whole places
   have hWhole : ReadsWhole (lang := lang) mArgs := by
     obtain ⟨_, _, _, _, hIR, -, -, -⟩ := hPR.1.2.next_inst hBlk hOp
@@ -85,7 +82,25 @@ theorem call_target_step_safe_runs {mem : Memory lang profile} {ssa : SpikeSSA l
   obtain ⟨loads, sArgs, sDst, ⟨rho1, hOR, hLWF⟩, hLow, hLoc, hSim⟩ :=
     call_simulates P hForm hPR hBlk hOp hPP hReady hQX hWF hWF'
   refine ⟨loads, hLWF, ⟨sArgs, rho1, hOR⟩, hLow, call_loads_progress hForm hCompat hRel hWF hWF' hLWF hOR hReady hReadM,
-    fun q'L ch qT hExec hT => ?_⟩
+    fun q'L hExec => ?_, fun hSafe q'L ch qT hExec hT => ?_⟩
+  · -- the hosted results agree at the lowered call, whether the source steps or traps
+    obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
+    have h := terminalObservation_located_agree P.projectEq hQX hEL hBlkAt hOp hBodyL hBlkL hCallOp
+      (call_trap_agree hForm hCompat hRel hWF hWF' hLWF hOR hReady hExec callee mDst
+        (decodeOptDest (ssa.baseOf q.frame) sDst) checks)
+    exact hostedResult_agree_of P.projectEq h.1 h.2
+  -- the source's call, from safety
+  obtain ⟨n₀, hS₀⟩ := hSafe
+  obtain ⟨c₀, hW₀⟩ := Memory.step_iff_stepWith.mp hS₀
+  obtain ⟨-, hI₀⟩ := Memory.StepWith.inst hBlkAt hOp hW₀
+  obtain ⟨p₀, ex₀, hI⟩ : ∃ p₀ ex₀, mem.InstructionStepChoice c₀ q p₀ false false
+      (.call callee mDst mArgs checks) ex₀ := by
+    rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
+    · exact ⟨_, _, h⟩
+    · exact ⟨_, _, h⟩
+  obtain ⟨hAns₀, -, values₀, a₀, g, entry, hReadM₀, hg, hEntry, -, -⟩ := hI
+  rw [hReadM] at hReadM₀
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReadM₀)
   obtain ⟨-, -, -, -, hEL, body, blkB, hBodyL, hBlkL, hCallOp⟩ := hLoc q'L hExec
   let base := ssa.baseOf q.frame
   let dDst : Option (Sigma (MemoryPlace language.operands.Ty)) := decodeOptDest base sDst
