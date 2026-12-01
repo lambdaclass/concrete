@@ -651,22 +651,34 @@ elab "closed_goal" : tactic => Lean.Elab.Tactic.withMainContext do
     throwError "closed_goal: the goal still mentions a local:\n{t}"
 
 /-! Controls for `closed_goal`: it accepts a closed goal and rejects a free variable, an unassigned
-metavariable, and a free variable visible only as an instance argument, so the guard in `cfield`
-cannot silently become a no-op. -/
+metavariable, and a free variable visible only as an instance argument, each with its own error
+and no other message (pinned by `#guard_msgs`), so the guard in `cfield` cannot silently become a
+no-op or fail for another reason. -/
 
 example : (2 : Nat) + 2 = 4 := by
   closed_goal
   rfl
+/-- error: closed_goal: the goal still mentions a local:
+b = b -/
+#guard_msgs in
 example (b : Nat) : b = b := by
-  fail_if_success closed_goal
+  closed_goal
   rfl
+/-- error: closed_goal: the goal still mentions a local:
+?n = 0 -/
+#guard_msgs in
 example : ∃ n : Nat, n = 0 := by
   refine ⟨?n, ?h⟩
   case h =>
-    fail_if_success closed_goal
+    closed_goal
     rfl
+  -- `case h` recovers from the guard's error; close `?n` so that error is the only one.
+  case n => exact 0
+/-- error: closed_goal: the goal still mentions a local:
+decide True = true -/
+#guard_msgs in
 example (d : Decidable True) : @decide True d = true := by
-  fail_if_success closed_goal
+  closed_goal
   cases d with
   | isFalse h => exact absurd trivial h
   | isTrue _ => rfl
