@@ -344,6 +344,17 @@ theorem _root_.Concrete.Interfaces.Memory.liftPlan_term {mem : Memory lang profi
     mem.liftPlan q = mem.termPlan q blk.ending := by
   unfold Memory.liftPlan; rw [hBlk, hPC]; simp only [List.getElem?_eq_none (Nat.le_refl _)]
 
+/-- **The forced steps before the step at a source state**: the plan's `pre`, and `0` where the
+source has no plan (a trap or an invalid end, which do not step). The suffix index of `Left` reads
+it, so a landing on a planless block end still has a rank. -/
+def _root_.Concrete.Interfaces.Memory.liftPre (mem : Memory lang profile) (q : MemoryRegisters language profile) : Nat :=
+  ((mem.liftPlan q).map (·.pre)).getD 0
+
+theorem _root_.Concrete.Interfaces.Memory.liftPre_of_plan {mem : Memory lang profile}
+    {q : MemoryRegisters language profile} {plan : LiftPlan} (h : mem.liftPlan q = some plan) :
+    mem.liftPre q = plan.pre := by
+  simp [Memory.liftPre, h]
+
 /-! ## The lift result -/
 
 section Lift
@@ -449,7 +460,9 @@ theorem exists_least {Q : Nat → Prop} (h : ∃ m, Q m) : ∃ m, Q m ∧ ∀ k,
 inside a lift's forced prefix (`prefix`): the lift (`LiftStep`, built while `q0` was the current
 target state, under the same ghost stack as `h`) runs `plan.pre` forced steps from `q0` to `L`, and
 the target has `m` forced steps left to the same `L`; or before a matched lift's forced suffix
-(`suffix`): `k + 1` forced steps to a state `qR` related to `p`, then the next lift's `plan.pre`.
+(`suffix`): `k + 1` forced steps to a state `qR` related to `p`, then `p`'s `liftPre` (its plan's
+`pre`, or `0` at a planless trap or invalid end, where the target does not step:
+`ProgRel.noPlan_noStep`, rd41 ruling Q1).
 The index is the number of forced steps REMAINING (no position from the start, no subtraction);
 the rank is its least value (`simRank`). -/
 inductive Left (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Nat → Prop where
@@ -459,9 +472,9 @@ inductive Left (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language pro
       (lift : LiftStep P stk p q0 plan) (toLift : ssa.regView.ForcedRun ssa.Forced plan.pre q0 L)
       (left : ssa.regView.ForcedRun ssa.Forced m q L) : Left P p q m
   | suffix {rho : Rho language.operands.Ty lang.literal} {stk : List (SavedFrame lang)}
-      {qR : MemoryRegisters language profile} {k : Nat} {plan : LiftPlan}
-      (run : ssa.regView.ForcedRun ssa.Forced (k + 1) q qR) (h : ProgRel mem ssa P rho [] [] stk p qR)
-      (hPlan : mem.liftPlan p = some plan) : Left P p q (k + 1 + plan.pre)
+      {qR : MemoryRegisters language profile} {k : Nat}
+      (run : ssa.regView.ForcedRun ssa.Forced (k + 1) q qR) (h : ProgRel mem ssa P rho [] [] stk p qR) :
+      Left P p q (k + 1 + mem.liftPre p)
 
 /-- **Where the two runs stand relative to each other.** At a checkpoint (`rel`: `ProgRel` under some
 map and ghost stack, with no index, since a trap or an invalid end has no plan); both exhausted; or
@@ -500,7 +513,7 @@ theorem Left.effectsEq {P : ProgramRenaming mem ssa} {p q : MemoryRegisters lang
     (h : Left P p q m) : q.effects = p.effects := by
   cases h with
   | «prefix» h _ _ toLift left => exact left.effects.symm.trans (toLift.effects.trans h.effectsEq)
-  | suffix run h _ => exact run.effects.symm.trans h.effectsEq
+  | suffix run h => exact run.effects.symm.trans h.effectsEq
 
 /-- **The two runs have the same effects at every position.** -/
 theorem SimPos.effectsEq {P : ProgramRenaming mem ssa} {p q : MemoryRegisters language profile}
