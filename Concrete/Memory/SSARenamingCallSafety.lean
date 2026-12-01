@@ -54,20 +54,21 @@ theorem cFree1 : cMem.ChoiceFree (language := pLanguage) cA1 := by
 
 /-- `begin y` (virtual) is choice-free at every base. -/
 theorem cFree2 (b : Nat) : cMem.ChoiceFree (language := pLanguage) (cG2 b) :=
-  Memory.choiceFree_begin (blk := fB0) (op := ⟨co, .beginLifetime ⟨1⟩⟩) (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl)
+  Memory.choiceFree_begin (blk := fB0) (op := ⟨co, .beginLifetime ⟨1⟩⟩) (by cfield [cAfterOp_G1 b, Memory.blockAt])
+    (by cfield [cAfterOp_G1 b]) rfl (by cfield [cAfterOp_G1 b])
 
 /-- The jump into `B1(z)` (`z` virtual) is choice-free at every base. -/
 theorem cFree4 (b : Nat) : cMem.ChoiceFree (language := pLanguage) (cG4 b) := by
-  refine Memory.choiceFree_jump (blk := fB0) (tgt := fB1) (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl) ?_
-  bdecide
+  refine Memory.choiceFree_jump (blk := fB0) (tgt := fB1) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.blockAt])
+    (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) rfl (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.blockAt]) ?_
+  cfield [cAfterOp_G3 b, cAfterOp_G1 b]
 
 /-- The return into `main`'s `x` (virtual) is choice-free at every base. -/
 theorem cFree7 (b : Nat) : cMem.ChoiceFree (language := pLanguage) (cH0 b) := by
-  refine Memory.choiceFree_ret (blk := fB1) (caller := cK) (rest := []) (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl) rfl (by with_unfolding_all rfl) ?_
-  bdecide
+  refine Memory.choiceFree_ret (blk := fB1) (caller := cK) (rest := []) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.blockAt])
+    (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) rfl (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) ?_
+  closed_goal
+  with_unfolding_all decide
 
 /-! ## The steps that consume a choice: `begin m`, `m := seven()`, `y := seven()`
 
@@ -139,14 +140,15 @@ theorem cInvSeven {c : StepChoice pLanguage} {s n : MemoryRegisters pLanguage wi
 /-- The inversion of `m := seven()` at `cG1 b`. -/
 theorem cInvG1 {b : Nat} (fits : CFits b) {c : StepChoice pLanguage} {n : MemoryRegisters pLanguage witnessProfile}
     (h : cMem.StepWith (language := pLanguage) c (cG1 b) n) : c = cCh1 b ∧ n = cG2 b := by
-  have hc : c = cCh1 b := cInvSeven (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl h
+  have hc : c = cCh1 b := cInvSeven (i := 1) (by cfield [Memory.blockAt]) (by cfield) rfl h
   subst hc
   exact ⟨rfl, Memory.StepWith.det (language := pLanguage) cLayoutsWF (cSrc3 fits).wf.matSized h (cM4 fits)⟩
 
 /-- The inversion of `y := seven()` at `cG3 b`. -/
 theorem cInvG3 {b : Nat} (fits : CFits b) {c : StepChoice pLanguage} {n : MemoryRegisters pLanguage witnessProfile}
     (h : cMem.StepWith (language := pLanguage) c (cG3 b) n) : c = cCh2 b ∧ n = cG4 b := by
-  have hc : c = cCh2 b := cInvSeven (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl h
+  have hc : c = cCh2 b := cInvSeven (i := 3) (by cfield [cAfterOp_G1 b, Memory.blockAt]) (by cfield [cAfterOp_G1 b])
+    rfl h
   subst hc
   exact ⟨rfl, Memory.StepWith.det (language := pLanguage) cLayoutsWF (cSrc5 fits).wf.matSized h (cM6 (b := b))⟩
 
@@ -178,9 +180,37 @@ theorem CShape.src {q : MemoryRegisters pLanguage witnessProfile} : CShape q →
   | .h0 fits => cSrc7 fits
   | .n fits => cSrc8 fits
 
+/-- `main`'s `ret x` reads `x`'s value `7` (virtual: no byte is read). -/
+theorem cReadX (b : Nat) :
+    cMem.readValue (language := pLanguage) (cN b) (.copy xP) = some (ProgWitness.p7, cN b) :=
+  (Memory.copyRead_iff (language := pLanguage) (lang := witnessLowering) cMem (cN b) xP _ (cN b)).mpr
+    ⟨rfl, by cfield [cAfterOp_G3 b, cAfterOp_G1 b, cOwn_G1 b, Memory.ownerView],
+      (virtual_loadValue_eq (language := pLanguage) (lang := witnessLowering) (memory := cMem) (state := cN b)
+        (ty := u8) (r := ⟨0⟩) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b])
+        (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) (by cfield [cQ0_initialized])
+        (fun _ h => absurd h (by cfields [cQ0_movedFields, List.not_mem_nil]))).trans (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]), rfl⟩
+
 /-- `main`'s return from `cN b` observes `7` at every base. -/
 theorem cObsN (b : Nat) :
     cMem.terminalObservation (language := pLanguage) (cN b) = some (.returned 7 ByteArray.empty) := by
+  have running : (cN b).resourceExhausted = false := by cfield [cAfterOp_G3 b, cAfterOp_G1 b]
+  -- `mBlk` is typed at the lowering's `EarlyTy`; `blockAt` returns blocks at the language's own type.
+  -- Name the found block at that type so the unfolded observation rewrites syntactically.
+  obtain ⟨blk, found, hblk⟩ : ∃ blk, cMem.blockAt (language := pLanguage) (cN b) = some blk ∧ blk = mBlk :=
+    ⟨_, by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.blockAt], rfl⟩
+  have pc : (cN b).instruction = blk.body.length := by subst hblk; cfield [cAfterOp_G3 b, cAfterOp_G1 b]
+  have endPC : blk.body[blk.body.length]? = none := List.getElem?_eq_none (Nat.le_refl _)
+  have ending : blk.ending = .ret (some ⟨u8, .copy xP⟩) := by subst hblk; rfl
+  have callers : (cN b).callers = [] := by cfield [cAfterOp_G3 b, cAfterOp_G1 b]
+  have frame : ((cN b).frame != cMem.entry) = false := by cfield [cAfterOp_G3 b, cAfterOp_G1 b]
+  have ended : (cN b).live.all (cMem.canEnd (language := pLanguage) (cN b)) = true := by
+    cfield [cAfterOp_G3 b, cAfterOp_G1 b, cOwn_G1 b, List.all_cons, List.all_nil, Bool.and_true, Memory.canEnd,
+      Memory.endOwnerView, Memory.ownerView,
+      cQ0_initialized, cQ0_movedFields]
+  unfold Memory.terminalObservation
+  simp only [running, Bool.false_eq_true, ite_false, found, Option.bind_eq_bind, Option.bind_some, pc, endPC,
+    bne_self_eq_false, ending, callers, List.isEmpty_nil, Bool.not_true, Bool.or_false, frame, cReadX b, ended]
+  closed_goal
   with_unfolding_all rfl
 
 theorem cHostedN (b : Nat) : memHostedResult (language := pLanguage) cMem (cN b) = some (.returned 7 ByteArray.empty) := by
