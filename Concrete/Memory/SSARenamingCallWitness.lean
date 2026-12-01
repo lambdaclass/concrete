@@ -253,6 +253,14 @@ theorem fEdge :
     · rename_i hp; subst hp; exact absurd (by decide) hz
     · cases h
 
+/-- The register view's entry blocks of `main` and `f`, found by id: closed facts (no bound state,
+no origin parameter), shared by every state of the function through `blockAt_with`. `f`'s `B1` is
+the edge clause's `fEdge.blockOfT`. -/
+theorem cMetaM0 : blockOf (language := pLanguage) cRV.metaView witnessFn ⟨0⟩ = some cBlkM := by
+  with_unfolding_all rfl
+theorem cMetaF0 : blockOf (language := pLanguage) cRV.metaView fnF ⟨0⟩ = some (cBlkF 0) := by
+  with_unfolding_all rfl
+
 theorem mRenamingOf {g : MemoryGraph witnessLowering}
     (hg : cMem.graphAt (language := pLanguage) witnessFn = some g) :
     RenamingOf (language := pLanguage) cMem cRV 0 witnessFn g (cSSA.blocksOf witnessFn) mW := by
@@ -261,7 +269,7 @@ theorem mRenamingOf {g : MemoryGraph witnessLowering}
   intro b hb
   obtain rfl : b = mBlk := List.mem_singleton.mp hb
   exact ⟨⟨0⟩, mSBody, [co], mRhoEnd, rfl, by with_unfolding_all rfl, mInsts,
-    ⟨⟨0⟩, cBlkM, rfl, fun s hs => by rw [blockAt_eq_blockOf]; simp only [hs]; with_unfolding_all rfl,
+    ⟨⟨0⟩, cBlkM, rfl, blockAt_with cMetaM0,
       ⟨.value ⟨0⟩, mRhoEnd, .virtualCopy ⟨0⟩ _ rfl, by with_unfolding_all rfl⟩⟩⟩
 
 theorem fRenamingOf {g : MemoryGraph witnessLowering}
@@ -273,13 +281,13 @@ theorem fRenamingOf {g : MemoryGraph witnessLowering}
   change b ∈ [fB0, fB1] at hb
   rcases List.mem_cons.mp hb with rfl | hb
   · exact ⟨⟨0⟩, fSBody, [co], fRhoEnd, rfl, by with_unfolding_all rfl, fInsts,
-      ⟨⟨0⟩, cBlkF 0, rfl, fun s hs => by rw [blockAt_eq_blockOf]; simp only [hs]; with_unfolding_all rfl,
+      ⟨⟨0⟩, cBlkF 0, rfl, blockAt_with cMetaF0,
         ⟨2⟩, by with_unfolding_all rfl,
         ⟨⟨3⟩, [u8], fArgs, fLoads, fSArgs, fRhoEnd, fSlots, [3], [], cBlkF 2, cBlkF 3, cBlkF 1, fB1,
           rfl, rfl, fEdge⟩⟩⟩
   · obtain rfl : b = fB1 := List.mem_singleton.mp hb
     exact ⟨⟨1⟩, [], [], fEntry1, rfl, by with_unfolding_all rfl, .nil,
-      ⟨⟨1⟩, cBlkF 1, rfl, fun s hs => by rw [blockAt_eq_blockOf]; simp only [hs]; with_unfolding_all rfl,
+      ⟨⟨1⟩, cBlkF 1, rfl, blockAt_with fEdge.blockOfT,
         ⟨.value ⟨3⟩, fEntry1, .virtualCopy ⟨2⟩ _ rfl, by with_unfolding_all rfl⟩⟩⟩
 
 theorem mEntries {g : MemoryGraph witnessLowering}
