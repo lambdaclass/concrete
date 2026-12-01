@@ -6378,6 +6378,7 @@ Concrete.Memory.SSARenamingSpike.simRank_zero_of_noPlan	Classical.choice Quot.so
 Concrete.Memory.SSARenamingSpike.sliceLanguage_preservesOwnIdsBounded	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.slot_endedState	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.slot_erasePlaces	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.ssaRenaming_simulation	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.ssa_execution_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.stepOutcome_none_of_past	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.stepOutcome_none_of_past._proof_1_1	Quot.sound propext
