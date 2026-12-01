@@ -341,6 +341,56 @@ theorem op_virtual_not_exhausted {mem : Memory lang profile} {c : StepChoice lan
     List.map_cons, List.map_nil]
   rw [hL]; exact Memory.Request.fits_nil.mpr rfl
 
+/-- **A physical `.op` step without `startDefinitions` never exhausts** (the source's `.op`): its
+destination outcome is a plain write, which has no exhausting outcome. -/
+theorem op_source_not_exhausted {memory : Memory lang profile} {c : StepChoice language}
+    {s p : MemoryRegisters language profile}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {dst : MemoryPlace language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {args : Args (MemoryRead language.operands.Ty lang.literal) types} {checks : List OperationCheck}
+    {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
+    (h : memory.InstructionStepChoice c s p false false (.op dst fop args checks addrs) true) : False := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, ⟨⟩, -⟩ := h
+
+/-- **A normal `.op` step keeps the exhaustion flag** (either semantics, either
+`startDefinitions`): reads, address preparation and the destination outcome all keep it. -/
+theorem InstructionStepChoice.op_flag {memory : Memory lang profile} {c : StepChoice language}
+    {s n : MemoryRegisters language profile} {sd : Bool}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {dst : MemoryPlace language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {args : Args (MemoryRead language.operands.Ty lang.literal) types} {checks : List OperationCheck}
+    {addrs : List (Sigma (MemoryPlace language.operands.Ty))}
+    (h : memory.InstructionStepChoice c s n false sd (.op dst fop args checks addrs) false) :
+    n.resourceExhausted = s.resourceExhausted := by
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
+    hDest, rfl⟩ := h
+  rw [readArgs_eq_readOperands] at hRead
+  obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads addrs
+  change stored.resourceExhausted = _
+  rw [Memory.DestOutcomeWith.flag hDest]
+  change (Memory.prepareAddresses afterReads _).resourceExhausted = _
+  rw [hXP, (Memory.readOperands_frame hRead).resourceExhausted]
+
+/-- **A located instruction's step at a choice is a register-view step there** (forward progress):
+a normal outcome with a normal successor is the step itself, an exhausting outcome steps to the
+exhausted state. -/
+theorem SpikeSSA.stepWith_located {ssa : SpikeSSA lang profile} {c : StepChoice language}
+    {s p : MemoryRegisters language profile} {body : List (MemoryViewOp lang)} {orig : Origin}
+    {inst : MemoryInst lang} {ex : Bool}
+    (hB : ssa.regView.bodyAt s.frame s.block = some body)
+    (hOp : body[s.instruction]? = some (.located orig inst)) (hs : s.resourceExhausted = false)
+    (h : ssa.regView.metaView.InstructionStepChoice c s p false true inst ex)
+    (hp : ex = false → p.resourceExhausted = false) : ∃ n, ssa.regView.StepWith c s n := by
+  obtain ⟨blk, hK⟩ := ssa.regView_blockAt_of_bodyAt hB
+  cases ex with
+  | false =>
+    exact ⟨p, SpikeRegView.StepWith.of_normal hs (hp rfl) ⟨body, blk, hB, hK, by rw [hOp]; exact h⟩⟩
+  | true =>
+    refine ⟨{s with resourceExhausted := true}, ?_⟩
+    unfold SpikeRegView.StepWith
+    simp only [hs, Bool.false_eq_true, ↓reduceIte, true_and]
+    exact ⟨p, body, blk, hB, hK, by rw [hOp]; exact h⟩
+
 /-- **The shared opening of the backward instruction steps.** At an instruction `o` of the
 running source block of a safe source: the source is running, takes some step of `o` at some
 choice (normal or exhausting), every place `o` names has the class its tag says, and the
@@ -367,6 +417,65 @@ theorem inst_target_step_open {mem : Memory lang profile} {ssa : SpikeSSA lang p
   rcases hI₀ with ⟨-, h⟩ | ⟨-, p, h⟩
   · exact ⟨c₀, _, _, h⟩
   · exact ⟨c₀, _, _, h⟩
+
+/-- **The source side of a virtual `.op` from source safety**, shared by the backward step
+(`op_target_step_safe`) and forward progress (`op_target_progress_safe`): source safety gives a
+normal source `.op` step at some choice (an `.op` into a virtual root never exhausts,
+`op_virtual_not_exhausted`), and that step supplies the classes, readiness, liveness, write
+permission and destination type, and the loads' well-formedness. -/
+theorem op_target_open {mem : Memory lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck}
+    {addrs : List (Sigma (Place language.operands.Ty))}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hPresOwn : PreservesOwnIdsBounded language)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hWF : mem.StateWF q)
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+      (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.op (.reg v) fop sArgs checks addrs)]))
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hSafe : ∃ n₀, mem.Step q n₀)
+    :
+    q.resourceExhausted = false ∧
+      (∃ c₀ p₀, mem.InstructionStepChoice c₀ q p₀ false false (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+        (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) ∧
+      mem.classAt q.frame x = some .virtual ∧
+      (∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized) ∧
+      MixedArgsReady mem q mArgs ∧ x ∈ q.live ∧
+      (∀ vs a, mem.readArgs mArgs q = some (vs, a) → x ∈ a.initialized →
+        language.operands.isCopy ty = true ∧
+        ((AList.lookup mem.mutableLocals q.frame).getD []).contains x = true) ∧
+      mem.rootType q.frame x = some ty ∧
+      LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] := by
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
+  rw [hInst] at hCls hI
+  have hXCls : mem.classAt q.frame x = some .virtual := hCls _ List.mem_cons_self
+  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
+    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
+  obtain ⟨hReady, hXLive, hPerm⟩ :=
+    op_source_ready hPresOwn hWF hArgsRen.readsWhole hMatAddrs hXCls hI
+  -- the destination's type: the source writes the whole root `x` at `ty` (`validPlace`)
+  have hXTy : mem.rootType q.frame x = some ty :=
+    validPlace_whole_rootType (op_source_dest_ready hArgsRen.readsWhole hI).2.2
+  have hI' : mem.InstructionStepChoice c₀ q p₀ false false (.op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+      (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false := by
+    cases ex₀ with
+    | false => exact hI
+    | true => exact (op_source_not_exhausted hI).elim
+  exact ⟨hQX, ⟨c₀, p₀, hI'⟩, hXCls, hMatAddrs, hReady, hXLive, hPerm, hXTy, hLoadsWF⟩
 
 /-- **The `.op` backward step from source safety (rd20 task 1).** At a checkpoint before an `.op`
 into a virtual root, the register view's synthetic load prefix and its `.op` at a choice `c` are
@@ -414,8 +523,8 @@ theorem op_target_step_safe {mem : Memory lang profile}
     ∃ q₁, mem.StepWith c q q₁ ∧ q₁.resourceExhausted = false ∧
       R mem ssa.regView base (updateRho rho1 x (some ⟨ty, .value v⟩)) [] [] q₁ qT ∧
       q₁.effects = qT.effects := by
-  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
-    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
+  obtain ⟨hQX, -, hXCls, hMatAddrs, hReady, hXLive, hPerm, hXTy, hLoadsWF⟩ :=
+    op_target_open hForm hPresOwn hCompat hWF hBlk hAt hInst hPP hLow hArgsRen hSafe
   -- the register `v` is virtual: the op defines it in a lowered block (`InstLoweredAt.defVirtual`)
   have hFL : q'_loaded.frame = q.frame := (ExecSyntheticLoads.frame hLoadsExec).trans (R.to_checkpoint hR0).frameEq
   have hRegVirtQ : ssa.regView.metaView.classAt q.frame ⟨base + v.id⟩ = some .virtual :=
@@ -431,31 +540,61 @@ theorem op_target_step_safe {mem : Memory lang profile}
     rcases hCase with h | ⟨-, p, h⟩
     · exact h
     · exact (op_virtual_not_exhausted h (by rw [hFL]; exact hRegVirtQ)).elim
-  rw [hInst] at hCls
-  have hXCls : mem.classAt q.frame x = some .virtual := hCls _ List.mem_cons_self
-  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
-    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
-  rw [hInst] at hI
-  obtain ⟨hReady, hXLive, hPerm⟩ :=
-    op_source_ready hPresOwn hWF hArgsRen.readsWhole hMatAddrs hXCls hI
-  -- the destination's type: the source writes the whole root `x` at `ty` (`validPlace`)
-  have hXTy : mem.rootType q.frame x = some ty :=
-    validPlace_whole_rootType (op_source_dest_ready hArgsRen.readsWhole hI).2.2
   obtain ⟨q₁, hM, hRel, hEff⟩ := op_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hReady hMatAddrs hXCls hXTy hXLive hPerm hRegVirt hNonInt hLoadsExec c hOpStep
-  have hN : q₁.resourceExhausted = false := by
-    obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
-      hDest, rfl⟩ := hM
-    have hRead' := hRead
-    rw [readArgs_eq_readOperands] at hRead'
-    obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
-      (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
-        (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
-    change stored.resourceExhausted = false
-    rw [Memory.DestOutcomeWith.flag hDest]
-    change (Memory.prepareAddresses afterReads _).resourceExhausted = false
-    rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+  have hN : q₁.resourceExhausted = false := (InstructionStepChoice.op_flag hM).trans hQX
   exact ⟨q₁, Memory.StepWith.of_normal hQX hN ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hN, hRel, hEff⟩
+
+/-- **Forward progress at a virtual `.op` from source safety** (rd45 progress ruling): the register
+view steps from the state after the `.op`'s loads. The source's normal step at some choice
+(`op_target_open`) is matched there by the lowered `.op` at the same choice
+(`op_progress_after_loads_at`), which keeps the exhaustion flag (`InstructionStepChoice.op_flag`). -/
+theorem op_target_progress_safe {mem : Memory lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q'_loaded : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {x : PlaceId} {v : SSAValue language.operands.Ty ty}
+    {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck}
+    {addrs : List (Sigma (Place language.operands.Ty))}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hPresOwn : PreservesOwnIdsBounded language)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .op ⟨⟨x, []⟩, .virtual⟩ fop mArgs checks
+      (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.op (.reg v) fop sArgs checks addrs)]))
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hNonInt : DefNonInterfering rho1 x v.id)
+    (hSafe : ∃ n₀, mem.Step q n₀)
+    (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
+    {body : List (MemoryViewOp lang)}
+    (hBodyL : ssa.regView.bodyAt q'_loaded.frame q'_loaded.block = some body)
+    (hOpL : body[q'_loaded.instruction]? =
+      some (decodeRegOp base (.located orig (.op (.reg v) fop sArgs checks addrs))))
+    :
+    ∃ qT, ssa.regView.Step q'_loaded qT := by
+  obtain ⟨hQX, ⟨c₀, p₀, hI⟩, hXCls, hMatAddrs, hReady, hXLive, hPerm, hXTy, hLoadsWF⟩ :=
+    op_target_open hForm hPresOwn hCompat hWF hBlk hAt hInst hPP hLow hArgsRen hSafe
+  have hRegTy : ssa.regView.metaView.rootType q'.frame ⟨base + v.id⟩ = some ty := by
+    rw [(R.to_checkpoint hR0).frameEq]
+    exact hCompat.baseEq ▸ hLow.defType hForm (List.mem_append_right _ List.mem_cons_self) (d := ⟨ty, v⟩)
+      (by simp [opDefs, destDefs])
+  obtain ⟨q'', hOp, -⟩ := op_progress_after_loads_at hForm hHdr hPresOwn hCompat hR0 hWF hWF' hLoadsWF
+    hArgsRen hReady hMatAddrs hXCls hXTy hXLive hPerm hRegTy hNonInt hLoadsExec c₀ hI
+  have hLX : q'_loaded.resourceExhausted = false :=
+    hLoadsExec.exhausted.trans ((R.to_checkpoint hR0).exhaustedEq.trans hQX)
+  obtain ⟨n, hW⟩ := SpikeSSA.stepWith_located hBodyL hOpL hLX hOp
+    (fun _ => (InstructionStepChoice.op_flag hOp).trans hLX)
+  exact ⟨n, SpikeRegView.step_iff_stepWith.mpr ⟨c₀, hW⟩⟩
 
 /-- **A virtual `.bind`/`.assign` from source safety (rd21 task 1).** At a checkpoint before a
 `.bind` or `.assign` into a virtual root, after the register view runs the read's synthetic load

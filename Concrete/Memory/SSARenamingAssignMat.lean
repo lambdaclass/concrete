@@ -70,6 +70,19 @@ theorem bindAssign_mat_step_iff {mem : Memory lang profile} {c : StepChoice lang
       · rintro ⟨h, -⟩
         cases h
 
+/-- **A materialized `.bind`/`.assign` step keeps the exhaustion flag**: the read and the
+in-place write keep it. -/
+theorem bindAssign_mat_flag {mem : Memory lang profile} {c : StepChoice language}
+    {q n : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {p : Place language.operands.Ty ty} {src : MemoryRead language.operands.Ty lang.literal ty}
+    {inst : MemoryInst lang}
+    (hInst : inst = .bind ⟨p, .materialized⟩ src ∨ inst = .assign ⟨p, .materialized⟩ src) {ex : Bool}
+    (h : mem.InstructionStepChoice c q n false false inst ex) :
+    n.resourceExhausted = q.resourceExhausted := by
+  obtain ⟨-, -, -, val, afterRead, stored, hRead, hWrites, rfl⟩ := (bindAssign_mat_step_iff hInst).mp h
+  change stored.resourceExhausted = _
+  rw [Memory.Writes.flag hWrites, (Memory.readValue_frame hRead).resourceExhausted]
+
 /-- **A materialized `.bind`/`.assign`, backward core.** After the register view runs the read's
 synthetic load prefix, its `.assign ⟨p, .materialized⟩ (registerRead sSrc)` at a choice `c` is
 matched by the source's `.bind`/`.assign` at `c`: the renamed read gives the source read
@@ -216,9 +229,51 @@ theorem bindAssign_mat_target_step_safe {mem : Memory lang profile}
     · simp [decodeInst, Memory.InstructionStepChoice] at h
   obtain ⟨q₁, hM, hRel, hEff⟩ := bindAssign_mat_simulates_at hForm hHdr hInst hCompat hR0 hWF hWF'
     hLoadsWF hReadRen (OperandReady.of_readValue hReadRen.whole hRead₀) hPMat hLoadsExec c hStep
-  refine ⟨q₁, Memory.StepWith.of_normal hQX ?_ ⟨srcM, hBlk, by rw [hAt]; exact hM⟩, hRel, hEff⟩
-  obtain ⟨-, -, -, val, afterRead, stored, hRead, hWrites, rfl⟩ := (bindAssign_mat_step_iff hInst).mp hM
-  change stored.resourceExhausted = false
-  rw [Memory.Writes.flag hWrites, (Memory.readValue_frame hRead).resourceExhausted, hQX]
+  exact ⟨q₁, Memory.StepWith.of_normal hQX ((bindAssign_mat_flag hInst hM).trans hQX)
+    ⟨srcM, hBlk, by rw [hAt]; exact hM⟩, hRel, hEff⟩
+
+/-- **Forward progress at a materialized `.bind`/`.assign` from source safety** (rd45 progress
+ruling): the register view steps from the state after the read's loads. Source safety gives a
+normal source step at some choice (`bindAssign_mat_step_iff`), and the lowered `.assign` steps at
+the same choice (`bindAssign_mat_progress_after_loads_at`), as normal as the source's. -/
+theorem bindAssign_mat_target_progress_safe {mem : Memory lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q'_loaded : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {ty : language.operands.Ty} {p : Place language.operands.Ty ty}
+    {mSrc : MemoryRead language.operands.Ty lang.literal ty}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sSrc : SSARead language.operands.Ty lang.literal ty}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .bind ⟨p, .materialized⟩ mSrc ∨
+      o.instruction = .assign ⟨p, .materialized⟩ mSrc)
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.assign p sSrc)]))
+    (hReadRen : ReadRenames (.instOperand fn blk instIdx 0) rho0 mSrc loads sSrc rho1)
+    (hSafe : ∃ n₀, mem.Step q n₀)
+    (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
+    {body : List (MemoryViewOp lang)}
+    (hBodyL : ssa.regView.bodyAt q'_loaded.frame q'_loaded.block = some body)
+    (hOpL : body[q'_loaded.instruction]? = some (decodeRegOp base (.located orig (.assign p sSrc))))
+    :
+    ∃ qT, ssa.regView.Step q'_loaded qT := by
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hReadRen.matLoads_bindAssign hInst) hSafe
+  have hPMat : mem.classAt q.frame p.root = some .materialized := by
+    rcases hInst with h | h <;> rw [h] at hCls <;> exact hCls _ List.mem_cons_self
+  have hI' : mem.InstructionStepChoice c₀ q p₀ false false o.instruction false := by
+    obtain ⟨rfl, -⟩ := (bindAssign_mat_step_iff hInst).mp hI; exact hI
+  obtain ⟨q'', hOp, hR, -⟩ := bindAssign_mat_progress_after_loads_at hForm hHdr hInst hCompat hR0 hWF hWF'
+    hLoadsWF hReadRen hPMat hLoadsExec c₀ hI'
+  have hLX : q'_loaded.resourceExhausted = false :=
+    hLoadsExec.exhausted.trans ((R.to_checkpoint hR0).exhaustedEq.trans hQX)
+  obtain ⟨n, hW⟩ := SpikeSSA.stepWith_located hBodyL hOpL hLX hOp fun _ =>
+    (R.to_checkpoint hR).exhaustedEq.trans ((bindAssign_mat_flag hInst hI').trans hQX)
+  exact ⟨n, SpikeRegView.step_iff_stepWith.mpr ⟨c₀, hW⟩⟩
 
 end Concrete.Memory.SSARenamingSpike

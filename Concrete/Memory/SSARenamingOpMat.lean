@@ -251,19 +251,63 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
     exact Memory.Request.fits_nil.mpr rfl
   obtain ⟨q₁, hM, hRel, hEff⟩ := op_mat_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF'
     hLoadsWF hArgsRen hReady hMatAddrs hPMat hPLive hLoadsExec c hOpStep
-  have hN : q₁.resourceExhausted = false := by
-    obtain ⟨values, afterReads, operands, result, effects, changed, stored, -, hRead, -, -, -, -,
-      hDest, rfl⟩ := hM
-    have hRead' := hRead
-    rw [readArgs_eq_readOperands] at hRead'
-    obtain ⟨-, -, -, hXP⟩ := prepareAddresses_fields afterReads
-      (addrs.map fun (p : Sigma (Place language.operands.Ty)) =>
-        (⟨p.1, ⟨p.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty)))
-    change stored.resourceExhausted = false
-    rw [Memory.DestOutcomeWith.flag hDest]
-    change (Memory.prepareAddresses afterReads _).resourceExhausted = false
-    rw [hXP, (Memory.readOperands_frame hRead').resourceExhausted, hQX]
+  have hN : q₁.resourceExhausted = false := (InstructionStepChoice.op_flag hM).trans hQX
   exact ⟨q₁, Memory.StepWith.of_normal hQX hN ⟨srcM, hBlk, by rw [hAt]; dsimp only; rw [hInst]; exact hM⟩, hN, hRel, hEff⟩
+
+
+/-- **Forward progress at a materialized `.op` from source safety** (rd45 progress ruling): the
+register view steps from the state after the `.op`'s loads. Source safety gives a source `.op`
+step at some choice, normal (`op_source_not_exhausted`), which makes the operands ready
+(`op_source_dest_ready`); the lowered `.op` steps at the same choice
+(`op_mat_progress_after_loads_at`) and keeps the exhaustion flag. -/
+theorem op_mat_target_progress_safe {mem : Memory lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) (hHdr : HeaderAgree mem ssa) {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q q' q'_loaded : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {p : Place language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck} {addrs : List (Sigma (Place language.operands.Ty))}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hPresOwn : PreservesOwnIdsBounded language)
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hR0 : R mem ssa.regView base rho0 [] [] q q')
+    (hWF : mem.StateWF q) (hWF' : ssa.regView.metaView.StateWF q')
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.op (.place p) fop sArgs checks addrs)]))
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hSafe : ∃ n₀, mem.Step q n₀)
+    (hLoadsExec : ExecSyntheticLoads ssa.regView base loads q' q'_loaded)
+    {body : List (MemoryViewOp lang)}
+    (hBodyL : ssa.regView.bodyAt q'_loaded.frame q'_loaded.block = some body)
+    (hOpL : body[q'_loaded.instruction]? =
+      some (decodeRegOp base (.located orig (.op (.place p) fop sArgs checks addrs))))
+    :
+    ∃ qT, ssa.regView.Step q'_loaded qT := by
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
+  rw [hInst] at hCls hI
+  have hPMat : mem.classAt q.frame p.root = some .materialized := hCls _ List.mem_cons_self
+  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
+    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
+  obtain ⟨hReady, -, -⟩ := op_source_dest_ready hArgsRen.readsWhole hI
+  have hI' : mem.InstructionStepChoice c₀ q p₀ false false
+      (.op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false := by
+    cases ex₀ with
+    | false => exact hI
+    | true => exact (op_source_not_exhausted hI).elim
+  obtain ⟨q'', hOp, -⟩ := op_mat_progress_after_loads_at hForm hHdr hPresOwn hCompat hR0 hWF hWF' hLoadsWF
+    hArgsRen hReady hMatAddrs hPMat hLoadsExec c₀ hI'
+  have hLX : q'_loaded.resourceExhausted = false :=
+    hLoadsExec.exhausted.trans ((R.to_checkpoint hR0).exhaustedEq.trans hQX)
+  obtain ⟨n, hW⟩ := SpikeSSA.stepWith_located hBodyL hOpL hLX hOp
+    (fun _ => (InstructionStepChoice.op_flag hOp).trans hLX)
+  exact ⟨n, SpikeRegView.step_iff_stepWith.mpr ⟨c₀, hW⟩⟩
 
 /-- **Trap agreement at an `.op`.** After ANY run of the `.op`'s synthetic loads, the register
 view's trap at the lowered `.op` is `Memory`'s at the source `.op`, whatever the destinations,
