@@ -650,10 +650,33 @@ elab "closed_goal" : tactic => Lean.Elab.Tactic.withMainContext do
   if t.hasFVar || t.hasExprMVar then
     throwError "closed_goal: the goal still mentions a local:\n{t}"
 
+/-! Controls for `closed_goal`: it accepts a closed goal and rejects a free variable, an unassigned
+metavariable, and a free variable visible only as an instance argument, so the guard in `cfield`
+cannot silently become a no-op. -/
+
+example : (2 : Nat) + 2 = 4 := by
+  closed_goal
+  rfl
+example (b : Nat) : b = b := by
+  fail_if_success closed_goal
+  rfl
+example : ∃ n : Nat, n = 0 := by
+  refine ⟨?n, ?h⟩
+  case h =>
+    fail_if_success closed_goal
+    rfl
+example (d : Decidable True) : @decide True d = true := by
+  fail_if_success closed_goal
+  cases d with
+  | isFalse h => exact absurd trivial h
+  | isTrue _ => rfl
+
 /-- **Rewrite a source state to its fields**: first the extra rewrites given (so a predicate is
 unfolded, and a `decide` stripped, before its state is rewritten), then the step functions' field
 lemmas with them, and the propositional and list facts that drop a branch the rewritten fields
-decide. -/
+decide. It runs no `closed_goal` guard: it may close a goal that still mentions a local (such as
+the base `b`), but only by `simp only` rewriting with the lemmas listed, never by evaluation. Use
+`cfield` where the remaining goal must be evaluated. -/
 syntax "cfields" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
 /-- **A check on the base-free fields of a source state**: `cfields`, then require that the goal no
 longer mentions a local, then evaluate the closed goal. -/
