@@ -2142,4 +2142,10 @@ theorem example_revised_rule_is_different_rule_identity : RuleId.mk `ConcreteSpe
 /-- Before the freeze the version is `0.x`. -/
 theorem example_Before_freeze_version_is_x : specVersion.major = 0 := rfl
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] SourcePath.Reference.offsets.eq_def SourcePath.Reference.offsets.eq_1
+end
+
 end ConcreteSpec.Core

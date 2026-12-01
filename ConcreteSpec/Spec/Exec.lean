@@ -885,4 +885,10 @@ def runFn (P : Program O) (ρ : Oracle O) (fuel : Nat) (fn : Fn O) (vs : List O.
     some (run P ρ fuel c)
   else none
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] stepExit.eq_def stepExit.eq_1
+end
+
 end ConcreteSpec.Core.Exec

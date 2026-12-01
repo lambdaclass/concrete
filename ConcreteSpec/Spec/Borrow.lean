@@ -550,4 +550,10 @@ example : isScalar [0xA9] = false := rfl
 example : isScalar [0xC0, 0xAF] = false := rfl
 example : isScalar [0xED, 0xA0, 0x80] = false := rfl
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] isScalar.eq_def isScalar.eq_1
+end
+
 end ConcreteSpec.Borrow

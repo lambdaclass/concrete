@@ -1,4 +1,5 @@
 import Concrete.Memory.Placement
+import Concrete.InterfaceEquations
 
 namespace Concrete.Interfaces.Memory
 

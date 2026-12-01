@@ -473,4 +473,10 @@ def CVal.Valid : CVal → Prop
   | .int t n => t.InRange n
   | _ => True
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] IntTy.signed.eq_def IntTy.signed.eq_1
+end
+
 end ConcreteSpec.Core

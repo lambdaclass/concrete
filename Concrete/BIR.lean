@@ -787,4 +787,10 @@ example : all.all (fun (_, p) => wf p) := by decide
 
 end Examples
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] execInsts.eq_def execInsts.eq_1
+end
+
 end Concrete.BIR

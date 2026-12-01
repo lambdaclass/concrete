@@ -5,6 +5,7 @@ import Concrete.Backend.Runtime
 import LeanCompilerBackend.Verified.Job
 import LeanCompilerBackend.AMD64
 import LeanCompilerBackend.AArch64
+import Concrete.InterfaceEquations
 
 /-!
 # Production pure LCB emitter and in-process assembler

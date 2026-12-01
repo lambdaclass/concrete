@@ -3,6 +3,7 @@ import Concrete.Interfaces.Operation
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB
 import Concrete.Backend.LCBWordLemmas
+import Concrete.InterfaceEquations
 
 /-!
 # Production backend emitter selection, LCB semantic preservation, and validator

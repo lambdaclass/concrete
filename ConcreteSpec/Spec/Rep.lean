@@ -127,4 +127,12 @@ example : decodeVal [] (.scalar .bool) (encodeVal (.scalar (.bool true))) =
 example : decodeVal [] (.scalar .bool) (encodeVal (.scalar (.bool false))) =
     some (.scalar (.bool false)) := by decide
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] encodeNat.eq_def encodeNat.eq_1
+attribute [local simp] decodeNat.eq_def decodeNat.eq_1
+attribute [local simp] decodeScalar.eq_def decodeScalar.eq_1
+end
+
 end ConcreteSpec.Rep

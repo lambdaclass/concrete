@@ -228,4 +228,12 @@ def check (p : Program) : Bool := (checkProgram p).isOk
 binding use, arithmetic evidence and the body's terminator. -/
 def ProgramPermitted (p : Program) : Prop := check p = true
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] readAtoms.eq_def readAtoms.eq_1
+attribute [local simp] checkCoreBodyWith.eq_def checkCoreBodyWith.eq_1
+attribute [local simp] checkDeclsFrom.eq_def checkDeclsFrom.eq_1
+end
+
 end ConcreteSpec

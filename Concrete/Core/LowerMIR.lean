@@ -2,6 +2,7 @@ import Concrete.Memory.Lowering
 import Concrete.Interfaces.Operation
 import Concrete.IntegratedCore.Agreement
 import ConcreteSpec.IntegratedCore
+import Concrete.InterfaceEquations
 
 /-!
 # Production Core-to-MIR Lowering (Checked and Unchecked Routes)

@@ -1127,4 +1127,12 @@ theorem lowerParamStores_sound {slice : Slice} {fallbackOrigin : Option Origin}
               · exact hna op hR
       · cases h
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] lowerInsts.eq_def lowerInsts.eq_1
+attribute [local simp] lowerBlocks.eq_def lowerBlocks.eq_1
+attribute [local simp] lowerFunctions.eq_def lowerFunctions.eq_1
+end
+
 end Concrete.Memory.ReferenceSSA

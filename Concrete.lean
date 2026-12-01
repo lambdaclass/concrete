@@ -38,6 +38,7 @@ import Concrete.Interfaces.Formation
 import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.CheckpointRefinement
 import Concrete.Interfaces.Operation
+import Concrete.InterfaceEquations
 import Concrete.Interfaces.Pipeline
 import Concrete.Origins
 import Concrete.Driver.Project

@@ -5,6 +5,7 @@ import Concrete.Memory.SSARenamingStepChoice
 import Concrete.Interfaces.Formation
 import Concrete.Memory.Placement
 import Concrete.Memory.Refinement
+import Concrete.InterfaceEquations
 
 /-!
 # IR1 proof spike: `Memory → SSA` simulation invariant, `RenamingOf`, step proofs

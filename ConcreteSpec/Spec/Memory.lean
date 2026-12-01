@@ -372,4 +372,10 @@ theorem example_from_exposed_address_inside_exposed_block_gets : (do
     pure ((m.fromExposed ⟨0⟩ 4100).prov, (m.fromExposed ⟨0⟩ 4112).prov,
       (m.fromExposed ⟨0⟩ 8192).prov)) = some (some ⟨0⟩, some ⟨0⟩, none) := by decide
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] leValue.eq_def leValue.eq_1
+end
+
 end ConcreteSpec.Core.Mem

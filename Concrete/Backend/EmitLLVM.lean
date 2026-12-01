@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
+import Concrete.InterfaceEquations
 
 /-!
 # Production two-module LLVM emitter

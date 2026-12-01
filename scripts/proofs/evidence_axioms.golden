@@ -1531,7 +1531,6 @@ ConcreteSpec.Core.SourcePath.Reference.Valid.eq_1	propext
 ConcreteSpec.Core.SourcePath.Reference.filename.eq_1	
 ConcreteSpec.Core.SourcePath.Reference.letter.eq_1	
 ConcreteSpec.Core.SourcePath.Reference.lower.eq_1	
-ConcreteSpec.Core.SourcePath.Reference.offsets.eq_def	propext
 ConcreteSpec.Core.SourcePath.Reference.pieces.eq_1	
 ConcreteSpec.Core.SourcePath.Reference.reserved.eq_1	propext
 ConcreteSpec.Core.SourcePath.Refusal.raw.eq_1	
@@ -1972,13 +1971,6 @@ _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.CExpr.refs.match
 _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.CExpr.refs.match_1.eq_9	
 _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.ReferencesEarlier.match_1.eq_1	
 _private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.ReferencesEarlier.match_1.eq_2	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.sortConstsAux.match_1.eq_1	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.sortConstsAux.match_1.eq_2	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.sortConstsAux.match_3.eq_1	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.sortConstsAux.match_3.eq_2	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.takeReady.match_1.eq_1	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.takeReady.match_3.eq_1	
-_private.ConcreteSpecEvidence.ConstExamples.0.ConcreteSpec.Core.takeReady.match_3.eq_2	
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution._simp_1_1	propext
 _private.ConcreteSpecEvidence.Exec.0.ConcreteSpec.Core.Exec.CleanupEvidence.base_execution._simp_1_2	propext
@@ -2174,11 +2166,6 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.Slice0Rules.parsedTokens
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.Slice0Rules.parsedTokens._proof_7	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.Slice0Rules.parsedTokens._proof_8	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.Slice0Rules.parsedTokens._proof_9	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.SourcePath.Reference.offsets.match_1.eq_1	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.SourcePath.probesWith.match_1.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.SourcePath.probesWith.match_1.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.SourcePath.probesWith.match_1.eq_3	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Core.SourcePath.probesWith.match_1.eq_4	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepted.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepted.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_1	

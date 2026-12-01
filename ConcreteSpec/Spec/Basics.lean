@@ -102,6 +102,17 @@ example : erase [(1, 10), (2, 20), (1, 30)] 1 = [(2, 20)] := rfl
 
 example : map (· * 2) [(1, 10), (2, 20)] = [(1, 20), (2, 40)] := rfl
 
+-- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
+-- equations are realized here so every importer shares them. The local attribute ends with `end`.
+section
+attribute [local simp] lookup.eq_def lookup.eq_1
+attribute [local simp] update.eq_def update.eq_1
+attribute [local simp] erase.eq_def erase.eq_1
+-- The project's one realization of the core `List.lookup` equations (an import-fidelity exception
+-- pairs it with the pinned backend's own realization, which ConcreteSpec cannot import).
+attribute [local simp] _root_.List.lookup.eq_def _root_.List.lookup.eq_1
+end
+
 end AList
 
 end ConcreteSpec.Core

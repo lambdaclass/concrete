@@ -16,6 +16,18 @@ bounded_run -i /dev/null 120 -- python3 -B scripts/spec/f31_census_controls.py
 # the probe loads, including the integrated Core controls imported by Concrete.
 bounded_run -i /dev/null 1800 -- lake build ConcreteSpec ConcreteSpecEvidence Concrete
 
+# ISS-0085 import fidelity. Lean realizes an equation lemma (f.eq_def, f.eq_<n>) lazily, in the
+# first module that unfolds f, with match support private to that module. Two modules that do so
+# independently export the same public theorem with different bodies. The census below rejects
+# every such pair. Rule:
+# - A definition owned by this project has one equation owner: the module that defines it realizes
+#   the equations (a `section` with `attribute [local simp] f.eq_def f.eq_1`), so every importer
+#   shares them. A sealed definer is the exception: an unsealed owner module (for the stage
+#   interfaces, Concrete/InterfaceEquations.lean) realizes them until a reseal moves them to the
+#   definer, and every module that unfolds them imports it.
+# - import_fidelity_exceptions.tsv lists only definitions this project cannot own: those of Lean
+#   itself and of pinned dependencies that the realizing module cannot import.
+
 cat >"$work/import_fidelity.lean" <<'LEAN'
 module
 import Lean

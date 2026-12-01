@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.InterfaceEquations
 
 /-!
 # Production SSA-to-BIR formation
