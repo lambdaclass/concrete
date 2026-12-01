@@ -49,7 +49,7 @@ theorem entry_initial_of_safe {memory : Memory lang profile}
     (hSafe : ProgramSafe (Memory.Execution (language := language)) memory) :
     memory.Initial (memEntryState memory) := by
   have hFin : (Memory.Execution (language := language)).finite memory (memEntryState memory) :=
-    ⟨memEntryState memory, rfl, .nil _⟩
+    ⟨memEntryState memory, Memory.execution_initial_iff.mpr rfl, .nil _⟩
   have hStuck : (∀ blk, memory.blockAt (memEntryState memory) = some blk →
       blk.body.length < (memEntryState memory).instruction) → False := fun h => by
     obtain ⟨n, hn⟩ := Memory.step_of_safe hSafe hFin
