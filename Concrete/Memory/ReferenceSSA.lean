@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # Typed Memory-to-SSA construction
@@ -1127,12 +1128,41 @@ theorem lowerParamStores_sound {slice : Slice} {fallbackOrigin : Option Origin}
               · exact hna op hR
       · cases h
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] lowerInsts.eq_def lowerInsts.eq_1
-attribute [local simp] lowerBlocks.eq_def lowerBlocks.eq_1
-attribute [local simp] lowerFunctions.eq_def lowerFunctions.eq_1
-end
-
 end Concrete.Memory.ReferenceSSA
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.LoweredEdge.mkBlock.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.allocFreshParams.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.allocFreshParams.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.buildBlockPlansAux.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.buildBlockPlansAux.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.candidate.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.carryBindings.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.computeBlockPlans.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.continuationPlan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.edgePlan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.envFromSlots.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.envFromSlots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.forwardedParams.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.gatherSlotArgs.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.gatherSlotArgs.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lookupPlan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerBlocks.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerBlocks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerEdge.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerFunction.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerFunctions.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerFunctions.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerInsts.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerInsts.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerRead.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.lowerWrite.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.makePlan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.originlessEdge.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.originlessGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.originlessHead.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.originlessTerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.paramReads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.virtualParamsOf.eq_1

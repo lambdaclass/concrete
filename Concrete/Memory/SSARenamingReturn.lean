@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingCallStep
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # The return step (IR1 spike, unsealed)

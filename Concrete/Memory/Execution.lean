@@ -1,6 +1,7 @@
 import Concrete.Memory.Placement
 import Concrete.Memory.StepOutcome
-import Concrete.InterfaceEquations
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 namespace Concrete.Interfaces.Memory
 

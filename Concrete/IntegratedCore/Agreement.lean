@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.Admission.Early
 import Concrete.IntegratedCore.DischargeTransfer
+import ConcreteSpec.SealedEquations.StageInterface
 
 /-! Execution correspondence for the two located, straight-line Core fragments. -/
 namespace Concrete.IntegratedCore.Agreement

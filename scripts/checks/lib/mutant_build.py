@@ -200,6 +200,28 @@ def _targets():
     return targets
 
 
+def workspace_modules():
+    """Every module Lake builds for the lakefile's targets, sorted: each library's glob modules
+    (`X` itself, `X.*` for X and every module below it, `X.+` for every module below it, found
+    as source files under the repository) and each executable's root module."""
+    found = set()
+    for _, _, globs, _ in _targets():
+        for glob in globs:
+            base = glob[:-2] if glob.endswith((".*", ".+")) else glob
+            if not glob.endswith(".+"):
+                if not (ROOT / source_path(base)).is_file():
+                    raise HarnessError(f"{LAKEFILE}: target module {base} has no source file")
+                found.add(base)
+            if glob.endswith((".*", ".+")):
+                directory = ROOT / Path(*base.split("."))
+                below = sorted(".".join(path.relative_to(ROOT).with_suffix("").parts)
+                               for path in directory.rglob("*.lean"))
+                if not below:
+                    raise HarnessError(f"{LAKEFILE}: glob {glob} matches no module")
+                found.update(below)
+    return sorted(found)
+
+
 def _prefix(root, module):
     return module == root or module.startswith(root + ".")
 
@@ -632,3 +654,14 @@ def build_variants(variants, observe, env=None, jobs=None):
     if any(not observed for observed in observing):
         raise HarnessError("the pool stopped before every variant was observed")
     return results
+
+
+if __name__ == "__main__":
+    # `python3 -I mutant_build.py workspace-modules`: the modules the lakefile's targets build.
+    if sys.argv[1:] != ["workspace-modules"]:
+        sys.exit("usage: mutant_build.py workspace-modules")
+    try:
+        print("\n".join(workspace_modules()))
+    except HarnessError as error:
+        print(f"harness error: {error}", file=sys.stderr)
+        sys.exit(2)

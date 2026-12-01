@@ -885,10 +885,50 @@ def runFn (P : Program O) (ρ : Oracle O) (fuel : Nat) (fn : Fn O) (vs : List O.
     some (run P ρ fuel c)
   else none
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] stepExit.eq_def stepExit.eq_1
-end
-
 end ConcreteSpec.Core.Exec
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Answer.label.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Config.final?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Config.final?._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Config.final?._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Deferred.stmt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.DestroyProtocol.destroyCall.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Label.events.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.Passes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.bindDst.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.bindLife.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.checkedDestroyCall.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.dead.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.dom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.dropOut.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.enter.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.evalArgs.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.evalArgs.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.onRes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.plan.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.plan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.plan._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.register.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.register.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.register._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.register._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.restrict.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.run.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.runFn.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.runFrom.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.runFrom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.runFrom._sparseCasesOn_7.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.seqDestroyOrder.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.startCleanup.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.step.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.step.match_1.congr_eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.stepExit.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.stepExit.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.unwindLocals.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.unwindLocals.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.unwindLocals._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.validDestroyFn.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Exec.validDestroyFn.congr_simp

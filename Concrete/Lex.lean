@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Carriers
 import Concrete.Refusal
 import ConcreteSpec.Proofs.Surface0
+import ConcreteSpec.SealedEquations.Spec.GrammarVocab
 
 /-!
 # Settled lexer components
@@ -3095,3 +3096,10 @@ def lexStream (source : ConcreteSpec.StageInterface.Source) :
       | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
 
 end Concrete.Lex
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.Runs.stream.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.fileSpan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.retain.eq_1

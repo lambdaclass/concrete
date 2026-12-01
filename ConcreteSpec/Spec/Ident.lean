@@ -2142,10 +2142,150 @@ theorem example_revised_rule_is_different_rule_identity : RuleId.mk `ConcreteSpe
 /-- Before the freeze the version is `0.x`. -/
 theorem example_Before_freeze_version_is_x : specVersion.major = 0 := rfl
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] SourcePath.Reference.offsets.eq_def SourcePath.Reference.offsets.eq_1
-end
-
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.BlockId.id.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ConstructName.pin.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ConstructName.rename.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.EncodedPremise.read.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.FnId.module.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.KeyConstruct.pin.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.KeyConstruct.rename.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.between?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.first.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.packageOrigin.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.second.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.topLevel.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.withModule.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadCollision.withModule.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadedModules.findCollision.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadedModules.findCollisionFrom.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadedModules.findCollisionFrom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.LoadedModules.load.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Position.advanceByte.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Position.byte.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Position.column.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Position.line.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Position.step.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.PremiseKind.decode.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.PremiseKind.encode.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SiteKeyTable.NoDupSites.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SiteKeyTable.renumber.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SiteKeyTable.renumberSites.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Component.bytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Component.mk.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Component.start.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Location.mk.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Location.offset.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Location.start.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Location.stop.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.PathByteCap.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Permitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.absolute.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.backslash.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.componentCap.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.control.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.disallowed.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.drive.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.empty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.emptyComponent.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.findByte.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.leadingDot.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.nonAscii.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.pathCap.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.reserved.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.singleDot.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.space.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.trailingDot.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.ProbePolicy.traversal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.Reference.Conflict.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.Reference.parts.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.classifyComponents.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.classifyComponents.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.parse.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.parseLocal.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Project.parseLocal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.RawOk.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reason.ctorIdx.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.Precedes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.Valid.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.byteOffsets.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.componentOffsets.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.filename.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.letter.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.locate.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.locate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.lower.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.offsets.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.offsets.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.pieces.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Reference.reserved.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Refusal.contextBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Refusal.raw.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Refusal.violation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Violation.key.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Violation.location.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Violation.reason.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.asciiLetter.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.candidates.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.candidatesWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.checkComponent.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.checkComponentWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.componentLocation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.componentLocation.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.components.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.endpointDot.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.filenameByte.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.firstByte.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.foldAscii.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.instDecidableEqReason.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.instDecidableProbePermitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.instDecidableRawOk.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.instDecidableValid.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.localPolicy.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.parse.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.pathLimit.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.probesWith.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.probesWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.raw.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.render.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.renderBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.reservedStem.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.reservedStemWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.reservedStemWith._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.reservedStemWith._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.scan.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.scan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.scan.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.selectViolation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.startIf.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.wholeLocation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.wholeLocation.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.File.load.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.File.mk.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.File.path.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.Project.fileAt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.Project.findFile.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.Project.load.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.Project.load.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.Project.singleton.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.SlotResolves.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.bindSource.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePathSpan.fileSpan.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourceText.bytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourceText.ofBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourceText.push.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourceText.toBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SpecializationTable.canonicalize.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SpecializationTable.canonicalize.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SpecializationTable.entryAt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SpecializationTable.entryIndex.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SpecializationTable.entryIndex.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SpecializationTable.entryIndex.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqBlockId.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqBlockId.decEq.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqPlaceId.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.instDecidableEqPlaceId.decEq.eq_1

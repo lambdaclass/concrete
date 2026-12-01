@@ -276,3 +276,13 @@ example : (unwound (.cont 1) stack2).map (expected ∘ pending) =
     some [.call desC, .call desD, .call desV, .release ⟨7, 2⟩] := rfl
 
 end ConcreteSpec.Cleanup
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Cleanup.expected.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Cleanup.pending.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Cleanup.targets.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Cleanup.unwindTo.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Cleanup.unwindTo.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Cleanup.unwound.eq_1

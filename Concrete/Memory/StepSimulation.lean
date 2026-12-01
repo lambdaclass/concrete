@@ -4,7 +4,9 @@ import Concrete.Memory.Placement
 import ConcreteSpec.Proofs.Hybrid
 import ConcreteSpec.Proofs.Memory
 import ConcreteSpec.Proofs.Scalar
-import Concrete.InterfaceEquations
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
+import ConcreteSpec.SealedEquations.StageInterface
 
 namespace Concrete.Memory
 

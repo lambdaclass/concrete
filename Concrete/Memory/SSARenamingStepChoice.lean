@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Contracts
 import Concrete.Memory.Placement
 import Concrete.Memory.FrameCore
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # The step choice and the choice-threaded Memory primitives (IR1 spike, unsealed)
@@ -657,3 +658,11 @@ theorem WriteParamsWith.at_matched {memory₁ memory₂ : Memory lang profile}
   WriteParamsWith.placements_eq h₁ h₂ hs hn ▸ h₁
 
 end Concrete.Interfaces.Memory
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ParamOutcomeWith.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.destRequest.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.writeRequest.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingSpike.calleeStart.eq_1

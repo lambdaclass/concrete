@@ -209,3 +209,26 @@ inductive VTy (Δ : Decls) : Val → Ty → Prop where
       VTy Δ (.struct s vs) (.struct s)
 
 end ConcreteSpec
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Val.isCopy.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkedAdd.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.destructure.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.destructure.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.evalAtom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.evalAtom._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.evalExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.evalExpr._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.evalFields.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.evalFields.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.execStmt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.execStmt._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.finish.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.readVar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.retOutcome.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.retOutcome._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.run.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.runBody.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.runBody.eq_1

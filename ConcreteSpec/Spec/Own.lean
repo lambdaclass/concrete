@@ -842,3 +842,46 @@ def LeavePermitted (s : State) : Prop := (leave s).isSome = true
 
 
 end ConcreteSpec.Core.Own
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.ParentValid.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.accessLoan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.accessOwner.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.adoptDown.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.bind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.borrow.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.callLife.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.callLife._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.canDropPlaces.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.drop.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.endLoan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.endLocals.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.enter.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.erase.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseAnswer.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseConfig.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseCtrl.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseDeferred.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseEnding.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseFrame.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.erasePlaces.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseReport.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseStmt.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.eraseStmt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.instrumentAllows.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.instrumentEval.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.instrumentLife.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.leave.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.life.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.liftAnswer.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.loan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.loanAccess.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.move.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.ownerAccess.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.passOwner.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.reborrow.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.reborrowTo.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.reinitialize.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Own.slot.eq_1

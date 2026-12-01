@@ -1,5 +1,6 @@
 import Concrete.Memory.Lowering
 import Concrete.SSA
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-! A plain add and a residual add sharing an origin each have their own SSA image. -/
 namespace ConcreteChecks.SharedOrigin

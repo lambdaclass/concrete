@@ -1,5 +1,6 @@
 import Concrete.Memory.Lowering
 import Concrete.Memory.TransferProgress
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # The ceiling-free core of the `Memory` state invariant

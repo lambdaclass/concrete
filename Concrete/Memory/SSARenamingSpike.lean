@@ -5,7 +5,8 @@ import Concrete.Memory.SSARenamingStepChoice
 import Concrete.Interfaces.Formation
 import Concrete.Memory.Placement
 import Concrete.Memory.Refinement
-import Concrete.InterfaceEquations
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 /-!
 # IR1 proof spike: `Memory → SSA` simulation invariant, `RenamingOf`, step proofs
@@ -6313,3 +6314,10 @@ theorem r2Language_preservesOwnIdsBounded : PreservesOwnIdsBounded r2Language :=
 end Round2Witnesses
 
 end Concrete.Memory.SSARenamingSpike
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingSpike.OperandReady.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingSpike.SourceReadDefined.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingSpike.SpikeRegView.opStep.eq_1

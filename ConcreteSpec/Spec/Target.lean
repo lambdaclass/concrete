@@ -141,3 +141,8 @@ theorem example_small_target_bit_addresses_and_bit : ({ linuxX8664 with
     maxObject := 2 ^ 15 } : Target).WellFormed := by decide
 
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.linuxX8664.eq_1

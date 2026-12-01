@@ -1,5 +1,6 @@
 import ConcreteChecks.StageInterfaces.Memory.Backing
 import ConcreteChecks.StageInterfaces.Memory.Erasure
+import Concrete.SealedEquations.Interfaces.Contracts
 
 open Concrete
 open Concrete.Interfaces

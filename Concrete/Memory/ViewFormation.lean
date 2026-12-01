@@ -1,5 +1,7 @@
 import Concrete.Interfaces.Pipeline
 import ConcreteSpec.Proofs.Basics
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 namespace Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.StageInterface

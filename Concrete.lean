@@ -40,7 +40,6 @@ import Concrete.Interfaces.Formation
 import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.CheckpointRefinement
 import Concrete.Interfaces.Operation
-import Concrete.InterfaceEquations
 import Concrete.Interfaces.Pipeline
 import Concrete.Origins
 import Concrete.Driver.Project
@@ -109,3 +108,5 @@ import Concrete.Memory.SSARenamingCallWitness
 import Concrete.Memory.SSARenamingCallSafety
 import Concrete.Memory.SSARenamingInitial
 import Concrete.Memory.SSARenamingRefines
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation

@@ -1,6 +1,10 @@
 import ConcreteChecks.StageInterfaces.EmptyJump
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Backend.LCBJob
+import Concrete.SealedEquations.Interfaces.Carriers
+import Concrete.SealedEquations.Interfaces.Contracts
+import ConcreteSpec.CoreEquations
 
 /-!
 # Slice 0 freeze controls (unit F9c): checked-add, formation, feature policy, and selected emitter

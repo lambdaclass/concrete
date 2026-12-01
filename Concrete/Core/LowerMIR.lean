@@ -2,7 +2,9 @@ import Concrete.Memory.Lowering
 import Concrete.Interfaces.Operation
 import Concrete.IntegratedCore.Agreement
 import ConcreteSpec.IntegratedCore
-import Concrete.InterfaceEquations
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
+import ConcreteSpec.SealedEquations.StageInterface
 
 /-!
 # Production Core-to-MIR Lowering (Checked and Unchecked Routes)
@@ -5093,3 +5095,8 @@ theorem lowerUnchecked_sound {slice : Slice} {profile : Profile} (passes : Passe
   ⟨lowerUnchecked_validated passes implementation, fun _ _ _ _ => trivial⟩
 
 end Concrete.Core.LowerMIR
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Core.LowerMIR.lowerCore.eq_1

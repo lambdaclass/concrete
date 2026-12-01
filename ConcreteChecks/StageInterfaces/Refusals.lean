@@ -1,5 +1,7 @@
 import ConcreteChecks.StageInterfaces.Backends
 import ConcreteChecks.StageInterfaces.LiteralPipeline
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 open Concrete
 open Concrete.Interfaces

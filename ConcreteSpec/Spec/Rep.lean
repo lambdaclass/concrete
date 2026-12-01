@@ -127,12 +127,20 @@ example : decodeVal [] (.scalar .bool) (encodeVal (.scalar (.bool true))) =
 example : decodeVal [] (.scalar .bool) (encodeVal (.scalar (.bool false))) =
     some (.scalar (.bool false)) := by decide
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] encodeNat.eq_def encodeNat.eq_1
-attribute [local simp] decodeNat.eq_def decodeNat.eq_1
-attribute [local simp] decodeScalar.eq_def decodeScalar.eq_1
-end
-
 end ConcreteSpec.Rep
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.Ty.size.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeNat.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeNat.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeScalar.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeScalar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeVal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeNat.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeNat.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeScalar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeVal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.ofBits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.scalarSize.eq_1

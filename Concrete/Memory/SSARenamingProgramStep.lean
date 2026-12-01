@@ -295,3 +295,8 @@ theorem Transfer.setPC {mem : Memory lang profile}
 end Program
 
 end Concrete.Memory.SSARenamingSpike
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.SSARenamingSpike.SpikeRegView.entryState.eq_1

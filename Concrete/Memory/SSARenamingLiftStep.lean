@@ -691,3 +691,10 @@ theorem Landed.call_stack {P : ProgramRenaming mem ssa} {q n qT : MemoryRegister
 end Lift
 
 end Concrete.Memory.SSARenamingSpike
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.instPlan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.liftPlan.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.termPlan.eq_1

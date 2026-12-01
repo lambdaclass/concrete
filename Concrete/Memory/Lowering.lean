@@ -1,5 +1,7 @@
 import Concrete.Memory
 import ConcreteSpec.Tactics
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 namespace Concrete.Memory
 
@@ -770,3 +772,8 @@ theorem physical_bind_requires_live {language : CoreLanguage}
   simp [Interfaces.Memory.writeValue, live, fresh] at store
 
 end Concrete.Memory
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.bindReturnControl.eq_1

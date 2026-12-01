@@ -102,14 +102,19 @@ example : erase [(1, 10), (2, 20), (1, 30)] 1 = [(2, 20)] := rfl
 
 example : map (· * 2) [(1, 10), (2, 20)] = [(1, 20), (2, 40)] := rfl
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] lookup.eq_def lookup.eq_1
-attribute [local simp] update.eq_def update.eq_1
-attribute [local simp] erase.eq_def erase.eq_1
-end
-
 end AList
 
-end ConcreteSpec.Core
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms AList.erase.eq_def
+#guard_msgs (drop info) in #print axioms AList.erase.eq_1
+#guard_msgs (drop info) in #print axioms AList.lookup.eq_def
+#guard_msgs (drop info) in #print axioms AList.lookup.eq_1
+#guard_msgs (drop info) in #print axioms AList.update.eq_def
+#guard_msgs (drop info) in #print axioms AList.update.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.AList.map.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ResultSatisfies.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Name.text.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.instDecidableEqName.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.instDecidableEqName.decEq.eq_1

@@ -1,5 +1,6 @@
 import Concrete.Memory.ReferenceTermFormation
 import Concrete.Memory.ReferencePlanFormation
+import Concrete.SealedEquations.Interfaces.Formation
 
 namespace Concrete.Memory.ReferenceSSA
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface

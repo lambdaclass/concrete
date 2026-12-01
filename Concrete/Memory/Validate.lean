@@ -2,6 +2,7 @@ import Concrete.Memory.StepSimulation
 import Concrete.Memory.BindingStarts
 import Concrete.Memory.Promotion
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # Production MIR-to-Memory lowering and universal stage validation
@@ -4672,3 +4673,11 @@ theorem lowerMemory_reachable_return_exhausted_iff {slice : Slice} {profile : Pr
   LowersMemory.reachable_return_exhausted_iff (lowerMemory_lowersMemory hWF ok) safe reached ret
 
 end Concrete.Memory.Validate
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Validate.ambiguousRoots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Validate.mapTermTarget.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Validate.mirBlockOut.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.Validate.splitGraphForRoots.eq_1

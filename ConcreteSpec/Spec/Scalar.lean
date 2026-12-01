@@ -473,10 +473,32 @@ def CVal.Valid : CVal → Prop
   | .int t n => t.InRange n
   | _ => True
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] IntTy.signed.eq_def IntTy.signed.eq_1
-end
-
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ArithmeticError.trapKind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CTerm.eval.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CTerm.eval.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CTerm.toExact.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CTerm.toExact.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CVal.ty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.InRange.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.bits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.byteSize.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.max.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.min.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.signed.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.IntTy.signed.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.MachineOp.operandsOk.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.charCodePoint.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.charFromCodePoint.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.checked.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.inRangeOr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ofBits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.plain.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.saturate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.toBits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.toBitsAtWidth.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.wrap.eq_1

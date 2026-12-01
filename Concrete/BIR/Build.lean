@@ -1,5 +1,6 @@
 import Concrete.Interfaces.Pipeline
-import Concrete.InterfaceEquations
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 /-!
 # Production SSA-to-BIR formation

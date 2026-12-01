@@ -34,3 +34,4 @@ import ConcreteSpec.Proofs.StageParser
 import ConcreteSpec.Admission
 import ConcreteSpec.Admission.Controls
 import ConcreteSpec.IntegratedCore
+import ConcreteSpec.CoreEquations

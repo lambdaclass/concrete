@@ -4,6 +4,7 @@ import ConcreteSpec.Spec.ConstructiveUInt64
 import ConcreteSpec.Spec.TableVerifier
 import ConcreteSpec.Spec.LL1
 import ConcreteSpec.StageGrammarCore
+import ConcreteSpec.SealedEquations.Spec.TableVerifier
 
 namespace ConcreteSpec.GrammarVerification
 open Concrete.LL1

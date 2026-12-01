@@ -2,6 +2,7 @@ import Concrete.Memory.SSARenamingRetWitness
 import Concrete.Memory.SSARenamingLiftAll
 import Concrete.Memory.SSARenamingEdgeClause
 import Concrete.Interfaces.Operation
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # A two-function program renaming (IR1 spike, unsealed; C6)

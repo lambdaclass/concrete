@@ -380,3 +380,10 @@ theorem elaborate_abort {src : SourceProgram} {out : Elaborated} {site : SiteId}
       exact ⟨span, hs, by simpa using hl⟩
 
 end ConcreteSpec.Surface1
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourcePermitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.processResult.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.processResult._sparseCasesOn_3.else_eq

@@ -228,12 +228,43 @@ def check (p : Program) : Bool := (checkProgram p).isOk
 binding use, arithmetic evidence and the body's terminator. -/
 def ProgramPermitted (p : Program) : Prop := check p = true
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] readAtoms.eq_def readAtoms.eq_1
-attribute [local simp] checkCoreBodyWith.eq_def checkCoreBodyWith.eq_1
-attribute [local simp] checkDeclsFrom.eq_def checkDeclsFrom.eq_1
-end
-
 end ConcreteSpec
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.ArithmeticPolicy.discharge.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Expr.atoms.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.bodyOkB.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.check.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkCoreBodyWith.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkCoreBodyWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkDecls.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkDeclsFrom.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkDeclsFrom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkEnd.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkFieldTypes.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkFieldTypes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkFieldTypes._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkFields.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkPattern.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkPatternBinders.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkProgramWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkStmtExprWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkStmtWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.finishChecks.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.finishChecks.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.firstRepeated?.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.firstRepeated?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.inferAddOperand.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.inferAddOperand._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.inferAddOperand._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.inferAtomType.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.inferExprType.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.readAtoms.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.readAtoms.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.rejectFound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.requireExprType.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.stmtDischarge._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.stmtDischarge._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.useAtom.eq_1

@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingCarrier
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-!
 # The register view of a lowered program (IR1 spike, unsealed)

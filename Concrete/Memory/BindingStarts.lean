@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 /-! The roots of the all-block binding analysis cover the entire stored CFG. -/
 

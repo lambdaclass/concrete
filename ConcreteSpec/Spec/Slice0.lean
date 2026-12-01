@@ -104,3 +104,8 @@ example : check (toCore double) = true := by decide
 example : run (toCore double) 10 = .exit 14 := by decide
 
 end ConcreteSpec.Slice0
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0.toCore.eq_1

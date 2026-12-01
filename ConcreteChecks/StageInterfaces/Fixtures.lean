@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Pipeline
 import ConcreteSpecEvidence.ExecExamples
 import ConcreteChecks.StageInterfaces.Models
+import ConcreteSpec.SealedEquations.StageGrammarCore
 
 open Concrete
 open Concrete.Interfaces

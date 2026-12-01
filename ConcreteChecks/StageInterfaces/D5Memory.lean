@@ -2,6 +2,10 @@ import Concrete.Memory.Validate
 import Concrete.Memory.Controls
 import Concrete.SSA
 import ConcreteChecks.StageInterfaces.Refinement
+import Concrete.SealedEquations.Interfaces.Carriers
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
+import ConcreteSpec.CoreEquations
 
 /-!
 # D5 MIR-to-Memory lowering witnesses, ISS-0125/U02 controls, and wrong-compiler mutants

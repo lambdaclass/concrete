@@ -5,6 +5,8 @@ import ConcreteSpec.Spec.LL1
 import ConcreteSpec.Spec.Rules
 import ConcreteSpec.StageGrammarCore
 import ConcreteSpec.StageInterface
+import ConcreteSpec.SealedEquations.StageGrammarCore
+import ConcreteSpec.SealedEquations.StageInterface
 
 /-! Generic proofs for the certified LL(1) parser machine (`ConcreteSpec/StageGrammarCore.lean`):
 1. Linear work totality (`parserEngine_nonExhausted`) and exact step budget (`parserEngine_steps_le`)

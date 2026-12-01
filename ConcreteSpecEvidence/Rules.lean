@@ -24,6 +24,7 @@ import ConcreteSpec.Spec.Own
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Rules
 import ConcreteSpec.Surface1
+import ConcreteSpec.CoreEquations
 
 namespace ConcreteSpec.Core
 
@@ -1135,3 +1136,8 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``BackendPolicy.CallSupported, ``BackendPolicyRegistry.foreignCallRefused⟩]
 
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourcePath.Registry.pathCapAcceptedInput.eq_1

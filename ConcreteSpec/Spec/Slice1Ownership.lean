@@ -279,10 +279,31 @@ def ReturnDischarged (i : Decls × Ctx) : Prop := Discharged i.1 i.2
 
 end Core.OwnershipRule
 
--- Equation-lemma owner (ISS-0085; rule in scripts/checks/compiler/f31_census.sh): these unfolding
--- equations are realized here so every importer shares them. The local attribute ends with `end`.
-section
-attribute [local simp] admitted.eq_def admitted.eq_1
-end
-
 end ConcreteSpec
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.AbortReady.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.ArithmeticPolicy.permits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Ctx.tys.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.DeclsOk.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Discharged.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Entry.read.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Fresh.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.PatFresh.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.admitted.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.admitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.atomBounds.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.atomBounds._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.atomBounds._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.bindPat.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.bindPat.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.ctxMark.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.fieldFact.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.knownAtom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.knownExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.knownExpr._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.knownExpr._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.knownFields.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.knownFieldsAtom.eq_1

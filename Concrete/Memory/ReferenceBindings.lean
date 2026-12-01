@@ -1,5 +1,6 @@
 import Concrete.Memory.ReferenceSSAEdges
 import Concrete.Memory.Lowering
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-! Typed incoming slots for the reference SSA builder. -/
 namespace Concrete.Memory.ReferenceSSA
