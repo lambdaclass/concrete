@@ -154,8 +154,9 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   echo "ok   lexer stream controls"
   # The LLVM printer mutants run native executables, so they stay on every platform. Each mutant
   # rebuilds every module the fixtures load that imports the mutated one (an LLVMIR mutant rebuilds
-  # 13), all mutants in one pool (scripts/checks/lib/mutant_build.py) of one-thread Lean processes.
-  LEAN_NUM_THREADS=1 build llvm-mutation-controls "$work/llvm-mutation-controls.log" bounded 900 \
+  # 13), all mutants in one pool (scripts/checks/lib/mutant_build.py) sized by the leg's measured
+  # per-process memory budget.
+  build llvm-mutation-controls "$work/llvm-mutation-controls.log" bounded 900 \
     lake env python3 -B scripts/checks/compiler/llvm_mutation_controls.py
   cat "$work/llvm-mutation-controls.log"
 fi

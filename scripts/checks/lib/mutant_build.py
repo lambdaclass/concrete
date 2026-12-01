@@ -17,14 +17,26 @@ module that is missing, rebuilt without cause, or linked although it imports a r
 
 Each module compiles with the options Lake gives it: the package's `leanOptions` and those of the
 library (or executable) that owns it, read from lakefile.toml (`lean_options`); a lakefile field
-that could change a module's command line and is not modelled here stops the run. Every Lean
-process runs with `-j LEAN_NUM_THREADS` and `-M LEAN_MEMORY_MB` (`LEAN_LIMITS`).
+that could change a module's command line and is not modelled here stops the run. A file that a
+harness observes (an audit, a fixture, an emitter) is checked with the options of the library that
+owns it, or else of the libraries that own its direct workspace imports, which must agree
+(`observer_options`).
+
+Every leg declares the largest peak resident set any of its Lean processes reached, as measured,
+with the run that measured it (`configure`). Its per-process budget is that peak times
+`BUDGET_MARGIN`, rounded up to 64 MB, and every Lean process of the leg (module compiles,
+observations, import-graph reads) runs with `-M` equal to the budget and `-j` equal to the leg's
+thread count (`lean_limits`). Every one of them runs through `run_measured`, which records its peak
+and is stopped with the pool; a leg whose measured peak exceeds its budget is a harness error
+(`harness_main`), so the declared peak cannot silently fall behind the code.
 
 `build_variants` compiles every (variant, module) task of a run in one ready-queue pool of `jobs`
 workers, earlier variants first, and runs each variant's observation as soon as its own modules
-are built; the variant's directory is removed once it is observed. The default `jobs` is
-`cpu_count // LEAN_NUM_THREADS`, capped by the memory available to this process (the host's, or
-its cgroup's when that is lower) divided by `LEAN_MEMORY_MB`; CONCRETE_MUTANT_JOBS overrides it.
+are built; the variant's directory is removed once it is observed. The default `jobs` is the CPU
+count, capped by the memory available to this process (the host's, or its cgroup's when that is
+lower) divided by the budget; CONCRETE_MUTANT_JOBS overrides it. Each process gets
+`cpu_count // jobs` threads, so the CPUs that memory leaves without a worker still serve the
+workers that run.
 
 A compile failure cancels only its own variant's later tasks. The failure a variant reports is the
 first failing module in that variant's build order: every module before it is still built, so the
@@ -33,6 +45,7 @@ observation is the caller's decision, made per variant (`Variant.failure`); `Var
 is the harness-error case. A harness error exits with status 2 (`harness_main`).
 """
 
+from collections import namedtuple
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import heapq
 import json
@@ -52,25 +65,94 @@ GRAPH = Path(__file__).with_name("module_graph.lean")
 WORKSPACE_LIBRARY = ROOT / ".lake/build/lib/lean"
 LAKEFILE = ROOT / "lakefile.toml"
 
-# The memory budget of one Lean process (megabytes). The largest peak of the current mutants'
-# builds and observations is 1.31 GB (ConcreteSpec modules of the refusal leg, -j 1); every variant
-# reports its peak.
-LEAN_MEMORY_MB = 2048
-LEAN_THREADS = os.environ.get("LEAN_NUM_THREADS", "1")
-LEAN_LIMITS = ["-j", LEAN_THREADS, "-M", str(LEAN_MEMORY_MB)]
-
-
 class HarnessError(Exception):
     """The run cannot observe what it was asked to: never a verdict."""
 
 
 def harness_main(main):
-    """Run `main`; a harness error prints its cause and exits 2."""
+    """Run `main`, then report the leg's measured peak against its budget; a harness error (an
+    exceeded budget included) prints its cause and exits 2."""
     try:
         main()
+        if _budget is not None:
+            _budget.report()
     except HarnessError as error:
         print(f"harness error: {error}", file=sys.stderr, flush=True)
         sys.exit(2)
+
+
+# A leg's per-process budget is its measured peak times this margin (rounded up to 64 MB).
+BUDGET_MARGIN = 1.25
+
+
+class Budget:
+    """The per-process memory budget of one leg, the worker and thread counts it implies on this
+    machine, and the largest peak its Lean processes have reached so far."""
+
+    def __init__(self, peak_mb, measured):
+        if not isinstance(peak_mb, int) or peak_mb < 1:
+            raise HarnessError(f"a leg's measured peak must be a positive number of MB, not {peak_mb!r}")
+        self.declared_mb, self.measured = peak_mb, measured
+        self.memory_mb = -(-int(peak_mb * BUDGET_MARGIN) // 64) * 64
+        cpus = os.cpu_count() or 1
+        override = os.environ.get("CONCRETE_MUTANT_JOBS")
+        if override is not None:
+            if not override.isdigit() or int(override) < 1:
+                raise HarnessError(f"CONCRETE_MUTANT_JOBS must be a positive integer, not {override!r}")
+            self.jobs = int(override)
+            basis = f"CONCRETE_MUTANT_JOBS={override}"
+        else:
+            memory = available_mb()
+            self.jobs = max(1, min(cpus, memory // self.memory_mb))
+            basis = (f"{cpus} CPUs, {memory} MB available / {self.memory_mb} MB per Lean process "
+                     f"({peak_mb} MB measured peak x {BUDGET_MARGIN}, {measured})")
+        self.threads = max(1, cpus // self.jobs)
+        self.basis = f"{basis}; {self.threads} Lean threads per process"
+        self.peak_mb, self.peak_command = 0.0, None
+        self._lock = threading.Lock()
+
+    @property
+    def limits(self):
+        return ["-j", str(self.threads), "-M", str(self.memory_mb)]
+
+    def record(self, peak, command):
+        with self._lock:
+            if peak > self.peak_mb:
+                self.peak_mb, self.peak_command = peak, command
+
+    def report(self):
+        """Print the leg's peak against its budget; a peak above the budget is a harness error."""
+        where = " ".join(map(str, self.peak_command[:6])) if self.peak_command else "no Lean process"
+        line = (f"mutant_build: peak {self.peak_mb:.0f} MB of the {self.memory_mb} MB budget "
+                f"({100 * self.peak_mb / self.memory_mb:.0f}%; declared peak {self.declared_mb} MB) at {where}")
+        print(line, flush=True)
+        if self.peak_mb > self.memory_mb:
+            raise HarnessError(f"a Lean process exceeded the leg's budget: re-measure its declared peak ({line})")
+
+
+_budget = None
+
+
+def configure(peak_mb, measured):
+    """Set the leg's budget from its measured peak (MB) and the run that measured it (text). Every
+    harness calls it once, before any Lean process."""
+    global _budget
+    if _budget is not None:
+        raise HarnessError("the leg's budget is configured twice")
+    _budget = Budget(peak_mb, measured)
+    print(f"mutant_build: {_budget.jobs} workers ({_budget.basis})", flush=True)
+    return _budget
+
+
+def budget():
+    if _budget is None:
+        raise HarnessError("mutant_build.configure was not called before a Lean process")
+    return _budget
+
+
+def lean_limits():
+    """`-j THREADS -M BUDGET` for every Lean process of the leg."""
+    return budget().limits
 
 
 # Lakefile fields this module models. Any other field could change a module's command line.
@@ -134,10 +216,10 @@ def lean_options(module):
     """The `-D` options Lake compiles `module` with: its package's `leanOptions` overridden by those
     of the first library whose roots or globs claim it (Lake's `isLocalModule`), else of the
     executable whose root it is."""
-    for _, roots, globs, options in _targets():
-        if any(_prefix(root, module) for root in roots) or any(_glob(glob, module) for glob in globs):
-            return [f"-D{key}={value}" for key, value in sorted(options.items())]
-    raise HarnessError(f"{module} belongs to no library or executable of {LAKEFILE}")
+    options = _owner_options(module)
+    if options is None:
+        raise HarnessError(f"{module} belongs to no library or executable of {LAKEFILE}")
+    return options
 
 
 def workspace_library(env):
@@ -151,24 +233,60 @@ def workspace_library(env):
     return entries[0]
 
 
+def _read_graph(roots, env=None, libraries=None):
+    """(graph, {file root: [direct imports]}): see `module_graph`."""
+    env = os.environ if env is None else env
+    libraries = [workspace_library(env)] if libraries is None else libraries
+    status, output, stderr = run_lean(["--run", GRAPH, os.pathsep.join(map(str, libraries)), *map(str, roots)],
+                                      env)
+    if status != 0:
+        raise HarnessError(f"module_graph failed (exit {status})\n{output}{stderr}")
+    graph, headers = {}, {}
+    for line in output.splitlines():
+        module, olean, imports = line.split("\t")
+        if module == "@root":
+            headers[olean] = imports.split()
+        else:
+            graph[module] = (Path(olean), imports.split())
+    if not graph:
+        raise HarnessError(f"no workspace module is reached from {' '.join(map(str, roots))}")
+    return graph, headers
+
+
 def module_graph(roots, env=None, libraries=None):
     """{module: (olean path, [direct imports])} for the workspace modules reached from `roots`
     (module names or `.lean` files), as Lean resolves them under `env`'s LEAN_PATH (by default
     the process environment). `libraries` are the directories whose `.olean` files count as the
     workspace's; by default the workspace library alone."""
-    env = os.environ if env is None else env
-    libraries = [workspace_library(env)] if libraries is None else libraries
-    result = subprocess.run(["lean", "--run", GRAPH, os.pathsep.join(map(str, libraries)), *map(str, roots)],
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if result.returncode != 0:
-        raise HarnessError(f"module_graph failed (exit {result.returncode})\n{result.stderr}")
-    graph = {}
-    for line in result.stdout.splitlines():
-        module, olean, imports = line.split("\t")
-        graph[module] = (Path(olean), imports.split())
-    if not graph:
-        raise HarnessError(f"no workspace module is reached from {' '.join(map(str, roots))}")
-    return graph
+    return _read_graph(roots, env, libraries)[0]
+
+
+def _owner_options(module):
+    for _, roots, globs, options in _targets():
+        if any(_prefix(root, module) for root in roots) or any(_glob(glob, module) for glob in globs):
+            return [f"-D{key}={value}" for key, value in sorted(options.items())]
+    return None
+
+
+def observer_options(path):
+    """The `-D` options for checking the observed file `path` (relative to the repository root):
+    those of the library that owns it when it is a workspace module, else those of the libraries
+    that own its direct workspace imports, which must all agree."""
+    path = Path(path)
+    if path.is_absolute() and path.resolve().is_relative_to(ROOT):
+        path = path.resolve().relative_to(ROOT)
+    if not path.is_absolute():
+        options = _owner_options(".".join(path.with_suffix("").parts))
+        if options is not None:
+            return options
+    graph, headers = _read_graph([path])
+    imported = [name for name in headers[str(path)] if name in graph]
+    found = {name: _owner_options(name) for name in imported}
+    distinct = {tuple(options) for options in found.values() if options is not None}
+    if not imported or None in found.values() or len(distinct) != 1:
+        raise HarnessError(f"{path}: its direct workspace imports {found} do not determine one set of "
+                           "Lean options")
+    return list(distinct.pop())
 
 
 def dependents(graph, changed):
@@ -208,15 +326,17 @@ def source_path(module):
 _processes, _processes_lock, _stopping = set(), threading.Lock(), threading.Event()
 
 
-def run_measured(command, env):
-    """Run `command`; return (exit status, combined output, peak resident set in MB). A pool that
-    stops kills every command still running here."""
-    with tempfile.TemporaryFile() as output:
+def run_measured(command, env, merge=True):
+    """Run `command` (stdin closed); return (exit status, stdout, stderr, peak resident set in MB),
+    the outputs as bytes. With `merge` stderr is folded into stdout and returned empty. A pool
+    that stops kills every command still running here; a Lean command's peak counts against the
+    leg's budget (`Budget.record`)."""
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors_file:
         with _processes_lock:
             if _stopping.is_set():
                 raise HarnessError("the pool is stopping")
             process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT)
+                                       stderr=subprocess.STDOUT if merge else errors_file)
             _processes.add(process)
         try:
             _, status, usage = os.wait4(process.pid, 0)
@@ -225,10 +345,27 @@ def run_measured(command, env):
                 _processes.discard(process)
         process.returncode = os.waitstatus_to_exitcode(status)
         output.seek(0)
-        text = output.read().decode("utf-8", errors="replace")
+        errors_file.seek(0)
+        stdout, stderr = output.read(), errors_file.read()
     # ru_maxrss is in KiB on Linux and in bytes on Darwin.
     peak = usage.ru_maxrss / 1024 if platform.system() == "Linux" else usage.ru_maxrss / 2**20
-    return process.returncode, text, peak
+    if Path(str(command[0])).name == "lean":
+        budget().record(peak, command)
+    return process.returncode, stdout, stderr, peak
+
+
+LeanResult = namedtuple("LeanResult", "returncode stdout stderr")
+
+
+def run_lean(arguments, env=None, options=(), text=True):
+    """Run `lean OPTIONS LIMITS ARGUMENTS` through `run_measured`, under `env` (by default the
+    process environment); return a `LeanResult`, its outputs as text unless `text` is false."""
+    status, stdout, stderr, _ = run_measured(["lean", *options, *lean_limits(), *map(str, arguments)],
+                                             dict(os.environ if env is None else env), merge=False)
+    if not text:
+        return LeanResult(status, stdout, stderr)
+    return LeanResult(status, stdout.decode("utf-8", errors="replace"),
+                      stderr.decode("utf-8", errors="replace"))
 
 
 def _stop_all():
@@ -306,7 +443,7 @@ class Variant:
 
     def _command(self, module):
         shadow = self.directory / source_path(module)
-        return ["lean", *lean_options(module), *LEAN_LIMITS, "--json", f"--root={self.directory}",
+        return ["lean", *lean_options(module), *lean_limits(), "--json", f"--root={self.directory}",
                 "-o", shadow.with_suffix(".olean"), shadow]
 
     def require_built(self):
@@ -372,21 +509,6 @@ def available_mb():
     raise HarnessError(f"cannot measure available memory on {system}; set CONCRETE_MUTANT_JOBS")
 
 
-def default_jobs():
-    override = os.environ.get("CONCRETE_MUTANT_JOBS")
-    if override is not None:
-        if not override.isdigit() or int(override) < 1:
-            raise HarnessError(f"CONCRETE_MUTANT_JOBS must be a positive integer, not {override!r}")
-        return int(override), f"CONCRETE_MUTANT_JOBS={override}"
-    if not LEAN_THREADS.isdigit() or int(LEAN_THREADS) < 1:
-        raise HarnessError(f"LEAN_NUM_THREADS must be a positive integer, not {LEAN_THREADS!r}")
-    cpus = os.cpu_count() or 1
-    memory = available_mb()
-    jobs = max(1, min(cpus // int(LEAN_THREADS), memory // LEAN_MEMORY_MB))
-    return jobs, (f"{cpus} CPUs / {LEAN_THREADS} Lean threads, {memory} MB available / "
-                  f"{LEAN_MEMORY_MB} MB per Lean process")
-
-
 def build_variants(variants, observe, env=None, jobs=None):
     """Build every variant and return `[observe(variant) ...]` in the order given.
 
@@ -397,11 +519,8 @@ def build_variants(variants, observe, env=None, jobs=None):
     failure is the variant's first in build order. An exception from `observe` (or a harness error)
     stops the pool, killing the compilers it started."""
     env = dict(os.environ if env is None else env)
-    if jobs is None:
-        jobs, basis = default_jobs()
-    else:
-        basis = "set by the caller"
-    print(f"mutant_build: {jobs} workers ({basis}), {len(variants)} variants, "
+    jobs = budget().jobs if jobs is None else jobs
+    print(f"mutant_build: {jobs} workers, {len(variants)} variants, "
           f"{sum(len(v.rebuilt) for v in variants)} module builds", flush=True)
     # Per variant: build-order index of each rebuilt module, its unbuilt rebuilt imports and users.
     index = [{module: k for k, module in enumerate(v.rebuilt)} for v in variants]
@@ -445,7 +564,8 @@ def build_variants(variants, observe, env=None, jobs=None):
             variants[n]._prepare(temporary[n].name, env)
 
     def compile_task(n, module):
-        return run_measured(variants[n]._command(module), variants[n].env)
+        status, output, _, peak = run_measured(variants[n]._command(module), variants[n].env)
+        return status, output.decode("utf-8", errors="replace"), peak
 
     def observe_task(n):
         try:

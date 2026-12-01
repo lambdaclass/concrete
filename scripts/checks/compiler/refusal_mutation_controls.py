@@ -12,14 +12,18 @@ The gate checks the working audit. For differential qualification, pass audit fi
 revisions as positional arguments to the same command.
 """
 
-import os
 from pathlib import Path
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import (LEAN_LIMITS, HarnessError, Variant, build_variants, errors,  # noqa: E402
-                          harness_main, module_graph)
+from mutant_build import (HarnessError, Variant, build_variants, configure, errors,  # noqa: E402
+                          harness_main, module_graph, observer_options, run_lean)
+
+# The largest peak resident set of any Lean process of this leg (module compiles and observations),
+# and the run that measured it.
+PEAK_MB = 1590
+MEASURED = ("x86-64 Linux, 3 Lean threads, local run 2026-12-01: 1588 MB; "
+            "1 thread, CI run 46692076757: 1343 MB")
 
 
 PIPELINE = Path("Concrete/Interfaces/Pipeline.lean")
@@ -130,13 +134,13 @@ MUTATIONS = [
 ]
 
 
-# The observing files are not library modules; they are checked with the options of the libraries
-# whose modules they read, and the per-process limits of every Lean run of the harness.
-CHECK = ["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", *LEAN_LIMITS]
+def check(path, env):
+    """`lean --json` on an observing file, with the options `observer_options` derives for it."""
+    return run_lean(["--json", path], env, observer_options(path))
 
 
 def verdict(audit, env):
-    result = subprocess.run([*CHECK, audit], env=env, capture_output=True, text=True)
+    result = check(audit, env)
     if result.returncode == 0:
         return "accepted"
     found = [error for _, error in errors(result.stdout)]
@@ -214,9 +218,9 @@ def unreachable_cases():
         def observe(variant):
             output = variant.directory / "output"
             output.mkdir()
-            return variant.summary(), subprocess.run(
-                ["lean", *LEAN_LIMITS, "--run", emitter, "source", path, path, output, "x86_64-linux",
-                 *expectation.split()], env=variant.env, capture_output=True, text=True)
+            return variant.summary(), run_lean(
+                ["--run", emitter, "source", path, path, output, "x86_64-linux", *expectation.split()],
+                variant.env, observer_options(emitter))
 
         def judge(observation, label=label, expected=0 if label == "pristine" else 14):
             rebuilt, result = observation
@@ -280,8 +284,7 @@ def backend_policy_cases():
     cases = [unbuildable_dependent_case(roots, graph, policy, source)]
     for label, old, new, expected_rule in mutations:
         def observe(variant):
-            return variant.summary(), [(target, min_errors, subprocess.run([*CHECK, target], env=variant.env,
-                                                                           capture_output=True, text=True))
+            return variant.summary(), [(target, min_errors, check(target, variant.env))
                                        for target, min_errors in targets]
 
         def judge(observation, label=label, expected_rule=expected_rule):
@@ -308,6 +311,7 @@ def backend_policy_cases():
 
 
 def main():
+    configure(PEAK_MB, MEASURED)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
     cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases()]
     observers = {case.variant.label: case.observe for case in cases}

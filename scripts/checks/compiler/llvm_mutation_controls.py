@@ -7,13 +7,20 @@ share one bounded build pool (scripts/checks/lib/mutant_build.py). A mutant whos
 are inconsistent, or whose library does not compile, is a harness error (exit 2).
 """
 
+import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import LEAN_LIMITS, HarnessError, Variant, build_variants, harness_main, module_graph  # noqa: E402
+from mutant_build import (HarnessError, Variant, build_variants, configure, harness_main,  # noqa: E402
+                          module_graph, observer_options, run_lean, run_measured)
+
+# The largest peak resident set of any Lean process of this leg (module compiles and `emit`
+# observations), and the run that measured it.
+PEAK_MB = 1250
+MEASURED = ("x86-64 Linux, 2 Lean threads, local run 2026-12-01: 1246 MB; "
+            "aarch64-macos, 1 thread, CI run 46692076757: 1098 MB")
 
 
 LLVM = Path("Concrete/Backend/LLVM.lean")
@@ -180,14 +187,14 @@ BENIGN = (
 FIXTURES = "scripts/checks/compiler/llvm_rendering.lean"
 GOLDEN = Path("tests/golden/slice0_llvm.txt")
 NATIVE = "scripts/checks/lib/slice0_native.sh"
-LEAN = ["lean", "-DwarningAsError=true", *LEAN_LIMITS]
 
 
 def emit(*args, env=None):
-    result = subprocess.run(
-        [*LEAN, "--run", FIXTURES, *args], env=env, stdout=subprocess.PIPE, check=True
-    )
-    return result.stdout
+    status, stdout, stderr = run_lean(["--run", FIXTURES, *args], env, observer_options(FIXTURES), text=False)
+    if status != 0:
+        raise HarnessError(f"{FIXTURES} {' '.join(args)} failed (exit {status})\n"
+                           f"{stderr.decode('utf-8', errors='replace')}")
+    return stdout
 
 
 def compare_output(actual, expected):
@@ -213,9 +220,12 @@ def mutant(label, graph, path, before, after, skip=()):
 def observe_native(directory, fixture, env=None):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "llvm.ll").write_bytes(emit(f"{fixture}-module", env=env))
-    subprocess.run(["bash", NATIVE, directory, "-", "llvm"], check=True)
-    result = subprocess.run([directory / "llvm.exe"], capture_output=True, check=False)
-    return result.returncode, result.stdout, result.stderr
+    status, output, _, _ = run_measured(["bash", NATIVE, directory, "-", "llvm"], dict(os.environ))
+    if status != 0:
+        raise HarnessError(f"{NATIVE} {directory} failed (exit {status})\n"
+                           f"{output.decode('utf-8', errors='replace')}")
+    status, stdout, stderr, _ = run_measured([directory / "llvm.exe"], dict(os.environ), merge=False)
+    return status, stdout, stderr
 
 
 # Require exact changed observations from valid executables.
@@ -265,6 +275,7 @@ def skipped_dependent(graph):
 
 
 def main():
+    configure(PEAK_MB, MEASURED)
     missing = DIFFERENTIAL.keys() - {description for description, *_ in MUTATIONS}
     if missing:
         raise HarnessError(f"differential controls without mutations: {', '.join(sorted(missing))}")

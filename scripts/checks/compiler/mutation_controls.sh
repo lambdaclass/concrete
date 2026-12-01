@@ -9,10 +9,15 @@
 # (scripts/checks/compiler/tests.sh).
 #
 # Run from the repository root inside the compiler's devshell (`nix develop`). Each leg builds its
-# mutants in one bounded pool (scripts/checks/lib/mutant_build.py): one Lean thread per process
-# and as many processes as the CPUs and the available memory allow (CONCRETE_MUTANT_JOBS
-# overrides the count). A leg exits 1 on a wrong verdict and 2 on a harness error; a timeout is
-# INCOMPLETE (scripts/checks/lib/bounded.sh), never a pass. Both legs always run.
+# mutants in one bounded pool (scripts/checks/lib/mutant_build.py): as many Lean processes as the
+# CPUs and the available memory allow under the leg's measured per-process budget
+# (CONCRETE_MUTANT_JOBS overrides the count), each with the CPUs left per process as threads. A leg
+# exits 1 on a wrong verdict and 2 on a harness error; a timeout is INCOMPLETE
+# (scripts/checks/lib/bounded.sh), never a pass. Both legs always run.
+#
+# Each leg's bound against its measured time on the CI runner (x86-64 Linux, 4 CPUs, CI run
+# 46692076757 on 2026-12-01): refusal 754 s of 1500 s (50%), memory exhaustion 72 s of 300 s (24%).
+# bounded.sh re-runs a timed-out leg once with twice the bound; that is INCOMPLETE if it times out.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 work=$(mktemp -d)
@@ -33,14 +38,14 @@ bounded_run -i /dev/null 1800 -- lake build >"$work/lake-build.log" 2>&1 \
   || { tail -n 200 "$work/lake-build.log" >&2; echo "mutation_controls: lake build failed" >&2; exit 1; }
 
 failed=0
-# leg NAME SECS SCRIPT: run one leg with one Lean thread per process, print its log and wall time.
+# leg NAME SECS SCRIPT: run one leg, print its log and wall time.
 leg() {
   local name=$1
   local secs=$2
   local script=$3
   local rc=0
   local start=$SECONDS
-  LEAN_NUM_THREADS=1 bounded_run -i /dev/null "$secs" -- lake env python3 -B "$script" \
+  bounded_run -i /dev/null "$secs" -- lake env python3 -B "$script" \
     >"$work/$name.log" 2>&1 || rc=$?
   cat "$work/$name.log"
   if [ "$rc" = 0 ]; then
@@ -55,5 +60,5 @@ leg() {
   fi
 }
 leg refusal 1500 scripts/checks/compiler/refusal_mutation_controls.py
-leg memory-exhaustion 900 scripts/checks/compiler/memory_exhaustion_mutation.py
+leg memory-exhaustion 300 scripts/checks/compiler/memory_exhaustion_mutation.py
 exit "$failed"

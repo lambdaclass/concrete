@@ -36,15 +36,19 @@ mutant (no exhaustion after a write), each killed by a compiling kernel refutati
 
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from mutant_build import (LEAN_LIMITS, HarnessError, Variant, build_variants, dependents,  # noqa: E402
-                          errors, harness_main, lean_options, module_graph)
+from mutant_build import (HarnessError, Variant, build_variants, configure, dependents,  # noqa: E402
+                          errors, harness_main, module_graph, observer_options, run_lean)
+
+# The largest peak resident set of any Lean process of this leg (module compiles and observations),
+# and the run that measured it.
+PEAK_MB = 1260
+MEASURED = ("x86-64 Linux, 1 Lean thread, CI run 46692076757: 1256 MB; "
+            "3 threads, local run 2026-12-01: 1252 MB")
 
 CONTROL = Path("Concrete/Memory/TransferRollbackControl.lean")
-CONTROL_MODULE = "Concrete.Memory.TransferRollbackControl"
 CONTRACTS = Path("Concrete/Interfaces/Contracts.lean")
 CONTRACTS_MODULE = "Concrete.Interfaces.Contracts"
 # Modules that prove facts about `Step` or `WriteParams` and so must stay out of the closure.
@@ -192,8 +196,7 @@ def observe_control(variant, probes):
     observed = variant.directory / "observed" / CONTROL.name
     observed.parent.mkdir()
     observed.write_text(text, encoding="utf-8")
-    result = subprocess.run(["lean", *lean_options(CONTROL_MODULE), *LEAN_LIMITS, "--json", observed],
-                            env=variant.env, capture_output=True, text=True)
+    result = run_lean(["--json", observed], variant.env, observer_options(CONTROL))
     if result.returncode not in (0, 1) or (result.returncode == 1) != bool(errors(result.stdout)):
         raise HarnessError(f"{variant.label}: unexpected Lean result (exit {result.returncode})\n"
                            f"{result.stdout}{result.stderr}")
@@ -248,6 +251,7 @@ def pristine_verdict(variant):
 
 
 def main():
+    configure(PEAK_MB, MEASURED)
     source = CONTRACTS.read_text(encoding="utf-8")
     graph = module_graph([CONTROL])
     check_closure(graph)
