@@ -351,5 +351,140 @@ def cP : ProgramRenaming (language := pLanguage) cMem cSSA where
     · rw [cW_main, cBaseM]; exact mEntries hg
     · rw [cW_f, cBaseF]; exact fEntries hg
 
+/-! ## The run
+
+Every checkpoint is lifted by `ProgRel.liftStep` (`cLift`). The source's invariants at each
+reached state come from their step lemmas (`CSrc.step`), the target's from its own run from the
+entry (`cReach`). The target fixes each step's choice, and the source's successor at it is pinned
+by per-choice determinism (`LiftStep.matched_land`, `LiftStep.stutter_land`). -/
+
+abbrev cQ0 : MemoryRegisters pLanguage witnessProfile := cRV.entryState
+
+theorem cInitial : cRV.Initial cQ0 :=
+  ⟨⟨rfl, rfl, ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩,
+    ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩, by with_unfolding_all rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, _, by with_unfolding_all rfl⟩
+
+theorem cMemInitial : cMem.Initial (language := pLanguage) cQ0 :=
+  (initial_progRel cP cInitial).choose_spec.2.1
+
+theorem cProgRel0 : ∃ rho, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] [] cQ0 cQ0 :=
+  ⟨_, (initial_progRel cP cInitial).choose_spec.2.2⟩
+
+theorem cLayoutsWF : cMem.LayoutsWF := by
+  intro t ht sl hs
+  simp only [cMem, List.mem_cons, List.mem_nil_iff, or_false] at ht
+  rcases ht with rfl | rfl
+  · simp at hs
+  · simp only [List.mem_cons, List.mem_nil_iff, or_false] at hs
+    subst hs; with_unfolding_all decide
+
+theorem cPP : cMem.PromotionPlacesWF pLanguage :=
+  (Memory.checkPromotionPlaces_iff pLanguage cMem).mp (by with_unfolding_all rfl)
+theorem cDB : cMem.DefinitelyBound (language := pLanguage) :=
+  (Memory.checkDefinitelyBound_iff (language := pLanguage) cMem).mp (by decide +kernel)
+theorem cVP : cMem.VirtualParamsWF :=
+  (Memory.checkVirtualParams_iff cMem).mp (by decide +kernel)
+
+/-- The source's invariants at a reached state, each with its own step lemma. -/
+structure CSrc (q : MemoryRegisters pLanguage witnessProfile) : Prop where
+  wf : cMem.StateWF (language := pLanguage) q
+  core : Memory.StateCore q
+  res : ResidentHandles (language := pLanguage) cMem q
+  cert : CertBound (language := pLanguage) cMem q
+
+theorem CSrc.initial : CSrc cQ0 :=
+  ⟨Memory.StateWF.initial cMemInitial, (Memory.StateWF.initial cMemInitial).core,
+    ResidentHandles.initial ⟨rfl, rfl, rfl⟩, CertBound.initial cDB cMemInitial⟩
+
+theorem CSrc.step {q n : MemoryRegisters pLanguage witnessProfile} {ch : StepChoice pLanguage} (h : CSrc q)
+    (hM : cMem.StepWith (language := pLanguage) ch q n) : CSrc n :=
+  have hS := Memory.step_iff_stepWith.mpr ⟨ch, hM⟩
+  have hRC := ResidentHandles.reachableStep ⟨h.core, h.res⟩ hS
+  ⟨h.wf.step pLanguage_preservesOwnIdsBounded (Memory.VirtualPlacesWhole.of_promotionPlacesWF cPP) hS,
+    hRC.1, hRC.2, h.cert.step cDB hS⟩
+
+theorem cReach {n : MemoryRegisters pLanguage witnessProfile} (hS : cRV.Steps (language := pLanguage) cQ0 n) :
+    cRV.metaView.StateWF (language := pLanguage) n ∧ Memory.StateCore n ∧
+      ResidentHandles (language := pLanguage) cRV.metaView n :=
+  SpikeRegView.reachable pLanguage_preservesOwnIdsBounded (cSSA.regView_virtualPlacesWhole (language := pLanguage))
+    cInitial hS
+
+/-- **Every checkpoint of the run lifts by `ProgRel.liftStep`.** -/
+theorem cLift {rho : Rho EarlyTy witnessLowering.literal} {stk : List (SavedFrame witnessLowering)}
+    {q q' : MemoryRegisters pLanguage witnessProfile}
+    (hPR : ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk q q') (hS : CSrc q)
+    (hT : cRV.Steps (language := pLanguage) cQ0 q') (hSafe : ∃ n, cMem.Step (language := pLanguage) q n)
+    {plan : LiftPlan} (hPlan : cMem.liftPlan (language := pLanguage) q = some plan) :
+    LiftStep (language := pLanguage) cP stk q q' plan :=
+  ProgRel.liftStep cP cFormed pLanguage_preservesOwnIdsBounded cDB cVP cPP cLayoutsWF hPR hS.wf hS.res
+    hS.cert (cReach hT).1 (cReach hT).2.2 hSafe hPlan
+
+abbrev cC : StepChoice pLanguage := ⟨[], none⟩
+
+/-! ### `main`: `begin x` stutters, the call is matched -/
+
+/-- Source, after `begin x` (virtual: only `live` changes). -/
+abbrev cA1 : MemoryRegisters pLanguage witnessProfile := MemoryRegisters.advance { cQ0 with live := [⟨0⟩] }
+
+theorem cM1 : cMem.StepWith (language := pLanguage) cC cQ0 cA1 := by
+  unfold Memory.StepWith
+  simp only [show cA1.resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨mBlk, by with_unfolding_all rfl, ?_⟩
+  rw [show cQ0.instruction = 0 by with_unfolding_all rfl]
+  refine ⟨rfl, ?_⟩
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact ⟨none, _, rfl, ⟨List.not_mem_nil, Or.inl ⟨by with_unfolding_all rfl, rfl, rfl⟩⟩, rfl⟩
+
+theorem cSrc1 : CSrc cA1 := CSrc.initial.step cM1
+
+theorem cRel1 : ∃ rho, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] [] cA1 cQ0 := by
+  obtain ⟨rho0, h0⟩ := cProgRel0
+  exact (cLift h0 CSrc.initial (.refl _) ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM1⟩⟩
+    (plan := ⟨.stutter, 0, 0⟩) (by with_unfolding_all rfl)).stutter_land (Q := cSSA.Forced)
+    cLayoutsWF CSrc.initial.wf.matSized (.refl _) cM1
+
+/-- Source, at `f`'s entry: the call pushed `main`'s frame with destination `x`. -/
+abbrev cF0 : MemoryRegisters pLanguage witnessProfile := calleeStart fnF ⟨0⟩ cA1 (some ⟨u8, xP⟩)
+
+/-- Target, at `f`'s entry: the call pushed `main`'s frame with destination `v0` (root `0 + 0`). -/
+abbrev cF0' : MemoryRegisters pLanguage witnessProfile := calleeStart fnF ⟨0⟩ cQ0 (some ⟨u8, xP⟩)
+
+theorem cM2 : cMem.StepWith (language := pLanguage) cC cA1 cF0 := by
+  unfold Memory.StepWith
+  simp only [show cF0.resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨mBlk, by with_unfolding_all rfl, ?_⟩
+  rw [show cA1.instruction = 1 by with_unfolding_all rfl]
+  exact ⟨rfl, by with_unfolding_all rfl, [], cA1, _, fB0, rfl, by with_unfolding_all rfl,
+    by with_unfolding_all rfl, rfl, by with_unfolding_all exact .nil _⟩
+
+theorem cT2 : cRV.StepWith (language := pLanguage) cC cQ0 cF0' := by
+  unfold SpikeRegView.StepWith
+  simp only [show cF0'.resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
+  refine ⟨mSBody.map (decodeRegOp 0), cBlkM, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩
+  rw [show cQ0.instruction = 0 by with_unfolding_all rfl]
+  exact ⟨rfl, by with_unfolding_all rfl, [], cQ0, _, cBlkF 0, rfl, by with_unfolding_all rfl,
+    by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all exact .nil _⟩
+
+theorem cSteps2 : cRV.Steps (language := pLanguage) cQ0 cF0' :=
+  .step (SpikeRegView.step_iff_stepWith.mpr ⟨_, cT2⟩) (.refl _)
+
+theorem cRel2' : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] stk cF0 cF0' := by
+  obtain ⟨rho1, h1⟩ := cRel1
+  have hL := cLift h1 cSrc1 (.refl _) ⟨_, Memory.step_iff_stepWith.mpr ⟨_, cM2⟩⟩
+    (plan := ⟨.matched, 0, 0⟩) (by with_unfolding_all rfl)
+  exact hL.matched_land (Q := cSSA.Forced) (Q' := cSSA.Forced) cLayoutsWF cSrc1.wf.matSized (.refl _) cT2
+    (by with_unfolding_all rfl) (.refl _) cM2
+
+/-- **The call lands in `f` with `main`'s call site on the ghost stack** (`ProgRel.call_stack`). -/
+theorem cRel2 : ∃ rho s stk, ProgRel (language := pLanguage) cMem cSSA cP rho [] [] (s :: stk) cF0 cF0' ∧
+    s.blk = ⟨0⟩ ∧ s.idx = 1 := by
+  obtain ⟨rho, stk, hR⟩ := cRel2'
+  have hBlk : blockOf cMem cA1.frame cA1.block = some mBlk := by with_unfolding_all rfl
+  have hOp : mBlk.body[cA1.instruction]? = some ⟨co, .call fnF (some ⟨u8, xP⟩) [] []⟩ := by
+    with_unfolding_all rfl
+  obtain ⟨s, stk', g, rfl, hB, hI, -⟩ := ProgRel.call_stack (language := pLanguage) (ssa := cSSA) (P := cP) (qR := cF0') hBlk hOp cM2 (show cF0.resourceExhausted = false by with_unfolding_all rfl) hR
+  exact ⟨rho, s, stk', hR, hB.trans (by with_unfolding_all rfl), hI.trans (by with_unfolding_all rfl)⟩
+
 end CallWitness
 end Concrete.Memory.SSARenamingSpike
