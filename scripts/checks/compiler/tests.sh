@@ -113,7 +113,10 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   echo "ok   stage-interface inventory detects omissions with a warm cache"
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
-  build refusal-mutations "$work/refusal-mutations.log" bounded 300 \
+  # Each mutant rebuilds every module the observing files load that imports the mutated one, in
+  # every workspace library (a Surface0 or BackendPolicy mutant rebuilds 43-46 modules); the whole
+  # run took 715 s at LEAN_NUM_THREADS=4 on a loaded 32-thread host.
+  build refusal-mutations "$work/refusal-mutations.log" bounded 2100 \
     lake env python3 scripts/checks/compiler/refusal_mutation_controls.py
   missing_import="$work/missing_import.lean"
   printf '%s\n' 'import ConcreteSpec.NoSuchControlModule' >"$missing_import"

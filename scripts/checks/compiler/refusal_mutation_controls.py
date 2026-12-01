@@ -1,16 +1,25 @@
-"""Qualify the pipeline audit and the independent unreachable-statement fixture.
+"""Qualify the pipeline audit, the independent unreachable-statement fixture and the backend
+policy revision controls against mutated specification and interface modules.
+
+Run with `lake env python3 -B` after building the workspace, under the compiler gate's time and
+memory bounds. Each mutant rebuilds the mutated module and every module the observing files load
+that imports it, in every library of the workspace, from Lean's import graph
+(scripts/checks/lib/mutant_build.py); a mutant whose loaded modules are inconsistent, or whose
+library does not compile, is a harness error and never counts as a rejection.
 
 The compiler gate checks the working audit. For differential qualification, pass
 audit files from other revisions as positional arguments to the same command.
 """
 
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from mutant_build import Variant, module_graph  # noqa: E402
 
 
 PIPELINE = Path("Concrete/Interfaces/Pipeline.lean")
@@ -121,6 +130,9 @@ MUTATIONS = [
 ]
 
 
+LEAN = ["lean", "-DwarningAsError=true", "-DautoImplicit=false"]
+
+
 def verdict(audit, env):
     result = subprocess.run(["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", audit],
                             env=env, capture_output=True, text=True)
@@ -136,54 +148,39 @@ def verdict(audit, env):
     return "rejected"
 
 
-@contextmanager
-def shadow_module(path):
-    search = os.environ["LEAN_PATH"].split(os.pathsep)
-    artifact = path.with_suffix(".olean")
-    library = next(Path(entry).resolve() for entry in search if (Path(entry) / artifact).is_file())
-    with TemporaryDirectory() as temp:
-        shadow = Path(temp)
-        module = shadow / path
-        module.parent.mkdir(parents=True)
-        # Lean selects a search root by module prefix. Supply its other imports.
-        for olean in (library / path.parts[0]).rglob("*.olean"):
-            dest = shadow / olean.relative_to(library)
-            if dest != shadow / artifact:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.symlink_to(olean)
-        env = dict(os.environ, LEAN_PATH=os.pathsep.join([temp, *search]))
-        yield module, env
-
-
-def compile_variant(module, env, source, old, new):
+def build_variant(directory, roots, graph, path, source, old, new):
+    """The workspace with one site of `path` replaced and every module `roots` load that imports
+    it rebuilt against it; refused unless Lean would load exactly that library."""
     if source.count(old) != 1:
-        raise SystemExit(f"{module}: expected one occurrence of {old!r}")
-    module.write_text(source.replace(old, new))
-    shadow = env["LEAN_PATH"].split(os.pathsep)[0]
-    subprocess.run(["lean", f"--root={shadow}", "-o", module.with_suffix(".olean"), module],
-                   env=env, check=True)
+        raise SystemExit(f"{path}: expected one occurrence of {old!r}")
+    variant = Variant(directory, roots, {path: source.replace(old, new)}, LEAN, os.environ, graph)
+    problems = variant.problems()
+    if problems:
+        raise SystemExit(f"harness error: the {path} variant is inconsistent: {'; '.join(problems)}")
+    return variant
 
 
 def compare_audits(audits):
     source = PIPELINE.read_text()
     if source.count(PPRINT_INLINE_EXAMPLE) != 1:
         raise SystemExit(f"{PIPELINE}: expected one occurrence of PPRINT_INLINE_EXAMPLE")
-    with shadow_module(PIPELINE) as (module, env):
-        print("mutation", *(audit.name for audit in audits), sep="\t")
-        passing = [("pristine", LEXER, LEXER),
-                   ("wrapped-true", LEXER, lexer("trust", "fun _ _ => id True"))]
-        for label, old, new in [*passing, *MUTATIONS]:
-            variant_src = source
-            if old in (PRINT, PPRINT_DECL):
-                variant_src = variant_src.replace(PPRINT_INLINE_EXAMPLE, "")
-            compile_variant(module, env, variant_src, old, new)
+    graph = module_graph(audits)
+    print("mutation", *(audit.name for audit in audits), sep="\t")
+    passing = [("pristine", LEXER, LEXER),
+               ("wrapped-true", LEXER, lexer("trust", "fun _ _ => id True"))]
+    for label, old, new in [*passing, *MUTATIONS]:
+        variant_src = source
+        if old in (PRINT, PPRINT_DECL):
+            variant_src = variant_src.replace(PPRINT_INLINE_EXAMPLE, "")
+        with TemporaryDirectory() as temp:
+            env = build_variant(temp, audits, graph, PIPELINE, variant_src, old, new).env
             outcomes = [verdict(audit, env) for audit in audits]
-            print(label, *outcomes, sep="\t", flush=True)
-            if (label, old, new) in passing:
-                if any(result != "accepted" for result in outcomes):
-                    raise SystemExit(f"an audit failed on the {label} pipeline")
-            elif outcomes[-1] != "rejected":
-                raise SystemExit(f"working audit accepted {label}")
+        print(label, *outcomes, sep="\t", flush=True)
+        if (label, old, new) in passing:
+            if any(result != "accepted" for result in outcomes):
+                raise SystemExit(f"an audit failed on the {label} pipeline")
+        elif outcomes[-1] != "rejected":
+            raise SystemExit(f"working audit accepted {label}")
 
 
 def check_unreachable_fixture():
@@ -196,31 +193,52 @@ def check_unreachable_fixture():
     path = path.removeprefix("con:")
     old = "| .ret _ _ :: next :: _ => .error (.unreachable next.span)"
     operand = "| .ret _ _ :: .ret (.integer _ _ operand) _ :: _ => .error (.unreachable operand)"
-    with shadow_module(spec) as (module, env):
-        for label, replacement in [("pristine", old), ("operand", operand + "\n    " + old)]:
-            compile_variant(module, env, source, old, replacement)
+    graph = module_graph([emitter])
+    for label, replacement in [("pristine", old), ("operand", operand + "\n    " + old)]:
+        with TemporaryDirectory() as temp:
+            variant = build_variant(Path(temp) / "variant", [emitter], graph, spec, source, old, replacement)
+            output = Path(temp) / "output"
+            output.mkdir()
             result = subprocess.run(["lean", "--run", emitter, "source", path, path,
-                                     module.parent, "x86_64-linux", *expectation.split()],
-                                    env=env, capture_output=True, text=True)
-            expected = 0 if label == "pristine" else 14
-            if result.returncode != expected or (expected and "spec reports" not in result.stderr):
-                raise SystemExit(f"{label}: unexpected fixture result {result.returncode}\n"
-                                 f"{result.stdout}{result.stderr}")
-            print(f"unreachable fixture ({label}): {result.returncode} {result.stderr.strip()}")
+                                     output, "x86_64-linux", *expectation.split()],
+                                    env=variant.env, capture_output=True, text=True)
+        expected = 0 if label == "pristine" else 14
+        if result.returncode != expected or (expected and "spec reports" not in result.stderr):
+            raise SystemExit(f"{label}: unexpected fixture result {result.returncode}\n"
+                             f"{result.stdout}{result.stderr}")
+        print(f"unreachable fixture ({label}, {len(variant.rebuilt)} modules rebuilt): "
+              f"{result.returncode} {result.stderr.strip()}", flush=True)
+
+
+def check_unbuildable_dependent(roots, graph, policy, source):
+    """Negative control: hiding a definition that a dependent uses (Rules lists
+    `BackendPolicy.rules`) leaves a library that does not compile. The harness must stop on it,
+    naming the dependent, never count it as a rejection."""
+    site = "def rules : List RuleId :="
+    with TemporaryDirectory() as temp:
+        try:
+            build_variant(temp, roots, graph, policy, source, site, "private " + site)
+        except SystemExit as stop:
+            message = str(stop)
+            if not (message.startswith("harness error: ") and "a dependent of the changed modules" in message):
+                raise SystemExit(f"an unbuildable dependent was not reported as a harness error:\n{message}")
+            print(f"ok   control: {message.splitlines()[0]}", flush=True)
+            return
+    raise SystemExit("a mutant whose dependents cannot use it built anyway")
 
 
 def check_backend_policy_revision_controls():
     policy = Path("ConcreteSpec/Spec/BackendPolicy.lean")
-    rules = Path("ConcreteSpec/Spec/Rules.lean")
-    policy_source = policy.read_text()
-    rules_source = rules.read_text()
+    source = policy.read_text()
     targets = [
         (Path("ConcreteChecks/StageInterfaces/BackendPolicyAndLCBJob.lean"), 2),
         (Path("scripts/checks/compiler/rule_registry.lean"), 1),
     ]
+    roots = [target for target, _ in targets]
+    pristine = "def intWidthRule : RuleId := ⟨``IntWidthSupported, 1⟩"
     mutations = [
-        ("pristine", None, None, None),
-        ("intWidthRule-rev-3", "def intWidthRule : RuleId := ⟨``IntWidthSupported, 1⟩",
+        ("pristine", pristine, pristine, None),
+        ("intWidthRule-rev-3", pristine,
          "def intWidthRule : RuleId := ⟨``IntWidthSupported, 3⟩", "BackendPolicy.IntWidthSupported"),
         ("operationRule-rev-3", "def operationRule : RuleId := ⟨``OperationSupported, 1⟩",
          "def operationRule : RuleId := ⟨``OperationSupported, 3⟩", "BackendPolicy.OperationSupported"),
@@ -229,44 +247,32 @@ def check_backend_policy_revision_controls():
         ("callRule-rev-3", "def callRule : RuleId := ⟨``CallSupported, 1⟩",
          "def callRule : RuleId := ⟨``CallSupported, 3⟩", "BackendPolicy.CallSupported"),
     ]
-    with shadow_module(policy) as (policy_mod, env):
-        shadow = Path(env["LEAN_PATH"].split(os.pathsep)[0])
-        rules_mod = shadow / rules
-        rules_olean = rules_mod.with_suffix(".olean")
-        if rules_olean.is_symlink() or rules_olean.exists():
-            rules_olean.unlink()
-        rules_mod.write_text(rules_source)
-        for label, old, new, expected_rule in mutations:
-            if old is None:
-                policy_mod.write_text(policy_source)
-                subprocess.run(["lean", f"--root={shadow}", "-DautoImplicit=false",
-                                "-o", policy_mod.with_suffix(".olean"), policy_mod],
-                               env=env, check=True)
+    graph = module_graph(roots)
+    check_unbuildable_dependent(roots, graph, policy, source)
+    for label, old, new, expected_rule in mutations:
+        with TemporaryDirectory() as temp:
+            variant = build_variant(temp, roots, graph, policy, source, old, new)
+            results = [(target, min_errors, subprocess.run(
+                ["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", target],
+                env=variant.env, capture_output=True, text=True)) for target, min_errors in targets]
+        rebuilt = f"{len(variant.rebuilt)} modules rebuilt"
+        for target, min_errors, result in results:
+            if expected_rule is None:
+                if result.returncode != 0:
+                    raise SystemExit(f"{label} ({target}): pristine check failed\n"
+                                     f"{result.stdout}{result.stderr}")
+                print(f"backend policy revision ({label}, {target.name}, {rebuilt}): accepted", flush=True)
             else:
-                compile_variant(policy_mod, env, policy_source, old, new)
-            subprocess.run(["lean", f"--root={shadow}", "-DautoImplicit=false",
-                            "-o", rules_olean, rules_mod],
-                           env=env, check=True)
-            for target, min_errors in targets:
-                result = subprocess.run(
-                    ["lean", "--json", "-DautoImplicit=false", "-DwarningAsError=true", target],
-                    env=env, capture_output=True, text=True)
-                if old is None:
-                    if result.returncode != 0:
-                        raise SystemExit(f"{label} ({target}): pristine check failed\n"
-                                         f"{result.stdout}{result.stderr}")
-                    print(f"backend policy revision ({label}, {target.name}): accepted", flush=True)
-                else:
-                    diagnostics = [json.loads(line) for line in result.stdout.splitlines()
-                                   if line.startswith("{")]
-                    errors = [row["data"] for row in diagnostics if row.get("severity") == "error"]
-                    if (result.returncode != 1 or len(errors) < min_errors
-                            or not all("Tactic `decide` proved that the proposition" in error
-                                       and expected_rule in error for error in errors)):
-                        raise SystemExit(f"{label} ({target}): expected {min_errors}+ decide failures "
-                                         f"(rc={result.returncode})\n{result.stdout}{result.stderr}")
-                    print(f"backend policy revision ({label}, {target.name}): rejected ({len(errors)} controls)",
-                          flush=True)
+                diagnostics = [json.loads(line) for line in result.stdout.splitlines()
+                               if line.startswith("{")]
+                errors = [row["data"] for row in diagnostics if row.get("severity") == "error"]
+                if (result.returncode != 1 or len(errors) < min_errors
+                        or not all("Tactic `decide` proved that the proposition" in error
+                                   and expected_rule in error for error in errors)):
+                    raise SystemExit(f"{label} ({target}): expected {min_errors}+ decide failures "
+                                     f"(rc={result.returncode})\n{result.stdout}{result.stderr}")
+                print(f"backend policy revision ({label}, {target.name}, {rebuilt}): "
+                      f"rejected ({len(errors)} controls)", flush=True)
 
 
 if __name__ == "__main__":
