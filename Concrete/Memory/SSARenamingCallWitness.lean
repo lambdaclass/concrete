@@ -616,6 +616,9 @@ theorem cStored_toMemoryFrame (s : MemoryRegisters pLanguage witnessProfile) :
           else ⟨0⟩ :: (cAfterOp s).initialized
         movedFields := (cAfterOp s).movedFields.filter (fun (owner, moved) =>
           owner != ⟨0⟩ || !([] : List FieldId).isPrefixOf moved)} := rfl
+theorem cStored_bytes (s : MemoryRegisters pLanguage witnessProfile) :
+    (cStored s).bytes =
+      (cAfterOp s).bytes.modify ⟨0⟩ fun x => { x with bytes := cBytes ++ x.bytes.drop cBytes.length } := rfl
 theorem cStored_callers (s : MemoryRegisters pLanguage witnessProfile) :
     (cStored s).callers = (cAfterOp s).callers := rfl
 theorem cStored_effects (s : MemoryRegisters pLanguage witnessProfile) :
@@ -661,8 +664,9 @@ elab "closed_goal" : tactic => Lean.Elab.Tactic.withMainContext do
   if t.hasFVar || t.hasMVar then
     throwError "closed_goal: the goal still mentions a local:\n{t}"
 
-/-- **Rewrite a source state to its fields**: the step functions' field lemmas (and the extra
-rewrites given), with the propositional and list facts that drop a branch the rewritten fields
+/-- **Rewrite a source state to its fields**: first the extra rewrites given (so a predicate is
+unfolded, and a `decide` stripped, before its state is rewritten), then the step functions' field
+lemmas with them, and the propositional and list facts that drop a branch the rewritten fields
 decide. -/
 syntax "cfields" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
 /-- **A check on the base-free fields of a source state**: `cfields`, then require that the goal no
@@ -671,13 +675,13 @@ syntax "cfield" (" [" Lean.Parser.Tactic.simpLemma,* "]")? : tactic
 macro_rules
   | `(tactic| cfields) => `(tactic| cfields [])
   | `(tactic| cfields [$extra,*]) => `(tactic|
-      simp only [advance_toMemoryFrame, advance_bytes, advance_callers, advance_effects,
+      ((try simp only [$extra,*, decide_eq_true_eq]) <;> simp only [advance_toMemoryFrame, advance_bytes, advance_callers, advance_effects,
           advance_ownership, advance_nextAddressId, advance_resourceExhausted,
           calleeStart_toMemoryFrame, calleeStart_bytes, calleeStart_callers, calleeStart_effects,
           calleeStart_ownership, calleeStart_nextAddressId, calleeStart_resourceExhausted,
           cStartM_toMemoryFrame, cStartM_bytes, cStartM_callers, cStartM_effects, cStartM_ownership,
           cStartM_nextAddressId, cStartM_resourceExhausted,
-          cStored_toMemoryFrame, cStored_callers, cStored_effects, cStored_nextAddressId,
+          cStored_toMemoryFrame, cStored_bytes, cStored_callers, cStored_effects, cStored_nextAddressId,
           cStored_resourceExhausted,
           cVWrite_toMemoryFrame, cVWrite_bytes, cVWrite_callers, cVWrite_effects, cVWrite_ownership,
           cVWrite_nextAddressId, cVWrite_resourceExhausted,
@@ -689,7 +693,8 @@ macro_rules
           Memory.ReturnAt.resume_resourceExhausted,
           List.filterMap_nil, List.isEmpty_nil, List.any_nil, List.contains_nil, List.filter_nil,
           Bool.not_true, Bool.not_false, Bool.false_and, Bool.true_and, Bool.false_or, Bool.true_or,
-          Bool.false_eq_true, decide_eq_true_eq, eq_self_iff_true, ↓reduceIte, $extra,*])
+          Bool.false_eq_true, decide_eq_true_eq, eq_self_iff_true, not_false_eq_true, ↓reduceIte,
+          $extra,*]))
   | `(tactic| cfield) => `(tactic| cfield [])
   | `(tactic| cfield [$extra,*]) => `(tactic|
       (cfields [$extra,*] <;> closed_goal <;> first
@@ -768,6 +773,10 @@ abbrev cG2 (b : Nat) : MemoryRegisters pLanguage witnessProfile :=
   { (cStored (cG1 b)).advance with effects := (cStored (cG1 b)).effects ++ [] }
 abbrev cG2' : MemoryRegisters pLanguage witnessProfile := { (cStored cG1').advance with effects := (cStored cG1').effects ++ [] }
 
+/-- **The owners after `m := seven()` are `cG1 b`'s**: no frame holds an address id there. -/
+theorem cOwn_G1 (b : Nat) : (cStored (cG1 b)).ownership = (cG1 b).ownership := by
+  rw [cStored_ownership (by cfields [cAfterOp_G1 b]), cAfterOp_G1]
+
 /-- `m := seven()` from `st`, where `m`'s block was allocated at a base that `fits`
 (`Memory.writes_fresh_whole`): the store, the write, and the stored byte read back. -/
 macro "cwrites" mem:term:max st:term:max fits:term:max hop:term:max disc:term:max : term => `(
@@ -824,14 +833,19 @@ theorem cRel4 : ∃ rho stk, ProgRel (language := pLanguage) cMem cSSA cP rho []
 /-- Source, after `begin y` (virtual: only `live` changes). -/
 abbrev cG3 (b : Nat) : MemoryRegisters pLanguage witnessProfile := MemoryRegisters.advance { (cG2 b) with live := ⟨1⟩ :: (cG2 b).live }
 
+/-- `seven()` from `cG3 b` addresses nothing. -/
+theorem cAfterOp_G3 (b : Nat) : cAfterOp (cG3 b) = cG3 b :=
+  cAfterOp_eq (by cfield [cAfterOp_G1 b]) (by cfield [cAfterOp_G1 b])
+
 theorem cM5 {b : Nat} : cMem.StepWith (language := pLanguage) cC (cG2 b) (cG3 b) := by
   unfold Memory.StepWith
-  simp only [show (cG3 b).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
-  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
-  rw [show (cG2 b).instruction = 2 by with_unfolding_all rfl]
+  simp only [show (cG3 b).resourceExhausted = false by cfield [cAfterOp_G1 b], Bool.false_eq_true,
+    ↓reduceIte]
+  refine ⟨fB0, by cfield [cAfterOp_G1 b, Memory.blockAt], ?_⟩
+  rw [show (cG2 b).instruction = 2 by cfield [cAfterOp_G1 b]]
   refine ⟨rfl, ?_⟩
   simp only [Bool.false_eq_true, ↓reduceIte]
-  exact ⟨none, _, rfl, ⟨by bdecide, Or.inl ⟨by with_unfolding_all rfl, rfl, rfl⟩⟩, rfl⟩
+  exact ⟨none, _, rfl, ⟨by cfield [cAfterOp_G1 b], Or.inl ⟨by cfield [cAfterOp_G1 b], rfl, rfl⟩⟩, rfl⟩
 
 theorem cSrc4 {b : Nat} (fits : CFits b) : CSrc (cG2 b) := (cSrc3 fits).step (cM4 fits)
 
@@ -861,14 +875,18 @@ abbrev cG4' : MemoryRegisters pLanguage witnessProfile :=
 open ProgWitness (p7) in
 theorem cM6 {b : Nat} : cMem.StepWith (language := pLanguage) (cCh2 b) (cG3 b) (cG4 b) := by
   unfold Memory.StepWith
-  simp only [show (cG3 b).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
-  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
-  rw [show (cG3 b).instruction = 3 by with_unfolding_all rfl]
+  simp only [show (cG3 b).resourceExhausted = false by cfield [cAfterOp_G1 b], Bool.false_eq_true,
+    ↓reduceIte]
+  refine ⟨fB0, by cfield [cAfterOp_G1 b, Memory.blockAt], ?_⟩
+  rw [show (cG3 b).instruction = 3 by cfield [cAfterOp_G1 b]]
   exact ⟨[], (cG3 b), [], p7, [], _, cVWrite (cAfterOp (cG3 b)) ⟨1⟩, rfl, rfl, rfl, rfl,
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by with_unfolding_all rfl⟩, by with_unfolding_all rfl,
-    ⟨rfl, mem_write_virtual_only (mem := cMem) (ty := u8) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) (by bdecide) rfl (fun _ h => absurd h (by with_unfolding_all exact List.not_mem_nil))
-      (by bdecide) (fun h => absurd h (by bdecide)) _⟩, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+    ⟨rfl, mem_write_virtual_only (language := pLanguage) (lang := witnessLowering) (mem := cMem)
+      (q := cAfterOp (cG3 b)) (ty := u8) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b])
+      (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) rfl
+      (fun _ h => absurd h (by cfields [cAfterOp_G3 b, cAfterOp_G1 b, List.not_mem_nil]))
+      (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, cOwn_G1 b])
+      (fun h => absurd h (by cfield [cAfterOp_G3 b, cAfterOp_G1 b])) _⟩, rfl⟩
 
 open ProgWitness (p7) in
 theorem cT6 : cRV.StepWith (language := pLanguage) (cCh2 16) cG2' cG4' := by
@@ -937,11 +955,16 @@ open ProgWitness (p7) in
 `cwrites`): the bytes are read at the base the allocator chose, never at a fixed one. -/
 theorem cReadM {b : Nat} (fits : CFits b) :
     cMem.readOperands (language := pLanguage) fArgs.memoryReads (cG4 b) = some ([p7], cG4 b) := by
-  have h := Memory.readValue_copy_of_load (memory := cMem) (st := cG4 b) (place := mP) (value := p7)
-    (bs := cBytes) (range := ⟨⟨⟨0⟩, b, some ⟨0⟩⟩, 1, 1⟩) rfl (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) rfl
-    (by with_unfolding_all rfl) (by with_unfolding_all rfl)
-    ((cwrites cMem (cG1 b) fits (cAfterOp_G1 b) (cDiscard_G1 b)).2.2.1 1 (Nat.one_dvd _)) (cBack _ _)
+  have load := (cwrites cMem (cG1 b) fits (cAfterOp_G1 b) (cDiscard_G1 b)).2.2.1 1 (Nat.one_dvd _)
+  rw [show (cAfterOp (cG1 b)).bytes = (cG1 b).bytes by rw [cAfterOp_G1]] at load
+  have h := Memory.readValue_copy_of_load (language := pLanguage) (lang := witnessLowering) (memory := cMem)
+    (st := cG4 b) (place := mP) (value := p7) (bs := cBytes) (range := ⟨⟨⟨0⟩, b, some ⟨0⟩⟩, 1, 1⟩) rfl
+    (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, cOwn_G1 b, Memory.ownerView])
+    (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.initializedAt])
+    (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.validPlace]) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) rfl
+    (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.zeroRoot])
+    (by cfields [cAfterOp_G3 b, cAfterOp_G1 b, Memory.rangeAt, AList.lookup, bind, Option.bind, pure])
+    (by cfields [cAfterOp_G3 b, cAfterOp_G1 b]; exact load) (cBack _ _)
   show cMem.readOperands (language := pLanguage) [⟨u8, .copy mP⟩] (cG4 b) = _
   simp only [Memory.readOperands]
   erw [h]
@@ -950,18 +973,19 @@ theorem cReadM {b : Nat} (fits : CFits b) :
 open ProgWitness (p7) in
 theorem cM7 {b : Nat} (fits : CFits b) : cMem.StepWith (language := pLanguage) cC (cG4 b) (cH0 b) := by
   unfold Memory.StepWith
-  simp only [show (cH0 b).resourceExhausted = false by with_unfolding_all rfl, Bool.false_eq_true, ↓reduceIte]
-  refine ⟨fB0, by with_unfolding_all rfl, ?_⟩
-  rw [show (cG4 b).instruction = 4 by with_unfolding_all rfl]
-  refine ⟨rfl, rfl, [p7], (cG4 b), fB1, cReadM fits, by with_unfolding_all rfl, rfl, ?_⟩
+  simp only [show (cH0 b).resourceExhausted = false by cfield [cAfterOp_G3 b, cAfterOp_G1 b], Bool.false_eq_true, ↓reduceIte]
+  refine ⟨fB0, by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.blockAt], ?_⟩
+  rw [show (cG4 b).instruction = 4 by cfield [cAfterOp_G3 b, cAfterOp_G1 b]]
+  refine ⟨rfl, rfl, [p7], (cG4 b), fB1, cReadM fits, by cfield [cAfterOp_G3 b, cAfterOp_G1 b, Memory.blockAt], rfl, ?_⟩
   refine .cons (pl := none) (started := (cH0b b)) ?_ ?_ (.nil _)
   · show (if ({ (cG4 b) with block := ⟨1⟩, instruction := 0 } : MemoryRegisters pLanguage witnessProfile).live.contains ⟨2⟩ then _ else _)
     rw [show ({ (cG4 b) with block := ⟨1⟩, instruction := 0 } : MemoryRegisters pLanguage witnessProfile).live.contains ⟨2⟩ = false by
-      bdecide]
-    exact ⟨by bdecide, Or.inl ⟨by with_unfolding_all rfl, rfl, rfl⟩⟩
-  · exact mem_write_virtual_only (mem := cMem) (ty := u8) (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl) (by bdecide) rfl (fun _ h => absurd h (by with_unfolding_all exact List.not_mem_nil))
-      (by bdecide) (fun h => absurd h (by bdecide)) _
+      cfield [cAfterOp_G3 b, cAfterOp_G1 b]]
+    exact ⟨by cfield [cAfterOp_G3 b, cAfterOp_G1 b], Or.inl ⟨by cfield [cAfterOp_G3 b, cAfterOp_G1 b], rfl, rfl⟩⟩
+  · exact mem_write_virtual_only (language := pLanguage) (lang := witnessLowering) (mem := cMem) (q := cH0b b)
+      (ty := u8) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b]) rfl
+      (fun _ h => absurd h (by cfields [cAfterOp_G3 b, cAfterOp_G1 b, List.not_mem_nil])) (by cfield [cAfterOp_G3 b, cAfterOp_G1 b, cOwn_G1 b])
+      (fun h => absurd h (by cfield [cAfterOp_G3 b, cAfterOp_G1 b])) _
 
 theorem cT7 : cRV.StepWith (language := pLanguage) cC cG4' cS' := by
   unfold SpikeRegView.StepWith
