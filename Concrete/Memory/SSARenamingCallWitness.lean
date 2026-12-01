@@ -387,6 +387,11 @@ theorem cDB : cMem.DefinitelyBound (language := pLanguage) :=
 theorem cVP : cMem.VirtualParamsWF :=
   (Memory.checkVirtualParams_iff cMem).mp (by decide +kernel)
 
+/-- **The witness's static hypotheses** (`SimStatic`), built once: `cLift` and the end-to-end
+refinement take them. -/
+theorem cStatic : SimStatic (language := pLanguage) cMem cSSA :=
+  ⟨cFormed, pLanguage_preservesOwnIdsBounded, cDB, cVP, cPP, cLayoutsWF⟩
+
 /-- The source's invariants at a reached state, each with its own step lemma. -/
 structure CSrc (q : MemoryRegisters pLanguage witnessProfile) : Prop where
   wf : cMem.StateWF (language := pLanguage) q
@@ -418,7 +423,7 @@ theorem cLift {rho : Rho EarlyTy witnessLowering.literal} {stk : List (SavedFram
     (hT : Steps (cRV.Step (language := pLanguage)) cQ0 q') (hSafe : ∃ n, cMem.Step (language := pLanguage) q n)
     {plan : LiftPlan} (hPlan : cMem.liftPlan (language := pLanguage) q = some plan) :
     LiftStep (language := pLanguage) cP stk q q' plan :=
-  ProgRel.liftStep cP cFormed pLanguage_preservesOwnIdsBounded cDB cVP cPP cLayoutsWF hPR hS.wf hS.res
+  ProgRel.liftStep cStatic cP hPR hS.wf hS.res
     hS.cert (cReach hT).1 (cReach hT).2.2 (hSafe.elim fun _ h => Memory.acts_of_step h) hPlan
 
 abbrev cC : StepChoice pLanguage := ⟨[], none⟩

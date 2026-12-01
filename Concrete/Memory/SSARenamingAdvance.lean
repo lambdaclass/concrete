@@ -8,8 +8,9 @@ The program-level simulation's `targetAdvance`, stated over a raw register-view 
 explicit related state (`SimState`), so that it plugs into whichever target `Semantics` the stage
 uses. The source moves by hosted steps (`Memory.Execution.step`), as `CheckpointSimulation` asks.
 
-- `SimHyps`: the static hypotheses of the program and its renaming (formation, the `Memory`
-  well-formedness facts the lifts use, and source safety, the hypothesis of `BehaviorRefinement`).
+- `SimHyps`: the static hypotheses (`SimStatic`: formation and the `Memory` well-formedness facts
+  the lifts use) plus source safety, the hypothesis of `BehaviorRefinement`; only the descent and
+  its corollaries take it.
 - `SimState.sourceInv`, `SimState.targetInv`: the invariant components move with each side's step
   (each from its own step lemma); `SimState.source`, `.target`, `.both` supply the new position.
 - `Landed.simPos`: where a matched step lands.
@@ -41,16 +42,10 @@ section Advance
 
 variable {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
 
-/-- **The static hypotheses of the program-level simulation**: the lowered program is formed, the
-operations preserve bounded ownership ids, the `Memory` program's well-formedness facts that the
-lifts and the invariant steps use, and source safety (the hypothesis `BehaviorRefinement` gives). -/
-structure SimHyps (mem : Memory lang profile) (ssa : SpikeSSA lang profile) : Prop where
-  form : ssa.Formed
-  own : PreservesOwnIdsBounded language
-  db : mem.DefinitelyBound
-  vp : mem.VirtualParamsWF
-  pp : mem.PromotionPlacesWF language
-  layouts : mem.LayoutsWF
+/-- **The hypotheses of the descent** (rd48 ruling Q3): the static hypotheses (`SimStatic`) and
+source safety, the hypothesis `BehaviorRefinement` gives. Only the descent, `advance`, `settle`,
+`progress`, the rank bound and `targetInitial` use safety. -/
+structure SimHyps (mem : Memory lang profile) (ssa : SpikeSSA lang profile) : Prop extends SimStatic mem ssa where
   safe : ProgramSafe (Memory.Execution (language := language)) mem
 
 /-- A register-view state that steps is not exhausted. -/
@@ -66,7 +61,7 @@ theorem Memory.execution_step_of_stepWith {c : StepChoice language} {p n : Memor
   Memory.execution_step_iff.mpr (Memory.step_iff_stepWith.mpr ⟨c, h⟩)
 
 /-- **A source step moves the source's invariants**, each by its own step lemma. -/
-theorem SimState.sourceInv (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+theorem SimState.sourceInv (H : SimStatic mem ssa) {P : ProgramRenaming mem ssa}
     {p n q : MemoryRegisters language profile} (hS : SimState P p q) (hM : mem.Step p n) :
     mem.StateWF n ∧ Memory.StateCore n ∧ ResidentHandles mem n ∧ CertBound mem n :=
   have hR := ResidentHandles.reachableStep ⟨hS.core, hS.res⟩ hM
@@ -74,28 +69,28 @@ theorem SimState.sourceInv (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
     hS.cert.step H.db hM⟩
 
 /-- **A target step moves the target's invariants**, each by its own step lemma. -/
-theorem SimState.targetInv (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+theorem SimState.targetInv (H : SimStatic mem ssa) {P : ProgramRenaming mem ssa}
     {p q q' : MemoryRegisters language profile} (hS : SimState P p q) (hT : ssa.regView.Step q q') :
     ssa.regView.metaView.StateWF q' ∧ Memory.StateCore q' ∧ ResidentHandles ssa.regView.metaView q' :=
   ⟨SpikeRegView.stateWF_step H.own ssa.regView_virtualPlacesWhole hS.wf' hT,
     SpikeRegView.residentHandles_step ⟨hS.core', hS.res'⟩ hT⟩
 
 /-- A source step; the target stays. -/
-theorem SimState.source (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+theorem SimState.source (H : SimStatic mem ssa) {P : ProgramRenaming mem ssa}
     {p n q : MemoryRegisters language profile} (hS : SimState P p q) (hM : mem.Step p n)
     (pos : SimPos P n q) : SimState P n q :=
   have h := hS.sourceInv H hM
   ⟨pos, h.1, h.2.1, h.2.2.1, hS.wf', hS.core', hS.res', h.2.2.2⟩
 
 /-- A target step; the source stays. -/
-theorem SimState.target (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+theorem SimState.target (H : SimStatic mem ssa) {P : ProgramRenaming mem ssa}
     {p q q' : MemoryRegisters language profile} (hS : SimState P p q) (hT : ssa.regView.Step q q')
     (pos : SimPos P p q') : SimState P p q' :=
   have h := hS.targetInv H hT
   ⟨pos, hS.wf, hS.core, hS.res, h.1, h.2.1, h.2.2, hS.cert⟩
 
 /-- Both sides step. -/
-theorem SimState.both (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+theorem SimState.both (H : SimStatic mem ssa) {P : ProgramRenaming mem ssa}
     {p n q q' : MemoryRegisters language profile} (hS : SimState P p q) (hM : mem.Step p n)
     (hT : ssa.regView.Step q q') (pos : SimPos P n q') : SimState P n q' :=
   have h := hS.sourceInv H hM
@@ -143,7 +138,7 @@ theorem simRank_le_liftPre (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
       cases hPl : mem.liftPlan p with
       | none => exact (Left.none_of_noPlan P H.safe h hFin hPl hm).elim
       | some plan =>
-        have lift := ProgRel.liftStep P H.form H.own H.db H.vp H.pp H.layouts h hS.wf hS.res hS.cert
+        have lift := ProgRel.liftStep H.toSimStatic P h hS.wf hS.res hS.cert
           hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hX) hPl
         obtain ⟨L, toL⟩ := lift.run
         rw [Memory.liftPre_of_plan hPl]
@@ -178,13 +173,13 @@ theorem catchUp (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k : Nat) :
       have hSt : mem.Step p n := Memory.step_iff_stepWith.mpr ⟨_, hM⟩
       have hEx := Memory.execution_step_of_stepWith hM
       have hFinN := finite_next hFin hEx
-      have hSN : SimState P n q'L := hS.source H hSt (.rel hR)
+      have hSN : SimState P n q'L := hS.source H.toSimStatic hSt (.rel hR)
       have hnX : n.resourceExhausted = false :=
         (R.to_checkpoint hR.1.1).exhaustedEq.symm.trans (SpikeRegView.not_exhausted_of_step hT)
       cases hPl : mem.liftPlan n with
       | none => exact (hR.noPlan_noStep P H.safe hFinN hPl hT).elim
       | some plan' =>
-        have lift' := ProgRel.liftStep P H.form H.own H.db H.vp H.pp H.layouts hR hSN.wf hSN.res
+        have lift' := ProgRel.liftStep H.toSimStatic P hR hSN.wf hSN.res
           hSN.cert hSN.wf' hSN.res' (Memory.acts_of_safe H.safe hFinN hnX) hPl
         obtain ⟨L, toL⟩ := lift'.run
         cases hpre : plan'.pre with
@@ -195,13 +190,13 @@ theorem catchUp (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k : Nat) :
         | succ j =>
           have toL' := toL
           rw [hpre] at toL'
-          exact ⟨p, n, .nil _, hEx, hSN.target H hT (.pending (.prefix hR hPl lift' toL (toL'.next hT)))⟩
+          exact ⟨p, n, .nil _, hEx, hSN.target H.toSimStatic hT (.pending (.prefix hR hPl lift' toL (toL'.next hT)))⟩
     | matched run res sim _ =>
       obtain rfl := run.det toLift
       obtain ⟨ch, hTW⟩ := SpikeRegView.step_iff_stepWith.mp hT
       obtain ⟨n, hM, hL⟩ := sim ch q' hTW
       exact ⟨p, n, .nil _, Memory.execution_step_of_stepWith hM,
-        hS.both H (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) hT hL.simPos⟩
+        hS.both H.toSimStatic (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) hT hL.simPos⟩
 
 /-- **The `targetAdvance` core** (rd39 rank ruling, rd42 observing ruling), over a raw register-view
 step from a related pair at a reachable source state. Either the source catches up (a run of
@@ -233,16 +228,16 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
       | «prefix» h hPlan lift toLift left =>
         subst hm
         have hL' := Left.prefix h hPlan lift toLift (left.next hT)
-        exact ⟨hS.target H hT (.pending hL'), by have := simRank_le hL'; omega⟩
+        exact ⟨hS.target H.toSimStatic hT (.pending hL'), by have := simRank_le hL'; omega⟩
       | @suffix rho stk qR k run h =>
         cases k with
         | zero =>
           obtain rfl : q' = qR := (run.next hT).zero
-          have hS' := hS.target H hT (.rel h)
+          have hS' := hS.target H.toSimStatic hT (.rel h)
           exact ⟨hS', by have := simRank_le_liftPre H hFin h hS'; omega⟩
         | succ k =>
           have hL' := Left.suffix (run.next hT) h
-          exact ⟨hS.target H hT (.pending hL'), by have := simRank_le hL'; omega⟩
+          exact ⟨hS.target H.toSimStatic hT (.pending hL'), by have := simRank_le hL'; omega⟩
     | zero =>
       left
       generalize hm : 0 = idx at hk
@@ -265,7 +260,7 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
       cases hPl : mem.liftPlan p with
       | none => exact (h.noPlan_noStep P H.safe hFin hPl hT).elim
       | some plan =>
-        have lift := ProgRel.liftStep P H.form H.own H.db H.vp H.pp H.layouts h hS.wf hS.res hS.cert
+        have lift := ProgRel.liftStep H.toSimStatic P h hS.wf hS.res hS.cert
           hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hpX) hPl
         obtain ⟨L, toL⟩ := lift.run
         cases hpre : plan.pre with
@@ -310,7 +305,7 @@ theorem SimState.descend (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k 
       | @stutter pre q'L n rho' run hM dec hR =>
         obtain rfl : q'L = q := run.det toLift
         have hEx := Memory.execution_step_of_stepWith hM
-        have hSN : SimState P n q'L := hS.source H (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) (.rel hR)
+        have hSN : SimState P n q'L := hS.source H.toSimStatic (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) (.rel hR)
         obtain ⟨p', hSteps, hS', hE⟩ := ih (by omega) (finite_next hFin hEx) hSN
         exact ⟨p', .cons ⟨hEx, hSN⟩ hSteps, hS', hE⟩
       | matched run res sim prog => exact ⟨p, .nil _, hS, .point (stk := stk) (.matched run res sim prog) toLift⟩
@@ -342,7 +337,7 @@ theorem SimState.descend (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k 
           obtain ⟨hRes, hObs⟩ := ProgRel.noPlan_result_agree P H.safe h hFin hPl
           exact ⟨p, .nil _, hS, .agree hRes hObs⟩
         | some plan =>
-          have lift := ProgRel.liftStep P H.form H.own H.db H.vp H.pp H.layouts h hS.wf hS.res hS.cert
+          have lift := ProgRel.liftStep H.toSimStatic P h hS.wf hS.res hS.cert
             hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hX) hPl
           obtain ⟨L, toL⟩ := lift.run
           cases hpre : plan.pre with

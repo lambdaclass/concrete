@@ -4542,6 +4542,7 @@ Concrete.Memory.SSARenamingSpike.CallWitness.cSrc5	Classical.choice Quot.sound p
 Concrete.Memory.SSARenamingSpike.CallWitness.cSrc6	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSrc7	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSrc8	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.CallWitness.cStatic	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSteps11	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSteps12	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.CallWitness.cSteps2	Quot.sound propext
@@ -5487,13 +5488,8 @@ Concrete.Memory.SSARenamingSpike.Shared.effectsEq	propext
 Concrete.Memory.SSARenamingSpike.Shared.exhaustedEq	propext
 Concrete.Memory.SSARenamingSpike.Shared.nextAddressIdEq	propext
 Concrete.Memory.SSARenamingSpike.Shared.ownershipEq	propext
-Concrete.Memory.SSARenamingSpike.SimHyps.db	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimHyps.form	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimHyps.layouts	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimHyps.own	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimHyps.pp	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimHyps.safe	Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimHyps.vp	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimHyps.toSimStatic	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimPos.effectsEq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.advance	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.advance._proof_1_1	Classical.choice Quot.sound propext
@@ -5519,6 +5515,12 @@ Concrete.Memory.SSARenamingSpike.SimState.targetInitial	Classical.choice Quot.so
 Concrete.Memory.SSARenamingSpike.SimState.targetInv	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.wf	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.wf'	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimStatic.db	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimStatic.form	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimStatic.layouts	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimStatic.own	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimStatic.pp	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimStatic.vp	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SlotsOK.mat_mem	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SlotsOK.mono	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SlotsOK.mono_sub	Quot.sound propext

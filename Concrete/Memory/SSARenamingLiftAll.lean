@@ -62,21 +62,33 @@ theorem return_top_lift {mem : Memory lang profile} {ssa : SpikeSSA lang profile
     exact LiftStep.observe (.refl _)
       ((hostedResult_returned_agree P hForm hPR hBlk hPC hEnd hReady hWF hWF' ho).trans ho.symm) hObs
 
+/-- **The static hypotheses of the program-level simulation** (rd48 ruling Q3): the lowered
+program is formed, the operations preserve bounded ownership ids, and the `Memory` program's
+well-formedness facts that the lifts and the invariant steps use. Source safety is not among them:
+it is a property of the behavior, which `ProgRel.liftStep` does not need (it asks only that the
+current source state acts); `SimHyps` adds it for the descent. -/
+structure SimStatic (mem : Memory lang profile) (ssa : SpikeSSA lang profile) : Prop where
+  form : ssa.Formed
+  own : PreservesOwnIdsBounded language
+  db : mem.DefinitelyBound
+  vp : mem.VirtualParamsWF
+  pp : mem.PromotionPlacesWF language
+  layouts : mem.LayoutsWF
+
 /-- **Every checkpoint where the source acts lifts.** At a `ProgRel` checkpoint of a source state
 that acts (`Memory.Acts`: unexhausted, and it steps or has a hosted result; `Memory.acts_of_safe`),
 the state's plan (`Memory.liftPlan`) is lifted by the lift of its instruction or block end. An
 observing source is lifted by `LiftStep.observe`: a trapping `.op` or `.call`, or a top-level return
 (`return_top_lift`). -/
 theorem ProgRel.liftStep {mem : Memory lang profile} {ssa : SpikeSSA lang profile}
-    (P : ProgramRenaming mem ssa) (hForm : ssa.Formed) (hPresOwn : PreservesOwnIdsBounded language)
-    (hDB : mem.DefinitelyBound) (hVP : mem.VirtualParamsWF) (hPP : mem.PromotionPlacesWF language)
-    (wf : mem.LayoutsWF) {rho : Rho language.operands.Ty lang.literal}
+    (H : SimStatic mem ssa) (P : ProgramRenaming mem ssa) {rho : Rho language.operands.Ty lang.literal}
     {stk : List (SavedFrame lang)} {q q' : MemoryRegisters language profile}
     (hPR : ProgRel mem ssa P rho [] [] stk q q')
     (hWF : mem.StateWF q) (rh : ResidentHandles mem q) (hCert : CertBound mem q)
     (hWF' : ssa.regView.metaView.StateWF q') (rh' : ResidentHandles ssa.regView.metaView q')
     (hActs : mem.Acts q) {plan : LiftPlan} (hPlan : mem.liftPlan q = some plan) :
     LiftStep P stk q q' plan := by
+  obtain ⟨hForm, hPresOwn, hDB, hVP, hPP, wf⟩ := H
   cases hB : mem.blockAt q with
   | none => simp [Memory.liftPlan, hB] at hPlan
   | some blk =>

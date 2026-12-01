@@ -53,16 +53,15 @@ noncomputable def ssaRenamingSimulation (H : SimHyps mem ssa) (P : ProgramRenami
     obtain ⟨p', hSteps, hEq, hS'⟩ := SimState.settle H hFin hS (by rw [hR]; exact Option.some_ne_none o)
     exact ⟨p', hSteps, Memory.execution_result_iff.mpr (hEq.trans hR), trace_agree hS'.pos.effectsEq hEq.symm⟩
 
-/-- **The SSA renaming refines `Memory`**: BuildsSSA's last clause, with `SpikeSSA`. Source safety
-gives the static hypotheses' last component; the checkpoint simulation then gives the behavior
-refinement (`CheckpointSimulation.toBehaviorRefinement`). -/
-theorem ssaRenaming_refines (P : ProgramRenaming mem ssa) (hForm : ssa.Formed)
-    (hOwn : PreservesOwnIdsBounded language) (hDB : mem.DefinitelyBound) (hVP : mem.VirtualParamsWF)
-    (hPP : mem.PromotionPlacesWF language) (hLay : mem.LayoutsWF) :
+/-- **The SSA renaming refines `Memory`**: BuildsSSA's last clause, with `SpikeSSA`. It takes the
+static hypotheses (`SimStatic`); source safety, the premise of `BehaviorRefinement`, completes them
+to `SimHyps`, and the checkpoint simulation gives the behavior refinement
+(`CheckpointSimulation.toBehaviorRefinement`). -/
+theorem ssaRenaming_refines (H₀ : SimStatic mem ssa) (P : ProgramRenaming mem ssa) :
     BehaviorRefinement (Memory.Execution (language := language)) (SpikeSSA.Execution (language := language))
       (Memory.Execution (language := language)).result (SpikeSSA.Execution (language := language)).result
       mem ssa := fun hSafe => by
-  have H : SimHyps mem ssa := ⟨hForm, hOwn, hDB, hVP, hPP, hLay, hSafe⟩
+  have H : SimHyps mem ssa := { H₀ with safe := hSafe }
   refine CheckpointSimulation.toBehaviorRefinement (ssaRenamingSimulation H P) ?_ ?_ hSafe
   · intro p q p' q' _ _ (hS : SimState P p q) hM hT
     exact trace_agree hS.pos.effectsEq
