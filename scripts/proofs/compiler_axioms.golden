@@ -3659,6 +3659,7 @@ Concrete.Interfaces.sliceLoweringLanguage_intTy_ne_bool	Quot.sound propext
 Concrete.Interfaces.sliceLoweringLanguage_intTy_scalar	Quot.sound propext
 Concrete.Interfaces.slice_literal_scalar	Quot.sound propext
 Concrete.Interfaces.steps_append	
+Concrete.Interfaces.steps_last	
 Concrete.Interfaces.steps_weaken	
 Concrete.Interfaces.tracePrefix_trans	propext
 Concrete.Interfaces.trapDiagnostic.eq_1	Quot.sound propext
@@ -4636,6 +4637,7 @@ Concrete.Memory.SSARenamingSpike.DecodedSynthetic.transfer.injEq	propext
 Concrete.Memory.SSARenamingSpike.DecodedSynthetic.transfer.sizeOf_spec	
 Concrete.Memory.SSARenamingSpike.DefNonInterfering.apply	propext
 Concrete.Memory.SSARenamingSpike.DefNonInterfering.linearRhoUnique	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.Descent.ofFrom	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.DestOK.of_paramOutcome	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.DestOK.of_writeParams	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.DestOutcomeWith.ctx	Quot.sound propext
@@ -5501,7 +5503,9 @@ Concrete.Memory.SSARenamingSpike.SimState.cert	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.core	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.core'	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.descend	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenamingSpike.SimState.descend._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.descendFrom	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.descendFrom._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.SimState.descendVia	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.initial	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.pos	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.SimState.progress	Classical.choice Quot.sound propext
@@ -5876,7 +5880,6 @@ Concrete.Memory.SSARenamingSpike.capture_split_progress	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.capture_split_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.carried_slots_of_bound	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.catchUp	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenamingSpike.catchUp._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.certIncoming_entry_false	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.certIncoming_eq	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.cf_mem_erase_of_ne	propext

@@ -23,6 +23,15 @@ theorem steps_weaken {S : Type} {r r' : S → S → Prop} (f : ∀ x y, r x y �
   | nil => exact .nil _
   | cons h _ ih => exact .cons (f _ _ h) ih
 
+/-- A run that starts with a step splits at its last step. -/
+theorem steps_last {S : Type} {r : S → S → Prop} {a b c : S} (first : r a b) (rest : Steps r b c) :
+    ∃ x, Steps r a x ∧ r x c := by
+  induction rest generalizing a with
+  | nil => exact ⟨a, .nil _, first⟩
+  | cons h _ ih =>
+    obtain ⟨x, path, last⟩ := ih h
+    exact ⟨x, .cons first path, last⟩
+
 theorem finite_invariant {A E : Type} (sem : Semantics A E) (program : A) (P : sem.State → Prop)
     (initial : ∀ q, sem.initial program q → P q)
     (advance : ∀ p q, P p → sem.step program p q → P q) {q} (finite : sem.finite program q) : P q := by

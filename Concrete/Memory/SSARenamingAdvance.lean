@@ -16,11 +16,14 @@ uses. The source moves by hosted steps (`Memory.Execution.step`), as `Checkpoint
 - `Landed.simPos`: where a matched step lands.
 - `simRank_le_liftPre`: at a checkpoint the rank is at most the source plan's `pre` (a fresh lift
   at the current target state is the witness).
+- `AtEvent`, `Descent`, `SimState.descend`: the shared descent (rd45 progress ruling, rd48 ruling
+  Q2): source stutters reach a state where the target steps (and every step stays related), stands
+  at a matched lift's point, or agrees with an observing source. The one recursion is
+  `SimState.descendFrom` (a lift's point, by induction on `remainingInstructions`, calling
+  `ProgRel.liftStep` only at the current target state); `SimState.descendVia` is the dispatch.
 - `catchUp`: at a lift's point (the target ran the lift's forced prefix), a target step is matched
-  after a run of source stutters, each related to the unchanged target state; by induction on
-  `remainingInstructions`, calling `ProgRel.liftStep` only at the current target state.
-- `AtEvent`, `SimState.descend`: the shared descent (rd45 progress ruling): source stutters reach a
-  state where the target steps, stands at a matched lift's point, or agrees with an observing source;
+  after a run of source stutters, each related to the unchanged target state; a corollary of
+  `descendFrom`;
 - `SimState.settle`: the `targetFinish` core (a target with a result is matched by a source run
   of stutters to a state with the same result), a corollary of `descend`;
 - `SimState.progress`: the target has a result or steps, a corollary of `descend`.
@@ -147,56 +150,174 @@ theorem simRank_le_liftPre (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
     rw [dite_eq_right hL]
     exact Nat.zero_le _
 
-/-- **Catch-up at a lift's point** (rd39 rank ruling). The target has run the forced prefix of a
-lift built at `q0` and stands at its point `q`; a target step from `q` is matched by the source:
-after a run of stutters, each landing related (`SimState`) to the unchanged `q`, one source step
-lands related to the target's successor. By induction on `remainingInstructions` (each stutter
-decreases it), calling `ProgRel.liftStep` only at the current target state `q`: a stutter's
-successor with a plan of `pre = 0` recurses, one with `pre > 0` is pending on its fresh lift's
-forced prefix (the target step is its first forced step); a matched lift takes the target's
-choice (`sim`). -/
-theorem catchUp (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k : Nat) :
-    ∀ {stk : List (SavedFrame lang)} {p q0 q q' : MemoryRegisters language profile} {plan : LiftPlan},
-      remainingInstructions mem p < k → (Memory.Execution (language := language)).finite mem p →
-      LiftStep P stk p q0 plan → ssa.regView.ForcedRun ssa.Forced plan.pre q0 q →
-      SimState P p q → ssa.regView.Step q q' →
-      ∃ before after, Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧
-          SimState P y q) p before ∧
-        (Memory.Execution (language := language)).step mem before after ∧ SimState P after q' := by
-  induction k with
-  | zero => intro _ _ _ _ _ _ hk; exact absurd hk (Nat.not_lt_zero _)
-  | succ k ih =>
-    intro stk p q0 q q' plan hk hFin lift toLift hS hT
-    cases lift with
-    | @stutter pre q'L n rho' run hM dec hR =>
-      obtain rfl : q'L = q := run.det toLift
-      have hSt : mem.Step p n := Memory.step_iff_stepWith.mpr ⟨_, hM⟩
-      have hEx := Memory.execution_step_of_stepWith hM
-      have hFinN := finite_next hFin hEx
-      have hSN : SimState P n q'L := hS.source H.toSimStatic hSt (.rel hR)
-      have hnX : n.resourceExhausted = false :=
-        (R.to_checkpoint hR.1.1).exhaustedEq.symm.trans (SpikeRegView.not_exhausted_of_step hT)
-      cases hPl : mem.liftPlan n with
-      | none => exact (hR.noPlan_noStep P H.safe hFinN hPl hT).elim
-      | some plan' =>
-        have lift' := ProgRel.liftStep H.toSimStatic P hR hSN.wf hSN.res
-          hSN.cert hSN.wf' hSN.res' (Memory.acts_of_safe H.safe hFinN hnX) hPl
-        obtain ⟨L, toL⟩ := lift'.run
-        cases hpre : plan'.pre with
-        | zero =>
-          obtain ⟨b, a, hSteps, hStep, hSA⟩ :=
-            ih (by omega) hFinN lift' (by rw [hpre]; exact .refl _) hSN hT
-          exact ⟨b, a, .cons ⟨hEx, hSN⟩ hSteps, hStep, hSA⟩
+/-- **The target's next event at a related pair** (rd45 progress ruling): the target steps, and
+every target step lands related to the unchanged source (`steps`), or it stands at the point of a
+matched lift built at the source state (`point`: the lift plus the target's run of its forced
+prefix), or the two sides' hosted results agree and the source observes (`agree`).
+`SimState.descend` reaches one by source stutters. -/
+inductive AtEvent (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Prop where
+  | steps {q₀ : MemoryRegisters language profile} (hT : ssa.regView.Step q q₀)
+      (next : ∀ q', ssa.regView.Step q q' → SimState P p q')
+  | point {stk : List (SavedFrame lang)} {q0 : MemoryRegisters language profile} {pre post : Nat}
+      (lift : LiftStep P stk p q0 ⟨.matched, pre, post⟩) (toLift : ssa.regView.ForcedRun ssa.Forced pre q0 q)
+  | agree (res : ssa.regView.hostedResult q = memHostedResult mem p) (obs : memHostedResult mem p ≠ none)
+
+/-- **A descent from `p` against the unchanged target `q`**: the source reaches, by stutters each
+related to `q`, a related state at which the target's next event is fixed (`AtEvent`). -/
+abbrev Descent (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Prop :=
+  ∃ p', Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧ SimState P y q) p p' ∧
+    SimState P p' q ∧ AtEvent P p' q
+
+/-- **The descent's dispatch** (no recursion): at a related pair at a reachable source state, the
+target's next event is fixed at once, except at a lift's point, which `atLift` handles.
+- an exhausted pair agrees (`hostedResult_exhausted_agree`), and an exhausted source observes (it
+  does not step, `Memory.step_of_safe`);
+- a pending target with forced steps left steps, and every step stays pending (or, on a suffix's
+  last forced step, lands at its checkpoint); one at index 0 stands at its lift's point;
+- at a checkpoint, a planless source agrees and observes (`ProgRel.noPlan_result_agree`), a fresh
+  lift with `pre > 0` steps the target onto its forced prefix, and one with `pre = 0` puts it at
+  its point. -/
+theorem SimState.descendVia (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+    {p q : MemoryRegisters language profile}
+    (hFin : (Memory.Execution (language := language)).finite mem p) (hS : SimState P p q)
+    (atLift : ∀ {stk : List (SavedFrame lang)} {q0 : MemoryRegisters language profile} {plan : LiftPlan},
+      LiftStep P stk p q0 plan → ssa.regView.ForcedRun ssa.Forced plan.pre q0 q → Descent P p q) :
+    Descent P p q := by
+  have exhaustedAgree : p.resourceExhausted = true → ssa.regView.hostedResult q = memHostedResult mem p →
+      Descent P p q := fun hX hRes =>
+    ⟨p, .nil _, hS, .agree hRes fun h => by
+      obtain ⟨n, hn⟩ := Memory.step_of_safe H.safe hFin h
+      rw [Memory.not_exhausted_of_step hn] at hX; cases hX⟩
+  cases hS.pos with
+  | exhausted h => exact exhaustedAgree h.exhausted (hostedResult_exhausted_agree h)
+  | @pending m h =>
+    cases h with
+    | «prefix» h hPlan lift toLift left =>
+      cases m with
+      | zero => obtain rfl := left.zero; exact atLift lift toLift
+      | succ m =>
+        have left' := left
+        cases left' with
+        | step _ hT _ _ =>
+          exact ⟨p, .nil _, hS, .steps hT fun _ hT' =>
+            hS.target H.toSimStatic hT' (.pending (.prefix h hPlan lift toLift (left.next hT')))⟩
+    | @suffix rho stk qR k run h =>
+      have run' := run
+      cases run' with
+      | step _ hT _ _ =>
+        refine ⟨p, .nil _, hS, .steps hT fun q' hT' => hS.target H.toSimStatic hT' ?_⟩
+        cases k with
+        | zero => obtain rfl : q' = qR := (run.next hT').zero; exact .rel h
+        | succ k => exact .pending (.suffix (run.next hT') h)
+  | rel h =>
+    cases hX : p.resourceExhausted with
+    | true =>
+      exact exhaustedAgree hX (hostedResult_exhausted_agree
+        ⟨hX, (R.to_checkpoint h.1.1).exhaustedEq.trans hX, h.effectsEq⟩)
+    | false =>
+      cases hPl : mem.liftPlan p with
+      | none =>
+        obtain ⟨hRes, hObs⟩ := ProgRel.noPlan_result_agree P H.safe h hFin hPl
+        exact ⟨p, .nil _, hS, .agree hRes hObs⟩
+      | some plan =>
+        have lift := ProgRel.liftStep H.toSimStatic P h hS.wf hS.res hS.cert
+          hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hX) hPl
+        obtain ⟨L, toL⟩ := lift.run
+        cases hpre : plan.pre with
+        | zero => exact atLift lift (by rw [hpre]; exact .refl _)
         | succ j =>
           have toL' := toL
           rw [hpre] at toL'
-          exact ⟨p, n, .nil _, hEx, hSN.target H.toSimStatic hT (.pending (.prefix hR hPl lift' toL (toL'.next hT)))⟩
-    | matched run res sim _ =>
-      obtain rfl := run.det toLift
-      obtain ⟨ch, hTW⟩ := SpikeRegView.step_iff_stepWith.mp hT
-      obtain ⟨n, hM, hL⟩ := sim ch q' hTW
-      exact ⟨p, n, .nil _, Memory.execution_step_of_stepWith hM,
-        hS.both H.toSimStatic (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) hT hL.simPos⟩
+          cases toL' with
+          | step _ hT _ _ =>
+            have toL'' := toL
+            rw [hpre] at toL''
+            exact ⟨p, .nil _, hS, .steps hT fun _ hT' =>
+              hS.target H.toSimStatic hT' (.pending (.prefix h hPl lift toL (toL''.next hT')))⟩
+
+/-- The outcome of `SimState.descendFrom` is a descent. -/
+theorem Descent.ofFrom {P : ProgramRenaming mem ssa} {stk : List (SavedFrame lang)}
+    {p q0 q : MemoryRegisters language profile}
+    (h : (∃ pre post, LiftStep P stk p q0 ⟨.matched, pre, post⟩ ∧ ssa.regView.ForcedRun ssa.Forced pre q0 q) ∨
+      ∃ n, (Memory.Execution (language := language)).step mem p n ∧ SimState P n q ∧ Descent P n q)
+    (hS : SimState P p q) : Descent P p q := by
+  rcases h with ⟨_, _, lift, toLift⟩ | ⟨n, hEx, hSN, p', hSteps, hS', hE⟩
+  · exact ⟨p, .nil _, hS, .point lift toLift⟩
+  · exact ⟨p', .cons ⟨hEx, hSN⟩ hSteps, hS', hE⟩
+
+/-- **The descent from a lift's point** (rd48 ruling Q2): the target has run the forced prefix of
+a lift built at `q0` and stands at its point `q`. Either the lift is matched (the target's next
+event is that point), or the lift is a stutter: one source step, related to the unchanged `q`,
+then a descent from there. By induction on `remainingInstructions` (each stutter decreases it),
+calling `ProgRel.liftStep` only at the current target state `q`; the first stutter is explicit,
+since `catchUp` needs at least one source step. -/
+theorem SimState.descendFrom (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k : Nat) :
+    ∀ {stk : List (SavedFrame lang)} {p q0 q : MemoryRegisters language profile} {plan : LiftPlan},
+      remainingInstructions mem p < k → (Memory.Execution (language := language)).finite mem p →
+      LiftStep P stk p q0 plan → ssa.regView.ForcedRun ssa.Forced plan.pre q0 q → SimState P p q →
+      (∃ pre post, LiftStep P stk p q0 ⟨.matched, pre, post⟩ ∧ ssa.regView.ForcedRun ssa.Forced pre q0 q) ∨
+      ∃ n, (Memory.Execution (language := language)).step mem p n ∧ SimState P n q ∧ Descent P n q := by
+  induction k with
+  | zero => intro _ _ _ _ _ hk; exact absurd hk (Nat.not_lt_zero _)
+  | succ k ih =>
+    intro stk p q0 q plan hk hFin lift toLift hS
+    cases lift with
+    | @stutter pre q'L n rho' run hM dec hR =>
+      obtain rfl : q'L = q := run.det toLift
+      have hEx := Memory.execution_step_of_stepWith hM
+      have hFinN := finite_next hFin hEx
+      have hSN : SimState P n q'L := hS.source H.toSimStatic (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) (.rel hR)
+      exact .inr ⟨n, hEx, hSN, hSN.descendVia H hFinN fun lift' toLift' =>
+        Descent.ofFrom (ih (by omega) hFinN lift' toLift' hSN) hSN⟩
+    | matched run res sim prog => exact .inl ⟨_, _, .matched run res sim prog, toLift⟩
+
+/-- **The shared descent** (rd45 progress ruling): from a related pair at a reachable source state,
+the source reaches a state where the target's next event is fixed: `SimState.descendVia`, with
+`SimState.descendFrom` at a lift's point. `SimState.settle`, `SimState.progress` and `catchUp` are
+its corollaries. -/
+theorem SimState.descend (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+    {p q : MemoryRegisters language profile}
+    (hFin : (Memory.Execution (language := language)).finite mem p) (hS : SimState P p q) :
+    Descent P p q :=
+  hS.descendVia H hFin fun lift toLift =>
+    Descent.ofFrom (SimState.descendFrom H _ (Nat.lt_succ_self _) hFin lift toLift hS) hS
+
+/-- **Catch-up at a lift's point** (rd39 rank ruling), a corollary of `SimState.descendFrom`: the
+target has run the forced prefix of a lift built at `q0` and stands at its point `q`; a target step
+from `q` is matched by the source: after a run of stutters, each landing related to the unchanged
+`q`, one source step lands related to the target's successor. A matched lift takes the target's
+choice (`sim`); after a stutter, an event where the target steps relates its successor to the
+last stutter's end, and an agreeing event would give the stepping target a result. -/
+theorem catchUp (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
+    {stk : List (SavedFrame lang)} {p q0 q q' : MemoryRegisters language profile} {plan : LiftPlan}
+    (hFin : (Memory.Execution (language := language)).finite mem p)
+    (lift : LiftStep P stk p q0 plan) (toLift : ssa.regView.ForcedRun ssa.Forced plan.pre q0 q)
+    (hS : SimState P p q) (hT : ssa.regView.Step q q') :
+    ∃ before after, Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧
+        SimState P y q) p before ∧
+      (Memory.Execution (language := language)).step mem before after ∧ SimState P after q' := by
+  have matchedAt : ∀ {stk : List (SavedFrame lang)} {b q0 : MemoryRegisters language profile} {pre post : Nat},
+      LiftStep P stk b q0 ⟨.matched, pre, post⟩ → ssa.regView.ForcedRun ssa.Forced pre q0 q →
+      SimState P b q → ∃ after, (Memory.Execution (language := language)).step mem b after ∧
+        SimState P after q' := fun lift toLift hS => by
+    obtain ⟨_, run, -, sim, -⟩ := lift.matched_inv
+    obtain rfl := run.det toLift
+    obtain ⟨ch, hTW⟩ := SpikeRegView.step_iff_stepWith.mp hT
+    obtain ⟨n, hM, hL⟩ := sim ch q' hTW
+    exact ⟨n, Memory.execution_step_of_stepWith hM,
+      hS.both H.toSimStatic (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) hT hL.simPos⟩
+  rcases SimState.descendFrom H _ (Nat.lt_succ_self _) hFin lift toLift hS with
+    ⟨_, _, lift', toLift'⟩ | ⟨n, hEx, hSN, p', hSteps, hS', hE⟩
+  · obtain ⟨a, hA, hSA⟩ := matchedAt lift' toLift' hS
+    exact ⟨p, a, .nil _, hA, hSA⟩
+  · cases hE with
+    | steps _ next =>
+      obtain ⟨b, hb, hLast⟩ := steps_last ⟨hEx, hSN⟩ hSteps
+      exact ⟨b, p', hb, hLast.1, next q' hT⟩
+    | point lift'' toLift'' =>
+      obtain ⟨a, hA, hSA⟩ := matchedAt lift'' toLift'' hS'
+      exact ⟨p', a, .cons ⟨hEx, hSN⟩ hSteps, hA, hSA⟩
+    | agree res obs => exact (obs (res ▸ SpikeRegView.hostedResult_none_of_step hT)).elim
 
 /-- **The `targetAdvance` core** (rd39 rank ruling, rd42 observing ruling), over a raw register-view
 step from a related pair at a reachable source state. Either the source catches up (a run of
@@ -245,7 +366,7 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
       | «prefix» h hPlan lift toLift left =>
         subst hm
         obtain rfl := left.zero
-        exact catchUp H _ (Nat.lt_succ_self _) hFin lift toLift hS hT
+        exact catchUp H hFin lift toLift hS hT
       | suffix run h => omega
   · left
     cases hS.pos with
@@ -264,88 +385,8 @@ theorem SimState.advance (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
           hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hpX) hPl
         obtain ⟨L, toL⟩ := lift.run
         cases hpre : plan.pre with
-        | zero => exact catchUp H _ (Nat.lt_succ_self _) hFin lift (by rw [hpre]; exact .refl _) hS hT
+        | zero => exact catchUp H hFin lift (by rw [hpre]; exact .refl _) hS hT
         | succ j => exact (hL ⟨_, .prefix h hPl lift toL toL⟩).elim
-
-/-- **The target's next event at a related pair** (rd45 progress ruling): the target steps
-(`steps`), or it stands at the point of a matched lift built at the source state (`point`: the lift
-plus the target's run of its forced prefix), or the two sides' hosted results agree and the source
-observes (`agree`). `SimState.descend` reaches one by source stutters. -/
-inductive AtEvent (P : ProgramRenaming mem ssa) (p q : MemoryRegisters language profile) : Prop where
-  | steps {q' : MemoryRegisters language profile} (hT : ssa.regView.Step q q')
-  | point {stk : List (SavedFrame lang)} {q0 : MemoryRegisters language profile} {pre post : Nat}
-      (lift : LiftStep P stk p q0 ⟨.matched, pre, post⟩) (toLift : ssa.regView.ForcedRun ssa.Forced pre q0 q)
-  | agree (res : ssa.regView.hostedResult q = memHostedResult mem p) (obs : memHostedResult mem p ≠ none)
-
-/-- **The shared descent** (rd45 progress ruling): from a related pair at a reachable source state,
-the source reaches, by stutters each related to the unchanged target, a state at which the target's
-next event is fixed (`AtEvent`). By induction on `remainingInstructions`:
-- an exhausted pair agrees (`hostedResult_exhausted_agree`), and an exhausted source observes (it
-  does not step, `Memory.step_of_safe`);
-- a pending target with forced steps left steps; one at index 0 stands at its lift's point;
-- at a checkpoint, a planless source agrees and observes (`ProgRel.noPlan_result_agree`), a fresh
-  lift with `pre > 0` steps the target, and one with `pre = 0` puts it at its point;
-- at a lift's point a stutter recurses and a matched lift is the event.
-`SimState.settle` and `SimState.progress` are its corollaries. -/
-theorem SimState.descend (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa} (k : Nat) :
-    ∀ {p q : MemoryRegisters language profile}, remainingInstructions mem p < k →
-      (Memory.Execution (language := language)).finite mem p → SimState P p q →
-      ∃ p', Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧
-          SimState P y q) p p' ∧ SimState P p' q ∧ AtEvent P p' q := by
-  induction k with
-  | zero => intro _ _ hk; exact absurd hk (Nat.not_lt_zero _)
-  | succ k ih =>
-    intro p q hk hFin hS
-    have atLift : ∀ {stk : List (SavedFrame lang)} {q0 : MemoryRegisters language profile} {plan : LiftPlan},
-        LiftStep P stk p q0 plan → ssa.regView.ForcedRun ssa.Forced plan.pre q0 q →
-        ∃ p', Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧
-            SimState P y q) p p' ∧ SimState P p' q ∧ AtEvent P p' q := by
-      intro stk q0 plan lift toLift
-      cases lift with
-      | @stutter pre q'L n rho' run hM dec hR =>
-        obtain rfl : q'L = q := run.det toLift
-        have hEx := Memory.execution_step_of_stepWith hM
-        have hSN : SimState P n q'L := hS.source H.toSimStatic (Memory.step_iff_stepWith.mpr ⟨_, hM⟩) (.rel hR)
-        obtain ⟨p', hSteps, hS', hE⟩ := ih (by omega) (finite_next hFin hEx) hSN
-        exact ⟨p', .cons ⟨hEx, hSN⟩ hSteps, hS', hE⟩
-      | matched run res sim prog => exact ⟨p, .nil _, hS, .point (stk := stk) (.matched run res sim prog) toLift⟩
-    have exhaustedAgree : p.resourceExhausted = true → ssa.regView.hostedResult q = memHostedResult mem p →
-        ∃ p', Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧
-            SimState P y q) p p' ∧ SimState P p' q ∧ AtEvent P p' q := fun hX hRes =>
-      ⟨p, .nil _, hS, .agree hRes fun h => by
-        obtain ⟨n, hn⟩ := Memory.step_of_safe H.safe hFin h
-        rw [Memory.not_exhausted_of_step hn] at hX; cases hX⟩
-    cases hS.pos with
-    | exhausted h => exact exhaustedAgree h.exhausted (hostedResult_exhausted_agree h)
-    | pending h =>
-      cases h with
-      | «prefix» _ _ lift toLift left =>
-        cases left with
-        | refl => exact atLift lift toLift
-        | step _ hT _ _ => exact ⟨p, .nil _, hS, .steps hT⟩
-      | suffix run _ =>
-        cases run with
-        | step _ hT _ _ => exact ⟨p, .nil _, hS, .steps hT⟩
-    | rel h =>
-      cases hX : p.resourceExhausted with
-      | true =>
-        exact exhaustedAgree hX (hostedResult_exhausted_agree
-          ⟨hX, (R.to_checkpoint h.1.1).exhaustedEq.trans hX, h.effectsEq⟩)
-      | false =>
-        cases hPl : mem.liftPlan p with
-        | none =>
-          obtain ⟨hRes, hObs⟩ := ProgRel.noPlan_result_agree P H.safe h hFin hPl
-          exact ⟨p, .nil _, hS, .agree hRes hObs⟩
-        | some plan =>
-          have lift := ProgRel.liftStep H.toSimStatic P h hS.wf hS.res hS.cert
-            hS.wf' hS.res' (Memory.acts_of_safe H.safe hFin hX) hPl
-          obtain ⟨L, toL⟩ := lift.run
-          cases hpre : plan.pre with
-          | zero => exact atLift lift (by rw [hpre]; exact .refl _)
-          | succ j =>
-            rw [hpre] at toL
-            cases toL with
-            | step _ hT _ _ => exact ⟨p, .nil _, hS, .steps hT⟩
 
 /-- **The `targetFinish` core** (rd42 observing ruling), a corollary of `SimState.descend`: at a
 related pair whose target has a hosted result, the source reaches, by stutters each related to the
@@ -358,10 +399,10 @@ theorem SimState.settle (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
     ∃ p', Steps (fun x y => (Memory.Execution (language := language)).step mem x y ∧
         SimState P y q) p p' ∧
       memHostedResult mem p' = ssa.regView.hostedResult q ∧ SimState P p' q := by
-  obtain ⟨p', hSteps, hS', hE⟩ := SimState.descend H _ (Nat.lt_succ_self _) hFin hS
+  obtain ⟨p', hSteps, hS', hE⟩ := SimState.descend H hFin hS
   refine ⟨p', hSteps, ?_, hS'⟩
   cases hE with
-  | steps hT => exact (hRes (SpikeRegView.hostedResult_none_of_step hT)).elim
+  | steps hT _ => exact (hRes (SpikeRegView.hostedResult_none_of_step hT)).elim
   | point lift toLift =>
     obtain ⟨_, run, res, -⟩ := lift.matched_inv
     obtain rfl := run.det toLift
@@ -376,11 +417,11 @@ theorem SimState.progress (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
     {p q : MemoryRegisters language profile}
     (hFin : (Memory.Execution (language := language)).finite mem p) (hS : SimState P p q) :
     ssa.regView.hostedResult q ≠ none ∨ ∃ q', ssa.regView.Step q q' := by
-  obtain ⟨p', hSteps, -, hE⟩ := SimState.descend H _ (Nat.lt_succ_self _) hFin hS
+  obtain ⟨p', hSteps, -, hE⟩ := SimState.descend H hFin hS
   have hFin' : (Memory.Execution (language := language)).finite mem p' :=
     finite_steps hFin (steps_weaken (fun _ _ h => h.1) hSteps)
   cases hE with
-  | steps hT => exact .inr ⟨_, hT⟩
+  | steps hT _ => exact .inr ⟨_, hT⟩
   | agree res obs => exact .inl (by rw [res]; exact obs)
   | point lift toLift =>
     obtain ⟨_, run, res, -, prog⟩ := lift.matched_inv
