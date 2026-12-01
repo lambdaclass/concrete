@@ -382,11 +382,8 @@ theorem SimState.progress (H : SimHyps mem ssa) {P : ProgramRenaming mem ssa}
     (hFin : (Memory.Execution (language := language)).finite mem p) (hS : SimState P p q) :
     ssa.regView.hostedResult q ≠ none ∨ ∃ q', ssa.regView.Step q q' := by
   obtain ⟨p', hSteps, -, hE⟩ := SimState.descend H _ (Nat.lt_succ_self _) hFin hS
-  have hFin' : (Memory.Execution (language := language)).finite mem p' := by
-    clear hE hS
-    induction hSteps with
-    | nil => exact hFin
-    | cons hab _ ih => exact ih (finite_next hFin hab.1)
+  have hFin' : (Memory.Execution (language := language)).finite mem p' :=
+    finite_steps hFin (steps_weaken (fun _ _ h => h.1) hSteps)
   cases hE with
   | steps hT => exact .inr ⟨_, hT⟩
   | agree res obs => exact .inl (by rw [res]; exact obs)
