@@ -6214,6 +6214,7 @@ Concrete.Memory.SSARenamingSpike.op_apply_simulates	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_bindingEvents	propext
 Concrete.Memory.SSARenamingSpike.op_mat_progress_after_loads_at	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_mat_step_simulates_at	Quot.sound propext
+Concrete.Memory.SSARenamingSpike.op_mat_target_open	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_mat_target_progress_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_mat_target_step_safe	Quot.sound propext
 Concrete.Memory.SSARenamingSpike.op_mat_with_loads_simulates_at	Quot.sound propext

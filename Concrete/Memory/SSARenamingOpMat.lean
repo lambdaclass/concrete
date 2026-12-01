@@ -181,6 +181,51 @@ theorem op_mat_progress_after_loads_at {mem : Memory lang profile}
   exact ⟨_, hOpStep, op_mat_with_loads_simulates_at hForm hHdr hPresOwn hCompat hR0 hWF hWF' hLoadsWF hArgsRen
     hArgsReady hMatAddrs hPMat hPLive hLoadsExec c hOpStep⟩
 
+/-- **The shared prologue of the materialized `.op` backward steps** (`op_target_open`'s
+counterpart for a materialized destination). Source safety gives a source `.op` step at some
+choice, normal (`op_source_not_exhausted`); it supplies the classes of the destination and the
+address roots, the operands' readiness and the destination's liveness
+(`op_source_dest_ready`), and the loads' well-formedness. -/
+theorem op_mat_target_open {mem : Memory lang profile}
+    {ssa : SpikeSSA lang profile} (hForm : ssa.Formed) {base : Nat}
+    {rho0 rho1 : Rho language.operands.Ty lang.literal}
+    {q : MemoryRegisters language profile}
+    {fn : FnId} {blk : BlockId} {instIdx : Nat}
+    {opcode : Operator} {types : List language.operands.Ty} {ty : language.operands.Ty}
+    {p : Place language.operands.Ty ty} {fop : lang.operation opcode types ty}
+    {mArgs : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {loads : List (RegOp (SpikeSSAInst lang) (SyntheticInst lang))}
+    {sArgs : Args (SSARead language.operands.Ty lang.literal) types}
+    {checks : List OperationCheck} {addrs : List (Sigma (Place language.operands.Ty))}
+    {srcM : MemoryBlock lang} {o : LocatedOp (MemoryInst lang)}
+    (hCompat : FrameCompat mem ssa q.frame base)
+    (hBlk : mem.blockAt q = some srcM) (hAt : srcM.body[q.instruction]? = some o)
+    (hInst : o.instruction = .op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩))
+    (hPP : mem.PromotionPlacesWF language) {orig : Origin}
+    (hLow : InstLoweredAt ssa q.frame rho0 (loads ++ [.located orig (.op (.place p) fop sArgs checks addrs)]))
+    (hArgsRen : ArgsRename (.instOperand fn blk instIdx) 0 rho0 mArgs loads sArgs rho1)
+    (hSafe : ∃ n₀, mem.Step q n₀) :
+    q.resourceExhausted = false ∧
+      (∃ c₀ p₀, mem.InstructionStepChoice c₀ q p₀ false false
+        (.op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false) ∧
+      mem.classAt q.frame p.root = some .materialized ∧
+      (∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized) ∧
+      MixedArgsReady mem q mArgs ∧ p.root ∈ q.live ∧
+      LoadsWellFormed mem ssa.regView q.frame base rho0 loads [] := by
+  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
+    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
+  rw [hInst] at hCls hI
+  have hPMat : mem.classAt q.frame p.root = some .materialized := hCls _ List.mem_cons_self
+  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
+    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
+  obtain ⟨hReady, hPLive, -⟩ := op_source_dest_ready hArgsRen.readsWhole hI
+  have hI' : mem.InstructionStepChoice c₀ q p₀ false false
+      (.op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false := by
+    cases ex₀ with
+    | false => exact hI
+    | true => exact (op_source_not_exhausted hI).elim
+  exact ⟨hQX, ⟨c₀, p₀, hI'⟩, hPMat, hMatAddrs, hReady, hPLive, hLoadsWF⟩
+
 /-- **A materialized `.op` from source safety.** At a checkpoint before an `.op` into a
 materialized place `p`, every register-view step at a choice `c` from the state after the `.op`'s
 loads (it is the lowered `.op`, `located_inv`) is matched by one source step at `c`, related by
@@ -217,14 +262,8 @@ theorem op_mat_target_step_safe {mem : Memory lang profile}
     (c : StepChoice language) (hStep : ssa.regView.StepWith c q'_loaded qT) :
     ∃ q₁, mem.StepWith c q q₁ ∧ q₁.resourceExhausted = false ∧ R mem ssa.regView base rho1 [] [] q₁ qT ∧
       q₁.effects = qT.effects := by
-  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
-    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
-  rw [hInst] at hCls
-  have hPMat : mem.classAt q.frame p.root = some .materialized := hCls _ List.mem_cons_self
-  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
-    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
-  rw [hInst] at hI
-  obtain ⟨hReady, hPLive, -⟩ := op_source_dest_ready hArgsRen.readsWhole hI
+  obtain ⟨hQX, -, hPMat, hMatAddrs, hReady, hPLive, hLoadsWF⟩ :=
+    op_mat_target_open hForm hCompat hBlk hAt hInst hPP hLow hArgsRen hSafe
   obtain ⟨-, hCase⟩ := SpikeRegView.StepWith.located_inv (orig := orig)
     (inst := decodeInst base (.op (.place p) fop sArgs checks addrs)) hBodyL hOpL hStep
   rcases hCase with ⟨-, hOpStep⟩ | ⟨-, pX, hX⟩
@@ -289,18 +328,8 @@ theorem op_mat_target_progress_safe {mem : Memory lang profile}
       some (decodeRegOp base (.located orig (.op (.place p) fop sArgs checks addrs))))
     :
     ∃ qT, ssa.regView.Step q'_loaded qT := by
-  obtain ⟨hQX, ⟨c₀, p₀, ex₀, hI⟩, hCls, hLoadsWF⟩ :=
-    inst_target_step_open hForm hCompat hBlk hAt hPP hLow (hInst ▸ hArgsRen.matLoads_op) hSafe
-  rw [hInst] at hCls hI
-  have hPMat : mem.classAt q.frame p.root = some .materialized := hCls _ List.mem_cons_self
-  have hMatAddrs : ∀ p ∈ addrs, mem.classAt q.frame p.2.root = some .materialized := fun p hp =>
-    hCls _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hp)))
-  obtain ⟨hReady, -, -⟩ := op_source_dest_ready hArgsRen.readsWhole hI
-  have hI' : mem.InstructionStepChoice c₀ q p₀ false false
-      (.op ⟨p, .materialized⟩ fop mArgs checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)) false := by
-    cases ex₀ with
-    | false => exact hI
-    | true => exact (op_source_not_exhausted hI).elim
+  obtain ⟨hQX, ⟨c₀, p₀, hI'⟩, hPMat, hMatAddrs, hReady, -, hLoadsWF⟩ :=
+    op_mat_target_open hForm hCompat hBlk hAt hInst hPP hLow hArgsRen hSafe
   obtain ⟨q'', hOp, -⟩ := op_mat_progress_after_loads_at hForm hHdr hPresOwn hCompat hR0 hWF hWF' hLoadsWF
     hArgsRen hReady hMatAddrs hPMat hLoadsExec c₀ hI'
   have hLX : q'_loaded.resourceExhausted = false :=
