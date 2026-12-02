@@ -55,8 +55,7 @@ Owner's answers (2026-12-02), verbatim:
    spec lines, excluding std and tests, in the unit the [table](../ROADMAP.md#slice-size-budgets)
    defines by directory. Slice 0 has two rows in that unit: step 0, plus the repair groups (see the
    measurement below), and steps 1–7 at +10–25k (a provisional proxy; see below). They are pre-design estimates, accurate to about a factor of two. Each slice
-   reports its actual size at closure, and the budgets are re-planned once slice 0 lands, before
-   slice 1's compiler work.
+   reports its actual size at closure, and the budgets are re-planned once slice 0 lands.
 5. **Small landings.** There are no long-lived experimental branches. A proof spike gets a small
    fixed number of writer rounds, set per slice, and then its result lands behind the normal checks.
    It may land partially, but only as self-contained, kernel-checked, `sorry`-free pieces that
@@ -109,21 +108,27 @@ work. It is listed under [waiting for the owner](#waiting-for-the-owner).
 
 Status: decided (delegated Slice 0/1 decision). This is not the owner's own decision.
 Source: delegated under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar)
-(item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). The agreement condition is met.
-Reported to the owner on 2026-12-02.
+(item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). On the final ruling (v4 with
+the v6 delta), Codex and agy agree and the Claude coordinator who authored it agrees; an
+independent Claude review of that ruling is pending (table below). Reported to the owner on
+2026-12-02.
 
 Rulers A and B were two independent Claude (Opus) agents. Each read the facts on its own, and they
-converged after three reconcile rounds. Codex and agy then reviewed the ruling over six rounds (five
-revisions). They found implementation errors, and the ruling was revised each time.
+agreed on the first version (v1) after three reconcile rounds. Codex and agy then reviewed the
+ruling over six rounds (five revisions). They found implementation errors, and the coordinator
+revised the ruling each time (v2 to v6). Durable copies of the final ruling text and the verdict
+summaries are in the [PR #286 discussion](https://github.com/lambdaclass/concrete/pull/286).
 
-Final verdicts, all dated 2026-12-02 and all on the final ruling (v4 with the v6 delta):
+Verdicts, all dated 2026-12-02, each bound to the revision it covered:
 
-| reviewer | model | verdict |
-|---|---|---|
-| ruler A | Claude (Opus) | agrees with the ruling (joint with ruler B after reconcile) |
-| ruler B | Claude (Opus) | agrees with the ruling (joint with ruler A after reconcile) |
-| agy | Gemini (agy) | AGREE: no new blocking problem; both rounds' earlier blockers resolved |
-| Codex | gpt-6.2-sol (Codex CLI 0.166.0) | AGREE-WITH-FOLLOWUPS: no new blocker; one wording follow-up in the ruling, that the probe's earlier checks apply before its reseal branch |
+| reviewer | model | ruling | verdict |
+|---|---|---|---|
+| ruler A | Claude (Opus) | v1 | agreed jointly with ruler B after reconcile |
+| ruler B | Claude (Opus) | v1 | agreed jointly with ruler A after reconcile |
+| coordinator | Claude (Opus) | v2–v6 | authored the revisions, folding in the Codex and agy findings |
+| agy | Gemini (gemini-4-neon-xhigh) | v4 with the v6 delta | AGREE: no new blocking problem; both v5 reviews' blockers resolved |
+| Codex | gpt-6.2-sol (Codex CLI 0.166.0) | v4 with the v6 delta | AGREE-WITH-FOLLOWUPS: no new blocker; one wording follow-up in the ruling, that the probe's earlier checks apply before its reseal branch |
+| independent Claude reviewer | Claude | v4 with the v6 delta | pending |
 
 The owner decided only that step 0 lands alone, first, as an interim seal
 ([owner record](#decided-2026-12-02-slice0-landing-and-size)). The ruling settles its contents:
