@@ -1,0 +1,1 @@
+- The owner adopted five working practices on 2026-12-02: checker-first, one shared proof kit, testing against the Lean model before proving, shorter records, and reliable CI automation.
