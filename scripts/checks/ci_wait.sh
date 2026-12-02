@@ -39,6 +39,7 @@ if [ -z "$line" ] || [ "${args:0:${#prefix}}" != "$prefix" ]; then
   echo "gh $*" >> "$FAKE_DIR/unexpected"; exit 99
 fi
 [ -z "$body" ] || printf '%s\n' "$body"
+[ "$status" = 0 ] || echo "gh: fake failure $status" >&2
 exit "$status"
 EOF
 cat > "$TMP/bin/sleep" <<'EOF'
@@ -110,6 +111,8 @@ else no "a spent budget: exit $RC, pauses '$SLEEPS', unexpected '$UNEXPECTED', $
 wait_with empty "$budget_ok" 'run view 77|0|' "$budget_ok" 'run view 77|1|' 'api rate_limit|1|' -- 77
 expect "empty and failed answers are never pending: exit 3 after three" 3 \
   "ci-wait: run 77 sha - conclusion api-unreadable failed -" "300 300"
+case "$ERR" in *"gh run view gave no readable answer (2 of 3): gh: fake failure 1"*) ok "a failed answer is reported with gh's own error" ;;
+  *) no "gh's error is not in the progress notes: $ERR" ;; esac
 
 wait_with recover "$budget_ok" 'run view 77|0|' "$budget_ok" "$(view completed success)" "$budget_ok" "$(jobs_of "$(job A success)")" -- 77
 expect "one empty answer, then a readable one: the waiter goes on" 0 \

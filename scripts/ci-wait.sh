@@ -112,14 +112,21 @@ print(int(c["remaining"]), int(c["reset"]))' 2> /dev/null) || return 1
   done
 }
 
-# Runs one gh request after budget() allows it; its output is in OUT. Status 1 when gh fails or
-# answers nothing. A budget wait past --timeout ends the run here.
+# Runs one gh request after budget() allows it; its output is in OUT and the last line gh wrote to
+# stderr is in ERR. Status 1 when gh fails or answers nothing. A budget wait past --timeout ends the
+# run here.
 OUT=""
+ERR=""
+ERR_FILE="$(mktemp)" || usage "mktemp failed"
+trap 'rm -f "$ERR_FILE"' EXIT
 api() {
   local rc=0
   budget || rc=$?
   [ "$rc" = 2 ] && finish "${RUN_ID:--}" "${SHA:--}" timeout - 3
-  [ "$rc" = 0 ] && OUT="$(gh "$@" 2> /dev/null)" && [ -n "$OUT" ]
+  [ "$rc" = 0 ] || { ERR="rate limit unreadable"; return 1; }
+  OUT="$(gh "$@" 2> "$ERR_FILE")" && [ -n "$OUT" ] && return 0
+  ERR="$(tail -n 1 "$ERR_FILE")"
+  return 1
 }
 
 # Counts one unreadable answer (no answer, or not the expected JSON); the MAX_FAILS-th in a row ends
@@ -127,7 +134,8 @@ api() {
 FAILS=0
 unreadable() { # what
   FAILS=$((FAILS + 1))
-  note "$1 gave no readable answer ($FAILS of $MAX_FAILS)"
+  note "$1 gave no readable answer ($FAILS of $MAX_FAILS)${ERR:+: $ERR}"
+  ERR=""
   [ "$FAILS" -lt "$MAX_FAILS" ] || finish "${RUN_ID:--}" "${SHA:--}" api-unreadable - 3
 }
 
@@ -216,7 +224,8 @@ print(", ".join(bad) or "-")')"; then
     failed="$names"
     break
   fi
-  note "gh run view --json jobs gave no readable answer ($attempt of $MAX_FAILS)"
+  note "gh run view --json jobs gave no readable answer ($attempt of $MAX_FAILS)${ERR:+: $ERR}"
+  ERR=""
   [ "$attempt" -lt "$MAX_FAILS" ] && pause "$INTERVAL"
 done
 
