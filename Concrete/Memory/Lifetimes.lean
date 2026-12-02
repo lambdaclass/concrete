@@ -439,6 +439,12 @@ private theorem PlacedBlock.promotionPlaces {locals : LocalTypes Ty} {graph : Me
     MemoryBlock.promotionPlaces new = MemoryBlock.promotionPlaces old := by
   simp only [MemoryBlock.promotionPlaces, placed.params, placed.ending, placed.body.promotionPlaces]
 
+private theorem BodyPlacement.addressOperands {locals : LocalTypes Ty} {live : PlaceId → Option Bool}
+    {xs ys : List (LocatedOp (MemoryInst lang))} (placement : BodyPlacement locals live xs ys) :
+    ys.flatMap (fun op => op.instruction.addressOperands) =
+      xs.flatMap (fun op => op.instruction.addressOperands) := by
+  induction placement <;> simp_all [MemoryInst.addressOperands]
+
 /-- The only inserted instructions are lifetime markers, which carry no promoted places. -/
 theorem lowerGraph_promotionPlacesWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
@@ -452,15 +458,29 @@ theorem lowerGraph_promotionPlacesWF {mir : MIR lowering profile} {memory : Inte
     | ok functions =>
       simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
       subst memory
-      rintro ⟨fn, locals, graph⟩ hf block hb p hp
-      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
-      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
-      obtain ⟨old, ho, link⟩ := placement.blocks.backward _ hb
       obtain ⟨functionsEq, storageEq⟩ := prepareGraph_promotionView prepared
-      rw [functionsEq] at hs
-      rw [link.promotionPlaces] at hp
-      have decls : (mir.promotionView (language := language)).declarations = mir.declarations := rfl
-      simpa only [storageEq, decls] using formed _ hs _ ho p hp
+      have sourceBlock (fn locals graph) (hf : (fn, locals, graph) ∈ functions)
+          (block : MemoryBlock lowering) (hb : block ∈ graph.blocks.toList) :
+          ∃ srcGraph, (fn, locals, srcGraph) ∈ (mir.promotionView (language := language)).functions ∧
+            ∃ old ∈ srcGraph.blocks.toList, PlacedBlock locals srcGraph old block := by
+        obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+        obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+        exact ⟨srcGraph, functionsEq ▸ hs, placement.blocks.backward _ hb⟩
+      refine ⟨?_, ?_, ?_⟩
+      · rintro ⟨fn, locals, graph⟩ hf block hb p hp
+        obtain ⟨srcGraph, hs, old, ho, link⟩ := sourceBlock fn locals graph hf block hb
+        exact formed.1 _ hs old ho p (link.promotionPlaces ▸ hp)
+      · rintro ⟨fn, locals, graph⟩ hf block hb op hop addr ha
+        obtain ⟨srcGraph, hs, old, ho, link⟩ := sourceBlock fn locals graph hf block hb
+        have member : addr ∈ block.body.flatMap (fun op => op.instruction.addressOperands) :=
+          List.mem_flatMap.mpr ⟨op, hop, ha⟩
+        rw [link.body.addressOperands] at member
+        obtain ⟨source, member, hAddr⟩ := List.mem_flatMap.mp member
+        exact formed.2.1 _ hs old ho source member addr hAddr
+      · rintro ⟨fn, locals, graph⟩ hf block hb p hp
+        obtain ⟨srcGraph, hs, old, ho, link⟩ := sourceBlock fn locals graph hf block hb
+        have decls : (mir.promotionView (language := language)).declarations = mir.declarations := rfl
+        simpa only [storageEq, decls] using formed.2.2 _ hs old ho p (link.promotionPlaces ▸ hp)
 
 /-- Lifetime placement preserves the physically classified parameter destinations. -/
 theorem lowerGraph_virtualParamsWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}

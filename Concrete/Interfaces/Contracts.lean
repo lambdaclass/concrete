@@ -3836,8 +3836,10 @@ private def MemoryGraph.bindingRequirements {Ty : Type} [DecidableEq Ty] {lang :
   starts.map BindingRequirement.forbid ++ graph.blocks.toList.flatMap fun b => MemoryBlock.requirements isCopy b root ty
 
 /-- A finite certificate gives each typed local the list of blocks in which it is already
-bound on arrival. Parameters are installed before the first instruction. Each edge checks
-its own argument reads and supplies every assumption of its target. -/
+bound on arrival. Parameters are installed before the first instruction. The scan installs
+virtual parameters in reverse order, and `VirtualParamsWF` makes their destination roots
+distinct, so this order agrees with the writes in `WriteParams`. Each edge checks its own
+argument reads and supplies every assumption of its target. -/
 def MemoryGraph.DefinitelyBound {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (graph : MemoryGraph lang) (isCopy : Ty → Bool) : Prop :=
   ∀ fact ∈ graph.readFacts isCopy, ∃ incoming : List BlockId,
@@ -5485,3 +5487,4 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Memory.classifyPlace.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.classifyTerm.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.storageClass.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.logicalInstruction.eq_1
