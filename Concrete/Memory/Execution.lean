@@ -1,5 +1,4 @@
 import Concrete.Memory.Placement
-import Concrete.Memory.StepOutcome
 import Concrete.Interfaces.Contracts
 
 namespace Concrete.Interfaces.Memory

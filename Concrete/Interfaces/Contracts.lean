@@ -1,3 +1,4 @@
+import Concrete.ListLemmas
 import Concrete.Interfaces.Formation
 import Concrete.Lex
 import Concrete.Interfaces.Behavior
@@ -59,8 +60,8 @@ def Stage.Validated {A R B : Type} (edge : Stage A R B) : Prop :=
     edge.outputInvariant b ∧ edge.success a b) ∧
   (∀ a r, edge.inputInvariant a → edge.run a = .error r → edge.refusal a r)
 
-/-- The registered run returns a witness to its entire success postcondition on each input
-in its domain. -/
+/-- Completeness of a stage: the registered run returns an output satisfying its full
+success contract for every input in its domain. -/
 def Stage.TotalSuccess {A R B : Type} (edge : Stage A R B) : Prop :=
   ∀ a, edge.inputInvariant a →
     ∃ b, edge.run a = .ok b ∧ edge.outputInvariant b ∧ edge.success a b
@@ -849,6 +850,24 @@ def MemoryRegisters.advance {language : CoreLanguage} {profile : Profile}
     (state : MemoryRegisters language profile) : MemoryRegisters language profile :=
   {state with instruction := state.instruction + 1}
 
+theorem MemoryRegisters.advance_toMemoryFrame {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) :
+    s.advance.toMemoryFrame = {s.toMemoryFrame with instruction := s.instruction + 1} := rfl
+theorem MemoryRegisters.advance_bytes {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) : s.advance.bytes = s.bytes := rfl
+theorem MemoryRegisters.advance_callers {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) : s.advance.callers = s.callers := rfl
+theorem MemoryRegisters.advance_effects {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) : s.advance.effects = s.effects := rfl
+theorem MemoryRegisters.advance_ownership {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) : s.advance.ownership = s.ownership := rfl
+theorem MemoryRegisters.advance_nextAddressId {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) :
+    s.advance.nextAddressId = s.nextAddressId := rfl
+theorem MemoryRegisters.advance_resourceExhausted {language : CoreLanguage} {profile : Profile}
+    (s : MemoryRegisters language profile) :
+    s.advance.resourceExhausted = s.resourceExhausted := rfl
+
 namespace Memory
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -1045,6 +1064,14 @@ def discardRemainder (memory : Memory lang profile)
     canDiscard language memory.declarations allowCopy (moved.foldl (fun depth suffix => max depth suffix.length) 0)
       ty value moved
 
+theorem discardRemainder_of_noMoved {memory : Memory lang profile}
+    {state : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : MemoryPlace _ ty} {allowCopy : Bool} {ceiling : Nat}
+    (h : state.movedFields = []) : memory.discardRemainder state place allowCopy ceiling = false := by
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
+  cases h
+  rfl
+
 def mayInitialize (memory : Memory lang profile)
     (state : MemoryRegisters language profile) {ty : language.operands.Ty}
     (place : MemoryPlace _ ty) (ceiling : Nat := profile.memoryTarget.addressCeiling) : Bool :=
@@ -1087,6 +1114,18 @@ def markWritten (state : MemoryRegisters language profile) {ty : language.operan
     initialized := if state.initialized.contains place.logical.root then state.initialized else place.logical.root :: state.initialized
     movedFields := state.movedFields.filter (fun (owner, moved) =>
       owner != place.logical.root || !place.logical.path.isPrefixOf moved)}
+
+/-- **A write to an unaddressed state keeps its owners**: the owner commit of `Memory.markWritten`
+looks the root up among the address ids, and there are none. -/
+theorem markWritten_ownership_of_unaddressed {state : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {owners : Own.State}
+    (h : state.addressIds = []) : (Memory.markWritten state place owners).ownership = state.ownership := by
+  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
+  cases h
+  show (if place.logical.path.isEmpty then _ else _) = _
+  split
+  · exact rfl
+  · rfl
 
 def storeRuns (target : Target) (ceiling : Nat) (range : Hybrid.Range)
     (runs : List (Nat × List Mem.MByte)) (heap : Mem.Memory) : Option Mem.Memory :=
@@ -1566,6 +1605,9 @@ def prepareAddresses (state : MemoryRegisters language profile)
       addressIds := (root, ⟨state.nextAddressId⟩) :: state.addressIds
       nextAddressId := state.nextAddressId + 1}) state
 
+/-- Preparing no operand addresses is the identity. -/
+@[simp] theorem prepareAddresses_nil (s : MemoryRegisters language profile) : prepareAddresses s [] = s := rfl
+
 def resolveAddress (memory : Memory lang profile)
     (state : MemoryRegisters language profile) (logical : Bool)
     (operand : Sigma (MemoryPlace language.operands.Ty)) :
@@ -1621,6 +1663,67 @@ def applyOperation (state : MemoryRegisters language profile) (logical : Bool)
       {continuation with caller := updateAddressed logical store.addressedValues continuation.caller}
     bytes := store.bytes
     ownership := store.ownership}
+
+/-- Updating values through no address ids changes nothing: a lookup that never finds leaves every
+entry at its default. -/
+private theorem map_getD_none {V : Type} {f : PlaceId → Option V} (hf : ∀ r, f r = none)
+    (xs : AList PlaceId V) :
+    List.map (fun (e : PlaceId × V) => (e.1, (f e.1).getD e.2)) xs = xs := by
+  conv => rhs; rw [← List.map_id xs]
+  exact List.map_congr_left fun e _ => by rw [hf]; rfl
+
+/-- **An operation that addresses nothing leaves the state unchanged**: installing the state's own
+store (`operationStore`) with no addressed values gives back the state.
+
+The proof uses the frame update through definitional unfolding. -/
+theorem applyOperation_id {s : MemoryRegisters language profile} {logical : Bool}
+    (h : (operationStore s logical).addressedValues = []) :
+    applyOperation s logical (operationStore s logical) = s := by
+  have hstore : operationStore s logical = ⟨s.bytes, s.ownership, []⟩ := by
+    rw [← h]; rfl
+  rw [hstore]
+  have hbind : ∀ (ids : AList PlaceId Hybrid.Place) r,
+      (AList.lookup ids r).bind (AList.lookup ([] : AList Hybrid.Place language.operands.Val)) = none :=
+    fun ids r => by cases AList.lookup ids r <;> rfl
+  have hframe : ∀ f, (applyOperation (profile := profile) {s with toMemoryFrame := f} logical
+      ⟨s.bytes, s.ownership, []⟩).toMemoryFrame = f := fun f => by
+    cases logical
+    · exact congrArg (fun z => {f with zeroValues := z}) (map_getD_none (hbind f.addressIds) f.zeroValues)
+    · exact congrArg (fun z => {f with virtualValues := z}) (map_getD_none (hbind f.addressIds) f.virtualValues)
+  calc applyOperation s logical ⟨s.bytes, s.ownership, []⟩
+      = {s with
+          toMemoryFrame := (applyOperation (profile := profile) {s with toMemoryFrame := s.toMemoryFrame} logical
+            ⟨s.bytes, s.ownership, []⟩).toMemoryFrame
+          callers := s.callers.map fun c => {c with caller := (applyOperation (profile := profile) {s with toMemoryFrame := c.caller}
+            logical ⟨s.bytes, s.ownership, []⟩).toMemoryFrame}} := rfl
+    _ = s := by simp only [hframe, List.map_id']
+
+/-- A state whose frames hold no address ids addresses nothing. Each frame's addressed values are
+reached by unfolding the public `operationStore`; the private per-frame helper is matched by `show`. -/
+theorem operationStore_addressed_nil {s : MemoryRegisters language profile} {logical : Bool}
+    (hact : s.addressIds = []) (hcall : ∀ c ∈ s.callers, c.caller.addressIds = []) :
+    (operationStore s logical).addressedValues = [] := by
+  unfold operationStore
+  rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff]
+  refine ⟨?_, fun c hc => ?_⟩
+  · show List.filterMap _ s.addressIds = []
+    rw [hact]; rfl
+  · show List.filterMap _ c.caller.addressIds = []
+    rw [hcall c hc]; rfl
+
+/-- A state whose frames hold no values of the operation's kind addresses nothing (unfolded as in
+`operationStore_addressed_nil`). -/
+theorem operationStore_addressed_nil_of_values {s : MemoryRegisters language profile} {logical : Bool}
+    (hact : (if logical then s.virtualValues else s.zeroValues) = [])
+    (hcall : ∀ c ∈ s.callers, (if logical then c.caller.virtualValues else c.caller.zeroValues) = []) :
+    (operationStore s logical).addressedValues = [] := by
+  unfold operationStore
+  rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff]
+  refine ⟨?_, fun c hc => ?_⟩
+  · show List.filterMap _ s.addressIds = []
+    simp only [hact]; exact List.filterMap_eq_nil_iff.mpr fun _ _ => rfl
+  · show List.filterMap _ c.caller.addressIds = []
+    simp only [hcall c hc]; exact List.filterMap_eq_nil_iff.mpr fun _ _ => rfl
 
 /-- Two logical places are disjoint when they name distinct roots or non-overlapping field
 paths under the same root. For whole-root places (`path = []`), this reduces to `left.root ≠ right.root`. -/
@@ -1914,6 +2017,30 @@ def StepOutcome (memory : Memory lang profile)
     match block.body[state.instruction]? with
     | some op => memory.InstructionStepWith state next false startDefinitions op.instruction exhausting
     | none => state.instruction = block.body.length ∧ memory.ControlStep state next block.ending exhausting
+
+theorem StepOutcome.instructionAtWith {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {startDefinitions exhausting block op} (tick : memory.StepOutcome q next exhausting startDefinitions)
+    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
+    memory.InstructionStepWith q next false startDefinitions op.instruction exhausting := by
+  obtain ⟨_, lookup, body⟩ := tick
+  cases Option.some.inj (lookup.symm.trans found)
+  rw [pc] at body
+  exact body
+
+theorem StepOutcome.instructionAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {exhausting block op} (tick : memory.StepOutcome q next exhausting)
+    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
+    memory.InstructionStep q next false op.instruction exhausting :=
+  tick.instructionAtWith found pc
+
+theorem StepOutcome.terminatorAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {startDefinitions exhausting block} (tick : memory.StepOutcome q next exhausting startDefinitions)
+    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = none) :
+    memory.ControlStep q next block.ending exhausting := by
+  obtain ⟨_, lookup, body⟩ := tick
+  cases Option.some.inj (lookup.symm.trans found)
+  rw [pc] at body
+  exact body.2
 
 /-- An instruction commits its ordinary successor or aborts at its original PC.
 A failed reservation inside a compound transfer commits no partial writes or effects. -/
@@ -4088,20 +4215,6 @@ theorem MemoryGraph.incomingBindings_source {Ty : Type} [DecidableEq Ty] {lang :
       rcases he with rfl | rfl
       · exact List.mem_flatMap.mpr ⟨p, List.mem_append_left _ hp, hm⟩
       · exact List.mem_flatMap.mpr ⟨p, List.mem_append_right _ hp, hm⟩
-
-theorem eraseDups_nodup {α : Type} [DecidableEq α] (roots : List α) : roots.eraseDups.Nodup := by
-  let rec unique (xs : List α) : xs.eraseDups.Nodup := by
-    cases xs with
-    | nil => simp
-    | cons f rest =>
-      rw [List.eraseDups_cons, List.nodup_cons]
-      refine ⟨?_, unique _⟩
-      intro h
-      have hm := (List.mem_filter.mp (List.mem_eraseDups.mp h)).2
-      simp at hm
-  termination_by xs.length
-  decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
-  exact unique roots
 
 theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (g : MemoryGraph lang) (isCopy : Ty → Bool) (id : BlockId) : (g.incomingBindings isCopy id).Nodup := by

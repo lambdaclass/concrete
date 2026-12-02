@@ -2,7 +2,7 @@ import Concrete.Memory.RunLemmas
 import Concrete.Interfaces.Carriers
 import Concrete.Memory
 import Concrete.Memory.Lowering
-import Concrete.Memory.StepOutcome
+import Concrete.Interfaces.Contracts
 
 /-! # Rollback of a failed parameter transfer, as a mutation control
 
