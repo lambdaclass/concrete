@@ -787,13 +787,19 @@ while IFS=$'\t' read -r name program expect; do
     continue
   fi
   emit_twice "$name" "$d" "$work/full/$name" emit_row_into "$test_manifest" "$program" "$target" "$expect"
-  # A row that is not a refusal writes its output, so the comparison above is never between two
-  # empty runs (the downstream checks, which see this too, are skipped under EMIT_ONLY).
+  # An exit or trap row writes its artifacts, so the comparison above is never between two empty
+  # runs; every other form (refuse, pending-refusal, llvm: a backend-limit refusal) is observed
+  # through status and streams alone and writes none (the downstream checks, which see this too,
+  # are skipped under EMIT_ONLY).
   case "$expect" in
-    "refuse "*|"pending-refusal "*) ;;
-    *) if [ ! -d "$d" ] || [ -z "$(ls -A "$d")" ]; then
-         echo "FAIL $name: the emitter wrote no output for expectation '$expect'"; fail=1
-       fi ;;
+    "exit "*|"trap "*)
+      if [ ! -d "$d" ] || [ -z "$(ls -A "$d")" ]; then
+        echo "FAIL $name: the emitter wrote no output for expectation '$expect'"; fail=1
+      fi ;;
+    *)
+      if [ -e "$d" ]; then
+        echo "FAIL $name: the emitter wrote output for expectation '$expect', which writes none"; fail=1
+      fi ;;
   esac
   if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then continue; fi
   case "$expect" in
