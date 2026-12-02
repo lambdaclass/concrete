@@ -349,3 +349,15 @@ example (project : Project) :
     cases found
 
 end StageInterfaceControls
+
+namespace StageInterfaceControls
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+theorem buildSSA_invalidInput_excluded {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (memory : Memory (sliceLoweringLanguage slice) profile)
+    (rule : RuleId) : ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
+  rintro ⟨_, _, impossible⟩
+  cases impossible
+
+end StageInterfaceControls

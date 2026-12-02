@@ -193,6 +193,7 @@ theorem stageFailure_exhaustive (f : StageFailure) :
     (∃ r, f = .unsupportedProfile r) ∨
     (∃ p c, f = .unsupportedFeature p c) ∨
     (∃ r, f = .invalidInput r) ∨
+    (∃ r site, f = .validationFailed r site) ∨
     f = .lcbLinkingUnavailable ∨
     (∃ r, f = .invalidLCBJob r) := by
   cases f with
@@ -201,8 +202,12 @@ theorem stageFailure_exhaustive (f : StageFailure) :
   | unsupportedProfile r => exact Or.inr (Or.inr (Or.inl ⟨r, rfl⟩))
   | unsupportedFeature p c => exact Or.inr (Or.inr (Or.inr (Or.inl ⟨p, c, rfl⟩)))
   | invalidInput r => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨r, rfl⟩))))
-  | lcbLinkingUnavailable => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl)))))
-  | invalidLCBJob r => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨r, rfl⟩)))))
+  | validationFailed r site => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨r, site, rfl⟩)))))
+  | lcbLinkingUnavailable => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))))
+  | invalidLCBJob r => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨r, rfl⟩))))))
+
+theorem validationFailed_internal (rule : RuleId) (site : ValidationSite) :
+    (StageFailure.validationFailed rule site).outcome = .internal := rfl
 
 /--
 error: Unknown constant `Concrete.Interfaces.StageFailure.checkerRefused`
