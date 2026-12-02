@@ -44,7 +44,8 @@ Owner's answers (2026-12-02), verbatim:
    Under the corrected baseline below, this applies to steps 1–7 against the lines the spike adds
    beyond step 0's commits. In general a landing drops the spike's dead scaffolding.
    Each landing step reports the lines it adds, removes and nets on main against its estimate,
-   split into slice-budget Lean, other Lean and non-Lean script lines. Net lines judge the size
+   split into slice-budget Lean, other Lean and non-Lean lines under `scripts/` (scripts, goldens
+   and data). Net lines judge the size
    goal, and gross added and removed lines judge review size. A step well over its estimate is a non-blocking review finding,
    escalated to the coordinator, and to the owner when the overrun is large. Each witness kept on
    main justifies a non-vacuity claim the validator cannot. The step estimates are in
@@ -52,7 +53,7 @@ Owner's answers (2026-12-02), verbatim:
 4. **Per-slice size budgets.** Each slice has an estimated number of net added proof, compiler and
    spec lines, excluding std and tests, in the unit the [table](../ROADMAP.md#slice-size-budgets)
    defines by directory. Slice 0 has two rows in that unit: step 0, plus the repair groups (see the
-   measurement below), and steps 1–7 at +10–25k. They are pre-design estimates, accurate to about a factor of two. Each slice
+   measurement below), and steps 1–7 at +10–25k (a provisional proxy; see below). They are pre-design estimates, accurate to about a factor of two. Each slice
    reports its actual size at closure, and the budgets are re-planned once slice 0 lands, before
    slice 1's compiler work.
 5. **Small landings.** There are no long-lived experimental branches. A proof spike gets a small
@@ -80,16 +81,17 @@ correction. Measured from git on 2026-12-02, counting `.lean` lines outside `leg
   covers 10 files.
 - `wip/slice0-step0` (`2b45e8f39`) holds 69 rebuilt step-0 commits plus the interim re-pin
   (70 commits). Main goes from 106,859 Lean lines to 181,370 there: +74,511 Lean, of which
-  +55,197 is in the slice-budget unit and +19,314 is other Lean, plus +6,065 non-Lean script lines.
+  +55,197 is in the slice-budget unit and +19,314 is other Lean, plus +6,065 non-Lean lines under `scripts/`
+  (+5,795 regenerated `.golden` files and +270 scripts and hashes).
   The repair groups add about +4–5k lines, not yet measured or split, which gives about 185–186k
   Lean lines if every repair line is Lean (an upper bound). In the slice-budget unit, step 0 is
   +55,197 through `2b45e8f39`, plus the repair groups.
 - The spike adds 41,677 Lean lines beyond `2b45e8f39` (223,047 against 181,370), before the
   repair groups: 41,383 in the slice-budget unit and 294 other Lean. It also adds +4,182 non-Lean
-  script lines.
+  lines under `scripts/` (+2,028 of them `.golden` files).
 - Steps 1–7 add +10–25k at the central estimate (+2k to +35k over the full range), counting Lean
-  and non-Lean script lines together. Reading that as Lean lines is a provisional proxy. It assumes
-  the steps split like the spike's remainder, where non-Lean scripts are about 9% of the lines,
+  and non-Lean lines under `scripts/` together. Reading that as Lean lines is a provisional proxy.
+  It assumes the steps split like the spike's remainder, where non-Lean lines are about 9% of the lines,
   so it may overstate Lean by about a tenth. Under the proxy, main has about 195–211k Lean lines
   outside `legacy/` after slice 0, or about 187–221k over the full range.
 - Step 0 is a one-time catch-up landing for branches from before 2026-12-02, not a precedent under
@@ -102,46 +104,89 @@ waits for two independent design reviews and then the owner's decision, before s
 work. It is listed under [waiting for the owner](#waiting-for-the-owner).
 
 <a id="decided-2026-12-02-step0-contents"></a>
-## Decided 2026-12-02 — Contents of slice 0's landing step 0 (ruling by agreement)
+## Decided 2026-12-02 — Contents of slice 0's landing step 0 (delegated ruling)
 
-Status: decided by agreement of two independent rulers (A and B) under the owner's delegation for
-slices 0 and 1. This is not the owner's own decision.
-Source: the step-0 ruling of 2026-12-02, which builds on the rulers' earlier joint position on
-landing step 0. Delegation: item 7 of the [November 25 decision](#decided-2026-11-25-freeze-and-grammar).
-Rulers: A and B were two independent Claude (Opus) agents. Each read the facts on its own, and
-they converged after three reconcile rounds. No Codex or agy verdict exists for this ruling.
-During this cycle the owner had told the coordinator to "continue with claude": Claude agents
-write, and separate Claude agents review and rule. The entry therefore has two Claude verdicts and
-no Codex or agy verdicts.
+Status: decided (delegated Slice 0/1 decision). This is not the owner's own decision.
+Source: delegated under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar)
+(item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). The agreement condition is met.
+
+Verdicts:
+
+- **Claude:** rulers A and B were two independent Claude (Opus) agents. Each read the facts on its
+  own, and they converged after three reconcile rounds. During this cycle the owner had told the
+  coordinator to "continue with claude": Claude agents write, and separate Claude agents review
+  and rule.
+- **Codex and agy** then reviewed the rulers' ruling over five rounds. They found implementation
+  errors, and the ruling was revised each time. On the final ruling (v4 with the v6 delta) agy's
+  verdict is AGREE and Codex's is AGREE-WITH-FOLLOWUPS. Codex's follow-up is a wording point in the
+  ruling: the probe's earlier checks apply before its reseal branch.
 
 The owner decided only that step 0 lands alone, first, as an interim seal
-([owner record](#decided-2026-12-02-slice0-landing-and-size)). The rulers settled its contents:
+([owner record](#decided-2026-12-02-slice0-landing-and-size)). The ruling settles its contents:
 
 1. **The seal is not split.** A pin covers a whole file byte for byte. The interim SSA-lowering
    tail of `Concrete/Interfaces/Contracts.lean` is coupled to content that survives. Its review
    covers soundness (no false, vacuous or weakened producer obligation), and it is marked interim.
-2. **The bundle.** Step 0 holds:
-   - `wip/slice0-freeze`;
-   - the step-0 commits rebuilt from `wip/fz-ir1` on top of it: 69 rebuilt commits plus the
-     interim re-pin, on `wip/slice0-step0` at `2b45e8f39`, with clean history and an old→new SHA
-     map;
-   - the repair groups, each ported from its final reviewed state on `wip/fz-ir1` with every
-     spike hunk dropped: G1 the trust ban; G2 the External re-check; G3 the final equation-owner
-     design with the LCB pin, with regenerated owner lines and goldens; G4 the trust-ban
-     follow-ups; G5 the mutation harness and rollback control, including the required CI jobs
-     "Mutation controls (Lean)" and "LLVM mutation controls"; G6 the generic refinement lemmas,
-     moved to one Contracts-only file;
-   - one named group per further CI failure. Work stops if a fix needs proof content not already
-     reviewed on `wip/fz-ir1`;
-   - last, the manifest re-pin of `scripts/checks/lib/stage_interfaces.sha256` and one doc
-     sentence.
-3. **Excluded.** `CheckpointSimulation.*` until its consumer lands, every `SSARenaming*` and other
-   spike file, and the emit-comparison commits unless CI shows they are needed.
-4. **Gate on the exact tip.** Full CI passes, including both mutation jobs. The 22 sealed files are
-   byte-identical and the seal check passes 22 of 22. The diff touches only the manifest, the doc,
-   the named groups' files and regenerated files. No spike name appears. A delta review checks
-   each group against its source. `wip/slice0-freeze` was never green on its own (CI run
-   46609255840), so future freeze points need green CI.
+2. **Commit order.** Each commit must build.
+   1. The rebuilt prefix: 69 commits on `wip/slice0-freeze`, reproducing the tree of spike commit
+      `9ae2db677` apart from the manifest.
+   2. G1, the trust ban.
+   3. G2, the External re-check, without the hunk that imports a module which never exists on
+      step 0.
+   4. The mutation-harness core: the final `scripts/checks/lib/mutant_build.py` and
+      `module_graph.lean`.
+   5. G6, the generic refinement lemmas, moved to `Concrete/Memory/RunLemmas.lean`.
+   6. G5a, the Lean module split (`Concrete/Memory/StepOutcome.lean`,
+      `Concrete/Memory/TransferRollbackControl.lean` and the matching hunks). It lands here so that
+      G3 sees the final set of Lean modules.
+   7. G3, the equation owners, derived bottom-up on that final tree (item 3).
+   8. G4, the trust-ban follow-ups.
+   9. G7, the emit comparison and the Stages import.
+   10. G5b, the rest of the mutation harness: its scripts and controls, the job split, the
+       required checks, and peaks re-measured on step-0 CI.
+   11. G8 onward if needed, one named group per further CI failure. Work stops if a fix needs proof
+       content not already reviewed on `wip/fz-ir1`.
+   12. Last, the re-pin of `scripts/checks/lib/stage_interfaces.sha256` and the doc changes in
+       `docs/compiler/STAGE_INTERFACES.md`, keeping both the interim-seal paragraph and the
+       mixed-lifetime explanation.
+3. **Owner lines, derived bottom-up.** The derivation starts from empty owner bodies, an empty
+   reseal ledger and an empty exceptions file. Each round runs the probe's census and owners modes
+   separately, rebuilds, and classifies every observation (definer, exporter, name). It uses the
+   predicates of the reviewed probe `scripts/checks/compiler/import_fidelity.sh` at `6580b6917`,
+   which is authoritative. Each observation is one of:
+   - a reseal pin;
+   - an owner line, in the unsealed definer, in `<Root>.SealedEquations.<rest>` for a sealed
+     definer, or in `ConcreteSpec/CoreEquations.lean` for a Lean-core collision between project
+     modules;
+   - an exceptions row;
+   - unexplained, which stops the work.
+
+   The rounds repeat until one adds nothing.
+4. **Excluded.** `CheckpointSimulation.*` until its consumer lands, every `SSARenaming*` and other
+   spike file, and the spike's landing-inventory rows. The emit-comparison commits are now included
+   as G7.
+5. **Gates on the exact tip.**
+   1. Prefix and closed scope. The diff from `9ae2db677` to the prefix touches only the manifest,
+      which equals its `wip/slice0-freeze` blob. The diff from `9ae2db677` to the tip touches only
+      the named groups, the manifest, `docs/compiler/STAGE_INTERFACES.md` (and `docs/decisions.md`
+      if touched) and the regenerated goldens.
+   2. An inventory in the PR body sorts every path of that diff into exactly one class.
+   3. A spike scan finds no spike name.
+   4. The 22 sealed files are byte-identical to `9ae2db677`, and the seal check passes 22 of 22.
+   5. The old→new SHA map has regrouped-from entries for each group.
+   6. Full CI passes on the exact tip. That includes the three mutation checks, "Mutation controls
+      (Lean)" and "LLVM mutation controls (${{ matrix.arch }})" for x86-64 and aarch64-macos, with
+      zero re-measure warnings, measurements from step-0 CI, hook evidence and the landing gates.
+   7. Review: a delta review of each group against its sources, a review of the complete PR diff
+      against origin/main, and full CI on the merge-queue candidate.
+   8. Owner lines. The landed owner lines equal the canonical realization lines that cover the
+      cumulative owner-line demands across all rounds. The landed pins and exceptions equal the sets
+      observed at the fixpoint round. No observation is unexplained. The per-round classified table
+      is the evidence. The shipped `import_fidelity.sh` passes unmodified on the tip with the real
+      ledgers.
+
+   `wip/slice0-freeze` was never green on its own (CI run 46609255840), so future freeze points
+   need green CI.
 
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
