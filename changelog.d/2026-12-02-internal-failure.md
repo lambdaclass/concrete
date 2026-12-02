@@ -1,1 +1,1 @@
-- The owner allowed validated compiler stages to end with a typed internal failure (no output) instead of carrying a proof that they always succeed, on 2026-12-02.
+- The owner allowed a validated compiler stage to end with an internal compiler error (no output) instead of carrying a proof that it always succeeds, on 2026-12-02; such errors are top-priority bugs, and accepted and rejected programs and error messages don't change.
