@@ -672,7 +672,7 @@ Concrete.Backend.LCB.Proof.exact_natAbs_le	Quot.sound propext
 Concrete.Backend.LCB.Proof.exact_natAbs_le._proof_1_1	Quot.sound propext
 Concrete.Backend.LCB.Proof.exact_natAbs_le._proof_1_2	Quot.sound propext
 Concrete.Backend.LCB.Proof.flag_steps	Classical.choice Quot.sound propext
-Concrete.Backend.LCB.Proof.flag_steps._proof_1_4	Quot.sound propext
+Concrete.Backend.LCB.Proof.flag_steps._proof_1_1	Quot.sound propext
 Concrete.Backend.LCB.Proof.flag_value	Classical.choice Quot.sound propext
 Concrete.Backend.LCB.Proof.flag_word	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Backend.LCB.Proof.flag_word._proof_1_2	Classical.choice Quot.sound propext
@@ -7094,25 +7094,6 @@ Concrete.instDecidableEqRefusal.decEq._proof_91
 Concrete.instDecidableEqRefusal.decEq._proof_92	
 Concrete.instDecidableEqRefusal.decEq._proof_93	
 Concrete.instDecidableEqRefusal.decEq._proof_94	
-LeanCompilerBackend.Verified.Source.Value.toNat.eq_1	
-LeanCompilerBackend.Verified.Source.Value.toNat.eq_2	
-LeanCompilerBackend.Verified.Source.Value.width.eq_1	
-LeanCompilerBackend.Verified.Source.Value.width.eq_2	
-LeanCompilerBackend.Verified.Source.evaluate.eq_1	Quot.sound propext
-LeanCompilerBackend.Verified.Source.evaluateComparison.eq_1	
-LeanCompilerBackend.Verified.Source.evaluateComparison.eq_2	
-LeanCompilerBackend.Verified.Source.evaluateComparison.eq_3	
-LeanCompilerBackend.Verified.Source.evaluateComparison.eq_4	
-LeanCompilerBackend.Verified.Source.evaluateComparison.eq_5	
-LeanCompilerBackend.Verified.Source.initial.eq_1	Quot.sound propext
-LeanCompilerBackend.Verified.Source.read._sparseCasesOn_1.else_eq	propext
-LeanCompilerBackend.Verified.Source.read.eq_1	propext
-LeanCompilerBackend.Verified.Source.read.eq_2	propext
-LeanCompilerBackend.Verified.Source.step.eq_1	Quot.sound propext
-LeanCompilerBackend.Verified.Source.write.eq_1	propext
-LeanCompilerBackend.Verified.TypedA64.renderWithWork.eq_1	Classical.choice Quot.sound propext
-LeanCompilerBackend.Verified.compileFunction.eq_1	Classical.choice Quot.sound propext
-LeanCompilerBackend.Verified.compileFunctionWithWork.eq_1	Classical.choice Quot.sound propext
 List.forM.eq_def	
 Std.Legacy.Range.mk.congr_simp	
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.inj	
@@ -7490,13 +7471,6 @@ _private.Concrete.Backend.LCB.0.Concrete.Backend.LCB.term.match_1.eq_3
 _private.Concrete.Backend.LCB.0.Concrete.Backend.LCB.term.match_1.eq_4	
 _private.Concrete.Backend.LCB.0.Except.map.match_1.eq_1	
 _private.Concrete.Backend.LCB.0.Except.map.match_1.eq_2	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprComparison.repr.match_1.eq_1	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprComparison.repr.match_1.eq_2	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprComparison.repr.match_1.eq_3	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprComparison.repr.match_1.eq_4	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprComparison.repr.match_1.eq_5	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprValue.repr.match_1.eq_1	
-_private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.instReprValue.repr.match_1.eq_2	
 _private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.read.match_1.eq_1	propext
 _private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.read.match_1.eq_2	propext
 _private.Concrete.Backend.LCB.0.LeanCompilerBackend.Verified.Source.transfer.match_5.eq_1	propext
@@ -7513,8 +7487,6 @@ _private.Concrete.Backend.LCBWordLemmas.0.Except.map.match_1.eq_1
 _private.Concrete.Backend.LCBWordLemmas.0.Except.map.match_1.eq_2	
 _private.Concrete.Backend.LCBWordLemmas.0.LeanCompilerBackend.Verified.Source.read.match_1.eq_1	propext
 _private.Concrete.Backend.LCBWordLemmas.0.LeanCompilerBackend.Verified.Source.read.match_1.eq_2	propext
-_private.Concrete.Backend.LCBWordLemmas.0.LeanCompilerBackend.Verified.Source.read.match_4.eq_1	
-_private.Concrete.Backend.LCBWordLemmas.0.LeanCompilerBackend.Verified.Source.read.match_4.eq_2	
 _private.Concrete.Backend.LLVMIR.0.Concrete.Backend.LLVM.arithmetic._proof_1	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LLVMIR.0.Concrete.Backend.LLVM.arithmetic._proof_2	Classical.choice Quot.sound propext
 _private.Concrete.Backend.LLVMIR.0.Concrete.Backend.LLVM.arithmetic._proof_3	Classical.choice Quot.sound propext
@@ -7925,9 +7897,9 @@ _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_1	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_17	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_18	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_19	Quot.sound propext
-_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_20	Quot.sound propext
-_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_22	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_step_read._proof_1_21	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_terminal	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_terminal._proof_1_6	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.sim_terminal._proof_1_7	Quot.sound propext
