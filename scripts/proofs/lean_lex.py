@@ -285,7 +285,7 @@ def compiler_header():
     return ModuleHeader(modules)
 
 
-FIRST_COMMAND = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev)\b")
+FIRST_COMMAND = re.compile(r"(namespace|open|section|def|theorem|structure|inductive|abbrev|#guard_msgs)\b")
 FIRST_COMMAND_TACTICS = re.compile(r"(namespace|syntax|macro|macro_rules)\b")
 
 # Whitelist grammar for `ConcreteSpec/Tactics/*.lean` (pure tactic templates only):
