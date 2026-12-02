@@ -1,4 +1,4 @@
-import Concrete
+import Concrete.Stages
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
