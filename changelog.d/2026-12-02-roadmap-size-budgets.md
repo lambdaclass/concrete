@@ -1,8 +1,8 @@
 - Decisions and roadmap: record the owner's 2026-12-02 decisions in `docs/decisions.md`, with the
   owner's verbatim replies. A separate entry records the contents of slice 0's landing step 0,
   decided under the owner's delegation for slices 0 and 1. Two independent Claude rulers agreed
-  on its first version; Codex and agy agree on the final version, which the Claude coordinator
-  revised, and an independent Claude review of it is pending.
+  on its first version, and Claude (an independent reviewer), agy and Codex agree on the final
+  version, which meets the delegation's condition.
   A corrected git-baseline measurement is kept apart from both. Slice 0's landing has priority, and
   slice 1 may proceed in parallel within the two-slices-in-progress limit. Slice 0 lands in eight
   steps (R-0743). Step 0, which the owner decided lands alone first as an interim seal, is a

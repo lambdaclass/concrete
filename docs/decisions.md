@@ -108,16 +108,15 @@ work. It is listed under [waiting for the owner](#waiting-for-the-owner).
 
 Status: decided (delegated Slice 0/1 decision). This is not the owner's own decision.
 Source: delegated under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar)
-(item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). On the final ruling (v4 with
-the v6 delta), Codex and agy agree and the Claude coordinator who authored it agrees; an
-independent Claude review of that ruling is pending (table below). Reported to the owner on
-2026-12-02.
+(item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). All three models (Claude, agy
+and Codex) agree on the final ruling (v4 with the v6 delta), so the delegation condition is met.
+Reported to the owner on 2026-12-02.
 
 Rulers A and B were two independent Claude (Opus) agents. Each read the facts on its own, and they
 agreed on the first version (v1) after three reconcile rounds. Codex and agy then reviewed the
 ruling over six rounds (five revisions). They found implementation errors, and the coordinator
 revised the ruling each time (v2 to v6). Durable copies of the final ruling text and the verdict
-summaries are in the [PR #286 discussion](https://github.com/lambdaclass/concrete/pull/286).
+summaries are in the [PR #286 discussion](https://github.com/lambdaclass/concrete/pull/286#issuecomment-7338423823).
 
 Verdicts, all dated 2026-12-02, each bound to the revision it covered:
 
@@ -128,7 +127,7 @@ Verdicts, all dated 2026-12-02, each bound to the revision it covered:
 | coordinator | Claude (Opus) | v2–v6 | authored the revisions, folding in the Codex and agy findings |
 | agy | Gemini (gemini-4-neon-xhigh) | v4 with the v6 delta | AGREE: no new blocking problem; both v5 reviews' blockers resolved |
 | Codex | gpt-6.2-sol (Codex CLI 0.166.0) | v4 with the v6 delta | AGREE-WITH-FOLLOWUPS: no new blocker; one wording follow-up in the ruling, that the probe's earlier checks apply before its reseal branch |
-| independent Claude reviewer | Claude | v4 with the v6 delta | pending |
+| independent Claude reviewer | Claude (Opus) | v4 with the v6 delta | AGREE-WITH-FOLLOWUPS: 8 clarifications and no blockers; among them, G6 moves `finite_next` unchanged and does not land `steps_append` or `finite_steps` |
 
 The owner decided only that step 0 lands alone, first, as an interim seal
 ([owner record](#decided-2026-12-02-slice0-landing-and-size)). The ruling settles its contents:
@@ -144,7 +143,8 @@ The owner decided only that step 0 lands alone, first, as an interim seal
       step 0.
    4. The mutation-harness core: the final `scripts/checks/lib/mutant_build.py` and
       `module_graph.lean`.
-   5. G6, the generic refinement lemmas, moved to `Concrete/Memory/RunLemmas.lean`.
+   5. G6, the generic refinement lemmas, moved to `Concrete/Memory/RunLemmas.lean`. `finite_next`
+      moves unchanged; `steps_append` and `finite_steps` do not land.
    6. G5a, the Lean module split (`Concrete/Memory/StepOutcome.lean`,
       `Concrete/Memory/TransferRollbackControl.lean` and the matching hunks). It lands here so that
       G3 sees the final set of Lean modules.
