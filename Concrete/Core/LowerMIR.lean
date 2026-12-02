@@ -3668,13 +3668,7 @@ private theorem sbm_applyOperation_id
     Memory.applyOperation (flatState (slice := slice) (profile := profile) pc live init vals) true
       (Memory.operationStore (flatState (slice := slice) (profile := profile) pc live init vals) true) =
       flatState pc live init vals := by
-  have hmap : List.map (fun (p : PlaceId × (sliceLanguage slice).operands.Val) => (p.1, p.2)) vals = vals := by
-    induction vals with
-    | nil => rfl
-    | cons x xs ih => exact congrArg (List.cons x) ih
-  unfold Memory.applyOperation Memory.operationStore
-  dsimp only [flatState, ↓reduceIte]
-  exact congrArg (fun v => flatState (slice := slice) (profile := profile) pc live init v) hmap
+  exact Memory.applyOperation_id (Memory.operationStore_addressed_nil rfl (fun _ h => nomatch h))
 
 private theorem sbm_instAt (hsbm : SingleBlockMir mir mirLocals block)
     {pc : Nat} {live init : List PlaceId} {vals : AList PlaceId EarlyValue}
