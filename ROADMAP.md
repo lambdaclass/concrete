@@ -200,7 +200,7 @@ verbosity that buys clarity) get one home in `PHILOSOPHY.md` when the `wip/philo
 11. <a id="rule-green-freeze-points"></a>**Only a green version is frozen**
     ([2026-12-02](docs/decisions.md#decided-2026-12-02-agreement-and-freeze-points)). A version is
     frozen only at a commit whose required CI passed at that exact SHA, under the result semantics
-    of rule 8. `wip/slice0-freeze` predates this rule and is not a precedent under it; slice 0's
+    of rule 8; the decision record defines required CI. `wip/slice0-freeze` predates this rule and is not a precedent under it; slice 0's
     step 0 ends in an interim seal that satisfies it, since full CI must pass on its exact tip
     ([R-0743](#r-0743)).
 

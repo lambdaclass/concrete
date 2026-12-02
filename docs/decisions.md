@@ -15,7 +15,7 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
 <a id="decided-2026-12-02-agreement-and-freeze-points"></a>
-## Decided 2026-12-02 — Delegated decisions need all three models; freeze only a green version
+## Decided 2026-12-02 — Slice 0–1 delegated decisions need all three models; freeze only a green version
 
 Status: decided
 Source: owner
@@ -41,7 +41,12 @@ Decided:
    fewer than all three models, such as several Claude instances, never decides. When any of the
    three is unavailable, the decision waits or goes to the owner.
 2. **Only a green version is frozen**, as a standing rule
-   ([rule 11](../ROADMAP.md#rule-green-freeze-points)).
+   ([rule 11](../ROADMAP.md#rule-green-freeze-points)). A version is frozen only at a commit whose
+   required CI ([required checks](../required-checks.txt), [landing gates](LANDING.md)) passed at
+   that exact SHA, under the result semantics of [rule 8](../ROADMAP.md#rules-in-force). `wip/slice0-freeze`
+   predates this rule and is not a precedent under it. Slice 0's step 0 ends in an interim seal
+   that satisfies it: the [step-0 ruling](#decided-2026-12-02-step0-contents) requires full CI, a
+   superset of the required checks, to pass on its exact tip.
 
 <a id="decided-2026-12-02-slice0-landing-and-size"></a>
 ## Decided 2026-12-02 — Slice 0 landing order, size budgets and small landings
