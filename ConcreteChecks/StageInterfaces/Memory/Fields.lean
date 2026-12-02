@@ -14,20 +14,14 @@ abbrev twoFieldLanguage : CoreLanguage :=
   {erasureLanguage with
     operands := {erasureLanguage.operands with isCopy := fun _ => false}
     safety := fun _ => []
-    literal := fun _ _ => none
-    literalCopy := by intros; contradiction
     operation := fun _ opcode _ _ values _ addresses before result effects after =>
-      ((opcode = .named ⟨"constructEmpty"⟩ ∧ values = [] ∧ result = .other ()) ∨
-       (opcode = .named ⟨"sumFields"⟩ ∧ values = [.scalar (.int .u8 17), .scalar (.int .u8 25)] ∧
-        result = .scalar (.int .u8 42))) ∧ addresses = [] ∧ effects = [] ∧ after = before
+      opcode = .named ⟨"sumFields"⟩ ∧
+      values = [.scalar (.int .u8 17), .scalar (.int .u8 25)] ∧ addresses = [] ∧
+      result = .scalar (.int .u8 42) ∧ effects = [] ∧ after = before
     preservesResidentHandles := by
       intro _ _ _ _ _ _ _ before _ _ after h hwf
-      obtain ⟨_, _, _, rfl⟩ := h
+      obtain ⟨_, _, _, _, _, rfl⟩ := h
       exact ⟨hwf, Nat.le_refl _, fun _ _ hb hl => ⟨_, hb, hl, rfl, rfl, rfl, rfl⟩⟩
-    preservesOwnIdsBounded := by
-      intro _ _ _ _ _ _ _ before _ _ after h wf
-      obtain ⟨_, _, _, rfl⟩ := h
-      exact wf
     fieldType := fun _ _ => some ()
     activeFields := fun _ _ _ => some [splitField, secondSplitField]
     field := fun _ path =>
@@ -39,7 +33,7 @@ private def partialRead (path : List FieldId) : Read Unit testLowering.literal (
 
 private def partialMIR (sibling : List FieldId) : MIR testLowering testProfile :=
   let body : List (MIRInst testLowering) :=
-    [.op (opcode := .named ⟨"constructEmpty"⟩) (ty := ()) ⟨storeRoot, []⟩ () .nil [],
+    [.bind (ty := ()) ⟨storeRoot, []⟩ (.literal ⟨[]⟩),
       .bind ⟨⟨1⟩, []⟩ (partialRead [splitField]),
       .bind ⟨⟨2⟩, []⟩ (partialRead sibling),
       .endLifetime storeRoot,
@@ -84,8 +78,7 @@ example :
         rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · refine .cons (b := erasureBound) ?_ (.cons (b := firstMoved) ?_ (.cons ?_ (.nil _)))
     · with_unfolding_all
-        refine ⟨rfl, [], storeInitial, [], .other (), [], _, {erasureBound with instruction := 0},
-          rfl, rfl, rfl, ⟨.inl ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
+        refine ⟨rfl, .other (), storeInitial, {erasureBound with instruction := 0}, rfl, ?_, rfl⟩
       rw [ite_eq_left (show (true || false) = true from rfl)]
       with_unfolding_all apply Memory.WriteParams.cons (language := twoFieldLanguage) (started := {storeInitial with live := [storeRoot]})
       · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩

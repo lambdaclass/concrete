@@ -145,18 +145,6 @@ inductive ElabRefusal where
   | sliceMismatch (expected actual : Slice)
   | source (cause : RefusalCause)
 
-/-- Scope of a failed check on a producer's candidate. -/
-inductive ValidationSite where
-  | program
-  | function (fn : FnId)
-  | position (fn : FnId) (pos : FeaturePosition)
-
-inductive FailureClass where
-  | refused
-  | incomplete
-  | internal
-  deriving DecidableEq
-
 /-- Failure channel shared by post-elaboration compiler stages. Checker refusals on
 both checked and unchecked routes use `.admission (.refused cause)` so there is one
 refusal representation across both routes. -/
@@ -166,23 +154,8 @@ inductive StageFailure where
   | unsupportedProfile (rule : RuleId)
   | unsupportedFeature (profile : Profile) (cause : FeatureCause profile)
   | invalidInput (rule : RuleId)
-  | validationFailed (rule : RuleId) (site : ValidationSite)
   | lcbLinkingUnavailable
   | invalidLCBJob (reason : LeanCompilerBackend.Verified.CompileError)
-
-/-- Classify a stage failure by the corresponding driver's exit class. -/
-def StageFailure.outcome : StageFailure → FailureClass
-  | .admission (.refused (.parser (.internal _) _)) => .internal
-  | .admission (.refused (.lexical (.digitLimit _) _)) => .incomplete
-  | .admission (.refused _) => .refused
-  | .admission (.fragment _) | .admission (.missingLocation _) | .admission .unmappedEvidence => .internal
-  | .resource _ | .unsupportedProfile _ | .unsupportedFeature .. | .lcbLinkingUnavailable =>
-    .incomplete
-  | .invalidInput _ | .validationFailed .. => .internal
-  | .invalidLCBJob (.admission (.resourceLimit ..))
-  | .invalidLCBJob (.admission (.unsupported _))
-  | .invalidLCBJob (.admission (.unsupportedHighMultiplyWidth ..)) => .incomplete
-  | .invalidLCBJob _ => .internal
 
 /-- Local value types and field projections use the integrated spec type family. -/
 structure Place (Ty : Type) (_ty : Ty) where

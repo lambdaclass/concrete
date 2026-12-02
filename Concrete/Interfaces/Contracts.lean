@@ -1,4 +1,3 @@
-import Concrete.ListLemmas
 import Concrete.Interfaces.Formation
 import Concrete.Lex
 import Concrete.Interfaces.Behavior
@@ -60,8 +59,8 @@ def Stage.Validated {A R B : Type} (edge : Stage A R B) : Prop :=
     edge.outputInvariant b ∧ edge.success a b) ∧
   (∀ a r, edge.inputInvariant a → edge.run a = .error r → edge.refusal a r)
 
-/-- Completeness of a stage: the registered run returns an output satisfying its full
-success contract for every input in its domain. -/
+/-- The registered run returns a witness to its entire success postcondition on each input
+in its domain. -/
 def Stage.TotalSuccess {A R B : Type} (edge : Stage A R B) : Prop :=
   ∀ a, edge.inputInvariant a →
     ∃ b, edge.run a = .ok b ∧ edge.outputInvariant b ∧ edge.success a b
@@ -123,51 +122,14 @@ def Pipeline.Ready {A B : Type} (pipeline : Pipeline A B) (input : A) : Prop :=
   | .done => True
   | .next edge _ => edge.inputInvariant input
 
-/-- Obligations on a candidate, independent of the registered producer. -/
-def Stage.Accepts {A R B : Type} (edge : Stage A R B) (input : A) (output : B) : Prop :=
-  edge.outputInvariant output ∧ edge.success input output ∧ edge.trust input output
-
-/-- A chain of intermediate candidates satisfying the obligations of each stage. -/
-def Pipeline.Certified {A B : Type} (pipeline : Pipeline A B) (input : A) (output : B) : Prop :=
-  match pipeline with
-  | .done => input = output
-  | .next edge rest => ∃ middle, edge.Accepts input middle ∧ rest.Certified middle output
-
 /-- A successful run retains the exact intermediate values, their invariants,
 and the verified and trusted correspondence obligations at each edge. -/
 def Pipeline.Corresponds {A B : Type} (pipeline : Pipeline A B) (input : A) (output : B) : Prop :=
   match pipeline with
   | .done => input = output
   | .next edge rest =>
-    ∃ middle, Graph edge.run input middle ∧ edge.Accepts input middle ∧ rest.Corresponds middle output
-
-theorem Pipeline.Corresponds.certified {A B : Type} {pipeline : Pipeline A B}
-    {input : A} {output : B} (h : pipeline.Corresponds input output) :
-    pipeline.Certified input output := by
-  induction pipeline with
-  | done => exact h
-  | next edge rest ih =>
-    obtain ⟨middle, _, accepts, tail⟩ := h
-    exact ⟨middle, accepts, ih tail⟩
-
-/-- Checker evidence for a proposed chain. Each checker establishes its stage's obligations
-given the input invariant. Adjacent stages supply those invariants by compatibility. -/
-inductive Pipeline.ChecksAccept : {A B : Type} → Pipeline A B → A → B → Prop where
-  | done {A : Type} (input : A) : ChecksAccept Pipeline.done input input
-  | next {A R B C : Type} {edge : Stage A R B} {rest : Pipeline B C}
-      {input : A} {middle : B} {output : C} :
-      (edge.inputInvariant input → edge.Accepts input middle) →
-      (∀ b, edge.outputInvariant b → rest.Ready b) →
-      ChecksAccept rest middle output → ChecksAccept (.next edge rest) input output
-
-theorem Pipeline.certified_of_accepts {A B : Type} {pipeline : Pipeline A B}
-    {input : A} {output : B} (ready : pipeline.Ready input)
-    (checks : pipeline.ChecksAccept input output) : pipeline.Certified input output := by
-  induction checks with
-  | done => rfl
-  | next check compatible _ ih =>
-    have accepts := check ready
-    exact ⟨_, accepts, ih (compatible _ accepts.1)⟩
+    ∃ middle, Graph edge.run input middle ∧ edge.outputInvariant middle ∧
+      edge.success input middle ∧ edge.trust input middle ∧ rest.Corresponds middle output
 
 theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
     (validated : pipeline.Validated) (trusted : pipeline.Trusted)
@@ -185,7 +147,7 @@ theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
       have same : middle = output := by rw [h] at ran; exact Except.ok.inj ran
       subst output
       have checked := proof.1 _ _ ready h
-      exact ⟨middle, h, ⟨checked.1, checked.2, trusted.1 _ _ ready h⟩, rfl⟩
+      exact ⟨middle, h, checked.1, checked.2, trusted.1 _ _ ready h, rfl⟩
   | @next _ _ _ _ _ _ edge after rest proof compatible _ ih =>
     change (match edge.run input with
       | .error failure => Except.error (⟨_, failure⟩ : Σ R : Type, R)
@@ -195,7 +157,7 @@ theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
     | ok middle =>
       rw [h] at ran
       have checked := proof.1 _ _ ready h
-      exact ⟨middle, h, ⟨checked.1, checked.2, trusted.1 _ _ ready h⟩,
+      exact ⟨middle, h, checked.1, checked.2, trusted.1 _ _ ready h,
         ih trusted.2 (compatible middle checked.1) ran⟩
 
 /-- Boundary compatibility between two sequentially composed pipelines: when both are
@@ -256,7 +218,7 @@ theorem Pipeline.corresponds_run {A B : Type} {pipeline : Pipeline A B} {input :
   induction pipeline with
   | done => exact congrArg Except.ok corr
   | next edge rest ih =>
-    obtain ⟨middle, hGraph, _, hRest⟩ := corr
+    obtain ⟨middle, hGraph, _, _, _, hRest⟩ := corr
     unfold Graph at hGraph
     simp only [Pipeline.run, hGraph]
     exact ih hRest
@@ -306,11 +268,11 @@ theorem pipelineAppend_corresponds {A B C : Type}
   | next edge rest ih =>
     simp only [pipelineAppend, Pipeline.Corresponds]
     constructor
-    · rintro ⟨stepOut, hGraph, hAccept, hRest⟩
+    · rintro ⟨stepOut, hGraph, hInv, hSucc, hTrust, hRest⟩
       obtain ⟨middle, hLeft, hRight⟩ := (ih right stepOut).mp hRest
-      exact ⟨middle, ⟨stepOut, hGraph, hAccept, hLeft⟩, hRight⟩
-    · rintro ⟨middle, ⟨stepOut, hGraph, hAccept, hLeft⟩, hRight⟩
-      exact ⟨stepOut, hGraph, hAccept, (ih right stepOut).mpr ⟨middle, hLeft, hRight⟩⟩
+      exact ⟨middle, ⟨stepOut, hGraph, hInv, hSucc, hTrust, hLeft⟩, hRight⟩
+    · rintro ⟨middle, ⟨stepOut, hGraph, hInv, hSucc, hTrust, hLeft⟩, hRight⟩
+      exact ⟨stepOut, hGraph, hInv, hSucc, hTrust, (ih right stepOut).mpr ⟨middle, hLeft, hRight⟩⟩
 
 theorem pipelineAppend_corresponds_of_run {A B C : Type}
     {left : Pipeline A B} {right : Pipeline B C}
@@ -887,24 +849,6 @@ def MemoryRegisters.advance {language : CoreLanguage} {profile : Profile}
     (state : MemoryRegisters language profile) : MemoryRegisters language profile :=
   {state with instruction := state.instruction + 1}
 
-theorem MemoryRegisters.advance_toMemoryFrame {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) :
-    s.advance.toMemoryFrame = {s.toMemoryFrame with instruction := s.instruction + 1} := rfl
-theorem MemoryRegisters.advance_bytes {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) : s.advance.bytes = s.bytes := rfl
-theorem MemoryRegisters.advance_callers {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) : s.advance.callers = s.callers := rfl
-theorem MemoryRegisters.advance_effects {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) : s.advance.effects = s.effects := rfl
-theorem MemoryRegisters.advance_ownership {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) : s.advance.ownership = s.ownership := rfl
-theorem MemoryRegisters.advance_nextAddressId {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) :
-    s.advance.nextAddressId = s.nextAddressId := rfl
-theorem MemoryRegisters.advance_resourceExhausted {language : CoreLanguage} {profile : Profile}
-    (s : MemoryRegisters language profile) :
-    s.advance.resourceExhausted = s.resourceExhausted := rfl
-
 namespace Memory
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -1101,14 +1045,6 @@ def discardRemainder (memory : Memory lang profile)
     canDiscard language memory.declarations allowCopy (moved.foldl (fun depth suffix => max depth suffix.length) 0)
       ty value moved
 
-theorem discardRemainder_of_noMoved {memory : Memory lang profile}
-    {state : MemoryRegisters language profile} {ty : language.operands.Ty}
-    {place : MemoryPlace _ ty} {allowCopy : Bool} {ceiling : Nat}
-    (h : state.movedFields = []) : memory.discardRemainder state place allowCopy ceiling = false := by
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
-  cases h
-  rfl
-
 def mayInitialize (memory : Memory lang profile)
     (state : MemoryRegisters language profile) {ty : language.operands.Ty}
     (place : MemoryPlace _ ty) (ceiling : Nat := profile.memoryTarget.addressCeiling) : Bool :=
@@ -1151,18 +1087,6 @@ def markWritten (state : MemoryRegisters language profile) {ty : language.operan
     initialized := if state.initialized.contains place.logical.root then state.initialized else place.logical.root :: state.initialized
     movedFields := state.movedFields.filter (fun (owner, moved) =>
       owner != place.logical.root || !place.logical.path.isPrefixOf moved)}
-
-/-- **A write to an unaddressed state keeps its owners**: the owner commit of `Memory.markWritten`
-looks the root up among the address ids, and there are none. -/
-theorem markWritten_ownership_of_unaddressed {state : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {owners : Own.State}
-    (h : state.addressIds = []) : (Memory.markWritten state place owners).ownership = state.ownership := by
-  obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := state
-  cases h
-  show (if place.logical.path.isEmpty then _ else _) = _
-  split
-  · exact rfl
-  · rfl
 
 def storeRuns (target : Target) (ceiling : Nat) (range : Hybrid.Range)
     (runs : List (Nat × List Mem.MByte)) (heap : Mem.Memory) : Option Mem.Memory :=
@@ -1642,9 +1566,6 @@ def prepareAddresses (state : MemoryRegisters language profile)
       addressIds := (root, ⟨state.nextAddressId⟩) :: state.addressIds
       nextAddressId := state.nextAddressId + 1}) state
 
-/-- Preparing no operand addresses is the identity. -/
-@[simp] theorem prepareAddresses_nil (s : MemoryRegisters language profile) : prepareAddresses s [] = s := rfl
-
 def resolveAddress (memory : Memory lang profile)
     (state : MemoryRegisters language profile) (logical : Bool)
     (operand : Sigma (MemoryPlace language.operands.Ty)) :
@@ -1700,67 +1621,6 @@ def applyOperation (state : MemoryRegisters language profile) (logical : Bool)
       {continuation with caller := updateAddressed logical store.addressedValues continuation.caller}
     bytes := store.bytes
     ownership := store.ownership}
-
-/-- Updating values through no address ids changes nothing: a lookup that never finds leaves every
-entry at its default. -/
-private theorem map_getD_none {V : Type} {f : PlaceId → Option V} (hf : ∀ r, f r = none)
-    (xs : AList PlaceId V) :
-    List.map (fun (e : PlaceId × V) => (e.1, (f e.1).getD e.2)) xs = xs := by
-  conv => rhs; rw [← List.map_id xs]
-  exact List.map_congr_left fun e _ => by rw [hf]; rfl
-
-/-- **An operation that addresses nothing leaves the state unchanged**: installing the state's own
-store (`operationStore`) with no addressed values gives back the state.
-
-The proof uses the frame update through definitional unfolding. -/
-theorem applyOperation_id {s : MemoryRegisters language profile} {logical : Bool}
-    (h : (operationStore s logical).addressedValues = []) :
-    applyOperation s logical (operationStore s logical) = s := by
-  have hstore : operationStore s logical = ⟨s.bytes, s.ownership, []⟩ := by
-    rw [← h]; rfl
-  rw [hstore]
-  have hbind : ∀ (ids : AList PlaceId Hybrid.Place) r,
-      (AList.lookup ids r).bind (AList.lookup ([] : AList Hybrid.Place language.operands.Val)) = none :=
-    fun ids r => by cases AList.lookup ids r <;> rfl
-  have hframe : ∀ f, (applyOperation (profile := profile) {s with toMemoryFrame := f} logical
-      ⟨s.bytes, s.ownership, []⟩).toMemoryFrame = f := fun f => by
-    cases logical
-    · exact congrArg (fun z => {f with zeroValues := z}) (map_getD_none (hbind f.addressIds) f.zeroValues)
-    · exact congrArg (fun z => {f with virtualValues := z}) (map_getD_none (hbind f.addressIds) f.virtualValues)
-  calc applyOperation s logical ⟨s.bytes, s.ownership, []⟩
-      = {s with
-          toMemoryFrame := (applyOperation (profile := profile) {s with toMemoryFrame := s.toMemoryFrame} logical
-            ⟨s.bytes, s.ownership, []⟩).toMemoryFrame
-          callers := s.callers.map fun c => {c with caller := (applyOperation (profile := profile) {s with toMemoryFrame := c.caller}
-            logical ⟨s.bytes, s.ownership, []⟩).toMemoryFrame}} := rfl
-    _ = s := by simp only [hframe, List.map_id']
-
-/-- A state whose frames hold no address ids addresses nothing. Each frame's addressed values are
-reached by unfolding the public `operationStore`; the private per-frame helper is matched by `show`. -/
-theorem operationStore_addressed_nil {s : MemoryRegisters language profile} {logical : Bool}
-    (hact : s.addressIds = []) (hcall : ∀ c ∈ s.callers, c.caller.addressIds = []) :
-    (operationStore s logical).addressedValues = [] := by
-  unfold operationStore
-  rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff]
-  refine ⟨?_, fun c hc => ?_⟩
-  · show List.filterMap _ s.addressIds = []
-    rw [hact]; rfl
-  · show List.filterMap _ c.caller.addressIds = []
-    rw [hcall c hc]; rfl
-
-/-- A state whose frames hold no values of the operation's kind addresses nothing (unfolded as in
-`operationStore_addressed_nil`). -/
-theorem operationStore_addressed_nil_of_values {s : MemoryRegisters language profile} {logical : Bool}
-    (hact : (if logical then s.virtualValues else s.zeroValues) = [])
-    (hcall : ∀ c ∈ s.callers, (if logical then c.caller.virtualValues else c.caller.zeroValues) = []) :
-    (operationStore s logical).addressedValues = [] := by
-  unfold operationStore
-  rw [List.append_eq_nil_iff, List.flatMap_eq_nil_iff]
-  refine ⟨?_, fun c hc => ?_⟩
-  · show List.filterMap _ s.addressIds = []
-    simp only [hact]; exact List.filterMap_eq_nil_iff.mpr fun _ _ => rfl
-  · show List.filterMap _ c.caller.addressIds = []
-    simp only [hcall c hc]; exact List.filterMap_eq_nil_iff.mpr fun _ _ => rfl
 
 /-- Two logical places are disjoint when they name distinct roots or non-overlapping field
 paths under the same root. For whole-root places (`path = []`), this reduces to `left.root ≠ right.root`. -/
@@ -2054,30 +1914,6 @@ def StepOutcome (memory : Memory lang profile)
     match block.body[state.instruction]? with
     | some op => memory.InstructionStepWith state next false startDefinitions op.instruction exhausting
     | none => state.instruction = block.body.length ∧ memory.ControlStep state next block.ending exhausting
-
-theorem StepOutcome.instructionAtWith {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {startDefinitions exhausting block op} (tick : memory.StepOutcome q next exhausting startDefinitions)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
-    memory.InstructionStepWith q next false startDefinitions op.instruction exhausting := by
-  obtain ⟨_, lookup, body⟩ := tick
-  cases Option.some.inj (lookup.symm.trans found)
-  rw [pc] at body
-  exact body
-
-theorem StepOutcome.instructionAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {exhausting block op} (tick : memory.StepOutcome q next exhausting)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
-    memory.InstructionStep q next false op.instruction exhausting :=
-  tick.instructionAtWith found pc
-
-theorem StepOutcome.terminatorAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {startDefinitions exhausting block} (tick : memory.StepOutcome q next exhausting startDefinitions)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = none) :
-    memory.ControlStep q next block.ending exhausting := by
-  obtain ⟨_, lookup, body⟩ := tick
-  cases Option.some.inj (lookup.symm.trans found)
-  rw [pc] at body
-  exact body.2
 
 /-- An instruction commits its ordinary successor or aborts at its original PC.
 A failed reservation inside a compound transfer commits no partial writes or effects. -/
@@ -3836,10 +3672,8 @@ private def MemoryGraph.bindingRequirements {Ty : Type} [DecidableEq Ty] {lang :
   starts.map BindingRequirement.forbid ++ graph.blocks.toList.flatMap fun b => MemoryBlock.requirements isCopy b root ty
 
 /-- A finite certificate gives each typed local the list of blocks in which it is already
-bound on arrival. Parameters are installed before the first instruction. The scan installs
-virtual parameters in reverse order, and `VirtualParamsWF` makes their destination roots
-distinct, so this order agrees with the writes in `WriteParams`. Each edge checks its own
-argument reads and supplies every assumption of its target. -/
+bound on arrival. Parameters are installed before the first instruction. Each edge checks
+its own argument reads and supplies every assumption of its target. -/
 def MemoryGraph.DefinitelyBound {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (graph : MemoryGraph lang) (isCopy : Ty → Bool) : Prop :=
   ∀ fact ∈ graph.readFacts isCopy, ∃ incoming : List BlockId,
@@ -4254,6 +4088,20 @@ theorem MemoryGraph.incomingBindings_source {Ty : Type} [DecidableEq Ty] {lang :
       rcases he with rfl | rfl
       · exact List.mem_flatMap.mpr ⟨p, List.mem_append_left _ hp, hm⟩
       · exact List.mem_flatMap.mpr ⟨p, List.mem_append_right _ hp, hm⟩
+
+theorem eraseDups_nodup {α : Type} [DecidableEq α] (roots : List α) : roots.eraseDups.Nodup := by
+  let rec unique (xs : List α) : xs.eraseDups.Nodup := by
+    cases xs with
+    | nil => simp
+    | cons f rest =>
+      rw [List.eraseDups_cons, List.nodup_cons]
+      refine ⟨?_, unique _⟩
+      intro h
+      have hm := (List.mem_filter.mp (List.mem_eraseDups.mp h)).2
+      simp at hm
+  termination_by xs.length
+  decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
+  exact unique roots
 
 theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (g : MemoryGraph lang) (isCopy : Ty → Bool) (id : BlockId) : (g.incomingBindings isCopy id).Nodup := by
@@ -5487,4 +5335,3 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Memory.classifyPlace.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.classifyTerm.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.storageClass.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.logicalInstruction.eq_1

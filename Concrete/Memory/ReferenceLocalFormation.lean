@@ -140,9 +140,9 @@ private theorem placeValid_of_lookup {language : CoreLanguage} {ls : LocalTypes 
 theorem functionFrame_place {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))
     {fn ls g} (hf : (fn,ls,g) ∈ m.functions) {b} (hb : b ∈ g.blocks.toList) {p} (hp : p ∈ MemoryBlock.promotionPlaces b) :
     (functionFrame m fn ls).place p.2 := by
-  obtain ⟨tag, valid⟩ := wf.promotion.2.2.2.2.2 _ hf _ hb _ hp
+  obtain ⟨tag,_,valid⟩ := wf.2.2.2.2 _ hf _ hb _ hp
   refine ⟨valid, fun physical => ?_⟩
-  have src := promotionPlace_valid wf.promotion.1 hf hb hp
+  have src := promotionPlace_valid wf.2.1 hf hb hp
   obtain ⟨t,lookup,resolved⟩ := placeValid_lookup (language := sliceLanguage slice) p.2.logical src
   have nd : (List.map Prod.fst (physicalLocals m.storage fn ls)).Nodup :=
     (wf.tablesWF.2.2.2.2.2.2 _ _ _ hf).1.sublist ((List.filter_sublist ..).map Prod.fst)

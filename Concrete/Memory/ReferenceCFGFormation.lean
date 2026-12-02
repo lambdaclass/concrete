@@ -193,7 +193,7 @@ theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : Ea
       obtain ⟨first,h⟩ := lookupPlan_buildBlockPlansAux (g := g) cfg.1 entryMem 0
       change lookupPlan (computeBlockPlans g).1 entry.id = _ at h
       cases Option.some.inj (hit.symm.trans h)
-      have slots := entrySlots (wf.promotion.2.2.1 _ hm) entryMem eid
+      have slots := entrySlots (wf.2.2.2.1 _ hm) entryMem eid
       have nd := incomingSlots_keys wf hm entryMem
       rw [slots] at nd
       have argsTy : (paramReads (slice := slice) x.params).map Sigma.fst = entry.params.map Sigma.fst := by

@@ -21,7 +21,7 @@ theorem incomingSlot_valid {m : EarlyMem slice profile} (wf : m.HandoffWF (langu
       exact ⟨b,hb,_, List.mem_append_left _ (List.mem_append_left _ hp),rfl,rfl⟩
     · exact MemoryGraph.incomingBindings_source (List.mem_filter.mp input).1
   obtain ⟨blk,hblk,p,hp,vir,rfl⟩ := source
-  obtain ⟨tag, valid⟩ := wf.promotion.2.2.2.2.2 _ hf _ hblk _ hp
+  obtain ⟨tag,_,valid⟩ := wf.2.2.2.2 _ hf _ hblk _ hp
   exact ⟨tag.trans (congrArg some vir), valid⟩
 
 theorem makePlan_stored {m : EarlyMem slice profile} (wf : m.HandoffWF (language := sliceLanguage slice))

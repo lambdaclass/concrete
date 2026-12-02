@@ -52,7 +52,6 @@ private def isAuditPropNamespace (env : Environment) (name : Name) : Bool :=
 private def isCombinatorOrigin (name : Name) : Bool :=
   [``Pipeline.Trusted, ``Pipeline.Validated, ``Pipeline.Ready, ``Pipeline.Corresponds,
     ``Pipeline.Sound, ``RoutePipeline.Trusted, ``RoutePipeline.Validated, ``RoutePipeline.Ready,
-    ``Stage.Accepts, ``Pipeline.Certified, ``RoutePipeline.Certified,
     ``RoutePipeline.Corresponds, ``RoutePipeline.Sound, ``Stage.Trusted, ``Stage.Validated,
     ``Stage.Checks, ``Stage.Compatible, ``Stage.trust, ``Stage.success, ``Stage.refusal,
     ``Stage.inputInvariant, ``Stage.outputInvariant].contains name
@@ -325,7 +324,7 @@ private def isFixedSliceLanguageEq (eqTy lhs rhs : Expr) : MetaM Bool := do
 /-- Recognize `Except (Σ R : Type, R) β`, the exact heterogeneous refusal result type of
 `Pipeline.run` / `RoutePipeline.run`, when one side of an equality is `Except.ok _`. -/
 private def isPipelineRunOkEq (origin : Name) (eqTy lhs rhs : Expr) : MetaM (Option Expr) := do
-  unless origin == ``Pipeline.endToEnd || origin == ``Pipeline.endToEnd_certified || origin == ``registeredLCBEndToEnd do
+  unless origin == ``Pipeline.endToEnd || origin == ``registeredLCBEndToEnd do
     return none
   let lhsW ← whnfCore lhs
   let rhsW ← whnfCore rhs
@@ -1813,7 +1812,7 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
           if let some hit ← auditTopLevel origin (body.instantiate1 (mkConcretePasses domW basePasses emptyFn))
               pos allowTopPasses (fuel - 1) then
             return some hit
-          if origin == ``Pipeline.endToEnd || origin == ``Pipeline.endToEnd_certified || origin == ``registeredLCBEndToEnd then
+          if origin == ``Pipeline.endToEnd || origin == ``registeredLCBEndToEnd then
             let mirTy ← mkIRPassType lang profile (mkConst ``IRPoint.mir)
             let memTy ← mkIRPassType lang profile (mkConst ``IRPoint.memory)
             let ssaTy ← mkIRPassType lang profile (mkConst ``IRPoint.ssa)
@@ -2515,7 +2514,7 @@ run_cmd liftTermElabM do
   let (_, _) ← (do
     if let some (field, reason) ← badRegisteredPasses then
       throwError "The registered pass field {field} contains an open semantic model: {reason}"
-    for name in [``Pipeline.endToEnd, ``Pipeline.endToEnd_certified, ``registeredLCBEndToEnd] do
+    for name in [``Pipeline.endToEnd, ``registeredLCBEndToEnd] do
       if let some (origin, binder) ← checkDecl name then
         throwError "End-to-end statement has an open semantic binder {binder} in {origin}"
     if let some (origin, binder) ← checkDecl ``Stage.Sound then

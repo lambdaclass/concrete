@@ -2,7 +2,7 @@ import Concrete.Memory.RunLemmas
 import Concrete.Interfaces.Carriers
 import Concrete.Memory
 import Concrete.Memory.Lowering
-import Concrete.Interfaces.Contracts
+import Concrete.Memory.StepOutcome
 
 /-! # Rollback of a failed parameter transfer, as a mutation control
 
@@ -36,13 +36,6 @@ abbrev backingTy : (sliceLanguage slice0).operands.Ty := .nominal backingId
 abbrev suffixTyVal : (sliceLanguage slice0).operands.Ty := .nominal aggregateId
 def suffixRuns : List (Nat × List Mem.MByte) := [(0, [.init 42 none]), (4, [])]
 abbrev Language : CoreLanguage := {sliceLanguage slice0 with
-  operands := {(sliceLanguage slice0).operands with
-    isCopy := fun (ty : EarlyTy) => ty == suffixTyVal || (sliceLanguage slice0).operands.isCopy ty}
-  safety := fun op => match op with
-    | .expression expr => (sliceLanguage slice0).safety (.expression expr)
-    | .primitive prim args => (sliceLanguage slice0).safety (.primitive prim args)
-    | .call callee args => (sliceLanguage slice0).safety (.call callee args)
-    | .abort => (sliceLanguage slice0).safety .abort
   layout := fun env target (ty : EarlyTy) =>
     if ty == backingTy then some ⟨backingSize, 1, .nil⟩
     else if ty == suffixTyVal then some ⟨4, 1, .nil⟩
@@ -50,13 +43,6 @@ abbrev Language : CoreLanguage := {sliceLanguage slice0 with
   literal := fun (ty : EarlyTy) bytes =>
     if ty == suffixTyVal then if bytes == [42] then some (.other aggregateId) else none
     else (sliceLanguage slice0).literal ty bytes
-  literalCopy := fun (ty : EarlyTy) bytes value h => by
-    change (if ty == suffixTyVal then _ else _) = some value at h
-    change (ty == suffixTyVal || (sliceLanguage slice0).operands.isCopy ty) = true
-    by_cases eq : ty == suffixTyVal
-    · simp [eq]
-    · rw [ite_eq_right eq] at h
-      simp [eq, (sliceLanguage slice0).literalCopy _ _ _ h]
   encodeOther := fun _ (ty : EarlyTy) (v : DeclId) =>
     if ty == suffixTyVal then if v == aggregateId then some suffixRuns else none
     else none

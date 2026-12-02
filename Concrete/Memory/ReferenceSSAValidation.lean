@@ -50,22 +50,4 @@ theorem buildSSA_structurallySatisfiable {slice : Slice} {profile : Profile}
   obtain ⟨s, _, formed, structureOK, mutableOK⟩ := buildSSA_structural m wf
   exact ⟨s, formed, structureOK, mutableOK⟩
 
-/-- The reference builder reaches its success branch on the registered domain. -/
-theorem registered_buildSSA_reachable {slice : Slice} {profile : Profile}
-    (p : Passes slice profile) (reference : p.buildSSA = ReferenceSSA.buildSSA)
-    (m : Interfaces.Memory (sliceLoweringLanguage slice) profile)
-    (wf : m.HandoffWF (language := sliceLanguage slice)) :
-    ∃ s, (registry p).buildSSA.run m = .ok s := by
-  obtain ⟨s, ran, _⟩ := buildSSA_structural m wf
-  exact ⟨s, show p.buildSSA m = .ok s from reference ▸ ran⟩
-
-theorem buildSSA_refusal_of_handoffWF {slice : Slice} {profile : Profile}
-    (p : Passes slice profile) (reference : p.buildSSA = ReferenceSSA.buildSSA)
-    {m : Interfaces.Memory (sliceLoweringLanguage slice) profile}
-    (wf : m.HandoffWF (language := sliceLanguage slice))
-    {r : StageFailure} (failed : (registry p).buildSSA.run m = .error r) :
-    (registry p).buildSSA.refusal m r := by
-  obtain ⟨_, ran⟩ := registered_buildSSA_reachable p reference m wf
-  cases ran.symm.trans failed
-
 end Concrete.Memory.ReferenceSSA

@@ -140,8 +140,6 @@ ConcreteSpec.Admission.Controls.return256_refused	propext
 ConcreteSpec.Admission.Controls.return42_admitted	propext
 ConcreteSpec.Admission.Controls.return_live_linear	propext
 ConcreteSpec.Admission.Controls.return_unused_copy	propext
-ConcreteSpec.Admission.Controls.scalar_literal_is_copy	Quot.sound propext
-ConcreteSpec.Admission.Controls.scalar_operation_preserves_issued_ids	Quot.sound propext
 ConcreteSpec.Admission.Controls.slice1_destructure_unknown_struct_located	Quot.sound propext
 ConcreteSpec.Admission.Controls.sliceLanguage_layout_wf_examples	Quot.sound propext
 ConcreteSpec.Admission.Controls.wrong_context_refused	propext
@@ -2646,7 +2644,6 @@ ConcreteSpec.Core.Own.LoanAction.reborrow.sizeOf_spec
 ConcreteSpec.Core.Own.Mode.mutable.sizeOf_spec	
 ConcreteSpec.Core.Own.Mode.ofNat_ctorIdx	
 ConcreteSpec.Core.Own.Mode.shared.sizeOf_spec	
-ConcreteSpec.Core.Own.OwnIdsBounded.empty	
 ConcreteSpec.Core.Own.ParentValid.eq_1	
 ConcreteSpec.Core.Own.Projection.field.inj	
 ConcreteSpec.Core.Own.Projection.field.injEq	propext
@@ -2676,7 +2673,6 @@ ConcreteSpec.Core.Own.WellFormed.framesNodup
 ConcreteSpec.Core.Own.WellFormed.loansCompatible	
 ConcreteSpec.Core.Own.WellFormed.loansNodup	
 ConcreteSpec.Core.Own.WellFormed.loansValid	
-ConcreteSpec.Core.Own.WellFormed.ownIdsBounded	
 ConcreteSpec.Core.Own.WellFormed.slotIdsIssued	
 ConcreteSpec.Core.Own.WellFormed.slotsHaveFrame	
 ConcreteSpec.Core.Own.WellFormed.slotsNodup	
@@ -5817,11 +5813,9 @@ ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_1	propext
 ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_2	propext
 ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_3	propext
 ConcreteSpec.StageInterface.CoreLanguage.hybridStore	propext
-ConcreteSpec.StageInterface.CoreLanguage.literalCopy	propext
 ConcreteSpec.StageInterface.CoreLanguage.mk.inj	propext
 ConcreteSpec.StageInterface.CoreLanguage.mk.injEq	propext
 ConcreteSpec.StageInterface.CoreLanguage.mk.sizeOf_spec	propext
-ConcreteSpec.StageInterface.CoreLanguage.preservesOwnIdsBounded	propext
 ConcreteSpec.StageInterface.CoreLanguage.preservesResidentHandles	propext
 ConcreteSpec.StageInterface.CoreLanguage.valueShape	propext
 ConcreteSpec.StageInterface.CoreOperation.abort.sizeOf_spec	
@@ -6677,8 +6671,6 @@ ConcreteSpec.StageInterface.sliceLanguage._proof_1	propext
 ConcreteSpec.StageInterface.sliceLanguage._proof_2	Quot.sound propext
 ConcreteSpec.StageInterface.sliceLanguage._proof_3	propext
 ConcreteSpec.StageInterface.sliceLanguage._proof_4	propext
-ConcreteSpec.StageInterface.sliceLanguage._proof_5	propext
-ConcreteSpec.StageInterface.sliceLanguage._proof_6	propext
 ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_16.else_eq	propext
 ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_17.else_eq	propext
 ConcreteSpec.StageInterface.sliceLanguage.eq_1	Quot.sound propext
@@ -9070,6 +9062,350 @@ _private.ConcreteSpec.Proofs.TableVerifierBounds.0.ConcreteSpec.GrammarVerificat
 _private.ConcreteSpec.Proofs.TableVerifierBounds.0.ConcreteSpec.GrammarVerification.symbolFits.match_1.eq_2	
 _private.ConcreteSpec.Proofs.TableVerifierBounds.0.ConcreteSpec.GrammarVerification.symbolRules_fit	Quot.sound propext	+5 simp auxiliaries
 _private.ConcreteSpec.Proofs.TableVerifierBounds.0.ConcreteSpec.GrammarVerification.symbolRules_fit._proof_1_1	Quot.sound propext
+_private.ConcreteSpec.SealedEquations.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.fill.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.fill.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.lookup.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.lookup.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.instReprSparseTree.repr.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.instReprSparseTree.repr.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_7	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_8	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_10	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_11	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_12	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_13	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_14	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_15	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_16	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_17	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_18	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_19	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_20	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_21	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_22	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_23	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_24	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_25	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_26	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_27	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_28	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_29	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_30	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_31	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_32	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_33	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_34	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_35	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_36	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_37	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_38	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_39	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_40	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_41	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_42	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_43	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_44	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_45	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_46	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_47	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_48	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_49	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_50	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_51	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_52	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_53	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_54	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_55	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_56	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_57	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_58	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_59	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_60	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_61	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_62	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_63	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_64	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_65	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_66	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_67	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_68	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_69	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_7	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_70	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_71	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_72	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_73	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_74	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_75	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_76	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_77	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_78	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_8	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_9	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_10	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_11	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_12	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_13	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_14	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_15	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_16	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_17	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_18	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_19	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_20	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_21	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_22	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_23	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_24	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_25	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_26	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_27	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_28	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_29	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_30	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_31	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_32	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_33	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_34	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_35	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_36	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_37	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_38	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_39	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_40	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_41	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_42	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_43	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_44	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_45	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_46	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_47	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_48	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_49	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_50	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_51	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_52	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_53	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_54	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_55	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_56	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_57	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_58	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_59	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_60	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_61	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_62	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_63	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_64	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_65	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_66	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_67	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_68	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_69	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_7	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_70	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_71	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_72	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_73	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_74	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_75	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_76	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_77	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_78	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_79	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_8	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_80	
+_private.ConcreteSpec.SealedEquations.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_9	
+_private.ConcreteSpec.SealedEquations.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_4	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_4	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_5	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_6	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_4.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_4.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_4.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody1.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody1.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_3.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_3.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_3.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeExpr0.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeExpr0.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeProduct0.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeProduct0.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement0.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement0.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement0.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_4	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_5	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_6	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_3.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_3.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_3.eq_3	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail1.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail1.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface0.match_3.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface0.match_3.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface1.match_3.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface1.match_3.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.earlyProductionFirstSlice.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.earlyProductionFirstSlice.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.RawGrammar.valid.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.RawGrammar.valid.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.all.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.all.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.indexRows.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.indexRows.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_7	
+_private.ConcreteSpec.SealedEquations.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_8	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_4	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_5	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_6	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_7	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_8	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_9	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_3.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_3.eq_2	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_3.eq_3	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_5.eq_1	
+_private.ConcreteSpec.SealedEquations.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_5.eq_2	
+_private.ConcreteSpec.SealedEquations.StageGrammarCore.0.ConcreteSpec.StageGrammar.zeroTokenStepBound.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageGrammarCore.0.ConcreteSpec.StageGrammar.zeroTokenStepBound.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.program.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.program.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_3	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_4	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.slice.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.slice.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.CoreLanguage.hostedResult.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.CoreLanguage.hostedResult.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.CoreLanguage.hostedResult.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.ParseRefusal.registeredRule.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.ParseRefusal.registeredRule.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.ParseRefusal.registeredRule.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Payload.execution.match_1.eq_1	Quot.sound propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Payload.execution.match_1.eq_2	Quot.sound propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.destination.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.destination.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.destination.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.expression.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.expression.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.toCore.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.toCore.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.toCore.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightExpr.toCore.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightExpr.toCore.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightExpr.toCore.match_1.eq_3	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.owners.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.owners.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightType.toCore.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.StraightType.toCore.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_4	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_5	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_6	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_3.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_3.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_5.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_5.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_5.eq_3	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_3	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_4	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyOperand.match_1.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyOperand.match_1.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyRead.match_3.eq_1	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyRead.match_3.eq_2	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.earlyRead.match_3.eq_3	
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_4	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_5	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_6	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_1	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_10	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_11	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_12	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_2	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_3	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_4	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_5	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_6	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_7	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_8	propext
+_private.ConcreteSpec.SealedEquations.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_9	propext
 _private.ConcreteSpec.Spec.Accounting.0.ConcreteSpec.Core.Leak.ReportSound.match_1.eq_1	
 _private.ConcreteSpec.Spec.Accounting.0.ConcreteSpec.Core.Leak.allocated.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Accounting.0.ConcreteSpec.Core.Leak.allocated.match_1.eq_2	propext
@@ -9297,12 +9633,6 @@ _private.ConcreteSpec.Spec.Const.0.ConcreteSpec.Core.typeConsts.match_1.eq_1
 _private.ConcreteSpec.Spec.Const.0.ConcreteSpec.Core.typeConsts.match_1.eq_2	
 _private.ConcreteSpec.Spec.Const.0.ConcreteSpec.Core.typeConsts.match_3.eq_1	
 _private.ConcreteSpec.Spec.Const.0.ConcreteSpec.Core.typeConsts.match_3.eq_2	
-_private.ConcreteSpec.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.fill.match_1.eq_1	
-_private.ConcreteSpec.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.fill.match_1.eq_2	
-_private.ConcreteSpec.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.lookup.match_1.eq_1	
-_private.ConcreteSpec.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.SparseTree.lookup.match_1.eq_2	
-_private.ConcreteSpec.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.instReprSparseTree.repr.match_1.eq_1	
-_private.ConcreteSpec.Spec.EarlyProposal.0.ConcreteSpec.GrammarVerification.instReprSparseTree.repr.match_1.eq_2	
 _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.Config.final?.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.Config.final?.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.Config.final?.match_1.eq_3	propext
@@ -9360,176 +9690,6 @@ _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.unwindLocals.match_1.eq
 _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.unwindLocals.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.unwindLocals.match_1.eq_3	propext
 _private.ConcreteSpec.Spec.Exec.0.ConcreteSpec.Core.Exec.unwindLocals.match_1.eq_4	propext
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_1	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_2	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_3	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_4	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_5	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_6	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_7	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprAuthority.repr.match_1.eq_8	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_1	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_10	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_11	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_12	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_13	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_14	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_15	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_16	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_17	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_18	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_19	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_2	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_20	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_21	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_22	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_23	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_24	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_25	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_26	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_27	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_28	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_29	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_3	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_30	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_31	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_32	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_33	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_34	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_35	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_36	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_37	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_38	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_39	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_4	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_40	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_41	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_42	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_43	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_44	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_45	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_46	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_47	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_48	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_49	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_5	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_50	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_51	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_52	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_53	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_54	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_55	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_56	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_57	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_58	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_59	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_6	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_60	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_61	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_62	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_63	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_64	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_65	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_66	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_67	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_68	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_69	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_7	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_70	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_71	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_72	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_73	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_74	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_75	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_76	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_77	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_78	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_8	
-_private.ConcreteSpec.Spec.GrammarData.0.ConcreteSpec.GrammarData.instReprProductionId.repr.match_1.eq_9	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_1	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_2	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_3	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.instReprRadix.repr.match_1.eq_4	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_1	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_10	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_11	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_12	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_13	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_14	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_15	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_16	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_17	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_18	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_19	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_2	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_20	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_21	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_22	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_23	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_24	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_25	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_26	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_27	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_28	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_29	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_3	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_30	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_31	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_32	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_33	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_34	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_35	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_36	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_37	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_38	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_39	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_4	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_40	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_41	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_42	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_43	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_44	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_45	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_46	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_47	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_48	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_49	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_5	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_50	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_51	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_52	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_53	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_54	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_55	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_56	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_57	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_58	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_59	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_6	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_60	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_61	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_62	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_63	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_64	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_65	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_66	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_67	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_68	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_69	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_7	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_70	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_71	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_72	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_73	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_74	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_75	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_76	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_77	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_78	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_79	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_8	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_80	
-_private.ConcreteSpec.Spec.GrammarVocab.0.ConcreteSpec.Surface0.terminalFirstSlice.match_1.eq_9	
 _private.ConcreteSpec.Spec.Hybrid.0.ConcreteSpec.Core.Hybrid.decode.match_1.eq_1	
 _private.ConcreteSpec.Spec.Hybrid.0.ConcreteSpec.Core.Hybrid.decode.match_1.eq_2	
 _private.ConcreteSpec.Spec.Hybrid.0.ConcreteSpec.Core.Hybrid.decode.match_1.eq_3	
@@ -10009,10 +10169,6 @@ _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.Layout.
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.Layout.byteSize.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.query.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.query.match_1.eq_2	
-_private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_1	
-_private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_2	
-_private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_1	
-_private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.ArithmeticPolicy.discharge.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.ArithmeticPolicy.discharge.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkCoreBodyWith.match_1.eq_1	
@@ -10117,54 +10273,6 @@ _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.GrammarData.numberedGramm
 _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.GrammarData.numberedGrammar.match_1.eq_2	
 _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.SharedGrammar.rawGrammar.match_1.eq_1	
 _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.SharedGrammar.rawGrammar.match_1.eq_2	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom0.match_1.eq_4	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_4	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_5	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeAtom1.match_1.eq_6	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_4.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_4.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody0.match_4.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody1.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeBody1.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_1.eq_1	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_1.eq_2	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_3.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_3.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeDecls1.match_3.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeExpr0.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeExpr0.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeProduct0.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeProduct0.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement0.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement0.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement0.match_1.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_4	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_5	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeStatement1.match_5.eq_6	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_1.eq_1	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_1.eq_2	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_3.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_3.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail0.match_3.eq_3	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail1.match_1.eq_1	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSumTail1.match_1.eq_2	
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface0.match_3.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface0.match_3.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface1.match_3.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.decodeSurface1.match_3.eq_2	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.earlyProductionFirstSlice.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.earlyProductionFirstSlice.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.earlyRhs.match_1.eq_1	
 _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.earlyRhs.match_1.eq_2	
 _private.ConcreteSpec.Spec.SliceGrammar.0.ConcreteSpec.StageGrammar.productionFirstSlice_lt_22	
@@ -10195,47 +10303,6 @@ _private.ConcreteSpec.Spec.Surface0.0.ConcreteSpec.Surface0.intTySpelling.match_
 _private.ConcreteSpec.Spec.Surface0.0.ConcreteSpec.Surface0.intTySpelling.match_1.eq_6	
 _private.ConcreteSpec.Spec.Surface0.0.ConcreteSpec.Surface0.intTySpelling.match_1.eq_7	
 _private.ConcreteSpec.Spec.Surface0.0.ConcreteSpec.Surface0.intTySpelling.match_1.eq_8	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.RawGrammar.valid.match_1.eq_1	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.RawGrammar.valid.match_1.eq_2	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.all.match_1.eq_1	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.all.match_1.eq_2	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_1	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_2	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_3	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_4	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_5	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.eval.match_1.eq_6	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_1	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_2	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_3	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_4	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_5	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.Test.width.match_1.eq_6	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.indexRows.match_1.eq_1	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.indexRows.match_1.eq_2	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_1	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_2	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_3	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_4	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_5	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_6	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_7	
-_private.ConcreteSpec.Spec.TableVerifier.0.ConcreteSpec.GrammarVerification.instReprFact.repr.match_1.eq_8	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_1	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_2	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_3	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_4	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_5	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_6	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_7	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_8	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.VerifyState.step.match_1.eq_9	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_1.eq_1	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_3.eq_1	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_3.eq_2	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_3.eq_3	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_5.eq_1	
-_private.ConcreteSpec.Spec.VerifyMachine.0.ConcreteSpec.StageGrammar.verifyRun.match_5.eq_2	
 _private.ConcreteSpec.StageGrammar.0.ConcreteSpec.StageGrammar.earlyVerification._proof_1	Quot.sound propext
 _private.ConcreteSpec.StageGrammar.0.ConcreteSpec.StageGrammar.earlyVerification._proof_2	Quot.sound propext
 _private.ConcreteSpec.StageGrammarCore.0.ConcreteSpec.StageGrammar.Action.cost.match_1.eq_1	propext
@@ -10297,18 +10364,14 @@ _private.ConcreteSpec.StageGrammarCore.0.ConcreteSpec.StageGrammar.zeroTokenStep
 _private.ConcreteSpec.StageGrammarCore.0.ConcreteSpec.StageGrammar.zeroTokenStepBound.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_2	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_1	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionInput.prepare.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionInput.prepare.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.context.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.context.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.located.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.located.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.program.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.program.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_3	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_12.eq_4	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_3.eq_1	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_3.eq_2	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.AdmissionView.render.match_6.eq_1	propext
@@ -10331,9 +10394,6 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreContext.r
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreContext.rule._proof_9	Quot.sound propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreContext.rule._sparseCasesOn_4.else_eq	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreContext.rule._sparseCasesOn_5.else_eq	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreLanguage.hostedResult.match_1.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreLanguage.hostedResult.match_1.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.CoreLanguage.hostedResult.match_1.eq_3	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.EarlyProgram.readsAt.eq_1	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Layout.project.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Layout.project.match_3.eq_1	
@@ -10341,17 +10401,10 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Layout.projec
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LayoutFields.disjointFrom_lookup	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LayoutFields.lookup_disjoint	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LayoutFields.lookup_geometry	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.readSpans.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.readSpans.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.readSpans.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.LocatedBinding.readSpans.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.ParseRefusal.registeredRule.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.ParseRefusal.registeredRule.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.ParseRefusal.registeredRule.match_1.eq_3	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Payload.execution.match_1.eq_1	Quot.sound propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Payload.execution.match_1.eq_2	Quot.sound propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.citation.match_1.eq_1	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.citation.match_1.eq_2	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.citation.match_1.eq_3	propext
@@ -10360,21 +10413,6 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.citation.match_1.eq_6	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.citation.match_1.eq_7	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.RefusalCause.citation.match_1.eq_8	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.destination.match_1.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.destination.match_1.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.destination.match_1.eq_3	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.expression.match_1.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.expression.match_1.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.toCore.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.toCore.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightBinding.toCore.match_1.eq_3	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightExpr.toCore.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightExpr.toCore.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightExpr.toCore.match_1.eq_3	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.owners.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.owners.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightType.toCore.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightType.toCore.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Surface0Issue.location._proof_1	Quot.sound propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Surface0Issue.location._proof_2	Quot.sound propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Surface0Issue.location._proof_3	Quot.sound propext
@@ -10440,38 +10478,10 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePrepar
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.lookup_of_mem_keys	propext	+1 simp auxiliaries
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.slice0Ctx_ctxMark	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.useAtom_slice0	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_3	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_4	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_5	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Terminal.HasPayload.match_1.eq_6	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_1.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_3.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_3.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_5.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_5.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_5.eq_3	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_3	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_9.eq_4	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyOperand.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyOperand.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_3.else_eq	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_4.else_eq	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyRead.match_3.eq_1	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyRead.match_3.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyRead.match_3.eq_3	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprLayout.repr_2.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprLayout.repr_2.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_3	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_4	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_5	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.instReprTokenValue.repr.match_1.eq_6	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.mapSiblingKeys_length	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.rejectedLiteral._sparseCasesOn_1.else_eq	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.rejectedLiteral.eq_1	propext
@@ -10482,18 +10492,6 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.rejectedLiter
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.rejectedLiteral.match_1.eq_3	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.sliceLanguage.match_26.eq_1	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.sliceLanguage.match_26.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_1	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_10	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_11	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_12	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_2	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_3	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_4	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_5	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_6	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_7	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_8	propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.stmtOperations.match_1.eq_9	propext
 _private.ConcreteSpec.StageInterface.0.Except.map.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.Except.map.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.List.filter.match_1.eq_1	

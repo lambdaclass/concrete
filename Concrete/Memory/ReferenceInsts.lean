@@ -92,15 +92,14 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
     obtain ⟨readPair,_⟩ := (BindingEvent.ready_append ..).mp ready'
     obtain ⟨readyL,readyR⟩ := (BindingEvent.ready_append ..).mp readPair
     have operandPlaces : Classified cs (l.promotionPlaces ++ r.promotionPlaces) := by
-      apply places.mono
-      intro p h; apply List.mem_cons_of_mem
+      intro p h; apply places p; apply List.mem_cons_of_mem
       apply List.mem_append_left; simpa [Args.promotionPlaces] using h
     obtain ⟨lops,x,n1,lok⟩ := lowerRead_total env facts origin l nr av.covers readyL
       (fun p h => operandPlaces.whole p (List.mem_append_left _ h))
     obtain ⟨rops,y,n2,rok⟩ := lowerRead_total env _ origin r n1 (av.after_read l).covers readyR
       (fun p h => operandPlaces.whole p (List.mem_append_right _ h))
     let c := continuationPlan cs env d ⟨n2⟩ (n2+2)
-    have ok := places.place _ (.head _)
+    have ok := places _ (.head _)
     have avail := ((av.after_read l).after_read r).continuation nd d ⟨n2⟩ (n2+2) ok.1
     have plL (p) (h : p ∈ l.promotionPlaces) := place p (.tail _ (List.mem_append_left _ (List.mem_append_left _ h)))
     have plR (p) (h : p ∈ r.promotionPlaces) := place p (.tail _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_append_left _ h))))
@@ -130,7 +129,7 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
         (fun p h => places.whole p (.tail _ h))
       have src := f.lowerRead read fe.1 (List.all_eq_true.mp (Bool.and_eq_true_iff.mp formed).1 _ (.head _)) (fun p h => place p (.tail _ h))
       have valid := src.2
-      obtain ⟨stores,mid,write,available⟩ := lowerWrite_total (av.after_read r) origin d v (places.place _ (.head _)) valid
+      obtain ⟨stores,mid,write,available⟩ := lowerWrite_total (av.after_read r) origin d v (places _ (.head _)) valid
       have written := f.write (lowerWrite_sound write).1 fe (place _ (.head _)) valid
       obtain ⟨seg,tail,tailOk⟩ := ih mid n1 nb (by simpa only [MemoryInst.bindingEvents,BindingEvent.after_append] using available) written.2
       simp only [read,write,tail,bind,Except.bind,pure,Except.pure,Except.ok.injEq,exists_eq_left']
@@ -141,7 +140,7 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
       obtain ⟨ops,vs,n1,read⟩ := lowerArgs_total env origin args nr facts av.covers r
         (fun p h => places.whole p (.tail _ (List.mem_append_left _ h)))
       obtain ⟨stores,mid,write,available⟩ := lowerWrite_total (av.after_reads args.memoryReads) origin d (.value ⟨n1⟩)
-        (places.place _ (.head _)) rfl
+        (places _ (.head _)) rfl
       have rf : ∀ a ∈ args.memoryReads, a.2.formationOperand.check (sliceLanguage slice) f.source = true := by
         intro a ha
         apply List.all_eq_true.mp (Bool.and_eq_true_iff.mp formed).1
@@ -167,8 +166,8 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
       obtain ⟨rops,y,n2,rok⟩ := lowerRead_total env _ origin r n1 (av.after_read l).covers rr
         (fun p h => places.whole p (.tail _ (.tail _ (List.mem_append_right _ h))))
       obtain ⟨dops,mid,dok,avail⟩ := lowerWrite_total ((av.after_read l).after_read r) origin d (.value ⟨n2⟩)
-        (places.place _ (.head _)) rfl
-      obtain ⟨fops,last,fok,available⟩ := lowerWrite_total avail origin flag (.value ⟨n2+1⟩) (places.place _ (.tail _ (.head _))) rfl
+        (places _ (.head _)) rfl
+      obtain ⟨fops,last,fok,available⟩ := lowerWrite_total avail origin flag (.value ⟨n2+1⟩) (places _ (.tail _ (.head _))) rfl
       have lhsGood := f.lowerRead lok fe.1 (List.all_eq_true.mp (Bool.and_eq_true_iff.mp formed).1 _ (.head _))
         (fun p hp => place p (.tail _ (.tail _ (List.mem_append_left _ hp))))
       have rhsGood := f.lowerRead rok fe.1 (List.all_eq_true.mp (Bool.and_eq_true_iff.mp formed).1 _ (.tail _ (.head _)))
@@ -224,7 +223,7 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
       | some dst =>
         obtain ⟨ty,d⟩ := dst
         obtain ⟨stores,mid,write,available⟩ := lowerWrite_total (av.after_reads args) origin d (.value ⟨n1⟩)
-          (places.place ⟨ty,d⟩ (.head _)) rfl
+          (places ⟨ty,d⟩ (.head _)) rfl
         have pd := place ⟨ty,d⟩ (.head _)
         have wr := f.write (lowerWrite_sound write).1 fe pd rfl
         obtain ⟨seg,tail,tailOk⟩ := ih mid (n1+1) nb (by simpa [MemoryInst.bindingEvents,BindingEvent.after_append] using available) wr.2
@@ -236,7 +235,7 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
         if (sliceLanguage slice).operands.isCopy ty then .copy src else .move src
       have rr : BindingEvent.Ready facts read.bindingEvents := ((BindingEvent.ready_append ..).mp ready).1
       obtain ⟨bs,stores,mid,n1,write,available⟩ := lowerDestructureBindings_total (av.after_read read) origin ds nr
-        (places.mono fun _ h => .tail _ h)
+        (fun p h => places p (.tail _ h))
       obtain ⟨storesOk,envOk,fields,vs⟩ := f.writeBindings (lowerDestructureBindings_sound write).1 fe (fun b h => place b.2 (.tail _ (List.mem_map_of_mem h)))
       obtain ⟨seg,tail,tailOk⟩ := ih mid n1 nb (by simpa only [MemoryInst.bindingEvents,BindingEvent.after_append,read] using available) envOk
       obtain ⟨pl,cls⟩ := src
@@ -250,7 +249,7 @@ private theorem step_total {slice : Slice} {cs : AList PlaceId StorageClass} {g 
         have need : facts pl.root ty := by
           unfold read at rr; split at rr <;> exact (rr pl.root _).1 ⟨rfl,rfl⟩
         obtain ⟨reg,found⟩ := available_aggregate av pl need agg
-        have path : pl.path = [] := (places.place _ (.head _)).2 rfl
+        have path : pl.path = [] := (places _ (.head _)).2 rfl
         have op := f.destructure origin _ (.register reg) formed trivial fields vs
         simp only [path,List.isEmpty_nil,Bool.not_true,Bool.false_eq_true,↓reduceIte,found,write,tail,bind,Except.bind,pure,Except.pure,Except.ok.injEq,exists_eq_left']
         exact f.prependOps (f.prependOps tailOk storesOk seg.boundaryOrigins) op _
@@ -290,7 +289,7 @@ theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem
       obtain ⟨seg,done⟩ := lowerTerm_total wf hf hb origin env av term next block
       have h := f.lowerTerm done he
         (fun b hb p hp => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_left _ hp)))
-        ((wf.promotion.1 _ hf _ hb).2.2)
+        ((wf.2.1 _ hf _ hb).2.2)
         (fun p hp => functionFrame_place wf hf hb (List.mem_append_right _ hp))
       exact ⟨seg,done,h⟩
     | cons op post ih =>
@@ -299,15 +298,16 @@ theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem
       obtain ⟨one,more⟩ := (BindingEvent.ready_append ..).mp read
       change TermReady g (BindingEvent.after facts ((inst.bindingEvents (sliceLanguage slice).operands.isCopy : List (BindingEvent EarlyTy)) ++ events post)) b.ending at term
       rw [BindingEvent.after_append] at term
-      have member {p} (h : p ∈ inst.promotionPlaces) : p ∈ MemoryBlock.promotionPlaces b :=
-        List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, here, h⟩))
-      have places : Classified cs inst.promotionPlaces :=
-        ⟨fun p h => (wf.promotion.2.2.2.2.2 _ hf b hb p (member h)).1,
-         fun p h => wf.promotion.2.2.2.1 _ hf b hb p (member h)⟩
-      exact step_total av nd f he declared physical inOrigin inst ((wf.promotion.1 _ hf b hb).2.1 _ here)
+      have places : Classified cs inst.promotionPlaces := by
+        intro p h
+        have pIn : p ∈ MemoryBlock.promotionPlaces b :=
+          List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨_,here,h⟩))
+        have flags := wf.2.2.2.2 _ hf b hb p pIn
+        exact ⟨flags.1,flags.2.1⟩
+      exact step_total av nd f he declared physical inOrigin inst ((wf.2.1 _ hf b hb).2.1 _ here)
         places (fun p h => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨_,here,h⟩))))
         one post b.ending (fun e n k a formed => ih (fun op h => inBody op (.tail _ h)) e _ a formed more term n k) next block
-  obtain ⟨ready,term⟩ := block_binding_ready (wf.promotion.2.2.1 _ hf) hb
+  obtain ⟨ready,term⟩ := block_binding_ready (wf.2.2.2.1 _ hf) hb
   exact total b.body (fun _ => id) _ _
     ⟨makePlan_available wf hf hb first, makePlan_stored wf hf hb, makePlan_literalsFormed g b first⟩ (makePlan_envFormed wf hf hb first) ready term nr nb
 

@@ -159,42 +159,6 @@ private theorem classified_block_places {c : PlaceId → StorageClass} (b : Memo
       ending := classifyTerm c b.ending} = (MemoryBlock.promotionPlaces b).map (classifyParam c) := by
   simp only [MemoryBlock.promotionPlaces, List.flatMap_map, classified_inst_places, classified_term_places,
     List.map_flatMap, List.map_append]
-
-private theorem classifyLocals_escaping (mir : MIR lang profile) (fn : FnId)
-    (ls : LocalTypes language.operands.Ty) {root : PlaceId} (escape : mir.Escapes fn root) :
-    (AList.lookup (classifyLocals (language := language) mir fn ls) root).getD .materialized =
-      .materialized := by
-  cases hit : AList.lookup (classifyLocals (language := language) mir fn ls) root with
-  | none => rfl
-  | some storage =>
-    obtain ⟨⟨place, ty⟩, _, eq⟩ := List.mem_map.mp (AList.lookup_mem hit)
-    cases eq
-    simp [storageClass, (escapes_iff mir fn root).mpr escape]
-
-private theorem promotionView_addressesMaterialized (mir : MIR lang profile) :
-    (mir.promotionView (language := language)).AddressesMaterialized := by
-  rintro _ hFn _ hBlock _ hInst addr hAddr
-  obtain ⟨⟨fn, ls, oldGraph⟩, src, rfl⟩ := List.mem_map.mp hFn
-  obtain ⟨⟨owner, originalLocals, graph⟩, srcFn, eq⟩ := List.mem_map.mp src
-  cases eq
-  obtain ⟨_, member, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hBlock)
-  obtain ⟨block, srcBlock, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ member)
-  obtain ⟨_, instMember, rfl⟩ := List.mem_map.mp hInst
-  obtain ⟨⟨origin, inst⟩, srcInst, rfl⟩ := List.mem_map.mp instMember
-  cases inst <;> simp only [MIR.logicalInstruction, classifyInst, MemoryInst.addressOperands] at hAddr
-  all_goals try contradiction
-  case op opcode types ty dst tag args checks addresses =>
-    obtain ⟨_, hLogical, rfl⟩ := List.mem_map.mp hAddr
-    obtain ⟨addr, member, rfl⟩ := List.mem_map.mp hLogical
-    apply classifyLocals_escaping
-    obtain ⟨index, indexed⟩ := List.mem_iff_getElem?.mp srcInst
-    let op : MIR.Occurrence _ :=
-      ⟨owner, block.id, index, origin, .operator opcode,
-        args.identities ++ addresses.map (fun p => (p.1, .address p.2.root p.2.path)), checks⟩
-    refine ⟨op, ?_, rfl, addr.1, addr.2.path, List.mem_append_right _ (List.mem_map_of_mem member)⟩
-    exact List.mem_flatMap.mpr ⟨_, srcFn, List.mem_flatMap.mpr ⟨_, srcBlock,
-      List.mem_filterMap.mpr ⟨(_, index), List.mem_zipIdx_iff_getElem?.mpr indexed, rfl⟩⟩⟩
-
 /-- Classification of every operand uses the storage table chosen for its own function.
 In the early slices field lookup rejects nonempty paths. Every declared non-scalar
 root has a layout when the program is materializable. -/
@@ -203,49 +167,41 @@ theorem promotionView_promotionPlacesWF {slice : Slice} {low : LoweringLanguage 
     (mat : Materializable (language := sliceLanguage slice) mir)
     (formed : (mir.promotionView (language := sliceLanguage slice)).InstructionsFormed (sliceLanguage slice)) :
     (mir.promotionView (language := sliceLanguage slice)).PromotionPlacesWF (sliceLanguage slice) := by
-  have places : ∀ fn ∈ (mir.promotionView (language := sliceLanguage slice)).functions,
-      ∀ b ∈ fn.2.2.blocks.toList, ∀ p ∈ (MemoryBlock.promotionPlaces b),
-        AList.lookup ((AList.lookup (mir.promotionView (language := sliceLanguage slice)).storage fn.1).getD [])
-          p.2.logical.root = some p.2.storage ∧ (p.2.storage = .virtual → p.2.logical.path = []) ∧
-        typeValid (sliceLanguage slice) mir.declarations profile.memoryTarget p.1 = true := by
-    with_unfolding_all
-      let lang := sliceLanguage slice
-      have logFormed := (promotionView_instructionsFormed (language := lang) mir).mp formed
-      rintro _ hFn b hb p hp
-      obtain ⟨⟨fn, ls, graph⟩, hm, rfl⟩ := List.mem_map.mp hFn
-      let classes := classifyLocals (language := lang) mir fn ls
-      let c := fun r => (AList.lookup classes r).getD .materialized
-      obtain ⟨old, ho, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hb)
-      have allPlaces := classified_block_places (language := lang) (c := c) old
-      have fromOld : p ∈ (MemoryBlock.promotionPlaces old).map (classifyParam c) := allPlaces ▸ hp
-      obtain ⟨original, member, rfl⟩ := List.mem_map.mp fromOld
-      have valid := promotionPlace_valid logFormed hm ho member
-      obtain ⟨path, found⟩ := slice_place_lookup _ valid
-      have hl := AList.lookup_mem found
-      have hcn : (List.map Prod.fst classes).Nodup := by
-        simpa [classes, classifyLocals, List.map_map, Function.comp_def] using (tables.2.2.2.2.2.2 fn ls graph hm).1
-      have classLookup : AList.lookup classes original.2.logical.root =
-          some (storageClass (language := lang) mir fn original.2.logical.root original.1) :=
-        AList.lookup_of_mem hcn (List.mem_map_of_mem hl)
-      have stored : AList.lookup (mir.promotionView (language := lang)).storage fn = some classes := by
-        apply AList.lookup_of_mem
-        · simpa [MIR.promotionView, List.map_map, Function.comp_def] using tables.1
-        · exact List.mem_map.mpr ⟨(fn, ls, graph), hm, rfl⟩
-      refine ⟨?_, fun _ => path, ?_⟩
-      · change AList.lookup ((AList.lookup (mir.promotionView (language := lang)).storage fn).getD []) original.2.logical.root =
-            some (AList.lookup classes original.2.logical.root |>.getD .materialized)
-        simp only [stored, Option.getD_some, classLookup]
-      · change typeValid lang mir.declarations profile.memoryTarget original.1 = true
-        cases scalar : lang.scalarType original.1 with
-        | some _ => simp [typeValid, scalar]
-        | none =>
-          obtain ⟨⟨_, _, g⟩, hM, hEq⟩ := List.mem_map.mp hm
-          cases hEq
-          obtain ⟨d, layout, _⟩ := mat _ _ g hM _ _ hl (Or.inl (by rw [show (sliceLanguage slice).scalarType _ = none from scalar]; rfl))
-          simp [typeValid, lang, layout]
-  exact ⟨fun fn hf b hb p hp => (places fn hf b hb p hp).2.1,
-    promotionView_addressesMaterialized (language := sliceLanguage slice) mir,
-    fun fn hf b hb p hp => ⟨(places fn hf b hb p hp).1, (places fn hf b hb p hp).2.2⟩⟩
+  with_unfolding_all
+    let lang := sliceLanguage slice
+    have logFormed := (promotionView_instructionsFormed (language := lang) mir).mp formed
+    rintro _ hFn b hb p hp
+    obtain ⟨⟨fn, ls, graph⟩, hm, rfl⟩ := List.mem_map.mp hFn
+    let classes := classifyLocals (language := lang) mir fn ls
+    let c := fun r => (AList.lookup classes r).getD .materialized
+    obtain ⟨old, ho, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hb)
+    have allPlaces := classified_block_places (language := lang) (c := c) old
+    have fromOld : p ∈ (MemoryBlock.promotionPlaces old).map (classifyParam c) := allPlaces ▸ hp
+    obtain ⟨original, member, rfl⟩ := List.mem_map.mp fromOld
+    have valid := promotionPlace_valid logFormed hm ho member
+    obtain ⟨path, found⟩ := slice_place_lookup _ valid
+    have hl := AList.lookup_mem found
+    have hcn : (List.map Prod.fst classes).Nodup := by
+      simpa [classes, classifyLocals, List.map_map, Function.comp_def] using (tables.2.2.2.2.2.2 fn ls graph hm).1
+    have classLookup : AList.lookup classes original.2.logical.root =
+        some (storageClass (language := lang) mir fn original.2.logical.root original.1) :=
+      AList.lookup_of_mem hcn (List.mem_map_of_mem hl)
+    have stored : AList.lookup (mir.promotionView (language := lang)).storage fn = some classes := by
+      apply AList.lookup_of_mem
+      · simpa [MIR.promotionView, List.map_map, Function.comp_def] using tables.1
+      · exact List.mem_map.mpr ⟨(fn, ls, graph), hm, rfl⟩
+    refine ⟨?_, fun _ => path, ?_⟩
+    · change AList.lookup ((AList.lookup (mir.promotionView (language := lang)).storage fn).getD []) original.2.logical.root =
+          some (AList.lookup classes original.2.logical.root |>.getD .materialized)
+      simp only [stored, Option.getD_some, classLookup]
+    · change typeValid lang mir.declarations profile.memoryTarget original.1 = true
+      cases scalar : lang.scalarType original.1 with
+      | some _ => simp [typeValid, scalar]
+      | none =>
+        obtain ⟨⟨_, _, g⟩, hM, hEq⟩ := List.mem_map.mp hm
+        cases hEq
+        obtain ⟨d, layout, _⟩ := mat _ _ g hM _ _ hl (Or.inl (by rw [show (sliceLanguage slice).scalarType _ = none from scalar]; rfl))
+        simp [typeValid, lang, layout]
 
 private theorem classifyTerm_origins (classify : PlaceId → StorageClass) (term : MemoryTerm lang) :
     (classifyTerm classify term).origins = term.origins := by

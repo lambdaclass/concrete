@@ -148,25 +148,6 @@ instance (s : State) : Decidable (WellFormed s) :=
       And.intro h.loansValid <| And.intro h.loansCompatible <| And.intro h.framesNodup <|
       And.intro h.framesIndexSlots <| And.intro h.slotsHaveFrame h.frameLocalsValid)
 
-/-- Every slot and active loan root in `Own.State` has a place identity strictly below
-`s.nextPlace`. Derived from `WellFormed` (`slotIdsIssued` and `loansValid`). -/
-def OwnIdsBounded (s : State) : Prop :=
-  (∀ x ∈ s.slots, x.place.id < s.nextPlace) ∧
-  (∀ l ∈ s.loans, l.root.id < s.nextPlace)
-
-instance (s : State) : Decidable (OwnIdsBounded s) := by
-  unfold OwnIdsBounded
-  infer_instance
-
-theorem OwnIdsBounded.empty : OwnIdsBounded {} :=
-  ⟨nofun, nofun⟩
-
-theorem WellFormed.ownIdsBounded {s : State} (h : WellFormed s) : OwnIdsBounded s := by
-  refine ⟨fun x hx => (h.slotIdsIssued x hx).1, fun l hl => ?_⟩
-  obtain ⟨x, hx, hEq, _⟩ := (h.loansValid l hl).2.2.1
-  rw [← hEq]
-  exact (h.slotIdsIssued x hx).1
-
 /-- Loan destinations refer to frames still active in the call stack.
 This lifetime invariant is independent of the monotonically increasing activation supply. -/
 def LiveDestinations (s : State) : Prop :=

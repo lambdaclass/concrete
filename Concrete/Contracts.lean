@@ -165,7 +165,7 @@ structure Simulates {A B E : Type} (s : Semantics A E) (t : Semantics B E) (a : 
     ∃ source, s.diverges a source ∧
       SameInfiniteTrace (fun i => s.trace a (source i)) (fun i => t.trace b (target i))
 
-theorem Steps.append {S : Type} {step : S → S → Prop} {a b c : S}
+private theorem Steps.append {S : Type} {step : S → S → Prop} {a b c : S}
     (left : Steps step a b) (right : Steps step b c) : Steps step a c := by
   induction left with
   | nil => exact right

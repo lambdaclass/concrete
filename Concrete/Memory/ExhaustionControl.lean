@@ -17,17 +17,7 @@ private def cellId : DeclId := ⟨mir.entry.module, ⟨"Cell"⟩⟩
 private abbrev cellTy : EarlyTy := .nominal cellId
 private abbrev CellLanguage : CoreLanguage := {Language with
   layout := fun env target (ty : EarlyTy) => if ty == cellTy then some (.scalar 1 1) else Language.layout env target ty
-  operation := fun _ op inputs output values _ addresses before result effects after =>
-    op = .named ⟨"constructEmpty"⟩ ∧ inputs = [] ∧ output = cellTy ∧
-    values = [] ∧ addresses = [] ∧ result = .other cellId ∧ effects = [] ∧ after = before
-  preservesResidentHandles := by
-    intro _ _ _ _ _ _ _ before _ _ after h wf
-    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := h
-    exact ⟨wf, Nat.le_refl _, fun _ block found live => ⟨block, found, live, rfl, rfl, rfl, rfl⟩⟩
-  preservesOwnIdsBounded := by
-    intro _ _ _ _ _ _ _ before _ _ after h wf
-    obtain ⟨_, _, _, _, _, _, _, rfl⟩ := h
-    exact wf
+  literal := fun (ty : EarlyTy) bytes => if ty == cellTy && bytes.map UInt8.toNat == [42] then some (.other cellId) else Language.literal ty bytes
   encodeOther := fun _ (ty : EarlyTy) (value : DeclId) => if ty == cellTy && value == cellId then some [(0, [.init 42 none])] else none
   decodeOther := fun _ (ty : EarlyTy) bytes => if ty == cellTy && bytes == [.init 42 none] then some cellId else none}
 private abbrev State := MemoryRegisters CellLanguage profile
@@ -50,7 +40,7 @@ private def recurDest : Option (Sigma (Place Language.operands.Ty)) := some ⟨c
 private def recurMIR : MIR Lowering profile :=
   {mir with signatures := [(mir.entry, ⟨[], some cellTy⟩)]
             functions := [(mir.entry, [(⟨0⟩, cellTy)], ⟨⟨0⟩, #[
-              ⟨⟨0⟩, [], [⟨originalOp.origin, .op (opcode := .named ⟨"constructEmpty"⟩) cell.logical () .nil []⟩,
+              ⟨⟨0⟩, [], [⟨originalOp.origin, .bind cell.logical (.literal ⟨[42]⟩)⟩,
                 ⟨originalOp.origin, .call mir.entry recurDest [] []⟩], .ret (some ⟨cellTy, .move cell.logical⟩), []⟩]⟩)]}
 
 private theorem registered : recurMIR.logicalView.ViewWF (language := CellLanguage) := by
@@ -62,18 +52,9 @@ private def logicalEntry (k : Stack) : State := {start with callers := k}
 private def logicalBound (k : Stack) : State := {finalL with callers := k}
 private def pushed (k : Stack) : Stack := ⟨(logicalBound k).advance.toMemoryFrame, some ⟨cellTy, cell⟩⟩ :: k
 
-private theorem logicalOperation (k : Stack)
-    (plain : ∀ c ∈ k, c.caller.addressIds = []) :
-    Interfaces.Memory.applyOperation (logicalEntry k) true
-      (Interfaces.Memory.operationStore (logicalEntry k) true) = logicalEntry k :=
-  Interfaces.Memory.applyOperation_id (Interfaces.Memory.operationStore_addressed_nil rfl plain)
-
-private theorem logicalBind (k : Stack)
-    (plain : ∀ c ∈ k, c.caller.addressIds = []) : source.step recurMIR (logicalEntry k) (logicalBound k) := by
+private theorem logicalBind (k : Stack) : source.step recurMIR (logicalEntry k) (logicalBound k) := by
   with_unfolding_all
-    refine ⟨rfl, ⟨rfl, [], logicalEntry k, [], cellValue, [], _, {stored with callers := k}, rfl, rfl, rfl,
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-    simp only [List.map_nil, Interfaces.Memory.prepareAddresses_nil, logicalOperation k plain]
+    refine ⟨rfl, ⟨rfl, cellValue, logicalEntry k, {stored with callers := k}, rfl, ?_, rfl⟩, [], rfl⟩
     exact .cons (started := {opened with callers := k}) (stored := {stored with callers := k})
       ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
 
@@ -81,15 +62,12 @@ private theorem logicalCall (k : Stack) : source.step recurMIR (logicalBound k) 
   with_unfolding_all
     exact ⟨rfl, ⟨rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
 
-private theorem logicalBindOnly (k : Stack) (plain : ∀ c ∈ k, c.caller.addressIds = [])
-    {q : State} (tick : source.step recurMIR (logicalEntry k) q) : q = logicalBound k := by
+private theorem logicalBindOnly (k : Stack) {q : State} (tick : source.step recurMIR (logicalEntry k) q) : q = logicalBound k := by
   have step := tick.2.1
-  with_unfolding_all change _ ∧ recurMIR.logicalView.InstructionStep (language := CellLanguage) (logicalEntry k) q true (.op (opcode := .named ⟨"constructEmpty"⟩) cell () .nil [] []) at step
-  obtain ⟨vals, read, addresses, v, effects, after, s, got, _, resolved, op, _, writes, rfl⟩ := step.2
-  have e : some ([], logicalEntry k) = some (vals, read) := got
+  with_unfolding_all change _ ∧ recurMIR.logicalView.InstructionStep (language := CellLanguage) (logicalEntry k) q true (.bind cell (.literal ⟨[42]⟩)) at step
+  obtain ⟨v, afterRead, s, read, writes, rfl⟩ := step.2
+  have e : some (cellValue, logicalEntry k) = some (v, afterRead) := by with_unfolding_all exact read
   cases e
-  obtain ⟨_, _, _, _, _, rfl, rfl, rfl⟩ := op
-  rw [Interfaces.Memory.prepareAddresses_nil, logicalOperation k plain] at writes
   cases writes with
   | cons openedHere written tail =>
     cases tail
@@ -123,24 +101,18 @@ private theorem logicalCallOnly (k : Stack) {q : State} (tick : source.step recu
 
 private theorem safe : ProgramSafe source recurMIR := by
   intro q stuck
-  have casesP :
-      ∃ k, (∀ c ∈ k, c.caller.addressIds = []) ∧ (q = logicalEntry k ∨ q = logicalBound k) := by
-    apply finite_invariant source recurMIR _
-      (fun _ h => ⟨[], nofun, .inl (by with_unfolding_all exact h)⟩) _ stuck.1
-    rintro _ s ⟨k, plain, rfl | rfl⟩ tick
-    · exact ⟨k, plain, .inr (logicalBindOnly k plain tick)⟩
-    · refine ⟨pushed k, ?_, .inl (logicalCallOnly k tick)⟩
-      intro c hc
-      rcases List.mem_cons.mp hc with rfl | tail
-      · rfl
-      · exact plain _ tail
-  rcases casesP with ⟨k, plain, rfl | rfl⟩
-  · exact stuck.2.1 _ (logicalBind k plain)
+  have casesP : (∃ k, q = logicalEntry k) ∨ (∃ k, q = logicalBound k) := by
+    apply finite_invariant source recurMIR _ (fun _ h => .inl ⟨[], by with_unfolding_all exact h⟩) _ stuck.1
+    rintro _ s (⟨k, rfl⟩ | ⟨k, rfl⟩) tick
+    · exact .inr ⟨k, logicalBindOnly k tick⟩
+    · exact .inl ⟨_, logicalCallOnly k tick⟩
+  rcases casesP with ⟨k, rfl⟩ | ⟨k, rfl⟩
+  · exact stuck.2.1 _ (logicalBind k)
   · exact stuck.2.1 _ (logicalCall k)
 
 private def cellSlot : MemoryPlace _ cellTy := ⟨cell.logical, .materialized⟩
 private def physical : M :=
-  let bind : MemoryInst Lowering := .op (opcode := .named ⟨"constructEmpty"⟩) cellSlot () .nil [] []
+  let bind : MemoryInst Lowering := .bind cellSlot (.literal ⟨[42]⟩)
   let call : MemoryInst Lowering := .call mir.entry (some ⟨cellTy, cellSlot⟩) [] []
   let body (ops : List (MemoryInst Lowering)) := ops.map fun op => ⟨originalOp.origin, op⟩
   let ret : MemoryTerm Lowering := .ret (some ⟨cellTy, .move cellSlot⟩)
@@ -237,24 +209,10 @@ private theorem writes_byte (n : Nat) :
       cases List.mem_singleton.mp member
       exact ⟨Nat.le_refl 1, fun byte hb => by cases List.mem_singleton.mp hb; decide, loaded⟩
 
-private theorem callers_unaddressed (n : Nat) : ∀ c ∈ callers n, c.caller.addressIds = [] := by
-  induction n with
-  | zero => nofun
-  | succ n ih =>
-    intro c hc
-    rcases List.mem_cons.mp hc with rfl | tail
-    · rfl
-    · exact ih c tail
-
 private theorem next_call (n : Nat) (h : n < capacity) (reached : target.finite physical (entry n)) :
     target.finite physical (entry (n+1)) := by
   have bind : target.step physical (allocated n) (bound n) := by
-    with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [], allocated n, [], cellValue, [], _, {bound n with instruction := 1}, rfl, rfl, rfl,
-        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-      rw [Interfaces.Memory.prepareAddresses_nil, Interfaces.Memory.applyOperation_id
-        (Interfaces.Memory.operationStore_addressed_nil rfl (callers_unaddressed n))]
-      exact writes_byte n
+    with_unfolding_all exact ⟨rfl, ⟨_, rfl, cellValue, allocated n, _, rfl, writes_byte n, rfl⟩, [], rfl⟩
   have call : target.step physical (bound n) (entry (n+1)) := by
     with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
   exact finite_next (finite_next (finite_next reached (begin_at n h)) bind) call
@@ -637,20 +595,6 @@ private abbrev Language (full : Bool) : CoreLanguage := {baseLang with
     if ty == boolTy && bs == [1] then some trueVal
     else if ty == pairTy && bs == [42] then some pairVal
     else baseLang.literal ty bs
-  literalCopy := by
-    intro ty bytes value h
-    change (if ty == boolTy && bytes == [1] then _ else
-      if ty == pairTy && bytes == [42] then _ else _) = some value at h
-    change (ty == pairTy || ty == backingTy || baseLang.operands.isCopy ty) = true
-    split at h
-    · rename_i boolean
-      have eq := beq_iff_eq.mp (Bool.and_eq_true_iff.mp boolean).1
-      subst ty
-      rfl
-    · split at h
-      · rename_i pair
-        simp [(Bool.and_eq_true_iff.mp pair).1]
-      · simp [baseLang.literalCopy _ _ _ h]
   activeFields := fun _ ty v =>
     match v with
     | .other d => if ty == pairTy && d == pairDecl then some [pairFld] else none

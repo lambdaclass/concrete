@@ -866,7 +866,7 @@ def buildSSA {slice : Slice} {profile : Profile}
   if ssa.checkRegisterFormation (language := EarlyLang slice) then
     return ssa
   else
-    throw (.validationFailed ⟨``SSA.RegisterFormation, 1⟩ .program)
+    throw (.invalidInput invalidMemoryRule)
 
 theorem buildSSA_registerFormation {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}

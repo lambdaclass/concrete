@@ -1,11 +1,5 @@
-import Concrete.Interfaces.Carriers
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Spec.Manifest
-
-def Concrete.Interfaces.FailureClass.exitCode : Concrete.Interfaces.FailureClass → UInt32
-  | .refused => 1
-  | .incomplete => 2
-  | .internal => 4
 
 namespace Concrete
 open ConcreteSpec.Project
@@ -127,16 +121,6 @@ def Refusal.exitCode : Refusal → UInt32
   | .backendResource .. | .backendProfile .. | .toolFailure _ => 2
   | .usageError _ => 3
   | .internal _ => 4
-
-theorem admissionRefused_exitCode (c : ConcreteSpec.StageInterface.RefusalCause) :
-    (Refusal.source c).exitCode =
-      (Interfaces.StageFailure.admission (.refused c)).outcome.exitCode := by
-  cases c <;> try rfl
-  all_goals rename_i cause _; cases cause <;> rfl
-
-theorem admissionMissingLocation_exitCode (r : ConcreteSpec.Admission.Refusal) :
-    (Refusal.missingLocation r).exitCode =
-      (Interfaces.StageFailure.admission (.missingLocation r)).outcome.exitCode := rfl
 
 def Refusal.message : Refusal → String
   | .source cause => RefusalCause.message cause

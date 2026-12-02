@@ -520,62 +520,6 @@ theorem checkStatic_rich_controls (project : Project) :
     unknownStructInput.StaticRefuses unknownStructCause := by
   refine ⟨rfl, rfl, rfl, rfl, checkStatic_refused (failure := _) rfl, rfl, rfl, checkStatic_refused (failure := _) rfl⟩
 
-theorem scalar_literal_is_copy :
-    (sliceLanguage slice0).literal (.scalar (.int .u8)) [42] = some (.scalar (.int .u8 42)) ∧
-      (sliceLanguage slice0).operands.isCopy (.scalar (.int .u8)) = true :=
-  ⟨rfl, (sliceLanguage slice0).literalCopy (.scalar (.int .u8)) [42] (.scalar (.int .u8 42)) rfl⟩
-
-private def injectedOwner : Own.State :=
-  { slots := [⟨⟨0⟩, 0, ⟨.unit, false, false⟩, .moved⟩] }
-
-theorem scalar_operation_preserves_issued_ids :
-    (sliceLanguage slice0).operation [] .read [.scalar (.int .u8)] (.scalar (.int .u8))
-      [.scalar (.int .u8 42)] linuxX8664 [] ⟨.empty, {}, []⟩ (.scalar (.int .u8 42)) []
-      ⟨.empty, {}, []⟩ ∧ Own.OwnIdsBounded {} :=
-  ⟨⟨rfl, rfl, rfl, rfl⟩,
-    (sliceLanguage slice0).preservesOwnIdsBounded [] .read [.scalar (.int .u8)] (.scalar (.int .u8))
-      [.scalar (.int .u8 42)] linuxX8664 [] ⟨.empty, {}, []⟩ (.scalar (.int .u8 42)) [] ⟨.empty, {}, []⟩
-      ⟨rfl, rfl, rfl, rfl⟩ Own.OwnIdsBounded.empty⟩
-
--- The literal declaration cannot justify constructing a linear value from raw bytes.
-/--
-error: Tactic `decide` proved that the proposition
-  false = true
-is false
--/
-#guard_msgs in
-example : CoreLanguage :=
-  { sliceLanguage slice0 with
-    literal := fun _ _ => some (.other ctrlDecl)
-    literalCopy := by
-      intro ty _ _ _
-      cases ty with
-      | scalar _ => rfl
-      | nominal _ =>
-        change false = true
-        decide }
-
--- Adding a slot whose identity has never been issued violates the operation law.
-/--
-error: Tactic `decide` proved that the proposition
-  Own.OwnIdsBounded injectedOwner
-is false
--/
-#guard_msgs in
-example : CoreLanguage :=
-  { sliceLanguage slice0 with
-    operation := fun _ _ _ _ _ _ _ before _ _ after =>
-      after = {before with ownership := injectedOwner}
-    preservesResidentHandles := by
-      intro _ _ _ _ _ _ _ before _ _ after h wf
-      cases h
-      exact ⟨wf, Nat.le_refl _, fun _ block found live => ⟨block, found, live, rfl, rfl, rfl, rfl⟩⟩
-    preservesOwnIdsBounded := by
-      intro _ _ _ _ _ _ _ before _ _ after h _
-      cases h
-      change Own.OwnIdsBounded injectedOwner
-      decide }
-
 end StageBoundaryControls
 
 end ConcreteSpec.Admission.Controls

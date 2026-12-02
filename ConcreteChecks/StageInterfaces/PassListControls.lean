@@ -1663,7 +1663,7 @@ private theorem validatedBIRRenamePass_validated (srcB dstB : Nat)
         rw [hIn]; with_unfolding_all exact List.mem_cons_self
       exact hWF.2.2.2.1 orig0 hOrigMem
     rw [hIn]
-    exact ⟨_, birBlockP_passPost input.project srcB dstB hSpan hRegBIR⟩
+    exact birBlockP_passPost input.project srcB dstB hSpan hRegBIR
   · cases hpass
 
 /-- Control 2b: Nonidentity block renaming satisfies `PassPost` (with non-empty remapped
@@ -2033,13 +2033,13 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
     -- (so NO accounting witness can validate swapping trap sites):
     (∀ acc, ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) origBIR swappedBIR acc) ∧
     ¬ (swapCrossPass.toStage (language := s0Core)).Validated ∧
-    -- 3. Lost shared-origin occurrence: `PreservesOrigins` holds, yet `AccountsFor`, `PassPost`, and `ExactAccount` reject its returned account.
+    -- 3. Lost shared-origin occurrence: `PreservesOrigins` holds, yet `AccountsFor`, `PassPost`, and `Validated` reject it!
     PreservesOrigins birSharedOriginTwoOps.origins birSharedOriginDropped.origins ∧
     ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc ∧
-    ¬ lostPass.ExactAccount (language := s0Core) := by
+    ¬ (lostPass.toStage (language := s0Core)).Validated := by
   intro origBIR swappedBIR posAcc crossAcc swapPosPass swapCrossPass lostAcc lostPass
   have hNoPos : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       origBIR swappedBIR posAcc := by decide
@@ -2071,15 +2071,15 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
   refine ⟨hNoPos, fun h => hNoPos h.2.2.2.2.2.1, ?_, fun _ h => hNoRef h.2.2.2.2.2.2, ?_,
     hPresOrig, hNoLost, fun h => hNoLost h.2.2.2.2.2.1, ?_⟩
   · intro hVal
-    obtain ⟨_, hPost⟩ := (IRPass.toStage_validated_iff swapPosPass).mp hVal origBIR swappedBIR posAcc
+    have hPost := (IRPass.toStage_validated_iff swapPosPass).mp hVal origBIR swappedBIR posAcc
+      birTwoTrapSites_wf rfl
+    exact hNoPos hPost.2.2.2.2.2.1
+  · intro hVal
+    have hPost := (IRPass.toStage_validated_iff swapCrossPass).mp hVal origBIR swappedBIR crossAcc
       birTwoTrapSites_wf rfl
     exact hNoRef hPost.2.2.2.2.2.2
   · intro hVal
-    obtain ⟨_, hPost⟩ := (IRPass.toStage_validated_iff swapCrossPass).mp hVal origBIR swappedBIR crossAcc
-      birTwoTrapSites_wf rfl
-    exact hNoRef hPost.2.2.2.2.2.2
-  · intro hVal
-    have hPost := hVal birSharedOriginTwoOps
+    have hPost := (IRPass.toStage_validated_iff lostPass).mp hVal birSharedOriginTwoOps
       birSharedOriginDropped lostAcc birSharedOriginTwoOps_wf rfl
     exact hNoLost hPost.2.2.2.2.2.1
 
@@ -2523,62 +2523,8 @@ theorem helper_function_elimination_and_mutation_controls :
     ⟨birUncalledHelper_wf 99 (by decide), rfl, rfl, rfl, (fun _ _ h => nomatch h), by decide, hRefUncalledMut⟩,
     by decide, birCalledHelper_wf 99 (by decide), hNoRefCalledMut, fun h => hNoRefCalledMut h.2.2.2.2.2.2, ?_⟩
   intro hVal
-  obtain ⟨_, hPost⟩ := (IRPass.toStage_validated_iff mutCalledPass).mp hVal called1 called99
+  have hPost := (IRPass.toStage_validated_iff mutCalledPass).mp hVal called1 called99
     (Account.identityFor (point := .bir) called1) (birCalledHelper_wf 1 (by decide)) rfl
   exact hNoRefCalledMut hPost.2.2.2.2.2.2
-
-/-- A constant pass to the dropped program also runs on well-formed callers whose
-result is different. No account can justify replacing those inputs. -/
-theorem shared_origin_drop_stage_verdict :
-    let lostAcc : Account :=
-      { mapped := [(⟨ctrlMain, ⟨0⟩, .instruction 0⟩, [⟨ctrlMain, ⟨0⟩, .instruction 0⟩])],
-        eliminated := [] }
-    let lostPass : IRPass s0Lang llvmProfile .bir := fun _ => some (birSharedOriginDropped, lostAcc)
-    ¬ (lostPass.toStage (language := s0Core)).Validated := by
-  intro lostAcc lostPass validated
-  obtain ⟨_, post⟩ := (IRPass.toStage_validated_iff lostPass).mp validated (birCalledHelper 1)
-    birSharedOriginDropped lostAcc (birCalledHelper_wf 1 (by decide)) rfl
-  obtain ⟨init, initUnique, chain, result⟩ := birCalledHelper_chain 1 (.inl rfl)
-  let exec := BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
-  let q0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
-  let q1 := mkRegState llvmProfile ctrlMain 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
-  have obs : exec.observes birSharedOriginDropped (retObs 42) := by
-    refine ⟨q1, ⟨q0, by with_unfolding_all rfl, .cons ?_ (.nil _)⟩, by with_unfolding_all rfl⟩
-    with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
-        _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
-    apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
-    · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
-    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-    · exact .nil _
-  have different : retObs 42 ≠ retObs 1 := fun h =>
-    (by decide : (42 : UInt8) ≠ 1) (Concrete.Contracts.Observation.returned.inj h).1
-  exact chain.rejects_refinement init initUnique result obs different post.2.2.2.2.2.2
-
-private def requireOutput (value : Nat) : Stage Nat Unit Nat where
-  run _ := .ok value
-  kind := .directProof
-  inputInvariant _ := True
-  outputInvariant _ := True
-  success _ output := output = value
-  refusal _ _ := False
-
-private def requireInput (value : Nat) : Stage Nat Unit Nat where
-  run _ := .ok value
-  kind := .directProof
-  inputInvariant _ := True
-  outputInvariant _ := True
-  success input _ := input = value
-  refusal _ _ := False
-
-theorem certified_rejects_mismatched_middle :
-    ¬ (Pipeline.next (requireOutput 1) (.next (requireInput 2) .done)).Certified 0 2 := by
-  rintro ⟨_, ⟨_, rfl, _⟩, _, ⟨_, impossible, _⟩, _⟩
-  cases impossible
-
-theorem stage_success_independent_of_returned_account
-    (input output : BIR s0Lang llvmProfile) (first second : Account) :
-    (IRPass.toStage (language := s0Core) (fun _ => some (output, first) : IRPass s0Lang llvmProfile .bir)).success input output =
-    (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := rfl
 
 end StageInterfaceControls.PassListControls
