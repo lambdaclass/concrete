@@ -108,6 +108,11 @@ Status: decided by agreement of two independent rulers (A and B) under the owner
 slices 0 and 1. This is not the owner's own decision.
 Source: the step-0 ruling of 2026-12-02, which builds on the rulers' earlier joint position on
 landing step 0. Delegation: item 7 of the [November 25 decision](#decided-2026-11-25-freeze-and-grammar).
+Rulers: A and B were two independent Claude (Opus) agents. Each read the facts on its own, and
+they converged after three reconcile rounds. No Codex or agy verdict exists for this ruling.
+During this cycle the owner had told the coordinator to "continue with claude": Claude agents
+write, and separate Claude agents review and rule. The entry therefore has two Claude verdicts and
+no Codex or agy verdicts.
 
 The owner decided only that step 0 lands alone, first, as an interim seal
 ([owner record](#decided-2026-12-02-slice0-landing-and-size)). The rulers settled its contents:
