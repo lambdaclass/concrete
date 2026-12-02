@@ -1095,7 +1095,7 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
   buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
     SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
       BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
-    fun _ _ => False, fun _ _ => True⟩
+    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩
   ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
   buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
     BIR.WF (language := sliceLanguage slice), (fun ssa bir =>

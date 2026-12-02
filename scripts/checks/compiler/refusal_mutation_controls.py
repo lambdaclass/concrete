@@ -310,10 +310,61 @@ def backend_policy_cases():
     return cases
 
 
+def pinned_proof_case(label, changed, old, new, goal):
+    """Check a small kernel proof with the pristine and the mutated definitions."""
+    roots = [changed.with_suffix("").as_posix().replace("/", ".")]
+    graph = module_graph(roots)
+    source = changed.read_text()
+    text = f"import {roots[0]}\n\nopen Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface\n\n{goal}\n"
+
+    def observe(variant):
+        probe = variant.directory / "StageContractProbe.lean"
+        probe.write_text(text)
+        return check(probe, variant.env)
+
+    def judge(result, expected):
+        if expected == 0:
+            if result.returncode != 0:
+                raise HarnessError(f"{label}: pristine proof failed\n{result.stdout}{result.stderr}")
+            print(f"ok   {label}: pristine proof compiles", flush=True)
+            return
+        found = errors(result.stdout)
+        if result.returncode != 1 or not found or any(line is None or line < 5 for line, _ in found):
+            raise HarnessError(f"{label}: expected rejection in the mutated proof\n{result.stdout}{result.stderr}")
+        print(f"ok   {label}: mutated proof rejected", flush=True)
+
+    return [
+        Case(Variant(f"{label} pristine", roots, {}, graph), built(observe),
+             lambda result: judge(result, 0)),
+        Case(variant(label, roots, graph, changed, source, old, new), built(observe),
+             lambda result: judge(result, 1)),
+    ]
+
+
+def stage_failure_cases():
+    outcome = "  | .invalidInput _ | .validationFailed .. => .internal"
+    clause = "    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩"
+    return [
+        *pinned_proof_case(
+            "validation failure exit class", Path("Concrete/Interfaces/Carriers.lean"),
+            outcome, "  | .invalidInput _ => .internal\n  | .validationFailed .. => .refused",
+            """example (r : RuleId) (site : ValidationSite) :
+    (StageFailure.validationFailed r site).outcome = .internal := rfl"""),
+        *pinned_proof_case(
+            "buildSSA excludes invalid input", PIPELINE, clause,
+            "    fun _ _ => True, fun _ _ => True⟩",
+            """example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (memory : Memory (sliceLoweringLanguage slice) profile) (rule : RuleId) :
+    ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
+  rintro ⟨_, _, impossible⟩
+  cases impossible"""),
+    ]
+
+
 def main():
     configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
-    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases()]
+    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases()]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")
