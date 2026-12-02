@@ -23,7 +23,7 @@ Source: owner
 Context: asked what would make the project much better, the coordinator proposed five practices:
 the checker-first strategy; one shared proof kit, built once and reused by every checker; testing
 the compiler against the Lean model on generated programs before writing proofs; shorter records;
-and reliable automation (one watcher per CI run, builds done once and reused).
+and reliable automation (one watcher service for test runs, builds done once and reused).
 
 Owner's answer (2026-12-02), verbatim:
 
