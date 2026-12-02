@@ -99,6 +99,35 @@ LEAN_MEMORY_ABORT = "excessive memory consumption"
 Measurement = namedtuple("Measurement", "peak_mb threads where")
 
 
+def peak_mb(maxrss, system=None):
+    """A process's peak resident set (`ru_maxrss`: KiB on Linux, bytes on Darwin) in whole MB,
+    rounded up. It is converted once, here: the leg compares, prints and records this integer, so a
+    printed peak is exactly the value compared with the declared peak and the value to record."""
+    unit = 1024 if (system or platform.system()) == "Linux" else 2**20
+    return -(-maxrss // unit)
+
+
+def peak_control():
+    """A fractional peak just above an integer declared peak prints its ceiling and exceeds the
+    declared peak (the leg warns to re-measure); a peak exactly at the declared peak does not."""
+    import contextlib
+    import io
+    declared = 1633
+    above = peak_mb(declared * 1024 + 1, "Linux")
+    if above != declared + 1 or peak_mb(declared * 2**20 + 1, "Darwin") != declared + 1:
+        raise HarnessError(f"peak control: {declared} MB plus 1 KiB converted to {above} MB, not {declared + 1}")
+    for peak, warns in ((above, True), (peak_mb(declared * 1024, "Linux"), False)):
+        budget = Budget([Measurement(declared, 1, "peak control")])
+        budget.record(peak, ["lean", "peak-control"])
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            budget.report()
+        lines = printed.getvalue()
+        if f"mutant_build: peak {peak} MB of the" not in lines or ("::warning::" in lines) != warns:
+            raise HarnessError(f"peak control: a {peak} MB peak against a declared {declared} MB printed {lines!r}")
+    print(f"ok   peak control: {declared} MB + 1 KiB prints {above} MB and warns; {declared} MB does not")
+
+
 # A leg's per-process budget is its measured peak times this margin (rounded up to 64 MB).
 BUDGET_MARGIN = 1.25
 
@@ -133,7 +162,7 @@ class Budget:
         self.threads = max(1, min(cpus // self.jobs, self.max_threads))
         self.basis = (f"{basis}; {self.threads} Lean threads per process (at most {self.max_threads}, "
                       "the most a measurement ran with)")
-        self.peak_mb, self.peak_command = 0.0, None
+        self.peak_mb, self.peak_command = 0, None
         self._lock = threading.Lock()
 
     @property
@@ -148,13 +177,13 @@ class Budget:
     def report(self):
         """Print the leg's peak against its budget; a peak above the budget is a harness error."""
         where = " ".join(map(str, self.peak_command[:6])) if self.peak_command else "no Lean process"
-        line = (f"mutant_build: peak {self.peak_mb:.0f} MB of the {self.memory_mb} MB budget "
+        line = (f"mutant_build: peak {self.peak_mb} MB of the {self.memory_mb} MB budget "
                 f"({100 * self.peak_mb / self.memory_mb:.0f}%; declared peak {self.declared_mb} MB) at {where}")
         print(line, flush=True)
         if self.peak_mb > self.memory_mb:
             raise HarnessError(f"a Lean process exceeded the leg's budget: re-measure its declared peak ({line})")
         if self.peak_mb > self.declared_mb:
-            print(f"::warning::mutant_build: peak {self.peak_mb:.0f} MB exceeds the declared peak "
+            print(f"::warning::mutant_build: peak {self.peak_mb} MB exceeds the declared peak "
                   f"{self.declared_mb} MB at {self.threads} threads; re-measure and record it", flush=True)
 
 
@@ -401,13 +430,12 @@ def run_measured(command, env, merge=True):
         output.seek(0)
         errors_file.seek(0)
         stdout, stderr = output.read(), errors_file.read()
-    # ru_maxrss is in KiB on Linux and in bytes on Darwin.
-    peak = usage.ru_maxrss / 1024 if platform.system() == "Linux" else usage.ru_maxrss / 2**20
+    peak = peak_mb(usage.ru_maxrss)
     if Path(str(command[0])).name == "lean":
         budget().record(peak, command)
         if process.returncode != 0 and LEAN_MEMORY_ABORT.encode() in stdout + stderr:
             raise HarnessError(f"a Lean process reached its -M {budget().memory_mb} MB limit "
-                               f"(peak {peak:.0f} MB): re-measure the leg ({' '.join(map(str, command[:6]))})")
+                               f"(peak {peak} MB): re-measure the leg ({' '.join(map(str, command[:6]))})")
     return process.returncode, stdout, stderr, peak
 
 
@@ -480,7 +508,7 @@ class Variant:
         self.rebuilt = [module for module in self.expected if module not in skip]
         self.directory = self.env = self.failure = None
         self.seconds = 0.0
-        self.peak_mb = 0.0
+        self.peak_mb = 0
         self.built = 0
 
     def _prepare(self, directory, env):
@@ -513,7 +541,7 @@ class Variant:
 
     def summary(self):
         return (f"{self.built} of {len(self.rebuilt)} modules rebuilt in {self.seconds:.1f}s, "
-                f"peak {self.peak_mb:.0f} MB per Lean process")
+                f"peak {self.peak_mb} MB per Lean process")
 
     def problems(self):
         """What Lean would load wrongly from this variant: read back from the variant's `.olean`s."""
@@ -693,10 +721,14 @@ def build_variants(variants, observe, env=None, jobs=None):
 
 if __name__ == "__main__":
     # `python3 -I mutant_build.py workspace-modules`: the modules the lakefile's targets build.
-    if sys.argv[1:] != ["workspace-modules"]:
-        sys.exit("usage: mutant_build.py workspace-modules")
+    # `python3 -I mutant_build.py peak-control`: the peak conversion control (`peak_control`).
+    if sys.argv[1:] not in (["workspace-modules"], ["peak-control"]):
+        sys.exit("usage: mutant_build.py workspace-modules | peak-control")
     try:
-        print("\n".join(workspace_modules()))
+        if sys.argv[1] == "peak-control":
+            peak_control()
+        else:
+            print("\n".join(workspace_modules()))
     except HarnessError as error:
         print(f"harness error: {error}", file=sys.stderr)
         sys.exit(2)

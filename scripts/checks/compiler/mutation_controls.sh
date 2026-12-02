@@ -45,6 +45,10 @@ source scripts/checks/lib/bounded.sh
 source scripts/checks/lib/limits.sh
 gate_limits 64 40000
 
+# The peak a leg prints is the integer it compares and records (scripts/checks/lib/mutant_build.py).
+python3 -I scripts/checks/lib/mutant_build.py peak-control \
+  || { echo "mutation_controls: the peak conversion control failed" >&2; exit 2; }
+
 bounded_run -i /dev/null 1800 -- lake build >"$work/lake-build.log" 2>&1 \
   || { tail -n 200 "$work/lake-build.log" >&2; echo "mutation_controls: lake build failed" >&2; exit 1; }
 
