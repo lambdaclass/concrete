@@ -51,9 +51,18 @@ jobs:
       - name: Root checks (scripts/checks/run.sh)
         run: bash scripts/checks/run.sh
 
+  # THE LEAN WORKSPACE IS BUILT ONCE PER RUN (R-0724 item 4). This job builds the default targets and
+  # every lean_lib, warnings refused, and publishes the build products as an artifact keyed by the
+  # exact commit and the installed toolchain; the proof jobs restore that artifact instead of
+  # building again. scripts/proofs/shared_build.sh states why no job can read a stale or mismatched
+  # build. The later steps of this job run in the compiler's devshell, after the archive is packed.
   spec:
     name: Spec build
     runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
+    outputs:
+      artifact-name: ${{ steps.build.outputs.name }}
+      artifact-key: ${{ steps.build.outputs.key }}
+      artifact-sha256: ${{ steps.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -73,8 +82,9 @@ jobs:
         # blip from failing (and hiding) the whole run.
         continue-on-error: true
         uses: leanprover/lean-action@v1
-        with: &lean_build
-          build-args: "--log-level=warning"
+        # Install only: shared_build.sh builds (here) or restores (in the proof jobs).
+        with: &lean_install
+          auto-config: 'false'
           use-github-cache: 'false'
           use-mathlib-cache: 'false'
 
@@ -85,16 +95,20 @@ jobs:
       - name: Install Lean (via lean-action) (retry)
         if: steps.lean_install.outcome == 'failure'
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
 
-      - name: Build the specification, warnings refused
-        run: |
-          OUTPUT=$(lake build 2>&1) || { echo "$OUTPUT"; exit 1; }
-          if printf '%s\n' "$OUTPUT" | grep -i "warning"; then
-            echo "::error::Build produced warnings"
-            printf '%s\n' "$OUTPUT"
-            exit 1
-          fi
+      - name: Build every library once, warnings refused, and pack it (scripts/proofs/shared_build.sh build)
+        id: build
+        run: bash scripts/proofs/shared_build.sh build "$RUNNER_TEMP/lake-build.tar.zst"
+
+      - name: Publish the build for this run's proof jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: ${{ runner.temp }}/lake-build.tar.zst
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Extract specification site
         run: nix develop -c bash scripts/spec/lean_site.sh
@@ -120,10 +134,13 @@ jobs:
 
   # PROOF INTEGRITY (scripts/proofs). Four jobs, each required, each with its own negative controls:
   # the per-theorem axiom inventory against its golden list, the transitive sorry/native_decide ban,
-  # the fresh kernel replay (leanchecker) and the independent re-check (con-leche, nanoda). The spec
-  # is built in each (lean-action); a failed build fails the job before the check runs.
+  # the fresh kernel replay (leanchecker) and the independent re-check (con-leche, nanoda). Each
+  # restores the Spec build job's build of this run (./.github/actions/proof-build) and refuses a
+  # missing, altered or mismatched one before its check runs; if the Spec build fails, they do not
+  # run and Landing gates fails.
   proof-axioms:
     name: Proof axioms
+    needs: spec
     runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -139,20 +156,27 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Install Lean and build the specification (via lean-action)
+      - name: Install Lean (via lean-action)
         id: lean_install
         continue-on-error: true
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
 
       - name: Wait before retrying the Lean install
         if: steps.lean_install.outcome == 'failure'
         run: sleep 60
 
-      - name: Install Lean and build the specification (via lean-action) (retry)
+      - name: Install Lean (via lean-action) (retry)
         if: steps.lean_install.outcome == 'failure'
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
+
+      - name: Restore this run's Lean build
+        uses: ./.github/actions/proof-build
+        with:
+          artifact-name: ${{ needs.spec.outputs.artifact-name }}
+          artifact-key: ${{ needs.spec.outputs.artifact-key }}
+          artifact-sha256: ${{ needs.spec.outputs.artifact-sha256 }}
 
       - name: Proof axioms without an elan default (scripts/proofs/axioms.sh)
         run: |
@@ -174,6 +198,7 @@ jobs:
 
   proof-trust-ban:
     name: Proof trust ban (sorry, native_decide)
+    needs: spec
     runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
@@ -189,26 +214,34 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Install Lean and build the specification (via lean-action)
+      - name: Install Lean (via lean-action)
         id: lean_install
         continue-on-error: true
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
 
       - name: Wait before retrying the Lean install
         if: steps.lean_install.outcome == 'failure'
         run: sleep 60
 
-      - name: Install Lean and build the specification (via lean-action) (retry)
+      - name: Install Lean (via lean-action) (retry)
         if: steps.lean_install.outcome == 'failure'
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
+
+      - name: Restore this run's Lean build
+        uses: ./.github/actions/proof-build
+        with:
+          artifact-name: ${{ needs.spec.outputs.artifact-name }}
+          artifact-key: ${{ needs.spec.outputs.artifact-key }}
+          artifact-sha256: ${{ needs.spec.outputs.artifact-sha256 }}
 
       - name: Proof trust ban (sorry, native_decide) (scripts/proofs/trust_ban.sh)
         run: bash scripts/proofs/trust_ban.sh
 
   kernel-replay:
     name: Kernel replay (leanchecker)
+    needs: spec
     runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -224,20 +257,27 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Install Lean and build the specification (via lean-action)
+      - name: Install Lean (via lean-action)
         id: lean_install
         continue-on-error: true
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
 
       - name: Wait before retrying the Lean install
         if: steps.lean_install.outcome == 'failure'
         run: sleep 60
 
-      - name: Install Lean and build the specification (via lean-action) (retry)
+      - name: Install Lean (via lean-action) (retry)
         if: steps.lean_install.outcome == 'failure'
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
+
+      - name: Restore this run's Lean build
+        uses: ./.github/actions/proof-build
+        with:
+          artifact-name: ${{ needs.spec.outputs.artifact-name }}
+          artifact-key: ${{ needs.spec.outputs.artifact-key }}
+          artifact-sha256: ${{ needs.spec.outputs.artifact-sha256 }}
 
       - name: Kernel replay (leanchecker) (scripts/proofs/kernel_replay.sh)
         run: bash scripts/proofs/kernel_replay.sh
@@ -250,6 +290,7 @@ jobs:
   # See scripts/proofs/external.sh's isolation contract (caller wrappers/overrides are ignored).
   external-recheck:
     name: External re-check (con-leche, nanoda)
+    needs: spec
     runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CONCRETE_SELF_HOSTED == 'true') && fromJSON('["self-hosted","linux","x64","concrete"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
@@ -271,20 +312,27 @@ jobs:
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
 
-      - name: Install Lean and build the specification (via lean-action)
+      - name: Install Lean (via lean-action)
         id: lean_install
         continue-on-error: true
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
 
       - name: Wait before retrying the Lean install
         if: steps.lean_install.outcome == 'failure'
         run: sleep 60
 
-      - name: Install Lean and build the specification (via lean-action) (retry)
+      - name: Install Lean (via lean-action) (retry)
         if: steps.lean_install.outcome == 'failure'
         uses: leanprover/lean-action@v1
-        with: *lean_build
+        with: *lean_install
+
+      - name: Restore this run's Lean build
+        uses: ./.github/actions/proof-build
+        with:
+          artifact-name: ${{ needs.spec.outputs.artifact-name }}
+          artifact-key: ${{ needs.spec.outputs.artifact-key }}
+          artifact-sha256: ${{ needs.spec.outputs.artifact-sha256 }}
 
       - name: External re-check (con-leche, nanoda) (scripts/proofs/external.sh)
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
