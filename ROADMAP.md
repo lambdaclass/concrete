@@ -197,12 +197,10 @@ verbosity that buys clarity) get one home in `PHILOSOPHY.md` when the `wip/philo
     estimates and the requirement that slice 0's steps 1–7 land much less than the spike adds beyond
     step 0 are in [R-0743](#r-0743). Slice 0's step 0 is a one-time catch-up landing for branches
     from before 2026-12-02, not a precedent under this rule.
-11. <a id="rule-green-freeze-points"></a>**Only a green version is frozen**
-    ([2026-12-02](docs/decisions.md#decided-2026-12-02-agreement-and-freeze-points)). A version is
-    frozen only at a commit whose required CI passed at that exact SHA, under the result semantics
-    of rule 8; the decision record defines required CI. `wip/slice0-freeze` predates this rule and is not a precedent under it; slice 0's
-    step 0 ends in an interim seal that satisfies it, since full CI must pass on its exact tip
-    ([R-0743](#r-0743)).
+11. <a id="rule-green-freeze-points"></a>**Only a green version is frozen**: a version is frozen
+    only at a commit whose required CI passed at that exact SHA
+    ([2026-12-02](docs/decisions.md#decided-2026-12-02-agreement-and-freeze-points), which holds
+    the operative details).
 
 ### Scheduling rule
 
