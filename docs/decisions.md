@@ -14,6 +14,34 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-checker-first"></a>
+## Decided 2026-12-02 — Adopt the checker-first proof strategy
+
+Status: decided
+Source: owner
+
+Context: the coordinator described the open proposal [R-0744](../ROADMAP.md#r-0744) to the owner:
+
+> One open question also touches the philosophy: the "checker-first" proposal. It would replace
+> large hand-written proofs with a small proven checker that validates each compilation. That could
+> make the proofs much smaller and easier to read, but it has real costs. It isn't decided: it waits
+> for two independent design reviews and then your decision, before compiler work on slice 1 starts.
+
+Owner's answer (2026-12-02), verbatim:
+
+> oaky i do want this we have to do this
+
+Decided:
+
+1. **The project adopts the checker-first proof strategy** of [R-0744](../ROADMAP.md#r-0744). The
+   owner decided before the two design reviews. They still run, before slice 1's compiler work,
+   and now decide how the strategy is applied, not whether it is.
+2. **The costs listed in R-0744 remain design obligations** for those reviews, and
+   [R-0583](../ROADMAP.md#r-0583)'s table and the [size budgets](../ROADMAP.md#slice-size-budgets)
+   are revised when they report. Within slices 0 and 1, a question the reviews raise is decided
+   under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar) when Claude, Codex
+   and agy agree; any other goes to the owner.
+
 <a id="decided-2026-12-02-agreement-and-freeze-points"></a>
 ## Decided 2026-12-02 — Slice 0–1 delegated decisions need all three models; freeze only a green version
 
@@ -133,9 +161,8 @@ correction. Measured from git on 2026-12-02, counting `.lean` lines outside `leg
   on its own (CI run 46609255840 failed), and the
   [step-0 ruling](#decided-2026-12-02-step0-contents) requires full CI to pass on the exact tip.
 
-Not decided: the checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) is a proposal. It
-waits for two independent design reviews and then the owner's decision, before slice 1's compiler
-work. It is listed under [waiting for the owner](#waiting-for-the-owner).
+The checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) was a proposal when this entry
+was recorded. The owner adopted it later the same day ([record](#decided-2026-12-02-checker-first)).
 
 <a id="decided-2026-12-02-step0-contents"></a>
 ## Decided 2026-12-02 — Contents of slice 0's landing step 0 (delegated ruling)
@@ -933,8 +960,6 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
-8. [Checker-first proof strategy](../ROADMAP.md#r-0744) (R-0744), after two independent design
-   reviews and before slice 1's compiler work.
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 

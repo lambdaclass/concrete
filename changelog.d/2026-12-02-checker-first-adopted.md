@@ -1,0 +1,1 @@
+- Owner adopted the checker-first proof strategy (R-0744) on 2026-12-02. Its two design reviews now decide how it is applied, before slice 1's compiler work; R-0583's table and the size budgets are revised when they report.
