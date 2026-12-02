@@ -26,7 +26,10 @@ and `import Lean` alone needs about 1.6 GB to elaborate, about 0.64 GB for this 
 open Lean
 
 def inside (libraries : List System.FilePath) (olean : System.FilePath) : Bool :=
-  libraries.any fun library => (olean.toString.dropPrefix? (library.toString ++ "/")).isSome
+  libraries.any fun library =>
+    let directory := library.toString
+    let directory := if directory.endsWith "/" then directory else directory ++ "/"
+    (olean.toString.dropPrefix? directory).isSome
 
 partial def visit (libraries : List System.FilePath) (seen : IO.Ref NameSet) (module : Name) : IO Unit := do
   if (← seen.get).contains module then return

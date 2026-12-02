@@ -257,7 +257,7 @@ def failing_declarations(text, output):
             message = json.loads(row)
             line = message.get("pos", {}).get("line")
             if message.get("severity") == "information" and line in queries:
-                tainted[queries[line]] = "sorryAx" in message["data"]
+                tainted[queries[line]] = tainted.get(queries[line], False) or "sorryAx" in message["data"]
     missing = [name for line, name in queries.items() if name not in tainted and name not in found]
     if missing:
         raise HarnessError(f"no `#print axioms` answer for {', '.join(missing)}")
