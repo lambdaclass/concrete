@@ -1,6 +1,7 @@
 import ConcreteSpec.Spec.GrammarVocab
 import ConcreteSpec.Spec.LL1
 import ConcreteSpec.Spec.GrammarData
+import ConcreteSpec.SealedEquations.Spec.GrammarData
 
 namespace ConcreteSpec.GrammarData
 

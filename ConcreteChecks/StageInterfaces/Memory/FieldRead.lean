@@ -1,6 +1,7 @@
 import Concrete.Memory.Lifetimes
 import Concrete.Memory.ReferenceSSA
 import Concrete.SSA
+import Concrete.SealedEquations.Interfaces.Contracts
 
 namespace ConcreteChecks.FieldRead
 open Concrete Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface

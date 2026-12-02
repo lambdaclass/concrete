@@ -74,3 +74,9 @@ example : (Observation.trapped .arithmeticOverflow).status = (Observation.exited
     Observation.trapped .arithmeticOverflow ≠ .exited 134 := by decide
 
 end ConcreteSpec.Observe
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Observe.Observation.status.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Observe.observe.eq_1

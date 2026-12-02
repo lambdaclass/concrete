@@ -257,3 +257,35 @@ def SignedNetSound (d : Int × SignedInterval) : Prop := SignedInterval.Sound d.
 
 
 end ConcreteSpec.Core.Leak
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Account.WF.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Account.alloc.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Account.empty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Account.enter.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Account.free.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Account.reset.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.ActionPermitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Bound.Sound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Bound.SoundOptional.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.ByteBoundSound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.ByteBoundSoundOptional.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.FiniteActionPermitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.LineageReport.Sound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Memory.empty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.Memory.set.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.ReportSound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.ResetConservation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.ResetConserved.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.SignedInterval.Sound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.SignedNetSound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.accountMemory.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.allocated.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.apply.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.freed.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.observedPeak.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.resetBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.resetOutflow.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Leak.run.eq_1

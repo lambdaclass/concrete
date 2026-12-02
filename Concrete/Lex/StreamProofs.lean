@@ -1,5 +1,7 @@
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.Proofs.Ident
+import Concrete.SealedEquations.Interfaces.Contracts
+import ConcreteSpec.SealedEquations.StageInterface
 
 namespace Concrete.Lex.Bridge
 open ConcreteSpec.StageInterface Concrete.Interfaces

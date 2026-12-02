@@ -311,3 +311,14 @@ example : Run State.init [.newAlloc ⟨0⟩ 10, .while_ ⟨0⟩ 20 30 [.alloc �
     .whileExit <| .release rfl .nil
 
 end ConcreteSpec.Brand
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.GR.erase.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.State.bind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.State.init.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.Val.erase.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.brandOf.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.erased.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Brand.ghost.eq_1

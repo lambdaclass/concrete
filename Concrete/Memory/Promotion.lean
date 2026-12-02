@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
 
 /-! Preservation of instruction-local formation under Memory-to-SSA promotion. -/
 

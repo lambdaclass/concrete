@@ -1,4 +1,8 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Backend.LLVMIR
+import Concrete.SealedEquations.Interfaces.Carriers
+import Concrete.SealedEquations.Interfaces.Contracts
+import ConcreteSpec.CoreEquations
 
 /-!
 # Slice 0 freeze controls (unit F9c): two-module LLVM handoff

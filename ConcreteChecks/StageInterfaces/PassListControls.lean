@@ -3,6 +3,10 @@ import Concrete.Interfaces.Pipeline
 import Concrete.Lex.StreamProofs
 import Concrete.IntegratedCore
 import Concrete.Parse
+import Concrete.SealedEquations.Interfaces.Carriers
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.SealedEquations.Interfaces.Pipeline
 
 /-!
 # Slice 0 freeze controls (unit F9c): `passesAt` folds, `RoutePipeline` indexing, and `AccountsFor`

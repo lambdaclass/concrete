@@ -2,6 +2,8 @@ import Concrete.Memory.Refinement
 import ConcreteSpec.Proofs.Hybrid
 import ConcreteSpec.Proofs.Memory
 import ConcreteSpec.Proofs.Scalar
+import Concrete.SealedEquations.Interfaces.Contracts
+import ConcreteSpec.SealedEquations.StageInterface
 
 namespace Concrete.Memory
 

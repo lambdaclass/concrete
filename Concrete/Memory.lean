@@ -2,6 +2,8 @@ import Concrete.MIR
 import Concrete.CFG
 import Concrete.Interfaces.Pipeline
 import ConcreteSpec.Proofs.Basics
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.SealedEquations.Interfaces.Pipeline
 
 namespace Concrete.Memory
 

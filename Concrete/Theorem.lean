@@ -393,7 +393,7 @@ structure Profile where
 /-- The build identity check compares this kernel-reducible pin to Lake's declared
 and resolved revisions. Handoffs also check the imported backend compiler identity. -/
 def pinnedLCBRevision : Option String :=
-  some "1d2584c0f6cfa9ba10bd918bc62234c5878dd38f"
+  some "add88486a8582c48ee64f6e4a5814da4b6bc72d6"
 
 def Profile.invocation (profile : Profile) (role : ToolRole) (pin : ToolInvocation) : Prop :=
   profile.tools.filter (·.role == role) = [pin]
@@ -1528,7 +1528,7 @@ theorem answerOrigins : SiteOrigins answerInput.path answerOutput.core answerOut
   with_unfolding_all
     exact ⟨List.nil_sublist _, rfl⟩
 
-private def declaredRevision := "1d2584c0f6cfa9ba10bd918bc62234c5878dd38f"
+private def declaredRevision := "add88486a8582c48ee64f6e4a5814da4b6bc72d6"
 
 theorem pinnedRevision : pinnedLCBRevision = some declaredRevision := by
   with_unfolding_all rfl

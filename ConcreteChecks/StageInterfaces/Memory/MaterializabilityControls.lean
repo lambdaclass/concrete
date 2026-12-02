@@ -4,6 +4,7 @@ import ConcreteSpec.Spec.Slice0Layout
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-! Standalone freeze controls for MIR materializability (`Materializable`,
 `MIRHandoffWF`), typed-root retention (`RetainsTypedRoots`, `LowersMemory.materializable`,

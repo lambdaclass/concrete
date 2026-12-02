@@ -968,3 +968,13 @@ theorem lowerGraph_ok_of_unambiguous {language : CoreLanguage}
 end UnambiguousPlacement
 
 end Concrete.Memory
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Memory.definitionRoot.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.entryDomain.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.hasAmbiguousJoin.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.lifetimeChange.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.nextEntries.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.walkEntries.eq_1

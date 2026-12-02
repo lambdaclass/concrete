@@ -1,4 +1,5 @@
 import ConcreteSpec.Admission.Early
+import ConcreteSpec.SealedEquations.StageInterface
 
 /-! Discharge transfer and admission soundness for the straight-line Core
 fragments shared by Slices 0 and 1. -/

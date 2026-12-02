@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Pipeline
 import Concrete.IntegratedCore.Agreement
 import Concrete.Core.LowerMIR
+import ConcreteSpec.SealedEquations.StageInterface
 
 /-! The elaboration implementation for the frozen slice-indexed Core handoff. -/
 

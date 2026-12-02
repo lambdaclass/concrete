@@ -54,6 +54,7 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   cmp "$work/artifact-utc/vectors" "$work/artifact-pacific/vectors"
   echo "ok   canonical artifact bytes and SHA-256 goldens in two environments, payload substitutions"
   bash scripts/checks/compiler/f31_census.sh
+  bash scripts/checks/compiler/import_fidelity.sh
   # Lake reuses each topic's checked olean. Allow for a cold native runner.
   stage_controls=(python3 -I "$root/scripts/checks/compiler/stage_controls.py")
   build stage-interface-controls "$work/stage-interface-controls.log" bounded 360 \

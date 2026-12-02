@@ -5,6 +5,8 @@ import Concrete.Backend.Runtime
 import LeanCompilerBackend.Verified.Job
 import LeanCompilerBackend.AMD64
 import LeanCompilerBackend.AArch64
+import Concrete.SealedEquations.Interfaces.Carriers
+import Concrete.SealedEquations.Interfaces.Formation
 
 /-!
 # Production pure LCB emitter and in-process assembler
@@ -2724,3 +2726,11 @@ example :
 end Controls
 
 end Concrete.Backend.EmitLCB
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.assembleFunction.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.collectSplitEdges.go.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instDefs.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLCB.instWidth.eq_1

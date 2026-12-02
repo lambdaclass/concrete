@@ -788,3 +788,19 @@ example : all.all (fun (_, p) => wf p) := by decide
 end Examples
 
 end Concrete.BIR
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.BIR.Inst.wf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.ScalarBridge.toCore.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.Term.wf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.edgeWf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.enter.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.evalOp.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.execInsts.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.intArgs.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.operandHas.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.run.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.BIR.wf.eq_1

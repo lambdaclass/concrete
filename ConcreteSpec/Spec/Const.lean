@@ -656,3 +656,30 @@ A type universe with the scalar types and one type that is not `Copy`, `text`. -
 
 
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ActualRefChain.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CEvalResult.NonValue.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CEvalResult.bind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CExpr.eval.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CExpr.fallibleFree.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CExpr.height.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CExpr.refs.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.CExpr.ty?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ConstantType.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ReferencesEarlier.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.SourceReference.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.bothBool.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.dependsOn.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.evalConsts.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.readyDecl.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.refChain.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.sameInt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.sameIntTy.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.sortConsts.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.sortConstsAux.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.takeReady.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.twoBools.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.typeConsts.eq_1

@@ -1,4 +1,5 @@
 import Concrete.Memory.ReferenceSSA
+import Concrete.SealedEquations.Interfaces.Contracts
 
 /-! The reference builder implements edge parallel copies by promoting virtual
 parameters and inserting the exact operand loads and materialized stores. -/

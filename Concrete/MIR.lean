@@ -316,3 +316,9 @@ theorem lower_correct {source admitted mir} (ha : Admission.check source = .ok a
   simpa only [(Admission.check_evidence ha).1] using h
 
 end Concrete.MIR
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.MIR.evalOp.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.MIR.run.eq_1

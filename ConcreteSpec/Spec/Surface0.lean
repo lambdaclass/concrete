@@ -782,3 +782,22 @@ instance (locals : List String) (name : String) : Decidable (BinderLegal locals 
   infer_instance
 
 end ConcreteSpec.Surface0
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.ByteEscape.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.DigitsAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Position.advance.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Position.span.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.StringEscape.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.SuffixAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.TokenValue.fixed.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Encodes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Four.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.One.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Three.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Two.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.fixed.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.intTySpelling.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.wordValue.eq_1
