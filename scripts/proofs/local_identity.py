@@ -19,7 +19,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 # Equation lemmas the scan marks but admits because their definition is clean (local_identity.lean,
-# ISS-XXXX: a generated statement's re-elaborated `List Nat` binder). Growth is reviewed here.
+# ISS-0134: a generated statement's re-elaborated `List Nat` binder). Growth is reviewed here.
 EXEMPTED = sorted([
     'ConcreteSpec.Borrow.elem.eq_1',
     'ConcreteSpec.Borrow.vrun.eq_3',

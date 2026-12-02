@@ -383,7 +383,7 @@ def main (args : List String) : IO Unit := do
     -- is, which this scan inspects itself. The lemmas this admits although the scan marks them
     -- are reported (`exempted`) and pinned by local_identity.py: Lean's equation generator
     -- re-elaborates a `GetElem` validity binder over `Numbers` as a raw `List Nat` binder, which the
-    -- carrier scan reads as a spelling carrier in the generated statement only (ISS-XXXX).
+    -- carrier scan reads as a spelling carrier in the generated statement only (ISS-0134).
     if isReservedName env n then
       if let some b := reservedBase env n then
         if !tainted.contains b then
