@@ -20,7 +20,7 @@ private def countVirtsBefore : List (Sigma (MemoryPlace EarlyTy)) → Nat → Na
     (match p.storage with | .virtual => 1 | .materialized => 0) + countVirtsBefore tl n
 
 private theorem virtualParamSlot_exists (params : List (Sigma (MemoryPlace EarlyTy)))
-    (wf : VirtualParamDestinations params)
+    (whole : WholeVirtual params)
     (extraVirts : List (PlaceId × EarlyTy)) :
     ∃ slot : Nat → Nat,
       (∀ i j, i < params.length → j < params.length → slot i = slot j → i = j) ∧
@@ -128,7 +128,7 @@ private theorem virtualParamSlot_exists (params : List (Sigma (MemoryPlace Early
   · intro i ty mParam hGet hVirt
     have hPath : mParam.logical.path = [] := by
       have hMem := List.mem_of_getElem? hGet
-      exact wf.2 _ (List.mem_filter.mpr ⟨hMem, beq_iff_eq.mpr hVirt⟩)
+      exact whole _ hMem hVirt
     obtain ⟨hLt, hRawGet⟩ := hCountGet params i ty mParam hGet hVirt
     refine ⟨hPath, ?_⟩
     have hSlotEq : slot i = countVirtsBefore params i := by simp [slot, hGet, hVirt]
@@ -347,7 +347,9 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
               rw [empty]
               rfl
             obtain ⟨slot, hSlotInj, hSlotGet⟩ :=
-              virtualParamSlot_exists mb.params (wf.promotion.2.1 _ hf _ hMIn) extraVirts
+              virtualParamSlot_exists mb.params
+                (fun p hp => wf.promotion.2.2.2.1 _ hf _ hMIn p
+                  (List.mem_append_left _ (List.mem_append_left _ hp))) extraVirts
             refine ⟨headBlock,List.mem_cons_self,rfl,⟨slot, hSlotInj, fun i ty mParam hGet hVirt => ?_⟩, ?_, ?_⟩
             · obtain ⟨hPath, hSlotAt⟩ := hSlotGet i ty mParam hGet hVirt
               rw [← hSlotsEq] at hSlotAt

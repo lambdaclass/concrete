@@ -386,6 +386,67 @@ theorem linear_literal_admitted :
     raise HarnessError(f"{variant.label}: unexpected linear-literal verdict\n{result.stdout}{result.stderr}")
 
 
+def address_variants():
+    formation = Path("Concrete/Interfaces/Formation.lean")
+    source = formation.read_text()
+    roots = [Path("ConcreteChecks/StageInterfaces/Memory/AddressFormation.lean")]
+    graph = module_graph(roots)
+    old = (
+        "    (memory : Memory lang profile) : Prop :=\n"
+        "  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,\n"
+        "    ∀ addr ∈ op.instruction.addressOperands, addr.2.storage = .materialized"
+    )
+    check = (
+        "    (memory : Memory lang profile) : Bool :=\n"
+        "  memory.functions.all fun fn => fn.2.2.blocks.toList.all fun b => b.body.all fun op =>\n"
+        "    op.instruction.addressOperands.all fun addr => addr.2.storage == .materialized"
+    )
+    proof = (
+        "  simp only [checkAddressesMaterialized, AddressesMaterialized, List.all_eq_true, beq_iff_eq]"
+    )
+    if any(source.count(anchor) != 1 for anchor in (old, check, proof)):
+        raise HarnessError("address-materialization mutation anchors changed")
+    mutant = (source.replace(old, "    (_memory : Memory lang profile) : Prop := True")
+              .replace(check, "    (_memory : Memory lang profile) : Bool := true")
+              .replace(proof, "  simp [checkAddressesMaterialized, AddressesMaterialized]"))
+    return [
+        Variant("address operand clause control", roots, {}, graph),
+        Variant("address materialization omitted", roots, {formation: mutant}, graph),
+    ]
+
+
+def address_verdict(variant):
+    variant.require_built()
+    [path] = variant.roots
+    text = path.read_text()
+    if variant.label == "address operand clause control":
+        result = run_lean(["--json", path], variant.env, observer_options(path))
+        if result.returncode == 0:
+            return "ok", "the clause accepts materialized addresses and rejects virtual addresses"
+    else:
+        witness = """
+theorem virtual_address_admitted (project : Project) (origin : Origin) (profile : Profile) :
+    (candidate project origin profile .virtual).checkAddressesMaterialized = true := rfl
+
+#print axioms virtual_address_admitted
+
+"""
+        probe = variant.directory / "AddressClauseProbe.lean"
+        probe.write_text(text.replace("end StageInterfaceControls.AddressFormation",
+                                      witness + "end StageInterfaceControls.AddressFormation"))
+        reject_start = next(i for i, line in enumerate(text.splitlines(), 1)
+                            if line.startswith("theorem rejects_virtual_address"))
+        result = run_lean(["--json", probe], variant.env, observer_options(path))
+        found = errors(result.stdout)
+        if (result.returncode == 1 and found and all(
+                line in (reject_start, reject_start + 1) and "checkAddressesMaterialized" in error
+                for line, error in found)
+                and "virtual_address_admitted' depends on axioms:" in result.stdout
+                and "sorryAx" not in result.stdout):
+            return "killed", "the omitted clause admits a virtual address"
+    raise HarnessError(f"{variant.label}: unexpected address verdict\n{result.stdout}{result.stderr}")
+
+
 def main():
     configure(MEASUREMENTS)
     source = CONTRACTS.read_text(encoding="utf-8")
@@ -413,7 +474,15 @@ def main():
     for variant in literal_copy_variants():
         variants.append(variant)
         verdicts[variant.label] = literal_copy_verdict
-    expected.update({"linear literal witness control": "ok", "literalCopy weakened": "killed"})
+    for variant in address_variants():
+        variants.append(variant)
+        verdicts[variant.label] = address_verdict
+    expected.update({
+        "linear literal witness control": "ok",
+        "literalCopy weakened": "killed",
+        "address operand clause control": "ok",
+        "address materialization omitted": "killed",
+    })
     results = build_variants(variants, lambda variant: verdicts[variant.label](variant))
     for variant, (verdict, detail) in zip(variants, results):
         print(f"verdict\t{variant.label}\t{verdict}\t{detail} ({variant.summary()})", flush=True)
@@ -423,7 +492,7 @@ def main():
              if verdict != expected[label]]
     if wrong:
         raise SystemExit("unexpected verdicts: " + "; ".join(wrong))
-    print(f"ok   every memory-exhaustion mutant is killed ({len(MUTANTS) + 1}); "
+    print(f"ok   every memory-exhaustion mutant is killed ({len(MUTANTS) + 3}); "
           f"the controls are {', '.join(verdict for *_, verdict in CONTROLS)}", flush=True)
 
 
