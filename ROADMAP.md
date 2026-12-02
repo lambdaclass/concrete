@@ -184,13 +184,14 @@ verbosity that buys clarity) get one home in `PHILOSOPHY.md` when the `wip/philo
     fixed number of writer rounds, set per slice, and then its result lands behind the normal
     checks. It may land partially, but only as self-contained, kernel-checked, `sorry`-free pieces
     that leave no dead code and no unproved pass on main. A landing drops the spike's dead
-    scaffolding and retires witnesses it does not need. Each landing step reports the net Lean and
-    script lines it adds to main against its estimate. A step well over its estimate is a
+    scaffolding, and each witness kept on main justifies a non-vacuity claim the validator cannot.
+    Each landing step reports the Lean and script lines it adds, removes and nets on main against
+    its estimate. A step well over its estimate is a
     non-blocking review finding: the reviewer escalates it to the coordinator, and to the owner
     when the overrun is large. Each slice also has a [size budget](#slice-size-budgets), counted in
     the unit defined there, and reports its actual size at closure. Slice 0's landing steps, their
-    estimates and the requirement that slice 0's landed code be much smaller than its spike are in
-    [R-0743](#r-0743).
+    estimates and the requirement that slice 0's steps 1–7 land much less than the spike adds beyond
+    step 0 are in [R-0743](#r-0743).
 
 ### Scheduling rule
 
@@ -252,7 +253,7 @@ and owned by the task that removes its structural class.
 
 ## The queue
 
-**Active:** slice 0's landing ([R-0743](#r-0743)) has priority over other work, with `B1` in parallel within the two-slices-in-progress limit ([2026-12-02](docs/decisions.md#decided-2026-12-02-slice0-landing-and-size)). `B0a` (compiling real Slice-0 `.con` files through unverified LLVM and LCB builds with per-lowering proofs and Lean oracle matching on an unfrozen Core) and the incremental `A2i` spec pieces needed by Slices 0–5 ([2026-11-22 reordering](docs/decisions.md#decided-2026-11-22-roadmap-reordering)). What waits for the owner is [listed in the decisions](docs/decisions.md#waiting-for-the-owner). `B1` starts alongside the `B0a` remainder under the [slice ordering rule](#slice-ordering). **Next:** `B0b` (cross-backend comparison, `R-0579` BIR → LCB-IR adapter proof, ASan and the front-end differential fuzzer, in parallel with early slices) and Slices 2–5 → `LP0`, then Slices 6–11 ending in `A2c` Core freeze and **0.1**. The legacy move (T0–T2) has landed; A1 and A2b feed A2i. A2a (provisional approval of the Core shape, decision row Q9.19) is done: the owner approved every Core row on 2026-11-05 ([record](docs/decisions.md#decided-2026-11-05)); the approval binds the design without freezing it.
+**Active:** `B0a` (compiling real Slice-0 `.con` files through unverified LLVM and LCB builds with per-lowering proofs and Lean oracle matching on an unfrozen Core) and the incremental `A2i` spec pieces needed by Slices 0–5 are in progress ([2026-11-22 reordering](docs/decisions.md#decided-2026-11-22-roadmap-reordering)), and slice 0's landing ([R-0743](#r-0743)) has priority over other work ([2026-12-02](docs/decisions.md#decided-2026-12-02-slice0-landing-and-size)). `B1` starts alongside the `B0a` remainder under the [slice ordering rule](#slice-ordering), within the limit of two slices in progress. What waits for the owner is [listed in the decisions](docs/decisions.md#waiting-for-the-owner). **Next:** `B0b` (cross-backend comparison, `R-0579` BIR → LCB-IR adapter proof, ASan and the front-end differential fuzzer, in parallel with early slices) and Slices 2–5 → `LP0`, then Slices 6–11 ending in `A2c` Core freeze and **0.1**. The legacy move (T0–T2) has landed; A1 and A2b feed A2i. A2a (provisional approval of the Core shape, decision row Q9.19) is done: the owner approved every Core row on 2026-11-05 ([record](docs/decisions.md#decided-2026-11-05)); the approval binds the design without freezing it.
 
 | row | goal | tasks | done when |
 |---|---|---|---|
@@ -371,15 +372,19 @@ closure: std, `ConcreteSpecEvidence/` (evidence controls and mutants), `Concrete
 tests, `scripts/` and `legacy/`. On 2026-12-02, main had about 38.1k counted lines under
 `ConcreteSpec/` and 36.5k under `Concrete/`, against 14.0k in `ConcreteSpecEvidence/`, 8.6k in
 `ConcreteChecks/` and 8.1k in `scripts/`. This unit differs from the landing-step estimates of
-[R-0743](#r-0743), which count net Lean and script lines on main across the whole tree. Row 0
-reuses R-0743's central figure, within the ±2x tolerance below. These are pre-design estimates,
+[R-0743](#r-0743), which count Lean and script lines on main across the whole tree. Slice 0 has
+two rows, so that the re-plan at its closure compares like with like. Step 0 is measured in this
+unit through `wip/slice0-step0` at `2b45e8f39`: 74,747 counted lines on main against 129,944 there,
+or +55,197; its repair groups are added once measured. Steps 1–7 reuse R-0743's central figure,
+within the ±2x tolerance below. These are pre-design estimates,
 accurate to about a factor of two either way. Each slice reports its actual size at closure. The
 budgets are re-planned once slice 0 lands: its actual size is compared with its estimate before
 slice 1's compiler work starts. The [checker-first proposal](#r-0744) would change them if adopted.
 
 | slice | estimated added lines |
 |---|---|
-| 0 (remainder, [R-0743](#r-0743)) | +10–25k (central estimate) |
+| 0, step 0 ([R-0743](#r-0743), measured through `2b45e8f39`) | +55.2k, plus the repair groups |
+| 0, steps 1–7 ([R-0743](#r-0743)) | +10–25k (central estimate) |
 | `B0b` | +15–30k |
 | 1 | +15–30k |
 | 2 | +10–25k |
@@ -400,7 +405,7 @@ slice 1's compiler work starts. The [checker-first proposal](#r-0744) would chan
 | 19 | +15–30k |
 | 20 | +15–30k |
 | 21 | +40–80k |
-| total | about 0.5–1M |
+| total | about 0.53–1.03M, roughly 0.5–1M |
 
 `LP0` has no estimate yet.
 
@@ -663,7 +668,7 @@ archive. Rows for C–G are summaries. Each is refined when its phase becomes ne
 
 | task | objective | done when | depends on |
 |---|---|---|---|
-| <a id="r-0743"></a>R-0743 | Land slice 0's IR1 renaming proof on main in small steps ([2026-12-02 decision](docs/decisions.md#decided-2026-12-02-slice0-landing-and-size): slice 0's landing has priority over other work; `B1` may proceed in parallel within the limit of two slices in progress). The proof lives only on `wip/fz-ir1`, 418 commits past its merge base with main and about 116k Lean lines beyond main. The code landed on main must be much smaller than that spike. | the steps land in order, each behind the normal checks: (0) an interim seal of the contract files, landed alone first, which the owner chose over one combined reseal at the end of porting: the seal manifest `scripts/checks/lib/stage_interfaces.sha256` and the sealed `Concrete/Interfaces/Contracts.lean`, `Formation.lean` and `Pipeline.lean`; (1) the agreed reseal decisions; (2) the SSA type and the replacement of the register view; (3) destructure and `addWithOverflow`; (4) reconciliation of the proof's shapes with the reference lowering; (5) the executable validator and `SimStatic`; (6) composition and deletion of the spike names; (7) follow-ups. Under [rule 10](#rule-small-landings) each step reports the net Lean and script lines it adds to main against its estimate; a step well over its estimate is a non-blocking finding escalated to the coordinator, and to the owner when the overrun is large. Every figure below is net lines on main, counting Lean and script lines across the whole tree, unlike the [slice size budgets](#slice-size-budgets). Estimates: step 0 about 0 new lines; step 1 +1–3k; step 2 +3–8k, largely code moved from the spike; step 3 +3–6k; step 4 +2–8k; step 5 +8–15k, which should let hand-written witnesses retire; steps 6–7 net −5k to −15k. The step ranges sum to about +2k to +35k net for steps 1–7, with +10–25k as the central estimate. Each witness kept on main justifies a non-vacuity claim the validator cannot. Main had about 107k Lean lines outside `legacy/` on 2026-12-02; assuming the net script lines are small, the central net gives about 117–132k Lean lines after slice 0, and the full step range about 109–142k. These steps deliver the slice-0 instances of R-0501 and [R-0583](#r-0583) | — |
+| <a id="r-0743"></a>R-0743 | Land slice 0 on main in small steps ([2026-12-02 decision](docs/decisions.md#decided-2026-12-02-slice0-landing-and-size): slice 0's landing has priority over other work; `B1` may proceed in parallel within the limit of two slices in progress). The IR1 renaming proof lives only on `wip/fz-ir1` (`6580b6917`): 418 commits past its merge base with main, and 116,188 Lean lines beyond main (223,047 against 106,859). Its base, `wip/slice0-freeze` (`df49b8e10`), is not on main either: 56 commits and +63,080/−2,412 Lean lines over the merge base. It introduces `Concrete/Interfaces/Formation.lean` and the 22-file seal; on main the seal covers 10 files. Steps 1–7 must land much less than the 41,677 Lean lines the spike adds beyond step 0 (223,047 against 181,370). | the steps land in order, each behind the normal checks: (0) a landing of its own, first, which the owner chose over one combined reseal at the end of porting. It holds `wip/slice0-freeze`, then the step-0 commits rebuilt from the spike (138 in the step-0 ruling, 70 rebuilt commits on `wip/slice0-step0` at `2b45e8f39`), then the repair groups ported from the spike (the trust ban, the External re-check, the final equation-owner design with the LCB pin, the mutation harness, and the generic refinement lemmas). Last comes the interim re-pin of the seal manifest `scripts/checks/lib/stage_interfaces.sha256` over the 22 sealed files, including `Concrete/Interfaces/Contracts.lean`, `Concrete/Interfaces/Formation.lean` and `Concrete/Interfaces/Pipeline.lean`. (1) the agreed reseal decisions; (2) the SSA type and the replacement of the register view; (3) destructure and `addWithOverflow`; (4) reconciliation of the proof's shapes with the reference lowering; (5) the executable validator and `SimStatic`; (6) composition and deletion of the spike names; (7) follow-ups. Under [rule 10](#rule-small-landings) each step reports the Lean and script lines it adds, removes and nets on main against its estimate. A step well over its estimate is a non-blocking finding escalated to the coordinator, and to the owner when the overrun is large. Every figure below counts Lean and script lines on main across the whole tree, unlike the [slice size budgets](#slice-size-budgets). Step 0 is measured through `2b45e8f39`: +74,511 Lean lines net (+77,317/−2,806; 106,859 → 181,370) and +6,065 non-Lean lines under `scripts/` (+6,586/−521). Its repair groups add about +4–5k non-golden lines, not yet measured, and the re-pin adds about 0. Estimates for the later steps: step 1 +1–3k; step 2 +3–8k, largely code moved from the spike; step 3 +3–6k; step 4 +2–8k; step 5 +8–15k, which should let hand-written witnesses retire; steps 6–7 net −5k to −15k. Steps 1–5 sum to +17–40k, so steps 1–7 sum to about +2k to +35k net, with +10–25k as the central estimate. Each witness kept on main justifies a non-vacuity claim the validator cannot. Main's Lean total is 181,370 after step 0's commits. It is about 185–186k with the repair groups (181.4k + 4–5k, counting every repair line as Lean, an upper bound). After steps 1–7 it is about 195–211k at the central net (185.4–186.4k + 10–25k), and about 187–221k over the full range (+2–35k). These steps deliver the slice-0 instances of R-0501 and [R-0583](#r-0583) | — |
 | R-0425 | The conformance format and suite: each example names its rule, source and outcome (result, refusal code or trap), and one runner per implementation runs it through the Lean semantics and through the compiler | slice 1's examples pass both runners; the suite is versioned and published at 0.1, and complete at D; first applicable increment at B0a; the approved slice-1 obligations remain due at B1; from B0a, refusal fixtures assert rule revision, kind, primary location and applicable labelled related origins, and planted wrong locations fail; fixed-input location assertions coexist with subject/rule identity matching across fix edits; checking stops at the first error per file ([decision](docs/decisions.md#recovered-29-12)) | R-0560 |
 | R-0701 | Enforce exercised-rule coverage through R-0425's conformance runner and R-0615's rule registry (owner, 2026-11-11: "yes add the 5 thigns", approving the proposal including every rule exercised by an example) | every authoritative landed spec rule, including foundation C1–C10 as each lands and each slice's additions, is exercised by at least one executed example or test; derive the denominator from R-0615's live registry using R-0603's retired-ID registry to exclude retired rules, and list unexercised IDs, distinguishing execution from a mere ID reference; the covered suite passes, while a planted unexercised rule and a removed exercise are reported and fail the check; extend R-0500's examples and feed R-0555's retirement coverage rather than creating another inventory; Home: tooling (rule exercise reporting in the conformance runner). Gate: exercised-rule coverage and missing-exercise controls, starting at B0a and repeated for every addition | R-0615, R-0603, R-0571, R-0500, R-0425 |
 | R-0499 | Independent Core judgments and an authoritative checker proved to correspond | correspondence proved for slice 1, with positive and rule-breaking mutation controls; first applicable increment at B0a; the approved slice-1 obligations remain due at B1 | R-0500 |

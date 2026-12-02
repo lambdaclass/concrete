@@ -36,19 +36,27 @@ Owner's answers (2026-12-02), verbatim:
 1. **Slice 0's landing has priority.** The IR1 renaming proof lands on main ahead of other work in
    the steps of [R-0743](../ROADMAP.md#r-0743). Slice 1 (`B1`) may proceed in parallel within the
    limit of two slices in progress ([slice ordering](../ROADMAP.md#slice-ordering)).
-2. **Landing step 0 is an interim seal of the contract files, landed alone first** (option 1):
-   the seal manifest `scripts/checks/lib/stage_interfaces.sha256` and the sealed
-   `Concrete/Interfaces/Contracts.lean`, `Formation.lean` and `Pipeline.lean`.
-3. **Landing size goal.** Slice 0's code landed on main must be much smaller than the
-   `wip/fz-ir1` spike. In general a landing drops the spike's dead scaffolding and retires
-   witnesses it does not need. Each landing step reports the net Lean and script lines it adds to
-   main against its estimate. A step well over its estimate is a non-blocking review finding,
+2. **Landing step 0 is a landing of its own, first, ending in an interim seal** (option 1). It
+   holds `wip/slice0-freeze`, which is not on main: 56 commits and +63,080/−2,412 Lean lines over
+   the merge base, introducing `Concrete/Interfaces/Formation.lean` and the 22-file seal (main's
+   seal covers 10 files). Then come the step-0 commits rebuilt from `wip/fz-ir1` and the repair
+   groups ported from it. Last comes the interim re-pin of `scripts/checks/lib/stage_interfaces.sha256`
+   over the 22 sealed files, including `Concrete/Interfaces/Contracts.lean`,
+   `Concrete/Interfaces/Formation.lean` and `Concrete/Interfaces/Pipeline.lean`. Step 0 brings
+   main from 106,859 Lean lines to 181,370 through `wip/slice0-step0` at `2b45e8f39`, and to about
+   185k with the repair groups. Steps 1–7 add +10–25k at the central estimate (+2k to +35k over
+   the full range), giving about 195–211k after slice 0 ([R-0743](../ROADMAP.md#r-0743)).
+3. **Landing size goal.** Slice 0's steps 1–7 must land much less than the 41,677 Lean lines the
+   `wip/fz-ir1` spike adds beyond step 0. In general a landing drops the spike's dead scaffolding.
+   Each landing step reports the Lean and script lines it adds, removes and nets on main against
+   its estimate. A step well over its estimate is a non-blocking review finding,
    escalated to the coordinator, and to the owner when the overrun is large. Each witness kept on
    main justifies a non-vacuity claim the validator cannot. The step estimates are in
    [R-0743](../ROADMAP.md#r-0743).
 4. **Per-slice size budgets.** Each slice has an estimated number of net added proof, compiler and
    spec lines, excluding std and tests, in the unit the [table](../ROADMAP.md#slice-size-budgets)
-   defines by directory. They are pre-design estimates, accurate to about a factor of two. Each slice
+   defines by directory. Slice 0 has two rows in that unit: step 0, measured at +55,197 through
+   `2b45e8f39`, and steps 1–7 at +10–25k. They are pre-design estimates, accurate to about a factor of two. Each slice
    reports its actual size at closure, and the budgets are re-planned once slice 0 lands, before
    slice 1's compiler work.
 5. **Small landings.** There are no long-lived experimental branches. A proof spike gets a small
