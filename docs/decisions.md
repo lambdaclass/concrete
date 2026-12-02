@@ -33,14 +33,14 @@ Owner's answer (2026-12-02), verbatim:
 
 Decided:
 
-1. **The project adopts the checker-first proof strategy** of [R-0744](../ROADMAP.md#r-0744). The
-   owner decided before the two design reviews. They still run, before slice 1's compiler work,
-   and now decide how the strategy is applied, not whether it is.
-2. **The costs listed in R-0744 remain design obligations** for those reviews, and
-   [R-0583](../ROADMAP.md#r-0583)'s table and the [size budgets](../ROADMAP.md#slice-size-budgets)
-   are revised when they report. Within slices 0 and 1, a question the reviews raise is decided
-   under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar) when Claude, Codex
-   and agy agree; any other goes to the owner.
+1. **The project adopts the checker-first proof strategy** of [R-0744](../ROADMAP.md#r-0744).
+
+Not changed: the owner was shown the summary quoted above, not the full proposal. The two
+independent design reviews R-0744 required still run before slice 1's compiler work. The existing
+decisions governing R-0744's listed costs stay in force, including R-0579's
+[complete adapter theorem](#decided-2026-11-08-adapter). Rulings on how the strategy is applied
+follow the standing decision rules, including the
+[November 25 delegation](#decided-2026-11-25-freeze-and-grammar) for slices 0 and 1.
 
 <a id="decided-2026-12-02-agreement-and-freeze-points"></a>
 ## Decided 2026-12-02 — Slice 0–1 delegated decisions need all three models; freeze only a green version
