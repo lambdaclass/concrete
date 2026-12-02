@@ -14,6 +14,25 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-five-practices"></a>
+## Decided 2026-12-02 — Five working practices
+
+Status: decided
+Source: owner
+
+Context: asked what would make the project much better, the coordinator proposed five practices:
+the checker-first strategy; one shared proof kit, built once and reused by every checker; testing
+the compiler against the Lean model on generated programs before writing proofs; shorter records;
+and reliable automation (one watcher per CI run, builds done once and reused).
+
+Owner's answer (2026-12-02), verbatim:
+
+> go ahead with all five
+
+Decided: all five practices are adopted. Checker-first is recorded
+[separately](#decided-2026-12-02-checker-first). How each is carried out follows the standing
+decision rules.
+
 <a id="decided-2026-12-02-checker-first"></a>
 ## Decided 2026-12-02 — Adopt the checker-first proof strategy
 
