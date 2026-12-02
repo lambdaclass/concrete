@@ -20,21 +20,24 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 Status: decided
 Source: owner
 
-Context: under [checker-first](#decided-2026-12-02-checker-first), a stage's checker may reject the
-compiler's output when the compiler has a bug. The coordinator asked whether such a stage may then
-stop with an internal compiler error, publishing no output, or must carry a proof that it always
-succeeds on valid input. Claude, Codex and agy recommended allowing it: wrong output stays
-impossible, internal errors are top-priority bugs found by generated test programs, and what the
-language accepts or refuses does not change.
+Context: the coordinator asked, under [checker-first](#decided-2026-12-02-checker-first):
+
+> May the compiler stop with an "internal error" on a correct program? With checker-first, a
+> checker may reject the compiler's output if the compiler has a bug. The result is an "internal
+> compiler error" with no output file: the compiler never produces wrong code, but it can
+> occasionally refuse a correct program. (a) Allow it. We treat any such error as a top-priority
+> bug, and we catch these errors through many generated test programs. What the language accepts or
+> rejects, and the error messages, don't change. (b) Don't allow it. Every stage also needs a proof
+> that it always succeeds. Codex, Gemini and I all recommend (a).
 
 Owner's answer (2026-12-02), verbatim:
 
 > A do A
 
-Decided: a validated structural stage may end with a typed internal failure that publishes no
-artifact, facts or user refusal, instead of a proof that the stage always succeeds. Source
-admission, refusals and their order, and trap semantics are unchanged. The sealed stage contracts
-are revised to allow it through the standing decision rules.
+Decided, option (a): a validated compiler stage may end with an internal compiler error that
+publishes no output, instead of carrying a proof that it always succeeds. Any such error is a
+top-priority bug, and generated test programs search for them. What the language accepts or
+rejects, and the error messages, don't change.
 
 <a id="decided-2026-12-02-five-practices"></a>
 ## Decided 2026-12-02 — Five working practices
