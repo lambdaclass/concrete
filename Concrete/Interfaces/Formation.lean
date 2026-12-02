@@ -4165,3 +4165,30 @@ example :
 end Controls
 
 end Concrete.Interfaces
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.originOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.regReads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.successors.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.DefPoint.strictlyBefore.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.DefSite.DominatesUse.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryBlock.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.formationFacts.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryRead.formationOperand.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryRead.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryTerm.formationOperands.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Reachable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofBIR.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofSSA.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.reads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.expandGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.functionDefTable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.isIntType.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opcodeSignatureOk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.placeValid.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.reachGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.typeValid.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.normalize.eq_1

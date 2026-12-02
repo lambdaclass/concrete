@@ -2140,3 +2140,48 @@ theorem BackendOutput.eq_lcb {profile : Profile} (h : profile.backend = .lcb) :
   unfold BackendOutput; rw [h]
 
 end Concrete.Interfaces
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Account.sourcesOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.body.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.boundaryOrigins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.ending.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.id.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.params.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.blocks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.entry.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFGEdge.arguments.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFGEdge.target.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LCBInput.body.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LLVMInput.component.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LLVMInput.moduleAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LLVMModule.items.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LocatedOp.instruction.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LocatedOp.origin.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.declarations.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.entry.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.functions.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.mutableLocals.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.project.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.signatures.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryPlace.logical.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Place.root.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Profile.backendTarget.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Profile.llvmDataLayout.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Profile.llvmTriple.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.successors.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.successors.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.trapOrigin.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.TrapEntry.diagnosticLine.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.sliceLoweringLanguage.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Account.MapsTo.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.slotCount.eq_1

@@ -1,5 +1,5 @@
 import Concrete.Interfaces.Pipeline
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-!
 # Typed Memory-to-SSA construction

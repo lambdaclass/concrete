@@ -1,6 +1,6 @@
 import Concrete.Memory.Refinement
 import Concrete.Memory.TransferProgress
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 namespace Concrete.Memory
 

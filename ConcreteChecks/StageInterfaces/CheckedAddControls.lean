@@ -1,9 +1,9 @@
 import ConcreteChecks.StageInterfaces.EmptyJump
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
-import Concrete.SealedEquations.Backend.LCBJob
-import Concrete.SealedEquations.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Backend.LCBJob
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
 import ConcreteSpec.CoreEquations
 
 /-!

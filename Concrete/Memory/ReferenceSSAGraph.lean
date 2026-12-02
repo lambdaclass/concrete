@@ -3,7 +3,7 @@ import Concrete.Memory.ReferenceSSAOrigins
 import Concrete.Memory.ReferenceSSATrace
 import Concrete.Memory.ReferenceBindings
 import Concrete.Memory.BindingStarts
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-! The generated segments cover all source blocks and every emitted add belongs
 to its owning source block's trace. -/

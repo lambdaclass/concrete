@@ -1,6 +1,6 @@
 import Concrete.Memory.ReferenceFunctions
 import Concrete.Memory.ReferenceSSATables
-import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.Interfaces.Formation
 
 /-! Local typing of the instructions and register definitions introduced by promotion. -/
 namespace Concrete.Memory.ReferenceSSA

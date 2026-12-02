@@ -1,6 +1,6 @@
 import Concrete.Memory
 import Concrete.Backend.ValidateEmit
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-!
 # D5 production backend witnesses, width-policy controls (`ISS-0115`/`ISS-0117`), and mutants

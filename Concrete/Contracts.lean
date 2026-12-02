@@ -367,3 +367,5 @@ def evaluatorSimulation {A B : Type} {left : A → Nat → Evaluation} {right : 
     exact fun _ => Iff.rfl
 
 end Concrete.Contracts
+#guard_msgs (drop info) in #print axioms Concrete.Contracts.Graph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Contracts.TracePrefix.eq_1

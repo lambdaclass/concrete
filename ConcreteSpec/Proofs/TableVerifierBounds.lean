@@ -1,6 +1,5 @@
 import ConcreteSpec.Spec.LL1
 import ConcreteSpec.Spec.TableVerifier
-import ConcreteSpec.SealedEquations.Spec.TableVerifier
 
 /-! Static bounds for compiling the word verifier. The layout allocates disjoint
     nonterminal and occurrence grids. The instruction count charges each Horn

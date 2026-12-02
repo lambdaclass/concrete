@@ -100,3 +100,7 @@ def punctuation : List (String × Terminal) :=
    ("-", .minus), ("*", .star), ("/", .slash), ("%", .percent)]
 
 end ConcreteSpec.Surface0
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Radix.basePrefix.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.terminalFirstSlice.eq_1

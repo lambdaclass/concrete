@@ -1,7 +1,6 @@
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.Proofs.Memory
 import ConcreteSpec.Tactics
-import Concrete.SealedEquations.Interfaces.Contracts
 
 namespace Concrete.Interfaces.Memory
 

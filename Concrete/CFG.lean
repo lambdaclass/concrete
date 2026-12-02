@@ -1,5 +1,4 @@
 import Concrete.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Carriers
 
 namespace Concrete.CFG
 

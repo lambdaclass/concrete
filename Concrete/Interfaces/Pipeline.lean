@@ -1557,3 +1557,12 @@ example {profile : Profile} (bir : BIR (sliceLoweringLanguage slice0) profile)
   ⟨rfl, rfl, fun hp hsafe hwrong => hp hsafe .wrong hwrong⟩
 
 end Concrete.Interfaces
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.entry.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.DeclarationsWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.HandoffWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.PromotionWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ViewWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MutableLocalsWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.WF.eq_1

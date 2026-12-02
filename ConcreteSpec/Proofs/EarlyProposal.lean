@@ -5,7 +5,6 @@ import ConcreteSpec.Spec.EarlyProposal
 import ConcreteSpec.Spec.LL1
 import ConcreteSpec.Spec.TableVerifier
 import ConcreteSpec.Spec.VerifyMachine
-import ConcreteSpec.SealedEquations.Spec.EarlyProposal
 
 /-! Structural completeness proof for `earlyProposal`. Every obligation in
 `ValidCertificate` is reduced to sparse checks over the 1,106 nonzero entries
