@@ -33,7 +33,12 @@ Owner's answer (2026-12-02), verbatim:
 
 Decided:
 
-1. **The project adopts the checker-first proof strategy** of [R-0744](../ROADMAP.md#r-0744).
+1. **The project adopts the checker-first proof strategy** ([R-0744](../ROADMAP.md#r-0744)): as the
+   default for the structural compiler passes, a small checker, proved sound once, validates each
+   compilation's output in place of a large hand-written proof of the pass. This revises the
+   *Proof per stage* default of the [2026-11-06 pipeline decision](#decided-project-pipeline-2026-11-06)
+   once [R-0583](../ROADMAP.md#r-0583)'s table is revised under the rulings that follow the design
+   reviews. Until then, that split remains the baseline.
 
 Not changed: the owner was shown the summary quoted above, not the full proposal. The two
 independent design reviews R-0744 required still run before slice 1's compiler work. The existing
@@ -1852,7 +1857,9 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   - *Backends.* From BIR, an unverified LLVM printer, and the BIR → LCB-IR adapter (the first
     backend proof) feeding the Lean Compiler Backend on AArch64, proved later. Both run from slice
     0, and CI compares their full observations ([backend order](#decided-project-proof-infrastructure)).
-  - *Proof per stage.* Direct proofs for the lexer and parser (a correspondence theorem), resolve
+  - *Proof per stage* (revised by the owner's
+    [2026-12-02 checker-first adoption](#decided-2026-12-02-checker-first) once R-0583's table is
+    revised; this split is the baseline until then). Direct proofs for the lexer and parser (a correspondence theorem), resolve
     and elaboration, sequencing, cleanup, representation lowering and BIR → LCB-IR. Proved
     validators for Mono, SSA (a direct proof is allowed in slice 0), optimizations, register
     allocation and linking. After slice 0, per-edge certificates replace the whole-compiler
