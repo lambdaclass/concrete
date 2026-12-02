@@ -14,6 +14,29 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-step0-interim-seal"></a>
+## Decided 2026-12-02 — Step 0: interim stage-interface seal for IR1
+
+Status: decided
+Source: owner (option 1, an interim seal landed alone first); landing rulings agreed by Claude, Codex and agy
+
+Step 0 lands the IR1 freeze revision of `wip/slice0-freeze` (`df49b8e10`..`9ae2db677`, 138 commits) as one
+landing:
+
+- The revision is rebuilt as a linear history without duplicate or backup commits. Two ranges that did not
+  build commit by commit are folded into one commit each; each folded commit lists its originals.
+- Repair groups ported from `wip/fz-ir1` at `6580b6917` follow it as separate commits: the trust-ban lexer and
+  imports, the external re-check, equation lemmas realized once by their owner (ISS-0085, with the LCB pin
+  `add88486`), the shared run lemmas in `Concrete/Memory/RunLemmas.lean`, the mutation harness with its
+  rollback control and required jobs, and the emit comparison.
+- The last commit re-pins `Concrete/Interfaces/Contracts.lean`, `Formation.lean` and `Pipeline.lean` in
+  `scripts/checks/lib/stage_interfaces.sha256`. The SSA-lowering clauses of the Memory → SSA contract are
+  sealed as interim ([stage interfaces](compiler/STAGE_INTERFACES.md#memory--ssa)).
+
+Future freeze points need green CI. `wip/slice0-freeze` at `df49b8e10` was never green: CI run 46609255840
+failed Tests on both platforms, the proof trust ban and the external re-check. A revision becomes a freeze
+point only after full CI passes on it.
+
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
 
