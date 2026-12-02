@@ -7,11 +7,12 @@
   steps (R-0743). Step 0, which the owner decided lands alone first as an interim seal, is a
   one-time catch-up landing. It holds `wip/slice0-freeze` (introducing
   `Concrete/Interfaces/Formation.lean` and the 22-file seal), 69 rebuilt step-0 commits, repair
-  repair groups G1–G7 (plus G8 onward if CI needs them), and last the refreshed re-pin of `scripts/checks/lib/stage_interfaces.sha256`, with
+  groups G1–G7 (plus G8 onward if CI needs them), and last the interim re-pin of
+  `scripts/checks/lib/stage_interfaces.sha256` and the `docs/compiler/STAGE_INTERFACES.md` changes, with
   full CI green on the tip. Through `2b45e8f39` it adds +74,511 Lean lines outside `legacy/`
   (+55,197 in the slice-budget unit) and +6,065 non-Lean lines under
-  `scripts/` (scripts, goldens and data). Main reaches about 185–186k
-  Lean lines with the repair groups, and about 195–211k after steps 1–7 under a provisional proxy
+  `scripts/` (scripts, goldens and data). Main reaches at most about 185–186k
+  Lean lines with the repair groups (+4–5k non-golden lines, all counted as Lean, an upper bound), and about 195–211k after steps 1–7 under a provisional proxy
   for their mixed-unit estimates. Steps 6 and 7 now have their own planning ranges, and every step has rough gross estimates. A new rule 10
   keeps landings small. Each step reports added, removed and net lines, split by unit, and an
   overrun is a non-blocking, escalated finding. A per-slice size budget table, in net Lean lines

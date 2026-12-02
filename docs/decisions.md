@@ -46,7 +46,8 @@ Owner's answers (2026-12-02), verbatim:
    Each landing step reports the lines it adds, removes and nets on main against its estimate,
    split into slice-budget Lean, other Lean and non-Lean lines under `scripts/` (scripts, goldens
    and data). Net lines judge the size
-   goal, and gross added and removed lines judge review size. A step well over its estimate is a non-blocking review finding,
+   goal, and gross added and removed lines judge review size. Rough gross estimates are set before
+   each landing is prepared. A step well over its estimate is a non-blocking review finding,
    escalated to the coordinator, and to the owner when the overrun is large. Each witness kept on
    main justifies a non-vacuity claim the validator cannot. The step estimates are in
    [R-0743](../ROADMAP.md#r-0743).
@@ -83,7 +84,7 @@ correction. Measured from git on 2026-12-02, counting `.lean` lines outside `leg
   (70 commits). Main goes from 106,859 Lean lines to 181,370 there: +74,511 Lean, of which
   +55,197 is in the slice-budget unit and +19,314 is other Lean, plus +6,065 non-Lean lines under `scripts/`
   (+5,795 regenerated `.golden` files and +270 scripts and hashes).
-  The repair groups add about +4–5k lines, not yet measured or split, which gives about 185–186k
+  The repair groups add about +4–5k non-golden lines, not yet measured or split, which gives about 185–186k
   Lean lines if every repair line is Lean (an upper bound). In the slice-budget unit, step 0 is
   +55,197 through `2b45e8f39`, plus the repair groups.
 - The spike adds 41,677 Lean lines beyond `2b45e8f39` (223,047 against 181,370), before the
@@ -109,17 +110,20 @@ work. It is listed under [waiting for the owner](#waiting-for-the-owner).
 Status: decided (delegated Slice 0/1 decision). This is not the owner's own decision.
 Source: delegated under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar)
 (item 7: Claude, Codex and agy all agree; scoped to Slices 0 and 1). The agreement condition is met.
+Reported to the owner on 2026-12-02.
 
-Verdicts:
+Rulers A and B were two independent Claude (Opus) agents. Each read the facts on its own, and they
+converged after three reconcile rounds. Codex and agy then reviewed the ruling over six rounds (five
+revisions). They found implementation errors, and the ruling was revised each time.
 
-- **Claude:** rulers A and B were two independent Claude (Opus) agents. Each read the facts on its
-  own, and they converged after three reconcile rounds. During this cycle the owner had told the
-  coordinator to "continue with claude": Claude agents write, and separate Claude agents review
-  and rule.
-- **Codex and agy** then reviewed the rulers' ruling over five rounds. They found implementation
-  errors, and the ruling was revised each time. On the final ruling (v4 with the v6 delta) agy's
-  verdict is AGREE and Codex's is AGREE-WITH-FOLLOWUPS. Codex's follow-up is a wording point in the
-  ruling: the probe's earlier checks apply before its reseal branch.
+Final verdicts, all dated 2026-12-02 and all on the final ruling (v4 with the v6 delta):
+
+| reviewer | model | verdict |
+|---|---|---|
+| ruler A | Claude (Opus) | agrees with the ruling (joint with ruler B after reconcile) |
+| ruler B | Claude (Opus) | agrees with the ruling (joint with ruler A after reconcile) |
+| agy | Gemini (agy) | AGREE: no new blocking problem; both rounds' earlier blockers resolved |
+| Codex | gpt-6.2-sol (Codex CLI 0.166.0) | AGREE-WITH-FOLLOWUPS: no new blocker; one wording follow-up in the ruling, that the probe's earlier checks apply before its reseal branch |
 
 The owner decided only that step 0 lands alone, first, as an interim seal
 ([owner record](#decided-2026-12-02-slice0-landing-and-size)). The ruling settles its contents:
@@ -151,7 +155,8 @@ The owner decided only that step 0 lands alone, first, as an interim seal
        mixed-lifetime explanation.
 3. **Owner lines, derived bottom-up.** The derivation starts from empty owner bodies, an empty
    reseal ledger and an empty exceptions file. Each round runs the probe's census and owners modes
-   separately, rebuilds, and classifies every observation (definer, exporter, name). It uses the
+   separately, classifies every observation (definer, exporter, name), adds the owner lines and
+   pins, and rebuilds. It uses the
    predicates of the reviewed probe `scripts/checks/compiler/import_fidelity.sh` at `6580b6917`,
    which is authoritative. Each observation is one of:
    - a reseal pin;
@@ -185,8 +190,7 @@ The owner decided only that step 0 lands alone, first, as an interim seal
       is the evidence. The shipped `import_fidelity.sh` passes unmodified on the tip with the real
       ledgers.
 
-   `wip/slice0-freeze` was never green on its own (CI run 46609255840), so future freeze points
-   need green CI.
+   Step 0 is not split: `wip/slice0-freeze` was never green on its own (CI run 46609255840).
 
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
