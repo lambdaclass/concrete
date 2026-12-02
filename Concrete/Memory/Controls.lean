@@ -1,5 +1,6 @@
 import Concrete.Memory.Refinement
 import Concrete.Memory.StepSimulation
+import Concrete.Memory.Validate
 import ConcreteSpec.Proofs.Memory
 
 namespace Concrete.Memory
@@ -18,7 +19,7 @@ private abbrev M := Interfaces.Memory Lowering profile
 private abbrev target := Interfaces.Memory.Execution (language := Language) (lang := Lowering) (profile := profile)
 private abbrev source := Interfaces.MIR.Execution (language := Language) (lang := Lowering) (profile := profile)
 
-private abbrev u8Ty : Language.operands.Ty := .inl (.scalar (.int .u8))
+private abbrev u8Ty : Language.operands.Ty := .scalar (.int .u8)
 private def root : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 
 private def originalOp := mir.functions[0].2.2.blocks[0].body[0]
@@ -292,7 +293,7 @@ theorem refines_42 :
       ProgramSafe source mir ∧ LowersMemory (language := Language) mir m ∧
       source.observes mir result ∧ target.observes m result := by
   letI := Language.typeDecidableEq
-  have handoff : mir.logicalView.HandoffWF := (checkHandoff_iff _).mp (by with_unfolding_all decide)
+  have handoff : mir.logicalView.ViewWF (language := Language) := (checkView_iff _).mp (by with_unfolding_all decide)
   refine ⟨memory, lowered, ?_, lowerGraph_refines lowered handoff (fun _ => correspondence),
     ⟨finalL, ⟨start, by with_unfolding_all rfl, .cons (logicalBind false) (.nil _)⟩, by with_unfolding_all rfl⟩, ?_⟩
   · intro p stuck
@@ -492,7 +493,7 @@ private def wrongDeclBlock : MemoryBlock Lowering :=
   {entryBlock with ending := .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩)}
 
 private def wrongDecl : M := {memory with functions :=
-  [(mir.entry, [(⟨0⟩, .inl (.scalar (.int .u16)))], ⟨⟨0⟩, #[wrongDeclBlock]⟩)]}
+  [(mir.entry, [(⟨0⟩, .scalar (.int .u16))], ⟨⟨0⟩, #[wrongDeclBlock]⟩)]}
 
 /-- The begin is reachable. The u8 bind fails its declared-place check even
 though the following terminator would return literal 42. -/

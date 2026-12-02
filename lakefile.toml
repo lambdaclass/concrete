@@ -7,7 +7,7 @@ defaultTargets = ["ConcreteSpec", "Concrete", "ConcreteChecks.StageInterfaces"]
 [[require]]
 name = "lean-compiler-backend"
 git = "https://github.com/unbalancedparentheses/lean-compiler-backend"
-rev = "1d2584c0f6cfa9ba10bd918bc62234c5878dd38f"
+rev = "add88486a8582c48ee64f6e4a5814da4b6bc72d6"
 
 [leanOptions]
 warningAsError = true

@@ -234,3 +234,20 @@ def State.rawWrite (tgt : Target) (st : State) (p : Ptr) (bs : List MByte) (alig
   some { st with memory := m }
 
 end ConcreteSpec.Core.Hybrid
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.Cell.Projected.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.Rep.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.State.materialize.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.State.places.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.State.read.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.State.write.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.Value.Storable.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.decode.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.encode.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.encodeAdmitted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.sizeof.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.sliceByte.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Hybrid.sliceIntTy.eq_1

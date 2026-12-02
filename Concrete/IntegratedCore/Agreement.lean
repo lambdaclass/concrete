@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.Admission.Early
 import Concrete.IntegratedCore.DischargeTransfer
+import ConcreteSpec.SealedEquations.StageInterface
 
 /-! Execution correspondence for the two located, straight-line Core fragments. -/
 namespace Concrete.IntegratedCore.Agreement
@@ -581,7 +582,7 @@ inductive Matches (first : Option SiteId) : Outcome → Exec.Final EarlyValue �
 private theorem eval_ok {slice owners ds cs e v mid}
     (value : earlyEval ds (locals cs) e = .ok v)
     (permit : earlyPermit (own cs) e = some (own mid)) :
-    (Machine slice owners ds).eval (locals cs) (store cs) (.inl e) = .ok (v, store mid) := by
+    (Machine slice owners ds).eval (locals cs) (store cs) e = .ok (v, store mid) := by
   change (match earlyPermit (own cs) e with | none => _ | some _ => _) = _
   rw [permit]
   simp [sliceLanguage, earlyEvaluate, value, store, Res.map, Res.bind]
@@ -589,7 +590,7 @@ private theorem eval_ok {slice owners ds cs e v mid}
 private theorem eval_overflow {slice owners ds cs e permission}
     (trap : earlyEval ds (locals cs) e = .trap .overflow)
     (permit : earlyPermit (own cs) e = some permission) :
-    (Machine slice owners ds).eval (locals cs) (store cs) (.inl e) = .trap .overflow := by
+    (Machine slice owners ds).eval (locals cs) (store cs) e = .trap .overflow := by
   change (match earlyPermit (own cs) e with | none => _ | some _ => _) = _
   rw [permit]
   simp [sliceLanguage, earlyEvaluate, trap, store, Res.map, Res.bind]
@@ -776,9 +777,11 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
     obtain ⟨org, found⟩ := wf.1.2.2.2.2.1 q [] k site reached trapped
     obtain ⟨_, span, file, fileAt, _⟩ := wf.1.2.2.2.2.2 site org (AList.lookup_mem found)
     change AList.lookup core.machineProgram.origins site = some org at found
-    change core.project.files[org.lexical.file.index]? = some file at fileAt
+    have fileAt : core.project.fileAt org.lexical.file = some file := by
+      rw [Project.fileAt, ← Array.getElem?_toList]
+      exact fileAt
     exact ⟨.trapped 134 k ⟨⟨site.id⟩, ⟨file.path.render.text, org.lexical.line, org.lexical.col⟩⟩
-      (coreTrapDiagnostic core k site), by simp [CoreInput.observeHosted, found, fileAt]⟩
+      (coreTrapDiagnostic core k site), by simp [CoreInput.observeHosted, runtimeSite, found, fileAt]⟩
   have finish {f : Core.Exec.Final EarlyValue} {o : Outcome} (m : Matches (firstTrapSite v.program.decls [] 0 v.program.body) o f) (fin : q.final? = some f) :
       ProgramSafe CoreInput.Execution core ∧ ∃ obs, Observable core v.program o obs ∧
         ∀ result, CoreInput.Execution.observes core result ↔ result = obs := by
@@ -787,7 +790,7 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
       rename_i n
       have bounds : 0 ≤ n ∧ n < 256 := by
         have h : 0 ≤ n ∧ n ≤ 255 := of_decide_eq_true range
-        omega
+        exact ⟨h.1, Int.lt_add_one_of_le h.2⟩
       have hosted : (sliceLanguage v.slice).hostedResult (.returned (.scalar (.int .u8 n))) =
           some (.returned (UInt8.ofNat n.toNat)) := by
         simp [CoreLanguage.hostedResult, bounds, Observe.Observation.status]

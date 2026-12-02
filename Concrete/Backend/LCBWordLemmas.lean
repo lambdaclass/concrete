@@ -1193,3 +1193,9 @@ theorem checkedAddU8_steps {f : Source.Function} {s : Source.State} {lb : Source
   exact .succ s₀ (.succ s₁ (.succ s₂ (.zero _)))
 
 end Concrete.Backend.LCBWordLemmas
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBWordLemmas.set4.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBWordLemmas.wordIns.eq_1

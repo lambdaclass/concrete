@@ -1,5 +1,6 @@
 import Concrete.Memory.Execution
 import ConcreteChecks.StageInterfaces.Memory.Addresses
+import Concrete.SealedEquations.Interfaces.Contracts
 
 open Concrete
 open Concrete.Interfaces
@@ -524,3 +525,11 @@ theorem addressTargetExact (project : Project) (phase : AddressTargetPhase)
     cases tick <;> exact normal
 
 end StageInterfaceControls
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.AddressSourcePhase.state.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.AddressTargetPhase.source.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.AddressTargetPhase.state.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.logicalAddressBlock.eq_1

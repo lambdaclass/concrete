@@ -190,3 +190,18 @@ def backingAfter (space : AddrSpace) (base : Nat) (byte : Fin 256 := 42) : Memor
     bytes := ⟨[(⟨0⟩, {Mem.candidate space base 1 1 with bytes := [.init byte none]})], 1⟩}
 
 end StageInterfaceControls
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.backingAfter.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.backingBefore.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.backingRange.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.immediateReturn.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.storeBefore.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.storeInitial.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.storePlace.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.storeRoot.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.storeValue.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.storingMemory.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.zeroMemory.eq_1

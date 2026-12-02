@@ -1,4 +1,6 @@
 import Concrete.Memory.Placement
+import Concrete.Memory.StepOutcome
+import Concrete.SealedEquations.Interfaces.Contracts
 
 namespace Concrete.Interfaces.Memory
 
@@ -30,30 +32,6 @@ theorem Step.exists_outcome {memory : Memory lang profile} {q next : MemoryRegis
   · obtain ⟨_, s, failed⟩ := tick
     exact ⟨s, true, failed⟩
   · exact ⟨next, false, tick⟩
-
-theorem StepOutcome.instructionAtWith {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {startDefinitions exhausting block op} (tick : memory.StepOutcome q next exhausting startDefinitions)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
-    memory.InstructionStepWith q next false startDefinitions op.instruction exhausting := by
-  obtain ⟨_, lookup, body⟩ := tick
-  cases Option.some.inj (lookup.symm.trans found)
-  rw [pc] at body
-  exact body
-
-theorem StepOutcome.instructionAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {exhausting block op} (tick : memory.StepOutcome q next exhausting)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = some op) :
-    memory.InstructionStep q next false op.instruction exhausting :=
-  tick.instructionAtWith found pc
-
-theorem StepOutcome.terminatorAt {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {startDefinitions exhausting block} (tick : memory.StepOutcome q next exhausting startDefinitions)
-    (found : memory.blockAt q = some block) (pc : block.body[q.instruction]? = none) :
-    memory.ControlStep q next block.ending exhausting := by
-  obtain ⟨_, lookup, body⟩ := tick
-  cases Option.some.inj (lookup.symm.trans found)
-  rw [pc] at body
-  exact body.2
 
 theorem blockAt_congr {memory : Memory lang profile} {a b : MemoryRegisters language profile}
     (frame : a.frame = b.frame) (block : a.block = b.block) :
@@ -341,6 +319,16 @@ theorem StepOutcome.startDefinitions_of_false {memory : Memory lang profile}
           hargs, htrap, haddr, hop, hkeys, ?_, eq⟩
         exact .cons (ite_eq_left (writeValue_live write.2.2.1) ▸ rfl) write (.nil _)
       · exact write.elim
+    | addWithOverflow t dst flag lhs rhs =>
+      obtain ⟨ht, hbool, hdisj, lv, afterLhs, rv, afterReads, x, y, stored,
+        hread1, hread2, hlv, hrv, hwrite, heq⟩ := body
+      cases exhausting
+      · obtain ⟨mid, w1, w2⟩ := hwrite
+        refine ⟨ht, hbool, hdisj, lv, afterLhs, rv, afterReads, x, y, stored,
+          hread1, hread2, hlv, hrv, ?_, heq⟩
+        exact .cons (ite_eq_left (writeValue_live w1.2.2.1) ▸ rfl) w1
+          (.cons (ite_eq_left (writeValue_live w2.2.2.1) ▸ rfl) w2 (.nil _))
+      · exact hwrite.elim
     | beginLifetime place => exact body
     | endLifetime place => exact body
     | destructure src bindings => exact body

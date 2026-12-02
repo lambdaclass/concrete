@@ -16,17 +16,18 @@ private def Scenario.backingBase : Scenario → Nat
 private def Scenario.backingSize (s : Scenario) := C - 1 - s.backingBase
 private abbrev baseLang := sliceLanguage slice0
 local instance : DecidableEq baseLang.operands.Ty := baseLang.typeDecidableEq
-private abbrev aggregateTy : baseLang.operands.Ty := .inr true
-private abbrev backingTy : baseLang.operands.Ty := .inr false
 private abbrev lowering := sliceLoweringLanguage slice0
 private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
 private abbrev mir := bindReturnControl slice0
 private abbrev origin := mir.functions[0].2.2.blocks[0].body[0].origin
 private abbrev decl : DeclId := ⟨mir.entry.module, ⟨"T"⟩⟩
+private abbrev backingDecl : DeclId := ⟨mir.entry.module, ⟨"Backing"⟩⟩
+private abbrev aggregateTy : baseLang.operands.Ty := .nominal decl
+private abbrev backingTy : baseLang.operands.Ty := .nominal backingDecl
 private abbrev aggregateValue : baseLang.operands.Val := .other decl
 private def fld : FieldId := ⟨.struct decl, ⟨"word"⟩⟩
-private abbrev u32 : baseLang.operands.Ty := .inl (.scalar (.int .u32))
-private abbrev u8 : baseLang.operands.Ty := .inl (.scalar (.int .u8))
+private abbrev u32 : baseLang.operands.Ty := .scalar (.int .u32)
+private abbrev u8 : baseLang.operands.Ty := .scalar (.int .u8)
 private def word : baseLang.operands.Val := .scalar (.int .u32 42)
 private def Scenario.offset (s : Scenario) (fixed : Bool) : Nat :=
   match s with | .full => if fixed then 4 else 2 | _ => 0
@@ -46,7 +47,7 @@ private abbrev language (s : Scenario) (fixed : Bool) : CoreLanguage := {baseLan
   layout := fun env target ty =>
     if ty == aggregateTy then some (description s fixed)
     else if ty == backingTy then some (.scalar s.backingSize 1) else baseLang.layout env target ty
-  literal := fun ty bs => if (ty == aggregateTy || ty == backingTy) && bs == [42] then some aggregateValue
+  literal := fun ty bs => if (ty == aggregateTy || ty == backingTy) && bs.map UInt8.toNat == [42] then some aggregateValue
     else baseLang.literal ty bs
   fieldType := fun ty f => if ty == aggregateTy && f == fld then some u32 else none
   field := fun _ path => if path == [fld] then some word else none
@@ -103,13 +104,13 @@ private theorem geometry_required {m : Interfaces.Memory lowering profile} (h : 
 
 theorem malformed_refused (s : Scenario) :
     lowerGraph (language := language s false) source = .error (.layout ⟨mir.entry, dst.logical.root, aggregateTy⟩) ∧
-    ¬ (memory s false).HandoffWF ∧ ¬ (ssa s false).WF (language := language s false) ∧
+    ¬ (memory s false).HandoffWF (language := language s false) ∧ ¬ (ssa s false).WF (language := language s false) ∧
     ¬ (bir s false).WF (language := language s false) := by
   have bad : ¬ (description s false).WellFormed profile.memoryTarget := by cases s <;> decide
   refine ⟨by cases s <;> with_unfolding_all rfl, ?_, ?_, ?_⟩
-  · exact fun h => bad (geometry_required h.2.2.2 (.head _) (.head _))
-  · exact fun h => bad (geometry_required h.2.2.2 (.head _) (.head _))
-  · exact fun h => bad (geometry_required h.2.2.2.2.2.2 (.head _) (.head _))
+  · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
+  · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
+  · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
 
 private def oneByte (align : Nat) : BIR lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, sites := #[]
@@ -120,7 +121,7 @@ private def oneByte (align : Nat) : BIR lowering profile :=
 theorem bir_u8_refused : ¬ (oneByte C).WF (language := baseLang) := by
   intro h
   exact (by decide : ¬ (Layout.scalar 1 C).WellFormed profile.memoryTarget)
-    (geometry_required h.2.2.2.2.2.2 (.head _) (.head _))
+    (geometry_required h.layoutsWF (.head _) (.head _))
 
 private abbrev State := MemoryRegisters baseLang profile
 private abbrev exec (s : Scenario) := Interfaces.Memory.Execution (language := language s true) (lang := lowering) (profile := profile)
@@ -152,24 +153,33 @@ private theorem jump (s : Scenario) :
     (memory s true).JumpAt (language := language s true) (atJump s) (atJump s) dest edge vals := by
   cases s <;> with_unfolding_all exact ⟨rfl, ⟨entry, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
 
-private theorem handoff (s : Scenario) : (memory s true).HandoffWF :=
+private theorem handoff (s : Scenario) : (memory s true).HandoffWF (language := language s true) :=
   (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
+
+/-- Whole-aggregate and field writes share a physical root on the same edge. -/
+theorem padded_virtualParamsWF (s : Scenario) :
+    (source.promotionView (language := language s true)).VirtualParamsWF ∧ (memory s true).VirtualParamsWF := by
+  cases s <;> constructor <;> apply (Interfaces.Memory.checkVirtualParams_iff _).mp <;> decide +kernel
 
 theorem padded_lowering (s : Scenario) :
     lowerGraph (language := language s true) source = .ok (memory s true) ∧
-    (memory s true).HandoffWF ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
-  refine ⟨by cases s <;> with_unfolding_all rfl, handoff s, (checkHandoff_iff _).mp ?_, ?_⟩
-  · cases s <;> with_unfolding_all decide
-  · refine ⟨?_, by cases s <;> decide, by cases s <;> decide, by cases s <;> decide, nofun, ?_⟩
-    · intro fn member block present slot trap
-      cases List.mem_singleton.mp member
-      rcases List.mem_cons.mp present with rfl | tail
-      · contradiction
-      · cases List.mem_singleton.mp tail
-        contradiction
-    · have checked : ((bir s true).memoryView (language := language s true)).HandoffWF :=
-        (checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide)
-      exact ⟨checked.1, checked.2.2.2⟩
+    (memory s true).HandoffWF (language := language s true) ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
+  have hSsaView : ((ssa s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
+    (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
+  have hBirView : ((bir s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
+    (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
+  refine ⟨by cases s <;> with_unfolding_all rfl, handoff s,
+    ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide), hSsaView⟩,
+    ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide),
+      ?_, by cases s <;> decide,
+      fun o ho => hBirView.origins_bind o (by cases s <;> with_unfolding_all exact ho),
+      nofun, hBirView⟩⟩
+  intro fn member block present slot trap
+  cases List.mem_singleton.mp member
+  rcases List.mem_cons.mp present with rfl | tail
+  · contradiction
+  · cases List.mem_singleton.mp tail
+    contradiction
 
 -- This witness deliberately lies beyond the computed bound (C + 12).
 private abbrev farBase := C + 16
@@ -225,17 +235,37 @@ theorem padded_exhausts (s : Scenario) (tight : s ≠ .fourteenFree) :
     (exec s).finite (memory s true) (atJump s) ∧
     (exec s).step (memory s true) (atJump s) {atJump s with resourceExhausted := true} ∧
     (exec s).result (memory s true) {atJump s with resourceExhausted := true} .resourceExhausted :=
-  ⟨reachable s, (Interfaces.Memory.JumpAt.exhausted_iff (language := language s true) (handoff s).2.2.2 (jump s)).mpr ⟨⟨_, valid s⟩, noFit s tight⟩⟩
+  ⟨reachable s, (Interfaces.Memory.JumpAt.exhausted_iff (language := language s true) (handoff s).layoutsWF (jump s)).mpr ⟨⟨_, valid s⟩, noFit s tight⟩⟩
 
 theorem padded_completes :
     let s := Scenario.fourteenFree
     (exec s).finite (memory s true) (atJump s) ∧ ∃ next, (exec s).step (memory s true) (atJump s) next ∧
       next.resourceExhausted = false := by
   let s := Scenario.fourteenFree
-  exact ⟨reachable s, Interfaces.Memory.JumpAt.normal_of_fit (language := language s true) (handoff s).2.2.2 (jump s) (valid s)
+  exact ⟨reachable s, Interfaces.Memory.JumpAt.normal_of_fit (language := language s true) (handoff s).layoutsWF (jump s) (valid s)
     (by with_unfolding_all exact ⟨⟨0⟩, 4, ⟨1⟩, _, rfl, trivial⟩)⟩
 
 -- A valid outer edge cannot hide a malformed grandchild.
 example : ¬ (⟨16, 8, .cons fld 8 (description .full false) .nil⟩ : Layout).WellFormed profile.memoryTarget := by decide
+
+-- ISS-0125 sibling-field disjointness: overlapping siblings fail `Layout.WellFormed`,
+-- `lowerGraph`, and `HandoffWF`; adjacent siblings are accepted.
+example :
+    let fld2 : FieldId := ⟨.struct decl, ⟨"word2"⟩⟩
+    let overlap : Layout := ⟨8, 4, .cons fld 0 (.scalar 4 4) (.cons fld2 2 (.scalar 4 2) .nil)⟩
+    let adjacent : Layout := ⟨8, 4, .cons fld 0 (.scalar 4 4) (.cons fld2 4 (.scalar 4 4) .nil)⟩
+    let overlapLang : CoreLanguage := {language .full true with
+      layout := fun env target ty =>
+        if ty == aggregateTy then some overlap else (language .full true).layout env target ty}
+    let overlapMem : Interfaces.Memory lowering profile := {memory .full true with
+      layouts := [(mir.entry, [(dst.logical.root, overlap), (backing, .scalar (Scenario.full.backingSize) 1)])]}
+    overlap.WellFormed profile.memoryTarget = false ∧
+    adjacent.WellFormed profile.memoryTarget = true ∧
+    lowerGraph (language := overlapLang) source = .error (.layout ⟨mir.entry, dst.logical.root, aggregateTy⟩) ∧
+    ¬ overlapMem.HandoffWF (language := overlapLang) := by
+  refine ⟨by decide, by decide, by with_unfolding_all rfl, ?_⟩
+  intro h
+  exact (by decide : ¬ (Layout.mk 8 4 (.cons fld 0 (.scalar 4 4) (.cons ⟨.struct decl, ⟨"word2"⟩⟩ 2 (.scalar 4 2) .nil))).WellFormed profile.memoryTarget)
+    (geometry_required h.layoutsWF (.head _) (.head _))
 
 end Concrete.Memory.AggregateLayoutControl

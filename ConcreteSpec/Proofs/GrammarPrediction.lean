@@ -1,7 +1,9 @@
 import ConcreteSpec.Proofs.TableVerifierBounds
 import ConcreteSpec.Proofs.TableVerifier
+import ConcreteSpec.Spec.ConstructiveUInt64
 import ConcreteSpec.Spec.TableVerifier
 import ConcreteSpec.Spec.LL1
+import ConcreteSpec.StageGrammarCore
 
 namespace ConcreteSpec.GrammarVerification
 open Concrete.LL1
@@ -52,7 +54,8 @@ private theorem null_cons {g : Grammar Nat Nat} {x : Nat} {rhs : List (Sym Nat N
 private theorem null_snoc {g : Grammar Nat Nat} {xs : List (Sym Nat Nat)} {x}
     (h : NullableSeq g xs) (hx : Nullable g x) : NullableSeq g (xs ++ [.n x]) := by
   obtain ⟨ys,rfl,hy⟩ := h
-  exact ⟨ys ++ [x],by simp,by simp; grind⟩
+  exact ⟨ys ++ [x], by simp only [List.map_append, List.map_cons, List.map_nil],
+    fun n hn => (List.mem_append.mp hn).elim (hy n) (fun h' => (List.mem_singleton.mp h') ▸ hx)⟩
 
 private theorem first_cons_t {g : Grammar Nat Nat} (t : Nat) (rhs : List (Sym Nat Nat)) :
     FirstSeq g (.t t :: rhs) t :=
@@ -440,18 +443,25 @@ theorem decodeCells_at {l : Layout} {mem : Array UInt64} {cells : Array (Option 
     (decoded : decodeCells l mem = some cells) {k : Nat} (hk : k < l.n*l.c) :
     cells[k]? = some (if mem[k]! == 0 then none else some (mem[k]!.toNat-1)) := by
   by_cases h : mem.size = l.scratch + 1
-  · simp [decodeCells,h,guard] at decoded
+  · have hbeq : (mem.size == l.scratch + 1) = true := beq_iff_eq.mpr h
+    simp only [decodeCells, guard, hbeq, ↓reduceIte, pure, Bind.bind, Option.bind_some,
+      Option.some.injEq] at decoded
     subst cells
-    have hfit : k < mem.size := by
+    have hstop : l.n * l.c ≤ mem.size := by
       have bounds : l.n*l.c ≤ l.scratch := by
-        simp [Layout.scratch,Layout.suffixFirst,Layout.suffixProductive,Layout.suffixNull,
+        simp only [Layout.scratch,Layout.suffixFirst,Layout.suffixProductive,Layout.suffixNull,
           Layout.prefixNull,Layout.follow,Layout.firstNt,Layout.productive,Layout.nullNt,
           Layout.ntBase,Layout.rank]
         omega
       omega
-    simp [Array.getElem?_extract,hfit]
-    omega
-  · simp [decodeCells,h,guard] at decoded
+    have hfit : k < mem.size := Nat.lt_of_lt_of_le hk hstop
+    have hkMin : k < min (l.n * l.c) mem.size := (Nat.min_eq_left hstop).symm ▸ hk
+    rw [Array.getElem?_map,
+      ConcreteSpec.StageGrammar.array_getElem?_extract_zero mem (l.n * l.c) k hkMin,
+      Option.map_some, getElem!_pos mem k hfit]
+  · have hbeq : (mem.size == l.scratch + 1) = false := beq_false_of_ne h
+    simp only [decodeCells, guard, hbeq, Bool.false_eq_true, ↓reduceIte,
+      failure, Alternative.failure, Bind.bind, Option.bind_none] at decoded
     contradiction
 
 /-- Exact predictive interpretation of the accepted initial memory, relative to
@@ -497,8 +507,11 @@ theorem accepted_lookup_iff {g : RawGrammar} {mem : Array UInt64} {cells : Array
     change w = (r.index+1).toUInt64 at word
     have limits := row_limits hr
     have exactNat : w.toNat = r.index+1 := by rw [word]; exact UInt64.toNat_ofNat_of_lt' (by omega)
-    have nonzero : w ≠ 0 := by intro h; simp [h] at exactNat
-    simp [nonzero,exactNat]
+    have nonzero : (w == 0) = false := beq_false_of_ne (by
+      intro h
+      rw [h] at exactNat
+      exact Nat.succ_ne_zero _ exactNat.symm)
+    simp only [nonzero, Bool.false_eq_true, ↓reduceIte, exactNat, Nat.add_sub_cancel]
 
 theorem accepted_productive {g : RawGrammar} {mem : Array UInt64}
     (h : (compileTableVerifier g).accepts mem g.budget = true) {n : Nat}
