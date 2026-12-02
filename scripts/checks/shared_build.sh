@@ -13,7 +13,8 @@
 # no build products behind: a missing archive, altered bytes, another commit, a modified tracked file,
 # Lean and Lake override variables, Lake package overrides, a Lake cache turned on, another toolchain,
 # archive members that are links, devices, absolute or dotted paths, outside the build products or for
-# a package without sources, an archive without .lake/build, and products out of date for the sources.
+# a package without sources, an archive without .lake/build, and products out of date for the sources
+# (a default target, a library outside the defaults, and under a read-only directory).
 # The producer refuses a workspace with build products and a build that warns.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/gate_env.sh" || exit 2
@@ -163,7 +164,9 @@ with tarfile.open(fileobj=io.BytesIO(raw)) as old, tarfile.open(dst, "w") as new
     for m in old.getmembers():
         if kind == "nobuild" and m.name.startswith(".lake/build"):
             continue
-        if kind == "stale" and m.name.endswith("Spec.trace"):
+        if kind == "readonly" and m.isdir() and m.name.rstrip("/") == ".lake/build/lib":
+            m.mode = 0o500
+        if kind in {"stale", "readonly"} and m.name.endswith(f"/{path or 'Spec'}.trace"):
             data = b"stale\n"; m.size = len(data); new.addfile(m, io.BytesIO(data)); continue
         new.addfile(m, old.extractfile(m) if m.isfile() else None)
     t = tarfile.TarInfo(path)
@@ -193,8 +196,12 @@ for c in "symlink symlink .lake/build/lib/link|not a regular file" \
 done
 craft nobuild nobuild
 PROOF_BUILD_SHA256="$CRAFT_SHA" refuse "the archive holds no .lake/build" "$TMP/nobuild.tar.zst"
-craft stale stale
-PROOF_BUILD_SHA256="$CRAFT_SHA" refuse "the restored build is not current" "$TMP/stale.tar.zst"
+craft stale stale Spec
+PROOF_BUILD_SHA256="$CRAFT_SHA" refuse "not current for the default targets" "$TMP/stale.tar.zst"
+craft stale-evidence stale Evidence
+PROOF_BUILD_SHA256="$CRAFT_SHA" refuse "not current for the libraries targets" "$TMP/stale-evidence.tar.zst"
+craft readonly readonly
+PROOF_BUILD_SHA256="$CRAFT_SHA" refuse "not current for the default targets" "$TMP/readonly.tar.zst"
 clean; printf 'def dep := 2\n' > "$C/.lake/packages/dep/Dep.lean"
 refuse "the restored build is not current"
 printf 'def dep := 1\n' > "$C/.lake/packages/dep/Dep.lean"

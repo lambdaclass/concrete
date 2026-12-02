@@ -3,8 +3,8 @@ Landing gates
 
 # Jobs that must succeed for Landing gates, one exact name per line.
 Root checks
-# Includes Lean-derived spec publication and rule-registry controls.
 Lean build
+# Includes Lean-derived spec publication and rule-registry controls.
 Spec build
 Grammar projections
 Oracle (GitHub-hosted fetch + smoke)

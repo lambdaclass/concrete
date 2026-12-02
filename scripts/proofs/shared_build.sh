@@ -81,7 +81,14 @@ no_products() {
   local p
   for p in .lake/build .lake/packages/*/.lake; do [ ! -e "$p" ] && [ ! -L "$p" ] || return 1; done
 }
-remove_products() { rm -rf .lake/build .lake/packages/*/.lake; }
+# An archive may hold read-only directories (0500), which rm -rf cannot empty; make them writable first.
+remove_products() {
+  local p
+  for p in .lake/build .lake/packages/*/.lake; do
+    if [ -L "$p" ]; then rm -f "$p" || die "could not remove $p"
+    elif [ -e "$p" ]; then { chmod -R u+rwX "$p" && rm -rf "$p"; } || die "could not remove $p"; fi
+  done
+}
 
 if [ "$operation" = build ]; then
   [[ "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || die "GITHUB_RUN_ATTEMPT is not a run attempt"
