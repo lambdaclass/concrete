@@ -36,16 +36,16 @@ Owner's answers (2026-12-02), verbatim:
 1. **Slice 0's landing has priority.** The IR1 renaming proof lands on main ahead of other work in
    the steps of [R-0743](../ROADMAP.md#r-0743). Slice 1 (`B1`) may proceed in parallel within the
    limit of two slices in progress ([slice ordering](../ROADMAP.md#slice-ordering)).
-2. **Landing step 0 is a landing of its own, first, ending in an interim seal** (option 1), rather
-   than one combined reseal at the end of porting. It ends with the interim re-pin of
-   `scripts/checks/lib/stage_interfaces.sha256` over the sealed contract files, including
-   `Concrete/Interfaces/Contracts.lean`, `Concrete/Interfaces/Formation.lean` and
-   `Concrete/Interfaces/Pipeline.lean` ([R-0743](../ROADMAP.md#r-0743)).
+2. **Landing step 0 lands alone, first, ending in an interim seal** (option 1), rather than one
+   combined reseal at the end of porting. The owner decided the seal and this ordering. What step 0
+   contains is the separate [step-0 ruling](#decided-2026-12-02-step0-contents)
+   ([R-0743](../ROADMAP.md#r-0743)).
 3. **Landing size goal.** Slice 0's landed code must be much smaller than the `wip/fz-ir1` spike.
    Under the corrected baseline below, this applies to steps 1–7 against the lines the spike adds
    beyond step 0's commits. In general a landing drops the spike's dead scaffolding.
-   Each landing step reports the Lean and script lines it adds, removes and nets on main against
-   its estimate. A step well over its estimate is a non-blocking review finding,
+   Each landing step reports the lines it adds, removes and nets on main against its estimate,
+   split into slice-budget Lean, other Lean and non-Lean script lines. Net lines judge the size
+   goal, and gross added and removed lines judge review size. A step well over its estimate is a non-blocking review finding,
    escalated to the coordinator, and to the owner when the overrun is large. Each witness kept on
    main justifies a non-vacuity claim the validator cannot. The step estimates are in
    [R-0743](../ROADMAP.md#r-0743).
@@ -63,8 +63,9 @@ Owner's answers (2026-12-02), verbatim:
    [Phase T restart](../ROADMAP.md#phase-t-restart-rule) exception for checking tools, including
    the paused R-0710 items: new checking-tool work proceeds only under the soundness condition of
    the [November 20 risk rule](#decided-2026-11-20-tooling-review-risk), that a missing check could
-   let a wrong spec rule or a broken proof pass as correct. Every other proposed check is recorded
-   in [ISSUES.tsv](../ISSUES.tsv) with a structural owner instead of being built. Unaffected: bug
+   let a wrong spec rule or a broken proof pass as correct. Other proposed checks are not built. A
+   proposal that arises from a defect follows the existing issue workflow
+   ([defect disposition rule](../ROADMAP.md#defect-disposition-rule)). Unaffected: bug
    fixes with regression tests inside existing checks, the approved
    [R-0724](../ROADMAP.md#r-0724) cleanup, and compiler-pass validators (R-0504, R-0583,
    [R-0732](../ROADMAP.md#r-0732)).
@@ -78,21 +79,64 @@ correction. Measured from git on 2026-12-02, counting `.lean` lines outside `leg
   with main. It introduces `Concrete/Interfaces/Formation.lean` and the 22-file seal; main's seal
   covers 10 files.
 - `wip/slice0-step0` (`2b45e8f39`) holds 69 rebuilt step-0 commits plus the interim re-pin
-  (70 commits). Main goes from 106,859 Lean lines to 181,370 there, and to about 185–186k with the
-  repair groups (about +4–5k, not yet measured). In the slice-budget unit, step 0 is +55,197
-  through `2b45e8f39`, plus the repair groups.
+  (70 commits). Main goes from 106,859 Lean lines to 181,370 there: +74,511 Lean, of which
+  +55,197 is in the slice-budget unit and +19,314 is other Lean, plus +6,065 non-Lean script lines.
+  The repair groups add about +4–5k lines, not yet measured or split, which gives about 185–186k
+  Lean lines if every repair line is Lean (an upper bound). In the slice-budget unit, step 0 is
+  +55,197 through `2b45e8f39`, plus the repair groups.
 - The spike adds 41,677 Lean lines beyond `2b45e8f39` (223,047 against 181,370), before the
-  repair groups.
-- Steps 1–7 add +10–25k at the central estimate (+2k to +35k over the full range). That gives
-  about 195–211k Lean lines outside `legacy/` after slice 0, or about 187–221k over the full range.
+  repair groups: 41,383 in the slice-budget unit and 294 other Lean. It also adds +4,182 non-Lean
+  script lines.
+- Steps 1–7 add +10–25k at the central estimate (+2k to +35k over the full range), counting Lean
+  and non-Lean script lines together. Reading that as Lean lines is a provisional proxy. It assumes
+  the steps split like the spike's remainder, where non-Lean scripts are about 9% of the lines,
+  so it may overstate Lean by about a tenth. Under the proxy, main has about 195–211k Lean lines
+  outside `legacy/` after slice 0, or about 187–221k over the full range.
 - Step 0 is a one-time catch-up landing for branches from before 2026-12-02, not a precedent under
   [rule 10](../ROADMAP.md#rule-small-landings). It is not split: `wip/slice0-freeze` was never green
-  on its own (CI run 46609255840 failed), and the step-0 ruling requires full CI to pass on the
-  exact tip.
+  on its own (CI run 46609255840 failed), and the
+  [step-0 ruling](#decided-2026-12-02-step0-contents) requires full CI to pass on the exact tip.
 
 Not decided: the checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) is a proposal. It
 waits for two independent design reviews and then the owner's decision, before slice 1's compiler
 work. It is listed under [waiting for the owner](#waiting-for-the-owner).
+
+<a id="decided-2026-12-02-step0-contents"></a>
+## Decided 2026-12-02 — Contents of slice 0's landing step 0 (ruling by agreement)
+
+Status: decided by agreement of two independent rulers (A and B) under the owner's delegation for
+slices 0 and 1. This is not the owner's own decision.
+Source: the step-0 ruling of 2026-12-02, which builds on the rulers' earlier joint position on
+landing step 0. Delegation: item 7 of the [November 25 decision](#decided-2026-11-25-freeze-and-grammar).
+
+The owner decided only that step 0 lands alone, first, as an interim seal
+([owner record](#decided-2026-12-02-slice0-landing-and-size)). The rulers settled its contents:
+
+1. **The seal is not split.** A pin covers a whole file byte for byte. The interim SSA-lowering
+   tail of `Concrete/Interfaces/Contracts.lean` is coupled to content that survives. Its review
+   covers soundness (no false, vacuous or weakened producer obligation), and it is marked interim.
+2. **The bundle.** Step 0 holds:
+   - `wip/slice0-freeze`;
+   - the step-0 commits rebuilt from `wip/fz-ir1` on top of it: 69 rebuilt commits plus the
+     interim re-pin, on `wip/slice0-step0` at `2b45e8f39`, with clean history and an old→new SHA
+     map;
+   - the repair groups, each ported from its final reviewed state on `wip/fz-ir1` with every
+     spike hunk dropped: G1 the trust ban; G2 the External re-check; G3 the final equation-owner
+     design with the LCB pin, with regenerated owner lines and goldens; G4 the trust-ban
+     follow-ups; G5 the mutation harness and rollback control, including the required CI jobs
+     "Mutation controls (Lean)" and "LLVM mutation controls"; G6 the generic refinement lemmas,
+     moved to one Contracts-only file;
+   - one named group per further CI failure. Work stops if a fix needs proof content not already
+     reviewed on `wip/fz-ir1`;
+   - last, the manifest re-pin of `scripts/checks/lib/stage_interfaces.sha256` and one doc
+     sentence.
+3. **Excluded.** `CheckpointSimulation.*` until its consumer lands, every `SSARenaming*` and other
+   spike file, and the emit-comparison commits unless CI shows they are needed.
+4. **Gate on the exact tip.** Full CI passes, including both mutation jobs. The 22 sealed files are
+   byte-identical and the seal check passes 22 of 22. The diff touches only the manifest, the doc,
+   the named groups' files and regenerated files. No spike name appears. A delta review checks
+   each group against its source. `wip/slice0-freeze` was never green on its own (CI run
+   46609255840), so future freeze points need green CI.
 
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
