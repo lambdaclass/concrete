@@ -72,6 +72,7 @@ Paths are relative to `scripts/`.
 ## CI and repository checks
 
 - `checks/archived_references.sh` Checks for retired repository references so tooling uses the live repository.
+- `checks/ci_wait.sh` Runs the CI run waiter offline against a fake `gh` to check its polling floor, rate-limit waits and verdicts.
 - `checks/doc_links.sh` Checks that Markdown files link to existing files and headings.
 - `checks/external_toolchain.sh` Exercises the external checker’s toolchain isolation, cache handling and call-site scan after relative invocation.
 - `checks/issues.sh` Checks the issue ledger’s structure and IDs so defects stay traceable.
@@ -99,5 +100,6 @@ Paths are relative to `scripts/`.
 - `checks/sandbox_isolation.sh` Tests that disposable Git repositories leave the caller’s repository intact.
 - `checks/shell_assignments.sh` Runs the Bash declaration check with passing and failing controls.
 - `checks/workflow_yaml.sh` Checks workflow syntax, the landing job inventory and the controls for the required verdict.
+- `ci-wait.sh` Waits for one CI run by run id, SHA or branch, at most one API request per 5 minutes, and prints one result line.
 - `worktree-new.sh` Gives each writer a separate checkout to prevent overlapping edits.
 - `../.githooks/pre-push` Scans WIP commits for conflict markers before backup pushes.

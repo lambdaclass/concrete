@@ -39,6 +39,7 @@ scripts/proofs	proof integrity	retained	scripts/proofs (the proof-integrity chec
 .gitignore .gitattributes .envrc	repo	retained	root	R-0558	root: never; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 scripts/land scripts/checks	landing	retained	scripts/checks	R-0563	root: never; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 scripts/review	landing	retire	coordinator review outside the repository	R-0618	root tooling retired by owner; legacy/ copy: at LD (R-0590)	open
+scripts/ci-wait.sh	landing	retained	scripts/ (the CI run waiter; replaces legacy/scripts/land/train.sh watch, which stays governed by scripts/land)	R-0563	root: never; legacy/ copy: none (new at the root, nothing to delete)	open
 scripts/worktree-new.sh	landing	retained	scripts/	R-0563	root: never; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 scripts/oracle	oracle	retained	scripts/oracle (ORACLE.lock, build, fetch, publish, run)	R-0564	root: when the differential no longer uses the legacy oracle (after D); legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open
 scripts/tests/check_oracle_fetch.sh	oracle	retained	scripts/checks/oracle_fetch.sh (the controls of the required job Oracle (GitHub-hosted fetch + smoke); at the move its guard line is repointed at the new root's gate guard and the job runs it there)	R-0564	root: with scripts/oracle; legacy/ copy: at LD (R-0590) (a frozen duplicate of the live root file)	open

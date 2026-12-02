@@ -13,6 +13,7 @@ Report status. Read-only: change nothing, kill nothing.
    `gh run list --workflow CI --branch main --limit 3`. Distinguish passed, failed, cancelled,
    skipped and in progress. For a queued PR, use the merge queue and
    `gh run list --workflow CI --event merge_group` to find the candidate run.
+   To wait for a run, use `scripts/ci-wait.sh <run-id | SHA | branch>`; never `gh run watch`.
 4. **Machine load**: heavy runs here (`pgrep -fl 'lake build|scripts/checks/run.sh|codex exec'`),
    each with its working directory (`lsof -a -p <pid> -d cwd`), so you can tell which worktree
    and repository owns it. More than 2 heavy runs is over the limit; say so, do not kill anything.
