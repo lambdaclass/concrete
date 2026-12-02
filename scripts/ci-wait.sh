@@ -19,7 +19,9 @@
 #   * polls at most every 5 minutes, with one request per poll; it reads the jobs once, at the end;
 #   * reads `gh api rate_limit` (free of charge) before each request and sleeps until the reset
 #     when fewer than 20 requests remain;
-#   * treats a failed or empty gh answer as an error, never as pending: 3 in a row end the wait;
+#   * treats a failed or empty gh answer as an error, never as pending: it prints gh's error and
+#     backs off (the interval, then doubled per failure in a row, at most 15 minutes) until a
+#     readable answer or --timeout, so an outage delays the verdict without ending the wait;
 #   * waits for a run that does not exist yet, up to --appear-timeout;
 #   * lets one waiter per run poll on a machine: another waiter for the same run blocks on a lock,
 #     without API calls, and reads the result once the first finishes.
@@ -29,7 +31,7 @@
 #   ci-wait: run <id> sha <sha> conclusion <conclusion> failed <job>, <job>   (or "failed -")
 # Exit status: 0 success; 1 failure, timed_out or startup_failure; 2 usage error; 3 no verdict:
 # cancelled, skipped, neutral, stale or action_required, and also no-run, timeout, wrong-sha and
-# api-unreadable. A timeout is not a result.
+# api-unreadable (still no readable answer at --timeout). A timeout is not a result.
 set -uo pipefail
 
 REPO=lambdaclass/concrete
@@ -40,7 +42,7 @@ TIMEOUT=21600
 APPEAR_TIMEOUT=1800
 MIN_INTERVAL=300  # the polling floor: never more often than every 5 minutes
 RESERVE=20        # requests left at which the waiter sleeps until the budget resets
-MAX_FAILS=3       # consecutive unreadable answers that end the wait
+BACKOFF_CAP=900   # the longest pause after unreadable answers in a row (15 minutes)
 
 note() { printf 'ci-wait: %s\n' "$*" >&2; }
 usage() { note "$*"; note "usage: scripts/ci-wait.sh [options] <run-id | commit SHA | branch>"; exit 2; }
@@ -129,14 +131,24 @@ api() {
   return 1
 }
 
-# Counts one unreadable answer (no answer, or not the expected JSON); the MAX_FAILS-th in a row ends
-# the wait without a verdict. A readable answer resets the count.
+# DELAY is the next pause. A readable answer resets it to the interval. Each unreadable answer (no
+# answer, or not the expected JSON) is printed with gh's error; the first in a row waits the
+# interval, each further one doubles the wait, up to BACKOFF_CAP (or the interval, if larger).
+# unreadable() fails once --timeout has passed: the caller then ends without a verdict.
 FAILS=0
+DELAY="$INTERVAL"
+readable() { FAILS=0; DELAY="$INTERVAL"; }
 unreadable() { # what
+  local cap="$BACKOFF_CAP"
+  [ "$INTERVAL" -le "$cap" ] || cap="$INTERVAL"
   FAILS=$((FAILS + 1))
-  note "$1 gave no readable answer ($FAILS of $MAX_FAILS)${ERR:+: $ERR}"
+  if [ "$FAILS" -gt 1 ]; then
+    DELAY=$((DELAY * 2))
+    [ "$DELAY" -le "$cap" ] || DELAY="$cap"
+  fi
+  note "$1 gave no readable answer (${FAILS} in a row)${ERR:+: $ERR}; next try in ${DELAY}s"
   ERR=""
-  [ "$FAILS" -lt "$MAX_FAILS" ] || finish "${RUN_ID:--}" "${SHA:--}" api-unreadable - 3
+  [ "$WAITED" -lt "$TIMEOUT" ]
 }
 
 # Prints the requested fields of a JSON object (or of a list's first element; nothing for an empty
@@ -160,11 +172,10 @@ if [ -z "$RUN_ID" ]; then
   [ -n "$EVENT" ] && filter+=(--event "$EVENT")
   while :; do
     if api run list -R "$REPO" "${filter[@]}" --limit 1 --json databaseId,headSha \
-       && row="$(printf '%s' "$OUT" | fields databaseId headSha)"; then
-      FAILS=0
+       && row="$(printf '%s' "$OUT" | fields databaseId headSha)" \
+       && { [ -z "$row" ] || { IFS=$'\t' read -r RUN_ID run_sha <<< "$row" && is_count "$RUN_ID"; }; }; then
+      readable
       if [ -n "$row" ]; then
-        IFS=$'\t' read -r RUN_ID run_sha <<< "$row"
-        is_count "$RUN_ID" || finish - "${SHA:--}" api-unreadable - 3
         [ -z "$SHA" ] || [ "$run_sha" = "$SHA" ] || finish "$RUN_ID" "$run_sha" wrong-sha - 3
         note "following run $RUN_ID ($run_sha): https://github.com/$REPO/actions/runs/$RUN_ID"
         break
@@ -172,9 +183,10 @@ if [ -z "$RUN_ID" ]; then
       [ "$WAITED" -lt "$APPEAR_TIMEOUT" ] || finish - "${SHA:--}" no-run - 3
       note "no $WORKFLOW run for $TARGET yet; next look in ${INTERVAL}s"
     else
-      unreadable "gh run list"
+      RUN_ID=""
+      unreadable "gh run list" || finish - "${SHA:--}" api-unreadable - 3
     fi
-    pause "$INTERVAL"
+    pause "$DELAY"
   done
 fi
 
@@ -194,24 +206,26 @@ fi
 while :; do
   if api run view "$RUN_ID" -R "$REPO" --json status,conclusion,headSha \
      && row="$(printf '%s' "$OUT" | fields status conclusion headSha)" && [ -n "$row" ]; then
-    FAILS=0
+    readable
     IFS=$'\t' read -r status conclusion run_sha <<< "$row"
     [ -z "$SHA" ] || [ "$run_sha" = "$SHA" ] || finish "$RUN_ID" "$run_sha" wrong-sha - 3
     [ "$status" = completed ] && break
     [ "$WAITED" -lt "$TIMEOUT" ] || finish "$RUN_ID" "$run_sha" timeout - 3
     note "run $RUN_ID ($run_sha): $status; next look in ${INTERVAL}s"
   else
-    unreadable "gh run view"
+    unreadable "gh run view" || finish "$RUN_ID" "${SHA:--}" api-unreadable - 3
   fi
-  pause "$INTERVAL"
+  pause "$DELAY"
 done
 
 # --- report --------------------------------------------------------------------------------------
 # The conclusion is known; the job list only names what did not succeed. Jobs that neither succeeded
 # nor were skipped are listed, with their conclusion unless it is plain failure. An unreadable job
-# list is reported as such and leaves the exit status to the conclusion.
+# list is retried like any other answer until --timeout, then reported as unreadable; the exit
+# status still follows the conclusion.
 failed=unreadable
-for attempt in $(seq "$MAX_FAILS"); do
+readable
+while :; do
   if api run view "$RUN_ID" -R "$REPO" --json jobs \
      && names="$(printf '%s' "$OUT" | python3 -I -c '
 import json, sys
@@ -224,9 +238,8 @@ print(", ".join(bad) or "-")')"; then
     failed="$names"
     break
   fi
-  note "gh run view --json jobs gave no readable answer ($attempt of $MAX_FAILS)${ERR:+: $ERR}"
-  ERR=""
-  [ "$attempt" -lt "$MAX_FAILS" ] && pause "$INTERVAL"
+  unreadable "gh run view --json jobs" || break
+  pause "$DELAY"
 done
 
 case "$conclusion" in

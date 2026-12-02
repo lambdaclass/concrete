@@ -9,7 +9,8 @@
 #
 # Controls: a run in progress that succeeds (0) and one that fails, with the failed job names (1); a
 # cancelled run (3); a spent rate limit, where the waiter sleeps until the reset before its next
-# request; empty and failed gh answers (3 after three in a row, never pending); a SHA with no run yet
+# request; empty and failed gh answers, which back off (doubling, at most 15 minutes) and are never
+# pending, ending the wait only at --timeout; a SHA with no run yet
 # that appears later; a SHA whose run never appears (3); a run at another SHA (3); a run that does not
 # complete before --timeout (3); a branch; an --interval under 300 s (2, no request); and a second
 # waiter on the same run, which waits on the first's lock without polling.
@@ -108,11 +109,19 @@ if [ "$RC" = 0 ] && [ -z "$UNEXPECTED" ] && [ "$LEFT" = 0 ] && [ "$pause" -ge $(
   ok "a spent budget: the waiter sleeps until the reset (${pause}s) and makes no request meanwhile"
 else no "a spent budget: exit $RC, pauses '$SLEEPS', unexpected '$UNEXPECTED', $LEFT left"; fi
 
-wait_with empty "$budget_ok" 'run view 77|0|' "$budget_ok" 'run view 77|1|' 'api rate_limit|1|' -- 77
-expect "empty and failed answers are never pending: exit 3 after three" 3 \
-  "ci-wait: run 77 sha - conclusion api-unreadable failed -" "300 300"
-case "$ERR" in *"gh run view gave no readable answer (2 of 3): gh: fake failure 1"*) ok "a failed answer is reported with gh's own error" ;;
+# An outage: empty answers, gh failures and an unreadable rate limit back off 300, 600, 900, 900 s
+# (doubling, capped at 15 minutes) and the wait goes on to the verdict.
+wait_with outage "$budget_ok" 'run view 77|0|' "$budget_ok" 'run view 77|1|' 'api rate_limit|1|' \
+  "$budget_ok" 'run view 77|1|' "$budget_ok" "$(view completed success)" "$budget_ok" "$(jobs_of "$(job A success)")" -- 77
+expect "an outage is never pending and never ends the wait: it backs off, doubling up to 900 s" 0 \
+  "ci-wait: run 77 sha $SHA conclusion success failed -" "300 600 900 900"
+case "$ERR" in *"gh run view gave no readable answer (2 in a row): gh: fake failure 1; next try in 600s"*) ok "each unreadable answer is reported with gh's own error and the next pause" ;;
   *) no "gh's error is not in the progress notes: $ERR" ;; esac
+
+# An outage that lasts past --timeout ends without a verdict, and only then.
+wait_with outage_timeout "$budget_ok" 'run view 77|1|' "$budget_ok" 'run view 77|0|' "$budget_ok" 'run view 77|1|' -- --timeout 900 77
+expect "an outage past --timeout: exit 3, api-unreadable" 3 \
+  "ci-wait: run 77 sha - conclusion api-unreadable failed -" "300 600"
 
 wait_with recover "$budget_ok" 'run view 77|0|' "$budget_ok" "$(view completed success)" "$budget_ok" "$(jobs_of "$(job A success)")" -- 77
 expect "one empty answer, then a readable one: the waiter goes on" 0 \
