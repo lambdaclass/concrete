@@ -21,6 +21,10 @@ source): every constant in the selected library. The proof-integrity checks
       the trust ban reads every constant.
   PROOF_MODE=modules …
       the modules that declare at least one theorem of the population, one per line.
+  PROOF_MODE=generated …
+      the theorems of the population that have no declaration ranges, one per line: those Lean
+      generated (simp auxiliaries `_simp_<i>_<j>`, equation lemmas), never one written in a source
+      file, whatever its name. scripts/proofs/axioms.sh folds only these into their parents.
   PROOF_MODE=imported …
       the selected source modules in the actual import closure of the selected root.
   PROOF_MODE=environment …
@@ -197,7 +201,8 @@ def rowSafe : Name → Bool
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
-  unless ["theorems", "encoded", "constants", "modules", "imported", "environment", "decls", "heads", "examples"].contains mode do
+  unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
+      "examples"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
   -- Fail closed, once, before any mode writes a row: every constant and module name of the
   -- environment (the population, the axioms its constants depend on, the inductive heads of
@@ -267,6 +272,8 @@ def rowSafe : Name → Bool
         if mode == "modules" then
           if let some i := env.getModuleIdxFor? n then
             if let some m := env.header.moduleNames[i.toNat]? then rows := rows.push (nm m)
+        else if mode == "generated" then
+          if (← findDeclarationRanges? n).isNone then rows := rows.push s!"{n}"
         else if mode == "encoded" then
           rows := rows.push s!"{n}\t{enc n}"
         else if mode == "heads" then
