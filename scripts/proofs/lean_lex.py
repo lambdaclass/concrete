@@ -5,6 +5,9 @@
 so offsets and line numbers are the source's. Everything else is kept, string literals included.
 It follows Lean's literal forms, so no comment delimiter inside a literal starts a comment: a
 string with its escapes, raw strings r"…" and r#"…"#, character literals and quoted names «…».
+A `'` right after one of the QUOTE_TOKENS' first characters belongs to that token, as in Lean's
+longest-match tokenizer (`xs[i]'h`, `Σ' x, p`, `α ×' β`, `α ⊕' β`); anywhere else after a
+non-identifier character it opens a character literal, exactly one character or escape long.
 Whether a string interpolates depends on the parser, not the lexer, so interpolation is admitted
 only after `s!`, `m!` or `f!`, allowing Lean whitespace and comments. Their `{ }` code,
 with its own strings and comments, is lexed recursively; and any other string holding `{` is an error. An unterminated string,
@@ -33,6 +36,16 @@ EXAMPLE_MARK = "⟪example⟫"
 
 class LexError(Exception):
     pass
+
+
+# The tokens of the pinned toolchain's token table in which `'` follows a non-identifier character.
+# Lean's tokenizer matches the longest token at a token start and checks for a character literal
+# only at a token start, so in `xs[i]'h` the `'` is part of the token `]'`, not a literal. Each of
+# these tokens is two characters long and its first character occurs in no token at a later
+# position, so that character always starts a token and a `'` right after it is that token's.
+# test_lean_lex.py derives the table from the toolchain and the library's environment and fails
+# on any difference (a new such token, a longer one, or one that is not in every file's scope).
+QUOTE_TOKENS = frozenset({"]'", "Σ'", "×'", "⊕'"})
 
 
 def is_tactics_path(path):
@@ -142,7 +155,7 @@ def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None)
                 if k < 0: raise LexError("unterminated «name»")
                 emit(src[i:k + 1], True); i = k + 1
             elif c == "r" and not ident(i - 1) and re.match(r'r#*"', src[i:]): i = raw(i)
-            elif src.startswith("'(", i) and not src.startswith("'('", i):
+            elif c == "'" and i > 0 and src[i - 1] + c in QUOTE_TOKENS:
                 out.append(c); i += 1; prefix = False
             elif c == "'" and not ident(i - 1):
                 j = escape(i + 1, False) if i + 1 < n and src[i + 1] == "\\" else i + 2
@@ -182,8 +195,8 @@ def lex(src, spans=None, literals=True, allow_quotations=False, quot_spans=None)
                     # and the library outside ConcreteSpec/Tactics/ runs no meta code, so refuse it.
                     raise LexError(f"line {src.count(chr(10), 0, i) + 1}: a syntax quotation")
             elif c == "r" and not ident(i - 1) and re.match(r'r#*"', src[i:]): i = raw(i)
-            elif src.startswith("'(", i) and not src.startswith("'('", i):
-                # Explicit getElem proof: xs[i]'(by ...), not a character.
+            elif c == "'" and i > 0 and src[i - 1] + c in QUOTE_TOKENS:
+                # The second character of a token such as `]'` (xs[i]'h), not a character literal.
                 out.append(c); i += 1; prefix = False
             elif c == "'" and not ident(i - 1):
                 j = escape(i + 1, False) if i + 1 < n and src[i + 1] == "\\" else i + 2
