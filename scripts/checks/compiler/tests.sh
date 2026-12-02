@@ -787,6 +787,14 @@ while IFS=$'\t' read -r name program expect; do
     continue
   fi
   emit_twice "$name" "$d" "$work/full/$name" emit_row_into "$test_manifest" "$program" "$target" "$expect"
+  # A row that is not a refusal writes its output, so the comparison above is never between two
+  # empty runs (the downstream checks, which see this too, are skipped under EMIT_ONLY).
+  case "$expect" in
+    "refuse "*|"pending-refusal "*) ;;
+    *) if [ ! -d "$d" ] || [ -z "$(ls -A "$d")" ]; then
+         echo "FAIL $name: the emitter wrote no output for expectation '$expect'"; fail=1
+       fi ;;
+  esac
   if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then continue; fi
   case "$expect" in
     "llvm "*) check_backend_limit "$program" "$d" "$expect" ;;
@@ -1057,15 +1065,46 @@ expected_timeout check control-loop "$work/ctl/loop" 1 1
 emit_twice control-invalid "$work/ctl/invalid" "$work/full/control-invalid" emit_control_into invalid "$target"
 check control-invalid-word "$work/ctl/invalid" 10 20
 # The comparison distinguishes: two rows' outputs differ, and a single changed byte is reported.
-if diff -rq "$work/full/answer" "$work/full/boundary" >/dev/null; then
-  echo "FAIL emitter import control: two different rows compare equal"; fail=1
-fi
+# `diff` must report a difference (exit 1) between two existing directories: a missing directory
+# (exit 2) proves nothing.
+differ_exactly() { # differ_exactly CONTROL LEFT RIGHT
+  local rc=0
+  if [ ! -d "$2" ] || [ ! -d "$3" ]; then
+    echo "FAIL emitter import control $1: missing $2 or $3"; fail=1; return
+  fi
+  diff -rq "$2" "$3" >/dev/null || rc=$?
+  [ "$rc" = 1 ] || { echo "FAIL emitter import control $1: diff exited $rc, expected 1"; fail=1; }
+}
+differ_exactly two-rows "$work/full/answer" "$work/full/boundary"
 cp -R "$work/full/control-invalid" "$work/full/control-invalid-changed"
 printf 'x' >>"$work/full/control-invalid-changed/status"
-if diff -rq "$work/full/control-invalid" "$work/full/control-invalid-changed" >/dev/null; then
-  echo "FAIL emitter import control: a changed status byte compares equal"; fail=1
+differ_exactly changed-status "$work/full/control-invalid" "$work/full/control-invalid-changed"
+# The gate itself distinguishes: the answer row through emit_twice with a full-import emitter that
+# writes one byte more into the status file must be reported (in a subshell, so its `fail` stays
+# there). A comparison that stopped reaching the full-import emitter, both sides running the narrow
+# one, would pass every row and fail this control.
+planted_emitter_file="$work/slice0_bir_planted.lean"
+sed '/IO\.FS\.writeFile (dir \/ "status")/s/(status ++ "\\n")/(status ++ "\\n\\n")/' \
+  "$full_emitter_file" >"$planted_emitter_file"
+if [ "$(diff "$full_emitter_file" "$planted_emitter_file" | grep -c '^>')" != 1 ] ||
+    ! grep -qF 'IO.FS.writeFile (dir / "status") (status ++ "\n\n")' "$planted_emitter_file"; then
+  echo "FAIL emitter import control planted: the one-byte variant of the status write did not apply"; exit 1
 fi
-echo "ok   emitter under import Concrete.Stages equals import Concrete: $emit_compared emits (manifest rows, loop, invalid), status, streams and files"
+IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$rows")
+planted_rc=0
+(
+  fail=0
+  full_emitter=(bounded "$emit_secs" lake lean "$planted_emitter_file" -- --run "$planted_emitter_file")
+  emit_twice control-planted "$work/ctl/planted" "$work/full/control-planted" emit_row_into \
+    "$test_manifest" "$answer_program" "$target" "$answer_expect"
+  [ "$fail" = 1 ]
+) >"$work/ctl/planted.log" 2>&1 || planted_rc=$?
+if [ "$planted_rc" != 0 ] ||
+    ! grep -qF "FAIL control-planted: the emitter's output under import Concrete.Stages differs from import Concrete" "$work/ctl/planted.log"; then
+  cat "$work/ctl/planted.log"
+  echo "FAIL emitter import control planted: a one-byte difference in the full-import output was not reported"; fail=1
+fi
+echo "ok   emitter under import Concrete.Stages equals import Concrete: $emit_compared emits (manifest rows, loop, invalid), status, streams and files; a planted one-byte full-import difference is reported"
 
 # The comparison's own negative controls: each forged observation must be rejected.
 e="$work/ctl/judge"; mkdir -p "$e"
