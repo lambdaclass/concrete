@@ -42,7 +42,7 @@ Decided:
 
 Not changed: the owner was shown the summary quoted above, not the full proposal. The two
 independent design reviews R-0744 required still run before slice 1's compiler work. The existing
-decisions governing R-0744's listed costs stay in force, including R-0579's
+decisions noted in R-0744 stay in force, including R-0579's
 [complete adapter theorem](#decided-2026-11-08-adapter). Rulings on how the strategy is applied
 follow the standing decision rules, including the
 [November 25 delegation](#decided-2026-11-25-freeze-and-grammar) for slices 0 and 1.
