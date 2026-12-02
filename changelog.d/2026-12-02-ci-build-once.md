@@ -1,6 +1,9 @@
-- CI: the Lean workspace is built once per run (R-0724 item 4). The Spec build job builds the
-  default targets and every library, warnings refused, and publishes the build products keyed by
-  the exact commit and the installed toolchain; the four proof jobs restore that build instead of
-  building again. A missing, altered, out-of-date or mismatched build is refused before any proof
-  check runs (`scripts/proofs/shared_build.sh`, controls in `scripts/checks/shared_build.sh`).
-  Which checks run, and where, is unchanged: the external re-check still runs on every candidate.
+- CI: the Lean workspace is built once per run (R-0724 item 4). A new required job, Lean build,
+  builds the default targets and every library, warnings refused, and publishes the build products
+  keyed by the exact commit and the installed toolchain. Spec build and the four proof jobs each
+  restore that build directly instead of building again, so a failure in one never skips the
+  others. A missing, altered, out-of-date or mismatched build, an archive member that is not a
+  plain file or directory under the build products, a Lean or Lake override and a Lake cache are
+  refused before any check runs (`scripts/proofs/shared_build.sh`, controls in
+  `scripts/checks/shared_build.sh`). Which checks run, and where, is otherwise unchanged: the
+  external re-check still runs on every candidate.
