@@ -10,6 +10,8 @@
 #
 # Planted controls exercise typed observation mismatches, manifest inventory and exact byte
 # comparison. The two native runtime controls exercise divergence and invalid result words.
+# The emitter imports the narrow Concrete.Stages; every output it writes must equal the output of
+# the same emitter under `import Concrete` (the library root), row by row.
 set -euo pipefail
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
@@ -726,6 +728,52 @@ EOF
   done
   echo "ok   standalone version, native split build, failure and substitution before publication"
 fi
+# The emitter imports the narrow `Concrete.Stages`, not the library root `Concrete`. Every emitted
+# output (each file, the status and both streams) of every manifest row, the loop and the invalid
+# control must equal the output of the same emitter under `import Concrete`: no module outside the
+# narrowed closure (an instance, an attribute, an equation realization) may change what it emits.
+emitter_file=scripts/checks/compiler/slice0_bir.lean
+full_emitter_file="$work/slice0_bir_full.lean"
+[ "$(head -1 "$emitter_file")" = "import Concrete.Stages" ] ||
+  { echo "FAIL emitter import: the first line of $emitter_file is not 'import Concrete.Stages'"; exit 1; }
+sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emitter_file"
+[ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
+  cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
+  { echo "FAIL emitter import: the full-import variant differs beyond its import"; exit 1; }
+full_emitter=(bounded "$emit_secs" lake lean "$full_emitter_file" -- --run "$full_emitter_file")
+emit_compared=0
+# emit_twice NAME NARROW-DIR FULL-DIR CMD...: run CMD (an emit through the `emitter` array) with the
+# narrow emitter into NARROW-DIR and with the full-import emitter into FULL-DIR, capturing each run's
+# exit status and streams; replay the narrow run's streams and fail as it did; then require the two
+# runs' statuses, streams and written files (a refused source writes none) to be equal byte for byte.
+emit_twice() {
+  local name=$1 narrow=$2 full=$3 rc=0
+  shift 3
+  local streams="$work/emit-streams/$name"
+  mkdir -p "$streams/narrow" "$streams/full"
+  "$@" "$narrow" >"$streams/narrow/stdout" 2>"$streams/narrow/stderr" || rc=$?
+  echo "$rc" >"$streams/narrow/status"
+  cat "$streams/narrow/stdout"
+  cat "$streams/narrow/stderr" >&2
+  [ "$rc" = 0 ] || exit "$rc"
+  rc=0
+  (emitter=("${full_emitter[@]}"); "$@" "$full") >"$streams/full/stdout" 2>"$streams/full/stderr" || rc=$?
+  echo "$rc" >"$streams/full/status"
+  local differs=0
+  diff -r "$streams/narrow" "$streams/full" >"$work/full-import.diff" || differs=1
+  if [ -e "$narrow" ] || [ -e "$full" ]; then
+    diff -r "$narrow" "$full" >>"$work/full-import.diff" || differs=1
+  fi
+  if [ "$differs" = 1 ]; then
+    head -40 "$work/full-import.diff"
+    echo "FAIL $name: the emitter's output under import Concrete.Stages differs from import Concrete"
+    fail=1
+  fi
+  emit_compared=$((emit_compared + 1))
+}
+# The emit commands, with the output directory last.
+emit_row_into() { emit_slice0_row "$1" "$2" "$5" "$3" "$4"; }
+emit_control_into() { "${emitter[@]}" "$1" "$3" "$2"; }
 while IFS=$'\t' read -r name program expect; do
   d="$work/ex/$name"
   if [[ "$program" == cli:* ]]; then
@@ -735,7 +783,7 @@ while IFS=$'\t' read -r name program expect; do
     fi
     continue
   fi
-  emit_slice0_row "$test_manifest" "$program" "$d" "$target" "$expect"
+  emit_twice "$name" "$d" "$work/full/$name" emit_row_into "$test_manifest" "$program" "$target" "$expect"
   if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then continue; fi
   case "$expect" in
     "llvm "*) check_backend_limit "$program" "$d" "$expect" ;;
@@ -1001,10 +1049,20 @@ if [ ! -L "$helper_project/linked-out" ] ||
 fi
 
 "${emitter[@]}" backend-profile
-"${emitter[@]}" loop "$work/ctl/loop" "$target"
+emit_twice control-loop "$work/ctl/loop" "$work/full/control-loop" emit_control_into loop "$target"
 expected_timeout check control-loop "$work/ctl/loop" 1 1
-"${emitter[@]}" invalid "$work/ctl/invalid" "$target"
+emit_twice control-invalid "$work/ctl/invalid" "$work/full/control-invalid" emit_control_into invalid "$target"
 check control-invalid-word "$work/ctl/invalid" 10 20
+# The comparison distinguishes: two rows' outputs differ, and a single changed byte is reported.
+if diff -rq "$work/full/answer" "$work/full/boundary" >/dev/null; then
+  echo "FAIL emitter import control: two different rows compare equal"; fail=1
+fi
+cp -R "$work/full/control-invalid" "$work/full/control-invalid-changed"
+printf 'x' >>"$work/full/control-invalid-changed/status"
+if diff -rq "$work/full/control-invalid" "$work/full/control-invalid-changed" >/dev/null; then
+  echo "FAIL emitter import control: a changed status byte compares equal"; fail=1
+fi
+echo "ok   emitter under import Concrete.Stages equals import Concrete: $emit_compared emits (manifest rows, loop, invalid), status, streams and files"
 
 # The comparison's own negative controls: each forged observation must be rejected.
 e="$work/ctl/judge"; mkdir -p "$e"
