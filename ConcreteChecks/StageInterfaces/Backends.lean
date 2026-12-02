@@ -335,7 +335,11 @@ private abbrev choiceLanguage : CoreLanguage :=
     preservesResidentHandles := by
       intro _ _ _ _ _ _ _ before _ _ after h hwf
       obtain ⟨_, _, rfl⟩ := h
-      exact ⟨hwf, Nat.le_refl _, fun _ _ hb hl => ⟨_, hb, hl, rfl, rfl, rfl, rfl⟩⟩}
+      exact ⟨hwf, Nat.le_refl _, fun _ _ hb hl => ⟨_, hb, hl, rfl, rfl, rfl, rfl⟩⟩
+    preservesOwnIdsBounded := by
+      intro _ _ _ _ _ _ _ before _ _ after h bound
+      obtain ⟨_, _, rfl⟩ := h
+      exact bound}
 
 private def choiceBIR (project : Project) : BIR testLowering testProfile :=
   let block := {birReturnBlock false with

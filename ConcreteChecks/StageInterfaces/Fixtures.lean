@@ -121,11 +121,13 @@ abbrev testLanguage : CoreLanguage where
   literal := fun _ bytes => (sliceLanguage slice0).literal (.scalar (.int .u8)) bytes |>.bind fun
     | .scalar v => some (.scalar v)
     | .other _ => none
+  literalCopy := by intros; rfl
   typeDecidableEq := inferInstance
   fieldType := fun _ _ => none
   activeFields := fun _ _ _ => none
   operation := fun _ _ _ _ _ _ _ _ _ _ _ => False
   preservesResidentHandles := by intro _ _ _ _ _ _ _ _ _ _ _ h; cases h
+  preservesOwnIdsBounded := by intro _ _ _ _ _ _ _ _ _ _ _ h; cases h
   checkTrap := fun _ _ _ => false
   field := fun _ _ => none
   replaceField := fun _ _ _ => none

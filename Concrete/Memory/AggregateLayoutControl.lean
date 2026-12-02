@@ -49,6 +49,13 @@ private abbrev language (s : Scenario) (fixed : Bool) : CoreLanguage := {baseLan
     else if ty == backingTy then some (.scalar s.backingSize 1) else baseLang.layout env target ty
   literal := fun ty bs => if (ty == aggregateTy || ty == backingTy) && bs.map UInt8.toNat == [42] then some aggregateValue
     else baseLang.literal ty bs
+  literalCopy := by
+    intro ty bytes value h
+    change (ty == aggregateTy || ty == backingTy || baseLang.operands.isCopy ty) = true
+    split at h
+    · rename_i selected
+      simp [(Bool.and_eq_true_iff.mp selected).1]
+    · simp [baseLang.literalCopy _ _ _ h]
   fieldType := fun ty f => if ty == aggregateTy && f == fld then some u32 else none
   field := fun _ path => if path == [fld] then some word else none
   replaceField := fun v path _ => if path == [fld] then some v else none

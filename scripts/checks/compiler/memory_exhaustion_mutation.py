@@ -334,6 +334,58 @@ def pristine_verdict(variant):
     return "ok", f"every pinned declaration compiles; probes {', '.join(PROBES)} do not"
 
 
+def literal_copy_variants():
+    interface = Path("ConcreteSpec/StageInterface.lean")
+    source = interface.read_text()
+    field = "  literalCopy : ∀ ty bytes v, literal ty bytes = some v → operands.isCopy ty = true"
+    proof = (
+        "  literalCopy := by\n"
+        "    intro ty bytes value h\n"
+        "    cases ty with\n"
+        "    | scalar _ => rfl\n"
+        "    | nominal _ => contradiction"
+    )
+    if source.count(field) != 1 or source.count(proof) != 1:
+        raise HarnessError("literalCopy mutation anchors changed")
+    roots = ["ConcreteSpec.StageInterface"]
+    graph = module_graph(roots)
+    weak = source.replace(field, "  literalCopy : True").replace(proof, "  literalCopy := trivial")
+    return [
+        Variant("linear literal witness control", roots, {}, graph),
+        Variant("literalCopy weakened", roots, {interface: weak}, graph),
+    ]
+
+
+def literal_copy_verdict(variant):
+    variant.require_built()
+    probe = variant.directory / "LinearLiteral.lean"
+    probe.write_text("""import ConcreteSpec.StageInterface
+
+open ConcreteSpec.Core ConcreteSpec.StageInterface
+
+def badType : DeclId := ⟨earlyEntry.module, ⟨"Linear"⟩⟩
+
+def admitsLinearLiteral : CoreLanguage :=
+  { sliceLanguage slice0 with
+    literal := fun _ _ => some (.other badType)
+    literalCopy := True.intro }
+
+theorem linear_literal_admitted :
+    admitsLinearLiteral.literal (.nominal badType) [] = some (.other badType) ∧
+    admitsLinearLiteral.operands.isCopy (.nominal badType) = false := ⟨rfl, rfl⟩
+
+#print axioms linear_literal_admitted
+""")
+    result = run_lean(["--json", probe], variant.env, observer_options(probe))
+    found = errors(result.stdout)
+    if variant.label == "linear literal witness control":
+        if result.returncode == 1 and len(found) == 1 and "True.intro" in found[0][1]:
+            return "ok", "the original law rejects construction of the witness"
+    elif result.returncode == 0 and "linear_literal_admitted" in result.stdout and "sorryAx" not in result.stdout:
+        return "killed", "the kernel proves that the weakened law admits a linear literal"
+    raise HarnessError(f"{variant.label}: unexpected linear-literal verdict\n{result.stdout}{result.stderr}")
+
+
 def main():
     configure(MEASUREMENTS)
     source = CONTRACTS.read_text(encoding="utf-8")
@@ -358,6 +410,10 @@ def main():
         verdicts[label] = (no_failure_verdict if target is None else
                            lambda v, target=target, probe=probe: mutant_verdict(v, target, probe))
         variants.append(variant)
+    for variant in literal_copy_variants():
+        variants.append(variant)
+        verdicts[variant.label] = literal_copy_verdict
+    expected.update({"linear literal witness control": "ok", "literalCopy weakened": "killed"})
     results = build_variants(variants, lambda variant: verdicts[variant.label](variant))
     for variant, (verdict, detail) in zip(variants, results):
         print(f"verdict\t{variant.label}\t{verdict}\t{detail} ({variant.summary()})", flush=True)
