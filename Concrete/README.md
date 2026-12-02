@@ -644,12 +644,14 @@ These follow-ups record the earlier design. The roadmap governs staging.
 ## What LCB must provide
 
 LCB is our own project. The items below track work for LCB. Concrete pins LCB at
-`1d2584c0f6cfa9ba10bd918bc62234c5878dd38f`. LCB's scaling gate covers numbered
+`add88486a8582c48ee64f6e4a5814da4b6bc72d6`. LCB's scaling gate covers numbered
 validation and the x86-64 Linux and AArch64 macOS emitters. Separate compatibility
 emitter cases scale the block count, phi count, and phi fan-in. The gate also
 counts byte comparisons for long names that differ at the first byte as suffix
 length and lookup count vary independently. LCB's `compiler-build.json` records
-build identity `581c7ceb46686862f1d1c8f0b37db8a1de1658da681a60d7026be00673b50364`.
+build identity `07e88fd21b416369e3d52bb841cc38943deab16738eac0d7e6770ef74c54249c`.
+Each LCB definition's equation lemmas are realized in its defining module, so no
+importer, in LCB or in Concrete, exports its own realization (ISS-0085).
 The pin also adds typed high-multiply proofs and an execution-closure audit. The audit rejects
 reachable partial definitions and unaudited externs, requires equality proofs
 using only standard axioms for reachable `csimp` substitutions, checks
