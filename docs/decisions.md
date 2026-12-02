@@ -14,6 +14,36 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-agreement-and-freeze-points"></a>
+## Decided 2026-12-02 — Delegated decisions need all three models; freeze only a green version
+
+Status: decided
+Source: owner
+
+Context: the coordinator asked two questions. (1) For a decision the owner delegated for slices 0
+and 1 ([November 25](#decided-2026-11-25-freeze-and-grammar)), must Claude, Codex and agy all
+agree, or may two Claude reviewers decide? Early drafts of the
+[step-0 ruling](#decided-2026-12-02-step0-contents) were Claude-only and missed implementation
+errors that Codex and agy later caught. (2) Should "only freeze a version whose tests pass" be a
+standing rule? `wip/slice0-freeze` was never green (CI run 46609255840 failed), so step 0 had to
+carry repair groups.
+
+Owner's answers (2026-12-02), verbatim:
+
+> require all 3
+
+> 2. yes
+
+Decided:
+
+1. **A delegated decision needs Claude, Codex and agy to agree**, reaffirming item 7 of the
+   [November 25 delegation](#decided-2026-11-25-freeze-and-grammar). Agreement among Claude
+   instances alone never decides. When Codex or agy is unavailable, the decision waits or goes to
+   the owner.
+2. **Only a green version is frozen.** A freeze point or the base of a spike or long-running branch
+   is chosen only at a commit whose full CI passed at that exact SHA
+   ([rule 11](../ROADMAP.md#rule-green-freeze-points)).
+
 <a id="decided-2026-12-02-slice0-landing-and-size"></a>
 ## Decided 2026-12-02 — Slice 0 landing order, size budgets and small landings
 
