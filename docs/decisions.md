@@ -20,8 +20,8 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 Status: decided
 Source: owner
 
-Context: the IR1 renaming proof for slice 0 lives only on `wip/fz-ir1`, about 116k Lean lines beyond
-main. The coordinator proposed landing it in steps with size estimates, and gave two options for the
+Context: the IR1 renaming proof for slice 0 lives only on `wip/fz-ir1`, about 116k Lean lines
+outside `legacy/` beyond main. The coordinator proposed landing it in steps with size estimates, and gave two options for the
 lock on the stage contract files. Option 1 seals the contract files on an interim basis in a step
 landed alone first. Option 2 reseals them once, combined, at the end of porting. The coordinator also
 summarized the landing size goal, per-slice size budgets, small landings, a default stop for new
@@ -36,18 +36,14 @@ Owner's answers (2026-12-02), verbatim:
 1. **Slice 0's landing has priority.** The IR1 renaming proof lands on main ahead of other work in
    the steps of [R-0743](../ROADMAP.md#r-0743). Slice 1 (`B1`) may proceed in parallel within the
    limit of two slices in progress ([slice ordering](../ROADMAP.md#slice-ordering)).
-2. **Landing step 0 is a landing of its own, first, ending in an interim seal** (option 1). It
-   holds `wip/slice0-freeze`, which is not on main: 56 commits and +63,080/−2,412 Lean lines over
-   the merge base, introducing `Concrete/Interfaces/Formation.lean` and the 22-file seal (main's
-   seal covers 10 files). Then come the step-0 commits rebuilt from `wip/fz-ir1` and the repair
-   groups ported from it. Last comes the interim re-pin of `scripts/checks/lib/stage_interfaces.sha256`
-   over the 22 sealed files, including `Concrete/Interfaces/Contracts.lean`,
-   `Concrete/Interfaces/Formation.lean` and `Concrete/Interfaces/Pipeline.lean`. Step 0 brings
-   main from 106,859 Lean lines to 181,370 through `wip/slice0-step0` at `2b45e8f39`, and to about
-   185k with the repair groups. Steps 1–7 add +10–25k at the central estimate (+2k to +35k over
-   the full range), giving about 195–211k after slice 0 ([R-0743](../ROADMAP.md#r-0743)).
-3. **Landing size goal.** Slice 0's steps 1–7 must land much less than the 41,677 Lean lines the
-   `wip/fz-ir1` spike adds beyond step 0. In general a landing drops the spike's dead scaffolding.
+2. **Landing step 0 is a landing of its own, first, ending in an interim seal** (option 1), rather
+   than one combined reseal at the end of porting. It ends with the interim re-pin of
+   `scripts/checks/lib/stage_interfaces.sha256` over the sealed contract files, including
+   `Concrete/Interfaces/Contracts.lean`, `Concrete/Interfaces/Formation.lean` and
+   `Concrete/Interfaces/Pipeline.lean` ([R-0743](../ROADMAP.md#r-0743)).
+3. **Landing size goal.** Slice 0's landed code must be much smaller than the `wip/fz-ir1` spike.
+   Under the corrected baseline below, this applies to steps 1–7 against the lines the spike adds
+   beyond step 0's commits. In general a landing drops the spike's dead scaffolding.
    Each landing step reports the Lean and script lines it adds, removes and nets on main against
    its estimate. A step well over its estimate is a non-blocking review finding,
    escalated to the coordinator, and to the owner when the overrun is large. Each witness kept on
@@ -55,8 +51,8 @@ Owner's answers (2026-12-02), verbatim:
    [R-0743](../ROADMAP.md#r-0743).
 4. **Per-slice size budgets.** Each slice has an estimated number of net added proof, compiler and
    spec lines, excluding std and tests, in the unit the [table](../ROADMAP.md#slice-size-budgets)
-   defines by directory. Slice 0 has two rows in that unit: step 0, measured at +55,197 through
-   `2b45e8f39`, and steps 1–7 at +10–25k. They are pre-design estimates, accurate to about a factor of two. Each slice
+   defines by directory. Slice 0 has two rows in that unit: step 0, plus the repair groups (see the
+   measurement below), and steps 1–7 at +10–25k. They are pre-design estimates, accurate to about a factor of two. Each slice
    reports its actual size at closure, and the budgets are re-planned once slice 0 lands, before
    slice 1's compiler work.
 5. **Small landings.** There are no long-lived experimental branches. A proof spike gets a small
@@ -72,6 +68,27 @@ Owner's answers (2026-12-02), verbatim:
    fixes with regression tests inside existing checks, the approved
    [R-0724](../ROADMAP.md#r-0724) cleanup, and compiler-pass validators (R-0504, R-0583,
    [R-0732](../ROADMAP.md#r-0732)).
+
+Baseline measurement, corrected after the owner's answer and not part of it. The coordinator's
+earlier estimate (about 120–135k Lean lines after slice 0) assumed main's tree as the base. Step 0,
+however, lands `wip/slice0-freeze`, which is not on main. The coordinator told the owner of the
+correction. Measured from git on 2026-12-02, counting `.lean` lines outside `legacy/`:
+
+- `wip/slice0-freeze` (`df49b8e10`) is 56 commits and +63,080/−2,412 Lean lines over its merge base
+  with main. It introduces `Concrete/Interfaces/Formation.lean` and the 22-file seal; main's seal
+  covers 10 files.
+- `wip/slice0-step0` (`2b45e8f39`) holds 69 rebuilt step-0 commits plus the interim re-pin
+  (70 commits). Main goes from 106,859 Lean lines to 181,370 there, and to about 185–186k with the
+  repair groups (about +4–5k, not yet measured). In the slice-budget unit, step 0 is +55,197
+  through `2b45e8f39`, plus the repair groups.
+- The spike adds 41,677 Lean lines beyond `2b45e8f39` (223,047 against 181,370), before the
+  repair groups.
+- Steps 1–7 add +10–25k at the central estimate (+2k to +35k over the full range). That gives
+  about 195–211k Lean lines outside `legacy/` after slice 0, or about 187–221k over the full range.
+- Step 0 is a one-time catch-up landing for branches from before 2026-12-02, not a precedent under
+  [rule 10](../ROADMAP.md#rule-small-landings). It is not split: `wip/slice0-freeze` was never green
+  on its own (CI run 46609255840 failed), and the step-0 ruling requires full CI to pass on the
+  exact tip.
 
 Not decided: the checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) is a proposal. It
 waits for two independent design reviews and then the owner's decision, before slice 1's compiler
