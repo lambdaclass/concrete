@@ -59,11 +59,23 @@ abbrev zeroLanguage : CoreLanguage :=
     safety := fun _ => []
     layout := fun _ _ _ => some ⟨0, 1, .nil⟩
     scalarType := fun _ => none
-    literal := fun _ _ => some (.scalar .unit)}
+    literal := fun _ _ => none
+    literalCopy := by intros; contradiction
+    operation := fun _ opcode inputs _ values _ addresses before result effects after =>
+      opcode = .named ⟨"constructEmpty"⟩ ∧ inputs = [] ∧ values = [] ∧ addresses = [] ∧
+      result = .scalar .unit ∧ effects = [] ∧ after = before
+    preservesResidentHandles := by
+      intro _ _ _ _ _ _ _ before _ _ after h wf
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := h
+      exact ⟨wf, Nat.le_refl _, fun _ block found live => ⟨block, found, live, rfl, rfl, rfl, rfl⟩⟩
+    preservesOwnIdsBounded := by
+      intro _ _ _ _ _ _ _ before _ _ after h wf
+      obtain ⟨_, _, _, _, _, _, rfl⟩ := h
+      exact wf}
 
 def zeroMemory (project : Project) : Memory testLowering testProfile :=
   let block : MemoryBlock testLowering := ⟨⟨0⟩, [],
-    [⟨testOrigin, .beginLifetime storeRoot⟩, ⟨testOrigin, .bind storePlace (.literal ⟨[]⟩)⟩,
+    [⟨testOrigin, .beginLifetime storeRoot⟩, ⟨testOrigin, .op (opcode := .named ⟨"constructEmpty"⟩) storePlace () .nil⟩,
       ⟨testOrigin, .endLifetime storeRoot⟩], .ret none, []⟩
   {(storingMemory project) with
     functions := [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[block]⟩)]
@@ -89,13 +101,13 @@ def shadowRoot : PlaceId := ⟨1⟩
 
 def shadowMIR (project : Project) : MIR testLowering testProfile :=
   let block : MIRGraph testLowering := ⟨⟨0⟩, #[⟨⟨0⟩, [],
-    [⟨testOrigin, .bind (ty := ()) ⟨storeRoot, []⟩ (.literal ⟨[]⟩)⟩], .ret none, []⟩]⟩
+    [⟨testOrigin, .op (opcode := .named ⟨"constructEmpty"⟩) (ty := ()) ⟨storeRoot, []⟩ () .nil []⟩], .ret none, []⟩]⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [(storeRoot, ())], block)], [], []⟩
 
 def shadowMemory (project : Project) : Memory testLowering testProfile :=
   let place : MemoryPlace Unit () := ⟨⟨shadowRoot, []⟩, .virtual⟩
   let block : MemoryGraph testLowering := ⟨⟨0⟩, #[⟨⟨0⟩, [],
-    [⟨testOrigin, .beginLifetime shadowRoot⟩, ⟨testOrigin, .bind place (.literal ⟨[]⟩)⟩],
+    [⟨testOrigin, .beginLifetime shadowRoot⟩, ⟨testOrigin, .op (opcode := .named ⟨"constructEmpty"⟩) place () .nil⟩],
     .ret none, []⟩]⟩
   {(zeroMemory project) with
     functions := [(Exec.Demo.mainF, [(storeRoot, ()), (shadowRoot, ())], block)]
@@ -112,11 +124,14 @@ abbrev projectedLanguage : CoreLanguage :=
 abbrev linearProjectedLanguage : CoreLanguage :=
   {projectedLanguage with
     operands := {projectedLanguage.operands with isCopy := fun _ => false}
+    literal := fun _ _ => none
+    literalCopy := by intros; contradiction
     safety := fun _ => []}
 
 abbrev projectedZeroLanguage : CoreLanguage :=
   {splitLanguage with
     operands := {splitLanguage.operands with isCopy := fun _ => true}
+    literalCopy := by intros; rfl
     safety := fun _ => []
     field := fun _ _ => some (.scalar .unit)
     replaceField := fun _ _ value => some value}
@@ -139,6 +154,7 @@ abbrev erasureLanguage : CoreLanguage :=
     layout := fun _ _ _ => some ⟨1, 1, .nil⟩
     literal := fun _ encoding =>
       if encoding.isEmpty then some (.other ()) else some (.scalar (.int .u8 0))
+    literalCopy := by intros; rfl
     encodeOther := fun _ _ _ => some [(0, [.init 42 none])]
     decodeOther := fun _ _ bytes =>
       if bytes == [.init 42 none] then some () else none}

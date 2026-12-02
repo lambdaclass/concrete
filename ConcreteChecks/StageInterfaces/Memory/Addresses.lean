@@ -71,6 +71,17 @@ abbrev addressLanguage : CoreLanguage :=
                   exact ⟨_, rfl, hlive, rfl, rfl, rfl, rfl⟩
                 · simp only [heq, ↓reduceIte]
                   exact ⟨blk, hblk, hlive, rfl, rfl, rfl, rfl⟩
+    preservesOwnIdsBounded := by
+      intro _ op _ _ _ target _ before _ _ after h bound
+      cases op with
+      | read | arithmetic _ => cases h
+      | named operation =>
+        dsimp only at h
+        split at h
+        · obtain ⟨_, _, rfl⟩ := h
+          exact bound
+        · obtain ⟨_, _, _, hcase⟩ := h
+          rcases hcase with ⟨_, _, rfl⟩ | ⟨ptr, bytes, _, _, hstore, rfl⟩ <;> exact bound
     representsValue := fun _ ranges _ logical physical =>
       match logical with
       | .scalar _ => logical = physical

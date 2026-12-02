@@ -607,6 +607,7 @@ structure CoreLanguage where
   layout : LayoutOf operands.Ty
   scalarType : operands.Ty → Option Hybrid.Ty
   literal : (ty : operands.Ty) → List UInt8 → Option operands.Val
+  literalCopy : ∀ ty bytes v, literal ty bytes = some v → operands.isCopy ty = true
   typeDecidableEq : DecidableEq operands.Ty
   fieldType : operands.Ty → FieldId → Option operands.Ty
   activeFields : Declarations → operands.Ty → operands.Val → Option (List FieldId)
@@ -631,6 +632,12 @@ structure CoreLanguage where
   related live allocations. Aggregate instances relate their fields recursively. -/
   representsValue : Target → AList Hybrid.Place (Option Hybrid.Range) → operands.Ty →
     operands.Val → operands.Val → Prop := fun _ _ _ logical physical => logical = physical
+  /-- Operations preserve the bound on issued ownership identities. -/
+  preservesOwnIdsBounded :
+    ∀ env op inputs output values target addresses before result effects after,
+      operation env op inputs output values target addresses before result effects after →
+      Own.OwnIdsBounded before.ownership →
+      Own.OwnIdsBounded after.ownership
   checkTrap : Opcode → Nat → List operands.Val → Bool
   field : operands.Val → List FieldId → Option operands.Val
   replaceField : operands.Val → List FieldId → operands.Val → Option operands.Val
@@ -811,6 +818,11 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
         some (.scalar (.int intTy (ofBits intTy (Mem.leValue (bytes.map UInt8.toFin)))))
       else none
     | _ => none
+  literalCopy := by
+    intro ty bytes value h
+    cases ty with
+    | scalar _ => rfl
+    | nominal _ => contradiction
   typeDecidableEq := inferInstance
   fieldType := fun _ _ => none
   activeFields
@@ -824,6 +836,10 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
     intro _ _ _ _ _ _ _ before _ _ after hstep wf
     obtain ⟨_, _, _, rfl⟩ := hstep
     exact ⟨wf, Nat.le_refl _, fun _ block found live => ⟨block, found, live, rfl, rfl, rfl, rfl⟩⟩
+  preservesOwnIdsBounded := by
+    intro _ _ _ _ _ _ _ before _ _ after hstep hbound
+    obtain ⟨_, _, _, rfl⟩ := hstep
+    exact hbound
   checkTrap
     | .operator (.arithmetic (.plain .add)), 0, [.scalar (.int lt l), .scalar (.int rt r)] =>
       lt == rt && decide (checked lt .add l r = .error .overflow)
