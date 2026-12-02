@@ -179,7 +179,7 @@ Main.lean at the repository root implements the CLI. Concrete/Stages.lean implem
 | `Core.lean`, `Elab.lean`, `Admission.lean`, `Refusal.lean` | Core embedding, surface sites and reference AST evaluator, preparation and admission, and diagnostics. |
 | `MIR.lean`, `Memory.lean`, `SSA.lean` | Scalar lowering and validation. Memory proves `lower_correct`, `lower_admitted_correct` and `lower_unchecked_correct`. |
 | `BIR.lean`, `BIR/Progress.lean` | Backend IR, `binOvf_spec`, and progress for well-formed BIR. |
-| `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, and the integrated Core bridge. |
+| `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `Memory/RunLemmas.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, generic run lemmas, and the integrated Core bridge. |
 | `Interfaces/` — `Behavior.lean`, `Carriers.lean`, `Contracts.lean`, `Pipeline.lean`, `SurfaceElaboration.lean` | Slice-indexed refinement, IR types, stage contracts, registry and structural elaboration. |
 | `Backend/` | LLVM IR and printer (`LLVMIR.lean`, `LLVM.lean`), LCB adapter, runtime and observation bridge. |
 | `Driver/` | Project, reference and launcher boundaries in `Project.lean`, `Reference.lean` and `Launcher.lean`. |

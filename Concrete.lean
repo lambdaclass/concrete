@@ -22,6 +22,7 @@ import Concrete.Memory
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes
+import Concrete.Memory.RunLemmas
 import Concrete.Memory.Refinement
 import Concrete.Memory.Controls
 import Concrete.Memory.ExhaustionControl
