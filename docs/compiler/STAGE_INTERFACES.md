@@ -182,6 +182,15 @@ carries live virtual values across residual-add continuations. The contract acco
 for each emitted checked addition in its source function, including when two operations
 share an origin. [Structural theorems](../../Concrete/Memory/ReferenceSSAValidation.lean)
 
+The SSA-lowering clauses of the Memory → SSA contract are sealed as interim:
+`OperandLoads`, `AddOccurrences`, `EdgeBodyLowers`, `EdgeCaptures`,
+`SSAGraph.InstsLowerTrace`, `SSAGraph.EdgeCoverage`, `SSAGraph.EntryPrologue`, the
+`SSAGraph.LowersFrom` lemmas, `BuildsSSAStructure`, `BuildsSSAWith`, `SSA.viewTerm` and
+the SSA register-formation and register-view lemmas. They were reviewed for soundness
+only: no producer obligation is false, vacuous or weakened. Their shape is not ratified
+and stays open for the reconciliation with the reference lowering (L1) and the
+replacement of the sealed SSA type (L8).
+
 The regular builder gives every function a fresh call-entry block. Its parameters have
 the Memory entry signature. It initializes the materialized parameters and forwards
 the virtual parameters in declaration order to the mapped entry head. All Memory
@@ -217,8 +226,14 @@ parameter. The actual reference output enters its prologue once, stores 7 on eve
 back edge, and diverges silently. The control proves target safety and full behavioral
 refinement for every reachable allocation choice. An ordinary edge that encounters its
 destination parameter dead on its first visit and live on a later one still obstructs
-general behavioral refinement. The current `ParamStores` fixes the same instruction
-sequence for both visits.
+general behavioral refinement. The sealed `EdgeBodyLowers` requires `ParamStores`, which
+fixes the same instruction sequence for both visits, and the `buildSSA` registration
+admits no refusal. For a function with a residual addition and a dead-then-live
+destination parameter, `Stage.Validated` for `buildSSA` is therefore unprovable, though
+not unsound. Slice-language operations take no addresses and their only materialized
+roots have empty types of size zero, so no slice program reaches this case. The limit
+closes at landing step 2 with the grouped `ParamOutcome` transfer and a dead-then-live control.
+[Edge contract](../../Concrete/Interfaces/Contracts.lean) · [buildSSA registration](../../Concrete/Interfaces/Pipeline.lean)
 A terminating variant tests overflow of `p + 255`, re-enters with 0, and returns
 to main. Lean checks complete source and target executions returning 42.
 [Entry re-entry control](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean) · [Terminating variant](../../ConcreteChecks/StageInterfaces/Memory/EntryReentryTerminating.lean)
