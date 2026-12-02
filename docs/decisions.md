@@ -14,6 +14,39 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-checker-first"></a>
+## Decided 2026-12-02 — Adopt the checker-first proof strategy
+
+Status: decided
+Source: owner
+
+Context: the coordinator described the open proposal [R-0744](../ROADMAP.md#r-0744) to the owner:
+
+> One open question also touches the philosophy: the "checker-first" proposal. It would replace
+> large hand-written proofs with a small proven checker that validates each compilation. That could
+> make the proofs much smaller and easier to read, but it has real costs. It isn't decided: it waits
+> for two independent design reviews and then your decision, before compiler work on slice 1 starts.
+
+Owner's answer (2026-12-02), verbatim:
+
+> oaky i do want this we have to do this
+
+Decided:
+
+1. **The project adopts the checker-first proof strategy** ([R-0744](../ROADMAP.md#r-0744)): as the
+   default for the structural compiler passes, a small checker, proved sound once, validates each
+   compilation's output in place of a large hand-written proof of the pass. This revises the
+   *Proof per stage* default of the [2026-11-06 pipeline decision](#decided-project-pipeline-2026-11-06)
+   once [R-0583](../ROADMAP.md#r-0583)'s table is revised under the rulings that follow the design
+   reviews. Until then, that split remains the baseline.
+
+Not changed: the owner was shown the summary quoted above, not the full proposal. The two
+independent design reviews R-0744 required still run before slice 1's compiler work. The existing
+decisions noted in R-0744 stay in force, including R-0579's
+[complete adapter theorem](#decided-2026-11-08-adapter). Rulings on how the strategy is applied
+follow the standing decision rules, including the
+[November 25 delegation](#decided-2026-11-25-freeze-and-grammar) for slices 0 and 1.
+
 <a id="decided-2026-12-02-agreement-and-freeze-points"></a>
 ## Decided 2026-12-02 — Slice 0–1 delegated decisions need all three models; freeze only a green version
 
@@ -133,9 +166,8 @@ correction. Measured from git on 2026-12-02, counting `.lean` lines outside `leg
   on its own (CI run 46609255840 failed), and the
   [step-0 ruling](#decided-2026-12-02-step0-contents) requires full CI to pass on the exact tip.
 
-Not decided: the checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) is a proposal. It
-waits for two independent design reviews and then the owner's decision, before slice 1's compiler
-work. It is listed under [waiting for the owner](#waiting-for-the-owner).
+The checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) was a proposal when this entry
+was recorded. The owner adopted it later the same day ([record](#decided-2026-12-02-checker-first)).
 
 <a id="decided-2026-12-02-step0-contents"></a>
 ## Decided 2026-12-02 — Contents of slice 0's landing step 0 (delegated ruling)
@@ -933,8 +965,6 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
-8. [Checker-first proof strategy](../ROADMAP.md#r-0744) (R-0744), after two independent design
-   reviews and before slice 1's compiler work.
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
@@ -1827,7 +1857,9 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   - *Backends.* From BIR, an unverified LLVM printer, and the BIR → LCB-IR adapter (the first
     backend proof) feeding the Lean Compiler Backend on AArch64, proved later. Both run from slice
     0, and CI compares their full observations ([backend order](#decided-project-proof-infrastructure)).
-  - *Proof per stage.* Direct proofs for the lexer and parser (a correspondence theorem), resolve
+  - *Proof per stage* (revised by the owner's
+    [2026-12-02 checker-first adoption](#decided-2026-12-02-checker-first) once R-0583's table is
+    revised; this split is the baseline until then). Direct proofs for the lexer and parser (a correspondence theorem), resolve
     and elaboration, sequencing, cleanup, representation lowering and BIR → LCB-IR. Proved
     validators for Mono, SSA (a direct proof is allowed in slice 0), optimizations, register
     allocation and linking. After slice 0, per-edge certificates replace the whole-compiler
