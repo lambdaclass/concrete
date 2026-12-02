@@ -22,10 +22,20 @@ partial def owner (env : Environment) (n : Name) : Name := Id.run do
       p := p.getPrefix
   return n
 
+/-- The declarations both modules export (the equation-owner necessity witness). -/
+def shared (left right : String) : IO Unit := do
+  let (leftData, _) ← readModuleData (← findOLean left.toName)
+  let (rightData, _) ← readModuleData (← findOLean right.toName)
+  let names : NameSet := rightData.constNames.foldl (·.insert ·) {}
+  for n in leftData.constNames do
+    if names.contains n then IO.println s!"SHARED {n}"
+
 def main (args : List String) : IO Unit := do
-  let [target] := args | throw (IO.userError "expected one module")
-  unsafe enableInitializersExecution
   initSearchPath (← findSysroot)
+  if let ["shared", left, right] := args then
+    return ← shared left right
+  let [target] := args | throw (IO.userError "expected one module, or: shared MODULE MODULE")
+  unsafe enableInitializersExecution
   let env ← importModules #[{module := target.toName}] {} (loadExts := true)
   let mut all : Std.HashSet Name := {}
   let mut named : Std.HashSet Name := {}

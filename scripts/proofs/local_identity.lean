@@ -2,7 +2,14 @@ import Lean
 
 open Lean Meta
 
+/-- The longest proper prefix of `n` that is a declaration: the definition a reserved name such as
+`f.eq_1` belongs to. -/
+partial def reservedBase (env : Environment) : Name → Option Name
+  | .str p _ | .num p _ => if env.contains p then some p else reservedBase env p
+  | .anonymous => none
+
 -- Normalize aliases and dependent field families in their instantiated contexts.
+
 def normalType (e : Expr) : MetaM Expr := do
   withTransparency .all <| whnf (← instantiateMVars e)
 
@@ -359,6 +366,7 @@ def main (args : List String) : IO Unit := do
     queue := queue ++ (users[n]?.getD #[])
   let mut bad := false
   let mut refusals : Std.HashMap String (Array Json) := {}
+  let mut exempted : Std.HashMap String (Array Json) := {}
   for (n, ci) in env.constants.toList do
     let some i := env.getModuleIdxFor? n | continue
     let m := env.header.moduleNames[i.toNat]!.toString
@@ -370,6 +378,18 @@ def main (args : List String) : IO Unit := do
         (presentationRecord ci.type ||
          n == `ConcreteSpec.Examples.namesBound.match_1 ||
          n == `ConcreteSpec.Examples.namesBound) then continue
+    -- A realized equation lemma (ISS-0085: its definer realizes it, so it lives in a Spec
+    -- module) states its definition's own unfolding. It is refused exactly when that definition
+    -- is, which this scan inspects itself. The lemmas this admits although the scan marks them
+    -- are reported (`exempted`) and pinned by local_identity.py: Lean's equation generator
+    -- re-elaborates a `GetElem` validity binder over `Numbers` as a raw `List Nat` binder, which the
+    -- carrier scan reads as a spelling carrier in the generated statement only (ISS-0134).
+    if isReservedName env n then
+      if let some b := reservedBase env n then
+        if !tainted.contains b then
+          if tainted.contains n then
+            exempted := exempted.insert m ((exempted[m]?.getD #[]).push (toJson n.toString))
+          continue
     if tainted.contains n then
       if !batch then IO.eprintln s!"semantic diagnostics dependency: {n}"
       refusals := refusals.insert m ((refusals[m]?.getD #[]).push (toJson n.toString))
@@ -381,8 +401,11 @@ def main (args : List String) : IO Unit := do
       let mut names := #[]
       for (module, refused) in refusals.toList do
         if modules.contains module then names := names ++ refused
+      let mut admitted := #[]
+      for (module, lemmas) in exempted.toList do
+        if modules.contains module then admitted := admitted ++ lemmas
       IO.println <| Json.compress <| Json.mkObj
-        [("module", toJson target), ("refusals", toJson names)]
+        [("module", toJson target), ("refusals", toJson names), ("exempted", toJson admitted)]
     return
   if bad then throw (IO.userError "semantic definitions refer to LocalNames/Elaborated")
   IO.println "numeric Var and semantic diagnostics separation: pass"
