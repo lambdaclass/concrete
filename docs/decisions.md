@@ -116,7 +116,9 @@ Rulers A and B were two independent Claude (Opus) agents. Each read the facts on
 agreed on the first version (v1) after three reconcile rounds. Codex and agy then reviewed the
 ruling over six rounds (five revisions). They found implementation errors, and the coordinator
 revised the ruling each time (v2 to v6). Durable copies of the final ruling text and the verdict
-summaries are in the [PR #286 discussion](https://github.com/lambdaclass/concrete/pull/286#issuecomment-7338423823).
+summaries are in the PR #286 discussion ([final ruling and agy/Codex
+verdicts](https://github.com/lambdaclass/concrete/pull/286#issuecomment-7338423823), [independent
+Claude verdict and clarifications](https://github.com/lambdaclass/concrete/pull/286#issuecomment-7338626065)).
 
 Verdicts, all dated 2026-12-02, each bound to the revision it covered:
 
@@ -162,11 +164,12 @@ The owner decided only that step 0 lands alone, first, as an interim seal
    reseal ledger and an empty exceptions file. Each round runs the probe's census and owners modes
    separately, classifies every observation (definer, exporter, name), adds the owner lines and
    pins, and rebuilds. It uses the
-   predicates of the reviewed probe `scripts/checks/compiler/import_fidelity.sh` at `6580b6917`,
-   which is authoritative. Each observation is one of:
+   predicates of the reviewed probe `scripts/checks/compiler/import_fidelity.sh` at `6580b6917`.
+   The probe is the authority for classification; the list below summarizes it. Each observation
+   is one of:
    - a reseal pin;
-   - an owner line, in the unsealed definer, in `<Root>.SealedEquations.<rest>` for a sealed
-     definer, or in `ConcreteSpec/CoreEquations.lean` for a Lean-core collision between project
+   - an owner line, in the unsealed definer, in `<Root>.SealedEquations.<rest>` for a public
+     name of a sealed definer, or in `ConcreteSpec/CoreEquations.lean` for a Lean-core collision between project
      modules;
    - an exceptions row;
    - unexplained, which stops the work.
@@ -179,8 +182,11 @@ The owner decided only that step 0 lands alone, first, as an interim seal
    1. Prefix and closed scope. The diff from `9ae2db677` to the prefix touches only the manifest,
       which equals its `wip/slice0-freeze` blob. The diff from `9ae2db677` to the tip touches only
       the named groups, the manifest, `docs/compiler/STAGE_INTERFACES.md` (and `docs/decisions.md`
-      if touched) and the regenerated goldens.
-   2. An inventory in the PR body sorts every path of that diff into exactly one class.
+      if touched), the regenerated goldens, and the files listed in the gate-8 evidence table,
+      which carry step 0's own equation-owner wiring (clarification 5 of the independent Claude
+      review).
+   2. An inventory in the PR body sorts every path of that diff into exactly one class, including
+      each file admitted through the gate-8 evidence table.
    3. A spike scan finds no spike name.
    4. The 22 sealed files are byte-identical to `9ae2db677`, and the seal check passes 22 of 22.
    5. The old→new SHA map has regrouped-from entries for each group.
