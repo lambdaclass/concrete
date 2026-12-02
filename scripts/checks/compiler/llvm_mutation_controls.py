@@ -25,6 +25,7 @@ MEASUREMENTS = [
     Measurement(1097, 1, "aarch64-macos, CI run 46719872288"),
     Measurement(1267, 1, "x86-64 Linux, CI run 46759460320"),
     Measurement(1100, 1, "aarch64-macos, CI run 46759460320"),
+    Measurement(1270, 1, "x86-64 Linux, CI run 46782975565"),
 ]
 
 
