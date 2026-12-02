@@ -4187,12 +4187,30 @@ Concrete.Memory.TransferControl.TrailingParam.mixed_type_stuck	Classical.choice 
 Concrete.Memory.TransferControl.TrailingParam.mixed_type_stuck._proof_1_1	Classical.choice Quot.sound propext
 Concrete.Memory.TransferControl.bir_exhaustion	Classical.choice Quot.sound propext
 Concrete.Memory.TransferControl.fitting_transfer	Classical.choice Quot.sound propext
-Concrete.Memory.TransferControl.rollback_after_write	Classical.choice Quot.sound propext
 Concrete.Memory.TransferControl.ssa_exhaustion	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.branch_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.call_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.destructure_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.return_transfer_control	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.exhausting_write_path	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.exhaustion_at_head	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.fragmented	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.handoff	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.head_only_rollback	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.head_only_rollback._simp_1_1	propext
+Concrete.Memory.TransferRollbackControl.head_only_rollback._simp_1_2	propext
+Concrete.Memory.TransferRollbackControl.jump_outcome	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.no_word_allocation	Quot.sound propext
+Concrete.Memory.TransferRollbackControl.no_word_allocation._proof_1_1	Quot.sound propext
+Concrete.Memory.TransferRollbackControl.no_word_allocation._proof_1_2	Quot.sound propext
+Concrete.Memory.TransferRollbackControl.origin._proof_1	Quot.sound propext
+Concrete.Memory.TransferRollbackControl.origin._proof_2	Quot.sound propext
+Concrete.Memory.TransferRollbackControl.origin._proof_3	Quot.sound propext
+Concrete.Memory.TransferRollbackControl.reach_jump	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.rollback_after_write	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.suffixRuns._proof_1	propext
+Concrete.Memory.TransferRollbackControl.write_byte	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.written_bytes_differ	Classical.choice Quot.sound propext
 Concrete.Memory.Traversal.backward	
 Concrete.Memory.Traversal.forward	
 Concrete.Memory.Traversal.keys	
@@ -9087,6 +9105,7 @@ _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.Singl
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.reach_suffix	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.safe	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.source_jump	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.stored._proof_1	propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.stuck_at_jump	Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.suffixProgram._proof_1	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.suffixWrite	Classical.choice Quot.sound propext
@@ -9113,21 +9132,14 @@ _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.Trail
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.TrailingParam.stuck_of_rejected	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.TrailingParam.uncons	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.begin_byte	Classical.choice Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.blocked_transfer	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.fits_together	Classical.choice Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.fragmented	Classical.choice Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.handoff	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.joint_space	Classical.choice Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.jump_outcome	Classical.choice Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.no_word_allocation	Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.no_word_allocation._proof_1_1	Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.no_word_allocation._proof_1_2	Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.origin._proof_1	Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.origin._proof_2	Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.origin._proof_3	Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.reach_jump	Classical.choice Quot.sound propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.suffixRuns._proof_1	propext
-_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.write_byte	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferRollbackControl.0.Concrete.Memory.TransferRollbackControl.blocked_valid	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferRollbackControl.0.Concrete.Memory.TransferRollbackControl.head_outcome	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferRollbackControl.0.Concrete.Memory.TransferRollbackControl.head_params	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferRollbackControl.0.Concrete.Memory.TransferRollbackControl.head_unplaceable	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferRollbackControl.0.Concrete.Memory.TransferRollbackControl.head_valid	Classical.choice Quot.sound propext
+_private.Concrete.Memory.TransferRollbackControl.0.Concrete.Memory.TransferRollbackControl.word_unplaceable	Classical.choice Quot.sound propext
 _private.Concrete.Memory.Validate.0.Concrete.Interfaces.MIR.Step.match_1.eq_1	propext
 _private.Concrete.Memory.Validate.0.Concrete.Interfaces.MIR.Step.match_1.eq_2	propext
 _private.Concrete.Memory.Validate.0.Concrete.Interfaces.MIR.operations.match_1.eq_1	propext

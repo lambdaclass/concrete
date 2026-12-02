@@ -1,105 +1,21 @@
 import Concrete.Memory.Refinement
+import Concrete.Memory.TransferRollbackControl
 
 namespace Concrete.Memory.TransferControl
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+-- The fixture and the rollback control (`rollback_after_write`) live in the narrow-import module
+-- Concrete/Memory/TransferRollbackControl.lean, which the memory-exhaustion mutants rebuild.
+open Concrete.Memory.TransferRollbackControl
 
--- A single live backing object leaves addresses 1, 2 and 3 available. Supply
--- its layout through the language interface so the fixture fits in two steps.
-private def backingSize := 2^64 - 5
-private def aggregateId : DeclId := ⟨(bindReturnControl slice0).entry.module, ⟨"suffix"⟩⟩
-private def backingId : DeclId := ⟨(bindReturnControl slice0).entry.module, ⟨"backing"⟩⟩
-private abbrev backingTy : (sliceLanguage slice0).operands.Ty := .nominal backingId
-private abbrev suffixTyVal : (sliceLanguage slice0).operands.Ty := .nominal aggregateId
-private def suffixRuns : List (Nat × List Mem.MByte) := [(0, [.init 42 none]), (4, [])]
-private abbrev Language : CoreLanguage := {sliceLanguage slice0 with
-  layout := fun env target (ty : EarlyTy) =>
-    if ty == backingTy then some ⟨backingSize, 1, .nil⟩
-    else if ty == suffixTyVal then some ⟨4, 1, .nil⟩
-    else (sliceLanguage slice0).layout env target ty
-  literal := fun (ty : EarlyTy) bytes =>
-    if ty == suffixTyVal then if bytes == [42] then some (.other aggregateId) else none
-    else (sliceLanguage slice0).literal ty bytes
-  encodeOther := fun _ (ty : EarlyTy) (v : DeclId) =>
-    if ty == suffixTyVal then if v == aggregateId then some suffixRuns else none
-    else none
-  decodeOther := fun _ (ty : EarlyTy) (bytes : List Mem.MByte) =>
-    if ty == suffixTyVal then if bytes.head? == some (.init 42 none) then some aggregateId else none
-    else none}
-private abbrev Lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
-private abbrev State := MemoryRegisters Language profile
-private abbrev M := Interfaces.Memory Lowering profile
-private abbrev exec := Interfaces.Memory.Execution (language := Language) (lang := Lowering) (profile := profile)
-private abbrev mir := bindReturnControl slice0
-private abbrev u8Ty : Language.operands.Ty := .scalar (.int .u8)
-private abbrev u16Ty : Language.operands.Ty := .scalar (.int .u16)
-private def byte : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .materialized⟩
-private def word : MemoryPlace _ u16Ty := ⟨⟨⟨1⟩, []⟩, .materialized⟩
-private def byteValue : Language.operands.Val := .scalar (.int .u8 42)
-private def wordValue : Language.operands.Val := .scalar (.int .u16 42)
-private def backing : PlaceId := ⟨2⟩
-private def origin := mir.functions[0].2.2.blocks[0].body[0].origin
-private def locals : LocalTypes Language.operands.Ty :=
-  [(byte.logical.root, u8Ty), (word.logical.root, u16Ty), (backing, backingTy)]
-private def layouts : AList FnId (AList PlaceId Layout) :=
-  [(mir.entry, [(byte.logical.root, ⟨1, 1, .nil⟩), (word.logical.root, ⟨2, 2, .nil⟩), (backing, ⟨backingSize, 1, .nil⟩)])]
-private def params : List (Sigma (MemoryPlace Language.operands.Ty)) := [⟨u8Ty, byte⟩, ⟨u16Ty, word⟩]
-private def edge : CFGEdge (Sigma (MemoryRead _ Lowering.literal)) :=
-  ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[42]⟩⟩, ⟨u16Ty, .literal ⟨[42, 0]⟩⟩]⟩
-
--- In the rollback case a preceding begin reserves the first parameter's byte.
-private def entryBlock (preopen : Bool) : MemoryBlock Lowering :=
-  let body := [⟨origin, .beginLifetime backing⟩] ++
-    (if preopen then [⟨origin, .beginLifetime byte.logical.root⟩] else [])
-  ⟨⟨0⟩, [], body, .jump edge, []⟩
-
-private def destination : MemoryBlock Lowering := ⟨⟨1⟩, params, [], .ret (some ⟨u8Ty, .copy byte⟩), []⟩
-
-private def program (preopen : Bool) : M :=
-  {project := mir.project, entry := mir.entry, signatures := mir.signatures
-   functions := [(mir.entry, locals, ⟨⟨0⟩, #[entryBlock preopen, destination]⟩)]
-   storage := [(mir.entry, List.map (fun decl => (decl.1, .materialized)) locals)]
-   layouts}
-
-private def start : State := ⟨⟨mir.entry, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, .empty, [], [], {}, 0, false⟩
-private def reserved (s : State) (root : PlaceId) (base size align : Nat) : State :=
-  let ptr : Mem.Ptr := ⟨⟨0⟩, base, some ⟨s.bytes.next⟩⟩
-  {s with live := root :: s.live, materialized := (root, ⟨ptr, size, align⟩) :: s.materialized
-          bytes := ⟨(⟨s.bytes.next⟩, Mem.candidate ⟨0⟩ base size align) :: s.bytes.blocks, s.bytes.next + 1⟩}
-private def jumping := (reserved start backing 4 backingSize 1).advance
-private def arriving : State := {jumping with block := edge.target, instruction := 0}
-private def openByte (base : Nat) := reserved arriving byte.logical.root base 1 1
-private def writtenByte (base : Nat) : State :=
-  ((program false).writeValue (language := Language) (openByte base) byte byteValue).getD arriving
 private def openWord := reserved (writtenByte 1) word.logical.root 2 2 2
 private def completed : State :=
   ((program false).writeValue (language := Language) openWord word wordValue).getD arriving
-private def forced := (reserved jumping byte.logical.root 2 1 1).advance
-
-private theorem handoff (preopen : Bool) : (program preopen).HandoffWF (language := Language) := by
-  letI := Language.typeDecidableEq
-  cases preopen <;> exact (checkHandoff_iff _).mp (by with_unfolding_all decide)
-
-private theorem reach_jump (preopen : Bool) : exec.finite (program preopen) jumping := by
-  refine ⟨start, by cases preopen <;> with_unfolding_all rfl, .cons (b := jumping) ?_ (.nil _)⟩
-  cases preopen <;> with_unfolding_all
-    exact ⟨rfl, ⟨_, rfl, _, ⟨nofun, .inr ⟨rfl, _, rfl, .inr
-      ⟨by decide, ⟨0⟩, 4, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
 
 private theorem begin_byte (base : Nat) (h : base = 1 ∨ base = 2) :
     (program false).Begins (language := Language) arriving byte.logical.root (openByte base) := by
   rcases h with rfl | rfl <;> with_unfolding_all exact
     ⟨by decide, .inr ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, _, ⟨1⟩, _, rfl, rfl⟩⟩⟩
-
-private theorem write_byte (base : Nat) (h : base = 1 ∨ base = 2) (ceiling : Nat := profile.memoryTarget.addressCeiling) :
-    (program false).Writes (language := Language) (openByte base) byte byteValue (writtenByte base) ceiling := by
-  rcases h with rfl | rfl <;> with_unfolding_all
-    refine ⟨⟨rfl, nofun⟩, fun _ => ⟨_, rfl, nofun, nofun⟩, rfl, rfl,
-      fun _ => .inr ⟨_, [(0, [.init 42 none])], rfl, rfl, fun _ => ⟨0, _, .head _, by decide⟩, ?_⟩⟩
-    intro off bytes present
-    cases List.mem_singleton.mp present
-    exact ⟨by decide, by decide, rfl⟩
 
 private theorem fits_together :
     (program false).WriteParams (language := Language) params [byteValue, wordValue] arriving completed := by
@@ -112,77 +28,6 @@ private theorem fits_together :
       intro off bytes present
       cases List.mem_singleton.mp present
       exact ⟨by decide, by decide, rfl⟩
-
--- Once byte 2 is occupied, the sole aligned candidate below the backing
--- object overlaps that byte. Every larger candidate overlaps the backing.
-private theorem no_word_allocation {bytes : Mem.Memory} {contents : List Mem.MByte}
-    (byteBlock : (⟨1⟩, {Mem.candidate ⟨0⟩ 2 1 1 with bytes := contents}) ∈ bytes.blocks)
-    (backingBlock : (⟨0⟩, Mem.candidate ⟨0⟩ 4 backingSize 1) ∈ bytes.blocks)
-    {space base block reservedBytes} :
-    bytes.alloc profile.memoryTarget space base 2 2 ≠ .ok (block, reservedBytes) := by
-  intro alloc
-  unfold Mem.Memory.alloc at alloc
-  dsimp only at alloc
-  split at alloc
-  · rename_i fits
-    obtain rfl : space = ⟨0⟩ := List.mem_singleton.mp fits.2.2.2.2.2.2
-    have aligned : base % 2 = 0 := fits.2.1
-    have nonnull : base ≠ 0 := fits.2.2.2.2.1 (by decide : 0 < 2)
-    have top : base + 2 < 2^64 := fits.2.2.1
-    by_cases atByte : base = 2
-    · subst base
-      apply fits.2.2.2.2.2.1 _ byteBlock rfl
-      exact ⟨rfl, (by decide : 0 < 1), (by decide : 0 < 2), (by decide : 2 < 2 + 2), (by decide : 2 < 2 + 1)⟩
-    · apply fits.2.2.2.2.2.1 (⟨0⟩, Mem.candidate ⟨0⟩ 4 backingSize 1)
-        backingBlock rfl
-      refine ⟨rfl, by decide, (by decide : 0 < 2), ?_, ?_⟩
-      · change 4 < base + 2
-        omega
-      · change base < 4 + (2^64 - 5)
-        omega
-  · contradiction
-
-private theorem fragmented {m : M} {s : State}
-    (fresh : word.logical.root ∉ s.live)
-    (cls : m.classAt (language := Language) s.frame word.logical.root = some .materialized)
-    (shape : m.layoutAt (language := Language) s.frame word.logical.root = some ⟨2, 2, .nil⟩)
-    (bytes : s.bytes = (writtenByte 2).bytes) : m.BeginExhausted (language := Language) s word.logical.root := by
-  refine ⟨⟨reserved s word.logical.root (2^64) 2 2, fresh, .inr ⟨cls, _, shape, .inr
-    ⟨by decide, ⟨0⟩, 2^64, ⟨s.bytes.next⟩, _, ?_, rfl⟩⟩⟩, ?_⟩
-  · change s.bytes.alloc _ _ _ _ _ _ = .ok (_, ⟨_ :: s.bytes.blocks, s.bytes.next + 1⟩)
-    have bound : m.transferCeiling (language := Language) s [word.logical.root] = 2^64 + 4 := by
-      unfold Interfaces.Memory.transferCeiling Interfaces.Memory.freshLayouts
-      simp [Interfaces.Memory.freshLayoutsFrom, fresh, cls, shape]
-      rfl
-    rw [bound, bytes]
-    with_unfolding_all rfl
-  rintro ⟨_, _, ⟨hv, _⟩ | ⟨_, layout, hl, zero | placed⟩⟩
-  · cases cls.symm.trans hv
-  all_goals cases Option.some.inj (hl.symm.trans shape)
-  · exact (by decide : (2 : Nat) ≠ 0) zero.1
-  · obtain ⟨_, space, base, _, _, alloc, _⟩ := placed
-    rw [bytes] at alloc
-    exact no_word_allocation (by with_unfolding_all exact List.mem_cons_self ..)
-      (by with_unfolding_all exact List.mem_cons_of_mem _ (List.mem_cons_self ..)) alloc
-
-private theorem jump_outcome (preopen : Bool) {q next : State} {mode}
-    (atPC : q = (if preopen then forced else jumping))
-    (raw : (program preopen).StepOutcome (language := Language) q next mode) :
-    (program preopen).ParamOutcome (language := Language) params [byteValue, wordValue]
-      {q with block := edge.target, instruction := 0} next mode := by
-  have transfer := raw.terminatorAt (language := Language)
-    (block := entryBlock preopen)
-    (by subst q; cases preopen <;> with_unfolding_all rfl)
-    (by subst q; cases preopen <;> with_unfolding_all rfl)
-  change (program preopen).Transfer (language := Language) edge q next mode at transfer
-  obtain ⟨values, read, block, hr, hb, _, outcome⟩ := transfer
-  have args : some ([byteValue, wordValue], q) = some (values, read) := by with_unfolding_all exact hr
-  cases args
-  have lookup : some destination = some block := by
-    subst q
-    cases preopen <;> with_unfolding_all exact hb
-  cases lookup
-  exact outcome
 
 private theorem joint_space : (program false).ParamSpaceFits (language := Language) params arriving := by
   with_unfolding_all exact ⟨⟨0⟩, 1, ⟨1⟩, _, rfl, ⟨0⟩, 2, ⟨2⟩, _, rfl, trivial⟩
@@ -202,72 +47,6 @@ theorem fitting_transfer :
   · rintro ⟨_, tick, _⟩
     obtain ⟨_, partialState, raw⟩ := tick
     exact Interfaces.Memory.ParamSpaceFits.not_exhausted joint_space (jump_outcome false rfl raw)
-
-private theorem blocked_transfer : (program true).ParamOutcome (language := Language) params [byteValue, wordValue]
-    (openByte 2) (writtenByte 2) true := by
-  have wrote : (program true).Writes (language := Language) (openByte 2) byte byteValue (writtenByte 2) := by
-    with_unfolding_all exact write_byte 2 (.inr rfl)
-  have noWord : ¬ (program true).ParamSpaceFits (language := Language) [⟨u16Ty, word⟩] (writtenByte 2) := by
-    rintro ⟨space, base, block, mem, alloc, _⟩
-    exact no_word_allocation (by with_unfolding_all exact List.mem_cons_self ..)
-      (by with_unfolding_all exact List.mem_cons_of_mem _ (List.mem_cons_self ..)) alloc
-  constructor
-  · exact .cons rfl wrote (.exhausted noWord)
-  · let opened := reserved (writtenByte 2) word.logical.root (2^64) 2 2
-    let limit := (program true).transferCeiling (language := Language) (openByte 2) (params.map fun p => p.2.logical.root)
-    let stored := ((program true).writeValue (language := Language) opened word wordValue limit).getD opened
-    refine ⟨⟨by with_unfolding_all decide, stored, .cons (stored := writtenByte 2) rfl (by with_unfolding_all exact write_byte 2 (.inr rfl) _) (.cons (started := opened) ?_ ?_ (.nil _))⟩, ?_⟩
-    · with_unfolding_all exact ⟨by decide, .inr ⟨rfl, _, rfl, .inr
-        ⟨by decide, ⟨0⟩, 2^64, ⟨2⟩, _, rfl, rfl⟩⟩⟩
-    · with_unfolding_all
-        refine ⟨⟨rfl, nofun⟩, fun _ => ⟨_, rfl, nofun, nofun⟩, rfl, rfl,
-          fun _ => .inr ⟨_, [(0, [.init 42 none, .init 0 none])], rfl, rfl,
-            fun _ => ⟨0, _, .head _, by decide⟩, ?_⟩⟩
-        intro off bytes present
-        cases List.mem_singleton.mp present
-        exact ⟨by decide, by decide, rfl⟩
-    · rintro ⟨space, base, block, mem, alloc, _⟩
-      exact no_word_allocation (by with_unfolding_all exact List.mem_cons_self ..)
-        (by with_unfolding_all exact List.mem_cons_of_mem _ (List.mem_cons_self ..)) alloc
-
-/-- A live first destination forces the u8 write at 2. The later reservation
-fails for every placement. Execution terminates at the original jump with the
-entire register state restored, including the bytes written by that prefix. -/
-theorem rollback_after_write :
-    (program true).HandoffWF (language := Language) ∧ exec.finite (program true) forced ∧
-    (writtenByte 2).bytes ≠ forced.bytes ∧
-    exec.step (program true) forced {forced with resourceExhausted := true} ∧
-    exec.result (program true) {forced with resourceExhausted := true} .resourceExhausted ∧
-    ∀ next, exec.step (program true) forced next → next = {forced with resourceExhausted := true} := by
-  refine ⟨handoff true, finite_next (reach_jump true) ?_, ?_, ?_, by with_unfolding_all rfl, ?_⟩
-  · with_unfolding_all
-      exact ⟨rfl, ⟨_, rfl, _, ⟨by decide, .inr ⟨rfl, _, rfl, .inr
-        ⟨by decide, ⟨0⟩, 2, ⟨1⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
-  · intro eq
-    have contents := congrArg (fun m : Mem.Memory => m.blocks.head?.bind (fun b => b.2.bytes.head?)) eq
-    have impossible : some (Mem.MByte.init 42 none) = some .uninit := by with_unfolding_all exact contents
-    contradiction
-  · with_unfolding_all exact ⟨rfl, ⟨rfl, writtenByte 2, _, rfl, rfl, _, _, _, rfl, rfl, rfl, blocked_transfer⟩, [], rfl⟩
-  · intro next step
-    have tick := step.2.1
-    change (program true).Step (language := Language) forced next at tick
-    unfold Interfaces.Memory.Step at tick
-    rw [show forced.resourceExhausted = false from rfl] at tick
-    simp only [Bool.false_eq_true, ite_false] at tick
-    split at tick
-    · exact tick.1
-    · have path := jump_outcome true rfl tick
-      change (program true).WriteParams (language := Language) params [byteValue, wordValue] (openByte 2) next false at path
-      cases path with
-      | cons first stores tail =>
-        obtain rfl := first
-        have eq := Option.some.inj ((write_byte 2 (.inr rfl)).2.2.1.symm.trans stores.2.2.1)
-        cases eq
-        cases tail with
-        | cons beginWord _ _ =>
-          have blocked : (program true).BeginExhausted (language := Language) (writtenByte 2) word.logical.root :=
-            fragmented (by decide) rfl rfl rfl
-          exact (blocked.unavailable ⟨_, beginWord⟩).elim
 
 -- The register interpreters reach the same fragmented allocator through two
 -- explicit begins and a store. Only the terminator encoding differs.
