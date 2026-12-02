@@ -181,10 +181,11 @@ verbosity that buys clarity) get one home in `PHILOSOPHY.md` when the `wip/philo
    with Gemini Neon for agy when available ([November 25 extension](docs/decisions.md#decided-2026-11-25-freeze-and-grammar)).
 10. <a id="rule-small-landings"></a>**Landings are small and are measured against size estimates**
     ([2026-12-02](docs/decisions.md#decided-2026-12-02-slice0-landing-and-size)). There is no long-lived experimental branch. A proof spike gets a small
-    fixed number of writer rounds, set per slice, and then its result lands behind the normal
-    checks. It may land partially, but only as self-contained, kernel-checked, `sorry`-free pieces
-    that leave no dead code and no unproved pass on main. If the rounds yield no such piece, the
-    spike closes without a landing, and any further spike gets its own scope and round limit. A landing drops the spike's dead
+    fixed number of writer rounds, set per slice. When the rounds end, the pieces of its result that
+    qualify land behind the normal checks, possibly as a partial landing. A piece qualifies only if
+    it is self-contained, kernel-checked and `sorry`-free and leaves no dead code and no unproved
+    pass on main. If no piece qualifies, the spike closes without a landing, and any further spike
+    gets its own scope and round limit. A landing drops the spike's dead
     scaffolding, and each witness kept on main justifies a non-vacuity claim the validator cannot.
     Each landing step reports the lines it adds, removes and nets on main against its estimate,
     split into Lean lines in the slice-budget unit, other Lean lines and non-Lean lines under `scripts/` (scripts, goldens and data).
