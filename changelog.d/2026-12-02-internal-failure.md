@@ -1,0 +1,1 @@
+- The owner allowed validated compiler stages to end with a typed internal failure (no output) instead of carrying a proof that they always succeed, on 2026-12-02.
