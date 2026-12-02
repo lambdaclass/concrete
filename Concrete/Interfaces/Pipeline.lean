@@ -689,9 +689,8 @@ def IRPass.runOrIdentity {Ty : Type} {lang : LoweringLanguage Ty} {profile : Pro
   | none => .ok input
 
 /-- Wrap one intra-IR pass as a registered `Stage` at insertion point `k`.
-Declined candidates (`none`) fall back to `input` with `Account.identityFor input`;
-accepted candidates (`some (candidate, account)`) must satisfy `PassPostLang` for the
-exact returned `account`. -/
+Declined candidates fall back to the input. The stage's success contract asks
+for an account witnessing `PassPostLang` for the input and output. -/
 def IRPass.toStage {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {k : IRPoint} (pass : IRPass lang profile k) :
     Stage (AtLang lang profile k) StageFailure (AtLang lang profile k) where
@@ -699,10 +698,7 @@ def IRPass.toStage {language : CoreLanguage} {lang : LoweringLanguage language.o
   kind := .provedValidator
   inputInvariant := AtLang.WF (language := language)
   outputInvariant := AtLang.WF (language := language)
-  success input output :=
-    match pass input with
-    | some (candidate, account) => output = candidate ∧ PassPostLang (language := language) input candidate account
-    | none => output = input ∧ PassPostLang (language := language) input input (Account.identityFor input)
+  success input output := ∃ account, PassPostLang (language := language) input output account
   refusal _ _ := False
   trust _ _ := True
 
@@ -726,54 +722,50 @@ theorem IRPass.toStage_fallback {language : CoreLanguage} {lang : LoweringLangua
     (pass.toStage (language := language)).run input = .ok input ∧
     (pass.toStage (language := language)).outputInvariant input ∧
     (pass.toStage (language := language)).success input input := by
-  refine ⟨IRPass.toStage_run_none pass h, hwf, ?_⟩
-  dsimp only [IRPass.toStage]
-  rw [h]
-  exact ⟨rfl, PassPostLang.identity hwf⟩
+  exact ⟨IRPass.toStage_run_none pass h, hwf, _, PassPostLang.identity hwf⟩
+
+/-- An accepted candidate's returned account witnesses its postcondition. -/
+def IRPass.ExactAccount {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {k : IRPoint} (pass : IRPass lang profile k) : Prop :=
+  ∀ input candidate account, AtLang.WF (language := language) input →
+    pass input = some (candidate, account) →
+    PassPostLang (language := language) input candidate account
 
 theorem IRPass.toStage_validated_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {k : IRPoint} (pass : IRPass lang profile k) :
     (pass.toStage (language := language)).Validated ↔
       ∀ input candidate account, AtLang.WF (language := language) input →
         pass input = some (candidate, account) →
-        PassPostLang (language := language) input candidate account := by
+        ∃ acc, PassPostLang (language := language) input candidate acc := by
   constructor
   · intro hval input candidate account hwf hpass
-    have hrun : Graph (pass.toStage (language := language)).run input candidate :=
-      IRPass.toStage_run_some pass hpass
-    have hok := (hval.1 input candidate hwf hrun).2
-    dsimp only [IRPass.toStage] at hok
-    rw [hpass] at hok
-    exact hok.2
+    exact (hval.1 input candidate hwf (IRPass.toStage_run_some pass hpass)).2
   · intro hall
     constructor
     · intro input output hwf ran
-      change pass.runOrIdentity input = .ok output at ran
-      unfold IRPass.runOrIdentity at ran
       cases hpass : pass input with
       | none =>
-        rw [hpass] at ran
-        cases Except.ok.inj ran
-        have hid := PassPostLang.identity (language := language) hwf
-        refine ⟨hwf, ?_⟩
-        dsimp only [IRPass.toStage]
-        rw [hpass]
-        exact ⟨rfl, hid⟩
+        cases Except.ok.inj ((IRPass.toStage_run_none pass hpass).symm.trans ran)
+        exact ⟨hwf, _, PassPostLang.identity hwf⟩
       | some pair =>
-        rcases pair with ⟨candidate, account⟩
-        rw [hpass] at ran
-        cases Except.ok.inj ran
-        have hpost := hall input output account hwf hpass
-        refine ⟨hpost.1, ?_⟩
-        dsimp only [IRPass.toStage]
-        rw [hpass]
-        exact ⟨rfl, hpost⟩
+        obtain ⟨candidate, account⟩ := pair
+        cases Except.ok.inj ((IRPass.toStage_run_some pass hpass).symm.trans ran)
+        obtain ⟨acc, post⟩ := hall input output account hwf hpass
+        exact ⟨post.1, acc, post⟩
     · intro input failure _ ran
-      change pass.runOrIdentity input = .error failure at ran
-      unfold IRPass.runOrIdentity at ran
       cases hpass : pass input with
-      | none => rw [hpass] at ran; cases ran
-      | some pair => rw [hpass] at ran; cases ran
+      | none => cases (IRPass.toStage_run_none pass hpass).symm.trans ran
+      | some pair =>
+        obtain ⟨candidate, account⟩ := pair
+        cases (IRPass.toStage_run_some pass hpass).symm.trans ran
+
+theorem IRPass.toStage_validated_of_exactAccount
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {k : IRPoint} {pass : IRPass lang profile k}
+    (exactAccount : pass.ExactAccount (language := language)) :
+    (pass.toStage (language := language)).Validated :=
+  (IRPass.toStage_validated_iff pass).mpr fun input candidate account wf ran =>
+    ⟨account, exactAccount input candidate account wf ran⟩
 
 theorem IRPass.declined_validated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {k : IRPoint} :
@@ -828,7 +820,9 @@ theorem foldPasses_cons_validated {language : CoreLanguage} {lang : LoweringLang
 theorem foldPasses_validated_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {k : IRPoint} (passes : List (IRPass lang profile k)) :
     (foldPasses (language := language) passes).Validated ↔
-      ∀ pass ∈ passes, (pass.toStage (language := language)).Validated := by
+      ∀ pass ∈ passes, ∀ input candidate account, AtLang.WF (language := language) input →
+        pass input = some (candidate, account) →
+        ∃ acc, PassPostLang (language := language) input candidate acc := by
   induction passes with
   | nil => exact ⟨fun _ _ hm => (List.not_mem_nil hm).elim, fun _ => Pipeline.Validated.done⟩
   | cons pass rest ih =>
@@ -844,10 +838,10 @@ theorem foldPasses_validated_iff {language : CoreLanguage} {lang : LoweringLangu
           cases hval with
           | next hv _ htail => exact ⟨hv, htail⟩
       rcases List.mem_cons.mp hp with rfl | htail
-      · exact hpass
+      · exact (IRPass.toStage_validated_iff p).mp hpass
       · exact (ih.mp hrest) p htail
     · intro hall
-      exact foldPasses_cons_validated (hall pass List.mem_cons_self)
+      exact foldPasses_cons_validated ((IRPass.toStage_validated_iff pass).mpr (hall pass List.mem_cons_self))
         (ih.mpr fun p hp => hall p (List.mem_cons_of_mem _ hp))
 
 theorem foldPasses_trusted {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -894,7 +888,7 @@ private theorem prependStageOverPasses_validated
     (Pipeline.next edge (pipelineAppend (foldPasses (language := language) passes)
       (.next after rest))).Validated := by
   have hApp : (pipelineAppend (foldPasses (language := language) passes) (.next after rest)).Validated :=
-    pipelineAppend_validated ((foldPasses_validated_iff passes).mpr hpasses) htail
+    pipelineAppend_validated ((foldPasses_validated_iff passes).mpr fun pass mem => (IRPass.toStage_validated_iff pass).mp (hpasses pass mem)) htail
       (foldPasses_compatible_right passes after rest hright)
   cases passes with
   | nil =>
@@ -1163,6 +1157,10 @@ def RoutePipeline.Corresponds {slice : Slice} {profile : Profile} {route : Route
     (rp : RoutePipeline slice profile route) (input : Source) (output : BackendOutput profile) : Prop :=
   rp.pipeline.Corresponds input output
 
+def RoutePipeline.Certified {slice : Slice} {profile : Profile} {route : Route}
+    (rp : RoutePipeline slice profile route) (input : Source) (output : BackendOutput profile) : Prop :=
+  rp.pipeline.Certified input output
+
 private def Registry.loweringChain {slice : Slice} (r : Registry slice profile) :
     Pipeline (MIR (sliceLoweringLanguage slice) profile) (BackendOutput profile) :=
   pipelineAppend r.mirPasses <|
@@ -1308,6 +1306,15 @@ theorem Pipeline.endToEnd {slice : Slice} (passes : Passes slice profile) (route
     (ran : (Registry.pipeline passes route).run input = .ok output) :
     (Registry.pipeline passes route).Corresponds input output :=
   Pipeline.compose validated trusted ready ran
+
+theorem Pipeline.endToEnd_certified {slice : Slice} (passes : Passes slice profile) (route : Route)
+    {input : Source} {output : BackendOutput profile}
+    (validated : (Registry.pipeline passes route).Validated)
+    (trusted : (Registry.pipeline passes route).Trusted)
+    (ready : (Registry.pipeline passes route).Ready input)
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    (Registry.pipeline passes route).Certified input output :=
+  (Pipeline.endToEnd passes route validated trusted ready ran).certified
 
 /-- The guarded LCB pipeline composes from validation alone on both checked and
 unchecked routes and with arbitrary intra-IR pass lists. Any program that exceeds

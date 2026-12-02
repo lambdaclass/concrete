@@ -123,14 +123,51 @@ def Pipeline.Ready {A B : Type} (pipeline : Pipeline A B) (input : A) : Prop :=
   | .done => True
   | .next edge _ => edge.inputInvariant input
 
+/-- Obligations on a candidate, independent of the registered producer. -/
+def Stage.Accepts {A R B : Type} (edge : Stage A R B) (input : A) (output : B) : Prop :=
+  edge.outputInvariant output ∧ edge.success input output ∧ edge.trust input output
+
+/-- A chain of intermediate candidates satisfying the obligations of each stage. -/
+def Pipeline.Certified {A B : Type} (pipeline : Pipeline A B) (input : A) (output : B) : Prop :=
+  match pipeline with
+  | .done => input = output
+  | .next edge rest => ∃ middle, edge.Accepts input middle ∧ rest.Certified middle output
+
 /-- A successful run retains the exact intermediate values, their invariants,
 and the verified and trusted correspondence obligations at each edge. -/
 def Pipeline.Corresponds {A B : Type} (pipeline : Pipeline A B) (input : A) (output : B) : Prop :=
   match pipeline with
   | .done => input = output
   | .next edge rest =>
-    ∃ middle, Graph edge.run input middle ∧ edge.outputInvariant middle ∧
-      edge.success input middle ∧ edge.trust input middle ∧ rest.Corresponds middle output
+    ∃ middle, Graph edge.run input middle ∧ edge.Accepts input middle ∧ rest.Corresponds middle output
+
+theorem Pipeline.Corresponds.certified {A B : Type} {pipeline : Pipeline A B}
+    {input : A} {output : B} (h : pipeline.Corresponds input output) :
+    pipeline.Certified input output := by
+  induction pipeline with
+  | done => exact h
+  | next edge rest ih =>
+    obtain ⟨middle, _, accepts, tail⟩ := h
+    exact ⟨middle, accepts, ih tail⟩
+
+/-- Checker evidence for a proposed chain. Each checker establishes its stage's obligations
+given the input invariant. Adjacent stages supply those invariants by compatibility. -/
+inductive Pipeline.ChecksAccept : {A B : Type} → Pipeline A B → A → B → Prop where
+  | done {A : Type} (input : A) : ChecksAccept Pipeline.done input input
+  | next {A R B C : Type} {edge : Stage A R B} {rest : Pipeline B C}
+      {input : A} {middle : B} {output : C} :
+      (edge.inputInvariant input → edge.Accepts input middle) →
+      (∀ b, edge.outputInvariant b → rest.Ready b) →
+      ChecksAccept rest middle output → ChecksAccept (.next edge rest) input output
+
+theorem Pipeline.certified_of_accepts {A B : Type} {pipeline : Pipeline A B}
+    {input : A} {output : B} (ready : pipeline.Ready input)
+    (checks : pipeline.ChecksAccept input output) : pipeline.Certified input output := by
+  induction checks with
+  | done => rfl
+  | next check compatible _ ih =>
+    have accepts := check ready
+    exact ⟨_, accepts, ih (compatible _ accepts.1)⟩
 
 theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
     (validated : pipeline.Validated) (trusted : pipeline.Trusted)
@@ -148,7 +185,7 @@ theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
       have same : middle = output := by rw [h] at ran; exact Except.ok.inj ran
       subst output
       have checked := proof.1 _ _ ready h
-      exact ⟨middle, h, checked.1, checked.2, trusted.1 _ _ ready h, rfl⟩
+      exact ⟨middle, h, ⟨checked.1, checked.2, trusted.1 _ _ ready h⟩, rfl⟩
   | @next _ _ _ _ _ _ edge after rest proof compatible _ ih =>
     change (match edge.run input with
       | .error failure => Except.error (⟨_, failure⟩ : Σ R : Type, R)
@@ -158,7 +195,7 @@ theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
     | ok middle =>
       rw [h] at ran
       have checked := proof.1 _ _ ready h
-      exact ⟨middle, h, checked.1, checked.2, trusted.1 _ _ ready h,
+      exact ⟨middle, h, ⟨checked.1, checked.2, trusted.1 _ _ ready h⟩,
         ih trusted.2 (compatible middle checked.1) ran⟩
 
 /-- Boundary compatibility between two sequentially composed pipelines: when both are
@@ -219,7 +256,7 @@ theorem Pipeline.corresponds_run {A B : Type} {pipeline : Pipeline A B} {input :
   induction pipeline with
   | done => exact congrArg Except.ok corr
   | next edge rest ih =>
-    obtain ⟨middle, hGraph, _, _, _, hRest⟩ := corr
+    obtain ⟨middle, hGraph, _, hRest⟩ := corr
     unfold Graph at hGraph
     simp only [Pipeline.run, hGraph]
     exact ih hRest
@@ -269,11 +306,11 @@ theorem pipelineAppend_corresponds {A B C : Type}
   | next edge rest ih =>
     simp only [pipelineAppend, Pipeline.Corresponds]
     constructor
-    · rintro ⟨stepOut, hGraph, hInv, hSucc, hTrust, hRest⟩
+    · rintro ⟨stepOut, hGraph, hAccept, hRest⟩
       obtain ⟨middle, hLeft, hRight⟩ := (ih right stepOut).mp hRest
-      exact ⟨middle, ⟨stepOut, hGraph, hInv, hSucc, hTrust, hLeft⟩, hRight⟩
-    · rintro ⟨middle, ⟨stepOut, hGraph, hInv, hSucc, hTrust, hLeft⟩, hRight⟩
-      exact ⟨stepOut, hGraph, hInv, hSucc, hTrust, (ih right stepOut).mpr ⟨middle, hLeft, hRight⟩⟩
+      exact ⟨middle, ⟨stepOut, hGraph, hAccept, hLeft⟩, hRight⟩
+    · rintro ⟨middle, ⟨stepOut, hGraph, hAccept, hLeft⟩, hRight⟩
+      exact ⟨stepOut, hGraph, hAccept, (ih right stepOut).mpr ⟨middle, hLeft, hRight⟩⟩
 
 theorem pipelineAppend_corresponds_of_run {A B C : Type}
     {left : Pipeline A B} {right : Pipeline B C}
