@@ -747,7 +747,10 @@ emit_compared=0
 # exit status and streams; replay the narrow run's streams and fail as it did; then require the two
 # runs' statuses, streams and written files (a refused source writes none) to be equal byte for byte.
 emit_twice() {
-  local name=$1 narrow=$2 full=$3 rc=0
+  local name=$1
+  local narrow=$2
+  local full=$3
+  local rc=0
   shift 3
   local streams="$work/emit-streams/$name"
   mkdir -p "$streams/narrow" "$streams/full"

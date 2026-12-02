@@ -338,7 +338,8 @@ public_kinds="len.eq_def len.eq_1 len.eq_unfold len.induct len.induct_unfolding 
   wf.induct_unfolding wf.fun_cases wf.fun_cases_unfolding viaHid.eq_1"
 private_kinds="hid.eq_def hid.eq_1"
 owner_lines() {
-  local namespace=$1 kind
+  local namespace=$1
+  local kind
   shift
   for kind in "$@"; do
     echo "#guard_msgs (drop info) in #print axioms $namespace.$kind"
@@ -448,7 +449,8 @@ echo Eq.Defs >"$work/sealed-defs.txt"
 # A passing owners run prints: checked names, pinned sealed-to-sealed items, pinned private items of
 # sealed definers, and names private to their exporter (skipped). The controls pin these counts.
 expect_counts() {
-  local control=$1 expected=$2
+  local control=$1
+  local expected=$2
   shift 2
   bounded_run -i /dev/null 120 -- "${control_probe[@]}" "$@" >"$work/counts.log"
   if [ "$(cat "$work/counts.log")" != "$expected" ]; then
@@ -465,9 +467,16 @@ public_names="T.len.eq_1 T.len.eq_2 T.len.eq_def T.len.induct T.len.induct_unfol
   T.pick.eq_def T.pick.fun_cases T.pick.fun_cases_unfolding T.pick.match_1.congr_eq_1
   T.pick.match_1.congr_eq_2 T.pick.match_1.congr_eq_3 T.viaHid.eq_1 T.wf.eq_1 T.wf.induct"
 # Rows `definer<TAB>exporter<TAB>name` for the reseal pins, and the messages each check prints.
-rows() { local exporter=$1 name; shift; for name in "$@"; do printf 'Eq.Defs\t%s\t%s\n' "$exporter" "$name"; done; }
+rows() {
+  local exporter=$1
+  local name
+  shift
+  for name in "$@"; do printf 'Eq.Defs\t%s\t%s\n' "$exporter" "$name"; done
+}
 lines() {
-  local template=$1 name; shift
+  local template=$1
+  local name
+  shift
   for name in "$@"; do echo "${template//NAME/$name}"; done
 }
 # shellcheck disable=SC2086
