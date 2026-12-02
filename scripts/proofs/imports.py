@@ -7,6 +7,7 @@ check and its elaborated negative controls; the root owns population reachabilit
 """
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,17 +56,41 @@ def drop_import(source, module, replacement=None):
     return source
 
 
+class HarnessError(SystemExit):
+    """A probe that produced no elaboration verdict; never read as an import being needed."""
+
+
 def tactic_import_needed(source, module, temp, search):
     """A tactic module contributes no kernel constants; witness necessity by elaboration."""
     without = drop_import(source, module)
     probe = temp.with_name('ProbeWithoutTactic.lean')
     probe.write_text(rename_examples(without, lambda line: f'⟪import-example⟫{line}'))
-    result = subprocess.run(
-        ['bash', str(ROOT / 'scripts/checks/lib/bounded.sh'), '300',
-         'lake', 'env', 'env', 'LEAN_PATH=' + search, 'lean',
-         '-DwarningAsError=true', '-DautoImplicit=false', '-R', str(temp.parent), str(probe)],
-        cwd=ROOT, text=True, capture_output=True)
-    return result.returncode != 0
+    return not probe_elaborates(probe, search)
+
+
+def probe_elaborates(probe, search, *, output=False, budget='300', echo=True):
+    """Whether Lean elaborates `probe` (writing its .olean when `output`). Only Lean's own verdict
+    counts: exit 0 elaborates, exit 1 with an error diagnostic located in the probe does not. Any
+    other outcome (a timeout, which bounded.sh reports as INCOMPLETE with status 124, an
+    out-of-memory kill, or another fault) is no verdict and raises a harness error, so an import is
+    never kept, or dropped, on a run that did not finish."""
+    command = ['bash', str(ROOT / 'scripts/checks/lib/bounded.sh'), budget,
+               'lake', 'env', 'env', 'LEAN_PATH=' + search, 'lean',
+               '-DwarningAsError=true', '-DautoImplicit=false', '-R', str(probe.parent)]
+    if output:
+        command += ['-o', str(probe.with_suffix('.olean'))]
+    result = subprocess.run(command + [str(probe)], cwd=ROOT, text=True, capture_output=True)
+    if result.returncode == 0:
+        return True
+    diagnostic = re.compile(rf'^{re.escape(str(probe))}:\d+:\d+: error', re.M)
+    if result.returncode == 1 and diagnostic.search(result.stdout + result.stderr):
+        return False
+    if echo:
+        print(result.stdout, end='', file=sys.stderr)
+        print(result.stderr, end='', file=sys.stderr)
+    kind = 'INCOMPLETE (timeout)' if result.returncode == 124 else f'exit {result.returncode}'
+    raise HarnessError(f'imports: no verdict elaborating {probe.name}: {kind}')
+
 
 
 def dependencies(source, temp, built_module=None, *, dropped=None):
@@ -126,13 +151,7 @@ def owner_import_needed(source, module, temp, search):
     without = drop_import(source, module, definer if definer is not None and definer not in actual else None)
     probe = temp.with_name('ProbeWithoutOwner.lean')
     probe.write_text(rename_examples(without, lambda line: f'⟪import-example⟫{line}'))
-    result = subprocess.run(
-        ['bash', str(ROOT / 'scripts/checks/lib/bounded.sh'), '300',
-         'lake', 'env', 'env', 'LEAN_PATH=' + search, 'lean',
-         '-DwarningAsError=true', '-DautoImplicit=false', '-R', str(temp.parent),
-         '-o', str(probe.with_suffix('.olean')), str(probe)],
-        cwd=ROOT, text=True, capture_output=True)
-    if result.returncode != 0:
+    if not probe_elaborates(probe, search, output=True):
         return True
     shared = run(['lake', 'env', 'env', 'LEAN_PATH=' + search, 'lean', '--run',
                   str(ROOT / 'scripts/proofs/imports.lean'), 'shared', probe.stem, module])
@@ -241,7 +260,32 @@ def declaring_owner_control(temp):
     print('imports: declaring-owner controls pass (named/examples, lazy/pre-realized)')
 
 
+def harness_controls(temp):
+    """probe_elaborates: an elaboration error is a verdict; a timeout or another fault is not."""
+    search = str(temp.parent) + ':' + run(['lake', 'env', 'printenv', 'LEAN_PATH']).strip()
+    probe = temp.with_name('ProbeHarness.lean')
+    probe.write_text('example : True := trivial\n')
+    if not probe_elaborates(probe, search):
+        raise SystemExit('harness control: an elaborating probe was refused')
+    probe.write_text('example : False := trivial\n')
+    if probe_elaborates(probe, search):
+        raise SystemExit('harness control: a probe with an elaboration error elaborated')
+    for name, text, budget, expected in [
+            ('fault', '#eval (IO.Process.exit 3 : IO Unit)\n', '300', 'exit 3'),
+            ('timeout', '#eval IO.sleep 600000\n', '1', 'INCOMPLETE (timeout)')]:
+        probe.write_text(text)
+        try:
+            probe_elaborates(probe, search, budget=budget, echo=False)
+        except HarnessError as error:
+            if not str(error.code).endswith(expected):
+                raise SystemExit(f'harness control {name}: {error.code}')
+        else:
+            raise SystemExit(f'harness control {name}: read as a verdict')
+    print('imports: harness controls pass (elaborates, error, fault, timeout)')
+
+
 def controls(temp):
+    harness_controls(temp)
     declaring_owner_control(temp)
     # Brand imports Basics itself: removing the explicit Basics import still
     # elaborates. Both an extra import and a transitive-only dependency must fail.
