@@ -14,6 +14,41 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-slice0-landing-and-size"></a>
+## Decided 2026-12-02 — Slice 0 landing order, size budgets and small landings
+
+Status: decided
+Source: owner, relayed by the coordinator on 2026-12-02 (summarized; no verbatim quotation was
+supplied)
+
+1. **Slice 0's landing has priority.** The IR1 renaming proof, which lives only on `wip/fz-ir1`,
+   lands on main ahead of other work in the steps of [R-0743](../ROADMAP.md#r-0743). Slice 1 (`B1`)
+   may proceed in parallel within the limit of two slices in progress
+   ([slice ordering](../ROADMAP.md#slice-ordering)).
+2. **Landing step 0 is an interim seal of the contract file, landed alone first.** The owner chose
+   this option over one combined reseal at the end of porting.
+3. **Landing size goal.** Code landed on main must be much smaller than the spike it comes from.
+   Each landing step reports the Lean and script lines it adds and removes against its estimate,
+   and the reviewer records a step well over its estimate as a finding. Each witness kept on main
+   justifies a non-vacuity claim the validator cannot. The step estimates are in
+   [R-0743](../ROADMAP.md#r-0743).
+4. **Per-slice size budgets.** Each slice has an estimated number of added proof, compiler and spec
+   lines, excluding std and tests ([table](../ROADMAP.md#slice-size-budgets)). They are pre-design
+   estimates, accurate to about a factor of two. Each slice reports its actual size at closure, and
+   the budgets are re-planned once slice 0 lands, before slice 1's compiler work.
+5. **Small landings.** There are no long-lived experimental branches. A proof spike gets a small
+   fixed number of writer rounds, set per slice, and then its result lands, even partially, behind
+   the normal checks ([rule 10](../ROADMAP.md#rule-small-landings)).
+6. **New checking tools stop by default.** New checking-tool work proceeds only when a missing check
+   could let a wrong spec rule or a broken proof pass as correct, under the
+   [November 20 risk rule](#decided-2026-11-20-tooling-review-risk). Every other proposed check is
+   recorded in [ISSUES.tsv](../ISSUES.tsv) instead of being built
+   ([Phase T restart rule](../ROADMAP.md#phase-t-restart-rule)).
+
+Not decided: the checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) is a proposal. It
+waits for two independent design reviews and then the owner's decision, before slice 1's compiler
+work.
+
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
 
