@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Import fidelity (ISS-0085), over every module the lakefile's targets build:
 # - census: no two modules export one declaration with different bodies, except the rows of
-#   import_fidelity_exceptions.tsv; no row is stale, and no row pairs two unsealed project modules;
-# - owners: every equation lemma (any name Lean reserves for on-demand realization) of a project
-#   definition, public or private to its definer, is exported by that definition's equation owner
-#   and by no other module, except the reseal items pinned in import_fidelity_reseal.tsv; no pin is
-#   stale.
+#   import_fidelity_exceptions.tsv; no row is stale, and no row pairs two unsealed modules this
+#   project owns (its own, or a pinned Lake package's);
+# - owners: every equation lemma (any name Lean reserves for on-demand realization) of a project or
+#   pinned-package definition, public or private to its definer, is exported by that definition's
+#   equation owner and by no other module, except the reseal items pinned in
+#   import_fidelity_reseal.tsv (one row per name); no pin is stale. A name private to its exporter
+#   is skipped only as the exporter's own definition's or as another module's matcher support.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -26,6 +28,9 @@ awk '{ sub(/\.lean$/, "", $2); gsub("/", ".", $2); print $2 }' scripts/checks/li
   >"$work/sealed.txt"
 [ "$(wc -l <"$work/sealed.txt")" = 22 ] || { echo "import fidelity: sealed manifest is not 22 modules" >&2; exit 1; }
 project_lib=$(pwd)/.lake/build/lib/lean
+# Pinned Lake packages (lean-compiler-backend today) live under the manifest's packages directory;
+# the owners mode covers their definitions too (owners in the probe below).
+dep_root=$(pwd)/$(python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("packagesDir", ".lake/packages"))' <lake-manifest.json)
 
 # ISS-0085 import fidelity. Lean realizes a reserved name (f.eq_def, f.eq_<n>, f.eq_unfold, f.induct,
 # f.fun_cases, f.match_<n>.congr_eq_<m>, ...) lazily, in the first module that needs it, often with
@@ -43,13 +48,20 @@ project_lib=$(pwd)/.lake/build/lib/lean
 #   the same rule, and a sealed definer's private names, which its owner module cannot name, are
 #   exported by whichever module realizes them until the reseal. Both reseal kinds are pinned, one
 #   row `definer<TAB>exporter<TAB>name` each, in import_fidelity_reseal.tsv; the reseal removes the
-#   rows it settles. Names private to the exporting module itself (the matcher support Lean
-#   realizes per module, `_private.<Exporter>.0.…`) cannot be exported by another module. The
-#   owners mode enforces this with Lean's own reserved-name predicates (`isReservedName`), so a new
-#   realization kind is covered without a list here.
-# - import_fidelity_exceptions.tsv lists only definitions this project cannot own: those of Lean
-#   itself or of pinned dependencies, realized independently by modules that cannot share an owner
-#   (a sealed module or a dependency on one side). A row between two unsealed project modules is
+#   rows it settles, one row per name. A name private to the exporting module itself
+#   (`_private.<Exporter>.0.…`) cannot be exported by another module; it is skipped only when it
+#   belongs to the exporter's own definitions (their lemmas and matchers) or is the matcher support
+#   Lean realizes per module for another module's matcher (`<matcher>.eq_<n>`,
+#   `<matcher>.splitter`). Any other one, such as an imported definition's `eq_1` realized
+#   privately, fails. The owners mode enforces this with Lean's own reserved-name predicates
+#   (`isReservedName`, applied to the user name of an exporter-private name), so a new realization
+#   kind is covered without a list here.
+# - The definitions of pinned Lake packages (lean-compiler-backend) follow the same rule with the
+#   definer as owner: the package realizes every reserved name its own modules or this project use
+#   in the defining module, and no other module exports one.
+# - import_fidelity_exceptions.tsv lists only definitions this project cannot own, those of Lean
+#   itself, realized independently by modules that cannot share an owner (a sealed module or Lean on
+#   one side). A row between two unsealed modules this project owns (project or package) is
 #   refused: Lean core equations that project modules need are realized once in
 #   ConcreteSpec/CoreEquations.lean, which the realizing modules import. A row is not harmless in
 #   itself: an environment that imports both modules keeps the realization it loaded last. The
@@ -126,8 +138,8 @@ partial def baseOf (env : Environment) : Name → Option Name
   | .str p _ | .num p _ => if env.contains p then some p else baseOf env p
   | .anonymous => none
 
-def census (projectLib : String) (sealed : NameSet) (exceptions : String) (roots : List String) :
-    IO UInt32 := do
+def census (projectLib depRoot : String) (sealed : NameSet) (exceptions : String)
+    (roots : List String) : IO UInt32 := do
   let mut pending : Std.HashSet String := {}
   let mut status : UInt32 := 0
   -- Each row names the declaration, the sorted module pair, and their respective
@@ -139,10 +151,12 @@ def census (projectLib : String) (sealed : NameSet) (exceptions : String) (roots
     if decl.isEmpty || left.isEmpty || left >= right || !isDigest leftDigest ||
         !isDigest rightDigest || cause.trimAscii.isEmpty || pending.contains key then
       throw (IO.userError s!"invalid or duplicate ISS-0085 exception in {exceptions}: {line}")
-    let unsealedProject (m : String) : IO Bool := do
-      return (← isProjectModule projectLib m.toName) && !sealed.contains m.toName
-    if (← unsealedProject left) && (← unsealedProject right) then
-      IO.eprintln s!"exception row between unsealed project modules at {key}: realize the definition's equations in one module both import"
+    -- A module this project changes: its own, or one of a pinned Lake package (`owners`).
+    let unsealedOwned (m : String) : IO Bool := do
+      return ((← isProjectModule projectLib m.toName) || (← isProjectModule depRoot m.toName)) &&
+        !sealed.contains m.toName
+    if (← unsealedOwned left) && (← unsealedOwned right) then
+      IO.eprintln s!"exception row between unsealed owned modules at {key}: realize the definition's equations in one module both import"
       status := 1
     pending := pending.insert key
   let mut seen : NameSet := {}
@@ -183,38 +197,83 @@ def privateModule? (name : Name) : Option Name :=
   | some (.num p 0) => some (p.replacePrefix privateHeader .anonymous)
   | _ => none
 
-/-- Every reserved name a project module exports, attributed to its definition's equation owner.
-A name private to the exporting module itself (matcher support Lean realizes per module) is unique
-to that module and skipped; every other name, public or private to its definer, is checked. The
-reseal items, which no owner line can remove before a reseal, are pinned in `pins` (rows
-`definer<TAB>exporter<TAB>name`): a sealed definer's name exported by another sealed module (both
-import lists are frozen), or private to a sealed definer (its owner module cannot name it). -/
-def owners (projectLib : String) (sealed : NameSet) (pins : String) (roots : List String) :
-    IO UInt32 := do
+/-- The kind of a name private to the module that exports it. -/
+inductive OwnKind where
+  /-- A reserved name of the exporter's own definition (public or private), or of its matchers. -/
+  | definition
+  /-- `<matcher>.eq_<n>` or `<matcher>.splitter` of another module's matcher `<base>.match_<k>`:
+  the matcher support Lean realizes per module. -/
+  | matcherSupport
+  /-- Anything else: a reserved name of another module's definition, realized privately. -/
+  | other (base definer : Name)
+
+/-- Classify a reserved name private to its exporter. Its base is the longest proper prefix that is
+a declaration, looked up first among the exporter's private declarations and then, with the
+private prefix removed, among every module's. -/
+def classifyOwn (env : Environment) (exporter : Name) (name : Name) : IO OwnKind := do
+  let some base := (baseOf env name).orElse fun _ => baseOf env (privateToUserName name)
+    | throw (IO.userError s!"reserved name {name} of {exporter} has no base declaration")
+  let some definerIndex := env.getModuleIdxFor? base
+    | throw (IO.userError s!"base {base} of {name} has no module")
+  let definer := env.header.moduleNames[definerIndex.toNat]!
+  if definer == exporter then
+    return .definition
+  let support := match privateToUserName name with
+    | .str matcher "splitter" => matcher == base
+    | .str matcher last => matcher == base && last.startsWith "eq_" && (last.drop 3).isNat
+    | _ => false
+  if support && Meta.isMatcherCore env base then
+    return .matcherSupport
+  return .other base definer
+
+/-- Every reserved name a project module, or a module of a pinned Lake package, exports, attributed
+to its definition's equation owner. The definitions covered are the project's and those of its
+pinned Lake packages (`depRoot`, Lake's packages directory: lean-compiler-backend today, which
+this project changes and pins; a package it could not change would need its own decision here),
+not Lean's own. A name private to the exporting module is unique to it: it is skipped only when
+it belongs to the exporter's own definition (`OwnKind.definition`) or is another module's matcher
+support (`OwnKind.matcherSupport`), and fails otherwise. Every other name, public or private to
+its definer, is checked. The reseal items, which no owner line can remove before a reseal, are
+pinned in `pins` (rows `definer<TAB>exporter<TAB>name`, one row per name): a sealed definer's
+name exported by another sealed module (both import lists are frozen), or private to a sealed
+definer (its owner module cannot name it). A package definition's owner is its definer. -/
+def owners (projectLib depRoot : String) (sealed : NameSet) (pins : String)
+    (roots : List String) : IO UInt32 := do
   let mut pending : Std.HashSet String := {}
+  let mut pinnedNames : Std.HashMap String String := {}
   for line in (← IO.FS.lines pins) do
     let [definer, exporter, name] := line.splitOn "\t"
       | throw (IO.userError s!"malformed reseal item in {pins}: {line}")
     if definer.isEmpty || exporter.isEmpty || name.isEmpty || pending.contains line then
       throw (IO.userError s!"invalid or duplicate reseal item in {pins}: {line}")
+    -- One exporter per name: a second row for a name is a second realizer, the ISS-0085
+    -- condition itself, never a reseal item.
+    if let some other := pinnedNames[name]? then
+      throw (IO.userError s!"reseal item {name} is pinned twice in {pins}: {other} and {line}")
     pending := pending.insert line
+    pinnedNames := pinnedNames.insert name line
   -- Load the environment extensions: some reserved-name predicates read them (matcher info for
   -- `match_<n>.congr_eq_<m>`, sparse-casesOn info for `else_eq`).
   unsafe enableInitializersExecution
   let env ← importModules (roots.toArray.map ({ module := ·.toName })) {} (loadExts := true)
   let names := env.header.moduleNames
   let mut project : NameSet := {}
+  let mut package : NameSet := {}
   for moduleName in names do
     if ← isProjectModule projectLib moduleName then
       project := project.insert moduleName
+    else if ← isProjectModule depRoot moduleName then
+      package := package.insert moduleName
   let mut status : UInt32 := 0
   let mut checked := 0
+  let mut packageOwned := 0
   let mut sealedPairs := 0
   let mut sealedPrivate := 0
-  let mut ownPrivate := 0
+  let mut ownDefinition := 0
+  let mut matcherSupport := 0
   for h : index in [0:names.size] do
     let moduleName := names[index]
-    unless project.contains moduleName do
+    unless project.contains moduleName || package.contains moduleName do
       continue
     if let some definer := ownerFor? moduleName then
       unless sealed.contains definer && project.contains definer do
@@ -222,17 +281,33 @@ def owners (projectLib : String) (sealed : NameSet) (pins : String) (roots : Lis
         status := 1
         continue
     for name in env.header.moduleData[index]!.constNames do
-      unless isReservedName env name do
+      -- A name private to its exporter is reserved when its user name is: Lean's predicates miss
+      -- `_private.<E>.0.f.eq_1` of an imported `f` (its prefix is no declaration), the
+      -- realization this check exists to catch.
+      let own := privateModule? name == some moduleName
+      unless isReservedName env name || (own && isReservedName env (privateToUserName name)) do
         continue
-      if privateModule? name == some moduleName then
-        ownPrivate := ownPrivate + 1
+      if own then
+        match ← classifyOwn env moduleName name with
+        | .definition => ownDefinition := ownDefinition + 1
+        | .matcherSupport => matcherSupport := matcherSupport + 1
+        | .other base definer =>
+          IO.eprintln s!"reserved name {name} private to {moduleName} belongs to {base} of {definer}: neither {moduleName}'s own definition nor matcher support"
+          status := 1
         continue
       let some base := baseOf env name
         | throw (IO.userError s!"reserved name {name} of {moduleName} has no base declaration")
       let some definerIndex := env.getModuleIdxFor? base
         | continue
       let definer := names[definerIndex.toNat]!
-      if definer == moduleName || !project.contains definer then
+      if definer == moduleName then
+        if package.contains definer then packageOwned := packageOwned + 1
+        continue
+      if package.contains definer then
+        IO.eprintln s!"equation lemma {name} of {definer} is exported by {moduleName}, not by its owner {definer}"
+        status := 1
+        continue
+      unless project.contains definer do
         continue
       checked := checked + 1
       let owner := if sealed.contains definer then (sealedOwner definer).getD definer else definer
@@ -254,7 +329,7 @@ def owners (projectLib : String) (sealed : NameSet) (pins : String) (roots : Lis
     IO.eprintln s!"stale reseal item {key}"
     status := 1
   if status == 0 then
-    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownPrivate}"
+    IO.println s!"{checked} {sealedPairs} {sealedPrivate} {ownDefinition} {matcherSupport} {packageOwned}"
   return status
 
 /-- The declarations each root module exports itself, except those private to the root (the
@@ -270,14 +345,14 @@ def exports (roots : List String) : IO UInt32 := do
 public def main (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   match args with
-  | "census" :: projectLib :: sealedList :: exceptions :: root :: others =>
+  | "census" :: projectLib :: depRoot :: sealedList :: exceptions :: root :: others =>
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
-    census projectLib sealed exceptions (root :: others)
-  | "owners" :: projectLib :: sealedList :: pins :: root :: others =>
+    census projectLib depRoot sealed exceptions (root :: others)
+  | "owners" :: projectLib :: depRoot :: sealedList :: pins :: root :: others =>
     let sealed := (← IO.FS.lines sealedList).foldl (fun set line => set.insert line.toName) {}
-    owners projectLib sealed pins (root :: others)
+    owners projectLib depRoot sealed pins (root :: others)
   | "exports" :: root :: others => exports (root :: others)
-  | _ => throw (IO.userError "usage: census LIB SEALED EXCEPTIONS ROOT... | owners LIB SEALED PINS ROOT... | exports ROOT...")
+  | _ => throw (IO.userError "usage: census LIB DEPS SEALED EXCEPTIONS ROOT... | owners LIB DEPS SEALED PINS ROOT... | exports ROOT...")
 LEAN
 probe=(lean -DwarningAsError=true -DautoImplicit=false --run "$work/import_fidelity.lean")
 
@@ -371,9 +446,21 @@ definitions T >"$work/Eq/Defs.lean"
 { echo "import Eq.Defs"; uses T; } >"$work/Eq/UseBare.lean"
 { echo "import Eq.Owned"; uses U; } >"$work/Eq/UseOwned.lean"
 { echo "import Eq.SealedEquations.Defs"; uses T; } >"$work/Eq/UseSealed.lean"
+# A toolchain that realized an imported definition's equation lemmas privately in the importer
+# (`_private.Eq.UsePlant.0.T.len.eq_1`) would export names no owner line can share. Lean 4.35 never
+# does, so this module adds such names directly.
+cat >"$work/Eq/UsePlant.lean" <<'LEAN'
+import Lean
+import Eq.Defs
+open Lean Elab Command in
+run_cmd liftCoreM do
+  for suffix in [`eq_1, `eq_def, `induct] do
+    let name := mkPrivateName (← getEnv) (`T.len ++ suffix)
+    addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkConst ``True.intro })
+LEAN
 
 for module in CensusNeither CensusReference CensusConsumer CensusThird Eq/Defs Eq/Owned \
-    Eq/SealedEquations/Defs Eq/UseBare Eq/UseOwned Eq/UseSealed; do
+    Eq/SealedEquations/Defs Eq/UseBare Eq/UseOwned Eq/UseSealed Eq/UsePlant; do
   bounded_run -i /dev/null 120 -- lake env bash -c '
     export LEAN_PATH="$1:$LEAN_PATH"
     exec lean --root="$1" -DwarningAsError=true -DautoImplicit=false -o "$1/$2.olean" "$1/$2.lean"
@@ -403,7 +490,7 @@ expect_rejection() {
 # modules are; the exception-row control below counts them as project modules.
 : >"$work/empty.tsv"
 : >"$work/no-sealed.txt"
-census=(census - "$work/no-sealed.txt")
+census=(census - - "$work/no-sealed.txt")
 equation=countOperand.eq_2
 consumer_digest=2a9aac725ce467f0dd2c721c4923f78acfb51b2221ba2913f279f7f36131e5df
 reference_digest=81be9b010655cb7d05c6230fd127addffeaad7ae4f7087f2fa0f0366b8e7b918
@@ -437,17 +524,19 @@ stale ISS-0085 exception at $wrong_pair" \
   "${census[@]}" "$work/wrong-digest.tsv" CensusReference CensusConsumer
 
 # The same row between two unsealed project modules is refused; one sealed side admits it.
-expect_rejection unsealed-pair "exception row between unsealed project modules at $pair: realize the definition's equations in one module both import" \
-  census "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
+expect_rejection unsealed-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
+  census "$work" - "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 echo CensusReference >"$work/sealed-reference.txt"
-bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" "$work/sealed-reference.txt" \
+bounded_run -i /dev/null 120 -- "${control_probe[@]}" census "$work" - "$work/sealed-reference.txt" \
   "$work/control.tsv" CensusReference CensusConsumer
 
 # Owners. An owned definition and a sealed definer's owner module leave their importers nothing,
 # except the private definition's names the sealed owner module cannot name: reseal items, pinned.
 echo Eq.Defs >"$work/sealed-defs.txt"
 # A passing owners run prints: checked names, pinned sealed-to-sealed items, pinned private items of
-# sealed definers, and names private to their exporter (skipped). The controls pin these counts.
+# sealed definers, names private to their exporter that belong to its own definitions, those that
+# are another module's matcher support (both skipped), and package definitions' names exported by
+# their definer. The controls pin these counts.
 expect_counts() {
   local control=$1
   local expected=$2
@@ -459,7 +548,7 @@ expect_counts() {
   fi
   echo "ISS-0085 control: $control"
 }
-expect_counts owned "0 0 0 14" owners "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+expect_counts owned "0 0 0 10 4 0" owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
 # The names Lean 4.35 realizes for these uses; a toolchain bump that changes them fails below.
 private_names="_private.Eq.Defs.0.T.hid.eq_1 _private.Eq.Defs.0.T.hid.eq_2 _private.Eq.Defs.0.T.hid.eq_def"
 public_names="T.len.eq_1 T.len.eq_2 T.len.eq_def T.len.induct T.len.induct_unfolding
@@ -481,13 +570,13 @@ lines() {
 }
 # shellcheck disable=SC2086
 rows Eq.UseSealed $private_names >"$work/pins-private.tsv"
-expect_counts sealed-owner "30 0 3 14" owners "$work" "$work/sealed-defs.txt" "$work/pins-private.tsv" Eq.UseSealed
+expect_counts sealed-owner "30 0 3 0 14 0" owners "$work" - "$work/sealed-defs.txt" "$work/pins-private.tsv" Eq.UseSealed
 # shellcheck disable=SC2086
 expect_rejection unpinned-private-of-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseSealed is not pinned' $private_names)" \
-  owners "$work" "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseSealed
 { cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseSealed\tT.len.eq_1\n'; } >"$work/pins-stale.tsv"
 expect_rejection stale-reseal-item "stale reseal item Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"T.len.eq_1" \
-  owners "$work" "$work/sealed-defs.txt" "$work/pins-stale.tsv" Eq.UseSealed
+  owners "$work" - "$work/sealed-defs.txt" "$work/pins-stale.tsv" Eq.UseSealed
 # Toolchain-bump fixture: the decided owner form must keep realizing every name the downstream uses
 # need, so the importers export no declaration of the definitions' namespace, whatever Lean
 # reserves; only the sealed owner's importer realizes the private names, exactly those pinned above.
@@ -501,27 +590,46 @@ grep -qP '^Eq.UseOwned\tU_wf$' "$work/exports.log" || { echo "ISS-0085: exports 
 # and the private definition's names alike; the matcher support private to the importer is its own.
 # shellcheck disable=SC2086
 expect_rejection planted-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
-  owners "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 expect_rejection sealed-definer-without-owner "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.SealedEquations.Defs' $public_names)
 $(lines 'reseal item NAME of Eq.Defs exported by Eq.UseBare is not pinned' $private_names)" \
-  owners "$work" "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/sealed-defs.txt" "$work/empty.tsv" Eq.UseBare
 # Two sealed modules: every name is a reseal item; pinned, the check passes.
 printf 'Eq.Defs\nEq.UseBare\n' >"$work/sealed-both.txt"
 # shellcheck disable=SC2086
 expect_rejection unpinned-sealed-to-sealed "$(lines 'reseal item NAME of Eq.Defs exported by Eq.UseBare is not pinned' $public_names $private_names)" \
-  owners "$work" "$work/sealed-both.txt" "$work/empty.tsv" Eq.UseBare
+  owners "$work" - "$work/sealed-both.txt" "$work/empty.tsv" Eq.UseBare
 # shellcheck disable=SC2086
 rows Eq.UseBare $public_names $private_names >"$work/pins-both.tsv"
-expect_counts pinned-sealed-to-sealed "22 22 0 7" owners "$work" "$work/sealed-both.txt" "$work/pins-both.tsv" Eq.UseBare
+expect_counts pinned-sealed-to-sealed "22 22 0 0 7 0" owners "$work" - "$work/sealed-both.txt" "$work/pins-both.tsv" Eq.UseBare
 expect_rejection owner-of-unsealed "Eq.SealedEquations.Defs is an equation-owner module, but Eq.Defs is not a sealed project module" \
-  owners "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
+  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.SealedEquations.Defs
+# A reserved name of another module's definition, private to its exporter, is neither the
+# exporter's own nor matcher support: refused, not skipped.
+expect_rejection private-realization "$(lines 'reserved name _private.Eq.UsePlant.0.NAME private to Eq.UsePlant belongs to T.len of Eq.Defs: neither Eq.UsePlant'"'"'s own definition nor matcher support' T.len.eq_1 T.len.eq_def T.len.induct)" \
+  owners "$work" - "$work/no-sealed.txt" "$work/empty.tsv" Eq.UsePlant
+# One pin per name: a name pinned under two exporters is two realizers (ISS-0085), never a reseal
+# item.
+{ cat "$work/pins-private.tsv"; printf 'Eq.Defs\tEq.UseBare\t_private.Eq.Defs.0.T.hid.eq_1\n'; } >"$work/pins-twice.tsv"
+expect_rejection name-pinned-twice "uncaught exception: reseal item _private.Eq.Defs.0.T.hid.eq_1 is pinned twice in $work/pins-twice.tsv: Eq.Defs"$'\t'"Eq.UseSealed"$'\t'"_private.Eq.Defs.0.T.hid.eq_1 and Eq.Defs"$'\t'"Eq.UseBare"$'\t'"_private.Eq.Defs.0.T.hid.eq_1" \
+  owners "$work" - "$work/sealed-defs.txt" "$work/pins-twice.tsv" Eq.UseSealed
+# Pinned-package definitions (the disposable modules as a package, `-` for the project): the owner
+# is the definer, so an owned definition leaves its importer nothing and the ownerless one's
+# importer is refused for every name, public or private; an exception row between two package
+# modules is refused like one between two project modules.
+expect_counts package-owned "0 0 0 10 4 28" owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseOwned
+# shellcheck disable=SC2086
+expect_rejection package-violation "$(lines 'equation lemma NAME of Eq.Defs is exported by Eq.UseBare, not by its owner Eq.Defs' $public_names $private_names)" \
+  owners - "$work" "$work/no-sealed.txt" "$work/empty.tsv" Eq.UseBare
+expect_rejection package-pair "exception row between unsealed owned modules at $pair: realize the definition's equations in one module both import" \
+  census - "$work" "$work/no-sealed.txt" "$work/control.tsv" CensusReference CensusConsumer
 
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$work/sealed.txt" \
+bounded_run -i /dev/null 120 -- lake env "${probe[@]}" census "$project_lib" "$dep_root" "$work/sealed.txt" \
   scripts/checks/compiler/import_fidelity_exceptions.tsv "${roots[@]}"
 echo "ok   import fidelity (ISS-0085): every shared declaration of the lakefile's modules is one realization or a listed exception"
 pins=scripts/checks/compiler/import_fidelity_reseal.tsv
-bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$work/sealed.txt" "$pins" \
+bounded_run -i /dev/null 120 -- lake env "${probe[@]}" owners "$project_lib" "$dep_root" "$work/sealed.txt" "$pins" \
   "${roots[@]}" >"$work/owners.log"
-read -r checked sealed_pairs sealed_private own_private <"$work/owners.log"
-echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); names private to the exporting module (matcher support, $own_private names) are that module's own"
+read -r checked sealed_pairs sealed_private own_definition matcher_support package_owned <"$work/owners.log"
+echo "ok   import fidelity (ISS-0085): each of the $checked equation lemmas of project definitions exported outside their definer (public, or private to the definer) is exported by its owner alone, except the $((sealed_pairs + sealed_private)) reseal items pinned in $pins ($sealed_pairs exported by one sealed module for another, $sealed_private private to a sealed definer); every equation lemma of a pinned-package definition is exported by its definer alone ($package_owned there); names private to their exporter are its own definitions' ($own_definition) or per-module matcher equations and splitters of another module's matcher ($matcher_support)"
