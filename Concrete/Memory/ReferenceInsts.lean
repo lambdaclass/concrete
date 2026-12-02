@@ -289,7 +289,7 @@ theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem
       obtain ⟨seg,done⟩ := lowerTerm_total wf hf hb origin env av term next block
       have h := f.lowerTerm done he
         (fun b hb p hp => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_left _ hp)))
-        ((wf.2.1 _ hf _ hb).2.2)
+        ((wf.promotion.1 _ hf _ hb).2.2)
         (fun p hp => functionFrame_place wf hf hb (List.mem_append_right _ hp))
       exact ⟨seg,done,h⟩
     | cons op post ih =>
@@ -302,12 +302,12 @@ theorem regularSegments_formed {slice : Slice} {profile : Profile} {m : EarlyMem
         intro p h
         have pIn : p ∈ MemoryBlock.promotionPlaces b :=
           List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨_,here,h⟩))
-        have flags := wf.2.2.2.2 _ hf b hb p pIn
+        have flags := wf.promotion.2.2.2 _ hf b hb p pIn
         exact ⟨flags.1,flags.2.1⟩
-      exact step_total av nd f he declared physical inOrigin inst ((wf.2.1 _ hf b hb).2.1 _ here)
+      exact step_total av nd f he declared physical inOrigin inst ((wf.promotion.1 _ hf b hb).2.1 _ here)
         places (fun p h => functionFrame_place wf hf hb (List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨_,here,h⟩))))
         one post b.ending (fun e n k a formed => ih (fun op h => inBody op (.tail _ h)) e _ a formed more term n k) next block
-  obtain ⟨ready,term⟩ := block_binding_ready (wf.2.2.2.1 _ hf) hb
+  obtain ⟨ready,term⟩ := block_binding_ready (wf.promotion.2.2.1 _ hf) hb
   exact total b.body (fun _ => id) _ _
     ⟨makePlan_available wf hf hb first, makePlan_stored wf hf hb, makePlan_literalsFormed g b first⟩ (makePlan_envFormed wf hf hb first) ready term nr nb
 

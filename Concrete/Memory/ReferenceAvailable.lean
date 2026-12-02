@@ -233,7 +233,7 @@ theorem lowerTerm_total {profile : Profile} {m : Interfaces.Memory (EarlyLowerin
     simp only [p,needed,plans] at ok
     simp only [lowerEdgeBlock,ok,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
   have paths : WholeVirtual b.ending.promotionPlaces :=
-    fun p h => (wf.2.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1
+    fun p h => (wf.promotion.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1
   have sig := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.2
   cases eq : b.ending with
   | invalid =>

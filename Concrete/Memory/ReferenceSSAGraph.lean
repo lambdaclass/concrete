@@ -341,13 +341,13 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
             have hNoPred (none : ∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mb.id) :
                 extraVirts = [] := by
               letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
-              have empty := (wf.2.2.2.1 _ hf).start_empty (orphan_start cfg.2.1 hMIn none)
+              have empty := (wf.promotion.2.2.1 _ hf).start_empty (orphan_start cfg.2.1 hMIn none)
               change MemoryGraph.incomingBindings mGraph _ mb.id = [] at empty
               unfold extraVirts
               rw [empty]
               rfl
             obtain ⟨slot, hSlotInj, hSlotGet⟩ :=
-              virtualParamSlot_exists mb.params (wf.2.2.1 _ hf _ hMIn) extraVirts
+              virtualParamSlot_exists mb.params (wf.promotion.2.1 _ hf _ hMIn) extraVirts
             refine ⟨headBlock,List.mem_cons_self,rfl,⟨slot, hSlotInj, fun i ty mParam hGet hVirt => ?_⟩, ?_, ?_⟩
             · obtain ⟨hPath, hSlotAt⟩ := hSlotGet i ty mParam hGet hVirt
               rw [← hSlotsEq] at hSlotAt
@@ -412,7 +412,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
     obtain ⟨first,hplan⟩ := lookupPlan_buildBlockPlansAux (g := mGraph) hNd hm 0
     change lookupPlan plans entry.id = _ at hplan
     cases Option.some.inj (hit.symm.trans hplan)
-    have slots := entrySlots (wf.2.2.2.1 _ hf) hm eid
+    have slots := entrySlots (wf.promotion.2.2.1 _ hf) hm eid
     have nd := incomingSlots_keys wf hf hm
     rw [slots] at nd
     have argsTy : (paramReads (slice := slice) pro.params).map Sigma.fst = entry.params.map Sigma.fst := by

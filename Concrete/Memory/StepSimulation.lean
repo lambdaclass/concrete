@@ -1014,7 +1014,7 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
   obtain ⟨physGraph, hdstMem, hpl⟩ := hplaced fn locals _ hprepMem
   have hdstLookup : AList.lookup memory.functions fn = some (locals, physGraph) :=
     AList.lookup_of_mem handoff.viewWF.1.1 hdstMem
-  obtain ⟨hlocNd, hsrcWF, hsrcSig⟩ := sourceWF.1.2.2.2.2.2.2 fn locals srcGraph hsrcMem
+  obtain ⟨hlocNd, hsrcWF, hsrcSig⟩ := sourceWF.tablesWF.2.2.2.2.2.2 fn locals srcGraph hsrcMem
   obtain ⟨_, hdstWF, hdstSig⟩ := handoff.viewWF.1.2.2.2.2.2.2 fn locals physGraph hdstMem
   have hstorLookup : AList.lookup memory.storage fn = some (fnClasses mir fn locals) := by
     apply AList.lookup_of_mem handoff.viewWF.1.2.2.1
@@ -1027,7 +1027,7 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
       cases heq
       exact ⟨mg, hm⟩
     obtain ⟨mg, hmg⟩ := hmirMem
-    apply AList.lookup_of_mem sourceWF.1.2.2.1
+    apply AList.lookup_of_mem sourceWF.tablesWF.2.2.1
     simp only [Interfaces.MIR.logicalView, AList.map, List.mem_map]
     exact ⟨(fn, locals, mg), hmg, rfl⟩
   exact ⟨physGraph, hsrc, hdstLookup, hsrcMem, hdstMem, hlocNd, hsrcWF, hdstWF, hsrcSig, hdstSig,
@@ -1042,14 +1042,14 @@ private theorem fnCorresp_of_dst {mir : MIR lang profile} {memory : Interfaces.M
   have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨prepared, hprep, _⟩ := handoff.placement
   obtain ⟨hfnKeys, _, _⟩ := lowerGraph_fn_keys ok hprep
-  obtain ⟨hprepKeys, _, _, _⟩ := prepareGraph_tables hprep sourceWF.1
+  obtain ⟨hprepKeys, _, _, _⟩ := prepareGraph_tables hprep sourceWF.tablesWF
   have hmem : fn ∈ List.map Prod.fst mir.logicalView.functions := by
     rw [← hprepKeys, ← hfnKeys]
     exact List.mem_map.mpr ⟨(fn, locals, physGraph), AList.lookup_mem hdst, rfl⟩
   obtain ⟨⟨fn', locals', srcGraph⟩, hsrcMem, hfeq⟩ := List.mem_map.mp hmem
   dsimp only at hfeq
   subst hfeq
-  have hsrcLookup := AList.lookup_of_mem sourceWF.1.1 hsrcMem
+  have hsrcLookup := AList.lookup_of_mem sourceWF.tablesWF.1 hsrcMem
   obtain ⟨physGraph', hfc⟩ := fnCorresp_of_src ok sourceWF hsrcLookup
   have heq := Option.some.inj (hdst.symm.trans hfc.dstLookup)
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
@@ -1248,11 +1248,11 @@ private theorem entry_no_params {mir : MIR lang profile} {memory : Interfaces.Me
       ∀ q, Dst.initial memory q →
         q = ⟨⟨mir.entry, physGraph.entry, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩ := by
   have handoff := lowerGraph_formation ok sourceWF
-  have hmem : mir.entry ∈ List.map Prod.fst mir.logicalView.functions := sourceWF.2.1
+  have hmem : mir.entry ∈ List.map Prod.fst mir.logicalView.functions := sourceWF.entry_mem
   obtain ⟨⟨fn', locals, srcGraph⟩, hsrcMem, hfeq⟩ := List.mem_map.mp hmem
   dsimp only at hfeq
   subst hfeq
-  have hsrcLu := AList.lookup_of_mem sourceWF.1.1 hsrcMem
+  have hsrcLu := AList.lookup_of_mem sourceWF.tablesWF.1 hsrcMem
   obtain ⟨physGraph, hfc⟩ := fnCorresp_of_src ok sourceWF hsrcLu
   obtain ⟨srcEntry, hseMem, hseId⟩ := hfc.srcWF.2.1
   have hseFind : srcGraph.blocks.find? (·.id == srcGraph.entry) = some srcEntry :=
@@ -3188,7 +3188,7 @@ private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
             obtain ⟨_, hfnsEq⟩ := reclassGraph_eq_prepare hprep
             have hpm : (q.frame, locals, reclassGraph (fnClasses mir q.frame locals) srcGraph) ∈ prepared.functions := by
               rw [hfnsEq]; exact List.mem_map.mpr ⟨(q.frame, locals, srcGraph), hbc.fnC.srcMem, rfl⟩
-            exact (prepareGraph_tables hprep sourceWF.1).2.2.2 _ _ _ hpm |>.2.1
+            exact (prepareGraph_tables hprep sourceWF.tablesWF).2.2.2 _ _ _ hpm |>.2.1
           have hclsSrcFind : (reclassGraph (fnClasses mir q.frame locals) srcGraph).blocks.find?
               (·.id == (reclassBlock (fnCls mir q.frame locals) srcBlock).id) =
               some (reclassBlock (fnCls mir q.frame locals) srcBlock) :=
@@ -8780,7 +8780,7 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
         · exact ih (finite_next fin tick) _ hs r'
     exact follow path ⟨start, init, .nil _⟩ p ⟨p, atEntry, .nil _⟩ rel
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, sourceWF.1, ?_, ?_⟩
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.tablesWF, sourceWF.tablesWF, ?_, ?_⟩
   · intro safe
     refine ⟨?_, fun _ run => correspondence_divergence hl ok sourceWF safe run, ?_⟩
     · intro q o fin obs

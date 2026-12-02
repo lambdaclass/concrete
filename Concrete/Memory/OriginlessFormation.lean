@@ -371,7 +371,7 @@ theorem originlessGraph_formed {m : EarlyMem slice profile} (wf : m.HandoffWF (l
     rw [decls]
     exact (wf.tablesFormed.signatureTypes _ (AList.lookup_mem found)).1 _ (entrySig ▸ List.mem_map_of_mem hp)
   have terms (b : EarlyMemBlock slice) (hb : b ∈ g.blocks.toList) (r : MRead) (hr : r ∈ terminatorReads b.ending) :=
-    (wf.2.1 _ hm _ hb).2.2 _ (source_read hr)
+    (wf.promotion.1 _ hm _ hb).2.2 _ (source_read hr)
   have argsGood : ∀ r ∈ args, Good slice ep r := by
     intro r hr
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hr

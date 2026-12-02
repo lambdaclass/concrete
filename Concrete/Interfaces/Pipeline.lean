@@ -479,55 +479,16 @@ def MutableLocalsWF {Ty G : Type} (functions : AList FnId (LocalTypes Ty × G))
       ∀ root ∈ roots, ∃ ty, (root, ty) ∈ locals
 
 /-- Shared formation for a Memory execution view, including decoded register programs. -/
-def Memory.ViewWF
-    (memory : Memory lang profile) : Prop :=
-  memory.TablesWF ∧ memory.entry ∈ List.map Prod.fst memory.functions ∧
-  (∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span) ∧
-  memory.LayoutsWF ∧
-  DeclarationsWF memory.declarations ∧
-  MutableLocalsWF memory.functions memory.mutableLocals ∧
-  LayoutsMatch language.layout memory ∧ memory.TablesFormed (language := language) ∧
-  memory.OpSignaturesWF (language := language)
-
-theorem Memory.ViewWF.tablesWF
-    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) : memory.TablesWF :=
-  h.1
-
-theorem Memory.ViewWF.entry_mem
-    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
-    memory.entry ∈ List.map Prod.fst memory.functions :=
-  h.2.1
-
-theorem Memory.ViewWF.origins_bind
-    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
-    ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span :=
-  h.2.2.1
-
-theorem Memory.ViewWF.layoutsWF
-    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) : memory.LayoutsWF :=
-  h.2.2.2.1
-
-theorem Memory.ViewWF.declarationsWF
-    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
-    DeclarationsWF memory.declarations :=
-  h.2.2.2.2.1
-
-theorem Memory.ViewWF.mutableLocalsWF
-    {memory : Memory lang profile} (h : memory.ViewWF (language := language)) :
-    MutableLocalsWF memory.functions memory.mutableLocals :=
-  h.2.2.2.2.2.1
-
-theorem Memory.ViewWF.layoutsMatch {memory : Memory lang profile}
-    (h : memory.ViewWF (language := language)) : LayoutsMatch language.layout memory :=
-  h.2.2.2.2.2.2.1
-
-theorem Memory.ViewWF.tablesFormed {memory : Memory lang profile}
-    (h : memory.ViewWF (language := language)) : memory.TablesFormed (language := language) :=
-  h.2.2.2.2.2.2.2.1
-
-theorem Memory.ViewWF.opSignaturesWF {memory : Memory lang profile}
-    (h : memory.ViewWF (language := language)) : memory.OpSignaturesWF (language := language) :=
-  h.2.2.2.2.2.2.2.2
+structure Memory.ViewWF (memory : Memory lang profile) : Prop where
+  tablesWF : memory.TablesWF
+  entry_mem : memory.entry ∈ List.map Prod.fst memory.functions
+  origins_bind : ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span
+  layoutsWF : memory.LayoutsWF
+  declarationsWF : DeclarationsWF memory.declarations
+  mutableLocalsWF : MutableLocalsWF memory.functions memory.mutableLocals
+  layoutsMatch : LayoutsMatch language.layout memory
+  tablesFormed : memory.TablesFormed (language := language)
+  opSignaturesWF : memory.OpSignaturesWF (language := language)
 
 /-- The classified input obligations used by SSA promotion. -/
 def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
@@ -535,48 +496,9 @@ def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
     memory.DefinitelyBound (language := language) ∧ memory.PromotionPlacesWF language
 
 /-- The Memory producer establishes execution formation and promotion readiness. -/
-def Memory.HandoffWF (memory : Memory lang profile) : Prop :=
-  memory.ViewWF (language := language) ∧ memory.PromotionWF (language := language)
-
-theorem Memory.HandoffWF.tablesWF
-    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.TablesWF :=
-  h.1.tablesWF
-
-theorem Memory.HandoffWF.entry_mem
-    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
-    memory.entry ∈ List.map Prod.fst memory.functions :=
-  h.1.entry_mem
-
-theorem Memory.HandoffWF.origins_bind
-    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
-    ∀ origin ∈ memory.origins, ∃ span, origin.lexical.Binds memory.project span :=
-  h.1.origins_bind
-
-theorem Memory.HandoffWF.layoutsWF
-    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) : memory.LayoutsWF :=
-  h.1.layoutsWF
-
-theorem Memory.HandoffWF.declarationsWF
-    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
-    DeclarationsWF memory.declarations :=
-  h.1.declarationsWF
-
-theorem Memory.HandoffWF.mutableLocalsWF
-    {memory : Memory lang profile} (h : memory.HandoffWF (language := language)) :
-    MutableLocalsWF memory.functions memory.mutableLocals :=
-  h.1.mutableLocalsWF
-
-theorem Memory.HandoffWF.layoutsMatch {memory : Memory lang profile}
-    (h : memory.HandoffWF (language := language)) : LayoutsMatch language.layout memory :=
-  h.1.layoutsMatch
-
-theorem Memory.HandoffWF.tablesFormed {memory : Memory lang profile}
-    (h : memory.HandoffWF (language := language)) : memory.TablesFormed (language := language) :=
-  h.1.tablesFormed
-
-theorem Memory.HandoffWF.opSignaturesWF {memory : Memory lang profile}
-    (h : memory.HandoffWF (language := language)) : memory.OpSignaturesWF (language := language) :=
-  h.1.opSignaturesWF
+structure Memory.HandoffWF (memory : Memory lang profile) : Prop extends
+    Memory.ViewWF (language := language) memory where
+  promotion : memory.PromotionWF (language := language)
 
 /-- The logical view supports execution. The storage classification used by `lowerMemory`
 selects which places must be promoted and which remain addressable. -/
@@ -1561,8 +1483,6 @@ end Concrete.Interfaces
 -- Realize equation lemmas here so importers share the definer’s realization.
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.entry.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.DeclarationsWF.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.HandoffWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.PromotionWF.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ViewWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MutableLocalsWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.WF.eq_1
