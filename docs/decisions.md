@@ -14,6 +14,28 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-internal-failure"></a>
+## Decided 2026-12-02 — Validated compiler stages may fail internally
+
+Status: decided
+Source: owner
+
+Context: under [checker-first](#decided-2026-12-02-checker-first), a stage's checker may reject the
+compiler's output when the compiler has a bug. The coordinator asked whether such a stage may then
+stop with an internal compiler error, publishing no output, or must carry a proof that it always
+succeeds on valid input. Claude, Codex and agy recommended allowing it: wrong output stays
+impossible, internal errors are top-priority bugs found by generated test programs, and what the
+language accepts or refuses does not change.
+
+Owner's answer (2026-12-02), verbatim:
+
+> A do A
+
+Decided: a validated structural stage may end with a typed internal failure that publishes no
+artifact, facts or user refusal, instead of a proof that the stage always succeeds. Source
+admission, refusals and their order, and trap semantics are unchanged. The sealed stage contracts
+are revised to allow it through the standing decision rules.
+
 <a id="decided-2026-12-02-five-practices"></a>
 ## Decided 2026-12-02 — Five working practices
 
