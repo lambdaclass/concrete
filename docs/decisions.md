@@ -22,8 +22,8 @@ Source: owner
 
 Context: the coordinator asked two questions. (1) For a decision the owner delegated for slices 0
 and 1 ([November 25](#decided-2026-11-25-freeze-and-grammar)), must Claude, Codex and agy all
-agree, or may two Claude reviewers decide? Early drafts of the
-[step-0 ruling](#decided-2026-12-02-step0-contents) were Claude-only and missed implementation
+agree, or may two Claude reviewers decide? The first version (v1) of the
+[step-0 ruling](#decided-2026-12-02-step0-contents) was Claude-only and missed implementation
 errors that Codex and agy later caught. (2) Should "only freeze a version whose tests pass" be a
 standing rule? `wip/slice0-freeze` was never green (CI run 46609255840 failed), so step 0 had to
 carry repair groups.
@@ -36,12 +36,11 @@ Owner's answers (2026-12-02), verbatim:
 
 Decided:
 
-1. **A delegated decision needs Claude, Codex and agy to agree**, reaffirming item 7 of the
-   [November 25 delegation](#decided-2026-11-25-freeze-and-grammar). Agreement among Claude
-   instances alone never decides. When Codex or agy is unavailable, the decision waits or goes to
-   the owner.
-2. **Only a green version is frozen.** A freeze point or the base of a spike or long-running branch
-   is chosen only at a commit whose full CI passed at that exact SHA
+1. **For Slices 0 and 1, a delegated decision needs Claude, Codex and agy to agree**, reaffirming
+   item 7 of the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar). Agreement among
+   fewer than all three models, such as several Claude instances, never decides. When any of the
+   three is unavailable, the decision waits or goes to the owner.
+2. **Only a green version is frozen**, as a standing rule
    ([rule 11](../ROADMAP.md#rule-green-freeze-points)).
 
 <a id="decided-2026-12-02-slice0-landing-and-size"></a>

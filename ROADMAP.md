@@ -198,9 +198,11 @@ verbosity that buys clarity) get one home in `PHILOSOPHY.md` when the `wip/philo
     step 0 are in [R-0743](#r-0743). Slice 0's step 0 is a one-time catch-up landing for branches
     from before 2026-12-02, not a precedent under this rule.
 11. <a id="rule-green-freeze-points"></a>**Only a green version is frozen**
-    ([2026-12-02](docs/decisions.md#decided-2026-12-02-agreement-and-freeze-points)). A freeze
-    point, or the base of a spike or other long-running branch, is chosen only at a commit whose
-    full CI passed at that exact SHA. A red candidate is repaired before work builds on it.
+    ([2026-12-02](docs/decisions.md#decided-2026-12-02-agreement-and-freeze-points)). A version is
+    frozen only at a commit whose required CI passed at that exact SHA, under the result semantics
+    of rule 8. `wip/slice0-freeze` predates this rule and is not a precedent under it; slice 0's
+    step 0 ends in an interim seal that satisfies it, since full CI must pass on its exact tip
+    ([R-0743](#r-0743)).
 
 ### Scheduling rule
 
