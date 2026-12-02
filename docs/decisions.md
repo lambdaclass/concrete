@@ -20,15 +20,24 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 Status: decided
 Source: owner
 
-Context: the coordinator asked, under [checker-first](#decided-2026-12-02-checker-first):
+Context: the coordinator asked, under [checker-first](#decided-2026-12-02-checker-first) (verbatim
+from the chat, formatting removed):
 
-> May the compiler stop with an "internal error" on a correct program? With checker-first, a
-> checker may reject the compiler's output if the compiler has a bug. The result is an "internal
-> compiler error" with no output file: the compiler never produces wrong code, but it can
-> occasionally refuse a correct program. (a) Allow it. We treat any such error as a top-priority
-> bug, and we catch these errors through many generated test programs. What the language accepts or
-> rejects, and the error messages, don't change. (b) Don't allow it. Every stage also needs a proof
-> that it always succeeds. Codex, Gemini and I all recommend (a).
+> Question: may the compiler stop with an "internal error" on a correct program?
+>
+> Today, the main compiler stages carry a proof that they always succeed on valid input. With
+> checker-first, a checker may reject the compiler's output if the compiler has a bug. The result
+> is an "internal compiler error" with no output file: the compiler never produces wrong code, but
+> it can occasionally refuse a correct program.
+>
+> - (a) Allow it. We treat any such error as a top-priority bug, and we catch these errors through
+>   many generated test programs. What the language accepts or rejects, and the error messages,
+>   don't change. This is much less proof work.
+> - (b) Don't allow it. Every stage also needs a proof that it always succeeds. That keeps today's
+>   guarantee, but it adds back a large share of the proof work checker-first saves.
+>
+> Codex, Gemini and I all recommend (a). Real verified compilers such as CompCert make this same
+> trade.
 
 Owner's answer (2026-12-02), verbatim:
 
