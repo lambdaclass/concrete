@@ -18,36 +18,56 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 ## Decided 2026-12-02 — Slice 0 landing order, size budgets and small landings
 
 Status: decided
-Source: owner, relayed by the coordinator on 2026-12-02 (summarized; no verbatim quotation was
-supplied)
+Source: owner
 
-1. **Slice 0's landing has priority.** The IR1 renaming proof, which lives only on `wip/fz-ir1`,
-   lands on main ahead of other work in the steps of [R-0743](../ROADMAP.md#r-0743). Slice 1 (`B1`)
-   may proceed in parallel within the limit of two slices in progress
-   ([slice ordering](../ROADMAP.md#slice-ordering)).
-2. **Landing step 0 is an interim seal of the contract file, landed alone first.** The owner chose
-   this option over one combined reseal at the end of porting.
-3. **Landing size goal.** Code landed on main must be much smaller than the spike it comes from.
-   Each landing step reports the Lean and script lines it adds and removes against its estimate,
-   and the reviewer records a step well over its estimate as a finding. Each witness kept on main
-   justifies a non-vacuity claim the validator cannot. The step estimates are in
+Context: the IR1 renaming proof for slice 0 lives only on `wip/fz-ir1`, about 116k Lean lines beyond
+main. The coordinator proposed landing it in steps with size estimates, and gave two options for the
+lock on the stage contract files. Option 1 seals the contract files on an interim basis in a step
+landed alone first. Option 2 reseals them once, combined, at the end of porting. The coordinator also
+summarized the landing size goal, per-slice size budgets, small landings, a default stop for new
+checking tools and the checker-first proposal.
+
+Owner's answers (2026-12-02), verbatim:
+
+> ok add the size goal, and 1 for the lock
+
+> okay udpate roadmap based on everything you just said before
+
+1. **Slice 0's landing has priority.** The IR1 renaming proof lands on main ahead of other work in
+   the steps of [R-0743](../ROADMAP.md#r-0743). Slice 1 (`B1`) may proceed in parallel within the
+   limit of two slices in progress ([slice ordering](../ROADMAP.md#slice-ordering)).
+2. **Landing step 0 is an interim seal of the contract files, landed alone first** (option 1):
+   the seal manifest `scripts/checks/lib/stage_interfaces.sha256` and the sealed
+   `Concrete/Interfaces/Contracts.lean`, `Formation.lean` and `Pipeline.lean`.
+3. **Landing size goal.** Slice 0's code landed on main must be much smaller than the
+   `wip/fz-ir1` spike. In general a landing drops the spike's dead scaffolding and retires
+   witnesses it does not need. Each landing step reports the net Lean and script lines it adds to
+   main against its estimate. A step well over its estimate is a non-blocking review finding,
+   escalated to the coordinator, and to the owner when the overrun is large. Each witness kept on
+   main justifies a non-vacuity claim the validator cannot. The step estimates are in
    [R-0743](../ROADMAP.md#r-0743).
-4. **Per-slice size budgets.** Each slice has an estimated number of added proof, compiler and spec
-   lines, excluding std and tests ([table](../ROADMAP.md#slice-size-budgets)). They are pre-design
-   estimates, accurate to about a factor of two. Each slice reports its actual size at closure, and
-   the budgets are re-planned once slice 0 lands, before slice 1's compiler work.
+4. **Per-slice size budgets.** Each slice has an estimated number of net added proof, compiler and
+   spec lines, excluding std and tests, in the unit the [table](../ROADMAP.md#slice-size-budgets)
+   defines by directory. They are pre-design estimates, accurate to about a factor of two. Each slice
+   reports its actual size at closure, and the budgets are re-planned once slice 0 lands, before
+   slice 1's compiler work.
 5. **Small landings.** There are no long-lived experimental branches. A proof spike gets a small
-   fixed number of writer rounds, set per slice, and then its result lands, even partially, behind
-   the normal checks ([rule 10](../ROADMAP.md#rule-small-landings)).
-6. **New checking tools stop by default.** New checking-tool work proceeds only when a missing check
-   could let a wrong spec rule or a broken proof pass as correct, under the
-   [November 20 risk rule](#decided-2026-11-20-tooling-review-risk). Every other proposed check is
-   recorded in [ISSUES.tsv](../ISSUES.tsv) instead of being built
-   ([Phase T restart rule](../ROADMAP.md#phase-t-restart-rule)).
+   fixed number of writer rounds, set per slice, and then its result lands behind the normal checks.
+   It may land partially, but only as self-contained, kernel-checked, `sorry`-free pieces that
+   leave no dead code and no unproved pass on main ([rule 10](../ROADMAP.md#rule-small-landings)).
+6. **New checking tools stop by default.** This narrows the November 25
+   [Phase T restart](../ROADMAP.md#phase-t-restart-rule) exception for checking tools, including
+   the paused R-0710 items: new checking-tool work proceeds only under the soundness condition of
+   the [November 20 risk rule](#decided-2026-11-20-tooling-review-risk), that a missing check could
+   let a wrong spec rule or a broken proof pass as correct. Every other proposed check is recorded
+   in [ISSUES.tsv](../ISSUES.tsv) with a structural owner instead of being built. Unaffected: bug
+   fixes with regression tests inside existing checks, the approved
+   [R-0724](../ROADMAP.md#r-0724) cleanup, and compiler-pass validators (R-0504, R-0583,
+   [R-0732](../ROADMAP.md#r-0732)).
 
 Not decided: the checker-first proof strategy ([R-0744](../ROADMAP.md#r-0744)) is a proposal. It
 waits for two independent design reviews and then the owner's decision, before slice 1's compiler
-work.
+work. It is listed under [waiting for the owner](#waiting-for-the-owner).
 
 <a id="decided-2026-11-28-proof-tactics"></a>
 ## Decided 2026-11-28 — Constructive proof tactics in `ConcreteSpec/Tactics/`
@@ -745,6 +765,8 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
+8. [Checker-first proof strategy](../ROADMAP.md#r-0744) (R-0744), after two independent design
+   reviews and before slice 1's compiler work.
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
