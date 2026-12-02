@@ -19,8 +19,8 @@ from mutant_build import (HarnessError, Measurement, Variant, build_variants, co
 # Measured peak resident sets of this leg's Lean processes, each with its Lean thread count and run
 # (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
 MEASUREMENTS = [
-    Measurement(1269, 1, "x86-64 Linux, CI run 46853518715"),
-    Measurement(1100, 1, "aarch64-macos, CI run 46853518715"),
+    Measurement(1269, 1, "x86-64 Linux, CI run 46934101647"),
+    Measurement(1101, 1, "aarch64-macos, CI run 46934101647"),
 ]
 
 
