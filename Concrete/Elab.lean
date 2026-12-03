@@ -1,4 +1,5 @@
 import Concrete.Core
+import ConcreteSpec.Spec.Slice0SourceSemantics
 import Concrete.Interfaces.SurfaceElaboration
 
 namespace Concrete.Elab
@@ -23,29 +24,10 @@ def LocatedOutput.erase (out : LocatedOutput) : Output :=
     | .add .. => some (⟨binding.statement.x, binding.operationSpan⟩ : SourceSite)
   ⟨out, sites⟩
 
-private def evalExpr (env : List (String × Int)) : Expr → Except ConcreteSpec.Outcome Int
-  | .integer value _ _ => .ok value
-  | .local name _ => match env.lookup name with
-    | some n => .ok n
-    | none => .error (.stuck .unbound)
-  | .add lhs rhs _ => do
-    let a ← evalExpr env lhs
-    let b ← evalExpr env rhs
-    match ConcreteSpec.checkedAdd .u8 a b with
-    | .ok (.scalar (.int .u8 value)) => return value
-    | .trap k => throw (.trap k)
-    | _ => throw (.stuck .typeError)
-
-/-- The AST evaluator reads source names directly and evaluates operands left to right. -/
+/-- Preserve the legacy evaluator's malformed-body result before executing the source. -/
 def eval (ast : Program) : ConcreteSpec.Outcome :=
-  let result : Except ConcreteSpec.Outcome Int := do
-    let (bindings, value) ← (checkBody ast.body).mapError (fun _ => .stuck .typeError)
-    let env ← bindings.foldlM (fun env b => do
-      let value ← evalExpr env b.rhs
-      return (b.name, value) :: env) []
-    evalExpr env value
-  match result with
-  | .ok n => .exit n.toNat
-  | .error e => e
+  match checkBody ast.body with
+  | .error _ => .stuck .typeError
+  | .ok _ => ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run ast)
 
 end Concrete.Elab
