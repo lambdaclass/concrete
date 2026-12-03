@@ -309,7 +309,16 @@ the integrated Core execution. The pinned LCB semantics executes individual
 jobs, including hosted traps through the runtime projection. Programs that
 need calls across the job boundary receive a typed refusal before emission.
 
-The registry binds each proposition to the function it executes. Its stage invariants and refusal rules come from repository definitions. Registry construction selects the slice-indexed grammar, verification inputs, Core semantics and lowering language. `Stage.Sound` selects a registered edge. `Pipeline.endToEnd` composes the registered chain selected by the profile and checked or unchecked mode. It takes executable pass implementations and validation evidence for that chain. The compiler gate follows the definitions in the theorem statement and rejects a planted quantified model. On well-formed Memory handoff inputs, the registry permits only an internal `validationFailed` error from `buildSSA`. It records the failed rule and its validation site. The reference producer is proved to return a structurally well-formed candidate on this domain. The pre-BIR frame budget is measured on SSA register definitions, and emitter refusals must match the backend profile or the LCB linking guard.
+The registry binds each proposition to the function it executes. Its stage invariants and refusal rules come from repository definitions. Registry construction selects the slice-indexed grammar, verification inputs, Core semantics and lowering language. `Stage.Sound` selects a registered edge. `Pipeline.endToEnd` composes the registered chain selected by the profile and checked or unchecked mode. It takes executable pass implementations and validation evidence for that chain. The compiler gate follows the definitions in the theorem statement and rejects a planted quantified model.
+
+On well-formed Memory handoffs, the registry's `buildSSA` contract permits only the
+internal error `StageFailure.validationFailed`. The error identifies the failed rule
+and a validation site covering the whole candidate, a function, or a position within
+a function. For every handoff in this domain, `buildSSA_structural` proves that the
+reference producer returns an SSA candidate satisfying the structural contract.
+
+The pre-BIR frame budget is measured on SSA register definitions, and emitter
+refusals must match the backend profile or the LCB linking guard.
 
 When the driver adopts the registry in R-0743 step 6, `StageFailure.toRefusal` must establish
 `(toRefusal f).exitCode = f.outcome.exitCode`.
