@@ -75,7 +75,7 @@ the entire batch, including rollback on allocation failure. -/
 theorem destructure_step {source target : Memory lang profile} {p q q' : State}
     {ty : language.operands.Ty} {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
     {fields bindings} {before readEnv after : Rho language.operands.Ty lang.literal}
-    {base : Nat} {origin : Origin} {exhausting : Bool} {related : State → State → Prop}
+    {base : Nat} {exhausting : Bool} {related : State → State → Prop}
     (_aggregate : AggregateRenames before src aggregate readEnv)
     (destinations : BindingsRename readEnv fields bindings after)
     (declarations : source.declarations = target.declarations)
@@ -93,8 +93,8 @@ theorem destructure_step {source target : Memory lang profile} {p q q' : State}
         values qt qs exhausting →
       ∃ ps, source.ParamOutcome (fields.map Prod.snd) values pt ps exhausting ∧
         related ps.advance qs.advance)
-    (step : (RegView.mk target []).opStep q q'
-      (decodeRegOp base (.located origin (.destructure aggregate bindings))) exhausting) :
+    (step : target.InstructionStepWith q q' false true
+      (decodeInst base (.destructure aggregate bindings)) exhausting) :
     ∃ p', source.InstructionStep p p' false (.destructure src fields) exhausting ∧ related p' q' := by
   obtain ⟨value, qt, values, qs, hread, hfields, hvalues, hwrites, rfl⟩ := step
   obtain ⟨pt, hread', hrel⟩ := read value qt hread
@@ -112,7 +112,7 @@ theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : Sta
     {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
     {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)} {dst' : SSADest _ (lang.intTy t)}
     {flag' : SSADest _ lang.bool} {lhs' rhs' : SSARead _ lang.literal (lang.intTy t)}
-    {base : Nat} {origin : Origin} {related : State → State → Prop}
+    {base : Nat} {related : State → State → Prop}
     (disjoint : placesDisjoint dst.logical flag.logical)
     (readLeft : ∀ v qt, target.readValue q (BIR.registerRead base lhs') = some (v, qt) →
       ∃ pt, source.readValue p lhs = some (v, pt) ∧ related pt qt)
@@ -124,8 +124,8 @@ theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : Sta
         [sum, overflow] qt qs false →
       ∃ pm ps, source.Writes pt dst sum pm ∧ source.Writes pm flag overflow ps ∧
         related ps.advance qs.advance)
-    (step : (RegView.mk target []).opStep q q'
-      (decodeRegOp base (.located origin (.addWithOverflow t dst' flag' lhs' rhs')))) :
+    (step : target.InstructionStepWith q q' false true
+      (decodeInst base (.addWithOverflow t dst' flag' lhs' rhs'))) :
     ∃ p', source.InstructionStep p p' false (.addWithOverflow t dst flag lhs rhs) ∧ related p' q' := by
   obtain ⟨intTy, boolTy, _, l, qt, r, qu, x, y, qs, hl, hr, hx, hy, hw, rfl⟩ := step
   obtain ⟨pt, hl', hrel⟩ := readLeft l qt hl

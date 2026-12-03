@@ -96,7 +96,7 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
       {rho₁ rho₂ rho₃ rho₄ : Rho _ lang.literal} {leftLoads rightLoads : List (SSAOp lang)} :
       ReadRenames (.instOperand fn block idx 0) rho lhs leftLoads lhs' rho₁ →
       ReadRenames (.instOperand fn block idx 1) rho₁ rhs rightLoads rhs' rho₂ →
-      DestRenames rho₂ dst dst' rho₃ → DestRenames rho₃ flag flag' rho₄ →
+      DestRenames rho₂ dst dst' rho₃ → DestRenames rho₃ flag flag' rho₄ → dst'.Disjoint flag' →
       InstRenames memory fn block idx rho ⟨origin, .addWithOverflow t dst flag lhs rhs⟩
         (leftLoads ++ rightLoads ++ [.located origin (.addWithOverflow t dst' flag' lhs' rhs')]) [] rho₄
 
@@ -117,13 +117,13 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
 example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
     (rho : Rho language.operands.Ty lang.literal) (origin : Origin) (t : IntTy)
     (sumRoot flagRoot : PlaceId) (sumReg : SSAValue _ (lang.intTy t)) (flagReg : SSAValue _ lang.bool)
-    (lhs rhs : lang.literal (lang.intTy t)) :
+    (lhs rhs : lang.literal (lang.intTy t)) (distinct : sumReg.id ≠ flagReg.id) :
     InstRenames memory fn block idx rho
       ⟨origin, .addWithOverflow t ⟨⟨sumRoot, []⟩, .virtual⟩ ⟨⟨flagRoot, []⟩, .virtual⟩
         (.literal lhs) (.literal rhs)⟩
       [.located origin (.addWithOverflow t (.reg sumReg) (.reg flagReg) (.literal lhs) (.literal rhs))] []
       (updateRho (updateRho rho sumRoot (some ⟨_, .value sumReg⟩)) flagRoot (some ⟨_, .value flagReg⟩)) :=
-  .addWithOverflow .literal .literal .virtual .virtual
+  .addWithOverflow .literal .literal .virtual .virtual distinct
 
 example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
     (rho : Rho language.operands.Ty lang.literal) (origin : Origin)
@@ -144,7 +144,8 @@ structure ResidualAddRenames (memory : Memory lang profile) (ssa : SSA lang prof
     (dst : MemoryPlace _ (lang.intTy t)) (sum : SSAValue _ (lang.intTy t))
     (flag : SSAValue _ lang.bool) (lhs rhs : SSARead _ lang.literal (lang.intTy t))
     (target : Occurrence) (edge : CFGEdge (Sigma (SSARead _ lang.literal)))
-    (next : SSABlock lang) (param : SSAValue _ (lang.intTy t)) : Prop where
+    (next : SSABlock lang) (param : SSAValue _ (lang.intTy t))
+    (resume : Rho language.operands.Ty lang.literal) : Prop where
   sourceAt : memory.InstructionAt ⟨fn, block, .instruction idx⟩ source
   operands : ∃ l r middle leftLoads rightLoads,
     source.instruction.ResidualPlainAdd t dst l r ∧
@@ -152,11 +153,15 @@ structure ResidualAddRenames (memory : Memory lang profile) (ssa : SSA lang prof
     ReadRenames (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
     loads = leftLoads ++ rightLoads
   guard : ResidualGuard ssa fn source.origin t sum flag lhs rhs target edge next param
+  destination : match dst.storage with
+    | .virtual => dst.logical.path = [] ∧ resume dst.logical.root = some ⟨lang.intTy t, .value param⟩
+    | .materialized =>
+      next.body.head? = some (.located source.origin (.assign dst.logical (.value param)))
 
 theorem ResidualAddRenames.checkedAddPair {memory : Memory lang profile} {ssa : SSA lang profile}
-    {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param}
+    {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param resume}
     (add : ResidualAddRenames memory ssa fn block idx before afterReads source loads
-      t dst sum flag lhs rhs target edge next param) :
+      t dst sum flag lhs rhs target edge next param resume) :
     CheckedAddPair memory ssa ⟨fn, block, .instruction idx⟩ target := by
   obtain ⟨_, _, _, _, _, inst, _, _, _⟩ := add.operands
   cases source with
