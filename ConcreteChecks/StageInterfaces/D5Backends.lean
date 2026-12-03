@@ -186,10 +186,10 @@ private def sameTargetBranchBIR (flag : Bool) : BIR s0Low lcbLinux :=
   (Concrete.BIR.Build.build (sameTargetBranchSSA flag)).toOption.get (by cases flag <;> with_unfolding_all rfl)
 
 private def linkingAndU32BIR : BIR s0Low lcbLinux :=
-  let mainBlk : EmitLCB.Final.BIRBlock s0Low :=
+  let mainBlk : EmitLCB.BIRBlock s0Low :=
     ⟨⟨0⟩, [], widthArithBody .u32 ++ [.located orig0 (.call helperFn (some ⟨u8Ty, .reg ⟨1⟩⟩) [])],
       .ret (some ⟨u8Ty, .value ⟨1⟩⟩), []⟩
-  let helperBlk : EmitLCB.Final.BIRBlock s0Low :=
+  let helperBlk : EmitLCB.BIRBlock s0Low :=
     ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
   ⟨tabProject, mainFn,
     [(mainFn, ⟨[], some u8Ty⟩), (helperFn, ⟨[], some u8Ty⟩)],
@@ -197,7 +197,7 @@ private def linkingAndU32BIR : BIR s0Low lcbLinux :=
     [], #[], [], []⟩
 
 private def loadBIR : BIR s0Low lcbLinux :=
-  let blk : EmitLCB.Final.BIRBlock s0Low :=
+  let blk : EmitLCB.BIRBlock s0Low :=
     ⟨⟨0⟩, [], [.synthetic (.entryPrologue mainFn) (.load (ty := u8Ty) .copy ⟨0⟩ ⟨⟨0⟩, []⟩)],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
@@ -910,7 +910,7 @@ example :
   have wfSSA := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
   obtain ⟨out, ok⟩ :=
-    Concrete.Backend.EmitLCB.Final.emitBIRUnvalidated_ok_of_wf (bir := bir) rfl wf (by decide) rfl rfl
+    Concrete.Backend.EmitLCB.emitBIRUnvalidated_ok_of_wf (bir := bir) rfl wf (by decide) rfl rfl
   obtain ⟨_, scan, _, sites, _⟩ := Concrete.Backend.EmitLCB.emitBIRUnvalidated_structural wf ok
   exact ⟨out, ok, scan, sites⟩
 

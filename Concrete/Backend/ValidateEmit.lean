@@ -34,9 +34,13 @@ production pure LCB emitter (`Concrete.Backend.EmitLCB`) to the frozen
    exits and traps with exact stderr), constructive divergence without `Classical.choice`,
    and target safety across entry trampolines and split branch edges.
 4. **Full `LCBEncoding`, `EmitsLCB`, refusal classification, and universal `(registry passes).emit.Validated`**:
-   completes Case 4 of `EmitLCB.emit_error_of_wf`, proves `(registry passes).emit.Validated`
+   completes Case 4 of `EmitLCB.Legacy.emit_error_of_wf`, proves `(registry passes).emit.Validated`
    universally across both LLVM and LCB profiles, `Stage.Sound passes .emit` unconditionally
    on LCB, and `Stage.Sound passes .emit` on LLVM under `P_print`.
+
+The final emitter stage uses emitBIRLCB_refines to establish refinement directly from
+BIR.Execution. The simulation uses the accepted adapter's normalized CFG and the source
+steps and observations of the collapsed Memory view.
 
 ## Import-closure note for C3b provisional retirement
 `Concrete.lean` imports `Concrete.Backend.ValidateEmit`, which imports both
@@ -182,8 +186,7 @@ theorem execution_diverges_iff_collapsed {language : CoreLanguage}
   unfold Concrete.Contracts.Semantics.diverges
   simp only [execution_initial_iff_collapsed wf supported, execution_step_iff_collapsed wf supported]
 
-/-! Commit 5 deletes the legacy simulation adapters once the final encoder's
-simulation owns the registry proof. -/
+/-! The legacy registry uses this trace equation until the registry switches to final BIR. -/
 
 private theorem legacyExecution_trace_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -193,100 +196,6 @@ private theorem legacyExecution_trace_eq {language : CoreLanguage}
         ((bir.hostedResult state).map fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD [] :=
   Memory.execution_trace_eq bir.memoryView state
 
-
-/-- The final and legacy proof carriers admit the same initial state, steps, results and traces
-on the supported register fragment. This relates finite, infinite and stuck runs on the same states. -/
-theorem execution_matches_legacy {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} (wf : bir.WF (language := language))
-    (supported : firstUnsupported (language := language) bir = none) :
-    let final := BIR.Execution (language := language)
-    let legacy := LegacyBIR.Execution (language := language)
-    (∀ q : MemoryRegisters language profile, final.initial bir q ↔ legacy.initial bir.toLegacy q) ∧
-    (∀ q next : MemoryRegisters language profile, final.step bir q next ↔ legacy.step bir.toLegacy q next) ∧
-    (∀ (q : MemoryRegisters language profile) o, final.result bir q o ↔ legacy.result bir.toLegacy q o) ∧
-    (∀ q : MemoryRegisters language profile, final.trace bir q = legacy.trace bir.toLegacy q) := by
-  let m := Collapse.memory (bir.regView (language := language))
-  have memoryEq : Collapse.eraseDischarged m = bir.toLegacy.memoryView :=
-    Collapse.eraseDischarged_collapse_eq_legacy wf supported
-  have host (q : MemoryRegisters language profile) :
-      (bir.regView (language := language)).hostedResult q = bir.toLegacy.hostedResult q := by
-    change _ = Memory.hostedResult bir.toLegacy.memoryView q
-    rw [← memoryEq, Collapse.eraseDischarged_hostedResult, Collapse.hostedResult_eq wf supported]
-  have trace (q : MemoryRegisters language profile) :
-      (BIR.Execution (language := language)).trace bir q =
-        (LegacyBIR.Execution (language := language)).trace bir.toLegacy q := by
-    rw [BIR.execution_trace_eq, legacyExecution_trace_eq, host]
-  refine ⟨?_, ?_, ?_, trace⟩
-  · intro q
-    rw [execution_initial_iff_collapsed wf supported]
-    change q = m.entryState ↔ q = Memory.entryState bir.toLegacy.memoryView
-    rw [← memoryEq, Collapse.eraseDischarged_entryState]
-  · intro q next
-    have ticks : (bir.regView (language := language)).Step q next ↔ bir.toLegacy.step q next := by
-      rw [Collapse.step_iff wf supported]
-      change m.Step q next true ↔ Memory.Step bir.toLegacy.memoryView q next true
-      rw [← memoryEq, Collapse.eraseDischarged_step_iff]
-    change
-      ((bir.regView (language := language)).hostedResult q = none ∧ bir.regView.Step q next ∧
-        TracePrefix ((BIR.Execution (language := language)).trace bir q)
-          ((BIR.Execution (language := language)).trace bir next)) ↔
-      (bir.toLegacy.hostedResult q = none ∧ bir.toLegacy.step q next ∧
-        TracePrefix ((LegacyBIR.Execution (language := language)).trace bir.toLegacy q)
-          ((LegacyBIR.Execution (language := language)).trace bir.toLegacy next))
-    rw [host, ticks, trace, trace]
-  · intro q o
-    rw [BIR.execution_result_iff, host]
-    rfl
-
-
-/-- Transport a refinement along the same-state execution bridge. -/
-theorem refinement_of_legacy {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} (wf : bir.WF (language := language))
-    (supported : firstUnsupported (language := language) bir = none)
-    {A : Type} (target : Semantics A language.operands.Event)
-    (result : A → target.State → Concrete.Contracts.Observation → Prop)
-    (output : A)
-    (refines : BehaviorRefinement (LegacyBIR.Execution (language := language)) target
-      (LegacyBIR.Execution (language := language)).result result bir.toLegacy output) :
-    BehaviorRefinement (BIR.Execution (language := language)) target
-      (BIR.Execution (language := language)).result result bir output := by
-  obtain ⟨initial, step, observed, trace⟩ := execution_matches_legacy wf supported
-  let final := BIR.Execution (language := language) (lang := lang) (profile := profile)
-  let legacy := LegacyBIR.Execution (language := language) (lang := lang) (profile := profile)
-  have steps (q next : MemoryRegisters language profile) :
-      Steps (final.step bir) q next ↔ Steps (legacy.step bir.toLegacy) q next := by
-    constructor <;> intro path <;> induction path with
-    | nil => exact .nil _
-    | cons tick _ ih => first
-      | exact .cons ((step _ _).mp tick) ih
-      | exact .cons ((step _ _).mpr tick) ih
-  have finite (q : MemoryRegisters language profile) :
-      final.finite bir q ↔ legacy.finite bir.toLegacy q := by
-    constructor
-    · rintro ⟨start, ini, path⟩
-      exact ⟨start, (initial _).mp ini, (steps _ _).mp path⟩
-    · rintro ⟨start, ini, path⟩
-      exact ⟨start, (initial _).mpr ini, (steps _ _).mpr path⟩
-  intro safe
-  have legacySafe : ProgramSafe legacy bir.toLegacy := by
-    intro q stuck
-    exact safe q ⟨(finite _).mpr stuck.1, fun _ tick => stuck.2.1 _ ((step _ _).mp tick),
-      fun _ obs => stuck.2.2 _ ((observed _ _).mp obs)⟩
-  obtain ⟨term, div, targetSafe⟩ := refines legacySafe
-  refine ⟨?_, ?_, targetSafe⟩
-  · intro q obs reached result
-    obtain ⟨p, reached, result, events⟩ := term q obs reached result
-    exact ⟨p, (finite _).mpr reached, (observed _ _).mpr result, (trace _).trans events⟩
-  · intro run infinite
-    obtain ⟨matching, ⟨ini, ticks⟩, events⟩ := div run infinite
-    refine ⟨matching, ⟨(initial _).mpr ini, fun i => (step _ _).mpr (ticks i)⟩, ?_⟩
-    have traces : (fun i => final.trace bir (matching i)) = fun i => legacy.trace bir.toLegacy (matching i) :=
-      funext fun i => trace (matching i)
-    show SameInfiniteTrace (fun i => final.trace bir (matching i)) _
-    rw [traces]
-    exact events
 
 /-! ## 2. Value encoding, constructive range lemmas, and transparent semantic mirrors -/
 
@@ -777,7 +686,7 @@ private theorem birBase_gt_locals {Ty : Type} {lang : LoweringLanguage Ty}
   dsimp only
   have h1 : root.id + 1 ≤ List.foldl (fun limit (p : PlaceId × Ty) => max limit (p.1.id + 1)) 0 locals :=
     foldl_max_mem (fun p : PlaceId × Ty => p.1.id + 1) locals 0 hMem
-  have hMono : ∀ (blks : List (BIRBlock lang)) (acc : Nat),
+  have hMono : ∀ (blks : List (EmitLCB.Legacy.BIRBlock lang)) (acc : Nat),
       acc ≤ blks.foldl (fun limit block =>
         block.body.foldl (fun limit op =>
           match op.instruction with
@@ -1000,99 +909,6 @@ private theorem legacy_lcb_formation {language : CoreLanguage} {lang : LoweringL
     exact ((blocks _ normalized).2.2.2.2 _ atOp).1
 
 
-private def finalProofGraph {Ty : Type} {lang : LoweringLanguage Ty}
-    (siteCount : Nat) (graph : BIRGraph lang) : NormalizedCFG lang :=
-  ⟨graph.entry, graph.blocks.toList.map fun b =>
-    ⟨b.id, b.params, b.body, RegTerminator.ofBIR siteCount b.ending, b.boundaryOrigins⟩⟩
-
-private theorem legacy_body_defs {Ty : Type} {lang : LoweringLanguage Ty}
-    (b : BlockId) (ops : List (SSAOp lang))
-    (ready : ∀ op ∈ ops, op.collapseStorageForms = []) (start : Nat) :
-    ((ops.filterMap BIR.legacyOp).zipIdx start).flatMap (fun (op, idx) =>
-      op.instruction.defs.map fun (id, ty) => (id, (ty, DefSite.mk b (.inst idx)))) =
-    (ops.zipIdx start).flatMap (fun (op, idx) =>
-      op.defs.map fun (id, ty) => (id, (ty, DefSite.mk b (.inst idx)))) := by
-  induction ops generalizing start with
-  | nil => rfl
-  | cons op ops ih =>
-    have h := ready op List.mem_cons_self
-    obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms h
-    cases conv : BIR.legacyOp (.located origin inst) with
-    | none =>
-      have present := SSAOp.legacyOp_isSome_of_storageReady (.located origin inst) h
-      simp [conv] at present
-    | some old =>
-      have same := (SSAOp.legacyInstFacts h conv).1
-      simp only [List.filterMap_cons, conv, List.zipIdx_cons, List.flatMap_cons, same]
-      rw [ih (fun op ho => ready op (List.mem_cons_of_mem _ ho))]
-
-private theorem legacy_function_defs {Ty : Type} {lang : LoweringLanguage Ty}
-    (siteCount : Nat) (graph : BIRGraph lang)
-    (ready : ∀ blk ∈ graph.blocks.toList, ∀ op ∈ blk.body, op.collapseStorageForms = []) :
-    functionDefTable (legacyProofGraph siteCount (BIR.toLegacyGraph graph)) =
-      registerFunctionDefTable (finalProofGraph siteCount graph) := by
-  simp only [functionDefTable, registerFunctionDefTable, legacyProofGraph, finalProofGraph,
-    BIR.toLegacyGraph, Array.toList_map, List.map_map, List.flatMap_map]
-  apply congrArg List.flatten
-  apply List.map_congr_left
-  intro blk hb
-  simp only [Function.comp_def, BIR.toLegacyBlock, legacy_body_defs _ _ (ready _ hb)]
-  congr 1
-  have params : ∀ (ps : List (Sigma (SSAValue Ty))),
-      ((ps.map fun p => (⟨p.1, ⟨p.2.id⟩⟩ : Sigma (LegacySSAValue Ty))).map fun p =>
-        (p.2.id, (p.1, DefSite.mk blk.id .param))) =
-      ps.map fun p => (p.2.id, (p.1, DefSite.mk blk.id .param)) := by
-    intro ps
-    simp only [List.map_map]
-    rfl
-  exact params blk.params
-
-private theorem final_lcb_formation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {bir : BIR lang profile}
-    (wf : bir.WF (language := language)) (supported : firstUnsupported (language := language) bir = none) :
-    LCBProofFormation (language := language) bir.toLegacy := by
-  have ready := firstUnsupported_collapseStorageReady supported
-  have formed (fn locals graph) (mem : (fn, locals, graph) ∈ bir.functions) :=
-    wf.1.2.2.2.2.2.2.2.2.2.2 _ (show (fn, locals, finalProofGraph bir.sites.size graph) ∈
-      (RegisterIR.bir bir).normalize.functions from List.mem_map.mpr ⟨_, mem, rfl⟩)
-  refine ⟨?_, ?_, ?_⟩
-  · intro fn locals graph mem
-    obtain ⟨⟨f, ls, g⟩, hf, eq⟩ := List.mem_map.mp mem
-    change (f, ls, BIR.toLegacyGraph g) = (fn, locals, graph) at eq
-    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj eq
-    simpa only [BIR.toLegacyGraph, Array.toList_map, List.map_map, Function.comp_def,
-      BIR.toLegacyBlock, finalProofGraph] using (formed f locals g hf).2.2.1
-  · intro fn locals graph mem
-    obtain ⟨⟨f, ls, g⟩, hf, eq⟩ := List.mem_map.mp mem
-    change (f, ls, BIR.toLegacyGraph g) = (fn, locals, graph) at eq
-    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj eq
-    rw [show bir.toLegacy.sites = bir.sites from rfl, legacy_function_defs _ _ (ready _ hf)]
-    obtain ⟨_, _, _, defs, _, _⟩ := (formed f locals g hf).2.2.2
-    exact defs
-  · intro fn locals graph mem blk hb old ho
-    obtain ⟨⟨f, ls, g⟩, hf, eq⟩ := List.mem_map.mp mem
-    change (f, ls, BIR.toLegacyGraph g) = (fn, locals, graph) at eq
-    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj eq
-    simp only [BIR.toLegacyGraph, Array.toList_map] at hb
-    obtain ⟨block, source, rfl⟩ := List.mem_map.mp hb
-    have translated : old ∈ block.body.filterMap BIR.legacyOp := ho
-    obtain ⟨op, opMem, translated⟩ := List.mem_filterMap.mp translated
-    have storage := ready _ hf _ source _ opMem
-    obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms storage
-    have facts := (SSAOp.legacyInstFacts storage translated).2
-    obtain ⟨_, _, _, _, _, blocks⟩ := (formed f locals g hf).2.2.2
-    have normalized : (⟨block.id, block.params, block.body, RegTerminator.ofBIR bir.sites.size block.ending,
-        block.boundaryOrigins⟩ : Block _ _ (RegTerminator lang)) ∈
-          (finalProofGraph bir.sites.size g).blocks := List.mem_map.mpr ⟨_, source, rfl⟩
-    obtain ⟨_, atOp⟩ := mem_zipIdx_of_mem opMem
-    have check := ((blocks _ normalized).2.2.2.2 _ atOp).1
-    change ssaOpLocalOk language bir.declarations profile.memoryTarget bir.signatures locals (.located origin inst) = true at check
-    have accepts := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp check).1).2
-    change legacyInstLocalOk language bir.declarations profile.memoryTarget bir.signatures locals old.instruction = true
-    unfold legacyInstLocalOk
-    rw [facts]
-    exact accepts
-
 private theorem lcb_pair_distinct {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : LegacyBIR lang profile}
     (formation : LCBProofFormation (language := language) bir)
@@ -1128,7 +944,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
-    {blk : BIRBlock (sliceLoweringLanguage slice)}
+    {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
     (hBlk : blk ∈ graph.blocks.toList)
     (hReach : blk.id ∈ LegacyBIR.reachableBlocks graph)
     {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
@@ -1346,7 +1162,7 @@ theorem entry_no_reachable_calls {slice : Slice} {profile : Profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
-    {blk : BIRBlock (sliceLoweringLanguage slice)}
+    {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
     (hBlk : blk ∈ graph.blocks.toList)
     (hReach : blk.id ∈ LegacyBIR.reachableBlocks graph)
     {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
@@ -1358,7 +1174,7 @@ theorem entry_no_reachable_calls {slice : Slice} {profile : Profile}
     ⟨_, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, hEq⟩ <;>
     rw [hEq] <;> trivial
 
-/-! ## 4. Value numbering interval disjointness and `emitBlock` alignment -/
+/-! ## 4. Value numbering interval disjointness and `EmitLCB.Legacy.emitBlock` alignment -/
 
 private theorem mem_indexed_getElem? {α : Type} {l : List α} {k : Nat} {x : α}
     (h : (k, x) ∈ indexed l) : k < l.length ∧ l[k]? = some x := by
@@ -1419,77 +1235,77 @@ private theorem list_sum_take_le_all {α : Type} (f : α → Nat) (l : List α) 
   · rw [List.take_of_length_le hge]; exact Nat.le_refl _
 
 private theorem blockBase_add_size_le_next {Ty : Type} {lang : LoweringLanguage Ty}
-    (norm : NormGraph lang) {j₁ j₂ : Nat} {b₁ : NormBlock lang}
+    (norm : EmitLCB.Legacy.NormGraph lang) {j₁ j₂ : Nat} {b₁ : EmitLCB.Legacy.NormBlock lang}
     (h1 : norm.blocks[j₁]? = some b₁) (hLt : j₁ < j₂) :
-    blockBase norm j₁ + blockSize j₁ b₁ ≤ blockBase norm j₂ := by
-  unfold blockBase
+    EmitLCB.Legacy.blockBase norm j₁ + EmitLCB.Legacy.blockSize j₁ b₁ ≤ EmitLCB.Legacy.blockBase norm j₂ := by
+  unfold EmitLCB.Legacy.blockBase
   have hIdx1 : (indexed norm.blocks)[j₁]? = some (j₁, b₁) := by
     rw [Backend.Runtime.getElem?_indexed, h1]; rfl
-  have hStep := list_sum_take_add (fun (idx, blk) => blockSize idx blk) hIdx1
-  have hMono := list_sum_take_mono (fun (idx, blk) => blockSize idx blk)
+  have hStep := list_sum_take_add (fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk) hIdx1
+  have hMono := list_sum_take_mono (fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk)
     (indexed norm.blocks) (show j₁ + 1 ≤ j₂ by omega)
-  have hSum : (((indexed norm.blocks).take j₁).map fun (idx, blk) => blockSize idx blk).sum + blockSize j₁ b₁ ≤
-      (((indexed norm.blocks).take j₂).map fun (idx, blk) => blockSize idx blk).sum := by
+  have hSum : (((indexed norm.blocks).take j₁).map fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk).sum + EmitLCB.Legacy.blockSize j₁ b₁ ≤
+      (((indexed norm.blocks).take j₂).map fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk).sum := by
     rw [← hStep]; exact hMono
   exact Nat.add_assoc norm.paramCount _ _ ▸ Nat.add_le_add_left hSum norm.paramCount
 
 private theorem blockBase_add_size_le_valueCount {Ty : Type} {lang : LoweringLanguage Ty}
-    (norm : NormGraph lang) {j : Nat} {b : NormBlock lang}
+    (norm : EmitLCB.Legacy.NormGraph lang) {j : Nat} {b : EmitLCB.Legacy.NormBlock lang}
     (hj : norm.blocks[j]? = some b) :
-    blockBase norm j + blockSize j b ≤ valueCount norm := by
-  unfold blockBase valueCount
+    EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.blockSize j b ≤ EmitLCB.Legacy.valueCount norm := by
+  unfold EmitLCB.Legacy.blockBase EmitLCB.Legacy.valueCount
   have hIdx : (indexed norm.blocks)[j]? = some (j, b) := by
     rw [Backend.Runtime.getElem?_indexed, hj]; rfl
-  have hStep := list_sum_take_add (fun (idx, blk) => blockSize idx blk) hIdx
-  have hAll := list_sum_take_le_all (fun (idx, blk) => blockSize idx blk)
+  have hStep := list_sum_take_add (fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk) hIdx
+  have hAll := list_sum_take_le_all (fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk)
     (indexed norm.blocks) (j + 1)
-  have hSum : (((indexed norm.blocks).take j).map fun (idx, blk) => blockSize idx blk).sum + blockSize j b ≤
-      ((indexed norm.blocks).map fun (idx, blk) => blockSize idx blk).sum := by
+  have hSum : (((indexed norm.blocks).take j).map fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk).sum + EmitLCB.Legacy.blockSize j b ≤
+      ((indexed norm.blocks).map fun (idx, blk) => EmitLCB.Legacy.blockSize idx blk).sum := by
     rw [← hStep]; exact hAll
   exact Nat.add_assoc norm.paramCount _ _ ▸ Nat.add_le_add_left hSum norm.paramCount
 
 private theorem instBase_add_width_le_next {Ty : Type} {lang : LoweringLanguage Ty}
-    (j : Nat) (blk : NormBlock lang) {i₁ i₂ : Nat} {op₁ : LocatedOp (LegacySSAInst lang)}
+    (j : Nat) (blk : EmitLCB.Legacy.NormBlock lang) {i₁ i₂ : Nat} {op₁ : LocatedOp (LegacySSAInst lang)}
     (h1 : blk.body[i₁]? = some op₁) (hLt : i₁ < i₂) :
-    instBase j blk i₁ + instWidth op₁.instruction ≤ instBase j blk i₂ := by
-  unfold instBase
-  have hStep := list_sum_take_add (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction) h1
-  have hMono := list_sum_take_mono (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction)
+    EmitLCB.Legacy.instBase j blk i₁ + EmitLCB.Legacy.instWidth op₁.instruction ≤ EmitLCB.Legacy.instBase j blk i₂ := by
+  unfold EmitLCB.Legacy.instBase
+  have hStep := list_sum_take_add (fun op : LocatedOp (LegacySSAInst lang) => EmitLCB.Legacy.instWidth op.instruction) h1
+  have hMono := list_sum_take_mono (fun op : LocatedOp (LegacySSAInst lang) => EmitLCB.Legacy.instWidth op.instruction)
     blk.body (show i₁ + 1 ≤ i₂ by omega)
   omega
 
 private theorem instBase_add_width_le_blockSize {Ty : Type} {lang : LoweringLanguage Ty}
-    (j : Nat) (blk : NormBlock lang) {i : Nat} {op : LocatedOp (LegacySSAInst lang)}
+    (j : Nat) (blk : EmitLCB.Legacy.NormBlock lang) {i : Nat} {op : LocatedOp (LegacySSAInst lang)}
     (hi : blk.body[i]? = some op) :
-    instBase j blk i + instWidth op.instruction ≤ blockSize j blk := by
-  unfold instBase blockSize
-  have hStep := list_sum_take_add (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction) hi
-  have hAll := list_sum_take_le_all (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction)
+    EmitLCB.Legacy.instBase j blk i + EmitLCB.Legacy.instWidth op.instruction ≤ EmitLCB.Legacy.blockSize j blk := by
+  unfold EmitLCB.Legacy.instBase EmitLCB.Legacy.blockSize
+  have hStep := list_sum_take_add (fun op : LocatedOp (LegacySSAInst lang) => EmitLCB.Legacy.instWidth op.instruction) hi
+  have hAll := list_sum_take_le_all (fun op : LocatedOp (LegacySSAInst lang) => EmitLCB.Legacy.instWidth op.instruction)
     blk.body (i + 1)
   omega
 
 private theorem instDefs_off_lt_width {Ty : Type} {lang : LoweringLanguage Ty}
-    {inst : LegacySSAInst lang} {r off : Nat} (h : (r, off) ∈ instDefs inst) :
-    off < instWidth inst := by
+    {inst : LegacySSAInst lang} {r off : Nat} (h : (r, off) ∈ EmitLCB.Legacy.instDefs inst) :
+    off < EmitLCB.Legacy.instWidth inst := by
   cases inst with
   | @op opcode _ _ _ _ _ _ =>
     cases opcode with
     | read =>
       cases List.mem_singleton.mp h
-      simp [instWidth]
+      simp [EmitLCB.Legacy.instWidth]
     | arithmetic _ =>
       cases List.mem_singleton.mp h
-      simp [instWidth]
+      simp [EmitLCB.Legacy.instWidth]
     | named _ => cases h
   | addWithOverflow _ _ _ _ _ =>
-    simp only [instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
-    rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [instWidth]
+    simp only [EmitLCB.Legacy.instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
+    rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [EmitLCB.Legacy.instWidth]
   | load _ _ | store _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ =>
     cases h
 
 private theorem instDefs_unique_at_off {Ty : Type} {lang : LoweringLanguage Ty}
     {inst : LegacySSAInst lang} {r₁ r₂ off : Nat}
-    (h₁ : (r₁, off) ∈ instDefs inst) (h₂ : (r₂, off) ∈ instDefs inst) :
+    (h₁ : (r₁, off) ∈ EmitLCB.Legacy.instDefs inst) (h₂ : (r₂, off) ∈ EmitLCB.Legacy.instDefs inst) :
     r₁ = r₂ := by
   cases inst with
   | @op opcode _ _ _ _ _ _ =>
@@ -1504,34 +1320,34 @@ private theorem instDefs_unique_at_off {Ty : Type} {lang : LoweringLanguage Ty}
       exact e1.1.trans e2.1.symm
     | named _ => cases h₁
   | addWithOverflow _ _ _ _ _ =>
-    simp only [instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h₁ h₂
+    simp only [EmitLCB.Legacy.instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h₁ h₂
     rcases h₁ with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases h₂ with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;>
       first | rfl | cases h
   | load _ _ | store _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ =>
     cases h₁
 
-/-- Canonical ownership of every LCB `Source.ValueId` slot in a 0-parameter `NormGraph`:
-every `(r, slot) ∈ regIds norm` lies strictly inside the half-open interval of either a block
+/-- Canonical ownership of every LCB `Source.ValueId` slot in a 0-parameter `EmitLCB.Legacy.NormGraph`:
+every `(r, slot) ∈ EmitLCB.Legacy.regIds norm` lies strictly inside the half-open interval of either a block
 parameter (`j > 0`, `k < blk.params.length`) or an instruction (`i < blk.body.length`,
-`off < instWidth op`). Disjointness of intervals makes slot ownership unique without quadratic
+`off < EmitLCB.Legacy.instWidth op`). Disjointness of intervals makes slot ownership unique without quadratic
 `Nodup` proofs. -/
 private theorem regIds_slot_decompose {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : NormGraph lang}
+    {norm : EmitLCB.Legacy.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {r slot : Nat} (hMem : (r, slot) ∈ regIds norm) :
+    {r slot : Nat} (hMem : (r, slot) ∈ EmitLCB.Legacy.regIds norm) :
     (∃ j nb k p, norm.blocks[j]? = some nb ∧ j ≠ 0 ∧ nb.params[k]? = some p ∧
-      p.2.id = r ∧ slot = blockBase norm j + k ∧ k < blockPhiCount j nb) ∨
+      p.2.id = r ∧ slot = EmitLCB.Legacy.blockBase norm j + k ∧ k < EmitLCB.Legacy.blockPhiCount j nb) ∨
     (∃ j nb i op off, norm.blocks[j]? = some nb ∧ nb.body[i]? = some op ∧
-      (r, off) ∈ instDefs op.instruction ∧ off < instWidth op.instruction ∧
-      slot = blockBase norm j + instBase j nb i + off) := by
-  unfold regIds at hMem
+      (r, off) ∈ EmitLCB.Legacy.instDefs op.instruction ∧ off < EmitLCB.Legacy.instWidth op.instruction ∧
+      slot = EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i + off) := by
+  unfold EmitLCB.Legacy.regIds at hMem
   obtain ⟨⟨j, nb⟩, hNbIdx, hInBlk⟩ := List.mem_flatMap.mp hMem
   obtain ⟨_, hNbGet⟩ := mem_indexed_getElem? hNbIdx
   rcases List.mem_append.mp hInBlk with hParam | hBody
   · obtain ⟨⟨k, p⟩, hpIdx, hpEq⟩ := List.mem_map.mp hParam
     obtain ⟨hkLt, hpGet⟩ := mem_indexed_getElem? hpIdx
     have hIdEq : p.2.id = r := (Prod.mk.inj hpEq).1
-    have hSlotEq : (if j == 0 then k else blockBase norm j + k) = slot := (Prod.mk.inj hpEq).2
+    have hSlotEq : (if j == 0 then k else EmitLCB.Legacy.blockBase norm j + k) = slot := (Prod.mk.inj hpEq).2
     have hjNe : j ≠ 0 := by
       intro hj0
       subst hj0
@@ -1539,47 +1355,47 @@ private theorem regIds_slot_decompose {Ty : Type} {lang : LoweringLanguage Ty}
       cases hkLt
     have hjBeq : (j == 0) = false := beq_false_of_ne hjNe
     simp only [hjBeq, Bool.false_eq_true, ↓reduceIte] at hSlotEq
-    have hPhiCnt : k < blockPhiCount j nb := by
-      unfold blockPhiCount; simp [hjBeq, hkLt]
+    have hPhiCnt : k < EmitLCB.Legacy.blockPhiCount j nb := by
+      unfold EmitLCB.Legacy.blockPhiCount; simp [hjBeq, hkLt]
     exact Or.inl ⟨j, nb, k, p, hNbGet, hjNe, hpGet, hIdEq, hSlotEq.symm, hPhiCnt⟩
   · obtain ⟨⟨i, op⟩, hiIdx, hInInst⟩ := List.mem_flatMap.mp hBody
     obtain ⟨_, hiGet⟩ := mem_indexed_getElem? hiIdx
     obtain ⟨⟨r', off⟩, hDef, hEq⟩ := List.mem_map.mp hInInst
     have hrEq : r' = r := (Prod.mk.inj hEq).1
-    have hSlotEq : blockBase norm j + instBase j nb i + off = slot := (Prod.mk.inj hEq).2
+    have hSlotEq : EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i + off = slot := (Prod.mk.inj hEq).2
     subst hrEq
     exact Or.inr ⟨j, nb, i, op, off, hNbGet, hiGet, hDef, instDefs_off_lt_width hDef, hSlotEq.symm⟩
 
-/-- Every slot in `regIds norm` is strictly less than `valueCount norm`. -/
+/-- Every slot in `EmitLCB.Legacy.regIds norm` is strictly less than `EmitLCB.Legacy.valueCount norm`. -/
 private theorem regIds_slot_lt {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : NormGraph lang}
+    {norm : EmitLCB.Legacy.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {r slot : Nat} (hMem : (r, slot) ∈ regIds norm) :
-    slot < valueCount norm := by
+    {r slot : Nat} (hMem : (r, slot) ∈ EmitLCB.Legacy.regIds norm) :
+    slot < EmitLCB.Legacy.valueCount norm := by
   rcases regIds_slot_decompose hZeroParams hMem with
     ⟨j, nb, k, _, hNb, _, _, _, rfl, hk⟩ | ⟨j, nb, i, op, off, hNb, hi, _, hoff, rfl⟩
   · have h1 := blockBase_add_size_le_valueCount norm hNb
-    unfold blockSize at h1
+    unfold EmitLCB.Legacy.blockSize at h1
     omega
   · have h1 := instBase_add_width_le_blockSize j nb hi
     have h2 := blockBase_add_size_le_valueCount norm hNb
     omega
 
-/-- Any `(r, slot) ∈ regIds norm` landing inside instruction `(j, i)`'s interval
-`[blockBase norm j + instBase j nb i, blockBase norm j + instBase j nb i + instWidth op)`
+/-- Any `(r, slot) ∈ EmitLCB.Legacy.regIds norm` landing inside instruction `(j, i)`'s interval
+`[EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i, EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i + EmitLCB.Legacy.instWidth op)`
 must be defined by `op` at that exact offset! -/
 private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : NormGraph lang}
+    {norm : EmitLCB.Legacy.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {j i off r : Nat} {nb : NormBlock lang} {op : LocatedOp (LegacySSAInst lang)}
+    {j i off r : Nat} {nb : EmitLCB.Legacy.NormBlock lang} {op : LocatedOp (LegacySSAInst lang)}
     (hNb : norm.blocks[j]? = some nb) (hi : nb.body[i]? = some op)
-    (hoff : off < instWidth op.instruction)
-    (hMem : (r, blockBase norm j + instBase j nb i + off) ∈ regIds norm) :
-    (r, off) ∈ instDefs op.instruction := by
-  have hInBlock : blockBase norm j + instBase j nb i + off < blockBase norm j + blockSize j nb := by
+    (hoff : off < EmitLCB.Legacy.instWidth op.instruction)
+    (hMem : (r, EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i + off) ∈ EmitLCB.Legacy.regIds norm) :
+    (r, off) ∈ EmitLCB.Legacy.instDefs op.instruction := by
+  have hInBlock : EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i + off < EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.blockSize j nb := by
     have := instBase_add_width_le_blockSize j nb hi; omega
-  have hGePhi : blockBase norm j + blockPhiCount j nb ≤ blockBase norm j + instBase j nb i + off := by
-    unfold instBase; omega
+  have hGePhi : EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.blockPhiCount j nb ≤ EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i + off := by
+    unfold EmitLCB.Legacy.instBase; omega
   rcases regIds_slot_decompose hZeroParams hMem with
     ⟨j', nb', k', _, hNb', _, _, _, hEq, hk'⟩ | ⟨j', nb', i', op', off', hNb', hi', hDef', hoff', hEq⟩
   · exfalso
@@ -1587,7 +1403,7 @@ private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
     · have := blockBase_add_size_le_next norm hNb hlt; omega
     · rw [hNb] at hNb'; cases Option.some.inj hNb'; omega
     · have h1 := blockBase_add_size_le_next norm hNb' hgt
-      unfold blockSize at h1; omega
+      unfold EmitLCB.Legacy.blockSize at h1; omega
   · have hjEq : j = j' := by
       rcases Nat.lt_trichotomy j j' with hlt | heq | hgt
       · have := blockBase_add_size_le_next norm hNb hlt; omega
@@ -1608,24 +1424,24 @@ private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
     subst hoffEq
     exact hDef'
 
-/-- Any `(r, slot) ∈ regIds norm` landing inside block `j`'s parameter interval
-`[blockBase norm j, blockBase norm j + blockPhiCount j nb)` must be the exact `k`-th parameter
+/-- Any `(r, slot) ∈ EmitLCB.Legacy.regIds norm` landing inside block `j`'s parameter interval
+`[EmitLCB.Legacy.blockBase norm j, EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.blockPhiCount j nb)` must be the exact `k`-th parameter
 of block `j`! -/
 private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : NormGraph lang}
+    {norm : EmitLCB.Legacy.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {j k r : Nat} {nb : NormBlock lang} {p : Sigma (LegacySSAValue Ty)}
+    {j k r : Nat} {nb : EmitLCB.Legacy.NormBlock lang} {p : Sigma (LegacySSAValue Ty)}
     (hNb : norm.blocks[j]? = some nb) (hjNe : j ≠ 0) (hp : nb.params[k]? = some p)
-    (hMem : (r, blockBase norm j + k) ∈ regIds norm) :
+    (hMem : (r, EmitLCB.Legacy.blockBase norm j + k) ∈ EmitLCB.Legacy.regIds norm) :
     r = p.2.id := by
-  have hkLt : k < blockPhiCount j nb := by
+  have hkLt : k < EmitLCB.Legacy.blockPhiCount j nb := by
     have hlt : k < nb.params.length := by
       rcases Nat.lt_or_ge k nb.params.length with h | h
       · exact h
       · rw [List.getElem?_eq_none h] at hp; cases hp
-    unfold blockPhiCount; simp [beq_false_of_ne hjNe, hlt]
-  have hInBlock : blockBase norm j + k < blockBase norm j + blockSize j nb := by
-    unfold blockSize; omega
+    unfold EmitLCB.Legacy.blockPhiCount; simp [beq_false_of_ne hjNe, hlt]
+  have hInBlock : EmitLCB.Legacy.blockBase norm j + k < EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.blockSize j nb := by
+    unfold EmitLCB.Legacy.blockSize; omega
   rcases regIds_slot_decompose hZeroParams hMem with
     ⟨j', nb', k', p', hNb', _, hp', hId', hEq, hk'⟩ | ⟨j', nb', i', op', off', hNb', hi', _, hoff', hEq⟩
   · have hjEq : j = j' := by
@@ -1633,7 +1449,7 @@ private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty
       · have := blockBase_add_size_le_next norm hNb hlt; omega
       · exact heq
       · have h1 := blockBase_add_size_le_next norm hNb' hgt
-        unfold blockSize at h1; omega
+        unfold EmitLCB.Legacy.blockSize at h1; omega
     subst hjEq
     rw [hNb] at hNb'; cases Option.some.inj hNb'
     have hkEq : k = k' := by omega
@@ -1650,10 +1466,10 @@ private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty
         omega
     subst hjEq
     rw [hNb] at hNb'; cases Option.some.inj hNb'
-    unfold instBase at hEq
+    unfold EmitLCB.Legacy.instBase at hEq
     omega
 
-/-! ### `emitInst`, `emitBlock`, `adaptGraph`, and `Source.transfer` alignment -/
+/-! ### `EmitLCB.Legacy.emitInst`, `EmitLCB.Legacy.emitBlock`, `EmitLCB.Legacy.adaptGraph`, and `Source.transfer` alignment -/
 
 private theorem mapM_except_getElem? {α β ε : Type} {f : α → Except ε β}
     {xs : List α} {ys : List β} (h : xs.mapM f = .ok ys) :
@@ -1686,10 +1502,10 @@ private theorem mapM_except_getElem? {α β ε : Type} {f : α → Except ε β}
 
 private theorem emitInst_length {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : NormGraph lang} {base : Nat} {inst : LegacySSAInst lang} {xs : List Source.Instruction}
-    (h : emitInst language norm base inst = .ok xs) :
-    xs.length = instWidth inst := by
-  unfold emitInst at h
+    {norm : EmitLCB.Legacy.NormGraph lang} {base : Nat} {inst : LegacySSAInst lang} {xs : List Source.Instruction}
+    (h : EmitLCB.Legacy.emitInst language norm base inst = .ok xs) :
+    xs.length = EmitLCB.Legacy.instWidth inst := by
+  unfold EmitLCB.Legacy.emitInst at h
   cases inst with
   | op dst fop args addresses =>
     rename_i opcode types ty
@@ -1705,7 +1521,7 @@ private theorem emitInst_length {language : CoreLanguage}
           | cons _ _ => cases h
           | nil =>
             dsimp only at h
-            cases hr : emitRead language norm arg with
+            cases hr : EmitLCB.Legacy.emitRead language norm arg with
             | error _ => simp [hr, bind, Except.bind] at h
             | ok _ =>
               simp only [hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
@@ -1735,11 +1551,11 @@ private theorem emitInst_length {language : CoreLanguage}
                     | cons _ _ => cases h
                     | nil =>
                       dsimp only at h
-                      cases hl : emitRead language norm lhs with
+                      cases hl : EmitLCB.Legacy.emitRead language norm lhs with
                       | error _ => simp [hl, bind, Except.bind] at h
                       | ok _ =>
                         simp only [hl, bind, Except.bind] at h
-                        cases hr : emitRead language norm rhs with
+                        cases hr : EmitLCB.Legacy.emitRead language norm rhs with
                         | error _ => simp [hr] at h
                         | ok _ =>
                           simp only [hr, pure, Except.pure, Except.ok.injEq] at h
@@ -1749,11 +1565,11 @@ private theorem emitInst_length {language : CoreLanguage}
     dsimp only at h
     split at h
     · cases h
-    · cases hl : emitRead language norm lhs with
+    · cases hl : EmitLCB.Legacy.emitRead language norm lhs with
       | error _ => simp [hl, bind, Except.bind] at h
       | ok _ =>
         simp only [hl, bind, Except.bind] at h
-        cases hr : emitRead language norm rhs with
+        cases hr : EmitLCB.Legacy.emitRead language norm rhs with
         | error _ => simp [hr] at h
         | ok _ =>
           simp only [hr, pure, Except.pure, Except.ok.injEq] at h
@@ -1782,10 +1598,10 @@ private theorem length_flatten_eq {α : Type} :
 
 private theorem map_length_of_emitInsts {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : NormGraph lang} {j : Nat} {nb : NormBlock lang} {xss : List (List Source.Instruction)}
+    {norm : EmitLCB.Legacy.NormGraph lang} {j : Nat} {nb : EmitLCB.Legacy.NormBlock lang} {xss : List (List Source.Instruction)}
     (h : (indexed nb.body).mapM (fun p =>
-      emitInst language norm (blockBase norm j + instBase j nb p.1) p.2.instruction) = .ok xss) :
-    xss.map List.length = nb.body.map (fun op => instWidth op.instruction) := by
+      EmitLCB.Legacy.emitInst language norm (EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb p.1) p.2.instruction) = .ok xss) :
+    xss.map List.length = nb.body.map (fun op => EmitLCB.Legacy.instWidth op.instruction) := by
   obtain ⟨hLen, hEl⟩ := mapM_except_getElem? h
   have hLen' : xss.length = nb.body.length := hLen.trans (indexed_length nb.body)
   apply List.ext_getElem?
@@ -1808,25 +1624,25 @@ private theorem map_length_of_emitInsts {language : CoreLanguage}
 
 private theorem emitBlock_ok_inv {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : NormGraph lang} {j : Nat} {nb : NormBlock lang} {lb : Source.Block}
-    (h : emitBlock language norm (j, nb) = .ok lb) :
+    {norm : EmitLCB.Legacy.NormGraph lang} {j : Nat} {nb : EmitLCB.Legacy.NormBlock lang} {lb : Source.Block}
+    (h : EmitLCB.Legacy.emitBlock language norm (j, nb) = .ok lb) :
     ∃ phis xss term,
-      (if j == 0 then Except.ok [] else (indexed nb.params).mapM fun p => emitPhi language norm j p.1) = .ok phis ∧
+      (if j == 0 then Except.ok [] else (indexed nb.params).mapM fun p => EmitLCB.Legacy.emitPhi language norm j p.1) = .ok phis ∧
       (indexed nb.body).mapM (fun p =>
-        emitInst language norm (blockBase norm j + instBase j nb p.1) p.2.instruction) = .ok xss ∧
-      emitTerm language norm nb.term = .ok term ∧
+        EmitLCB.Legacy.emitInst language norm (EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb p.1) p.2.instruction) = .ok xss ∧
+      EmitLCB.Legacy.emitTerm language norm nb.term = .ok term ∧
       lb = { phis := phis.toArray, instructions := xss.flatten.toArray, terminator := term } := by
-  unfold emitBlock at h
+  unfold EmitLCB.Legacy.emitBlock at h
   dsimp only at h
   cases j with
   | zero =>
     simp only [show ((0 : Nat) == 0) = true from rfl, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h ⊢
     cases hI : (indexed nb.body).mapM (fun p =>
-        emitInst language norm (blockBase norm 0 + instBase 0 nb p.1) p.2.instruction) with
+        EmitLCB.Legacy.emitInst language norm (EmitLCB.Legacy.blockBase norm 0 + EmitLCB.Legacy.instBase 0 nb p.1) p.2.instruction) with
     | error e => simp [hI] at h
     | ok xss =>
       rw [hI] at h
-      cases hT : emitTerm language norm nb.term with
+      cases hT : EmitLCB.Legacy.emitTerm language norm nb.term with
       | error e => simp [hT] at h
       | ok term =>
         rw [hT] at h
@@ -1835,16 +1651,16 @@ private theorem emitBlock_ok_inv {language : CoreLanguage}
   | succ j' =>
     have hBne : ((j' + 1 : Nat) == 0) = false := rfl
     simp only [hBne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h ⊢
-    cases hP : (indexed nb.params).mapM (fun p => emitPhi language norm (j' + 1) p.1) with
+    cases hP : (indexed nb.params).mapM (fun p => EmitLCB.Legacy.emitPhi language norm (j' + 1) p.1) with
     | error e => simp [hP] at h
     | ok phis =>
       rw [hP] at h
       cases hI : (indexed nb.body).mapM (fun p =>
-          emitInst language norm (blockBase norm (j' + 1) + instBase (j' + 1) nb p.1) p.2.instruction) with
+          EmitLCB.Legacy.emitInst language norm (EmitLCB.Legacy.blockBase norm (j' + 1) + EmitLCB.Legacy.instBase (j' + 1) nb p.1) p.2.instruction) with
       | error e => simp [hI] at h
       | ok xss =>
         rw [hI] at h
-        cases hT : emitTerm language norm nb.term with
+        cases hT : EmitLCB.Legacy.emitTerm language norm nb.term with
         | error e => simp [hT] at h
         | ok term =>
           rw [hT] at h
@@ -1853,20 +1669,20 @@ private theorem emitBlock_ok_inv {language : CoreLanguage}
 
 private theorem emitBlock_insts_size {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : NormGraph lang} {j : Nat} {nb : NormBlock lang} {lb : Source.Block}
-    (h : emitBlock language norm (j, nb) = .ok lb) :
-    lb.instructions.size = (nb.body.map fun op => instWidth op.instruction).sum := by
+    {norm : EmitLCB.Legacy.NormGraph lang} {j : Nat} {nb : EmitLCB.Legacy.NormBlock lang} {lb : Source.Block}
+    (h : EmitLCB.Legacy.emitBlock language norm (j, nb) = .ok lb) :
+    lb.instructions.size = (nb.body.map fun op => EmitLCB.Legacy.instWidth op.instruction).sum := by
   obtain ⟨_, xss, _, _, hI, _, rfl⟩ := emitBlock_ok_inv h
   simp only [List.size_toArray, length_flatten_eq, map_length_of_emitInsts hI]
 
 private theorem emitBlock_inst_slice {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : NormGraph lang} {j : Nat} {nb : NormBlock lang} {lb : Source.Block}
-    (h : emitBlock language norm (j, nb) = .ok lb)
+    {norm : EmitLCB.Legacy.NormGraph lang} {j : Nat} {nb : EmitLCB.Legacy.NormBlock lang} {lb : Source.Block}
+    (h : EmitLCB.Legacy.emitBlock language norm (j, nb) = .ok lb)
     {i : Nat} {op : LocatedOp (LegacySSAInst lang)} (hi : nb.body[i]? = some op) :
-    ∃ xs, emitInst language norm (blockBase norm j + instBase j nb i) op.instruction = .ok xs ∧
-      ∀ k, k < instWidth op.instruction →
-        lb.instructions[((nb.body.take i).map fun o => instWidth o.instruction).sum + k]? = xs[k]? := by
+    ∃ xs, EmitLCB.Legacy.emitInst language norm (EmitLCB.Legacy.blockBase norm j + EmitLCB.Legacy.instBase j nb i) op.instruction = .ok xs ∧
+      ∀ k, k < EmitLCB.Legacy.instWidth op.instruction →
+        lb.instructions[((nb.body.take i).map fun o => EmitLCB.Legacy.instWidth o.instruction).sum + k]? = xs[k]? := by
   obtain ⟨_, xss, _, _, hI, _, rfl⟩ := emitBlock_ok_inv h
   obtain ⟨_, hEl⟩ := mapM_except_getElem? hI
   have hIdx : (indexed nb.body)[i]? = some (i, op) := by
@@ -1874,7 +1690,7 @@ private theorem emitBlock_inst_slice {language : CoreLanguage}
   obtain ⟨xs, hXsGet, hXsEq⟩ := hEl hIdx
   refine ⟨xs, hXsEq, fun k hk => ?_⟩
   have hMap := map_length_of_emitInsts hI
-  have hPos : ((nb.body.take i).map fun o => instWidth o.instruction).sum =
+  have hPos : ((nb.body.take i).map fun o => EmitLCB.Legacy.instWidth o.instruction).sum =
       ((xss.take i).map List.length).sum := by
     rw [List.map_take, ← hMap, ← List.map_take]
   rw [hPos]
@@ -1974,9 +1790,9 @@ private theorem transfer_ok {f : Source.Function} {pred target : Nat} {env : Sou
       Except.pure]
 
 private theorem edgesTo_fst {Ty : Type} {lang : LoweringLanguage Ty} {t p : Nat}
-    {term : NormTerm lang} : ∀ x ∈ edgesTo t p term, x.1 = p := by
+    {term : EmitLCB.Legacy.NormTerm lang} : ∀ x ∈ EmitLCB.Legacy.edgesTo t p term, x.1 = p := by
   intro x hx
-  cases term <;> simp only [edgesTo] at hx <;> (try split at hx) <;> (try split at hx) <;>
+  cases term <;> simp only [EmitLCB.Legacy.edgesTo] at hx <;> (try split at hx) <;> (try split at hx) <;>
     simp at hx <;> (try rcases hx with rfl | rfl) <;> (try subst hx) <;> rfl
 
 private theorem flatMap_indexedFrom_pick {α β : Type} (F : Nat → α → List β) (j : Nat) :
@@ -2001,21 +1817,21 @@ private theorem flatMap_indexedFrom_pick {α β : Type} (F : Nat → α → List
       simp only [h1, h2, h3, ↓reduceIte, List.nil_append]
 
 private theorem incomingEdges_filter {Ty : Type} {lang : LoweringLanguage Ty}
-    (norm : NormGraph lang) (target pred : Nat) {pb : NormBlock lang}
+    (norm : EmitLCB.Legacy.NormGraph lang) (target pred : Nat) {pb : EmitLCB.Legacy.NormBlock lang}
     (hpb : norm.blocks[pred]? = some pb) :
-    (incomingEdges norm target).filter (·.1 == pred) = edgesTo target pred pb.term := by
-  unfold incomingEdges
+    (EmitLCB.Legacy.incomingEdges norm target).filter (·.1 == pred) = EmitLCB.Legacy.edgesTo target pred pb.term := by
+  unfold EmitLCB.Legacy.incomingEdges
   rw [List.filter_flatMap]
-  have hItem : ∀ p : Nat × NormBlock lang,
-      (edgesTo target p.1 p.2.term).filter (·.1 == pred) =
-        if p.1 = pred then edgesTo target p.1 p.2.term else [] := by
+  have hItem : ∀ p : Nat × EmitLCB.Legacy.NormBlock lang,
+      (EmitLCB.Legacy.edgesTo target p.1 p.2.term).filter (·.1 == pred) =
+        if p.1 = pred then EmitLCB.Legacy.edgesTo target p.1 p.2.term else [] := by
     intro ⟨k, b⟩
     by_cases h : k = pred
     · subst h
       simp only [↓reduceIte]
       exact List.filter_eq_self.mpr fun x hx => beq_iff_eq.mpr (edgesTo_fst x hx)
     · simp only [h, ↓reduceIte]
-      have hFiltNil : ∀ (xs : List (Nat × PhiEdgeArg lang)),
+      have hFiltNil : ∀ (xs : List (Nat × EmitLCB.Legacy.PhiEdgeArg lang)),
           (∀ x ∈ xs, (x.1 == pred) = false) → xs.filter (·.1 == pred) = [] := by
         intro xs
         induction xs with
@@ -2029,11 +1845,11 @@ private theorem incomingEdges_filter {Ty : Type} {lang : LoweringLanguage Ty}
       cases hB : (k == pred) with
       | false => rfl
       | true => exact absurd (eq_of_beq hB) h
-  have hCon : (indexed norm.blocks).flatMap (fun p => (edgesTo target p.1 p.2.term).filter (·.1 == pred)) =
-      (indexed norm.blocks).flatMap (fun p => if p.1 = pred then edgesTo target p.1 p.2.term else []) := by
+  have hCon : (indexed norm.blocks).flatMap (fun p => (EmitLCB.Legacy.edgesTo target p.1 p.2.term).filter (·.1 == pred)) =
+      (indexed norm.blocks).flatMap (fun p => if p.1 = pred then EmitLCB.Legacy.edgesTo target p.1 p.2.term else []) := by
     congr 1; funext p; exact hItem p
   rw [hCon]
-  have hPick := flatMap_indexedFrom_pick (fun k (b : NormBlock lang) => edgesTo target k b.term)
+  have hPick := flatMap_indexedFrom_pick (fun k (b : EmitLCB.Legacy.NormBlock lang) => EmitLCB.Legacy.edgesTo target k b.term)
     pred 0 norm.blocks
   simpa [indexed, hpb] using hPick
 
@@ -3604,7 +3420,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
       | none =>
         rw [hBodyAt] at hOutcome
         have hCtrl := hOutcome.2
-        have hTrNotExh : ∀ (edge : BIREdge sLow),
+        have hTrNotExh : ∀ (edge : EmitLCB.Legacy.BIREdge sLow),
             ¬ (birMemoryView bir).Transfer ⟨edge.target, edge.arguments.map (birOpnd (birBase locals graph))⟩
                 p partialState true := by
           intro edge hTr
@@ -3767,7 +3583,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
   | none =>
     rw [hBodyAt] at hOutcome
     have hCtrl := hOutcome.2
-    have hTrStep : ∀ (edge : BIREdge sLow) (st : MemoryRegisters sLang profile),
+    have hTrStep : ∀ (edge : EmitLCB.Legacy.BIREdge sLow) (st : MemoryRegisters sLang profile),
         edge ∈ blk.ending.successors → FramePure bir st →
         (birMemoryView bir).Transfer ⟨edge.target, edge.arguments.map (birOpnd (birBase locals graph))⟩
           st p' false →
@@ -3884,8 +3700,8 @@ theorem bir_reachable_stays_in_entry {slice : Slice} {profile : Profile}
 /-! ## 7. Main LCB Semantic Preservation Theorem (`emitLCB_refines`) -/
 
 private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
-    {xs : List (BIRBlock lang)} (hnd : (xs.map Block.id).Nodup)
-    {b₁ b₂ : BIRBlock lang} (h₁ : b₁ ∈ xs) (h₂ : b₂ ∈ xs) (hid : b₁.id = b₂.id) :
+    {xs : List (EmitLCB.Legacy.BIRBlock lang)} (hnd : (xs.map Block.id).Nodup)
+    {b₁ b₂ : EmitLCB.Legacy.BIRBlock lang} (h₁ : b₁ ∈ xs) (h₂ : b₂ ∈ xs) (hid : b₁.id = b₂.id) :
     b₁ = b₂ := by
   induction xs with
   | nil => cases h₁
@@ -3902,14 +3718,14 @@ private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
       | tail _ h2t => exact ih hnd.2 h1t h2t
 
 private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : LegacyBIRGraph lang} {blocks : List (BIRBlock lang)}
-    (hOrd : orderedReachableBlocks graph = some blocks)
+    {graph : LegacyBIRGraph lang} {blocks : List (EmitLCB.Legacy.BIRBlock lang)}
+    (hOrd : EmitLCB.Legacy.orderedReachableBlocks graph = some blocks)
     (hNd : (graph.blocks.toList.map Block.id).Nodup) :
     (blocks.map Block.id).Nodup ∧
     (∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ LegacyBIR.reachableBlocks graph) ∧
     (∀ blk ∈ graph.blocks.toList, blk.id ∈ LegacyBIR.reachableBlocks graph → blk ∈ blocks) ∧
     (∃ e0 rest, blocks = e0 :: rest ∧ e0.id = graph.entry) := by
-  unfold orderedReachableBlocks at hOrd
+  unfold EmitLCB.Legacy.orderedReachableBlocks at hOrd
   cases hFind : graph.blocks.toList.find? (·.id == graph.entry) with
   | none => rw [hFind] at hOrd; cases hOrd
   | some entryBlk =>
@@ -3929,7 +3745,7 @@ private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
         have hf := List.mem_filter.mp hb
         have hNe : b.id ≠ graph.entry := bne_iff_ne.mp (Bool.and_eq_true_iff.mp hf.2).1
         exact hNe (hbId.trans hEId)
-      · have hFiltSub : ∀ (xs : List (BIRBlock lang)) (p : BIRBlock lang → Bool),
+      · have hFiltSub : ∀ (xs : List (EmitLCB.Legacy.BIRBlock lang)) (p : EmitLCB.Legacy.BIRBlock lang → Bool),
             (xs.map Block.id).Nodup → ((xs.filter p).map Block.id).Nodup := by
           intro xs p hnd
           induction xs with
@@ -3972,8 +3788,8 @@ private theorem list_nodup_reverse {α : Type} : ∀ {xs : List α}, xs.Nodup �
     exact h.1 (List.mem_reverse.mp hx)
 
 private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
-    (offset : Nat) (blocks : List (BIRBlock lang)) (indices : AList BlockId Nat) :
-    let splits := collectSplitEdges offset blocks indices
+    (offset : Nat) (blocks : List (EmitLCB.Legacy.BIRBlock lang)) (indices : AList BlockId Nat) :
+    let splits := EmitLCB.Legacy.collectSplitEdges offset blocks indices
     (∀ k sp, splits[k]? = some sp →
       sp.splitIndex = offset + blocks.length + k ∧
       ∃ j blk test yes no,
@@ -3981,45 +3797,45 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
         sp.predIndex = offset + j ∧
         blk.ending = .branch test yes no ∧
         yes.target = no.target ∧
-        targetHasParams blocks yes.target = true ∧
+        EmitLCB.Legacy.targetHasParams blocks yes.target = true ∧
         AList.lookup indices yes.target = some sp.targetIndex ∧
         sp.targetId = yes.target ∧
         sp.arguments = no.arguments) ∧
-    (splits.map SplitEdge.predIndex).Nodup ∧
+    (splits.map EmitLCB.Legacy.SplitEdge.predIndex).Nodup ∧
     (∀ j blk test yes no tgtIdx,
       blocks[j]? = some blk →
       blk.ending = .branch test yes no →
       yes.target = no.target →
-      targetHasParams blocks yes.target = true →
+      EmitLCB.Legacy.targetHasParams blocks yes.target = true →
       AList.lookup indices yes.target = some tgtIdx →
       ∃ sp ∈ splits, sp.predIndex = offset + j ∧ sp.targetIndex = tgtIdx ∧ sp.arguments = no.arguments) := by
-  let P (sp : SplitEdge lang) : Prop :=
+  let P (sp : EmitLCB.Legacy.SplitEdge lang) : Prop :=
     ∃ j blk test yes no,
       blocks[j]? = some blk ∧
       sp.predIndex = offset + j ∧
       blk.ending = .branch test yes no ∧
       yes.target = no.target ∧
-      targetHasParams blocks yes.target = true ∧
+      EmitLCB.Legacy.targetHasParams blocks yes.target = true ∧
       AList.lookup indices yes.target = some sp.targetIndex ∧
       sp.targetId = yes.target ∧
       sp.arguments = no.arguments
-  have go : ∀ (xs : List (Nat × BIRBlock lang)) (nextIdx : Nat) (revAcc : List (SplitEdge lang)),
+  have go : ∀ (xs : List (Nat × EmitLCB.Legacy.BIRBlock lang)) (nextIdx : Nat) (revAcc : List (EmitLCB.Legacy.SplitEdge lang)),
       (∀ x ∈ xs, blocks[x.1]? = some x.2) →
       (xs.map Prod.fst).Nodup →
       (∀ sp ∈ revAcc, P sp) →
       (∀ sp ∈ revAcc, ∀ x ∈ xs, sp.predIndex ≠ offset + x.1) →
-      (revAcc.map SplitEdge.predIndex).Nodup →
+      (revAcc.map EmitLCB.Legacy.SplitEdge.predIndex).Nodup →
       nextIdx = offset + blocks.length + revAcc.length →
       (∀ k sp, revAcc.reverse[k]? = some sp → sp.splitIndex = offset + blocks.length + k) →
-      let res := collectSplitEdges.go offset blocks indices xs nextIdx revAcc
+      let res := EmitLCB.Legacy.collectSplitEdges.go offset blocks indices xs nextIdx revAcc
       (∀ sp ∈ revAcc, sp ∈ res) ∧
       (∀ k sp, res[k]? = some sp → sp.splitIndex = offset + blocks.length + k ∧ P sp) ∧
-      (res.map SplitEdge.predIndex).Nodup ∧
+      (res.map EmitLCB.Legacy.SplitEdge.predIndex).Nodup ∧
       (∀ j blk test yes no tgtIdx,
         (j, blk) ∈ xs →
         blk.ending = .branch test yes no →
         yes.target = no.target →
-        targetHasParams blocks yes.target = true →
+        EmitLCB.Legacy.targetHasParams blocks yes.target = true →
         AList.lookup indices yes.target = some tgtIdx →
         ∃ sp ∈ res, sp.predIndex = offset + j ∧ sp.targetIndex = tgtIdx ∧ sp.arguments = no.arguments) := by
     intro xs
@@ -4029,7 +3845,7 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
       refine ⟨fun sp hsp => List.mem_reverse.mpr hsp, ?_, ?_, fun _ _ _ _ _ _ hm => nomatch hm⟩
       · intro k sp hGet
         exact ⟨hIdxRev k sp hGet, hAcc sp (List.mem_reverse.mp (List.mem_of_getElem? hGet))⟩
-      · simpa only [collectSplitEdges.go, List.map_reverse] using list_nodup_reverse hAccNd
+      · simpa only [EmitLCB.Legacy.collectSplitEdges.go, List.map_reverse] using list_nodup_reverse hAccNd
     | cons pair rest ih =>
       rcases pair with ⟨j, blk⟩
       intro nextIdx revAcc hXs hXsNd hAcc hDisj hAccNd hNext hIdxRev
@@ -4041,9 +3857,9 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
         fun sp hsp x hx => hDisj sp hsp x (List.mem_cons_of_mem _ hx)
       cases hEnd : blk.ending with
       | ret _ | trap _ | jump _ =>
-        have hEqGo : collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
-            collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
-          conv => lhs; unfold collectSplitEdges.go
+        have hEqGo : EmitLCB.Legacy.collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
+            EmitLCB.Legacy.collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
+          conv => lhs; unfold EmitLCB.Legacy.collectSplitEdges.go
           rw [hEnd]
         rw [hEqGo]
         obtain ⟨hSub, hSpec, hNd, hFind⟩ := ih nextIdx revAcc hRestXs hXsNd.2 hAcc hDisjRest hAccNd hNext hIdxRev
@@ -4053,19 +3869,19 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
         | head => rw [hEnd] at hEnd'; cases hEnd'
         | tail _ htl => exact hFind j' blk' test yes no tgtIdx htl hEnd' hEqTgt hHas hLk
       | branch test0 yes0 no0 =>
-        have hEqGo : collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
-            if yes0.target == no0.target && targetHasParams blocks yes0.target then
+        have hEqGo : EmitLCB.Legacy.collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
+            if yes0.target == no0.target && EmitLCB.Legacy.targetHasParams blocks yes0.target then
               match AList.lookup indices yes0.target with
               | some tgtIdx =>
-                collectSplitEdges.go offset blocks indices rest (nextIdx + 1)
+                EmitLCB.Legacy.collectSplitEdges.go offset blocks indices rest (nextIdx + 1)
                   (⟨offset + j, nextIdx, yes0.target, tgtIdx, no0.arguments⟩ :: revAcc)
-              | none => collectSplitEdges.go offset blocks indices rest nextIdx revAcc
-            else collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
-          conv => lhs; unfold collectSplitEdges.go
+              | none => EmitLCB.Legacy.collectSplitEdges.go offset blocks indices rest nextIdx revAcc
+            else EmitLCB.Legacy.collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
+          conv => lhs; unfold EmitLCB.Legacy.collectSplitEdges.go
           rw [hEnd]
           rfl
         rw [hEqGo]
-        by_cases hCond : (yes0.target == no0.target && targetHasParams blocks yes0.target) = true
+        by_cases hCond : (yes0.target == no0.target && EmitLCB.Legacy.targetHasParams blocks yes0.target) = true
         · simp only [hCond, ↓reduceIte]
           obtain ⟨hTgtBeq, hHas0⟩ := Bool.and_eq_true_iff.mp hCond
           have hTgtEq0 : yes0.target = no0.target := eq_of_beq hTgtBeq
@@ -4080,7 +3896,7 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
               rw [hLk0] at hLk; cases hLk
             | tail _ htl => exact hFind j' blk' test yes no tgtIdx htl hEnd' hEqTgt hHas hLk
           | some ti0 =>
-            let sp0 : SplitEdge lang := ⟨offset + j, nextIdx, yes0.target, ti0, no0.arguments⟩
+            let sp0 : EmitLCB.Legacy.SplitEdge lang := ⟨offset + j, nextIdx, yes0.target, ti0, no0.arguments⟩
             have hSp0P : P sp0 :=
               ⟨j, blk, test0, yes0, no0, hBlkGet, rfl, hEnd, hTgtEq0, hHas0, hLk0, rfl, rfl⟩
             have hAcc' : ∀ sp ∈ sp0 :: revAcc, P sp := by
@@ -4096,7 +3912,7 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
                 have hJx : j = x.1 := Nat.add_left_cancel hEq
                 exact hXsNd.1 (hJx ▸ List.mem_map.mpr ⟨x, hx, rfl⟩)
               | tail _ htl => exact hDisjRest sp htl x hx
-            have hNd' : ((sp0 :: revAcc).map SplitEdge.predIndex).Nodup := by
+            have hNd' : ((sp0 :: revAcc).map EmitLCB.Legacy.SplitEdge.predIndex).Nodup := by
               rw [List.map_cons, List.nodup_cons]
               refine ⟨?_, hAccNd⟩
               intro hm
@@ -4135,12 +3951,12 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
           cases hm with
           | head =>
             rw [hEnd] at hEnd'; cases hEnd'
-            have hT : (yes0.target == no0.target && targetHasParams blocks yes0.target) = true :=
+            have hT : (yes0.target == no0.target && EmitLCB.Legacy.targetHasParams blocks yes0.target) = true :=
               Bool.and_eq_true_iff.mpr ⟨beq_iff_eq.mpr hEqTgt, hHas⟩
             exact absurd hT hCond
           | tail _ htl => exact hFind j' blk' test yes no tgtIdx htl hEnd' hEqTgt hHas hLk
   have hIdxNd : ((indexed blocks).map Prod.fst).Nodup := by
-    have goNd : ∀ n (ys : List (BIRBlock lang)),
+    have goNd : ∀ n (ys : List (EmitLCB.Legacy.BIRBlock lang)),
         ((Backend.Runtime.indexedFrom n ys).map Prod.fst).Nodup ∧
         ∀ m ∈ (Backend.Runtime.indexedFrom n ys).map Prod.fst, n ≤ m := by
       intro n ys
@@ -4226,13 +4042,13 @@ private theorem emitUnvalidated_ok_inv {slice : Slice} {profile : Profile}
     output.sites = bir.sites ∧
     ∃ locals graph blocks norm sBlocks,
       AList.lookup bir.functions bir.entry = some (locals, graph) ∧
-      orderedReachableBlocks graph = some blocks ∧
-      normalizeGraph graph = .ok norm ∧
-      (indexed norm.blocks).mapM (emitBlock (sliceLanguage slice) norm) = .ok sBlocks ∧
+      EmitLCB.Legacy.orderedReachableBlocks graph = some blocks ∧
+      EmitLCB.Legacy.normalizeGraph graph = .ok norm ∧
+      (indexed norm.blocks).mapM (EmitLCB.Legacy.emitBlock (sliceLanguage slice) norm) = .ok sBlocks ∧
       output.body =
         { resultWidth := .word
           parameters := Array.replicate norm.paramCount .word
-          valueWidths := Array.replicate (valueCount norm) .word
+          valueWidths := Array.replicate (EmitLCB.Legacy.valueCount norm) .word
           blocks := sBlocks.toArray } := by
   unfold EmitLCB.emitUnvalidated at h
   cases hBack : (profile.backend != .lcb)
@@ -4259,19 +4075,19 @@ private theorem emitUnvalidated_ok_inv {slice : Slice} {profile : Profile}
             | some fnPair =>
               rcases fnPair with ⟨locals, graph⟩
               simp only [hFn] at h
-              unfold adaptGraph at h
-              cases hNorm : normalizeGraph graph with
+              unfold EmitLCB.Legacy.adaptGraph at h
+              cases hNorm : EmitLCB.Legacy.normalizeGraph graph with
               | error _ => simp [hNorm, bind, Except.bind] at h
               | ok norm =>
                 simp only [hNorm, bind, Except.bind] at h
-                cases hSB : (indexed norm.blocks).mapM (emitBlock (sliceLanguage slice) norm) with
+                cases hSB : (indexed norm.blocks).mapM (EmitLCB.Legacy.emitBlock (sliceLanguage slice) norm) with
                 | error _ => simp [hSB] at h
                 | ok sBlocks =>
                   simp only [hSB, pure, Except.pure, Except.ok.injEq] at h
                   subst h
-                  have hOrdEx : ∃ blocks, orderedReachableBlocks graph = some blocks := by
-                    unfold normalizeGraph at hNorm
-                    cases ho : orderedReachableBlocks graph with
+                  have hOrdEx : ∃ blocks, EmitLCB.Legacy.orderedReachableBlocks graph = some blocks := by
+                    unfold EmitLCB.Legacy.normalizeGraph at hNorm
+                    cases ho : EmitLCB.Legacy.orderedReachableBlocks graph with
                     | none => simp [ho, throw, throwThe, MonadExceptOf.throw] at hNorm
                     | some bs => exact ⟨bs, rfl⟩
                   obtain ⟨blocks, hOrd⟩ := hOrdEx
@@ -4290,20 +4106,20 @@ private structure LCBCtx {slice : Slice} {profile : Profile}
   hSitesEq : output.sites = bir.sites
   locals : LocalTypes (sliceLanguage slice).operands.Ty
   graph : LegacyBIRGraph (sliceLoweringLanguage slice)
-  blocks : List (BIRBlock (sliceLoweringLanguage slice))
-  norm : NormGraph (sliceLoweringLanguage slice)
+  blocks : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice))
+  norm : EmitLCB.Legacy.NormGraph (sliceLoweringLanguage slice)
   sBlocks : List Source.Block
-  entryBlk : BIRBlock (sliceLoweringLanguage slice)
-  restBlks : List (BIRBlock (sliceLoweringLanguage slice))
-  realBlocks : List (NormBlock (sliceLoweringLanguage slice))
+  entryBlk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)
+  restBlks : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice))
+  realBlocks : List (EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice))
   hEntry : AList.lookup bir.functions bir.entry = some (locals, graph)
-  hOrd : orderedReachableBlocks graph = some blocks
-  hNorm : normalizeGraph graph = .ok norm
-  hSBlocks : (indexed norm.blocks).mapM (emitBlock (sliceLanguage slice) norm) = .ok sBlocks
+  hOrd : EmitLCB.Legacy.orderedReachableBlocks graph = some blocks
+  hNorm : EmitLCB.Legacy.normalizeGraph graph = .ok norm
+  hSBlocks : (indexed norm.blocks).mapM (EmitLCB.Legacy.emitBlock (sliceLanguage slice) norm) = .ok sBlocks
   hBodyEq : output.body =
     { resultWidth := .word
       parameters := Array.replicate norm.paramCount .word
-      valueWidths := Array.replicate (valueCount norm) .word
+      valueWidths := Array.replicate (EmitLCB.Legacy.valueCount norm) .word
       blocks := sBlocks.toArray }
   hNodesNd : (graph.blocks.toList.map Block.id).Nodup
   hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup
@@ -4313,20 +4129,20 @@ private structure LCBCtx {slice : Slice} {profile : Profile}
   hBlocksCons : blocks = entryBlk :: restBlks
   hEntryBlkId : entryBlk.id = graph.entry
   hRealBlocks : (indexed blocks).mapM
-    (normalizeBlock (if hasIncomingEdge blocks graph.entry then 1 else 0)
-      (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
-      (collectSplitEdges (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-        (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks
+    (EmitLCB.Legacy.normalizeBlock (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0)
+      (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
+      (EmitLCB.Legacy.collectSplitEdges (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+        (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks
   hParamCntEq : norm.paramCount = entryBlk.params.length
   hNormBlksEq : norm.blocks =
-    (if hasIncomingEdge blocks graph.entry then
+    (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then
       [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
      else []) ++ realBlocks ++
-    ((collectSplitEdges (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-        (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
+    ((EmitLCB.Legacy.collectSplitEdges (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+        (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
       fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments })
   hEntryParamsEmpty : entryBlk.params = []
-  hRegIdsKeysNodup : (List.map Prod.fst (regIds norm)).Nodup
+  hRegIdsKeysNodup : (List.map Prod.fst (EmitLCB.Legacy.regIds norm)).Nodup
 
 namespace LCBCtx
 
@@ -4334,18 +4150,18 @@ variable {slice : Slice} {profile : Profile}
   {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
 
 private abbrev base (ctx : LCBCtx bir output) : Nat := birBase ctx.locals ctx.graph
-private abbrev entryHasPreds (ctx : LCBCtx bir output) : Bool := hasIncomingEdge ctx.blocks ctx.graph.entry
+private abbrev entryHasPreds (ctx : LCBCtx bir output) : Bool := EmitLCB.Legacy.hasIncomingEdge ctx.blocks ctx.graph.entry
 private abbrev offset (ctx : LCBCtx bir output) : Nat := if ctx.entryHasPreds then 1 else 0
-private abbrev indices (ctx : LCBCtx bir output) : AList BlockId Nat := blockIndexTable ctx.offset ctx.blocks
-private abbrev splits (ctx : LCBCtx bir output) : List (SplitEdge (sliceLoweringLanguage slice)) :=
-  collectSplitEdges ctx.offset ctx.blocks ctx.indices
+private abbrev indices (ctx : LCBCtx bir output) : AList BlockId Nat := EmitLCB.Legacy.blockIndexTable ctx.offset ctx.blocks
+private abbrev splits (ctx : LCBCtx bir output) : List (EmitLCB.Legacy.SplitEdge (sliceLoweringLanguage slice)) :=
+  EmitLCB.Legacy.collectSplitEdges ctx.offset ctx.blocks ctx.indices
 
-private abbrev tramp (ctx : LCBCtx bir output) : List (NormBlock (sliceLoweringLanguage slice)) :=
+private abbrev tramp (ctx : LCBCtx bir output) : List (EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)) :=
   if ctx.entryHasPreds then
     [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 ctx.entryBlk.params.length }]
   else []
 
-private abbrev splitBlks (ctx : LCBCtx bir output) : List (NormBlock (sliceLoweringLanguage slice)) :=
+private abbrev splitBlks (ctx : LCBCtx bir output) : List (EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)) :=
   ctx.splits.map fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }
 
 private theorem tramp_length (ctx : LCBCtx bir output) : ctx.tramp.length = ctx.offset := by
@@ -4361,7 +4177,7 @@ private theorem zeroParams (ctx : LCBCtx bir output) :
     ∀ b0, ctx.norm.blocks[0]? = some b0 → b0.params = [] := by
   intro b0 h0
   rw [ctx.hNormBlksEq] at h0
-  cases hEPc : hasIncomingEdge ctx.blocks ctx.graph.entry with
+  cases hEPc : EmitLCB.Legacy.hasIncomingEdge ctx.blocks ctx.graph.entry with
   | true =>
     simp only [hEPc, ↓reduceIte, List.cons_append, List.getElem?_cons_zero, Option.some.injEq] at h0
     subst h0; rfl
@@ -4373,8 +4189,8 @@ private theorem zeroParams (ctx : LCBCtx bir output) :
       rw [Backend.Runtime.getElem?_indexed, ctx.hBlocksCons]; rfl
     obtain ⟨nb0, hNb0, hNb0Eq⟩ := (mapM_except_getElem? ctx.hRealBlocks).2 hIdx0
     rw [hNb0] at h0; cases Option.some.inj h0
-    unfold normalizeBlock at hNb0Eq
-    cases hNT : normalizeTerm ctx.indices ctx.splits (ctx.offset + 0) ctx.entryBlk.ending with
+    unfold EmitLCB.Legacy.normalizeBlock at hNb0Eq
+    cases hNT : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits (ctx.offset + 0) ctx.entryBlk.ending with
     | error _ => rw [hNT] at hNb0Eq; cases hNb0Eq
     | ok nt =>
       rw [hNT] at hNb0Eq
@@ -4382,14 +4198,14 @@ private theorem zeroParams (ctx : LCBCtx bir output) :
       cases Except.ok.inj hNb0Eq
       exact ctx.hEntryParamsEmpty
 
-private theorem realAt (ctx : LCBCtx bir output) {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
+private theorem realAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
     (hBlkGet : ctx.blocks[rk]? = some blk) :
     ∃ nb lb,
       ctx.norm.blocks[ctx.offset + rk]? = some nb ∧
       output.body.blocks[ctx.offset + rk]? = some lb ∧
-      emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + rk, nb) = .ok lb ∧
+      EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + rk, nb) = .ok lb ∧
       nb.sourceId = some blk.id ∧ nb.params = blk.params ∧ nb.body = blk.body ∧
-      normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending = .ok nb.term := by
+      EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending = .ok nb.term := by
   have hIdxGet : (indexed ctx.blocks)[rk]? = some (rk, blk) := by
     rw [Backend.Runtime.getElem?_indexed, hBlkGet]; rfl
   obtain ⟨nb, hNbGet, hNbEq⟩ := (mapM_except_getElem? ctx.hRealBlocks).2 hIdxGet
@@ -4409,25 +4225,25 @@ private theorem realAt (ctx : LCBCtx bir output) {rk : Nat} {blk : BIRBlock (sli
   obtain ⟨lb, hLbGet, hLbEq⟩ := (mapM_except_getElem? ctx.hSBlocks).2 hSBIdx
   have hBodyBlk : output.body.blocks[ctx.offset + rk]? = some lb := by
     rw [ctx.hBodyEq]; simpa only [List.getElem?_toArray] using hLbGet
-  unfold normalizeBlock at hNbEq
-  cases hNT : normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending with
+  unfold EmitLCB.Legacy.normalizeBlock at hNbEq
+  cases hNT : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending with
   | error _ => simp [hNT, bind, Except.bind] at hNbEq
   | ok nt =>
     simp only [hNT, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hNbEq
     subst hNbEq
     exact ⟨_, lb, hNormGet, hBodyBlk, hLbEq, rfl, rfl, rfl, rfl⟩
 
-private theorem splitAt (ctx : LCBCtx bir output) {k : Nat} {sp : SplitEdge (sliceLoweringLanguage slice)}
+private theorem splitAt (ctx : LCBCtx bir output) {k : Nat} {sp : EmitLCB.Legacy.SplitEdge (sliceLoweringLanguage slice)}
     (hSpGet : ctx.splits[k]? = some sp) :
-    let nb : NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
+    let nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
     ∃ lb,
       ctx.norm.blocks[sp.splitIndex]? = some nb ∧
       output.body.blocks[sp.splitIndex]? = some lb ∧
-      emitBlock (sliceLanguage slice) ctx.norm (sp.splitIndex, nb) = .ok lb ∧
+      EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (sp.splitIndex, nb) = .ok lb ∧
       lb.phis = #[] ∧ lb.instructions = #[] ∧ lb.terminator = .jump sp.targetIndex := by
   obtain ⟨hSpSpec, _, _⟩ := collectSplitEdges_spec ctx.offset ctx.blocks ctx.indices
   have hIdxEq := (hSpSpec k sp hSpGet).1
-  let nb : NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
+  let nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
   have hNormGet : ctx.norm.blocks[sp.splitIndex]? = some nb := by
     rw [ctx.hNormBlksEq, hIdxEq]
     show (ctx.tramp ++ ctx.realBlocks ++ ctx.splitBlks)[ctx.offset + ctx.blocks.length + k]? = some nb
@@ -4451,9 +4267,9 @@ private theorem splitAt (ctx : LCBCtx bir output) {k : Nat} {sp : SplitEdge (sli
 
 private theorem indicesNodup (ctx : LCBCtx bir output) : (List.map Prod.fst ctx.indices).Nodup := by
   have hEq : List.map Prod.fst ctx.indices = ctx.blocks.map Block.id := by
-    unfold indices blockIndexTable
+    unfold indices EmitLCB.Legacy.blockIndexTable
     rw [List.map_map]
-    have go : ∀ n (ys : List (BIRBlock (sliceLoweringLanguage slice))),
+    have go : ∀ n (ys : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice))),
         (Backend.Runtime.indexedFrom n ys).map (Prod.fst ∘ fun p => (p.2.id, ctx.offset + p.1)) =
         ys.map Block.id := by
       intro n ys
@@ -4463,38 +4279,38 @@ private theorem indicesNodup (ctx : LCBCtx bir output) : (List.map Prod.fst ctx.
     exact go 0 ctx.blocks
   rw [hEq]; exact ctx.hBlocksNd
 
-private theorem indicesAt (ctx : LCBCtx bir output) {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
+private theorem indicesAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
     (hGet : ctx.blocks[rk]? = some blk) :
     AList.lookup ctx.indices blk.id = some (ctx.offset + rk) :=
   alist_lookup_of_mem_nodup ctx.indicesNodup (List.mem_map.mpr ⟨(rk, blk), getElem?_indexed_mem hGet, rfl⟩)
 
 private theorem regIdParam (ctx : LCBCtx bir output) {j k : Nat}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {p : Sigma (LegacySSAValue EarlyTy)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {p : Sigma (LegacySSAValue EarlyTy)}
     (hNb : ctx.norm.blocks[j]? = some nb) (hjNe : j ≠ 0) (hp : nb.params[k]? = some p) :
-    regId ctx.norm p.2.id = some (blockBase ctx.norm j + k) := by
+    EmitLCB.Legacy.regId ctx.norm p.2.id = some (EmitLCB.Legacy.blockBase ctx.norm j + k) := by
   apply alist_lookup_of_mem_nodup ctx.hRegIdsKeysNodup
-  unfold regIds
+  unfold EmitLCB.Legacy.regIds
   refine List.mem_flatMap.mpr ⟨(j, nb), getElem?_indexed_mem hNb, List.mem_append_left _ ?_⟩
   exact List.mem_map.mpr ⟨(k, p), getElem?_indexed_mem hp, by simp [beq_false_of_ne hjNe]⟩
 
 private theorem regIdInst (ctx : LCBCtx bir output) {j i r off : Nat}
-    {nb : NormBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)}
     {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     (hNb : ctx.norm.blocks[j]? = some nb) (hi : nb.body[i]? = some op)
-    (hDef : (r, off) ∈ instDefs op.instruction) :
-    regId ctx.norm r = some (blockBase ctx.norm j + instBase j nb i + off) := by
+    (hDef : (r, off) ∈ EmitLCB.Legacy.instDefs op.instruction) :
+    EmitLCB.Legacy.regId ctx.norm r = some (EmitLCB.Legacy.blockBase ctx.norm j + EmitLCB.Legacy.instBase j nb i + off) := by
   apply alist_lookup_of_mem_nodup ctx.hRegIdsKeysNodup
-  unfold regIds
+  unfold EmitLCB.Legacy.regIds
   refine List.mem_flatMap.mpr ⟨(j, nb), getElem?_indexed_mem hNb, List.mem_append_right _ ?_⟩
   refine List.mem_flatMap.mpr ⟨(i, op), getElem?_indexed_mem hi, ?_⟩
   exact List.mem_map.mpr ⟨(r, off), hDef, rfl⟩
 
-private theorem bodyWidths (ctx : LCBCtx bir output) {m : Nat} (hm : m < valueCount ctx.norm) :
+private theorem bodyWidths (ctx : LCBCtx bir output) {m : Nat} (hm : m < EmitLCB.Legacy.valueCount ctx.norm) :
     output.body.valueWidths[m]? = some .word := by
   rw [ctx.hBodyEq]; simp [hm]
 
 private theorem blockAt (ctx : LCBCtx bir output) {p : MemoryRegisters (sliceLanguage slice) profile}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
     (hPure : FramePure bir p) (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) :
     (birMemoryView (language := sliceLanguage slice) bir).blockAt p = some
       ⟨blk.id, blk.params.map (fun r => ⟨r.1, birReg ctx.base r.2⟩),
@@ -4506,8 +4322,8 @@ private theorem blockAt (ctx : LCBCtx bir output) {p : MemoryRegisters (sliceLan
   rw [hPure.frame, hGraphAt, hPBlk]
   dsimp only [bind, Option.bind, birMemoryGraph]
   rw [← Array.find?_toList, Array.toList_map]
-  have hFindMap : ∀ (xs : List (BIRBlock (sliceLoweringLanguage slice)))
-      (f : BIRBlock (sliceLoweringLanguage slice) → MemoryBlock (sliceLoweringLanguage slice))
+  have hFindMap : ∀ (xs : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)))
+      (f : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice) → MemoryBlock (sliceLoweringLanguage slice))
       (_ : ∀ b, (f b).id = b.id),
       (xs.map f).find? (·.id == blk.id) = (xs.find? (·.id == blk.id)).map f := by
     intro xs f hfId
@@ -4534,11 +4350,11 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
-    {blocks : List (BIRBlock (sliceLoweringLanguage slice))}
-    {entryBlk : BIRBlock (sliceLoweringLanguage slice)}
-    {restBlks : List (BIRBlock (sliceLoweringLanguage slice))}
+    {blocks : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice))}
+    {entryBlk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {restBlks : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice))}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
-    (hOrd : orderedReachableBlocks graph = some blocks)
+    (hOrd : EmitLCB.Legacy.orderedReachableBlocks graph = some blocks)
     (hBlocksCons : blocks = entryBlk :: restBlks)
     (hSafe : ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice)) bir) :
     entryBlk.params = [] := by
@@ -4566,14 +4382,14 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
       dsimp only [Option.bind, birMemoryGraph]
       rw [← Array.find?_toList, Array.toList_map]
       have hFindGraph : graph.blocks.toList.find? (·.id == graph.entry) = some entryBlk := by
-        unfold orderedReachableBlocks at hOrd
+        unfold EmitLCB.Legacy.orderedReachableBlocks at hOrd
         cases hf : graph.blocks.toList.find? (·.id == graph.entry) with
         | none => rw [hf] at hOrd; cases hOrd
         | some e =>
           rw [hf] at hOrd; cases Option.some.inj hOrd
           rw [hBlocksCons] at hOrd
           cases hOrd; rfl
-      have hFindMap : ∀ (xs : List (BIRBlock sLow)) (f : BIRBlock sLow → MemoryBlock sLow)
+      have hFindMap : ∀ (xs : List (EmitLCB.Legacy.BIRBlock sLow)) (f : EmitLCB.Legacy.BIRBlock sLow → MemoryBlock sLow)
           (_ : ∀ b, (f b).id = b.id),
           (xs.map f).find? (·.id == graph.entry) = (xs.find? (·.id == graph.entry)).map f := by
         intro xs f hfId
@@ -4657,10 +4473,10 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
-    {blocks : List (BIRBlock (sliceLoweringLanguage slice))}
-    {norm : NormGraph (sliceLoweringLanguage slice)}
-    {entryBlk : BIRBlock (sliceLoweringLanguage slice)}
-    {realBlocks : List (NormBlock (sliceLoweringLanguage slice))}
+    {blocks : List (EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice))}
+    {norm : EmitLCB.Legacy.NormGraph (sliceLoweringLanguage slice)}
+    {entryBlk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {realBlocks : List (EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice))}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
     (hNodesNd : (graph.blocks.toList.map Block.id).Nodup)
     (hDefsNd : (List.map Prod.fst (functionDefTable
@@ -4670,39 +4486,39 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     (hBlocksNd : (blocks.map Block.id).Nodup)
     (hBlocksSub : ∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ LegacyBIR.reachableBlocks graph)
     (hRealBlocks : (indexed blocks).mapM
-      (normalizeBlock (if hasIncomingEdge blocks graph.entry then 1 else 0)
-        (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
-        (collectSplitEdges (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-          (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks)
+      (EmitLCB.Legacy.normalizeBlock (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0)
+        (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
+        (EmitLCB.Legacy.collectSplitEdges (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+          (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks)
     (hNormBlksEq : norm.blocks =
-      (if hasIncomingEdge blocks graph.entry then
+      (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then
         [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
        else []) ++ realBlocks ++
-      ((collectSplitEdges (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-          (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
+      ((EmitLCB.Legacy.collectSplitEdges (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+          (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
         fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments })) :
-    (List.map Prod.fst (regIds norm)).Nodup := by
+    (List.map Prod.fst (EmitLCB.Legacy.regIds norm)).Nodup := by
   let sLow := sliceLoweringLanguage slice
-  let entryHasPreds := hasIncomingEdge blocks graph.entry
+  let entryHasPreds := EmitLCB.Legacy.hasIncomingEdge blocks graph.entry
   let offset := if entryHasPreds then 1 else 0
-  let indices := blockIndexTable offset blocks
-  let splits := collectSplitEdges offset blocks indices
+  let indices := EmitLCB.Legacy.blockIndexTable offset blocks
+  let splits := EmitLCB.Legacy.collectSplitEdges offset blocks indices
   obtain ⟨hRealLen0, hRealEl⟩ := mapM_except_getElem? hRealBlocks
   have hRealLen : realBlocks.length = blocks.length := hRealLen0.trans (indexed_length blocks)
-  have hMapFst : List.map Prod.fst (regIds norm) =
+  have hMapFst : List.map Prod.fst (EmitLCB.Legacy.regIds norm) =
       norm.blocks.flatMap fun nb =>
         (nb.params.map fun p => p.2.id) ++
-        (nb.body.flatMap fun op => (instDefs op.instruction).map Prod.fst) := by
-    unfold regIds
+        (nb.body.flatMap fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst) := by
+    unfold EmitLCB.Legacy.regIds
     rw [List.map_flatMap]
-    have go : ∀ n (ys : List (NormBlock sLow)),
+    have go : ∀ n (ys : List (EmitLCB.Legacy.NormBlock sLow)),
         (Backend.Runtime.indexedFrom n ys).flatMap (fun p =>
-          ((indexed p.2.params).map (fun q => (q.2.2.id, if p.1 == 0 then q.1 else blockBase norm p.1 + q.1)) ++
+          ((indexed p.2.params).map (fun q => (q.2.2.id, if p.1 == 0 then q.1 else EmitLCB.Legacy.blockBase norm p.1 + q.1)) ++
             (indexed p.2.body).flatMap (fun o =>
-              (instDefs o.2.instruction).map (fun d => (d.1, blockBase norm p.1 + instBase p.1 p.2 o.1 + d.2)))).map Prod.fst) =
+              (EmitLCB.Legacy.instDefs o.2.instruction).map (fun d => (d.1, EmitLCB.Legacy.blockBase norm p.1 + EmitLCB.Legacy.instBase p.1 p.2 o.1 + d.2)))).map Prod.fst) =
         ys.flatMap fun nb =>
           (nb.params.map fun p => p.2.id) ++
-          (nb.body.flatMap fun op => (instDefs op.instruction).map Prod.fst) := by
+          (nb.body.flatMap fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst) := by
       intro n ys
       induction ys generalizing n with
       | nil => rfl
@@ -4720,34 +4536,34 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
           exact hP 0 nb.params
         · have hB : ∀ m (ops : List (LocatedOp (LegacySSAInst sLow))),
               (Backend.Runtime.indexedFrom m ops).flatMap
-                (fun o => (instDefs o.2.instruction).map Prod.fst) =
-              ops.flatMap (fun op => (instDefs op.instruction).map Prod.fst) := by
+                (fun o => (EmitLCB.Legacy.instDefs o.2.instruction).map Prod.fst) =
+              ops.flatMap (fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst) := by
             intro m ops
             induction ops generalizing m with
             | nil => rfl
             | cons a r ihb => simp [Backend.Runtime.indexedFrom, ihb]
           have h1 : ∀ (o : Nat × LocatedOp (LegacySSAInst sLow)),
-              ((instDefs o.2.instruction).map (fun d => (d.1, blockBase norm n + instBase n nb o.1 + d.2))).map Prod.fst =
-              (instDefs o.2.instruction).map Prod.fst := by
+              ((EmitLCB.Legacy.instDefs o.2.instruction).map (fun d => (d.1, EmitLCB.Legacy.blockBase norm n + EmitLCB.Legacy.instBase n nb o.1 + d.2))).map Prod.fst =
+              (EmitLCB.Legacy.instDefs o.2.instruction).map Prod.fst := by
             intro o; rw [List.map_map]; rfl
           simp only [h1]
           exact hB 0 nb.body
     exact go 0 norm.blocks
   rw [hMapFst, hNormBlksEq]
-  let tramp : List (NormBlock sLow) :=
+  let tramp : List (EmitLCB.Legacy.NormBlock sLow) :=
     if entryHasPreds then
       [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
     else []
-  let splitBlks : List (NormBlock sLow) :=
+  let splitBlks : List (EmitLCB.Legacy.NormBlock sLow) :=
     splits.map fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }
   change ((tramp ++ realBlocks ++ splitBlks).flatMap _).Nodup
   have hTrampNil : (tramp.flatMap fun nb =>
       (nb.params.map fun p => p.2.id) ++
-      (nb.body.flatMap fun op => (instDefs op.instruction).map Prod.fst)) = [] := by
+      (nb.body.flatMap fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst)) = [] := by
     unfold tramp; cases entryHasPreds <;> rfl
   have hSplitNil : (splitBlks.flatMap fun nb =>
       (nb.params.map fun p => p.2.id) ++
-      (nb.body.flatMap fun op => (instDefs op.instruction).map Prod.fst)) = [] := by
+      (nb.body.flatMap fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst)) = [] := by
     unfold splitBlks; rw [List.flatMap_map]
     induction splits with
     | nil => rfl
@@ -4755,14 +4571,14 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
   rw [List.flatMap_append, List.flatMap_append, hTrampNil, hSplitNil, List.nil_append, List.append_nil]
   have hRealEqBlks : (realBlocks.flatMap fun nb =>
       (nb.params.map fun p => p.2.id) ++
-      (nb.body.flatMap fun op => (instDefs op.instruction).map Prod.fst)) =
+      (nb.body.flatMap fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst)) =
       (blocks.flatMap fun blk =>
         (blk.params.map fun p => p.2.id) ++
         (blk.body.flatMap fun op => op.instruction.defs.map Prod.fst)) := by
     have hGo : ∀ d k, d + k = blocks.length →
         ((realBlocks.drop k).flatMap fun nb =>
           (nb.params.map fun p => p.2.id) ++
-          (nb.body.flatMap fun op => (instDefs op.instruction).map Prod.fst)) =
+          (nb.body.flatMap fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst)) =
         ((blocks.drop k).flatMap fun blk =>
           (blk.params.map fun p => p.2.id) ++
           (blk.body.flatMap fun op => op.instruction.defs.map Prod.fst)) := by
@@ -4781,9 +4597,9 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
           rw [Backend.Runtime.getElem?_indexed, hBlkGet]; rfl
         obtain ⟨nb, hNbGet, hNbEq⟩ := hRealEl hIdxGet
         have hNbPB : nb.params = blocks[k].params ∧ nb.body = blocks[k].body := by
-          change normalizeBlock offset indices splits (k, blocks[k]) = .ok nb at hNbEq
-          unfold normalizeBlock at hNbEq
-          cases hNT : normalizeTerm indices splits (offset + k) blocks[k].ending with
+          change EmitLCB.Legacy.normalizeBlock offset indices splits (k, blocks[k]) = .ok nb at hNbEq
+          unfold EmitLCB.Legacy.normalizeBlock at hNbEq
+          cases hNT : EmitLCB.Legacy.normalizeTerm indices splits (offset + k) blocks[k].ending with
           | error _ => simp [hNT, bind, Except.bind] at hNbEq
           | ok _ =>
             simp only [hNT, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hNbEq
@@ -4800,14 +4616,14 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
         congr 1
         obtain ⟨hBlkGraph, hBlkReach⟩ := hBlocksSub blocks[k] (List.getElem_mem hkLt)
         have hOpEq : ∀ op ∈ blocks[k].body,
-            (instDefs op.instruction).map Prod.fst = op.instruction.defs.map Prod.fst := by
+            (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst = op.instruction.defs.map Prod.fst := by
           intro op hOp
           rcases lcb_reachable_inst_classify hBackend hWF hSup hEntry hBlkGraph hBlkReach hOp with
             ⟨_, _, _, _, hI⟩ | ⟨_, _, _, _, _, _, _, _, _, hI⟩ | ⟨_, _, _, _, _, _, _, hI⟩ <;>
             rw [hI] <;> rfl
         have hFM : ∀ (ops : List (LocatedOp (LegacySSAInst sLow))),
-            (∀ op ∈ ops, (instDefs op.instruction).map Prod.fst = op.instruction.defs.map Prod.fst) →
-            ops.flatMap (fun op => (instDefs op.instruction).map Prod.fst) =
+            (∀ op ∈ ops, (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst = op.instruction.defs.map Prod.fst) →
+            ops.flatMap (fun op => (EmitLCB.Legacy.instDefs op.instruction).map Prod.fst) =
             ops.flatMap (fun op => op.instruction.defs.map Prod.fst) := by
           intro ops ho
           induction ops with
@@ -4823,7 +4639,7 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
       (blk.body.flatMap fun op => op.instruction.defs.map Prod.fst)).Nodup := by
     unfold functionDefTable at hDefsNd
     rw [List.map_flatMap, List.flatMap_map] at hDefsNd
-    have hItemEq : ∀ blk : BIRBlock sLow,
+    have hItemEq : ∀ blk : EmitLCB.Legacy.BIRBlock sLow,
         ((blk.params.map fun p => (p.2.id, (p.1, DefSite.mk blk.id .param))) ++
           blk.body.zipIdx.flatMap fun pair =>
             pair.1.instruction.defs.map fun d => (d.1, (d.2, DefSite.mk blk.id (.inst pair.2)))).map Prod.fst =
@@ -4885,30 +4701,30 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
     exact (List.nodup_append.mp hOne).1
   obtain ⟨hBlocksNd, hBlocksSub, hBlocksCov, entryBlk, restBlks, hBlocksCons, hEntryBlkId⟩ :=
     orderedReachable_nodup hOrd hNodesNd
-  let entryHasPreds := hasIncomingEdge blocks graph.entry
+  let entryHasPreds := EmitLCB.Legacy.hasIncomingEdge blocks graph.entry
   let offset := if entryHasPreds then 1 else 0
-  let indices := blockIndexTable offset blocks
-  let splits := collectSplitEdges offset blocks indices
+  let indices := EmitLCB.Legacy.blockIndexTable offset blocks
+  let splits := EmitLCB.Legacy.collectSplitEdges offset blocks indices
   have hNormParts : ∃ realBlocks,
-      (indexed blocks).mapM (normalizeBlock offset indices splits) = .ok realBlocks ∧
+      (indexed blocks).mapM (EmitLCB.Legacy.normalizeBlock offset indices splits) = .ok realBlocks ∧
       norm.paramCount = entryBlk.params.length ∧
       norm.blocks =
         (if entryHasPreds then
           [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
          else []) ++ realBlocks ++
         (splits.map fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }) := by
-    unfold normalizeGraph at hNorm
+    unfold EmitLCB.Legacy.normalizeGraph at hNorm
     rw [hOrd] at hNorm
     dsimp only at hNorm
-    cases hRB : (indexed blocks).mapM (normalizeBlock offset indices splits) with
+    cases hRB : (indexed blocks).mapM (EmitLCB.Legacy.normalizeBlock offset indices splits) with
     | error _ => simp [hRB, bind, Except.bind, offset, entryHasPreds, indices, splits] at hNorm
     | ok rb =>
       simp only [bind, Except.bind, pure, Except.pure] at hNorm
       have hRB' : List.mapM
-          (normalizeBlock (if hasIncomingEdge blocks graph.entry = true then 1 else 0)
-            (blockIndexTable (if hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)
-            (collectSplitEdges (if hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks
-              (blockIndexTable (if hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)))
+          (EmitLCB.Legacy.normalizeBlock (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry = true then 1 else 0)
+            (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)
+            (EmitLCB.Legacy.collectSplitEdges (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks
+              (EmitLCB.Legacy.blockIndexTable (if EmitLCB.Legacy.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)))
           (indexed blocks) = Except.ok rb := hRB
       rw [hRB'] at hNorm
       simp only [hBlocksCons, Except.ok.injEq] at hNorm
@@ -4934,15 +4750,15 @@ private structure SimInv {slice : Slice} {profile : Profile}
     q.block = ctx.offset + rk ∧
     ctx.norm.blocks[q.block]? = some nb ∧
     output.body.blocks[q.block]? = some lb ∧
-    emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb ∧
+    EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb ∧
     nb.sourceId = some blk.id ∧ nb.params = blk.params ∧ nb.body = blk.body ∧
-    normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term ∧
+    EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term ∧
     p.instruction ≤ blk.body.length ∧
-    q.position = ((blk.body.take p.instruction).map fun op => instWidth op.instruction).sum
-  envSz : q.environment.size = valueCount ctx.norm
+    q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Legacy.instWidth op.instruction).sum
+  envSz : q.environment.size = EmitLCB.Legacy.valueCount ctx.norm
   env : ∀ r v, AList.lookup p.virtualValues ⟨ctx.base + r⟩ = some v →
     ValInRange v ∧
-    ∀ slot, regId ctx.norm r = some slot → q.environment[slot]? = some (some (encVal v))
+    ∀ slot, EmitLCB.Legacy.regId ctx.norm r = some slot → q.environment[slot]? = some (some (encVal v))
 
 private theorem sim_readAgree {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
@@ -4951,14 +4767,14 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
     {ty : EarlyTy} {read : LegacySSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
     {opnd : Source.Operand} {v : EarlyValue} {afterRead : MemoryRegisters (sliceLanguage slice) profile}
     (hSim : SimInv ctx p q)
-    (hEm : emitRead (sliceLanguage slice) ctx.norm read = .ok opnd)
+    (hEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm read = .ok opnd)
     (hRd : (birMemoryView (language := sliceLanguage slice) bir).readValue p
       (birRead (language := sliceLanguage slice) ctx.base read) = some (v, afterRead)) :
     ValInRange v ∧ Source.read q.environment .word opnd = .ok (encVal v) := by
   have hInv := readValue_virtual_inv hSim.pure hRd
   cases read with
   | literal lit =>
-    dsimp only [emitRead] at hEm
+    dsimp only [EmitLCB.Legacy.emitRead] at hEm
     rw [decodeLiteralWord_slice (slice := slice) lit] at hEm
     have hLit := hInv.2.2.2.2
     rw [hLit] at hEm
@@ -4968,8 +4784,8 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
     simp only [Source.read, encVal_width v, word_bne, Bool.false_eq_true, ↓reduceIte,
       bind, Except.bind, pure, Except.pure]
   | value reg =>
-    dsimp only [emitRead] at hEm
-    cases hSlot : regId ctx.norm reg.id with
+    dsimp only [EmitLCB.Legacy.emitRead] at hEm
+    cases hSlot : EmitLCB.Legacy.regId ctx.norm reg.id with
     | none => rw [hSlot] at hEm; cases hEm
     | some slot =>
       rw [hSlot] at hEm; dsimp only at hEm
@@ -5105,11 +4921,11 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                     | i8 | u16 | i16 | u32 | i32 | u64 | i64 => cases hHost
               obtain ⟨n, hValEq, hNRng, hStatEq⟩ := hValU8
               subst hValEq; subst hStatEq
-              dsimp only [normalizeTerm] at hNormTerm
+              dsimp only [EmitLCB.Legacy.normalizeTerm] at hNormTerm
               have hNbTerm : nb.term = .ret (some ⟨rty, arg⟩) := (Except.ok.inj hNormTerm).symm
               rw [hNbTerm] at hEmitTerm
-              dsimp only [emitTerm, bind, Except.bind, pure, Except.pure] at hEmitTerm
-              cases hArgEm : emitRead (sliceLanguage slice) ctx.norm arg with
+              dsimp only [EmitLCB.Legacy.emitTerm, bind, Except.bind, pure, Except.pure] at hEmitTerm
+              cases hArgEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm arg with
               | error _ => rw [hArgEm] at hEmitTerm; cases hEmitTerm
               | ok arg' =>
                 rw [hArgEm] at hEmitTerm
@@ -5157,10 +4973,10 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
         have hDiagEq : trapDiagnostic bir.project entry.kind entry.origin.operation entry.origin.lexical =
             (renderTrapLine entry.kind resolved).toUTF8 := by
           rw [trapDiagnostic_origin, hRtSite]; rfl
-        dsimp only [normalizeTerm] at hNormTerm
+        dsimp only [EmitLCB.Legacy.normalizeTerm] at hNormTerm
         have hNbTerm : nb.term = .trap slot := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [emitTerm] at hEmitTerm
+        dsimp only [EmitLCB.Legacy.emitTerm] at hEmitTerm
         cases Except.ok.inj hEmitTerm
         have hStepRet : Source.step output.body q = .ok (.returned (trapWord slot.index)) :=
           step_ret hBodyGet hQPosEnd hLbTerm (by rw [ctx.hBodyEq]; exact read_literal q.environment _)
@@ -5199,8 +5015,8 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     {ty : EarlyTy} {dst : LegacySSAValue EarlyTy ty}
     {fop : (sliceLoweringLanguage slice).operation .read [ty] ty}
@@ -5209,11 +5025,11 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcLt : p.instruction < blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => instWidth op.instruction).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Legacy.instWidth op.instruction).sum)
     (hOpAt : blk.body[p.instruction]? = some op)
     (hInstEq : op.instruction = .op dst fop (.cons arg .nil) [])
     (hOutcome : (birMemoryView (language := sliceLanguage slice) bir).InstructionStepWith
@@ -5229,17 +5045,17 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     rw [List.getElem?_map, hOpAt]; rfl
   have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
   obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
-  have hSliceQ : ∀ k, k < instWidth op.instruction → lb.instructions[q.position + k]? = xs[k]? := by
+  have hSliceQ : ∀ k, k < EmitLCB.Legacy.instWidth op.instruction → lb.instructions[q.position + k]? = xs[k]? := by
     intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
-  let nBase := blockBase ctx.norm q.block + instBase q.block nb p.instruction
-  have hNBaseLt : ∀ off, off < instWidth op.instruction → nBase + off < valueCount ctx.norm := by
+  let nBase := EmitLCB.Legacy.blockBase ctx.norm q.block + EmitLCB.Legacy.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.Legacy.instWidth op.instruction → nBase + off < EmitLCB.Legacy.valueCount ctx.norm := by
     intro off hoff
     have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
     have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
     omega
-  have hQPosSucc : q.position + instWidth op.instruction =
-      ((blk.body.take (p.instruction + 1)).map fun o => instWidth o.instruction).sum := by
-    rw [hQPos, list_sum_take_add (fun o => instWidth o.instruction) hOpAt]
+  have hQPosSucc : q.position + EmitLCB.Legacy.instWidth op.instruction =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Legacy.instWidth o.instruction).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Legacy.instWidth o.instruction) hOpAt]
   rw [hInstEq] at hOutcome hEmitInst hSliceQ hNBaseLt hQPosSucc
   obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, hNextEq⟩ := hOutcome
   obtain ⟨_, hEffNil, hStoreEq, hExecOp⟩ := execEarlyOp_of_sliceOperation hOpSem
@@ -5289,23 +5105,23 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
       rw [execWriteParams_of_writeParams ctx.hEntry hPr0.1.frame hPr0.1.movedFields
         (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
       exact congrArg some hP'Eq.symm
-    dsimp only [emitInst] at hEmitInst
+    dsimp only [EmitLCB.Legacy.emitInst] at hEmitInst
     simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at hEmitInst
-    cases hArgEm : emitRead (sliceLanguage slice) ctx.norm arg with
+    cases hArgEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm arg with
     | error _ => rw [hArgEm] at hEmitInst; cases hEmitInst
     | ok arg' =>
       rw [hArgEm] at hEmitInst; dsimp only [pure, Except.pure] at hEmitInst
       cases Except.ok.inj hEmitInst
       obtain ⟨hV0Rng, hArgRd⟩ := sim_readAgree ctx hSim hArgEm hR0
       have hInst0 : lb.instructions[q.position]? = some (wordIns nBase (.copy arg')) := by
-        have := hSliceQ 0 (by dsimp only [instWidth]; omega); simpa using this
+        have := hSliceQ 0 (by dsimp only [EmitLCB.Legacy.instWidth]; omega); simpa using this
       have hEv : Source.evaluate q.environment (wordIns nBase (.copy arg')) = .ok (encVal result) := by
         simp [Source.evaluate, wordIns, hArgRd]
       have hNBaseLtSz : nBase < q.environment.size :=
-        hSim.envSz.symm ▸ hNBaseLt 0 (by dsimp only [instWidth]; omega)
+        hSim.envSz.symm ▸ hNBaseLt 0 (by dsimp only [EmitLCB.Legacy.instWidth]; omega)
       have hW0 : Source.write output.body q.environment nBase (encVal result) =
           .ok (q.environment.set! nBase (some (encVal result))) :=
-        write_ok (ctx.bodyWidths (hNBaseLt 0 (by dsimp only [instWidth]; omega))) hNBaseLtSz (encVal_width result)
+        write_ok (ctx.bodyWidths (hNBaseLt 0 (by dsimp only [EmitLCB.Legacy.instWidth]; omega))) hNBaseLtSz (encVal_width result)
       have hStep1 : Source.Step output.body q ⟨q.block, q.position + 1,
           q.environment.set! nBase (some (encVal result))⟩ :=
         step_body hBodyGet hInst0 hEv hW0
@@ -5314,7 +5130,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
         hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
       · simp [hP'Eq, MemoryRegisters.advance, hBlkS, hPr0.2.1, hPBlk]
       · simp [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1]; omega
-      · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1, instWidth] using hQPosSucc
+      · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1, EmitLCB.Legacy.instWidth] using hQPosSucc
       · simp only [size_set!, hSim.envSz]
       · intro r v hr
         rw [hP'Eq] at hr
@@ -5323,7 +5139,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
         · subst hEqD
           rw [hLkDst] at hr; cases Option.some.inj hr
           refine ⟨hV0Rng, fun slot hSlot => ?_⟩
-          have hDstSlot : regId ctx.norm dst.id = some nBase := by
+          have hDstSlot : EmitLCB.Legacy.regId ctx.norm dst.id = some nBase := by
             have h := ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
             simpa [nBase] using h
           rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
@@ -5337,7 +5153,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
             have hMem := alist_lookup_mem hSlot
             rw [← hEq] at hMem
             have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
-              (off := 0) (by rw [hInstEq]; dsimp only [instWidth]; omega) (by simpa [nBase] using hMem)
+              (off := 0) (by rw [hInstEq]; dsimp only [EmitLCB.Legacy.instWidth]; omega) (by simpa [nBase] using hMem)
             rw [hInstEq] at hDef
             exact hEqD (Prod.mk.inj (List.mem_singleton.mp hDef)).1
           rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne hSlotNe]
@@ -5347,8 +5163,8 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     {mOp : MachineOp} {wOp : WrapOp} {t : IntTy}
     {dst : LegacySSAValue EarlyTy (.scalar (.int t))}
@@ -5359,11 +5175,11 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcLt : p.instruction < blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => instWidth op.instruction).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Legacy.instWidth op.instruction).sum)
     (hOpAt : blk.body[p.instruction]? = some op)
     (hInstEq : op.instruction = .op dst fop (.cons lhs (.cons rhs .nil)) [])
     (hOutcome : (birMemoryView (language := sliceLanguage slice) bir).InstructionStepWith
@@ -5379,17 +5195,17 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
     rw [List.getElem?_map, hOpAt]; rfl
   have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
   obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
-  have hSliceQ : ∀ k, k < instWidth op.instruction → lb.instructions[q.position + k]? = xs[k]? := by
+  have hSliceQ : ∀ k, k < EmitLCB.Legacy.instWidth op.instruction → lb.instructions[q.position + k]? = xs[k]? := by
     intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
-  let nBase := blockBase ctx.norm q.block + instBase q.block nb p.instruction
-  have hNBaseLt : ∀ off, off < instWidth op.instruction → nBase + off < valueCount ctx.norm := by
+  let nBase := EmitLCB.Legacy.blockBase ctx.norm q.block + EmitLCB.Legacy.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.Legacy.instWidth op.instruction → nBase + off < EmitLCB.Legacy.valueCount ctx.norm := by
     intro off hoff
     have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
     have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
     omega
-  have hQPosSucc : q.position + instWidth op.instruction =
-      ((blk.body.take (p.instruction + 1)).map fun o => instWidth o.instruction).sum := by
-    rw [hQPos, list_sum_take_add (fun o => instWidth o.instruction) hOpAt]
+  have hQPosSucc : q.position + EmitLCB.Legacy.instWidth op.instruction =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Legacy.instWidth o.instruction).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Legacy.instWidth o.instruction) hOpAt]
   rw [hInstEq] at hOutcome hEmitInst hSliceQ hNBaseLt hQPosSucc
   obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, hNextEq⟩ := hOutcome
   obtain ⟨_, hEffNil, hStoreEq, hExecOp⟩ := execEarlyOp_of_sliceOperation hOpSem
@@ -5464,16 +5280,16 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
         rw [execWriteParams_of_writeParams ctx.hEntry hPr1.1.frame hPr1.1.movedFields
           (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
         exact congrArg some hP'Eq.symm
-      dsimp only [emitInst, List.isEmpty_nil, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
+      dsimp only [EmitLCB.Legacy.emitInst, List.isEmpty_nil, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
       have hSc : (sliceLanguage slice).scalarType (.scalar (.int t)) = some (.int t) := rfl
       rw [hSc] at hEmitInst; dsimp only at hEmitInst
       rw [htProf] at hEmitInst
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
-      cases hLhsEm : emitRead (sliceLanguage slice) ctx.norm lhs with
+      cases hLhsEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm lhs with
       | error _ => rw [hLhsEm] at hEmitInst; cases hEmitInst
       | ok lhs' =>
         rw [hLhsEm] at hEmitInst; dsimp only at hEmitInst
-        cases hRhsEm : emitRead (sliceLanguage slice) ctx.norm rhs with
+        cases hRhsEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm rhs with
         | error _ => rw [hRhsEm] at hEmitInst; cases hEmitInst
         | ok rhs' =>
           rw [hRhsEm] at hEmitInst; dsimp only [pure, Except.pure] at hEmitInst
@@ -5488,9 +5304,9 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
                 fun r v hr => hSim.env r v (hPr0.2.2.2.1 r v hr)⟩
             exact (sim_readAgree ctx hSimAfterR0 hRhsEm hR1).2
           have hBound3 : nBase + 3 < q.environment.size :=
-            hSim.envSz.symm ▸ hNBaseLt 3 (by dsimp only [instWidth]; omega)
+            hSim.envSz.symm ▸ hNBaseLt 3 (by dsimp only [EmitLCB.Legacy.instWidth]; omega)
           have hSteps4 := wrap_steps (s := q) (op := .add) (t := t) (n := nBase)
-            htProf hBodyGet (fun k hk => hSliceQ k (by dsimp only [instWidth]; exact hk))
+            htProf hBodyGet (fun k hk => hSliceQ k (by dsimp only [EmitLCB.Legacy.instWidth]; exact hk))
             hLhsRd hRhsRd (fun m hm => ctx.bodyWidths (hSim.envSz ▸ hm)) hBound3
           have hWrapEq : wrapping t .add x y = x + y :=
             wrapping_add_eq_of_no_overflow t x y ((checked_add_no_overflow_iff t x y).mpr hSumInR)
@@ -5500,7 +5316,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
             hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
           · simp [hP'Eq, MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1, hPBlk]
           · simp [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1]; omega
-          · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, instWidth] using hQPosSucc
+          · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.Legacy.instWidth] using hQPosSucc
           · simp [size_set4, hSim.envSz]
           · intro r v hr
             rw [hP'Eq] at hr
@@ -5509,7 +5325,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
             · subst hEqD
               rw [hLkDst] at hr; cases Option.some.inj hr
               refine ⟨hSumInR, fun slot hSlot => ?_⟩
-              have hDstSlot : regId ctx.norm dst.id = some (nBase + 3) :=
+              have hDstSlot : EmitLCB.Legacy.regId ctx.norm dst.id = some (nBase + 3) :=
                 ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
               rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
               rw [set4, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
@@ -5538,8 +5354,8 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     {t : IntTy} {dst : LegacySSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t)}
     {flag : LegacySSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).bool)}
@@ -5549,11 +5365,11 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcLt : p.instruction < blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => instWidth op.instruction).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Legacy.instWidth op.instruction).sum)
     (hOpAt : blk.body[p.instruction]? = some op)
     (hInstEq : op.instruction = .addWithOverflow t dst flag lhs rhs)
     (hOutcome : (birMemoryView (language := sliceLanguage slice) bir).InstructionStepWith
@@ -5569,17 +5385,17 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     rw [List.getElem?_map, hOpAt]; rfl
   have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
   obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
-  have hSliceQ : ∀ k, k < instWidth op.instruction → lb.instructions[q.position + k]? = xs[k]? := by
+  have hSliceQ : ∀ k, k < EmitLCB.Legacy.instWidth op.instruction → lb.instructions[q.position + k]? = xs[k]? := by
     intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
-  let nBase := blockBase ctx.norm q.block + instBase q.block nb p.instruction
-  have hNBaseLt : ∀ off, off < instWidth op.instruction → nBase + off < valueCount ctx.norm := by
+  let nBase := EmitLCB.Legacy.blockBase ctx.norm q.block + EmitLCB.Legacy.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.Legacy.instWidth op.instruction → nBase + off < EmitLCB.Legacy.valueCount ctx.norm := by
     intro off hoff
     have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
     have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
     omega
-  have hQPosSucc : q.position + instWidth op.instruction =
-      ((blk.body.take (p.instruction + 1)).map fun o => instWidth o.instruction).sum := by
-    rw [hQPos, list_sum_take_add (fun o => instWidth o.instruction) hOpAt]
+  have hQPosSucc : q.position + EmitLCB.Legacy.instWidth op.instruction =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Legacy.instWidth o.instruction).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Legacy.instWidth o.instruction) hOpAt]
   rw [hInstEq] at hOutcome hEmitInst hSliceQ hNBaseLt hQPosSucc
   obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hR0, hR1, hLvEq, hRvEq, hPO, hNextEq⟩ := hOutcome
   change lv = .scalar (.int t x) at hLvEq
@@ -5620,14 +5436,14 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
         · exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩
         · exact ⟨⟨flag.id, rfl⟩, rfl, rfl⟩) hPO']
     exact congrArg some hNextEq.symm
-  dsimp only [emitInst, bind, Except.bind] at hEmitInst
+  dsimp only [EmitLCB.Legacy.emitInst, bind, Except.bind] at hEmitInst
   rw [htProf] at hEmitInst
   simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
-  cases hLhsEm : emitRead (sliceLanguage slice) ctx.norm lhs with
+  cases hLhsEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm lhs with
   | error _ => simp only [hLhsEm] at hEmitInst; cases hEmitInst
   | ok lhs' =>
     simp only [hLhsEm] at hEmitInst
-    cases hRhsEm : emitRead (sliceLanguage slice) ctx.norm rhs with
+    cases hRhsEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm rhs with
     | error _ => simp only [hRhsEm] at hEmitInst; cases hEmitInst
     | ok rhs' =>
       simp only [hRhsEm, pure, Except.pure] at hEmitInst
@@ -5640,17 +5456,17 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
           fun r v hr => hSim.env r v (hPr0.2.2.2.1 r v hr)⟩
       obtain ⟨hyInR, hRhsRd⟩ := sim_readAgree ctx hSimAfterR0 hRhsEm hR1
       have hBound5 : nBase + 5 < q.environment.size :=
-        hSim.envSz.symm ▸ hNBaseLt 5 (by dsimp only [instWidth]; omega)
+        hSim.envSz.symm ▸ hNBaseLt 5 (by dsimp only [EmitLCB.Legacy.instWidth]; omega)
       obtain ⟨u4, hSteps6⟩ := checkedAdd_steps (s := q) (t := t) (n := nBase)
         htProf hxInR hyInR hBodyGet
-        (fun k hk => hSliceQ k (by dsimp only [instWidth]; exact hk))
+        (fun k hk => hSliceQ k (by dsimp only [EmitLCB.Legacy.instWidth]; exact hk))
         hLhsRd hRhsRd (fun m hm => ctx.bodyWidths (hSim.envSz ▸ hm)) hBound5
       refine ⟨hDet, 6, _, by decide, hSteps6, ?_⟩
       refine ⟨hPure', ⟨rk, blk, nb, lb, hBlkGet, ?_, hQBlk, hNormGet, hBodyGet, hEmitBlk,
         hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
       · simp [hNextEq, MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1, hPBlk]
       · simp [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1]; omega
-      · simpa [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, instWidth] using hQPosSucc
+      · simpa [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.Legacy.instWidth] using hQPosSucc
       · simp only [size_set!, size_set4, hSim.envSz]
       · intro r v hr
         rw [hNextEq] at hr
@@ -5659,7 +5475,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
         · subst hEqD
           rw [hLkDst] at hr; cases Option.some.inj hr
           refine ⟨wrapping_add_inRange t x y, fun slot hSlot => ?_⟩
-          have hDstSlot : regId ctx.norm dst.id = some (nBase + 3) :=
+          have hDstSlot : EmitLCB.Legacy.regId ctx.norm dst.id = some (nBase + 3) :=
             ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
           rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
           rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by omega),
@@ -5671,7 +5487,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
           · subst hEqF
             rw [hLkFlag] at hr; cases Option.some.inj hr
             refine ⟨trivial, fun slot hSlot => ?_⟩
-            have hFlagSlot : regId ctx.norm flag.id = some (nBase + 5) :=
+            have hFlagSlot : EmitLCB.Legacy.regId ctx.norm flag.id = some (nBase + 5) :=
               ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_of_mem _ List.mem_cons_self)
             rw [hFlagSlot] at hSlot; cases Option.some.inj hSlot
             rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
@@ -5688,7 +5504,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
               have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
                 (off := off) (by rw [hInstEq]; exact hoff) hMem
               rw [hInstEq] at hDef
-              simp only [instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hDef
+              simp only [EmitLCB.Legacy.instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hDef
               rcases hDef with ⟨hR, _⟩ | ⟨hR, _⟩
               · exact hEqD hR
               · exact hEqF hR
@@ -5705,26 +5521,26 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {st p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
-    {edge : BIREdge (sliceLoweringLanguage slice)} {predIdx : Nat}
-    {pNb : NormBlock (sliceLoweringLanguage slice)}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {edge : EmitLCB.Legacy.BIREdge (sliceLoweringLanguage slice)} {predIdx : Nat}
+    {pNb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)}
     (hBlkGet : ctx.blocks[rk]? = some blk)
     (hEdgeMem : edge ∈ blk.ending.successors)
     (hSimSt : SimInv ctx st q)
     (hTr : (birMemoryView (language := sliceLanguage slice) bir).Transfer
       ⟨edge.target, edge.arguments.map (birOpnd ctx.base)⟩ st p' false)
     (hPNb : ctx.norm.blocks[predIdx]? = some pNb)
-    {tgtRk : Nat} {tgtBlk : BIRBlock (sliceLoweringLanguage slice)}
-    {tgtNb : NormBlock (sliceLoweringLanguage slice)} {tgtLb : Source.Block}
+    {tgtRk : Nat} {tgtBlk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {tgtNb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {tgtLb : Source.Block}
     (hTgtGet : ctx.blocks[tgtRk]? = some tgtBlk) (hTgtId : tgtBlk.id = edge.target)
     (hTgtNorm : ctx.norm.blocks[ctx.offset + tgtRk]? = some tgtNb)
     (hTgtBody : output.body.blocks[ctx.offset + tgtRk]? = some tgtLb)
-    (hTgtEmit : emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk, tgtNb) = .ok tgtLb)
+    (hTgtEmit : EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk, tgtNb) = .ok tgtLb)
     (hTgtSrc : tgtNb.sourceId = some tgtBlk.id) (hTgtP : tgtNb.params = tgtBlk.params)
     (hTgtB : tgtNb.body = tgtBlk.body)
-    (hTgtNT : normalizeTerm ctx.indices ctx.splits (ctx.offset + tgtRk) tgtBlk.ending = .ok tgtNb.term)
+    (hTgtNT : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits (ctx.offset + tgtRk) tgtBlk.ending = .ok tgtNb.term)
     (hUniqEdge : tgtBlk.params ≠ [] →
-      edgesTo (ctx.offset + tgtRk) predIdx pNb.term = [(predIdx, .reads edge.arguments)]) :
+      EmitLCB.Legacy.edgesTo (ctx.offset + tgtRk) predIdx pNb.term = [(predIdx, .reads edge.arguments)]) :
     ∃ q', Source.transfer output.body predIdx (ctx.offset + tgtRk) q.environment = .ok q' ∧
       SimInv ctx p' q' := by
   let sLang := sliceLanguage slice
@@ -5745,7 +5561,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
   have hTgtIdxNe0 : ctx.offset + tgtRk ≠ 0 := by
     by_cases hIsE : tgtBlk.id = ctx.graph.entry
     · have hHasInc : ctx.entryHasPreds = true := by
-        unfold LCBCtx.entryHasPreds hasIncomingEdge
+        unfold LCBCtx.entryHasPreds EmitLCB.Legacy.hasIncomingEdge
         exact List.any_eq_true.mpr ⟨blk, List.mem_of_getElem? hBlkGet,
           List.any_eq_true.mpr ⟨edge, hEdgeMem, beq_iff_eq.mpr (hTgtId.symm.trans hIsE)⟩⟩
       have hOff1 : ctx.offset = 1 := by simp [LCBCtx.offset, hHasInc]
@@ -5762,21 +5578,21 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
   have hPhisLen : phis.length = tgtBlk.params.length := by
     rw [hPhisLen0, indexed_length, hTgtP]
   let w : Source.Phi → Source.Value := fun phi =>
-    match values[phi.destination - blockBase ctx.norm (ctx.offset + tgtRk)]? with
+    match values[phi.destination - EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk)]? with
     | some v => encVal v
     | none => word 0
   have hPhiAt : ∀ k (hk : k < phis.length),
       ∃ phi, phis[k]? = some phi ∧
-        phi.destination = blockBase ctx.norm (ctx.offset + tgtRk) + k ∧
+        phi.destination = EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧
         phi.width = .word ∧
-        emitPhi sLang ctx.norm (ctx.offset + tgtRk) k = .ok phi := by
+        EmitLCB.Legacy.emitPhi sLang ctx.norm (ctx.offset + tgtRk) k = .ok phi := by
     intro k hk
     have hkP : k < tgtNb.params.length := by rw [hTgtP]; omega
     have hPIdx : (indexed tgtNb.params)[k]? = some (k, tgtNb.params[k]) := by
       rw [Backend.Runtime.getElem?_indexed, List.getElem?_eq_getElem hkP]; rfl
     obtain ⟨phi, hPhiGet, hPhiEm⟩ := hPhisEl hPIdx
-    have hDest : phi.destination = blockBase ctx.norm (ctx.offset + tgtRk) + k ∧ phi.width = .word := by
-      unfold emitPhi at hPhiEm
+    have hDest : phi.destination = EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧ phi.width = .word := by
+      unfold EmitLCB.Legacy.emitPhi at hPhiEm
       dsimp only [bind, Except.bind, pure, Except.pure] at hPhiEm
       split at hPhiEm
       · cases hPhiEm
@@ -5798,22 +5614,22 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       intro hNil; rw [hNil] at hPhisLen; dsimp only [List.length_nil] at hPhisLen; omega
     have hEdgesFilt := incomingEdges_filter ctx.norm (ctx.offset + tgtRk) predIdx hPNb
     rw [hUniqEdge hParamsNe] at hEdgesFilt
-    let emitArm : Nat × PhiEdgeArg (sliceLoweringLanguage slice) → Except StageFailure Source.Operand :=
+    let emitArm : Nat × EmitLCB.Legacy.PhiEdgeArg (sliceLoweringLanguage slice) → Except StageFailure Source.Operand :=
       fun p => match p.2 with
         | .entryParam count =>
           if i < count then .ok (.local i) else .error (.invalidInput invalidInputRule)
         | .reads args =>
           match args[i]? with
-          | some ⟨_, read⟩ => emitRead (sliceLanguage slice) ctx.norm read
+          | some ⟨_, read⟩ => EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm read
           | none => .error (.invalidInput invalidInputRule)
-    have hEmitPhiBody : emitPhi (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk) i =
+    have hEmitPhiBody : EmitLCB.Legacy.emitPhi (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk) i =
         (do
-          let arms ← (incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
+          let arms ← (EmitLCB.Legacy.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
             let b ← emitArm a
             return (a.1, b))
-          return { destination := blockBase ctx.norm (ctx.offset + tgtRk) + i,
+          return { destination := EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk) + i,
                    width := .word, incoming := arms.toArray }) := by
-      unfold emitPhi
+      unfold EmitLCB.Legacy.emitPhi
       congr 1
       congr 1
       funext ⟨predIdx, edgeArg⟩
@@ -5821,7 +5637,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       | entryParam count => dsimp only [emitArm]; split <;> rfl
       | reads args => dsimp only [emitArm]; cases args[i]? <;> rfl
     rw [hEmitPhiBody] at hPhiEm
-    cases hArms : (incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
+    cases hArms : (EmitLCB.Legacy.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
         let b ← emitArm a
         return (a.1, b)) with
     | error _ => rw [hArms] at hPhiEm; cases hPhiEm
@@ -5834,7 +5650,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       have hiLtArgs : i < edge.arguments.length := by omega
       have hArgGet : edge.arguments[i]? = some edge.arguments[i] := List.getElem?_eq_getElem hiLtArgs
       rw [hArgGet] at hFiltMap
-      cases hRdEm : emitRead (sliceLanguage slice) ctx.norm edge.arguments[i].2 with
+      cases hRdEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm edge.arguments[i].2 with
       | error _ => simp [hRdEm, bind, Except.bind] at hFiltMap
       | ok opnd =>
         simp only [hRdEm, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hFiltMap
@@ -5849,15 +5665,15 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
           rw [hArm] at hRdEm hValSpec
           cases read with
           | literal lit =>
-            dsimp only [emitRead] at hRdEm
+            dsimp only [EmitLCB.Legacy.emitRead] at hRdEm
             rw [decodeLiteralWord_slice (slice := slice) lit, hValSpec] at hRdEm
             dsimp only [Option.map] at hRdEm
             cases Except.ok.inj hRdEm
             simp only [Source.read, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
               bind, Except.bind, pure, Except.pure]
           | value reg =>
-            dsimp only [emitRead] at hRdEm
-            cases hSlot : regId ctx.norm reg.id with
+            dsimp only [EmitLCB.Legacy.emitRead] at hRdEm
+            cases hSlot : EmitLCB.Legacy.regId ctx.norm reg.id with
             | none => rw [hSlot] at hRdEm; cases hRdEm
             | some slot =>
               rw [hSlot] at hRdEm; dsimp only at hRdEm
@@ -5866,7 +5682,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
               simp only [Source.read, hAt, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
                 bind, Except.bind, pure, Except.pure]
         refine ⟨predIdx, opnd, hArrFilt, ?_⟩
-        have hWVal : w ⟨blockBase ctx.norm (ctx.offset + tgtRk) + i, .word, arms.toArray⟩ = encVal values[i] := by
+        have hWVal : w ⟨EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk) + i, .word, arms.toArray⟩ = encVal values[i] := by
           dsimp only [w]; rw [Nat.add_sub_cancel_left, hValGet]
         rw [hWVal]; exact hSrcRd
   have hDestNodup : (tgtLb.phis.toList.map (·.destination)).Nodup := by
@@ -5888,7 +5704,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
         have hp2 := h (k + 1) p0 hk
         rw [ha, hp2] at hEq
         exact Nat.succ_ne_zero k (Nat.add_left_cancel hEq)
-    refine hDestsNdGen (blockBase ctx.norm (ctx.offset + tgtRk)) phis fun k phi hk => ?_
+    refine hDestsNdGen (EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk)) phis fun k phi hk => ?_
     have hkLt : k < phis.length := by
       rcases Nat.lt_or_ge k phis.length with h | h
       · exact h
@@ -5907,31 +5723,31 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       · rw [List.getElem?_eq_none h] at hPhiGet; cases hPhiGet
     obtain ⟨phi', hPhi'Get, hDest, _, _⟩ := hPhiAt k hk
     rw [hPhi'Get] at hPhiGet; cases Option.some.inj hPhiGet
-    have hLtVC : phi.destination < valueCount ctx.norm := by
+    have hLtVC : phi.destination < EmitLCB.Legacy.valueCount ctx.norm := by
       have h1 := blockBase_add_size_le_valueCount ctx.norm hTgtNorm
-      have hPhiCnt : blockPhiCount (ctx.offset + tgtRk) tgtNb = tgtBlk.params.length := by
-        unfold blockPhiCount; simp [beq_false_of_ne hTgtIdxNe0, hTgtP]
+      have hPhiCnt : EmitLCB.Legacy.blockPhiCount (ctx.offset + tgtRk) tgtNb = tgtBlk.params.length := by
+        unfold EmitLCB.Legacy.blockPhiCount; simp [beq_false_of_ne hTgtIdxNe0, hTgtP]
       have hkP : k < tgtBlk.params.length := hPhisLen ▸ hk
-      unfold blockSize at h1
+      unfold EmitLCB.Legacy.blockSize at h1
       rw [hPhiCnt] at h1
       rw [hDest]
       exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hkP _)
         (Nat.le_trans (Nat.add_le_add_left (Nat.le_add_right _ _) _) h1)
     refine ⟨ctx.bodyWidths hLtVC, hSimSt.envSz.symm ▸ hLtVC, ?_⟩
     dsimp only [w]
-    cases values[phi.destination - blockBase ctx.norm (ctx.offset + tgtRk)]? with
+    cases values[phi.destination - EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk)]? with
     | none => rfl
     | some v => exact encVal_width v
   have hTrOk := transfer_ok hTgtBody w hPhiCond hDestNodup hPhiW
   let env' := tgtLb.phis.toList.foldl (fun u phi => u.set! phi.destination (some (w phi))) q.environment
   refine ⟨⟨ctx.offset + tgtRk, 0, env'⟩, hTrOk, ?_⟩
-  have hEnv'Sz : env'.size = valueCount ctx.norm := by
+  have hEnv'Sz : env'.size = EmitLCB.Legacy.valueCount ctx.norm := by
     dsimp only [env']
     rw [size_foldl_set (·.destination) (fun phi => some (w phi)), hSimSt.envSz]
   have hFoldlLookup : ∀ (ps : List Source.Phi) (init : Source.Environment),
-      init.size = valueCount ctx.norm →
+      init.size = EmitLCB.Legacy.valueCount ctx.norm →
       (ps.map (·.destination)).Nodup →
-      (∀ phi ∈ ps, phi.destination < valueCount ctx.norm) →
+      (∀ phi ∈ ps, phi.destination < EmitLCB.Legacy.valueCount ctx.norm) →
       (∀ phi ∈ ps, (ps.foldl (fun u x => u.set! x.destination (some (w x))) init)[phi.destination]? =
         some (some (w phi))) ∧
       (∀ slot, (∀ phi ∈ ps, phi.destination ≠ slot) →
@@ -5945,7 +5761,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       intro init hSz hNd hLt
       rw [List.map_cons, List.nodup_cons] at hNd
       have hHdLt : hd.destination < init.size := hSz.symm ▸ hLt hd List.mem_cons_self
-      have hStepSz : (init.set! hd.destination (some (w hd))).size = valueCount ctx.norm := by
+      have hStepSz : (init.set! hd.destination (some (w hd))).size = EmitLCB.Legacy.valueCount ctx.norm := by
         rw [size_set!, hSz]
       obtain ⟨hTlIn, hTlOut⟩ := ih (init.set! hd.destination (some (w hd))) hStepSz hNd.2
         (fun x hx => hLt x (List.mem_cons_of_mem _ hx))
@@ -6011,7 +5827,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       | literal lit => exact sliceLiteral_inRange hValSpec
       | value reg => exact (hSimSt.env reg.id values[k] hValSpec).1
     refine ⟨hVRng, fun slot hSlot => ?_⟩
-    have hParamSlot : regId ctx.norm r = some (blockBase ctx.norm (ctx.offset + tgtRk) + k) := by
+    have hParamSlot : EmitLCB.Legacy.regId ctx.norm r = some (EmitLCB.Legacy.blockBase ctx.norm (ctx.offset + tgtRk) + k) := by
       rw [← hPEqR]
       exact ctx.regIdParam hTgtNorm hTgtIdxNe0 (hTgtP.symm ▸ hPGet)
     rw [hParamSlot] at hSlot; cases Option.some.inj hSlot
@@ -6058,18 +5874,18 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
-    {edge : BIREdge (sliceLoweringLanguage slice)}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {edge : EmitLCB.Legacy.BIREdge (sliceLoweringLanguage slice)}
     (hSim : SimInv ctx p q)
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hNbB : nb.body = blk.body)
-    (hNormTerm : normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcEq : p.instruction = blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => instWidth op.instruction).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Legacy.instWidth op.instruction).sum)
     (hEnd : blk.ending = .jump edge)
     (hCtrl : (birMemoryView (language := sliceLanguage slice) bir).Transfer
       ⟨edge.target, edge.arguments.map (birOpnd ctx.base)⟩ p p' false) :
@@ -6111,11 +5927,11 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
   have hLkTgt : AList.lookup ctx.indices edge.target = some (ctx.offset + tgtRk) :=
     hTgtId ▸ ctx.indicesAt hTgtGet
-  dsimp only [normalizeTerm] at hNormTerm
+  dsimp only [EmitLCB.Legacy.normalizeTerm] at hNormTerm
   rw [hLkTgt] at hNormTerm
   have hNbTerm : nb.term = .jump (ctx.offset + tgtRk) edge.arguments := (Except.ok.inj hNormTerm).symm
   rw [hNbTerm] at hEmitTerm
-  dsimp only [emitTerm] at hEmitTerm
+  dsimp only [EmitLCB.Legacy.emitTerm] at hEmitTerm
   cases Except.ok.inj hEmitTerm
   have hDet : execBIRStep bir p = some p' := by
     unfold execBIRStep execMemoryStep; dsimp only
@@ -6149,7 +5965,7 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet (by simp [hEnd, LegacyBIRTerm.successors]) hSim
     ⟨values, afterRead, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
     hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
-    (fun _ => by rw [hNbTerm]; simp only [edgesTo, nat_beq_self, ↓reduceIte])
+    (fun _ => by rw [hNbTerm]; simp only [EmitLCB.Legacy.edgesTo, nat_beq_self, ↓reduceIte])
   have hStep1 : Source.Step output.body q q' := step_jump hBodyGet hQPosEnd hLbTerm hTrOk
   exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
 
@@ -6157,19 +5973,19 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.Legacy.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Legacy.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {test : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).bool)}
-    {yes no : BIREdge (sliceLoweringLanguage slice)}
+    {yes no : EmitLCB.Legacy.BIREdge (sliceLoweringLanguage slice)}
     (hSim : SimInv ctx p q)
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.Legacy.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.Legacy.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcEq : p.instruction = blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => instWidth op.instruction).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Legacy.instWidth op.instruction).sum)
     (hEnd : blk.ending = .branch test yes no)
     (hCtrl : (birMemoryView (language := sliceLanguage slice) bir).ControlStep
       p p' (birTerm bir ctx.base (.branch test yes no)) false) :
@@ -6276,7 +6092,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
       rw [hMTgtEq] at hPO ⊢
       exact execWriteParams_of_writeParams ctx.hEntry hPrAR.frame hPrAR.movedFields
         (fun q hq => by obtain ⟨p0, _, rfl⟩ := List.mem_map.mp hq; exact ⟨⟨p0.2.id, rfl⟩, rfl, rfl⟩) hPO
-  unfold normalizeTerm at hNormTerm
+  unfold EmitLCB.Legacy.normalizeTerm at hNormTerm
   cases hLkY : AList.lookup ctx.indices yes.target with
   | none => simp [hLkY] at hNormTerm
   | some yesIdx =>
@@ -6296,8 +6112,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
         rw [hFindSp] at hNormTerm
         have hNbTerm : nb.term = .branch test yesIdx yes.arguments sp.splitIndex [] := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [emitTerm, bind, Except.bind] at hEmitTerm
-        cases hTestEm : emitRead (sliceLanguage slice) ctx.norm test with
+        dsimp only [EmitLCB.Legacy.emitTerm, bind, Except.bind] at hEmitTerm
+        cases hTestEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm test with
         | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
         | ok test' =>
           rw [hTestEm] at hEmitTerm; dsimp only [pure, Except.pure] at hEmitTerm
@@ -6325,7 +6141,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
               (fun _ => by
                 rw [hNbTerm]
-                simp only [chosenEdge, edgesTo, nat_beq_self, nat_beq_false_of_ne hSpNe,
+                simp only [chosenEdge, EmitLCB.Legacy.edgesTo, nat_beq_self, nat_beq_false_of_ne hSpNe,
                   Bool.false_eq_true, ↓reduceIte, List.append_nil])
             have hStep1 : Source.Step output.body q q' :=
               step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
@@ -6344,7 +6160,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hSpNorm
               hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
               (fun _ => by
-                simp only [chosenEdge, edgesTo, hSpTgtEq, hSpArgsEq, nat_beq_self,
+                simp only [chosenEdge, EmitLCB.Legacy.edgesTo, hSpTgtEq, hSpArgsEq, nat_beq_self,
                   Bool.false_eq_true, ↓reduceIte])
             have hStep2 : Source.Step output.body ⟨sp.splitIndex, 0, q.environment⟩ q' :=
               step_jump hSpBody (by simp [hSpInsts]) hSpTerm (by rw [hSpTgtEq]; exact hTrOk)
@@ -6353,8 +6169,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
         rw [hFindSp] at hNormTerm
         have hNbTerm : nb.term = .branch test yesIdx yes.arguments rawNoIdx no.arguments := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [emitTerm, bind, Except.bind] at hEmitTerm
-        cases hTestEm : emitRead (sliceLanguage slice) ctx.norm test with
+        dsimp only [EmitLCB.Legacy.emitTerm, bind, Except.bind] at hEmitTerm
+        cases hTestEm : EmitLCB.Legacy.emitRead (sliceLanguage slice) ctx.norm test with
         | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
         | ok test' =>
           rw [hTestEm] at hEmitTerm; dsimp only [pure, Except.pure] at hEmitTerm
@@ -6375,8 +6191,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               have hGetN := (mem_indexed_getElem? hkn).2
               rw [hkEq, hGetN] at hGetY; cases Option.some.inj hGetY
               exact (Prod.mk.inj hEqY).1.symm.trans (Prod.mk.inj hEqN).1
-            have hTargetHasP : targetHasParams ctx.blocks yes.target = true := by
-              unfold targetHasParams
+            have hTargetHasP : EmitLCB.Legacy.targetHasParams ctx.blocks yes.target = true := by
+              unfold EmitLCB.Legacy.targetHasParams
               have hFindTgt : ctx.blocks.find? (·.id == yes.target) = some tgtBlk := by
                 have hYEqChosen : yes.target = tgtBlk.id := by
                   cases flag
@@ -6410,7 +6226,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               (fun hPNe => by
                 have hNe := (hArmsDistinct hPNe).symm
                 rw [hNbTerm]
-                simp only [chosenEdge, edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
+                simp only [chosenEdge, EmitLCB.Legacy.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
                   Bool.false_eq_true, ↓reduceIte, List.append_nil])
             have hStep1 : Source.Step output.body q q' :=
               step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
@@ -6424,7 +6240,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               (fun hPNe => by
                 have hNe := hArmsDistinct hPNe
                 rw [hNbTerm]
-                simp only [chosenEdge, edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
+                simp only [chosenEdge, EmitLCB.Legacy.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
                   Bool.false_eq_true, ↓reduceIte, List.nil_append])
             have hStep1 : Source.Step output.body q q' :=
               step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
@@ -6546,8 +6362,8 @@ private theorem sim_init {slice : Slice} {profile : Profile}
     rw [hAt]; simp [ctx.hEntryParamsEmpty]
   obtain ⟨nb0, lb0, hNorm0, hBody0, hEmit0, hSrc0, hNbP0, hNbB0, hNT0⟩ :=
     ctx.realAt (ctx.hBlocksCons ▸ List.getElem?_cons_zero)
-  let env0 : Source.Environment := Array.replicate (valueCount ctx.norm) none
-  have hEnv0Sz : env0.size = valueCount ctx.norm := by simp [env0]
+  let env0 : Source.Environment := Array.replicate (EmitLCB.Legacy.valueCount ctx.norm) none
+  have hEnv0Sz : env0.size = EmitLCB.Legacy.valueCount ctx.norm := by simp [env0]
   have hSimAt : SimInv ctx p0 ⟨ctx.offset + 0, 0, env0⟩ :=
     ⟨hP0Pure, ⟨0, ctx.entryBlk, nb0, lb0, ctx.hBlocksCons ▸ List.getElem?_cons_zero, hP0Blk, rfl,
       hNorm0, hBody0, hEmit0, hSrc0, hNbP0, hNbB0, hNT0,
@@ -6569,7 +6385,7 @@ private theorem sim_init {slice : Slice} {profile : Profile}
     exact ⟨⟨0, 0, env0⟩, 0, ⟨0, 0, env0⟩, hInit, .zero _, by simpa [hOff0] using hSimAt⟩
   | true =>
     have hOff1 : ctx.offset = 1 := by simp [LCBCtx.offset, hEPc]
-    let trampNb : NormBlock sLow :=
+    let trampNb : EmitLCB.Legacy.NormBlock sLow :=
       ⟨none, [], [], .jumpEntryParams 1 ctx.entryBlk.params.length⟩
     have hTrampNorm : ctx.norm.blocks[0]? = some trampNb := by
       rw [ctx.hNormBlksEq]
@@ -6909,6 +6725,11 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
 
 namespace FinalLCB
 
+private def finalProofGraph {Ty : Type} {lang : LoweringLanguage Ty}
+    (siteCount : Nat) (graph : BIRGraph lang) : NormalizedCFG lang :=
+  ⟨graph.entry, graph.blocks.toList.map fun b =>
+    ⟨b.id, b.params, b.body, RegTerminator.ofBIR siteCount b.ending, b.boundaryOrigins⟩⟩
+
 /-- Formation evidence used by the LCB simulation on final BIR. -/
 private structure Formation {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir : BIR lang profile) : Prop where
@@ -6942,8 +6763,8 @@ private theorem formation_of_wf {language : CoreLanguage} {lang : LoweringLangua
 
 
 private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
-    {xs : List (EmitLCB.Final.BIRBlock lang)} (hnd : (xs.map Block.id).Nodup)
-    {b₁ b₂ : EmitLCB.Final.BIRBlock lang} (h₁ : b₁ ∈ xs) (h₂ : b₂ ∈ xs) (hid : b₁.id = b₂.id) :
+    {xs : List (EmitLCB.BIRBlock lang)} (hnd : (xs.map Block.id).Nodup)
+    {b₁ b₂ : EmitLCB.BIRBlock lang} (h₁ : b₁ ∈ xs) (h₂ : b₂ ∈ xs) (hid : b₁.id = b₂.id) :
     b₁ = b₂ := by
   induction xs with
   | nil => cases h₁
@@ -6960,14 +6781,14 @@ private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
       | tail _ h2t => exact ih hnd.2 h1t h2t
 
 private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {blocks : List (EmitLCB.Final.BIRBlock lang)}
-    (hOrd : EmitLCB.Final.orderedReachableBlocks graph = some blocks)
+    {graph : BIRGraph lang} {blocks : List (EmitLCB.BIRBlock lang)}
+    (hOrd : EmitLCB.orderedReachableBlocks graph = some blocks)
     (hNd : (graph.blocks.toList.map Block.id).Nodup) :
     (blocks.map Block.id).Nodup ∧
     (∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ BIR.reachableBlocks graph) ∧
     (∀ blk ∈ graph.blocks.toList, blk.id ∈ BIR.reachableBlocks graph → blk ∈ blocks) ∧
     (∃ e0 rest, blocks = e0 :: rest ∧ e0.id = graph.entry) := by
-  unfold EmitLCB.Final.orderedReachableBlocks at hOrd
+  unfold EmitLCB.orderedReachableBlocks at hOrd
   cases hFind : graph.blocks.toList.find? (·.id == graph.entry) with
   | none => rw [hFind] at hOrd; cases hOrd
   | some entryBlk =>
@@ -6987,7 +6808,7 @@ private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
         have hf := List.mem_filter.mp hb
         have hNe : b.id ≠ graph.entry := bne_iff_ne.mp (Bool.and_eq_true_iff.mp hf.2).1
         exact hNe (hbId.trans hEId)
-      · have hFiltSub : ∀ (xs : List (EmitLCB.Final.BIRBlock lang)) (p : EmitLCB.Final.BIRBlock lang → Bool),
+      · have hFiltSub : ∀ (xs : List (EmitLCB.BIRBlock lang)) (p : EmitLCB.BIRBlock lang → Bool),
             (xs.map Block.id).Nodup → ((xs.filter p).map Block.id).Nodup := by
           intro xs p hnd
           induction xs with
@@ -7019,8 +6840,8 @@ private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
           exact ⟨hEq, hReach⟩⟩
 
 private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
-    (offset : Nat) (blocks : List (EmitLCB.Final.BIRBlock lang)) (indices : AList BlockId Nat) :
-    let splits := EmitLCB.Final.collectSplitEdges offset blocks indices
+    (offset : Nat) (blocks : List (EmitLCB.BIRBlock lang)) (indices : AList BlockId Nat) :
+    let splits := EmitLCB.collectSplitEdges offset blocks indices
     (∀ k sp, splits[k]? = some sp →
       sp.splitIndex = offset + blocks.length + k ∧
       ∃ j blk test yes no,
@@ -7028,45 +6849,45 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
         sp.predIndex = offset + j ∧
         blk.ending = .branch test yes no ∧
         yes.target = no.target ∧
-        EmitLCB.Final.targetHasParams blocks yes.target = true ∧
+        EmitLCB.targetHasParams blocks yes.target = true ∧
         AList.lookup indices yes.target = some sp.targetIndex ∧
         sp.targetId = yes.target ∧
         sp.arguments = no.arguments) ∧
-    (splits.map EmitLCB.Final.SplitEdge.predIndex).Nodup ∧
+    (splits.map EmitLCB.SplitEdge.predIndex).Nodup ∧
     (∀ j blk test yes no tgtIdx,
       blocks[j]? = some blk →
       blk.ending = .branch test yes no →
       yes.target = no.target →
-      EmitLCB.Final.targetHasParams blocks yes.target = true →
+      EmitLCB.targetHasParams blocks yes.target = true →
       AList.lookup indices yes.target = some tgtIdx →
       ∃ sp ∈ splits, sp.predIndex = offset + j ∧ sp.targetIndex = tgtIdx ∧ sp.arguments = no.arguments) := by
-  let P (sp : EmitLCB.Final.SplitEdge lang) : Prop :=
+  let P (sp : EmitLCB.SplitEdge lang) : Prop :=
     ∃ j blk test yes no,
       blocks[j]? = some blk ∧
       sp.predIndex = offset + j ∧
       blk.ending = .branch test yes no ∧
       yes.target = no.target ∧
-      EmitLCB.Final.targetHasParams blocks yes.target = true ∧
+      EmitLCB.targetHasParams blocks yes.target = true ∧
       AList.lookup indices yes.target = some sp.targetIndex ∧
       sp.targetId = yes.target ∧
       sp.arguments = no.arguments
-  have go : ∀ (xs : List (Nat × EmitLCB.Final.BIRBlock lang)) (nextIdx : Nat) (revAcc : List (EmitLCB.Final.SplitEdge lang)),
+  have go : ∀ (xs : List (Nat × EmitLCB.BIRBlock lang)) (nextIdx : Nat) (revAcc : List (EmitLCB.SplitEdge lang)),
       (∀ x ∈ xs, blocks[x.1]? = some x.2) →
       (xs.map Prod.fst).Nodup →
       (∀ sp ∈ revAcc, P sp) →
       (∀ sp ∈ revAcc, ∀ x ∈ xs, sp.predIndex ≠ offset + x.1) →
-      (revAcc.map EmitLCB.Final.SplitEdge.predIndex).Nodup →
+      (revAcc.map EmitLCB.SplitEdge.predIndex).Nodup →
       nextIdx = offset + blocks.length + revAcc.length →
       (∀ k sp, revAcc.reverse[k]? = some sp → sp.splitIndex = offset + blocks.length + k) →
-      let res := EmitLCB.Final.collectSplitEdges.go offset blocks indices xs nextIdx revAcc
+      let res := EmitLCB.collectSplitEdges.go offset blocks indices xs nextIdx revAcc
       (∀ sp ∈ revAcc, sp ∈ res) ∧
       (∀ k sp, res[k]? = some sp → sp.splitIndex = offset + blocks.length + k ∧ P sp) ∧
-      (res.map EmitLCB.Final.SplitEdge.predIndex).Nodup ∧
+      (res.map EmitLCB.SplitEdge.predIndex).Nodup ∧
       (∀ j blk test yes no tgtIdx,
         (j, blk) ∈ xs →
         blk.ending = .branch test yes no →
         yes.target = no.target →
-        EmitLCB.Final.targetHasParams blocks yes.target = true →
+        EmitLCB.targetHasParams blocks yes.target = true →
         AList.lookup indices yes.target = some tgtIdx →
         ∃ sp ∈ res, sp.predIndex = offset + j ∧ sp.targetIndex = tgtIdx ∧ sp.arguments = no.arguments) := by
     intro xs
@@ -7076,7 +6897,7 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
       refine ⟨fun sp hsp => List.mem_reverse.mpr hsp, ?_, ?_, fun _ _ _ _ _ _ hm => nomatch hm⟩
       · intro k sp hGet
         exact ⟨hIdxRev k sp hGet, hAcc sp (List.mem_reverse.mp (List.mem_of_getElem? hGet))⟩
-      · simpa only [EmitLCB.Final.collectSplitEdges.go, List.map_reverse] using list_nodup_reverse hAccNd
+      · simpa only [EmitLCB.collectSplitEdges.go, List.map_reverse] using list_nodup_reverse hAccNd
     | cons pair rest ih =>
       rcases pair with ⟨j, blk⟩
       intro nextIdx revAcc hXs hXsNd hAcc hDisj hAccNd hNext hIdxRev
@@ -7088,9 +6909,9 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
         fun sp hsp x hx => hDisj sp hsp x (List.mem_cons_of_mem _ hx)
       cases hEnd : blk.ending with
       | ret _ | trap _ | jump _ =>
-        have hEqGo : EmitLCB.Final.collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
-            EmitLCB.Final.collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
-          conv => lhs; unfold EmitLCB.Final.collectSplitEdges.go
+        have hEqGo : EmitLCB.collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
+            EmitLCB.collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
+          conv => lhs; unfold EmitLCB.collectSplitEdges.go
           rw [hEnd]
         rw [hEqGo]
         obtain ⟨hSub, hSpec, hNd, hFind⟩ := ih nextIdx revAcc hRestXs hXsNd.2 hAcc hDisjRest hAccNd hNext hIdxRev
@@ -7100,19 +6921,19 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
         | head => rw [hEnd] at hEnd'; cases hEnd'
         | tail _ htl => exact hFind j' blk' test yes no tgtIdx htl hEnd' hEqTgt hHas hLk
       | branch test0 yes0 no0 =>
-        have hEqGo : EmitLCB.Final.collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
-            if yes0.target == no0.target && EmitLCB.Final.targetHasParams blocks yes0.target then
+        have hEqGo : EmitLCB.collectSplitEdges.go offset blocks indices ((j, blk) :: rest) nextIdx revAcc =
+            if yes0.target == no0.target && EmitLCB.targetHasParams blocks yes0.target then
               match AList.lookup indices yes0.target with
               | some tgtIdx =>
-                EmitLCB.Final.collectSplitEdges.go offset blocks indices rest (nextIdx + 1)
+                EmitLCB.collectSplitEdges.go offset blocks indices rest (nextIdx + 1)
                   (⟨offset + j, nextIdx, yes0.target, tgtIdx, no0.arguments⟩ :: revAcc)
-              | none => EmitLCB.Final.collectSplitEdges.go offset blocks indices rest nextIdx revAcc
-            else EmitLCB.Final.collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
-          conv => lhs; unfold EmitLCB.Final.collectSplitEdges.go
+              | none => EmitLCB.collectSplitEdges.go offset blocks indices rest nextIdx revAcc
+            else EmitLCB.collectSplitEdges.go offset blocks indices rest nextIdx revAcc := by
+          conv => lhs; unfold EmitLCB.collectSplitEdges.go
           rw [hEnd]
           rfl
         rw [hEqGo]
-        by_cases hCond : (yes0.target == no0.target && EmitLCB.Final.targetHasParams blocks yes0.target) = true
+        by_cases hCond : (yes0.target == no0.target && EmitLCB.targetHasParams blocks yes0.target) = true
         · simp only [hCond, ↓reduceIte]
           obtain ⟨hTgtBeq, hHas0⟩ := Bool.and_eq_true_iff.mp hCond
           have hTgtEq0 : yes0.target = no0.target := eq_of_beq hTgtBeq
@@ -7127,7 +6948,7 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
               rw [hLk0] at hLk; cases hLk
             | tail _ htl => exact hFind j' blk' test yes no tgtIdx htl hEnd' hEqTgt hHas hLk
           | some ti0 =>
-            let sp0 : EmitLCB.Final.SplitEdge lang := ⟨offset + j, nextIdx, yes0.target, ti0, no0.arguments⟩
+            let sp0 : EmitLCB.SplitEdge lang := ⟨offset + j, nextIdx, yes0.target, ti0, no0.arguments⟩
             have hSp0P : P sp0 :=
               ⟨j, blk, test0, yes0, no0, hBlkGet, rfl, hEnd, hTgtEq0, hHas0, hLk0, rfl, rfl⟩
             have hAcc' : ∀ sp ∈ sp0 :: revAcc, P sp := by
@@ -7143,7 +6964,7 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
                 have hJx : j = x.1 := Nat.add_left_cancel hEq
                 exact hXsNd.1 (hJx ▸ List.mem_map.mpr ⟨x, hx, rfl⟩)
               | tail _ htl => exact hDisjRest sp htl x hx
-            have hNd' : ((sp0 :: revAcc).map EmitLCB.Final.SplitEdge.predIndex).Nodup := by
+            have hNd' : ((sp0 :: revAcc).map EmitLCB.SplitEdge.predIndex).Nodup := by
               rw [List.map_cons, List.nodup_cons]
               refine ⟨?_, hAccNd⟩
               intro hm
@@ -7182,12 +7003,12 @@ private theorem collectSplitEdges_spec {Ty : Type} {lang : LoweringLanguage Ty}
           cases hm with
           | head =>
             rw [hEnd] at hEnd'; cases hEnd'
-            have hT : (yes0.target == no0.target && EmitLCB.Final.targetHasParams blocks yes0.target) = true :=
+            have hT : (yes0.target == no0.target && EmitLCB.targetHasParams blocks yes0.target) = true :=
               Bool.and_eq_true_iff.mpr ⟨beq_iff_eq.mpr hEqTgt, hHas⟩
             exact absurd hT hCond
           | tail _ htl => exact hFind j' blk' test yes no tgtIdx htl hEnd' hEqTgt hHas hLk
   have hIdxNd : ((indexed blocks).map Prod.fst).Nodup := by
-    have goNd : ∀ n (ys : List (EmitLCB.Final.BIRBlock lang)),
+    have goNd : ∀ n (ys : List (EmitLCB.BIRBlock lang)),
         ((Backend.Runtime.indexedFrom n ys).map Prod.fst).Nodup ∧
         ∀ m ∈ (Backend.Runtime.indexedFrom n ys).map Prod.fst, n ≤ m := by
       intro n ys
@@ -7221,13 +7042,13 @@ private theorem emitBIRUnvalidated_ok_inv {slice : Slice} {profile : Profile}
     output.sites = bir.sites ∧
     ∃ locals graph blocks norm sBlocks,
       AList.lookup bir.functions bir.entry = some (locals, graph) ∧
-      EmitLCB.Final.orderedReachableBlocks graph = some blocks ∧
-      EmitLCB.Final.normalizeGraph graph = .ok norm ∧
-      (indexed norm.blocks).mapM (EmitLCB.Final.emitBlock (sliceLanguage slice) norm) = .ok sBlocks ∧
+      EmitLCB.orderedReachableBlocks graph = some blocks ∧
+      EmitLCB.normalizeGraph graph = .ok norm ∧
+      (indexed norm.blocks).mapM (EmitLCB.emitBlock (sliceLanguage slice) norm) = .ok sBlocks ∧
       output.body =
         { resultWidth := .word
           parameters := Array.replicate norm.paramCount .word
-          valueWidths := Array.replicate (EmitLCB.Final.valueCount norm) .word
+          valueWidths := Array.replicate (EmitLCB.valueCount norm) .word
           blocks := sBlocks.toArray } := by
   unfold EmitLCB.emitBIRUnvalidated at h
   cases hBack : (profile.backend != .lcb)
@@ -7254,19 +7075,19 @@ private theorem emitBIRUnvalidated_ok_inv {slice : Slice} {profile : Profile}
             | some fnPair =>
               rcases fnPair with ⟨locals, graph⟩
               simp only [hFn] at h
-              unfold EmitLCB.Final.adaptGraph at h
-              cases hNorm : EmitLCB.Final.normalizeGraph graph with
+              unfold EmitLCB.adaptGraph at h
+              cases hNorm : EmitLCB.normalizeGraph graph with
               | error _ => simp [hNorm, bind, Except.bind] at h
               | ok norm =>
                 simp only [hNorm, bind, Except.bind] at h
-                cases hSB : (indexed norm.blocks).mapM (EmitLCB.Final.emitBlock (sliceLanguage slice) norm) with
+                cases hSB : (indexed norm.blocks).mapM (EmitLCB.emitBlock (sliceLanguage slice) norm) with
                 | error _ => simp [hSB] at h
                 | ok sBlocks =>
                   simp only [hSB, pure, Except.pure, Except.ok.injEq] at h
                   subst h
-                  have hOrdEx : ∃ blocks, EmitLCB.Final.orderedReachableBlocks graph = some blocks := by
-                    unfold EmitLCB.Final.normalizeGraph at hNorm
-                    cases ho : EmitLCB.Final.orderedReachableBlocks graph with
+                  have hOrdEx : ∃ blocks, EmitLCB.orderedReachableBlocks graph = some blocks := by
+                    unfold EmitLCB.normalizeGraph at hNorm
+                    cases ho : EmitLCB.orderedReachableBlocks graph with
                     | none => simp [ho, throw, throwThe, MonadExceptOf.throw] at hNorm
                     | some bs => exact ⟨bs, rfl⟩
                   obtain ⟨blocks, hOrd⟩ := hOrdEx
@@ -7276,107 +7097,107 @@ private theorem emitBIRUnvalidated_ok_inv {slice : Slice} {profile : Profile}
   · simp only [hBack, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h; cases h
 
 private theorem blockBase_add_size_le_next {Ty : Type} {lang : LoweringLanguage Ty}
-    (norm : EmitLCB.Final.NormGraph lang) {j₁ j₂ : Nat} {b₁ : EmitLCB.Final.NormBlock lang}
+    (norm : EmitLCB.NormGraph lang) {j₁ j₂ : Nat} {b₁ : EmitLCB.NormBlock lang}
     (h1 : norm.blocks[j₁]? = some b₁) (hLt : j₁ < j₂) :
-    EmitLCB.Final.blockBase norm j₁ + EmitLCB.Final.blockSize j₁ b₁ ≤ EmitLCB.Final.blockBase norm j₂ := by
-  unfold EmitLCB.Final.blockBase
+    EmitLCB.blockBase norm j₁ + EmitLCB.blockSize j₁ b₁ ≤ EmitLCB.blockBase norm j₂ := by
+  unfold EmitLCB.blockBase
   have hIdx1 : (indexed norm.blocks)[j₁]? = some (j₁, b₁) := by
     rw [Backend.Runtime.getElem?_indexed, h1]; rfl
-  have hStep := list_sum_take_add (fun (idx, blk) => EmitLCB.Final.blockSize idx blk) hIdx1
-  have hMono := list_sum_take_mono (fun (idx, blk) => EmitLCB.Final.blockSize idx blk)
+  have hStep := list_sum_take_add (fun (idx, blk) => EmitLCB.blockSize idx blk) hIdx1
+  have hMono := list_sum_take_mono (fun (idx, blk) => EmitLCB.blockSize idx blk)
     (indexed norm.blocks) (show j₁ + 1 ≤ j₂ by omega)
-  have hSum : (((indexed norm.blocks).take j₁).map fun (idx, blk) => EmitLCB.Final.blockSize idx blk).sum + EmitLCB.Final.blockSize j₁ b₁ ≤
-      (((indexed norm.blocks).take j₂).map fun (idx, blk) => EmitLCB.Final.blockSize idx blk).sum := by
+  have hSum : (((indexed norm.blocks).take j₁).map fun (idx, blk) => EmitLCB.blockSize idx blk).sum + EmitLCB.blockSize j₁ b₁ ≤
+      (((indexed norm.blocks).take j₂).map fun (idx, blk) => EmitLCB.blockSize idx blk).sum := by
     rw [← hStep]; exact hMono
   exact Nat.add_assoc norm.paramCount _ _ ▸ Nat.add_le_add_left hSum norm.paramCount
 
 private theorem blockBase_add_size_le_valueCount {Ty : Type} {lang : LoweringLanguage Ty}
-    (norm : EmitLCB.Final.NormGraph lang) {j : Nat} {b : EmitLCB.Final.NormBlock lang}
+    (norm : EmitLCB.NormGraph lang) {j : Nat} {b : EmitLCB.NormBlock lang}
     (hj : norm.blocks[j]? = some b) :
-    EmitLCB.Final.blockBase norm j + EmitLCB.Final.blockSize j b ≤ EmitLCB.Final.valueCount norm := by
-  unfold EmitLCB.Final.blockBase EmitLCB.Final.valueCount
+    EmitLCB.blockBase norm j + EmitLCB.blockSize j b ≤ EmitLCB.valueCount norm := by
+  unfold EmitLCB.blockBase EmitLCB.valueCount
   have hIdx : (indexed norm.blocks)[j]? = some (j, b) := by
     rw [Backend.Runtime.getElem?_indexed, hj]; rfl
-  have hStep := list_sum_take_add (fun (idx, blk) => EmitLCB.Final.blockSize idx blk) hIdx
-  have hAll := list_sum_take_le_all (fun (idx, blk) => EmitLCB.Final.blockSize idx blk)
+  have hStep := list_sum_take_add (fun (idx, blk) => EmitLCB.blockSize idx blk) hIdx
+  have hAll := list_sum_take_le_all (fun (idx, blk) => EmitLCB.blockSize idx blk)
     (indexed norm.blocks) (j + 1)
-  have hSum : (((indexed norm.blocks).take j).map fun (idx, blk) => EmitLCB.Final.blockSize idx blk).sum + EmitLCB.Final.blockSize j b ≤
-      ((indexed norm.blocks).map fun (idx, blk) => EmitLCB.Final.blockSize idx blk).sum := by
+  have hSum : (((indexed norm.blocks).take j).map fun (idx, blk) => EmitLCB.blockSize idx blk).sum + EmitLCB.blockSize j b ≤
+      ((indexed norm.blocks).map fun (idx, blk) => EmitLCB.blockSize idx blk).sum := by
     rw [← hStep]; exact hAll
   exact Nat.add_assoc norm.paramCount _ _ ▸ Nat.add_le_add_left hSum norm.paramCount
 
 private theorem instBase_add_width_le_next {Ty : Type} {lang : LoweringLanguage Ty}
-    (j : Nat) (blk : EmitLCB.Final.NormBlock lang) {i₁ i₂ : Nat} {op₁ : SSAOp lang}
+    (j : Nat) (blk : EmitLCB.NormBlock lang) {i₁ i₂ : Nat} {op₁ : SSAOp lang}
     (h1 : blk.body[i₁]? = some op₁) (hLt : i₁ < i₂) :
-    EmitLCB.Final.instBase j blk i₁ + EmitLCB.Final.instWidth op₁ ≤ EmitLCB.Final.instBase j blk i₂ := by
-  unfold EmitLCB.Final.instBase
-  have hStep := list_sum_take_add (fun op : SSAOp lang => EmitLCB.Final.instWidth op) h1
-  have hMono := list_sum_take_mono (fun op : SSAOp lang => EmitLCB.Final.instWidth op)
+    EmitLCB.instBase j blk i₁ + EmitLCB.instWidth op₁ ≤ EmitLCB.instBase j blk i₂ := by
+  unfold EmitLCB.instBase
+  have hStep := list_sum_take_add (fun op : SSAOp lang => EmitLCB.instWidth op) h1
+  have hMono := list_sum_take_mono (fun op : SSAOp lang => EmitLCB.instWidth op)
     blk.body (show i₁ + 1 ≤ i₂ by omega)
   omega
 
 private theorem instBase_add_width_le_blockSize {Ty : Type} {lang : LoweringLanguage Ty}
-    (j : Nat) (blk : EmitLCB.Final.NormBlock lang) {i : Nat} {op : SSAOp lang}
+    (j : Nat) (blk : EmitLCB.NormBlock lang) {i : Nat} {op : SSAOp lang}
     (hi : blk.body[i]? = some op) :
-    EmitLCB.Final.instBase j blk i + EmitLCB.Final.instWidth op ≤ EmitLCB.Final.blockSize j blk := by
-  unfold EmitLCB.Final.instBase EmitLCB.Final.blockSize
-  have hStep := list_sum_take_add (fun op : SSAOp lang => EmitLCB.Final.instWidth op) hi
-  have hAll := list_sum_take_le_all (fun op : SSAOp lang => EmitLCB.Final.instWidth op)
+    EmitLCB.instBase j blk i + EmitLCB.instWidth op ≤ EmitLCB.blockSize j blk := by
+  unfold EmitLCB.instBase EmitLCB.blockSize
+  have hStep := list_sum_take_add (fun op : SSAOp lang => EmitLCB.instWidth op) hi
+  have hAll := list_sum_take_le_all (fun op : SSAOp lang => EmitLCB.instWidth op)
     blk.body (i + 1)
   omega
 
 private theorem instDefs_off_lt_width {Ty : Type} {lang : LoweringLanguage Ty}
-    {op : SSAOp lang} {r off : Nat} (h : (r, off) ∈ EmitLCB.Final.instDefs op) :
-    off < EmitLCB.Final.instWidth op := by
+    {op : SSAOp lang} {r off : Nat} (h : (r, off) ∈ EmitLCB.instDefs op) :
+    off < EmitLCB.instWidth op := by
   cases op with
   | synthetic => cases h
   | located origin inst =>
     cases inst with
     | @op opcode _ _ dst _ _ _ _ =>
-      cases dst <;> cases opcode <;> simp_all [EmitLCB.Final.instDefs, EmitLCB.Final.instWidth]
+      cases dst <;> cases opcode <;> simp_all [EmitLCB.instDefs, EmitLCB.instWidth]
     | addWithOverflow t dst flag lhs rhs =>
-      cases dst <;> cases flag <;> simp_all [EmitLCB.Final.instDefs, EmitLCB.Final.instWidth]
+      cases dst <;> cases flag <;> simp_all [EmitLCB.instDefs, EmitLCB.instWidth]
       rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> decide
     | _ => cases h
 
 private theorem instDefs_unique_at_off {Ty : Type} {lang : LoweringLanguage Ty}
     {op : SSAOp lang} {r₁ r₂ off : Nat}
-    (h₁ : (r₁, off) ∈ EmitLCB.Final.instDefs op) (h₂ : (r₂, off) ∈ EmitLCB.Final.instDefs op) :
+    (h₁ : (r₁, off) ∈ EmitLCB.instDefs op) (h₂ : (r₂, off) ∈ EmitLCB.instDefs op) :
     r₁ = r₂ := by
   cases op with
   | synthetic => cases h₁
   | located origin inst =>
     cases inst with
     | @op opcode _ _ dst _ _ _ _ =>
-      cases dst <;> cases opcode <;> simp_all [EmitLCB.Final.instDefs]
+      cases dst <;> cases opcode <;> simp_all [EmitLCB.instDefs]
     | addWithOverflow t dst flag lhs rhs =>
-      cases dst <;> cases flag <;> simp_all [EmitLCB.Final.instDefs]
+      cases dst <;> cases flag <;> simp_all [EmitLCB.instDefs]
       rcases h₁ with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rcases h₂ with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> first | rfl | cases h
     | _ => cases h₁
 
-/-- Canonical ownership of every LCB `Source.ValueId` slot in a 0-parameter `EmitLCB.Final.NormGraph`:
-every `(r, slot) ∈ EmitLCB.Final.regIds norm` lies strictly inside the half-open interval of either a block
+/-- Canonical ownership of every LCB `Source.ValueId` slot in a 0-parameter `EmitLCB.NormGraph`:
+every `(r, slot) ∈ EmitLCB.regIds norm` lies strictly inside the half-open interval of either a block
 parameter (`j > 0`, `k < blk.params.length`) or an instruction (`i < blk.body.length`,
-`off < EmitLCB.Final.instWidth op`). Disjointness of intervals makes slot ownership unique without quadratic
+`off < EmitLCB.instWidth op`). Disjointness of intervals makes slot ownership unique without quadratic
 `Nodup` proofs. -/
 private theorem regIds_slot_decompose {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : EmitLCB.Final.NormGraph lang}
+    {norm : EmitLCB.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {r slot : Nat} (hMem : (r, slot) ∈ EmitLCB.Final.regIds norm) :
+    {r slot : Nat} (hMem : (r, slot) ∈ EmitLCB.regIds norm) :
     (∃ j nb k p, norm.blocks[j]? = some nb ∧ j ≠ 0 ∧ nb.params[k]? = some p ∧
-      p.2.id = r ∧ slot = EmitLCB.Final.blockBase norm j + k ∧ k < EmitLCB.Final.blockPhiCount j nb) ∨
+      p.2.id = r ∧ slot = EmitLCB.blockBase norm j + k ∧ k < EmitLCB.blockPhiCount j nb) ∨
     (∃ j nb i op off, norm.blocks[j]? = some nb ∧ nb.body[i]? = some op ∧
-      (r, off) ∈ EmitLCB.Final.instDefs op ∧ off < EmitLCB.Final.instWidth op ∧
-      slot = EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i + off) := by
-  unfold EmitLCB.Final.regIds at hMem
+      (r, off) ∈ EmitLCB.instDefs op ∧ off < EmitLCB.instWidth op ∧
+      slot = EmitLCB.blockBase norm j + EmitLCB.instBase j nb i + off) := by
+  unfold EmitLCB.regIds at hMem
   obtain ⟨⟨j, nb⟩, hNbIdx, hInBlk⟩ := List.mem_flatMap.mp hMem
   obtain ⟨_, hNbGet⟩ := mem_indexed_getElem? hNbIdx
   rcases List.mem_append.mp hInBlk with hParam | hBody
   · obtain ⟨⟨k, p⟩, hpIdx, hpEq⟩ := List.mem_map.mp hParam
     obtain ⟨hkLt, hpGet⟩ := mem_indexed_getElem? hpIdx
     have hIdEq : p.2.id = r := (Prod.mk.inj hpEq).1
-    have hSlotEq : (if j == 0 then k else EmitLCB.Final.blockBase norm j + k) = slot := (Prod.mk.inj hpEq).2
+    have hSlotEq : (if j == 0 then k else EmitLCB.blockBase norm j + k) = slot := (Prod.mk.inj hpEq).2
     have hjNe : j ≠ 0 := by
       intro hj0
       subst hj0
@@ -7384,47 +7205,47 @@ private theorem regIds_slot_decompose {Ty : Type} {lang : LoweringLanguage Ty}
       cases hkLt
     have hjBeq : (j == 0) = false := beq_false_of_ne hjNe
     simp only [hjBeq, Bool.false_eq_true, ↓reduceIte] at hSlotEq
-    have hPhiCnt : k < EmitLCB.Final.blockPhiCount j nb := by
-      unfold EmitLCB.Final.blockPhiCount; simp [hjBeq, hkLt]
+    have hPhiCnt : k < EmitLCB.blockPhiCount j nb := by
+      unfold EmitLCB.blockPhiCount; simp [hjBeq, hkLt]
     exact Or.inl ⟨j, nb, k, p, hNbGet, hjNe, hpGet, hIdEq, hSlotEq.symm, hPhiCnt⟩
   · obtain ⟨⟨i, op⟩, hiIdx, hInInst⟩ := List.mem_flatMap.mp hBody
     obtain ⟨_, hiGet⟩ := mem_indexed_getElem? hiIdx
     obtain ⟨⟨r', off⟩, hDef, hEq⟩ := List.mem_map.mp hInInst
     have hrEq : r' = r := (Prod.mk.inj hEq).1
-    have hSlotEq : EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i + off = slot := (Prod.mk.inj hEq).2
+    have hSlotEq : EmitLCB.blockBase norm j + EmitLCB.instBase j nb i + off = slot := (Prod.mk.inj hEq).2
     subst hrEq
     exact Or.inr ⟨j, nb, i, op, off, hNbGet, hiGet, hDef, instDefs_off_lt_width hDef, hSlotEq.symm⟩
 
-/-- Every slot in `EmitLCB.Final.regIds norm` is strictly less than `EmitLCB.Final.valueCount norm`. -/
+/-- Every slot in `EmitLCB.regIds norm` is strictly less than `EmitLCB.valueCount norm`. -/
 private theorem regIds_slot_lt {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : EmitLCB.Final.NormGraph lang}
+    {norm : EmitLCB.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {r slot : Nat} (hMem : (r, slot) ∈ EmitLCB.Final.regIds norm) :
-    slot < EmitLCB.Final.valueCount norm := by
+    {r slot : Nat} (hMem : (r, slot) ∈ EmitLCB.regIds norm) :
+    slot < EmitLCB.valueCount norm := by
   rcases regIds_slot_decompose hZeroParams hMem with
     ⟨j, nb, k, _, hNb, _, _, _, rfl, hk⟩ | ⟨j, nb, i, op, off, hNb, hi, _, hoff, rfl⟩
   · have h1 := blockBase_add_size_le_valueCount norm hNb
-    unfold EmitLCB.Final.blockSize at h1
+    unfold EmitLCB.blockSize at h1
     omega
   · have h1 := instBase_add_width_le_blockSize j nb hi
     have h2 := blockBase_add_size_le_valueCount norm hNb
     omega
 
-/-- Any `(r, slot) ∈ EmitLCB.Final.regIds norm` landing inside instruction `(j, i)`'s interval
-`[EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i, EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i + EmitLCB.Final.instWidth op)`
+/-- Any `(r, slot) ∈ EmitLCB.regIds norm` landing inside instruction `(j, i)`'s interval
+`[EmitLCB.blockBase norm j + EmitLCB.instBase j nb i, EmitLCB.blockBase norm j + EmitLCB.instBase j nb i + EmitLCB.instWidth op)`
 must be defined by `op` at that exact offset! -/
 private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : EmitLCB.Final.NormGraph lang}
+    {norm : EmitLCB.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {j i off r : Nat} {nb : EmitLCB.Final.NormBlock lang} {op : SSAOp lang}
+    {j i off r : Nat} {nb : EmitLCB.NormBlock lang} {op : SSAOp lang}
     (hNb : norm.blocks[j]? = some nb) (hi : nb.body[i]? = some op)
-    (hoff : off < EmitLCB.Final.instWidth op)
-    (hMem : (r, EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i + off) ∈ EmitLCB.Final.regIds norm) :
-    (r, off) ∈ EmitLCB.Final.instDefs op := by
-  have hInBlock : EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i + off < EmitLCB.Final.blockBase norm j + EmitLCB.Final.blockSize j nb := by
+    (hoff : off < EmitLCB.instWidth op)
+    (hMem : (r, EmitLCB.blockBase norm j + EmitLCB.instBase j nb i + off) ∈ EmitLCB.regIds norm) :
+    (r, off) ∈ EmitLCB.instDefs op := by
+  have hInBlock : EmitLCB.blockBase norm j + EmitLCB.instBase j nb i + off < EmitLCB.blockBase norm j + EmitLCB.blockSize j nb := by
     have := instBase_add_width_le_blockSize j nb hi; omega
-  have hGePhi : EmitLCB.Final.blockBase norm j + EmitLCB.Final.blockPhiCount j nb ≤ EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i + off := by
-    unfold EmitLCB.Final.instBase; omega
+  have hGePhi : EmitLCB.blockBase norm j + EmitLCB.blockPhiCount j nb ≤ EmitLCB.blockBase norm j + EmitLCB.instBase j nb i + off := by
+    unfold EmitLCB.instBase; omega
   rcases regIds_slot_decompose hZeroParams hMem with
     ⟨j', nb', k', _, hNb', _, _, _, hEq, hk'⟩ | ⟨j', nb', i', op', off', hNb', hi', hDef', hoff', hEq⟩
   · exfalso
@@ -7432,7 +7253,7 @@ private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
     · have := blockBase_add_size_le_next norm hNb hlt; omega
     · rw [hNb] at hNb'; cases Option.some.inj hNb'; omega
     · have h1 := blockBase_add_size_le_next norm hNb' hgt
-      unfold EmitLCB.Final.blockSize at h1; omega
+      unfold EmitLCB.blockSize at h1; omega
   · have hjEq : j = j' := by
       rcases Nat.lt_trichotomy j j' with hlt | heq | hgt
       · have := blockBase_add_size_le_next norm hNb hlt; omega
@@ -7453,24 +7274,24 @@ private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
     subst hoffEq
     exact hDef'
 
-/-- Any `(r, slot) ∈ EmitLCB.Final.regIds norm` landing inside block `j`'s parameter interval
-`[EmitLCB.Final.blockBase norm j, EmitLCB.Final.blockBase norm j + EmitLCB.Final.blockPhiCount j nb)` must be the exact `k`-th parameter
+/-- Any `(r, slot) ∈ EmitLCB.regIds norm` landing inside block `j`'s parameter interval
+`[EmitLCB.blockBase norm j, EmitLCB.blockBase norm j + EmitLCB.blockPhiCount j nb)` must be the exact `k`-th parameter
 of block `j`! -/
 private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
-    {norm : EmitLCB.Final.NormGraph lang}
+    {norm : EmitLCB.NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {j k r : Nat} {nb : EmitLCB.Final.NormBlock lang} {p : Sigma (SSAValue Ty)}
+    {j k r : Nat} {nb : EmitLCB.NormBlock lang} {p : Sigma (SSAValue Ty)}
     (hNb : norm.blocks[j]? = some nb) (hjNe : j ≠ 0) (hp : nb.params[k]? = some p)
-    (hMem : (r, EmitLCB.Final.blockBase norm j + k) ∈ EmitLCB.Final.regIds norm) :
+    (hMem : (r, EmitLCB.blockBase norm j + k) ∈ EmitLCB.regIds norm) :
     r = p.2.id := by
-  have hkLt : k < EmitLCB.Final.blockPhiCount j nb := by
+  have hkLt : k < EmitLCB.blockPhiCount j nb := by
     have hlt : k < nb.params.length := by
       rcases Nat.lt_or_ge k nb.params.length with h | h
       · exact h
       · rw [List.getElem?_eq_none h] at hp; cases hp
-    unfold EmitLCB.Final.blockPhiCount; simp [beq_false_of_ne hjNe, hlt]
-  have hInBlock : EmitLCB.Final.blockBase norm j + k < EmitLCB.Final.blockBase norm j + EmitLCB.Final.blockSize j nb := by
-    unfold EmitLCB.Final.blockSize; omega
+    unfold EmitLCB.blockPhiCount; simp [beq_false_of_ne hjNe, hlt]
+  have hInBlock : EmitLCB.blockBase norm j + k < EmitLCB.blockBase norm j + EmitLCB.blockSize j nb := by
+    unfold EmitLCB.blockSize; omega
   rcases regIds_slot_decompose hZeroParams hMem with
     ⟨j', nb', k', p', hNb', _, hp', hId', hEq, hk'⟩ | ⟨j', nb', i', op', off', hNb', hi', _, hoff', hEq⟩
   · have hjEq : j = j' := by
@@ -7478,7 +7299,7 @@ private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty
       · have := blockBase_add_size_le_next norm hNb hlt; omega
       · exact heq
       · have h1 := blockBase_add_size_le_next norm hNb' hgt
-        unfold EmitLCB.Final.blockSize at h1; omega
+        unfold EmitLCB.blockSize at h1; omega
     subst hjEq
     rw [hNb] at hNb'; cases Option.some.inj hNb'
     have hkEq : k = k' := by omega
@@ -7495,17 +7316,17 @@ private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty
         omega
     subst hjEq
     rw [hNb] at hNb'; cases Option.some.inj hNb'
-    unfold EmitLCB.Final.instBase at hEq
+    unfold EmitLCB.instBase at hEq
     omega
 
-/-! ### `emitInst`, `EmitLCB.Final.emitBlock`, `EmitLCB.Final.adaptGraph`, and `Source.transfer` alignment -/
+/-! ### `emitInst`, `EmitLCB.emitBlock`, `EmitLCB.adaptGraph`, and `Source.transfer` alignment -/
 
 private theorem emitInst_length {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : EmitLCB.Final.NormGraph lang} {base : Nat} {inst : SSAOp lang} {xs : List Source.Instruction}
-    (h : EmitLCB.Final.emitInst language norm base inst = .ok xs) :
-    xs.length = EmitLCB.Final.instWidth inst := by
-  unfold EmitLCB.Final.emitInst at h
+    {norm : EmitLCB.NormGraph lang} {base : Nat} {inst : SSAOp lang} {xs : List Source.Instruction}
+    (h : EmitLCB.emitInst language norm base inst = .ok xs) :
+    xs.length = EmitLCB.instWidth inst := by
+  unfold EmitLCB.emitInst at h
   cases inst with
   | synthetic => cases h
   | located _ inst =>
@@ -7526,7 +7347,7 @@ private theorem emitInst_length {language : CoreLanguage}
             | cons _ _ => cases h
             | nil =>
               dsimp only at h
-              cases hr : EmitLCB.Final.emitRead language norm arg with
+              cases hr : EmitLCB.emitRead language norm arg with
               | error _ => simp [hr, bind, Except.bind] at h
               | ok _ =>
                 simp only [hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
@@ -7556,11 +7377,11 @@ private theorem emitInst_length {language : CoreLanguage}
                       | cons _ _ => cases h
                       | nil =>
                         dsimp only at h
-                        cases hl : EmitLCB.Final.emitRead language norm lhs with
+                        cases hl : EmitLCB.emitRead language norm lhs with
                         | error _ => simp [hl, bind, Except.bind] at h
                         | ok _ =>
                           simp only [hl, bind, Except.bind] at h
-                          cases hr : EmitLCB.Final.emitRead language norm rhs with
+                          cases hr : EmitLCB.emitRead language norm rhs with
                           | error _ => simp [hr] at h
                           | ok _ =>
                             simp only [hr, pure, Except.pure, Except.ok.injEq] at h
@@ -7571,11 +7392,11 @@ private theorem emitInst_length {language : CoreLanguage}
       dsimp only at h
       split at h
       · cases h
-      · cases hl : EmitLCB.Final.emitRead language norm lhs with
+      · cases hl : EmitLCB.emitRead language norm lhs with
         | error _ => simp [hl, bind, Except.bind] at h
         | ok _ =>
           simp only [hl, bind, Except.bind] at h
-          cases hr : EmitLCB.Final.emitRead language norm rhs with
+          cases hr : EmitLCB.emitRead language norm rhs with
           | error _ => simp [hr] at h
           | ok _ =>
             simp only [hr, pure, Except.pure, Except.ok.injEq] at h
@@ -7584,10 +7405,10 @@ private theorem emitInst_length {language : CoreLanguage}
 
 private theorem map_length_of_emitInsts {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : EmitLCB.Final.NormGraph lang} {j : Nat} {nb : EmitLCB.Final.NormBlock lang} {xss : List (List Source.Instruction)}
+    {norm : EmitLCB.NormGraph lang} {j : Nat} {nb : EmitLCB.NormBlock lang} {xss : List (List Source.Instruction)}
     (h : (indexed nb.body).mapM (fun p =>
-      EmitLCB.Final.emitInst language norm (EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb p.1) p.2) = .ok xss) :
-    xss.map List.length = nb.body.map (fun op => EmitLCB.Final.instWidth op) := by
+      EmitLCB.emitInst language norm (EmitLCB.blockBase norm j + EmitLCB.instBase j nb p.1) p.2) = .ok xss) :
+    xss.map List.length = nb.body.map (fun op => EmitLCB.instWidth op) := by
   obtain ⟨hLen, hEl⟩ := mapM_except_getElem? h
   have hLen' : xss.length = nb.body.length := hLen.trans (indexed_length nb.body)
   apply List.ext_getElem?
@@ -7610,25 +7431,25 @@ private theorem map_length_of_emitInsts {language : CoreLanguage}
 
 private theorem emitBlock_ok_inv {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : EmitLCB.Final.NormGraph lang} {j : Nat} {nb : EmitLCB.Final.NormBlock lang} {lb : Source.Block}
-    (h : EmitLCB.Final.emitBlock language norm (j, nb) = .ok lb) :
+    {norm : EmitLCB.NormGraph lang} {j : Nat} {nb : EmitLCB.NormBlock lang} {lb : Source.Block}
+    (h : EmitLCB.emitBlock language norm (j, nb) = .ok lb) :
     ∃ phis xss term,
-      (if j == 0 then Except.ok [] else (indexed nb.params).mapM fun p => EmitLCB.Final.emitPhi language norm j p.1) = .ok phis ∧
+      (if j == 0 then Except.ok [] else (indexed nb.params).mapM fun p => EmitLCB.emitPhi language norm j p.1) = .ok phis ∧
       (indexed nb.body).mapM (fun p =>
-        EmitLCB.Final.emitInst language norm (EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb p.1) p.2) = .ok xss ∧
-      EmitLCB.Final.emitTerm language norm nb.term = .ok term ∧
+        EmitLCB.emitInst language norm (EmitLCB.blockBase norm j + EmitLCB.instBase j nb p.1) p.2) = .ok xss ∧
+      EmitLCB.emitTerm language norm nb.term = .ok term ∧
       lb = { phis := phis.toArray, instructions := xss.flatten.toArray, terminator := term } := by
-  unfold EmitLCB.Final.emitBlock at h
+  unfold EmitLCB.emitBlock at h
   dsimp only at h
   cases j with
   | zero =>
     simp only [show ((0 : Nat) == 0) = true from rfl, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h ⊢
     cases hI : (indexed nb.body).mapM (fun p =>
-        EmitLCB.Final.emitInst language norm (EmitLCB.Final.blockBase norm 0 + EmitLCB.Final.instBase 0 nb p.1) p.2) with
+        EmitLCB.emitInst language norm (EmitLCB.blockBase norm 0 + EmitLCB.instBase 0 nb p.1) p.2) with
     | error e => simp [hI] at h
     | ok xss =>
       rw [hI] at h
-      cases hT : EmitLCB.Final.emitTerm language norm nb.term with
+      cases hT : EmitLCB.emitTerm language norm nb.term with
       | error e => simp [hT] at h
       | ok term =>
         rw [hT] at h
@@ -7637,16 +7458,16 @@ private theorem emitBlock_ok_inv {language : CoreLanguage}
   | succ j' =>
     have hBne : ((j' + 1 : Nat) == 0) = false := rfl
     simp only [hBne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h ⊢
-    cases hP : (indexed nb.params).mapM (fun p => EmitLCB.Final.emitPhi language norm (j' + 1) p.1) with
+    cases hP : (indexed nb.params).mapM (fun p => EmitLCB.emitPhi language norm (j' + 1) p.1) with
     | error e => simp [hP] at h
     | ok phis =>
       rw [hP] at h
       cases hI : (indexed nb.body).mapM (fun p =>
-          EmitLCB.Final.emitInst language norm (EmitLCB.Final.blockBase norm (j' + 1) + EmitLCB.Final.instBase (j' + 1) nb p.1) p.2) with
+          EmitLCB.emitInst language norm (EmitLCB.blockBase norm (j' + 1) + EmitLCB.instBase (j' + 1) nb p.1) p.2) with
       | error e => simp [hI] at h
       | ok xss =>
         rw [hI] at h
-        cases hT : EmitLCB.Final.emitTerm language norm nb.term with
+        cases hT : EmitLCB.emitTerm language norm nb.term with
         | error e => simp [hT] at h
         | ok term =>
           rw [hT] at h
@@ -7655,20 +7476,20 @@ private theorem emitBlock_ok_inv {language : CoreLanguage}
 
 private theorem emitBlock_insts_size {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : EmitLCB.Final.NormGraph lang} {j : Nat} {nb : EmitLCB.Final.NormBlock lang} {lb : Source.Block}
-    (h : EmitLCB.Final.emitBlock language norm (j, nb) = .ok lb) :
-    lb.instructions.size = (nb.body.map fun op => EmitLCB.Final.instWidth op).sum := by
+    {norm : EmitLCB.NormGraph lang} {j : Nat} {nb : EmitLCB.NormBlock lang} {lb : Source.Block}
+    (h : EmitLCB.emitBlock language norm (j, nb) = .ok lb) :
+    lb.instructions.size = (nb.body.map fun op => EmitLCB.instWidth op).sum := by
   obtain ⟨_, xss, _, _, hI, _, rfl⟩ := emitBlock_ok_inv h
   simp only [List.size_toArray, length_flatten_eq, map_length_of_emitInsts hI]
 
 private theorem emitBlock_inst_slice {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : EmitLCB.Final.NormGraph lang} {j : Nat} {nb : EmitLCB.Final.NormBlock lang} {lb : Source.Block}
-    (h : EmitLCB.Final.emitBlock language norm (j, nb) = .ok lb)
+    {norm : EmitLCB.NormGraph lang} {j : Nat} {nb : EmitLCB.NormBlock lang} {lb : Source.Block}
+    (h : EmitLCB.emitBlock language norm (j, nb) = .ok lb)
     {i : Nat} {op : SSAOp lang} (hi : nb.body[i]? = some op) :
-    ∃ xs, EmitLCB.Final.emitInst language norm (EmitLCB.Final.blockBase norm j + EmitLCB.Final.instBase j nb i) op = .ok xs ∧
-      ∀ k, k < EmitLCB.Final.instWidth op →
-        lb.instructions[((nb.body.take i).map fun o => EmitLCB.Final.instWidth o).sum + k]? = xs[k]? := by
+    ∃ xs, EmitLCB.emitInst language norm (EmitLCB.blockBase norm j + EmitLCB.instBase j nb i) op = .ok xs ∧
+      ∀ k, k < EmitLCB.instWidth op →
+        lb.instructions[((nb.body.take i).map fun o => EmitLCB.instWidth o).sum + k]? = xs[k]? := by
   obtain ⟨_, xss, _, _, hI, _, rfl⟩ := emitBlock_ok_inv h
   obtain ⟨_, hEl⟩ := mapM_except_getElem? hI
   have hIdx : (indexed nb.body)[i]? = some (i, op) := by
@@ -7676,7 +7497,7 @@ private theorem emitBlock_inst_slice {language : CoreLanguage}
   obtain ⟨xs, hXsGet, hXsEq⟩ := hEl hIdx
   refine ⟨xs, hXsEq, fun k hk => ?_⟩
   have hMap := map_length_of_emitInsts hI
-  have hPos : ((nb.body.take i).map fun o => EmitLCB.Final.instWidth o).sum =
+  have hPos : ((nb.body.take i).map fun o => EmitLCB.instWidth o).sum =
       ((xss.take i).map List.length).sum := by
     rw [List.map_take, ← hMap, ← List.map_take]
   rw [hPos]
@@ -7684,27 +7505,27 @@ private theorem emitBlock_inst_slice {language : CoreLanguage}
     getElem?_flatten_at xss i k xs hXsGet (by rw [emitInst_length hXsEq]; exact hk)
 
 private theorem edgesTo_fst {Ty : Type} {lang : LoweringLanguage Ty} {t p : Nat}
-    {term : EmitLCB.Final.NormTerm lang} : ∀ x ∈ EmitLCB.Final.edgesTo t p term, x.1 = p := by
+    {term : EmitLCB.NormTerm lang} : ∀ x ∈ EmitLCB.edgesTo t p term, x.1 = p := by
   intro x hx
-  cases term <;> simp only [EmitLCB.Final.edgesTo] at hx <;> (try split at hx) <;> (try split at hx) <;>
+  cases term <;> simp only [EmitLCB.edgesTo] at hx <;> (try split at hx) <;> (try split at hx) <;>
     simp at hx <;> (try rcases hx with rfl | rfl) <;> (try subst hx) <;> rfl
 
 private theorem incomingEdges_filter {Ty : Type} {lang : LoweringLanguage Ty}
-    (norm : EmitLCB.Final.NormGraph lang) (target pred : Nat) {pb : EmitLCB.Final.NormBlock lang}
+    (norm : EmitLCB.NormGraph lang) (target pred : Nat) {pb : EmitLCB.NormBlock lang}
     (hpb : norm.blocks[pred]? = some pb) :
-    (EmitLCB.Final.incomingEdges norm target).filter (·.1 == pred) = EmitLCB.Final.edgesTo target pred pb.term := by
-  unfold EmitLCB.Final.incomingEdges
+    (EmitLCB.incomingEdges norm target).filter (·.1 == pred) = EmitLCB.edgesTo target pred pb.term := by
+  unfold EmitLCB.incomingEdges
   rw [List.filter_flatMap]
-  have hItem : ∀ p : Nat × EmitLCB.Final.NormBlock lang,
-      (EmitLCB.Final.edgesTo target p.1 p.2.term).filter (·.1 == pred) =
-        if p.1 = pred then EmitLCB.Final.edgesTo target p.1 p.2.term else [] := by
+  have hItem : ∀ p : Nat × EmitLCB.NormBlock lang,
+      (EmitLCB.edgesTo target p.1 p.2.term).filter (·.1 == pred) =
+        if p.1 = pred then EmitLCB.edgesTo target p.1 p.2.term else [] := by
     intro ⟨k, b⟩
     by_cases h : k = pred
     · subst h
       simp only [↓reduceIte]
       exact List.filter_eq_self.mpr fun x hx => beq_iff_eq.mpr (edgesTo_fst x hx)
     · simp only [h, ↓reduceIte]
-      have hFiltNil : ∀ (xs : List (Nat × EmitLCB.Final.PhiEdgeArg lang)),
+      have hFiltNil : ∀ (xs : List (Nat × EmitLCB.PhiEdgeArg lang)),
           (∀ x ∈ xs, (x.1 == pred) = false) → xs.filter (·.1 == pred) = [] := by
         intro xs
         induction xs with
@@ -7718,11 +7539,11 @@ private theorem incomingEdges_filter {Ty : Type} {lang : LoweringLanguage Ty}
       cases hB : (k == pred) with
       | false => rfl
       | true => exact absurd (eq_of_beq hB) h
-  have hCon : (indexed norm.blocks).flatMap (fun p => (EmitLCB.Final.edgesTo target p.1 p.2.term).filter (·.1 == pred)) =
-      (indexed norm.blocks).flatMap (fun p => if p.1 = pred then EmitLCB.Final.edgesTo target p.1 p.2.term else []) := by
+  have hCon : (indexed norm.blocks).flatMap (fun p => (EmitLCB.edgesTo target p.1 p.2.term).filter (·.1 == pred)) =
+      (indexed norm.blocks).flatMap (fun p => if p.1 = pred then EmitLCB.edgesTo target p.1 p.2.term else []) := by
     congr 1; funext p; exact hItem p
   rw [hCon]
-  have hPick := flatMap_indexedFrom_pick (fun k (b : EmitLCB.Final.NormBlock lang) => EmitLCB.Final.edgesTo target k b.term)
+  have hPick := flatMap_indexedFrom_pick (fun k (b : EmitLCB.NormBlock lang) => EmitLCB.edgesTo target k b.term)
     pred 0 norm.blocks
   simpa [indexed, hpb] using hPick
 
@@ -7833,7 +7654,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
-    {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
     (hBlk : blk ∈ graph.blocks.toList)
     (hReach : blk.id ∈ BIR.reachableBlocks graph)
     {op : SSAOp (sliceLoweringLanguage slice)}
@@ -8051,7 +7872,7 @@ private theorem collapsed_blockAt {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} {state : MemoryRegisters language profile}
     {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
-    {block : EmitLCB.Final.BIRBlock lang}
+    {block : EmitLCB.BIRBlock lang}
     (lookup : AList.lookup bir.functions state.frame = some (locals, graph))
     (nodes : (graph.blocks.toList.map Block.id).Nodup)
     (found : graph.blocks.toList.find? (·.id == state.block) = some block) :
@@ -8066,7 +7887,7 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
-    {entryBlk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {entryBlk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
     (wf : bir.WF (language := sliceLanguage slice))
     (supported : firstUnsupported (language := sliceLanguage slice) bir = none)
     (lookup : AList.lookup bir.functions bir.entry = some (locals, graph))
@@ -8148,20 +7969,20 @@ private structure LCBCtx {slice : Slice} {profile : Profile}
   hSitesEq : output.sites = bir.sites
   locals : LocalTypes (sliceLanguage slice).operands.Ty
   graph : BIRGraph (sliceLoweringLanguage slice)
-  blocks : List (EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice))
-  norm : EmitLCB.Final.NormGraph (sliceLoweringLanguage slice)
+  blocks : List (EmitLCB.BIRBlock (sliceLoweringLanguage slice))
+  norm : EmitLCB.NormGraph (sliceLoweringLanguage slice)
   sBlocks : List Source.Block
-  entryBlk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)
-  restBlks : List (EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice))
-  realBlocks : List (EmitLCB.Final.NormBlock (sliceLoweringLanguage slice))
+  entryBlk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)
+  restBlks : List (EmitLCB.BIRBlock (sliceLoweringLanguage slice))
+  realBlocks : List (EmitLCB.NormBlock (sliceLoweringLanguage slice))
   hEntry : AList.lookup bir.functions bir.entry = some (locals, graph)
-  hOrd : EmitLCB.Final.orderedReachableBlocks graph = some blocks
-  hNorm : EmitLCB.Final.normalizeGraph graph = .ok norm
-  hSBlocks : (indexed norm.blocks).mapM (EmitLCB.Final.emitBlock (sliceLanguage slice) norm) = .ok sBlocks
+  hOrd : EmitLCB.orderedReachableBlocks graph = some blocks
+  hNorm : EmitLCB.normalizeGraph graph = .ok norm
+  hSBlocks : (indexed norm.blocks).mapM (EmitLCB.emitBlock (sliceLanguage slice) norm) = .ok sBlocks
   hBodyEq : output.body =
     { resultWidth := .word
       parameters := Array.replicate norm.paramCount .word
-      valueWidths := Array.replicate (EmitLCB.Final.valueCount norm) .word
+      valueWidths := Array.replicate (EmitLCB.valueCount norm) .word
       blocks := sBlocks.toArray }
   hNodesNd : (graph.blocks.toList.map Block.id).Nodup
   hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup
@@ -8171,20 +7992,20 @@ private structure LCBCtx {slice : Slice} {profile : Profile}
   hBlocksCons : blocks = entryBlk :: restBlks
   hEntryBlkId : entryBlk.id = graph.entry
   hRealBlocks : (indexed blocks).mapM
-    (EmitLCB.Final.normalizeBlock (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0)
-      (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
-      (EmitLCB.Final.collectSplitEdges (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-        (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks
+    (EmitLCB.normalizeBlock (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0)
+      (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
+      (EmitLCB.collectSplitEdges (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+        (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks
   hParamCntEq : norm.paramCount = entryBlk.params.length
   hNormBlksEq : norm.blocks =
-    (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then
+    (if EmitLCB.hasIncomingEdge blocks graph.entry then
       [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
      else []) ++ realBlocks ++
-    ((EmitLCB.Final.collectSplitEdges (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-        (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
+    ((EmitLCB.collectSplitEdges (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+        (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
       fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments })
   hEntryParamsEmpty : entryBlk.params = []
-  hRegIdsKeysNodup : (List.map Prod.fst (EmitLCB.Final.regIds norm)).Nodup
+  hRegIdsKeysNodup : (List.map Prod.fst (EmitLCB.regIds norm)).Nodup
 
 namespace LCBCtx
 
@@ -8192,18 +8013,18 @@ variable {slice : Slice} {profile : Profile}
   {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
 
 private abbrev base (ctx : LCBCtx bir output) : Nat := graphBase ctx.locals ctx.graph
-private abbrev entryHasPreds (ctx : LCBCtx bir output) : Bool := EmitLCB.Final.hasIncomingEdge ctx.blocks ctx.graph.entry
+private abbrev entryHasPreds (ctx : LCBCtx bir output) : Bool := EmitLCB.hasIncomingEdge ctx.blocks ctx.graph.entry
 private abbrev offset (ctx : LCBCtx bir output) : Nat := if ctx.entryHasPreds then 1 else 0
-private abbrev indices (ctx : LCBCtx bir output) : AList BlockId Nat := EmitLCB.Final.blockIndexTable ctx.offset ctx.blocks
-private abbrev splits (ctx : LCBCtx bir output) : List (EmitLCB.Final.SplitEdge (sliceLoweringLanguage slice)) :=
-  EmitLCB.Final.collectSplitEdges ctx.offset ctx.blocks ctx.indices
+private abbrev indices (ctx : LCBCtx bir output) : AList BlockId Nat := EmitLCB.blockIndexTable ctx.offset ctx.blocks
+private abbrev splits (ctx : LCBCtx bir output) : List (EmitLCB.SplitEdge (sliceLoweringLanguage slice)) :=
+  EmitLCB.collectSplitEdges ctx.offset ctx.blocks ctx.indices
 
-private abbrev tramp (ctx : LCBCtx bir output) : List (EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)) :=
+private abbrev tramp (ctx : LCBCtx bir output) : List (EmitLCB.NormBlock (sliceLoweringLanguage slice)) :=
   if ctx.entryHasPreds then
     [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 ctx.entryBlk.params.length }]
   else []
 
-private abbrev splitBlks (ctx : LCBCtx bir output) : List (EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)) :=
+private abbrev splitBlks (ctx : LCBCtx bir output) : List (EmitLCB.NormBlock (sliceLoweringLanguage slice)) :=
   ctx.splits.map fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }
 
 private theorem tramp_length (ctx : LCBCtx bir output) : ctx.tramp.length = ctx.offset := by
@@ -8219,7 +8040,7 @@ private theorem zeroParams (ctx : LCBCtx bir output) :
     ∀ b0, ctx.norm.blocks[0]? = some b0 → b0.params = [] := by
   intro b0 h0
   rw [ctx.hNormBlksEq] at h0
-  cases hEPc : EmitLCB.Final.hasIncomingEdge ctx.blocks ctx.graph.entry with
+  cases hEPc : EmitLCB.hasIncomingEdge ctx.blocks ctx.graph.entry with
   | true =>
     simp only [hEPc, ↓reduceIte, List.cons_append, List.getElem?_cons_zero, Option.some.injEq] at h0
     subst h0; rfl
@@ -8231,8 +8052,8 @@ private theorem zeroParams (ctx : LCBCtx bir output) :
       rw [Backend.Runtime.getElem?_indexed, ctx.hBlocksCons]; rfl
     obtain ⟨nb0, hNb0, hNb0Eq⟩ := (mapM_except_getElem? ctx.hRealBlocks).2 hIdx0
     rw [hNb0] at h0; cases Option.some.inj h0
-    unfold EmitLCB.Final.normalizeBlock at hNb0Eq
-    cases hNT : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits (ctx.offset + 0) ctx.entryBlk.ending with
+    unfold EmitLCB.normalizeBlock at hNb0Eq
+    cases hNT : EmitLCB.normalizeTerm ctx.indices ctx.splits (ctx.offset + 0) ctx.entryBlk.ending with
     | error _ => rw [hNT] at hNb0Eq; cases hNb0Eq
     | ok nt =>
       rw [hNT] at hNb0Eq
@@ -8240,14 +8061,14 @@ private theorem zeroParams (ctx : LCBCtx bir output) :
       cases Except.ok.inj hNb0Eq
       exact ctx.hEntryParamsEmpty
 
-private theorem realAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+private theorem realAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
     (hBlkGet : ctx.blocks[rk]? = some blk) :
     ∃ nb lb,
       ctx.norm.blocks[ctx.offset + rk]? = some nb ∧
       output.body.blocks[ctx.offset + rk]? = some lb ∧
-      EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + rk, nb) = .ok lb ∧
+      EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + rk, nb) = .ok lb ∧
       nb.sourceId = some blk.id ∧ nb.params = blk.params ∧ nb.body = blk.body ∧
-      EmitLCB.Final.normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending = .ok nb.term := by
+      EmitLCB.normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending = .ok nb.term := by
   have hIdxGet : (indexed ctx.blocks)[rk]? = some (rk, blk) := by
     rw [Backend.Runtime.getElem?_indexed, hBlkGet]; rfl
   obtain ⟨nb, hNbGet, hNbEq⟩ := (mapM_except_getElem? ctx.hRealBlocks).2 hIdxGet
@@ -8267,25 +8088,25 @@ private theorem realAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.Final
   obtain ⟨lb, hLbGet, hLbEq⟩ := (mapM_except_getElem? ctx.hSBlocks).2 hSBIdx
   have hBodyBlk : output.body.blocks[ctx.offset + rk]? = some lb := by
     rw [ctx.hBodyEq]; simpa only [List.getElem?_toArray] using hLbGet
-  unfold EmitLCB.Final.normalizeBlock at hNbEq
-  cases hNT : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending with
+  unfold EmitLCB.normalizeBlock at hNbEq
+  cases hNT : EmitLCB.normalizeTerm ctx.indices ctx.splits (ctx.offset + rk) blk.ending with
   | error _ => simp [hNT, bind, Except.bind] at hNbEq
   | ok nt =>
     simp only [hNT, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hNbEq
     subst hNbEq
     exact ⟨_, lb, hNormGet, hBodyBlk, hLbEq, rfl, rfl, rfl, rfl⟩
 
-private theorem splitAt (ctx : LCBCtx bir output) {k : Nat} {sp : EmitLCB.Final.SplitEdge (sliceLoweringLanguage slice)}
+private theorem splitAt (ctx : LCBCtx bir output) {k : Nat} {sp : EmitLCB.SplitEdge (sliceLoweringLanguage slice)}
     (hSpGet : ctx.splits[k]? = some sp) :
-    let nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
+    let nb : EmitLCB.NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
     ∃ lb,
       ctx.norm.blocks[sp.splitIndex]? = some nb ∧
       output.body.blocks[sp.splitIndex]? = some lb ∧
-      EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (sp.splitIndex, nb) = .ok lb ∧
+      EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (sp.splitIndex, nb) = .ok lb ∧
       lb.phis = #[] ∧ lb.instructions = #[] ∧ lb.terminator = .jump sp.targetIndex := by
   obtain ⟨hSpSpec, _, _⟩ := collectSplitEdges_spec ctx.offset ctx.blocks ctx.indices
   have hIdxEq := (hSpSpec k sp hSpGet).1
-  let nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
+  let nb : EmitLCB.NormBlock (sliceLoweringLanguage slice) := ⟨none, [], [], .jump sp.targetIndex sp.arguments⟩
   have hNormGet : ctx.norm.blocks[sp.splitIndex]? = some nb := by
     rw [ctx.hNormBlksEq, hIdxEq]
     show (ctx.tramp ++ ctx.realBlocks ++ ctx.splitBlks)[ctx.offset + ctx.blocks.length + k]? = some nb
@@ -8309,9 +8130,9 @@ private theorem splitAt (ctx : LCBCtx bir output) {k : Nat} {sp : EmitLCB.Final.
 
 private theorem indicesNodup (ctx : LCBCtx bir output) : (List.map Prod.fst ctx.indices).Nodup := by
   have hEq : List.map Prod.fst ctx.indices = ctx.blocks.map Block.id := by
-    unfold indices EmitLCB.Final.blockIndexTable
+    unfold indices EmitLCB.blockIndexTable
     rw [List.map_map]
-    have go : ∀ n (ys : List (EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice))),
+    have go : ∀ n (ys : List (EmitLCB.BIRBlock (sliceLoweringLanguage slice))),
         (Backend.Runtime.indexedFrom n ys).map (Prod.fst ∘ fun p => (p.2.id, ctx.offset + p.1)) =
         ys.map Block.id := by
       intro n ys
@@ -8321,38 +8142,38 @@ private theorem indicesNodup (ctx : LCBCtx bir output) : (List.map Prod.fst ctx.
     exact go 0 ctx.blocks
   rw [hEq]; exact ctx.hBlocksNd
 
-private theorem indicesAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+private theorem indicesAt (ctx : LCBCtx bir output) {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
     (hGet : ctx.blocks[rk]? = some blk) :
     AList.lookup ctx.indices blk.id = some (ctx.offset + rk) :=
   alist_lookup_of_mem_nodup ctx.indicesNodup (List.mem_map.mpr ⟨(rk, blk), getElem?_indexed_mem hGet, rfl⟩)
 
 private theorem regIdParam (ctx : LCBCtx bir output) {j k : Nat}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {p : Sigma (SSAValue EarlyTy)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {p : Sigma (SSAValue EarlyTy)}
     (hNb : ctx.norm.blocks[j]? = some nb) (hjNe : j ≠ 0) (hp : nb.params[k]? = some p) :
-    EmitLCB.Final.regId ctx.norm p.2.id = some (EmitLCB.Final.blockBase ctx.norm j + k) := by
+    EmitLCB.regId ctx.norm p.2.id = some (EmitLCB.blockBase ctx.norm j + k) := by
   apply alist_lookup_of_mem_nodup ctx.hRegIdsKeysNodup
-  unfold EmitLCB.Final.regIds
+  unfold EmitLCB.regIds
   refine List.mem_flatMap.mpr ⟨(j, nb), getElem?_indexed_mem hNb, List.mem_append_left _ ?_⟩
   exact List.mem_map.mpr ⟨(k, p), getElem?_indexed_mem hp, by simp [beq_false_of_ne hjNe]⟩
 
 private theorem regIdInst (ctx : LCBCtx bir output) {j i r off : Nat}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)}
     {op : SSAOp (sliceLoweringLanguage slice)}
     (hNb : ctx.norm.blocks[j]? = some nb) (hi : nb.body[i]? = some op)
-    (hDef : (r, off) ∈ EmitLCB.Final.instDefs op) :
-    EmitLCB.Final.regId ctx.norm r = some (EmitLCB.Final.blockBase ctx.norm j + EmitLCB.Final.instBase j nb i + off) := by
+    (hDef : (r, off) ∈ EmitLCB.instDefs op) :
+    EmitLCB.regId ctx.norm r = some (EmitLCB.blockBase ctx.norm j + EmitLCB.instBase j nb i + off) := by
   apply alist_lookup_of_mem_nodup ctx.hRegIdsKeysNodup
-  unfold EmitLCB.Final.regIds
+  unfold EmitLCB.regIds
   refine List.mem_flatMap.mpr ⟨(j, nb), getElem?_indexed_mem hNb, List.mem_append_right _ ?_⟩
   refine List.mem_flatMap.mpr ⟨(i, op), getElem?_indexed_mem hi, ?_⟩
   exact List.mem_map.mpr ⟨(r, off), hDef, rfl⟩
 
-private theorem bodyWidths (ctx : LCBCtx bir output) {m : Nat} (hm : m < EmitLCB.Final.valueCount ctx.norm) :
+private theorem bodyWidths (ctx : LCBCtx bir output) {m : Nat} (hm : m < EmitLCB.valueCount ctx.norm) :
     output.body.valueWidths[m]? = some .word := by
   rw [ctx.hBodyEq]; simp [hm]
 
 private theorem blockAt (ctx : LCBCtx bir output) {p : MemoryRegisters (sliceLanguage slice) profile}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
     (frame : p.frame = bir.entry) (get : ctx.blocks[rk]? = some blk) (id : p.block = blk.id) :
     (collapsed (language := sliceLanguage slice) bir).blockAt p =
       some (Collapse.birBlock bir ctx.base blk) := by
@@ -8365,7 +8186,7 @@ private theorem blockAt (ctx : LCBCtx bir output) {p : MemoryRegisters (sliceLan
     simp at contrary
   | some b =>
     have key : b.id = blk.id := by
-      have accepted := List.find?_some (p := fun x : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice) => x.id == blk.id) found
+      have accepted := List.find?_some (p := fun x : EmitLCB.BIRBlock (sliceLoweringLanguage slice) => x.id == blk.id) found
       exact eq_of_beq accepted
     rw [block_eq_of_id_eq ctx.hNodesNd (List.mem_of_find?_eq_some found) member key]
 
@@ -8378,10 +8199,10 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : BIRGraph (sliceLoweringLanguage slice)}
-    {blocks : List (EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice))}
-    {norm : EmitLCB.Final.NormGraph (sliceLoweringLanguage slice)}
-    {entryBlk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {realBlocks : List (EmitLCB.Final.NormBlock (sliceLoweringLanguage slice))}
+    {blocks : List (EmitLCB.BIRBlock (sliceLoweringLanguage slice))}
+    {norm : EmitLCB.NormGraph (sliceLoweringLanguage slice)}
+    {entryBlk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {realBlocks : List (EmitLCB.NormBlock (sliceLoweringLanguage slice))}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
     (hNodesNd : (graph.blocks.toList.map Block.id).Nodup)
     (hDefsNd : (List.map Prod.fst (registerFunctionDefTable
@@ -8391,39 +8212,39 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     (hBlocksNd : (blocks.map Block.id).Nodup)
     (hBlocksSub : ∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ BIR.reachableBlocks graph)
     (hRealBlocks : (indexed blocks).mapM
-      (EmitLCB.Final.normalizeBlock (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0)
-        (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
-        (EmitLCB.Final.collectSplitEdges (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-          (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks)
+      (EmitLCB.normalizeBlock (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0)
+        (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
+        (EmitLCB.collectSplitEdges (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+          (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks))) = .ok realBlocks)
     (hNormBlksEq : norm.blocks =
-      (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then
+      (if EmitLCB.hasIncomingEdge blocks graph.entry then
         [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
        else []) ++ realBlocks ++
-      ((EmitLCB.Final.collectSplitEdges (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
-          (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
+      ((EmitLCB.collectSplitEdges (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks
+          (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry then 1 else 0) blocks)).map
         fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments })) :
-    (List.map Prod.fst (EmitLCB.Final.regIds norm)).Nodup := by
+    (List.map Prod.fst (EmitLCB.regIds norm)).Nodup := by
   let sLow := sliceLoweringLanguage slice
-  let entryHasPreds := EmitLCB.Final.hasIncomingEdge blocks graph.entry
+  let entryHasPreds := EmitLCB.hasIncomingEdge blocks graph.entry
   let offset := if entryHasPreds then 1 else 0
-  let indices := EmitLCB.Final.blockIndexTable offset blocks
-  let splits := EmitLCB.Final.collectSplitEdges offset blocks indices
+  let indices := EmitLCB.blockIndexTable offset blocks
+  let splits := EmitLCB.collectSplitEdges offset blocks indices
   obtain ⟨hRealLen0, hRealEl⟩ := mapM_except_getElem? hRealBlocks
   have hRealLen : realBlocks.length = blocks.length := hRealLen0.trans (indexed_length blocks)
-  have hMapFst : List.map Prod.fst (EmitLCB.Final.regIds norm) =
+  have hMapFst : List.map Prod.fst (EmitLCB.regIds norm) =
       norm.blocks.flatMap fun nb =>
         (nb.params.map fun p => p.2.id) ++
-        (nb.body.flatMap fun op => (EmitLCB.Final.instDefs op).map Prod.fst) := by
-    unfold EmitLCB.Final.regIds
+        (nb.body.flatMap fun op => (EmitLCB.instDefs op).map Prod.fst) := by
+    unfold EmitLCB.regIds
     rw [List.map_flatMap]
-    have go : ∀ n (ys : List (EmitLCB.Final.NormBlock sLow)),
+    have go : ∀ n (ys : List (EmitLCB.NormBlock sLow)),
         (Backend.Runtime.indexedFrom n ys).flatMap (fun p =>
-          ((indexed p.2.params).map (fun q => (q.2.2.id, if p.1 == 0 then q.1 else EmitLCB.Final.blockBase norm p.1 + q.1)) ++
+          ((indexed p.2.params).map (fun q => (q.2.2.id, if p.1 == 0 then q.1 else EmitLCB.blockBase norm p.1 + q.1)) ++
             (indexed p.2.body).flatMap (fun o =>
-              (EmitLCB.Final.instDefs o.2).map (fun d => (d.1, EmitLCB.Final.blockBase norm p.1 + EmitLCB.Final.instBase p.1 p.2 o.1 + d.2)))).map Prod.fst) =
+              (EmitLCB.instDefs o.2).map (fun d => (d.1, EmitLCB.blockBase norm p.1 + EmitLCB.instBase p.1 p.2 o.1 + d.2)))).map Prod.fst) =
         ys.flatMap fun nb =>
           (nb.params.map fun p => p.2.id) ++
-          (nb.body.flatMap fun op => (EmitLCB.Final.instDefs op).map Prod.fst) := by
+          (nb.body.flatMap fun op => (EmitLCB.instDefs op).map Prod.fst) := by
       intro n ys
       induction ys generalizing n with
       | nil => rfl
@@ -8441,34 +8262,34 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
           exact hP 0 nb.params
         · have hB : ∀ m (ops : List (SSAOp sLow)),
               (Backend.Runtime.indexedFrom m ops).flatMap
-                (fun o => (EmitLCB.Final.instDefs o.2).map Prod.fst) =
-              ops.flatMap (fun op => (EmitLCB.Final.instDefs op).map Prod.fst) := by
+                (fun o => (EmitLCB.instDefs o.2).map Prod.fst) =
+              ops.flatMap (fun op => (EmitLCB.instDefs op).map Prod.fst) := by
             intro m ops
             induction ops generalizing m with
             | nil => rfl
             | cons a r ihb => simp [Backend.Runtime.indexedFrom, ihb]
           have h1 : ∀ (o : Nat × SSAOp sLow),
-              ((EmitLCB.Final.instDefs o.2).map (fun d => (d.1, EmitLCB.Final.blockBase norm n + EmitLCB.Final.instBase n nb o.1 + d.2))).map Prod.fst =
-              (EmitLCB.Final.instDefs o.2).map Prod.fst := by
+              ((EmitLCB.instDefs o.2).map (fun d => (d.1, EmitLCB.blockBase norm n + EmitLCB.instBase n nb o.1 + d.2))).map Prod.fst =
+              (EmitLCB.instDefs o.2).map Prod.fst := by
             intro o; rw [List.map_map]; rfl
           simp only [h1]
           exact hB 0 nb.body
     exact go 0 norm.blocks
   rw [hMapFst, hNormBlksEq]
-  let tramp : List (EmitLCB.Final.NormBlock sLow) :=
+  let tramp : List (EmitLCB.NormBlock sLow) :=
     if entryHasPreds then
       [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
     else []
-  let splitBlks : List (EmitLCB.Final.NormBlock sLow) :=
+  let splitBlks : List (EmitLCB.NormBlock sLow) :=
     splits.map fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }
   change ((tramp ++ realBlocks ++ splitBlks).flatMap _).Nodup
   have hTrampNil : (tramp.flatMap fun nb =>
       (nb.params.map fun p => p.2.id) ++
-      (nb.body.flatMap fun op => (EmitLCB.Final.instDefs op).map Prod.fst)) = [] := by
+      (nb.body.flatMap fun op => (EmitLCB.instDefs op).map Prod.fst)) = [] := by
     unfold tramp; cases entryHasPreds <;> rfl
   have hSplitNil : (splitBlks.flatMap fun nb =>
       (nb.params.map fun p => p.2.id) ++
-      (nb.body.flatMap fun op => (EmitLCB.Final.instDefs op).map Prod.fst)) = [] := by
+      (nb.body.flatMap fun op => (EmitLCB.instDefs op).map Prod.fst)) = [] := by
     unfold splitBlks; rw [List.flatMap_map]
     induction splits with
     | nil => rfl
@@ -8476,14 +8297,14 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
   rw [List.flatMap_append, List.flatMap_append, hTrampNil, hSplitNil, List.nil_append, List.append_nil]
   have hRealEqBlks : (realBlocks.flatMap fun nb =>
       (nb.params.map fun p => p.2.id) ++
-      (nb.body.flatMap fun op => (EmitLCB.Final.instDefs op).map Prod.fst)) =
+      (nb.body.flatMap fun op => (EmitLCB.instDefs op).map Prod.fst)) =
       (blocks.flatMap fun blk =>
         (blk.params.map fun p => p.2.id) ++
         (blk.body.flatMap fun op => op.defs.map Prod.fst)) := by
     have hGo : ∀ d k, d + k = blocks.length →
         ((realBlocks.drop k).flatMap fun nb =>
           (nb.params.map fun p => p.2.id) ++
-          (nb.body.flatMap fun op => (EmitLCB.Final.instDefs op).map Prod.fst)) =
+          (nb.body.flatMap fun op => (EmitLCB.instDefs op).map Prod.fst)) =
         ((blocks.drop k).flatMap fun blk =>
           (blk.params.map fun p => p.2.id) ++
           (blk.body.flatMap fun op => op.defs.map Prod.fst)) := by
@@ -8502,9 +8323,9 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
           rw [Backend.Runtime.getElem?_indexed, hBlkGet]; rfl
         obtain ⟨nb, hNbGet, hNbEq⟩ := hRealEl hIdxGet
         have hNbPB : nb.params = blocks[k].params ∧ nb.body = blocks[k].body := by
-          change EmitLCB.Final.normalizeBlock offset indices splits (k, blocks[k]) = .ok nb at hNbEq
-          unfold EmitLCB.Final.normalizeBlock at hNbEq
-          cases hNT : EmitLCB.Final.normalizeTerm indices splits (offset + k) blocks[k].ending with
+          change EmitLCB.normalizeBlock offset indices splits (k, blocks[k]) = .ok nb at hNbEq
+          unfold EmitLCB.normalizeBlock at hNbEq
+          cases hNT : EmitLCB.normalizeTerm indices splits (offset + k) blocks[k].ending with
           | error _ => simp [hNT, bind, Except.bind] at hNbEq
           | ok _ =>
             simp only [hNT, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hNbEq
@@ -8521,14 +8342,14 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
         congr 1
         obtain ⟨hBlkGraph, hBlkReach⟩ := hBlocksSub blocks[k] (List.getElem_mem hkLt)
         have hOpEq : ∀ op ∈ blocks[k].body,
-            (EmitLCB.Final.instDefs op).map Prod.fst = op.defs.map Prod.fst := by
+            (EmitLCB.instDefs op).map Prod.fst = op.defs.map Prod.fst := by
           intro op hOp
           rcases lcb_reachable_inst_classify hBackend hWF hSup hEntry hBlkGraph hBlkReach hOp with
             ⟨_, _, _, _, _, _, _, hI⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, hI⟩ | ⟨_, _, _, _, _, _, _, _, hI⟩ <;>
             rw [hI] <;> rfl
         have hFM : ∀ (ops : List (SSAOp sLow)),
-            (∀ op ∈ ops, (EmitLCB.Final.instDefs op).map Prod.fst = op.defs.map Prod.fst) →
-            ops.flatMap (fun op => (EmitLCB.Final.instDefs op).map Prod.fst) =
+            (∀ op ∈ ops, (EmitLCB.instDefs op).map Prod.fst = op.defs.map Prod.fst) →
+            ops.flatMap (fun op => (EmitLCB.instDefs op).map Prod.fst) =
             ops.flatMap (fun op => op.defs.map Prod.fst) := by
           intro ops ho
           induction ops with
@@ -8544,7 +8365,7 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
       (blk.body.flatMap fun op => op.defs.map Prod.fst)).Nodup := by
     unfold registerFunctionDefTable at hDefsNd
     rw [List.map_flatMap, List.flatMap_map] at hDefsNd
-    have hItemEq : ∀ blk : EmitLCB.Final.BIRBlock sLow,
+    have hItemEq : ∀ blk : EmitLCB.BIRBlock sLow,
         ((blk.params.map fun p => (p.2.id, (p.1, DefSite.mk blk.id .param))) ++
           blk.body.zipIdx.flatMap fun pair =>
             pair.1.defs.map fun d => (d.1, (d.2, DefSite.mk blk.id (.inst pair.2)))).map Prod.fst =
@@ -8607,30 +8428,30 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
     exact (List.nodup_append.mp hOne).1
   obtain ⟨hBlocksNd, hBlocksSub, hBlocksCov, entryBlk, restBlks, hBlocksCons, hEntryBlkId⟩ :=
     orderedReachable_nodup hOrd hNodesNd
-  let entryHasPreds := EmitLCB.Final.hasIncomingEdge blocks graph.entry
+  let entryHasPreds := EmitLCB.hasIncomingEdge blocks graph.entry
   let offset := if entryHasPreds then 1 else 0
-  let indices := EmitLCB.Final.blockIndexTable offset blocks
-  let splits := EmitLCB.Final.collectSplitEdges offset blocks indices
+  let indices := EmitLCB.blockIndexTable offset blocks
+  let splits := EmitLCB.collectSplitEdges offset blocks indices
   have hNormParts : ∃ realBlocks,
-      (indexed blocks).mapM (EmitLCB.Final.normalizeBlock offset indices splits) = .ok realBlocks ∧
+      (indexed blocks).mapM (EmitLCB.normalizeBlock offset indices splits) = .ok realBlocks ∧
       norm.paramCount = entryBlk.params.length ∧
       norm.blocks =
         (if entryHasPreds then
           [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 entryBlk.params.length }]
          else []) ++ realBlocks ++
         (splits.map fun sp => { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }) := by
-    unfold EmitLCB.Final.normalizeGraph at hNorm
+    unfold EmitLCB.normalizeGraph at hNorm
     rw [hOrd] at hNorm
     dsimp only at hNorm
-    cases hRB : (indexed blocks).mapM (EmitLCB.Final.normalizeBlock offset indices splits) with
+    cases hRB : (indexed blocks).mapM (EmitLCB.normalizeBlock offset indices splits) with
     | error _ => simp [hRB, bind, Except.bind, offset, entryHasPreds, indices, splits] at hNorm
     | ok rb =>
       simp only [bind, Except.bind, pure, Except.pure] at hNorm
       have hRB' : List.mapM
-          (EmitLCB.Final.normalizeBlock (if EmitLCB.Final.hasIncomingEdge blocks graph.entry = true then 1 else 0)
-            (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)
-            (EmitLCB.Final.collectSplitEdges (if EmitLCB.Final.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks
-              (EmitLCB.Final.blockIndexTable (if EmitLCB.Final.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)))
+          (EmitLCB.normalizeBlock (if EmitLCB.hasIncomingEdge blocks graph.entry = true then 1 else 0)
+            (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)
+            (EmitLCB.collectSplitEdges (if EmitLCB.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks
+              (EmitLCB.blockIndexTable (if EmitLCB.hasIncomingEdge blocks graph.entry = true then 1 else 0) blocks)))
           (indexed blocks) = Except.ok rb := hRB
       rw [hRB'] at hNorm
       simp only [hBlocksCons, Except.ok.injEq] at hNorm
@@ -8638,7 +8459,7 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
       exact ⟨rb, rfl, rfl, by simp only [entryHasPreds, offset, indices, splits, hBlocksCons]⟩
   obtain ⟨realBlocks, hRealBlocks, hParamCntEq, hNormBlksEq⟩ := hNormParts
   have hFound : graph.blocks.toList.find? (·.id == graph.entry) = some entryBlk := by
-    unfold EmitLCB.Final.orderedReachableBlocks at hOrd
+    unfold EmitLCB.orderedReachableBlocks at hOrd
     cases found : graph.blocks.toList.find? (·.id == graph.entry) with
     | none => rw [found] at hOrd; cases hOrd
     | some block =>
@@ -9033,15 +8854,15 @@ private structure SimInv {slice : Slice} {profile : Profile}
     q.block = ctx.offset + rk ∧
     ctx.norm.blocks[q.block]? = some nb ∧
     output.body.blocks[q.block]? = some lb ∧
-    EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb ∧
+    EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb ∧
     nb.sourceId = some blk.id ∧ nb.params = blk.params ∧ nb.body = blk.body ∧
-    EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term ∧
+    EmitLCB.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term ∧
     p.instruction ≤ blk.body.length ∧
-    q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum
-  envSz : q.environment.size = EmitLCB.Final.valueCount ctx.norm
+    q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.instWidth op).sum
+  envSz : q.environment.size = EmitLCB.valueCount ctx.norm
   env : ∀ r v, AList.lookup p.virtualValues ⟨ctx.base + r⟩ = some v →
     ValInRange v ∧
-    ∀ slot, EmitLCB.Final.regId ctx.norm r = some slot → q.environment[slot]? = some (some (encVal v))
+    ∀ slot, EmitLCB.regId ctx.norm r = some slot → q.environment[slot]? = some (some (encVal v))
 
 private theorem sim_readAgree {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
@@ -9050,14 +8871,14 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
     {ty : EarlyTy} {read : SSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
     {opnd : Source.Operand} {v : EarlyValue} {afterRead : MemoryRegisters (sliceLanguage slice) profile}
     (hSim : SimInv ctx p q)
-    (hEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm read = .ok opnd)
+    (hEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm read = .ok opnd)
     (hRd : (collapsed (language := sliceLanguage slice) bir).readValue p
       (BIR.registerRead (language := sliceLanguage slice) ctx.base read) = some (v, afterRead)) :
     ValInRange v ∧ Source.read q.environment .word opnd = .ok (encVal v) := by
   have hInv := readValue_virtual_inv hSim.pure hRd
   cases read with
   | literal lit =>
-    dsimp only [EmitLCB.Final.emitRead] at hEm
+    dsimp only [EmitLCB.emitRead] at hEm
     rw [decodeLiteralWord_slice (slice := slice) lit] at hEm
     have hLit := hInv.2.2.2.2
     rw [hLit] at hEm
@@ -9067,8 +8888,8 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
     simp only [Source.read, encVal_width v, word_bne, Bool.false_eq_true, ↓reduceIte,
       bind, Except.bind, pure, Except.pure]
   | value reg =>
-    dsimp only [EmitLCB.Final.emitRead] at hEm
-    cases hSlot : EmitLCB.Final.regId ctx.norm reg.id with
+    dsimp only [EmitLCB.emitRead] at hEm
+    cases hSlot : EmitLCB.regId ctx.norm reg.id with
     | none => rw [hSlot] at hEm; cases hEm
     | some slot =>
       rw [hSlot] at hEm; dsimp only at hEm
@@ -9205,11 +9026,11 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                     | i8 | u16 | i16 | u32 | i32 | u64 | i64 => cases hHost
               obtain ⟨n, hValEq, hNRng, hStatEq⟩ := hValU8
               subst hValEq; subst hStatEq
-              dsimp only [EmitLCB.Final.normalizeTerm] at hNormTerm
+              dsimp only [EmitLCB.normalizeTerm] at hNormTerm
               have hNbTerm : nb.term = .ret (some ⟨rty, arg⟩) := (Except.ok.inj hNormTerm).symm
               rw [hNbTerm] at hEmitTerm
-              dsimp only [EmitLCB.Final.emitTerm, bind, Except.bind, pure, Except.pure] at hEmitTerm
-              cases hArgEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm arg with
+              dsimp only [EmitLCB.emitTerm, bind, Except.bind, pure, Except.pure] at hEmitTerm
+              cases hArgEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm arg with
               | error _ => rw [hArgEm] at hEmitTerm; cases hEmitTerm
               | ok arg' =>
                 rw [hArgEm] at hEmitTerm
@@ -9256,10 +9077,10 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
         have hDiagEq : trapDiagnostic bir.project entry.kind entry.origin.operation entry.origin.lexical =
             (renderTrapLine entry.kind resolved).toUTF8 := by
           rw [trapDiagnostic_origin, hRtSite]; rfl
-        dsimp only [EmitLCB.Final.normalizeTerm] at hNormTerm
+        dsimp only [EmitLCB.normalizeTerm] at hNormTerm
         have hNbTerm : nb.term = .trap slot := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [EmitLCB.Final.emitTerm] at hEmitTerm
+        dsimp only [EmitLCB.emitTerm] at hEmitTerm
         cases Except.ok.inj hEmitTerm
         have hStepRet : Source.step output.body q = .ok (.returned (trapWord slot.index)) :=
           step_ret hBodyGet hQPosEnd hLbTerm (by rw [ctx.hBodyEq]; exact read_literal q.environment _)
@@ -9382,8 +9203,8 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {op : SSAOp (sliceLoweringLanguage slice)} {origin : Origin}
     {ty : EarlyTy} {dst : SSAValue EarlyTy ty}
     {fop : (sliceLoweringLanguage slice).operation .read [ty] ty}
@@ -9392,11 +9213,11 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcLt : p.instruction < blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.instWidth op).sum)
     {checks : List OperationCheck}
     (checksClear : checks.all (·.disposition != .residual) = true)
     (hOpAt : blk.body[p.instruction]? = some op)
@@ -9414,17 +9235,17 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)
   have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
   obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
-  have hSliceQ : ∀ k, k < EmitLCB.Final.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
+  have hSliceQ : ∀ k, k < EmitLCB.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
     intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
-  let nBase := EmitLCB.Final.blockBase ctx.norm q.block + EmitLCB.Final.instBase q.block nb p.instruction
-  have hNBaseLt : ∀ off, off < EmitLCB.Final.instWidth op → nBase + off < EmitLCB.Final.valueCount ctx.norm := by
+  let nBase := EmitLCB.blockBase ctx.norm q.block + EmitLCB.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.instWidth op → nBase + off < EmitLCB.valueCount ctx.norm := by
     intro off hoff
     have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
     have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
     omega
-  have hQPosSucc : q.position + EmitLCB.Final.instWidth op =
-      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Final.instWidth o).sum := by
-    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Final.instWidth o) hOpAt]
+  have hQPosSucc : q.position + EmitLCB.instWidth op =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.instWidth o).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.instWidth o) hOpAt]
   rw [hInstEq] at hEmitInst hSliceQ hNBaseLt hQPosSucc
   obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, hNextEq⟩ := hOutcome
   obtain ⟨_, hEffNil, hStoreEq, hExecOp⟩ := execEarlyOp_of_sliceOperation hOpSem
@@ -9472,23 +9293,23 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
       rw [execWriteParams_of_writeParams ctx.hEntry hPr0.1.frame hPr0.1.movedFields
         (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
       exact congrArg some hP'Eq.symm
-    dsimp only [EmitLCB.Final.emitInst] at hEmitInst
+    dsimp only [EmitLCB.emitInst] at hEmitInst
     simp only [checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at hEmitInst
-    cases hArgEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm arg with
+    cases hArgEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm arg with
     | error _ => rw [hArgEm] at hEmitInst; cases hEmitInst
     | ok arg' =>
       rw [hArgEm] at hEmitInst; dsimp only [pure, Except.pure] at hEmitInst
       cases Except.ok.inj hEmitInst
       obtain ⟨hV0Rng, hArgRd⟩ := sim_readAgree ctx hSim hArgEm hR0
       have hInst0 : lb.instructions[q.position]? = some (wordIns nBase (.copy arg')) := by
-        have := hSliceQ 0 (by dsimp only [EmitLCB.Final.instWidth]; omega); simpa using this
+        have := hSliceQ 0 (by dsimp only [EmitLCB.instWidth]; omega); simpa using this
       have hEv : Source.evaluate q.environment (wordIns nBase (.copy arg')) = .ok (encVal result) := by
         simp [Source.evaluate, wordIns, hArgRd]
       have hNBaseLtSz : nBase < q.environment.size :=
-        hSim.envSz.symm ▸ hNBaseLt 0 (by dsimp only [EmitLCB.Final.instWidth]; omega)
+        hSim.envSz.symm ▸ hNBaseLt 0 (by dsimp only [EmitLCB.instWidth]; omega)
       have hW0 : Source.write output.body q.environment nBase (encVal result) =
           .ok (q.environment.set! nBase (some (encVal result))) :=
-        write_ok (ctx.bodyWidths (hNBaseLt 0 (by dsimp only [EmitLCB.Final.instWidth]; omega))) hNBaseLtSz (encVal_width result)
+        write_ok (ctx.bodyWidths (hNBaseLt 0 (by dsimp only [EmitLCB.instWidth]; omega))) hNBaseLtSz (encVal_width result)
       have hStep1 : Source.Step output.body q ⟨q.block, q.position + 1,
           q.environment.set! nBase (some (encVal result))⟩ :=
         step_body hBodyGet hInst0 hEv hW0
@@ -9497,7 +9318,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
         hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
       · simp [hP'Eq, MemoryRegisters.advance, hBlkS, hPr0.2.1, hPBlk]
       · simp [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1]; omega
-      · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1, EmitLCB.Final.instWidth] using hQPosSucc
+      · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1, EmitLCB.instWidth] using hQPosSucc
       · simp only [size_set!, hSim.envSz]
       · intro r v hr
         rw [hP'Eq] at hr
@@ -9506,7 +9327,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
         · subst hEqD
           rw [hLkDst] at hr; cases Option.some.inj hr
           refine ⟨hV0Rng, fun slot hSlot => ?_⟩
-          have hDstSlot : EmitLCB.Final.regId ctx.norm dst.id = some nBase := by
+          have hDstSlot : EmitLCB.regId ctx.norm dst.id = some nBase := by
             have h := ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
             simpa [nBase] using h
           rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
@@ -9520,7 +9341,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
             have hMem := alist_lookup_mem hSlot
             rw [← hEq] at hMem
             have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
-              (off := 0) (by rw [hInstEq]; dsimp only [EmitLCB.Final.instWidth]; omega) (by simpa [nBase] using hMem)
+              (off := 0) (by rw [hInstEq]; dsimp only [EmitLCB.instWidth]; omega) (by simpa [nBase] using hMem)
             rw [hInstEq] at hDef
             exact hEqD (Prod.mk.inj (List.mem_singleton.mp hDef)).1
           rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne hSlotNe]
@@ -9530,8 +9351,8 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {op : SSAOp (sliceLoweringLanguage slice)} {origin : Origin}
     {mOp : MachineOp} {wOp : WrapOp} {t : IntTy}
     {dst : SSAValue EarlyTy (.scalar (.int t))}
@@ -9542,11 +9363,11 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
     (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcLt : p.instruction < blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.instWidth op).sum)
     {checks : List OperationCheck}
     (checksClear : checks.all (·.disposition != .residual) = true)
     (hOpAt : blk.body[p.instruction]? = some op)
@@ -9564,17 +9385,17 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
     Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)
   have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
   obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
-  have hSliceQ : ∀ k, k < EmitLCB.Final.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
+  have hSliceQ : ∀ k, k < EmitLCB.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
     intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
-  let nBase := EmitLCB.Final.blockBase ctx.norm q.block + EmitLCB.Final.instBase q.block nb p.instruction
-  have hNBaseLt : ∀ off, off < EmitLCB.Final.instWidth op → nBase + off < EmitLCB.Final.valueCount ctx.norm := by
+  let nBase := EmitLCB.blockBase ctx.norm q.block + EmitLCB.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.instWidth op → nBase + off < EmitLCB.valueCount ctx.norm := by
     intro off hoff
     have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
     have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
     omega
-  have hQPosSucc : q.position + EmitLCB.Final.instWidth op =
-      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Final.instWidth o).sum := by
-    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Final.instWidth o) hOpAt]
+  have hQPosSucc : q.position + EmitLCB.instWidth op =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.instWidth o).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.instWidth o) hOpAt]
   rw [hInstEq] at hEmitInst hSliceQ hNBaseLt hQPosSucc
   obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, hNextEq⟩ := hOutcome
   obtain ⟨_, hEffNil, hStoreEq, hExecOp⟩ := execEarlyOp_of_sliceOperation hOpSem
@@ -9647,16 +9468,16 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
         rw [execWriteParams_of_writeParams ctx.hEntry hPr1.1.frame hPr1.1.movedFields
           (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
         exact congrArg some hP'Eq.symm
-      simp only [EmitLCB.Final.emitInst, checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
+      simp only [EmitLCB.emitInst, checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
       have hSc : (sliceLanguage slice).scalarType (.scalar (.int t)) = some (.int t) := rfl
       rw [hSc] at hEmitInst; dsimp only at hEmitInst
       rw [htProf] at hEmitInst
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
-      cases hLhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm lhs with
+      cases hLhsEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm lhs with
       | error _ => rw [hLhsEm] at hEmitInst; cases hEmitInst
       | ok lhs' =>
         rw [hLhsEm] at hEmitInst; dsimp only at hEmitInst
-        cases hRhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm rhs with
+        cases hRhsEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm rhs with
         | error _ => rw [hRhsEm] at hEmitInst; cases hEmitInst
         | ok rhs' =>
           rw [hRhsEm] at hEmitInst; dsimp only [pure, Except.pure] at hEmitInst
@@ -9671,9 +9492,9 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
                 fun r v hr => hSim.env r v (hPr0.2.2.2.1 r v hr)⟩
             exact (sim_readAgree ctx hSimAfterR0 hRhsEm hR1).2
           have hBound3 : nBase + 3 < q.environment.size :=
-            hSim.envSz.symm ▸ hNBaseLt 3 (by dsimp only [EmitLCB.Final.instWidth]; omega)
+            hSim.envSz.symm ▸ hNBaseLt 3 (by dsimp only [EmitLCB.instWidth]; omega)
           have hSteps4 := wrap_steps (s := q) (op := .add) (t := t) (n := nBase)
-            htProf hBodyGet (fun k hk => hSliceQ k (by dsimp only [EmitLCB.Final.instWidth]; exact hk))
+            htProf hBodyGet (fun k hk => hSliceQ k (by dsimp only [EmitLCB.instWidth]; exact hk))
             hLhsRd hRhsRd (fun m hm => ctx.bodyWidths (hSim.envSz ▸ hm)) hBound3
           have hWrapEq : wrapping t .add x y = x + y :=
             wrapping_add_eq_of_no_overflow t x y ((checked_add_no_overflow_iff t x y).mpr hSumInR)
@@ -9683,7 +9504,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
             hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
           · simp [hP'Eq, MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1, hPBlk]
           · simp [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1]; omega
-          · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.Final.instWidth] using hQPosSucc
+          · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.instWidth] using hQPosSucc
           · simp [size_set4, hSim.envSz]
           · intro r v hr
             rw [hP'Eq] at hr
@@ -9692,7 +9513,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
             · subst hEqD
               rw [hLkDst] at hr; cases Option.some.inj hr
               refine ⟨hSumInR, fun slot hSlot => ?_⟩
-              have hDstSlot : EmitLCB.Final.regId ctx.norm dst.id = some (nBase + 3) :=
+              have hDstSlot : EmitLCB.regId ctx.norm dst.id = some (nBase + 3) :=
                 ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
               rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
               rw [set4, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
@@ -9721,8 +9542,8 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {op : SSAOp (sliceLoweringLanguage slice)} {origin : Origin}
     {t : IntTy} {dst : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t)}
     {flag : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).bool)}
@@ -9732,11 +9553,11 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcLt : p.instruction < blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.instWidth op).sum)
     (hOpAt : blk.body[p.instruction]? = some op)
     (hInstEq : op = .located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs))
     (hOutcome : (collapsed (language := sliceLanguage slice) bir).InstructionStepWith
@@ -9752,17 +9573,17 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)
   have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
   obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
-  have hSliceQ : ∀ k, k < EmitLCB.Final.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
+  have hSliceQ : ∀ k, k < EmitLCB.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
     intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
-  let nBase := EmitLCB.Final.blockBase ctx.norm q.block + EmitLCB.Final.instBase q.block nb p.instruction
-  have hNBaseLt : ∀ off, off < EmitLCB.Final.instWidth op → nBase + off < EmitLCB.Final.valueCount ctx.norm := by
+  let nBase := EmitLCB.blockBase ctx.norm q.block + EmitLCB.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.instWidth op → nBase + off < EmitLCB.valueCount ctx.norm := by
     intro off hoff
     have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
     have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
     omega
-  have hQPosSucc : q.position + EmitLCB.Final.instWidth op =
-      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Final.instWidth o).sum := by
-    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Final.instWidth o) hOpAt]
+  have hQPosSucc : q.position + EmitLCB.instWidth op =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.instWidth o).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.instWidth o) hOpAt]
   rw [hInstEq] at hEmitInst hSliceQ hNBaseLt hQPosSucc
   obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hR0, hR1, hLvEq, hRvEq, hPO, hNextEq⟩ := hOutcome
   change lv = .scalar (.int t x) at hLvEq
@@ -9801,14 +9622,14 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
         · exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩
         · exact ⟨⟨flag.id, rfl⟩, rfl, rfl⟩) hPO']
     exact congrArg some hNextEq.symm
-  dsimp only [EmitLCB.Final.emitInst, bind, Except.bind] at hEmitInst
+  dsimp only [EmitLCB.emitInst, bind, Except.bind] at hEmitInst
   rw [htProf] at hEmitInst
   simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
-  cases hLhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm lhs with
+  cases hLhsEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm lhs with
   | error _ => simp only [hLhsEm] at hEmitInst; cases hEmitInst
   | ok lhs' =>
     simp only [hLhsEm] at hEmitInst
-    cases hRhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm rhs with
+    cases hRhsEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm rhs with
     | error _ => simp only [hRhsEm] at hEmitInst; cases hEmitInst
     | ok rhs' =>
       simp only [hRhsEm, pure, Except.pure] at hEmitInst
@@ -9821,17 +9642,17 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
           fun r v hr => hSim.env r v (hPr0.2.2.2.1 r v hr)⟩
       obtain ⟨hyInR, hRhsRd⟩ := sim_readAgree ctx hSimAfterR0 hRhsEm hR1
       have hBound5 : nBase + 5 < q.environment.size :=
-        hSim.envSz.symm ▸ hNBaseLt 5 (by dsimp only [EmitLCB.Final.instWidth]; omega)
+        hSim.envSz.symm ▸ hNBaseLt 5 (by dsimp only [EmitLCB.instWidth]; omega)
       obtain ⟨u4, hSteps6⟩ := checkedAdd_steps (s := q) (t := t) (n := nBase)
         htProf hxInR hyInR hBodyGet
-        (fun k hk => hSliceQ k (by dsimp only [EmitLCB.Final.instWidth]; exact hk))
+        (fun k hk => hSliceQ k (by dsimp only [EmitLCB.instWidth]; exact hk))
         hLhsRd hRhsRd (fun m hm => ctx.bodyWidths (hSim.envSz ▸ hm)) hBound5
       refine ⟨hDet, 6, _, by decide, hSteps6, ?_⟩
       refine ⟨hPure', ⟨rk, blk, nb, lb, hBlkGet, ?_, hQBlk, hNormGet, hBodyGet, hEmitBlk,
         hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
       · simp [hNextEq, MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1, hPBlk]
       · simp [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1]; omega
-      · simpa [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.Final.instWidth] using hQPosSucc
+      · simpa [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.instWidth] using hQPosSucc
       · simp only [size_set!, size_set4, hSim.envSz]
       · intro r v hr
         rw [hNextEq] at hr
@@ -9840,7 +9661,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
         · subst hEqD
           rw [hLkDst] at hr; cases Option.some.inj hr
           refine ⟨wrapping_add_inRange t x y, fun slot hSlot => ?_⟩
-          have hDstSlot : EmitLCB.Final.regId ctx.norm dst.id = some (nBase + 3) :=
+          have hDstSlot : EmitLCB.regId ctx.norm dst.id = some (nBase + 3) :=
             ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
           rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
           rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by omega),
@@ -9852,7 +9673,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
           · subst hEqF
             rw [hLkFlag] at hr; cases Option.some.inj hr
             refine ⟨trivial, fun slot hSlot => ?_⟩
-            have hFlagSlot : EmitLCB.Final.regId ctx.norm flag.id = some (nBase + 5) :=
+            have hFlagSlot : EmitLCB.regId ctx.norm flag.id = some (nBase + 5) :=
               ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_of_mem _ List.mem_cons_self)
             rw [hFlagSlot] at hSlot; cases Option.some.inj hSlot
             rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
@@ -9869,7 +9690,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
               have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
                 (off := off) (by rw [hInstEq]; exact hoff) hMem
               rw [hInstEq] at hDef
-              simp only [EmitLCB.Final.instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hDef
+              simp only [EmitLCB.instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hDef
               rcases hDef with ⟨hR, _⟩ | ⟨hR, _⟩
               · exact hEqD hR
               · exact hEqF hR
@@ -9889,26 +9710,26 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {st p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
     {edge : FinalEdge (sliceLoweringLanguage slice)} {predIdx : Nat}
-    {pNb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)}
+    {pNb : EmitLCB.NormBlock (sliceLoweringLanguage slice)}
     (hBlkGet : ctx.blocks[rk]? = some blk)
     (hEdgeMem : edge ∈ blk.ending.successors)
     (hSimSt : SimInv ctx st q)
     (hTr : (collapsed (language := sliceLanguage slice) bir).Transfer
       ⟨edge.target, edge.arguments.map (BIR.operand ctx.base)⟩ st p' false)
     (hPNb : ctx.norm.blocks[predIdx]? = some pNb)
-    {tgtRk : Nat} {tgtBlk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {tgtNb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {tgtLb : Source.Block}
+    {tgtRk : Nat} {tgtBlk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {tgtNb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {tgtLb : Source.Block}
     (hTgtGet : ctx.blocks[tgtRk]? = some tgtBlk) (hTgtId : tgtBlk.id = edge.target)
     (hTgtNorm : ctx.norm.blocks[ctx.offset + tgtRk]? = some tgtNb)
     (hTgtBody : output.body.blocks[ctx.offset + tgtRk]? = some tgtLb)
-    (hTgtEmit : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk, tgtNb) = .ok tgtLb)
+    (hTgtEmit : EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk, tgtNb) = .ok tgtLb)
     (hTgtSrc : tgtNb.sourceId = some tgtBlk.id) (hTgtP : tgtNb.params = tgtBlk.params)
     (hTgtB : tgtNb.body = tgtBlk.body)
-    (hTgtNT : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits (ctx.offset + tgtRk) tgtBlk.ending = .ok tgtNb.term)
+    (hTgtNT : EmitLCB.normalizeTerm ctx.indices ctx.splits (ctx.offset + tgtRk) tgtBlk.ending = .ok tgtNb.term)
     (hUniqEdge : tgtBlk.params ≠ [] →
-      EmitLCB.Final.edgesTo (ctx.offset + tgtRk) predIdx pNb.term = [(predIdx, .reads edge.arguments)]) :
+      EmitLCB.edgesTo (ctx.offset + tgtRk) predIdx pNb.term = [(predIdx, .reads edge.arguments)]) :
     ∃ q', Source.transfer output.body predIdx (ctx.offset + tgtRk) q.environment = .ok q' ∧
       SimInv ctx p' q' := by
   let sLang := sliceLanguage slice
@@ -9927,7 +9748,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
   have hTgtIdxNe0 : ctx.offset + tgtRk ≠ 0 := by
     by_cases hIsE : tgtBlk.id = ctx.graph.entry
     · have hHasInc : ctx.entryHasPreds = true := by
-        unfold LCBCtx.entryHasPreds EmitLCB.Final.hasIncomingEdge
+        unfold LCBCtx.entryHasPreds EmitLCB.hasIncomingEdge
         exact List.any_eq_true.mpr ⟨blk, List.mem_of_getElem? hBlkGet,
           List.any_eq_true.mpr ⟨edge, hEdgeMem, beq_iff_eq.mpr (hTgtId.symm.trans hIsE)⟩⟩
       have hOff1 : ctx.offset = 1 := by simp [LCBCtx.offset, hHasInc]
@@ -9944,21 +9765,21 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
   have hPhisLen : phis.length = tgtBlk.params.length := by
     rw [hPhisLen0, indexed_length, hTgtP]
   let w : Source.Phi → Source.Value := fun phi =>
-    match values[phi.destination - EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk)]? with
+    match values[phi.destination - EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk)]? with
     | some v => encVal v
     | none => word 0
   have hPhiAt : ∀ k (hk : k < phis.length),
       ∃ phi, phis[k]? = some phi ∧
-        phi.destination = EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧
+        phi.destination = EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧
         phi.width = .word ∧
-        EmitLCB.Final.emitPhi sLang ctx.norm (ctx.offset + tgtRk) k = .ok phi := by
+        EmitLCB.emitPhi sLang ctx.norm (ctx.offset + tgtRk) k = .ok phi := by
     intro k hk
     have hkP : k < tgtNb.params.length := by rw [hTgtP]; omega
     have hPIdx : (indexed tgtNb.params)[k]? = some (k, tgtNb.params[k]) := by
       rw [Backend.Runtime.getElem?_indexed, List.getElem?_eq_getElem hkP]; rfl
     obtain ⟨phi, hPhiGet, hPhiEm⟩ := hPhisEl hPIdx
-    have hDest : phi.destination = EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧ phi.width = .word := by
-      unfold EmitLCB.Final.emitPhi at hPhiEm
+    have hDest : phi.destination = EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧ phi.width = .word := by
+      unfold EmitLCB.emitPhi at hPhiEm
       dsimp only [bind, Except.bind, pure, Except.pure] at hPhiEm
       split at hPhiEm
       · cases hPhiEm
@@ -9980,22 +9801,22 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       intro hNil; rw [hNil] at hPhisLen; dsimp only [List.length_nil] at hPhisLen; omega
     have hEdgesFilt := incomingEdges_filter ctx.norm (ctx.offset + tgtRk) predIdx hPNb
     rw [hUniqEdge hParamsNe] at hEdgesFilt
-    let emitArm : Nat × EmitLCB.Final.PhiEdgeArg (sliceLoweringLanguage slice) → Except StageFailure Source.Operand :=
+    let emitArm : Nat × EmitLCB.PhiEdgeArg (sliceLoweringLanguage slice) → Except StageFailure Source.Operand :=
       fun p => match p.2 with
         | .entryParam count =>
           if i < count then .ok (.local i) else .error (.invalidInput invalidInputRule)
         | .reads args =>
           match args[i]? with
-          | some ⟨_, read⟩ => EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm read
+          | some ⟨_, read⟩ => EmitLCB.emitRead (sliceLanguage slice) ctx.norm read
           | none => .error (.invalidInput invalidInputRule)
-    have hEmitPhiBody : EmitLCB.Final.emitPhi (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk) i =
+    have hEmitPhiBody : EmitLCB.emitPhi (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk) i =
         (do
-          let arms ← (EmitLCB.Final.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
+          let arms ← (EmitLCB.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
             let b ← emitArm a
             return (a.1, b))
-          return { destination := EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + i,
+          return { destination := EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + i,
                    width := .word, incoming := arms.toArray }) := by
-      unfold EmitLCB.Final.emitPhi
+      unfold EmitLCB.emitPhi
       congr 1
       congr 1
       funext ⟨predIdx, edgeArg⟩
@@ -10003,7 +9824,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       | entryParam count => dsimp only [emitArm]; split <;> rfl
       | reads args => dsimp only [emitArm]; cases args[i]? <;> rfl
     rw [hEmitPhiBody] at hPhiEm
-    cases hArms : (EmitLCB.Final.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
+    cases hArms : (EmitLCB.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
         let b ← emitArm a
         return (a.1, b)) with
     | error _ => rw [hArms] at hPhiEm; cases hPhiEm
@@ -10016,7 +9837,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       have hiLtArgs : i < edge.arguments.length := by omega
       have hArgGet : edge.arguments[i]? = some edge.arguments[i] := List.getElem?_eq_getElem hiLtArgs
       rw [hArgGet] at hFiltMap
-      cases hRdEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm edge.arguments[i].2 with
+      cases hRdEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm edge.arguments[i].2 with
       | error _ => simp [hRdEm, bind, Except.bind] at hFiltMap
       | ok opnd =>
         simp only [hRdEm, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hFiltMap
@@ -10031,15 +9852,15 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
           rw [hArm] at hRdEm hValSpec
           cases read with
           | literal lit =>
-            dsimp only [EmitLCB.Final.emitRead] at hRdEm
+            dsimp only [EmitLCB.emitRead] at hRdEm
             rw [decodeLiteralWord_slice (slice := slice) lit, hValSpec] at hRdEm
             dsimp only [Option.map] at hRdEm
             cases Except.ok.inj hRdEm
             simp only [Source.read, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
               bind, Except.bind, pure, Except.pure]
           | value reg =>
-            dsimp only [EmitLCB.Final.emitRead] at hRdEm
-            cases hSlot : EmitLCB.Final.regId ctx.norm reg.id with
+            dsimp only [EmitLCB.emitRead] at hRdEm
+            cases hSlot : EmitLCB.regId ctx.norm reg.id with
             | none => rw [hSlot] at hRdEm; cases hRdEm
             | some slot =>
               rw [hSlot] at hRdEm; dsimp only at hRdEm
@@ -10048,7 +9869,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
               simp only [Source.read, hAt, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
                 bind, Except.bind, pure, Except.pure]
         refine ⟨predIdx, opnd, hArrFilt, ?_⟩
-        have hWVal : w ⟨EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + i, .word, arms.toArray⟩ = encVal values[i] := by
+        have hWVal : w ⟨EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + i, .word, arms.toArray⟩ = encVal values[i] := by
           dsimp only [w]; rw [Nat.add_sub_cancel_left, hValGet]
         rw [hWVal]; exact hSrcRd
   have hDestNodup : (tgtLb.phis.toList.map (·.destination)).Nodup := by
@@ -10070,7 +9891,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
         have hp2 := h (k + 1) p0 hk
         rw [ha, hp2] at hEq
         exact Nat.succ_ne_zero k (Nat.add_left_cancel hEq)
-    refine hDestsNdGen (EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk)) phis fun k phi hk => ?_
+    refine hDestsNdGen (EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk)) phis fun k phi hk => ?_
     have hkLt : k < phis.length := by
       rcases Nat.lt_or_ge k phis.length with h | h
       · exact h
@@ -10089,31 +9910,31 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       · rw [List.getElem?_eq_none h] at hPhiGet; cases hPhiGet
     obtain ⟨phi', hPhi'Get, hDest, _, _⟩ := hPhiAt k hk
     rw [hPhi'Get] at hPhiGet; cases Option.some.inj hPhiGet
-    have hLtVC : phi.destination < EmitLCB.Final.valueCount ctx.norm := by
+    have hLtVC : phi.destination < EmitLCB.valueCount ctx.norm := by
       have h1 := blockBase_add_size_le_valueCount ctx.norm hTgtNorm
-      have hPhiCnt : EmitLCB.Final.blockPhiCount (ctx.offset + tgtRk) tgtNb = tgtBlk.params.length := by
-        unfold EmitLCB.Final.blockPhiCount; simp [beq_false_of_ne hTgtIdxNe0, hTgtP]
+      have hPhiCnt : EmitLCB.blockPhiCount (ctx.offset + tgtRk) tgtNb = tgtBlk.params.length := by
+        unfold EmitLCB.blockPhiCount; simp [beq_false_of_ne hTgtIdxNe0, hTgtP]
       have hkP : k < tgtBlk.params.length := hPhisLen ▸ hk
-      unfold EmitLCB.Final.blockSize at h1
+      unfold EmitLCB.blockSize at h1
       rw [hPhiCnt] at h1
       rw [hDest]
       exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hkP _)
         (Nat.le_trans (Nat.add_le_add_left (Nat.le_add_right _ _) _) h1)
     refine ⟨ctx.bodyWidths hLtVC, hSimSt.envSz.symm ▸ hLtVC, ?_⟩
     dsimp only [w]
-    cases values[phi.destination - EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk)]? with
+    cases values[phi.destination - EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk)]? with
     | none => rfl
     | some v => exact encVal_width v
   have hTrOk := transfer_ok hTgtBody w hPhiCond hDestNodup hPhiW
   let env' := tgtLb.phis.toList.foldl (fun u phi => u.set! phi.destination (some (w phi))) q.environment
   refine ⟨⟨ctx.offset + tgtRk, 0, env'⟩, hTrOk, ?_⟩
-  have hEnv'Sz : env'.size = EmitLCB.Final.valueCount ctx.norm := by
+  have hEnv'Sz : env'.size = EmitLCB.valueCount ctx.norm := by
     dsimp only [env']
     rw [size_foldl_set (·.destination) (fun phi => some (w phi)), hSimSt.envSz]
   have hFoldlLookup : ∀ (ps : List Source.Phi) (init : Source.Environment),
-      init.size = EmitLCB.Final.valueCount ctx.norm →
+      init.size = EmitLCB.valueCount ctx.norm →
       (ps.map (·.destination)).Nodup →
-      (∀ phi ∈ ps, phi.destination < EmitLCB.Final.valueCount ctx.norm) →
+      (∀ phi ∈ ps, phi.destination < EmitLCB.valueCount ctx.norm) →
       (∀ phi ∈ ps, (ps.foldl (fun u x => u.set! x.destination (some (w x))) init)[phi.destination]? =
         some (some (w phi))) ∧
       (∀ slot, (∀ phi ∈ ps, phi.destination ≠ slot) →
@@ -10127,7 +9948,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       intro init hSz hNd hLt
       rw [List.map_cons, List.nodup_cons] at hNd
       have hHdLt : hd.destination < init.size := hSz.symm ▸ hLt hd List.mem_cons_self
-      have hStepSz : (init.set! hd.destination (some (w hd))).size = EmitLCB.Final.valueCount ctx.norm := by
+      have hStepSz : (init.set! hd.destination (some (w hd))).size = EmitLCB.valueCount ctx.norm := by
         rw [size_set!, hSz]
       obtain ⟨hTlIn, hTlOut⟩ := ih (init.set! hd.destination (some (w hd))) hStepSz hNd.2
         (fun x hx => hLt x (List.mem_cons_of_mem _ hx))
@@ -10193,7 +10014,7 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
       | literal lit => exact sliceLiteral_inRange hValSpec
       | value reg => exact (hSimSt.env reg.id values[k] hValSpec).1
     refine ⟨hVRng, fun slot hSlot => ?_⟩
-    have hParamSlot : EmitLCB.Final.regId ctx.norm r = some (EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + k) := by
+    have hParamSlot : EmitLCB.regId ctx.norm r = some (EmitLCB.blockBase ctx.norm (ctx.offset + tgtRk) + k) := by
       rw [← hPEqR]
       exact ctx.regIdParam hTgtNorm hTgtIdxNe0 (hTgtP.symm ▸ hPGet)
     rw [hParamSlot] at hSlot; cases Option.some.inj hSlot
@@ -10233,18 +10054,18 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {edge : FinalEdge (sliceLoweringLanguage slice)}
     (hSim : SimInv ctx p q)
     (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hNbB : nb.body = blk.body)
-    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcEq : p.instruction = blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.instWidth op).sum)
     (hEnd : blk.ending = .jump edge)
     (hCtrl : (collapsed (language := sliceLanguage slice) bir).Transfer
       ⟨edge.target, edge.arguments.map (BIR.operand ctx.base)⟩ p p' false) :
@@ -10285,11 +10106,11 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
   have hLkTgt : AList.lookup ctx.indices edge.target = some (ctx.offset + tgtRk) :=
     hTgtId ▸ ctx.indicesAt hTgtGet
-  dsimp only [EmitLCB.Final.normalizeTerm] at hNormTerm
+  dsimp only [EmitLCB.normalizeTerm] at hNormTerm
   rw [hLkTgt] at hNormTerm
   have hNbTerm : nb.term = .jump (ctx.offset + tgtRk) edge.arguments := (Except.ok.inj hNormTerm).symm
   rw [hNbTerm] at hEmitTerm
-  dsimp only [EmitLCB.Final.emitTerm] at hEmitTerm
+  dsimp only [EmitLCB.emitTerm] at hEmitTerm
   cases Except.ok.inj hEmitTerm
   have hDet : execCollapsedStep bir p = some p' := by
     unfold execCollapsedStep execMemoryStep; dsimp only
@@ -10320,7 +10141,7 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet (by simp [hEnd, BIRTerm.successors]) hSim
     ⟨values, afterRead, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
     hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
-    (fun _ => by rw [hNbTerm]; simp only [EmitLCB.Final.edgesTo, nat_beq_self, ↓reduceIte])
+    (fun _ => by rw [hNbTerm]; simp only [EmitLCB.edgesTo, nat_beq_self, ↓reduceIte])
   have hStep1 : Source.Step output.body q q' := step_jump hBodyGet hQPosEnd hLbTerm hTrOk
   exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
 
@@ -10328,19 +10149,19 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
-    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {rk : Nat} {blk : EmitLCB.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
     {test : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).bool)}
     {yes no : FinalEdge (sliceLoweringLanguage slice)}
     (hSim : SimInv ctx p q)
     (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
     (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
-    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hEmitBlk : EmitLCB.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
     (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
-    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hNormTerm : EmitLCB.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
     (hPcEq : p.instruction = blk.body.length)
-    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.instWidth op).sum)
     (hEnd : blk.ending = .branch test yes no)
     (hCtrl : (collapsed (language := sliceLanguage slice) bir).ControlStep
       p p' (Collapse.birTerm bir ctx.base (.branch test yes no)) false) :
@@ -10443,7 +10264,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
       rw [hMTgtEq] at hPO ⊢
       exact execWriteParams_of_writeParams ctx.hEntry hPrAR.frame hPrAR.movedFields
         (fun q hq => by obtain ⟨p0, _, rfl⟩ := List.mem_map.mp hq; exact ⟨⟨p0.2.id, rfl⟩, rfl, rfl⟩) hPO
-  unfold EmitLCB.Final.normalizeTerm at hNormTerm
+  unfold EmitLCB.normalizeTerm at hNormTerm
   cases hLkY : AList.lookup ctx.indices yes.target with
   | none => simp [hLkY] at hNormTerm
   | some yesIdx =>
@@ -10463,8 +10284,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
         rw [hFindSp] at hNormTerm
         have hNbTerm : nb.term = .branch test yesIdx yes.arguments sp.splitIndex [] := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [EmitLCB.Final.emitTerm, bind, Except.bind] at hEmitTerm
-        cases hTestEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm test with
+        dsimp only [EmitLCB.emitTerm, bind, Except.bind] at hEmitTerm
+        cases hTestEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm test with
         | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
         | ok test' =>
           rw [hTestEm] at hEmitTerm; dsimp only [pure, Except.pure] at hEmitTerm
@@ -10492,7 +10313,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
               (fun _ => by
                 rw [hNbTerm]
-                simp only [chosenEdge, EmitLCB.Final.edgesTo, nat_beq_self, nat_beq_false_of_ne hSpNe,
+                simp only [chosenEdge, EmitLCB.edgesTo, nat_beq_self, nat_beq_false_of_ne hSpNe,
                   Bool.false_eq_true, ↓reduceIte, List.append_nil])
             have hStep1 : Source.Step output.body q q' :=
               step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
@@ -10511,7 +10332,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hSpNorm
               hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
               (fun _ => by
-                simp only [chosenEdge, EmitLCB.Final.edgesTo, hSpTgtEq, hSpArgsEq, nat_beq_self,
+                simp only [chosenEdge, EmitLCB.edgesTo, hSpTgtEq, hSpArgsEq, nat_beq_self,
                   Bool.false_eq_true, ↓reduceIte])
             have hStep2 : Source.Step output.body ⟨sp.splitIndex, 0, q.environment⟩ q' :=
               step_jump hSpBody (by simp [hSpInsts]) hSpTerm (by rw [hSpTgtEq]; exact hTrOk)
@@ -10520,8 +10341,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
         rw [hFindSp] at hNormTerm
         have hNbTerm : nb.term = .branch test yesIdx yes.arguments rawNoIdx no.arguments := (Except.ok.inj hNormTerm).symm
         rw [hNbTerm] at hEmitTerm
-        dsimp only [EmitLCB.Final.emitTerm, bind, Except.bind] at hEmitTerm
-        cases hTestEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm test with
+        dsimp only [EmitLCB.emitTerm, bind, Except.bind] at hEmitTerm
+        cases hTestEm : EmitLCB.emitRead (sliceLanguage slice) ctx.norm test with
         | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
         | ok test' =>
           rw [hTestEm] at hEmitTerm; dsimp only [pure, Except.pure] at hEmitTerm
@@ -10542,8 +10363,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               have hGetN := (mem_indexed_getElem? hkn).2
               rw [hkEq, hGetN] at hGetY; cases Option.some.inj hGetY
               exact (Prod.mk.inj hEqY).1.symm.trans (Prod.mk.inj hEqN).1
-            have hTargetHasP : EmitLCB.Final.targetHasParams ctx.blocks yes.target = true := by
-              unfold EmitLCB.Final.targetHasParams
+            have hTargetHasP : EmitLCB.targetHasParams ctx.blocks yes.target = true := by
+              unfold EmitLCB.targetHasParams
               have hFindTgt : ctx.blocks.find? (·.id == yes.target) = some tgtBlk := by
                 have hYEqChosen : yes.target = tgtBlk.id := by
                   cases flag
@@ -10577,7 +10398,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               (fun hPNe => by
                 have hNe := (hArmsDistinct hPNe).symm
                 rw [hNbTerm]
-                simp only [chosenEdge, EmitLCB.Final.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
+                simp only [chosenEdge, EmitLCB.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
                   Bool.false_eq_true, ↓reduceIte, List.append_nil])
             have hStep1 : Source.Step output.body q q' :=
               step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
@@ -10591,7 +10412,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
               (fun hPNe => by
                 have hNe := hArmsDistinct hPNe
                 rw [hNbTerm]
-                simp only [chosenEdge, EmitLCB.Final.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
+                simp only [chosenEdge, EmitLCB.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
                   Bool.false_eq_true, ↓reduceIte, List.nil_append])
             have hStep1 : Source.Step output.body q q' :=
               step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
@@ -11020,8 +10841,8 @@ private theorem sim_init {slice : Slice} {profile : Profile}
     simp [Collapse.birBlock, ctx.hEntryParamsEmpty]
   obtain ⟨nb0, lb0, hNorm0, hBody0, hEmit0, hSrc0, hNbP0, hNbB0, hNT0⟩ :=
     ctx.realAt (ctx.hBlocksCons ▸ List.getElem?_cons_zero)
-  let env0 : Source.Environment := Array.replicate (EmitLCB.Final.valueCount ctx.norm) none
-  have hEnv0Sz : env0.size = EmitLCB.Final.valueCount ctx.norm := by simp [env0]
+  let env0 : Source.Environment := Array.replicate (EmitLCB.valueCount ctx.norm) none
+  have hEnv0Sz : env0.size = EmitLCB.valueCount ctx.norm := by simp [env0]
   have hSimAt : SimInv ctx p0 ⟨ctx.offset + 0, 0, env0⟩ :=
     ⟨hP0Pure, ⟨0, ctx.entryBlk, nb0, lb0, ctx.hBlocksCons ▸ List.getElem?_cons_zero, hP0Blk, rfl,
       hNorm0, hBody0, hEmit0, hSrc0, hNbP0, hNbB0, hNT0,
@@ -11043,7 +10864,7 @@ private theorem sim_init {slice : Slice} {profile : Profile}
     exact ⟨⟨0, 0, env0⟩, 0, ⟨0, 0, env0⟩, hInit, .zero _, by simpa [hOff0] using hSimAt⟩
   | true =>
     have hOff1 : ctx.offset = 1 := by simp [LCBCtx.offset, hEPc]
-    let trampNb : EmitLCB.Final.NormBlock sLow :=
+    let trampNb : EmitLCB.NormBlock sLow :=
       ⟨none, [], [], .jumpEntryParams 1 ctx.entryBlk.params.length⟩
     have hTrampNorm : ctx.norm.blocks[0]? = some trampNb := by
       rw [ctx.hNormBlksEq]
@@ -11492,7 +11313,7 @@ theorem emitBIRLCB_error_of_wf {slice : Slice} {profile : Profile}
         BIR.LCBEncoding (sliceLanguage slice) bir output ∧
         EmitLCB.validateJobs output = .error reason ∧
         failure = .invalidLCBJob reason) := by
-  rcases EmitLCB.Final.emitBIR_error_of_wf hBackend hWF hErr with
+  rcases EmitLCB.emitBIR_error_of_wf hBackend hWF hErr with
     h1 | h2 | h3 | ⟨hCap, hLink, hSup, reason, output, hUnval, hVal, hFail⟩
   · exact Or.inl h1
   · exact Or.inr (Or.inl h2)
@@ -11600,7 +11421,7 @@ theorem emitLCB_error_of_wf {slice : Slice} {profile : Profile}
         LCBEncoding (sliceLanguage slice) bir output ∧
         EmitLCB.validateJobs output = .error reason ∧
         failure = .invalidLCBJob reason) := by
-  rcases EmitLCB.emit_error_of_wf hBackend hWF hErr with
+  rcases EmitLCB.Legacy.emit_error_of_wf hBackend hWF hErr with
     h1 | h2 | h3 | ⟨hCap, hLink, hSup, reason, output, hUnval, hVal, hFail⟩
   · exact Or.inl h1
   · exact Or.inr (Or.inl h2)
