@@ -177,6 +177,9 @@ theorem residualSupported : residualInput.SSAResidualChecksSupported = true := r
 abbrev firstAddRho (withInit : Bool) : Rho EarlyTy low.literal :=
   if withInit then updateRho emptyRho ⟨0⟩ (some ⟨u8, .literal ⟨[7]⟩⟩) else emptyRho
 
+-- The concrete transition controls pin the exact entry environment and
+-- continuation states. The cross-pair control also reuses this guard with a
+-- different source literal to exercise the operand check independently.
 theorem firstRenamesWith (x y : UInt8) (withInit : Bool := false) :
     InstRenames.ResidualAdd (residualInputWith x y withInit) (residualOutputWith x y withInit)
       mainFn ⟨0⟩ (if withInit then 2 else 1) (firstAddRho withInit) (firstAddRho withInit)
@@ -196,6 +199,8 @@ theorem firstRenamesWith (x y : UInt8) (withInit : Bool := false) :
 
 abbrev firstRenames := firstRenamesWith 1 2
 
+-- The concrete second-step control pins the carried first result in the
+-- continuation environment and the exact pair of registers it consumes.
 theorem secondRenames :
     InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 3
       continuationRho continuationRho
@@ -209,12 +214,6 @@ theorem secondRenames :
   exact ⟨by decide, rfl, ⟨⟨3⟩, []⟩, residualGraph.blocks[4], rfl, rfl,
     .tail _ (.tail _ (.tail _ (.tail _ (.head _)))), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))), rfl, by decide, rfl, 0, rfl, rfl⟩
-
-private theorem firstGuard : CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 0 0) :=
-  firstRenames.checkedAddPair
-
-private theorem secondGuard : CheckedAddPair residualInput residualOutput (atInst 0 3) (atInst 2 0) :=
-  secondRenames.checkedAddPair
 
 -- Index the exact stored positions before computing the closed fixture inventories.
 private def instructionTable {I P T : Type}
@@ -264,6 +263,43 @@ private theorem residualTargetInventory {occ : Occurrence} {op : SSAOp low}
   have h := instructionTable_mem found
   change (occ, op) ∈ [(atInst 0 0, firstOp), (atInst 2 0, secondOp)] at h
   simpa only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] using h
+
+private abbrev residualSource : MemoryBlock low :=
+  (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by change 0 < 1; decide)
+
+private theorem residualFixtureInstruction {idx inst}
+    (fetched : residualSource.body[idx]? = some inst) :
+    ReferenceInstructionRenames residualInput residualOutput mainFn ⟨0⟩ idx inst := by
+  obtain ⟨program⟩ := buildSSA_programRenaming residualBuilt.1
+  exact (program.renamingOf mainFn _ rfl residualSource (.head _)).2 idx inst fetched
+
+private theorem firstGuard : CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 0 0) := by
+  have structural := residualFixtureInstruction (idx := 1)
+    (inst := ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩) rfl
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, occ, _, _, _, residual⟩ :=
+    structural.residualAt ⟨_, .head _, rfl, rfl⟩
+  have pair := residual.checkedAddPair
+  have image := residualTargetInventory residual.guard.instructionAt
+  rcases image with ⟨rfl, _⟩ | ⟨_, fetched⟩
+  · exact pair
+  · obtain ⟨l, r, _, _, _, shape, left, _, _⟩ := residual.operands
+    cases shape
+    rw [left.literalOperand] at fetched
+    cases fetched
+
+private theorem secondGuard : CheckedAddPair residualInput residualOutput (atInst 0 3) (atInst 2 0) := by
+  have structural := residualFixtureInstruction (idx := 3)
+    (inst := ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩) rfl
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, occ, _, _, _, residual⟩ :=
+    structural.residualAt ⟨_, .head _, rfl, rfl⟩
+  have pair := residual.checkedAddPair
+  have image := residualTargetInventory residual.guard.instructionAt
+  rcases image with ⟨_, fetched⟩ | ⟨rfl, _⟩
+  · obtain ⟨l, r, _, _, _, shape, _, right, _⟩ := residual.operands
+    cases shape
+    rw [right.literalOperand] at fetched
+    cases fetched
+  · exact pair
 
 theorem residualAdds : ResidualAddsMatch residualInput residualOutput := by
   refine ⟨residualPairs, by decide, by decide, ?_, ?_, ?_, ?_⟩

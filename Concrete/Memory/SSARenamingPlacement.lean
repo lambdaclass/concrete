@@ -539,6 +539,24 @@ theorem buildSSA_instructionRenames {slice : Slice}
       cases lowered
 
 open ReferenceSSA ReferenceSSA.Register in
+theorem ReferenceInstructionRenames.residualAt {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn block idx inst}
+    (renames : ReferenceInstructionRenames memory ssa fn block idx inst)
+    (active : inst.instruction.HasResidualAdd) :
+    ∃ (before after : Env slice) (loads : Body slice) (t : IntTy)
+      (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
+      (sum param : SSAValue _ ((EarlyLowering slice).intTy t)) (flag : SSAValue _ (EarlyLowering slice).bool)
+      (lhs rhs : SSARead _ (EarlyLowering slice).literal ((EarlyLowering slice).intTy t))
+      (occurrence : Occurrence) (edge : CFGEdge (TypedRead slice)) (next : EarlySSABlock slice) (resume : Env slice),
+      InstRenames.ResidualAdd memory ssa fn block idx before after inst loads t dst sum flag
+        lhs rhs occurrence edge next param resume := by
+  cases renames with
+  | ordinary stored =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rename⟩ := stored
+    cases rename <;> first | exact active.elim | exact (‹¬ _› active).elim
+  | residual rename => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, rename⟩
+
+open ReferenceSSA ReferenceSSA.Register in
 def ReferenceBlockRenames {slice : Slice}
     (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (block : EarlyMemBlock slice)
@@ -844,6 +862,11 @@ structure MaterializedState (p q : MemoryRegisters language profile) (root : Pla
   addressIds : p.addressIds = q.addressIds
   nextAddressId : p.nextAddressId = q.nextAddressId
   ownership : p.ownership = q.ownership
+
+theorem MaterializedState.symm {p q : MemoryRegisters language profile} {root}
+    (h : MaterializedState p q root) : MaterializedState q p root :=
+  ⟨h.frame.symm, h.live.symm, h.initialized.symm, h.moved.symm, h.materialized.symm,
+    h.zeroValues.symm, h.bytes.symm, h.addressIds.symm, h.nextAddressId.symm, h.ownership.symm⟩
 
 variable {m s : Memory lang profile} {p q : MemoryRegisters language profile}
   {ty : language.operands.Ty} {place : Place _ ty}

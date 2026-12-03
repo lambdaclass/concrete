@@ -63,6 +63,13 @@ inductive ReadRenames (site : CFGSite) : Rho language.operands.Ty lang.literal �
       ReadRenames site rho (.move ⟨p, .materialized⟩)
         [.synthetic site (.load .move r p)] (.value r) rho
 
+theorem ReadRenames.literalOperand {site : CFGSite} {ty : language.operands.Ty}
+    {rho after : Rho _ lang.literal} {lit : lang.literal ty} {ops operand}
+    (renames : ReadRenames (language := language) site rho (.literal lit) ops operand after) :
+    operand = .literal lit := by
+  cases renames
+  rfl
+
 inductive ArgsRename (site : Nat → CFGSite) :
     Nat → Rho language.operands.Ty lang.literal →
     {types : List language.operands.Ty} → Args (MemoryRead _ lang.literal) types →
@@ -265,6 +272,12 @@ structure ResidualGuard (ssa : SSA lang profile) (fn : FnId) (origin : Origin) (
     (graph.blocks.toList.map Block.id).Nodup ∧
     graph.BlockGuardsAddWithOverflow block t origin sum flag lhs rhs edge next param
 
+theorem ResidualGuard.instructionAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
+    (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
+    ssa.InstructionAt occ (.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) := by
+  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, _, fetched, _, _, _⟩ := guard.stored
+  exact ⟨locals, graph, block, idx, guard.function.symm ▸ member, inGraph, id, slot, fetched⟩
+
 theorem ResidualGuard.guardAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
     (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
     ssa.GuardAt occ t origin := by
@@ -289,6 +302,7 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
   | operation {before middle after origin loads checks addresses opcode types ty}
       {args : Args (MemoryRead _ lang.literal) types} {operands : Args (SSARead _ lang.literal) types}
       {dst : MemoryPlace _ ty} {dest : SSADest _ ty} {op : lang.operation opcode types ty} :
+      ¬ (MemoryInst.op dst op args checks addresses).HasResidualAdd →
       ArgsRename (CFGSite.instOperand fn block idx) 0 before args loads operands middle →
       DestRenames middle dst dest after →
       InstRenames memory fn block idx before ⟨origin, .op dst op args checks addresses⟩
@@ -424,7 +438,7 @@ theorem lowerOperation_renames {slice : Slice} {memory : EarlyMem slice profile}
       split at lowered
       · cases lowered
       · cases lowered
-        exact ⟨_, _, [], _, .operation (lowerArgs_renames read) (lowerDest_renames dest),
+        exact ⟨_, _, [], _, .operation inactive (lowerArgs_renames read) (lowerDest_renames dest),
           (List.append_assoc loads [_] _).symm⟩
 
 open ReferenceSSA ReferenceSSA.Register in
