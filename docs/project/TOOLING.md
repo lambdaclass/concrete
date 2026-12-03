@@ -19,6 +19,7 @@ Paths are relative to `scripts/`.
 - `proofs/test_lean_lex.py` Exercises token handling to protect the source checks.
 - `proofs/theorems.lean` Reads theorem and axiom dependencies from the built environment.
 - `proofs/trust_ban.sh` Rejects proof shortcuts such as `sorry` and `native_decide`.
+- `proofs/validation-kernel-bench.sh` Times Lean kernel admission of metered lockstep checks with a Nat trie, association-list scan and array indexing.
 
 ## Specification
 
@@ -54,7 +55,7 @@ Paths are relative to `scripts/`.
 - `checks/compiler/slice0_trusted_base.sh` Checks the premise and axiom baseline so trust changes are visible.
 - `checks/compiler/mutation_controls.sh` Runs the named mutation-control legs: refusal and memory exhaustion (Lean only, CI job "Mutation controls (Lean)", Linux) and the LLVM printer mutants (CI job "LLVM mutation controls", both platforms).
 - `checks/compiler/memory_exhaustion_mutation.py` Rebuilds the transfer-rollback control against mutants of the committed step and of the placement sequence; each mutant must be killed by a compiling kernel refutation, with every other declaration intact.
-- `checks/compiler/refusal_mutation_controls.py` Compares the working audit and supplied historical audits on each compiled pipeline mutation, checks the unreachable-statement fixture against a changed specification span, and checks backend-policy refusal controls against changed rule revisions.
+- `checks/compiler/refusal_mutation_controls.py` Compares the working audit and supplied historical audits on each compiled pipeline mutation, checks the unreachable-statement fixture against a changed specification span, and checks backend-policy refusal controls against changed rule revisions, and qualifies validator length-mismatch sites with an off-by-one mutant.
 - `checks/compiler/tests.sh` Checks native LLVM and LCB execution against the test manifest.
 - `checks/lib/mutant_build.py` Builds every mutant of a mutation control in one bounded pool: each variant rebuilds the dependents of the mutated module from Lean's import graph with the options lakefile.toml gives them, and a variant that does not compile is a named failure, never a rejection.
 - `checks/lib/repro_compare.py` Compares outputs by build stage to locate reproducibility failures.
@@ -77,12 +78,14 @@ Paths are relative to `scripts/`.
 ## CI and repository checks
 
 - `checks/archived_references.sh` Checks for retired repository references so tooling uses the live repository.
+- `checks/ci_wait.sh` Runs the CI run waiter's offline controls (`checks/lib/ci_wait_test.py`) to check its polling floor, deadline, rate-limit waits, lock and verdicts.
 - `checks/doc_links.sh` Checks that Markdown files link to existing files and headings.
 - `checks/external_toolchain.sh` Exercises the external checker’s toolchain isolation, cache handling and call-site scan after relative invocation.
 - `checks/issues.sh` Checks the issue ledger’s structure and IDs so defects stay traceable.
 - `checks/lake_packages.sh` Exercises pinned Lake dependency cache verification, cleanup and bounded-retry fetch controls offline.
 - `checks/lean_threads.sh` Checks the Lean worker limit so builds respect their resource budget.
 - `checks/legacy_frozen.sh` Checks the frozen tree and retention approvals to protect historical material.
+- `checks/lib/ci_wait_test.py` Checks the CI run waiter against a fake `gh`, a fake clock and real flock(2) locks.
 - `checks/lib/archived_references.py` Identifies retired references and recognizes historical exceptions.
 - `checks/lib/bounded.sh` Applies command time limits and reports repeated timeouts as incomplete.
 - `checks/lib/bounded_exec.py` Controls process groups so timed-out commands stop with their children.
@@ -105,5 +108,6 @@ Paths are relative to `scripts/`.
 - `checks/shared_build.sh` Runs the shared Lean build handoff offline with a fake Lean to check that stale, altered or mismatched builds are refused.
 - `checks/shell_assignments.sh` Runs the Bash declaration check with passing and failing controls.
 - `checks/workflow_yaml.sh` Checks workflow syntax, the landing job inventory and the controls for the required verdict.
+- `ci-wait.py` Waits for one CI run by run id, SHA or branch, at most one API request per 5 minutes, and prints one result line.
 - `worktree-new.sh` Gives each writer a separate checkout to prevent overlapping edits.
 - `../.githooks/pre-push` Scans WIP commits for conflict markers before backup pushes.

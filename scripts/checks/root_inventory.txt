@@ -46,6 +46,7 @@ docs/decisions.md
 docs/project
 docs/proposals
 scripts/checks
+scripts/ci-wait.py
 scripts/oracle
 scripts/proofs
 scripts/spec

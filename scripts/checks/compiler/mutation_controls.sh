@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mutation controls, by leg: `mutation_controls.sh LEG...` with LEG among
-#   refusal            the specification and interface mutants that qualify the stage audits, the
-#                      unreachable-statement fixture and the backend policy revisions
+#   refusal            mutants for stage audits, the unreachable-statement fixture, backend
+#                      policy revisions and typed validator length mismatches
 #                      (refusal_mutation_controls.py);
 #   memory-exhaustion  the memory-exhaustion rollback proof (memory_exhaustion_mutation.py);
 #   llvm               the LLVM printer mutants (llvm_mutation_controls.py).

@@ -51,3 +51,6 @@ import Concrete.IntegratedCore.Controls
 
 import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.ReferenceSSAOrigins
+
+import Concrete.Validation.Trie
+import Concrete.Validation.Lockstep

@@ -544,10 +544,51 @@ theorem entry_reentry_reachable :
              lambda result: judge(result, True)),
     ]
 
+
+def validation_cases():
+    control = Path("ConcreteChecks/Validation.lean")
+    lockstep = Path("Concrete/Validation/Lockstep.lean")
+    source = lockstep.read_text()
+    graph = module_graph([control])
+    old = ".reject lengthRule (lengthSite index)"
+    new = ".reject lengthRule (lengthSite (index + 1))"
+    mismatch_lines = {
+        line for line, source_line in enumerate(control.read_text().splitlines(), 1)
+        if '.reject "length" 1' in source_line
+    }
+    if len(mismatch_lines) != 2:
+        raise HarnessError("expected both directions of the validation length mismatch")
+
+    def judge(result, mutant):
+        found = errors(result.stdout)
+        if not mutant and result.returncode == 0:
+            print("validation length mismatch: pristine accepted", flush=True)
+            return
+        if (mutant and result.returncode == 1
+                and {line for line, _ in found} == mismatch_lines
+                and all("Type mismatch" in message for _, message in found)):
+            print("validation length mismatch: off-by-one mutant killed in both directions",
+                  flush=True)
+            return
+        raise SystemExit(f"unexpected validation control result: {result.stdout}{result.stderr}")
+
+    return [
+        Case(variant(f"validation length mismatch {label}", [control], graph, lockstep,
+                     source, old, replacement),
+             built(lambda v: check(control, v.env)),
+             lambda result, mutant=mutant: judge(result, mutant))
+        for label, replacement, mutant in [("pristine", old, False), ("off-by-one", new, True)]
+    ]
+
+
 def main():
     configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
-    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *residual_add_injectivity_cases(), *work_limit_cases(), *build_ssa_reachability_cases()]
+    cases = [
+        *audit_cases(audits), *unreachable_cases(), *backend_policy_cases(),
+        *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases(),
+        *residual_add_injectivity_cases(), *work_limit_cases(), *validation_cases(),
+    ]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")

@@ -1,0 +1,1 @@
+- The owner decided on 2026-12-03 that proof checkers run under a fixed work limit counted in steps, not time; a valid program over the limit ends as "incomplete" (exit code 2), like the other size limits, and is not rejected as wrong.
