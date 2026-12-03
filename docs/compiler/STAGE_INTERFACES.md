@@ -233,7 +233,7 @@ The compatibility bridge was transitional and retired at cutover. The
 registry and the backend proofs now use the final carriers. The lowering
 correspondence belongs outside the seal, with K7 and origin preservation
 remaining at the interface. The exact-API seal-fit probe passed before
-the re-pin (branch `wip/slice0-step2-sealfit`, never landed). Its follow-up accounted for the work-limit refusal in the
+the re-pin (throwaway branch `wip/slice0-step2-sealfit` at `dcf9c12c6`). Its follow-up accounted for the work-limit refusal in the
 probe proof.
 
 Cutover exposed four defects in the compatibility path.
@@ -280,7 +280,7 @@ register view to the Memory model used in the emission proof.
 ## BIR → LLVM
 
 Fix (a) registers the exact emitter and the named LLVM premise. `LLVMInput` is a two-module handoff: a structured `component` module, a structured `launcher` module and the exact trap table shared between them. `LLVMInput.bytesAt` renders each module's target datalayout and triple header from the resolved `Profile`, so a mismatched header is unrepresentable. `LLVMMetadataMatches` checks the backend, the trap table and the launcher correspondence (`LauncherMatches`). The trusted-base entry
-`P_print` states refinement from the exact rendered package bytes, both the component and the launcher (`LLVMInput.packageBytes`), to the execution of the final `BIR` input; changing either module changes the bytes the premise covers. Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
+`P_print` states that, when the final `BIR` input is `ProgramSafe`, the behaviors of the exact rendered package bytes refine its execution; the premise covers the exact rendered bytes of both modules, the component and the launcher (`LLVMInput.packageBytes`). Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
 
 ## BIR → LCB
 
@@ -357,7 +357,7 @@ The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
 | --- | --- |
-| `P_print` | Behaviors of the exact rendered two-module LLVM package bytes (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine the originating BIR program. |
+| `P_print` | If the originating BIR program is `ProgramSafe`, behaviors of the exact rendered bytes of both LLVM modules (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine it. |
 
 The revised D5 asks for a reachable whole-program witness and a rejected
 wrong-compiler mutant on each verified edge. Existing edge proofs count toward
