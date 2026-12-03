@@ -821,7 +821,7 @@ theorem InstRenames.ResidualAdd.step
   obtain ⟨pu, rightRead⟩ := right.eval (rightState _ _ _ leftRead hl) hr
   have reads : source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], pu) := by
-    simp [Memory.readArgs, leftRead, rightRead, bind, Option.bind]
+    simp [Memory.readArgs, leftRead, rightRead, Option.bind]
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   let machine := (ssa.regView (language := sliceLanguage slice)).metaView
   let sumPlace := BIR.register (language := sliceLanguage slice) base sum

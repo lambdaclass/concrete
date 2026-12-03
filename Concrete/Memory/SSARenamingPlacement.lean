@@ -281,34 +281,6 @@ def ReferenceBlockHead {slice : Slice}
       ⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩
 
 open ReferenceSSA ReferenceSSA.Register in
-/-- Successful production gives a program witness whose block entries
-identify the heads and environments of the segments actually emitted. -/
-theorem buildSSA_programRenaming {slice : Slice}
-    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    (built : buildSSA memory = .ok ssa) :
-    Nonempty (ProgramRenaming (language := sliceLanguage slice) memory ssa (ReferenceBlockHead memory ssa)) := by
-  let witness (fn : FnId) : RenamingWitness EarlyTy (EarlyLowering slice).literal :=
-    ⟨some, fun block =>
-      match AList.lookup memory.functions fn with
-      | none => Env.empty
-      | some (_, graph) => ((lookupPlan (computeBlockPlans graph).1 block).map BlockPlan.env).getD Env.empty⟩
-  refine ⟨⟨witness, ?_, fun fn _ => buildSSA_frameCompat built fn, ?_, ?_⟩⟩
-  · obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
-    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · intro fn
-    change ((AList.lookup memory.functions fn).map Prod.snd).isSome = (AList.lookup ssa.functions fn).isSome
-    simp only [Option.isSome_map, lookupIsSome_keys, buildSSA_functionKeys built]
-  · intro fn graph found block member
-    change (AList.lookup memory.functions fn).map Prod.snd = some graph at found
-    obtain ⟨⟨locals, storedGraph⟩, lookup, same⟩ := Option.map_eq_some_iff.mp found
-    change storedGraph = graph at same
-    subst storedGraph
-    obtain ⟨physical, target, plan, nr, nb, segment, targetLookup, planFound, lowered, body, _⟩ :=
-      buildSSA_stored_head built lookup member
-    exact ⟨locals, graph, physical, target, plan, nr, nb, segment, lookup, rfl,
-      by simp [witness, lookup, planFound], targetLookup, lowered, body⟩
-
-open ReferenceSSA ReferenceSSA.Register in
 /-- A residual instruction in any source block has a complete stored
 renaming witness. The guard and its continuation are recovered from the
 lowered segment and the validated graph. -/
@@ -477,11 +449,133 @@ theorem buildSSA_checkedRenaming {slice : Slice}
     {idx origin t} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
     {flag : MemoryPlace EarlyTy (EarlyLowering slice).bool} {lhs rhs}
     (fetched : block.body[idx]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
-    (disjoint : placesDisjoint dst.logical flag.logical) :
-    StoredInstRenaming memory ssa fn block.id idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ :=
-  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => by
-    obtain ⟨ops, tail, after, rename, body⟩ := lowerChecked_renames disjoint lowered
-    exact ⟨ops, tail, [], after, rename, body⟩)
+    : StoredInstRenaming memory ssa fn block.id idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ := by
+  obtain ⟨inside, same⟩ := List.getElem?_eq_some_iff.mp fetched
+  obtain ⟨physical, stored, image, before, nr, nb, segment, prelude, found, target, lowered, body, _, _⟩ :=
+    buildSSA_stored_suffix built source member (Nat.le_of_lt inside)
+  rw [List.drop_eq_getElem_cons inside, same] at lowered
+  -- The source step checks logical disjointness. In the structural theorem
+  -- (which includes unreachable instructions), the checked target formation
+  -- supplies it for two places and fresh allocation handles register pairs.
+  have formedOp : ∀ sum flag lhs rhs,
+      (RegOp.located origin (.addWithOverflow t sum flag lhs rhs) : SSAOp (EarlyLowering slice)) ∈ segment.body →
+      SharedDestinationsDisjoint sum flag := by
+    intro sum flag lhs rhs emitted
+    cases sum <;> cases flag <;> try exact True.intro
+    rename_i sumPlace flagPlace
+    have formed : (RegisterIR.ssa ssa).normalize.Formed (EarlyLang slice) := (buildSSA_wf built).1
+    have row := formed.2.2.2.2.2.2.2.2.2.2 (fn, physical, normalizeSSAGraph stored)
+      (List.mem_map_of_mem (AList.lookup_mem found))
+    obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := row
+    have imageMember : image ∈ stored.blocks.toList := by
+      simpa using Array.mem_of_find?_eq_some target
+    let normalized := RegTerminator.ofSSA image.ending
+    have localRow := blocks ⟨image.id, image.params, image.body, normalized, image.boundaryOrigins⟩
+      (List.mem_map_of_mem imageMember)
+    have inBody : (RegOp.located origin (.addWithOverflow t (.place sumPlace) (.place flagPlace) lhs rhs) :
+        SSAOp (EarlyLowering slice)) ∈ image.body := by
+      rw [body]
+      exact List.mem_append_right _ emitted
+    obtain ⟨index, indexed⟩ := List.mem_iff_getElem?.mp inBody
+    have valid := (localRow.2.2.2.2 (RegOp.located origin (.addWithOverflow t (.place sumPlace) (.place flagPlace) lhs rhs), index)
+      (List.mem_zipIdx_iff_getElem?.mpr indexed)).1
+    change placesDisjoint sumPlace flagPlace
+    exact of_decide_eq_true (Bool.and_eq_true_iff.mp valid).2
+  obtain ⟨ops, tail, after, rename, emitted⟩ := lowerChecked_renames lowered formedOp
+  exact ⟨physical, stored, image, prelude, ops, tail, [], before, after, found, target,
+    by rw [body, emitted, List.append_assoc], rename⟩
+
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- The stored image of a source instruction, including a split residual
+instruction whose image crosses the guard and continuation boundary. -/
+inductive ReferenceInstructionRenames {slice : Slice}
+    (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : BlockId) (idx : Nat)
+    (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop where
+  | ordinary : StoredInstRenaming memory ssa fn block idx inst →
+      ReferenceInstructionRenames memory ssa fn block idx inst
+  | residual {before after loads t dst sum flag lhs rhs occurrence edge next param resume} :
+      InstRenames.ResidualAdd memory ssa fn block idx before after inst loads t dst sum flag
+        lhs rhs occurrence edge next param resume →
+      ReferenceInstructionRenames memory ssa fn block idx inst
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem buildSSA_instructionRenames {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa)
+    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
+    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList)
+    {idx inst} (fetched : block.body[idx]? = some inst) :
+    ReferenceInstructionRenames memory ssa fn block.id idx inst := by
+  obtain ⟨origin, instruction⟩ := inst
+  cases instruction with
+  | beginLifetime => exact .ordinary (buildSSA_beginRenaming built source member fetched)
+  | endLifetime => exact .ordinary (buildSSA_endRenaming built source member fetched)
+  | destructure => exact .ordinary (buildSSA_destructureRenaming built source member fetched)
+  | addWithOverflow => exact .ordinary (buildSSA_checkedRenaming built source member fetched)
+  | bind => exact .ordinary (buildSSA_storedInst built source member fetched
+      (fun _ _ _ _ _ lower => lowerBind_renames lower))
+  | assign => exact .ordinary (buildSSA_storedInst built source member fetched
+      (fun _ _ _ _ _ lower => lowerAssign_renames lower))
+  | call => exact .ordinary (buildSSA_storedInst built source member fetched
+      (fun _ _ _ _ _ lower => lowerCall_renames lower))
+  | op dst op args checks addresses =>
+    generalize classified : classifyResidualAdd (.op dst op args checks addresses) = view
+    cases view with
+    | other inactive =>
+      exact .ordinary (buildSSA_storedInst built source member fetched
+        (fun _ _ _ _ _ lower => lowerOperation_renames classified lower))
+    | residual t dst lhs rhs op checks addresses active =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, witness⟩ :=
+        buildSSA_residualRenaming built source member fetched active
+      exact .residual witness
+    | malformed active =>
+      obtain ⟨inside, same⟩ := List.getElem?_eq_some_iff.mp fetched
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, lowered, _, _, _⟩ :=
+        buildSSA_stored_suffix built source member (Nat.le_of_lt inside)
+      rw [List.drop_eq_getElem_cons inside, same,
+        lowerInsts.eq_2 _ _ _ _ _ _ _ _ _ _ _ _ _ active classified] at lowered
+      cases lowered
+
+open ReferenceSSA ReferenceSSA.Register in
+def ReferenceBlockRenames {slice : Slice}
+    (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : EarlyMemBlock slice)
+    (witness : RenamingWitness EarlyTy (EarlyLowering slice).literal) : Prop :=
+  ReferenceBlockHead memory ssa fn block witness ∧
+    ∀ idx inst, block.body[idx]? = some inst → ReferenceInstructionRenames memory ssa fn block.id idx inst
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- Successful production gives a program witness whose block entries
+identify the heads and environments of the segments actually emitted and
+carry a structural derivation at every source instruction. -/
+theorem buildSSA_programRenaming {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) :
+    Nonempty (ProgramRenaming (language := sliceLanguage slice) memory ssa (ReferenceBlockRenames memory ssa)) := by
+  let witness (fn : FnId) : RenamingWitness EarlyTy (EarlyLowering slice).literal :=
+    ⟨some, fun block =>
+      match AList.lookup memory.functions fn with
+      | none => Env.empty
+      | some (_, graph) => ((lookupPlan (computeBlockPlans graph).1 block).map BlockPlan.env).getD Env.empty⟩
+  refine ⟨⟨witness, ?_, fun fn _ => buildSSA_frameCompat built fn, ?_, ?_⟩⟩
+  · obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · intro fn
+    change ((AList.lookup memory.functions fn).map Prod.snd).isSome = (AList.lookup ssa.functions fn).isSome
+    simp only [Option.isSome_map, lookupIsSome_keys, buildSSA_functionKeys built]
+  · intro fn graph found block member
+    change (AList.lookup memory.functions fn).map Prod.snd = some graph at found
+    obtain ⟨⟨locals, storedGraph⟩, lookup, same⟩ := Option.map_eq_some_iff.mp found
+    change storedGraph = graph at same
+    subst storedGraph
+    obtain ⟨physical, target, plan, nr, nb, segment, targetLookup, planFound, lowered, body, _⟩ :=
+      buildSSA_stored_head built lookup member
+    exact ⟨⟨locals, graph, physical, target, plan, nr, nb, segment, lookup, rfl,
+      by simp [witness, lookup, planFound], targetLookup, lowered, body⟩,
+      fun _ _ fetched => buildSSA_instructionRenames built lookup member fetched⟩
+
 
 /-- Placement and writes consult frame metadata but do not consult CFG bodies
 or the program counter. -/

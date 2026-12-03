@@ -63,6 +63,48 @@ inductive ReadRenames (site : CFGSite) : Rho language.operands.Ty lang.literal �
       ReadRenames site rho (.move ⟨p, .materialized⟩)
         [.synthetic site (.load .move r p)] (.value r) rho
 
+inductive ArgsRename (site : Nat → CFGSite) :
+    Nat → Rho language.operands.Ty lang.literal →
+    {types : List language.operands.Ty} → Args (MemoryRead _ lang.literal) types →
+    List (SSAOp lang) → Args (SSARead _ lang.literal) types →
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {i rho} : ArgsRename site i rho .nil [] .nil rho
+  | cons {i before middle after loads tail} {ty types}
+      {read : MemoryRead _ lang.literal ty} {reads : Args (MemoryRead _ lang.literal) types}
+      {operand : SSARead _ lang.literal ty} {operands : Args (SSARead _ lang.literal) types} :
+      ReadRenames (site i) before read loads operand middle →
+      ArgsRename site (i + 1) middle reads tail operands after →
+      ArgsRename site i before (.cons read reads) (loads ++ tail) (.cons operand operands) after
+
+inductive OperandsRename (site : Nat → CFGSite) :
+    Nat → Rho language.operands.Ty lang.literal → List (Sigma (MemoryRead _ lang.literal)) →
+    List (SSAOp lang) → List (Sigma (SSARead _ lang.literal)) →
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {i rho} : OperandsRename site i rho [] [] [] rho
+  | cons {i before middle after loads tail reads operands} {ty : language.operands.Ty}
+      {read : MemoryRead _ lang.literal ty} {operand : SSARead _ lang.literal ty} :
+      ReadRenames (site i) before read loads operand middle →
+      OperandsRename site (i + 1) middle reads tail operands after →
+      OperandsRename site i before (⟨ty, read⟩ :: reads) (loads ++ tail) (⟨ty, operand⟩ :: operands) after
+
+inductive CallDestRenames : Rho language.operands.Ty lang.literal →
+    Option (Sigma (MemoryPlace language.operands.Ty)) → Option (Sigma (SSADest language.operands.Ty)) →
+    Rho language.operands.Ty lang.literal → Prop where
+  | none {rho} : CallDestRenames rho none none rho
+  | some {before after} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {dest : SSADest _ ty} :
+      DestRenames before dst dest after →
+      CallDestRenames before (some ⟨ty, dst⟩) (some ⟨ty, dest⟩) after
+
+inductive TransferDestRenames : Rho language.operands.Ty lang.literal → Origin →
+    {ty : language.operands.Ty} → MemoryPlace _ ty → SSARead _ lang.literal ty →
+    List (SSAOp lang) → List Origin → Rho language.operands.Ty lang.literal → Prop where
+  | materialized {rho origin ty} {place : Place _ ty} {value : SSARead _ lang.literal ty} :
+      TransferDestRenames rho origin ⟨place, .materialized⟩ value
+        [.located origin (.assign place value)] [] rho
+  | virtual {rho origin root ty} {value : SSARead _ lang.literal ty} :
+      TransferDestRenames rho origin ⟨⟨root, []⟩, .virtual⟩ value [] [origin]
+        (updateRho rho root (some ⟨_, value⟩))
+
 section ReferenceOperands
 
 open ReferenceSSA.Register
@@ -151,19 +193,16 @@ private theorem lowerDest_fresh {slice : Slice} {env : Env slice} {ty : EarlyTy}
       exact ⟨Nat.le_succ _, fun _ eq => ⟨congrArg SSAValue.id (SSADest.reg.inj eq).symm, Nat.lt_succ_self _⟩⟩
     | cons _ _ => simp [lowerDest] at lowered
 
-private theorem lowerDest_place {slice : Slice} {env : Env slice} {ty : EarlyTy}
-    {dst : MemoryPlace _ ty} {place : Place _ ty} {fresh after next}
-    (lowered : lowerDest env dst fresh = .ok (.place place, after, next)) :
-    place = dst.logical := by
-  obtain ⟨⟨root, path⟩, storage⟩ := dst
-  cases storage with
-  | materialized => cases lowered; rfl
-  | virtual => cases path <;> simp [lowerDest] at lowered
+def SharedDestinationsDisjoint {Ty : Type} {ty flagTy : Ty}
+    (sum : SSADest Ty ty) (flag : SSADest Ty flagTy) : Prop :=
+  match sum, flag with
+  | .place sum, .place flag => placesDisjoint sum flag
+  | _, _ => True
 
 private theorem lowerDest_disjoint {slice : Slice} {before : Env slice} {ty flagTy : EarlyTy}
     {dst : MemoryPlace _ ty} {flag : MemoryPlace _ flagTy}
     {sum' : SSADest _ ty} {flag' : SSADest _ flagTy} {middle after fresh middleReg next}
-    (sourceDisjoint : placesDisjoint dst.logical flag.logical)
+    (places : SharedDestinationsDisjoint sum' flag')
     (sum : lowerDest before dst fresh = .ok (sum', middle, middleReg))
     (overflow : lowerDest middle flag middleReg = .ok (flag', after, next)) :
     sum'.Disjoint flag' := by
@@ -172,7 +211,7 @@ private theorem lowerDest_disjoint {slice : Slice} {before : Env slice} {ty flag
   cases sum' with
   | place sumPlace =>
     cases flag' with
-    | place flagPlace => exact lowerDest_place sum ▸ lowerDest_place overflow ▸ sourceDisjoint
+    | place flagPlace => exact places
     | reg _ => trivial
   | reg sumReg =>
     cases flag' with
@@ -237,6 +276,28 @@ theorem ResidualGuard.guardAt {ssa : SSA lang profile} {fn origin t sum flag lhs
 inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat) :
     Rho language.operands.Ty lang.literal → LocatedOp (MemoryInst lang) → List (SSAOp lang) →
     List Origin → Rho language.operands.Ty lang.literal → Prop where
+  | bind {before middle after origin loads ops origins ty} {dst : MemoryPlace _ ty}
+      {read : MemoryRead _ lang.literal ty} {operand : SSARead _ lang.literal ty} :
+      ReadRenames (.instOperand fn block idx 0) before read loads operand middle →
+      TransferDestRenames middle origin dst operand ops origins after →
+      InstRenames memory fn block idx before ⟨origin, .bind dst read⟩ (loads ++ ops) origins after
+  | assign {before middle after origin loads ops origins ty} {dst : MemoryPlace _ ty}
+      {read : MemoryRead _ lang.literal ty} {operand : SSARead _ lang.literal ty} :
+      ReadRenames (.instOperand fn block idx 0) before read loads operand middle →
+      TransferDestRenames middle origin dst operand ops origins after →
+      InstRenames memory fn block idx before ⟨origin, .assign dst read⟩ (loads ++ ops) origins after
+  | operation {before middle after origin loads checks addresses opcode types ty}
+      {args : Args (MemoryRead _ lang.literal) types} {operands : Args (SSARead _ lang.literal) types}
+      {dst : MemoryPlace _ ty} {dest : SSADest _ ty} {op : lang.operation opcode types ty} :
+      ArgsRename (CFGSite.instOperand fn block idx) 0 before args loads operands middle →
+      DestRenames middle dst dest after →
+      InstRenames memory fn block idx before ⟨origin, .op dst op args checks addresses⟩
+        (loads ++ [.located origin (.op dest op operands checks (addresses.map fun p => ⟨p.1, p.2.logical⟩))]) [] after
+  | call {before middle after origin args loads operands dst dest checks callee} :
+      OperandsRename (CFGSite.instOperand fn block idx) 0 before args loads operands middle →
+      CallDestRenames middle dst dest after →
+      InstRenames memory fn block idx before ⟨origin, .call callee dst args checks⟩
+        (loads ++ [.located origin (.call callee dest operands checks)]) [] after
   | destructure {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {origin : Origin}
       {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty} {fields bindings}
       {rho₁ rho₂ : Rho _ lang.literal} :
@@ -265,11 +326,6 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
       memory.classAt fn root = some .materialized →
       InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩
         [.located origin (.endLifetime root)] [] (updateRho rho root none)
-  | closedOp {rho : Rho language.operands.Ty lang.literal} {origin : Origin}
-      {opcode : Operator} {ty : language.operands.Ty} {op : lang.operation opcode [] ty}
-      {place : Place _ ty} :
-      InstRenames memory fn block idx rho ⟨origin, .op ⟨place, .materialized⟩ op .nil [] []⟩
-        [.located origin (.op (.place place) op .nil [] [])] [] rho
 
 example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
     (rho : Rho language.operands.Ty lang.literal) (origin : Origin) (t : IntTy)
@@ -291,6 +347,188 @@ example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
       [.located origin (.destructure (.materialized src) [(field, ⟨fieldTy, .reg dest⟩)])] []
       (updateRho rho root (some ⟨fieldTy, .value dest⟩)) :=
   .destructure .materialized (.cons .virtual .nil)
+
+open ReferenceSSA ReferenceSSA.Register in
+private theorem lowerOperands_renames {slice : Slice} {site index} {env : Env slice}
+    {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {fresh loads operands after final}
+    (lowered : lowerOperands site env reads fresh index = .ok (loads, operands, after, final)) :
+    OperandsRename (language := sliceLanguage slice) site index env reads loads operands after := by
+  induction reads generalizing index env fresh loads operands after final with
+  | nil =>
+    cases lowered
+    exact .nil
+  | cons arg reads ih =>
+    obtain ⟨ty, read⟩ := arg
+    simp only [lowerOperands, bind, Except.bind, pure, Except.pure] at lowered
+    split at lowered
+    · cases lowered
+    · rename_i firstResult first
+      obtain ⟨prefixLoads, operand, next⟩ := firstResult
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · rename_i restResult rest
+        obtain ⟨tail, renamed, finish, counter⟩ := restResult
+        cases lowered
+        exact .cons (lowerRead_renames first) (ih rest)
+
+open ReferenceSSA ReferenceSSA.Register in
+private theorem lowerArgs_renames {slice : Slice} {site index} {env : Env slice}
+    {types : List EarlyTy} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {fresh loads operands after final}
+    (lowered : lowerArgs site env reads fresh index = .ok (loads, operands, after, final)) :
+    ArgsRename (language := sliceLanguage slice) site index env reads loads operands after := by
+  induction reads generalizing index env fresh loads after final with
+  | nil =>
+    cases lowered
+    exact .nil
+  | cons read reads ih =>
+    simp only [lowerArgs, bind, Except.bind, pure, Except.pure] at lowered
+    split at lowered
+    · cases lowered
+    · rename_i firstResult first
+      obtain ⟨prefixLoads, operand, next⟩ := firstResult
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · rename_i restResult rest
+        obtain ⟨tail, renamed, finish, counter⟩ := restResult
+        cases lowered
+        exact .cons (lowerRead_renames first) (ih rest)
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem lowerOperation_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {opcode types ty} {dst : MemoryPlace EarlyTy ty} {op : (EarlyLowering slice).operation opcode types ty}
+    {args checks addresses} {inactive}
+    (classified : classifyResidualAdd (.op dst op args checks addresses) = .other inactive)
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .op dst op args checks addresses⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .op dst op args checks addresses⟩ ops origins after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_6 classes graph plans fn block idx env ending fresh blockFresh origin rest
+    opcode types ty dst op args checks addresses inactive classified] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  split at lowered
+  · cases lowered
+  · rename_i loweredArgs read
+    obtain ⟨loads, operands, middle, next⟩ := loweredArgs
+    dsimp only at lowered
+    split at lowered
+    · cases lowered
+    · rename_i loweredDest dest
+      obtain ⟨dest', after, counter⟩ := loweredDest
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · cases lowered
+        exact ⟨_, _, [], _, .operation (lowerArgs_renames read) (lowerDest_renames dest),
+          (List.append_assoc loads [_] _).symm⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem lowerCall_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {callee dst args checks}
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .call callee dst args checks⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .call callee dst args checks⟩ ops origins after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_11] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  split at lowered
+  · cases lowered
+  · rename_i loweredArgs read
+    obtain ⟨loads, operands, middle, next⟩ := loweredArgs
+    dsimp only at lowered
+    cases dst with
+    | none =>
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · cases lowered
+        exact ⟨_, _, [], _, .call (lowerOperands_renames read) .none, (List.append_assoc loads [_] _).symm⟩
+    | some dst =>
+      obtain ⟨ty, place⟩ := dst
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · rename_i loweredDest dest
+        obtain ⟨dest', after, counter⟩ := loweredDest
+        dsimp only at lowered
+        split at lowered
+        · cases lowered
+        · cases lowered
+          exact ⟨_, _, [], _, .call (lowerOperands_renames read) (.some (lowerDest_renames dest)),
+            (List.append_assoc loads [_] _).symm⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem lowerBind_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {ty} {dst : MemoryPlace EarlyTy ty} {read}
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .bind dst read⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .bind dst read⟩ ops origins after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_4] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  split at lowered
+  · cases lowered
+  · rename_i loweredRead readOk
+    obtain ⟨loads, operand, next⟩ := loweredRead
+    obtain ⟨⟨root, path⟩, storage⟩ := dst
+    cases storage with
+    | materialized =>
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · cases lowered
+        exact ⟨_, _, [], _, .bind (lowerRead_renames readOk) .materialized, rfl⟩
+    | virtual =>
+      cases path with
+      | cons _ _ => cases lowered
+      | nil =>
+        simp only [List.isEmpty, ite_true] at lowered
+        split at lowered
+        · cases lowered
+        · cases lowered
+          exact ⟨_, _, [origin], _, .bind (lowerRead_renames readOk) .virtual, rfl⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem lowerAssign_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {ty} {dst : MemoryPlace EarlyTy ty} {read}
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .assign dst read⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .assign dst read⟩ ops origins after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_5] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  split at lowered
+  · cases lowered
+  · rename_i loweredRead readOk
+    obtain ⟨loads, operand, next⟩ := loweredRead
+    obtain ⟨⟨root, path⟩, storage⟩ := dst
+    cases storage with
+    | materialized =>
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · cases lowered
+        exact ⟨_, _, [], _, .assign (lowerRead_renames readOk) .materialized, rfl⟩
+    | virtual =>
+      cases path with
+      | cons _ _ => cases lowered
+      | nil =>
+        simp only [List.isEmpty, ite_true] at lowered
+        split at lowered
+        · cases lowered
+        · cases lowered
+          exact ⟨_, _, [origin], _, .assign (lowerRead_renames readOk) .virtual, rfl⟩
 
 open ReferenceSSA ReferenceSSA.Register in
 /-- Invert successful lifetime lowering using the function's storage classification. -/
@@ -364,9 +602,11 @@ theorem lowerChecked_renames {slice : Slice} {memory : EarlyMem slice profile}
     {t : IntTy} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
     {flag : MemoryPlace EarlyTy (EarlyLowering slice).bool}
     {l r : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)}
-    (disjoint : placesDisjoint dst.logical flag.logical)
     (lowered : lowerInsts classes graph plans fn block idx env
-      (⟨origin, .addWithOverflow t dst flag l r⟩ :: rest) ending fresh blockFresh = .ok segment) :
+      (⟨origin, .addWithOverflow t dst flag l r⟩ :: rest) ending fresh blockFresh = .ok segment)
+    (formed : ∀ sum flag lhs rhs,
+      (RegOp.located origin (.addWithOverflow t sum flag lhs rhs) : SSAOp (EarlyLowering slice)) ∈ segment.body →
+      SharedDestinationsDisjoint sum flag) :
     ∃ (ops tail : Body slice) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
         ⟨origin, .addWithOverflow t dst flag l r⟩ ops [] after ∧ segment.body = ops ++ tail := by
@@ -396,13 +636,13 @@ theorem lowerChecked_renames {slice : Slice} {memory : EarlyMem slice profile}
           · cases lowered
           · rename_i suffix found
             cases lowered
+            let op : SSAOp (EarlyLowering slice) := .located origin (.addWithOverflow t sum' flag' lhs rhs)
+            have present : op ∈ leftLoads ++ rightLoads ++ op :: suffix.body :=
+              List.mem_append_right _ (.head _)
             exact ⟨_, suffix.body, after, .addWithOverflow (lowerRead_renames left) (lowerRead_renames right)
-              (lowerDest_renames sum) (lowerDest_renames overflow) (lowerDest_disjoint disjoint sum overflow),
-              by
-                let op : SSAOp (EarlyLowering slice) := .located origin (.addWithOverflow t sum' flag' lhs rhs)
-                change List.append (List.append leftLoads rightLoads) (op :: suffix.body) =
-                  List.append (List.append (List.append leftLoads rightLoads) [op]) suffix.body
-                exact (List.append_assoc (leftLoads ++ rightLoads) [op] suffix.body).symm⟩
+              (lowerDest_renames sum) (lowerDest_renames overflow)
+              (lowerDest_disjoint (formed _ _ _ _ present) sum overflow),
+              (List.append_assoc (leftLoads ++ rightLoads) [op] suffix.body).symm⟩
 
 open ReferenceSSA ReferenceSSA.Register in
 /-- Inversion for the materialized aggregate case preserves the place and

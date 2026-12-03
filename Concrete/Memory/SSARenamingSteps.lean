@@ -558,7 +558,7 @@ theorem buildSSA_checkedAt {slice : Slice}
       ∃ next, source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
   obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
   obtain ⟨next, ticks⟩ := addWithOverflow_steppable_of_safe safe reached running found fetched
-  exact ⟨id ▸ buildSSA_checkedRenaming built lookup inGraph fetched ticks.2.2.1, next, ticks⟩
+  exact ⟨id ▸ buildSSA_checkedRenaming built lookup inGraph fetched, next, ticks⟩
 
 open ReferenceSSA in
 theorem buildSSA_destructureAt {slice : Slice}
