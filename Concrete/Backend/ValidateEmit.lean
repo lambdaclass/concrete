@@ -6925,7 +6925,6 @@ def _root_.Concrete.Interfaces.BIR.EmitsLCB (language : CoreLanguage) {lang : Lo
   (∀ pair ∈ output.additionalJobs, LeanCompilerBackend.Verified.validateJob pair.2 = .ok ()) ∧
   BIR.LCBEncoding language bir output
 
-set_option maxHeartbeats 1000000 in
 /-- Safe-source backward refinement for the final BIR carrier. -/
 theorem emitBIRLCB_refines {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
@@ -6936,12 +6935,19 @@ theorem emitBIRLCB_refines {slice : Slice} {profile : Profile}
       (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project)
       (BIR.Execution (language := sliceLanguage slice)).result
       (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result bir output := by
-  obtain ⟨_, supported, _, _, _, _, _, _, unlinked, _⟩ :=
-    EmitLCB.emitBIRUnvalidated_structural wf emitted
-  have converted := EmitLCB.emitUnvalidated_toLegacy wf (bir.firstUnsupported_toLegacy supported)
-    ((bir.requiresLCBLinking_toLegacy (firstUnsupported_collapseStorageReady supported)).trans unlinked) emitted
-  exact refinement_of_legacy wf supported _ _ output
-    (emitLCB_refines_formed (slice := slice) (final_lcb_formation wf supported) converted)
+  let language := sliceLanguage slice
+  have structureOk := EmitLCB.emitBIRUnvalidated_structural (language := language) wf emitted
+  have supported : firstUnsupported (language := language) bir = none := structureOk.2.1
+  have unlinked : bir.requiresLCBLinking = false := structureOk.2.2.2.2.2.2.2.2.1
+  have ready := firstUnsupported_collapseStorageReady supported
+  have converted := EmitLCB.emitUnvalidated_toLegacy (language := language) wf
+    (bir.firstUnsupported_toLegacy supported) ((bir.requiresLCBLinking_toLegacy ready).trans unlinked) emitted
+  have legacy := emitLCB_refines_formed (slice := slice) (final_lcb_formation wf supported) converted
+  have project : bir.toLegacy.project = bir.project := rfl
+  rw [project] at legacy
+  exact refinement_of_legacy (language := language) wf supported
+    (LCBInput.Execution language.operands.Event bir.project)
+    (LCBInput.Execution language.operands.Event bir.project).result output legacy
 
 /-- Every successful `EmitLCB.emitBIRUnvalidated` on a well-formed `BIR` establishes the
 encoding contract. -/

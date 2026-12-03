@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.SealedEquations.Interfaces.Carriers
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.Runtime
