@@ -51,10 +51,16 @@ def contextualKey (e : Expr) : MetaM (Nat × Expr) := do
     let decl ← id.getDecl
     vars := collectFVars vars decl.type
     if let some value := decl.value? then vars := collectFVars vars value
-  let xs := (← getLCtx).foldl (fun xs decl =>
+  let lctx ← getLCtx
+  let xs := lctx.foldl (fun xs decl =>
     if vars.fvarSet.contains decl.fvarId then xs.push decl.toExpr else xs) #[]
-  let closed ← mkLambdaFVars xs e (usedLetOnly := false) (generalizeNondepLet := false)
+  -- Meta.mkLambdaFVars head-beta-reduces captured declaration types.
+  let closed := lctx.mkLambda xs e (usedLetOnly := false) (generalizeNondepLet := false)
   return (xs.size, closed)
+
+private def betaErasedSpellingType : Expr :=
+  let type := mkSort (.succ .zero)
+  mkApp (.lam `_ type type .default) (mkConst ``String)
 
 -- Exercise the production key, including aliases whose unreduced annotations
 -- have different meanings to the carrier scanner. These controls never alter
@@ -69,6 +75,9 @@ def contextualKeyControls : MetaM Unit := do
   unless first == unrelated do throwError "cache: unused context affects key"
   let otherType ← withLocalDeclD `x (mkConst ``String) contextualKey
   unless first != otherType do throwError "cache: local type omitted"
+  let sortKey ← withLocalDeclD `y (mkSort (.succ .zero)) contextualKey
+  let spellingKey ← withLocalDeclD `x betaErasedSpellingType contextualKey
+  unless sortKey != spellingKey do throwError "cache: unreduced binder type erased"
   let one ← withLetDecl `x nat (mkNatLit 1) contextualKey
   let two ← withLetDecl `x nat (mkNatLit 2) contextualKey
   unless one != two do throwError "cache: local let value omitted"
@@ -249,6 +258,27 @@ partial def semanticCore (e : Expr) : ScanM Bool := do
 
 end
 
+-- The first let warms the caches with the clean index f y. The second
+-- pairs Var with the spelling carried by the unreduced type of x in f x.
+private def betaCacheControl : ScanM Unit := do
+  let type := mkSort (.succ .zero)
+  let nat := mkConst ``Nat
+  withLocalDeclD `f (← mkArrow type nat) fun f =>
+  withLocalDeclD `y type fun y =>
+  withLocalDeclD `x betaErasedSpellingType fun x => do
+    let clean ← mkArrow (mkApp (mkConst ``Fin) (mkApp f y)) nat
+    let mixed ← mkArrow (mkConst `ConcreteSpec.Var)
+      (← mkArrow (mkApp (mkConst ``Fin) (mkApp f x)) nat)
+    let cleanValue := Expr.lam `_ clean.bindingDomain! (mkNatLit 0) .default
+    let mixedValue := Expr.lam `_ mixed.bindingDomain!
+      (.lam `_ mixed.bindingBody!.bindingDomain! (mkNatLit 0) .default) .default
+    let body := Expr.letE `clean clean cleanValue
+      (.letE `mixed mixed mixedValue (mkNatLit 0) false) false
+    let e := (← getLCtx).mkLambda #[f, y, x] body
+    check e
+    unless ← semanticPaired e do
+      throwError "cache: missed Var/spelling pair in a dependent index"
+
 -- The only presentation records in Examples are complete programs and function bodies.
 def presentationRecord (type : Expr) : Bool := Id.run do
   if !type.getAppFn.isConstOf `ConcreteSpec.Elaborated then return false
@@ -315,6 +345,8 @@ def main (args : List String) : IO Unit := do
       throw (IO.userError "ScalarChar must be exactly Char")
   let _ ← contextualKeyControls.run' {} |>.toIO
     { fileName := "local_identity_key_controls", fileMap := default } { env := env }
+  let _ ← ((betaCacheControl.run {}).run' {}).toIO
+    { fileName := "local_identity_scan_controls", fileMap := default } { env := env }
   -- Inspect the complete dependency closure of semantic declarations. Module
   -- ownership determines the roots to protect, never which helpers can seed taint.
   let mut reachable : Std.HashSet Name := {}
