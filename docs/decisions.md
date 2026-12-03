@@ -14,6 +14,46 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-03-without-agy"></a>
+## Decided 2026-12-03 — Slices 0–1: while agy is unavailable, Claude and Codex decide
+
+Status: decided
+Source: owner
+
+Context: agy's account ran out of credits, so under the
+[December 2 rule](#decided-2026-12-02-agreement-and-freeze-points) a delegated decision would wait
+or go to the owner. The coordinator reported that agy was out and that the
+[unsupported-check question](#decided-2026-12-03-unsupported-check-refusal) needed an answer.
+
+Owner's answer (2026-12-03), verbatim:
+
+> continue without agy, use yourself to do everything and codex
+
+Decided: for Slices 0 and 1, while agy is unavailable, Claude and Codex do the reviews and delegated
+decisions agy took part in; such a decision then needs Claude and Codex to agree.
+
+<a id="decided-2026-12-03-unsupported-check-refusal"></a>
+## Decided 2026-12-03 — The SSA stage refuses an unsupported check with its own rule
+
+Status: decided
+Source: delegated to Claude and Codex ([rule while agy is unavailable](#decided-2026-12-03-without-agy))
+
+Context: during slice 0 step 2 the old SSA producer was found to drop or misread residual checks
+it cannot expand (a check on a call or another non-add operation, or an overflow check with a
+discriminator the trap semantics never fires). `wip/slice0-step2` now has a preflight in the
+final producer that refuses them, reported for now as a validation failure. Codex's ruling on the classification opened, verbatim:
+
+> **Reject unsupported residual checks at the input to the registered SSA producer.** Use a dedicated `.invalidInput` rule and seal the narrow refusal clause at step 2. `Memory.HandoffWF` should continue to describe Memory well-formedness.
+
+Codex's verdict: `SEAL-CHANGE` (the dedicated rule). Claude's verdict, stated in the question below: agree. The coordinator then put
+the question to the owner (verbatim from the chat, formatting removed):
+
+> How the "unsupported check" refusal is reported. Option 1 keeps it as "internal validation failed": safe, but it wrongly suggests a compiler bug, and no locked contract changes. Option 2 gives it its own "input has a check this stage can't handle" error, which adds one small clause to the locked contracts. Codex and I recommend option 2. It needs deciding before the contracts are re-locked.
+
+Decided by Claude and Codex, option 2: the registered Slice 0 SSA producer refuses a residual check it cannot
+expand with a dedicated `.invalidInput` rule, admitted by one narrow sealed clause at step 2; the exit
+classification stays internal, `Memory.HandoffWF` is unchanged, and SSA formation stays the backstop.
+
 <a id="decided-2026-12-03-work-limit"></a>
 ## Decided 2026-12-03 — Proof checkers have a fixed work limit
 
@@ -144,7 +184,8 @@ Decided:
 1. **For Slices 0 and 1, a delegated decision needs Claude, Codex and agy to agree**, reaffirming
    item 7 of the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar). Agreement among
    fewer than all three models, such as several Claude instances, never decides. When any of the
-   three is unavailable, the decision waits or goes to the owner.
+   three is unavailable, the decision waits or goes to the owner
+   (revised 2026-12-03: [while agy is unavailable](#decided-2026-12-03-without-agy)).
 2. **Only a green version is frozen**, as a standing rule
    ([rule 11](../ROADMAP.md#rule-green-freeze-points)). A version is frozen only at a commit whose
    required CI ([required checks](../required-checks.txt), [landing gates](LANDING.md)) passed at
