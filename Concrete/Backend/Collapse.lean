@@ -375,6 +375,98 @@ private theorem lookup_map_values {K A B : Type} [DecidableEq K] (xs : AList K A
     rcases entry with ⟨k, value⟩
     by_cases h : k = key <;> simp [AList.lookup, h, ih]
 
+/-- Decode a final BIR terminator with the program's trap slots. -/
+def birTerm (bir : BIR lang profile) (base : Nat) :
+    BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool) → MemoryTerm lang
+  | .jump e => .jump (lowerEdge base e)
+  | .branch test yes no => .branch (BIR.registerRead base test) (lowerEdge base yes) (lowerEdge base no)
+  | .ret value => .ret (value.map (BIR.operand base))
+  | .trap slot => match bir.sites[slot.index]? with
+    | some site => .trap site.kind site.origin
+    | none => .invalid
+
+/-- The body of a final BIR block in collapsed Memory at its function's register base. -/
+def birBody (base : Nat) (body : List (SSAOp lang)) : List (LocatedOp (MemoryInst lang)) :=
+  (body.map (decodeRegOp base)).filterMap located
+
+theorem birBody_getElem (base : Nat) (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) (pc : Nat) :
+    (birBody (language := language) base body)[pc]? =
+      body[pc]?.bind (located ∘ decodeRegOp base) := by
+  unfold birBody
+  rw [filterMap_located_getElem, List.getElem?_map, Option.bind_map]
+  intro op member
+  obtain ⟨source, found, rfl⟩ := List.mem_map.mp member
+  obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms (ready _ found)
+  exact ⟨origin, decodeInst base inst, rfl⟩
+
+theorem birBody_getElem_located (base : Nat) (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) {pc : Nat} {origin : Origin}
+    {inst : SSAInst lang} (found : body[pc]? = some (.located origin inst)) :
+    (birBody (language := language) base body)[pc]? = some ⟨origin, decodeInst base inst⟩ := by
+  rw [birBody_getElem _ _ ready, found]
+  rfl
+
+theorem birBody_length (base : Nat) (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) :
+    (birBody (language := language) base body).length = body.length := by
+  unfold birBody
+  rw [filterMap_located_length, List.length_map]
+  intro op member
+  obtain ⟨source, found, rfl⟩ := List.mem_map.mp member
+  obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms (ready _ found)
+  exact ⟨origin, decodeInst base inst, rfl⟩
+
+/-- Decode a block's parameters, body and terminator in collapsed Memory. -/
+def birBlock (bir : BIR lang profile) (base : Nat)
+    (block : Block (Sigma (SSAValue language.operands.Ty)) (SSAOp lang)
+      (BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool))) : MemoryBlock lang :=
+  ⟨block.id, block.params.map (fun p => ⟨p.1, BIR.register base p.2⟩),
+    birBody base block.body, birTerm bir base block.ending, block.boundaryOrigins⟩
+
+/-- The collapsed graph at a stored final BIR function, with each body decoded at its
+register base. Distinct block keys identify the body of each block. -/
+theorem graphAt_bir {bir : BIR lang profile} {fn : FnId} {locals : LocalTypes language.operands.Ty}
+    {graph : BIRGraph lang} (lookup : AList.lookup bir.functions fn = some (locals, graph))
+    (nodes : (graph.blocks.toList.map Block.id).Nodup) :
+    (memory (bir.regView (language := language))).graphAt fn =
+      some ⟨graph.entry, graph.blocks.map (birBlock bir (graphBase locals graph))⟩ := by
+  unfold memory
+  rw [graphAt_fill]
+  let rv := bir.regView (language := language)
+  let metadata := fun (pair : LocalTypes language.operands.Ty × BIRGraph lang) =>
+    let base := graphBase pair.1 pair.2
+    (pair.1 ++ registerDecls base pair.2, (⟨pair.2.entry, pair.2.blocks.map fun b =>
+      ⟨b.id, b.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
+        birTerm bir base b.ending, b.boundaryOrigins⟩⟩ : MemoryGraph lang))
+  have metaLookup : rv.metaView.graphAt fn = some (metadata (locals, graph)).2 := by
+    simp only [rv, BIR.regView, registerView, Memory.graphAt, List.map_map, Function.comp_def]
+    change ((AList.lookup (List.map (fun e => (e.1, metadata e.2)) bir.functions) fn).map Prod.snd) = _
+    rw [lookup_map_values, lookup]
+    rfl
+  change (rv.metaView.graphAt fn).map (fillGraph (collapseEdit rv) fn) = _
+  rw [metaLookup]
+  simp only [Option.map_some, Option.some.injEq]
+  unfold metadata fillGraph
+  dsimp only
+  apply congrArg (fun blocks => CFG.mk graph.entry blocks)
+  rw [Array.map_map, ← Array.toList_inj, Array.toList_map, Array.toList_map]
+  apply List.map_congr_left
+  intro block member
+  have bodyLookup : rv.bodyAt fn block.id = some (block.body.map (decodeRegOp (graphBase locals graph))) := by
+    let bodies := fun (p : LocalTypes language.operands.Ty × BIRGraph lang) =>
+      List.map (fun b => (b.id, b.body.map (decodeRegOp (language := language) (graphBase p.1 p.2)))) p.2.blocks.toList
+    simp only [rv, BIR.regView, registerView, RegView.bodyAt, List.map_map, Function.comp_def]
+    change (AList.lookup (List.map (fun e => (e.1, bodies e.2)) bir.functions) fn).bind
+      (fun bs => AList.lookup bs block.id) = _
+    rw [lookup_map_values, lookup]
+    simp only [Option.map_some, Option.bind_some]
+    apply AList.lookup_of_mem
+    · simpa only [bodies, List.map_map, Function.comp_def] using nodes
+    · exact List.mem_map.mpr ⟨block, member, rfl⟩
+  simp only [Function.comp_def, fillBlock, collapseEdit, bodyLookup, Option.getD_some]
+  rfl
+
 private theorem lookup_of_key_mem {K A : Type} [DecidableEq K] (xs : AList K A) (key : K)
     (h : key ∈ List.map Prod.fst xs) : ∃ value, AList.lookup xs key = some value := by
   obtain ⟨⟨k, value⟩, found, rfl⟩ := List.mem_map.mp h

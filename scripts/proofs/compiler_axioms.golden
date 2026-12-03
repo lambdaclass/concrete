@@ -468,6 +468,10 @@ Concrete.BIR.wrap_of_inRange._proof_1_6	Quot.sound propext
 Concrete.BIR.wrap_of_inRange._proof_1_7	Quot.sound propext
 Concrete.BIR.wrap_of_inRange._proof_1_8	Quot.sound propext
 Concrete.BIR.wrap_of_inRange._proof_1_9	Quot.sound propext
+Concrete.Backend.Collapse.birBlock.eq_1	propext
+Concrete.Backend.Collapse.birBody_getElem	Quot.sound propext
+Concrete.Backend.Collapse.birBody_getElem_located	Quot.sound propext
+Concrete.Backend.Collapse.birBody_length	Quot.sound propext
 Concrete.Backend.Collapse.entryState_eq	Quot.sound propext
 Concrete.Backend.Collapse.eraseDischarged.eq_1	Quot.sound propext
 Concrete.Backend.Collapse.eraseDischarged_collapse_eq_legacy	Quot.sound propext
@@ -475,6 +479,7 @@ Concrete.Backend.Collapse.eraseDischarged_entryState	Quot.sound propext
 Concrete.Backend.Collapse.eraseDischarged_hostedResult	Quot.sound propext
 Concrete.Backend.Collapse.eraseDischarged_step_iff	Quot.sound propext	+1 simp auxiliaries
 Concrete.Backend.Collapse.eraseDischarged_trace	Quot.sound propext
+Concrete.Backend.Collapse.graphAt_bir	Quot.sound propext
 Concrete.Backend.Collapse.hostedResult_eq	Quot.sound propext
 Concrete.Backend.Collapse.memory.eq_1	Quot.sound propext
 Concrete.Backend.Collapse.step_iff	Quot.sound propext
@@ -562,8 +567,16 @@ Concrete.Backend.EmitLCB.Final.hasIncomingEdge.eq_1
 Concrete.Backend.EmitLCB.Final.incomingEdges.eq_1	
 Concrete.Backend.EmitLCB.Final.instBase.eq_1	propext
 Concrete.Backend.EmitLCB.Final.instDefs._sparseCasesOn_1.else_eq	propext
+Concrete.Backend.EmitLCB.Final.instDefs.eq_1	propext
+Concrete.Backend.EmitLCB.Final.instDefs.eq_2	propext
+Concrete.Backend.EmitLCB.Final.instDefs.eq_3	propext
+Concrete.Backend.EmitLCB.Final.instDefs.eq_4	propext
 Concrete.Backend.EmitLCB.Final.instWidth._sparseCasesOn_1.else_eq	propext
 Concrete.Backend.EmitLCB.Final.instWidth._sparseCasesOn_2.else_eq	propext
+Concrete.Backend.EmitLCB.Final.instWidth.eq_1	propext
+Concrete.Backend.EmitLCB.Final.instWidth.eq_2	propext
+Concrete.Backend.EmitLCB.Final.instWidth.eq_3	propext
+Concrete.Backend.EmitLCB.Final.instWidth.eq_4	propext
 Concrete.Backend.EmitLCB.Final.normalizeBlock.eq_1	propext
 Concrete.Backend.EmitLCB.Final.normalizeTerm.eq_1	propext
 Concrete.Backend.EmitLCB.Final.normalizeTerm.eq_2	propext
@@ -5739,22 +5752,23 @@ _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.BodyEdit.mk.injEq
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.BodyEdit.mk.sizeOf_spec	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.allLocated_of_storageReady	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.beginExhausted_fill	Quot.sound propext
+_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.birTerm.match_3.eq_1	propext
+_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.birTerm.match_3.eq_2	propext
+_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.birTerm.match_3.eq_3	propext
+_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.birTerm.match_3.eq_4	propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.blockAt_fill	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.blockAt_id	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.bodyAt_present	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.call_fill	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.canEnd_fill	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.collapseBody	Quot.sound propext
+_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.collapseEdit.eq_1	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.collapseSource	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.control_fill	Quot.sound propext	+3 simp auxiliaries
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.eq_1	propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.eq_2	propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.eq_3	propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.eq_4	propext
-_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.match_3.eq_1	propext
-_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.match_3.eq_2	propext
-_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.match_3.eq_3	propext
-_private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.decodedBIRTerm.match_3.eq_4	propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.endLocals_fill	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.ends_fill	Quot.sound propext
 _private.Concrete.Backend.Collapse.0.Concrete.Backend.Collapse.eraseChecks._sparseCasesOn_1.else_eq	propext
@@ -6611,6 +6625,24 @@ _private.Concrete.Backend.ProvisionalObservation.0.Concrete.Backend.lcbTerminal.
 _private.Concrete.Backend.ProvisionalObservation.0.Concrete.Backend.lcbTerminal.match_1.eq_2	propext
 _private.Concrete.Backend.Runtime.0.Concrete.Backend.Runtime.indexedFrom.match_1.eq_1	
 _private.Concrete.Backend.Runtime.0.Concrete.Backend.Runtime.indexedFrom.match_1.eq_2	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.emitInst.match_5.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.emitInst.match_5.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.emitInst.match_7.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.emitInst.match_7.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.emitInst.match_9.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.emitInst.match_9.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instDefs.match_1.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instDefs.match_1.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instDefs.match_1.eq_3	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instDefs.match_1.eq_4	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instWidth.match_1.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instWidth.match_1.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instWidth.match_1.eq_3	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.instWidth.match_1.eq_4	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.normalizeGraph.match_1.eq_1	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.Final.normalizeGraph.match_1.eq_2	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitBIRUnvalidated.match_1.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitBIRUnvalidated.match_1.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitInst.match_11.eq_1	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitInst.match_11.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.emitInst.match_5.eq_1	propext
@@ -6633,6 +6665,138 @@ _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.normalizeGraph
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.normalizeGraph.match_1.eq_2	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.normalizeTerm.match_1.eq_1	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.EmitLCB.normalizeTerm.match_1.eq_2	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.Formation.defs	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.Formation.nodes	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.Formation.ops	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.addressIds	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.bytes	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.callers	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.effects	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.exhausted	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.frame	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.materialized	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.movedFields	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.FramePure.zeroValues	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.blockAt	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.bodyWidths	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hBackend	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hBlocksCons	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hBlocksCov	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hBlocksNd	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hBlocksSub	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hBodyEq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hCap	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hEmit	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hEntry	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hEntryBlkId	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hEntryParamsEmpty	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hNodesNd	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hNorm	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hNormBlksEq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hOrd	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hParamCntEq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hParamsNd	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hRealBlocks	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hRegIdsKeysNodup	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hSBlocks	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hSitesEq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hSup	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.hWF	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.indicesAt	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.indicesNodup	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.mk.inj	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.mk.injEq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.mk.sizeOf_spec	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.paramCount_zero	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.realAt	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.realAt._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.real_length	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.regIdInst	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.regIdParam	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.splitAt	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.splitAt._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.tramp_length	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.wf	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.LCBCtx.zeroParams	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.SimInv.atBlk	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.SimInv.env	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.SimInv.envSz	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.SimInv.pure	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.applyOperation_pure_eq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.bir_freshLayouts_virtual	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.bir_paramSpaceFits_regs	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.blockBase_add_size_le_next	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.blockBase_add_size_le_next._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.blockBase_add_size_le_valueCount	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.block_eq_of_id_eq	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.buildLCBCtx	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collapsed_blockAt	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collapsed_classAt_reg_ne_mat	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collapsed_classAt_reg_ne_mat._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collectSplitEdges_spec	Quot.sound propext	+2 simp auxiliaries
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collectSplitEdges_spec._proof_1_11	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collectSplitEdges_spec._proof_1_9	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collectSplitEdges_spec.match_1_3.eq_1	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.collectSplitEdges_spec.match_1_3.eq_2	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.edgesTo_fst	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.emitBIRUnvalidated_ok_inv	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.emitBlock_inst_slice	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.emitBlock_insts_size	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.emitBlock_ok_inv	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.emitInst_length	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.formation_of_wf	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.incomingEdges_filter	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instBase_add_width_le_blockSize	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instBase_add_width_le_blockSize._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instBase_add_width_le_next	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instBase_add_width_le_next._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instBase_add_width_le_next._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instDefs_off_lt_width	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.instDefs_unique_at_off	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_entry_params_empty	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_pair_distinct	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_reachable_inst_classify	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_regIds_keys_nodup	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_regIds_keys_nodup._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_regIds_keys_nodup._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_regIds_keys_nodup._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.lcb_regIds_keys_nodup._proof_1_4	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.loadValue_virtual_lookup	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.map_length_of_emitInsts	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.orderedReachable_nodup	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.readOperands_virtual_inv	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.readValue_virtual_inv	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_10	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_4	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_5	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_6	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_7	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_8	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_inst_slot_iff._proof_1_9	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_3	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_4	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_5	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_6	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_at_param_slot_iff._proof_1_7	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_slot_decompose	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_slot_lt	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_slot_lt._proof_1_1	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.regIds_slot_lt._proof_1_2	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.sim_readAgree	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.sim_terminal	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.sim_terminal._proof_1_7	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.sim_terminal._proof_1_8	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.writeParams_one_reg_inv	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.writeParams_regs_inv	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.writeParams_two_regs_inv	Quot.sound propext	+2 simp auxiliaries
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FinalLCB.writeValue_reg_inv	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FramePure.addressIds	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FramePure.bytes	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.FramePure.callers	Quot.sound propext
@@ -6976,6 +7140,16 @@ _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.writePara
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.writeParams_regs_inv	Quot.sound propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.writeParams_two_regs_inv	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Backend.ValidateEmit.writeValue_reg_inv	Quot.sound propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.BIR.regView.match_1.eq_1	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.BIR.regView.match_1.eq_2	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.BIR.regView.match_3.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.BIR.regView.match_3.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.BIR.regView.match_3.eq_3	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.BIR.regView.match_3.eq_4	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.hostedResult.match_1.eq_1	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.hostedResult.match_1.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.terminalObservation.match_1.eq_1	propext
@@ -6987,6 +7161,10 @@ _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.terminalObse
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_1	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_3	propext
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Observation.stderr.match_1.eq_1	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Observation.stderr.match_1.eq_2	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Observation.stderr.match_1.eq_3	
+_private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.Observation.stderr.match_1.eq_4	
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.opcodeSignatureOk.match_1.eq_1	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.opcodeSignatureOk.match_1.eq_2	propext
 _private.Concrete.Backend.ValidateEmit.0.Concrete.Interfaces.opcodeSignatureOk.match_5.eq_1	propext
