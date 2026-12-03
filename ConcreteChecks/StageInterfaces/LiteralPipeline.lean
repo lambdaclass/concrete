@@ -36,9 +36,9 @@ private def memoryLiteral (memory : Memory returnLowering testProfile) :
     | _ => .error (.invalidInput rule)
   | _ => .error (.invalidInput rule)
 
-private def ssaLiteral (ssa : LegacySSA returnLowering testProfile) :
+private def ssaLiteral (ssa : SSA returnLowering testProfile) :
     Except StageFailure (List UInt8 × List Origin) :=
-  memoryLiteral (ssa.memoryView (language := earlyFixtureLanguage))
+  memoryLiteral ((ssa.regView (language := earlyFixtureLanguage)).metaView)
 
 def literalReturnPasses : Passes slice0 testProfile :=
   { returnPasses fixtureElaborate with
@@ -48,16 +48,16 @@ def literalReturnPasses : Passes slice0 testProfile :=
     lowerMemory := fun mir => .ok (mir.logicalView (language := earlyFixtureLanguage))
     buildSSA := fun memory => do
       let (bytes, origins) ← memoryLiteral memory
-      let graph : LegacySSAGraph returnLowering :=
+      let graph : SSAGraph returnLowering :=
         singleBlockGraph (.ret (some ⟨returnType, .literal ⟨bytes⟩⟩)) origins
       return ⟨memory.project, memory.entry, memory.signatures, [(memory.entry, [], graph)], memory.layouts, [], memory.declarations⟩
     buildBIR := fun ssa => do
       let (bytes, origins) ← ssaLiteral ssa
-      let graph : LegacyBIRGraph returnLowering :=
+      let graph : BIRGraph returnLowering :=
         singleBlockGraph (.ret (some ⟨returnType, .literal ⟨bytes⟩⟩)) origins
       return ⟨ssa.project, ssa.entry, ssa.signatures, [(ssa.entry, [], graph)], ssa.layouts, #[], [], ssa.declarations⟩
     emit := fun bir => do
-      let (bytes, _) ← memoryLiteral (bir.memoryView (language := earlyFixtureLanguage))
+      let (bytes, _) ← memoryLiteral ((bir.regView (language := earlyFixtureLanguage)).metaView)
       match bytes with
       | [status] => return lcbReturnJob (BitVec.ofNat 32 status.toNat)
       | _ => throw (.invalidInput rule) }

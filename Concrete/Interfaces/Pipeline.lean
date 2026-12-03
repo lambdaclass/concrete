@@ -26,9 +26,9 @@ structure PassFunctions {count : Nat} (grammar : SharedGrammar count) (language 
   lowerCore : Admitted language → Except StageFailure (MIR lang profile)
   lowerUnchecked : CoreInput language → Except StageFailure (MIR lang profile)
   lowerMemory : MIR lang profile → Except StageFailure (Memory lang profile)
-  buildSSA : Memory lang profile → Except StageFailure (LegacySSA lang profile)
-  buildBIR : LegacySSA lang profile → Except StageFailure (LegacyBIR lang profile)
-  emit : LegacyBIR lang profile → Except StageFailure (BackendOutput profile)
+  buildSSA : Memory lang profile → Except StageFailure (SSA lang profile)
+  buildBIR : SSA lang profile → Except StageFailure (BIR lang profile)
+  emit : BIR lang profile → Except StageFailure (BackendOutput profile)
   passesAt : (k : IRPoint) → List (IRPass lang profile k) := fun _ => []
 
 def Source.WF (source : Source) : Prop :=
@@ -629,58 +629,6 @@ def BIR.Pass.fold {language : CoreLanguage} {lang : LoweringLanguage language.op
   | [] => .done
   | pass :: rest => .next (pass.toStage (language := language)) (BIR.Pass.fold (language := language) rest)
 
-def LegacySSA.WF (ssa : LegacySSA lang profile) : Prop :=
-  ssa.RegisterFormation (language := language) ∧
-  (ssa.memoryView (language := language)).ViewWF (language := language)
-
-theorem LegacySSA.WF.registerFormation {ssa : LegacySSA lang profile}
-    (h : ssa.WF (language := language)) : ssa.RegisterFormation (language := language) :=
-  h.1
-
-theorem LegacySSA.WF.memoryView {ssa : LegacySSA lang profile}
-    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).ViewWF (language := language) :=
-  h.2
-
-theorem LegacySSA.WF.layoutsWF {ssa : LegacySSA lang profile}
-    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).LayoutsWF :=
-  h.2.layoutsWF
-
-def LegacyBIR.WF (bir : LegacyBIR lang profile) : Prop :=
-  bir.RegisterFormation (language := language) ∧
-  bir.TrapSlotsWF ∧ bir.frameSlots ≤ profile.maxBIRSlots ∧
-  (∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span) ∧
-  (∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) ∧
-  (bir.memoryView (language := language)).ViewWF (language := language)
-
-theorem LegacyBIR.WF.registerFormation {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) : bir.RegisterFormation (language := language) :=
-  h.1
-
-theorem LegacyBIR.WF.trapSlotsWF {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) : bir.TrapSlotsWF :=
-  h.2.1
-
-theorem LegacyBIR.WF.frameSlots_le {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) : bir.frameSlots ≤ profile.maxBIRSlots :=
-  h.2.2.1
-
-theorem LegacyBIR.WF.origins_bind {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) :
-    ∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span :=
-  h.2.2.2.1
-
-theorem LegacyBIR.WF.sites_bind {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) :
-    ∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span :=
-  h.2.2.2.2.1
-
-theorem LegacyBIR.WF.memoryView {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).ViewWF (language := language) :=
-  h.2.2.2.2.2
-
-theorem LegacyBIR.WF.layoutsWF {bir : LegacyBIR lang profile}
-    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).LayoutsWF :=
-  h.2.2.2.2.2.layoutsWF
 
 /-! ### Intra-IR pass postconditions and list folding (`PassPost`, `foldPasses`) -/
 
@@ -688,29 +636,29 @@ def AtLang.entry {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {k : IRPoint} → AtLang lang profile k → FnId
   | .mir, mir => MIR.entry mir
   | .memory, mem => Memory.entry mem
-  | .ssa, ssa => LegacySSA.entry ssa
-  | .bir, bir => LegacyBIR.entry bir
+  | .ssa, ssa => SSA.entry ssa
+  | .bir, bir => BIR.entry bir
 
 def AtLang.declarations {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {k : IRPoint} → AtLang lang profile k → Declarations
   | .mir, mir => MIR.declarations mir
   | .memory, mem => Memory.declarations mem
-  | .ssa, ssa => LegacySSA.declarations ssa
-  | .bir, bir => LegacyBIR.declarations bir
+  | .ssa, ssa => SSA.declarations ssa
+  | .bir, bir => BIR.declarations bir
 
 def AtLang.mutableLocals {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {k : IRPoint} → AtLang lang profile k → AList FnId (List PlaceId)
   | .mir, mir => MIR.mutableLocals mir
   | .memory, mem => Memory.mutableLocals mem
-  | .ssa, ssa => LegacySSA.mutableLocals ssa
-  | .bir, bir => LegacyBIR.mutableLocals bir
+  | .ssa, ssa => SSA.mutableLocals ssa
+  | .bir, bir => BIR.mutableLocals bir
 
 def AtLang.WF {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} : {k : IRPoint} → AtLang lang profile k → Prop
   | .mir, mir => MIR.HandoffWF (language := language) mir
   | .memory, memory => Memory.HandoffWF (language := language) memory
-  | .ssa, ssa => LegacySSA.WF (language := language) ssa
-  | .bir, bir => LegacyBIR.WF (language := language) bir
+  | .ssa, ssa => SSA.WF (language := language) ssa
+  | .bir, bir => BIR.WF (language := language) bir
 
 def At.WF {slice : Slice} {profile : Profile} {k : IRPoint} (x : At slice profile k) : Prop :=
   AtLang.WF (language := sliceLanguage slice) x
@@ -719,13 +667,13 @@ def AtLang.Execution {language : CoreLanguage} {lang : LoweringLanguage language
     {profile : Profile} : (k : IRPoint) → Concrete.Contracts.Semantics (AtLang lang profile k) language.operands.Event
   | .mir => MIR.Execution (language := language)
   | .memory => Memory.Execution (language := language)
-  | .ssa => LegacySSA.Execution (language := language)
-  | .bir => LegacyBIR.Execution (language := language)
+  | .ssa => SSA.Execution (language := language)
+  | .bir => BIR.Execution (language := language)
 
 /-- Postcondition of one intra-IR pass at insertion point `k`:
 the output satisfies `AtLang.WF`, keeps the issuing project, entry function, and
 declarations without inventing new mutable locals, accounts for every occurrence via
-`LegacyAccountsForLang`, and refines the input's execution semantics at `k`. -/
+`AccountsForLang`, and refines the input's execution semantics at `k`. -/
 def PassPostLang {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {k : IRPoint}
     (a b : AtLang lang profile k) (account : Account) : Prop :=
@@ -735,7 +683,7 @@ def PassPostLang {language : CoreLanguage} {lang : LoweringLanguage language.ope
   AtLang.declarations b = AtLang.declarations a ∧
   (∀ fn roots, (fn, roots) ∈ AtLang.mutableLocals b →
     ∀ root ∈ roots, ∃ srcRoots, (fn, srcRoots) ∈ AtLang.mutableLocals a ∧ root ∈ srcRoots) ∧
-  LegacyAccountsForLang a b account ∧
+  AccountsForLang a b account ∧
   BehaviorRefinement (AtLang.Execution (language := language) k)
     (AtLang.Execution (language := language) k)
     (AtLang.Execution (language := language) k).result
@@ -751,7 +699,7 @@ theorem PassPostLang.identity {language : CoreLanguage} {lang : LoweringLanguage
     (hwf : AtLang.WF (language := language) a) :
     PassPostLang (language := language) a a (Account.identityFor a) :=
   ⟨hwf, rfl, rfl, rfl, fun _ roots h _ hr => ⟨roots, h, hr⟩,
-    LegacyAccountsForLang.identity a, behaviorRefl a⟩
+    AccountsForLang.identity a, behaviorRefl a⟩
 
 theorem PassPost.identity {slice : Slice} {profile : Profile} {k : IRPoint}
     {a : At slice profile k} (hwf : At.WF a) :
@@ -768,7 +716,7 @@ theorem PassPostLang.compose {language : CoreLanguage} {lang : LoweringLanguage 
     fun fn roots hmem root hr =>
       let ⟨midRoots, hmid, hrmid⟩ := h2.2.2.2.2.1 fn roots hmem root hr
       h1.2.2.2.2.1 fn midRoots hmid root hrmid,
-    LegacyAccountsForLang.compose h1.2.2.2.2.2.1 h2.2.2.2.2.2.1 hElim,
+    AccountsForLang.compose h1.2.2.2.2.2.1 h2.2.2.2.2.2.1 hElim,
     behaviorTrans h1.2.2.2.2.2.2 h2.2.2.2.2.2.2⟩
 
 theorem PassPost.compose {slice : Slice} {profile : Profile} {k : IRPoint}
@@ -1008,8 +956,8 @@ bytes (`.component` and `.launcher`). Lean does not interpret LLVM here. The opa
 default only supplies an inhabitant. -/
 opaque llvmBehaviors {E : Type} : LLVMPackageBytes → Behavior E → Prop := default
 
-def P_print (bir : LegacyBIR lang profile) (output : LLVMInput profile) : Prop :=
-  let source := LegacyBIR.Execution (language := language)
+def P_print (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
+  let source := BIR.Execution (language := language)
   ProgramSafe source bir →
     ∀ behavior : Behavior language.operands.Event, llvmBehaviors output.packageBytes behavior →
       match behavior with
@@ -1034,16 +982,16 @@ def LCBInput.trapCapacityRefusal (sites : Nat) : ResourceRefusal :=
 /-- Guarded execution of the profile-selected emitter.
 On `.lcb`, enforces in exact order:
 1. hosted result-word trap capacity (`LCBInput.trapCapacity`);
-2. single-job linking boundary (`LegacyBIR.requiresLCBLinking`);
-3. frozen backend policy (`legacyFirstUnsupported`);
+2. single-job linking boundary (`BIR.requiresLCBLinking`);
+3. frozen backend policy (`firstUnsupported`);
 4. emitter execution and keyed LCB job validation (`validateJobs`).
-On `.llvm`, enforces `legacyFirstUnsupported` before running the emitter. -/
+On `.llvm`, enforces `firstUnsupported` before running the emitter. -/
 def emitGuarded {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} :
     {profile : Profile} →
-    (LegacyBIR lang profile → Except StageFailure (BackendOutput profile)) →
-    LegacyBIR lang profile → Except StageFailure (BackendOutput profile)
+    (BIR lang profile → Except StageFailure (BackendOutput profile)) →
+    BIR lang profile → Except StageFailure (BackendOutput profile)
   | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
-    match legacyFirstUnsupported (language := language) bir with
+    match firstUnsupported (language := language) bir with
     | some cause => .error (.unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => emitFn bir
   | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
@@ -1051,7 +999,7 @@ def emitGuarded {language : CoreLanguage} {lang : LoweringLanguage language.oper
       .error (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
     else if bir.requiresLCBLinking then
       .error .lcbLinkingUnavailable
-    else match legacyFirstUnsupported (language := language) bir with
+    else match firstUnsupported (language := language) bir with
     | some cause => .error (.unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => do
       let output ← emitFn bir
@@ -1071,26 +1019,26 @@ def PassFunctions.lowerUncheckedEntry (passes : PassFunctions grammar language l
 def PassFunctions.emitEntry :
     {profile : Profile} →
     PassFunctions grammar language lang profile →
-    Stage (LegacyBIR lang profile) StageFailure (BackendOutput profile)
+    Stage (BIR lang profile) StageFailure (BackendOutput profile)
   | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit
       kind := .namedPremise "P_print"
-      inputInvariant := LegacyBIR.WF (language := language)
-      outputInvariant := fun output => ∃ bir : LegacyBIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output
+      inputInvariant := BIR.WF (language := language)
+      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output
       success := fun bir output =>
-        legacyFirstUnsupported (language := language) bir = none ∧
+        firstUnsupported (language := language) bir = none ∧
         LLVMMetadataMatches bir output
       refusal := fun bir failure =>
-        ∃ cause, legacyFirstUnsupported (language := language) bir = some cause ∧
+        ∃ cause, firstUnsupported (language := language) bir = some cause ∧
           failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause
       trust := P_print (language := language) }
   | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit
       kind := .directProof
-      inputInvariant := LegacyBIR.WF (language := language)
-      outputInvariant := fun output => ∃ bir : LegacyBIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, EmitsLCB language bir output
+      inputInvariant := BIR.WF (language := language)
+      outputInvariant := fun output => ∃ bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, EmitsLCB language bir output
       success := fun bir output =>
-        legacyFirstUnsupported (language := language) bir = none ∧
+        firstUnsupported (language := language) bir = none ∧
         EmitsLCB language bir output
       refusal := fun bir failure =>
         (LCBInput.trapCapacity < bir.sites.size ∧
@@ -1100,19 +1048,19 @@ def PassFunctions.emitEntry :
           failure = .lcbLinkingUnavailable) ∨
         (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
           bir.requiresLCBLinking = false ∧
-          ∃ cause, legacyFirstUnsupported (language := language) bir = some cause ∧
+          ∃ cause, firstUnsupported (language := language) bir = some cause ∧
             failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause) ∨
         (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
           bir.requiresLCBLinking = false ∧
-          legacyFirstUnsupported (language := language) bir = none ∧
+          firstUnsupported (language := language) bir = none ∧
           ∃ reason output, passes.emit bir = .ok output ∧
             LCBEncoding language bir output ∧ output.validateJobs = .error reason ∧
             failure = .invalidLCBJob reason)
       trust := fun _ _ => True }
 
 theorem PassFunctions.emitEntry_inputInvariant {profile : Profile}
-    (passes : PassFunctions grammar language lang profile) (bir : LegacyBIR lang profile) :
-    (passes.emitEntry).inputInvariant bir ↔ LegacyBIR.WF (language := language) bir := by
+    (passes : PassFunctions grammar language lang profile) (bir : BIR lang profile) :
+    (passes.emitEntry).inputInvariant bir ↔ BIR.WF (language := language) bir := by
   cases profile with
   | mk backend _ _ _ _ => cases backend <;> exact Iff.rfl
 
@@ -1147,11 +1095,11 @@ structure Registry (slice : Slice) (profile : Profile) where
   mirPasses : Pipeline (MIR (sliceLoweringLanguage slice) profile) (MIR (sliceLoweringLanguage slice) profile)
   lowerMemory : Stage (MIR (sliceLoweringLanguage slice) profile) StageFailure (Memory (sliceLoweringLanguage slice) profile)
   memoryPasses : Pipeline (Memory (sliceLoweringLanguage slice) profile) (Memory (sliceLoweringLanguage slice) profile)
-  buildSSA : Stage (Memory (sliceLoweringLanguage slice) profile) StageFailure (LegacySSA (sliceLoweringLanguage slice) profile)
-  ssaPasses : Pipeline (LegacySSA (sliceLoweringLanguage slice) profile) (LegacySSA (sliceLoweringLanguage slice) profile)
-  buildBIR : Stage (LegacySSA (sliceLoweringLanguage slice) profile) StageFailure (LegacyBIR (sliceLoweringLanguage slice) profile)
-  birPasses : Pipeline (LegacyBIR (sliceLoweringLanguage slice) profile) (LegacyBIR (sliceLoweringLanguage slice) profile)
-  emit : Stage (LegacyBIR (sliceLoweringLanguage slice) profile) StageFailure (BackendOutput profile)
+  buildSSA : Stage (Memory (sliceLoweringLanguage slice) profile) StageFailure (SSA (sliceLoweringLanguage slice) profile)
+  ssaPasses : Pipeline (SSA (sliceLoweringLanguage slice) profile) (SSA (sliceLoweringLanguage slice) profile)
+  buildBIR : Stage (SSA (sliceLoweringLanguage slice) profile) StageFailure (BIR (sliceLoweringLanguage slice) profile)
+  birPasses : Pipeline (BIR (sliceLoweringLanguage slice) profile) (BIR (sliceLoweringLanguage slice) profile)
+  emit : Stage (BIR (sliceLoweringLanguage slice) profile) StageFailure (BackendOutput profile)
 
 def registry {slice : Slice} (passes : Passes slice profile) : Registry slice profile where
   lexer := { passes.lexer with
@@ -1185,15 +1133,15 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
     fun _ _ => False, fun _ _ => True⟩
   memoryPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .memory)
   buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
-    LegacySSA.WF (language := sliceLanguage slice), (fun memory ssa =>
-      LegacyBuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
+    SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
+      BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
     fun _ r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
                   b.limit = profile.maxSSAWork ∧ b.limit < b.measured)
             ∨ ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩
   ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
-  buildBIR := ⟨passes.buildBIR, .provedValidator, LegacySSA.WF (language := sliceLanguage slice),
-    LegacyBIR.WF (language := sliceLanguage slice), (fun ssa bir =>
-      LegacyBuildsBIR (language := sliceLanguage slice) ssa bir ∧ bir.mutableLocals = ssa.mutableLocals),
+  buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
+    BIR.WF (language := sliceLanguage slice), (fun ssa bir =>
+      BuildsBIR (language := sliceLanguage slice) ssa bir ∧ bir.mutableLocals = ssa.mutableLocals),
     fun ssa failure =>
       match failure with
       | .resource bound =>
@@ -1276,7 +1224,7 @@ private def Registry.loweringChain {slice : Slice} (r : Registry slice profile) 
 example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (mir : MIR (sliceLoweringLanguage slice) profile)
     (memory : Memory (sliceLoweringLanguage slice) profile)
-    (ssa : LegacySSA (sliceLoweringLanguage slice) profile)
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
     (overSlots : profile.maxBIRSlots < ssa.frameSlots) :
     let work : ResourceRefusal :=
       ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
@@ -1615,12 +1563,12 @@ example {slice : Slice} {profile : Profile} {k : IRPoint} (x : At slice profile 
     PassPost.identity hwf⟩
 
 -- Two-module LLVM `P_print` binds `output.packageBytes` (both `.component` and `.launcher`).
-example {profile : Profile} (bir : LegacyBIR (sliceLoweringLanguage slice0) profile)
+example {profile : Profile} (bir : BIR (sliceLoweringLanguage slice0) profile)
     (out : LLVMInput profile) :
     out.packageBytes.component = out.bytesAt .component ∧
     out.packageBytes.launcher = out.bytesAt .launcher ∧
     (P_print (language := sliceLanguage slice0) bir out →
-      ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice0)) bir →
+      ProgramSafe (BIR.Execution (language := sliceLanguage slice0)) bir →
       ¬ llvmBehaviors (E := (sliceLanguage slice0).operands.Event) out.packageBytes .wrong) :=
   ⟨rfl, rfl, fun hp hsafe hwrong => hp hsafe .wrong hwrong⟩
 
@@ -1631,7 +1579,6 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.DeclarationsWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.PromotionWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MutableLocalsWF.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSA.WF.eq_1
 
 /-! Equation owners for the final SSA and BIR API. -/
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opBodyOk.eq_def

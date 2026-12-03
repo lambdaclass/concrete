@@ -1,6 +1,5 @@
 import Concrete.Memory.StepSimulation
 import Concrete.Memory.BindingStarts
-import Concrete.Memory.Promotion
 import Concrete.Interfaces.Pipeline
 import Concrete.Interfaces.Contracts
 

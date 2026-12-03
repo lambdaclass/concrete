@@ -96,7 +96,7 @@ example (project : Project) :
           [⟨testOrigin, .bind place (.literal ⟨[42]⟩)⟩],
           .ret (some ⟨(), .copy place⟩), []⟩]⟩)],
         [], [(Exec.Demo.mainF, [(⟨0⟩, .virtual)])], [], []⟩
-    let ssa : LegacySSA testLowering testProfile :=
+    let ssa : SSA testLowering testProfile :=
       ⟨project, Exec.Demo.mainF, [],
         [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [],
           .ret (some ⟨(), .literal ⟨[42]⟩⟩), [testOrigin]⟩]⟩)], [], [], []⟩

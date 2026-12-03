@@ -2,14 +2,6 @@ import Concrete.Interfaces.Contracts
 
 /-! Equation ownership for sealed definitions used by the final carrier bridge. -/
 
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.arguments.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.arguments.eq_2
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.arguments.eq_def
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.registerBase._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.terminator.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.terminator.eq_2
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.terminator.eq_3
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.terminator.eq_4
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeArgs.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeArgs.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_1

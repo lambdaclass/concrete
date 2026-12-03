@@ -84,11 +84,11 @@ structure LoweringModels (language : CoreLanguage) (lang : LoweringLanguage lang
   core : CoreModel language
   mir : Model (MIR lang profile) language.operands.Event
   memory : Model (Memory lang profile) language.operands.Event
-  ssa : Model (LegacySSA lang profile) language.operands.Event
+  ssa : Model (SSA lang profile) language.operands.Event
   mirInvariant : MIR lang profile → Prop
   memoryInvariant : Memory lang profile → Prop
-  ssaInvariant : LegacySSA lang profile → Prop
-  birInvariant : LegacyBIR lang profile → Prop
+  ssaInvariant : SSA lang profile → Prop
+  birInvariant : BIR lang profile → Prop
   memoryState : memory.execution.State → MemoryRegisters language profile
   mirState : mir.execution.State → MemoryRegisters language profile
 

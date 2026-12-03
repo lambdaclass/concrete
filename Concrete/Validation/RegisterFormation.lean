@@ -488,21 +488,6 @@ namespace Concrete.SSA
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 
-/-- Validate SSA at its frozen boundary using `LegacyRegisterFormation` and the shared Memory handoff check. -/
-def legacyCheckHandoff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ssa : Interfaces.LegacySSA lang profile) : Bool :=
-  letI := language.typeDecidableEq
-  ssa.checkRegisterFormation (language := language) &&
-    Memory.checkView (language := language) (ssa.memoryView (language := language))
-
-theorem legacyCheckHandoff_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ssa : Interfaces.LegacySSA lang profile) :
-    legacyCheckHandoff (language := language) ssa = true ↔ ssa.WF (language := language) := by
-  letI := language.typeDecidableEq
-  simp only [legacyCheckHandoff, Bool.and_eq_true, Interfaces.LegacySSA.checkRegisterFormation_eq_true_iff,
-    Memory.checkView_iff (language := language) (ssa.memoryView (language := language)),
-    Interfaces.LegacySSA.WF]
-
 private def checkBodyOrigin {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (rv : RegView lang profile) : MemoryViewOp lang → Bool
   | .located origin _ => Concrete.CFG.checkSpan rv.metaView.project origin.lexical
@@ -538,23 +523,6 @@ theorem checkHandoff_iff {language : CoreLanguage} {lang : LoweringLanguage lang
     Concrete.Memory.checkView_iff, List.all_eq_true, checkBodyOrigin_iff, decide_eq_true_eq,
     Interfaces.SSA.WF, RegView.ViewWF, RegView.BodiesFormed, RegView.BodyKeysMatch]
   exact Iff.rfl
-
-private abbrev controlLanguage := sliceLoweringLanguage slice0
-private def controlProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
-
-private def loopControl (ending : Terminator
-    (Sigma (LegacySSARead _ controlLanguage.literal)) (LegacySSARead _ controlLanguage.literal controlLanguage.bool)) :
-    Interfaces.LegacySSA controlLanguage controlProfile :=
-  let fn : FnId := ⟨⟨⟨⟨"control"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"control"⟩], by decide⟩, ⟨"main"⟩⟩
-  let project := Project.singleton mainSourcePath (SourceText.ofBytes [])
-  ⟨project, fn, [(fn, ⟨[], none⟩)], [(fn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], ending, []⟩]⟩)], [], [], []⟩
-
-example : legacyCheckHandoff (language := sliceLanguage slice0) (loopControl (.jump ⟨⟨0⟩, []⟩)) = true :=
-  by with_unfolding_all rfl
-example : legacyCheckHandoff (language := sliceLanguage slice0) (loopControl .invalid) = false :=
-  by with_unfolding_all rfl
-example : legacyCheckHandoff (language := sliceLanguage slice0)
-    ({ loopControl (.jump ⟨⟨0⟩, []⟩) with functions := [] } : Interfaces.LegacySSA controlLanguage controlProfile) = false := by with_unfolding_all rfl
 
 private abbrev fixtureLanguage := sliceLoweringLanguage slice0
 private def fixtureProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩

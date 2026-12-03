@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSALegacy
+import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Memory.Lowering
 import Concrete.Memory.Refinement
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
@@ -45,7 +45,6 @@ theorem admitted : src.HandoffWF (language := L) := by
 
 abbrev S := MemoryRegisters L profile
 abbrev sem := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
-abbrev tgt := Interfaces.LegacySSA.Execution (lang := low) (language := L) (profile := profile)
 abbrev seven : EarlyValue := .scalar (.int .u8 7)
 def s0 : S := ⟨⟨base.entry,⟨0⟩,0,[],[],[],[],[],[],[]⟩,Mem.Memory.empty,[],[],{},0,false⟩
 def arrived : S := {s0 with frame := helper, callers := [⟨s0.advance.toMemoryFrame, none⟩]}

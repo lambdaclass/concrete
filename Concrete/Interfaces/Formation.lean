@@ -5,17 +5,17 @@ import Concrete.Interfaces.Carriers
 
 Pinned interface module providing:
 - `Account.mkChecked`: runtime checked constructor for `Account`;
-- `LegacyRegisterFormation`: decidable well-formedness contract for `SSA` and `BIR` register CFGs
+- `RegisterFormation`: decidable well-formedness contract for `SSA` and `BIR` register CFGs
   (opcode/signature validity, literal decoding, place/layout validity, function/block inventory,
   call/return signatures, edge arguments, unique typed register definitions including distinct
   `dst`/`flag` on `addWithOverflow`, dominance of every use including terminators, and local
   structure in unreachable blocks). Its `{language : CoreLanguage}` implicit follows the
-  `Contracts.lean`/`Pipeline.lean` convention (`LegacySSA.WF`, `LegacyBIR.WF`) and is instantiated by F7 as
+  `Contracts.lean`/`Pipeline.lean` convention (`SSA.WF`, `BIR.WF`) and is instantiated by F7 as
   `sliceLanguage s` when `lang = sliceLoweringLanguage s`;
-- `legacyFirstUnsupported`: deterministic stored-order backend feature scanner over `BIR` tied
+- `firstUnsupported`: deterministic stored-order backend feature scanner over `BIR` tied
   directly to `ConcreteSpec.Core.BackendPolicy.supportsFeature` and projecting to
   `RegisteredRule` (likewise instantiated by F7 with `language := sliceLanguage s`);
-- `LegacyAccountsFor`: intra-IR occurrence-accounting contract across all four `IRPoint`s with
+- `AccountsFor`: intra-IR occurrence-accounting contract across all four `IRPoint`s with
   full observable trap identity preservation (kind, operation ID, stable key, span, and
   rendered diagnostic bytes), account-relative well-founded pure/non-trapping `.deadValue`
   justification (handling dead-value chains and dead uses in removed unreachable blocks while
@@ -539,13 +539,6 @@ instance instDecidableDominates {α : Type} [DecidableEq α] (nodes : List α)
   decidable_of_bool_iff (checkDominates nodes edges entry dom target)
     (checkDominates_eq_true_iff nodes edges entry dom target)
 
-/-! ## `LegacyRegisterFormation` for `SSA` and `BIR` -/
-
-/-- Closed sum identifying the two register-based CFG carriers (`SSA` and `BIR`). -/
-inductive LegacyRegisterIR {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) where
-  | ssa (ir : LegacySSA lang profile)
-  | bir (ir : LegacyBIR lang profile)
-
 /-- Intra-block position where a register is defined. -/
 inductive DefPoint where
   | param
@@ -605,145 +598,6 @@ theorem DefSite.checkDominatesUse_eq_true_iff (nodes : List BlockId) (edges : Li
   · simp [h]
   · simp [h, checkDominates_eq_true_iff]
 
-/-- Flatten typed `Args` into a list of existentially typed reads in evaluation order. -/
-def Args.toReads {Ty : Type} {Lit : Ty → Type} :
-    {types : List Ty} → Args (LegacySSARead Ty Lit) types → List (Sigma (LegacySSARead Ty Lit))
-  | _, .nil => []
-  | _, .cons arg rest => ⟨_, arg⟩ :: rest.toReads
-
-/-- All register definitions `(id, ty)` introduced by one `LegacySSAInst`.
-Two-result `addWithOverflow` introduces both `dst` and `flag`; duplicate-free checking
-therefore forbids aliasing `dst` and `flag`. -/
-def LegacySSAInst.defs {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → List (Nat × Ty)
-  | .op (ty := ty) dst .. => [(dst.id, ty)]
-  | .addWithOverflow t dst flag _ _ => [(dst.id, lang.intTy t), (flag.id, lang.bool)]
-  | .load (ty := ty) dst _ => [(dst.id, ty)]
-  | .destructure _ bindings => bindings.map fun (_, dst) => (dst.2.id, dst.1)
-  | .call _ (some ⟨ty, dst⟩) _ => [(dst.id, ty)]
-  | .store .. | .beginLifetime _ | .endLifetime _ | .call _ none _ => []
-
-/-- All `LegacySSARead` operands evaluated by one `LegacySSAInst` in left-to-right order. -/
-def LegacySSAInst.reads {Ty : Type} {lang : LoweringLanguage Ty} :
-    LegacySSAInst lang → List (Sigma (LegacySSARead Ty lang.literal))
-  | .op _ _ args _ => args.toReads
-  | .addWithOverflow t _ _ lhs rhs => [⟨lang.intTy t, lhs⟩, ⟨lang.intTy t, rhs⟩]
-  | .store (ty := ty) _ src => [⟨ty, src⟩]
-  | .call _ _ args => args
-  | .load .. | .destructure .. | .beginLifetime _ | .endLifetime _ => []
-
-/-- All register uses `(id, ty)` occurring in one `LegacySSAInst` (including register-backed
-`destructure` sources). -/
-def LegacySSAInst.regUses {Ty : Type} {lang : LoweringLanguage Ty} (inst : LegacySSAInst lang) :
-    List (Nat × Ty) :=
-  let fromReads := inst.reads.filterMap fun
-    | ⟨ty, .value v⟩ => some (v.id, ty)
-    | ⟨_, .literal _⟩ => none
-  match inst with
-  | .destructure (ty := ty) (.register v) _ => (v.id, ty) :: fromReads
-  | _ => fromReads
-
-def Terminator.regReads {Ty : Type} {lang : LoweringLanguage Ty} :
-    Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) →
-      List (Sigma (LegacySSARead Ty lang.literal))
-  | .jump edge => edge.arguments
-  | .branch test yes no => ⟨lang.bool, test⟩ :: (yes.arguments ++ no.arguments)
-  | .ret (some arg) => [arg]
-  | .ret none | .trap _ _ | .invalid => []
-
-def LegacyBIRTerm.successors {Arg Cond : Type} : LegacyBIRTerm Arg Cond → List (CFGEdge Arg)
-  | .jump edge => [edge]
-  | .branch _ yes no => [yes, no]
-  | .ret _ | .trap _ => []
-
-def LegacyBIRTerm.regReads {Ty : Type} {lang : LoweringLanguage Ty} :
-    LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) →
-      List (Sigma (LegacySSARead Ty lang.literal))
-  | .jump edge => edge.arguments
-  | .branch test yes no => ⟨lang.bool, test⟩ :: (yes.arguments ++ no.arguments)
-  | .ret (some arg) => [arg]
-  | .ret none | .trap _ => []
-
-/-- Unified terminator summary for `SSA` and `BIR` register CFGs. -/
-inductive LegacyRegTerminator {Ty : Type} (lang : LoweringLanguage Ty) where
-  | jump (next : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
-  | branch (test : LegacySSARead Ty lang.literal lang.bool)
-      (yes no : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
-  | ret (value : Option (Sigma (LegacySSARead Ty lang.literal)))
-  | trapOk
-  | invalid
-
-def LegacyRegTerminator.ofSSA {Ty : Type} {lang : LoweringLanguage Ty} :
-    Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) →
-      LegacyRegTerminator lang
-  | .jump edge => .jump edge
-  | .branch test yes no => .branch test yes no
-  | .ret value => .ret value
-  | .trap _ _ => .trapOk
-  | .invalid => .invalid
-
-def LegacyRegTerminator.ofBIR {Ty : Type} {lang : LoweringLanguage Ty} (siteCount : Nat) :
-    LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) →
-      LegacyRegTerminator lang
-  | .jump edge => .jump edge
-  | .branch test yes no => .branch test yes no
-  | .ret value => .ret value
-  | .trap slot => if slot.index < siteCount then .trapOk else .invalid
-
-def LegacyRegTerminator.successors {Ty : Type} {lang : LoweringLanguage Ty} :
-    LegacyRegTerminator lang → List (CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
-  | .jump edge => [edge]
-  | .branch _ yes no => [yes, no]
-  | .ret _ | .trapOk | .invalid => []
-
-def LegacyRegTerminator.reads {Ty : Type} {lang : LoweringLanguage Ty} :
-    LegacyRegTerminator lang → List (Sigma (LegacySSARead Ty lang.literal))
-  | .jump edge => edge.arguments
-  | .branch test yes no => ⟨lang.bool, test⟩ :: (yes.arguments ++ no.arguments)
-  | .ret (some arg) => [arg]
-  | .ret none | .trapOk | .invalid => []
-
-def LegacyRegTerminator.regUses {Ty : Type} {lang : LoweringLanguage Ty} (term : LegacyRegTerminator lang) :
-    List (Nat × Ty) :=
-  term.reads.filterMap fun
-    | ⟨ty, .value v⟩ => some (v.id, ty)
-    | ⟨_, .literal _⟩ => none
-
-/-- List-backed normalized CFG used by `LegacyRegisterFormation` (avoids `Array.map` so
-kernel `decide` reduces directly on closed fixtures). -/
-structure LegacyNormalizedCFG {Ty : Type} (lang : LoweringLanguage Ty) where
-  entry : BlockId
-  blocks : List (Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang)) (LegacyRegTerminator lang))
-
-/-- Normalized register CFG view shared by `SSA` and `BIR`. -/
-structure LegacyNormalizedRegProgram {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) where
-  entry : FnId
-  signatures : AList FnId (FunctionSignature Ty)
-  functions : AList FnId (LocalTypes Ty × LegacyNormalizedCFG lang)
-  layouts : AList FnId (AList PlaceId Layout)
-  mutableLocals : AList FnId (List PlaceId)
-  declarations : Declarations
-
-def LegacyRegisterIR.normalize {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
-    LegacyRegisterIR lang profile → LegacyNormalizedRegProgram lang profile
-  | .ssa s =>
-    { entry := s.entry
-      signatures := s.signatures
-      functions := List.map (fun (fn, locals, graph) =>
-        (fn, locals, ⟨graph.entry, graph.blocks.toList.map fun blk =>
-          ⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofSSA blk.ending, blk.boundaryOrigins⟩⟩)) s.functions
-      layouts := s.layouts
-      mutableLocals := s.mutableLocals
-      declarations := s.declarations }
-  | .bir b =>
-    { entry := b.entry
-      signatures := b.signatures
-      functions := List.map (fun (fn, locals, graph) =>
-        (fn, locals, ⟨graph.entry, graph.blocks.toList.map fun blk =>
-          ⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR b.sites.size blk.ending, blk.boundaryOrigins⟩⟩)) b.functions
-      layouts := b.layouts
-      mutableLocals := b.mutableLocals
-      declarations := b.declarations }
-
 /-- Whether `ty` is a fixed-width integer scalar in `language`. -/
 def isIntType (language : CoreLanguage) (ty : language.operands.Ty) : Bool :=
   match language.scalarType ty with
@@ -756,7 +610,7 @@ def typeValid (language : CoreLanguage) (declarations : Declarations) (target : 
     (ty : language.operands.Ty) : Bool :=
   (language.scalarType ty).isSome || (language.layout declarations target ty).isSome
 
-/-- Decidable opcode and operand/result signature check for `LegacySSAInst.op`.
+/-- Decidable opcode and operand/result signature check for `SSAInst.op`.
 Covers `.read`, all `.arithmetic` machine operators (including shift count typing),
 and the early nominal constructors/destructors (`constructEmpty`, `destructureEmpty`). -/
 def opcodeSignatureOk (language : CoreLanguage) (declarations : Declarations) (target : Target)
@@ -801,16 +655,6 @@ def placeValid (language : CoreLanguage) (locals : LocalTypes language.operands.
     | none => false
     | some resolvedTy => decide (resolvedTy = ty)
 
-/-- Collect every register definition `(regId, (ty, defSite))` in a normalized function CFG
-in stored block/parameter/instruction order. -/
-def functionDefTable {Ty : Type} {lang : LoweringLanguage Ty}
-    (graph : LegacyNormalizedCFG lang) :
-    AList Nat (Ty × DefSite) :=
-  graph.blocks.flatMap fun blk =>
-    (blk.params.map fun p => (p.2.id, (p.1, ⟨blk.id, .param⟩))) ++
-    (blk.body.zipIdx.flatMap fun (op, idx) =>
-      op.instruction.defs.map fun (id, ty) => (id, (ty, ⟨blk.id, .inst idx⟩)))
-
 /-- Formation inspects the bytes of a literal and the root/path of a place. A register
 operand has no local check here. Its declaration and dominance are checked in the CFG. -/
 inductive OperandFact (Ty : Type) where
@@ -832,18 +676,9 @@ theorem slice_literal_scalar {slice : Slice} {ty : EarlyTy} {bytes : List UInt8}
   | scalar t => exact ⟨t, rfl⟩
   | nominal _ => cases decoded
 
-def LegacySSARead.formationOperand {Ty : Type} {ty : Ty} : LegacySSARead Ty (Literal Ty) ty → OperandFact Ty
-  | .literal lit => .literal ty lit.encoding
-  | .value _ => .register
-
 def MemoryRead.formationOperand {Ty : Type} {ty : Ty} : MemoryRead Ty (Literal Ty) ty → OperandFact Ty
   | .literal lit => .literal ty lit.encoding
   | .copy place | .move place => .place place.logical
-
-/-- A register read contributes only its literal decoding obligation. -/
-def legacyReadLiteralOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (read : Sigma (LegacySSARead language.operands.Ty lang.literal)) : Bool :=
-  read.2.formationOperand.check language []
 
 /-- All local formation information carried by an instruction in either representation.
 The operation cases retain indexed types, including the types of address operands. -/
@@ -891,20 +726,6 @@ def Args.formationOperands {Ty : Type} {F : Ty → Type}
     (project : ∀ {ty}, F ty → OperandFact Ty) : {tys : List Ty} → Args F tys → List (OperandFact Ty)
   | _, .nil => []
   | _, .cons x xs => project x :: xs.formationOperands project
-
-def LegacySSAInst.formationFacts {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → InstructionFacts Ty
-  | .op (opcode := code) (types := tys) (ty := ty) _ _ args addresses =>
-    ⟨args.formationOperands LegacySSARead.formationOperand, .op code tys ty addresses⟩
-  | .addWithOverflow t _ _ l r =>
-    ⟨[l.formationOperand, r.formationOperand], .overflow t (lang.intTy t) lang.bool⟩
-  | .load _ place => ⟨[.place place], .transfer⟩
-  | .store place src => ⟨[src.formationOperand, .place place], .transfer⟩
-  | .beginLifetime root | .endLifetime root => ⟨[], .lifetime root⟩
-  | .destructure (ty := ty) src bindings =>
-    ⟨match src with | .register _ => [] | .materialized p => [.place p],
-     .destructure ty (bindings.map fun (field, v) => (field, v.1))⟩
-  | .call fn dst args =>
-    ⟨args.map (fun a => a.2.formationOperand), .call fn (args.map Sigma.fst) (dst.map Sigma.fst)⟩
 
 def MemoryInst.formationFacts {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang → InstructionFacts Ty
   | .bind dst src | .assign dst src => ⟨[src.formationOperand, .place dst.logical], .transfer⟩
@@ -1062,115 +883,6 @@ theorem Memory.checkInstructionsFormed_iff (language : CoreLanguage) {lang : Low
     memory.checkInstructionsFormed language = true ↔ memory.InstructionsFormed language := by
   simp only [checkInstructionsFormed, InstructionsFormed, List.all_eq_true, Bool.and_eq_true]
 
-private theorem registerOperand_check (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (locals : LocalTypes language.operands.Ty) (a : Sigma (LegacySSARead _ lang.literal)) :
-    a.2.formationOperand.check language locals = legacyReadLiteralOk language a := by
-  obtain ⟨_, r⟩ := a
-  cases r <;> rfl
-
-private theorem registerArgs_check (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (locals : LocalTypes language.operands.Ty) {tys}
-    (args : Args (LegacySSARead _ lang.literal) tys) :
-    (args.formationOperands LegacySSARead.formationOperand).all (OperandFact.check language locals) =
-      args.toReads.all (legacyReadLiteralOk language) := by
-  induction args with
-  | nil => rfl
-  | cons r rs ih => simp only [Args.formationOperands, Args.toReads, List.all_cons, ih,
-      registerOperand_check language locals ⟨_, r⟩]
-
-/-- Local structural formation on a register instruction. -/
-def legacyInstLocalOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (decls : Declarations) (target : Target) (sigs : AList FnId (FunctionSignature language.operands.Ty))
-    (locals : LocalTypes language.operands.Ty) (inst : LegacySSAInst lang) : Bool :=
-  inst.formationFacts.check language decls target sigs locals
-
-/-- Equivalence to the original register-local clauses. This lets existing consumers project
-literal, opcode, place, destructure and call facts without depending on the shared representation. -/
-theorem legacyInstLocalOk_eq (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (declarations : Declarations) (target : Target) (signatures : AList FnId (FunctionSignature language.operands.Ty))
-    (locals : LocalTypes language.operands.Ty) (inst : LegacySSAInst lang) :
-    legacyInstLocalOk language declarations target signatures locals inst = (
-  letI := language.typeDecidableEq
-  inst.reads.all (legacyReadLiteralOk language) &&
-  match inst with
-  | @LegacySSAInst.op _ _ opcode types ty _ _ _ addresses =>
-    opcodeSignatureOk language declarations target opcode types ty addresses &&
-    addresses.all fun p => placeValid language locals p.2
-  | .addWithOverflow t _ _ _ _ =>
-    (language.scalarType (lang.intTy t) == some (.int t)) &&
-    (language.scalarType lang.bool == some .bool)
-  | .load _ src => placeValid language locals src
-  | .store dst _ => placeValid language locals dst
-  | .beginLifetime place | .endLifetime place => (AList.lookup locals place).isSome
-  | .destructure (ty := ty) src bindings =>
-    let srcOk := match src with
-      | .register _ => true
-      | .materialized place => placeValid language locals place
-    srcOk && (language.scalarType ty).isNone &&
-    decide (bindings.map Prod.fst).Nodup &&
-    bindings.all fun (field, ⟨fieldTy, _⟩) =>
-      match language.fieldType ty field with
-      | some actualTy => decide (actualTy = fieldTy)
-      | none => false
-  | .call callee dst args =>
-    match AList.lookup signatures callee with
-    | none => false
-    | some calleeSig =>
-      decide (args.map Sigma.fst = calleeSig.parameters) &&
-      decide (dst.map Sigma.fst = calleeSig.result)) := by
-  letI := language.typeDecidableEq
-  cases inst <;> simp only [LegacySSAInst.formationFacts, InstructionFacts.check, InstructionAction.check, legacyInstLocalOk,
-    LegacySSAInst.reads, List.all_nil, List.all_cons, Bool.true_and, Bool.and_true, OperandFact.check,
-    List.map_map, Function.comp_def, List.all_map, registerArgs_check]
-  case addWithOverflow t dst flag l r => cases l <;> cases r <;> rfl
-  case store p r => cases r <;> rfl
-  case destructure src fields =>
-    cases src <;> simp [List.all_cons, OperandFact.check, Bool.and_assoc] <;> rfl
-  case call fn dst args =>
-    congr 1
-    induction args with
-    | nil => rfl
-    | cons x xs ih =>
-      simp only [List.all_cons, ih]
-      exact congrArg (fun valid => valid && xs.all (legacyReadLiteralOk language)) (registerOperand_check language locals x)
-
-
-/-- Declarative well-formedness of one normalized register function CFG. -/
-def LegacyFunctionRegisterFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (prog : LegacyNormalizedRegProgram lang profile)
-    (fn : FnId) (locals : LocalTypes language.operands.Ty)
-    (graph : LegacyNormalizedCFG lang) :
-    Prop :=
-  let nodes := graph.blocks.map Block.id
-  let edges := graph.blocks.flatMap fun blk =>
-    blk.ending.successors.map fun edge => (blk.id, edge.target)
-  let defs := functionDefTable graph
-  (List.map Prod.fst locals).Nodup ∧
-  (∀ entry ∈ locals, typeValid language prog.declarations profile.memoryTarget entry.2 = true) ∧
-  nodes.Nodup ∧
-  (∃ sig, AList.lookup prog.signatures fn = some sig ∧
-    (∃ entryBlk ∈ graph.blocks, entryBlk.id = graph.entry ∧
-      entryBlk.params.map Sigma.fst = sig.parameters) ∧
-    (List.map Prod.fst defs).Nodup ∧
-    (∀ d ∈ defs, typeValid language prog.declarations profile.memoryTarget d.2.1 = true) ∧
-    ∀ blk ∈ graph.blocks,
-      (∀ edge ∈ blk.ending.successors,
-        ∃ tgt ∈ graph.blocks, tgt.id = edge.target ∧
-          edge.arguments.map Sigma.fst = tgt.params.map Sigma.fst) ∧
-      (match blk.ending with
-        | .ret operand => operand.map Sigma.fst = sig.result
-        | .invalid => False
-        | _ => True) ∧
-      (∀ r ∈ blk.ending.reads, legacyReadLiteralOk language r = true) ∧
-      (∀ use ∈ blk.ending.regUses,
-        ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
-          defSite.DominatesUse nodes edges graph.entry ⟨blk.id, .term⟩) ∧
-      ∀ pair ∈ blk.body.zipIdx,
-        legacyInstLocalOk language prog.declarations profile.memoryTarget prog.signatures locals pair.1.instruction = true ∧
-        ∀ use ∈ pair.1.instruction.regUses,
-          ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
-            defSite.DominatesUse nodes edges graph.entry ⟨blk.id, .inst pair.2⟩)
-
 /-- Formation facts for the tables copied by promotion. Signature-only declarations are
 allowed. A layout row, even an empty one, belongs to a defined function. -/
 structure TablesFormed (language : CoreLanguage) (decls : Declarations) (target : Target)
@@ -1196,39 +908,6 @@ theorem checkTablesFormed_iff (language : CoreLanguage) (decls : Declarations) (
       TablesFormed language decls target signatures functions layouts := by
   simp only [checkTablesFormed, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
   exact ⟨fun ⟨⟨s, l⟩, f⟩ => ⟨s, l, f⟩, fun h => ⟨⟨h.signatureTypes, h.layoutOwners⟩, h.functionSignatures⟩⟩
-
-/-- Declarative well-formedness of a normalized register program (`SSA` or `BIR`). -/
-def LegacyNormalizedRegProgram.Formed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (prog : LegacyNormalizedRegProgram lang profile) : Prop :=
-  (List.map Prod.fst prog.functions).Nodup ∧
-  (List.map Prod.fst prog.signatures).Nodup ∧
-  (List.map Prod.fst prog.layouts).Nodup ∧
-  (List.map Prod.fst prog.mutableLocals).Nodup ∧
-  (List.map Prod.fst prog.declarations).Nodup ∧
-  (AList.lookup prog.functions prog.entry).isSome = true ∧
-  TablesFormed language prog.declarations profile.memoryTarget prog.signatures
-    (List.map Prod.fst prog.functions) (List.map Prod.fst prog.layouts) ∧
-  (∀ fnEntry ∈ prog.functions,
-    ∀ localEntry ∈ fnEntry.2.1,
-      ∃ fnLayouts layout,
-        AList.lookup prog.layouts fnEntry.1 = some fnLayouts ∧
-        AList.lookup fnLayouts localEntry.1 = some layout ∧
-        language.layout prog.declarations profile.memoryTarget localEntry.2 = some layout ∧
-        layout.WellFormed profile.memoryTarget = true) ∧
-  (∀ layEntry ∈ prog.layouts,
-    (List.map Prod.fst layEntry.2).Nodup ∧
-    ∃ locals graph,
-      AList.lookup prog.functions layEntry.1 = some (locals, graph) ∧
-      ∀ slot ∈ layEntry.2,
-        ∃ ty, AList.lookup locals slot.1 = some ty ∧
-          language.layout prog.declarations profile.memoryTarget ty = some slot.2 ∧
-          slot.2.WellFormed profile.memoryTarget = true) ∧
-  (∀ mutEntry ∈ prog.mutableLocals,
-    ∃ locals graph,
-      AList.lookup prog.functions mutEntry.1 = some (locals, graph) ∧
-      ∀ root ∈ mutEntry.2, (AList.lookup locals root).isSome = true) ∧
-  ∀ fnEntry ∈ prog.functions,
-    LegacyFunctionRegisterFormed language prog fnEntry.1 fnEntry.2.1 fnEntry.2.2
 
 /-- Closed sum identifying the two register-based CFG carriers (`SSA` and `BIR`). -/
 inductive RegisterIR {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) where
@@ -1507,496 +1186,7 @@ abbrev SSA.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage 
 abbrev BIR.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) : Prop :=
   Concrete.Interfaces.RegisterFormation (language := language) (.bir bir)
-
-/-- Executable formation checker for one normalized register function CFG. -/
-def legacyCheckFunctionRegisterFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (prog : LegacyNormalizedRegProgram lang profile)
-    (fn : FnId) (locals : LocalTypes language.operands.Ty)
-    (graph : LegacyNormalizedCFG lang) :
-    Bool :=
-  letI := language.typeDecidableEq
-  let nodes := graph.blocks.map Block.id
-  let edges := graph.blocks.flatMap fun blk =>
-    blk.ending.successors.map fun edge => (blk.id, edge.target)
-  let defs := functionDefTable graph
-  decide (List.map Prod.fst locals).Nodup &&
-  locals.all (fun entry => typeValid language prog.declarations profile.memoryTarget entry.2) &&
-  decide nodes.Nodup &&
-  match AList.lookup prog.signatures fn with
-  | none => false
-  | some sig =>
-    (graph.blocks.any fun entryBlk =>
-      entryBlk.id == graph.entry && decide (entryBlk.params.map Sigma.fst = sig.parameters)) &&
-    decide (List.map Prod.fst defs).Nodup &&
-    defs.all (fun d => typeValid language prog.declarations profile.memoryTarget d.2.1) &&
-    graph.blocks.all fun blk =>
-      (blk.ending.successors.all fun edge =>
-        graph.blocks.any fun tgt =>
-          tgt.id == edge.target && decide (edge.arguments.map Sigma.fst = tgt.params.map Sigma.fst)) &&
-      (match blk.ending with
-        | .ret operand => decide (operand.map Sigma.fst = sig.result)
-        | .invalid => false
-        | _ => true) &&
-      blk.ending.reads.all (legacyReadLiteralOk language) &&
-      (blk.ending.regUses.all fun use =>
-        match AList.lookup defs use.1 with
-        | none => false
-        | some (defTy, defSite) =>
-          decide (defTy = use.2) && defSite.checkDominatesUse nodes edges graph.entry ⟨blk.id, .term⟩) &&
-      blk.body.zipIdx.all fun pair =>
-        legacyInstLocalOk language prog.declarations profile.memoryTarget prog.signatures locals pair.1.instruction &&
-        pair.1.instruction.regUses.all fun use =>
-          match AList.lookup defs use.1 with
-          | none => false
-          | some (defTy, defSite) =>
-            decide (defTy = use.2) && defSite.checkDominatesUse nodes edges graph.entry ⟨blk.id, .inst pair.2⟩
-
-/-- Executable formation checker for a normalized register program. -/
-def LegacyNormalizedRegProgram.checkFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (prog : LegacyNormalizedRegProgram lang profile) : Bool :=
-  decide (List.map Prod.fst prog.functions).Nodup &&
-  decide (List.map Prod.fst prog.signatures).Nodup &&
-  decide (List.map Prod.fst prog.layouts).Nodup &&
-  decide (List.map Prod.fst prog.mutableLocals).Nodup &&
-  decide (List.map Prod.fst prog.declarations).Nodup &&
-  (AList.lookup prog.functions prog.entry).isSome &&
-  prog.signatures.all (fun s =>
-    s.2.parameters.all (typeValid language prog.declarations profile.memoryTarget) &&
-    s.2.result.toList.all (typeValid language prog.declarations profile.memoryTarget)) &&
-  prog.functions.all (fun fnEntry =>
-    fnEntry.2.1.all fun localEntry =>
-      match AList.lookup prog.layouts fnEntry.1 with
-      | none => false
-      | some fnLayouts =>
-        match AList.lookup fnLayouts localEntry.1 with
-        | none => false
-        | some layout =>
-          decide (language.layout prog.declarations profile.memoryTarget localEntry.2 = some layout) &&
-          layout.WellFormed profile.memoryTarget) &&
-  prog.layouts.all (fun layEntry =>
-    decide (List.map Prod.fst layEntry.2).Nodup &&
-    match AList.lookup prog.functions layEntry.1 with
-    | none => false
-    | some (locals, _) =>
-      layEntry.2.all fun slot =>
-        match AList.lookup locals slot.1 with
-        | none => false
-        | some ty =>
-          decide (language.layout prog.declarations profile.memoryTarget ty = some slot.2) &&
-          slot.2.WellFormed profile.memoryTarget) &&
-  prog.mutableLocals.all (fun mutEntry =>
-    match AList.lookup prog.functions mutEntry.1 with
-    | none => false
-    | some (locals, _) =>
-      mutEntry.2.all fun root => (AList.lookup locals root).isSome) &&
-  prog.functions.all fun fnEntry =>
-    legacyCheckFunctionRegisterFormed language prog fnEntry.1 fnEntry.2.1 fnEntry.2.2
-
-private theorem checkUseDominated_iff (language : CoreLanguage)
-    (nodes : List BlockId) (edges : List (BlockId × BlockId)) (entry : BlockId)
-    (defs : AList Nat (language.operands.Ty × DefSite))
-    (use : Nat × language.operands.Ty) (useSite : UseSite) :
-    (letI := language.typeDecidableEq
-      match AList.lookup defs use.1 with
-      | none => false
-      | some (defTy, defSite) =>
-        decide (defTy = use.2) && defSite.checkDominatesUse nodes edges entry useSite) = true ↔
-      ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
-        defSite.DominatesUse nodes edges entry useSite := by
-  letI := language.typeDecidableEq
-  cases hlook : AList.lookup defs use.1 with
-  | none =>
-    simp
-  | some pair =>
-    rcases pair with ⟨defTy, defSite⟩
-    simp only [Bool.and_eq_true, decide_eq_true_eq, DefSite.checkDominatesUse_eq_true_iff]
-    constructor
-    · rintro ⟨rfl, hdom⟩
-      exact ⟨defSite, rfl, hdom⟩
-    · rintro ⟨ds, heq, hdom⟩
-      rcases Prod.mk.inj (Option.some.inj heq) with ⟨rfl, rfl⟩
-      exact ⟨rfl, hdom⟩
-
-private theorem legacyCheckFunctionRegisterFormed_eq_true_iff (language : CoreLanguage)
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (prog : LegacyNormalizedRegProgram lang profile)
-    (fn : FnId) (locals : LocalTypes language.operands.Ty)
-    (graph : LegacyNormalizedCFG lang) :
-    legacyCheckFunctionRegisterFormed language prog fn locals graph = true ↔
-      LegacyFunctionRegisterFormed language prog fn locals graph := by
-  letI := language.typeDecidableEq
-  unfold legacyCheckFunctionRegisterFormed LegacyFunctionRegisterFormed
-  dsimp only
-  cases hsig : AList.lookup prog.signatures fn with
-  | none =>
-    simp
-  | some sig =>
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Option.some.injEq,
-      exists_eq_left']
-    constructor
-    · rintro ⟨⟨⟨hlocNd, hlocTy⟩, hnodNd⟩, ⟨⟨⟨hentry, hdefNd⟩, hdefTy⟩, hblks⟩⟩
-      refine ⟨hlocNd, hlocTy, hnodNd, ?_, hdefNd, hdefTy, ?_⟩
-      · obtain ⟨eb, hebMem, hebCond⟩ := List.any_eq_true.mp hentry
-        have hc := Bool.and_eq_true_iff.mp hebCond
-        exact ⟨eb, hebMem, eq_of_beq hc.1, of_decide_eq_true hc.2⟩
-      · intro blk hblk
-        have hb := hblks blk hblk
-        rcases hb with ⟨⟨⟨⟨hedges, hend⟩, htermLits⟩, htermUses⟩, hbody⟩
-        refine ⟨?_, ?_, htermLits, ?_, ?_⟩
-        · intro edge hedge
-          obtain ⟨tgt, htgtMem, htgtCond⟩ := List.any_eq_true.mp (hedges edge hedge)
-          have hc := Bool.and_eq_true_iff.mp htgtCond
-          exact ⟨tgt, htgtMem, eq_of_beq hc.1, of_decide_eq_true hc.2⟩
-        · cases he : blk.ending with
-          | jump _ => trivial
-          | branch _ _ _ => trivial
-          | ret operand => rw [he] at hend; exact of_decide_eq_true hend
-          | trapOk => trivial
-          | invalid => rw [he] at hend; cases hend
-        · intro use huse
-          exact (checkUseDominated_iff language _ _ _ _ use ⟨blk.id, .term⟩).mp (htermUses use huse)
-        · intro pair hpair
-          have hp := hbody pair hpair
-          refine ⟨hp.1, fun use huse => ?_⟩
-          exact (checkUseDominated_iff language _ _ _ _ use ⟨blk.id, .inst pair.2⟩).mp (hp.2 use huse)
-    · rintro ⟨hlocNd, hlocTy, hnodNd, ⟨eb, hebMem, hebId, hebParams⟩, hdefNd, hdefTy, hblks⟩
-      refine ⟨⟨⟨hlocNd, hlocTy⟩, hnodNd⟩, ⟨⟨⟨?_, hdefNd⟩, hdefTy⟩, ?_⟩⟩
-      · exact List.any_eq_true.mpr ⟨eb, hebMem, by simp [hebId, hebParams]⟩
-      · intro blk hblk
-        obtain ⟨hedges, hend, htermLits, htermUses, hbody⟩ := hblks blk hblk
-        refine ⟨⟨⟨⟨?_, ?_⟩, htermLits⟩, ?_⟩, ?_⟩
-        · intro edge hedge
-          obtain ⟨tgt, htgtMem, htgtId, htgtArgs⟩ := hedges edge hedge
-          exact List.any_eq_true.mpr ⟨tgt, htgtMem, by simp [htgtId, htgtArgs]⟩
-        · cases he : blk.ending with
-          | jump _ => rfl
-          | branch _ _ _ => rfl
-          | ret operand => rw [he] at hend; exact decide_eq_true hend
-          | trapOk => rfl
-          | invalid => rw [he] at hend; exact hend.elim
-        · intro use huse
-          exact (checkUseDominated_iff language _ _ _ _ use ⟨blk.id, .term⟩).mpr (htermUses use huse)
-        · intro pair hpair
-          obtain ⟨hloc, huses⟩ := hbody pair hpair
-          exact ⟨hloc, fun use huse =>
-            (checkUseDominated_iff language _ _ _ _ use ⟨blk.id, .inst pair.2⟩).mpr (huses use huse)⟩
-
-private theorem LegacyNormalizedRegProgram.checkFormed_eq_true_iff (language : CoreLanguage)
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (prog : LegacyNormalizedRegProgram lang profile) :
-    prog.checkFormed language = true ↔ prog.Formed language := by
-  unfold LegacyNormalizedRegProgram.checkFormed LegacyNormalizedRegProgram.Formed
-  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-  constructor
-  · rintro ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfnNd, hsigNd⟩, hlayNd⟩, hmutNd⟩, hdeclNd⟩, hentry⟩, hsigTy⟩, hfnLay⟩, hlayInv⟩, hmutInv⟩, hfns⟩
-    refine ⟨hfnNd, hsigNd, hlayNd, hmutNd, hdeclNd, hentry, ⟨hsigTy, ?_, ?_⟩, ?_, ?_, ?_, ?_⟩
-    · intro fn hfn
-      obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hfn
-      have owners := (hlayInv row hrow).2
-      cases found : AList.lookup prog.functions row.1 with
-      | none => simp [found] at owners
-      | some val => exact List.mem_map.mpr ⟨_, alist_lookup_mem found, rfl⟩
-    · intro fn hfn
-      obtain ⟨row, hrow, rfl⟩ := List.mem_map.mp hfn
-      obtain ⟨sig, hs, _⟩ :=
-        ((legacyCheckFunctionRegisterFormed_eq_true_iff language prog _ _ _).mp (hfns row hrow)).2.2.2
-      simp [hs]
-    · intro fnEntry hfn localEntry hloc
-      have h := hfnLay fnEntry hfn localEntry hloc
-      cases hl1 : AList.lookup prog.layouts fnEntry.1 with
-      | none => simp [hl1] at h
-      | some fnLayouts =>
-        simp only [hl1] at h
-        cases hl2 : AList.lookup fnLayouts localEntry.1 with
-        | none => simp [hl2] at h
-        | some layout =>
-          simp only [hl2, Bool.and_eq_true, decide_eq_true_eq] at h
-          exact ⟨fnLayouts, layout, rfl, hl2, h.1, h.2⟩
-    · intro layEntry hlay
-      obtain ⟨hnd, hrest⟩ := hlayInv layEntry hlay
-      refine ⟨hnd, ?_⟩
-      cases hfn : AList.lookup prog.functions layEntry.1 with
-      | none => simp [hfn] at hrest
-      | some pair =>
-        rcases pair with ⟨locals, graph⟩
-        simp only [hfn, List.all_eq_true] at hrest
-        refine ⟨locals, graph, rfl, fun slot hslot => ?_⟩
-        have hs := hrest slot hslot
-        cases hlt : AList.lookup locals slot.1 with
-        | none => simp [hlt] at hs
-        | some ty =>
-          simp only [hlt, Bool.and_eq_true, decide_eq_true_eq] at hs
-          exact ⟨ty, rfl, hs.1, hs.2⟩
-    · intro mutEntry hmut
-      have h := hmutInv mutEntry hmut
-      cases hfn : AList.lookup prog.functions mutEntry.1 with
-      | none => simp [hfn] at h
-      | some pair =>
-        rcases pair with ⟨locals, graph⟩
-        simp only [hfn, List.all_eq_true] at h
-        exact ⟨locals, graph, rfl, h⟩
-    · intro fnEntry hfn
-      exact (legacyCheckFunctionRegisterFormed_eq_true_iff language prog _ _ _).mp (hfns fnEntry hfn)
-  · rintro ⟨hfnNd, hsigNd, hlayNd, hmutNd, hdeclNd, hentry, hsigTy, hfnLay, hlayInv, hmutInv, hfns⟩
-    refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfnNd, hsigNd⟩, hlayNd⟩, hmutNd⟩, hdeclNd⟩, hentry⟩, hsigTy.signatureTypes⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
-    · intro fnEntry hfn localEntry hloc
-      obtain ⟨fnLayouts, layout, hl1, hl2, hmatch, hwf⟩ := hfnLay fnEntry hfn localEntry hloc
-      simp [hl1, hl2, hmatch, hwf]
-    · intro layEntry hlay
-      obtain ⟨hnd, locals, graph, hfn, hslots⟩ := hlayInv layEntry hlay
-      refine ⟨hnd, ?_⟩
-      simp only [hfn, List.all_eq_true]
-      intro slot hslot
-      obtain ⟨ty, hlt, hmatch, hwf⟩ := hslots slot hslot
-      simp [hlt, hmatch, hwf]
-    · intro mutEntry hmut
-      obtain ⟨locals, graph, hfn, hroots⟩ := hmutInv mutEntry hmut
-      simp only [hfn, List.all_eq_true]
-      exact hroots
-    · intro fnEntry hfn
-      exact (legacyCheckFunctionRegisterFormed_eq_true_iff language prog _ _ _).mpr (hfns fnEntry hfn)
-
-/-- Register formation contract for `SSA` and `BIR` CFGs. Enforces:
-1. Function, signature, layout, mutable-local, and declaration inventory uniqueness and entry presence;
-2. Recursive `Layout.WellFormed` and spec-layout agreement for every materialized local;
-3. Valid block inventory, edge targets, and typed edge arguments (including in unreachable blocks);
-4. Call and return signature matching and exclusion of invalid terminators / out-of-bounds trap slots;
-5. Opcode/signature validity, place validity, and literal decoding;
-6. Function-wide unique typed register definitions (including distinct `dst`/`flag` on `addWithOverflow`);
-7. Dominance of every register use in body instructions and terminators (with strict intra-block
-   order enforced even in unreachable blocks).
-
-Note: `{language : CoreLanguage}` follows the repository's `{language : CoreLanguage}
-{lang : LoweringLanguage language.operands.Ty}` parameterization (`LegacySSA.WF`, `LegacyBIR.WF`, `LegacyBuildsSSA`,
-`LegacyBuildsBIR` in `Contracts.lean`/`Pipeline.lean`, because `LoweringLanguage` in `Carriers.lean` is
-indexed only by `Ty`). Freeze unit F7 instantiates `language := sliceLanguage s` whenever
-`lang = sliceLoweringLanguage s` (on `At s profile .ssa` / `At s profile .bir`). -/
-def LegacyRegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ir : LegacyRegisterIR lang profile) : Prop :=
-  ir.normalize.Formed language
-
-/-- Executable register-formation decision procedure matching `LegacyRegisterFormation`. -/
-def legacyCheckRegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ir : LegacyRegisterIR lang profile) : Bool :=
-  ir.normalize.checkFormed language
-
-theorem legacyCheckRegisterFormation_eq_true_iff {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (ir : LegacyRegisterIR lang profile) :
-    legacyCheckRegisterFormation (language := language) ir = true ↔
-      LegacyRegisterFormation (language := language) ir :=
-  LegacyNormalizedRegProgram.checkFormed_eq_true_iff language ir.normalize
-
-instance instDecidableLegacyRegisterFormation {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (ir : LegacyRegisterIR lang profile) : Decidable (LegacyRegisterFormation (language := language) ir) :=
-  decidable_of_bool_iff (legacyCheckRegisterFormation (language := language) ir)
-    (legacyCheckRegisterFormation_eq_true_iff ir)
-
-abbrev LegacySSA.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ssa : LegacySSA lang profile) : Prop :=
-  Concrete.Interfaces.LegacyRegisterFormation (language := language) (.ssa ssa)
-
-abbrev LegacySSA.checkRegisterFormation {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (ssa : LegacySSA lang profile) :
-    Bool :=
-  Concrete.Interfaces.legacyCheckRegisterFormation (language := language) (.ssa ssa)
-
-theorem LegacySSA.checkRegisterFormation_eq_true_iff {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (ssa : LegacySSA lang profile) :
-    ssa.checkRegisterFormation (language := language) = true ↔
-      ssa.RegisterFormation (language := language) :=
-  Concrete.Interfaces.legacyCheckRegisterFormation_eq_true_iff (.ssa ssa)
-
-abbrev LegacyBIR.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : LegacyBIR lang profile) : Prop :=
-  Concrete.Interfaces.LegacyRegisterFormation (language := language) (.bir bir)
-
-abbrev LegacyBIR.checkRegisterFormation {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir : LegacyBIR lang profile) :
-    Bool :=
-  Concrete.Interfaces.legacyCheckRegisterFormation (language := language) (.bir bir)
-
-theorem LegacyBIR.checkRegisterFormation_eq_true_iff {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir : LegacyBIR lang profile) :
-    bir.checkRegisterFormation (language := language) = true ↔
-      bir.RegisterFormation (language := language) :=
-  Concrete.Interfaces.legacyCheckRegisterFormation_eq_true_iff (.bir bir)
-
-/-! ### Projection lemmas from `LegacyRegisterFormation` -/
-
-theorem LegacySSA.RegisterFormation.functions_nodup {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {ssa : LegacySSA lang profile}
-    (h : ssa.RegisterFormation (language := language)) :
-    (List.map Prod.fst ssa.functions).Nodup := by
-  have hnd := h.1
-  change (List.map Prod.fst (List.map (fun (fn, locals, graph) =>
-    (fn, locals, (⟨graph.entry, graph.blocks.toList.map fun blk =>
-      ⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofSSA blk.ending, blk.boundaryOrigins⟩⟩ :
-      LegacyNormalizedCFG lang))) ssa.functions)).Nodup at hnd
-  rw [List.map_map] at hnd
-  exact hnd
-
-theorem LegacySSA.RegisterFormation.entry_mem {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {ssa : LegacySSA lang profile}
-    (h : ssa.RegisterFormation (language := language)) :
-    ssa.entry ∈ List.map Prod.fst ssa.functions := by
-  have hentry := h.2.2.2.2.2.1
-  cases hlook : AList.lookup (LegacyRegisterIR.ssa ssa).normalize.functions ssa.entry with
-  | none =>
-    change (AList.lookup (LegacyRegisterIR.ssa ssa).normalize.functions ssa.entry).isSome = true at hentry
-    rw [hlook] at hentry
-    cases hentry
-  | some val =>
-    have hmem := alist_lookup_mem hlook
-    unfold LegacyRegisterIR.normalize at hmem
-    dsimp only at hmem
-    obtain ⟨orig, horig, heq⟩ := List.mem_map.mp hmem
-    exact List.mem_map.mpr ⟨orig, horig, (Prod.mk.inj heq).1⟩
-
-theorem LegacySSA.RegisterFormation.no_invalid_terminator {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {ssa : LegacySSA lang profile}
-    (h : ssa.RegisterFormation (language := language))
-    {fn locals graph} (hfn : (fn, locals, graph) ∈ ssa.functions)
-    {blk} (hblk : blk ∈ graph.blocks.toList) :
-    blk.ending ≠ .invalid := by
-  intro hinv
-  have hnormMem : (fn, locals, (⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofSSA b.ending, b.boundaryOrigins⟩⟩ :
-      LegacyNormalizedCFG lang)) ∈
-      (LegacyRegisterIR.ssa ssa).normalize.functions := by
-    unfold LegacyRegisterIR.normalize
-    dsimp only
-    exact List.mem_map.mpr ⟨(fn, locals, graph), hfn, rfl⟩
-  have hfnFormed := h.2.2.2.2.2.2.2.2.2.2 _ hnormMem
-  obtain ⟨_, _, _, _, _, hblks⟩ := hfnFormed.2.2.2
-  have hblkNorm : (⟨blk.id, blk.params, blk.body,
-      LegacyRegTerminator.ofSSA blk.ending, blk.boundaryOrigins⟩ :
-      Block _ _ (LegacyRegTerminator lang)) ∈
-      (graph.blocks.toList.map fun b =>
-        ⟨b.id, b.params, b.body, LegacyRegTerminator.ofSSA b.ending, b.boundaryOrigins⟩) :=
-    List.mem_map.mpr ⟨blk, hblk, rfl⟩
-  have hend := (hblks _ hblkNorm).2.1
-  rw [hinv] at hend
-  exact hend
-
-theorem LegacyRegisterFormation.layouts_wf {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ir : LegacyRegisterIR lang profile} (h : LegacyRegisterFormation (language := language) ir)
-    {fn fnLayouts} (hfn : (fn, fnLayouts) ∈ ir.normalize.layouts)
-    {place layout} (hslot : (place, layout) ∈ fnLayouts) :
-    layout.WellFormed profile.memoryTarget = true := by
-  obtain ⟨_, _, _, _, hslots⟩ := h.2.2.2.2.2.2.2.2.1 (fn, fnLayouts) hfn
-  obtain ⟨_, _, _, hwf⟩ := hslots (place, layout) hslot
-  exact hwf
-
-theorem LegacyBIR.RegisterFormation.functions_nodup {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir : LegacyBIR lang profile}
-    (h : bir.RegisterFormation (language := language)) :
-    (List.map Prod.fst bir.functions).Nodup := by
-  have hnd := h.1
-  change (List.map Prod.fst (List.map (fun (fn, locals, graph) =>
-    (fn, locals, (⟨graph.entry, graph.blocks.toList.map fun blk =>
-      ⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR bir.sites.size blk.ending, blk.boundaryOrigins⟩⟩ :
-      LegacyNormalizedCFG lang))) bir.functions)).Nodup at hnd
-  rw [List.map_map] at hnd
-  exact hnd
-
-theorem LegacyBIR.RegisterFormation.entry_mem {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir : LegacyBIR lang profile}
-    (h : bir.RegisterFormation (language := language)) :
-    bir.entry ∈ List.map Prod.fst bir.functions := by
-  have hentry := h.2.2.2.2.2.1
-  cases hlook : AList.lookup (LegacyRegisterIR.bir bir).normalize.functions bir.entry with
-  | none =>
-    change (AList.lookup (LegacyRegisterIR.bir bir).normalize.functions bir.entry).isSome = true at hentry
-    rw [hlook] at hentry
-    cases hentry
-  | some val =>
-    have hmem := alist_lookup_mem hlook
-    unfold LegacyRegisterIR.normalize at hmem
-    dsimp only at hmem
-    obtain ⟨orig, horig, heq⟩ := List.mem_map.mp hmem
-    exact List.mem_map.mpr ⟨orig, horig, (Prod.mk.inj heq).1⟩
-
-theorem LegacyBIR.RegisterFormation.trapSlots_in_bounds {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir : LegacyBIR lang profile}
-    (h : bir.RegisterFormation (language := language))
-    {fn locals graph} (hfn : (fn, locals, graph) ∈ bir.functions)
-    {blk} (hblk : blk ∈ graph.blocks.toList) {slot : TrapIndex}
-    (htrap : blk.ending = .trap slot) :
-    slot.index < bir.sites.size := by
-  have hnormMem : (fn, locals, (⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩ :
-      LegacyNormalizedCFG lang)) ∈
-      (LegacyRegisterIR.bir bir).normalize.functions := by
-    unfold LegacyRegisterIR.normalize
-    dsimp only
-    exact List.mem_map.mpr ⟨(fn, locals, graph), hfn, rfl⟩
-  have hfnFormed := h.2.2.2.2.2.2.2.2.2.2 _ hnormMem
-  obtain ⟨sig, _, _, _, _, hblks⟩ := hfnFormed.2.2.2
-  have hblkNorm : (⟨blk.id, blk.params, blk.body,
-      LegacyRegTerminator.ofBIR bir.sites.size blk.ending, blk.boundaryOrigins⟩ :
-      Block _ _ (LegacyRegTerminator lang)) ∈
-      (graph.blocks.toList.map fun b =>
-        ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩) :=
-    List.mem_map.mpr ⟨blk, hblk, rfl⟩
-  have hend := (hblks _ hblkNorm).2.1
-  rw [htrap] at hend
-  unfold LegacyRegTerminator.ofBIR at hend
-  by_cases hlt : slot.index < bir.sites.size
-  · exact hlt
-  · simp [hlt] at hend
-
-private theorem nodup_of_append_left {α : Type} {xs ys : List α} (h : (xs ++ ys).Nodup) : xs.Nodup := by
-  induction xs with
-  | nil => exact List.nodup_nil
-  | cons a rest ih =>
-    rw [List.cons_append, List.nodup_cons] at h
-    exact List.nodup_cons.mpr ⟨fun hm => h.1 (List.mem_append_left ys hm), ih h.2⟩
-
-private theorem nodup_of_append_right {α : Type} {xs ys : List α} (h : (xs ++ ys).Nodup) : ys.Nodup := by
-  induction xs with
-  | nil => exact h
-  | cons _ rest ih =>
-    rw [List.cons_append, List.nodup_cons] at h
-    exact ih h.2
-
-private theorem nodup_flatMap_elem {α β : Type} {xs : List α} {f : α → List β}
-    (h : (xs.flatMap f).Nodup) {x : α} (hx : x ∈ xs) : (f x).Nodup := by
-  induction xs with
-  | nil => cases hx
-  | cons a rest ih =>
-    rw [List.flatMap_cons] at h
-    rcases List.mem_cons.mp hx with rfl | hrest
-    · exact nodup_of_append_left h
-    · exact ih (nodup_of_append_right h) hrest
-
-/-- Well-formed register IR forbids aliasing the wrapped-result and overflow-flag destinations
-of `LegacySSAInst.addWithOverflow`. -/
-theorem LegacyRegisterFormation.addWithOverflow_dst_ne_flag {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ir : LegacyRegisterIR lang profile} (h : LegacyRegisterFormation (language := language) ir)
-    {fn locals graph} (hfn : (fn, locals, graph) ∈ ir.normalize.functions)
-    {blk} (hblk : blk ∈ graph.blocks)
-    {op : LocatedOp (LegacySSAInst lang)} {idx : Nat} (hop : (op, idx) ∈ blk.body.zipIdx)
-    {t dst flag lhs rhs} (hinst : op.instruction = .addWithOverflow t dst flag lhs rhs) :
-    dst.id ≠ flag.id := by
-  have hfnFormed := h.2.2.2.2.2.2.2.2.2.2 _ hfn
-  obtain ⟨_, _, _, hdefsNd, _, _⟩ := hfnFormed.2.2.2
-  unfold functionDefTable at hdefsNd
-  rw [List.map_flatMap] at hdefsNd
-  have hblkNd := nodup_flatMap_elem hdefsNd hblk
-  rw [List.map_append] at hblkNd
-  have hbodyNd := nodup_of_append_right hblkNd
-  rw [List.map_flatMap] at hbodyNd
-  have hopNd := nodup_flatMap_elem hbodyNd hop
-  dsimp only at hopNd
-  rw [hinst] at hopNd
-  simp only [LegacySSAInst.defs, List.map_cons, List.map_nil, List.nodup_cons, List.mem_singleton] at hopNd
-  exact hopNd.1
-
-/-! ## `legacyFirstUnsupported`: deterministic backend feature policy scanner over `BIR` -/
+/-! ## `firstUnsupported`: deterministic backend feature policy scanner over `BIR` -/
 
 private def typeWidthCause {profile : Profile} (language : CoreLanguage) (fn : FnId)
     (pos : FeaturePosition) (ty : language.operands.Ty) : List (FeatureCause profile) :=
@@ -2004,7 +1194,7 @@ private def typeWidthCause {profile : Profile} (language : CoreLanguage) (fn : F
   | some (.int intTy) => [.unsupportedWidth intTy fn pos]
   | _ => []
 
-/-- Blocks of a `LegacyBIRGraph` reachable from `graph.entry`. -/
+/-- Blocks of a `BIRGraph` reachable from `graph.entry`. -/
 def BIR.reachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
     List BlockId :=
   let nodes := graph.blocks.toList.map Block.id
@@ -2224,212 +1414,7 @@ theorem firstUnsupported_collapseStorageReady {language : CoreLanguage}
     have impossible := List.find?_eq_none.mp ok cause hc
     simp [hbad] at impossible
 
-def LegacyBIR.reachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : LegacyBIRGraph lang) :
-    List BlockId :=
-  let nodes := graph.blocks.toList.map Block.id
-  let edges := graph.blocks.toList.flatMap fun blk =>
-    blk.ending.successors.map fun edge => (blk.id, edge.target)
-  reachGraph nodes edges none graph.entry
-
-/-- Functions of a `BIR` program reachable from `bir.entry` via calls inside reachable blocks. -/
-def LegacyBIR.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : LegacyBIR lang profile) : List FnId :=
-  let fnNames := List.map Prod.fst bir.functions
-  let callEdges := bir.functions.flatMap fun (fn, _, graph) =>
-    let rBlocks := LegacyBIR.reachableBlocks graph
-    graph.blocks.toList.flatMap fun blk =>
-      if rBlocks.contains blk.id then
-        blk.body.filterMap fun op =>
-          match op.instruction with
-          | .call callee _ _ => some (fn, callee)
-          | _ => none
-      else []
-  reachGraph fnNames callEdges none bir.entry
-
-/-- Candidate backend-feature occurrences of one `LegacySSAInst` in fixed per-occurrence precedence:
-storage form, then call form, then operation, then integer widths (destination(s) then operands). -/
-private def legacyInstFeatureCandidates {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (bir : LegacyBIR lang profile) (fn : FnId) (entryReachable : Bool) (pos : FeaturePosition)
-    (inst : LegacySSAInst lang) : List (FeatureCause profile) :=
-  match inst with
-  | @LegacySSAInst.op _ _ opcode types ty _ _ _ addresses =>
-    let storage :=
-      if addresses.isEmpty then [.unsupportedStorage .registerOnly fn pos]
-      else [.unsupportedStorage .addressOperand fn pos]
-    let op := [.unsupportedOperation (Operator.policyOperation opcode) fn pos]
-    let widths :=
-      typeWidthCause language fn pos ty ++
-      types.flatMap (typeWidthCause language fn pos) ++
-      addresses.flatMap (fun p => typeWidthCause language fn pos p.1)
-    storage ++ op ++ widths
-  | .addWithOverflow t _ _ _ _ =>
-    [.unsupportedOperation .addWithOverflow fn pos, .unsupportedWidth t fn pos]
-  | .load (ty := ty) _ _ =>
-    .unsupportedStorage .load fn pos :: typeWidthCause language fn pos ty
-  | .store (ty := ty) _ _ =>
-    .unsupportedStorage .store fn pos :: typeWidthCause language fn pos ty
-  | .beginLifetime _ =>
-    [.unsupportedStorage .beginLifetime fn pos]
-  | .endLifetime _ =>
-    [.unsupportedStorage .endLifetime fn pos]
-  | .destructure (ty := ty) src bindings =>
-    let form := match src with
-      | .register _ => BackendPolicy.StorageForm.destructureRegister
-      | .materialized _ => .destructureMaterialized
-    .unsupportedStorage form fn pos ::
-      (typeWidthCause language fn pos ty ++
-        bindings.flatMap fun (_, ⟨fty, _⟩) => typeWidthCause language fn pos fty)
-  | .call callee dst args =>
-    let form :=
-      if !entryReachable then BackendPolicy.CallForm.unreachableCall
-      else if (AList.lookup bir.functions callee).isSome then .reachableInternalCall
-      else .foreignCall
-    .unsupportedCall form (some callee) fn pos ::
-      ((dst.toList.flatMap fun d => typeWidthCause language fn pos d.1) ++
-        args.flatMap fun a => typeWidthCause language fn pos a.1)
-
-private def legacyTermFeatureCandidates {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (fn : FnId) (pos : FeaturePosition)
-    (ending : LegacyBIRTerm (Sigma (LegacySSARead language.operands.Ty lang.literal))
-      (LegacySSARead language.operands.Ty lang.literal lang.bool)) :
-    List (FeatureCause profile) :=
-  match ending with
-  | .jump edge => edge.arguments.flatMap fun a => typeWidthCause language fn pos a.1
-  | .branch _ yes no =>
-    (yes.arguments ++ no.arguments).flatMap fun a => typeWidthCause language fn pos a.1
-  | .ret (some arg) => typeWidthCause language fn pos arg.1
-  | .ret none | .trap _ => []
-
-/-- Every backend-feature candidate in `bir` in deterministic stored order:
-for each function in `bir.functions`: signature parameters, signature result, local declarations,
-and then for each block in `graph.blocks`: block parameters, body instructions (with fixed
-per-occurrence precedence storage → call → operation → integer widths), and terminator. -/
-def LegacyBIR.featureCandidates {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (bir : LegacyBIR lang profile) : List (FeatureCause profile) :=
-  let rFns := bir.reachableFunctions
-  bir.functions.flatMap fun (fn, locals, graph) =>
-    let fnReach := rFns.contains fn
-    let rBlocks := LegacyBIR.reachableBlocks graph
-    let sigCandidates := match AList.lookup bir.signatures fn with
-      | none => []
-      | some sig =>
-        (sig.parameters.zipIdx.flatMap fun (ty, idx) =>
-          typeWidthCause language fn (.signatureParam idx) ty) ++
-        (sig.result.toList.flatMap fun ty =>
-          typeWidthCause language fn .signatureResult ty)
-    let localCandidates := locals.flatMap fun (place, ty) =>
-      typeWidthCause language fn (.localDecl place) ty
-    let blockCandidates := graph.blocks.toList.flatMap fun blk =>
-      let entryReachable := fnReach && rBlocks.contains blk.id
-      let paramCands := blk.params.zipIdx.flatMap fun (p, idx) =>
-        typeWidthCause language fn (.blockParam blk.id idx) p.1
-      let bodyCands := blk.body.zipIdx.flatMap fun (op, idx) =>
-        legacyInstFeatureCandidates (language := language) bir fn entryReachable
-          (.instruction blk.id idx) op.instruction
-      let termCands := legacyTermFeatureCandidates (language := language) fn (.terminator blk.id) blk.ending
-      paramCands ++ bodyCands ++ termCands
-    sigCandidates ++ localCandidates ++ blockCandidates
-
-
-/-- Return the first unsupported backend feature in `bir` under `profile.policyProfile`,
-scanning functions and blocks in stored order with fixed per-occurrence precedence.
-Every returned cause is guaranteed to fail `BackendPolicy.supportsFeature profile.policyProfile`.
-
-Note: `{language : CoreLanguage}` matches `LegacyRegisterFormation`, `LegacySSA.WF`, and `LegacyBIR.WF`; freeze
-unit F7 instantiates `language := sliceLanguage s` whenever `lang = sliceLoweringLanguage s`
-(on `At s profile .bir`). -/
-def legacyFirstUnsupported {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : LegacyBIR lang profile) : Option (FeatureCause profile) :=
-  (bir.featureCandidates (language := language)).find? fun cause =>
-    !BackendPolicy.supportsFeature profile.policyProfile cause.feature
-
-/-- Project `legacyFirstUnsupported bir` to its single owning `RegisteredRule`. -/
-def legacyFirstUnsupportedRule {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : LegacyBIR lang profile) : Option RegisteredRule :=
-  (legacyFirstUnsupported (language := language) bir).map FeatureCause.rule
-
-/-- Policy soundness (F4 carry-over): every cause returned by `legacyFirstUnsupported` violates
-the profile's executable backend policy (`supportsFeature profile.policyProfile cause.feature = false`). -/
-theorem legacyFirstUnsupported_policy_false {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
-    (h : legacyFirstUnsupported (language := language) bir = some cause) :
-    BackendPolicy.supportsFeature profile.policyProfile cause.feature = false := by
-  obtain ⟨_, _, _, _, hneg⟩ := list_find?_some h
-  cases hs : BackendPolicy.supportsFeature profile.policyProfile cause.feature
-  · rfl
-  · rw [hs] at hneg; cases hneg
-
-theorem legacyFirstUnsupported_not_supported {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
-    (h : legacyFirstUnsupported (language := language) bir = some cause) :
-    ¬ BackendPolicy.FeatureSupported profile.policyProfile cause.feature := by
-  intro hsup
-  have htrue := (BackendPolicy.supportsFeature_eq_true_iff profile.policyProfile cause.feature).mpr hsup
-  rw [legacyFirstUnsupported_policy_false h] at htrue
-  cases htrue
-
-theorem legacyFirstUnsupported_checkFeature_error {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
-    (h : legacyFirstUnsupported (language := language) bir = some cause) :
-    BackendPolicy.checkFeature profile.policyProfile cause.feature = .error cause.rule.val := by
-  rw [BackendPolicy.checkFeature_error_iff]
-  exact ⟨legacyFirstUnsupported_not_supported h, cause.rule_val⟩
-
-theorem legacyFirstUnsupported_rule_eq {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
-    (h : legacyFirstUnsupported (language := language) bir = some cause) :
-    legacyFirstUnsupportedRule (language := language) bir = some cause.rule ∧
-      cause.rule.val = cause.feature.ruleId ∧
-      cause.rule.val ∈ BackendPolicy.rules := by
-  refine ⟨by simp [legacyFirstUnsupportedRule, h], cause.rule_val, ?_⟩
-  rw [cause.rule_val]
-  exact BackendPolicy.featureRule_mem cause.feature
-
-theorem legacyFirstUnsupported_none_iff {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (bir : LegacyBIR lang profile) :
-    legacyFirstUnsupported (language := language) bir = none ↔
-      ∀ cause ∈ bir.featureCandidates (language := language),
-        BackendPolicy.FeatureSupported profile.policyProfile cause.feature := by
-  unfold legacyFirstUnsupported
-  rw [list_find?_none_iff]
-  constructor
-  · intro hall cause hmem
-    have hnot := hall cause hmem
-    apply (BackendPolicy.supportsFeature_eq_true_iff profile.policyProfile cause.feature).mp
-    cases hs : BackendPolicy.supportsFeature profile.policyProfile cause.feature
-    · rw [hs] at hnot; cases hnot
-    · rfl
-  · intro hall cause hmem
-    have htrue := (BackendPolicy.supportsFeature_eq_true_iff profile.policyProfile cause.feature).mpr
-      (hall cause hmem)
-    simp [htrue]
-
-theorem legacyFirstUnsupported_is_earliest {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
-    (h : legacyFirstUnsupported (language := language) bir = some cause) :
-    ∃ pre post,
-      bir.featureCandidates (language := language) = pre ++ cause :: post ∧
-      (∀ prev ∈ pre, BackendPolicy.FeatureSupported profile.policyProfile prev.feature) ∧
-      ¬ BackendPolicy.FeatureSupported profile.policyProfile cause.feature := by
-  obtain ⟨pre, post, hsplit, hpre, _⟩ := list_find?_some h
-  refine ⟨pre, post, hsplit, ?_, legacyFirstUnsupported_not_supported h⟩
-  intro prev hmem
-  have hnot := hpre prev hmem
-  apply (BackendPolicy.supportsFeature_eq_true_iff profile.policyProfile prev.feature).mp
-  cases hs : BackendPolicy.supportsFeature profile.policyProfile prev.feature
-  · rw [hs] at hnot; cases hnot
-  · rfl
-
-/-! ## `LegacyAccountsFor`: intra-IR occurrence accounting with identity and composition laws -/
+/-! ## `AccountsFor`: intra-IR occurrence accounting with identity and composition laws -/
 
 private def cfgReachableBlocks {P I T : Type} (succs : T → List BlockId)
     (graph : CFG P I T) : List BlockId :=
@@ -2460,14 +1445,14 @@ private def memSuccs {Ty : Type} {lang : LoweringLanguage Ty}
   (Terminator.successors t).map CFGEdge.target
 
 private def ssaSuccs {Ty : Type} {lang : LoweringLanguage Ty}
-    (t : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) :
+    (t : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
     List BlockId :=
   (Terminator.successors t).map CFGEdge.target
 
 private def birSuccs {Ty : Type} {lang : LoweringLanguage Ty}
-    (t : LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) :
+    (t : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
     List BlockId :=
-  (LegacyBIRTerm.successors t).map CFGEdge.target
+  (BIRTerm.successors t).map CFGEdge.target
 
 private def mirCallee {Ty : Type} {lang : LoweringLanguage Ty} : MIRInst lang → Option FnId
   | .call callee .. => some callee
@@ -2477,8 +1462,8 @@ private def memCallee {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang
   | .call callee .. => some callee
   | _ => none
 
-private def ssaCallee {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → Option FnId
-  | .call callee .. => some callee
+private def ssaCallee {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Option FnId
+  | .located _ (.call callee ..) => some callee
   | _ => none
 
 /-- Entry-reachable functions at any IR point (following only calls inside reachable blocks). -/
@@ -2486,8 +1471,8 @@ def AtLang.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile 
     {point : IRPoint} → AtLang lang profile point → List FnId
   | .mir, mir => progReachableFunctions mirSuccs (mirCallee ∘ LocatedOp.instruction) mir.entry mir.functions
   | .memory, mem => progReachableFunctions memSuccs (memCallee ∘ LocatedOp.instruction) mem.entry mem.functions
-  | .ssa, ssa => progReachableFunctions ssaSuccs (ssaCallee ∘ LocatedOp.instruction) ssa.entry ssa.functions
-  | .bir, bir => progReachableFunctions birSuccs (ssaCallee ∘ LocatedOp.instruction) bir.entry bir.functions
+  | .ssa, ssa => progReachableFunctions ssaSuccs (ssaCallee) ssa.entry ssa.functions
+  | .bir, bir => progReachableFunctions birSuccs (ssaCallee) bir.entry bir.functions
 
 /-- Whether `block` is unreachable from `fn`'s entry block in `ir`. -/
 def AtLang.blockUnreachable {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
@@ -2553,10 +1538,11 @@ private def memInstPure {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst la
       memReadIsCopyOrLit lhs && memReadIsCopyOrLit rhs
   | .assign .. | .beginLifetime _ | .endLifetime _ | .destructure .. | .call .. => false
 
-private def legacySsaInstPure {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → Bool
-  | @LegacySSAInst.op _ _ opcode _ _ _ _ _ addresses => addresses.isEmpty && Operator.isPure opcode
-  | .addWithOverflow .. => true
-  | .load .. | .store .. | .beginLifetime _ | .endLifetime _ | .destructure .. | .call .. => false
+private def ssaOpPure {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Bool
+  | .located _ (@SSAInst.op _ _ opcode _ _ (.reg _) _ _ checks addresses) =>
+    addresses.isEmpty && checks.all (fun check => check.disposition != .residual) && Operator.isPure opcode
+  | .located _ (.addWithOverflow _ (.reg _) (.reg _) ..) => true
+  | _ => false
 
 private def cfgOccurrencePure {Ty P I T : Type} (instPure : I → Bool)
     (functions : AList FnId (LocalTypes Ty × CFG P I T)) (occ : Occurrence) : Bool :=
@@ -2580,8 +1566,8 @@ def AtLang.occurrencePure {Ty : Type} {lang : LoweringLanguage Ty} {profile : Pr
     {point : IRPoint} → AtLang lang profile point → Occurrence → Bool
   | .mir, mir, occ => cfgOccurrencePure (mirInstPure ∘ LocatedOp.instruction) mir.functions occ
   | .memory, mem, occ => cfgOccurrencePure (memInstPure ∘ LocatedOp.instruction) mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrencePure (legacySsaInstPure ∘ LocatedOp.instruction) ssa.functions occ
-  | .bir, bir, occ => cfgOccurrencePure (legacySsaInstPure ∘ LocatedOp.instruction) bir.functions occ
+  | .ssa, ssa, occ => cfgOccurrencePure ssaOpPure ssa.functions occ
+  | .bir, bir, occ => cfgOccurrencePure ssaOpPure bir.functions occ
 
 private def readUsedPlaces {Ty : Type} {Lit : Ty → Type} {ty : Ty} : Read Ty Lit ty → List PlaceId
   | .literal _ => []
@@ -2645,29 +1631,29 @@ private def memTermUsedPlaces {Ty : Type} {lang : LoweringLanguage Ty} :
   | .ret (some arg) => memReadUsedPlaces arg.2
   | .ret none | .trap _ _ | .invalid => []
 
-private def ssaInstDefIds {Ty : Type} {lang : LoweringLanguage Ty} (inst : LegacySSAInst lang) : List Nat :=
+private def ssaOpDefIds {Ty : Type} {lang : LoweringLanguage Ty} (inst : SSAOp lang) : List Nat :=
   inst.defs.map Prod.fst
 
-private def legacySsaInstUseIds {Ty : Type} {lang : LoweringLanguage Ty} (inst : LegacySSAInst lang) : List Nat :=
+private def ssaOpUseIds {Ty : Type} {lang : LoweringLanguage Ty} (inst : SSAOp lang) : List Nat :=
   inst.regUses.map Prod.fst
 
 private def ssaTermUseIds {Ty : Type} {lang : LoweringLanguage Ty}
-    (term : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) :
+    (term : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
     List Nat :=
-  (Terminator.regReads term).filterMap fun
+  ((RegTerminator.ofSSA term).reads).filterMap fun
     | ⟨_, .value v⟩ => some v.id
     | ⟨_, .literal _⟩ => none
 
 private def birTermUseIds {Ty : Type} {lang : LoweringLanguage Ty}
-    (term : LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) :
+    (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
     List Nat :=
-  (LegacyBIRTerm.regReads term).filterMap fun
+  (RegTerminator.ofBIR 0 term).reads.filterMap fun
     | ⟨_, .value v⟩ => some v.id
     | ⟨_, .literal _⟩ => none
 
 private def cfgOccurrenceUnused {Ty P I T Id : Type} [DecidableEq Id]
     (instDefs : I → List Id) (instUses : I → List Id) (termUses : T → List Id)
-    (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T)) (occ : Occurrence) : Bool :=
+    (functions : AList FnId (LocalTypes Ty × CFG P I T)) (occ : Occurrence) : Bool :=
   match AList.lookup functions occ.fn with
   | none => false
   | some (_, graph) =>
@@ -2679,22 +1665,22 @@ private def cfgOccurrenceUnused {Ty P I T Id : Type} [DecidableEq Id]
         match blk.body[idx]? with
         | none => false
         | some op =>
-          let defs := instDefs op.instruction
+          let defs := instDefs op
           let uses := graph.blocks.toList.flatMap fun b =>
-            (b.body.flatMap fun instr => instUses instr.instruction) ++ termUses b.ending
+            (b.body.flatMap fun instr => instUses instr) ++ termUses b.ending
           defs.all fun id => !uses.contains id
       | .boundary idx => decide (idx < blk.boundaryOrigins.length)
       | .trap => false
 
 /-- Whether `occ` in `ir` defines no value/place used anywhere in its enclosing function CFG
-(across all blocks, preserving `LegacyRegisterFormation` on unreachable blocks as well).
+(across all blocks, preserving `RegisterFormation` on unreachable blocks as well).
 Boundary origins define no values and are unused metadata; `.trap` occurrences are never unused. -/
 def AtLang.occurrenceUnused {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {point : IRPoint} → AtLang lang profile point → Occurrence → Bool
-  | .mir, mir, occ => cfgOccurrenceUnused mirInstDefPlaces mirInstUsedPlaces mirTermUsedPlaces mir.functions occ
-  | .memory, mem, occ => cfgOccurrenceUnused memInstDefPlaces memInstUsedPlaces memTermUsedPlaces mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrenceUnused ssaInstDefIds legacySsaInstUseIds ssaTermUseIds ssa.functions occ
-  | .bir, bir, occ => cfgOccurrenceUnused ssaInstDefIds legacySsaInstUseIds birTermUseIds bir.functions occ
+  | .mir, mir, occ => cfgOccurrenceUnused (mirInstDefPlaces ∘ LocatedOp.instruction) (mirInstUsedPlaces ∘ LocatedOp.instruction) mirTermUsedPlaces mir.functions occ
+  | .memory, mem, occ => cfgOccurrenceUnused (memInstDefPlaces ∘ LocatedOp.instruction) (memInstUsedPlaces ∘ LocatedOp.instruction) memTermUsedPlaces mem.functions occ
+  | .ssa, ssa, occ => cfgOccurrenceUnused ssaOpDefIds ssaOpUseIds ssaTermUseIds ssa.functions occ
+  | .bir, bir, occ => cfgOccurrenceUnused ssaOpDefIds ssaOpUseIds birTermUseIds bir.functions occ
 
 private def cfgOccurrenceUsers {Ty P I T Id : Type} [DecidableEq Id]
     (instDefs : I → List Id) (instUses : I → List Id)
@@ -2751,8 +1737,8 @@ def AtLang.occurrenceUsers {Ty : Type} {lang : LoweringLanguage Ty} {profile : P
     {point : IRPoint} → AtLang lang profile point → Occurrence → List Occurrence
   | .mir, mir, occ => cfgOccurrenceUsers (mirInstDefPlaces ∘ LocatedOp.instruction) (mirInstUsedPlaces ∘ LocatedOp.instruction) mir.functions occ
   | .memory, mem, occ => cfgOccurrenceUsers (memInstDefPlaces ∘ LocatedOp.instruction) (memInstUsedPlaces ∘ LocatedOp.instruction) mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrenceUsers (ssaInstDefIds ∘ LocatedOp.instruction) (legacySsaInstUseIds ∘ LocatedOp.instruction) ssa.functions occ
-  | .bir, bir, occ => cfgOccurrenceUsers (ssaInstDefIds ∘ LocatedOp.instruction) (legacySsaInstUseIds ∘ LocatedOp.instruction) bir.functions occ
+  | .ssa, ssa, occ => cfgOccurrenceUsers ssaOpDefIds ssaOpUseIds ssa.functions occ
+  | .bir, bir, occ => cfgOccurrenceUsers ssaOpDefIds ssaOpUseIds bir.functions occ
 
 /-- Blocks in `occ`'s enclosing function CFG whose terminator uses any value/place defined
 by `occ`. -/
@@ -2760,8 +1746,8 @@ def AtLang.occurrenceTermUserBlocks {Ty : Type} {lang : LoweringLanguage Ty} {pr
     {point : IRPoint} → AtLang lang profile point → Occurrence → List BlockId
   | .mir, mir, occ => cfgOccurrenceTermUserBlocks (mirInstDefPlaces ∘ LocatedOp.instruction) mirTermUsedPlaces mir.functions occ
   | .memory, mem, occ => cfgOccurrenceTermUserBlocks (memInstDefPlaces ∘ LocatedOp.instruction) memTermUsedPlaces mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrenceTermUserBlocks (ssaInstDefIds ∘ LocatedOp.instruction) ssaTermUseIds ssa.functions occ
-  | .bir, bir, occ => cfgOccurrenceTermUserBlocks (ssaInstDefIds ∘ LocatedOp.instruction) birTermUseIds bir.functions occ
+  | .ssa, ssa, occ => cfgOccurrenceTermUserBlocks ssaOpDefIds ssaTermUseIds ssa.functions occ
+  | .bir, bir, occ => cfgOccurrenceTermUserBlocks ssaOpDefIds birTermUseIds bir.functions occ
 
 /-- Look up the `Origin` attached to occurrence `occ` in `ir`. -/
 def AtLang.originOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} {point : IRPoint}
@@ -2773,8 +1759,8 @@ def AtLang.project {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} 
     {point : IRPoint} → AtLang lang profile point → Project
   | .mir, mir => MIR.project mir
   | .memory, mem => Memory.project mem
-  | .ssa, ssa => LegacySSA.project ssa
-  | .bir, bir => LegacyBIR.project bir
+  | .ssa, ssa => SSA.project ssa
+  | .bir, bir => BIR.project bir
 
 /-- Extract the `TrapEntry` (`kind` and `origin`) of a `Terminator` when it is `.trap`. -/
 def Terminator.trapEntry {A C : Type} : Terminator A C → Option TrapEntry
@@ -2885,11 +1871,11 @@ private theorem alist_lookup_zipIdx_slot_ne {α : Type} (fn : FnId) (block : Blo
 private theorem alist_lookup_block_occurrences_trap {P I T : Type} (fn : FnId)
     (blk : Block P (LocatedOp I) T) (trapEntry : T → Option TrapEntry)
     {occ : Occurrence} (htrap : occ.slot = .trap) :
-    AList.lookup (blk.legacyOccurrences fn fun t => (trapEntry t).map TrapEntry.origin) occ =
+    AList.lookup (blk.locatedOccurrences fn fun t => (trapEntry t).map TrapEntry.origin) occ =
       (AList.lookup (match trapEntry blk.ending with
         | some entry => [(⟨fn, blk.id, .trap⟩, entry)]
         | none => []) occ).map TrapEntry.origin := by
-  unfold Block.legacyOccurrences
+  unfold Block.locatedOccurrences
   rw [alist_lookup_append, alist_lookup_append]
   have h1 : AList.lookup (blk.body.zipIdx.map fun p => (Occurrence.mk fn blk.id (.instruction p.2), p.1.origin)) occ = none :=
     alist_lookup_zipIdx_slot_ne fn blk.id OccurrenceSlot.instruction (fun _ h => by cases h) LocatedOp.origin blk.body 0 htrap
@@ -2907,9 +1893,9 @@ private theorem alist_lookup_cfg_occurrences_trap {Ty P I T : Type} (trapEntry :
     (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T))
     {occ : Occurrence} (htrap : occ.slot = .trap) :
     AList.lookup (functions.flatMap fun (fn, _, graph) =>
-        graph.legacyOccurrences fn fun t => (trapEntry t).map TrapEntry.origin) occ =
+        graph.locatedOccurrences fn fun t => (trapEntry t).map TrapEntry.origin) occ =
       (AList.lookup (cfgTrapEntries trapEntry functions) occ).map TrapEntry.origin := by
-  unfold cfgTrapEntries CFG.legacyOccurrences
+  unfold cfgTrapEntries CFG.locatedOccurrences
   rw [alist_lookup_flatMap, alist_lookup_flatMap, ← findSome?_map_option]
   congr 1
   funext entry
@@ -2925,20 +1911,66 @@ private theorem terminator_trapOrigin_eq {A C : Type} :
   funext t
   cases t <;> rfl
 
+private theorem alist_lookup_register_block_occurrences_trap {P I S T : Type} (fn : FnId)
+    (blk : Block P (RegOp I S) T) (trapEntry : T → Option TrapEntry)
+    {occ : Occurrence} (htrap : occ.slot = .trap) :
+    AList.lookup (blk.occurrences fn fun t => (trapEntry t).map TrapEntry.origin) occ =
+      (AList.lookup (match trapEntry blk.ending with
+        | some entry => [(⟨fn, blk.id, .trap⟩, entry)]
+        | none => []) occ).map TrapEntry.origin := by
+  unfold Block.occurrences
+  rw [alist_lookup_append, alist_lookup_append]
+  have h2 : AList.lookup (blk.boundaryOrigins.zipIdx.map fun p => (Occurrence.mk fn blk.id (.boundary p.2), p.1)) occ = none :=
+    alist_lookup_zipIdx_slot_ne fn blk.id OccurrenceSlot.boundary (fun _ h => by cases h) id blk.boundaryOrigins 0 htrap
+  split
+  · rename_i found
+    split at found
+    · rename_i lookup
+      obtain ⟨⟨op, idx⟩, _, eq⟩ := List.mem_filterMap.mp (alist_lookup_mem lookup)
+      cases op with
+      | located =>
+        have slot := congrArg Occurrence.slot (Option.some.inj eq |> congrArg Prod.fst)
+        simp [htrap] at slot
+      | synthetic => cases eq
+    · rw [h2] at found
+      contradiction
+  · dsimp only
+    cases trapEntry blk.ending with
+    | none => rfl
+    | some entry =>
+      simp only [Option.map_some, AList.lookup]
+      split <;> rfl
+
+private theorem alist_lookup_register_cfg_occurrences_trap {Ty P I S T : Type} (trapEntry : T → Option TrapEntry)
+    (functions : AList FnId (LocalTypes Ty × CFG P (RegOp I S) T))
+    {occ : Occurrence} (htrap : occ.slot = .trap) :
+    AList.lookup (functions.flatMap fun (fn, _, graph) =>
+        graph.occurrences fn fun t => (trapEntry t).map TrapEntry.origin) occ =
+      (AList.lookup (cfgTrapEntries trapEntry functions) occ).map TrapEntry.origin := by
+  unfold cfgTrapEntries CFG.occurrences
+  rw [alist_lookup_flatMap, alist_lookup_flatMap, ← findSome?_map_option]
+  congr 1
+  funext entry
+  rcases entry with ⟨fn, locals, graph⟩
+  rw [alist_lookup_flatMap, alist_lookup_flatMap, ← findSome?_map_option]
+  congr 1
+  funext blk
+  exact alist_lookup_register_block_occurrences_trap fn blk trapEntry htrap
+
 private theorem bir_trapEntryOf_map_origin {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (bir : LegacyBIR lang profile) {occ : Occurrence} (htrap : occ.slot = .trap) :
+    {profile : Profile} (bir : BIR lang profile) {occ : Occurrence} (htrap : occ.slot = .trap) :
     (AList.lookup (cfgTrapEntries (fun
         | .trap slot => bir.sites[slot.index]?
         | _ => none) bir.functions) occ).map TrapEntry.origin =
-      AList.lookup (LegacyBIR.occurrences bir) occ := by
-  have hEq := (alist_lookup_cfg_occurrences_trap
-    (fun (t : LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) =>
+      AList.lookup (BIR.occurrences bir) occ := by
+  have hEq := (alist_lookup_register_cfg_occurrences_trap
+    (fun (t : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) =>
       match t with
       | .trap slot => bir.sites[slot.index]?
       | _ => none)
     bir.functions htrap).symm
   refine hEq.trans ?_
-  unfold LegacyBIR.occurrences
+  unfold BIR.occurrences
   congr 1
   refine congrArg (List.flatMap · bir.functions) ?_
   funext entry
@@ -2969,10 +2001,10 @@ theorem AtLang.trapEntryOf_map_origin {Ty : Type} {lang : LoweringLanguage Ty}
     exact (alist_lookup_cfg_occurrences_trap Terminator.trapEntry mem.functions htrap).symm
   | .ssa, ssa, occ, htrap => by
     change (AList.lookup (cfgTrapEntries Terminator.trapEntry ssa.functions) occ).map TrapEntry.origin =
-      AList.lookup (LegacySSA.occurrences ssa) occ
-    unfold LegacySSA.occurrences
+      AList.lookup (SSA.occurrences ssa) occ
+    unfold SSA.occurrences
     rw [terminator_trapOrigin_eq]
-    exact (alist_lookup_cfg_occurrences_trap Terminator.trapEntry ssa.functions htrap).symm
+    exact (alist_lookup_register_cfg_occurrences_trap Terminator.trapEntry ssa.functions htrap).symm
   | .bir, bir, _, htrap => bir_trapEntryOf_map_origin bir htrap
 
 /-- Every `.trap` occurrence listed in `AtLang.occurrences ir` has a defined `TrapEntry` and
@@ -3483,20 +2515,20 @@ instance instDecidableEliminationJustifiedMemory {Ty : Type} {lang : LoweringLan
     (checkEliminationJustified_eq_true_iff (point := .memory) ir account occ reason)
 
 instance instDecidableEliminationJustifiedSSA {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (ir : LegacySSA lang profile) (account : Account)
+    {profile : Profile} (ir : SSA lang profile) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified (point := .ssa) ir account occ reason) :=
   decidable_of_bool_iff (checkEliminationJustified (point := .ssa) ir account occ reason)
     (checkEliminationJustified_eq_true_iff (point := .ssa) ir account occ reason)
 
 instance instDecidableEliminationJustifiedBIR {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (ir : LegacyBIR lang profile) (account : Account)
+    {profile : Profile} (ir : BIR lang profile) (account : Account)
     (occ : Occurrence) (reason : EliminationReason) :
     Decidable (EliminationJustified (point := .bir) ir account occ reason) :=
   decidable_of_bool_iff (checkEliminationJustified (point := .bir) ir account occ reason)
     (checkEliminationJustified_eq_true_iff (point := .bir) ir account occ reason)
 
-/-- Generic intra-IR occurrence-accounting contract `LegacyAccountsForLang a b account`:
+/-- Generic intra-IR occurrence-accounting contract `AccountsForLang a b account`:
 1. `account` is `Valid` between the occurrence address sets of `a` and `b`;
 2. Every output occurrence in `b` retains the `Origin` of at least one of its mapped contributors
    (supporting copying and fusion without forging or swapping origins);
@@ -3510,7 +2542,7 @@ instance instDecidableEliminationJustifiedBIR {Ty : Type} {lang : LoweringLangua
 Ordinary value/control optimizations that make previously impure or reachable occurrences pure or
 unreachable in `b` (such as constant folding, branch folding keeping the dead block, or inlining
 keeping the callee for a later dead-code pass) are accepted without a monotonicity restriction. -/
-def LegacyAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def AccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} (a b : AtLang lang profile point) (account : Account) : Prop :=
   let occsA := (AtLang.occurrences a).map Prod.fst
   let occsB := (AtLang.occurrences b).map Prod.fst
@@ -3523,12 +2555,12 @@ def LegacyAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Pr
     EliminationJustified a account src reason)
 
 /-- Frozen occurrence-accounting contract at the repository-selected slice, profile, and IR point. -/
-def LegacyAccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
+def AccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
     (a b : At slice profile point) (account : Account) : Prop :=
-  LegacyAccountsForLang a b account
+  AccountsForLang a b account
 
-/-- Executable decision procedure for `LegacyAccountsForLang`. -/
-def legacyCheckAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+/-- Executable decision procedure for `AccountsForLang`. -/
+def checkAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} (a b : AtLang lang profile point) (account : Account) : Bool :=
   let occsA := (AtLang.occurrences a).map Prod.fst
   let occsB := (AtLang.occurrences b).map Prod.fst
@@ -3550,17 +2582,17 @@ def legacyCheckAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty} {profile
       else true)) &&
   (account.eliminated.all fun entry => justified.contains entry.1)
 
-def legacyCheckAccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
+def checkAccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
     (a b : At slice profile point) (account : Account) : Bool :=
-  legacyCheckAccountsForLang a b account
+  checkAccountsForLang a b account
 
 private theorem bool_beq_iff (x y : Bool) : (x == y) = true ↔ (x = true ↔ y = true) := by
   cases x <;> cases y <;> decide
 
-theorem legacyCheckAccountsForLang_eq_true_iff {Ty : Type} {lang : LoweringLanguage Ty}
+theorem checkAccountsForLang_eq_true_iff {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} {point : IRPoint} (a b : AtLang lang profile point) (account : Account) :
-    legacyCheckAccountsForLang a b account = true ↔ LegacyAccountsForLang a b account := by
-  unfold legacyCheckAccountsForLang LegacyAccountsForLang Account.Valid
+    checkAccountsForLang a b account = true ↔ AccountsForLang a b account := by
+  unfold checkAccountsForLang AccountsForLang Account.Valid
   dsimp only
   simp only [Bool.and_eq_true, List.all_eq_true, List.any_eq_true, List.contains_eq_mem,
     decide_eq_true_eq]
@@ -3635,78 +2667,78 @@ theorem legacyCheckAccountsForLang_eq_true_iff {Ty : Type} {lang : LoweringLangu
       have hlook := alist_lookup_of_mem account.eliminatedKeysNodup hentry
       exact (mem_justifiedEliminated_iff a account hlook).mpr (helim entry.1 entry.2 hlook)
 
-theorem legacyCheckAccountsFor_eq_true_iff {slice : Slice} {profile : Profile} {point : IRPoint}
+theorem checkAccountsFor_eq_true_iff {slice : Slice} {profile : Profile} {point : IRPoint}
     (a b : At slice profile point) (account : Account) :
-    legacyCheckAccountsFor a b account = true ↔ LegacyAccountsFor a b account :=
-  legacyCheckAccountsForLang_eq_true_iff a b account
+    checkAccountsFor a b account = true ↔ AccountsFor a b account :=
+  checkAccountsForLang_eq_true_iff a b account
 
-instance instDecidableLegacyAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLang {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} {point : IRPoint} (a b : AtLang lang profile point) (account : Account) :
-    Decidable (LegacyAccountsForLang a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsForLang a b account)
-    (legacyCheckAccountsForLang_eq_true_iff a b account)
+    Decidable (AccountsForLang a b account) :=
+  decidable_of_bool_iff (checkAccountsForLang a b account)
+    (checkAccountsForLang_eq_true_iff a b account)
 
-instance instDecidableLegacyAccountsForLangMIR {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLangMIR {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} (a b : MIR lang profile) (account : Account) :
-    Decidable (LegacyAccountsForLang (point := .mir) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsForLang (point := .mir) a b account)
-    (legacyCheckAccountsForLang_eq_true_iff (point := .mir) a b account)
+    Decidable (AccountsForLang (point := .mir) a b account) :=
+  decidable_of_bool_iff (checkAccountsForLang (point := .mir) a b account)
+    (checkAccountsForLang_eq_true_iff (point := .mir) a b account)
 
-instance instDecidableLegacyAccountsForLangMemory {Ty : Type} {lang : LoweringLanguage Ty}
+instance instDecidableAccountsForLangMemory {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} (a b : Memory lang profile) (account : Account) :
-    Decidable (LegacyAccountsForLang (point := .memory) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsForLang (point := .memory) a b account)
-    (legacyCheckAccountsForLang_eq_true_iff (point := .memory) a b account)
+    Decidable (AccountsForLang (point := .memory) a b account) :=
+  decidable_of_bool_iff (checkAccountsForLang (point := .memory) a b account)
+    (checkAccountsForLang_eq_true_iff (point := .memory) a b account)
 
-instance instDecidableLegacyAccountsForLangSSA {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (a b : LegacySSA lang profile) (account : Account) :
-    Decidable (LegacyAccountsForLang (point := .ssa) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsForLang (point := .ssa) a b account)
-    (legacyCheckAccountsForLang_eq_true_iff (point := .ssa) a b account)
+instance instDecidableAccountsForLangSSA {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} (a b : SSA lang profile) (account : Account) :
+    Decidable (AccountsForLang (point := .ssa) a b account) :=
+  decidable_of_bool_iff (checkAccountsForLang (point := .ssa) a b account)
+    (checkAccountsForLang_eq_true_iff (point := .ssa) a b account)
 
-instance instDecidableLegacyAccountsForLangBIR {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (a b : LegacyBIR lang profile) (account : Account) :
-    Decidable (LegacyAccountsForLang (point := .bir) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsForLang (point := .bir) a b account)
-    (legacyCheckAccountsForLang_eq_true_iff (point := .bir) a b account)
+instance instDecidableAccountsForLangBIR {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} (a b : BIR lang profile) (account : Account) :
+    Decidable (AccountsForLang (point := .bir) a b account) :=
+  decidable_of_bool_iff (checkAccountsForLang (point := .bir) a b account)
+    (checkAccountsForLang_eq_true_iff (point := .bir) a b account)
 
-instance instDecidableLegacyAccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
+instance instDecidableAccountsFor {slice : Slice} {profile : Profile} {point : IRPoint}
     (a b : At slice profile point) (account : Account) :
-    Decidable (LegacyAccountsFor a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsFor a b account)
-    (legacyCheckAccountsFor_eq_true_iff a b account)
+    Decidable (AccountsFor a b account) :=
+  decidable_of_bool_iff (checkAccountsFor a b account)
+    (checkAccountsFor_eq_true_iff a b account)
 
-instance instDecidableLegacyAccountsForMIR {slice : Slice} {profile : Profile}
+instance instDecidableAccountsForMIR {slice : Slice} {profile : Profile}
     (a b : MIR (sliceLoweringLanguage slice) profile) (account : Account) :
-    Decidable (LegacyAccountsFor (point := .mir) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsFor (point := .mir) a b account)
-    (legacyCheckAccountsFor_eq_true_iff (point := .mir) a b account)
+    Decidable (AccountsFor (point := .mir) a b account) :=
+  decidable_of_bool_iff (checkAccountsFor (point := .mir) a b account)
+    (checkAccountsFor_eq_true_iff (point := .mir) a b account)
 
-instance instDecidableLegacyAccountsForMemory {slice : Slice} {profile : Profile}
+instance instDecidableAccountsForMemory {slice : Slice} {profile : Profile}
     (a b : Memory (sliceLoweringLanguage slice) profile) (account : Account) :
-    Decidable (LegacyAccountsFor (point := .memory) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsFor (point := .memory) a b account)
-    (legacyCheckAccountsFor_eq_true_iff (point := .memory) a b account)
+    Decidable (AccountsFor (point := .memory) a b account) :=
+  decidable_of_bool_iff (checkAccountsFor (point := .memory) a b account)
+    (checkAccountsFor_eq_true_iff (point := .memory) a b account)
 
-instance instDecidableLegacyAccountsForSSA {slice : Slice} {profile : Profile}
-    (a b : LegacySSA (sliceLoweringLanguage slice) profile) (account : Account) :
-    Decidable (LegacyAccountsFor (point := .ssa) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsFor (point := .ssa) a b account)
-    (legacyCheckAccountsFor_eq_true_iff (point := .ssa) a b account)
+instance instDecidableAccountsForSSA {slice : Slice} {profile : Profile}
+    (a b : SSA (sliceLoweringLanguage slice) profile) (account : Account) :
+    Decidable (AccountsFor (point := .ssa) a b account) :=
+  decidable_of_bool_iff (checkAccountsFor (point := .ssa) a b account)
+    (checkAccountsFor_eq_true_iff (point := .ssa) a b account)
 
-instance instDecidableLegacyAccountsForBIR {slice : Slice} {profile : Profile}
-    (a b : LegacyBIR (sliceLoweringLanguage slice) profile) (account : Account) :
-    Decidable (LegacyAccountsFor (point := .bir) a b account) :=
-  decidable_of_bool_iff (legacyCheckAccountsFor (point := .bir) a b account)
-    (legacyCheckAccountsFor_eq_true_iff (point := .bir) a b account)
+instance instDecidableAccountsForBIR {slice : Slice} {profile : Profile}
+    (a b : BIR (sliceLoweringLanguage slice) profile) (account : Account) :
+    Decidable (AccountsFor (point := .bir) a b account) :=
+  decidable_of_bool_iff (checkAccountsFor (point := .bir) a b account)
+    (checkAccountsFor_eq_true_iff (point := .bir) a b account)
 
-/-- Projection lemma: under `LegacyAccountsForLang a b account`, every output `.trap` occurrence `out`
+/-- Projection lemma: under `AccountsForLang a b account`, every output `.trap` occurrence `out`
 in `b` maps solely from `.trap` occurrences `src` in `a` preserving all five observable trap
 fields: trap kind, operation ID, persistent evidence key, lexical span, and rendered diagnostic
 bytes. -/
-theorem LegacyAccountsForLang.trap_preserves_fields {Ty : Type} {lang : LoweringLanguage Ty}
+theorem AccountsForLang.trap_preserves_fields {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} {point : IRPoint} {a b : AtLang lang profile point} {account : Account}
-    (h : LegacyAccountsForLang a b account) {out src : Occurrence}
+    (h : AccountsForLang a b account) {out src : Occurrence}
     (hout : out ∈ (AtLang.occurrences b).map Prod.fst) (htrap : out.slot = .trap)
     (hmaps : account.MapsTo out src) :
     src.slot = .trap ∧
@@ -3729,13 +2761,13 @@ theorem LegacyAccountsForLang.trap_preserves_fields {Ty : Type} {lang : Lowering
   have hfields := TrapIdentity.eq_fields (Option.some.inj heq)
   exact ⟨hsrcTrap, entryA, entryB, heA, heB, hfields⟩
 
-/-! ### Identity, composition, and per-image justification laws for `LegacyAccountsFor` -/
+/-! ### Identity, composition, and per-image justification laws for `AccountsFor` -/
 
 /-- Identity law: `Account.identityFor a` unconditionally accounts for `a → a`. -/
-theorem LegacyAccountsForLang.identity {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.identity {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} (a : AtLang lang profile point) :
-    LegacyAccountsForLang a a (Account.identityFor a) := by
-  unfold LegacyAccountsForLang Account.identityFor
+    AccountsForLang a a (Account.identityFor a) := by
+  unfold AccountsForLang Account.identityFor
   refine ⟨Account.identity_valid _, ?_, ?_, ?_⟩
   · intro out hout
     exact ⟨out, (Account.mapsTo_identity_iff _ out out).mpr ⟨hout, rfl⟩, rfl⟩
@@ -3745,10 +2777,10 @@ theorem LegacyAccountsForLang.identity {Ty : Type} {lang : LoweringLanguage Ty} 
   · intro _ _ hlook
     cases hlook
 
-theorem LegacyAccountsFor.identity {slice : Slice} {profile : Profile} {point : IRPoint}
+theorem AccountsFor.identity {slice : Slice} {profile : Profile} {point : IRPoint}
     (a : At slice profile point) :
-    LegacyAccountsFor a a (Account.identityFor a) :=
-  LegacyAccountsForLang.identity a
+    AccountsFor a a (Account.identityFor a) :=
+  AccountsForLang.identity a
 
 private theorem compose_eliminated_lookup_cases (first second : Account)
     {src : Occurrence} {reason : EliminationReason}
@@ -3855,17 +2887,17 @@ private theorem lookup_compose_eliminated_of_first (first second : Account)
     cases hNone
 
 /-- Explicit premise for collapsing two sequential occurrence accounts `first` (`a → b`) and
-`second` (`b → c`) into a direct `LegacyAccountsForLang a c (Account.compose first second)`:
+`second` (`b → c`) into a direct `AccountsForLang a c (Account.compose first second)`:
 every elimination `(srcA, reason)` recorded in `(Account.compose first second).eliminated`
 is justified in the source `a` relative to `Account.compose first second`.
 
 Eliminations inherited from `first.eliminated` are automatically justified in `a` by
-`LegacyAccountsForLang a b first` (via monotonicity of `EliminationJustified`). This premise is
+`AccountsForLang a b first` (via monotonicity of `EliminationJustified`). This premise is
 therefore needed only for sources that survived `first` into intermediate occurrences in `b`
 and were eliminated by `second` (when `first` did not enable a new syntactic elimination in `b`).
 When `first` enables a new elimination in `b` (such as branch folding making a trap block
 unreachable before dead-block elimination removes it), sequential composition remains sound
-through the intermediate IR `b` via `LegacyAccountsForLang.compose_through_intermediate`. -/
+through the intermediate IR `b` via `AccountsForLang.compose_through_intermediate`. -/
 def ComposedEliminationsJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} (a : AtLang lang profile point) (first second : Account) : Prop :=
   ∀ srcA reason,
@@ -3922,28 +2954,28 @@ instance instDecidableComposedEliminationsJustifiedMemory {Ty : Type} {lang : Lo
     (checkComposedEliminationsJustified_eq_true_iff (point := .memory) a first second)
 
 instance instDecidableComposedEliminationsJustifiedSSA {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (a : LegacySSA lang profile) (first second : Account) :
+    {profile : Profile} (a : SSA lang profile) (first second : Account) :
     Decidable (ComposedEliminationsJustified (point := .ssa) a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified (point := .ssa) a first second)
     (checkComposedEliminationsJustified_eq_true_iff (point := .ssa) a first second)
 
 instance instDecidableComposedEliminationsJustifiedBIR {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (a : LegacyBIR lang profile) (first second : Account) :
+    {profile : Profile} (a : BIR lang profile) (first second : Account) :
     Decidable (ComposedEliminationsJustified (point := .bir) a first second) :=
   decidable_of_bool_iff (checkComposedEliminationsJustified (point := .bir) a first second)
     (checkComposedEliminationsJustified_eq_true_iff (point := .bir) a first second)
 
-/-- Unconditional intermediate-occurrence composition soundness: given `LegacyAccountsForLang a b first`
-and `LegacyAccountsForLang b c second`, `Account.compose first second` is always valid between `a` and
+/-- Unconditional intermediate-occurrence composition soundness: given `AccountsForLang a b first`
+and `AccountsForLang b c second`, `Account.compose first second` is always valid between `a` and
 `c`, every output occurrence in `c` traces through an intermediate occurrence `midB` in `b`
 preserving `Origin`, every mapped pair preserves `.trap` status and full `TrapIdentity` through
 `midB`, and every eliminated source `srcA` in the composed ledger is either justified directly in
 `a` (eliminated by `first`) or mapped by `first` with EVERY intermediate image `occB` in `b`
 eliminated by `second` and justified in `b`. -/
-theorem LegacyAccountsForLang.compose_through_intermediate
+theorem AccountsForLang.compose_through_intermediate
     {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
-    (h1 : LegacyAccountsForLang a b first) (h2 : LegacyAccountsForLang b c second) :
+    (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second) :
     let occsA := (AtLang.occurrences a).map Prod.fst
     let occsB := (AtLang.occurrences b).map Prod.fst
     let occsC := (AtLang.occurrences c).map Prod.fst
@@ -3999,19 +3031,19 @@ theorem LegacyAccountsForLang.compose_through_intermediate
         obtain ⟨reasonB, hlook2'⟩ := hAllElim occB' hmaps1'
         exact ⟨reasonB, hlook2', helim2 occB' reasonB hlook2'⟩
 
-/-- Exact characterization of direct composition: given `LegacyAccountsForLang a b first` and
-`LegacyAccountsForLang b c second`, `LegacyAccountsForLang a c (Account.compose first second)` holds
+/-- Exact characterization of direct composition: given `AccountsForLang a b first` and
+`AccountsForLang b c second`, `AccountsForLang a c (Account.compose first second)` holds
 if and only if every composed elimination is justified in the source `a`. -/
-theorem LegacyAccountsForLang.compose_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.compose_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
-    (h1 : LegacyAccountsForLang a b first) (h2 : LegacyAccountsForLang b c second) :
-    LegacyAccountsForLang a c (Account.compose first second) ↔
+    (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second) :
+    AccountsForLang a c (Account.compose first second) ↔
       ComposedEliminationsJustified a first second := by
   constructor
   · intro hcomp
     exact hcomp.2.2.2
   · intro hElim
-    obtain ⟨hv, horig, htrap, _⟩ := LegacyAccountsForLang.compose_through_intermediate h1 h2
+    obtain ⟨hv, horig, htrap, _⟩ := AccountsForLang.compose_through_intermediate h1 h2
     refine ⟨hv, ?_, ?_, hElim⟩
     · intro outC houtC
       obtain ⟨_, _, srcA, _, _, _, hmapsC, heq2, heq1⟩ := horig outC houtC
@@ -4025,28 +3057,28 @@ theorem LegacyAccountsForLang.compose_iff {Ty : Type} {lang : LoweringLanguage T
 /-- Composition law: if `first` accounts for `a → b`, `second` accounts for `b → c`, and
 each composed elimination is justified in `a` (`ComposedEliminationsJustified a first second`),
 then `Account.compose first second` accounts for `a → c`. -/
-theorem LegacyAccountsForLang.compose {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.compose {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
-    (h1 : LegacyAccountsForLang a b first) (h2 : LegacyAccountsForLang b c second)
+    (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second)
     (hElim : ComposedEliminationsJustified a first second) :
-    LegacyAccountsForLang a c (Account.compose first second) :=
-  (LegacyAccountsForLang.compose_iff h1 h2).mpr hElim
+    AccountsForLang a c (Account.compose first second) :=
+  (AccountsForLang.compose_iff h1 h2).mpr hElim
 
-theorem LegacyAccountsFor.compose {slice : Slice} {profile : Profile} {point : IRPoint}
+theorem AccountsFor.compose {slice : Slice} {profile : Profile} {point : IRPoint}
     {a b c : At slice profile point} {first second : Account}
-    (h1 : LegacyAccountsFor a b first) (h2 : LegacyAccountsFor b c second)
+    (h1 : AccountsFor a b first) (h2 : AccountsFor b c second)
     (hElim : ComposedEliminationsJustified a first second) :
-    LegacyAccountsFor a c (Account.compose first second) :=
-  LegacyAccountsForLang.compose h1 h2 hElim
+    AccountsFor a c (Account.compose first second) :=
+  AccountsForLang.compose h1 h2 hElim
 
 /-- Intermediate-pullback composition corollary: if every source occurrence `srcA` eliminated only
 at the second stage (not surviving into `c`, not eliminated by `first`, and mapped by `first` to
 an intermediate occurrence `occB` eliminated by `second` with `reason`) pulls its elimination
 justification back from `b` to `a`, then `Account.compose first second` accounts for `a → c`. -/
-theorem LegacyAccountsForLang.compose_of_second_pullback
+theorem AccountsForLang.compose_of_second_pullback
     {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} {a b c : AtLang lang profile point} {first second : Account}
-    (h1 : LegacyAccountsForLang a b first) (h2 : LegacyAccountsForLang b c second)
+    (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second)
     (hPullback : ∀ srcA occB reason,
       ¬ (Account.compose first second).Mapped srcA →
       AList.lookup first.eliminated srcA = none →
@@ -4054,8 +3086,8 @@ theorem LegacyAccountsForLang.compose_of_second_pullback
       AList.lookup second.eliminated occB = some reason →
       EliminationJustified b second occB reason →
       EliminationJustified a (Account.compose first second) srcA reason) :
-    LegacyAccountsForLang a c (Account.compose first second) := by
-  refine LegacyAccountsForLang.compose h1 h2 fun srcA reason hlook => ?_
+    AccountsForLang a c (Account.compose first second) := by
+  refine AccountsForLang.compose h1 h2 fun srcA reason hlook => ?_
   rcases compose_eliminated_lookup_cases first second hlook with
     hfirst | ⟨hNotMapped, hFirstNone, _, ⟨occB, hmaps1, hlook2⟩, _⟩
   · exact EliminationJustified.mono
@@ -4064,9 +3096,9 @@ theorem LegacyAccountsForLang.compose_of_second_pullback
   · exact hPullback srcA occB reason hNotMapped hFirstNone hmaps1 hlook2
       (h2.2.2.2 occB reason hlook2)
 
-theorem LegacyAccountsFor.compose_of_second_pullback {slice : Slice} {profile : Profile} {point : IRPoint}
+theorem AccountsFor.compose_of_second_pullback {slice : Slice} {profile : Profile} {point : IRPoint}
     {a b c : At slice profile point} {first second : Account}
-    (h1 : LegacyAccountsFor a b first) (h2 : LegacyAccountsFor b c second)
+    (h1 : AccountsFor a b first) (h2 : AccountsFor b c second)
     (hPullback : ∀ srcA occB reason,
       ¬ (Account.compose first second).Mapped srcA →
       AList.lookup first.eliminated srcA = none →
@@ -4074,17 +3106,17 @@ theorem LegacyAccountsFor.compose_of_second_pullback {slice : Slice} {profile : 
       AList.lookup second.eliminated occB = some reason →
       EliminationJustified b second occB reason →
       EliminationJustified a (Account.compose first second) srcA reason) :
-    LegacyAccountsFor a c (Account.compose first second) :=
-  LegacyAccountsForLang.compose_of_second_pullback h1 h2 hPullback
+    AccountsFor a c (Account.compose first second) :=
+  AccountsForLang.compose_of_second_pullback h1 h2 hPullback
 
 /-- Per-image elimination soundness (F4 carry-over): although `Account.compose` retains only
-the first image's `EliminationReason` in its composed `eliminated` ledger, `LegacyAccountsFor`
+the first image's `EliminationReason` in its composed `eliminated` ledger, `AccountsFor`
 verifies the elimination justification in the intermediate IR `b` for EVERY image `occB` of
 `srcA`. -/
-theorem LegacyAccountsForLang.compose_all_images_justified {Ty : Type} {lang : LoweringLanguage Ty}
+theorem AccountsForLang.compose_all_images_justified {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} {point : IRPoint} {a b c : AtLang lang profile point}
     {first second : Account}
-    (h1 : LegacyAccountsForLang a b first) (h2 : LegacyAccountsForLang b c second)
+    (h1 : AccountsForLang a b first) (h2 : AccountsForLang b c second)
     {srcA occB : Occurrence} {reasonB : EliminationReason}
     (himg : first.MapsTo occB srcA)
     (helim : AList.lookup second.eliminated occB = some reasonB) :
@@ -4093,12 +3125,12 @@ theorem LegacyAccountsForLang.compose_all_images_justified {Ty : Type} {lang : L
   exact ⟨h1.1.1 occB (List.mem_map.mpr ⟨(occB, srcs), hmem, rfl⟩), h2.2.2.2 occB reasonB helim⟩
 
 /-- Congruence under exact `MapsTo` and `eliminated`-lookup equality. -/
-theorem LegacyAccountsForLang.congr {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+theorem AccountsForLang.congr {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     {point : IRPoint} {a b : AtLang lang profile point} {w₁ w₂ : Account}
     (hmaps : ∀ out src, w₁.MapsTo out src ↔ w₂.MapsTo out src)
     (hkeysM : ∀ out, out ∈ List.map Prod.fst w₁.mapped ↔ out ∈ List.map Prod.fst w₂.mapped)
     (helim : ∀ src, AList.lookup w₁.eliminated src = AList.lookup w₂.eliminated src) :
-    LegacyAccountsForLang a b w₁ ↔ LegacyAccountsForLang a b w₂ := by
+    AccountsForLang a b w₁ ↔ AccountsForLang a b w₂ := by
   have hkeysE : ∀ src, src ∈ List.map Prod.fst w₁.eliminated ↔ src ∈ List.map Prod.fst w₂.eliminated := by
     intro src
     constructor
@@ -4279,566 +3311,12 @@ abbrev BIR.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profi
     (a b : BIR lang profile) (account : Account) : Prop :=
   RegisterIR.AccountsFor (.bir a) (.bir b) account
 
-/-! ## Controls for `Account.mkChecked`, `LegacyRegisterFormation`, `legacyFirstUnsupported`, and `LegacyAccountsFor` -/
-
-section Controls
-
-private def ctrlProj : Project := Project.singleton mainSourcePath (SourceText.ofBytes [52, 50])
-private def ctrlSpan : FileSpan := ⟨⟨0⟩, 0, 1, 1, 1⟩
-private def ctrlMain : FnId :=
-  ⟨⟨⟨⟨"pkg"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"main"⟩], by decide⟩, ⟨"main"⟩⟩
-private def ctrlHelper : FnId := { ctrlMain with name := ⟨"helper"⟩ }
-private def ctrlExtern : FnId := { ctrlMain with name := ⟨"extern_fn"⟩ }
-private def ctrlOrigin (site : Nat) : Origin :=
-  ⟨⟨site⟩, ctrlSpan, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
-
-private def ctrlLCB : Profile := ⟨.lcb, .x86_64Linux, 64, 4096, 1000000⟩
-private def ctrlLLVM : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
-
-private abbrev s0Lang := sliceLoweringLanguage slice0
-private abbrev s0Core := sliceLanguage slice0
-private abbrev u8Ty : EarlyTy := s0Lang.intTy .u8
-private abbrev u32Ty : EarlyTy := s0Lang.intTy .u32
-private abbrev boolTy : EarlyTy := s0Lang.bool
-
-private def ctrlOcc (fn : FnId) (blk : Nat) (slot : OccurrenceSlot) : Occurrence :=
-  ⟨fn, ⟨blk⟩, slot⟩
-
--- Control 1: `Account.mkChecked` accepts valid runtime inputs and rejects every invariant violation.
-example :
-    let o1 := ctrlOcc ctrlMain 0 (.instruction 0)
-    let o2 := ctrlOcc ctrlMain 0 (.instruction 1)
-    let o3 := ctrlOcc ctrlMain 0 (.instruction 2)
-    (Account.mkChecked [(o2, [o1])] [(o3, .deadValue)]).isSome = true ∧
-    Account.mkChecked [(o2, [o1]), (o2, [o3])] [] = none ∧
-    Account.mkChecked [(o2, [o1, o1])] [] = none ∧
-    Account.mkChecked [] [(o1, .deadValue), (o1, .unreachableBlock)] = none ∧
-    Account.mkChecked [(o2, [o1])] [(o1, .deadValue)] = none := by
-  decide
-
--- Well-formed checked-add BIR program parameterized by integer width (`u8` or `u32`).
-private def checkedAddBIR (profile : Profile) (t : IntTy) (litBytes : List UInt8) :
-    LegacyBIR s0Lang profile :=
-  let ty := s0Lang.intTy t
-  let sumV : LegacySSAValue EarlyTy ty := ⟨0⟩
-  let flgV : LegacySSAValue EarlyTy boolTy := ⟨1⟩
-  let lit : LegacySSARead EarlyTy s0Lang.literal ty := .literal ⟨litBytes⟩
-  let b0 : Block _ _ _ :=
-    ⟨⟨0⟩, [],
-      [⟨ctrlOrigin 0, .addWithOverflow t sumV flgV lit lit⟩],
-      .branch (.value flgV) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-  let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
-  let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨ty, .value sumV⟩), []⟩
-  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some ty⟩)],
-    [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [], #[⟨.overflow, ctrlOrigin 0⟩], [], []⟩
-
--- Control 2: `LegacyRegisterFormation` accepts valid `u8`/`u32` checked-add, zero-slot self-loop,
--- and parameterized loop, and rejects aliased `dst`/`flag`, sibling non-dominance, bad literal,
--- bad opcode signature, out-of-bounds trap index, and unreachable-block local defects.
-example :
-    let goodU8 := checkedAddBIR ctrlLCB .u8 [20]
-    let goodU32 := checkedAddBIR ctrlLCB .u32 [20, 0, 0, 0]
-    let zeroLoop : LegacyBIR s0Lang ctrlLCB :=
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩)], [], #[], [], []⟩
-    let paramLoop : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .jump ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[1]⟩⟩]⟩, []⟩
-      let b1 : Block _ _ _ :=
-        ⟨⟨1⟩, [⟨u8Ty, ⟨0⟩⟩],
-          [⟨ctrlOrigin 0, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.literal ⟨[1]⟩)⟩],
-          .branch (.value ⟨2⟩) ⟨⟨1⟩, [⟨u8Ty, .value ⟨1⟩⟩]⟩ ⟨⟨2⟩, []⟩, []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [], #[], [], []⟩
-    let aliased : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨ctrlOrigin 0, .addWithOverflow .u8 ⟨0⟩ ⟨0⟩ (.literal ⟨[1]⟩) (.literal ⟨[1]⟩)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let siblingNonDom : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨ctrlOrigin 0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[1]⟩)⟩],
-          .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-      let b1 : Block _ _ _ :=
-        ⟨⟨1⟩, [],
-          [⟨ctrlOrigin 1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨2⟩ ()
-            (.cons (.literal ⟨[7]⟩) .nil)⟩],
-          .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [], #[], [], []⟩
-    let badLit := checkedAddBIR ctrlLCB .u32 [20]
-    let badTrapIdx : LegacyBIR s0Lang ctrlLCB :=
-      { goodU8 with sites := #[] }
-    let badUnreachable : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      let dead : Block _ _ _ :=
-        ⟨⟨1⟩, [],
-          [⟨ctrlOrigin 1, .op (opcode := .named ⟨"bogus"⟩) (types := []) (ty := u8Ty) ⟨0⟩ () .nil⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, dead]⟩)], [], #[], [], []⟩
-    goodU8.RegisterFormation (language := s0Core) ∧
-    goodU32.RegisterFormation (language := s0Core) ∧
-    zeroLoop.RegisterFormation (language := s0Core) ∧
-    paramLoop.RegisterFormation (language := s0Core) ∧
-    ¬ aliased.RegisterFormation (language := s0Core) ∧
-    ¬ siblingNonDom.RegisterFormation (language := s0Core) ∧
-    ¬ badLit.RegisterFormation (language := s0Core) ∧
-    ¬ badTrapIdx.RegisterFormation (language := s0Core) ∧
-    ¬ badUnreachable.RegisterFormation (language := s0Core) := by
-  decide
-
--- Control 3: `legacyFirstUnsupported` accepts `u8` on both backends, accepts `u32` on LLVM, refuses `u32`
--- on LCB with `IntWidthSupported`, allows unreachable calls, refuses reachable internal/foreign
--- calls, and enforces operation-before-width precedence (`div` on `u32` cites `OperationSupported`).
-example :
-    let u8LCB := checkedAddBIR ctrlLCB .u8 [20]
-    let u32LLVM := checkedAddBIR ctrlLLVM .u32 [20, 0, 0, 0]
-    let u32LCB := checkedAddBIR ctrlLCB .u32 [20, 0, 0, 0]
-    let unreachCall : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      let dead : Block _ _ _ :=
-        ⟨⟨1⟩, [], [⟨ctrlOrigin 1, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      let h0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[1]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, dead]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
-    let reachCall : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨ctrlOrigin 1, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      let h0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[1]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
-    let reachForeign : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨ctrlOrigin 1, .call ctrlExtern (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlExtern, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let divU32 : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨ctrlOrigin 0, .op (opcode := .arithmetic (.plain .div)) (types := [u32Ty, u32Ty])
-            (ty := u32Ty) ⟨0⟩ () (.cons (.literal ⟨[4, 0, 0, 0]⟩) (.cons (.literal ⟨[2, 0, 0, 0]⟩) .nil))⟩],
-          .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    legacyFirstUnsupported (language := s0Core) u8LCB = none ∧
-    legacyFirstUnsupported (language := s0Core) u32LLVM = none ∧
-    legacyFirstUnsupported (language := s0Core) u32LCB =
-      some (.unsupportedWidth .u32 ctrlMain .signatureResult) ∧
-    (legacyFirstUnsupportedRule (language := s0Core) u32LCB).map Subtype.val =
-      some BackendPolicy.intWidthRule ∧
-    legacyFirstUnsupported (language := s0Core) unreachCall = none ∧
-    legacyFirstUnsupported (language := s0Core) reachCall =
-      some (.unsupportedCall .reachableInternalCall (some ctrlHelper) ctrlMain (.instruction ⟨0⟩ 0)) ∧
-    legacyFirstUnsupported (language := s0Core) reachForeign =
-      some (.unsupportedCall .foreignCall (some ctrlExtern) ctrlMain (.instruction ⟨0⟩ 0)) ∧
-    legacyFirstUnsupported (language := s0Core) divU32 =
-      some (.unsupportedOperation (.arithmetic (.plain .div)) ctrlMain (.instruction ⟨0⟩ 0)) := by
-  decide
-
--- Control 4: `LegacyAccountsFor` accepts identity, valid block renaming, and valid composition;
--- rejects swapped trap origins, lost shared-origin occurrences, false elimination reasons,
--- and F4 carry-over second-image false elimination reasons hidden by `composeEliminated`.
-example :
-    let orig1 := ctrlOrigin 1
-    let orig2 := ctrlOrigin 2
-    let birA : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-      let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .trap ⟨1⟩, []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [],
-        #[⟨.overflow, orig1⟩, ⟨.overflow, orig2⟩], [], []⟩
-    let birSwappedTraps : At slice0 ctrlLCB .bir :=
-      { birA with sites := #[⟨.overflow, orig2⟩, ⟨.overflow, orig1⟩] }
-    let birDupCopy : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩,
-           ⟨orig1, .addWithOverflow .u8 ⟨2⟩ ⟨3⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let birSingle : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let birEmpty : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let i0 := ctrlOcc ctrlMain 0 (.instruction 0)
-    let i1 := ctrlOcc ctrlMain 0 (.instruction 1)
-    let t1 := ctrlOcc ctrlMain 1 .trap
-    let t2 := ctrlOcc ctrlMain 2 .trap
-    let dropSecondWithoutElim : Account := { mapped := [(i0, [i0])], eliminated := [] }
-    let badTrapElim : Account :=
-      { mapped := [(i0, [i0]), (t2, [t2])], eliminated := [(t1, .deadValue)] }
-    let copyAcc : Account := { mapped := [(i0, [i0]), (i1, [i0])], eliminated := [] }
-    let secondBadImg : Account :=
-      { mapped := [], eliminated := [(i0, .deadValue), (i1, .unreachableBlock)] }
-    let secondGoodImg : Account :=
-      { mapped := [], eliminated := [(i0, .deadValue), (i1, .deadValue)] }
-    LegacyAccountsFor birA birA (Account.identityFor birA) ∧
-    ¬ LegacyAccountsFor birA birSwappedTraps (Account.identityFor birA) ∧
-    ¬ LegacyAccountsFor birDupCopy birSingle dropSecondWithoutElim ∧
-    ¬ LegacyAccountsFor birA birA badTrapElim ∧
-    LegacyAccountsFor birSingle birDupCopy copyAcc ∧
-    ¬ LegacyAccountsFor birDupCopy birEmpty secondBadImg ∧
-    LegacyAccountsFor birDupCopy birEmpty secondGoodImg ∧
-    LegacyAccountsFor birSingle birEmpty (Account.compose copyAcc secondGoodImg) := by
-  decide
-
--- Control 5: SSA formation (valid SSA, `.invalid` terminator in unreachable block,
--- same-block use-before-def in unreachable block, diamond merge non-dominance),
--- internal `u32` width check in a `u8`-returning function, storage refusal (`.load`),
--- and `LegacyAccountsFor` nonidentity block renaming + uncalled vs called helper elimination.
-example :
-    let orig1 := ctrlOrigin 1
-    let goodSSA : LegacySSA s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
-          .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-      let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap .overflow orig1, []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [], [], []⟩
-    let ssaInvalidDead : LegacySSA s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      let dead : Block _ _ _ := ⟨⟨1⟩, [], [], .invalid, []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, dead]⟩)], [], [], []⟩
-    let ssaDeadUseBeforeDef : LegacySSA s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      let dead : Block _ _ _ :=
-        ⟨⟨1⟩, [],
-          [⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨1⟩ () (.cons (.value ⟨0⟩) .nil)⟩,
-           ⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[1]⟩) .nil)⟩],
-          .ret (some ⟨u8Ty, .value ⟨1⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, dead]⟩)], [], [], []⟩
-    let diamondNonDom : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[1]⟩)⟩],
-          .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-      let b1 : Block _ _ _ :=
-        ⟨⟨1⟩, [],
-          [⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨2⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
-          .jump ⟨⟨3⟩, []⟩, []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .jump ⟨⟨3⟩, []⟩, []⟩
-      let b3 : Block _ _ _ := ⟨⟨3⟩, [], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2, b3]⟩)], [], #[], [], []⟩
-    let bodyU32InU8 : LegacyBIR s0Lang ctrlLCB :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u32 ⟨0⟩ ⟨1⟩ (.literal ⟨[1, 0, 0, 0]⟩) (.literal ⟨[2, 0, 0, 0]⟩)⟩],
-          .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let loadBIR : LegacyBIR s0Lang ctrlLCB :=
-      let p0 : PlaceId := ⟨0⟩
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, .load (ty := u8Ty) ⟨0⟩ ⟨p0, []⟩⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [(p0, u8Ty)], ⟨⟨0⟩, #[b0]⟩)],
-        [(ctrlMain, [(p0, Layout.scalar 1 1)])], #[], [], []⟩
-    let birBlock0 : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let birBlock10 : At slice0 ctrlLCB .bir :=
-      let b10 : Block _ _ _ :=
-        ⟨⟨10⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨10⟩, #[b10]⟩)], [], #[], [], []⟩
-    let renameAcc : Account :=
-      { mapped := [(ctrlOcc ctrlMain 10 (.instruction 0), [ctrlOcc ctrlMain 0 (.instruction 0)])],
-        eliminated := [] }
-    let withUncalled : At slice0 ctrlLCB .bir :=
-      let m0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      let h0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
-    let withCalled : At slice0 ctrlLCB .bir :=
-      let m0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      let h0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
-    let mainOnly : At slice0 ctrlLCB .bir :=
-      let m0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩)], [], #[], [], []⟩
-    let dropUncalledAcc : Account :=
-      { mapped := [], eliminated := [(ctrlOcc ctrlHelper 0 (.instruction 0), .unreachableFunction)] }
-    let dropCalledAcc : Account :=
-      { mapped := [],
-        eliminated := [(ctrlOcc ctrlMain 0 (.instruction 0), .unreachableFunction),
-          (ctrlOcc ctrlHelper 0 (.instruction 0), .unreachableFunction)] }
-    goodSSA.RegisterFormation (language := s0Core) ∧
-    ¬ ssaInvalidDead.RegisterFormation (language := s0Core) ∧
-    ¬ ssaDeadUseBeforeDef.RegisterFormation (language := s0Core) ∧
-    ¬ diamondNonDom.RegisterFormation (language := s0Core) ∧
-    bodyU32InU8.RegisterFormation (language := s0Core) ∧
-    legacyFirstUnsupported (language := s0Core) bodyU32InU8 =
-      some (.unsupportedWidth .u32 ctrlMain (.instruction ⟨0⟩ 0)) ∧
-    loadBIR.RegisterFormation (language := s0Core) ∧
-    legacyFirstUnsupported (language := s0Core) loadBIR =
-      some (.unsupportedStorage .load ctrlMain (.instruction ⟨0⟩ 0)) ∧
-    LegacyAccountsFor birBlock0 birBlock10 renameAcc ∧
-    LegacyAccountsFor withUncalled mainOnly dropUncalledAcc ∧
-    ¬ LegacyAccountsFor withCalled mainOnly dropCalledAcc := by
-  decide
-
--- Control 6 (F6b round 2):
--- - Trap preservation rejects kind changes (BIR and SSA), rendered-byte changes (altered project
---   file path with identical `TrapKind` and `Origin`), and disguising a `.trap` as a `.boundary`;
--- - Non-monotone optimizer passes are accepted: constant folding (`plain add 1 2 → read 3`),
---   branch folding keeping the now-dead trap block (`brA → brFolded`), dead-block elimination
---   (`brFolded → brDeleted`), and inlining keeping the callee for a later dead-code pass;
--- - Direct collapse of `brA → brFolded → brDeleted` fails `ComposedEliminationsJustified` while
---   sequential composition through `brFolded` is sound via `compose_through_intermediate`;
--- - `.deadValue` rejects eliminating a used pure instruction and accepts an unused pure one.
-private def ctrlOtherPath : SourcePath :=
-  ⟨SourceText.ofBytes [97, 46, 99, 111, 110], by decide⟩
-
-private def ctrlOtherProj : Project :=
-  Project.singleton ctrlOtherPath (SourceText.ofBytes [52, 50])
-
-example :
-    let orig1 := ctrlOrigin 1
-    let orig2 := ctrlOrigin 2
-    let mkBranch (proj : Project) (k : TrapKind)
-        (term0 : LegacyBIRTerm (Sigma (LegacySSARead EarlyTy s0Lang.literal)) (LegacySSARead EarlyTy s0Lang.literal s0Lang.bool)) :
-        At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩], term0, []⟩
-      let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨proj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [],
-        #[⟨k, orig1⟩], [], []⟩
-    let brA := mkBranch ctrlProj .overflow (.branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩)
-    let brKind := mkBranch ctrlProj .divisionByZero (.branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩)
-    let brOtherPath := mkBranch ctrlOtherProj .overflow (.branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩)
-    let brFolded := mkBranch ctrlProj .overflow (.jump ⟨⟨2⟩, []⟩)
-    let brDeleted : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .jump ⟨⟨2⟩, []⟩, []⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0, b2]⟩)], [],
-        #[⟨.overflow, orig1⟩], [], []⟩
-    let brDisguisedTrap : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
-          .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-      let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), [orig1]⟩
-      let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1, b2]⟩)], [],
-        #[], [], []⟩
-    let mkSSATrap (k : TrapKind) : At slice0 ctrlLCB .ssa :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .trap k orig1, []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], [], []⟩
-    let ssaOverflow := mkSSATrap .overflow
-    let ssaDivZero := mkSSATrap .divisionByZero
-    let mkOp (useAdd : Bool) : At slice0 ctrlLCB .bir :=
-      let inst : LegacySSAInst s0Lang :=
-        if useAdd then
-          .op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty) ⟨0⟩ ()
-            (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil))
-        else
-          .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[3]⟩) .nil)
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [⟨orig1, inst⟩], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let unusedRead : At slice0 ctrlLCB .bir :=
-      let inst : LegacySSAInst s0Lang :=
-        .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[3]⟩) .nil)
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [⟨orig1, inst⟩], .ret (some ⟨u8Ty, .literal ⟨[3]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let emptyRet3 : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[3]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)], [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let calledProg : At slice0 ctrlLCB .bir :=
-      let m0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      let h0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig2, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
-    let inlinedKeepCallee : At slice0 ctrlLCB .bir :=
-      let m0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig2, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      let h0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig2, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
-    let inlinedMainOnly : At slice0 ctrlLCB .bir :=
-      let m0 : Block _ _ _ :=
-        ⟨⟨0⟩, [],
-          [⟨orig2, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
-          .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩)], [], #[], [], []⟩
-    let i0 := ctrlOcc ctrlMain 0 (.instruction 0)
-    let t1 := ctrlOcc ctrlMain 1 .trap
-    let b1Bound := ctrlOcc ctrlMain 1 (.boundary 0)
-    let h0i0 := ctrlOcc ctrlHelper 0 (.instruction 0)
-    let disguiseAcc : Account := { mapped := [(i0, [i0]), (b1Bound, [t1])], eliminated := [] }
-    let dceTrapAcc : Account := { mapped := [(i0, [i0])], eliminated := [(t1, .unreachableBlock)] }
-    let dropI0Acc : Account := { mapped := [], eliminated := [(i0, .deadValue)] }
-    let inlineAcc : Account :=
-      { mapped := [(i0, [i0, h0i0]), (h0i0, [h0i0])], eliminated := [] }
-    let dceCalleeAcc : Account :=
-      { mapped := [(i0, [i0])], eliminated := [(h0i0, .unreachableFunction)] }
-    ¬ LegacyAccountsFor brA brKind (Account.identityFor brA) ∧
-    ¬ LegacyAccountsFor brA brOtherPath (Account.identityFor brA) ∧
-    ¬ LegacyAccountsFor ssaOverflow ssaDivZero (Account.identityFor ssaOverflow) ∧
-    ¬ LegacyAccountsFor brA brDisguisedTrap disguiseAcc ∧
-    LegacyAccountsFor (mkOp true) (mkOp false) (Account.identityFor (mkOp true)) ∧
-    LegacyAccountsFor brA brFolded (Account.identityFor brA) ∧
-    brFolded.RegisterFormation (language := s0Core) ∧
-    LegacyAccountsFor brFolded brDeleted dceTrapAcc ∧
-    ¬ ComposedEliminationsJustified brA (Account.identityFor brA) dceTrapAcc ∧
-    ¬ LegacyAccountsFor brA brDeleted (Account.compose (Account.identityFor brA) dceTrapAcc) ∧
-    LegacyAccountsFor calledProg inlinedKeepCallee inlineAcc ∧
-    LegacyAccountsFor inlinedKeepCallee inlinedMainOnly dceCalleeAcc ∧
-    ¬ LegacyAccountsFor (mkOp false) emptyRet3 dropI0Acc ∧
-    LegacyAccountsFor unusedRead emptyRet3 dropI0Acc ∧
-    ¬ EliminationJustified brFolded dceTrapAcc i0 .deadValue := by
-  decide
-
--- Control 7 (F6b round 3): account-relative well-founded `.deadValue`:
--- - Dead-value chain `x = read 1; y = read x; ret 0` → `ret 0` accepted in one pass and via
---   two-pass composition (`ComposedEliminationsJustified`);
--- - Pure definition used only in an unreachable block (instruction and/or terminator) removed
---   together with that block in one pass is accepted;
--- - Value used by a surviving occurrence (reachable or unreachable block) marked `.deadValue`
---   is rejected, and a self-justifying cycle `x = read y; y = read x` marked `.deadValue` is
---   rejected by well-foundedness.
-example :
-    let orig1 := ctrlOrigin 1
-    let orig2 := ctrlOrigin 2
-    let rdLit (r : Nat) (v : UInt8) : LegacySSAInst s0Lang :=
-      .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨r⟩ () (.cons (.literal ⟨[v]⟩) .nil)
-    let rdVal (dst src : Nat) : LegacySSAInst s0Lang :=
-      .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨dst⟩ () (.cons (.value ⟨src⟩) .nil)
-    let chainA : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, rdLit 0 1⟩, ⟨orig2, rdVal 1 0⟩],
-          .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let chainMid : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, rdLit 0 1⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let ret0 : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let unreachInstUse : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, rdLit 0 1⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      let b1 : Block _ _ _ :=
-        ⟨⟨1⟩, [], [⟨orig2, rdVal 1 0⟩], .ret (some ⟨u8Ty, .value ⟨1⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1]⟩)], [], #[], [], []⟩
-    let unreachTermUse : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, rdLit 0 1⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1]⟩)], [], #[], [], []⟩
-    let unreachKeepB1 : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      let b1 : Block _ _ _ :=
-        ⟨⟨1⟩, [], [⟨orig2, rdVal 1 0⟩], .ret (some ⟨u8Ty, .value ⟨1⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1]⟩)], [], #[], [], []⟩
-    let chainKeepY : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig2, rdVal 1 0⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let cycleProg : At slice0 ctrlLCB .bir :=
-      let b0 : Block _ _ _ :=
-        ⟨⟨0⟩, [], [⟨orig1, rdVal 0 1⟩, ⟨orig2, rdVal 1 0⟩],
-          .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
-    let i0 := ctrlOcc ctrlMain 0 (.instruction 0)
-    let i1 := ctrlOcc ctrlMain 0 (.instruction 1)
-    let b1i0 := ctrlOcc ctrlMain 1 (.instruction 0)
-    let dropBothChain : Account :=
-      { mapped := [], eliminated := [(i0, .deadValue), (i1, .deadValue)] }
-    let dropYFirst : Account :=
-      { mapped := [(i0, [i0])], eliminated := [(i1, .deadValue)] }
-    let dropXSecond : Account :=
-      { mapped := [], eliminated := [(i0, .deadValue)] }
-    let dropUnreachInst : Account :=
-      { mapped := [], eliminated := [(i0, .deadValue), (b1i0, .unreachableBlock)] }
-    let dropXKeepB1 : Account :=
-      { mapped := [(b1i0, [b1i0])], eliminated := [(i0, .deadValue)] }
-    let dropXKeepY : Account :=
-      { mapped := [(i0, [i1])], eliminated := [(i0, .deadValue)] }
-    LegacyAccountsFor chainA ret0 dropBothChain ∧
-    LegacyAccountsFor chainA chainMid dropYFirst ∧
-    LegacyAccountsFor chainMid ret0 dropXSecond ∧
-    ComposedEliminationsJustified chainA dropYFirst dropXSecond ∧
-    LegacyAccountsFor chainA ret0 (Account.compose dropYFirst dropXSecond) ∧
-    LegacyAccountsFor unreachInstUse ret0 dropUnreachInst ∧
-    LegacyAccountsFor unreachTermUse ret0 dropXSecond ∧
-    ¬ LegacyAccountsFor chainA chainKeepY dropXKeepY ∧
-    ¬ LegacyAccountsFor unreachInstUse unreachKeepB1 dropXKeepB1 ∧
-    ¬ LegacyAccountsFor cycleProg ret0 dropBothChain := by
-  decide
-
-end Controls
 
 end Concrete.Interfaces
 
 -- Realize equation lemmas here so importers share the definer’s realization.
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.promotionPlaces.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.originOf.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIRTerm.regReads.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIRTerm.successors.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.DefPoint.strictlyBefore.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.DefSite.DominatesUse.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryBlock.promotionPlaces.eq_1
@@ -4848,18 +3326,13 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryTerm.formationOperands.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Reachable.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyRegTerminator.ofBIR.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyRegTerminator.ofSSA.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyRegTerminator.reads.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.expandGraph.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.functionDefTable.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.isIntType.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.opcodeSignatureOk.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.placeValid.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.reachGraph.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.typeValid.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.promotionPlaces.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyRegisterIR.normalize.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.addressOperands.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.addressOperands._sparseCasesOn_1.else_eq
 
