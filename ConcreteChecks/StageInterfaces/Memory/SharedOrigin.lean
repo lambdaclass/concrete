@@ -95,7 +95,7 @@ theorem one_guard_cannot_cover_two_adds :
 satisfy the injective correspondence. -/
 theorem residual_adds_match_requires_distinct_guards
     {core : CoreLanguage} {lang : LoweringLanguage core.operands.Ty} {p : Profile}
-    {memory : Interfaces.Memory lang p} {ssa : Interfaces.SSA lang p}
+    {memory : Concrete.Interfaces.Memory lang p} {ssa : Concrete.Interfaces.SSA lang p}
     {first second guard : Occurrence} {op₁ op₂ : LocatedOp (MemoryInst lang)}
     (distinct : first ≠ second)
     (at₁ : memory.InstructionAt first op₁) (at₂ : memory.InstructionAt second op₂)

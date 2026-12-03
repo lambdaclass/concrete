@@ -405,6 +405,50 @@ def stage_failure_cases():
     ]
 
 
+def prove_candidate_dependent_stage(source):
+    """Keep the mutant type-correct by proving validation with its stricter account requirement."""
+    replacements = [
+        (
+            "  exact ⟨IRPass.toStage_run_none pass h, hwf, _, PassPostLang.identity hwf⟩",
+            "  refine ⟨IRPass.toStage_run_none pass h, hwf, ?_⟩\n"
+            "  simp only [IRPass.toStage, h]\n"
+            "  exact ⟨True.intro, _, PassPostLang.identity hwf⟩",
+        ),
+        (
+            "        ∃ acc, PassPostLang (language := language) input candidate acc := by",
+            "        PassPostLang (language := language) input candidate account := by",
+        ),
+        (
+            "    exact (hval.1 input candidate hwf (IRPass.toStage_run_some pass hpass)).2",
+            "    have post := (hval.1 input candidate hwf (IRPass.toStage_run_some pass hpass)).2\n"
+            "    simp only [IRPass.toStage, hpass] at post\n"
+            "    exact post.2",
+        ),
+        (
+            "        exact ⟨hwf, _, PassPostLang.identity hwf⟩",
+            "        exact ⟨hwf, (IRPass.toStage_fallback pass hwf hpass).2.2⟩",
+        ),
+        (
+            "        obtain ⟨acc, post⟩ := hall input output account hwf hpass\n"
+            "        exact ⟨post.1, acc, post⟩",
+            "        have post := hall input output account hwf hpass\n"
+            "        refine ⟨post.1, ?_⟩\n"
+            "        simp only [IRPass.toStage, hpass]\n"
+            "        exact ⟨True.intro, post⟩",
+        ),
+        (
+            "    ⟨account, exactAccount input candidate account wf ran⟩",
+            "    exactAccount input candidate account wf ran",
+        ),
+    ]
+    for old, new in replacements:
+        expected = 2 if old.lstrip().startswith("∃ acc,") else 1
+        if source.count(old) != expected:
+            raise HarnessError(f"pass success mutant: expected {expected} sites for {old!r}")
+        source = source.replace(old, new)
+    return source
+
+
 def stage_success_cases():
     return pinned_proof_case(
         "pass success depends on candidates", PIPELINE,
@@ -415,7 +459,8 @@ def stage_success_cases():
         "    | none => output = input ∧ ∃ account, PassPostLang (language := language) input input account",
         "PassListControls", "stage_success_independent_of_returned_account", "  rfl",
         ("Tactic `rfl` failed", "first", "second"),
-        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "))
+        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "),
+        adapt=prove_candidate_dependent_stage)
 
 
 def residual_add_injectivity_cases():
@@ -440,7 +485,7 @@ def work_limit_cases():
             "  | .ok _ => .ok ()\n  | .error _ => .error (.resource",
             f"  | .ok _ => .error (.resource {bound})\n  | .error _ => .error (.resource",
             observer, "work_fixture_succeeds_under_budget", "  with_unfolding_all rfl",
-            ("Tactic `rfl` failed", "false", "true"), imports=fixture, opens=namespaces,
+            ("Tactic `rfl` failed", "workFixture 12", "true"), imports=fixture, opens=namespaces,
         ),
         *pinned_proof_case(
             "SSA work reports the wrong attempted step", producer, bound,

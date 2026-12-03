@@ -112,9 +112,11 @@ private def multiFnSSA (p : Profile) : SSA lowering p :=
 theorem cross_function_slots_and_trap_table :
     let p1 := profile .lcb 1
     let p2 := profile .lcb 2
-    (registry (productionPasses p1)).buildBIR.run (multiFnSSA p1) =
-      .error (.resource (frameSlotRefusal 2 1)) ∧
-    ∃ output, (registry (productionPasses p2)).buildBIR.run (multiFnSSA p2) = .ok output ∧
+    let failed := (registry (productionPasses p1)).buildBIR
+    let passed := (registry (productionPasses p2)).buildBIR
+    let bound := .resource (frameSlotRefusal 2 1)
+    failed.run (multiFnSSA p1) = .error bound ∧ failed.refusal (multiFnSSA p1) bound ∧
+    ∃ output, passed.run (multiFnSSA p2) = .ok output ∧ passed.success (multiFnSSA p2) output ∧
       output.frameSlots = 2 ∧ output.sites = #[⟨.abort, orig0⟩, ⟨.overflow, helperOrigin⟩] ∧
       (do let (_, entry) ← AList.lookup output.functions mainFn
           let block ← entry.blocks[0]?
@@ -122,7 +124,11 @@ theorem cross_function_slots_and_trap_table :
       (do let (_, helper) ← AList.lookup output.functions helperFn
           let block ← helper.blocks[1]?
           pure block.ending) = some (.trap ⟨1⟩) := by
-  exact ⟨rfl, _, rfl, rfl, rfl, rfl, rfl⟩
+  intro p1 p2 failed passed bound
+  have wf1 := (Concrete.SSA.checkHandoff_iff (language := language) (multiFnSSA p1)).mp (by decide +kernel)
+  have wf2 := (Concrete.SSA.checkHandoff_iff (language := language) (multiFnSSA p2)).mp (by decide +kernel)
+  exact ⟨rfl, (production_validated p1).2 _ _ wf1 rfl, _, rfl,
+    (production_validated p2).1 _ _ wf2 rfl |>.2, rfl, rfl, rfl, rfl⟩
 
 private def buildMutant {p : Profile} (run : SSA lowering p → Except StageFailure (BIR lowering p)) :
     Stage (SSA lowering p) StageFailure (BIR lowering p) :=
