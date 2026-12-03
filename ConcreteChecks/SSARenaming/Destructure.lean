@@ -189,11 +189,18 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
     have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
         (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false :=
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
+    have aggregate : AggregateState destructureInput dView.metaView 1 dBuilt dBuilt related
+        emptyPlace (.materialized emptyPlace.logical) := by
+      refine ⟨metadata, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+      intro value ps qs sourceRead targetRead
+      have same := sourceRead.symm.trans (show _ = some (value, qs) from targetRead)
+      cases (Prod.mk.inj (Option.some.inj same)).2
+      exact atPoint_self _
     obtain ⟨p, simulated, _⟩ := destructure_step (source := destructureInput) (target := dView.metaView)
       (p := dBuilt) (q := dBuilt) (q' := dSplit) (src := emptyPlace)
       (base := 1) (exhausting := false) (related := related)
       (before := emptyRho) (fields := []) (fn := mainFn) (block := ⟨0⟩) (idx := 2) (origin := origin)
-      (.destructure .materialized .nil) rfl ⟨metadata, rfl, fun _ => rfl⟩ placement
+      (.destructure .materialized .nil) rfl aggregate placement
       (fun _ _ rel => congrArg MemoryRegisters.advance rel) tick
     have same : p = dSplit := by
       obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated

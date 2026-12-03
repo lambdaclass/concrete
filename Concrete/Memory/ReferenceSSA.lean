@@ -597,6 +597,7 @@ def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profi
 #guard_msgs (drop info) in #print axioms lowerPrologue.eq_1
 #guard_msgs (drop info) in #print axioms lookupPlan.eq_1
 #guard_msgs (drop info) in #print axioms buildBlockPlansAux.eq_1
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_3
 #guard_msgs (drop info) in #print axioms lowerBlocks.eq_1
 #guard_msgs (drop info) in #print axioms lowerFunction.eq_1
 #guard_msgs (drop info) in #print axioms lowerFunctions.eq_1

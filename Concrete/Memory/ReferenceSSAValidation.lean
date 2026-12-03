@@ -25,9 +25,10 @@ theorem buildSSA_ne_resource {slice : Slice} {profile : Profile} (memory : Early
   · simp [preflightResidualChecks, supported, residualCheckRefusal, bind, Except.bind]
 
 /-- Every result of the reference producer has passed final-carrier handoff validation. -/
-theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
-    ssa.WF (language := EarlyLang slice) := by
+    ∃ functions, Register.lowerFunctions memory.storage memory.functions = .ok functions ∧
+      ssa = Register.candidate memory functions ∧ ssa.WF (language := EarlyLang slice) := by
   unfold buildSSA at built
   cases pre : preflightResidualChecks memory with
   | error => simp [pre, bind, Except.bind] at built
@@ -48,36 +49,52 @@ theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice
             simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
           | true =>
             simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, pure, Except.pure] at built
-            cases built
-            exact (Concrete.SSA.checkHandoff_iff _).mp formed
+            exact ⟨functions, rfl, built.symm, built ▸ (Concrete.SSA.checkHandoff_iff _).mp formed⟩
 
-/-- Invert successful production to recover the function lowering and its
-validation. The function table is the one actually passed to the checker. -/
+theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    ssa.WF (language := EarlyLang slice) :=
+  (buildSSA_result built).choose_spec.2.2
+
+/-- Invert successful production to recover the function table actually
+passed to the handoff checker. -/
 theorem buildSSA_lowered {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
     ∃ functions, Register.lowerFunctions memory.storage memory.functions = .ok functions ∧
       ssa = Register.candidate memory functions := by
-  unfold buildSSA at built
-  cases pre : preflightResidualChecks memory with
-  | error => simp [pre, bind, Except.bind] at built
-  | ok ready =>
-    cases lifetimes : preflightLifetimes memory with
-    | error => simp [pre, lifetimes, bind, Except.bind] at built
-    | ok =>
-      cases lowered : Register.lowerFunctions memory.storage memory.functions with
-      | error => simp [pre, lifetimes, lowered, Except.mapError, bind, Except.bind] at built
-      | ok functions =>
-        cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
-            (Register.candidate memory functions) with
-        | false =>
-          simp [pre, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
-        | true =>
-          cases adds : Register.checkAdds memory (Register.candidate memory functions) with
-          | false =>
-            simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
-          | true =>
-            simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, pure, Except.pure] at built
-            exact ⟨functions, rfl, built.symm⟩
+  obtain ⟨functions, lowered, stored, _⟩ := buildSSA_result built
+  exact ⟨functions, lowered, stored⟩
+
+private theorem lowerFunctions_pair {slice : Slice} {storage source target}
+    (lowered : Register.lowerFunctions (slice := slice) storage source = .ok target) :
+    source.length = target.length ∧
+      ∀ pair ∈ source.zip target, Register.lowerFunction storage pair.1 = .ok pair.2 := by
+  induction source generalizing target with
+  | nil =>
+    cases lowered
+    exact ⟨rfl, nofun⟩
+  | cons entry rest ih =>
+    cases head : Register.lowerFunction storage entry with
+    | error rule => simp [Register.lowerFunctions, head, bind, Except.bind] at lowered
+    | ok first =>
+      cases tail : Register.lowerFunctions storage rest with
+      | error rule => simp [Register.lowerFunctions, head, tail, bind, Except.bind] at lowered
+      | ok more =>
+        simp [Register.lowerFunctions, head, tail, bind, Except.bind, pure, Except.pure] at lowered
+        subst target
+        obtain ⟨length, pairs⟩ := ih tail
+        refine ⟨congrArg Nat.succ length, ?_⟩
+        intro pair member
+        rcases List.mem_cons.mp member with rfl | member
+        · exact head
+        · exact pairs pair member
+
+theorem buildSSA_functions {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    memory.functions.length = ssa.functions.length ∧
+      ∀ pair ∈ memory.functions.zip ssa.functions, Register.lowerFunction memory.storage pair.1 = .ok pair.2 := by
+  obtain ⟨functions, lowered, rfl⟩ := buildSSA_lowered built
+  exact lowerFunctions_pair lowered
 
 theorem buildSSA_blockIdsNodup {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa)

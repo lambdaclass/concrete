@@ -236,6 +236,185 @@ theorem PlacementMetadata.writes {m s : Memory lang profile} (h : PlacementMetad
     · exact .inl ((h.zeroRoot _ _).symm ▸ zero)
     · exact .inr ⟨range, runs, (h.rangeAt n block pc dst.logical).symm ▸ loc, bytes, nonempty, extent⟩
 
+/-- The inputs to a materialized operation at one root. Virtual slots may
+have different values, initialization, and lifetimes in the two executions. -/
+structure MaterializedState (p q : MemoryRegisters language profile) (root : PlaceId) : Prop where
+  frame : p.frame = q.frame
+  live : p.live.contains root = q.live.contains root
+  initialized : p.initialized.contains root = q.initialized.contains root
+  moved : p.movedFields = q.movedFields
+  materialized : p.materialized = q.materialized
+  zeroValues : p.zeroValues = q.zeroValues
+  bytes : p.bytes = q.bytes
+  addressIds : p.addressIds = q.addressIds
+  nextAddressId : p.nextAddressId = q.nextAddressId
+  ownership : p.ownership = q.ownership
+
+variable {m s : Memory lang profile} {p q : MemoryRegisters language profile}
+  {ty : language.operands.Ty} {place : Place _ ty}
+
+private theorem MaterializedState.validPlace (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) :
+    m.validPlace p ⟨place, .materialized⟩ = s.validPlace q ⟨place, .materialized⟩ := by
+  unfold Memory.validPlace
+  rw [metadata.classes _ _ tracked, metadata.types _ _ tracked, h.frame]
+
+private theorem MaterializedState.initializedAt (h : MaterializedState p q place.root) :
+    Memory.initializedAt p place.root place.path = Memory.initializedAt q place.root place.path := by
+  unfold Memory.initializedAt
+  rw [h.initialized, h.moved]
+
+private theorem MaterializedState.rangeAt (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) : m.rangeAt p place = s.rangeAt q place := by
+  unfold Memory.rangeAt
+  rw [h.materialized, h.frame, metadata.layoutAt]
+
+private theorem MaterializedState.zeroRoot (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) : m.zeroRoot p.frame place.root = s.zeroRoot q.frame place.root := by
+  rw [h.frame, metadata.zeroRoot]
+
+private theorem MaterializedState.loadBacking (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) (ceiling : Nat) :
+    m.loadBacking p ⟨place, .materialized⟩ ceiling = s.loadBacking q ⟨place, .materialized⟩ ceiling := by
+  unfold Memory.loadBacking
+  rw [h.validPlace metadata tracked]
+  change (if _ then none else _) = _
+  simp only [h.live, h.zeroRoot metadata, h.zeroValues, Memory.loadMaterialized, h.rangeAt metadata, h.bytes]
+
+theorem MaterializedState.loadValue (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) (ceiling : Nat) :
+    m.loadValue p ⟨place, .materialized⟩ ceiling = s.loadValue q ⟨place, .materialized⟩ ceiling := by
+  unfold Memory.loadValue
+  rw [h.initializedAt, h.loadBacking metadata tracked]
+
+theorem MaterializedState.ownerView {root : PlaceId} (h : MaterializedState p q root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame root)
+    (ty : language.operands.Ty) (status : Own.Status) :
+    m.ownerView p root ty status = s.ownerView q root ty status := by
+  unfold Memory.ownerView
+  rw [metadata.mutable _ _ tracked, h.frame, h.addressIds, h.nextAddressId, h.ownership]
+
+private theorem MaterializedState.discardRemainder (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) (copy : Bool) (ceiling : Nat) :
+    m.discardRemainder p ⟨place, .materialized⟩ copy ceiling =
+      s.discardRemainder q ⟨place, .materialized⟩ copy ceiling := by
+  unfold Memory.discardRemainder
+  rw [h.loadBacking metadata tracked, metadata.declarations]
+  have moved : (p.movedFields.filterMap fun (owner, path) =>
+      if owner == place.root && place.path.isPrefixOf path then some (path.drop place.path.length) else none) =
+      q.movedFields.filterMap (fun (owner, path) =>
+        if owner == place.root && place.path.isPrefixOf path then some (path.drop place.path.length) else none) :=
+    congrArg (List.filterMap _) h.moved
+  dsimp only
+  congr 1
+  · congr 1
+    exact congrArg List.isEmpty moved
+  · congr 1
+    funext value
+    congr 1
+    · exact congrArg (List.foldl (fun depth (path : List FieldId) => max depth path.length) 0) moved
+
+private theorem MaterializedState.mayInitialize (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) (ceiling : Nat) :
+    m.mayInitialize p ⟨place, .materialized⟩ ceiling = s.mayInitialize q ⟨place, .materialized⟩ ceiling := by
+  unfold Memory.mayInitialize
+  dsimp only
+  rw [h.initialized, h.initializedAt, h.moved, h.discardRemainder metadata tracked]
+
+private theorem MaterializedState.authorizeWrite (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) (ceiling : Nat) :
+    m.authorizeWrite p ⟨place, .materialized⟩ ceiling = s.authorizeWrite q ⟨place, .materialized⟩ ceiling := by
+  unfold Memory.authorizeWrite Memory.writeOwnerView
+  dsimp only
+  rw [h.initialized, h.moved, h.discardRemainder metadata tracked, h.discardRemainder metadata tracked,
+    h.ownerView metadata tracked]
+
+private theorem MaterializedState.markWritten (h : MaterializedState p q place.root) (owners : Own.State) :
+    MaterializedState (Memory.markWritten p ⟨place, .materialized⟩ owners)
+      (Memory.markWritten q ⟨place, .materialized⟩ owners) place.root := by
+  refine ⟨h.frame, h.live, ?_, ?_, h.materialized, h.zeroValues, h.bytes, h.addressIds, h.nextAddressId, ?_⟩
+  · change (if p.initialized.contains place.root then p.initialized else place.root :: p.initialized).contains _ =
+      (if q.initialized.contains place.root then q.initialized else place.root :: q.initialized).contains _
+    rw [← h.initialized]
+    split
+    · exact h.initialized
+    · simp
+  · change List.filter _ p.movedFields = List.filter _ q.movedFields
+    rw [h.moved]
+  · unfold Memory.markWritten
+    dsimp only
+    split
+    · change (match AList.lookup p.addressIds place.root with | none => p.ownership | some id => _) =
+        (match AList.lookup q.addressIds place.root with | none => q.ownership | some id => _)
+      rw [h.addressIds, h.ownership]
+    · exact h.ownership
+
+theorem MaterializedState.writes (h : MaterializedState p q place.root)
+    (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root)
+    {value ceiling n} (tick : m.Writes p ⟨place, .materialized⟩ value n ceiling) :
+    ∃ next, s.Writes q ⟨place, .materialized⟩ value next ceiling ∧
+      MaterializedState n next place.root := by
+  have ⟨⟨valid, copy⟩, layout, write, stores⟩ := tick
+  have nextFrame : n.frame = p.frame := (writesPoint tick).2.2.1
+  have running : ∃ next, s.writeValue q ⟨place, .materialized⟩ value ceiling = some next ∧
+      MaterializedState n next place.root := by
+    unfold Memory.writeValue at write ⊢
+    dsimp only at write ⊢
+    rw [← h.live, ← h.mayInitialize metadata tracked, ← h.authorizeWrite metadata tracked]
+    split at write
+    · cases write
+    · rename_i allowed
+      rw [ite_eq_right allowed]
+      cases auth : m.authorizeWrite p ⟨place, .materialized⟩ ceiling with
+      | none => simp [auth, Option.bind] at write
+      | some owners =>
+        simp only [auth, bind, Option.bind] at write ⊢
+        have marked := h.markWritten (place := place) owners
+        rw [← marked.zeroRoot metadata]
+        split at write
+        · rename_i zero
+          rw [ite_eq_left zero, ← marked.zeroValues]
+          cases replaced : Memory.replaceLocal (language := language)
+              (Memory.markWritten p ⟨place, .materialized⟩ owners).zeroValues place value with
+          | none => rw [replaced] at write; cases write
+          | some values =>
+            rw [replaced] at write
+            cases Option.some.inj write
+            exact ⟨_, rfl, { marked with zeroValues := rfl }⟩
+        · rename_i zero
+          rw [ite_eq_right zero, ← marked.rangeAt metadata, ← marked.bytes]
+          cases range : m.rangeAt (Memory.markWritten p ⟨place, .materialized⟩ owners) place with
+          | none => rw [range] at write; cases write
+          | some span =>
+            rw [range] at write
+            dsimp only [Option.bind] at write ⊢
+            cases encode : Memory.byteRuns (language := language) profile.memoryTarget ty value with
+            | none => rw [encode] at write; cases write
+            | some runs =>
+              rw [encode] at write
+              dsimp only [Option.bind] at write ⊢
+              cases store : Memory.storeRuns profile.memoryTarget ceiling span runs
+                  (Memory.markWritten p ⟨place, .materialized⟩ owners).bytes with
+              | none => rw [store] at write; cases write
+              | some bytes =>
+                rw [store] at write
+                cases Option.some.inj write
+                exact ⟨_, rfl, { marked with bytes := rfl }⟩
+  obtain ⟨next, written, after⟩ := running
+  refine ⟨next, ⟨⟨(h.validPlace metadata tracked).symm ▸ valid,
+    fun init => copy (h.initializedAt.trans init)⟩, ?_, written, ?_⟩, after⟩
+  · intro materialized
+    obtain ⟨l, found, extent⟩ := layout materialized
+    exact ⟨l, by rw [← h.frame, ← metadata.layoutAt]; exact found,
+      by rw [← h.materialized]; exact extent⟩
+  · obtain ⟨loaded, backing⟩ := stores
+    refine ⟨(after.loadValue metadata (nextFrame.symm ▸ tracked) ceiling).symm ▸ loaded, ?_⟩
+    intro materialized
+    rcases backing materialized with zero | ⟨range, runs, found, encode, nonempty, stored⟩
+    · exact .inl ((after.zeroRoot metadata).symm ▸ zero)
+    · exact .inr ⟨range, runs, (after.rangeAt metadata).symm ▸ found, encode, nonempty,
+        fun offset bytes member => after.bytes ▸ stored offset bytes member⟩
+
 theorem PlacementMetadata.begins {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     {q n : (MemoryRegisters language profile)} {root ceiling} (tick : m.Begins q root n ceiling) (block pc)
     (tracked : scope q.frame root) :

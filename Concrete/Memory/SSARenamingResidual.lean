@@ -454,20 +454,22 @@ private theorem residual_write_from_safe
     rw [Memory.applyOperation_id unaddressed] at write
     exact ⟨stored, write⟩
 
-/-- Step 4 derives the entry facts by simulating the stored load list, using
-the load-list equality in the operand renaming. Virtual roots carry their write permissions. A materialized write uses
-source safety at the fetched, reachable instruction. -/
+/-- Operand agreement at the fetched add uses the same ordered loads as
+the operand derivations. Only the successful arm requires destination
+readiness. A materialized write uses source safety at the fetched instruction. -/
 structure ResidualAddEntry
     (source target : Memory (sliceLoweringLanguage slice) profile) (base : Nat)
-    (fn : FnId) (afterReads : SliceRho slice)
+    (fn : FnId) (block : BlockId) (idx : Nat) (before afterReads : SliceRho slice)
     (p q guard : SliceState slice profile) (inst : LocatedOp (MemoryInst (sliceLoweringLanguage slice)))
     (loads : List (SSAOp (sliceLoweringLanguage slice)))
     (t : IntTy) (dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
     (sum : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (flag : SSAValue EarlyTy (sliceLoweringLanguage slice).bool) : Prop where
-  inputs : ∀ l r leftLoads rightLoads, loads = leftLoads ++ rightLoads →
+  inputs : ∀ l r middle leftLoads rightLoads, loads = leftLoads ++ rightLoads →
     inst.instruction.ResidualPlainAdd t dst l r →
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle →
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads →
     OperandState source target base p q l lhs ∧
     ∀ v pt qt, source.readValue (language := sliceLanguage slice) p l = some (v, pt) →
       target.readValue (language := sliceLanguage slice) q (BIR.registerRead base lhs) = some (v, qt) →
@@ -524,7 +526,7 @@ theorem InstRenames.ResidualAdd.step
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
       t dst sum flag lhs rhs occurrence edge next param resume)
     (state : ResidualAddEntry source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) fn afterReads p q guard inst loads t dst lhs rhs sum flag)
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) fn block idx before afterReads p q guard inst loads t dst lhs rhs sum flag)
     (points : GuardPoints q guard occurrence)
     (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome q guard addMode)
     (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard endState branchMode) :
@@ -548,7 +550,7 @@ theorem InstRenames.ResidualAdd.step
   subst lv
   subst rv
   obtain ⟨l, r, middle, leftLoads, rightLoads, shape, left, right, loadList⟩ := rename.operands
-  obtain ⟨leftState, rightState⟩ := state.inputs l r leftLoads rightLoads loadList shape
+  obtain ⟨leftState, rightState⟩ := state.inputs l r middle leftLoads rightLoads loadList shape left right
   obtain ⟨pt, leftRead⟩ := left.eval leftState hl
   obtain ⟨pu, rightRead⟩ := right.eval (rightState _ _ _ leftRead hl) hr
   have reads : source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =

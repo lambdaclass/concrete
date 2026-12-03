@@ -172,11 +172,11 @@ private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
   exact ⟨owners, valid, live, initializes, auth, fun _ => rfl⟩
 
 private theorem firstState :
-    ResidualAddEntry residualInput rView.metaView 0 mainFn emptyRho rSource₁ rHead rGuard₁
+    ResidualAddEntry residualInput rView.metaView 0 mainFn ⟨0⟩ 1 emptyRho emptyRho rSource₁ rHead rGuard₁
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
-  · intro l r _ _ _ shape
+  · intro l r _ _ _ _ shape _ _
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
   · intro l r shape x y pt eval _
@@ -191,11 +191,11 @@ private theorem firstState :
     with_unfolding_all rfl
 
 private theorem secondState :
-    ResidualAddEntry residualInput rView.metaView 0 mainFn continuationRho rSource₃ rCont₁ rGuard₂
+    ResidualAddEntry residualInput rView.metaView 0 mainFn ⟨0⟩ 3 continuationRho continuationRho rSource₃ rCont₁ rGuard₂
       ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       (.value ⟨2⟩) (.literal ⟨[3]⟩) ⟨3⟩ ⟨4⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
-  · intro l r _ _ _ shape
+  · intro l r _ _ _ _ shape _ _
     cases shape
     exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
   · intro l r shape x y pt eval _
@@ -289,13 +289,13 @@ private theorem explicitOverflowState :
     change some (byte 2, rHead) = some (rv, qs) at rhsTarget
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhsTarget)
     exact ⟨⟨.inr rfl⟩, ⟨.inr rfl⟩⟩
-  · intro lv pt rv ps qt qs lhs rhs opened
+  · intro lv pt qt rv ps qs opened lhs _ rhs _ _
     change some (byte 1, overflowSource) = some (lv, pt) at lhs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
     change some (byte 2, overflowSource) = some (rv, ps) at rhs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
     exact bareRootReady rfl rfl rfl ⟨_, rfl⟩
-  · intro lv pt rv ps sum mid qt qs lhs rhs written opened
+  · intro lv pt qt rv ps qs sum mid opened saved flagOpen lhs _ rhs _ written _ _ _
     change some (byte 1, overflowSource) = some (lv, pt) at lhs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
     change some (byte 2, overflowSource) = some (rv, ps) at rhs
@@ -351,11 +351,11 @@ private theorem trapSourceReachable :
     exact ⟨byte 7, trapOpened, trapInitialized, rfl, virtualWrite rfl rfl rfl rfl, rfl⟩
 
 private theorem trapState :
-    ResidualAddEntry trapInput trapView.metaView 0 mainFn (firstAddRho true) trapSource trapHead trapGuard
+    ResidualAddEntry trapInput trapView.metaView 0 mainFn ⟨0⟩ 2 (firstAddRho true) (firstAddRho true) trapSource trapHead trapGuard
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[255]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
-  · intro l r _ _ _ shape
+  · intro l r _ _ _ _ shape _ _
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
   · intro l r shape x y pt eval noOverflow

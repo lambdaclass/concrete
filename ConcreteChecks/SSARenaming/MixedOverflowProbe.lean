@@ -4,7 +4,7 @@ namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
-open StageInterfaceControls.EntryReentry (low L origin u8)
+open StageInterfaceControls.EntryReentry (profile low L origin u8)
 
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
@@ -58,19 +58,14 @@ private def reserveSum (q : State) : State :=
     materialized := [(⟨0⟩, ⟨ptr, 1, 1⟩)]
     bytes := ⟨[(⟨0⟩, ConcreteSpec.Core.Mem.candidate ⟨0⟩ 1 1 1)], 1⟩}
 
-/-- Both executions reach the checked instruction with the same live sum
-allocation. The source also begins the virtual flag's lifetime. -/
-theorem mixedOverflowReachable :
-    ∃ p q : State,
-      memSem.finite input p ∧ ssaSem.finite output q ∧
-      p.instruction = 2 ∧ q.instruction = 1 ∧
-      p.materialized = q.materialized ∧ p.bytes = q.bytes ∧ (⟨0⟩ : PlaceId) ∈ q.live := by
-  let start := input.entryState (language := L)
-  let head : State := {view.entryState with block := ⟨0⟩}
-  let sourceSum := (reserveSum start).advance
-  let flagOpen : State := {sourceSum with live := ⟨10⟩ :: sourceSum.live}
-  let p := MemoryRegisters.advance (language := L) flagOpen
-  let q := (reserveSum head).advance
+private abbrev start := input.entryState (language := L)
+private def head : State := {view.entryState with block := ⟨0⟩}
+private abbrev sourceSum := (reserveSum start).advance
+private def flagOpen : State := {sourceSum with live := ⟨10⟩ :: sourceSum.live}
+private abbrev p := flagOpen.advance
+private abbrev q := (reserveSum head).advance
+
+private theorem mixedReached : memSem.finite input p ∧ ssaSem.finite output q := by
   have beginSource : input.Begins start ⟨0⟩ (reserveSum start) := by
     with_unfolding_all exact
       ⟨by decide, .inr ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩
@@ -79,8 +74,8 @@ theorem mixedOverflowReachable :
   have beginTarget : target.Begins head ⟨0⟩ (reserveSum head) := by
     with_unfolding_all exact
       ⟨by decide, .inr ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩
-  with_unfolding_all refine ⟨p, q, ⟨start, Memory.execution_initial_iff.mpr rfl, ?_⟩,
-    ⟨view.entryState, SSA.execution_initial_iff.mpr rfl, ?_⟩, rfl, rfl, rfl, rfl, .head _⟩
+  with_unfolding_all refine ⟨⟨start, Memory.execution_initial_iff.mpr rfl, ?_⟩,
+    ⟨view.entryState, SSA.execution_initial_iff.mpr rfl, ?_⟩⟩
   · refine .cons (b := sourceSum) (Memory.execution_step_iff.mpr ?_)
       (.cons (Memory.execution_step_iff.mpr ?_) (.nil _))
     · with_unfolding_all exact ⟨_, rfl, _, beginSource, rfl⟩
@@ -90,9 +85,140 @@ theorem mixedOverflowReachable :
     · with_unfolding_all exact ⟨_, _, rfl, rfl, rfl, _, _, _, rfl, rfl, rfl, .nil _⟩
     · with_unfolding_all exact ⟨_, _, rfl, rfl, _, beginTarget, rfl⟩
 
+/-- Both executions reach the checked instruction with the same live sum
+allocation. The source also begins the virtual flag's lifetime. -/
+theorem mixedOverflowReachable :
+    ∃ p q : State,
+      memSem.finite input p ∧ ssaSem.finite output q ∧
+      p.instruction = 2 ∧ q.instruction = 1 ∧
+      p.materialized = q.materialized ∧ p.bytes = q.bytes ∧ (⟨0⟩ : PlaceId) ∈ q.live := by
+  with_unfolding_all exact ⟨p, q, mixedReached.1, mixedReached.2, rfl, rfl, rfl, rfl, .head _⟩
+
+private theorem mixedBacking : MaterializedState p q ⟨0⟩ :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private abbrev sumDest : SSADest EarlyTy u8 := .place (bytePlace 0).logical
+private abbrev flagDest : SSADest EarlyTy (.scalar .bool) := .reg ⟨0⟩
+private abbrev targetAdd : SSAInst low :=
+  .addWithOverflow .u8 sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)
+
+private def mixedRelated (p q : State) : Prop :=
+  input.loadValue p flag = target.loadValue q (decodeDest 1 flagDest)
+
+private theorem mixedPremises :
+    OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
+      sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) mixedRelated := by
+  refine ⟨.inl (by decide), trivial, fun _ _ _ _ _ => trivial, ?_, ?_, ?_, ?_⟩
+  · intro lv pt qt rv ps qs _ left _ right
+    change some (byte 1, q) = some (lv, qt) at left
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj left)
+    change some (byte 2, q) = some (rv, qs) at right
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj right)
+    have capacity := OverflowDestinationCapacity.ofMaterialized (target := target)
+      (place := (bytePlace 0).logical)
+      (buildSSA_checkedLifetime mixedOverflowBuilt) mixedReached.1 (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)
+      (by with_unfolding_all exact List.mem_cons_self)
+      mixedBacking
+    exact ⟨capacity, ⟨.inr rfl⟩⟩
+  · intro lv pt qt rv ps qs opened leftP leftQ rightP rightQ begun
+    change some (byte 1, p) = some (lv, pt) at leftP
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj leftP)
+    change some (byte 1, q) = some (byte 1, qt) at leftQ
+    cases (Prod.mk.inj (Option.some.inj leftQ)).2
+    change some (byte 2, p) = some (rv, ps) at rightP
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rightP)
+    change some (byte 2, q) = some (byte 2, qs) at rightQ
+    cases (Prod.mk.inj (Option.some.inj rightQ)).2
+    change opened = q at begun
+    subst opened
+    refine ⟨⟨?_, ?_, rfl, ?_, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+    all_goals rintro _ _ ⟨rfl, rfl⟩; with_unfolding_all rfl
+  · intro lv pt qt rv ps qs sum mid opened saved flagOpen left _ right _ written _ _ _
+    change some (byte 1, p) = some (lv, pt) at left
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj left)
+    change some (byte 2, p) = some (rv, ps) at right
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj right)
+    have preserved : ∃ bytes, mid = {p with bytes, initialized := [⟨0⟩]} := by
+      have write := written.2.2.1
+      let range : Hybrid.Range := ⟨⟨⟨0⟩, 1, some ⟨0⟩⟩, 1, 1⟩
+      with_unfolding_all change (do
+        let runs ← Memory.byteRuns (language := L) profile.memoryTarget u8 sum
+        let bytes ← Memory.storeRuns profile.memoryTarget profile.memoryTarget.addressCeiling range runs p.bytes
+        some { p with bytes, initialized := [⟨0⟩] }) = some mid at write
+      cases encoding : Memory.byteRuns (language := L) profile.memoryTarget u8 sum with
+      | none => simp [encoding, bind, Option.bind] at write
+      | some runs =>
+        cases heap : Memory.storeRuns profile.memoryTarget profile.memoryTarget.addressCeiling range runs p.bytes with
+        | none => simp [encoding, heap, bind, Option.bind] at write
+        | some bytes =>
+          simp only [encoding, heap, bind, Option.bind, Option.some.injEq] at write
+          subst mid
+          exact ⟨bytes, rfl⟩
+    obtain ⟨bytes, rfl⟩ := preserved
+    with_unfolding_all exact ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  · intro ps sum mid overflow stored qs qm qf qn _ flagWrite _ flagTarget
+    exact (loadValue_advance (m := input) stored flag).trans
+      (flagWrite.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
+        (loadValue_advance (m := target) qn (decodeDest 1 flagDest)).symm))
+
+private def sumStored : State := (target.writeValue q (bytePlace 0) (byte 3)).getD q
+private abbrev targetFlag := decodeDest (language := L) 1 flagDest
+private def targetFlagOpen : State := {sumStored with live := ⟨1⟩ :: sumStored.live}
+private def targetStored : State :=
+  (target.writeValue targetFlagOpen targetFlag (.scalar (.bool false))).getD targetFlagOpen
+
+private theorem sumWrite : target.Writes q (bytePlace 0) (byte 3) sumStored := by
+  refine ⟨⟨rfl, fun _ => rfl⟩, fun _ => ⟨.scalar 1 1, rfl, by decide⟩, rfl, rfl, ?_⟩
+  intro _
+  refine .inr ⟨_, [(0, [.init 3 none])], rfl, rfl, ?_, ?_⟩
+  · intro _
+    exact ⟨0, [.init 3 none], .head _, by decide⟩
+  · intro offset bytes member
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp member)
+    with_unfolding_all exact ⟨by decide, by decide, rfl⟩
+
+/-- The registered mixed-storage output reaches the checked add, and the
+local simulation matches its materialized sum and virtual overflow flag. -/
+theorem mixedOverflowTick :
+    ∃ next, input.InstructionStep p next false sourceAdd ∧ mixedRelated next targetStored.advance := by
+  have step : target.InstructionStepWith q targetStored.advance false true (decodeInst 1 targetAdd) false := by
+    refine ⟨rfl, rfl, .inl (by decide), byte 1, q, byte 2, q, 1, 2, targetStored,
+      rfl, rfl, rfl, rfl, ?_, rfl⟩
+    refine .cons rfl sumWrite (.cons (started := targetFlagOpen) ?_ ?_ (.nil _))
+    · exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩
+    · exact ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩
+  have rename : InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
+      ⟨origin, sourceAdd⟩ [.located origin targetAdd] []
+      (updateRho emptyRho ⟨10⟩ (some ⟨.scalar .bool, .value ⟨0⟩⟩)) :=
+    .addWithOverflow .literal .literal .materialized .virtual trivial
+  exact (addWithOverflow_step rename rfl mixedPremises step).2
+
+/-- A planted producer drops the materialized lifetime marker from the
+stored checked-add block. Its first operation cannot rename the source marker. -/
+private def missingSumLifetime : Output :=
+  Register.candidate input [(mainFn, [(⟨0⟩, u8)], ⟨⟨1⟩, #[
+    ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
+    ⟨⟨0⟩, [], [.located origin targetAdd,
+      .synthetic (.returnVal mainFn ⟨0⟩) (.load .copy (⟨1⟩ : SSAValue EarlyTy u8) (bytePlace 0).logical)],
+      .ret (some ⟨u8, .value ⟨1⟩⟩), [origin]⟩]⟩)]
+
+theorem missingSumLifetime_breaksShape :
+    ¬ ∃ (before after : Rho EarlyTy low.literal) (ops : List (SSAOp low))
+        (boundary : List Origin) (tail : List (SSAOp low)),
+      InstRenames (language := L) input mainFn ⟨0⟩ 0 before
+        ⟨origin, .beginLifetime ⟨0⟩⟩ ops boundary after ∧
+      ((missingSumLifetime.functions[0]'(by decide)).2.2.blocks[1]'(by change 1 < 2; decide)).body = ops ++ tail := by
+  rintro ⟨before, after, ops, boundary, tail, rename, stored⟩
+  cases rename
+  change .located origin targetAdd :: _ = .located origin (.beginLifetime ⟨0⟩) :: tail at stored
+  cases (List.cons.inj stored).1
+
 #guard_msgs (drop info) in #print axioms mixedOverflowAdmitted
 #guard_msgs (drop info) in #print axioms mixedOverflowBuilt
 #guard_msgs (drop info) in #print axioms mixedOverflowNoWholeFrameMetadata
 #guard_msgs (drop info) in #print axioms mixedOverflowReachable
+#guard_msgs (drop info) in #print axioms mixedOverflowTick
+#guard_msgs (drop info) in #print axioms missingSumLifetime_breaksShape
 
 end ConcreteChecks.SSARenaming

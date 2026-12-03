@@ -258,6 +258,47 @@ def ResidualAddOperands {slice : Slice} (fn : FnId) (block : BlockId) (idx : Nat
     ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
     loads = leftLoads ++ rightLoads
 
+open ReferenceSSA ReferenceSSA.Register in
+/-- Inverting a residual segment recovers the load derivations in emission
+order and the checked add that immediately follows them. -/
+theorem lowerResidual_renames {slice : Slice} {classes graph plans fn block idx}
+    {env : Env slice} {origin rest ending fresh blockFresh}
+    {t : IntTy} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
+    {l r : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)}
+    {op checks addresses hasResidual segment}
+    (classified : classifyResidualAdd (.op dst op (.cons l (.cons r .nil)) checks addresses) =
+      .residual t dst l r op checks addresses hasResidual)
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .op dst op (.cons l (.cons r .nil)) checks addresses⟩ :: rest)
+      ending fresh blockFresh = .ok segment) :
+    ∃ (loads : Body slice)
+        (lhs rhs : SSARead _ (EarlyLowering slice).literal ((EarlyLowering slice).intTy t))
+        (sum : SSAValue _ ((EarlyLowering slice).intTy t))
+        (flag : SSAValue _ (EarlyLowering slice).bool),
+      ResidualAddOperands (slice := slice) fn block idx env ((env.afterRead l).afterRead r)
+        (.op dst op (.cons l (.cons r .nil)) checks addresses) loads t dst lhs rhs ∧
+      segment.body = loads ++ [.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)] := by
+  rw [lowerInsts.eq_3 classes graph plans fn block idx env ending fresh blockFresh origin rest t dst l r op checks addresses hasResidual classified] at lowered
+  cases left : lowerRead (.instOperand fn block idx 0) env l fresh with
+  | error rule => simp [left, bind, Except.bind] at lowered
+  | ok leftResult =>
+    obtain ⟨leftLoads, lhs, next⟩ := leftResult
+    cases right : lowerRead (.instOperand fn block idx 1) (env.afterRead l) r next with
+    | error rule => simp [left, right, bind, Except.bind] at lowered
+    | ok rightResult =>
+      obtain ⟨rightLoads, rhs, addReg⟩ := rightResult
+      simp only [left, right, bind, Except.bind] at lowered
+      let sum : SSAValue _ ((EarlyLowering slice).intTy t) := ⟨addReg⟩
+      have operands : ResidualAddOperands (slice := slice) fn block idx env ((env.afterRead l).afterRead r)
+          (.op dst op (.cons l (.cons r .nil)) checks addresses)
+          (leftLoads ++ rightLoads) t dst lhs rhs :=
+        ⟨l, r, env.afterRead l, leftLoads, rightLoads, .mk hasResidual,
+          lowerRead_renames left, lowerRead_renames right, rfl⟩
+      refine ⟨leftLoads ++ rightLoads, lhs, rhs, sum, ⟨addReg + 1⟩, operands, ?_⟩
+      cases storage : dst.storage <;> simp only [storage, pure, Except.pure] at lowered
+      all_goals
+        (repeat' split at lowered) <;> cases lowered <;> rfl
+
 def ResidualAddContinuation {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
     (fn : FnId) (afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal) {t : IntTy}
     (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t))
@@ -269,6 +310,19 @@ def ResidualAddContinuation {slice : Slice} (memory : Memory (sliceLoweringLangu
     ((AList.lookup memory.storage fn).getD []) afterReads dst sum param.id
   edge.arguments = plan.arguments ∧ next.params = plan.params ∧ resume = plan.env ∧
     (next.params.map fun p => p.2.id).Nodup
+
+/-- The loads occupy the interval immediately before the checked add. The
+index counts all operations in the stored block, including synthetic ones. -/
+def ResidualLoadInterval {slice : Slice} (body loads : List (SSAOp (sliceLoweringLanguage slice)))
+    (addIdx : Nat) : Prop :=
+  loads.length ≤ addIdx ∧ ((body.take addIdx).drop (addIdx - loads.length)) = loads
+
+theorem residualLoadInterval_append {slice : Slice}
+    (prelude loads : List (SSAOp (sliceLoweringLanguage slice))) (add : SSAOp (sliceLoweringLanguage slice)) :
+    ResidualLoadInterval (prelude ++ loads ++ [add]) loads (prelude.length + loads.length) := by
+  unfold ResidualLoadInterval
+  rw [← List.length_append, List.take_left]
+  simp
 
 /-- A residual add ends a segment. Its success continuation is a separate
 segment, with its own entry renaming for the explicit carried arguments. -/
@@ -286,6 +340,11 @@ structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLowerin
   operands : ResidualAddOperands (slice := slice) fn block idx before afterReads source.instruction loads t dst lhs rhs
   checks : memory.SSAResidualChecksSupported = true
   guard : ResidualGuard (language := sliceLanguage slice) ssa fn source.origin t sum flag lhs rhs target edge next param
+  loadInterval : ∀ locals graph stored addIdx,
+    AList.lookup ssa.functions target.fn = some (locals, graph) →
+    graph.blocks.find? (·.id == target.block) = some stored →
+    target.slot = .instruction addIdx →
+    ResidualLoadInterval stored.body loads addIdx
   destination : ResidualDestination (language := sliceLanguage slice) source.origin dst next param resume
   continuation : ResidualAddContinuation memory fn afterReads dst sum param edge next resume
 
