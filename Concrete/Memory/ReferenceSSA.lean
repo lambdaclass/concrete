@@ -633,34 +633,9 @@ theorem preflightLifetimes_refuses_iff {slice : Slice} {profile : Profile}
     preflightLifetimes memory = .error lifetimeRefusal ↔ SSALifetimes.check memory = false := by
   cases verdict : SSALifetimes.check memory <;> simp [preflightLifetimes, verdict]
 
-def spendSSAWork (remaining : Nat) : Except Unit Nat :=
-  match remaining with
-  | 0 => .error ()
-  | n + 1 => .ok n
-
-def spendBlockWork {slice : Slice} (remaining : Nat) (block : EarlyMemBlock slice) :
-    Except Unit Nat := do
-  let remaining ← spendSSAWork remaining
-  block.body.foldlM (fun fuel _ => spendSSAWork fuel) remaining
-
-def spendFunctionWork {slice : Slice} (remaining : Nat) (graph : EarlyMemGraph slice) :
-    Except Unit Nat := do
-  let remaining ← spendSSAWork remaining
-  graph.blocks.foldlM spendBlockWork remaining
-
-/-- Charge one step per stored function, block (including its terminator) and instruction.
-Stop at the first attempted step beyond the profile limit, before any promotion pass. -/
-def preflightWork {slice : Slice} {profile : Profile} (memory : EarlyMem slice profile) :
-    Except StageFailure Unit :=
-  match memory.functions.foldlM (fun fuel row => spendFunctionWork fuel row.2.2) profile.maxSSAWork with
-  | .ok _ => .ok ()
-  | .error _ => .error (.resource
-      ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩)
-
 /-- Construct SSA and validate formation and checked-add accounting. -/
 def buildSSA {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
-  preflightWork memory
   preflightResidualChecks memory
   preflightLifetimes memory
   let functions ← (Register.lowerFunctions memory.storage memory.functions).mapError fun rule =>
@@ -674,7 +649,6 @@ def buildSSA {slice : Slice} {profile : Profile}
 
 #guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
 #guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1
-#guard_msgs (drop info) in #print axioms spendSSAWork.eq_1
 #guard_msgs (drop info) in #print axioms buildSSA.eq_1
 
 end Concrete.Memory.ReferenceSSA

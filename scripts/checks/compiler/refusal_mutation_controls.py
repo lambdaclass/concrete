@@ -474,10 +474,10 @@ def residual_add_injectivity_cases():
 
 
 def work_limit_cases():
-    producer = Path("Concrete/Memory/ReferenceSSA.lean")
-    observer = "Memory/EntryReentry"
+    producer = Path("ConcreteChecks/StageInterfaces/Memory/WorkLimitProducer.lean")
+    observer = "Memory/WorkLimit"
     fixture = ("ConcreteChecks.StageInterfaces.Memory.EntryReentrySource",)
-    namespaces = ("Concrete.Memory.ReferenceSSA", "StageInterfaceControls.EntryReentry")
+    namespaces = ("StageInterfaceControls.WorkLimit", "StageInterfaceControls.EntryReentry")
     bound = "⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩"
     return [
         *pinned_proof_case(

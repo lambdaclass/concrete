@@ -15,19 +15,6 @@ def referencePasses : Passes slice0 profile :=
     buildSSA := ReferenceSSA.buildSSA
     buildBIR := Concrete.BIR.Build.build }
 
-theorem work_fixture_succeeds_under_budget :
-    (buildSSA (workFixture 12)).toOption.isSome = true := by
-  with_unfolding_all rfl
-
-theorem work_fixture_reports_first_excess_attempt :
-    buildSSA (workFixture 7) = .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 8, 7⟩) := by
-  with_unfolding_all rfl
-
-theorem work_fixture_count_and_exact_limit :
-    ssaWorkCount (workFixture 11) = 11 ∧
-      (buildSSA (workFixture 11)).toOption.isSome = true := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
-
 private def registerOutput : Interfaces.SSA low profile :=
   let jump n : ReferenceSSA.Register.EarlySSATerm slice0 := .jump ⟨⟨n⟩, []⟩
   let result : ReferenceSSA.Register.EarlySSATerm slice0 := .ret (some ⟨u8, .literal ⟨[42]⟩⟩)

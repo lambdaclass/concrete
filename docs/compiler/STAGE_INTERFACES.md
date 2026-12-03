@@ -196,20 +196,21 @@ and its correspondence theorem live in the unsealed validation module.
 
 ### SSA preflights and refusals
 
-The reference producer charges one work step per stored function, block
-(including its terminator) and instruction before promotion.
-`Profile.maxSSAWork` is explicit in the profile. An exact fit succeeds at
-the work preflight. The first excess attempt yields `.resource` under
-`Profile.maxSSAWork` revision 1, with `measured` equal to the number of
-attempted steps, or limit + 1. The registered contract requires the cited
-rule, the profile limit and a measurement above it. The unsealed
-`buildSSA_resource_iff` proves the producer returns this exact refusal
-if and only if `ssaWorkCount` exceeds the profile limit. The outcome is
-`.incomplete`, exit 2.
-[Work preflight](../../Concrete/Memory/ReferenceSSA.lean) · [Producer equivalence](../../Concrete/Memory/ReferenceSSAValidation.lean) · [Stage failure outcomes](../../Concrete/Interfaces/Carriers.lean)
+Step 2 seals the `buildSSA` resource refusal clause. It requires
+`Profile.maxSSAWork` revision 1, the profile limit and a measurement above
+that limit. The outcome is `.incomplete`, exit 2.
 
-Next, `Memory.SSAResidualChecksSupported` scans all stored blocks. A
-residual check is supported only on a plain add with same-width integer
+The unsealed counting fixture charges one step per stored function,
+block (including its terminator) and instruction. At the fixture's
+registered `buildSSA.run`, `registered_work_resource_iff` proves that
+the exact resource refusal occurs if and only if the count exceeds the
+profile limit. Its `measured` is limit + 1, the first excess attempt.
+The step-2 reference producer runs without a work budget. Production
+enforcement begins with the step-5 checker.
+[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Fixture equivalence](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Stage failure outcomes](../../Concrete/Interfaces/Carriers.lean)
+
+The reference producer runs `Memory.SSAResidualChecksSupported` across
+all stored blocks. A residual check is supported only on a plain add with same-width integer
 operands and result, no address operands, and residual overflow checks
 with discriminator zero. Discharged checks are permitted. The registry
 admits the dedicated `.invalidInput ⟨Memory.SSAResidualChecksSupported, 1⟩`
@@ -253,9 +254,7 @@ Cutover exposed four defects in the compatibility path.
   [Lifetime checker](../../Concrete/Memory/SSALifetimes.lean) · [Dead-write control](../../ConcreteChecks/StageInterfaces/Memory/DeadVirtualWrite.lean)
 
 The final refusal classification adds the dedicated unsupported-check arm
-to the sealed contract. The current work meter bounds the reference
-preflight's traversal. The producer equivalence describes that meter
-and its first excess attempt. [Classification decision](../decisions.md#decided-2026-12-03-unsupported-check-refusal)
+to the sealed contract. [Classification decision](../decisions.md#decided-2026-12-03-unsupported-check-refusal)
 
 ## SSA → BIR
 

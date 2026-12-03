@@ -496,11 +496,24 @@ private theorem checkedAddLCB_block0_steps {x y : Int}
 
 /-! ### 2. Whole-program emitter witnesses -/
 
+private theorem registeredLCBEmitOk {bir : BIR s0Low lcbLinux} {out : LCBInput lcbLinux}
+    (emitted : EmitLCB.emitBIRUnvalidated (language := s0Lang) bir = .ok out)
+    (validated : EmitLCB.validateJobs out = .ok ()) :
+    (registry (backendControlPasses lcbLinux)).emit.run bir = .ok out := by
+  change emitGuarded (language := s0Lang) (ValidateEmit.emit (language := s0Lang)) bir = _
+  rw [emitGuarded_emit_lcb]
+  unfold EmitLCB.emitBIR
+  rw [emitted]
+  dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
+  rw [validated]
+  rfl
+
 -- Witness 2a: Two-result `u8` `addWithOverflow` (`20 + 22`) on LCB (`LCBEncoding` + exact exit 42)
 -- and LLVM (`LLVMMetadataMatches` + `@llvm.uadd.with.overflow.i8` declaration).
 theorem d5_witness_2a_checkedAdd_ok :
     ∃ (outLCB : LCBInput lcbLinux) (outLLVM : LLVMInput llvmMac),
       EmitLCB.emitBIRUnvalidated (language := s0Lang) (checkedAddBIR 20 22 lcbLinux) = .ok outLCB ∧
+      (registry (backendControlPasses lcbLinux)).emit.run (checkedAddBIR 20 22 lcbLinux) = .ok outLCB ∧
       LCBEncoding s0Lang (checkedAddBIR 20 22 lcbLinux) outLCB ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
         (.returned 42 ByteArray.empty) ∧
@@ -556,7 +569,7 @@ theorem d5_witness_2a_checkedAdd_ok :
       outLLVM.component.items := by
     cases Except.ok.inj hOutLLVM
     exact List.mem_cons_self
-  exact ⟨outLCB, outLLVM, hOutLCB, hEnc, hLcbObs, hRunLLVM,
+  exact ⟨outLCB, outLLVM, hOutLCB, registeredLCBEmitOk hOutLCB (by decide +kernel), hEnc, hLcbObs, hRunLLVM,
     EmitLLVM.emitBIR_metadataMatches hOutLLVM, hDeclMem⟩
 
 -- Witness 2b: Overflowing `u8` `addWithOverflow` (`255 + 1`) observes trap 134 with exact stderr
@@ -564,6 +577,7 @@ theorem d5_witness_2a_checkedAdd_ok :
 theorem d5_witness_2b_checkedAdd_overflow_trap :
     ∃ (outLCB : LCBInput lcbLinux) (outLLVM : LLVMInput llvmMac),
       EmitLCB.emitBIRUnvalidated (language := s0Lang) (checkedAddBIR 255 1 lcbLinux) = .ok outLCB ∧
+      (registry (backendControlPasses lcbLinux)).emit.run (checkedAddBIR 255 1 lcbLinux) = .ok outLCB ∧
       LCBEncoding s0Lang (checkedAddBIR 255 1 lcbLinux) outLCB ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
         (.trapped 134 .overflow expectedTrapSite expectedOverflowLine.toUTF8) ∧
@@ -617,7 +631,7 @@ theorem d5_witness_2b_checkedAdd_overflow_trap :
     obtain ⟨diags, hDiags, _, hItems, _⟩ := hMeta.launcherMatches
     have hD : diags = [expectedOverflowLine] := Option.some.inj (hDiags.symm.trans rfl)
     rw [hItems, hD]
-  exact ⟨outLCB, outLLVM, hOutLCB, hEnc, hLcbObs, hRunLLVM, hMeta, hLaunch⟩
+  exact ⟨outLCB, outLLVM, hOutLCB, registeredLCBEmitOk hOutLCB (by decide +kernel), hEnc, hLcbObs, hRunLLVM, hMeta, hLaunch⟩
 
 -- Witness 3 (`ISS-0117` width-policy contrast): well-formed `u32` arithmetic is ACCEPTED by LLVM
 -- and REFUSED by LCB with `.unsupportedFeature` citing `BackendPolicy.intWidthRule`, while
@@ -803,7 +817,9 @@ private theorem sameTargetBranch_observes_false :
 theorem d5_witness_5_same_target_branch_split :
     ∃ (outT outF : LCBInput lcbLinux),
       EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR true) = .ok outT ∧
+      (registry (backendControlPasses lcbLinux)).emit.run (sameTargetBranchBIR true) = .ok outT ∧
       EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR false) = .ok outF ∧
+      (registry (backendControlPasses lcbLinux)).emit.run (sameTargetBranchBIR false) = .ok outF ∧
       LCBEncoding s0Lang (sameTargetBranchBIR true) outT ∧
       LCBEncoding s0Lang (sameTargetBranchBIR false) outF ∧
       outT.body.blocks.size = 3 ∧
@@ -815,7 +831,8 @@ theorem d5_witness_5_same_target_branch_split :
   have hOutF : EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR false) = .ok outF := rfl
   have hEncT := emitBIRLCB_encoding (sameTargetBranchBIR_wf true) hOutT
   have hEncF := emitBIRLCB_encoding (sameTargetBranchBIR_wf false) hOutF
-  exact ⟨outT, outF, hOutT, hOutF, hEncT, hEncF, rfl,
+  exact ⟨outT, outF, hOutT, registeredLCBEmitOk hOutT (by decide +kernel),
+    hOutF, registeredLCBEmitOk hOutF (by decide +kernel), hEncT, hEncF, rfl,
     sameTargetBranch_observes_true, sameTargetBranch_observes_false⟩
 
 -- Witness 7: LCB refusal precedence (`requiresLCBLinking` beats `firstUnsupported`; `.load` cites

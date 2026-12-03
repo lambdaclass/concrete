@@ -360,9 +360,9 @@ theorem candidateOk : buildSSA input = .ok candidate := by
       (fun rule => StageFailure.validationFailed rule .program)
     let out := Register.candidate input functions
     unless Concrete.SSA.checkHandoff (language := L) out do
-      throw (StageFailure.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)
+      throw (StageFailure.validationFailed ⟨``Concrete.Interfaces.SSA.WF, 1⟩ .program)
     unless Register.checkAdds input out do
-      throw (StageFailure.validationFailed ⟨`Concrete.Interfaces.ResidualAddsMatch, 1⟩ .program)
+      throw (StageFailure.validationFailed ⟨``Concrete.Interfaces.ResidualAddsMatch, 1⟩ .program)
     return out) = .ok candidate
   rw [lower]
   with_unfolding_all simp only [Except.mapError, bind, Except.bind, formation, adds, ite_true]

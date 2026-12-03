@@ -25,7 +25,7 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
 /-- Registered resource refusal emitted when `profile.maxBIRSlots < ssa.frameSlots`. -/
 def frameSlotRefusal (measured limit : Nat) : ResourceRefusal :=
-  ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩, measured, limit⟩
+  ⟨⟨``Concrete.Interfaces.BIR.frameSlots, 1⟩, measured, limit⟩
 
 /-- Rule identifier cited if an off-domain SSA graph with an `.invalid` terminator
 is passed directly to `build`. Unreachable on any `SSA.WF` input. -/
@@ -833,7 +833,7 @@ theorem build_error_spec {language : CoreLanguage}
     (hWF : SSA.WF (language := language) ssa)
     (hErr : build ssa = .error failure) :
     ∃ bound, failure = .resource bound ∧
-      bound.rule = ⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧
+      bound.rule = ⟨``Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧
       bound.limit = profile.maxBIRSlots ∧
       bound.measured = ssa.frameSlots ∧
       bound.limit < bound.measured := by
@@ -871,7 +871,7 @@ def buildEntry {language : CoreLanguage} {lang : LoweringLanguage language.opera
   success ssa bir := BuildsBIR (language := language) ssa bir ∧ bir.mutableLocals = ssa.mutableLocals
   refusal ssa
     | .resource bound =>
-      bound.rule = ⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧ bound.limit = profile.maxBIRSlots ∧
+      bound.rule = ⟨``Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧ bound.limit = profile.maxBIRSlots ∧
         bound.measured = ssa.frameSlots ∧ bound.limit < bound.measured
     | _ => False
 
