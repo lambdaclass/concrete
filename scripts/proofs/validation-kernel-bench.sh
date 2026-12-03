@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Compare checked lookup on dense keys. Run inside nix develop.
+# Compare checked lookup and trie insertion on dense keys. Run inside nix develop.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 source scripts/checks/lib/gate_env.sh
-gate_limits 32 40000
+gate_limits 64 40000
 base=${1:-32}
 mode=${2:-all}
 [[ $# -le 2 && "$base" =~ ^[1-9][0-9]{0,4}$ && "$mode" =~ ^(all|trie)$ ]] ||
@@ -34,6 +34,15 @@ def trieCheck (table : Trie Nat) := checkRows table.lookup
 def listCheck (table : List (Nat × Nat)) := checkRows (fun key => Trie.assocLookup key table)
 def arrayCheck (table : Array Nat) := checkRows (fun key => table[key]?)
 
+def trieInsertCheck (_ : Unit) (keys values : List Nat) (budget : Nat) : Bool :=
+  let check := foldPairs () id (fun index (table : Trie Nat) key value => .step fun () =>
+    let table := table.insert key value
+    if table.lookup key == some value then .pure table else .reject () index)
+    0 Trie.empty keys values
+  match check.run budget with
+  | (.ok _, used) => used == budget
+  | _ => false
+
 def trieExpr : Trie Nat → Expr
   | .empty => mkApp (mkConst ``Trie.empty) (mkConst ``Nat)
   | .node value even odd =>
@@ -59,7 +68,8 @@ def payload (env : Environment) (name : Name) (type value : Expr) : IO Environme
 
 def bench (base : Nat) (trieOnly : Bool) : Elab.Command.CommandElabM Unit := do
   let env ← getEnv
-  let header := if trieOnly then "keys,direct_ns,trie_ns" else "keys,direct_ns,trie_ns,list_ns,array_ns"
+  let header := "keys,direct_ns,trie_ns,trie_insert_lookup_ns"
+  let header := if trieOnly then header else header ++ ",list_ns,array_ns"
   IO.println header
   for factor in [1, 2, 4, 8] do
     let keys := List.range (base * factor)
@@ -70,7 +80,8 @@ def bench (base : Nat) (trieOnly : Bool) : Elab.Command.CommandElabM Unit := do
     let budget := toExpr (2 * keys.length + 1)
     let cases := [
       (``directCheck, toTypeExpr Unit, toExpr ()),
-      (``trieCheck, mkApp (mkConst ``Trie) (mkConst ``Nat), trieExpr (Trie.ofAssoc entries))]
+      (``trieCheck, mkApp (mkConst ``Trie) (mkConst ``Nat), trieExpr (Trie.ofAssoc entries)),
+      (``trieInsertCheck, toTypeExpr Unit, toExpr ())]
     let cases := if trieOnly then cases else cases ++ [
       (``listCheck, toTypeExpr (List (Nat × Nat)), toExpr entries),
       (``arrayCheck, toTypeExpr (Array Nat), toExpr values.toArray)]

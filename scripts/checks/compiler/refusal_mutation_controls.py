@@ -336,7 +336,7 @@ def validation_cases():
             print("validation length mismatch: off-by-one mutant killed in both directions",
                   flush=True)
             return
-        raise HarnessError(f"unexpected validation control result: {result.stdout}{result.stderr}")
+        raise SystemExit(f"unexpected validation control result: {result.stdout}{result.stderr}")
 
     return [
         Case(variant(f"validation length mismatch {label}", [control], graph, lockstep,

@@ -41,11 +41,13 @@ private def runRemaining (check : Checker Rule Site α) (fuel : Nat) :
     | fuel + 1 => runRemaining (next ()) fuel
 termination_by structural check
 
-/-- Return the verdict and the number of steps actually performed. A computation that finishes
-on the last permitted step still yields its terminal verdict. -/
+/-- Return the verdict and the attempted step count. Exhaustion counts the first step beyond
+the budget without evaluating it. A check that finishes within budget reports its exact cost. -/
 def run (check : Checker Rule Site α) (budget : Nat) : Verdict Rule Site α × Nat :=
   let result := runRemaining check budget
-  (result.1, budget - result.2)
+  (result.1, match result.1 with
+    | .outOfBudget => budget + 1
+    | _ => budget - result.2)
 
 /-- Success can be stated independently of the reported step count. -/
 def Accepts (check : Checker Rule Site α) (budget : Nat) (value : α) : Prop :=
@@ -78,22 +80,44 @@ private theorem runRemaining_le (check : Checker Rule Site α) (fuel : Nat) :
       rw [runRemaining]
       exact Nat.le_trans (ih () fuel) (Nat.le_succ fuel)
 
+/-- Sequence two runs with the remaining budget, adding the attempted step counts.
+A refusal or exhaustion in the first run propagates its count unchanged. -/
+theorem run_bind (check : Checker Rule Site α) (next : α → Checker Rule Site β)
+    (budget : Nat) :
+    (check.bind next).run budget =
+      match check.run budget with
+      | (.ok value, used) =>
+        let result := (next value).run (budget - used)
+        (result.1, used + result.2)
+      | (.reject rule site, used) => (.reject rule site, used)
+      | (.outOfBudget, used) => (.outOfBudget, used) := by
+  simp only [run, runRemaining_bind]
+  cases h : check.runRemaining budget with
+  | mk verdict remaining =>
+    have bounded : remaining ≤ budget := by simpa [h] using check.runRemaining_le budget
+    cases verdict with
+    | ok value =>
+      have left : budget - (budget - remaining) = remaining := by omega
+      simp only [left]
+      cases hNext : (next value).runRemaining remaining with
+      | mk verdict rest =>
+        have restBounded : rest ≤ remaining := by
+          simpa [hNext] using (next value).runRemaining_le remaining
+        cases verdict <;> simp <;> omega
+    | reject rule site => rfl
+    | outOfBudget => rfl
+
 /-- A successful sequence has a successful first check and continuation at the remaining budget. -/
 theorem accepts_bind {check : Checker Rule Site α} {next : α → Checker Rule Site β}
     {budget : Nat} {result : β} (ok : (check.bind next).Accepts budget result) :
     ∃ value used, check.run budget = (.ok value, used) ∧
       (next value).Accepts (budget - used) result := by
-  simp only [Accepts, run, runRemaining_bind] at ok
-  cases h : check.runRemaining budget with
-  | mk verdict remaining =>
+  rw [Accepts, run_bind] at ok
+  cases h : check.run budget with
+  | mk verdict used =>
     rw [h] at ok
     cases verdict with
-    | ok value =>
-      have bounded : remaining ≤ budget := by simpa [h] using check.runRemaining_le budget
-      have left : budget - (budget - remaining) = remaining := by omega
-      refine ⟨value, budget - remaining, by simp [run, h], ?_⟩
-      rw [left]
-      exact ok
+    | ok value => exact ⟨value, used, rfl, ok⟩
     | reject rule site => cases ok
     | outOfBudget => cases ok
 
@@ -117,11 +141,10 @@ theorem run_add_of_finished (check : Checker Rule Site α) (budget extra : Nat)
     check.run (budget + extra) = check.run budget := by
   unfold run at finished ⊢
   rw [runRemaining_add check budget extra finished]
-  simp only
-  congr 1
-  omega
+  cases h : check.runRemaining budget with
+  | mk verdict remaining => cases verdict <;> simp_all <;> omega
 
-/-- Identical budgets and inputs have identical verdicts and step counts. -/
+/-- At a fixed input and budget, any two reported step counts agree. -/
 theorem steps_deterministic (check : Checker Rule Site α) (budget first second : Nat)
     (hFirst : (check.run budget).2 = first) (hSecond : (check.run budget).2 = second) :
     first = second :=
@@ -143,28 +166,66 @@ theorem steps_deterministic (check : Checker Rule Site α) (budget first second 
     (step next).Accepts (budget + 1) value ↔ (next ()).Accepts budget value := by
   simp [Accepts, run, runRemaining]
 
-private theorem remaining_eq_zero_of_outOfBudget (check : Checker Rule Site α) (budget : Nat)
-    (stopped : (check.runRemaining budget).1 = .outOfBudget) :
-    (check.runRemaining budget).2 = 0 := by
+/-- With positive budget, a step runs its continuation and adds one attempted step. -/
+theorem run_step_succ (next : Unit → Checker Rule Site α) (budget : Nat) :
+    (step next).run (budget + 1) =
+      (((next ()).run budget).1, ((next ()).run budget).2 + 1) := by
+  have bounded := (next ()).runRemaining_le budget
+  simp only [run, runRemaining]
+  cases h : (next ()).runRemaining budget with
+  | mk verdict remaining =>
+    rw [h] at bounded
+    cases verdict <;> simp_all <;> omega
+
+/-- A completed check uses at most its supplied budget. -/
+theorem spent_le_budget (check : Checker Rule Site α) (budget : Nat)
+    (finished : (check.run budget).1 ≠ .outOfBudget) : (check.run budget).2 ≤ budget := by
+  unfold run at finished ⊢
+  cases h : check.runRemaining budget with
+  | mk verdict remaining => cases verdict <;> simp_all
+
+/-- Exhaustion reports the first attempted step beyond the limit. -/
+theorem spent_of_outOfBudget {check : Checker Rule Site α} {budget : Nat}
+    (stopped : (check.run budget).1 = .outOfBudget) : (check.run budget).2 = budget + 1 := by
+  unfold run at stopped ⊢
+  cases h : check.runRemaining budget with
+  | mk verdict remaining => cases verdict <;> simp_all
+
+/-- Increasing the budget never decreases the attempted step count. -/
+theorem spent_mono (check : Checker Rule Site α) {small large : Nat} (le : small ≤ large) :
+    (check.run small).2 ≤ (check.run large).2 := by
+  induction check generalizing small large with
+  | pure value => simp [run, runRemaining]
+  | reject rule site => simp [run, runRemaining]
+  | step next ih =>
+    cases large with
+    | zero =>
+      have : small = 0 := by omega
+      subst small
+      exact Nat.le_refl _
+    | succ large =>
+      rw [run_step_succ]
+      cases small with
+      | zero =>
+        change 1 ≤ ((next ()).run large).2 + 1
+        omega
+      | succ small =>
+        rw [run_step_succ]
+        exact Nat.succ_le_succ (ih () (small := small) (large := large) (by omega))
+
+/-- Replaying a completed run at its exact cost gives the same result. -/
+theorem run_at_spent (check : Checker Rule Site α) (budget : Nat)
+    (finished : (check.run budget).1 ≠ .outOfBudget) :
+    check.run (check.run budget).2 = check.run budget := by
   induction check generalizing budget with
-  | pure value => simp [runRemaining] at stopped
-  | reject rule site => simp [runRemaining] at stopped
+  | pure value => simp [run, runRemaining]
+  | reject rule site => simp [run, runRemaining]
   | step next ih =>
     cases budget with
-    | zero => simp [runRemaining]
+    | zero => simp [run, runRemaining] at finished
     | succ budget =>
-      simpa only [runRemaining] using ih () budget (by simpa only [runRemaining] using stopped)
-
-/-- The reported count never exceeds the supplied budget. -/
-theorem spent_le_budget (check : Checker Rule Site α) (budget : Nat) :
-    (check.run budget).2 ≤ budget :=
-  Nat.sub_le _ _
-
-/-- An exhausted check spent exactly the configured number of steps. -/
-theorem spent_of_outOfBudget {check : Checker Rule Site α} {budget : Nat}
-    (stopped : (check.run budget).1 = .outOfBudget) : (check.run budget).2 = budget := by
-  simp only [run] at stopped ⊢
-  rw [remaining_eq_zero_of_outOfBudget check budget stopped, Nat.sub_zero]
+      rw [run_step_succ] at finished ⊢
+      rw [run_step_succ, ih () budget finished]
 
 /-- Spend one step before evaluating a Boolean rule. -/
 def guard (rule : Rule) (site : Site) (test : Unit → Bool) : Checker Rule Site Unit :=

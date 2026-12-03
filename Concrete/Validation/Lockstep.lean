@@ -2,7 +2,7 @@ import Concrete.Validation.Checker
 
 namespace Concrete.Validation
 
-variable {Rule Site α β : Type}
+variable {Rule Site α β State : Type}
 
 /-- The lists have equal length and corresponding elements satisfy the indexed relation. -/
 inductive Aligned (rel : Nat → α → β → Prop) : Nat → List α → List β → Prop where
@@ -10,17 +10,35 @@ inductive Aligned (rel : Nat → α → β → Prop) : Nat → List α → List 
   | cons {index : Nat} {a : α} {b : β} {as : List α} {bs : List β} :
     rel index a b → Aligned rel (index + 1) as bs → Aligned rel index (a :: as) (b :: bs)
 
-/-- Check aligned lists in order. A step pays for inspecting the next pair of list constructors.
-The element checker pays for its own work. On a length mismatch, report the first unpaired index. -/
-def forPairs (lengthRule : Rule) (lengthSite : Nat → Site)
-    (check : Nat → α → β → Checker Rule Site Unit) (index : Nat) :
-    List α → List β → Checker Rule Site Unit
+/-- Thread state through a list in order. Each constructor inspection, including the final
+empty list, costs one step. The element checker meters its own work. -/
+def foldList (check : Nat → State → α → Checker Rule Site State) (index : Nat)
+    (state : State) (items : List α) : Checker Rule Site State :=
+  .step fun () =>
+    match items with
+    | [] => .pure state
+    | item :: rest =>
+      (check index state item).bind fun state => foldList check (index + 1) state rest
+termination_by structural items
+
+/-- Thread state through aligned lists in order. A step pays for inspecting the next pair of
+constructors. The element checker meters its own work. A mismatch reports the first unpaired index. -/
+def foldPairs (lengthRule : Rule) (lengthSite : Nat → Site)
+    (check : Nat → State → α → β → Checker Rule Site State) (index : Nat)
+    (state : State) : List α → List β → Checker Rule Site State
   | as, bs => .step fun () =>
     match as, bs with
-    | [], [] => .pure ()
+    | [], [] => .pure state
     | a :: as, b :: bs =>
-      (check index a b).bind fun () => forPairs lengthRule lengthSite check (index + 1) as bs
+      (check index state a b).bind fun state =>
+        foldPairs lengthRule lengthSite check (index + 1) state as bs
     | _, _ => .reject lengthRule (lengthSite index)
+
+/-- Check aligned lists without carrying state. -/
+def forPairs (lengthRule : Rule) (lengthSite : Nat → Site)
+    (check : Nat → α → β → Checker Rule Site Unit) (index : Nat) :
+    List α → List β → Checker Rule Site Unit :=
+  foldPairs lengthRule lengthSite (fun index () => check index) index ()
 
 /-- Success establishes complete pairwise coverage, using the caller's element soundness proof. -/
 theorem forPairs_sound {lengthRule : Rule} {lengthSite : Nat → Site}
@@ -32,19 +50,19 @@ theorem forPairs_sound {lengthRule : Rule} {lengthSite : Nat → Site}
   induction as generalizing bs index budget with
   | nil =>
     cases budget with
-    | zero => cases bs <;> simp [forPairs] at ok
+    | zero => cases bs <;> simp [forPairs, foldPairs] at ok
     | succ budget =>
       cases bs with
       | nil => exact .nil index
-      | cons b bs => simp [forPairs] at ok
+      | cons b bs => simp [forPairs, foldPairs] at ok
   | cons a as ih =>
     cases budget with
-    | zero => cases bs <;> simp [forPairs] at ok
+    | zero => cases bs <;> simp [forPairs, foldPairs] at ok
     | succ budget =>
       cases bs with
-      | nil => simp [forPairs] at ok
+      | nil => simp [forPairs, foldPairs] at ok
       | cons b bs =>
-        simp only [forPairs, Checker.accepts_step_succ] at ok
+        simp only [forPairs, foldPairs, Checker.accepts_step_succ] at ok
         obtain ⟨⟨⟩, _, head, tail⟩ := Checker.accepts_bind ok
         exact .cons (sound index a b budget (congrArg Prod.fst head)) (ih tail)
 

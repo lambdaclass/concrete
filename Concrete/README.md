@@ -426,20 +426,27 @@ The certificate format is a **list of per-edge entries**, composed by the proved
 [The checker-first decision](../docs/decisions.md#decided-2026-12-02-checker-first) governs the
 structural pass conversion. `Validation/Trie.lean` provides persistent Nat-keyed tables and
 proves lookup after insertion and agreement with first-binding-wins association lists.
-`Checker.run` returns a verdict and the exact steps spent. A step suspends the work until fuel
-is available. Terminal success or rejection spends no further fuel. Pass authors put each unit
-of validation work inside a step. `forPairs` spends one step on each pair of list constructors
-and lets its element checker spend additional steps. Its soundness theorem gives equal-length
-coverage and the element relation at every position.
+`Checker.run` returns a verdict and the attempted step count. A step suspends the work until
+fuel is available. Success and rule rejection report the exact steps performed. Exhaustion reports
+`budget + 1`, counting the first unpermitted step without evaluating it. This gives resource
+refusals a measured count strictly above the limit. The public run lemmas cover step counts under
+larger budgets, replay at the exact cost of a finished run, and sequencing with the remaining
+budget. Pass authors put each unit of validation work inside a step. `foldList` and `foldPairs`
+thread state through metered element checks and spend one step per constructor inspection,
+including the final inspection. `forPairs` is the stateless
+specialization. Its soundness theorem gives equal-length coverage and the element relation at
+every position.
 
 Run the [kernel benchmark](../scripts/proofs/validation-kernel-bench.sh) with
 `nix develop --command bash scripts/proofs/validation-kernel-bench.sh 64`.
 Each variant checks the same dense keys in order and spends exactly two steps per row plus one
 for the end of the lists. The direct computation is a linear control. The timings are medians
 of five wall-time measurements of kernel admission of an `Eq.refl true` proof. The measurements
-exclude Lean startup and construction and declaration of the closed input data.
+exclude Lean startup and construction and declaration of the closed input data. The
+`trie_insert_lookup_ns` variant starts with an empty trie and times insertion followed by lookup
+of each inserted binding inside the kernel. The `trie_ns` variant times lookup on a prebuilt trie.
 
-Measurements use one Lean worker on x86-64 Linux (Ryzen 9 9950X3D, Lean 4.35.0).
+The lookup-only baseline used one Lean worker on x86-64 Linux (Ryzen 9 9950X3D, Lean 4.35.0).
 Times below are in milliseconds.
 
 | Keys | Direct control | Binary trie | List scan | Array index |
@@ -451,7 +458,7 @@ Times below are in milliseconds.
 | 8× / 1× | 9.57× | 12.74× | 88.23× | 74.68× |
 
 Use `nix develop --command bash scripts/proofs/validation-kernel-bench.sh 1024 trie` to
-measure the trie and direct control at larger sizes.
+measure both trie variants and the direct control at larger sizes.
 
 | Keys | Direct control | Binary trie |
 | ---: | ---: | ---: |
