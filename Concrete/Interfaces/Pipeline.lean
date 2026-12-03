@@ -1075,6 +1075,26 @@ theorem PassFunctions.emitEntry_trusted_of_lcb {profile : Profile}
 
 /-! ### Registry, private `RoutePipeline`, and end-to-end composition -/
 
+/-- The checked-add expansion handles every residual obligation in the stored CFG.
+Discharged check metadata is unconstrained. -/
+def Memory.SSAResidualChecksSupported {slice : Slice} {profile : Profile}
+    (memory : Memory (sliceLoweringLanguage slice) profile) : Bool :=
+  let discharged := fun (check : OperationCheck) => check.disposition != .residual
+  let supported : MemoryInst (sliceLoweringLanguage slice) → Bool
+    | .call _ _ _ checks => checks.all discharged
+    | .op (opcode := opcode) (types := inputs) (ty := output) _ _ _ checks addresses =>
+      checks.all discharged ||
+        (decide (opcode = .arithmetic (.plain .add)) && addresses.isEmpty &&
+          (match inputs, output with
+           | [.scalar (.int lhs), .scalar (.int rhs)], .scalar (.int result) =>
+             decide (lhs = result ∧ rhs = result)
+           | _, _ => false) &&
+          checks.all (fun check => discharged check || (check.trap == .overflow && check.discriminator == 0)))
+    | _ => true
+  memory.functions.all fun (_, _, graph) =>
+    graph.blocks.toList.all fun block =>
+      block.body.all fun op => supported op.instruction
+
 /-- Only pass implementations vary at the public boundary. Their semantic and
 grammar indices are selected by the repository. -/
 abbrev Passes (slice : Slice) (profile : Profile) :=
@@ -1135,9 +1155,11 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
   buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
     SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
       BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
-    fun _ r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
+    fun memory r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
                   b.limit = profile.maxSSAWork ∧ b.limit < b.measured)
-            ∨ ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩
+            ∨ (∃ rule site, r = .validationFailed rule site)
+            ∨ (r = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧
+                memory.SSAResidualChecksSupported = false), fun _ _ => True⟩
   ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
   buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
     BIR.WF (language := sliceLanguage slice), (fun ssa bir =>

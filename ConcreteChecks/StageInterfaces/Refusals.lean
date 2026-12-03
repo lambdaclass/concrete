@@ -344,14 +344,23 @@ namespace StageInterfaceControls
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
-theorem buildSSA_invalidInput_excluded {slice : Slice} {profile : Profile}
+theorem buildSSA_invalidInput_iff {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (memory : Memory (sliceLoweringLanguage slice) profile)
-    (rule : RuleId) : ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
-  intro refuses
-  change (∃ b : ResourceRefusal, StageFailure.invalidInput rule = .resource b ∧
+    (rule : RuleId) :
+    (registry passes).buildSSA.refusal memory (.invalidInput rule) ↔
+      rule = ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧ memory.SSAResidualChecksSupported = false := by
+  change ((∃ b : ResourceRefusal, StageFailure.invalidInput rule = .resource b ∧
     b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ b.limit = profile.maxSSAWork ∧ b.limit < b.measured) ∨
-    (∃ rejectedRule site, StageFailure.invalidInput rule = .validationFailed rejectedRule site) at refuses
-  rcases refuses with ⟨_, impossible, _⟩ | ⟨_, _, impossible⟩ <;> cases impossible
+    (∃ rejectedRule site, StageFailure.invalidInput rule = .validationFailed rejectedRule site) ∨
+    (StageFailure.invalidInput rule = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧
+      memory.SSAResidualChecksSupported = false)) ↔ _
+  constructor
+  · rintro (⟨_, impossible, _⟩ | ⟨_, _, impossible⟩ | ⟨eq, unsupported⟩)
+    · cases impossible
+    · cases impossible
+    · exact ⟨StageFailure.invalidInput.inj eq, unsupported⟩
+  · rintro ⟨rfl, unsupported⟩
+    exact .inr (.inr ⟨rfl, unsupported⟩)
 
 -- The mocked work refusal used in the lowering-chain precedence control is admitted.
 theorem buildSSA_work_refusal {slice : Slice} {profile : Profile}
@@ -363,7 +372,9 @@ theorem buildSSA_work_refusal {slice : Slice} {profile : Profile}
   intro bound mock
   change (∃ b : ResourceRefusal, StageFailure.resource bound = .resource b ∧
     b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ b.limit = profile.maxSSAWork ∧ b.limit < b.measured) ∨
-    (∃ rule site, StageFailure.resource bound = .validationFailed rule site)
+    (∃ rule site, StageFailure.resource bound = .validationFailed rule site) ∨
+    (StageFailure.resource bound = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧
+      memory.SSAResidualChecksSupported = false)
   exact Or.inl ⟨_, rfl, rfl, rfl, Nat.lt_succ_self _⟩
 
 end StageInterfaceControls

@@ -368,11 +368,17 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
 def stage_failure_cases():
     outcome = "  | .invalidInput _ | .validationFailed .. => .internal"
     resource_outcome = "  | .resource _ | .unsupportedProfile _ | .unsupportedFeature .. | .lcbLinkingUnavailable =>"
-    clause = (
-        "    fun _ r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧\n"
+    work = (
+        "    fun memory r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧\n"
         "                  b.limit = profile.maxSSAWork ∧ b.limit < b.measured)\n"
-        "            ∨ ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩"
+        "            ∨ "
     )
+    invalid = (
+        "(r = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧\n"
+        "                memory.SSAResidualChecksSupported = false)"
+    )
+    validation = "(∃ rule site, r = .validationFailed rule site)\n            ∨ "
+    clause = work + validation + invalid + ", fun _ _ => True⟩"
     return [
         *pinned_proof_case(
             "resource failure exit class", Path("Concrete/Interfaces/Carriers.lean"),
@@ -382,7 +388,7 @@ def stage_failure_cases():
             ("Tactic `rfl` failed", "StageFailure.resource", "FailureClass.incomplete")),
         *pinned_proof_case(
             "buildSSA admits work exhaustion", PIPELINE, clause,
-            "    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩",
+            clause.replace(work, "    fun memory r => "),
             "Refusals", "buildSSA_work_refusal", "  change (∃ b : ResourceRefusal",
             ("'change' tactic failed", "StageFailure.validationFailed", ".buildSSA.refusal")),
         *pinned_proof_case(
@@ -391,9 +397,9 @@ def stage_failure_cases():
             "CarrierControls", "validationFailed_internal", "  rfl",
             ("Tactic `rfl` failed", ".refused", ".internal")),
         *pinned_proof_case(
-            "buildSSA excludes invalid input", PIPELINE, clause,
-            "    fun _ _ => True, fun _ _ => True⟩",
-            "Refusals", "buildSSA_invalidInput_excluded", "  change (∃ b : ResourceRefusal",
+            "buildSSA excludes unrelated invalid input", PIPELINE, clause,
+            clause.replace(invalid, "(∃ rule, r = .invalidInput rule)").replace("fun memory r", "fun _ r"),
+            "Refusals", "buildSSA_invalidInput_iff", "  change ((∃ b : ResourceRefusal",
             ("'change' tactic failed", "StageFailure.validationFailed", ".buildSSA.refusal")),
     ]
 

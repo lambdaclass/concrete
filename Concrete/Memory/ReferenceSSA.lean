@@ -342,7 +342,8 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
     match classifyResidualAdd mInst with
     | .malformed _ => .error malformedResidualAddRule
     | .residual t mDst mLhs mRhs _ checks addresses _ => do
-        unless addresses.isEmpty && checks.all (fun c => c.disposition != .residual || c.trap == .overflow) do
+        unless addresses.isEmpty && checks.all (fun check => check.disposition != .residual ||
+            (check.trap == .overflow && check.discriminator == 0)) do
           throw malformedResidualAddRule
         let (lhsLoads, sLhs, nr1) ← lowerRead (operandSite 0) env mLhs nextReg
         let afterLhs := env.afterRead mLhs
@@ -609,39 +610,18 @@ namespace Concrete.Memory.ReferenceSSA
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-/-- A residual check must have the typed operation and discriminator implemented by
-the checked-add expansion. Other instructions may carry discharged checks. -/
-def supportsResidualChecks {slice : Slice} (inst : MemoryInst (EarlyLowering slice)) : Bool :=
-  let discharged := fun (check : OperationCheck) => check.disposition != .residual
-  match classifyResidualAdd inst with
-  | .residual _ _ _ _ _ checks addresses _ =>
-    addresses.isEmpty && checks.all (fun check =>
-      discharged check || (check.trap == .overflow && check.discriminator == 0))
-  | .malformed _ => false
-  | .other _ =>
-    match inst with
-    | .op _ _ _ checks _ | .call _ _ _ checks => checks.all discharged
-    | _ => true
-
-/-- Inspect the entire stored function table, including unreachable blocks. -/
-def residualChecksSupported {slice : Slice} {profile : Profile}
-    (memory : EarlyMem slice profile) : Bool :=
-  memory.functions.all fun (_, _, graph) =>
-    graph.blocks.toList.all fun block =>
-      block.body.all fun op => supportsResidualChecks op.instruction
-
 def residualCheckRefusal : StageFailure :=
-  .validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program
+  .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩
 
 def preflightResidualChecks {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure Unit :=
-  if residualChecksSupported memory then .ok () else .error residualCheckRefusal
+  if memory.SSAResidualChecksSupported then .ok () else .error residualCheckRefusal
 
 theorem preflightResidualChecks_refuses_iff {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) :
     preflightResidualChecks memory = .error residualCheckRefusal ↔
-      residualChecksSupported memory = false := by
-  cases h : residualChecksSupported memory <;> simp [preflightResidualChecks, h]
+      memory.SSAResidualChecksSupported = false := by
+  cases h : memory.SSAResidualChecksSupported <;> simp [preflightResidualChecks, h]
 
 /-- Construct SSA and validate formation and checked-add accounting. -/
 def buildSSA {slice : Slice} {profile : Profile}

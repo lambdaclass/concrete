@@ -3,6 +3,7 @@ import Concrete.Validation.RegisterFormation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 import ConcreteChecks.StageInterfaces.D5Core
 import Concrete.BIR.Build
+import ConcreteChecks.StageInterfaces.Refusals
 
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA
@@ -79,25 +80,34 @@ private def deadArithmetic (opcode : ArithOp) (checks : List OperationCheck) : M
     (⟨⟨⟨0⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy u8) ()
     (.cons (.literal ⟨[2]⟩) (.cons (.literal ⟨[1]⟩) .nil)) checks []
 
-theorem register_nonzero_discriminator_refused :
-    (registry referencePasses).buildSSA.run (withDeadOperation (deadArithmetic .add
-      [{ residual with discriminator := 1 }])) = .error residualCheckRefusal ∧
-    ((registry referencePasses).buildSSA.run (withDeadOperation (deadArithmetic .add
-      [{ discharged with discriminator := 1 }]))).toOption.isSome = true := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+private abbrev residualRule : StageFailure := .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩
 
-theorem register_residual_non_add_refused :
-    (registry referencePasses).buildSSA.run (withDeadOperation (deadArithmetic .sub [residual])) =
-      .error residualCheckRefusal ∧
-    ((registry referencePasses).buildSSA.run (withDeadOperation (deadArithmetic .sub [discharged]))).toOption.isSome =
-      true := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+private theorem registeredResidualRefusal (input : EarlyMem slice0 profile) :
+    (registry referencePasses).buildSSA.refusal input residualRule ↔
+      input.SSAResidualChecksSupported = false := by
+  exact (StageInterfaceControls.buildSSA_invalidInput_iff referencePasses input _).trans
+    (by simp)
 
-theorem register_mixed_residual_checks_refused :
-    (registry referencePasses).buildSSA.run (withDeadOperation (deadArithmetic .add
-      [residual, { residual with discriminator := 1 }])) = .error residualCheckRefusal ∧
-    ((registry referencePasses).buildSSA.run (withDeadOperation (deadArithmetic .add
-      [residual, { discharged with discriminator := 1 }]))).toOption.isSome = true := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+/-- The same registry that emits the exact invalid-input rule admits it only
+for unsupported lists of residual checks. -/
+theorem register_residual_refusal_exact :
+    let edge := (registry referencePasses).buildSSA
+    let cases := [
+      (withCallCheck residual, withCallCheck discharged),
+      (withDeadOperation (deadArithmetic .add [{residual with discriminator := 1}]),
+       withDeadOperation (deadArithmetic .add [{discharged with discriminator := 1}])),
+      (withDeadOperation (deadArithmetic .sub [residual]),
+       withDeadOperation (deadArithmetic .sub [discharged])),
+      (withDeadOperation (deadArithmetic .add [residual, {residual with discriminator := 1}]),
+       withDeadOperation (deadArithmetic .add [residual, {discharged with discriminator := 1}]))]
+    ∀ fixture ∈ cases,
+      edge.run fixture.1 = .error residualRule ∧ edge.refusal fixture.1 residualRule ∧
+        (edge.run fixture.2).isOk = true ∧ ¬ edge.refusal fixture.2 residualRule := by
+  intro edge fixtures fixture member
+  simp only [fixtures, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl <;>
+    refine ⟨by with_unfolding_all rfl, (registeredResidualRefusal _).mpr (by decide +kernel),
+      by decide +kernel, ?_⟩ <;>
+    rw [registeredResidualRefusal] <;> decide +kernel
 
 end StageInterfaceControls.EntryReentry

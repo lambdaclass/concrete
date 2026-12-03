@@ -1993,7 +1993,9 @@ example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (registry passes).buildSSA.refusal memory failure =
       ((∃ b, failure = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
         b.limit = profile.maxSSAWork ∧ b.limit < b.measured) ∨
-        ∃ rule site, failure = .validationFailed rule site) := rfl
+        (∃ rule site, failure = .validationFailed rule site) ∨
+        (failure = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧
+          memory.SSAResidualChecksSupported = false)) := rfl
 
 /-- Every stage in a prefix pipeline carries direct/validator evidence and trivial trust. -/
 private inductive DirectPrefix : {A B : Type} → Pipeline A B → Prop
