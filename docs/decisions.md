@@ -14,6 +14,52 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-02-internal-failure"></a>
+## Decided 2026-12-02 — Validated compiler stages may fail internally
+
+Status: decided
+Source: owner
+
+Context: the coordinator asked, under [checker-first](#decided-2026-12-02-checker-first) (verbatim
+from the chat, formatting removed):
+
+> Question: may the compiler stop with an "internal error" on a correct program?
+>
+> Today, the main compiler stages carry a proof that they always succeed on valid input. With checker-first, a checker may reject the compiler's output if the compiler has a bug. The result is an "internal compiler error" with no output file: the compiler never produces wrong code, but it can occasionally refuse a correct program.
+>
+> - (a) Allow it. We treat any such error as a top-priority bug, and we catch these errors through many generated test programs. What the language accepts or rejects, and the error messages, don't change. This is much less proof work.
+> - (b) Don't allow it. Every stage also needs a proof that it always succeeds. That keeps today's guarantee, but it adds back a large share of the proof work checker-first saves.
+>
+> Codex, Gemini and I all recommend (a). Real verified compilers such as CompCert make this same trade.
+
+Owner's answer (2026-12-02), verbatim:
+
+> A do A
+
+Decided, option (a): a validated compiler stage may end with an internal compiler error that
+publishes no output, instead of carrying a proof that it always succeeds. Any such error is a
+top-priority bug, and generated test programs search for them. What the language accepts or
+rejects, and the error messages, don't change.
+
+<a id="decided-2026-12-02-five-practices"></a>
+## Decided 2026-12-02 — Five working practices
+
+Status: decided
+Source: owner
+
+Context: asked what would make the project much better, the coordinator proposed five practices:
+the checker-first strategy; one shared proof kit, built once and reused by every checker; testing
+the compiler against the Lean model on generated programs before writing proofs; shorter records;
+and reliable automation (one watcher service for test runs, builds done once and reused).
+
+Owner's answer (2026-12-02), verbatim:
+
+> go ahead with all five
+
+Decided: all five practices are adopted. Checker-first is recorded
+[separately](#decided-2026-12-02-checker-first). How each is carried out follows the standing
+decision rules.
+
 <a id="decided-2026-12-02-checker-first"></a>
 ## Decided 2026-12-02 — Adopt the checker-first proof strategy
 

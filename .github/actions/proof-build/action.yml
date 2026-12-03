@@ -1,0 +1,35 @@
+name: Restore this run's Lean build
+description: >-
+  Download the archive the Lean build job of this workflow run packed, verify that it was built from
+  this commit with this toolchain and that its bytes are the ones the Lean build job published, then
+  restore it and confirm with Lake that every product is current without building anything
+  (scripts/proofs/shared_build.sh restore). Use it after ./.github/actions/lake-packages and the
+  Lean install.
+
+inputs:
+  artifact-name:
+    description: The Lean build job's artifact-name output.
+    required: true
+  artifact-key:
+    description: The Lean build job's artifact-key output (commit and toolchain identity).
+    required: true
+  artifact-sha256:
+    description: The Lean build job's artifact-sha256 output (SHA-256 of the archive).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download this run's Lean build
+      uses: actions/download-artifact@v4
+      with:
+        # An empty name would download every artifact of the run; a missing one fails instead.
+        name: ${{ inputs.artifact-name || 'missing-lake-build' }}
+        path: ${{ runner.temp }}/lake-build
+
+    - name: Verify and restore the Lean build (scripts/proofs/shared_build.sh restore)
+      shell: "nix develop .#gates --command bash --noprofile --norc -eo pipefail {0}"
+      env:
+        PROOF_BUILD_KEY: ${{ inputs.artifact-key }}
+        PROOF_BUILD_SHA256: ${{ inputs.artifact-sha256 }}
+      run: bash scripts/proofs/shared_build.sh restore "$RUNNER_TEMP/lake-build/lake-build.tar.zst"
