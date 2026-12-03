@@ -22,6 +22,8 @@ def storeVirtualRoot (q : MemoryRegisters language profile) (root : PlaceId) (ty
   let marked := Memory.markWritten q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) owners
   {marked with virtualValues := (root, value) :: AList.erase q.virtualValues root}
 
+#guard_msgs (drop info) in #print axioms storeVirtualRoot.eq_1
+
 theorem VirtualRootReady.writes {memory : Memory lang profile} {q : MemoryRegisters language profile}
     {ty : language.operands.Ty} {root owners ceiling}
     (ready : VirtualRootReady memory q (ty := ty) root owners ceiling) (value : language.operands.Val) :

@@ -140,6 +140,13 @@ def lowerOperands {slice : Slice} (site : Nat → CFGSite) :
     let (tail, values, after, final) ← lowerOperands site (env.afterRead arg) rest next (index + 1)
     return (loads ++ tail, ⟨ty, value⟩ :: values, after, final)
 
+#guard_msgs (drop info) in #print axioms lowerArgs.eq_1
+#guard_msgs (drop info) in #print axioms lowerArgs.eq_2
+#guard_msgs (drop info) in #print axioms lowerArgs.eq_def
+#guard_msgs (drop info) in #print axioms lowerOperands.eq_1
+#guard_msgs (drop info) in #print axioms lowerOperands.eq_2
+#guard_msgs (drop info) in #print axioms lowerOperands.eq_def
+
 /-- A located instruction writes directly to its destination. Only virtual destinations
 allocate a register and update the renaming environment. -/
 def lowerDest {slice : Slice} (env : Env slice) {ty : EarlyTy}

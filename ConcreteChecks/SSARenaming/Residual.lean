@@ -479,4 +479,104 @@ theorem residualMaterializedTrueEdge :
     · with_unfolding_all exact
         ⟨_, _, rfl, rfl, rfl, bool true, _, true, rfl, rfl, [], _, _, rfl, rfl, rfl, .nil _⟩
 
+-- A separate materialized input lets both loads execute, even though the
+-- checked add will trap and leave its destination uninitialized.
+private def loadedTrapAdd : MemoryInst low :=
+  checkedAdd (bytePlace 0) (.copy (bytePlace 1)) (.copy (bytePlace 1))
+
+private def loadedTrapInput : Mem :=
+  { physicalTrapInput with
+    functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)], ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .beginLifetime ⟨1⟩⟩,
+        ⟨origin, .bind (bytePlace 1) (literalByte 130)⟩, ⟨origin, loadedTrapAdd⟩],
+        .ret (some ⟨u8, .copy (bytePlace 0)⟩), []⟩]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized)])]
+    layouts := [(mainFn, [(⟨0⟩, .scalar 1 1), (⟨1⟩, .scalar 1 1)])] }
+
+private def loadedTrapOutput : Output :=
+  (edge.run loadedTrapInput).toOption.getD trapOutput
+
+private theorem loadedTrapBuilt : edge.run loadedTrapInput = .ok loadedTrapOutput := by
+  with_unfolding_all rfl
+
+private abbrev loadedTrapView := loadedTrapOutput.regView (language := L)
+private def loadSite (idx : Nat) : CFGSite := .instOperand mainFn ⟨0⟩ 3 idx
+private def loadedOperand (idx : Nat) : SSAOp low :=
+  .synthetic (loadSite idx) (.load .copy (⟨idx⟩ : SSAValue EarlyTy u8) (bytePlace 1).logical)
+private def loadedOperands : List (SSAOp low) := [loadedOperand 0, loadedOperand 1]
+private def loadedAdd : SSAOp low :=
+  .located origin (.addWithOverflow .u8 (.reg ⟨2⟩) (.reg ⟨3⟩) (.value ⟨0⟩) (.value ⟨1⟩))
+
+private def loadedSource : State :=
+  let opened := openPhysicalTrap (loadedTrapInput.entryState (language := L))
+  let scratchRange : Hybrid.Range := ⟨⟨⟨0⟩, 2, some ⟨1⟩⟩, 1, 1⟩
+  let both : State := {opened with
+    instruction := 3
+    live := ⟨1⟩ :: opened.live
+    materialized := (⟨1⟩, scratchRange) :: opened.materialized
+    bytes := ⟨(⟨1⟩, ConcreteSpec.Core.Mem.candidate ⟨0⟩ 2 1 1) :: opened.bytes.blocks, 2⟩ }
+  (loadedTrapInput.writeValue both (bytePlace 1) (byte 130)).getD both
+
+private def loadedOnce : State := (defineVirtual loadedSource 2 (byte 130)).advance
+private def loadedTwice : State := (defineVirtual loadedOnce 3 (byte 130)).advance
+
+private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 5 loadedOperands loadedAdd :=
+  by
+    let graph := (loadedTrapOutput.functions[0]'(by with_unfolding_all decide)).2.2
+    let body := graph.blocks[1]'(by with_unfolding_all decide)
+    with_unfolding_all exact ⟨⟨[(⟨0⟩, u8), (⟨1⟩, u8)], graph, body, rfl, rfl, ⟨by decide, rfl⟩, rfl⟩⟩
+
+private theorem loadedBacking : InstructionBacking loadedTrapInput loadedTrapView.metaView loadedSource loadedSource := by
+  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩⟩
+  · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · intro root cls
+    change AList.lookup [(⟨0⟩, StorageClass.materialized), (⟨1⟩, StorageClass.materialized)] root =
+      some StorageClass.virtual at cls
+    by_cases first : (⟨0⟩ : PlaceId) = root <;> by_cases second : (⟨1⟩ : PlaceId) = root <;>
+      simp [AList.lookup, first, second] at cls
+  · intro root _
+    exact ⟨rfl, rfl, nofun⟩
+
+private theorem firstLoaded : loadedTrapView.StepOutcome loadedSource loadedOnce false := by
+  with_unfolding_all apply (viewOutcome (rv := loadedTrapView) (q := loadedSource) rfl rfl).mpr
+  have writes : loadedTrapView.metaView.WriteParams [⟨u8, virtualByte 2⟩] [byte 130]
+      loadedSource (defineVirtual loadedSource 2 (byte 130)) false :=
+    .cons (by with_unfolding_all exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩)
+      (by with_unfolding_all exact virtualWrite rfl rfl rfl rfl) (.nil _)
+  with_unfolding_all exact ⟨byte 130, loadedSource, defineVirtual loadedSource 2 (byte 130), rfl, writes, rfl⟩
+
+private theorem secondLoaded : loadedTrapView.StepOutcome loadedOnce loadedTwice false := by
+  with_unfolding_all apply (viewOutcome (rv := loadedTrapView) (q := loadedOnce) rfl rfl).mpr
+  have writes : loadedTrapView.metaView.WriteParams [⟨u8, virtualByte 3⟩] [byte 130]
+      loadedOnce (defineVirtual loadedOnce 3 (byte 130)) false :=
+    .cons (by with_unfolding_all exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩)
+      (by with_unfolding_all exact virtualWrite rfl rfl rfl rfl) (.nil _)
+  with_unfolding_all exact ⟨byte 130, loadedOnce, defineVirtual loadedOnce 3 (byte 130), rfl, writes, rfl⟩
+
+/-- Real steps in the registered output leave the earlier load readable
+after the later load, at the exact checked-add slot. -/
+theorem residualTwoLoadedOperands :
+    loadedTrapView.metaView.loadValue loadedTwice (virtualByte 2) = some (byte 130) ∧
+    loadedTrapView.metaView.loadValue loadedTwice (virtualByte 3) = some (byte 130) ∧
+    loadedTwice.instruction = 5 := by
+  let inputRead : Sigma (MemoryRead EarlyTy low.literal) := ⟨u8, .copy (bytePlace 1)⟩
+  let reads := [(inputRead, some 0), (inputRead, some 1)]
+  have run : OperandLoadRun loadedTrapInput loadedTrapOutput mainFn ⟨0⟩ loadedOperands 5
+      0 reads loadedSource loadedSource loadedTwice := by
+    refine .cons rfl rfl rfl (show loadedOperands[0]? = some (loadedOperand 0) from rfl)
+      ⟨u8, rfl, rfl⟩ firstLoaded ?_
+    intro value read evaluated
+    change some (byte 130, loadedSource) = some (value, read) at evaluated
+    cases (Prod.mk.inj (Option.some.inj evaluated)).2
+    refine .cons rfl rfl rfl (show loadedOperands[1]? = some (loadedOperand 1) from rfl)
+      ⟨u8, rfl, rfl⟩ secondLoaded ?_
+    intro value read evaluated
+    exact .nil rfl rfl rfl
+  obtain ⟨_, values, read, evaluated, _, _, pc, _, retained⟩ :=
+    loadedPrefix.simulateLoadPrefix (buildSSA_wf loadedTrapBuilt) loadedBacking run
+  change some ([byte 130, byte 130], loadedSource) = some (values, read) at evaluated
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluated)
+  with_unfolding_all exact ⟨retained _ _ (.head _) ⟨0⟩ rfl rfl,
+    retained _ _ (.tail _ (.head _)) ⟨1⟩ rfl rfl, pc⟩
+
 end ConcreteChecks.SSARenaming

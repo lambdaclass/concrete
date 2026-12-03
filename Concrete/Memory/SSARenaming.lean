@@ -16,6 +16,8 @@ def updateRho {Ty : Type} {Literal : Ty → Type} (rho : Rho Ty Literal) (x : Pl
     (value : Option (Sigma (SSARead Ty Literal))) : Rho Ty Literal :=
   fun y => if y = x then value else rho y
 
+#guard_msgs (drop info) in #print axioms updateRho.eq_1
+
 inductive DestRenames : Rho language.operands.Ty lang.literal →
     {ty : language.operands.Ty} → MemoryPlace _ ty → SSADest _ ty →
     Rho language.operands.Ty lang.literal → Prop where
