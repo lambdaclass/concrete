@@ -1,4 +1,3 @@
-import Concrete.Backend.Collapse
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCBWordLemmas
@@ -521,6 +520,351 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
   (validateJobs output).mapError StageFailure.invalidLCBJob
   return output
 
+namespace Final
+
+abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (SSAValue Ty)) (SSAOp lang)
+    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+
+/-! ## Reachable-block normalization for LCB's canonical source profile -/
+
+/-- Normalized block terminator using dense `0 .. blocks.length - 1` block indices. -/
+inductive NormTerm {Ty : Type} (lang : LoweringLanguage Ty) where
+  | ret (value : Option (Sigma (SSARead Ty lang.literal)))
+  | trap (slot : TrapIndex)
+  | jump (target : Nat) (args : List (Sigma (SSARead Ty lang.literal)))
+  | jumpEntryParams (target : Nat) (paramCount : Nat)
+  | branch (test : SSARead Ty lang.literal lang.bool)
+      (yes : Nat) (yesArgs : List (Sigma (SSARead Ty lang.literal)))
+      (no : Nat) (noArgs : List (Sigma (SSARead Ty lang.literal)))
+
+/-- One block of the normalized LCB lowering graph. -/
+structure NormBlock {Ty : Type} (lang : LoweringLanguage Ty) where
+  sourceId : Option BlockId
+  params : List (Sigma (SSAValue Ty))
+  body : List (SSAOp lang)
+  term : NormTerm lang
+
+/-- Normalized, reachable-only CFG with entry trampoline (when needed) and split edges. -/
+structure NormGraph {Ty : Type} (lang : LoweringLanguage Ty) where
+  paramCount : Nat
+  entryHasPreds : Bool
+  blocks : List (NormBlock lang)
+
+/-- Ordered list of blocks reachable from `graph.entry`, placing the entry block first
+and preserving stored order for all other reachable blocks. -/
+def orderedReachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
+    Option (List (BIRBlock lang)) :=
+  match graph.blocks.toList.find? (·.id == graph.entry) with
+  | none => none
+  | some entryBlk =>
+    let rIds := BIR.reachableBlocks graph
+    let rest := graph.blocks.toList.filter fun blk =>
+      blk.id != graph.entry && rIds.contains blk.id
+    some (entryBlk :: rest)
+
+/-- Whether any reachable block has an outgoing CFG edge targeting `targetId`. -/
+def hasIncomingEdge {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) (targetId : BlockId) : Bool :=
+  blocks.any fun blk => blk.ending.successors.any fun edge => edge.target == targetId
+
+/-- Look up whether `targetId` in `blocks` declares at least one block parameter. -/
+def targetHasParams {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) (targetId : BlockId) : Bool :=
+  match blocks.find? (·.id == targetId) with
+  | some tgt => !tgt.params.isEmpty
+  | none => false
+
+/-- Dense index map for real reachable blocks, shifted by `offset` (`1` when an entry
+trampoline sits at block `0`, `0` otherwise). -/
+def blockIndexTable {Ty : Type} {lang : LoweringLanguage Ty} (offset : Nat)
+    (blocks : List (BIRBlock lang)) : AList BlockId Nat :=
+  (indexed blocks).map fun (idx, blk) => (blk.id, offset + idx)
+
+/-- Synthetic edge-split block created for same-target parameterized branches. -/
+structure SplitEdge {Ty : Type} (lang : LoweringLanguage Ty) where
+  predIndex : Nat
+  splitIndex : Nat
+  targetId : BlockId
+  targetIndex : Nat
+  arguments : List (Sigma (SSARead Ty lang.literal))
+
+/-- Collect all synthetic split blocks needed for same-target parameterized branches. -/
+def collectSplitEdges {Ty : Type} {lang : LoweringLanguage Ty} (offset : Nat)
+    (blocks : List (BIRBlock lang)) (indices : AList BlockId Nat) :
+    List (SplitEdge lang) :=
+  let rec go : List (Nat × BIRBlock lang) → Nat → List (SplitEdge lang) → List (SplitEdge lang)
+    | [], _, revAcc => revAcc.reverse
+    | (j, blk) :: rest, nextIdx, revAcc =>
+      match blk.ending with
+      | .branch _ yes no =>
+        if yes.target == no.target && targetHasParams blocks yes.target then
+          match AList.lookup indices yes.target with
+          | some tgtIdx =>
+            go rest (nextIdx + 1) (⟨offset + j, nextIdx, yes.target, tgtIdx, no.arguments⟩ :: revAcc)
+          | none => go rest nextIdx revAcc
+        else
+          go rest nextIdx revAcc
+      | _ => go rest nextIdx revAcc
+  go (indexed blocks) (offset + blocks.length) []
+
+/-- Normalize one `BIRTerm` to a dense-indexed `NormTerm`. -/
+def normalizeTerm {Ty : Type} {lang : LoweringLanguage Ty}
+    (indices : AList BlockId Nat) (splits : List (SplitEdge lang)) (predIdx : Nat)
+    (ending : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    Except StageFailure (NormTerm lang) :=
+  match ending with
+  | .ret v => .ok (.ret v)
+  | .trap slot => .ok (.trap slot)
+  | .jump edge =>
+    match AList.lookup indices edge.target with
+    | some tgtIdx => .ok (.jump tgtIdx edge.arguments)
+    | none => .error (.invalidInput invalidInputRule)
+  | .branch test yes no =>
+    match AList.lookup indices yes.target, AList.lookup indices no.target with
+    | some yesIdx, some rawNoIdx =>
+      match splits.find? (·.predIndex == predIdx) with
+      | some sp => .ok (.branch test yesIdx yes.arguments sp.splitIndex [])
+      | none => .ok (.branch test yesIdx yes.arguments rawNoIdx no.arguments)
+    | _, _ => .error (.invalidInput invalidInputRule)
+
+/-- Normalize one reachable `(j, blk)` into a `NormBlock`. -/
+def normalizeBlock {Ty : Type} {lang : LoweringLanguage Ty} (offset : Nat)
+    (indices : AList BlockId Nat) (splits : List (SplitEdge lang))
+    (pair : Nat × BIRBlock lang) : Except StageFailure (NormBlock lang) := do
+  let term ← normalizeTerm indices splits (offset + pair.1) pair.2.ending
+  return { sourceId := some pair.2.id, params := pair.2.params, body := pair.2.body, term := term }
+
+/-- Normalize a `BIRGraph` into a `NormGraph` satisfying LCB's CFG structural invariants. -/
+def normalizeGraph {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
+    Except StageFailure (NormGraph lang) := do
+  let some blocks := orderedReachableBlocks graph
+    | throw (.invalidInput invalidInputRule)
+  let paramCount := match blocks with
+    | entryBlk :: _ => entryBlk.params.length
+    | [] => 0
+  let entryHasPreds := hasIncomingEdge blocks graph.entry
+  let offset := if entryHasPreds then 1 else 0
+  let indices := blockIndexTable offset blocks
+  let splits := collectSplitEdges offset blocks indices
+  let realBlocks ← (indexed blocks).mapM (normalizeBlock offset indices splits)
+  let splitBlocks : List (NormBlock lang) := splits.map fun sp =>
+    { sourceId := none, params := [], body := [], term := .jump sp.targetIndex sp.arguments }
+  let trampoline : List (NormBlock lang) :=
+    if entryHasPreds then
+      [{ sourceId := none, params := [], body := [], term := .jumpEntryParams 1 paramCount }]
+    else []
+  return { paramCount, entryHasPreds, blocks := trampoline ++ realBlocks ++ splitBlocks }
+
+/-! ## Canonical LCB value numbering -/
+
+/-- Number of LCB `Source.Instruction`s emitted for one `SSAInst`. -/
+def instWidth {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Nat
+  | .located _ (@SSAInst.op _ _ .read ..) => 1
+  | .located _ (@SSAInst.op _ _ (.arithmetic _) ..) => 4
+  | .located _ (.addWithOverflow ..) => 6
+  | _ => 0
+
+/-- Register definitions `(regId, offset)` introduced by one `SSAInst`. -/
+def instDefs {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → List (Nat × Nat)
+  | .located _ (@SSAInst.op _ _ .read _ _ (.reg dst) ..) => [(dst.id, 0)]
+  | .located _ (@SSAInst.op _ _ (.arithmetic _) _ _ (.reg dst) ..) => [(dst.id, 3)]
+  | .located _ (.addWithOverflow _ (.reg dst) (.reg flag) ..) => [(dst.id, 3), (flag.id, 5)]
+  | _ => []
+
+/-- Intermediate (unnamed) value offsets introduced by one `SSAInst`. -/
+def instInterOffsets {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → List Nat
+  | .located _ (@SSAInst.op _ _ .read ..) => []
+  | .located _ (@SSAInst.op _ _ (.arithmetic _) ..) => [0, 1, 2]
+  | .located _ (.addWithOverflow ..) => [0, 1, 2, 4]
+  | _ => []
+
+/-- Number of `Source.Phi` nodes emitted in block `j` (block `0` never has phis). -/
+def blockPhiCount {Ty : Type} {lang : LoweringLanguage Ty} (j : Nat) (blk : NormBlock lang) : Nat :=
+  if j == 0 then 0 else blk.params.length
+
+/-- Number of LCB values defined by block `j`. -/
+def blockSize {Ty : Type} {lang : LoweringLanguage Ty} (j : Nat) (blk : NormBlock lang) : Nat :=
+  blockPhiCount j blk + (blk.body.map fun op => instWidth op).sum
+
+/-- First LCB value id defined in block `j`. -/
+def blockBase {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) (j : Nat) : Nat :=
+  norm.paramCount + (((indexed norm.blocks).take j).map fun (idx, blk) => blockSize idx blk).sum
+
+/-- Offset of instruction `i`'s first value within block `j`. -/
+def instBase {Ty : Type} {lang : LoweringLanguage Ty} (j : Nat) (blk : NormBlock lang) (i : Nat) :
+    Nat :=
+  blockPhiCount j blk + ((blk.body.take i).map fun op => instWidth op).sum
+
+/-- Total number of LCB values in `norm` (parameters plus all block phis and instructions). -/
+def valueCount {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) : Nat :=
+  norm.paramCount + ((indexed norm.blocks).map fun (idx, blk) => blockSize idx blk).sum
+
+/-- Association list mapping every BIR register id defined in `norm` to its LCB `Source.ValueId`. -/
+def regIds {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) : AList Nat Nat :=
+  (indexed norm.blocks).flatMap fun (j, blk) =>
+    let paramIds := (indexed blk.params).map fun (k, ⟨_, reg⟩) =>
+      (reg.id, if j == 0 then k else blockBase norm j + k)
+    let bodyIds := (indexed blk.body).flatMap fun (i, op) =>
+      (instDefs op).map fun (r, off) => (r, blockBase norm j + instBase j blk i + off)
+    paramIds ++ bodyIds
+
+/-- All intermediate (non-register) LCB value ids in `norm`. -/
+def intermediates {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) : List Nat :=
+  (indexed norm.blocks).flatMap fun (j, blk) =>
+    (indexed blk.body).flatMap fun (i, op) =>
+      (instInterOffsets op).map fun off => blockBase norm j + instBase j blk i + off
+
+/-- Look up the LCB `Source.ValueId` assigned to BIR register `r`. -/
+def regId {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) (r : Nat) :
+    Option Source.ValueId :=
+  AList.lookup (regIds norm) r
+
+/-- Executable numbering invariant check for simulation/validation consumers. -/
+def numberingOk {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang) : Bool :=
+  let ids := regIds norm
+  let slots := List.map Prod.snd ids
+  decide (List.map Prod.fst ids).Nodup && decide slots.Nodup &&
+    slots.all (· < valueCount norm) && (intermediates norm).all (· < valueCount norm) &&
+    (intermediates norm).all fun m => !slots.contains m
+
+/-! ## Operand, phi, instruction, terminator, and function lowering -/
+
+/-- Lower a typed `SSARead` to an LCB `Source.Operand`. -/
+def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) {ty : language.operands.Ty} :
+    SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand
+  | .value v =>
+    match regId norm v.id with
+    | some id => .ok (.local id)
+    | none => .error (.invalidInput invalidInputRule)
+  | .literal lit =>
+    match decodeLiteralWord language lit with
+    | some val => .ok (.literal val)
+    | none => .error (.invalidInput invalidInputRule)
+
+/-- Incoming phi operand choice from a single predecessor edge into target block `targetIdx`. -/
+inductive PhiEdgeArg {Ty : Type} (lang : LoweringLanguage Ty) where
+  | reads (args : List (Sigma (SSARead Ty lang.literal)))
+  | entryParam (count : Nat)
+
+/-- Incoming edges targeting `targetIdx` from block `predIdx`. -/
+def edgesTo {Ty : Type} {lang : LoweringLanguage Ty} (targetIdx predIdx : Nat) :
+    NormTerm lang → List (Nat × PhiEdgeArg lang)
+  | .jump t args => if t == targetIdx then [(predIdx, .reads args)] else []
+  | .jumpEntryParams t count => if t == targetIdx then [(predIdx, .entryParam count)] else []
+  | .branch _ y yArgs n nArgs =>
+    (if y == targetIdx then [(predIdx, .reads yArgs)] else []) ++
+    (if n == targetIdx then [(predIdx, .reads nArgs)] else [])
+  | .ret _ | .trap _ => []
+
+/-- All incoming edges into block `targetIdx`, in strictly increasing predecessor index order. -/
+def incomingEdges {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang)
+    (targetIdx : Nat) : List (Nat × PhiEdgeArg lang) :=
+  (indexed norm.blocks).flatMap fun (predIdx, blk) => edgesTo targetIdx predIdx blk.term
+
+/-- Emit the `k`-th `Source.Phi` of block `j` (`j > 0`). -/
+def emitPhi (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) (j k : Nat) : Except StageFailure Source.Phi := do
+  let arms ← (incomingEdges norm j).mapM fun (predIdx, edgeArg) => do
+    let opnd ← match edgeArg with
+      | .entryParam count =>
+        if k < count then .ok (.local k) else .error (.invalidInput invalidInputRule)
+      | .reads args =>
+        match args[k]? with
+        | some ⟨_, read⟩ => emitRead language norm read
+        | none => .error (.invalidInput invalidInputRule)
+    return (predIdx, opnd)
+  return { destination := blockBase norm j + k, width := .word, incoming := arms.toArray }
+
+/-- Emit the LCB `Source.Instruction` expansion of one `SSAInst` starting at value id `base`. -/
+def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) (base : Nat) (inst : SSAOp lang) :
+    Except StageFailure (List Source.Instruction) :=
+  match inst with
+  | .located _ (@SSAInst.op _ _ opcode _ ty (.reg _) _ args checks addresses) =>
+    if !addresses.isEmpty || !(checks.all (·.disposition != .residual)) then
+      .error (.invalidInput invalidInputRule)
+    else match opcode with
+      | .read =>
+        match args with
+        | .cons arg rest =>
+          match rest with
+          | .nil => do
+            let arg' ← emitRead language norm arg
+            return [wordIns base (.copy arg')]
+          | .cons _ _ => .error (.invalidInput invalidInputRule)
+        | .nil => .error (.invalidInput invalidInputRule)
+      | .arithmetic mOp =>
+        match wrapOpOfMachineOp mOp with
+        | none => .error (.invalidInput invalidInputRule)
+        | some wOp =>
+          match language.scalarType ty with
+          | some (.int t) =>
+            if !inWordProfile t then
+              .error (.invalidInput invalidInputRule)
+            else match args with
+              | .cons lhs r1 =>
+                match r1 with
+                | .cons rhs r2 =>
+                  match r2 with
+                  | .nil => do
+                    let lhs' ← emitRead language norm lhs
+                    let rhs' ← emitRead language norm rhs
+                    return wrapExpansion wOp t base lhs' rhs'
+                  | .cons _ _ => .error (.invalidInput invalidInputRule)
+                | .nil => .error (.invalidInput invalidInputRule)
+              | .nil => .error (.invalidInput invalidInputRule)
+          | _ => .error (.invalidInput invalidInputRule)
+      | .named _ => .error (.invalidInput invalidInputRule)
+  | .located _ (.addWithOverflow t (.reg _) (.reg _) lhs rhs) =>
+    if !inWordProfile t then
+      .error (.invalidInput invalidInputRule)
+    else do
+      let lhs' ← emitRead language norm lhs
+      let rhs' ← emitRead language norm rhs
+      return checkedOpExpansion .add t base lhs' rhs'
+  | _ =>
+    .error (.invalidInput invalidInputRule)
+
+/-- Emit the LCB `Source.Terminator` for a normalized block terminator. -/
+def emitTerm (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) : NormTerm lang → Except StageFailure Source.Terminator
+  | .ret none => .ok (.ret (.literal (exitWord 0)))
+  | .ret (some ⟨_, arg⟩) => do
+    let arg' ← emitRead language norm arg
+    return .ret arg'
+  | .trap slot => .ok (.ret (.literal (trapWord slot.index)))
+  | .jump tgt _ => .ok (.jump tgt)
+  | .jumpEntryParams tgt _ => .ok (.jump tgt)
+  | .branch test yes _ no _ => do
+    let test' ← emitRead language norm test
+    return .branch test' yes no
+
+/-- Emit one LCB `Source.Block` from normalized block `(j, blk)`. -/
+def emitBlock (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (norm : NormGraph lang) (pair : Nat × NormBlock lang) :
+    Except StageFailure Source.Block := do
+  let j := pair.1
+  let blk := pair.2
+  let phis ← if j == 0 then Except.ok [] else (indexed blk.params).mapM fun p => emitPhi language norm j p.1
+  let insts ← (indexed blk.body).mapM fun p =>
+    emitInst language norm (blockBase norm j + instBase j blk p.1) p.2
+  let term ← emitTerm language norm blk.term
+  return { phis := phis.toArray, instructions := insts.flatten.toArray, terminator := term }
+
+/-- Lower a `BIRGraph` into an LCB `Source.Function` (prior to `validateJob`). -/
+def adaptGraph (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (graph : BIRGraph lang) : Except StageFailure Source.Function := do
+  let norm ← normalizeGraph graph
+  let blocks ← (indexed norm.blocks).mapM (emitBlock language norm)
+  return { resultWidth := .word
+           parameters := Array.replicate norm.paramCount .word
+           valueWidths := Array.replicate (valueCount norm) .word
+           blocks := blocks.toArray }
+
+end Final
+
 /-- Encode a final-carrier BIR after its trap, linking and feature checks. -/
 def emitBIRUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) :
@@ -538,9 +882,7 @@ def emitBIRUnvalidated {language : CoreLanguage} {lang : LoweringLanguage langua
       | throw (.invalidInput invalidInputRule)
     let some (_, graph) := AList.lookup bir.functions bir.entry
       | throw (.invalidInput invalidInputRule)
-    let some graph := Collapse.encodingGraph graph
-      | throw (.invalidInput invalidInputRule)
-    let body ← adaptGraph language graph
+    let body ← Final.adaptGraph language graph
     let helpers := bir.functions.filter fun entry => entry.1 != bir.entry
     return { body
              additionalJobs := (indexed helpers).map fun (idx, (fn, _, _)) => (fn, helperJob idx)

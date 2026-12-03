@@ -1,4 +1,3 @@
-import Concrete.Backend.Collapse
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
@@ -369,6 +368,268 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
     let component ← emitComponentGraph language graph
     return ⟨component, launcherModule diagnostics, bir.sites⟩
 
+namespace Final
+
+abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (SSAValue Ty)) (SSAOp lang)
+    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+
+/-- Lower a typed `SSARead` to an LLVM `Argument`. -/
+def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {ty : language.operands.Ty} : SSARead language.operands.Ty lang.literal ty → Except StageFailure Argument
+  | .value v => .ok (.local (.register v.id))
+  | .literal lit =>
+    match decodeLiteralArg language lit with
+    | some arg => .ok arg
+    | none => .error (.invalidInput invalidInputRule)
+
+/-! ## Reachable-block normalization and edge-split planning -/
+
+/-- Ordered list of blocks reachable from `graph.entry`, placing the entry block first
+and preserving stored order for all other reachable blocks. -/
+def orderedReachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
+    Option (List (BIRBlock lang)) :=
+  match graph.blocks.toList.find? (·.id == graph.entry) with
+  | none => none
+  | some entryBlk =>
+    let rIds := BIR.reachableBlocks graph
+    let rest := graph.blocks.toList.filter fun blk =>
+      blk.id != graph.entry && rIds.contains blk.id
+    some (entryBlk :: rest)
+
+/-- Index lookup table mapping each reachable `BlockId` to its dense block label index. -/
+def blockIndexTable {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) : AList BlockId Nat :=
+  (indexed blocks).map fun (idx, blk) => (blk.id, idx)
+
+/-- Whether any reachable block has an outgoing CFG edge targeting `targetId`. -/
+def hasIncomingEdge {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) (targetId : BlockId) : Bool :=
+  blocks.any fun blk => blk.ending.successors.any fun edge => edge.target == targetId
+
+/-- Look up whether `targetId` in `blocks` declares at least one block parameter. -/
+def targetHasParams {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) (targetId : BlockId) : Bool :=
+  match blocks.find? (·.id == targetId) with
+  | some tgt => !tgt.params.isEmpty
+  | none => false
+
+/-- Synthetic edge-split block created when a `branch` targets the same parameterized block
+on both arms, giving LLVM `phi` nodes two distinct predecessor labels. -/
+structure SplitEdge {Ty : Type} (lang : LoweringLanguage Ty) where
+  predIndex : Nat
+  splitIndex : Nat
+  targetId : BlockId
+  targetIndex : Nat
+  arguments : List (Sigma (SSARead Ty lang.literal))
+
+/-- Collect all synthetic split blocks needed for same-target parameterized branches. -/
+def collectSplitEdges {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) (indices : AList BlockId Nat) :
+    List (SplitEdge lang) :=
+  let rec go : List (Nat × BIRBlock lang) → Nat → List (SplitEdge lang) → List (SplitEdge lang)
+    | [], _, revAcc => revAcc.reverse
+    | (j, blk) :: rest, nextIdx, revAcc =>
+      match blk.ending with
+      | .branch _ yes no =>
+        if yes.target == no.target && targetHasParams blocks yes.target then
+          match AList.lookup indices yes.target with
+          | some tgtIdx =>
+            go rest (nextIdx + 1) (⟨j, nextIdx, yes.target, tgtIdx, no.arguments⟩ :: revAcc)
+          | none => go rest nextIdx revAcc
+        else
+          go rest nextIdx revAcc
+      | _ => go rest nextIdx revAcc
+  go (indexed blocks) blocks.length []
+
+/-- Incoming edge record `(targetId, predecessorLabel, arguments)` for LLVM `phi` construction. -/
+def incomingEdges {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) (splits : List (SplitEdge lang)) :
+    List (BlockId × Label × List (Sigma (SSARead Ty lang.literal))) :=
+  let direct := (indexed blocks).flatMap fun (j, blk) =>
+    match blk.ending with
+    | .jump edge => [(edge.target, Label.block j, edge.arguments)]
+    | .branch _ yes no =>
+      if yes.target == no.target && targetHasParams blocks yes.target then
+        [(yes.target, Label.block j, yes.arguments)]
+      else
+        [(yes.target, Label.block j, yes.arguments), (no.target, Label.block j, no.arguments)]
+    | .ret _ | .trap _ => []
+  let fromSplits := splits.map fun sp => (sp.targetId, Label.block sp.splitIndex, sp.arguments)
+  direct ++ fromSplits
+
+/-! ## Instruction, phi, declaration, and terminator emission -/
+
+/-- Emit zero-initialized definitions for any entry block parameters (unreachable on hosted
+0-argument entry execution, retained so component emission is total on `BIR.WF`). -/
+def emitEntryParamDefaults (language : CoreLanguage)
+    (params : List (Sigma (SSAValue language.operands.Ty))) : List Item :=
+  params.map fun ⟨pty, reg⟩ =>
+    match llvmType language pty with
+    | .flag => .instruction (.compare (.register reg.id) .eq .flag
+        (.immediate (.natural 0)) (.immediate (.natural 1)))
+    | tc => .instruction (.bin (.register reg.id) .add tc
+        (.immediate (.natural 0)) (.immediate (.natural 0)))
+
+/-- Emit LLVM `phi` instructions for block `blk` (skipping the entry block when it has no
+incoming edges, and supplying a zero arm from `Label.entry` if an entry loop has parameters). -/
+def emitPhis (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (edges : List (BlockId × Label × List (Sigma (SSARead language.operands.Ty lang.literal))))
+    (isEntry : Bool) (entryHasPreds : Bool) (blk : BIRBlock lang) :
+    Except StageFailure (List Item) := do
+  if blk.params.isEmpty then
+    return []
+  if isEntry && !entryHasPreds then
+    return emitEntryParamDefaults language blk.params
+  let incoming := edges.filter fun e => e.1 == blk.id
+  (indexed blk.params).mapM fun (k, ⟨pty, reg⟩) => do
+    let predArms ← incoming.mapM fun (_, predLabel, args) => do
+      match args[k]? with
+      | some ⟨_, read⟩ =>
+        let arg ← emitRead language read
+        return (arg, predLabel)
+      | none => throw (.invalidInput invalidInputRule)
+    let arms := if isEntry && entryHasPreds then
+        (.immediate (.natural 0), Label.entry) :: predArms
+      else predArms
+    return .instruction (.phi (.register reg.id) (llvmType language pty) arms)
+
+/-- Emit LLVM instructions for one `SSAInst`. -/
+def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (inst : SSAOp lang) : Except StageFailure (List Item) :=
+  match inst with
+  | .located _ (@SSAInst.op _ _ opcode _ ty (.reg dst) _ args checks addresses) =>
+    if !addresses.isEmpty || !(checks.all (·.disposition != .residual)) then
+      .error (.invalidInput invalidInputRule)
+    else match opcode with
+      | .read =>
+        match args with
+        | .cons arg .nil => do
+          let arg' ← emitRead language arg
+          match llvmType language ty with
+          | .flag => return [.instruction (.compare (.register dst.id) .eq .flag arg' (.immediate (.natural 1)))]
+          | tc => return [.instruction (.bin (.register dst.id) .add tc arg' (.immediate (.natural 0)))]
+        | _ => .error (.invalidInput invalidInputRule)
+      | .arithmetic mOp =>
+        match arithmeticOfMachineOp mOp with
+        | none => .error (.invalidInput invalidInputRule)
+        | some arith =>
+          match language.scalarType ty with
+          | some (.int t) =>
+            match args with
+            | .cons lhs r1 =>
+              match r1 with
+              | .cons rhs r2 =>
+                match r2 with
+                | .nil => do
+                  let lhs' ← emitRead language lhs
+                  let rhs' ← emitRead language rhs
+                  let w := Width.ofCore t
+                  return [.instruction (.bin (.register dst.id) arith (.integer w) lhs' rhs')]
+                | .cons _ _ => .error (.invalidInput invalidInputRule)
+              | .nil => .error (.invalidInput invalidInputRule)
+            | .nil => .error (.invalidInput invalidInputRule)
+          | _ => .error (.invalidInput invalidInputRule)
+      | .named _ => .error (.invalidInput invalidInputRule)
+  | .located _ (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs) => do
+    let lhs' ← emitRead language lhs
+    let rhs' ← emitRead language rhs
+    let w := Width.ofCore t
+    let i := TypeCode.integer w
+    let pair := TypeCode.overflowPair w
+    return [.instruction (.call (some (.overflow dst.id)) pair (.overflow .add t) [(i, lhs'), (i, rhs')]),
+            .instruction (.extract (.register dst.id) pair (.overflow dst.id) 0),
+            .instruction (.extract (.register flag.id) pair (.overflow dst.id) 1)]
+  | _ =>
+    .error (.invalidInput invalidInputRule)
+
+/-- Emit LLVM terminator items for block index `j`. -/
+def emitTerm (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (indices : AList BlockId Nat) (splits : List (SplitEdge lang))
+    (j : Nat) (ending : BIRTerm (Sigma (SSARead language.operands.Ty lang.literal))
+      (SSARead language.operands.Ty lang.literal lang.bool)) :
+    Except StageFailure (List Item) :=
+  match ending with
+  | .ret none =>
+    .ok [.terminator (.ret (.integer .u32, .immediate (.natural 0)))]
+  | .ret (some ⟨ty, arg⟩) => do
+    let arg' ← emitRead language arg
+    match llvmType language ty with
+    | .integer .u32 =>
+      return [.terminator (.ret (.integer .u32, arg'))]
+    | .integer .u64 =>
+      return [.instruction (.convert (.result j) .trunc (.integer .u64, arg') (.integer .u32)),
+              .terminator (.ret (.integer .u32, .local (.result j)))]
+    | .integer w =>
+      return [.instruction (.convert (.result j) .zext (.integer w, arg') (.integer .u32)),
+              .terminator (.ret (.integer .u32, .local (.result j)))]
+    | .flag =>
+      return [.instruction (.convert (.result j) .zext (.flag, arg') (.integer .u32)),
+              .terminator (.ret (.integer .u32, .local (.result j)))]
+    | _ =>
+      return [.terminator (.ret (.integer .u32, .immediate (.natural 0)))]
+  | .trap slot =>
+    .ok [.terminator (.ret (.integer .u32, .immediate (.natural (toBits .u32 (Int.ofNat (256 + slot.index))))))]
+  | .jump edge =>
+    match AList.lookup indices edge.target with
+    | some tgtIdx => .ok [.terminator (.branch (.block tgtIdx))]
+    | none => .error (.invalidInput invalidInputRule)
+  | .branch test yes no =>
+    match AList.lookup indices yes.target, AList.lookup indices no.target with
+    | some yesIdx, some rawNoIdx => do
+      let noIdx := match splits.find? (·.predIndex == j) with
+        | some sp => sp.splitIndex
+        | none => rawNoIdx
+      match test with
+      | .value v =>
+        return [.terminator (.cond (.register v.id) (.block yesIdx) (.block noIdx))]
+      | .literal lit =>
+        match decodeLiteralArg language lit with
+        | some arg' =>
+          return [.instruction (.compare (.result j) .eq .flag arg' (.immediate (.natural 1))),
+                  .terminator (.cond (.result j) (.block yesIdx) (.block noIdx))]
+        | none => throw (.invalidInput invalidInputRule)
+    | _, _ => .error (.invalidInput invalidInputRule)
+
+/-- Collect deduplicated overflow-add intrinsic integer types used in `blocks`. -/
+def usedOverflowAddTypes {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) : List IntTy :=
+  ((blocks.flatMap fun blk => blk.body.filterMap fun op =>
+    match op with
+    | .located _ (.addWithOverflow t ..) => some t
+    | _ => none)).eraseDups
+
+/-- Emit deduplicated LLVM intrinsic declarations for `@llvm.{s,u}add.with.overflow.i{bits}`. -/
+def intrinsicDeclarations {Ty : Type} {lang : LoweringLanguage Ty}
+    (blocks : List (BIRBlock lang)) : List Item :=
+  (usedOverflowAddTypes blocks).map fun t =>
+    let w := Width.ofCore t
+    .declare (.overflowPair w) (.overflow .add t) [.integer w, .integer w]
+
+/-- Emit the structured LLVM component module (`@concrete_body`) from a `BIRGraph`. -/
+def emitComponentGraph (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (graph : BIRGraph lang) : Except StageFailure LLVMModule := do
+  let some blocks := orderedReachableBlocks graph
+    | throw (.invalidInput invalidInputRule)
+  let indices := blockIndexTable blocks
+  let entryHasPreds := hasIncomingEdge blocks graph.entry
+  let splits := collectSplitEdges blocks indices
+  let edges := incomingEdges blocks splits
+  let blockItems ← (indexed blocks).mapM fun (j, blk) => do
+    let phis ← emitPhis language edges (j == 0) entryHasPreds blk
+    let insts ← blk.body.mapM fun op => emitInst language op
+    let term ← emitTerm language indices splits j blk.ending
+    return [Item.label (.block j)] ++ phis ++ insts.flatten ++ term
+  let splitItems := splits.flatMap fun sp =>
+    [Item.label (.block sp.splitIndex), .terminator (.branch (.block sp.targetIndex))]
+  let decls := intrinsicDeclarations blocks
+  let entryTrampoline :=
+    if entryHasPreds then [Item.label .entry, .terminator (.branch (.block 0))] else []
+  return ⟨decls ++ [.blank, llvmBodyDefinition] ++
+    entryTrampoline ++ blockItems.flatten ++ splitItems ++ [.endFunction]⟩
+
+end Final
+
 /-- Emit the component and launcher from a final-carrier BIR. The final policy scan
 owns feature classification before the component encoding kernel runs. -/
 def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -383,9 +644,7 @@ def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands
       | throw (.invalidInput invalidInputRule)
     let some (_, graph) := AList.lookup bir.functions bir.entry
       | throw (.invalidInput invalidInputRule)
-    let some graph := Collapse.encodingGraph graph
-      | throw (.invalidInput invalidInputRule)
-    let component ← emitComponentGraph language graph
+    let component ← Final.emitComponentGraph language graph
     return ⟨component, launcherModule diagnostics, bir.sites⟩
 
 /-! ## Constructive structural and refusal theorems -/

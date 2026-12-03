@@ -110,6 +110,34 @@ theorem execution_step_iff_collapsed {language : CoreLanguage}
       (Collapse.memory (bir.regView (language := language))).Step state next true :=
   BIR.execution_step_iff.trans (Collapse.step_iff wf supported state next)
 
+theorem execution_initial_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).initial bir state ↔
+      state = (Collapse.memory (bir.regView (language := language))).entryState := by
+  rw [BIR.execution_initial_iff, Collapse.entryState_eq wf supported]
+
+theorem execution_result_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state : MemoryRegisters language profile) (result : Concrete.Contracts.Observation) :
+    (BIR.Execution (language := language)).result bir state result ↔
+      (Collapse.memory (bir.regView (language := language))).hostedResult state = some result := by
+  rw [BIR.execution_result_iff, Collapse.hostedResult_eq wf supported]
+
+theorem execution_trace_eq_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).trace bir state =
+      (Memory.Execution (language := language)).trace
+        (Collapse.memory (bir.regView (language := language))) state := by
+  rw [BIR.execution_trace_eq, Memory.execution_trace_eq, Collapse.hostedResult_eq wf supported]
+
 private theorem legacyExecution_trace_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (bir : LegacyBIR lang profile) (state : MemoryRegisters language profile) :
