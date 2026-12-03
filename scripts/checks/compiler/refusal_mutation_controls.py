@@ -311,9 +311,9 @@ def backend_policy_cases():
 
 
 def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnostic,
-                      context=(), adapt=lambda source: source):
+                      context=(), adapt=lambda source: source, imports=(), opens=()):
     """Replay the named repository proof against a consistent variant library."""
-    roots = [changed.with_suffix("").as_posix().replace("/", ".")]
+    roots = [changed.with_suffix("").as_posix().replace("/", "."), *imports]
     graph = module_graph(roots)
     source = changed.read_text()
     controls = (Path("ConcreteChecks/StageInterfaces") / f"{control}.lean").read_text()
@@ -322,9 +322,10 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
         raise HarnessError(f"{control}: expected exactly one theorem {theorem}")
     proof = controls.split(anchor, 1)[1].split("\n\n", 1)[0]
     lines = [
-        f"import {roots[0]}",
+        *[f"import {root}" for root in roots],
         "",
         "open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface",
+        *[f"open {namespace}" for namespace in opens],
         "set_option warningAsError true",
         *[line for line in controls.splitlines() if line.startswith(context)],
     ]
@@ -427,6 +428,29 @@ def residual_add_injectivity_cases():
     )
 
 
+def work_limit_cases():
+    producer = Path("Concrete/Memory/ReferenceSSA.lean")
+    observer = "Memory/EntryReentry"
+    fixture = ("ConcreteChecks.StageInterfaces.Memory.EntryReentrySource",)
+    namespaces = ("Concrete.Memory.ReferenceSSA", "StageInterfaceControls.EntryReentry")
+    bound = "⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩"
+    return [
+        *pinned_proof_case(
+            "SSA work refusal under budget", producer,
+            "  | .ok _ => .ok ()\n  | .error _ => .error (.resource",
+            f"  | .ok _ => .error (.resource {bound})\n  | .error _ => .error (.resource",
+            observer, "work_fixture_succeeds_under_budget", "  with_unfolding_all rfl",
+            ("Tactic `rfl` failed", "false", "true"), imports=fixture, opens=namespaces,
+        ),
+        *pinned_proof_case(
+            "SSA work reports the wrong attempted step", producer, bound,
+            bound.replace("+ 1", "+ 2"),
+            observer, "work_fixture_reports_first_excess_attempt", "  with_unfolding_all rfl",
+            ("Tactic `rfl` failed", "StageFailure.resource"), imports=fixture, opens=namespaces,
+        ),
+    ]
+
+
 def build_ssa_reachability_cases():
     """The final producer must build an admitted program with a call and an entry backedge."""
     producer = Path("Concrete/Memory/ReferenceSSA.lean")
@@ -478,7 +502,7 @@ theorem entry_reentry_reachable :
 def main():
     configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
-    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *residual_add_injectivity_cases(), *build_ssa_reachability_cases()]
+    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *residual_add_injectivity_cases(), *work_limit_cases(), *build_ssa_reachability_cases()]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")
