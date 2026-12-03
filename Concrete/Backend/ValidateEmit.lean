@@ -9289,6 +9289,2082 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
         simp only [bind, Option.bind, hStepRet, hRtObs, Option.map_some, Option.getD_some,
           List.map_nil, List.nil_append]
 
+private theorem execWriteParams_of_writeParams {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile}
+    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    (hLk : AList.lookup bir.functions bir.entry = some (locals, graph))
+    {params : List (Sigma (MemoryPlace language.operands.Ty))} {values : List language.operands.Val}
+    {state next : MemoryRegisters language profile}
+    (hFrame : state.frame = bir.entry)
+    (hMoved : state.movedFields = [])
+    (hAll : ∀ p ∈ params, (∃ r, p.2.logical.root = ⟨graphBase locals graph + r⟩) ∧
+      p.2.storage = .virtual ∧ p.2.logical.path = [])
+    (hWP : (collapsed (language := language) bir).WriteParams params values state next false) :
+    execWriteParams (collapsed (language := language) bir) params values state = some next := by
+  generalize hEx : false = exh at hWP
+  generalize hCeil : profile.memoryTarget.addressCeiling = ceil at hWP
+  induction hWP with
+  | nil _ => rfl
+  | @cons ty place ps v vs st started stored nxt _ _ hStart hWrites hRest ih =>
+    subst hCeil
+    obtain ⟨⟨r, hRt⟩, hStor, hPath⟩ := hAll ⟨ty, place⟩ List.mem_cons_self
+    have hStarted : started = (if st.live.contains place.logical.root then st
+        else {st with live := place.logical.root :: st.live}) ∧
+        (st.live.contains place.logical.root = false →
+          (collapsed (language := language) bir).classAt st.frame place.logical.root = some .virtual) := by
+      split at hStart
+      · rename_i hLive
+        simp only [hLive, ↓reduceIte]
+        exact ⟨hStart, fun hF => by cases hF⟩
+      · rename_i hNotLive
+        have hF : st.live.contains place.logical.root = false := Bool.eq_false_iff.mpr hNotLive
+        simp only [hF, Bool.false_eq_true, ↓reduceIte]
+        rcases hStart.2 with ⟨hVirt, hEq⟩ | ⟨hMat, _⟩
+        · exact ⟨hEq, fun _ => hVirt⟩
+        · rw [hFrame, hRt] at hMat
+          exact absurd hMat (collapsed_classAt_reg_ne_mat (language := language) hLk r)
+    have hW := hWrites.2.2.1
+    have hStFrame : started.frame = bir.entry := by
+      rw [hStarted.1]; split <;> exact hFrame
+    have hStMoved : started.movedFields = [] := by
+      rw [hStarted.1]; split <;> exact hMoved
+    have hStoredProps : stored.frame = bir.entry ∧ stored.movedFields = [] := by
+      unfold Memory.writeValue at hW
+      by_cases hCond : (!started.live.contains place.logical.root ||
+          !(collapsed (language := language) bir).mayInitialize started place) = true
+      · simp only [hCond, ↓reduceIte] at hW; cases hW
+      · simp only [hCond, bind, Option.bind] at hW
+        cases ha : (collapsed (language := language) bir).authorizeWrite started place with
+        | none => simp [ha] at hW
+        | some owners =>
+          rw [ha] at hW
+          dsimp only [Option.bind] at hW
+          rw [hStor] at hW
+          dsimp only at hW
+          cases hr : Memory.replaceLocal (language := language)
+              (Memory.markWritten started place owners).virtualValues place.logical v with
+          | none => rw [hr] at hW; cases hW
+          | some tbl =>
+            rw [hr] at hW
+            dsimp only [Option.bind, pure] at hW
+            cases Option.some.inj hW
+            exact ⟨hStFrame, by simp [Memory.markWritten, hStMoved]⟩
+    unfold execWriteParams
+    have hGuard1 : (place.storage != .virtual || !place.logical.path.isEmpty || !st.movedFields.isEmpty) = false := by
+      rw [hStor, hPath, hMoved]; rfl
+    simp only [hGuard1, Bool.false_eq_true, ↓reduceIte]
+    have hStartOpt : (if st.live.contains place.logical.root then some st
+        else if (collapsed (language := language) bir).classAt st.frame place.logical.root == some .virtual then
+          some {st with live := place.logical.root :: st.live}
+        else none) = some started := by
+      cases hLv : st.live.contains place.logical.root with
+      | true =>
+        simp only [↓reduceIte]
+        rw [hStarted.1, hLv]; rfl
+      | false =>
+        have hVirt := hStarted.2 hLv
+        simp only [Bool.false_eq_true, ↓reduceIte, hVirt, beq_self_eq_true]
+        rw [hStarted.1, hLv]; rfl
+    rw [hStartOpt]
+    dsimp only
+    have hValid : (collapsed (language := language) bir).validPlace started place = true := hWrites.1.1
+    have hCopyGuard : (Memory.initializedAt started place.logical.root place.logical.path &&
+        !language.operands.isCopy ty) = false := by
+      cases hi : Memory.initializedAt started place.logical.root place.logical.path with
+      | false => rfl
+      | true => simp [hWrites.1.2 hi]
+    simp only [hValid, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hCopyGuard, hW]
+    exact ih hStoredProps.1 hStoredProps.2 (fun p hp => hAll p (List.mem_cons_of_mem _ hp)) hEx rfl
+  | exhausted _ => cases hEx
+
+private theorem sim_step_read {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {op : SSAOp (sliceLoweringLanguage slice)} {origin : Origin}
+    {ty : EarlyTy} {dst : SSAValue EarlyTy ty}
+    {fop : (sliceLoweringLanguage slice).operation .read [ty] ty}
+    {arg : SSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
+    (hSim : SimInv ctx p q) (hPure' : FramePure bir p')
+    (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
+    (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
+    (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
+    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
+    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hPcLt : p.instruction < blk.body.length)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    {checks : List OperationCheck}
+    (checksClear : checks.all (·.disposition != .residual) = true)
+    (hOpAt : blk.body[p.instruction]? = some op)
+    (hInstEq : op = .located origin (.op (.reg dst) fop (.cons arg .nil) checks []))
+    (hOutcome : (collapsed (language := sliceLanguage slice) bir).InstructionStepWith
+      p p' false true (decodeInst ctx.base (.op (.reg dst) fop (.cons arg .nil) checks [])) false) :
+    execCollapsedStep bir p = some p' ∧
+    ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
+  let sLang := sliceLanguage slice
+  have hBlkAt := ctx.blockAt hSim.pure.frame hBlkGet hPBlk
+  have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
+  have ready := firstUnsupported_collapseStorageReady ctx.hSup _ (alist_lookup_mem ctx.hEntry) _ hBlkGraph
+  have hMOpAt : (Collapse.birBody (language := sLang) ctx.base blk.body)[p.instruction]? =
+      some ⟨origin, decodeInst ctx.base (.op (.reg dst) fop (.cons arg .nil) checks [])⟩ :=
+    Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)
+  have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
+  obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
+  have hSliceQ : ∀ k, k < EmitLCB.Final.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
+    intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
+  let nBase := EmitLCB.Final.blockBase ctx.norm q.block + EmitLCB.Final.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.Final.instWidth op → nBase + off < EmitLCB.Final.valueCount ctx.norm := by
+    intro off hoff
+    have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
+    have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
+    omega
+  have hQPosSucc : q.position + EmitLCB.Final.instWidth op =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Final.instWidth o).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Final.instWidth o) hOpAt]
+  rw [hInstEq] at hEmitInst hSliceQ hNBaseLt hQPosSucc
+  obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, hNextEq⟩ := hOutcome
+  obtain ⟨_, hEffNil, hStoreEq, hExecOp⟩ := execEarlyOp_of_sliceOperation hOpSem
+  simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead
+  cases hR0 : (collapsed bir).readValue p (BIR.registerRead ctx.base arg) with
+  | none => simp [hR0] at hRead
+  | some pr =>
+    rcases pr with ⟨v0, afterR0⟩
+    simp only [hR0, pure, Option.some.injEq, Prod.mk.injEq] at hRead
+    obtain ⟨rfl, rfl⟩ := hRead
+    have hResEqV0 : result = v0 := by
+      unfold execEarlyOp at hExecOp
+      cases ty with
+      | nominal d =>
+        cases v0 with
+        | other a =>
+          dsimp only at hExecOp; split at hExecOp
+          · exact (Option.some.inj hExecOp).symm
+          · cases hExecOp
+        | scalar _ => cases hExecOp
+      | scalar sc =>
+        cases v0 with
+        | scalar sv =>
+          dsimp only at hExecOp; split at hExecOp
+          · exact (Option.some.inj hExecOp).symm
+          · cases hExecOp
+        | other _ => cases hExecOp
+    cases hResEqV0
+    have hPr0 := readValue_virtual_inv hSim.pure hR0
+    simp only [decodeDest, List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
+    rw [← hStoreEq, applyOperation_pure_eq hPr0.1] at hPO
+    obtain ⟨hPureS, hBlkS, hInstS, hLkDst, hLkOther⟩ := writeParams_one_reg_inv ctx.hEntry hPr0.1 hPO
+    have hP'Eq : p' = stored.advance := by
+      subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
+    have hDet : execCollapsedStep bir p = some p' := by
+      unfold execCollapsedStep execMemoryStep; dsimp only
+      simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
+        Bool.false_eq_true, ↓reduceIte]
+      rw [hBlkAt]; dsimp only [Collapse.birBlock, Option.bind]
+      rw [hMOpAt]
+      dsimp only
+      simp only [decodeInst, decodeDest, checksClear, List.map_nil, List.isEmpty_nil, Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte, decodeArgs, Memory.readArgs, bind, Option.bind]
+      rw [hR0]; dsimp only [pure]
+      rw [hExecOp]; dsimp only
+      rw [execWriteParams_of_writeParams ctx.hEntry hPr0.1.frame hPr0.1.movedFields
+        (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
+      exact congrArg some hP'Eq.symm
+    dsimp only [EmitLCB.Final.emitInst] at hEmitInst
+    simp only [checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at hEmitInst
+    cases hArgEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm arg with
+    | error _ => rw [hArgEm] at hEmitInst; cases hEmitInst
+    | ok arg' =>
+      rw [hArgEm] at hEmitInst; dsimp only [pure, Except.pure] at hEmitInst
+      cases Except.ok.inj hEmitInst
+      obtain ⟨hV0Rng, hArgRd⟩ := sim_readAgree ctx hSim hArgEm hR0
+      have hInst0 : lb.instructions[q.position]? = some (wordIns nBase (.copy arg')) := by
+        have := hSliceQ 0 (by dsimp only [EmitLCB.Final.instWidth]; omega); simpa using this
+      have hEv : Source.evaluate q.environment (wordIns nBase (.copy arg')) = .ok (encVal result) := by
+        simp [Source.evaluate, wordIns, hArgRd]
+      have hNBaseLtSz : nBase < q.environment.size :=
+        hSim.envSz.symm ▸ hNBaseLt 0 (by dsimp only [EmitLCB.Final.instWidth]; omega)
+      have hW0 : Source.write output.body q.environment nBase (encVal result) =
+          .ok (q.environment.set! nBase (some (encVal result))) :=
+        write_ok (ctx.bodyWidths (hNBaseLt 0 (by dsimp only [EmitLCB.Final.instWidth]; omega))) hNBaseLtSz (encVal_width result)
+      have hStep1 : Source.Step output.body q ⟨q.block, q.position + 1,
+          q.environment.set! nBase (some (encVal result))⟩ :=
+        step_body hBodyGet hInst0 hEv hW0
+      refine ⟨hDet, 1, _, Nat.zero_lt_one, .succ hStep1 (.zero _), ?_⟩
+      refine ⟨hPure', ⟨rk, blk, nb, lb, hBlkGet, ?_, hQBlk, hNormGet, hBodyGet, hEmitBlk,
+        hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
+      · simp [hP'Eq, MemoryRegisters.advance, hBlkS, hPr0.2.1, hPBlk]
+      · simp [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1]; omega
+      · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr0.2.2.1, EmitLCB.Final.instWidth] using hQPosSucc
+      · simp only [size_set!, hSim.envSz]
+      · intro r v hr
+        rw [hP'Eq] at hr
+        change AList.lookup stored.virtualValues ⟨ctx.base + r⟩ = some v at hr
+        by_cases hEqD : r = dst.id
+        · subst hEqD
+          rw [hLkDst] at hr; cases Option.some.inj hr
+          refine ⟨hV0Rng, fun slot hSlot => ?_⟩
+          have hDstSlot : EmitLCB.Final.regId ctx.norm dst.id = some nBase := by
+            have h := ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
+            simpa [nBase] using h
+          rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
+          simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self, hNBaseLtSz, ↓reduceIte]
+        · rw [hLkOther r hEqD] at hr
+          have hInP := hPr0.2.2.2.1 r v hr
+          obtain ⟨hRng, hAt⟩ := hSim.env r v hInP
+          refine ⟨hRng, fun slot hSlot => ?_⟩
+          have hSlotNe : nBase ≠ slot := by
+            intro hEq
+            have hMem := alist_lookup_mem hSlot
+            rw [← hEq] at hMem
+            have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
+              (off := 0) (by rw [hInstEq]; dsimp only [EmitLCB.Final.instWidth]; omega) (by simpa [nBase] using hMem)
+            rw [hInstEq] at hDef
+            exact hEqD (Prod.mk.inj (List.mem_singleton.mp hDef)).1
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne hSlotNe]
+          exact hAt slot hSlot
+
+private theorem sim_step_arith {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {op : SSAOp (sliceLoweringLanguage slice)} {origin : Origin}
+    {mOp : MachineOp} {wOp : WrapOp} {t : IntTy}
+    {dst : SSAValue EarlyTy (.scalar (.int t))}
+    {fop : (sliceLoweringLanguage slice).operation (.arithmetic mOp) [.scalar (.int t), .scalar (.int t)] (.scalar (.int t))}
+    {lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal (.scalar (.int t))}
+    (hWOp : wrapOpOfMachineOp mOp = some wOp) (htProf : inWordProfile t = true)
+    (hSim : SimInv ctx p q) (hPure' : FramePure bir p')
+    (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
+    (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
+    (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
+    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
+    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hPcLt : p.instruction < blk.body.length)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    {checks : List OperationCheck}
+    (checksClear : checks.all (·.disposition != .residual) = true)
+    (hOpAt : blk.body[p.instruction]? = some op)
+    (hInstEq : op = .located origin (.op (.reg dst) fop (.cons lhs (.cons rhs .nil)) checks []))
+    (hOutcome : (collapsed (language := sliceLanguage slice) bir).InstructionStepWith
+      p p' false true (decodeInst ctx.base (.op (.reg dst) fop (.cons lhs (.cons rhs .nil)) checks [])) false) :
+    execCollapsedStep bir p = some p' ∧
+    ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
+  let sLang := sliceLanguage slice
+  have hBlkAt := ctx.blockAt hSim.pure.frame hBlkGet hPBlk
+  have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
+  have ready := firstUnsupported_collapseStorageReady ctx.hSup _ (alist_lookup_mem ctx.hEntry) _ hBlkGraph
+  have hMOpAt : (Collapse.birBody (language := sLang) ctx.base blk.body)[p.instruction]? =
+      some ⟨origin, decodeInst ctx.base (.op (.reg dst) fop (.cons lhs (.cons rhs .nil)) checks [])⟩ :=
+    Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)
+  have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
+  obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
+  have hSliceQ : ∀ k, k < EmitLCB.Final.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
+    intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
+  let nBase := EmitLCB.Final.blockBase ctx.norm q.block + EmitLCB.Final.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.Final.instWidth op → nBase + off < EmitLCB.Final.valueCount ctx.norm := by
+    intro off hoff
+    have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
+    have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
+    omega
+  have hQPosSucc : q.position + EmitLCB.Final.instWidth op =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Final.instWidth o).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Final.instWidth o) hOpAt]
+  rw [hInstEq] at hEmitInst hSliceQ hNBaseLt hQPosSucc
+  obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, hNextEq⟩ := hOutcome
+  obtain ⟨_, hEffNil, hStoreEq, hExecOp⟩ := execEarlyOp_of_sliceOperation hOpSem
+  simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead
+  cases hR0 : (collapsed bir).readValue p (BIR.registerRead ctx.base lhs) with
+  | none => simp [hR0] at hRead
+  | some pr0 =>
+    rcases pr0 with ⟨lv, afterR0⟩
+    simp only [hR0] at hRead
+    cases hR1 : (collapsed bir).readValue afterR0 (BIR.registerRead ctx.base rhs) with
+    | none => simp [hR1] at hRead
+    | some pr1 =>
+      rcases pr1 with ⟨rv, afterR1⟩
+      simp only [hR1, pure, Option.some.injEq, Prod.mk.injEq] at hRead
+      obtain ⟨rfl, rfl⟩ := hRead
+      have hArith : mOp = .plain .add ∧ wOp = .add ∧
+          ∃ x y : Int, lv = .scalar (.int t x) ∧ rv = .scalar (.int t y) ∧
+            t.InRange (x + y) ∧ result = .scalar (.int t (x + y)) := by
+        unfold execEarlyOp at hExecOp
+        cases mOp with
+        | wrapping _ | saturating _ => cases hExecOp
+        | plain ao =>
+          cases ao with
+          | sub | mul | div | rem | shl | shr => cases hExecOp
+          | add =>
+            have hWAdd : wOp = .add := Option.some.inj hWOp.symm
+            cases lv with
+            | other _ => cases hExecOp
+            | scalar sl =>
+              cases sl with
+              | bool _ | char _ | unit => cases hExecOp
+              | int lt lx =>
+                cases rv with
+                | other _ => cases hExecOp
+                | scalar sr =>
+                  cases sr with
+                  | bool _ | char _ | unit => cases hExecOp
+                  | int rt rx =>
+                    dsimp only at hExecOp
+                    split at hExecOp
+                    · rename_i hc
+                      obtain ⟨_, _, rfl, rfl⟩ := hc
+                      unfold plain checked inRangeOr at hExecOp
+                      dsimp only at hExecOp
+                      by_cases hInR : rt.InRange (lx + rx)
+                      · simp only [hInR, ↓reduceIte] at hExecOp
+                        cases Option.some.inj hExecOp
+                        exact ⟨rfl, hWAdd, lx, rx, rfl, rfl, hInR, rfl⟩
+                      · simp only [hInR, ↓reduceIte] at hExecOp; cases hExecOp
+                    · cases hExecOp
+      obtain ⟨rfl, rfl, x, y, rfl, rfl, hSumInR, rfl⟩ := hArith
+      have hPr0 := readValue_virtual_inv hSim.pure hR0
+      have hPr1 := readValue_virtual_inv hPr0.1 hR1
+      simp only [decodeDest, List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
+      rw [← hStoreEq, applyOperation_pure_eq hPr1.1] at hPO
+      obtain ⟨hPureS, hBlkS, hInstS, hLkDst, hLkOther⟩ := writeParams_one_reg_inv ctx.hEntry hPr1.1 hPO
+      have hP'Eq : p' = stored.advance := by
+        subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
+      have hDet : execCollapsedStep bir p = some p' := by
+        unfold execCollapsedStep execMemoryStep; dsimp only
+        simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
+          Bool.false_eq_true, ↓reduceIte]
+        rw [hBlkAt]; dsimp only [Collapse.birBlock, Option.bind]
+        rw [hMOpAt]
+        dsimp only
+        simp only [decodeInst, decodeDest, checksClear, List.map_nil, List.isEmpty_nil, Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte, decodeArgs, Memory.readArgs, bind, Option.bind]
+        rw [hR0]; dsimp only
+        rw [hR1]; dsimp only [pure]
+        rw [hExecOp]; dsimp only
+        rw [execWriteParams_of_writeParams ctx.hEntry hPr1.1.frame hPr1.1.movedFields
+          (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩) hPO]
+        exact congrArg some hP'Eq.symm
+      simp only [EmitLCB.Final.emitInst, checksClear, List.isEmpty_nil, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte, wrapOpOfMachineOp, bind, Except.bind] at hEmitInst
+      have hSc : (sliceLanguage slice).scalarType (.scalar (.int t)) = some (.int t) := rfl
+      rw [hSc] at hEmitInst; dsimp only at hEmitInst
+      rw [htProf] at hEmitInst
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
+      cases hLhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm lhs with
+      | error _ => rw [hLhsEm] at hEmitInst; cases hEmitInst
+      | ok lhs' =>
+        rw [hLhsEm] at hEmitInst; dsimp only at hEmitInst
+        cases hRhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm rhs with
+        | error _ => rw [hRhsEm] at hEmitInst; cases hEmitInst
+        | ok rhs' =>
+          rw [hRhsEm] at hEmitInst; dsimp only [pure, Except.pure] at hEmitInst
+          cases Except.ok.inj hEmitInst
+          have hLhsRd : Source.read q.environment .word lhs' = .ok (word x) :=
+            (sim_readAgree ctx hSim hLhsEm hR0).2
+          have hRhsRd : Source.read q.environment .word rhs' = .ok (word y) := by
+            have hSimAfterR0 : SimInv ctx afterR0 q :=
+              ⟨hPr0.1, ⟨rk, blk, nb, lb, hBlkGet, hPr0.2.1.trans hPBlk, hQBlk, hNormGet,
+                hBodyGet, hEmitBlk, hSrcId, hNbP, hNbB, hNormTerm, hPr0.2.2.1.symm ▸ (Nat.le_of_lt hPcLt),
+                hPr0.2.2.1.symm ▸ hQPos⟩, hSim.envSz,
+                fun r v hr => hSim.env r v (hPr0.2.2.2.1 r v hr)⟩
+            exact (sim_readAgree ctx hSimAfterR0 hRhsEm hR1).2
+          have hBound3 : nBase + 3 < q.environment.size :=
+            hSim.envSz.symm ▸ hNBaseLt 3 (by dsimp only [EmitLCB.Final.instWidth]; omega)
+          have hSteps4 := wrap_steps (s := q) (op := .add) (t := t) (n := nBase)
+            htProf hBodyGet (fun k hk => hSliceQ k (by dsimp only [EmitLCB.Final.instWidth]; exact hk))
+            hLhsRd hRhsRd (fun m hm => ctx.bodyWidths (hSim.envSz ▸ hm)) hBound3
+          have hWrapEq : wrapping t .add x y = x + y :=
+            wrapping_add_eq_of_no_overflow t x y ((checked_add_no_overflow_iff t x y).mpr hSumInR)
+          rw [hWrapEq] at hSteps4
+          refine ⟨hDet, 4, _, by decide, hSteps4, ?_⟩
+          refine ⟨hPure', ⟨rk, blk, nb, lb, hBlkGet, ?_, hQBlk, hNormGet, hBodyGet, hEmitBlk,
+            hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
+          · simp [hP'Eq, MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1, hPBlk]
+          · simp [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1]; omega
+          · simpa [hP'Eq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.Final.instWidth] using hQPosSucc
+          · simp [size_set4, hSim.envSz]
+          · intro r v hr
+            rw [hP'Eq] at hr
+            change AList.lookup stored.virtualValues ⟨ctx.base + r⟩ = some v at hr
+            by_cases hEqD : r = dst.id
+            · subst hEqD
+              rw [hLkDst] at hr; cases Option.some.inj hr
+              refine ⟨hSumInR, fun slot hSlot => ?_⟩
+              have hDstSlot : EmitLCB.Final.regId ctx.norm dst.id = some (nBase + 3) :=
+                ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
+              rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
+              rw [set4, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+                (by simp only [size_set!]; exact hBound3)]
+              rfl
+            · rw [hLkOther r hEqD] at hr
+              have hInP := hPr0.2.2.2.1 r v (hPr1.2.2.2.1 r v hr)
+              obtain ⟨hRng, hAt⟩ := hSim.env r v hInP
+              refine ⟨hRng, fun slot hSlot => ?_⟩
+              have hNotIn : ∀ off, off < 4 → nBase + off ≠ slot := by
+                intro off hoff hEq
+                have hMem := alist_lookup_mem hSlot
+                rw [← hEq] at hMem
+                have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
+                  (off := off) (by rw [hInstEq]; exact hoff) hMem
+                rw [hInstEq] at hDef
+                exact hEqD (Prod.mk.inj (List.mem_singleton.mp hDef)).1
+              dsimp only [set4]
+              rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 3 (by decide)),
+                Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 2 (by decide)),
+                Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 1 (by decide)),
+                Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by simpa using hNotIn 0 (by decide))]
+              exact hAt slot hSlot
+
+private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {op : SSAOp (sliceLoweringLanguage slice)} {origin : Origin}
+    {t : IntTy} {dst : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t)}
+    {flag : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).bool)}
+    {lhs rhs : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}
+    (htProf : inWordProfile t = true) (hNe : dst.id ≠ flag.id)
+    (hSim : SimInv ctx p q) (hPure' : FramePure bir p')
+    (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
+    (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
+    (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
+    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
+    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hPcLt : p.instruction < blk.body.length)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hOpAt : blk.body[p.instruction]? = some op)
+    (hInstEq : op = .located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs))
+    (hOutcome : (collapsed (language := sliceLanguage slice) bir).InstructionStepWith
+      p p' false true (decodeInst ctx.base (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) false) :
+    execCollapsedStep bir p = some p' ∧
+    ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
+  let sLang := sliceLanguage slice
+  have hBlkAt := ctx.blockAt hSim.pure.frame hBlkGet hPBlk
+  have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
+  have ready := firstUnsupported_collapseStorageReady ctx.hSup _ (alist_lookup_mem ctx.hEntry) _ hBlkGraph
+  have hMOpAt : (Collapse.birBody (language := sLang) ctx.base blk.body)[p.instruction]? =
+      some ⟨origin, decodeInst ctx.base (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)⟩ :=
+    Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)
+  have hNbOpAt : nb.body[p.instruction]? = some op := hNbB.symm ▸ hOpAt
+  obtain ⟨xs, hEmitInst, hSlice⟩ := emitBlock_inst_slice hEmitBlk hNbOpAt
+  have hSliceQ : ∀ k, k < EmitLCB.Final.instWidth op → lb.instructions[q.position + k]? = xs[k]? := by
+    intro k hk; rw [hQPos, ← hNbB]; exact hSlice k hk
+  let nBase := EmitLCB.Final.blockBase ctx.norm q.block + EmitLCB.Final.instBase q.block nb p.instruction
+  have hNBaseLt : ∀ off, off < EmitLCB.Final.instWidth op → nBase + off < EmitLCB.Final.valueCount ctx.norm := by
+    intro off hoff
+    have h1 := instBase_add_width_le_blockSize q.block nb hNbOpAt
+    have h2 := blockBase_add_size_le_valueCount ctx.norm hNormGet
+    omega
+  have hQPosSucc : q.position + EmitLCB.Final.instWidth op =
+      ((blk.body.take (p.instruction + 1)).map fun o => EmitLCB.Final.instWidth o).sum := by
+    rw [hQPos, list_sum_take_add (fun o => EmitLCB.Final.instWidth o) hOpAt]
+  rw [hInstEq] at hEmitInst hSliceQ hNBaseLt hQPosSucc
+  obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hR0, hR1, hLvEq, hRvEq, hPO, hNextEq⟩ := hOutcome
+  change lv = .scalar (.int t x) at hLvEq
+  change rv = .scalar (.int t y) at hRvEq
+  subst hLvEq; subst hRvEq
+  have hPr0 := readValue_virtual_inv hSim.pure hR0
+  have hPr1 := readValue_virtual_inv hPr0.1 hR1
+  obtain ⟨hPureS, hBlkS, hInstS, hLkDst, hLkFlag, hLkOther⟩ :=
+    writeParams_two_regs_inv ctx.hEntry hPr1.1 hNe hPO
+  have hRootNeBool : ((BIR.register ctx.base dst).logical.root == (BIR.register ctx.base flag).logical.root) = false := by
+    apply beq_false_of_ne
+    intro hEq
+    exact hNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
+  have hDet : execCollapsedStep bir p = some p' := by
+    unfold execCollapsedStep execMemoryStep; dsimp only
+    simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
+      Bool.false_eq_true, ↓reduceIte]
+    rw [hBlkAt]; dsimp only [Collapse.birBlock, Option.bind]
+    rw [hMOpAt]
+    dsimp only
+    dsimp only [decodeInst, decodeDest]
+    rw [hRootNeBool]; simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [hR0]; dsimp only
+    rw [hR1]; dsimp only
+    simp only [beq_self_eq_true, Bool.and_self, ↓reduceIte]
+    have hPO' : (collapsed (language := sliceLanguage slice) bir).WriteParams
+        [⟨(sliceLoweringLanguage slice).intTy t, BIR.register ctx.base dst⟩,
+         ⟨(sliceLoweringLanguage slice).bool, BIR.register ctx.base flag⟩]
+        [CoreValue.scalar (.int t (wrapping t .add x y)),
+         CoreValue.scalar (.bool (decide (checked t .add x y = .error .overflow)))]
+        afterReads stored false := hPO
+    rw [execWriteParams_of_writeParams ctx.hEntry hPr1.1.frame hPr1.1.movedFields
+      (fun q hq => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+        rcases hq with rfl | rfl
+        · exact ⟨⟨dst.id, rfl⟩, rfl, rfl⟩
+        · exact ⟨⟨flag.id, rfl⟩, rfl, rfl⟩) hPO']
+    exact congrArg some hNextEq.symm
+  dsimp only [EmitLCB.Final.emitInst, bind, Except.bind] at hEmitInst
+  rw [htProf] at hEmitInst
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hEmitInst
+  cases hLhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm lhs with
+  | error _ => simp only [hLhsEm] at hEmitInst; cases hEmitInst
+  | ok lhs' =>
+    simp only [hLhsEm] at hEmitInst
+    cases hRhsEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm rhs with
+    | error _ => simp only [hRhsEm] at hEmitInst; cases hEmitInst
+    | ok rhs' =>
+      simp only [hRhsEm, pure, Except.pure] at hEmitInst
+      cases Except.ok.inj hEmitInst
+      obtain ⟨hxInR, hLhsRd⟩ := sim_readAgree ctx hSim hLhsEm hR0
+      have hSimAfterR0 : SimInv ctx afterLhs q :=
+        ⟨hPr0.1, ⟨rk, blk, nb, lb, hBlkGet, hPr0.2.1.trans hPBlk, hQBlk, hNormGet,
+          hBodyGet, hEmitBlk, hSrcId, hNbP, hNbB, hNormTerm, hPr0.2.2.1.symm ▸ (Nat.le_of_lt hPcLt),
+          hPr0.2.2.1.symm ▸ hQPos⟩, hSim.envSz,
+          fun r v hr => hSim.env r v (hPr0.2.2.2.1 r v hr)⟩
+      obtain ⟨hyInR, hRhsRd⟩ := sim_readAgree ctx hSimAfterR0 hRhsEm hR1
+      have hBound5 : nBase + 5 < q.environment.size :=
+        hSim.envSz.symm ▸ hNBaseLt 5 (by dsimp only [EmitLCB.Final.instWidth]; omega)
+      obtain ⟨u4, hSteps6⟩ := checkedAdd_steps (s := q) (t := t) (n := nBase)
+        htProf hxInR hyInR hBodyGet
+        (fun k hk => hSliceQ k (by dsimp only [EmitLCB.Final.instWidth]; exact hk))
+        hLhsRd hRhsRd (fun m hm => ctx.bodyWidths (hSim.envSz ▸ hm)) hBound5
+      refine ⟨hDet, 6, _, by decide, hSteps6, ?_⟩
+      refine ⟨hPure', ⟨rk, blk, nb, lb, hBlkGet, ?_, hQBlk, hNormGet, hBodyGet, hEmitBlk,
+        hSrcId, hNbP, hNbB, hNormTerm, ?_, ?_⟩, ?_, ?_⟩
+      · simp [hNextEq, MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1, hPBlk]
+      · simp [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1]; omega
+      · simpa [hNextEq, MemoryRegisters.advance, hInstS, hPr1.2.2.1, hPr0.2.2.1, EmitLCB.Final.instWidth] using hQPosSucc
+      · simp only [size_set!, size_set4, hSim.envSz]
+      · intro r v hr
+        rw [hNextEq] at hr
+        change AList.lookup stored.virtualValues ⟨ctx.base + r⟩ = some v at hr
+        by_cases hEqD : r = dst.id
+        · subst hEqD
+          rw [hLkDst] at hr; cases Option.some.inj hr
+          refine ⟨wrapping_add_inRange t x y, fun slot hSlot => ?_⟩
+          have hDstSlot : EmitLCB.Final.regId ctx.norm dst.id = some (nBase + 3) :=
+            ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_self)
+          rw [hDstSlot] at hSlot; cases Option.some.inj hSlot
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by omega),
+            Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by omega)]
+          rw [set4, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+            (by simp only [size_set!]; omega)]
+          rfl
+        · by_cases hEqF : r = flag.id
+          · subst hEqF
+            rw [hLkFlag] at hr; cases Option.some.inj hr
+            refine ⟨trivial, fun slot hSlot => ?_⟩
+            have hFlagSlot : EmitLCB.Final.regId ctx.norm flag.id = some (nBase + 5) :=
+              ctx.regIdInst hNormGet hNbOpAt (by rw [hInstEq]; exact List.mem_cons_of_mem _ List.mem_cons_self)
+            rw [hFlagSlot] at hSlot; cases Option.some.inj hSlot
+            rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+              (by simp only [size_set!, size_set4]; exact hBound5)]
+            rfl
+          · rw [hLkOther r hEqD hEqF] at hr
+            have hInP := hPr0.2.2.2.1 r v (hPr1.2.2.2.1 r v hr)
+            obtain ⟨hRng, hAt⟩ := hSim.env r v hInP
+            refine ⟨hRng, fun slot hSlot => ?_⟩
+            have hNotIn : ∀ off, off < 6 → nBase + off ≠ slot := by
+              intro off hoff hEq
+              have hMem := alist_lookup_mem hSlot
+              rw [← hEq] at hMem
+              have hDef := regIds_at_inst_slot_iff ctx.zeroParams hNormGet hNbOpAt
+                (off := off) (by rw [hInstEq]; exact hoff) hMem
+              rw [hInstEq] at hDef
+              simp only [EmitLCB.Final.instDefs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hDef
+              rcases hDef with ⟨hR, _⟩ | ⟨hR, _⟩
+              · exact hEqD hR
+              · exact hEqF hR
+            dsimp only [set4]
+            rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 5 (by decide)),
+              Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 4 (by decide)),
+              Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 3 (by decide)),
+              Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 2 (by decide)),
+              Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (hNotIn 1 (by decide)),
+              Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by simpa using hNotIn 0 (by decide))]
+            exact hAt slot hSlot
+
+private abbrev FinalEdge {Ty : Type} (lang : LoweringLanguage Ty) :=
+  CFGEdge (Sigma (SSARead Ty lang.literal))
+
+private theorem sim_doTransfer {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {st p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {edge : FinalEdge (sliceLoweringLanguage slice)} {predIdx : Nat}
+    {pNb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)}
+    (hBlkGet : ctx.blocks[rk]? = some blk)
+    (hEdgeMem : edge ∈ blk.ending.successors)
+    (hSimSt : SimInv ctx st q)
+    (hTr : (collapsed (language := sliceLanguage slice) bir).Transfer
+      ⟨edge.target, edge.arguments.map (BIR.operand ctx.base)⟩ st p' false)
+    (hPNb : ctx.norm.blocks[predIdx]? = some pNb)
+    {tgtRk : Nat} {tgtBlk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {tgtNb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {tgtLb : Source.Block}
+    (hTgtGet : ctx.blocks[tgtRk]? = some tgtBlk) (hTgtId : tgtBlk.id = edge.target)
+    (hTgtNorm : ctx.norm.blocks[ctx.offset + tgtRk]? = some tgtNb)
+    (hTgtBody : output.body.blocks[ctx.offset + tgtRk]? = some tgtLb)
+    (hTgtEmit : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk, tgtNb) = .ok tgtLb)
+    (hTgtSrc : tgtNb.sourceId = some tgtBlk.id) (hTgtP : tgtNb.params = tgtBlk.params)
+    (hTgtB : tgtNb.body = tgtBlk.body)
+    (hTgtNT : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits (ctx.offset + tgtRk) tgtBlk.ending = .ok tgtNb.term)
+    (hUniqEdge : tgtBlk.params ≠ [] →
+      EmitLCB.Final.edgesTo (ctx.offset + tgtRk) predIdx pNb.term = [(predIdx, .reads edge.arguments)]) :
+    ∃ q', Source.transfer output.body predIdx (ctx.offset + tgtRk) q.environment = .ok q' ∧
+      SimInv ctx p' q' := by
+  let sLang := sliceLanguage slice
+  obtain ⟨values, afterRead, mTgtBlk, hRdOps, hTgtAt, _, hPO⟩ := hTr
+  have hTgtMemGraph := (ctx.hBlocksSub tgtBlk (List.mem_of_getElem? hTgtGet)).1
+  have hTgtBlockAt := ctx.blockAt
+    (p := {st with block := edge.target})
+    hSimSt.pure.frame hTgtGet hTgtId.symm
+  rw [hTgtBlockAt] at hTgtAt; cases Option.some.inj hTgtAt
+  obtain ⟨hPureAR, _, _, hValsLen, hSubAR, hValsAt⟩ := readOperands_virtual_inv hSimSt.pure hRdOps
+  have hStartPure : FramePure bir {afterRead with block := edge.target, instruction := 0} :=
+    ⟨hPureAR.frame, hPureAR.callers, hPureAR.exhausted, hPureAR.effects, hPureAR.materialized,
+      hPureAR.zeroValues, hPureAR.addressIds, hPureAR.movedFields, hPureAR.bytes⟩
+  obtain ⟨hPureEnd, hBlkEnd, hInstEnd, hValsLenTgt, hLkParams, hLkOther⟩ :=
+    writeParams_regs_inv ctx.hEntry hStartPure (ctx.hParamsNd tgtBlk hTgtMemGraph) hPO
+  have hTgtIdxNe0 : ctx.offset + tgtRk ≠ 0 := by
+    by_cases hIsE : tgtBlk.id = ctx.graph.entry
+    · have hHasInc : ctx.entryHasPreds = true := by
+        unfold LCBCtx.entryHasPreds EmitLCB.Final.hasIncomingEdge
+        exact List.any_eq_true.mpr ⟨blk, List.mem_of_getElem? hBlkGet,
+          List.any_eq_true.mpr ⟨edge, hEdgeMem, beq_iff_eq.mpr (hTgtId.symm.trans hIsE)⟩⟩
+      have hOff1 : ctx.offset = 1 := by simp [LCBCtx.offset, hHasInc]
+      omega
+    · have hrkNe0 : tgtRk ≠ 0 := by
+        intro h0; subst h0
+        rw [ctx.hBlocksCons] at hTgtGet; cases Option.some.inj hTgtGet
+        exact hIsE ctx.hEntryBlkId
+      omega
+  obtain ⟨phis, _, _, hPhisOk, _, _, hTgtLbEq⟩ := emitBlock_ok_inv hTgtEmit
+  have hPhisEq : tgtLb.phis = phis.toArray := by rw [hTgtLbEq]
+  simp only [beq_false_of_ne hTgtIdxNe0, Bool.false_eq_true, ↓reduceIte] at hPhisOk
+  obtain ⟨hPhisLen0, hPhisEl⟩ := mapM_except_getElem? hPhisOk
+  have hPhisLen : phis.length = tgtBlk.params.length := by
+    rw [hPhisLen0, indexed_length, hTgtP]
+  let w : Source.Phi → Source.Value := fun phi =>
+    match values[phi.destination - EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk)]? with
+    | some v => encVal v
+    | none => word 0
+  have hPhiAt : ∀ k (hk : k < phis.length),
+      ∃ phi, phis[k]? = some phi ∧
+        phi.destination = EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧
+        phi.width = .word ∧
+        EmitLCB.Final.emitPhi sLang ctx.norm (ctx.offset + tgtRk) k = .ok phi := by
+    intro k hk
+    have hkP : k < tgtNb.params.length := by rw [hTgtP]; omega
+    have hPIdx : (indexed tgtNb.params)[k]? = some (k, tgtNb.params[k]) := by
+      rw [Backend.Runtime.getElem?_indexed, List.getElem?_eq_getElem hkP]; rfl
+    obtain ⟨phi, hPhiGet, hPhiEm⟩ := hPhisEl hPIdx
+    have hDest : phi.destination = EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + k ∧ phi.width = .word := by
+      unfold EmitLCB.Final.emitPhi at hPhiEm
+      dsimp only [bind, Except.bind, pure, Except.pure] at hPhiEm
+      split at hPhiEm
+      · cases hPhiEm
+      · cases Except.ok.inj hPhiEm
+        exact ⟨rfl, rfl⟩
+    exact ⟨phi, hPhiGet, hDest.1, hDest.2, hPhiEm⟩
+  have hPhisToList : tgtLb.phis.toList = phis := by rw [hPhisEq]
+  have hPhiCond : ∀ i (hi : i < tgtLb.phis.toList.length), ∃ x opnd,
+      tgtLb.phis.toList[i].incoming.filter (·.1 == predIdx) = #[(x, opnd)] ∧
+      Source.read q.environment tgtLb.phis.toList[i].width opnd = .ok (w tgtLb.phis.toList[i]) := by
+    intro i hi
+    revert hi
+    rw [hPhisToList]
+    intro hi
+    obtain ⟨phi, hPhiGet, hDest, hWidth, hPhiEm⟩ := hPhiAt i hi
+    have hEq : phis[i] = phi := Option.some.inj ((List.getElem?_eq_getElem hi).symm.trans hPhiGet)
+    rw [hEq]
+    have hParamsNe : tgtBlk.params ≠ [] := by
+      intro hNil; rw [hNil] at hPhisLen; dsimp only [List.length_nil] at hPhisLen; omega
+    have hEdgesFilt := incomingEdges_filter ctx.norm (ctx.offset + tgtRk) predIdx hPNb
+    rw [hUniqEdge hParamsNe] at hEdgesFilt
+    let emitArm : Nat × EmitLCB.Final.PhiEdgeArg (sliceLoweringLanguage slice) → Except StageFailure Source.Operand :=
+      fun p => match p.2 with
+        | .entryParam count =>
+          if i < count then .ok (.local i) else .error (.invalidInput invalidInputRule)
+        | .reads args =>
+          match args[i]? with
+          | some ⟨_, read⟩ => EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm read
+          | none => .error (.invalidInput invalidInputRule)
+    have hEmitPhiBody : EmitLCB.Final.emitPhi (sliceLanguage slice) ctx.norm (ctx.offset + tgtRk) i =
+        (do
+          let arms ← (EmitLCB.Final.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
+            let b ← emitArm a
+            return (a.1, b))
+          return { destination := EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + i,
+                   width := .word, incoming := arms.toArray }) := by
+      unfold EmitLCB.Final.emitPhi
+      congr 1
+      congr 1
+      funext ⟨predIdx, edgeArg⟩
+      cases edgeArg with
+      | entryParam count => dsimp only [emitArm]; split <;> rfl
+      | reads args => dsimp only [emitArm]; cases args[i]? <;> rfl
+    rw [hEmitPhiBody] at hPhiEm
+    cases hArms : (EmitLCB.Final.incomingEdges ctx.norm (ctx.offset + tgtRk)).mapM (fun a => do
+        let b ← emitArm a
+        return (a.1, b)) with
+    | error _ => rw [hArms] at hPhiEm; cases hPhiEm
+    | ok arms =>
+      rw [hArms] at hPhiEm
+      cases Except.ok.inj hPhiEm
+      have hFiltMap := filter_mapM_except_fst hArms (· == predIdx)
+      rw [hEdgesFilt] at hFiltMap
+      simp only [List.mapM_cons, List.mapM_nil, emitArm] at hFiltMap
+      have hiLtArgs : i < edge.arguments.length := by omega
+      have hArgGet : edge.arguments[i]? = some edge.arguments[i] := List.getElem?_eq_getElem hiLtArgs
+      rw [hArgGet] at hFiltMap
+      cases hRdEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm edge.arguments[i].2 with
+      | error _ => simp [hRdEm, bind, Except.bind] at hFiltMap
+      | ok opnd =>
+        simp only [hRdEm, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hFiltMap
+        have hArrFilt : arms.toArray.filter (·.1 == predIdx) = #[(predIdx, opnd)] := by
+          rw [← Array.toList_inj]
+          simpa only [Array.toList_filter] using hFiltMap.symm
+        have hiLtVals : i < values.length := by omega
+        have hValGet : values[i]? = some values[i] := List.getElem?_eq_getElem hiLtVals
+        have hValSpec := hValsAt i edge.arguments[i] values[i] hArgGet hValGet
+        have hSrcRd : Source.read q.environment .word opnd = .ok (encVal values[i]) := by
+          rcases hArm : edge.arguments[i] with ⟨rty, read⟩
+          rw [hArm] at hRdEm hValSpec
+          cases read with
+          | literal lit =>
+            dsimp only [EmitLCB.Final.emitRead] at hRdEm
+            rw [decodeLiteralWord_slice (slice := slice) lit, hValSpec] at hRdEm
+            dsimp only [Option.map] at hRdEm
+            cases Except.ok.inj hRdEm
+            simp only [Source.read, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
+              bind, Except.bind, pure, Except.pure]
+          | value reg =>
+            dsimp only [EmitLCB.Final.emitRead] at hRdEm
+            cases hSlot : EmitLCB.Final.regId ctx.norm reg.id with
+            | none => rw [hSlot] at hRdEm; cases hRdEm
+            | some slot =>
+              rw [hSlot] at hRdEm; dsimp only at hRdEm
+              cases Except.ok.inj hRdEm
+              have hAt := (hSimSt.env reg.id values[i] hValSpec).2 slot hSlot
+              simp only [Source.read, hAt, encVal_width values[i], word_bne, Bool.false_eq_true, ↓reduceIte,
+                bind, Except.bind, pure, Except.pure]
+        refine ⟨predIdx, opnd, hArrFilt, ?_⟩
+        have hWVal : w ⟨EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + i, .word, arms.toArray⟩ = encVal values[i] := by
+          dsimp only [w]; rw [Nat.add_sub_cancel_left, hValGet]
+        rw [hWVal]; exact hSrcRd
+  have hDestNodup : (tgtLb.phis.toList.map (·.destination)).Nodup := by
+    rw [hPhisToList]
+    have hDestsNdGen : ∀ (b : Nat) (xs : List Source.Phi),
+        (∀ k phi, xs[k]? = some phi → phi.destination = b + k) →
+        (xs.map (·.destination)).Nodup := by
+      intro b xs
+      induction xs generalizing b with
+      | nil => intro _; exact List.nodup_nil
+      | cons a rs ih =>
+        intro h
+        rw [List.map_cons, List.nodup_cons]
+        refine ⟨fun hm => ?_, ih (b + 1) (fun k phi hk => by
+          have h1 := h (k + 1) phi hk; omega)⟩
+        obtain ⟨p0, hp0, hEq⟩ := List.mem_map.mp hm
+        obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hp0
+        have ha := h 0 a rfl
+        have hp2 := h (k + 1) p0 hk
+        rw [ha, hp2] at hEq
+        exact Nat.succ_ne_zero k (Nat.add_left_cancel hEq)
+    refine hDestsNdGen (EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk)) phis fun k phi hk => ?_
+    have hkLt : k < phis.length := by
+      rcases Nat.lt_or_ge k phis.length with h | h
+      · exact h
+      · rw [List.getElem?_eq_none h] at hk; cases hk
+    obtain ⟨phi', hPhi'Get, hDest, _, _⟩ := hPhiAt k hkLt
+    rw [hPhi'Get] at hk; cases Option.some.inj hk
+    exact hDest
+  have hPhiW : ∀ phi ∈ tgtLb.phis.toList, output.body.valueWidths[phi.destination]? = some .word ∧
+      phi.destination < q.environment.size ∧ (w phi).width = .word := by
+    intro phi hPhiMem
+    rw [hPhisToList] at hPhiMem
+    obtain ⟨k, hPhiGet⟩ := List.mem_iff_getElem?.mp hPhiMem
+    have hk : k < phis.length := by
+      rcases Nat.lt_or_ge k phis.length with h | h
+      · exact h
+      · rw [List.getElem?_eq_none h] at hPhiGet; cases hPhiGet
+    obtain ⟨phi', hPhi'Get, hDest, _, _⟩ := hPhiAt k hk
+    rw [hPhi'Get] at hPhiGet; cases Option.some.inj hPhiGet
+    have hLtVC : phi.destination < EmitLCB.Final.valueCount ctx.norm := by
+      have h1 := blockBase_add_size_le_valueCount ctx.norm hTgtNorm
+      have hPhiCnt : EmitLCB.Final.blockPhiCount (ctx.offset + tgtRk) tgtNb = tgtBlk.params.length := by
+        unfold EmitLCB.Final.blockPhiCount; simp [beq_false_of_ne hTgtIdxNe0, hTgtP]
+      have hkP : k < tgtBlk.params.length := hPhisLen ▸ hk
+      unfold EmitLCB.Final.blockSize at h1
+      rw [hPhiCnt] at h1
+      rw [hDest]
+      exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hkP _)
+        (Nat.le_trans (Nat.add_le_add_left (Nat.le_add_right _ _) _) h1)
+    refine ⟨ctx.bodyWidths hLtVC, hSimSt.envSz.symm ▸ hLtVC, ?_⟩
+    dsimp only [w]
+    cases values[phi.destination - EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk)]? with
+    | none => rfl
+    | some v => exact encVal_width v
+  have hTrOk := transfer_ok hTgtBody w hPhiCond hDestNodup hPhiW
+  let env' := tgtLb.phis.toList.foldl (fun u phi => u.set! phi.destination (some (w phi))) q.environment
+  refine ⟨⟨ctx.offset + tgtRk, 0, env'⟩, hTrOk, ?_⟩
+  have hEnv'Sz : env'.size = EmitLCB.Final.valueCount ctx.norm := by
+    dsimp only [env']
+    rw [size_foldl_set (·.destination) (fun phi => some (w phi)), hSimSt.envSz]
+  have hFoldlLookup : ∀ (ps : List Source.Phi) (init : Source.Environment),
+      init.size = EmitLCB.Final.valueCount ctx.norm →
+      (ps.map (·.destination)).Nodup →
+      (∀ phi ∈ ps, phi.destination < EmitLCB.Final.valueCount ctx.norm) →
+      (∀ phi ∈ ps, (ps.foldl (fun u x => u.set! x.destination (some (w x))) init)[phi.destination]? =
+        some (some (w phi))) ∧
+      (∀ slot, (∀ phi ∈ ps, phi.destination ≠ slot) →
+        (ps.foldl (fun u x => u.set! x.destination (some (w x))) init)[slot]? = init[slot]?) := by
+    intro ps
+    induction ps with
+    | nil =>
+      intro init _ _ _
+      exact ⟨(fun _ hm => nomatch hm), fun _ _ => rfl⟩
+    | cons hd tl ih =>
+      intro init hSz hNd hLt
+      rw [List.map_cons, List.nodup_cons] at hNd
+      have hHdLt : hd.destination < init.size := hSz.symm ▸ hLt hd List.mem_cons_self
+      have hStepSz : (init.set! hd.destination (some (w hd))).size = EmitLCB.Final.valueCount ctx.norm := by
+        rw [size_set!, hSz]
+      obtain ⟨hTlIn, hTlOut⟩ := ih (init.set! hd.destination (some (w hd))) hStepSz hNd.2
+        (fun x hx => hLt x (List.mem_cons_of_mem _ hx))
+      refine ⟨?_, ?_⟩
+      · intro phi hPhiMem
+        cases hPhiMem with
+        | head =>
+          have hNotInTl : ∀ x ∈ tl, x.destination ≠ hd.destination := fun x hx hEq =>
+            hNd.1 (List.mem_map.mpr ⟨x, hx, hEq⟩)
+          simp only [List.foldl_cons]
+          rw [hTlOut hd.destination hNotInTl, Array.set!_eq_setIfInBounds,
+            Array.getElem?_setIfInBounds_self]
+          simp only [hHdLt, ↓reduceIte]
+        | tail _ htl =>
+          simp only [List.foldl_cons]
+          exact hTlIn phi htl
+      · intro slot hNot
+        simp only [List.foldl_cons]
+        rw [hTlOut slot (fun x hx => hNot x (List.mem_cons_of_mem _ hx)),
+          Array.set!_eq_setIfInBounds,
+          Array.getElem?_setIfInBounds_ne (hNot hd List.mem_cons_self)]
+  obtain ⟨hEnv'Param, hEnv'Other⟩ := hFoldlLookup tgtLb.phis.toList q.environment hSimSt.envSz hDestNodup
+    (fun phi hPhi => hSimSt.envSz ▸ (hPhiW phi hPhi).2.1)
+  refine ⟨hPureEnd, ⟨tgtRk, tgtBlk, tgtNb, tgtLb, hTgtGet, hBlkEnd.trans hTgtId.symm, rfl,
+    hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT,
+    by rw [hInstEnd]; exact Nat.zero_le _, by simp [hInstEnd]⟩, hEnv'Sz, ?_⟩
+  intro r v hr
+  have hInParamsDec : (∃ (k : Nat) (pParam : Sigma (SSAValue EarlyTy)), tgtBlk.params[k]? = some pParam ∧ pParam.2.id = r) ∨
+      (∀ qParam ∈ tgtBlk.params, qParam.2.id ≠ r) := by
+    have go : ∀ (ps : List (Sigma (SSAValue EarlyTy))),
+        (∃ (j : Nat) (pParam : Sigma (SSAValue EarlyTy)), ps[j]? = some pParam ∧ pParam.2.id = r) ∨
+        (∀ qParam ∈ ps, qParam.2.id ≠ r) := by
+      intro ps
+      induction ps with
+      | nil => exact Or.inr fun _ hm => nomatch hm
+      | cons a rs ih =>
+        by_cases hEq : a.2.id = r
+        · exact Or.inl ⟨0, a, rfl, hEq⟩
+        · rcases ih with ⟨j, pP, hj, hEqP⟩ | hAll
+          · exact Or.inl ⟨j + 1, pP, hj, hEqP⟩
+          · exact Or.inr fun x hx => by
+              cases hx with
+              | head => exact hEq
+              | tail _ htl => exact hAll x htl
+    exact go tgtBlk.params
+  rcases hInParamsDec with ⟨k, pParam, hPGet, hPEqR⟩ | hNotParam
+  · have hkLt : k < tgtBlk.params.length := by
+      rcases Nat.lt_or_ge k tgtBlk.params.length with h | h
+      · exact h
+      · rw [List.getElem?_eq_none h] at hPGet; cases hPGet
+    have hkLtV : k < values.length := by omega
+    have hValGet : values[k]? = some values[k] := List.getElem?_eq_getElem hkLtV
+    have hAtK := hLkParams k pParam values[k] hPGet hValGet
+    rw [hPEqR] at hAtK
+    rw [hAtK] at hr; cases Option.some.inj hr
+    have hkLtA : k < edge.arguments.length := by omega
+    have hArgGet : edge.arguments[k]? = some edge.arguments[k] := List.getElem?_eq_getElem hkLtA
+    have hValSpec := hValsAt k edge.arguments[k] values[k] hArgGet hValGet
+    have hVRng : ValInRange values[k] := by
+      rcases hArm : edge.arguments[k] with ⟨rty, read⟩
+      rw [hArm] at hValSpec
+      cases read with
+      | literal lit => exact sliceLiteral_inRange hValSpec
+      | value reg => exact (hSimSt.env reg.id values[k] hValSpec).1
+    refine ⟨hVRng, fun slot hSlot => ?_⟩
+    have hParamSlot : EmitLCB.Final.regId ctx.norm r = some (EmitLCB.Final.blockBase ctx.norm (ctx.offset + tgtRk) + k) := by
+      rw [← hPEqR]
+      exact ctx.regIdParam hTgtNorm hTgtIdxNe0 (hTgtP.symm ▸ hPGet)
+    rw [hParamSlot] at hSlot; cases Option.some.inj hSlot
+    obtain ⟨phi, hPhiGet, hDest, _, _⟩ := hPhiAt k (hPhisLen.symm ▸ hkLt)
+    have hPhiIn : phi ∈ tgtLb.phis.toList := by
+      rw [hPhisToList]; exact List.mem_of_getElem? hPhiGet
+    have hAtPhi := hEnv'Param phi hPhiIn
+    rw [hDest] at hAtPhi
+    have hWVal : w phi = encVal values[k] := by
+      dsimp only [w]; rw [hDest, Nat.add_sub_cancel_left, hValGet]
+    rwa [hWVal] at hAtPhi
+  · rw [hLkOther r hNotParam] at hr
+    have hInSt := hSubAR r v hr
+    obtain ⟨hRng, hAt⟩ := hSimSt.env r v hInSt
+    refine ⟨hRng, fun slot hSlot => ?_⟩
+    have hSlotNotPhi : ∀ phi ∈ tgtLb.phis.toList, phi.destination ≠ slot := by
+      intro phi hPhiIn hEq
+      rw [hPhisToList] at hPhiIn
+      obtain ⟨k, hPhiGet⟩ := List.mem_iff_getElem?.mp hPhiIn
+      have hk : k < phis.length := by
+        rcases Nat.lt_or_ge k phis.length with h | h
+        · exact h
+        · rw [List.getElem?_eq_none h] at hPhiGet; cases hPhiGet
+      obtain ⟨phi', hPhi'Get, hDest, _, _⟩ := hPhiAt k hk
+      rw [hPhi'Get] at hPhiGet; cases Option.some.inj hPhiGet
+      have hkP : k < tgtBlk.params.length := hPhisLen ▸ hk
+      have hPGet : tgtNb.params[k]? = some tgtBlk.params[k] := by
+        rw [hTgtP, List.getElem?_eq_getElem hkP]
+      have hMem := alist_lookup_mem hSlot
+      rw [← hEq, hDest] at hMem
+      have hEqR := regIds_at_param_slot_iff ctx.zeroParams hTgtNorm hTgtIdxNe0 hPGet hMem
+      exact hNotParam tgtBlk.params[k] (List.getElem_mem hkP) hEqR.symm
+    rw [hEnv'Other slot hSlotNotPhi]
+    exact hAt slot hSlot
+
+private theorem sim_step_jump {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {edge : FinalEdge (sliceLoweringLanguage slice)}
+    (hSim : SimInv ctx p q)
+    (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
+    (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id)
+    (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
+    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hNbB : nb.body = blk.body)
+    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hPcEq : p.instruction = blk.body.length)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hEnd : blk.ending = .jump edge)
+    (hCtrl : (collapsed (language := sliceLanguage slice) bir).Transfer
+      ⟨edge.target, edge.arguments.map (BIR.operand ctx.base)⟩ p p' false) :
+    execCollapsedStep bir p = some p' ∧
+    ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
+  let sLow := sliceLoweringLanguage slice
+  have hBlkAt := ctx.blockAt hSim.pure.frame hBlkGet hPBlk
+  have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
+  have hBlkReach := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).2
+  have hGraphAt := Collapse.graphAt_bir (language := sliceLanguage slice) ctx.hEntry ctx.hNodesNd
+  have ready := firstUnsupported_collapseStorageReady ctx.hSup _ (alist_lookup_mem ctx.hEntry) _ hBlkGraph
+  have bodyLen := Collapse.birBody_length (language := sliceLanguage slice) ctx.base blk.body ready
+  have hMNone : (Collapse.birBody (language := sliceLanguage slice) ctx.base blk.body)[p.instruction]? = none :=
+    List.getElem?_eq_none (by rw [bodyLen, hPcEq]; exact Nat.le_refl _)
+  have hQPosEnd : q.position = lb.instructions.size := by
+    rw [hQPos, hPcEq, List.take_length, emitBlock_insts_size hEmitBlk, hNbB]
+  obtain ⟨_, _, term, _, _, hEmitTerm, hLbEq⟩ := emitBlock_ok_inv hEmitBlk
+  have hLbTerm : lb.terminator = term := by rw [hLbEq]
+  rw [hEnd] at hNormTerm
+  obtain ⟨values, afterRead, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ := hCtrl
+  have hTgtGraph : ∃ tgtBlk ∈ ctx.graph.blocks.toList, tgtBlk.id = edge.target ∧
+      mTgtBlk = Collapse.birBlock bir ctx.base tgtBlk := by
+    unfold Memory.blockAt at hTgtAt
+    rw [hSim.pure.frame, hGraphAt] at hTgtAt
+    dsimp only [bind, Option.bind] at hTgtAt
+    rw [← Array.find?_toList, Array.toList_map] at hTgtAt
+    have hId : mTgtBlk.id = edge.target := by simpa using List.find?_some hTgtAt
+    obtain ⟨raw, hRawMem, hRawEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
+    exact ⟨raw, hRawMem, (congrArg Block.id hRawEq).trans hId, hRawEq.symm⟩
+  obtain ⟨tgtBlk, hTgtGraphMem, hTgtId, hMTgtEq⟩ := hTgtGraph
+  have hTgtReach : edge.target ∈ BIR.reachableBlocks ctx.graph := by
+    unfold BIR.reachableBlocks at hBlkReach ⊢
+    rw [mem_reachGraph_iff] at hBlkReach ⊢
+    refine .snoc hBlkReach ?_ (List.mem_map.mpr ⟨tgtBlk, hTgtGraphMem, hTgtId⟩) (by intro h; cases h)
+    exact List.mem_flatMap.mpr ⟨blk, hBlkGraph, List.mem_map.mpr ⟨edge, by simp [hEnd, BIRTerm.successors], rfl⟩⟩
+  have hTgtInBlks : tgtBlk ∈ ctx.blocks := ctx.hBlocksCov tgtBlk hTgtGraphMem (hTgtId.symm ▸ hTgtReach)
+  obtain ⟨tgtRk, hTgtGet⟩ := List.mem_iff_getElem?.mp hTgtInBlks
+  obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
+  have hLkTgt : AList.lookup ctx.indices edge.target = some (ctx.offset + tgtRk) :=
+    hTgtId ▸ ctx.indicesAt hTgtGet
+  dsimp only [EmitLCB.Final.normalizeTerm] at hNormTerm
+  rw [hLkTgt] at hNormTerm
+  have hNbTerm : nb.term = .jump (ctx.offset + tgtRk) edge.arguments := (Except.ok.inj hNormTerm).symm
+  rw [hNbTerm] at hEmitTerm
+  dsimp only [EmitLCB.Final.emitTerm] at hEmitTerm
+  cases Except.ok.inj hEmitTerm
+  have hDet : execCollapsedStep bir p = some p' := by
+    unfold execCollapsedStep execMemoryStep; dsimp only
+    simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
+      Bool.false_eq_true, ↓reduceIte]
+    rw [hBlkAt]; dsimp only [Collapse.birBlock, Option.bind]
+    rw [hMNone]
+    dsimp only [Collapse.birBlock]
+    have hPcNe : (p.instruction != (Collapse.birBody (language := sliceLanguage slice)
+        ctx.base blk.body).length) = false := by
+      rw [bodyLen, hPcEq]
+      exact bne_self_eq_false _
+    rw [hPcNe]; simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [hEnd]; dsimp only [Collapse.birTerm, lowerEdge]
+    rw [hRdOps]; dsimp only
+    have hTgtAt' := hTgtAt
+    dsimp only at hTgtAt'
+    rw [hSim.pure.exhausted] at hTgtAt'
+    rw [hTgtAt']; dsimp only
+    letI := (sliceLanguage slice).typeDecidableEq
+    have hTyDec : decide ((edge.arguments.map (BIR.operand ctx.base)).map Sigma.fst = mTgtBlk.params.map Sigma.fst) = true :=
+      decide_eq_true hArgTypes
+    simp only [hTyDec, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    have hPrAR := (readOperands_virtual_inv hSim.pure hRdOps).1
+    rw [hMTgtEq] at hPO ⊢
+    exact execWriteParams_of_writeParams ctx.hEntry hPrAR.frame hPrAR.movedFields
+      (fun q hq => by obtain ⟨p0, _, rfl⟩ := List.mem_map.mp hq; exact ⟨⟨p0.2.id, rfl⟩, rfl, rfl⟩) hPO
+  obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet (by simp [hEnd, BIRTerm.successors]) hSim
+    ⟨values, afterRead, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
+    hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
+    (fun _ => by rw [hNbTerm]; simp only [EmitLCB.Final.edgesTo, nat_beq_self, ↓reduceIte])
+  have hStep1 : Source.Step output.body q q' := step_jump hBodyGet hQPosEnd hLbTerm hTrOk
+  exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
+
+private theorem sim_step_branch {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    {rk : Nat} {blk : EmitLCB.Final.BIRBlock (sliceLoweringLanguage slice)}
+    {nb : EmitLCB.Final.NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
+    {test : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).bool)}
+    {yes no : FinalEdge (sliceLoweringLanguage slice)}
+    (hSim : SimInv ctx p q)
+    (hResNone : birHostedResult (collapsed (language := sliceLanguage slice) bir) p = none)
+    (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
+    (hNormGet : ctx.norm.blocks[q.block]? = some nb) (hBodyGet : output.body.blocks[q.block]? = some lb)
+    (hEmitBlk : EmitLCB.Final.emitBlock (sliceLanguage slice) ctx.norm (q.block, nb) = .ok lb)
+    (hSrcId : nb.sourceId = some blk.id) (hNbP : nb.params = blk.params) (hNbB : nb.body = blk.body)
+    (hNormTerm : EmitLCB.Final.normalizeTerm ctx.indices ctx.splits q.block blk.ending = .ok nb.term)
+    (hPcEq : p.instruction = blk.body.length)
+    (hQPos : q.position = ((blk.body.take p.instruction).map fun op => EmitLCB.Final.instWidth op).sum)
+    (hEnd : blk.ending = .branch test yes no)
+    (hCtrl : (collapsed (language := sliceLanguage slice) bir).ControlStep
+      p p' (Collapse.birTerm bir ctx.base (.branch test yes no)) false) :
+    execCollapsedStep bir p = some p' ∧
+    ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
+  let sLang := sliceLanguage slice
+  let sLow := sliceLoweringLanguage slice
+  have hBlkAt := ctx.blockAt hSim.pure.frame hBlkGet hPBlk
+  have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
+  have hBlkReach := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).2
+  have hGraphAt := Collapse.graphAt_bir (language := sLang) ctx.hEntry ctx.hNodesNd
+  have ready := firstUnsupported_collapseStorageReady ctx.hSup _ (alist_lookup_mem ctx.hEntry) _ hBlkGraph
+  have bodyLen := Collapse.birBody_length (language := sLang) ctx.base blk.body ready
+  have hMNone : (Collapse.birBody (language := sLang) ctx.base blk.body)[p.instruction]? = none :=
+    List.getElem?_eq_none (by rw [bodyLen, hPcEq]; exact Nat.le_refl _)
+  have hQPosEnd : q.position = lb.instructions.size := by
+    rw [hQPos, hPcEq, List.take_length, emitBlock_insts_size hEmitBlk, hNbB]
+  obtain ⟨_, _, term, _, _, hEmitTerm, hLbEq⟩ := emitBlock_ok_inv hEmitBlk
+  have hLbTerm : lb.terminator = term := by rw [hLbEq]
+  have hNormTermOrig := hNormTerm
+  rw [hEnd] at hNormTerm
+  obtain ⟨val, afterRead, flag, hRdTest, hTestVal, hTr⟩ := hCtrl
+  have hValBool : val = .scalar (.bool flag) := by
+    cases val with
+    | other _ => cases hTestVal
+    | scalar sv =>
+      cases sv with
+      | int _ _ | char _ | unit => cases hTestVal
+      | bool b => cases Option.some.inj hTestVal; rfl
+  subst hValBool
+  have hPrTest := readValue_virtual_inv hSim.pure hRdTest
+  have hSimAfterTest : SimInv ctx afterRead q :=
+    ⟨hPrTest.1, ⟨rk, blk, nb, lb, hBlkGet, hPrTest.2.1.trans hPBlk, hQBlk, hNormGet,
+      hBodyGet, hEmitBlk, hSrcId, hNbP, hNbB, hNormTermOrig, hPrTest.2.2.1.symm ▸ (Nat.le_of_eq hPcEq),
+      hPrTest.2.2.1.symm ▸ hQPos⟩, hSim.envSz,
+      fun r v hr => hSim.env r v (hPrTest.2.2.2.1 r v hr)⟩
+  let chosenEdge := if flag then yes else no
+  have hChosenMem : chosenEdge ∈ blk.ending.successors := by
+    cases flag <;> simp [chosenEdge, hEnd, BIRTerm.successors]
+  obtain ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ := hTr
+  have hTgtGraph : ∃ tgtBlk ∈ ctx.graph.blocks.toList, tgtBlk.id = chosenEdge.target ∧
+      mTgtBlk = Collapse.birBlock bir ctx.base tgtBlk := by
+    unfold Memory.blockAt at hTgtAt
+    rw [hPrTest.1.frame, hGraphAt] at hTgtAt
+    dsimp only [bind, Option.bind] at hTgtAt
+    rw [← Array.find?_toList, Array.toList_map] at hTgtAt
+    have hId : mTgtBlk.id = chosenEdge.target := by
+      cases flag <;> simpa [chosenEdge, lowerEdge] using List.find?_some hTgtAt
+    obtain ⟨raw, hRawMem, hRawEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
+    exact ⟨raw, hRawMem, (congrArg Block.id hRawEq).trans hId, hRawEq.symm⟩
+  obtain ⟨tgtBlk, hTgtGraphMem, hTgtId, hMTgtEq⟩ := hTgtGraph
+  have hTgtReach : chosenEdge.target ∈ BIR.reachableBlocks ctx.graph := by
+    unfold BIR.reachableBlocks at hBlkReach ⊢
+    rw [mem_reachGraph_iff] at hBlkReach ⊢
+    refine .snoc hBlkReach ?_ (List.mem_map.mpr ⟨tgtBlk, hTgtGraphMem, hTgtId⟩) (by intro h; cases h)
+    exact List.mem_flatMap.mpr ⟨blk, hBlkGraph, List.mem_map.mpr ⟨chosenEdge, hChosenMem, rfl⟩⟩
+  have hTgtInBlks : tgtBlk ∈ ctx.blocks := ctx.hBlocksCov tgtBlk hTgtGraphMem (hTgtId.symm ▸ hTgtReach)
+  obtain ⟨tgtRk, hTgtGet⟩ := List.mem_iff_getElem?.mp hTgtInBlks
+  obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
+  have hDet : execCollapsedStep bir p = some p' := by
+    unfold execCollapsedStep execMemoryStep; dsimp only
+    simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
+      Bool.false_eq_true, ↓reduceIte]
+    rw [hBlkAt]; dsimp only [Collapse.birBlock, Option.bind]
+    rw [hMNone]
+    dsimp only
+    have hPcNe : (p.instruction != (Collapse.birBody (language := sLang)
+        ctx.base blk.body).length) = false := by
+      rw [bodyLen, hPcEq]
+      exact bne_self_eq_false _
+    rw [hPcNe]; simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [hEnd]; dsimp only [Collapse.birTerm, lowerEdge]
+    rw [hRdTest]; dsimp only
+    rw [show (sliceLanguage slice).operands.test (.scalar (.bool flag)) = some flag from hTestVal]
+    dsimp only
+    cases flag with
+    | true =>
+      simp only [↓reduceIte]
+      simp only [↓reduceIte, lowerEdge] at hRdOps hTgtAt hArgTypes hPO
+      rw [hRdOps]; dsimp only
+      rw [hTgtAt]; dsimp only
+      letI := (sliceLanguage slice).typeDecidableEq
+      have hTyDec : decide ((yes.arguments.map (BIR.operand ctx.base)).map Sigma.fst = mTgtBlk.params.map Sigma.fst) = true :=
+        decide_eq_true hArgTypes
+      simp only [Bool.false_eq_true, ↓reduceIte, hTyDec, Bool.not_true]
+      have hPrAR := (readOperands_virtual_inv hPrTest.1 hRdOps).1
+      rw [hMTgtEq] at hPO ⊢
+      exact execWriteParams_of_writeParams ctx.hEntry hPrAR.frame hPrAR.movedFields
+        (fun q hq => by obtain ⟨p0, _, rfl⟩ := List.mem_map.mp hq; exact ⟨⟨p0.2.id, rfl⟩, rfl, rfl⟩) hPO
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      simp only [Bool.false_eq_true, ↓reduceIte, lowerEdge] at hRdOps hTgtAt hArgTypes hPO
+      rw [hRdOps]; dsimp only
+      rw [hTgtAt]; dsimp only
+      letI := (sliceLanguage slice).typeDecidableEq
+      have hTyDec : decide ((no.arguments.map (BIR.operand ctx.base)).map Sigma.fst = mTgtBlk.params.map Sigma.fst) = true :=
+        decide_eq_true hArgTypes
+      simp only [Bool.false_eq_true, ↓reduceIte, hTyDec, Bool.not_true]
+      have hPrAR := (readOperands_virtual_inv hPrTest.1 hRdOps).1
+      rw [hMTgtEq] at hPO ⊢
+      exact execWriteParams_of_writeParams ctx.hEntry hPrAR.frame hPrAR.movedFields
+        (fun q hq => by obtain ⟨p0, _, rfl⟩ := List.mem_map.mp hq; exact ⟨⟨p0.2.id, rfl⟩, rfl, rfl⟩) hPO
+  unfold EmitLCB.Final.normalizeTerm at hNormTerm
+  cases hLkY : AList.lookup ctx.indices yes.target with
+  | none => simp [hLkY] at hNormTerm
+  | some yesIdx =>
+    cases hLkN : AList.lookup ctx.indices no.target with
+    | none => simp [hLkY, hLkN] at hNormTerm
+    | some rawNoIdx =>
+      simp only [hLkY, hLkN] at hNormTerm
+      obtain ⟨hSpSpec, hSpNd, hSpEx⟩ := collectSplitEdges_spec ctx.offset ctx.blocks ctx.indices
+      have hTgtIdxLk : AList.lookup ctx.indices chosenEdge.target = some (ctx.offset + tgtRk) :=
+        hTgtId ▸ ctx.indicesAt hTgtGet
+      have hTgtRkLt : tgtRk < ctx.blocks.length := by
+        rcases Nat.lt_or_ge tgtRk ctx.blocks.length with h | h
+        · exact h
+        · rw [List.getElem?_eq_none h] at hTgtGet; cases hTgtGet
+      cases hFindSp : ctx.splits.find? (·.predIndex == q.block) with
+      | some sp =>
+        rw [hFindSp] at hNormTerm
+        have hNbTerm : nb.term = .branch test yesIdx yes.arguments sp.splitIndex [] := (Except.ok.inj hNormTerm).symm
+        rw [hNbTerm] at hEmitTerm
+        dsimp only [EmitLCB.Final.emitTerm, bind, Except.bind] at hEmitTerm
+        cases hTestEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm test with
+        | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
+        | ok test' =>
+          rw [hTestEm] at hEmitTerm; dsimp only [pure, Except.pure] at hEmitTerm
+          cases Except.ok.inj hEmitTerm
+          have hTestRd : Source.read q.environment .word test' = .ok (boolWord flag) :=
+            (sim_readAgree ctx hSim hTestEm hRdTest).2
+          have hSpMem : sp ∈ ctx.splits := List.mem_of_find?_eq_some hFindSp
+          have hSpPredB := List.find?_some hFindSp
+          have hSpPred : sp.predIndex = q.block := Nat.eq_of_beq_eq_true hSpPredB
+          obtain ⟨spK, hSpKGet⟩ := List.mem_iff_getElem?.mp hSpMem
+          obtain ⟨hSpIdxEq, jSp, blkSp, _, yesSp, noSp, hBlkSpGet, hSpPredJ, hBlkSpEnd,
+            hYesNoSp, _, hSpLk, _, hSpArgs⟩ := hSpSpec spK sp hSpKGet
+          have hJEqRk : jSp = rk := Nat.add_left_cancel (hSpPredJ.symm.trans (hSpPred.trans hQBlk))
+          subst hJEqRk
+          rw [hBlkGet] at hBlkSpGet; cases Option.some.inj hBlkSpGet
+          rw [hEnd] at hBlkSpEnd; cases hBlkSpEnd
+          have hSpTgtEq : sp.targetIndex = yesIdx := Option.some.inj (hSpLk.symm.trans hLkY)
+          cases flag with
+          | true =>
+            have hYesEq : yesIdx = ctx.offset + tgtRk := Option.some.inj (hLkY.symm.trans hTgtIdxLk)
+            subst hYesEq
+            have hSpNe : sp.splitIndex ≠ ctx.offset + tgtRk := by omega
+            obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet hChosenMem hSimAfterTest
+              ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
+              hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
+              (fun _ => by
+                rw [hNbTerm]
+                simp only [chosenEdge, EmitLCB.Final.edgesTo, nat_beq_self, nat_beq_false_of_ne hSpNe,
+                  Bool.false_eq_true, ↓reduceIte, List.append_nil])
+            have hStep1 : Source.Step output.body q q' :=
+              step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
+            exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
+          | false =>
+            have hNoEq : yesIdx = ctx.offset + tgtRk := by
+              rw [hYesNoSp] at hLkY
+              exact Option.some.inj (hLkY.symm.trans hTgtIdxLk)
+            subst hNoEq
+            obtain ⟨spLb, hSpNorm, hSpBody, _, hSpPhis, hSpInsts, hSpTerm⟩ := ctx.splitAt hSpKGet
+            have hStep1 : Source.Step output.body q ⟨sp.splitIndex, 0, q.environment⟩ :=
+              step_branch hBodyGet hQPosEnd hLbTerm hTestRd
+                (by simpa [boolWord_branch] using transfer_no_phis hSpBody hSpPhis)
+            have hSpArgsEq : sp.arguments = no.arguments := hSpArgs
+            obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet hChosenMem hSimAfterTest
+              ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hSpNorm
+              hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
+              (fun _ => by
+                simp only [chosenEdge, EmitLCB.Final.edgesTo, hSpTgtEq, hSpArgsEq, nat_beq_self,
+                  Bool.false_eq_true, ↓reduceIte])
+            have hStep2 : Source.Step output.body ⟨sp.splitIndex, 0, q.environment⟩ q' :=
+              step_jump hSpBody (by simp [hSpInsts]) hSpTerm (by rw [hSpTgtEq]; exact hTrOk)
+            exact ⟨hDet, 2, q', by decide, .succ hStep1 (.succ hStep2 (.zero _)), hSim'⟩
+      | none =>
+        rw [hFindSp] at hNormTerm
+        have hNbTerm : nb.term = .branch test yesIdx yes.arguments rawNoIdx no.arguments := (Except.ok.inj hNormTerm).symm
+        rw [hNbTerm] at hEmitTerm
+        dsimp only [EmitLCB.Final.emitTerm, bind, Except.bind] at hEmitTerm
+        cases hTestEm : EmitLCB.Final.emitRead (sliceLanguage slice) ctx.norm test with
+        | error _ => rw [hTestEm] at hEmitTerm; cases hEmitTerm
+        | ok test' =>
+          rw [hTestEm] at hEmitTerm; dsimp only [pure, Except.pure] at hEmitTerm
+          cases Except.ok.inj hEmitTerm
+          have hTestRd : Source.read q.environment .word test' = .ok (boolWord flag) :=
+            (sim_readAgree ctx hSim hTestEm hRdTest).2
+          have hArmsDistinct : tgtBlk.params ≠ [] → yesIdx ≠ rawNoIdx := by
+            intro hPNe hSameIdx
+            have hTgtEqYN : yes.target = no.target := by
+              have hInY := alist_lookup_mem hLkY
+              have hInN := alist_lookup_mem hLkN
+              obtain ⟨⟨ky, by'⟩, hky, hEqY⟩ := List.mem_map.mp hInY
+              obtain ⟨⟨kn, bn'⟩, hkn, hEqN⟩ := List.mem_map.mp hInN
+              have hkyEq : ctx.offset + ky = yesIdx := (Prod.mk.inj hEqY).2
+              have hknEq : ctx.offset + kn = rawNoIdx := (Prod.mk.inj hEqN).2
+              have hkEq : ky = kn := Nat.add_left_cancel (hkyEq.trans (hSameIdx.trans hknEq.symm))
+              have hGetY := (mem_indexed_getElem? hky).2
+              have hGetN := (mem_indexed_getElem? hkn).2
+              rw [hkEq, hGetN] at hGetY; cases Option.some.inj hGetY
+              exact (Prod.mk.inj hEqY).1.symm.trans (Prod.mk.inj hEqN).1
+            have hTargetHasP : EmitLCB.Final.targetHasParams ctx.blocks yes.target = true := by
+              unfold EmitLCB.Final.targetHasParams
+              have hFindTgt : ctx.blocks.find? (·.id == yes.target) = some tgtBlk := by
+                have hYEqChosen : yes.target = tgtBlk.id := by
+                  cases flag
+                  · exact hTgtEqYN.trans hTgtId.symm
+                  · exact hTgtId.symm
+                rw [hYEqChosen]
+                cases hf : ctx.blocks.find? (·.id == tgtBlk.id) with
+                | none =>
+                  have := List.find?_eq_none.mp hf tgtBlk (List.mem_of_getElem? hTgtGet)
+                  simp at this
+                | some found =>
+                  have hFMem := List.mem_of_find?_eq_some hf
+                  have hFId : found.id = tgtBlk.id := by simpa using List.find?_some hf
+                  rw [block_eq_of_id_eq ctx.hBlocksNd hFMem (List.mem_of_getElem? hTgtGet) hFId]
+              rw [hFindTgt]
+              cases hP : tgtBlk.params
+              · exact absurd hP hPNe
+              · simp [hP]
+            obtain ⟨sp, hSpMem, hSpPred, _, _⟩ :=
+              hSpEx rk blk test yes no yesIdx hBlkGet hEnd hTgtEqYN hTargetHasP hLkY
+            have hNot := List.find?_eq_none.mp hFindSp sp hSpMem
+            rw [hQBlk] at hNot
+            exact absurd (hSpPred ▸ nat_beq_self _) hNot
+          cases flag with
+          | true =>
+            have hYesEq : yesIdx = ctx.offset + tgtRk := Option.some.inj (hLkY.symm.trans hTgtIdxLk)
+            subst hYesEq
+            obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet hChosenMem hSimAfterTest
+              ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
+              hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
+              (fun hPNe => by
+                have hNe := (hArmsDistinct hPNe).symm
+                rw [hNbTerm]
+                simp only [chosenEdge, EmitLCB.Final.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
+                  Bool.false_eq_true, ↓reduceIte, List.append_nil])
+            have hStep1 : Source.Step output.body q q' :=
+              step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
+            exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
+          | false =>
+            have hNoEq : rawNoIdx = ctx.offset + tgtRk := Option.some.inj (hLkN.symm.trans hTgtIdxLk)
+            subst hNoEq
+            obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet hChosenMem hSimAfterTest
+              ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
+              hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
+              (fun hPNe => by
+                have hNe := hArmsDistinct hPNe
+                rw [hNbTerm]
+                simp only [chosenEdge, EmitLCB.Final.edgesTo, nat_beq_self, nat_beq_false_of_ne hNe,
+                  Bool.false_eq_true, ↓reduceIte, List.nil_append])
+            have hStep1 : Source.Step output.body q q' :=
+              step_branch hBodyGet hQPosEnd hLbTerm hTestRd (by simpa [boolWord_branch] using hTrOk)
+            exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
+
+private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile}
+    (wf : bir.WF (language := sliceLanguage slice))
+    (hBackend : profile.backend = .lcb)
+    (hWF : Formation (language := sliceLanguage slice) bir)
+    (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
+    {locals : LocalTypes (sliceLanguage slice).operands.Ty} {graph : BIRGraph (sliceLoweringLanguage slice)}
+    (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
+    {p p' : MemoryRegisters (sliceLanguage slice) profile}
+    (hPure : FramePure bir p)
+    (hReach : p.block ∈ BIR.reachableBlocks graph)
+    (hStep : (BIR.Execution (language := sliceLanguage slice)).step bir p p') :
+    FramePure bir p' ∧ p'.block ∈ BIR.reachableBlocks graph := by
+  let sLang := sliceLanguage slice
+  let sLow := sliceLoweringLanguage slice
+  have fnMem := alist_lookup_mem hEntry
+  have nodes := hWF.nodes _ _ _ fnMem
+  have hGraphAt := Collapse.graphAt_bir (language := sLang) hEntry nodes
+  let base := graphBase locals graph
+  have hStepBody := (execution_step_iff_collapsed wf hSup p p').mp hStep
+  change (collapsed (language := sLang) bir).Step p p' true at hStepBody
+  unfold Memory.Step at hStepBody
+  rw [hPure.exhausted] at hStepBody
+  simp only [Bool.false_eq_true, ↓reduceIte] at hStepBody
+  have hNotExh : p'.resourceExhausted = false := by
+    cases hEx : p'.resourceExhausted with
+    | false => rfl
+    | true =>
+      exfalso
+      simp only [hEx, ↓reduceIte] at hStepBody
+      obtain ⟨_, partialState, block, hBlkAt, hOutcome⟩ := hStepBody
+      unfold Memory.blockAt at hBlkAt
+      rw [hPure.frame, hGraphAt] at hBlkAt
+      dsimp only [bind, Option.bind] at hBlkAt
+      have hFind : ∃ blk ∈ graph.blocks.toList, blk.id = p.block ∧
+          block = Collapse.birBlock bir base blk := by
+        rw [← Array.find?_toList, Array.toList_map] at hBlkAt
+        have hMem := List.mem_of_find?_eq_some hBlkAt
+        have hId : block.id = p.block := by simpa using List.find?_some hBlkAt
+        obtain ⟨blk, hBlkMem, hEq⟩ := List.mem_map.mp hMem
+        exact ⟨blk, hBlkMem, (congrArg Block.id hEq).trans hId, hEq.symm⟩
+      obtain ⟨blk, hBlkMem, hBlkId, rfl⟩ := hFind
+      simp only [Collapse.birBlock] at hOutcome
+      have ready := firstUnsupported_collapseStorageReady hSup _ fnMem _ hBlkMem
+      cases hOpAt : blk.body[p.instruction]? with
+      | some op =>
+          have hOpMem := List.mem_of_getElem? hOpAt
+          rcases lcb_reachable_inst_classify hBackend hWF hSup hEntry hBlkMem (hBlkId ▸ hReach) hOpMem with
+            ⟨ty, dst, fop, checks, arg, _, origin, hInstEq⟩ |
+            ⟨mOp', wOp, t, dst, fop, checks, lhs, rhs, _, _, _, origin, hInstEq⟩ |
+            ⟨t, dst, flag, lhs, rhs, _, _, origin, hInstEq⟩
+          · rw [hInstEq] at hOpAt
+            rw [Collapse.birBody_getElem_located base _ ready hOpAt] at hOutcome
+            dsimp only [decodeInst, decodeDest, base] at hOutcome
+            obtain ⟨values, afterReads, _, _, _, _, _, hRead, _, _, hOpSem, _, hPO, _⟩ := hOutcome
+            obtain ⟨_, _, hStoreEq, _⟩ := execEarlyOp_of_sliceOperation hOpSem
+            simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead
+            cases hR0 : (collapsed bir).readValue p (BIR.registerRead (graphBase locals graph) arg) with
+            | none => simp [hR0] at hRead
+            | some pr =>
+              simp only [hR0, pure, Option.some.injEq, Prod.mk.injEq] at hRead
+              obtain ⟨_, rfl⟩ := hRead
+              have hPr := (readValue_virtual_inv hPure hR0).1
+              simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
+              rw [← hStoreEq, applyOperation_pure_eq hPr] at hPO
+              have hFits := bir_paramSpaceFits_regs hPr.frame hEntry
+                [⟨ty, BIR.register (graphBase locals graph) dst⟩]
+                (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨dst.id, rfl⟩)
+              exact hFits.not_exhausted hPO
+          · rw [hInstEq] at hOpAt
+            rw [Collapse.birBody_getElem_located base _ ready hOpAt] at hOutcome
+            dsimp only [decodeInst, decodeDest, base] at hOutcome
+            obtain ⟨values, afterReads, _, _, _, _, _, hRead, _, _, hOpSem, _, hPO, _⟩ := hOutcome
+            obtain ⟨_, _, hStoreEq, _⟩ := execEarlyOp_of_sliceOperation hOpSem
+            simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead
+            cases hR0 : (collapsed bir).readValue p (BIR.registerRead (graphBase locals graph) lhs) with
+            | none => simp [hR0] at hRead
+            | some pr0 =>
+              simp only [hR0] at hRead
+              cases hR1 : (collapsed bir).readValue pr0.2 (BIR.registerRead (graphBase locals graph) rhs) with
+              | none => simp [hR1] at hRead
+              | some pr1 =>
+                simp only [hR1, pure, Option.some.injEq, Prod.mk.injEq] at hRead
+                obtain ⟨_, rfl⟩ := hRead
+                have hPr0 := (readValue_virtual_inv hPure hR0).1
+                have hPr1 := (readValue_virtual_inv hPr0 hR1).1
+                simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
+                rw [← hStoreEq, applyOperation_pure_eq hPr1] at hPO
+                have hFits := bir_paramSpaceFits_regs hPr1.frame hEntry
+                  [⟨.scalar (.int t), BIR.register (graphBase locals graph) dst⟩]
+                  (fun q hq => by cases List.mem_singleton.mp hq; exact ⟨dst.id, rfl⟩)
+                exact hFits.not_exhausted hPO
+          · rw [hInstEq] at hOpAt
+            rw [Collapse.birBody_getElem_located base _ ready hOpAt] at hOutcome
+            dsimp only [decodeInst, decodeDest, base] at hOutcome
+            obtain ⟨_, _, _, _, afterLhs, _, afterReads, _, _, _, hR0, hR1, _, _, hPO, _⟩ := hOutcome
+            have hPr0 := (readValue_virtual_inv hPure hR0).1
+            have hPr1 := (readValue_virtual_inv hPr0 hR1).1
+            have hFits := bir_paramSpaceFits_regs hPr1.frame hEntry
+              [⟨_, BIR.register (graphBase locals graph) dst⟩, ⟨_, BIR.register (graphBase locals graph) flag⟩]
+              (fun q hq => by
+                simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+                rcases hq with rfl | rfl
+                · exact ⟨dst.id, rfl⟩
+                · exact ⟨flag.id, rfl⟩)
+            exact hFits.not_exhausted hPO
+      | none =>
+        have hNone : (Collapse.birBody (language := sLang) base blk.body)[p.instruction]? = none := by
+          rw [Collapse.birBody_getElem _ _ ready, hOpAt]; rfl
+        rw [hNone] at hOutcome
+        have hCtrl := hOutcome.2
+        have hTrNotExh : ∀ (edge : FinalEdge sLow),
+            ¬ (collapsed bir).Transfer ⟨edge.target, edge.arguments.map (BIR.operand (graphBase locals graph))⟩
+                p partialState true := by
+          intro edge hTr
+          obtain ⟨values, afterRead, tgtBlk, hRd, hTgtAt, _, hPO⟩ := hTr
+          have hPr := (readOperands_virtual_inv hPure hRd).1
+          unfold Memory.blockAt at hTgtAt
+          rw [hPure.frame, hGraphAt] at hTgtAt
+          dsimp only [bind, Option.bind] at hTgtAt
+          rw [← Array.find?_toList, Array.toList_map] at hTgtAt
+          obtain ⟨rawTgt, _, hTgtEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
+          rw [← hTgtEq] at hPO
+          have hFits := bir_paramSpaceFits_regs
+            (state := {afterRead with block := edge.target, instruction := 0}) hPr.frame hEntry
+            (rawTgt.params.map fun q => ⟨q.1, BIR.register (graphBase locals graph) q.2⟩)
+            (fun q hq => by
+              obtain ⟨p', _, rfl⟩ := List.mem_map.mp hq
+              exact ⟨p'.2.id, rfl⟩)
+          exact hFits.not_exhausted hPO
+        cases hEnd : blk.ending with
+        | ret ov =>
+          rw [hEnd] at hCtrl
+          dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+          obtain ⟨_, _, _, _, _, hCallers, _⟩ := hCtrl
+          rw [hPure.callers] at hCallers; cases hCallers
+        | trap slot =>
+          rw [hEnd] at hCtrl
+          dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+          cases hS : bir.sites[slot.index]? <;> rw [hS] at hCtrl <;> exact hCtrl
+        | jump edge =>
+          rw [hEnd] at hCtrl
+          dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+          exact hTrNotExh edge hCtrl
+        | branch test yes no =>
+          rw [hEnd] at hCtrl
+          dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+          obtain ⟨_, afterRead, flag, hRd, _, hTr⟩ := hCtrl
+          have hPr := (readValue_virtual_inv hPure hRd).1
+          cases flag with
+          | true =>
+            obtain ⟨values, afterArgs, tgtBlk, hRd2, hTgtAt, _, hPO⟩ := hTr
+            have hPr2 := (readOperands_virtual_inv hPr hRd2).1
+            unfold Memory.blockAt at hTgtAt
+            rw [hPr.frame, hGraphAt] at hTgtAt
+            dsimp only [bind, Option.bind] at hTgtAt
+            rw [← Array.find?_toList, Array.toList_map] at hTgtAt
+            obtain ⟨rawTgt, _, hTgtEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
+            rw [← hTgtEq] at hPO
+            have hFits := bir_paramSpaceFits_regs
+              (state := {afterArgs with block := yes.target, instruction := 0}) hPr2.frame hEntry
+              (rawTgt.params.map fun q => ⟨q.1, BIR.register (graphBase locals graph) q.2⟩)
+              (fun q hq => by
+                obtain ⟨p', _, rfl⟩ := List.mem_map.mp hq
+                exact ⟨p'.2.id, rfl⟩)
+            exact hFits.not_exhausted hPO
+          | false =>
+            obtain ⟨values, afterArgs, tgtBlk, hRd2, hTgtAt, _, hPO⟩ := hTr
+            have hPr2 := (readOperands_virtual_inv hPr hRd2).1
+            unfold Memory.blockAt at hTgtAt
+            rw [hPr.frame, hGraphAt] at hTgtAt
+            dsimp only [bind, Option.bind] at hTgtAt
+            rw [← Array.find?_toList, Array.toList_map] at hTgtAt
+            obtain ⟨rawTgt, _, hTgtEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
+            rw [← hTgtEq] at hPO
+            have hFits := bir_paramSpaceFits_regs
+              (state := {afterArgs with block := no.target, instruction := 0}) hPr2.frame hEntry
+              (rawTgt.params.map fun q => ⟨q.1, BIR.register (graphBase locals graph) q.2⟩)
+              (fun q hq => by
+                obtain ⟨p', _, rfl⟩ := List.mem_map.mp hq
+                exact ⟨p'.2.id, rfl⟩)
+            exact hFits.not_exhausted hPO
+  simp only [hNotExh, Bool.false_eq_true, ↓reduceIte] at hStepBody
+  obtain ⟨block, hBlkAt, hOutcome⟩ := hStepBody
+  unfold Memory.blockAt at hBlkAt
+  rw [hPure.frame, hGraphAt] at hBlkAt
+  dsimp only [bind, Option.bind] at hBlkAt
+  rw [← Array.find?_toList, Array.toList_map] at hBlkAt
+  have hBlkId : block.id = p.block := by simpa using List.find?_some hBlkAt
+  obtain ⟨blk, hBlkMem, hBlkEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hBlkAt)
+  subst hBlkEq
+  have hRawId : blk.id = p.block := hBlkId
+  -- Obtain block-param nodup from `hWF.registerFormation`
+  let normGraphCfg : NormalizedCFG sLow :=
+    ⟨graph.entry, graph.blocks.toList.map fun b =>
+      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
+  have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
+  have hDefsNd := hWF.defs _ _ _ hFnMem
+  change (List.map Prod.fst (registerFunctionDefTable normGraphCfg)).Nodup at hDefsNd
+  have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
+    intro b hb
+    have hnb : (⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending,
+        b.boundaryOrigins⟩ : Block _ _ (RegTerminator sLow)) ∈ normGraphCfg.blocks :=
+      List.mem_map.mpr ⟨b, hb, rfl⟩
+    unfold registerFunctionDefTable at hDefsNd
+    rw [List.map_flatMap] at hDefsNd
+    have hOne := nodup_of_mem_flatMap hDefsNd hnb
+    rw [List.map_append, List.map_map] at hOne
+    exact (List.nodup_append.mp hOne).1
+  simp only [Collapse.birBlock] at hOutcome
+  have ready := firstUnsupported_collapseStorageReady hSup _ fnMem _ hBlkMem
+  cases hOpAt : blk.body[p.instruction]? with
+  | some op =>
+      have hOpMem := List.mem_of_getElem? hOpAt
+      rcases lcb_reachable_inst_classify hBackend hWF hSup hEntry hBlkMem (hRawId ▸ hReach) hOpMem with
+        ⟨ty, dst, fop, checks, arg, _, origin, hInstEq⟩ |
+        ⟨mOp', wOp, t, dst, fop, checks, lhs, rhs, _, _, _, origin, hInstEq⟩ |
+        ⟨t, dst, flag, lhs, rhs, _, hNe, origin, hInstEq⟩
+      · rw [hInstEq] at hOpAt
+        rw [Collapse.birBody_getElem_located base _ ready hOpAt] at hOutcome
+        dsimp only [decodeInst, decodeDest, base] at hOutcome
+        obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, rfl⟩ := hOutcome
+        obtain ⟨_, hEffNil, hStoreEq, _⟩ := execEarlyOp_of_sliceOperation hOpSem
+        simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead
+        cases hR0 : (collapsed bir).readValue p (BIR.registerRead (graphBase locals graph) arg) with
+        | none => simp [hR0] at hRead
+        | some pr =>
+          simp only [hR0, pure, Option.some.injEq, Prod.mk.injEq] at hRead
+          obtain ⟨_, rfl⟩ := hRead
+          have hPr := readValue_virtual_inv hPure hR0
+          simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
+          rw [← hStoreEq, applyOperation_pure_eq hPr.1] at hPO
+          obtain ⟨hPureS, hBlkS, _, _, _⟩ := writeParams_one_reg_inv hEntry hPr.1 hPO
+          subst hEffNil
+          refine ⟨⟨hPureS.frame, hPureS.callers, hPureS.exhausted, by simp [hPureS.effects],
+            hPureS.materialized, hPureS.zeroValues, hPureS.addressIds, hPureS.movedFields,
+            hPureS.bytes⟩, ?_⟩
+          simpa [MemoryRegisters.advance, hBlkS, hPr.2.1] using hReach
+      · rw [hInstEq] at hOpAt
+        rw [Collapse.birBody_getElem_located base _ ready hOpAt] at hOutcome
+        dsimp only [decodeInst, decodeDest, base] at hOutcome
+        obtain ⟨values, afterReads, _, result, effs, changed, stored, hRead, _, _, hOpSem, _, hPO, rfl⟩ := hOutcome
+        obtain ⟨_, hEffNil, hStoreEq, _⟩ := execEarlyOp_of_sliceOperation hOpSem
+        simp only [decodeArgs, Memory.readArgs, bind, Option.bind] at hRead
+        cases hR0 : (collapsed bir).readValue p (BIR.registerRead (graphBase locals graph) lhs) with
+        | none => simp [hR0] at hRead
+        | some pr0 =>
+          simp only [hR0] at hRead
+          cases hR1 : (collapsed bir).readValue pr0.2 (BIR.registerRead (graphBase locals graph) rhs) with
+          | none => simp [hR1] at hRead
+          | some pr1 =>
+            simp only [hR1, pure, Option.some.injEq, Prod.mk.injEq] at hRead
+            obtain ⟨_, rfl⟩ := hRead
+            have hPr0 := readValue_virtual_inv hPure hR0
+            have hPr1 := readValue_virtual_inv hPr0.1 hR1
+            simp only [List.map_nil, Bool.false_or, ↓reduceIte] at hStoreEq hPO
+            rw [← hStoreEq, applyOperation_pure_eq hPr1.1] at hPO
+            obtain ⟨hPureS, hBlkS, _, _, _⟩ := writeParams_one_reg_inv hEntry hPr1.1 hPO
+            subst hEffNil
+            refine ⟨⟨hPureS.frame, hPureS.callers, hPureS.exhausted, by simp [hPureS.effects],
+              hPureS.materialized, hPureS.zeroValues, hPureS.addressIds, hPureS.movedFields,
+              hPureS.bytes⟩, ?_⟩
+            simpa [MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1] using hReach
+      · rw [hInstEq] at hOpAt
+        rw [Collapse.birBody_getElem_located base _ ready hOpAt] at hOutcome
+        dsimp only [decodeInst, decodeDest, base] at hOutcome
+        obtain ⟨_, _, _, _, afterLhs, _, afterReads, _, _, stored, hR0, hR1, _, _, hPO, rfl⟩ := hOutcome
+        have hPr0 := readValue_virtual_inv hPure hR0
+        have hPr1 := readValue_virtual_inv hPr0.1 hR1
+        obtain ⟨hPureS, hBlkS, _, _, _, _⟩ := writeParams_two_regs_inv hEntry hPr1.1 hNe hPO
+        refine ⟨⟨hPureS.frame, hPureS.callers, hPureS.exhausted, hPureS.effects,
+          hPureS.materialized, hPureS.zeroValues, hPureS.addressIds, hPureS.movedFields,
+          hPureS.bytes⟩, ?_⟩
+        simpa [MemoryRegisters.advance, hBlkS, hPr1.2.1, hPr0.2.1] using hReach
+  | none =>
+    have hNone : (Collapse.birBody (language := sLang) base blk.body)[p.instruction]? = none := by
+      rw [Collapse.birBody_getElem _ _ ready, hOpAt]; rfl
+    rw [hNone] at hOutcome
+    have hCtrl := hOutcome.2
+    have hTrStep : ∀ (edge : FinalEdge sLow) (st : MemoryRegisters sLang profile),
+        edge ∈ blk.ending.successors → FramePure bir st →
+        (collapsed bir).Transfer ⟨edge.target, edge.arguments.map (BIR.operand (graphBase locals graph))⟩
+          st p' false →
+        FramePure bir p' ∧ p'.block ∈ BIR.reachableBlocks graph := by
+      intro edge st hEdgeMem hStPure hTr
+      obtain ⟨values, afterRead, tgtBlk, hRd, hTgtAt, _, hPO⟩ := hTr
+      have hPr := (readOperands_virtual_inv hStPure hRd).1
+      unfold Memory.blockAt at hTgtAt
+      rw [hStPure.frame, hGraphAt] at hTgtAt
+      dsimp only [bind, Option.bind] at hTgtAt
+      rw [← Array.find?_toList, Array.toList_map] at hTgtAt
+      have hTgtId : tgtBlk.id = edge.target := by simpa using List.find?_some hTgtAt
+      obtain ⟨rawTgt, hRawTgtMem, hTgtEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
+      subst hTgtEq
+      have hStartPure : FramePure bir {afterRead with block := edge.target, instruction := 0} :=
+        ⟨hPr.frame, hPr.callers, hPr.exhausted, hPr.effects, hPr.materialized,
+          hPr.zeroValues, hPr.addressIds, hPr.movedFields, hPr.bytes⟩
+      obtain ⟨hPureEnd, hBlkEnd, _, _, _, _⟩ :=
+        writeParams_regs_inv hEntry hStartPure (hParamsNd rawTgt hRawTgtMem) hPO
+      have hTgtReach : edge.target ∈ BIR.reachableBlocks graph := by
+        unfold BIR.reachableBlocks at hReach ⊢
+        rw [mem_reachGraph_iff] at hReach ⊢
+        refine .snoc (hRawId ▸ hReach) ?_ (List.mem_map.mpr ⟨rawTgt, hRawTgtMem, hTgtId⟩)
+          (by intro h; cases h)
+        exact List.mem_flatMap.mpr ⟨blk, hBlkMem, List.mem_map.mpr ⟨edge, hEdgeMem, rfl⟩⟩
+      exact ⟨hPureEnd, hBlkEnd.symm ▸ hTgtReach⟩
+    cases hEnd : blk.ending with
+    | ret ov =>
+      rw [hEnd] at hCtrl
+      dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+      obtain ⟨_, _, _, _, _, hCallers, _⟩ := hCtrl
+      rw [hPure.callers] at hCallers; cases hCallers
+    | trap slot =>
+      rw [hEnd] at hCtrl
+      dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+      cases hS : bir.sites[slot.index]? <;> rw [hS] at hCtrl <;> exact False.elim hCtrl
+    | jump edge =>
+      rw [hEnd] at hCtrl
+      dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+      exact hTrStep edge p (by simp [hEnd, BIRTerm.successors]) hPure hCtrl
+    | branch test yes no =>
+      rw [hEnd] at hCtrl
+      dsimp only [Collapse.birTerm, Memory.ControlStep, lowerEdge] at hCtrl
+      obtain ⟨_, afterRead, flag, hRd, _, hTr⟩ := hCtrl
+      have hPr := (readValue_virtual_inv hPure hRd).1
+      cases flag with
+      | true =>
+        exact hTrStep yes afterRead (by simp [hEnd, BIRTerm.successors]) hPr hTr
+      | false =>
+        exact hTrStep no afterRead (by simp [hEnd, BIRTerm.successors]) hPr hTr
+
+private theorem sim_step_and_det {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    (hSim : SimInv ctx p q)
+    (hStep : (BIR.Execution (language := sliceLanguage slice)).step bir p p') :
+    execCollapsedStep bir p = some p' ∧
+    ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
+  let sLang := sliceLanguage slice
+  obtain ⟨rk, blk, nb, lb, hBlkGet, hPBlk, hQBlk, hNormGet, hBodyGet, hEmitBlk,
+    hSrcId, hNbP, hNbB, hNormTerm, hPcLe, hQPos⟩ := hSim.atBlk
+  have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
+  have hBlkReach := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).2
+  have hBlkAt := ctx.blockAt hSim.pure.frame hBlkGet hPBlk
+  have hSt := (execution_step_iff_collapsed ctx.wf ctx.hSup p p').mp hStep
+  have hResNone : birHostedResult (collapsed (language := sLang) bir) p = none :=
+    (Collapse.hostedResult_eq ctx.wf ctx.hSup p).symm.trans
+      (RegView.hostedResult_none_of_step (BIR.execution_step_iff.mp hStep))
+  obtain ⟨hPure', _⟩ := bir_step_preserves_pure_and_reach ctx.wf ctx.hBackend ctx.hWF ctx.hSup ctx.hEntry
+    hSim.pure (hPBlk.symm ▸ hBlkReach) hStep
+  change (collapsed (language := sLang) bir).Step p p' true at hSt
+  unfold Memory.Step at hSt
+  rw [hSim.pure.exhausted, hPure'.exhausted] at hSt
+  simp only [Bool.false_eq_true, ↓reduceIte] at hSt
+  obtain ⟨mBlk, hMBlk, hOutcome⟩ := hSt
+  rw [hBlkAt] at hMBlk; cases Option.some.inj hMBlk
+  have ready := firstUnsupported_collapseStorageReady ctx.hSup _ (alist_lookup_mem ctx.hEntry) _ hBlkGraph
+  have bodyLen := Collapse.birBody_length (language := sLang) ctx.base blk.body ready
+  simp only [Collapse.birBlock] at hOutcome
+  cases hOpAt : blk.body[p.instruction]? with
+  | some op =>
+    obtain ⟨hPcLt, _⟩ := List.getElem?_eq_some_iff.mp hOpAt
+    rcases lcb_reachable_inst_classify ctx.hBackend ctx.hWF ctx.hSup ctx.hEntry hBlkGraph hBlkReach
+      (List.mem_of_getElem? hOpAt) with
+      ⟨ty, dst, fop, checks, arg, clear, origin, hInstEq⟩ |
+      ⟨mOp, wOp, t, dst, fop, checks, lhs, rhs, hWOp, htProf, clear, origin, hInstEq⟩ |
+      ⟨t, dst, flag, lhs, rhs, htProf, hNe, origin, hInstEq⟩
+    all_goals rw [Collapse.birBody_getElem_located _ _ ready (hInstEq ▸ hOpAt)] at hOutcome
+    · exact sim_step_read ctx hSim hPure' hResNone hBlkGet hPBlk hQBlk hNormGet hBodyGet
+        hEmitBlk hSrcId hNbP hNbB hNormTerm hPcLt hQPos clear hOpAt hInstEq hOutcome
+    · exact sim_step_arith ctx hWOp htProf hSim hPure' hResNone hBlkGet hPBlk hQBlk hNormGet hBodyGet
+        hEmitBlk hSrcId hNbP hNbB hNormTerm hPcLt hQPos clear hOpAt hInstEq hOutcome
+    · exact sim_step_addWithOverflow ctx htProf hNe hSim hPure' hResNone hBlkGet hPBlk hQBlk hNormGet
+        hBodyGet hEmitBlk hSrcId hNbP hNbB hNormTerm hPcLt hQPos hOpAt hInstEq hOutcome
+  | none =>
+    have hMNone : (Collapse.birBody (language := sLang) ctx.base blk.body)[p.instruction]? = none := by
+      rw [Collapse.birBody_getElem _ _ ready, hOpAt]; rfl
+    rw [hMNone] at hOutcome
+    have hPcEq : p.instruction = blk.body.length := hOutcome.1.trans bodyLen
+    have hCtrl := hOutcome.2
+    cases hEnd : blk.ending with
+    | ret ov =>
+      rw [hEnd] at hCtrl
+      obtain ⟨_, _, _, _, _, hCallers, _⟩ := hCtrl
+      rw [hSim.pure.callers] at hCallers; cases hCallers
+    | trap slot =>
+      rw [hEnd] at hCtrl
+      dsimp only [Collapse.birTerm, Memory.ControlStep] at hCtrl
+      cases hS : bir.sites[slot.index]? <;> rw [hS] at hCtrl <;> exact False.elim hCtrl
+    | jump edge =>
+      rw [hEnd] at hCtrl
+      exact sim_step_jump ctx hSim hResNone hBlkGet hPBlk hNormGet hBodyGet hEmitBlk hNbB
+        hNormTerm hPcEq hQPos hEnd hCtrl
+    | branch test yes no =>
+      rw [hEnd] at hCtrl
+      exact sim_step_branch ctx hSim hResNone hBlkGet hPBlk hQBlk hNormGet hBodyGet hEmitBlk
+        hSrcId hNbP hNbB hNormTerm hPcEq hQPos hEnd hCtrl
+
+private theorem sim_init {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output) :
+    ∃ q0 k0 q1,
+      Source.initial output.body #[] = .ok q0 ∧
+      Source.Steps output.body k0 q0 q1 ∧
+      SimInv ctx ((collapsed (language := sliceLanguage slice) bir).entryState) q1 := by
+  let sLang := sliceLanguage slice
+  let sLow := sliceLoweringLanguage slice
+  let m := collapsed (language := sLang) bir
+  let p0 := m.entryState
+  have hGraphAt := Collapse.graphAt_bir (language := sLang) ctx.hEntry ctx.hNodesNd
+  have hP0Pure : FramePure bir p0 := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hP0Blk : p0.block = ctx.entryBlk.id := by
+    change ((m.graphAt bir.entry).map CFG.entry).getD ⟨0⟩ = ctx.entryBlk.id
+    rw [hGraphAt, ctx.hEntryBlkId]; rfl
+  have hP0Pc : p0.instruction = 0 := by
+    have fetched := ctx.blockAt hP0Pure.frame (ctx.hBlocksCons ▸ List.getElem?_cons_zero) hP0Blk
+    change ((m.blockAt p0).map fun b =>
+      if b.params.length = 0 then 0 else b.body.length + 1).getD 0 = 0
+    rw [fetched]
+    simp [Collapse.birBlock, ctx.hEntryParamsEmpty]
+  obtain ⟨nb0, lb0, hNorm0, hBody0, hEmit0, hSrc0, hNbP0, hNbB0, hNT0⟩ :=
+    ctx.realAt (ctx.hBlocksCons ▸ List.getElem?_cons_zero)
+  let env0 : Source.Environment := Array.replicate (EmitLCB.Final.valueCount ctx.norm) none
+  have hEnv0Sz : env0.size = EmitLCB.Final.valueCount ctx.norm := by simp [env0]
+  have hSimAt : SimInv ctx p0 ⟨ctx.offset + 0, 0, env0⟩ :=
+    ⟨hP0Pure, ⟨0, ctx.entryBlk, nb0, lb0, ctx.hBlocksCons ▸ List.getElem?_cons_zero, hP0Blk, rfl,
+      hNorm0, hBody0, hEmit0, hSrc0, hNbP0, hNbB0, hNT0,
+      by rw [hP0Pc]; exact Nat.zero_le _, by simp [hP0Pc]⟩, hEnv0Sz,
+      fun _ _ h => by cases h⟩
+  cases hEPc : ctx.entryHasPreds with
+  | false =>
+    have hOff0 : ctx.offset = 0 := by simp [LCBCtx.offset, hEPc]
+    have hLb0Phis : lb0.phis = #[] := by
+      obtain ⟨phis, _, _, hPhis, _, _, hEq⟩ := emitBlock_ok_inv hEmit0
+      rw [hOff0] at hPhis
+      cases Except.ok.inj hPhis; rw [hEq]
+    have hInit : Source.initial output.body #[] = .ok ⟨0, 0, env0⟩ := by
+      have hB0 : output.body.blocks[0]? = some lb0 := by simpa [hOff0] using hBody0
+      have hInitEq := initial_no_params (f := output.body) (entry := lb0)
+        (by rw [ctx.hBodyEq, ctx.paramCount_zero]; rfl) hB0 (by rw [hLb0Phis]; rfl)
+      rw [ctx.hBodyEq] at hInitEq ⊢
+      simpa [env0] using hInitEq
+    exact ⟨⟨0, 0, env0⟩, 0, ⟨0, 0, env0⟩, hInit, .zero _, by simpa [hOff0] using hSimAt⟩
+  | true =>
+    have hOff1 : ctx.offset = 1 := by simp [LCBCtx.offset, hEPc]
+    let trampNb : EmitLCB.Final.NormBlock sLow :=
+      ⟨none, [], [], .jumpEntryParams 1 ctx.entryBlk.params.length⟩
+    have hTrampNorm : ctx.norm.blocks[0]? = some trampNb := by
+      rw [ctx.hNormBlksEq]
+      simp [hEPc, trampNb]
+    have hTrampSBIdx : (indexed ctx.norm.blocks)[0]? = some (0, trampNb) := by
+      rw [Backend.Runtime.getElem?_indexed, hTrampNorm]; rfl
+    obtain ⟨trampLb, hTrampLbGet, hTrampEmit⟩ := (mapM_except_getElem? ctx.hSBlocks).2 hTrampSBIdx
+    have hTrampBody : output.body.blocks[0]? = some trampLb := by
+      rw [ctx.hBodyEq]; simpa only [List.getElem?_toArray] using hTrampLbGet
+    obtain ⟨tPhis, tXss, tTerm, hTPhis, hTInsts, hTTerm, hTLbEq⟩ := emitBlock_ok_inv hTrampEmit
+    have hTPhisNil : tPhis = [] := (Except.ok.inj hTPhis).symm
+    have hTXssNil : tXss = [] := (Except.ok.inj hTInsts).symm
+    have hTTermEq : tTerm = .jump 1 := (Except.ok.inj hTTerm).symm
+    subst hTPhisNil; subst hTXssNil; subst hTTermEq
+    have hInit : Source.initial output.body #[] = .ok ⟨0, 0, env0⟩ := by
+      have hInitEq := initial_no_params (f := output.body) (entry := trampLb)
+        (by rw [ctx.hBodyEq, ctx.paramCount_zero]; rfl) hTrampBody (by rw [hTLbEq]; rfl)
+      rw [ctx.hBodyEq] at hInitEq ⊢
+      simpa [env0] using hInitEq
+    have hLb0Phis : lb0.phis = #[] := by
+      obtain ⟨phis, _, _, hPhis, _, _, hEq⟩ := emitBlock_ok_inv hEmit0
+      rw [hNbP0, ctx.hEntryParamsEmpty] at hPhis
+      split at hPhis
+      · cases Except.ok.inj hPhis; rw [hEq]; rfl
+      · cases Except.ok.inj hPhis; rw [hEq]; rfl
+    have hStepTramp : Source.Step output.body ⟨0, 0, env0⟩ ⟨1, 0, env0⟩ :=
+      step_jump hTrampBody (by rw [hTLbEq]; rfl) (by rw [hTLbEq])
+        (transfer_no_phis (by simpa [hOff1] using hBody0) hLb0Phis)
+    exact ⟨⟨0, 0, env0⟩, 1, ⟨1, 0, env0⟩, hInit, .succ hStepTramp (.zero _),
+      by simpa [hOff1] using hSimAt⟩
+
+private theorem bir_progress_or_term {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (ctx : LCBCtx bir output)
+    (hSafe : ProgramSafe (BIR.Execution (language := sliceLanguage slice)) bir)
+    {p : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
+    (hSim : SimInv ctx p q)
+    (hFin : (BIR.Execution (language := sliceLanguage slice)).finite bir p) :
+    (∃ obs, (BIR.Execution (language := sliceLanguage slice)).result bir p obs) ∨
+    (∃ pNext, (BIR.Execution (language := sliceLanguage slice)).step bir p pNext) := by
+  cases hRes : (collapsed (language := sliceLanguage slice) bir).hostedResult p with
+  | some obs => exact Or.inl ⟨obs, (execution_result_iff_collapsed ctx.wf ctx.hSup p obs).mpr hRes⟩
+  | none =>
+    cases hEx : execCollapsedStep bir p with
+    | some pNext => exact Or.inr ⟨pNext, execCollapsedStep_sound ctx.wf ctx.hSup hSim.pure.exhausted hSim.pure.zeroValues hSim.pure.callers hEx⟩
+    | none =>
+      exfalso
+      apply hSafe p
+      refine ⟨hFin, fun nxt hS => ?_, fun o hR => ?_⟩
+      · have hDet := (sim_step_and_det ctx hSim hS).1
+        rw [hEx] at hDet; cases hDet
+      · have obs := (execution_result_iff_collapsed ctx.wf ctx.hSup p o).mp hR
+        rw [hRes] at obs; cases obs
+
+private theorem refines {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : bir.WF (language := sliceLanguage slice))
+    (hEmit : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output) :
+    BehaviorRefinement
+      (BIR.Execution (language := sliceLanguage slice))
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project)
+      (BIR.Execution (language := sliceLanguage slice)).result
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result
+      bir output := by
+  let sLang := sliceLanguage slice
+  let sLow := sliceLoweringLanguage slice
+  let birExec := BIR.Execution (language := sLang) (lang := sLow) (profile := profile)
+  let lcbExec := LCBInput.Execution (profile := profile) sLang.operands.Event bir.project
+  intro hSafe
+  obtain ⟨ctx⟩ := buildLCBCtx hWF hEmit hSafe
+  obtain ⟨q0, k0, q1, hInit0, hStepsInit, hSim0⟩ := sim_init ctx
+  let p0 := (collapsed (language := sLang) bir).entryState
+  have initial : birExec.initial bir p0 := (execution_initial_iff_collapsed ctx.wf ctx.hSup p0).mpr rfl
+  let birRun : Nat → MemoryRegisters sLang profile := fun n =>
+    Nat.rec p0 (fun _ prev => (execCollapsedStep bir prev).getD prev) n
+  have hBirRunSucc : ∀ n, birRun (n + 1) = (execCollapsedStep bir (birRun n)).getD (birRun n) := fun _ => rfl
+  have hSnoc : ∀ {a b c}, Steps (birExec.step bir) a b → birExec.step bir b c →
+      Steps (birExec.step bir) a c := by
+    intro a b c hab hbc
+    induction hab with
+    | nil => exact .cons hbc (.nil _)
+    | cons h _ ihs => exact .cons h (ihs hbc)
+  have hStepsFromRun : ∀ m, (∀ i, i < m → birExec.step bir (birRun i) (birRun (i + 1))) →
+      birExec.finite bir (birRun m) := by
+    intro m hAll
+    have go : ∀ k, k ≤ m → Steps (birExec.step bir) (birRun 0) (birRun k) := by
+      intro k hk
+      induction k with
+      | zero => exact .nil _
+      | succ k' ih =>
+        exact hSnoc (ih (Nat.le_of_succ_le hk)) (hAll k' (Nat.lt_of_lt_of_le (Nat.lt_succ_self k') hk))
+    exact ⟨birRun 0, initial, go m (Nat.le_refl _)⟩
+  have hSrcStepDet : ∀ {a b c}, Source.Step output.body a b → Source.Step output.body a c → b = c := by
+    intro a b c h1 h2
+    unfold Source.Step at h1 h2
+    rw [h1] at h2
+    exact Source.Transition.next.inj (Except.ok.inj h2)
+  have lcb_steps_covered : ∀ n q, Source.Steps output.body n q0 q →
+      ∃ m r qNext,
+        (∀ i, i < m → birExec.step bir (birRun i) (birRun (i + 1))) ∧
+        SimInv ctx (birRun m) qNext ∧
+        Source.Steps output.body r q qNext := by
+    intro n
+    induction n with
+    | zero =>
+      intro q hSt
+      cases hSt
+      exact ⟨0, k0, q1, fun _ hi => absurd hi (Nat.not_lt_zero _), hSim0, hStepsInit⟩
+    | succ n' ih =>
+      intro q hSt
+      have hSnocInv : ∀ {k a c}, Source.Steps output.body (k + 1) a c →
+          ∃ b, Source.Steps output.body k a b ∧ Source.Step output.body b c := by
+        intro k
+        induction k with
+        | zero =>
+          intro a c h
+          cases h with
+          | succ h1 hRest => cases hRest; exact ⟨a, .zero _, h1⟩
+        | succ k' ihk =>
+          intro a c h
+          cases h with
+          | succ h1 hRest =>
+            obtain ⟨b, hb1, hb2⟩ := ihk hRest
+            exact ⟨b, .succ h1 hb1, hb2⟩
+      obtain ⟨qPrev, hPrevSt, hLastStep⟩ := hSnocInv hSt
+      obtain ⟨m, r, qNext, hChain, hSimM, hRem⟩ := ih qPrev hPrevSt
+      cases r with
+      | succ r' =>
+        cases hRem with
+        | succ hStep1 hRem' =>
+          have hEq := hSrcStepDet hLastStep hStep1
+          subst hEq
+          exact ⟨m, r', qNext, hChain, hSimM, hRem'⟩
+      | zero =>
+        cases hRem
+        have hFinM := hStepsFromRun m hChain
+        have hStepM : ∃ pNext, birExec.step bir (birRun m) pNext := by
+          rcases bir_progress_or_term ctx hSafe hSimM hFinM with ⟨obs, hR⟩ | hEx
+          · obtain ⟨_, hRet, _, _⟩ := sim_terminal ctx hSimM hR
+            exact (returned_not_step hRet hLastStep).elim
+          · exact hEx
+        obtain ⟨pNext, hBirStep⟩ := hStepM
+        obtain ⟨hDet, k, qNext', hkPos, hStepsK, hSimNext⟩ := sim_step_and_det ctx hSimM hBirStep
+        have hRunEq : birRun (m + 1) = pNext := by rw [hBirRunSucc, hDet]; rfl
+        have hChain' : ∀ i, i < m + 1 → birExec.step bir (birRun i) (birRun (i + 1)) := by
+          intro i hi
+          rcases Nat.lt_or_eq_of_le (Nat.le_of_succ_le_succ hi) with hlt | rfl
+          · exact hChain i hlt
+          · rw [hRunEq]; exact hBirStep
+        cases k with
+        | zero => cases hkPos
+        | succ k' =>
+          cases hStepsK with
+          | succ hStep1 hRestK =>
+            have hEq := hSrcStepDet hLastStep hStep1
+            subst hEq
+            exact ⟨m + 1, k', qNext', hChain', hRunEq.symm ▸ hSimNext, hRestK⟩
+  have lcb_finite_to_steps : ∀ {qOpt}, lcbExec.finite output qOpt →
+      ∃ n q, qOpt = some q ∧ Source.Steps output.body n q0 q := by
+    intro qOpt hFin
+    obtain ⟨start, hInit, hSteps⟩ := hFin
+    have hStartEq : start = some q0 := by
+      change start = (Source.initial output.body #[]).toOption at hInit
+      rw [hInit0] at hInit; exact hInit
+    subst hStartEq
+    have go : ∀ {a b}, Steps (lcbExec.step output) a b →
+        ∀ sa, a = some sa → ∃ n sb, b = some sb ∧ Source.Steps output.body n sa sb := by
+      intro a b hSt
+      induction hSt with
+      | nil _ => intro sa ha; exact ⟨0, sa, ha, .zero _⟩
+      | cons h1 _ ih =>
+        intro sa ha
+        obtain ⟨s1, s2, hEq1, hEq2, hStep1⟩ := h1
+        rw [ha] at hEq1; cases Option.some.inj hEq1
+        obtain ⟨n, sb, hEqB, hRest⟩ := ih s2 hEq2
+        exact ⟨n + 1, sb, hEqB, .succ hStep1 hRest⟩
+    exact go hSteps q0 rfl
+  refine ⟨?_, ?_, ?_⟩
+  · -- 1. Backward termination
+    intro qOpt obs hFin hRes
+    obtain ⟨n, q, rfl, hStepsQ⟩ := lcb_finite_to_steps hFin
+    change (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result output (some q) obs at hRes
+    rw [lcbExecution_result_iff] at hRes
+    change (match Source.step output.body q with | .ok (.returned w) => lcbRuntimeResult bir.project output w | _ => none) = some obs at hRes
+    cases hStQ : Source.step output.body q with
+    | error _ => rw [hStQ] at hRes; cases hRes
+    | ok tr =>
+      cases tr with
+      | next _ => rw [hStQ] at hRes; cases hRes
+      | returned w =>
+        rw [hStQ] at hRes; dsimp only at hRes
+        obtain ⟨m, r, qNext, hChain, hSimM, hRem⟩ := lcb_steps_covered n q hStepsQ
+        cases r with
+        | succ r' =>
+          cases hRem with
+          | succ hStep1 _ => exact (returned_not_step hStQ hStep1).elim
+        | zero =>
+          cases hRem
+          have hFinM := hStepsFromRun m hChain
+          have hResM : ∃ obs', birExec.result bir (birRun m) obs' := by
+            rcases bir_progress_or_term ctx hSafe hSimM hFinM with hEx | ⟨nxt, hS⟩
+            · exact hEx
+            · obtain ⟨_, k, _, hkPos, hStepsK, _⟩ := sim_step_and_det ctx hSimM hS
+              cases k with
+              | zero => cases hkPos
+              | succ _ =>
+                cases hStepsK with
+                | succ hStep1 _ => exact (returned_not_step hStQ hStep1).elim
+          obtain ⟨obs', hObs'⟩ := hResM
+          obtain ⟨w', hStQ', hRt', hTrEq⟩ := sim_terminal ctx hSimM hObs'
+          rw [hStQ] at hStQ'
+          have hWEq : w = w' := Source.Transition.returned.inj (Except.ok.inj hStQ')
+          subst hWEq
+          rw [hRes] at hRt'
+          cases Option.some.inj hRt'
+          exact ⟨birRun m, hFinM, hObs', hTrEq⟩
+  · -- 2. Constructive backward divergence (ZERO `Classical.choice`)
+    intro qRun hDiv
+    obtain ⟨hQRun0, hQRunStep⟩ := hDiv
+    have hQ0Eq : qRun 0 = some q0 := by
+      change qRun 0 = (Source.initial output.body #[]).toOption at hQRun0
+      rw [hInit0] at hQRun0; exact hQRun0
+    have hQRunFollow : ∀ {n s t k}, qRun n = some s → Source.Steps output.body k s t →
+        qRun (n + k) = some t := by
+      intro n s t k hAt hSt
+      induction hSt generalizing n with
+      | zero _ => simpa using hAt
+      | succ h1 hRest ih =>
+        obtain ⟨sa, sb, hA, hB, hStepAB⟩ := hQRunStep n
+        rw [hAt] at hA; cases Option.some.inj hA
+        have hEq := hSrcStepDet hStepAB h1
+        subst hEq
+        have hNext := ih hB
+        simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hNext
+    have hBirDivChain : ∀ m, (∃ n q, qRun n = some q ∧ SimInv ctx (birRun m) q) ∧
+        birExec.step bir (birRun m) (birRun (m + 1)) ∧
+        birExec.finite bir (birRun m) := by
+      intro m
+      induction m with
+      | zero =>
+        have hAtK0 : qRun k0 = some q1 := by simpa using hQRunFollow hQ0Eq hStepsInit
+        have hFin0 : birExec.finite bir (birRun 0) := ⟨birRun 0, initial, .nil _⟩
+        have hStep0 : ∃ p1 : MemoryRegisters sLang profile, birExec.step bir (birRun 0) p1 := by
+          rcases bir_progress_or_term ctx hSafe hSim0 hFin0 with ⟨_, hR⟩ | hEx
+          · obtain ⟨_, hRet, _, _⟩ := sim_terminal ctx hSim0 hR
+            obtain ⟨sa, sb, hA, _, hSt⟩ := hQRunStep k0
+            rw [hAtK0] at hA; cases Option.some.inj hA
+            exact (returned_not_step hRet hSt).elim
+          · exact hEx
+        obtain ⟨p1, hBir0⟩ := hStep0
+        obtain ⟨hDet, _⟩ := sim_step_and_det ctx hSim0 hBir0
+        have hRun1 : birRun 1 = p1 := by
+          change (execCollapsedStep bir ((collapsed (language := sliceLanguage slice) bir).entryState)).getD
+            ((collapsed (language := sliceLanguage slice) bir).entryState) = p1
+          rw [hDet]; rfl
+        exact ⟨⟨k0, q1, hAtK0, hSim0⟩, hRun1.symm ▸ hBir0, hFin0⟩
+      | succ m' ih =>
+        obtain ⟨⟨n, q, hAtN, hSimM⟩, hStepM, hFinM⟩ := ih
+        obtain ⟨_, k, q', _, hStepsK, hSimNext⟩ := sim_step_and_det ctx hSimM hStepM
+        have hAtNK : qRun (n + k) = some q' := hQRunFollow hAtN hStepsK
+        have hFinNext : birExec.finite bir (birRun (m' + 1)) := by
+          obtain ⟨s0, hI0, hSt0⟩ := hFinM
+          exact ⟨s0, hI0, hSnoc hSt0 hStepM⟩
+        have hStepNext : ∃ pNext : MemoryRegisters sLang profile,
+            birExec.step bir (birRun (m' + 1)) pNext := by
+          rcases bir_progress_or_term ctx hSafe hSimNext hFinNext with ⟨_, hR⟩ | hEx
+          · obtain ⟨_, hRet, _, _⟩ := sim_terminal ctx hSimNext hR
+            obtain ⟨sa, sb, hA, _, hSt⟩ := hQRunStep (n + k)
+            rw [hAtNK] at hA; cases Option.some.inj hA
+            exact (returned_not_step hRet hSt).elim
+          · exact hEx
+        obtain ⟨pNext, hBirNext⟩ := hStepNext
+        obtain ⟨hDet, _⟩ := sim_step_and_det ctx hSimNext hBirNext
+        have hRunNext : birRun (m' + 2) = pNext := by
+          change (execCollapsedStep bir (birRun (m' + 1))).getD (birRun (m' + 1)) = pNext
+          rw [hDet]; rfl
+        exact ⟨⟨n + k, q', hAtNK, hSimNext⟩, hRunNext.symm ▸ hBirNext, hFinNext⟩
+    refine ⟨birRun, ⟨initial, fun i => (hBirDivChain i).2.1⟩, ?_⟩
+    have hBirTrEmpty : ∀ i,
+        (BIR.Execution (language := sliceLanguage slice)).trace bir (birRun i) = [] := by
+      intro i
+      obtain ⟨⟨_, _, _, hSimI⟩, hStepI, _⟩ := hBirDivChain i
+      have hNone := (Collapse.hostedResult_eq ctx.wf ctx.hSup (birRun i)).symm.trans
+        (RegView.hostedResult_none_of_step (BIR.execution_step_iff.mp hStepI))
+      rw [execution_trace_eq_collapsed ctx.wf ctx.hSup, Memory.execution_trace_eq]
+      rw [hSimI.pure.effects, hNone]; rfl
+    have hLcbTrEmpty : ∀ j,
+        (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).trace output (qRun j) = [] := by
+      intro j
+      obtain ⟨sa, sb, hA, _, hStepAB⟩ := hQRunStep j
+      rw [hA, lcbExecution_trace_eq]
+      unfold Source.Step at hStepAB
+      simp [hStepAB]
+    intro events
+    simp only [hBirTrEmpty, hLcbTrEmpty]
+  · -- 3. Target safety (`ProgramSafe lcbExec output`)
+    intro qOpt hStuck
+    obtain ⟨hFin, hNoStep, hNoRes⟩ := hStuck
+    obtain ⟨n, q, rfl, hStepsQ⟩ := lcb_finite_to_steps hFin
+    obtain ⟨m, r, qNext, hChain, hSimM, hRem⟩ := lcb_steps_covered n q hStepsQ
+    cases r with
+    | succ r' =>
+      cases hRem with
+      | succ hStep1 _ =>
+        exact hNoStep (some _) ⟨q, _, rfl, rfl, hStep1⟩
+    | zero =>
+      cases hRem
+      have hFinM := hStepsFromRun m hChain
+      apply hSafe (birRun m)
+      refine ⟨hFinM, fun nxt hS => ?_, fun obs hR => ?_⟩
+      · obtain ⟨_, k, _, hkPos, hStepsK, _⟩ := sim_step_and_det ctx hSimM hS
+        cases k with
+        | zero => cases hkPos
+        | succ _ =>
+          cases hStepsK with
+          | succ hStep1 _ => exact hNoStep (some _) ⟨q, _, rfl, rfl, hStep1⟩
+      · obtain ⟨w, hRet, hRt, _⟩ := sim_terminal ctx hSimM hR
+        apply hNoRes obs
+        rw [lcbExecution_result_iff]
+        simp [hRet, hRt]
+
 end FinalLCB
 
 def _root_.Concrete.Interfaces.BIR.LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
@@ -9320,20 +11396,8 @@ theorem emitBIRLCB_refines {slice : Slice} {profile : Profile}
       (BIR.Execution (language := sliceLanguage slice))
       (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project)
       (BIR.Execution (language := sliceLanguage slice)).result
-      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result bir output := by
-  let language := sliceLanguage slice
-  have structureOk := EmitLCB.emitBIRUnvalidated_structural (language := language) wf emitted
-  have supported : firstUnsupported (language := language) bir = none := structureOk.2.1
-  have unlinked : bir.requiresLCBLinking = false := structureOk.2.2.2.2.2.2.2.2.1
-  have ready := firstUnsupported_collapseStorageReady supported
-  have converted := EmitLCB.emitUnvalidated_toLegacy (language := language) wf
-    (bir.firstUnsupported_toLegacy supported) ((bir.requiresLCBLinking_toLegacy ready).trans unlinked) emitted
-  have legacy := emitLCB_refines_formed (slice := slice) (final_lcb_formation wf supported) converted
-  have project : bir.toLegacy.project = bir.project := rfl
-  rw [project] at legacy
-  exact refinement_of_legacy (language := language) wf supported
-    (LCBInput.Execution language.operands.Event bir.project)
-    (LCBInput.Execution language.operands.Event bir.project).result output legacy
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result bir output :=
+  FinalLCB.refines wf emitted
 
 /-- Every successful `EmitLCB.emitBIRUnvalidated` on a well-formed `BIR` establishes the
 encoding contract. -/
