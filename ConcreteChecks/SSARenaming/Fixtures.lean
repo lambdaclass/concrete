@@ -439,29 +439,53 @@ def residualWitness : ProgramRenaming (language := L) residualInput residualOutp
     exact ⟨residualGraph.blocks[1], ⟨rfl, rfl, rfl⟩,
       ⟨_, _, _, rfl, rfl, rfl, by decide, rfl⟩, rfl, firstRenames, secondRenames⟩
 
-/-- K7's pair predicate accounts for positions and guard shape. The local
-renaming has to distinguish the operands even when the origin and width agree. -/
+-- The cross-pair uses the first guard from another producer run. Both
+-- continuations bind the same sum register and carry no other values.
+private abbrev wrongOutput := residualOutputWith 4 2
+private abbrev wrongNext : SSABlock low := (residualGraphWith 4 2).blocks[3]
+private abbrev wrongSource : LocatedOp (MemoryInst low) :=
+  ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
+
+theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput := by
+  with_unfolding_all rfl
+
 theorem wrongGuardStillHasPairShape :
-    CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 2 0) := by
+    CheckedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
   obtain ⟨_, _, _, _, _, source, _, _, _⟩ := firstRenames.operands
   exact ⟨rfl, origin, .u8, .inl ⟨_, firstRenames.sourceAt, source.isResidualPlainAdd,
-    secondRenames.guard.guardAt⟩⟩
+    (firstRenamesWith 4 2).guard.guardAt⟩⟩
 
-private abbrev mutantResume (param : SSAValue EarlyTy u8) : Rho EarlyTy low.literal :=
-  updateRho emptyRho ⟨0⟩ (some ⟨u8, .value param⟩)
+theorem wrongGuardDestination :
+    ResidualDestination (language := L) (lang := low) origin (t := .u8) (virtualByte 0) wrongNext ⟨2⟩ continuationRho :=
+  (firstRenamesWith 4 2).destination
 
-theorem wrongGuardDestination (next : SSABlock low) (param : SSAValue EarlyTy u8) :
-    ResidualDestination origin (virtualByte 0) next param (mutantResume param) :=
-  ⟨rfl, rfl⟩
+theorem wrongGuardContinuation :
+    ResidualAddContinuation residualInput mainFn emptyRho (t := .u8) (virtualByte 0)
+      ⟨0⟩ ⟨2⟩ firstEdge wrongNext continuationRho :=
+  (firstRenamesWith 4 2).continuation
 
-/-- Re-pairing the first source add with the second target occurrence preserves
-the destination obligation, but the fetched operands belong to the other add. -/
-theorem wrongGuardRefused (sum : SSAValue EarlyTy u8) (flag : SSAValue EarlyTy low.bool)
-    (lhs rhs : SSARead EarlyTy low.literal u8) (edge : CFGEdge (Sigma (SSARead EarlyTy low.literal)))
-    (next : SSABlock low) (param : SSAValue EarlyTy u8) (resume : Rho EarlyTy low.literal) :
-    ¬ InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      sum flag lhs rhs (atInst 2 0) edge next param resume := by
+/-- Keep every field of the full relation, allowing independent operands
+in the source read derivation and the fetched target guard. -/
+def UnlinkedResidualAdd (lhs rhs : SSARead EarlyTy low.literal u8) : Prop :=
+  residualInput.InstructionAt (atInst 0 1) wrongSource ∧
+  ResidualAddOperands (slice := slice0) mainFn ⟨0⟩ 1 emptyRho emptyRho
+    wrongSource.instruction [] .u8 (virtualByte 0) lhs rhs ∧
+  residualInput.SSAResidualChecksSupported = true ∧
+  (∃ fetchedLhs fetchedRhs, ResidualGuard (language := L) wrongOutput mainFn origin .u8
+    ⟨0⟩ ⟨1⟩ fetchedLhs fetchedRhs (atInst 0 0) firstEdge wrongNext ⟨2⟩) ∧
+  ResidualDestination (language := L) (lang := low) origin (t := .u8) (virtualByte 0) wrongNext ⟨2⟩ continuationRho ∧
+  ResidualAddContinuation residualInput mainFn emptyRho (t := .u8) (virtualByte 0)
+    ⟨0⟩ ⟨2⟩ firstEdge wrongNext continuationRho
+
+theorem wrongGuardAdmittedWithoutLink :
+    UnlinkedResidualAdd (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) :=
+  ⟨firstRenames.sourceAt, firstRenames.operands, firstRenames.checks,
+    ⟨_, _, (firstRenamesWith 4 2).guard⟩, wrongGuardDestination, wrongGuardContinuation⟩
+
+theorem wrongGuardRefused (lhs rhs : SSARead EarlyTy low.literal u8) :
+    ¬ InstRenames.ResidualAdd residualInput wrongOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+      wrongSource [] .u8 (virtualByte 0)
+      ⟨0⟩ ⟨1⟩ lhs rhs (atInst 0 0) firstEdge wrongNext ⟨2⟩ continuationRho := by
   intro rename
   obtain ⟨l, r, _, _, _, source, left, right, _⟩ := rename.operands
   cases source with
@@ -471,9 +495,9 @@ theorem wrongGuardRefused (sum : SSAValue EarlyTy u8) (flag : SSAValue EarlyTy l
     cases left
     cases right
     obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _, _⟩ := rename.guard.stored
-    have pair : ([], residualGraph) = (locals, graph) := Option.some.inj found
+    have pair : ([], residualGraphWith 4 2) = (locals, graph) := Option.some.inj found
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj pair
-    have selected : firstNext = block := Option.some.inj lookup
+    have selected : (residualGraphWith 4 2).blocks[1] = block := Option.some.inj lookup
     subst block
     have index : 0 = idx := OccurrenceSlot.instruction.inj slot
     subst idx

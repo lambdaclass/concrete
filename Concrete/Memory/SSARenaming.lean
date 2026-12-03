@@ -149,6 +149,30 @@ def ResidualDestination (origin : Origin) {t : IntTy}
   | .materialized =>
     next.body.head? = some (.located origin (.assign dst.logical (.value param)))
 
+/-- The source reads determine their SSA operands and ordered synthetic loads. -/
+def ResidualAddOperands {slice : Slice} (fn : FnId) (block : BlockId) (idx : Nat)
+    (before afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal)
+    (inst : MemoryInst (sliceLoweringLanguage slice)) (loads : List (SSAOp (sliceLoweringLanguage slice)))
+    (t : IntTy) (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t))
+    (lhs rhs : SSARead _ (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)) : Prop :=
+  ∃ l r middle leftLoads rightLoads,
+    inst.ResidualPlainAdd t dst l r ∧
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
+    loads = leftLoads ++ rightLoads
+
+def ResidualAddContinuation {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
+    (fn : FnId) (afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal) {t : IntTy}
+    (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t))
+    (sum param : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
+    (edge : CFGEdge (Sigma (SSARead _ (sliceLoweringLanguage slice).literal)))
+    (next : SSABlock (sliceLoweringLanguage slice))
+    (resume : Rho EarlyTy (sliceLoweringLanguage slice).literal) : Prop :=
+  let plan := ReferenceSSA.Register.continuationPlan
+    ((AList.lookup memory.storage fn).getD []) afterReads dst sum param.id
+  edge.arguments = plan.arguments ∧ next.params = plan.params ∧ resume = plan.env ∧
+    (next.params.map fun p => p.2.id).Nodup
+
 /-- A residual add ends a segment. Its success continuation is a separate
 segment, with its own entry renaming for the explicit carried arguments. -/
 structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
@@ -162,19 +186,11 @@ structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLowerin
     (next : SSABlock (sliceLoweringLanguage slice)) (param : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
     (resume : Rho EarlyTy (sliceLoweringLanguage slice).literal) : Prop where
   sourceAt : memory.InstructionAt ⟨fn, block, .instruction idx⟩ source
-  operands : ∃ l r middle leftLoads rightLoads,
-    source.instruction.ResidualPlainAdd t dst l r ∧
-    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
-    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
-    loads = leftLoads ++ rightLoads
+  operands : ResidualAddOperands (slice := slice) fn block idx before afterReads source.instruction loads t dst lhs rhs
   checks : memory.SSAResidualChecksSupported = true
   guard : ResidualGuard (language := sliceLanguage slice) ssa fn source.origin t sum flag lhs rhs target edge next param
   destination : ResidualDestination (language := sliceLanguage slice) source.origin dst next param resume
-  continuation :
-    let plan := ReferenceSSA.Register.continuationPlan
-      ((AList.lookup memory.storage fn).getD []) afterReads dst sum param.id
-    edge.arguments = plan.arguments ∧ next.params = plan.params ∧ resume = plan.env ∧
-      (next.params.map fun p => p.2.id).Nodup
+  continuation : ResidualAddContinuation memory fn afterReads dst sum param edge next resume
 
 theorem InstRenames.ResidualAdd.checkedAddPair {slice : Slice} {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile}
