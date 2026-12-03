@@ -15,6 +15,7 @@ Paths are relative to `scripts/`.
 - `proofs/lib.sh` Shares setup and controls so proof gates use consistent inputs.
 - `proofs/local_identity.lean` Scans Lean declarations for dependence on local variable names and for forbidden diagnostic dependencies.
 - `proofs/local_identity.py` Runs the local-variable identity and diagnostic separation scan and tests that it detects planted violations.
+- `proofs/shared_build.sh` Builds the Lean workspace once per CI run and restores it in the proof jobs only when its commit, toolchain and bytes match and Lake finds every product current.
 - `proofs/test_lean_lex.py` Exercises token handling to protect the source checks.
 - `proofs/theorems.lean` Reads theorem and axiom dependencies from the built environment.
 - `proofs/trust_ban.sh` Rejects proof shortcuts such as `sorry` and `native_decide`.
@@ -101,6 +102,7 @@ Paths are relative to `scripts/`.
 - `checks/root_inventory.sh` Checks the permitted root layout so additions are deliberate.
 - `checks/run.sh` Runs every required root check and reports all failures together.
 - `checks/sandbox_isolation.sh` Tests that disposable Git repositories leave the caller’s repository intact.
+- `checks/shared_build.sh` Runs the shared Lean build handoff offline with a fake Lean to check that stale, altered or mismatched builds are refused.
 - `checks/shell_assignments.sh` Runs the Bash declaration check with passing and failing controls.
 - `checks/workflow_yaml.sh` Checks workflow syntax, the landing job inventory and the controls for the required verdict.
 - `worktree-new.sh` Gives each writer a separate checkout to prevent overlapping edits.
