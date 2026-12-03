@@ -4606,6 +4606,100 @@ Concrete.Stages.prepareLCB.eq_1	Classical.choice Quot.sound propext
 Concrete.Stages.prepareLCB_of_edges	Classical.choice Quot.sound propext
 Concrete.Stages.unchecked.eq_1	Classical.choice Quot.sound propext
 Concrete.Stages.unchecked_frontend	Classical.choice Quot.sound propext
+Concrete.Validation.Aligned.brecOn	
+Concrete.Validation.Checker.Accepts.eq_1	propext
+Concrete.Validation.Checker.accepts_bind	Quot.sound propext
+Concrete.Validation.Checker.accepts_pure	propext
+Concrete.Validation.Checker.accepts_pure._simp_1	propext
+Concrete.Validation.Checker.accepts_reject	propext
+Concrete.Validation.Checker.accepts_reject._simp_1	propext
+Concrete.Validation.Checker.accepts_step_succ	propext
+Concrete.Validation.Checker.accepts_step_succ._simp_1	propext
+Concrete.Validation.Checker.accepts_step_zero	propext
+Concrete.Validation.Checker.accepts_step_zero._simp_1	propext
+Concrete.Validation.Checker.bind.eq_1	
+Concrete.Validation.Checker.bind.eq_2	
+Concrete.Validation.Checker.bind.eq_3	
+Concrete.Validation.Checker.bind.eq_def	
+Concrete.Validation.Checker.brecOn.eq	
+Concrete.Validation.Checker.guard.eq_1	
+Concrete.Validation.Checker.guard_sound	Quot.sound propext
+Concrete.Validation.Checker.pure.inj	
+Concrete.Validation.Checker.pure.injEq	propext
+Concrete.Validation.Checker.pure.sizeOf_spec	
+Concrete.Validation.Checker.reject.inj	
+Concrete.Validation.Checker.reject.injEq	propext
+Concrete.Validation.Checker.reject.sizeOf_spec	
+Concrete.Validation.Checker.run._sparseCasesOn_1.else_eq	propext
+Concrete.Validation.Checker.run.eq_1	propext
+Concrete.Validation.Checker.run_add_of_finished	Quot.sound propext
+Concrete.Validation.Checker.run_add_of_finished._proof_1_1	Quot.sound propext
+Concrete.Validation.Checker.run_at_spent	Quot.sound propext
+Concrete.Validation.Checker.run_bind	Quot.sound propext
+Concrete.Validation.Checker.run_bind._proof_1_4	Quot.sound propext
+Concrete.Validation.Checker.run_bind._proof_1_5	Quot.sound propext
+Concrete.Validation.Checker.run_bind._proof_1_6	Quot.sound propext
+Concrete.Validation.Checker.run_step_succ	Quot.sound propext
+Concrete.Validation.Checker.run_step_succ._proof_1_8	Quot.sound propext
+Concrete.Validation.Checker.spent_le_budget	propext
+Concrete.Validation.Checker.spent_mono	Quot.sound propext
+Concrete.Validation.Checker.spent_mono._proof_1_7	Quot.sound propext
+Concrete.Validation.Checker.spent_mono._proof_1_8	Quot.sound propext
+Concrete.Validation.Checker.spent_mono._proof_1_9	Quot.sound propext
+Concrete.Validation.Checker.spent_of_outOfBudget	propext
+Concrete.Validation.Checker.step.inj	
+Concrete.Validation.Checker.step.injEq	propext
+Concrete.Validation.Checker.step.sizeOf_spec	
+Concrete.Validation.Checker.steps_deterministic	propext
+Concrete.Validation.Trie.assocLookup.eq_1	
+Concrete.Validation.Trie.assocLookup.eq_2	
+Concrete.Validation.Trie.assocLookup.eq_def	
+Concrete.Validation.Trie.brecOn.eq	
+Concrete.Validation.Trie.empty.sizeOf_spec	
+Concrete.Validation.Trie.insert.eq_1	
+Concrete.Validation.Trie.lookup_empty	
+Concrete.Validation.Trie.lookup_insert	Classical.choice Quot.sound propext
+Concrete.Validation.Trie.lookup_ofAssoc	Classical.choice Quot.sound propext
+Concrete.Validation.Trie.node.inj	
+Concrete.Validation.Trie.node.injEq	propext
+Concrete.Validation.Trie.node.sizeOf_spec	
+Concrete.Validation.Trie.ofAssoc.eq_1	
+Concrete.Validation.Trie.ofAssoc.eq_2	
+Concrete.Validation.Trie.ofAssoc.eq_def	
+Concrete.Validation.Verdict.ok.inj	
+Concrete.Validation.Verdict.ok.injEq	propext
+Concrete.Validation.Verdict.ok.sizeOf_spec	
+Concrete.Validation.Verdict.outOfBudget.sizeOf_spec	
+Concrete.Validation.Verdict.reject.inj	
+Concrete.Validation.Verdict.reject.injEq	propext
+Concrete.Validation.Verdict.reject.sizeOf_spec	
+Concrete.Validation.foldPairs._sparseCasesOn_1.else_eq	propext
+Concrete.Validation.foldPairs._sparseCasesOn_2.else_eq	propext
+Concrete.Validation.foldPairs.eq_1	propext
+Concrete.Validation.foldPairs.eq_2	propext
+Concrete.Validation.foldPairs.eq_3	Quot.sound propext
+Concrete.Validation.foldPairs.eq_def	Quot.sound propext
+Concrete.Validation.forPairs.eq_1	propext
+Concrete.Validation.forPairs_sound	Quot.sound propext	+1 simp auxiliaries
+Concrete.Validation.instDecidableEqTrie.decEq._proof_1	
+Concrete.Validation.instDecidableEqTrie.decEq._proof_2	
+Concrete.Validation.instDecidableEqTrie.decEq._proof_3	
+Concrete.Validation.instDecidableEqTrie.decEq._proof_4	
+Concrete.Validation.instDecidableEqTrie.decEq._proof_5	
+Concrete.Validation.instDecidableEqTrie.decEq._proof_6	
+Concrete.Validation.instDecidableEqTrie.decEq._proof_7	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_1	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_10	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_11	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_12	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_2	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_3	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_4	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_5	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_6	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_7	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_8	
+Concrete.Validation.instDecidableEqVerdict.decEq._proof_9	
 Concrete.admissionMissingLocation_exitCode	propext
 Concrete.admissionRefused_exitCode	propext
 Concrete.instDecidableEqManifestRefusal.decEq._proof_1	
@@ -9391,3 +9485,80 @@ _private.Concrete.Theorem.0.Concrete.ImageTheorem.elaboratesBindings_origins	pro
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.elaboratesExpr_origins	propext
 _private.Concrete.Theorem.0.Except.map.match_1.eq_1	
 _private.Concrete.Theorem.0.Except.map.match_1.eq_2	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_1	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_2	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_3	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.run.match_1.eq_1	propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.run.match_1.eq_2	propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.eq_1	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.eq_2	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.eq_3	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.eq_4	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.eq_def	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.match_1.eq_1	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.match_1.eq_2	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_add	propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_bind	propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_bind.match_1.eq_1	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_bind.match_1.eq_2	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_bind.match_1.eq_3	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_le	Quot.sound propext
+_private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_1.eq_1	propext
+_private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_1.eq_2	propext
+_private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_1.eq_3	propext
+_private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_5.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.assocLookup.match_1.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.assocLookup.match_1.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.bits.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.bits.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.bits.eq_def	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.bits.match_1.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.bits.match_1.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_bits	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_bits._proof_1_1	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_bits._proof_1_2	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_bits._proof_1_3	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_bits._proof_1_5	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_bits._proof_1_6	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_path	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.decode_path._proof_1_1	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.eq_3	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.eq_4	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.eq_def	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.match_1.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.match_1.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.match_1.eq_3	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find.match_1.eq_4	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.eq_def	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.match_1.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.match_1.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.match_3.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.match_3.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.match_5.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey.match_5.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey_eq_find	Classical.choice Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey_eq_find._proof_1_1	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey_eq_find._proof_1_15	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey_eq_find._proof_1_2	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.findKey_eq_find._proof_1_3	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.find_put	propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.lookup_eq_find	Classical.choice Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.lookup_eq_find._proof_1_1	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.path_injective	Quot.sound propext
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_3	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_4	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_5	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_6	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.eq_def	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_1	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_2	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_3	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_4	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_5	
+_private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_6	
