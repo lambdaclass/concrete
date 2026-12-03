@@ -14,6 +14,31 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-03-work-limit"></a>
+## Decided 2026-12-03 — Proof checkers have a fixed work limit
+
+Status: decided
+Source: owner
+
+Context: under [checker-first](#decided-2026-12-02-checker-first), the coordinator asked (verbatim
+from the chat, formatting removed):
+
+> One question for you. With checker-first, a proof checker validates each compilation. On a very large program, the checker could take a long time.
+>
+> Should the checker have a fixed work limit?
+> 1. Yes, with a fixed limit. The limit counts steps, not seconds, so the result is the same on every machine. If a valid program goes over it, the compiler stops with "incomplete: limit reached" (exit code 2), the same code other size limits already use. The program isn't rejected as wrong: you can raise the limit or split the code.
+> 2. No limit. The checker always finishes in the end, but a huge program could take a very long time or use a lot of memory, with no clear message.
+>
+> I recommend 1, and Codex and agy agree. It matches how size limits already work, and nothing changes for programs under the limit.
+
+Owner's answer (2026-12-03), verbatim:
+
+> yes go with the fixed limit
+
+Decided, option 1: each proof checker runs under a fixed, deterministic work limit counted in
+steps, not time. A valid program that exceeds it ends as "incomplete" with exit code 2, like the
+other size limits, and is not rejected as wrong. Programs under the limit are unaffected.
+
 <a id="decided-2026-12-02-internal-failure"></a>
 ## Decided 2026-12-02 — Validated compiler stages may fail internally
 
