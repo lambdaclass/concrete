@@ -99,15 +99,42 @@ example : (withByteLocal [
 example : (ssa (profile .lcb) (retBody [readOp (.place bytePlace)])).checkRegisterFormation
     (language := language) = false := by decide +kernel
 
+private def overlapField : FieldId := ⟨.struct ⟨main.module, ⟨"Record"⟩⟩, ⟨"flag"⟩⟩
+private def overlappingFlag : Place EarlyTy lowering.bool := ⟨bytePlace.root, [overlapField]⟩
+private abbrev overlapLanguage : CoreLanguage := { language with
+  fieldType := fun (ty : EarlyTy) field =>
+    if ty == byteTy && field == overlapField then some lowering.bool else language.fieldType ty field }
+
+example : placeValid overlapLanguage [(bytePlace.root, byteTy)] overlappingFlag = true := by
+  decide +kernel
+
 example : (withByteLocal [.located addOrigin
-    (.addWithOverflow .u8 (.place bytePlace) (.place boolPlace) (byteRead 1) (byteRead 2))]).checkRegisterFormation
-    (language := language) = false := by decide +kernel
+    (.addWithOverflow .u8 (.place bytePlace) (.place overlappingFlag)
+      (byteRead 1) (byteRead 2))]).checkRegisterFormation
+    (language := overlapLanguage) = false := by decide +kernel
+
+example : (withByteLocal [.located addOrigin
+    (.addWithOverflow .u8 (.place bytePlace) (.reg ⟨0⟩)
+      (byteRead 1) (byteRead 2))]).checkRegisterFormation
+    (language := overlapLanguage) = true := by decide +kernel
 
 example : (ssa (profile .lcb) (retBody [.located addOrigin
     (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨0⟩) (byteRead 1) (byteRead 2))])).checkRegisterFormation
     (language := language) = false := by decide +kernel
 
 example : (ssa (profile .lcb) (retBody [readOp (.reg ⟨0⟩) [⟨0, .overflow, .residual⟩]])).checkRegisterFormation (language := language) = false := by decide +kernel
+
+private def unboundOrigin : Origin := { addOrigin with lexical := { addOrigin.lexical with file := ⟨1⟩ } }
+
+private def unbound : SSA lowering (profile .lcb) :=
+  ssa (profile .lcb) (retBody [.located unboundOrigin
+    (.op (opcode := .read) (ty := byteTy) (.reg ⟨0⟩) () (.cons (byteRead 1) .nil))])
+
+example : unbound.checkRegisterFormation (language := language) = true := by decide +kernel
+example : Concrete.SSA.checkHandoff (language := language) unbound = false := by decide +kernel
+
+example : ((ssaReturning (profile .lcb) ⟨0⟩ 0).regView (language := language)).opBodyOk
+    (language := language) (.located addOrigin (.call main none [])) = false := by decide +kernel
 
 private def deadValueAccount : Account :=
   { mapped := [], eliminated := [(⟨main, ⟨0⟩, .instruction 0⟩, .deadValue)] }
@@ -143,5 +170,16 @@ example : scanSingle (.located addOrigin (.assign bytePlace (byteRead 1))) = sto
 example : scanSingle (.synthetic site (.transfer [] [])) = storeCause := rfl
 example : scanSingle (.synthetic site (.load .copy ⟨0⟩ bytePlace)) =
     some (.unsupportedStorage .load main (.instruction ⟨1⟩ 0)) := rfl
+
+private def memoryPlainAdd (checks : List OperationCheck) : MemoryInst lowering :=
+  .op (opcode := .arithmetic (.plain .add)) (types := [byteTy, byteTy])
+    ⟨bytePlace, .virtual⟩ () (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil)) checks
+
+example : (memoryPlainAdd []).IsNonResidualPlainAddAt (language := language) byteTy :=
+  ⟨rfl, rfl, rfl⟩
+
+example : ¬ (memoryPlainAdd [⟨0, .divisionByZero, .residual⟩]).IsNonResidualPlainAddAt
+    (language := language) byteTy :=
+  fun h => Bool.noConfusion h.2.2
 
 end StageInterfaceControls.SSAFixtures

@@ -3008,6 +3008,7 @@ Concrete.Interfaces.MemoryInst.HasResidualAdd._sparseCasesOn_2.else_eq	propext
 Concrete.Interfaces.MemoryInst.HasResidualAdd._sparseCasesOn_3.else_eq	propext
 Concrete.Interfaces.MemoryInst.HasResidualAdd.eq_1	propext
 Concrete.Interfaces.MemoryInst.HasResidualAdd.eq_2	propext
+Concrete.Interfaces.MemoryInst.IsNonResidualPlainAddAt.eq_def	propext
 Concrete.Interfaces.MemoryInst.ResidualPlainAdd.hasResidualAdd	propext
 Concrete.Interfaces.MemoryInst.ResidualPlainAdd.isResidualPlainAdd	
 Concrete.Interfaces.MemoryInst.addWithOverflow.inj	

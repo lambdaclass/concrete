@@ -6269,8 +6269,9 @@ def SSA.InstructionAt (ssa : SSA lang profile) (occ : Occurrence)
     (occ.fn, locals, graph) ∈ ssa.functions ∧ block ∈ graph.blocks.toList ∧
       block.id = occ.block ∧ occ.slot = .instruction idx ∧ block.body[idx]? = some op
 
-def MemoryInst.IsPlainAddAt (ty : language.operands.Ty) : MemoryInst lang → Prop
-  | .op (opcode := opcode) (ty := result) .. => opcode = .arithmetic (.plain .add) ∧ result = ty
+def MemoryInst.IsNonResidualPlainAddAt (ty : language.operands.Ty) : MemoryInst lang → Prop
+  | .op (opcode := opcode) (ty := result) _ _ _ checks _ =>
+    opcode = .arithmetic (.plain .add) ∧ result = ty ∧ checks.all (·.disposition != .residual) = true
   | _ => False
 
 def SSAInst.IsPlainAddAt (ty : language.operands.Ty) : SSAInst lang → Prop
@@ -6304,7 +6305,7 @@ private def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
   source.fn = target.fn ∧ ∃ origin ty mInst sInst,
     memory.InstructionAt source ⟨origin, mInst⟩ ∧
     ssa.InstructionAt target (.located origin sInst) ∧
-    mInst.IsPlainAddAt ty ∧ ¬ mInst.HasResidualAdd ∧ sInst.IsPlainAddAt ty
+    mInst.IsNonResidualPlainAddAt ty ∧ sInst.IsPlainAddAt ty
 
 /-- A finite, injective correspondence accounts for residual guards, existing overflow
 instructions and remaining plain additions at their stored positions. -/
@@ -6562,3 +6563,4 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_3
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_4
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.IsNonResidualPlainAddAt.eq_def
