@@ -1,3 +1,4 @@
+import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.SSAFixtures
 import ConcreteChecks.StageInterfaces.EmptyJump
 import Concrete.Memory.ReferenceSSA
@@ -1716,17 +1717,14 @@ private def finalWidthRefusalBIR (p : Profile) : BIR lowering p :=
 theorem always_refusing_emitter_and_wrong_rule_rejected :
     let lcb := lcbProfile
     let llvm := llvmProfile
-    let lcbEntry : Stage (BIR s0Lang lcb) StageFailure (LCBInput lcb) :=
-      Concrete.Backend.ValidateEmit.emitBIRLCBEntry (slice := slice0)
-    let llvmEntry : Stage (BIR s0Lang llvm) StageFailure (LLVMInput llvm) :=
-      Concrete.Backend.EmitLLVM.emitBIREntry (language := s0Core)
-    let badLCB := { lcbEntry with run := fun _ => .error (StageFailure.unsupportedProfile ⟨`bogus, 99⟩) }
-    let badLLVM := { llvmEntry with run := fun _ => .error (StageFailure.unsupportedProfile ⟨`bogus, 99⟩) }
+    let refuse := StageFailure.unsupportedProfile ⟨`bogus, 99⟩
+    let badLCB := (registry (StageInterfaceControls.backendControlPassesWithEmit lcb fun _ => .error refuse)).emit
+    let badLLVM := (registry (StageInterfaceControls.backendControlPassesWithEmit llvm fun _ => .error refuse)).emit
     ¬ badLCB.Validated ∧ ¬ badLLVM.Validated ∧
     ¬ badLCB.refusal (finalWidthRefusalBIR lcb) (.unsupportedProfile ⟨BackendPolicy.intWidthRule.name, 2⟩) ∧
     ¬ badLCB.refusal (finalWidthRefusalBIR lcb)
       (.unsupportedFeature lcb (.unsupportedOperation .addWithOverflow ctrlMain .signatureResult)) := by
-  intro lcb llvm lcbEntry llvmEntry badLCB badLLVM
+  intro lcb llvm refuse badLCB badLLVM
   have wf (p : Profile) (formed : (finalSingleAddSSA p).WF (language := s0Core))
       (ok : Concrete.BIR.Build.build (finalSingleAddSSA p) = .ok (finalSingleAddBIR p)) :
       (finalSingleAddBIR p).WF (language := s0Core) :=
@@ -1736,11 +1734,12 @@ theorem always_refusing_emitter_and_wrong_rule_rejected :
     have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA lcb)).mp
       (by with_unfolding_all rfl)
     have refusal := valid.2 (finalSingleAddBIR lcb) _ (wf lcb formed rfl) rfl
-    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> dsimp only [refuse] at eq <;> cases eq
   · intro valid
     have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA llvm)).mp
       (by with_unfolding_all rfl)
     obtain ⟨_, _, eq⟩ := valid.2 (finalSingleAddBIR llvm) _ (wf llvm formed rfl) rfl
+    dsimp only [refuse] at eq
     cases eq
   · intro refusal
     rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
@@ -1821,20 +1820,24 @@ theorem llvm_success_vs_lcb_trapCapacity_resource
     (wf : birLLVM.WF (language := s0Core))
     (supported : firstUnsupported (language := s0Core) birLLVM = none) :
     let lcbEntry : Stage (BIR s0Lang lcbProfile) StageFailure (LCBInput lcbProfile) :=
-      Concrete.Backend.ValidateEmit.emitBIRLCBEntry (slice := slice0)
+      (registry (StageInterfaceControls.backendControlPasses _)).emit
     let llvmEntry : Stage (BIR s0Lang llvmProfile) StageFailure (LLVMInput llvmProfile) :=
-      Concrete.Backend.EmitLLVM.emitBIREntry (language := s0Core)
+      (registry (StageInterfaceControls.backendControlPasses _)).emit
     lcbEntry.run birLCB = .error (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
     lcbEntry.refusal birLCB (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
     ∃ out, llvmEntry.run birLLVM = .ok out := by
   intro lcbEntry llvmEntry
   refine ⟨?_, Or.inl ⟨hOverLCB, rfl⟩, ?_⟩
-  · change Concrete.Backend.EmitLCB.emitBIR (language := s0Core) birLCB = _
+  · change emitGuarded (language := s0Core) (Concrete.Backend.ValidateEmit.emit (language := s0Core)) birLCB = _
+    refine (Concrete.Backend.ValidateEmit.emitGuarded_emit_lcb (language := s0Core) birLCB).trans ?_
     unfold Concrete.Backend.EmitLCB.emitBIR Concrete.Backend.EmitLCB.emitBIRUnvalidated
     simp only [lcbProfile, bne_self_eq_false, Bool.false_eq_true, hOverLCB,
       ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+    rfl
   · obtain ⟨out, emitted, _⟩ := Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf rfl wf supported
-    exact ⟨out, emitted⟩
+    refine ⟨out, ?_⟩
+    change emitGuarded (language := s0Core) (Concrete.Backend.ValidateEmit.emit (language := s0Core)) birLLVM = _
+    exact (Concrete.Backend.ValidateEmit.emitGuarded_emit_llvm (language := s0Core) birLLVM).trans emitted
 
 section FinalCarrier
 

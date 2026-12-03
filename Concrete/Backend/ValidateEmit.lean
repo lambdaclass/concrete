@@ -6206,43 +6206,6 @@ theorem emitBIRLCB_error_of_wf {slice : Slice} {profile : Profile}
   · exact Or.inr (Or.inr (Or.inr ⟨hCap, hLink, hSup, reason, output, hUnval,
       emitBIRLCB_encoding hWF hUnval, hVal, hFail⟩))
 
-/-- LCB stage over final BIR. The job validator remains at the stage boundary. -/
-def emitBIRLCBEntry {slice : Slice} {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
-    Stage (BIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)
-      StageFailure (LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) where
-  run := EmitLCB.emitBIR (language := sliceLanguage slice)
-  kind := .directProof
-  inputInvariant := BIR.WF (language := sliceLanguage slice)
-  outputInvariant output := ∃ bir : BIR (sliceLoweringLanguage slice) _, EmitsLCB (sliceLanguage slice) bir output
-  success bir output := firstUnsupported (language := sliceLanguage slice) bir = none ∧
-    EmitsLCB (sliceLanguage slice) bir output
-  refusal bir failure :=
-    (LCBInput.trapCapacity < bir.sites.size ∧
-      failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
-    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
-      bir.requiresLCBLinking = true ∧ failure = .lcbLinkingUnavailable) ∨
-    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧ bir.requiresLCBLinking = false ∧
-      ∃ cause, firstUnsupported (language := sliceLanguage slice) bir = some cause ∧
-        failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause) ∨
-    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧ bir.requiresLCBLinking = false ∧
-      firstUnsupported (language := sliceLanguage slice) bir = none ∧
-      ∃ reason output, EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output ∧
-        LCBEncoding (sliceLanguage slice) bir output ∧
-        EmitLCB.validateJobs output = .error reason ∧ failure = .invalidLCBJob reason)
-
-theorem emitBIRLCB_validated {slice : Slice} {target : Backend.LCB.Target}
-    {maxSlots maxStack maxWork : Nat} :
-    (emitBIRLCBEntry (slice := slice) (target := target) (maxSlots := maxSlots)
-      (maxStack := maxStack) (maxWork := maxWork)).Validated := by
-  constructor
-  · intro bir output wf ok
-    change EmitLCB.emitBIR (language := sliceLanguage slice) bir = .ok output at ok
-    obtain ⟨supported, emits⟩ := emitBIRLCB_emitsLCB wf ok
-    exact ⟨⟨bir, emits⟩, supported, emits⟩
-  · intro bir failure wf error
-    change EmitLCB.emitBIR (language := sliceLanguage slice) bir = .error failure at error
-    exact emitBIRLCB_error_of_wf rfl wf error
-
 /-- Universal `(registry passes).emit.Validated` theorem for the unified profile-selected
 emitter across both LLVM and LCB profiles (closing `ISS-0115` and `ISS-0117` alignment at the
 registered emitter stage). -/

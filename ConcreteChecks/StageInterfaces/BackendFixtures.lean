@@ -1,3 +1,4 @@
+import Concrete.Backend.ValidateEmit
 import ConcreteChecks.StageInterfaces.Fixtures
 
 open Concrete
@@ -40,5 +41,22 @@ def finalBirReturn (project : Project) (alternate : Bool) : BIR testLowering tes
 
 abbrev finalBirExecution := BIR.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
+
+/-- Build a Slice 0 `Passes` bundle whose `emit` field is `fn`. -/
+def backendControlPassesWithEmit (profile : Profile)
+    (fn : BIR (sliceLoweringLanguage slice0) profile → Except StageFailure (BackendOutput profile)) :
+    Passes slice0 profile where
+  lex _ := .error (.missingFile ⟨0⟩)
+  elaborate _ := .error (.invalidTree ⟨0⟩)
+  checkCore _ := .error (.fragment (.unsupportedSlice slice0))
+  lowerCore _ := .error (.invalidInput ⟨``BIR.frameSlots, 1⟩)
+  lowerUnchecked _ := .error (.invalidInput ⟨``BIR.frameSlots, 1⟩)
+  lowerMemory _ := .error (.invalidInput ⟨``BIR.frameSlots, 1⟩)
+  buildSSA _ := .error (.invalidInput ⟨``BIR.frameSlots, 1⟩)
+  buildBIR _ := .error (.invalidInput ⟨``BIR.frameSlots, 1⟩)
+  emit := fn
+
+def backendControlPasses (profile : Profile) : Passes slice0 profile :=
+  backendControlPassesWithEmit profile (Backend.ValidateEmit.emit (language := (sliceLanguage slice0)))
 
 end StageInterfaceControls
