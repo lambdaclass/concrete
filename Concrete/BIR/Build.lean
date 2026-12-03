@@ -7,7 +7,7 @@ import Concrete.Interfaces.Formation
 
 Lowers any well-formed `SSA` program into `BIR` by:
 1. enforcing the resolved profile's BIR frame-slot ceiling (`profile.maxBIRSlots`),
-   returning the exact registered `ResourceRefusal` on `BIR.frameSlots` rev 1 when
+   returning the exact registered `ResourceRefusal` on `LegacyBIR.frameSlots` rev 1 when
    `profile.maxBIRSlots < ssa.frameSlots`;
 2. deterministically allocating sequential `TrapIndex` slots in `BIR.sites` for every
    `.trap kind origin` terminator across all functions and blocks in stored order;
@@ -15,7 +15,7 @@ Lowers any well-formed `SSA` program into `BIR` by:
    parameters, instructions, layouts, declarations, origins, and `mutableLocals`.
 
 All theorems are constructive (no `Classical.choice`, no `sorry`) and validate
-`(registry passes).buildBIR` universally over the frozen `SSA.WF` domain for every
+`(registry passes).buildBIR` universally over the frozen `LegacySSA.WF` domain for every
 slice and profile.
 -/
 
@@ -25,25 +25,25 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
 /-- Abbreviation for a BIR CFG block. -/
 abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
-  Block (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang))
-    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+  Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang))
+    (LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool))
 
 /-- Registered resource refusal emitted when `profile.maxBIRSlots < ssa.frameSlots`. -/
 def frameSlotRefusal (measured limit : Nat) : ResourceRefusal :=
-  ⟨⟨``BIR.frameSlots, 1⟩, measured, limit⟩
+  ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩, measured, limit⟩
 
 /-- Rule identifier cited if an off-domain SSA graph with an `.invalid` terminator
-is passed directly to `buildBIR`. Unreachable on any `SSA.WF` input. -/
+is passed directly to `buildBIR`. Unreachable on any `LegacySSA.WF` input. -/
 def invalidTerminatorRule : RuleId :=
   ⟨``Terminator.invalid, 1⟩
 
 /-- Lower one SSA terminator to a BIR terminator, appending a fresh `TrapEntry` to
 `sites` for each `.trap kind origin` terminator. -/
 def lowerTerminator {Ty : Type} {lang : LoweringLanguage Ty}
-    (ending : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+    (ending : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool))
     (sites : TrapTable) :
     Except StageFailure
-      (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool) × TrapTable) :=
+      (LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) × TrapTable) :=
   match ending with
   | .jump edge => .ok (.jump edge, sites)
   | .branch test yes no => .ok (.branch test yes no, sites)
@@ -53,7 +53,7 @@ def lowerTerminator {Ty : Type} {lang : LoweringLanguage Ty}
 
 /-- Tail-recursive block lowering accumulating lowered BIR blocks and trap sites. -/
 def lowerBlocksAux {Ty : Type} {lang : LoweringLanguage Ty}
-    (blocks : List (SSABlock lang)) (acc : Array (BIRBlock lang)) (sites : TrapTable) :
+    (blocks : List (LegacySSABlock lang)) (acc : Array (BIRBlock lang)) (sites : TrapTable) :
     Except StageFailure (Array (BIRBlock lang) × TrapTable) :=
   match blocks with
   | [] => .ok (acc, sites)
@@ -67,16 +67,16 @@ def lowerBlocksAux {Ty : Type} {lang : LoweringLanguage Ty}
 
 /-- Lower all blocks of an SSA CFG in stored order. -/
 def lowerBlocks {Ty : Type} {lang : LoweringLanguage Ty}
-    (blocks : Array (SSABlock lang)) (sites : TrapTable) :
+    (blocks : Array (LegacySSABlock lang)) (sites : TrapTable) :
     Except StageFailure (Array (BIRBlock lang) × TrapTable) :=
   lowerBlocksAux blocks.toList #[] sites
 
 /-- Tail-recursive function-table lowering threading the global BIR trap table. -/
 def lowerFunctionsAux {Ty : Type} {lang : LoweringLanguage Ty}
-    (fns : AList FnId (LocalTypes Ty × SSAGraph lang))
-    (revAcc : AList FnId (LocalTypes Ty × BIRGraph lang))
+    (fns : AList FnId (LocalTypes Ty × LegacySSAGraph lang))
+    (revAcc : AList FnId (LocalTypes Ty × LegacyBIRGraph lang))
     (sites : TrapTable) :
-    Except StageFailure (AList FnId (LocalTypes Ty × BIRGraph lang) × TrapTable) :=
+    Except StageFailure (AList FnId (LocalTypes Ty × LegacyBIRGraph lang) × TrapTable) :=
   match fns with
   | [] => .ok (revAcc.reverse, sites)
   | (fn, locals, graph) :: rest =>
@@ -87,15 +87,15 @@ def lowerFunctionsAux {Ty : Type} {lang : LoweringLanguage Ty}
 
 /-- Lower an entire SSA function table to BIR graphs plus the allocated trap table. -/
 def lowerFunctions {Ty : Type} {lang : LoweringLanguage Ty}
-    (fns : AList FnId (LocalTypes Ty × SSAGraph lang)) (sites : TrapTable) :
-    Except StageFailure (AList FnId (LocalTypes Ty × BIRGraph lang) × TrapTable) :=
+    (fns : AList FnId (LocalTypes Ty × LegacySSAGraph lang)) (sites : TrapTable) :
+    Except StageFailure (AList FnId (LocalTypes Ty × LegacyBIRGraph lang) × TrapTable) :=
   lowerFunctionsAux fns [] sites
 
-/-- Production SSA-to-BIR lowering pass. Enforces `profile.maxBIRSlots`, allocates
+/-- Production SSA-to-LegacyBIR lowering pass. Enforces `profile.maxBIRSlots`, allocates
 sequential trap-table entries across all functions and blocks, and preserves zero-slot
 loops, declarations, layouts, origins, and `mutableLocals`. -/
 def buildBIR {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (ssa : SSA lang profile) : Except StageFailure (BIR lang profile) :=
+    (ssa : LegacySSA lang profile) : Except StageFailure (LegacyBIR lang profile) :=
   if profile.maxBIRSlots < ssa.frameSlots then
     .error (.resource (frameSlotRefusal ssa.frameSlots profile.maxBIRSlots))
   else
@@ -203,9 +203,9 @@ private theorem siteExtends_push (sites : TrapTable) (entry : TrapEntry) :
   rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]
   exact hi
 
-private def TermLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable) :
-    Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool) →
-    BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool) → Prop
+private def LegacyTermLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable) :
+    Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) →
+    LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) → Prop
   | .jump e, .jump e' => e' = e
   | .branch c y n, .branch c' y' n' => c' = c ∧ y' = y ∧ n' = n
   | .ret v, .ret v' => v' = v
@@ -214,28 +214,28 @@ private def TermLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTab
 
 private theorem termLowers_mono {Ty : Type} {lang : LoweringLanguage Ty}
     {s₁ s₂ : TrapTable} (hExt : SiteExtends s₁ s₂)
-    {t₁ : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)}
-    {t₂ : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)}
-    (h : TermLowers s₁ t₁ t₂) : TermLowers s₂ t₁ t₂ := by
+    {t₁ : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)}
+    {t₂ : LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)}
+    (h : LegacyTermLowers s₁ t₁ t₂) : LegacyTermLowers s₂ t₁ t₂ := by
   cases t₁ <;> cases t₂ <;> first | exact h | exact hExt _ _ h
 
 private def BlockLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable)
-    (src : SSABlock lang) (dst : BIRBlock lang) : Prop :=
+    (src : LegacySSABlock lang) (dst : BIRBlock lang) : Prop :=
   dst.id = src.id ∧
   dst.params = src.params ∧
   dst.body = src.body ∧
   dst.boundaryOrigins = src.boundaryOrigins ∧
-  TermLowers sites src.ending dst.ending
+  LegacyTermLowers sites src.ending dst.ending
 
 private theorem blockLowers_mono {Ty : Type} {lang : LoweringLanguage Ty}
     {s₁ s₂ : TrapTable} (hExt : SiteExtends s₁ s₂)
-    {b₁ : SSABlock lang} {b₂ : BIRBlock lang}
+    {b₁ : LegacySSABlock lang} {b₂ : BIRBlock lang}
     (h : BlockLowers s₁ b₁ b₂) : BlockLowers s₂ b₁ b₂ :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, termLowers_mono hExt h.2.2.2.2⟩
 
 private def FnLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable)
-    (src : FnId × LocalTypes Ty × SSAGraph lang)
-    (dst : FnId × LocalTypes Ty × BIRGraph lang) : Prop :=
+    (src : FnId × LocalTypes Ty × LegacySSAGraph lang)
+    (dst : FnId × LocalTypes Ty × LegacyBIRGraph lang) : Prop :=
   dst.1 = src.1 ∧
   dst.2.1 = src.2.1 ∧
   dst.2.2.entry = src.2.2.entry ∧
@@ -243,13 +243,13 @@ private def FnLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable
 
 private theorem fnLowers_mono {Ty : Type} {lang : LoweringLanguage Ty}
     {s₁ s₂ : TrapTable} (hExt : SiteExtends s₁ s₂)
-    {f₁ : FnId × LocalTypes Ty × SSAGraph lang}
-    {f₂ : FnId × LocalTypes Ty × BIRGraph lang}
+    {f₁ : FnId × LocalTypes Ty × LegacySSAGraph lang}
+    {f₂ : FnId × LocalTypes Ty × LegacyBIRGraph lang}
     (h : FnLowers s₁ f₁ f₂) : FnLowers s₂ f₁ f₂ :=
   ⟨h.1, h.2.1, h.2.2.1, listRel_imp (fun _ _ hb => blockLowers_mono hExt hb) h.2.2.2⟩
 
 private def lowerBlockList {Ty : Type} {lang : LoweringLanguage Ty} :
-    List (SSABlock lang) → TrapTable → Except StageFailure (List (BIRBlock lang) × TrapTable)
+    List (LegacySSABlock lang) → TrapTable → Except StageFailure (List (BIRBlock lang) × TrapTable)
   | [], sites => .ok ([], sites)
   | block :: rest, sites =>
     match lowerTerminator block.ending sites with
@@ -261,8 +261,8 @@ private def lowerBlockList {Ty : Type} {lang : LoweringLanguage Ty} :
         .ok (⟨block.id, block.params, block.body, ending, block.boundaryOrigins⟩ :: rest', sites₂)
 
 private def lowerFunctionsSpec {Ty : Type} {lang : LoweringLanguage Ty} :
-    AList FnId (LocalTypes Ty × SSAGraph lang) → TrapTable →
-    Except StageFailure (AList FnId (LocalTypes Ty × BIRGraph lang) × TrapTable)
+    AList FnId (LocalTypes Ty × LegacySSAGraph lang) → TrapTable →
+    Except StageFailure (AList FnId (LocalTypes Ty × LegacyBIRGraph lang) × TrapTable)
   | [], sites => .ok ([], sites)
   | (fn, locals, graph) :: rest, sites =>
     match lowerBlockList graph.blocks.toList sites with
@@ -279,7 +279,7 @@ private theorem array_push_append_toArray {α : Type} (acc : Array α) (x : α) 
   simp [Array.toList_append]
 
 private theorem lowerBlocksAux_eq {Ty : Type} {lang : LoweringLanguage Ty}
-    (blocks : List (SSABlock lang)) (acc : Array (BIRBlock lang)) (sites : TrapTable) :
+    (blocks : List (LegacySSABlock lang)) (acc : Array (BIRBlock lang)) (sites : TrapTable) :
     lowerBlocksAux blocks acc sites =
       (lowerBlockList blocks sites).map fun pair => (acc ++ pair.1.toArray, pair.2) := by
   induction blocks generalizing acc sites with
@@ -302,7 +302,7 @@ private theorem lowerBlocksAux_eq {Ty : Type} {lang : LoweringLanguage Ty}
         exact ⟨array_push_append_toArray acc _ rest', trivial⟩
 
 private theorem lowerBlocks_eq {Ty : Type} {lang : LoweringLanguage Ty}
-    (blocks : Array (SSABlock lang)) (sites : TrapTable) :
+    (blocks : Array (LegacySSABlock lang)) (sites : TrapTable) :
     lowerBlocks blocks sites =
       (lowerBlockList blocks.toList sites).map fun pair => (pair.1.toArray, pair.2) := by
   unfold lowerBlocks
@@ -314,8 +314,8 @@ private theorem lowerBlocks_eq {Ty : Type} {lang : LoweringLanguage Ty}
     exact ⟨Array.empty_append, trivial⟩
 
 private theorem lowerFunctionsAux_eq {Ty : Type} {lang : LoweringLanguage Ty}
-    (fns : AList FnId (LocalTypes Ty × SSAGraph lang))
-    (revAcc : AList FnId (LocalTypes Ty × BIRGraph lang)) (sites : TrapTable) :
+    (fns : AList FnId (LocalTypes Ty × LegacySSAGraph lang))
+    (revAcc : AList FnId (LocalTypes Ty × LegacyBIRGraph lang)) (sites : TrapTable) :
     lowerFunctionsAux fns revAcc sites =
       (lowerFunctionsSpec fns sites).map fun pair => (revAcc.reverse ++ pair.1, pair.2) := by
   induction fns generalizing revAcc sites with
@@ -338,7 +338,7 @@ private theorem lowerFunctionsAux_eq {Ty : Type} {lang : LoweringLanguage Ty}
         simp only [Except.map, List.reverse_cons, List.append_assoc, List.singleton_append]
 
 private theorem lowerFunctions_eq {Ty : Type} {lang : LoweringLanguage Ty}
-    (fns : AList FnId (LocalTypes Ty × SSAGraph lang)) (sites : TrapTable) :
+    (fns : AList FnId (LocalTypes Ty × LegacySSAGraph lang)) (sites : TrapTable) :
     lowerFunctions fns sites = lowerFunctionsSpec fns sites := by
   unfold lowerFunctions
   rw [lowerFunctionsAux_eq]
@@ -347,12 +347,12 @@ private theorem lowerFunctions_eq {Ty : Type} {lang : LoweringLanguage Ty}
   | ok pair => simp [Except.map]
 
 private theorem lowerTerminator_spec {Ty : Type} {lang : LoweringLanguage Ty}
-    {ending : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)}
+    {ending : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)}
     {sites sites' : TrapTable}
-    {birEnding : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)}
+    {birEnding : LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)}
     (h : lowerTerminator ending sites = .ok (birEnding, sites')) :
     SiteExtends sites sites' ∧
-    TermLowers sites' ending birEnding ∧
+    LegacyTermLowers sites' ending birEnding ∧
     (∀ entry ∈ sites'.toList, entry ∈ sites.toList ∨ ending = .trap entry.kind entry.origin) := by
   cases ending with
   | jump edge =>
@@ -382,7 +382,7 @@ private theorem lowerTerminator_spec {Ty : Type} {lang : LoweringLanguage Ty}
     simp [lowerTerminator] at h
 
 private theorem lowerTerminator_ok_of_ne_invalid {Ty : Type} {lang : LoweringLanguage Ty}
-    {ending : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)}
+    {ending : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)}
     (hne : ending ≠ .invalid) (sites : TrapTable) :
     ∃ birEnding sites', lowerTerminator ending sites = .ok (birEnding, sites') := by
   cases ending with
@@ -393,7 +393,7 @@ private theorem lowerTerminator_ok_of_ne_invalid {Ty : Type} {lang : LoweringLan
   | invalid => exact (hne rfl).elim
 
 private theorem lowerBlockList_spec {Ty : Type} {lang : LoweringLanguage Ty}
-    {blocks : List (SSABlock lang)} {sites sites' : TrapTable}
+    {blocks : List (LegacySSABlock lang)} {sites sites' : TrapTable}
     {blocks' : List (BIRBlock lang)}
     (h : lowerBlockList blocks sites = .ok (blocks', sites')) :
     SiteExtends sites sites' ∧
@@ -432,7 +432,7 @@ private theorem lowerBlockList_spec {Ty : Type} {lang : LoweringLanguage Ty}
         · exact Or.inr ⟨b, List.mem_cons_of_mem _ hb, hEnd⟩
 
 private theorem lowerBlockList_ok_of_no_invalid {Ty : Type} {lang : LoweringLanguage Ty}
-    {blocks : List (SSABlock lang)}
+    {blocks : List (LegacySSABlock lang)}
     (hNoInv : ∀ b ∈ blocks, b.ending ≠ .invalid) (sites : TrapTable) :
     ∃ blocks' sites', lowerBlockList blocks sites = .ok (blocks', sites') := by
   induction blocks generalizing sites with
@@ -446,8 +446,8 @@ private theorem lowerBlockList_ok_of_no_invalid {Ty : Type} {lang : LoweringLang
       sites₂, by simp [lowerBlockList, ht, hr]⟩
 
 private theorem lowerFunctionsSpec_spec {Ty : Type} {lang : LoweringLanguage Ty}
-    {fns : AList FnId (LocalTypes Ty × SSAGraph lang)} {sites sites' : TrapTable}
-    {fns' : AList FnId (LocalTypes Ty × BIRGraph lang)}
+    {fns : AList FnId (LocalTypes Ty × LegacySSAGraph lang)} {sites sites' : TrapTable}
+    {fns' : AList FnId (LocalTypes Ty × LegacyBIRGraph lang)}
     (h : lowerFunctionsSpec fns sites = .ok (fns', sites')) :
     SiteExtends sites sites' ∧
     ListRel (FnLowers sites') fns fns' ∧
@@ -490,7 +490,7 @@ private theorem lowerFunctionsSpec_spec {Ty : Type} {lang : LoweringLanguage Ty}
         · exact Or.inr ⟨fn', List.mem_cons_of_mem _ hfn', b, hb', hEnd⟩
 
 private theorem lowerFunctionsSpec_ok_of_no_invalid {Ty : Type} {lang : LoweringLanguage Ty}
-    {fns : AList FnId (LocalTypes Ty × SSAGraph lang)}
+    {fns : AList FnId (LocalTypes Ty × LegacySSAGraph lang)}
     (hNoInv : ∀ fn ∈ fns, ∀ b ∈ fn.2.2.blocks.toList, b.ending ≠ .invalid)
     (sites : TrapTable) :
     ∃ fns' sites', lowerFunctionsSpec fns sites = .ok (fns', sites') := by
@@ -508,7 +508,7 @@ private theorem lowerFunctionsSpec_ok_of_no_invalid {Ty : Type} {lang : Lowering
 /-! ### Decomposition of successful `buildBIR` -/
 
 private theorem buildBIR_ok_inv {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile}
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
     (h : buildBIR ssa = .ok bir) :
     ssa.frameSlots ≤ profile.maxBIRSlots ∧
     bir.project = ssa.project ∧
@@ -543,15 +543,15 @@ private theorem buildBIR_ok_inv {Ty : Type} {lang : LoweringLanguage Ty} {profil
 
 /-- Exceeding `profile.maxBIRSlots` produces the exact registered resource refusal. -/
 theorem buildBIR_refusal_of_gt {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} (hGt : profile.maxBIRSlots < ssa.frameSlots) :
+    {ssa : LegacySSA lang profile} (hGt : profile.maxBIRSlots < ssa.frameSlots) :
     buildBIR ssa = .error (.resource (frameSlotRefusal ssa.frameSlots profile.maxBIRSlots)) := by
   unfold buildBIR
   rw [ite_eq_left hGt]
 
 /-- Any well-formed SSA program within `profile.maxBIRSlots` succeeds under `buildBIR`. -/
 theorem buildBIR_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {ssa : SSA lang profile}
-    (hWF : SSA.WF (language := language) ssa)
+    {profile : Profile} {ssa : LegacySSA lang profile}
+    (hWF : LegacySSA.WF (language := language) ssa)
     (hLe : ssa.frameSlots ≤ profile.maxBIRSlots) :
     ∃ bir, buildBIR ssa = .ok bir := by
   have hNotLt : ¬ profile.maxBIRSlots < ssa.frameSlots := Nat.not_lt.mpr hLe
@@ -567,13 +567,13 @@ theorem buildBIR_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage lan
 
 /-- `buildBIR` preserves `mutableLocals` identically. -/
 theorem buildBIR_mutableLocals_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
     bir.mutableLocals = ssa.mutableLocals :=
   (buildBIR_ok_inv h).2.2.2.2.2.1
 
 /-- Every entry in `bir.sites` originates from a `.trap` terminator in `ssa`. -/
 theorem buildBIR_sites_from_ssa {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
     ∀ entry ∈ bir.sites.toList,
       ∃ fn ∈ ssa.functions, ∃ block ∈ fn.2.2.blocks.toList,
         block.ending = .trap entry.kind entry.origin :=
@@ -581,7 +581,7 @@ theorem buildBIR_sites_from_ssa {Ty : Type} {lang : LoweringLanguage Ty} {profil
 
 /-- Every trap terminator in the produced BIR resolves in `bir.sites`. -/
 theorem buildBIR_trapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
     bir.TrapSlotsWF := by
   have hRel := (buildBIR_ok_inv h).2.2.2.2.2.2.2.1
   intro fn' hfn' blk' hblk' slot hEnd
@@ -600,7 +600,7 @@ theorem buildBIR_trapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile :
 
 /-- Every SSA trap terminator maps to a matching block, trap slot, and `TrapEntry` in BIR. -/
 theorem buildBIR_trapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
     bir.TrapsMatch ssa := by
   have hRel := (buildBIR_ok_inv h).2.2.2.2.2.2.2.1
   intro fn hfn blk hblk kind origin hEnd
@@ -618,10 +618,10 @@ theorem buildBIR_trapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : 
 
 /-- `buildBIR` preserves the exact list of origins across all functions and blocks. -/
 theorem buildBIR_origins_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
     bir.origins = ssa.origins := by
   have hRel := (buildBIR_ok_inv h).2.2.2.2.2.2.2.1
-  unfold BIR.origins SSA.origins CFG.origins
+  unfold LegacyBIR.origins LegacySSA.origins CFG.origins
   symm
   refine listRel_flatMap_eq hRel fun fn fn' hFn => ?_
   refine listRel_flatMap_eq hFn.2.2.2 fun blk blk' hBlk => ?_
@@ -635,13 +635,13 @@ theorem buildBIR_origins_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : 
     all_goals first
       | exact False.elim hTerm
       | rfl
-      | (unfold TermLowers at hTerm; simp [Terminator.origins, hTerm])
+      | (unfold LegacyTermLowers at hTerm; simp [Terminator.origins, hTerm])
   rw [hBlk.2.2.1, hBlk.2.2.2.1, hTermEq]
   rfl
 
-/-- `buildBIR` preserves the exact frame-slot count `BIR.frameSlots = SSA.frameSlots`. -/
+/-- `buildBIR` preserves the exact frame-slot count `LegacyBIR.frameSlots = LegacySSA.frameSlots`. -/
 theorem buildBIR_frameSlots_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
     bir.frameSlots = ssa.frameSlots := by
   have hRel := (buildBIR_ok_inv h).2.2.2.2.2.2.2.1
   symm
@@ -663,12 +663,12 @@ theorem buildBIR_frameSlots_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile
   refine listRel_foldl_eq hFn.2.2.2 (fun slots blk blk' hBlk => ?_) 0
   rw [hBlk.2.1, hBlk.2.2.1]
 
-/-- `buildBIR` preserves the exact `RegisterIR.normalize` image used by `RegisterFormation`. -/
+/-- `buildBIR` preserves the exact `LegacyRegisterIR.normalize` image used by `LegacyRegisterFormation`. -/
 theorem buildBIR_normalize_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile} (h : buildBIR ssa = .ok bir) :
-    (RegisterIR.bir bir).normalize = (RegisterIR.ssa ssa).normalize := by
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile} (h : buildBIR ssa = .ok bir) :
+    (LegacyRegisterIR.bir bir).normalize = (LegacyRegisterIR.ssa ssa).normalize := by
   obtain ⟨_, _, hEntry, hSig, hLay, hMut, hDecl, hRel, _⟩ := buildBIR_ok_inv h
-  unfold RegisterIR.normalize
+  unfold LegacyRegisterIR.normalize
   dsimp only
   rw [hEntry, hSig, hLay, hMut, hDecl]
   congr 1
@@ -692,9 +692,9 @@ theorem buildBIR_normalize_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile 
     | exact False.elim hTerm
     | (rcases hTerm with rfl; rfl)
     | (rcases hTerm with ⟨rfl, rfl, rfl⟩; rfl)
-    | (unfold TermLowers at hTerm
+    | (unfold LegacyTermLowers at hTerm
        have hLt := lt_size_of_getElem?_eq_some hTerm
-       simp [RegTerminator.ofSSA, RegTerminator.ofBIR, hLt])
+       simp [LegacyRegTerminator.ofSSA, LegacyRegTerminator.ofBIR, hLt])
 
 private theorem array_map_eq_of_listRel {α β γ : Type} {R : α → β → Prop}
     {xs : Array α} {ys : Array β} (h : ListRel R xs.toList ys.toList)
@@ -705,11 +705,11 @@ private theorem array_map_eq_of_listRel {α β γ : Type} {R : α → β → Pro
   exact listRel_map_eq h heq
 
 private theorem listRel_views_eq {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {ssa : SSA lang profile} {bir : BIR lang profile}
+    {profile : Profile} {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
     (hRel : ListRel (FnLowers bir.sites) ssa.functions bir.functions)
     {γ : Type}
-    {f : (FnId × LocalTypes language.operands.Ty × SSAGraph lang) → γ}
-    {g : (FnId × LocalTypes language.operands.Ty × BIRGraph lang) → γ}
+    {f : (FnId × LocalTypes language.operands.Ty × LegacySSAGraph lang) → γ}
+    {g : (FnId × LocalTypes language.operands.Ty × LegacyBIRGraph lang) → γ}
     (heq : ∀ fn fn', FnLowers bir.sites fn fn' → f fn = g fn') :
     List.map g bir.functions = List.map f ssa.functions :=
   (listRel_map_eq hRel heq).symm
@@ -717,12 +717,12 @@ private theorem listRel_views_eq {language : CoreLanguage} {lang : LoweringLangu
 /-- `buildBIR` produces a `BIR` whose decoded `memoryView` is identical to `ssa.memoryView`. -/
 theorem buildBIR_memoryView_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile}
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
     (h : buildBIR ssa = .ok bir) :
     bir.memoryView (language := language) = ssa.memoryView (language := language) := by
   obtain ⟨_, hProj, hEntry, hSig, hLay, hMut, hDecl, hRel, _⟩ := buildBIR_ok_inv h
-  have hBaseEq : ∀ {graph : SSAGraph lang} {graph' : BIRGraph lang}
-      (step : Nat → LocatedOp (SSAInst lang) → Nat) (init : Nat),
+  have hBaseEq : ∀ {graph : LegacySSAGraph lang} {graph' : LegacyBIRGraph lang}
+      (step : Nat → LocatedOp (LegacySSAInst lang) → Nat) (init : Nat),
       ListRel (BlockLowers bir.sites) graph.blocks.toList graph'.blocks.toList →
       graph.blocks.foldl (fun limit block => block.body.foldl step limit) init =
       graph'.blocks.foldl (fun limit block => block.body.foldl step limit) init := by
@@ -770,14 +770,14 @@ theorem buildBIR_memoryView_eq {language : CoreLanguage}
       | exact False.elim hTerm
       | (rcases hTerm with rfl; rfl)
       | (rcases hTerm with ⟨rfl, rfl, rfl⟩; rfl)
-      | (unfold TermLowers at hTerm; dsimp only [SSA.viewTerm]; conv => rhs; whnf; rw [hTerm])
+      | (unfold LegacyTermLowers at hTerm; dsimp only [LegacySSA.viewTerm]; conv => rhs; whnf; rw [hTerm])
 
-/-- The decoded `SSA.memoryView` preserves the exact origin list of `ssa`. -/
+/-- The decoded `LegacySSA.memoryView` preserves the exact origin list of `ssa`. -/
 theorem ssa_memoryView_origins_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (ssa : SSA lang profile) :
+    (ssa : LegacySSA lang profile) :
     (ssa.memoryView (language := language)).origins = ssa.origins := by
-  unfold Memory.origins SSA.origins CFG.origins
+  unfold Memory.origins LegacySSA.origins CFG.origins
   conv => lhs; arg 2; whnf
   rw [List.flatMap_map, List.flatMap_map]
   congr 1
@@ -791,12 +791,12 @@ theorem ssa_memoryView_origins_eq {language : CoreLanguage}
   rw [List.map_map]
   cases blk.ending <;> rfl
 
-/-- `buildBIR` establishes the full `BuildsBIR` contract on every successful output. -/
+/-- `buildBIR` establishes the full `LegacyBuildsBIR` contract on every successful output. -/
 theorem buildBIR_buildsBIR {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile}
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
     (h : buildBIR ssa = .ok bir) :
-    BuildsBIR (language := language) ssa bir := by
+    LegacyBuildsBIR (language := language) ssa bir := by
   obtain ⟨hLe, hProj, hEntry, _, _, _, hDecl, _, _⟩ := buildBIR_ok_inv h
   have hSlotsEq := buildBIR_frameSlots_eq h
   have hViewEq := buildBIR_memoryView_eq (language := language) h
@@ -805,15 +805,15 @@ theorem buildBIR_buildsBIR {language : CoreLanguage}
     ⟨fun _ ho => hOrigEq ▸ ho, fun _ ho => hOrigEq.symm ▸ ho⟩,
     hSlotsEq.symm ▸ hLe,
     ⟨hEntry, hDecl, by rw [hViewEq, hEntry]⟩,
-    BIR.refinesOfViewEq hViewEq.symm⟩
+    LegacyBIR.refinesOfViewEq hViewEq.symm⟩
 
-/-- `buildBIR` preserves well-formedness from `SSA.WF` to `BIR.WF`. -/
+/-- `buildBIR` preserves well-formedness from `LegacySSA.WF` to `LegacyBIR.WF`. -/
 theorem buildBIR_wf {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile}
-    (hWF : SSA.WF (language := language) ssa)
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
+    (hWF : LegacySSA.WF (language := language) ssa)
     (h : buildBIR ssa = .ok bir) :
-    BIR.WF (language := language) bir := by
+    LegacyBIR.WF (language := language) bir := by
   obtain ⟨hLe, hProj, _, _, _, _, _, _, hSites⟩ := buildBIR_ok_inv h
   have hNormEq := buildBIR_normalize_eq h
   have hViewEq := buildBIR_memoryView_eq (language := language) h
@@ -824,7 +824,7 @@ theorem buildBIR_wf {language : CoreLanguage}
     intro origin ho
     exact hWF.memoryView.origins_bind origin (hMemOrig.symm ▸ ho)
   refine ⟨?_, buildBIR_trapSlotsWF h, hSlotsEq.symm ▸ hLe, ?_, ?_, ?_⟩
-  · unfold BIR.RegisterFormation RegisterFormation
+  · unfold LegacyBIR.RegisterFormation LegacyRegisterFormation
     rw [hNormEq]
     exact hWF.registerFormation
   · intro origin ho
@@ -833,7 +833,7 @@ theorem buildBIR_wf {language : CoreLanguage}
   · intro site hsite
     obtain ⟨fn, hfn, blk, hblk, hEnd⟩ := hSites site hsite
     have hInSSA : site.origin ∈ ssa.origins := by
-      unfold SSA.origins CFG.origins
+      unfold LegacySSA.origins CFG.origins
       refine List.mem_flatMap.mpr ⟨fn, hfn, List.mem_flatMap.mpr ⟨blk, hblk, ?_⟩⟩
       rw [hEnd]
       exact List.mem_append_right _ List.mem_cons_self
@@ -843,14 +843,14 @@ theorem buildBIR_wf {language : CoreLanguage}
     exact hWF.memoryView
 
 /-- On well-formed SSA, `buildBIR` can only fail by exceeding `profile.maxBIRSlots`,
-returning the exact registered `BIR.frameSlots` rev 1 resource refusal. -/
+returning the exact registered `LegacyBIR.frameSlots` rev 1 resource refusal. -/
 theorem buildBIR_error_spec {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ssa : SSA lang profile} {failure : StageFailure}
-    (hWF : SSA.WF (language := language) ssa)
+    {ssa : LegacySSA lang profile} {failure : StageFailure}
+    (hWF : LegacySSA.WF (language := language) ssa)
     (hErr : buildBIR ssa = .error failure) :
     ∃ bound, failure = .resource bound ∧
-      bound.rule = ⟨``BIR.frameSlots, 1⟩ ∧
+      bound.rule = ⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧
       bound.limit = profile.maxBIRSlots ∧
       bound.measured = ssa.frameSlots ∧
       bound.limit < bound.measured := by
@@ -867,13 +867,13 @@ theorem buildBIR_error_spec {language : CoreLanguage}
 succeeds under `buildBIR` at every profile, including `profile.maxBIRSlots = 0`. -/
 theorem buildBIR_zero_slot_ok {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {ssa : SSA lang profile}
-    (hWF : SSA.WF (language := language) ssa)
+    {ssa : LegacySSA lang profile}
+    (hWF : LegacySSA.WF (language := language) ssa)
     (hZero : ssa.frameSlots = 0) :
     ∃ bir, buildBIR ssa = .ok bir ∧
       bir.frameSlots = 0 ∧
-      BIR.WF (language := language) bir ∧
-      BuildsBIR (language := language) ssa bir := by
+      LegacyBIR.WF (language := language) bir ∧
+      LegacyBuildsBIR (language := language) ssa bir := by
   obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (hZero ▸ Nat.zero_le _)
   exact ⟨bir, hOk, (buildBIR_frameSlots_eq hOk).trans hZero,
     buildBIR_wf hWF hOk, buildBIR_buildsBIR hOk⟩

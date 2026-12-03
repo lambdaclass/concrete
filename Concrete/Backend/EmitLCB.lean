@@ -11,7 +11,7 @@ import Concrete.Interfaces.Formation
 /-!
 # Production pure LCB emitter and in-process assembler
 
-Lowers any well-formed `Concrete.Interfaces.BIR` program targeting an LCB `Profile`
+Lowers any well-formed `Concrete.Interfaces.LegacyBIR` program targeting an LCB `Profile`
 into a `Concrete.Interfaces.LCBInput`, and assembles verified `Source.Function` bodies
 in process across `aarch64-macos`, `x86_64-linux`, and `aarch64-linux`.
 
@@ -22,10 +22,10 @@ in process across `aarch64-macos`, `x86_64-linux`, and `aarch64-linux`.
   1. wrong backend (`profile.backend != .lcb` → `.unsupportedProfile`);
   2. hosted trap-word capacity (`LCBInput.trapCapacity < bir.sites.size` → `.resource`);
   3. single-job linking boundary (`bir.requiresLCBLinking` → `.lcbLinkingUnavailable`);
-  4. frozen backend feature policy (`firstUnsupported` → `.unsupportedFeature`);
+  4. frozen backend feature policy (`legacyFirstUnsupported` → `.unsupportedFeature`);
   5. emission (`emitUnvalidated`) and keyed `validateJob` validation (`emit` → `.invalidLCBJob`).
 * **Canonical LCB source lowering**:
-  - prunes unreachable blocks via `BIR.reachableBlocks` (admitting unreachable calls);
+  - prunes unreachable blocks via `LegacyBIR.reachableBlocks` (admitting unreachable calls);
   - inserts a synthetic entry trampoline at block `0` whenever `graph.entry` has reachable
     predecessors (so block `0` is never a jump target and has empty `phis`);
   - splits same-target parameterized branches into fresh 0-instruction split blocks so `phi`
@@ -51,15 +51,15 @@ open LeanCompilerBackend.Verified
 
 /-- Abbreviation for a BIR CFG block. -/
 abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
-  Block (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang))
-    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+  Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang))
+    (LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool))
 
 /-- Abbreviation for a BIR CFG edge carrying typed SSA reads. -/
 abbrev BIREdge {Ty : Type} (lang : LoweringLanguage Ty) :=
-  CFGEdge (Sigma (SSARead Ty lang.literal))
+  CFGEdge (Sigma (LegacySSARead Ty lang.literal))
 
-/-- Rule identifier cited when an off-domain (non-`BIR.WF`) input fails structural lowering. -/
-def invalidInputRule : RuleId := ⟨``BIR.WF, 1⟩
+/-- Rule identifier cited when an off-domain (non-`LegacyBIR.WF`) input fails structural lowering. -/
+def invalidInputRule : RuleId := ⟨`Concrete.Interfaces.BIR.WF, 1⟩
 
 /-- Rule identifier cited when `emit`/`emitUnvalidated` is invoked directly on a non-LCB profile. -/
 def wrongBackendRule : RuleId := ⟨``BackendPolicy.Backend.lcb, 1⟩
@@ -69,7 +69,7 @@ def wrongBackendRule : RuleId := ⟨``BackendPolicy.Backend.lcb, 1⟩
 /-- Resolve every trap entry in `bir.sites` to its canonical newline-terminated
 diagnostic line in `bir.project`. -/
 def siteDiagnostics {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : BIR lang profile) : Option (List String) :=
+    (bir : LegacyBIR lang profile) : Option (List String) :=
   bir.sites.toList.mapM fun entry => entry.diagnosticLine bir.project
 
 /-- Build the UTF-8 QBE runtime input from ordered diagnostic lines. -/
@@ -116,7 +116,7 @@ def helperJob (idx : Nat) : FunctionJob :=
 
 /-- Build keyed `additionalJobs` for every non-entry function in `bir.functions`. -/
 def buildAdditionalJobs {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : BIR lang profile) : AList FnId FunctionJob :=
+    (bir : LegacyBIR lang profile) : AList FnId FunctionJob :=
   let helpers := bir.functions.filter fun entry => entry.1 != bir.entry
   (indexed helpers).map fun (idx, (fn, _, _)) => (fn, helperJob idx)
 
@@ -143,19 +143,19 @@ def decodeLiteralWord (language : CoreLanguage) {ty : language.operands.Ty}
 
 /-- Normalized block terminator using dense `0 .. blocks.length - 1` block indices. -/
 inductive NormTerm {Ty : Type} (lang : LoweringLanguage Ty) where
-  | ret (value : Option (Sigma (SSARead Ty lang.literal)))
+  | ret (value : Option (Sigma (LegacySSARead Ty lang.literal)))
   | trap (slot : TrapIndex)
-  | jump (target : Nat) (args : List (Sigma (SSARead Ty lang.literal)))
+  | jump (target : Nat) (args : List (Sigma (LegacySSARead Ty lang.literal)))
   | jumpEntryParams (target : Nat) (paramCount : Nat)
-  | branch (test : SSARead Ty lang.literal lang.bool)
-      (yes : Nat) (yesArgs : List (Sigma (SSARead Ty lang.literal)))
-      (no : Nat) (noArgs : List (Sigma (SSARead Ty lang.literal)))
+  | branch (test : LegacySSARead Ty lang.literal lang.bool)
+      (yes : Nat) (yesArgs : List (Sigma (LegacySSARead Ty lang.literal)))
+      (no : Nat) (noArgs : List (Sigma (LegacySSARead Ty lang.literal)))
 
 /-- One block of the normalized LCB lowering graph. -/
 structure NormBlock {Ty : Type} (lang : LoweringLanguage Ty) where
   sourceId : Option BlockId
-  params : List (Sigma (SSAValue Ty))
-  body : List (LocatedOp (SSAInst lang))
+  params : List (Sigma (LegacySSAValue Ty))
+  body : List (LocatedOp (LegacySSAInst lang))
   term : NormTerm lang
 
 /-- Normalized, reachable-only CFG with entry trampoline (when needed) and split edges. -/
@@ -166,12 +166,12 @@ structure NormGraph {Ty : Type} (lang : LoweringLanguage Ty) where
 
 /-- Ordered list of blocks reachable from `graph.entry`, placing the entry block first
 and preserving stored order for all other reachable blocks. -/
-def orderedReachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
+def orderedReachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : LegacyBIRGraph lang) :
     Option (List (BIRBlock lang)) :=
   match graph.blocks.toList.find? (·.id == graph.entry) with
   | none => none
   | some entryBlk =>
-    let rIds := BIR.reachableBlocks graph
+    let rIds := LegacyBIR.reachableBlocks graph
     let rest := graph.blocks.toList.filter fun blk =>
       blk.id != graph.entry && rIds.contains blk.id
     some (entryBlk :: rest)
@@ -200,7 +200,7 @@ structure SplitEdge {Ty : Type} (lang : LoweringLanguage Ty) where
   splitIndex : Nat
   targetId : BlockId
   targetIndex : Nat
-  arguments : List (Sigma (SSARead Ty lang.literal))
+  arguments : List (Sigma (LegacySSARead Ty lang.literal))
 
 /-- Collect all synthetic split blocks needed for same-target parameterized branches. -/
 def collectSplitEdges {Ty : Type} {lang : LoweringLanguage Ty} (offset : Nat)
@@ -221,10 +221,10 @@ def collectSplitEdges {Ty : Type} {lang : LoweringLanguage Ty} (offset : Nat)
       | _ => go rest nextIdx revAcc
   go (indexed blocks) (offset + blocks.length) []
 
-/-- Normalize one `BIRTerm` to a dense-indexed `NormTerm`. -/
+/-- Normalize one `LegacyBIRTerm` to a dense-indexed `NormTerm`. -/
 def normalizeTerm {Ty : Type} {lang : LoweringLanguage Ty}
     (indices : AList BlockId Nat) (splits : List (SplitEdge lang)) (predIdx : Nat)
-    (ending : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    (ending : LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) :
     Except StageFailure (NormTerm lang) :=
   match ending with
   | .ret v => .ok (.ret v)
@@ -248,8 +248,8 @@ def normalizeBlock {Ty : Type} {lang : LoweringLanguage Ty} (offset : Nat)
   let term ← normalizeTerm indices splits (offset + pair.1) pair.2.ending
   return { sourceId := some pair.2.id, params := pair.2.params, body := pair.2.body, term := term }
 
-/-- Normalize a `BIRGraph` into a `NormGraph` satisfying LCB's CFG structural invariants. -/
-def normalizeGraph {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
+/-- Normalize a `LegacyBIRGraph` into a `NormGraph` satisfying LCB's CFG structural invariants. -/
+def normalizeGraph {Ty : Type} {lang : LoweringLanguage Ty} (graph : LegacyBIRGraph lang) :
     Except StageFailure (NormGraph lang) := do
   let some blocks := orderedReachableBlocks graph
     | throw (.invalidInput invalidInputRule)
@@ -271,24 +271,24 @@ def normalizeGraph {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph la
 
 /-! ## Canonical LCB value numbering -/
 
-/-- Number of LCB `Source.Instruction`s emitted for one `SSAInst`. -/
-def instWidth {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → Nat
-  | @SSAInst.op _ _ .read .. => 1
-  | @SSAInst.op _ _ (.arithmetic _) .. => 4
+/-- Number of LCB `Source.Instruction`s emitted for one `LegacySSAInst`. -/
+def instWidth {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → Nat
+  | @LegacySSAInst.op _ _ .read .. => 1
+  | @LegacySSAInst.op _ _ (.arithmetic _) .. => 4
   | .addWithOverflow .. => 6
   | _ => 0
 
-/-- Register definitions `(regId, offset)` introduced by one `SSAInst`. -/
-def instDefs {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → List (Nat × Nat)
-  | @SSAInst.op _ _ .read _ _ dst .. => [(dst.id, 0)]
-  | @SSAInst.op _ _ (.arithmetic _) _ _ dst .. => [(dst.id, 3)]
+/-- Register definitions `(regId, offset)` introduced by one `LegacySSAInst`. -/
+def instDefs {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → List (Nat × Nat)
+  | @LegacySSAInst.op _ _ .read _ _ dst .. => [(dst.id, 0)]
+  | @LegacySSAInst.op _ _ (.arithmetic _) _ _ dst .. => [(dst.id, 3)]
   | .addWithOverflow _ dst flag .. => [(dst.id, 3), (flag.id, 5)]
   | _ => []
 
-/-- Intermediate (unnamed) value offsets introduced by one `SSAInst`. -/
-def instInterOffsets {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → List Nat
-  | @SSAInst.op _ _ .read .. => []
-  | @SSAInst.op _ _ (.arithmetic _) .. => [0, 1, 2]
+/-- Intermediate (unnamed) value offsets introduced by one `LegacySSAInst`. -/
+def instInterOffsets {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → List Nat
+  | @LegacySSAInst.op _ _ .read .. => []
+  | @LegacySSAInst.op _ _ (.arithmetic _) .. => [0, 1, 2]
   | .addWithOverflow .. => [0, 1, 2, 4]
   | _ => []
 
@@ -343,10 +343,10 @@ def numberingOk {Ty : Type} {lang : LoweringLanguage Ty} (norm : NormGraph lang)
 
 /-! ## Operand, phi, instruction, terminator, and function lowering -/
 
-/-- Lower a typed `SSARead` to an LCB `Source.Operand`. -/
+/-- Lower a typed `LegacySSARead` to an LCB `Source.Operand`. -/
 def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     (norm : NormGraph lang) {ty : language.operands.Ty} :
-    SSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand
+    LegacySSARead language.operands.Ty lang.literal ty → Except StageFailure Source.Operand
   | .value v =>
     match regId norm v.id with
     | some id => .ok (.local id)
@@ -358,7 +358,7 @@ def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operand
 
 /-- Incoming phi operand choice from a single predecessor edge into target block `targetIdx`. -/
 inductive PhiEdgeArg {Ty : Type} (lang : LoweringLanguage Ty) where
-  | reads (args : List (Sigma (SSARead Ty lang.literal)))
+  | reads (args : List (Sigma (LegacySSARead Ty lang.literal)))
   | entryParam (count : Nat)
 
 /-- Incoming edges targeting `targetIdx` from block `predIdx`. -/
@@ -390,12 +390,12 @@ def emitPhi (language : CoreLanguage) {lang : LoweringLanguage language.operands
     return (predIdx, opnd)
   return { destination := blockBase norm j + k, width := .word, incoming := arms.toArray }
 
-/-- Emit the LCB `Source.Instruction` expansion of one `SSAInst` starting at value id `base`. -/
+/-- Emit the LCB `Source.Instruction` expansion of one `LegacySSAInst` starting at value id `base`. -/
 def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (norm : NormGraph lang) (base : Nat) (inst : SSAInst lang) :
+    (norm : NormGraph lang) (base : Nat) (inst : LegacySSAInst lang) :
     Except StageFailure (List Source.Instruction) :=
   match inst with
-  | @SSAInst.op _ _ opcode _ ty _ _ args addresses =>
+  | @LegacySSAInst.op _ _ opcode _ ty _ _ args addresses =>
     if !addresses.isEmpty then
       .error (.invalidInput invalidInputRule)
     else match opcode with
@@ -466,9 +466,9 @@ def emitBlock (language : CoreLanguage) {lang : LoweringLanguage language.operan
   let term ← emitTerm language norm blk.term
   return { phis := phis.toArray, instructions := insts.flatten.toArray, terminator := term }
 
-/-- Lower a `BIRGraph` into an LCB `Source.Function` (prior to `validateJob`). -/
+/-- Lower a `LegacyBIRGraph` into an LCB `Source.Function` (prior to `validateJob`). -/
 def adaptGraph (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (graph : BIRGraph lang) : Except StageFailure Source.Function := do
+    (graph : LegacyBIRGraph lang) : Except StageFailure Source.Function := do
   let norm ← normalizeGraph graph
   let blocks ← (indexed norm.blocks).mapM (emitBlock language norm)
   return { resultWidth := .word
@@ -486,11 +486,11 @@ def validateJobs {profile : Profile} (output : LCBInput profile) :
   output.additionalJobs.forM fun pair => validateJob pair.2
 
 /-- Emit an `LCBInput` enforcing backend kind, trap capacity, linking boundary, and
-`firstUnsupported`, prior to `validateJobs`. Wired into `PassFunctions.emit` so
+`legacyFirstUnsupported`, prior to `validateJobs`. Wired into `PassFunctions.emit` so
 `emitGuarded` (and `PassFunctions.emitEntry.refusal` Case 4) can separate `LCBEncoding`
 from `validateJobs` failures. -/
 def emitUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) :
+    {profile : Profile} (bir : LegacyBIR lang profile) :
     Except StageFailure (LCBInput profile) := do
   if profile.backend != .lcb then
     throw (.unsupportedProfile wrongBackendRule)
@@ -498,7 +498,7 @@ def emitUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.
     throw (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
   if bir.requiresLCBLinking then
     throw .lcbLinkingUnavailable
-  match firstUnsupported (language := language) bir with
+  match legacyFirstUnsupported (language := language) bir with
   | some cause => throw (.unsupportedFeature profile cause)
   | none =>
     let some diagnostics := siteDiagnostics bir
@@ -514,7 +514,7 @@ def emitUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.
 /-- Full production LCB emitter: runs `emitUnvalidated` and then `validateJobs`, matching
 `Concrete.Interfaces.emitGuarded EmitLCB.emitUnvalidated` exactly on `.lcb` profiles. -/
 def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) :
+    {profile : Profile} (bir : LegacyBIR lang profile) :
     Except StageFailure (LCBInput profile) := do
   let output ← emitUnvalidated (language := language) bir
   (validateJobs output).mapError StageFailure.invalidLCBJob
@@ -932,7 +932,7 @@ private theorem list_forM_except_ok_iff {α ε : Type} {f : α → Except ε Uni
 
 /-- Every `BIR` whose trap entries all bind in `bir.project` resolves to exact diagnostic lines. -/
 theorem siteDiagnostics_of_sites_bind {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile}
+    {bir : LegacyBIR lang profile}
     (hBind : ∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) :
     ∃ diagnostics, siteDiagnostics bir = some diagnostics := by
   apply list_mapM_option_some
@@ -946,7 +946,7 @@ theorem siteDiagnostics_of_sites_bind {Ty : Type} {lang : LoweringLanguage Ty} {
 
 theorem emitUnvalidated_refusal_capacity {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
+    {bir : LegacyBIR lang profile}
     (hBackend : profile.backend = .lcb)
     (hCap : LCBInput.trapCapacity < bir.sites.size) :
     emitUnvalidated (language := language) bir =
@@ -956,7 +956,7 @@ theorem emitUnvalidated_refusal_capacity {language : CoreLanguage}
 
 theorem emitUnvalidated_refusal_linking {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
+    {bir : LegacyBIR lang profile}
     (hBackend : profile.backend = .lcb)
     (hCap : ¬ (LCBInput.trapCapacity < bir.sites.size))
     (hLink : bir.requiresLCBLinking = true) :
@@ -966,18 +966,18 @@ theorem emitUnvalidated_refusal_linking {language : CoreLanguage}
 
 theorem emitUnvalidated_refusal_firstUnsupported {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {cause : FeatureCause profile}
+    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
     (hBackend : profile.backend = .lcb)
     (hCap : ¬ (LCBInput.trapCapacity < bir.sites.size))
     (hLink : bir.requiresLCBLinking = false)
-    (hSup : firstUnsupported (language := language) bir = some cause) :
+    (hSup : legacyFirstUnsupported (language := language) bir = some cause) :
     emitUnvalidated (language := language) bir = .error (.unsupportedFeature profile cause) := by
   unfold emitUnvalidated
   simp [hBackend, hCap, hLink, hSup, throw, throwThe, MonadExceptOf.throw]
 
 theorem emit_refusal_capacity {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
+    {bir : LegacyBIR lang profile}
     (hBackend : profile.backend = .lcb)
     (hCap : LCBInput.trapCapacity < bir.sites.size) :
     emit (language := language) bir =
@@ -988,7 +988,7 @@ theorem emit_refusal_capacity {language : CoreLanguage}
 
 theorem emit_refusal_linking {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
+    {bir : LegacyBIR lang profile}
     (hBackend : profile.backend = .lcb)
     (hCap : ¬ (LCBInput.trapCapacity < bir.sites.size))
     (hLink : bir.requiresLCBLinking = true) :
@@ -999,11 +999,11 @@ theorem emit_refusal_linking {language : CoreLanguage}
 
 theorem emit_refusal_firstUnsupported {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {cause : FeatureCause profile}
+    {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
     (hBackend : profile.backend = .lcb)
     (hCap : ¬ (LCBInput.trapCapacity < bir.sites.size))
     (hLink : bir.requiresLCBLinking = false)
-    (hSup : firstUnsupported (language := language) bir = some cause) :
+    (hSup : legacyFirstUnsupported (language := language) bir = some cause) :
     emit (language := language) bir = .error (.unsupportedFeature profile cause) := by
   unfold emit
   rw [emitUnvalidated_refusal_firstUnsupported hBackend hCap hLink hSup]
@@ -1011,7 +1011,7 @@ theorem emit_refusal_firstUnsupported {language : CoreLanguage}
 
 theorem emit_refusal_invalidJob {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LCBInput profile} {reason : CompileError}
+    {bir : LegacyBIR lang profile} {output : LCBInput profile} {reason : CompileError}
     (hUnval : emitUnvalidated (language := language) bir = .ok output)
     (hVal : validateJobs output = .error reason) :
     emit (language := language) bir = .error (.invalidLCBJob reason) := by
@@ -1023,7 +1023,7 @@ theorem emit_refusal_invalidJob {language : CoreLanguage}
 `Concrete.Interfaces.emitGuarded EmitLCB.emitUnvalidated`. -/
 theorem emit_eq_emitGuarded {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {target : Backend.LCB.Target}
-    {maxSlots maxStack maxWork : Nat} (bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
+    {maxSlots maxStack maxWork : Nat} (bir : LegacyBIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
     emit (language := language) bir =
       emitGuarded (language := language) (emitUnvalidated (language := language)) bir := by
   unfold emitGuarded
@@ -1033,7 +1033,7 @@ theorem emit_eq_emitGuarded {language : CoreLanguage}
   · simp only [hCap, ↓reduceIte]
     cases hLink : bir.requiresLCBLinking
     · simp only [Bool.false_eq_true, ↓reduceIte]
-      cases hSup : firstUnsupported (language := language) bir with
+      cases hSup : legacyFirstUnsupported (language := language) bir with
       | some cause =>
         exact emit_refusal_firstUnsupported (language := language) rfl hCap hLink hSup
       | none =>
@@ -1045,7 +1045,7 @@ theorem emit_eq_emitGuarded {language : CoreLanguage}
 every job in `output.additionalJobs`. -/
 theorem emit_validated_jobs {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LCBInput profile}
+    {bir : LegacyBIR lang profile} {output : LCBInput profile}
     (h : emit (language := language) bir = .ok output) :
     validateJob (LCBJob.lcbFunctionJob output.body) = .ok () ∧
       ∀ pair ∈ output.additionalJobs, validateJob pair.2 = .ok () := by
@@ -1072,13 +1072,13 @@ theorem emit_validated_jobs {language : CoreLanguage}
 /-! ### Structural invariants of `emitUnvalidated` (all non-refinement conjuncts of `LCBEncoding`) -/
 
 private theorem buildAdditionalJobs_keys {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (bir : BIR lang profile) :
+    {profile : Profile} (bir : LegacyBIR lang profile) :
     List.map Prod.fst (buildAdditionalJobs bir) =
       (List.map Prod.fst bir.functions).filter (· != bir.entry) := by
   unfold buildAdditionalJobs
   rw [List.map_map]
   have h1 : (indexed (bir.functions.filter fun entry => entry.1 != bir.entry)).map
-      (Prod.fst ∘ fun (pair : Nat × (FnId × LocalTypes Ty × BIRGraph lang)) =>
+      (Prod.fst ∘ fun (pair : Nat × (FnId × LocalTypes Ty × LegacyBIRGraph lang)) =>
         (pair.2.1, helperJob pair.1)) =
       ((indexed (bir.functions.filter fun entry => entry.1 != bir.entry)).map Prod.snd).map Prod.fst := by
     rw [List.map_map]
@@ -1087,7 +1087,7 @@ private theorem buildAdditionalJobs_keys {Ty : Type} {lang : LoweringLanguage Ty
   rfl
 
 private theorem buildAdditionalJobs_symbols_nodup {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (bir : BIR lang profile) (body : Source.Function) :
+    {profile : Profile} (bir : LegacyBIR lang profile) (body : Source.Function) :
     ((LCBJob.lcbFunctionJob body :: List.map Prod.snd (buildAdditionalJobs bir)).map
       (fun job => job.code.symbol.name)).Nodup := by
   rw [List.map_cons, List.nodup_cons]
@@ -1103,16 +1103,16 @@ private theorem buildAdditionalJobs_symbols_nodup {Ty : Type} {lang : LoweringLa
   obtain ⟨idx, _, hEq⟩ := List.mem_map.mp hMem
   exact helperSymbolName_ne_body idx hEq
 
-/-- Every successful `emitUnvalidated` on a `BIR.WF` program satisfies `profile.backend = .lcb`,
-`firstUnsupported = none`, and all 8 structural conjuncts of `LCBEncoding` (everything except
+/-- Every successful `emitUnvalidated` on a `LegacyBIR.WF` program satisfies `profile.backend = .lcb`,
+`legacyFirstUnsupported = none`, and all 8 structural conjuncts of `LCBEncoding` (everything except
 `BehaviorRefinement`, which belongs to unit P6b). -/
 theorem emitUnvalidated_structural {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LCBInput profile}
-    (hWF : BIR.WF (language := language) bir)
+    {bir : LegacyBIR lang profile} {output : LCBInput profile}
+    (hWF : LegacyBIR.WF (language := language) bir)
     (h : emitUnvalidated (language := language) bir = .ok output) :
     profile.backend = .lcb ∧
-    firstUnsupported (language := language) bir = none ∧
+    legacyFirstUnsupported (language := language) bir = none ∧
     ((LCBJob.lcbFunctionJob output.body :: List.map Prod.snd output.additionalJobs).map
       (fun job => job.code.symbol.name)).Nodup ∧
     output.sites = bir.sites ∧
@@ -1135,7 +1135,7 @@ theorem emitUnvalidated_structural {language : CoreLanguage}
     · simp only [hCap, ↓reduceIte] at h
       cases hLink : bir.requiresLCBLinking
       · simp only [hLink, Bool.false_eq_true, ↓reduceIte] at h
-        cases hSup : firstUnsupported (language := language) bir with
+        cases hSup : legacyFirstUnsupported (language := language) bir with
         | some cause =>
           simp only [hSup, throw, throwThe, MonadExceptOf.throw] at h
           cases h
@@ -1191,7 +1191,7 @@ theorem emitUnvalidated_structural {language : CoreLanguage}
   · simp only [hBack, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
     cases h
 
-/-! ### Constructive dominance-implies-reachability and totality on `BIR.WF` -/
+/-! ### Constructive dominance-implies-reachability and totality on `LegacyBIR.WF` -/
 
 /-- If `target` is reachable from `entry` and `dom` dominates `target` (no path from `entry`
 to `target` avoids `dom`), then `dom` itself is reachable from `entry`. -/
@@ -1217,7 +1217,7 @@ theorem graphPath_hits_dominator {α : Type} [DecidableEq α]
 private theorem decodeLiteralWord_some_of_ok {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {ty : language.operands.Ty}
     {lit : Literal language.operands.Ty ty}
-    (hOk : readLiteralOk language (lang := lang) ⟨ty, .literal lit⟩ = true) :
+    (hOk : legacyReadLiteralOk language (lang := lang) ⟨ty, .literal lit⟩ = true) :
     ∃ val, decodeLiteralWord language lit = some val := by
   change (language.literal ty lit.encoding).isSome = true at hOk
   cases hl : language.literal ty lit.encoding with
@@ -1225,29 +1225,29 @@ private theorem decodeLiteralWord_some_of_ok {language : CoreLanguage}
   | some v => exact ⟨_, by unfold decodeLiteralWord; rw [hl]; rfl⟩
 
 private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {entryBlk : BIRBlock lang}
+    {graph : LegacyBIRGraph lang} {entryBlk : BIRBlock lang}
     (hMem : entryBlk ∈ graph.blocks.toList) (hId : entryBlk.id = graph.entry) :
-    graph.entry ∈ BIR.reachableBlocks graph := by
-  unfold BIR.reachableBlocks
+    graph.entry ∈ LegacyBIR.reachableBlocks graph := by
+  unfold LegacyBIR.reachableBlocks
   rw [mem_reachGraph_iff]
   exact .refl (List.mem_map.mpr ⟨entryBlk, hMem, hId⟩) (by intro h; cases h)
 
 private theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {blk tgt : BIRBlock lang} {edge : BIREdge lang}
-    (hReach : blk.id ∈ BIR.reachableBlocks graph)
+    {graph : LegacyBIRGraph lang} {blk tgt : BIRBlock lang} {edge : BIREdge lang}
+    (hReach : blk.id ∈ LegacyBIR.reachableBlocks graph)
     (hBlk : blk ∈ graph.blocks.toList) (hEdge : edge ∈ blk.ending.successors)
     (hTgt : tgt ∈ graph.blocks.toList) (hTgtId : tgt.id = edge.target) :
-    edge.target ∈ BIR.reachableBlocks graph := by
-  unfold BIR.reachableBlocks at hReach ⊢
+    edge.target ∈ LegacyBIR.reachableBlocks graph := by
+  unfold LegacyBIR.reachableBlocks at hReach ⊢
   rw [mem_reachGraph_iff] at hReach ⊢
   refine .snoc hReach ?_ (List.mem_map.mpr ⟨tgt, hTgt, hTgtId⟩) (by intro h; cases h)
   exact List.mem_flatMap.mpr ⟨blk, hBlk, List.mem_map.mpr ⟨edge, hEdge, rfl⟩⟩
 
 private theorem mem_reachableFunctions_entry {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} {bir : BIR lang profile}
+    {profile : Profile} {bir : LegacyBIR lang profile}
     (hEntry : bir.entry ∈ List.map Prod.fst bir.functions) :
     bir.entry ∈ bir.reachableFunctions := by
-  unfold BIR.reachableFunctions
+  unfold LegacyBIR.reachableFunctions
   rw [mem_reachGraph_iff]
   exact .refl hEntry (by intro h; cases h)
 
@@ -1270,11 +1270,11 @@ private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
       | tail _ h2t => exact ih hnd.2 h1t h2t
 
 private theorem block_in_orderedReachable {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {blocks : List (BIRBlock lang)}
+    {graph : LegacyBIRGraph lang} {blocks : List (BIRBlock lang)}
     (hOrd : orderedReachableBlocks graph = some blocks)
     (hNodup : (graph.blocks.toList.map Block.id).Nodup)
     {blk : BIRBlock lang} (hBlk : blk ∈ graph.blocks.toList)
-    (hReach : blk.id ∈ BIR.reachableBlocks graph) :
+    (hReach : blk.id ∈ LegacyBIR.reachableBlocks graph) :
     blk ∈ blocks := by
   unfold orderedReachableBlocks at hOrd
   cases hFind : graph.blocks.toList.find? (·.id == graph.entry) with
@@ -1294,10 +1294,10 @@ private theorem block_in_orderedReachable {Ty : Type} {lang : LoweringLanguage T
         exact ⟨hEq, hReach⟩⟩
 
 private theorem orderedReachable_mem_subset {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {blocks : List (BIRBlock lang)}
+    {graph : LegacyBIRGraph lang} {blocks : List (BIRBlock lang)}
     (hOrd : orderedReachableBlocks graph = some blocks)
     {blk : BIRBlock lang} (hBlk : blk ∈ blocks) :
-    blk ∈ graph.blocks.toList ∧ blk.id ∈ BIR.reachableBlocks graph := by
+    blk ∈ graph.blocks.toList ∧ blk.id ∈ LegacyBIR.reachableBlocks graph := by
   unfold orderedReachableBlocks at hOrd
   cases hFind : graph.blocks.toList.find? (·.id == graph.entry) with
   | none => rw [hFind] at hOrd; cases hOrd
@@ -1314,29 +1314,29 @@ private theorem orderedReachable_mem_subset {Ty : Type} {lang : LoweringLanguage
       simp only [Bool.and_eq_true, bne_iff_ne, List.contains_eq_mem, decide_eq_true_eq] at hf
       exact ⟨hf.1, hf.2.2⟩
 
-/-- Classification of any reachable instruction when `firstUnsupported = none` on an LCB profile:
+/-- Classification of any reachable instruction when `legacyFirstUnsupported = none` on an LCB profile:
 it is `.read`, `.arithmetic` (plain/wrapping add/sub/mul on an `inWordProfile` integer type),
 or `.addWithOverflow` on an `inWordProfile` integer type. -/
 private theorem supported_lcb_inst_shape {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId} {locals : LocalTypes language.operands.Ty}
-    {graph : BIRGraph lang} {blk : BIRBlock lang} {op : LocatedOp (SSAInst lang)} {idx : Nat}
+    {bir : LegacyBIR lang profile} {fn : FnId} {locals : LocalTypes language.operands.Ty}
+    {graph : LegacyBIRGraph lang} {blk : BIRBlock lang} {op : LocatedOp (LegacySSAInst lang)} {idx : Nat}
     (hBackend : profile.backend = .lcb)
     (hFn : (fn, locals, graph) ∈ bir.functions)
     (hEntryReach : fn ∈ bir.reachableFunctions)
     (hBlk : blk ∈ graph.blocks.toList)
-    (hBlkReach : blk.id ∈ BIR.reachableBlocks graph)
+    (hBlkReach : blk.id ∈ LegacyBIR.reachableBlocks graph)
     (hOp : (op, idx) ∈ blk.body.zipIdx)
-    (hLocal : instLocalOk language bir.declarations profile.memoryTarget bir.signatures locals op.instruction = true)
+    (hLocal : legacyInstLocalOk language bir.declarations profile.memoryTarget bir.signatures locals op.instruction = true)
     (hAllSup : ∀ cause ∈ bir.featureCandidates (language := language),
       BackendPolicy.FeatureSupported profile.policyProfile cause.feature) :
     (∀ id ty, (id, ty) ∈ op.instruction.defs → ∃ off, (id, off) ∈ instDefs op.instruction) ∧
     (∀ norm base,
       (∀ r ∈ op.instruction.reads, ∃ opnd, emitRead language norm r.2 = .ok opnd) →
       ∃ insts, emitInst language norm base op.instruction = .ok insts) := by
-  rw [instLocalOk_eq] at hLocal
+  rw [legacyInstLocalOk_eq] at hLocal
   have hBodyLocal := (Bool.and_eq_true_iff.mp hLocal).2
-  have hER : (bir.reachableFunctions.contains fn && (BIR.reachableBlocks graph).contains blk.id) = true := by
+  have hER : (bir.reachableFunctions.contains fn && (LegacyBIR.reachableBlocks graph).contains blk.id) = true := by
     simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq]
     exact ⟨hEntryReach, hBlkReach⟩
   have hPolicyLcb : profile.policyProfile.backend = .lcb := by
@@ -1350,7 +1350,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
     | _ => []
   have hInstIn : ∀ c : FeatureCause profile,
       c ∈ ((match op.instruction with
-        | @SSAInst.op _ _ opcode types ty _ _ _ addresses =>
+        | @LegacySSAInst.op _ _ opcode types ty _ _ _ addresses =>
           (if addresses.isEmpty then [.unsupportedStorage .registerOnly fn (.instruction blk.id idx)]
            else [.unsupportedStorage .addressOperand fn (.instruction blk.id idx)]) ++
           [.unsupportedOperation (Operator.policyOperation opcode) fn (.instruction blk.id idx)] ++
@@ -1372,7 +1372,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
             (wCand ty ++ bindings.flatMap (fun (_, ⟨fty, _⟩) => wCand fty))
         | .call callee dst args =>
           let form :=
-            if !(bir.reachableFunctions.contains fn && (BIR.reachableBlocks graph).contains blk.id) then
+            if !(bir.reachableFunctions.contains fn && (LegacyBIR.reachableBlocks graph).contains blk.id) then
               BackendPolicy.CallForm.unreachableCall
             else if (AList.lookup bir.functions callee).isSome then .reachableInternalCall
             else .foreignCall
@@ -1382,7 +1382,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
       BackendPolicy.FeatureSupported profile.policyProfile c.feature := by
     intro c hc
     apply hAllSup
-    unfold BIR.featureCandidates
+    unfold LegacyBIR.featureCandidates
     refine List.mem_flatMap.mpr ⟨(fn, locals, graph), hFn, ?_⟩
     apply List.mem_append_right
     refine List.mem_flatMap.mpr ⟨blk, hBlk, ?_⟩
@@ -1497,7 +1497,7 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
       (List.mem_cons_of_mem _ List.mem_cons_self))
     refine ⟨?_, ?_⟩
     · intro id _ hid
-      simp only [SSAInst.defs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hid
+      simp only [LegacySSAInst.defs, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hid
       rcases hid with ⟨rfl, _⟩ | ⟨rfl, _⟩
       · exact ⟨3, List.mem_cons_self⟩
       · exact ⟨5, List.mem_cons_of_mem _ List.mem_cons_self⟩
@@ -1544,17 +1544,17 @@ private theorem supported_lcb_inst_shape {language : CoreLanguage}
       cases hBad
 
 /-- Universal totality theorem for `EmitLCB.emitUnvalidated`: every well-formed LCB `BIR`
-within trap capacity, without reachable cross-function calls, and with `firstUnsupported = none`
+within trap capacity, without reachable cross-function calls, and with `legacyFirstUnsupported = none`
 succeeds in `emitUnvalidated` (producing a `Source.Function` and validated `additionalJobs`
 satisfying all structural conjuncts of `LCBEncoding`). -/
 theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
+    {bir : LegacyBIR lang profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := language) bir)
+    (hWF : LegacyBIR.WF (language := language) bir)
     (hCap : ¬ (LCBInput.trapCapacity < bir.sites.size))
     (hLink : bir.requiresLCBLinking = false)
-    (hSup : firstUnsupported (language := language) bir = none) :
+    (hSup : legacyFirstUnsupported (language := language) bir = none) :
     ∃ output, emitUnvalidated (language := language) bir = .ok output := by
   obtain ⟨diagnostics, hDiag⟩ := siteDiagnostics_of_sites_bind hWF.sites_bind
   have hEntryMem := hWF.registerFormation.entry_mem
@@ -1565,11 +1565,11 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     exact alist_lookup_isSome_of_mem hMem
   obtain ⟨⟨locals, graph⟩, hFnLook⟩ := hEntryLook
   have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem_local hFnLook
-  let normGraphCfg : NormalizedCFG lang :=
+  let normGraphCfg : LegacyNormalizedCFG lang :=
     ⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (RegisterIR.bir bir).normalize.functions := by
-    unfold RegisterIR.normalize
+      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
+  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions := by
+    unfold LegacyRegisterIR.normalize
     exact List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
   have hFnFormed := hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem
   have hNodesNodup : (graph.blocks.toList.map Block.id).Nodup := by
@@ -1582,7 +1582,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
   obtain ⟨foundEntry, hFindEntry, _, _⟩ :=
     find?_some_of_mem (p := (·.id == graph.entry)) ⟨entryBlk, hEntryBlkMem, beq_iff_eq.mpr hEntryId⟩
   let blocks := foundEntry :: (graph.blocks.toList.filter fun blk =>
-    blk.id != graph.entry && (BIR.reachableBlocks graph).contains blk.id)
+    blk.id != graph.entry && (LegacyBIR.reachableBlocks graph).contains blk.id)
   have hOrd : orderedReachableBlocks graph = some blocks := by
     simp [orderedReachableBlocks, hFindEntry, blocks]
   have hNormNodesEq : normGraphCfg.blocks.map Block.id = graph.blocks.toList.map Block.id := by
@@ -1594,7 +1594,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     congr 1
     funext blk
     cases blk.ending with
-    | trap _ => simp [RegTerminator.ofBIR]; split <;> rfl
+    | trap _ => simp [LegacyRegTerminator.ofBIR]; split <;> rfl
     | jump _ | branch _ _ _ | ret _ => rfl
   let defs := functionDefTable normGraphCfg
   let gNodes := graph.blocks.toList.map Block.id
@@ -1603,23 +1603,23 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
       (∀ edge ∈ blk.ending.successors,
         ∃ tgt ∈ graph.blocks.toList, tgt.id = edge.target ∧
           edge.arguments.map Sigma.fst = tgt.params.map Sigma.fst) ∧
-      (∀ r ∈ blk.ending.regReads, readLiteralOk language r = true) ∧
-      (∀ use ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).regUses,
+      (∀ r ∈ blk.ending.regReads, legacyReadLiteralOk language r = true) ∧
+      (∀ use ∈ (LegacyRegTerminator.ofBIR bir.sites.size blk.ending).regUses,
         ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
           defSite.DominatesUse gNodes gEdges graph.entry ⟨blk.id, .term⟩) ∧
       (∀ pair ∈ blk.body.zipIdx,
-        instLocalOk language bir.declarations profile.memoryTarget bir.signatures locals pair.1.instruction = true ∧
+        legacyInstLocalOk language bir.declarations profile.memoryTarget bir.signatures locals pair.1.instruction = true ∧
         ∀ use ∈ pair.1.instruction.regUses,
           ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
             defSite.DominatesUse gNodes gEdges graph.entry ⟨blk.id, .inst pair.2⟩) := by
     intro blk hBlk
-    have hnb : (⟨blk.id, blk.params, blk.body, RegTerminator.ofBIR bir.sites.size blk.ending,
-        blk.boundaryOrigins⟩ : Block _ _ (RegTerminator lang)) ∈ normGraphCfg.blocks :=
+    have hnb : (⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR bir.sites.size blk.ending,
+        blk.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator lang)) ∈ normGraphCfg.blocks :=
       List.mem_map.mpr ⟨blk, hBlk, rfl⟩
     obtain ⟨hSucc, _, hTermReads, hTermUses, hBody⟩ := hNormBlks _ hnb
     refine ⟨?_, ?_, ?_, ?_⟩
     · intro edge hEdge
-      have hEdgeNorm : edge ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).successors := by
+      have hEdgeNorm : edge ∈ (LegacyRegTerminator.ofBIR bir.sites.size blk.ending).successors := by
         cases hEnd : blk.ending with
         | jump e => rw [hEnd] at hEdge; exact hEdge
         | branch _ y n => rw [hEnd] at hEdge; exact hEdge
@@ -1630,7 +1630,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
       refine ⟨tgt, hTgtMem, (congrArg Block.id hTgtEq).trans hntgtId, ?_⟩
       exact hntgtArgs.trans (congrArg (List.map Sigma.fst) (congrArg Block.params hTgtEq).symm)
     · intro r hr
-      have hrNorm : r ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).reads := by
+      have hrNorm : r ∈ (LegacyRegTerminator.ofBIR bir.sites.size blk.ending).reads := by
         cases hEnd : blk.ending with
         | jump e => rw [hEnd] at hr; exact hr
         | branch _ y n => rw [hEnd] at hr; exact hr
@@ -1647,7 +1647,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
       obtain ⟨defSite, hLook, hDom⟩ := hUses use huse
       rw [hNormNodesEq, hNormEdgesEq] at hDom
       exact ⟨defSite, hLook, hDom⟩
-  have hAllSup := (firstUnsupported_none_iff (language := language) bir).mp hSup
+  have hAllSup := (legacyFirstUnsupported_none_iff (language := language) bir).mp hSup
   have hEntryReach := mem_reachableFunctions_entry hEntryMem
   let paramCount := match blocks with | entryBlk :: _ => entryBlk.params.length | [] => 0
   let entryHasPreds := hasIncomingEdge blocks graph.entry
@@ -1679,13 +1679,13 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     | ret v => exact ⟨_, rfl⟩
     | trap slot => exact ⟨_, rfl⟩
     | jump edge =>
-      obtain ⟨tgtIdx, hTgt⟩ := hSuccIndex blk hBlkMem edge (by simp [hEnd, BIRTerm.successors])
+      obtain ⟨tgtIdx, hTgt⟩ := hSuccIndex blk hBlkMem edge (by simp [hEnd, LegacyBIRTerm.successors])
       dsimp only
       rw [hTgt]
       exact ⟨_, rfl⟩
     | branch test yes no =>
-      obtain ⟨yesIdx, hYes⟩ := hSuccIndex blk hBlkMem yes (by simp [hEnd, BIRTerm.successors])
-      obtain ⟨noIdx, hNo⟩ := hSuccIndex blk hBlkMem no (by simp [hEnd, BIRTerm.successors])
+      obtain ⟨yesIdx, hYes⟩ := hSuccIndex blk hBlkMem yes (by simp [hEnd, LegacyBIRTerm.successors])
+      obtain ⟨noIdx, hNo⟩ := hSuccIndex blk hBlkMem no (by simp [hEnd, LegacyBIRTerm.successors])
       dsimp only
       rw [hYes, hNo]
       cases splits.find? (·.predIndex == offset + j) <;> exact ⟨_, rfl⟩
@@ -1784,7 +1784,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
                 rw [hEnd] at hTerm; cases hTerm
                 cases ov with
                 | none => cases hr
-                | some r' => subst hr; simp [BIRTerm.regReads]
+                | some r' => subst hr; simp [LegacyBIRTerm.regReads]
               | trap _ => rw [hEnd] at hTerm; cases hTerm; cases hr
               | jump edge =>
                 rw [hEnd] at hTerm; dsimp only at hTerm
@@ -1792,7 +1792,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
                 | none => rw [hLk] at hTerm; cases hTerm
                 | some tgtIdx =>
                   rw [hLk] at hTerm; cases hTerm
-                  simpa [BIRTerm.regReads] using hr
+                  simpa [LegacyBIRTerm.regReads] using hr
               | branch test yes no =>
                 rw [hEnd] at hTerm; dsimp only at hTerm
                 cases hY : AList.lookup indices yes.target with
@@ -1835,7 +1835,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
                   rw [hLk] at hTerm; cases hTerm
                   rcases hEdgeTerm with h1 | ⟨_, _, _, _, _, h2, _⟩
                   · cases h1
-                    exact Or.inr ⟨edge, by simp [BIRTerm.successors], hLk, rfl⟩
+                    exact Or.inr ⟨edge, by simp [LegacyBIRTerm.successors], hLk, rfl⟩
                   · cases h2
               | branch test yes no =>
                 rw [hEnd] at hTerm; dsimp only at hTerm
@@ -1853,15 +1853,15 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
                       · cases h1
                       · cases h2
                         rcases hChoice with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-                        · exact Or.inr ⟨yes, by simp [BIRTerm.successors], hY, rfl⟩
-                        · exact Or.inr ⟨no, by simp [BIRTerm.successors], hN, rfl⟩
+                        · exact Or.inr ⟨yes, by simp [LegacyBIRTerm.successors], hY, rfl⟩
+                        · exact Or.inr ⟨no, by simp [LegacyBIRTerm.successors], hN, rfl⟩
                     | some sp =>
                       rw [hSp] at hTerm; cases hTerm
                       rcases hEdgeTerm with h1 | ⟨_, _, _, _, _, h2, hChoice⟩
                       · cases h1
                       · cases h2
                         rcases hChoice with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-                        · exact Or.inr ⟨yes, by simp [BIRTerm.successors], hY, rfl⟩
+                        · exact Or.inr ⟨yes, by simp [LegacyBIRTerm.successors], hY, rfl⟩
                         · exact Or.inl ⟨rfl, sp, List.mem_of_find?_eq_some hSp,
                             eq_of_beq (by simpa using List.find?_some hSp), rfl⟩
           | succ k' =>
@@ -1894,12 +1894,12 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
       ∃ slot, regId norm r = some slot := by
     intro blk r rty usePt hBlkMem ⟨defSite, hDefLook, hDom⟩
     obtain ⟨_, hBlkReach⟩ := orderedReachable_mem_subset hOrd hBlkMem
-    have hDefBlkReach : defSite.block ∈ BIR.reachableBlocks graph := by
+    have hDefBlkReach : defSite.block ∈ LegacyBIR.reachableBlocks graph := by
       unfold DefSite.DominatesUse at hDom
       by_cases hSame : defSite.block = blk.id
       · exact hSame ▸ hBlkReach
       · simp only [hSame, ↓reduceIte] at hDom
-        unfold BIR.reachableBlocks at hBlkReach ⊢
+        unfold LegacyBIR.reachableBlocks at hBlkReach ⊢
         rw [mem_reachGraph_iff] at hBlkReach ⊢
         exact graphPath_hits_dominator hBlkReach hDom
     have hDefIn := alist_lookup_mem_local hDefLook
@@ -1913,7 +1913,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     · obtain ⟨p, hpMem, hpEq⟩ := List.mem_map.mp hParam
       have hSiteEq : defSite = ⟨nDefBlk.id, .param⟩ := (Prod.mk.inj (Prod.mk.inj hpEq).2).2.symm
       have hIdEq : p.2.id = r := (Prod.mk.inj hpEq).1
-      have hDefReach : defBlk.id ∈ BIR.reachableBlocks graph := by
+      have hDefReach : defBlk.id ∈ LegacyBIR.reachableBlocks graph := by
         rw [hDefBlkId, ← (show defSite.block = nDefBlk.id by rw [hSiteEq])]
         exact hDefBlkReach
       have hDefInBlocks := block_in_orderedReachable hOrd hNodesNodup hDefBlkGraph hDefReach
@@ -1930,7 +1930,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
       obtain ⟨⟨defId, defTy⟩, hIdInDefs, hDefPairEq⟩ := List.mem_map.mp hOpDef
       have hSiteEq : defSite = ⟨nDefBlk.id, .inst defIdx⟩ := (Prod.mk.inj (Prod.mk.inj hDefPairEq).2).2.symm
       have hIdEq : defId = r := (Prod.mk.inj hDefPairEq).1
-      have hDefReach : defBlk.id ∈ BIR.reachableBlocks graph := by
+      have hDefReach : defBlk.id ∈ LegacyBIR.reachableBlocks graph := by
         rw [hDefBlkId, ← (show defSite.block = nDefBlk.id by rw [hSiteEq])]
         exact hDefBlkReach
       have hDefInBlocks := block_in_orderedReachable hOrd hNodesNodup hDefBlkGraph hDefReach
@@ -1952,8 +1952,8 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
         refine List.mem_flatMap.mpr ⟨(i, defOp), hi, ?_⟩
         exact List.mem_map.mpr ⟨(defId, off), hOff, by simp [hIdEq]⟩
       exact alist_lookup_isSome_of_mem hInRegIds
-  -- Helper: every `SSARead` used in a reachable block's terminator or instruction lowers via `emitRead`.
-  have hReadTermOk : ∀ {blk : BIRBlock lang} {r : Sigma (SSARead language.operands.Ty lang.literal)},
+  -- Helper: every `LegacySSARead` used in a reachable block's terminator or instruction lowers via `emitRead`.
+  have hReadTermOk : ∀ {blk : BIRBlock lang} {r : Sigma (LegacySSARead language.operands.Ty lang.literal)},
       blk ∈ blocks → r ∈ blk.ending.regReads →
       ∃ opnd, emitRead language norm r.2 = .ok opnd := by
     intro blk r hBlkMem hInReads
@@ -1964,8 +1964,8 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
       obtain ⟨val, hVal⟩ := decodeLiteralWord_some_of_ok ((hBlkSpec blk hBlkGraph).2.1 _ hInReads)
       exact ⟨.literal val, by simp [emitRead, hVal]⟩
     | value v =>
-      have hInUses : (v.id, rty) ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).regUses := by
-        unfold RegTerminator.regUses
+      have hInUses : (v.id, rty) ∈ (LegacyRegTerminator.ofBIR bir.sites.size blk.ending).regUses := by
+        unfold LegacyRegTerminator.regUses
         apply List.mem_filterMap.mpr
         refine ⟨⟨rty, .value v⟩, ?_, rfl⟩
         cases hEnd : blk.ending with
@@ -1975,8 +1975,8 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
         | trap _ => rw [hEnd] at hInReads; cases hInReads
       obtain ⟨slot, hSlot⟩ := hRegIdOfDom hBlkMem ((hBlkSpec blk hBlkGraph).2.2.1 _ hInUses)
       exact ⟨.local slot, by simp [emitRead, hSlot]⟩
-  have hReadInstOk : ∀ {blk : BIRBlock lang} {op : LocatedOp (SSAInst lang)} {idx : Nat}
-      {r : Sigma (SSARead language.operands.Ty lang.literal)},
+  have hReadInstOk : ∀ {blk : BIRBlock lang} {op : LocatedOp (LegacySSAInst lang)} {idx : Nat}
+      {r : Sigma (LegacySSARead language.operands.Ty lang.literal)},
       blk ∈ blocks → (op, idx) ∈ blk.body.zipIdx → r ∈ op.instruction.reads →
       ∃ opnd, emitRead language norm r.2 = .ok opnd := by
     intro blk op idx r hBlkMem hOp hInReads
@@ -1986,13 +1986,13 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
     cases read with
     | literal lit =>
       have hLocal := hOpSpec.1
-      rw [instLocalOk_eq] at hLocal
+      rw [legacyInstLocalOk_eq] at hLocal
       have hLitAll := List.all_eq_true.mp (Bool.and_eq_true_iff.mp hLocal).1
       obtain ⟨val, hVal⟩ := decodeLiteralWord_some_of_ok (hLitAll _ hInReads)
       exact ⟨.literal val, by simp [emitRead, hVal]⟩
     | value v =>
       have hInUses : (v.id, rty) ∈ op.instruction.regUses := by
-        unfold SSAInst.regUses
+        unfold LegacySSAInst.regUses
         cases hI : op.instruction with
         | destructure src _ =>
           rw [hI] at hInReads
@@ -2046,7 +2046,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
               intro sp' hsp'
               cases hsp' with
               | head =>
-                refine ⟨blk, hBlkMem, no, by simp [hEnd, BIRTerm.successors], hTgtEq ▸ hLk, rfl⟩
+                refine ⟨blk, hBlkMem, no, by simp [hEnd, LegacyBIRTerm.successors], hTgtEq ▸ hLk, rfl⟩
               | tail _ htl => exact hAcc sp' htl
           · exact ih nextIdx revAcc hRestMem hAcc sp hsp
     exact go (indexed blocks) (offset + blocks.length) [] (fun _ hx => mem_indexed_left hx)
@@ -2291,16 +2291,16 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
                   have h := congrArg List.length hArgTypes
                   simpa only [List.length_map] using h
                 obtain ⟨⟨rty, read⟩, hGetArg, hArgMem⟩ := getElem?_some_of_lt (hLenEq.symm ▸ hkLt)
-                have hInReads : (⟨rty, read⟩ : Sigma (SSARead language.operands.Ty lang.literal)) ∈
+                have hInReads : (⟨rty, read⟩ : Sigma (LegacySSARead language.operands.Ty lang.literal)) ∈
                     srcBlk.ending.regReads := by
                   cases hSrcEnd : srcBlk.ending with
                   | jump e' =>
                     rw [hSrcEnd] at hEdge
                     cases List.mem_singleton.mp hEdge
-                    simpa [BIRTerm.regReads, hEdgeArgs] using hArgMem
+                    simpa [LegacyBIRTerm.regReads, hEdgeArgs] using hArgMem
                   | branch _ y n =>
                     rw [hSrcEnd] at hEdge
-                    simp only [BIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at hEdge
+                    simp only [LegacyBIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at hEdge
                     rcases hEdge with hEq | hEq
                     · cases hEq; exact List.mem_cons_of_mem _ (List.mem_append_left _ (hEdgeArgs ▸ hArgMem))
                     · cases hEq; exact List.mem_cons_of_mem _ (List.mem_append_right _ (hEdgeArgs ▸ hArgMem))
@@ -2332,16 +2332,16 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
                 have h := congrArg List.length hArgTypes
                 simpa only [List.length_map] using h
               obtain ⟨⟨rty, read⟩, hGetArg, hArgMem⟩ := getElem?_some_of_lt (hLenEq.symm ▸ hkLt)
-              have hInReads : (⟨rty, read⟩ : Sigma (SSARead language.operands.Ty lang.literal)) ∈
+              have hInReads : (⟨rty, read⟩ : Sigma (LegacySSARead language.operands.Ty lang.literal)) ∈
                   srcBlk.ending.regReads := by
                 cases hSrcEnd : srcBlk.ending with
                 | jump e' =>
                   rw [hSrcEnd] at hEdge
                   cases List.mem_singleton.mp hEdge
-                  simpa [BIRTerm.regReads, hEdgeArgs] using hArgMem
+                  simpa [LegacyBIRTerm.regReads, hEdgeArgs] using hArgMem
                 | branch _ y n =>
                   rw [hSrcEnd] at hEdge
-                  simp only [BIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at hEdge
+                  simp only [LegacyBIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at hEdge
                   rcases hEdge with hEq | hEq
                   · cases hEq; exact List.mem_cons_of_mem _ (List.mem_append_left _ (hEdgeArgs ▸ hArgMem))
                   · cases hEq; exact List.mem_cons_of_mem _ (List.mem_append_right _ (hEdgeArgs ▸ hArgMem))
@@ -2360,7 +2360,7 @@ theorem emitUnvalidated_ok_of_wf {language : CoreLanguage}
         exact ⟨_, rfl⟩
     -- 2. Body instructions and terminator succeed (by case on trampoline / real / split block)
     have hBodyTermOk :
-        (∃ insts, (indexed nb.body).mapM (fun (pair : Nat × LocatedOp (SSAInst lang)) =>
+        (∃ insts, (indexed nb.body).mapM (fun (pair : Nat × LocatedOp (LegacySSAInst lang)) =>
           emitInst language norm (blockBase norm j + instBase j nb pair.1) pair.2.instruction) = .ok insts) ∧
         (∃ term, emitTerm language norm nb.term = .ok term) := by
       have hNbMem : nb ∈ norm.blocks := mem_indexed_left hPair
@@ -2443,9 +2443,9 @@ matching the first three branches of `Concrete.Interfaces.PassFunctions.emitEntr
 and the fourth branch up to the `LCBEncoding` conjunct (which P6b owns). -/
 theorem emit_error_of_wf {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {failure : StageFailure}
+    {bir : LegacyBIR lang profile} {failure : StageFailure}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := language) bir)
+    (hWF : LegacyBIR.WF (language := language) bir)
     (hErr : emit (language := language) bir = .error failure) :
     (LCBInput.trapCapacity < bir.sites.size ∧
       failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
@@ -2454,11 +2454,11 @@ theorem emit_error_of_wf {language : CoreLanguage}
       failure = .lcbLinkingUnavailable) ∨
     (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
       bir.requiresLCBLinking = false ∧
-      ∃ cause, firstUnsupported (language := language) bir = some cause ∧
+      ∃ cause, legacyFirstUnsupported (language := language) bir = some cause ∧
         failure = .unsupportedFeature profile cause) ∨
     (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
       bir.requiresLCBLinking = false ∧
-      firstUnsupported (language := language) bir = none ∧
+      legacyFirstUnsupported (language := language) bir = none ∧
       ∃ reason output, emitUnvalidated (language := language) bir = .ok output ∧
         validateJobs output = .error reason ∧
         failure = .invalidLCBJob reason) := by
@@ -2472,7 +2472,7 @@ theorem emit_error_of_wf {language : CoreLanguage}
       rw [hRef] at hErr; cases Except.error.inj hErr
       exact Or.inr (Or.inl ⟨hCap, rfl, rfl⟩)
     | false =>
-      cases hSup : firstUnsupported (language := language) bir with
+      cases hSup : legacyFirstUnsupported (language := language) bir with
       | some cause =>
         have hRef := emit_refusal_firstUnsupported (language := language) hBackend hCap hLink hSup
         rw [hRef] at hErr; cases Except.error.inj hErr
@@ -2518,7 +2518,7 @@ private def ctrlOrigin1 : Origin :=
 
 private def ctrlProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
 
-private def addOvfBIR (p : Profile) (t : IntTy) (lhsBytes rhsBytes : List UInt8) : BIR cLow p :=
+private def addOvfBIR (p : Profile) (t : IntTy) (lhsBytes rhsBytes : List UInt8) : LegacyBIR cLow p :=
   let ty := cLow.intTy t
   let b0 : BIRBlock cLow :=
     { id := ⟨0⟩
@@ -2541,7 +2541,7 @@ private def addOvfBIR (p : Profile) (t : IntTy) (lhsBytes rhsBytes : List UInt8)
 
 private theorem emit_ok_of_unval_val {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {out : LCBInput profile}
+    {bir : LegacyBIR lang profile} {out : LCBInput profile}
     (hU : emitUnvalidated (language := language) bir = .ok out)
     (hV : validateJobs out = .ok ()) :
     emit (language := language) bir = .ok out := by
@@ -2554,13 +2554,13 @@ private def unwrapLCB {p : Profile} (e : Except StageFailure (LCBInput p)) : LCB
   | .ok o => o
   | .error _ => ⟨unreachableHelperBody, [], #[], ByteArray.empty⟩
 
-private def ctrlBirU8 : BIR cLow ctrlProfile := addOvfBIR ctrlProfile .u8 [20] [22]
+private def ctrlBirU8 : LegacyBIR cLow ctrlProfile := addOvfBIR ctrlProfile .u8 [20] [22]
 private def ctrlOutU8 : LCBInput ctrlProfile := unwrapLCB (emitUnvalidated (language := cLang) ctrlBirU8)
 
-private def ctrlBirI8 : BIR cLow ctrlProfile := addOvfBIR ctrlProfile .i8 [127] [1]
+private def ctrlBirI8 : LegacyBIR cLow ctrlProfile := addOvfBIR ctrlProfile .i8 [127] [1]
 private def ctrlOutI8 : LCBInput ctrlProfile := unwrapLCB (emitUnvalidated (language := cLang) ctrlBirI8)
 
-private def ctrlBirLoop : BIR cLow ctrlProfile :=
+private def ctrlBirLoop : LegacyBIR cLow ctrlProfile :=
   let b0 : BIRBlock cLow :=
     { id := ⟨0⟩, params := [], body := [], ending := .jump ⟨⟨0⟩, []⟩, boundaryOrigins := [] }
   { project := ctrlProject, entry := ctrlMain, signatures := [(ctrlMain, ⟨[], some cU8⟩)],
@@ -2568,7 +2568,7 @@ private def ctrlBirLoop : BIR cLow ctrlProfile :=
     mutableLocals := [], declarations := [] }
 private def ctrlOutLoop : LCBInput ctrlProfile := unwrapLCB (emitUnvalidated (language := cLang) ctrlBirLoop)
 
-private def ctrlBirSplit : BIR cLow ctrlProfile :=
+private def ctrlBirSplit : LegacyBIR cLow ctrlProfile :=
   let b0 : BIRBlock cLow :=
     { id := ⟨0⟩, params := [],
       body := [⟨ctrlOrigin0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
@@ -2582,7 +2582,7 @@ private def ctrlBirSplit : BIR cLow ctrlProfile :=
     mutableLocals := [], declarations := [] }
 private def ctrlOutSplit : LCBInput ctrlProfile := unwrapLCB (emitUnvalidated (language := cLang) ctrlBirSplit)
 
-private def ctrlBirDeadHelper : BIR cLow ctrlProfile :=
+private def ctrlBirDeadHelper : LegacyBIR cLow ctrlProfile :=
   let b0 : BIRBlock cLow :=
     { id := ⟨0⟩, params := [], body := [], ending := .ret (some ⟨cU8, .literal ⟨[42]⟩⟩),
       boundaryOrigins := [] }
@@ -2601,8 +2601,8 @@ private def ctrlBirDeadHelper : BIR cLow ctrlProfile :=
 private def ctrlOutDeadHelper : LCBInput ctrlProfile :=
   unwrapLCB (emitUnvalidated (language := cLang) ctrlBirDeadHelper)
 
-private def ctrlBirTooManyParams : BIR cLow ctrlProfile :=
-  let params : List (Sigma (SSAValue cLang.operands.Ty)) :=
+private def ctrlBirTooManyParams : LegacyBIR cLow ctrlProfile :=
+  let params : List (Sigma (LegacySSAValue cLang.operands.Ty)) :=
     (List.range 9).map fun i => ⟨cU8, ⟨i⟩⟩
   let b0 : BIRBlock cLow :=
     { id := ⟨0⟩, params := params, body := [], ending := .ret (some ⟨cU8, .literal ⟨[42]⟩⟩),
@@ -2667,19 +2667,19 @@ example :
   cases List.mem_singleton.mp hPair
   exact helperJob_validateJob 0
 
--- Negative control: `u32` width exceeds LCB's 16-bit profile and is refused with exact `firstUnsupported`.
+-- Negative control: `u32` width exceeds LCB's 16-bit profile and is refused with exact `legacyFirstUnsupported`.
 example :
     emit (language := cLang) (addOvfBIR ctrlProfile .u32 [1, 0, 0, 0] [2, 0, 0, 0]) =
       .error (.unsupportedFeature ctrlProfile (.unsupportedWidth .u32 ctrlMain .signatureResult)) := by
   rfl
 
--- Negative control: `.load` storage form is refused with exact `firstUnsupported`.
+-- Negative control: `.load` storage form is refused with exact `legacyFirstUnsupported`.
 example :
     let b0 : BIRBlock cLow :=
       { id := ⟨0⟩, params := [],
         body := [⟨ctrlOrigin0, .load (ty := cU8) ⟨0⟩ ⟨⟨0⟩, []⟩⟩],
         ending := .ret (some ⟨cU8, .value ⟨0⟩⟩), boundaryOrigins := [] }
-    let bir : BIR cLow ctrlProfile :=
+    let bir : LegacyBIR cLow ctrlProfile :=
       { project := ctrlProject, entry := ctrlMain, signatures := [(ctrlMain, ⟨[], some cU8⟩)],
         functions := [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], layouts := [], sites := #[],
         mutableLocals := [], declarations := [] }
@@ -2687,7 +2687,7 @@ example :
       .error (.unsupportedFeature ctrlProfile (.unsupportedStorage .load ctrlMain (.instruction ⟨0⟩ 0))) := by
   rfl
 
--- Negative control: linking refusal (`requiresLCBLinking`) takes precedence over `firstUnsupported`
+-- Negative control: linking refusal (`requiresLCBLinking`) takes precedence over `legacyFirstUnsupported`
 -- (even when the entry also uses unsupported width `u32`).
 example :
     let b0 : BIRBlock cLow :=
@@ -2697,7 +2697,7 @@ example :
     let h0 : BIRBlock cLow :=
       { id := ⟨0⟩, params := [], body := [], ending := .ret (some ⟨cU32, .literal ⟨[1, 0, 0, 0]⟩⟩),
         boundaryOrigins := [] }
-    let bir : BIR cLow ctrlProfile :=
+    let bir : LegacyBIR cLow ctrlProfile :=
       { project := ctrlProject, entry := ctrlMain,
         signatures := [(ctrlMain, ⟨[], some cU32⟩), (ctrlHelper, ⟨[], some cU32⟩)],
         functions := [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)],

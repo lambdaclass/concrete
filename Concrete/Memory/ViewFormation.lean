@@ -9,9 +9,9 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-! The following projections expose the individual rows of the shared SSA/BIR decoder. -/
-namespace BIR
+namespace LegacyBIR
 private abbrev RegisterGraph {Ty : Type} (lang : LoweringLanguage Ty) (T : Type) :=
-  CFG (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang)) T
+  CFG (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang)) T
 
 /-- Reserve a disjoint namespace for synthetic register roots, including physical lifetime operands. -/
 private def registerBase {Ty T : Type} {low : LoweringLanguage Ty} (locals : LocalTypes Ty) (graph : RegisterGraph low T) : Nat :=
@@ -27,7 +27,7 @@ private def registerLocals {T : Type} (base : Nat) (graph : RegisterGraph lang T
     (block.body.flatMap fun op => registerDeclarations base op.instruction)
 
 private def viewBlock {T : Type} (base : Nat) (lowerTerm : Nat → T → MemoryTerm lang)
-    (block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T) : MemoryBlock lang :=
+    (block : Block (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T) : MemoryBlock lang :=
   ⟨block.id, block.params.map (fun p => ⟨p.1, register base p.2⟩),
    block.body.map (fun op => ⟨op.origin, instruction base op.instruction⟩),
    lowerTerm base block.ending, block.boundaryOrigins⟩
@@ -42,17 +42,17 @@ private def viewRow {T : Type} (lowerTerm : Nat → T → MemoryTerm lang)
    (fn, List.map (fun (p : PlaceId × language.operands.Ty) => (p.1, StorageClass.materialized)) locals ++ List.map (fun (p : PlaceId × language.operands.Ty) => (p.1, StorageClass.virtual)) regs),
    (fn, List.map Prod.fst regs))
 
-end BIR
+end LegacyBIR
 
-private abbrev normalizedBlock (b : SSABlock lang) :
-    Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) (RegTerminator lang) :=
-  ⟨b.id, b.params, b.body, RegTerminator.ofSSA b.ending, b.boundaryOrigins⟩
-private abbrev normalizedGraph (g : SSAGraph lang) : NormalizedCFG lang :=
+private abbrev normalizedBlock (b : LegacySSABlock lang) :
+    Block (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) (LegacyRegTerminator lang) :=
+  ⟨b.id, b.params, b.body, LegacyRegTerminator.ofSSA b.ending, b.boundaryOrigins⟩
+private abbrev normalizedGraph (g : LegacySSAGraph lang) : LegacyNormalizedCFG lang :=
   ⟨g.entry, g.blocks.toList.map normalizedBlock⟩
 
-private theorem functionFormed {s : SSA lang profile} (reg : s.RegisterFormation (language := language))
+private theorem functionFormed {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language))
     {fn ls g} (mem : (fn, ls, g) ∈ s.functions) :
-    FunctionRegisterFormed language (RegisterIR.normalize (.ssa s)) fn ls (normalizedGraph g) :=
+    LegacyFunctionRegisterFormed language (LegacyRegisterIR.normalize (.ssa s)) fn ls (normalizedGraph g) :=
   reg.2.2.2.2.2.2.2.2.2.2 _ (List.mem_map.mpr ⟨_, mem, rfl⟩)
 
 private theorem fold_ge {α : Type} (f : Nat → α → Nat) (step : ∀ z a, z ≤ f z a) (ls : List α) (z : Nat) :
@@ -62,8 +62,8 @@ private theorem fold_ge {α : Type} (f : Nat → α → Nat) (step : ∀ z a, z 
   | cons a ls ih => exact Nat.le_trans (step z a) (ih (f z a))
 
 private theorem root_below_base {ls : LocalTypes language.operands.Ty} {root ty}
-    (h : (root, ty) ∈ ls) (g : SSAGraph lang) : root.id < BIR.registerBase ls g := by
-  unfold BIR.registerBase
+    (h : (root, ty) ∈ ls) (g : LegacySSAGraph lang) : root.id < LegacyBIR.registerBase ls g := by
+  unfold LegacyBIR.registerBase
   apply Nat.lt_of_lt_of_le _ (by
     rw [← Array.foldl_toList]
     apply fold_ge
@@ -81,17 +81,17 @@ private theorem root_below_base {ls : LocalTypes language.operands.Ty} {root ty}
         (fold_ge _ (fun _ _ => Nat.le_max_left ..) ..)
     · exact ih mem _
 
-private theorem declarationIds (base : Nat) (inst : SSAInst lang) :
-    List.map Prod.fst (BIR.registerDeclarations (language := language) base inst) =
+private theorem declarationIds (base : Nat) (inst : LegacySSAInst lang) :
+    List.map Prod.fst (LegacyBIR.registerDeclarations (language := language) base inst) =
       inst.defs.map (fun d => (⟨base + d.1⟩ : PlaceId)) := by
   cases inst <;> try rfl
-  case destructure => simp [BIR.registerDeclarations, BIR.register, SSAInst.defs, List.map_map]
+  case destructure => simp [LegacyBIR.registerDeclarations, LegacyBIR.register, LegacySSAInst.defs, List.map_map]
   case call _ dst _ => cases dst <;> rfl
 
-private theorem registerIds (base : Nat) (g : SSAGraph lang) :
-    List.map Prod.fst (BIR.registerLocals (language := language) base g) =
+private theorem registerIds (base : Nat) (g : LegacySSAGraph lang) :
+    List.map Prod.fst (LegacyBIR.registerLocals (language := language) base g) =
       List.map (fun (d : Nat × language.operands.Ty × DefSite) => (⟨base + d.1⟩ : PlaceId)) (functionDefTable (normalizedGraph g)) := by
-  simp only [BIR.registerLocals, functionDefTable, List.flatMap_map, List.map_flatMap]
+  simp only [LegacyBIR.registerLocals, functionDefTable, List.flatMap_map, List.map_flatMap]
   apply congrArg (fun f => List.flatMap f g.blocks.toList)
   funext b
   simp only [List.map_append, List.map_map, List.map_flatMap, declarationIds, Function.comp_def]
@@ -99,14 +99,14 @@ private theorem registerIds (base : Nat) (g : SSAGraph lang) :
   change _ = (b.body.zipIdx 0).flatMap (fun pair => pair.1.instruction.defs.map (fun d => (⟨base + d.1⟩ : PlaceId)))
   simpa only [List.flatMap_map, Function.comp_def] using (congrArg (List.flatMap fun op => op.instruction.defs.map (fun d => (⟨base + d.1⟩ : PlaceId))) (List.zipIdx_map_fst 0 b.body)).symm
 
-private theorem viewLocals_unique {s : SSA lang profile} (reg : s.RegisterFormation (language := language))
+private theorem viewLocals_unique {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language))
     {fn ls g} (member : (fn, ls, g) ∈ s.functions) :
-    (List.map Prod.fst (ls ++ BIR.registerLocals (language := language) (BIR.registerBase ls g) g)).Nodup := by
+    (List.map Prod.fst (ls ++ LegacyBIR.registerLocals (language := language) (LegacyBIR.registerBase ls g) g)).Nodup := by
   have facts := functionFormed reg member
   obtain ⟨_, _, _, unique, _⟩ := facts.2.2.2
   rw [List.map_append, registerIds, List.nodup_append]
   refine ⟨facts.1, ?_, ?_⟩
-  · let base := BIR.registerBase ls g
+  · let base := LegacyBIR.registerBase ls g
     change (List.map (fun (d : Nat × language.operands.Ty × DefSite) => (⟨base + d.1⟩ : PlaceId)) (functionDefTable (normalizedGraph g))).Nodup
     rw [List.Nodup, List.pairwise_map] at unique ⊢
     exact unique.imp fun {x y} neq eq => neq (Nat.add_left_cancel (congrArg PlaceId.id eq))
@@ -118,17 +118,17 @@ private theorem viewLocals_unique {s : SSA lang profile} (reg : s.RegisterFormat
     dsimp only at same
     omega
 
-private abbrev viewB (base : Nat) (b : SSABlock lang) :=
-  BIR.viewBlock (language := language) base SSA.viewTerm b
-private abbrev viewG (base : Nat) (g : SSAGraph lang) : MemoryGraph lang :=
+private abbrev viewB (base : Nat) (b : LegacySSABlock lang) :=
+  LegacyBIR.viewBlock (language := language) base LegacySSA.viewTerm b
+private abbrev viewG (base : Nat) (g : LegacySSAGraph lang) : MemoryGraph lang :=
   ⟨g.entry, g.blocks.map (viewB (language := language) base)⟩
 
-private theorem view_edges (base : Nat) (t : Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) :
-    (SSA.viewTerm (language := language) base t).successors =
-      (RegTerminator.ofSSA t).successors.map (fun e => ⟨e.target, e.arguments.map (BIR.operand (language := language) base)⟩) := by
+private theorem view_edges (base : Nat) (t : Terminator (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool)) :
+    (LegacySSA.viewTerm (language := language) base t).successors =
+      (LegacyRegTerminator.ofSSA t).successors.map (fun e => ⟨e.target, e.arguments.map (LegacyBIR.operand (language := language) base)⟩) := by
   cases t <;> rfl
 
-private theorem graph_view_formed {s : SSA lang profile} (reg : s.RegisterFormation (language := language))
+private theorem graph_view_formed {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language))
     {fn ls g} (member : (fn, ls, g) ∈ s.functions) (base : Nat) :
     (viewG (language := language) base g).WF Terminator.successors Sigma.fst Sigma.fst ∧
     (s.memoryView (language := language)).SignatureMatches fn (viewG (language := language) base g) := by
@@ -138,31 +138,31 @@ private theorem graph_view_formed {s : SSA lang profile} (reg : s.RegisterFormat
   obtain ⟨entry, he, rfl⟩ := List.mem_map.mp hnb
   have entryM : viewB (language := language) base entry ∈ (viewG base g).blocks.toList :=
     Array.toList_map .. ▸ List.mem_map.mpr ⟨entry, he, rfl⟩
-  have info (b : SSABlock lang) (hb : b ∈ g.blocks.toList) :=
+  have info (b : LegacySSABlock lang) (hb : b ∈ g.blocks.toList) :=
     blocks (normalizedBlock b) (List.mem_map.mpr ⟨b, hb, rfl⟩)
   constructor
   · refine ⟨?_, ⟨_, entryM, idEq⟩, ?_⟩
     · simpa only [viewG, Array.toList_map, normalizedGraph, List.map_map, Function.comp_def,
-        normalizedBlock, viewB, BIR.viewBlock] using f.2.2.1
+        normalizedBlock, viewB, LegacyBIR.viewBlock] using f.2.2.1
     · intro b hb e edge
       obtain ⟨orig, ho, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hb)
-      change e ∈ (SSA.viewTerm (language := language) base orig.ending).successors at edge
+      change e ∈ (LegacySSA.viewTerm (language := language) base orig.ending).successors at edge
       rw [view_edges] at edge
       obtain ⟨se, hs, rfl⟩ := List.mem_map.mp edge
       obtain ⟨target, ht, idEq, argTys⟩ := (info orig ho).1 se hs
       obtain ⟨old, hm, rfl⟩ := List.mem_map.mp ht
       refine ⟨_, Array.toList_map .. ▸ List.mem_map.mpr ⟨old, hm, rfl⟩, idEq, ?_⟩
-      simpa only [viewB, BIR.viewBlock, List.map_map, Function.comp_def, BIR.operand] using argTys
+      simpa only [viewB, LegacyBIR.viewBlock, List.map_map, Function.comp_def, LegacyBIR.operand] using argTys
   · refine ⟨sig, found, ⟨_, entryM, idEq, ?_⟩, ?_⟩
-    · simpa only [viewB, BIR.viewBlock, List.map_map, Function.comp_def] using paramTys
+    · simpa only [viewB, LegacyBIR.viewBlock, List.map_map, Function.comp_def] using paramTys
     · intro b hb
       obtain ⟨orig, ho, rfl⟩ := List.mem_map.mp (Array.toList_map .. ▸ hb)
       have blockInfo := info orig ho
       constructor
       · have ret := blockInfo.2.1
-        dsimp only [normalizedBlock, viewB, BIR.viewBlock] at ret ⊢
-        cases eq : orig.ending <;> simp only [eq, SSA.viewTerm, RegTerminator.ofSSA, Option.map_map,
-          Function.comp_def, BIR.operand] at ret ⊢ <;> exact ret
+        dsimp only [normalizedBlock, viewB, LegacyBIR.viewBlock] at ret ⊢
+        cases eq : orig.ending <;> simp only [eq, LegacySSA.viewTerm, LegacyRegTerminator.ofSSA, Option.map_map,
+          Function.comp_def, LegacyBIR.operand] at ret ⊢ <;> exact ret
       · intro op hop
         obtain ⟨original, hm, rfl⟩ := List.mem_map.mp hop
         obtain ⟨idx, hi⟩ := List.mem_iff_getElem?.mp hm
@@ -170,28 +170,28 @@ private theorem graph_view_formed {s : SSA lang profile} (reg : s.RegisterFormat
         cases eq : original.instruction <;> first | trivial | skip
         case call callee dst args =>
           rw [eq] at ok
-          simp only [instLocalOk_eq, Bool.and_eq_true] at ok
+          simp only [legacyInstLocalOk_eq, Bool.and_eq_true] at ok
           have call := ok.2
-          simp only [BIR.instruction, List.map_map, Option.map_map, Function.comp_def, BIR.operand]
+          simp only [LegacyBIR.instruction, List.map_map, Option.map_map, Function.comp_def, LegacyBIR.operand]
           split at call <;> try contradiction
           rename_i sig found
           exact ⟨sig, found, of_decide_eq_true (Bool.and_eq_true_iff.mp call).1,
             of_decide_eq_true (Bool.and_eq_true_iff.mp call).2⟩
 
 private abbrev SRow (lang : LoweringLanguage language.operands.Ty) :=
-  FnId × LocalTypes language.operands.Ty × SSAGraph lang
+  FnId × LocalTypes language.operands.Ty × LegacySSAGraph lang
 
-private abbrev row (r : SRow lang) := BIR.viewRow (language := language) SSA.viewTerm r
+private abbrev row (r : SRow lang) := LegacyBIR.viewRow (language := language) LegacySSA.viewTerm r
 
-private theorem ssa_decode (s : SSA lang profile) :
+private theorem ssa_decode (s : LegacySSA lang profile) :
     s.memoryView (language := language) =
-      BIR.registerView s.project s.entry s.signatures s.functions s.layouts s.mutableLocals s.declarations
-        (SSA.viewTerm (language := language)) := by
-  apply congrArg (BIR.registerView (language := language) s.project s.entry s.signatures s.functions s.layouts s.mutableLocals s.declarations)
+      LegacyBIR.registerView s.project s.entry s.signatures s.functions s.layouts s.mutableLocals s.declarations
+        (LegacySSA.viewTerm (language := language)) := by
+  apply congrArg (LegacyBIR.registerView (language := language) s.project s.entry s.signatures s.functions s.layouts s.mutableLocals s.declarations)
   funext base ending
   cases ending <;> rfl
 
-private theorem viewExpansion (s : SSA lang profile) :
+private theorem viewExpansion (s : LegacySSA lang profile) :
     s.memoryView (language := language) =
       let rows := List.map (row (language := language)) s.functions
       let mutableTable := rows.foldl (fun table (_, _, fn, registers) =>
@@ -209,13 +209,13 @@ private theorem viewExpansion (s : SSA lang profile) :
   apply List.map_congr_left
   rintro ⟨fn, ls, g⟩ _
   dsimp only
-  have base_eq (f : Nat → LocatedOp (SSAInst lang) → Nat) (l : Nat → PlaceId × language.operands.Ty → Nat)
+  have base_eq (f : Nat → LocatedOp (LegacySSAInst lang) → Nat) (l : Nat → PlaceId × language.operands.Ty → Nat)
       (hf : ∀ n op, f n op = match op.instruction with
         | .beginLifetime root | .endLifetime root => max n (root.id + 1)
         | _ => n)
       (hl : ∀ n x, l n x = max n (x.1.id + 1)) :
-      g.blocks.foldl (fun n b => b.body.foldl f n) (List.foldl l 0 ls) = BIR.registerBase ls g := by
-    unfold BIR.registerBase
+      g.blocks.foldl (fun n b => b.body.foldl f n) (List.foldl l 0 ls) = LegacyBIR.registerBase ls g := by
+    unfold LegacyBIR.registerBase
     congr 1
     · funext n b
       congr 1
@@ -231,37 +231,37 @@ private theorem viewExpansion (s : SSA lang profile) :
 
 private abbrev norm (r : SRow lang) := (r.1, r.2.1, normalizedGraph r.2.2)
 
-private theorem norm_member {s : SSA lang profile} {r : SRow lang} (h : r ∈ s.functions) :
-    norm r ∈ (RegisterIR.ssa s).normalize.functions := List.mem_map.mpr ⟨r, h, rfl⟩
+private theorem norm_member {s : LegacySSA lang profile} {r : SRow lang} (h : r ∈ s.functions) :
+    norm r ∈ (LegacyRegisterIR.ssa s).normalize.functions := List.mem_map.mpr ⟨r, h, rfl⟩
 
-private theorem viewFn {s : SSA lang profile} {r : SRow lang} (h : r ∈ s.functions) :
+private theorem viewFn {s : LegacySSA lang profile} {r : SRow lang} (h : r ∈ s.functions) :
     (row (language := language) r).1 ∈ (s.memoryView (language := language)).functions := by
   rw [viewExpansion]
   exact List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨r, h, rfl⟩, rfl⟩
 
-private theorem viewClasses {s : SSA lang profile} {r : SRow lang} (h : r ∈ s.functions) :
+private theorem viewClasses {s : LegacySSA lang profile} {r : SRow lang} (h : r ∈ s.functions) :
     (row (language := language) r).2.1 ∈ (s.memoryView (language := language)).storage := by
   rw [viewExpansion]
   exact List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨r, h, rfl⟩, rfl⟩
 
-private theorem viewFnKeys (s : SSA lang profile) :
-    List.map Prod.fst (s.memoryView (language := language)).functions = List.map Prod.fst (RegisterIR.ssa s).normalize.functions := by
-  simp only [SSA.memoryView, BIR.registerView, RegisterIR.normalize, List.map_map, Function.comp_def]
+private theorem viewFnKeys (s : LegacySSA lang profile) :
+    List.map Prod.fst (s.memoryView (language := language)).functions = List.map Prod.fst (LegacyRegisterIR.ssa s).normalize.functions := by
+  simp only [LegacySSA.memoryView, LegacyBIR.registerView, LegacyRegisterIR.normalize, List.map_map, Function.comp_def]
 
-private theorem storageKeys (s : SSA lang profile) :
-    List.map Prod.fst (s.memoryView (language := language)).storage = List.map Prod.fst (RegisterIR.ssa s).normalize.functions := by
-  simp only [SSA.memoryView, BIR.registerView, RegisterIR.normalize, List.map_map, Function.comp_def]
+private theorem storageKeys (s : LegacySSA lang profile) :
+    List.map Prod.fst (s.memoryView (language := language)).storage = List.map Prod.fst (LegacyRegisterIR.ssa s).normalize.functions := by
+  simp only [LegacySSA.memoryView, LegacyBIR.registerView, LegacyRegisterIR.normalize, List.map_map, Function.comp_def]
 
 private theorem classKeys (r : SRow lang) :
     List.map Prod.fst (row (language := language) r).2.1.2 = List.map Prod.fst (row (language := language) r).1.2.1 := by
-  simp only [row, BIR.viewRow, List.map_append, List.map_map, Function.comp_def]
+  simp only [row, LegacyBIR.viewRow, List.map_append, List.map_map, Function.comp_def]
 
-private theorem syntheticClasses {s : SSA lang profile} (reg : s.RegisterFormation (language := language))
+private theorem syntheticClasses {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language))
     {r : SRow lang} (hr : r ∈ s.functions) :
     AList.lookup (s.memoryView (language := language)).storage r.1 = some (row (language := language) r).2.1.2 :=
   AList.lookup_of_mem ((storageKeys s).symm ▸ reg.1) (viewClasses hr)
 
-private theorem view_tables {s : SSA lang profile} (reg : s.RegisterFormation (language := language)) :
+private theorem view_tables {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language)) :
     (s.memoryView (language := language)).TablesWF := by
   refine ⟨viewFnKeys s ▸ reg.1, reg.2.1, storageKeys s ▸ reg.1, reg.2.2.1, ?_, ?_, ?_⟩
   · intro fn classes h
@@ -279,7 +279,7 @@ private theorem view_tables {s : SSA lang profile} (reg : s.RegisterFormation (l
     obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj he
     exact ⟨viewLocals_unique reg hs, graph_view_formed reg hs _⟩
 
-private theorem view_layouts {s : SSA lang profile} (reg : s.RegisterFormation (language := language)) :
+private theorem view_layouts {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language)) :
     LayoutsMatch language.layout (s.memoryView (language := language)) := by
   constructor
   · intro fn ls g h p ty hp
@@ -304,12 +304,12 @@ private theorem view_layouts {s : SSA lang profile} (reg : s.RegisterFormation (
     exact ⟨_, _, ty, _, viewFn hm, List.mem_append_left _ old, syntheticClasses reg hm,
       AList.lookup_of_mem unique (List.mem_append_left _ (List.mem_map.mpr ⟨(p,ty), old, rfl⟩)), actual⟩
 
-private theorem term_origins (base : Nat) (t : Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) :
-    (SSA.viewTerm (language := language) base t).origins = t.origins := by cases t <;> rfl
+private theorem term_origins (base : Nat) (t : Terminator (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool)) :
+    (LegacySSA.viewTerm (language := language) base t).origins = t.origins := by cases t <;> rfl
 
-theorem SSA.memoryView_origins (s : SSA lang profile) :
+theorem LegacySSA.memoryView_origins (s : LegacySSA lang profile) :
     (s.memoryView (language := language)).origins = s.origins := by
-  simp only [ssa_decode, Memory.origins, SSA.origins, BIR.registerView, List.flatMap_map,
+  simp only [ssa_decode, Memory.origins, LegacySSA.origins, LegacyBIR.registerView, List.flatMap_map,
     CFG.origins, Array.toList_map, List.map_map, term_origins, Function.comp_def]
 
 
@@ -350,7 +350,7 @@ private theorem extendMutable {Ty G : Type} {fns : AList FnId (LocalTypes Ty × 
           exact all p (by simpa [lookup] using prev)
     · exact formed.2 k roots (AList.mem_of_mem_erase fn old)
 
-private theorem view_mutable {s : SSA lang profile} (reg : s.RegisterFormation (language := language)) :
+private theorem view_mutable {s : LegacySSA lang profile} (reg : s.RegisterFormation (language := language)) :
     MutableLocalsWF (s.memoryView (language := language)).functions (s.memoryView (language := language)).mutableLocals := by
   let v := s.memoryView (language := language)
   have initial : MutableLocalsWF v.functions s.mutableLocals := by
@@ -386,7 +386,7 @@ private theorem view_mutable {s : SSA lang profile} (reg : s.RegisterFormation (
 
 /-- Register formation already determines the structure of the decoded execution view.
 Source declaration semantics and lexical origin binding are inherited independently. -/
-theorem SSA.RegisterFormation.memoryView_viewWF {s : SSA lang profile}
+theorem LegacySSA.RegisterFormation.memoryView_viewWF {s : LegacySSA lang profile}
     (reg : s.RegisterFormation (language := language)) (decl : DeclarationsWF s.declarations)
     (origins : ∀ o ∈ s.origins, ∃ span, o.lexical.Binds s.project span) :
     (s.memoryView (language := language)).ViewWF (language := language) := by
@@ -395,7 +395,7 @@ theorem SSA.RegisterFormation.memoryView_viewWF {s : SSA lang profile}
   · rw [viewFnKeys]
     obtain ⟨r, found⟩ := Option.isSome_iff_exists.mp reg.2.2.2.2.2.1
     exact List.mem_map.mpr ⟨_, AList.lookup_mem found, rfl⟩
-  · rw [SSA.memoryView_origins]
+  · rw [LegacySSA.memoryView_origins]
     exact origins
   · intro table ht slot hs
     obtain ⟨_, _, _, _, all⟩ := reg.2.2.2.2.2.2.2.2.1 table ht

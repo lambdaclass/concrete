@@ -91,17 +91,17 @@ private def source : MIR lowering profile := {mir with
     ⟨⟨1⟩, [⟨aggregateTy, dst.logical⟩, ⟨u32, fieldDst.logical⟩], [], .ret (some ⟨u8, .literal ⟨[42]⟩⟩), []⟩]⟩)]}
 
 private def regGraph {T : Type} (jump ret : T) :
-    CFG (Sigma (SSAValue baseLang.operands.Ty)) (LocatedOp (SSAInst lowering)) T :=
+    CFG (Sigma (LegacySSAValue baseLang.operands.Ty)) (LocatedOp (LegacySSAInst lowering)) T :=
   ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime backing⟩, ⟨origin, .store backingPlace.logical (.literal ⟨[42]⟩)⟩], jump, []⟩,
     ⟨⟨1⟩, [⟨aggregateTy, ⟨0⟩⟩, ⟨u32, ⟨1⟩⟩], [⟨origin, .beginLifetime dst.logical.root⟩,
       ⟨origin, .store dst.logical (.value ⟨0⟩)⟩, ⟨origin, .store fieldDst.logical (.value ⟨1⟩)⟩], ret, []⟩]⟩
 
-private def regEdge : CFGEdge (Sigma (SSARead _ lowering.literal)) :=
+private def regEdge : CFGEdge (Sigma (LegacySSARead _ lowering.literal)) :=
   ⟨⟨1⟩, [⟨aggregateTy, .literal ⟨[42]⟩⟩, ⟨u32, .literal ⟨[42,0,0,0]⟩⟩]⟩
-private def ssa (s : Scenario) (fixed : Bool) : SSA lowering profile :=
+private def ssa (s : Scenario) (fixed : Bool) : LegacySSA lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts := (memory s fixed).layouts
    functions := [(mir.entry, locals, regGraph (.jump regEdge) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)))]}
-private def bir (s : Scenario) (fixed : Bool) : BIR lowering profile :=
+private def bir (s : Scenario) (fixed : Bool) : LegacyBIR lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts := (memory s fixed).layouts, sites := #[]
    functions := [(mir.entry, locals, regGraph (.jump regEdge) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)))]}
 
@@ -119,7 +119,7 @@ theorem malformed_refused (s : Scenario) :
   · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
   · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
 
-private def oneByte (align : Nat) : BIR lowering profile :=
+private def oneByte (align : Nat) : LegacyBIR lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, sites := #[]
    layouts := [(mir.entry, [(⟨0⟩, .scalar 1 align)])]
    functions := [(mir.entry, [(⟨0⟩, u8)], ⟨⟨0⟩, #[
@@ -176,8 +176,8 @@ theorem padded_lowering (s : Scenario) :
   have hBirView : ((bir s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
     (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
   refine ⟨by cases s <;> with_unfolding_all rfl, handoff s,
-    ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide), hSsaView⟩,
-    ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide),
+    ⟨(LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide), hSsaView⟩,
+    ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide),
       ?_, by cases s <;> decide,
       fun o ho => hBirView.origins_bind o (by cases s <;> with_unfolding_all exact ho),
       nofun, hBirView⟩⟩

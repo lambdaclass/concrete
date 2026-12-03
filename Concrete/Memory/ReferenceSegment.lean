@@ -7,10 +7,10 @@ namespace LocalFrame
 variable {slice : Slice} (f : LocalFrame slice)
 
 def block (b : EarlySSABlock slice) : Prop :=
-  (∀ p ∈ b.params, f.valid p.1) ∧ f.ops b.body ∧ reads (RegTerminator.ofSSA b.ending).reads
+  (∀ p ∈ b.params, f.valid p.1) ∧ f.ops b.body ∧ reads (LegacyRegTerminator.ofSSA b.ending).reads
 
 def segment (s : LoweredSegment slice) : Prop :=
-  f.ops s.body ∧ reads (RegTerminator.ofSSA s.ending).reads ∧ ∀ b ∈ s.extraBlocks, f.block b
+  f.ops s.body ∧ reads (LegacyRegTerminator.ofSSA s.ending).reads ∧ ∀ b ∈ s.extraBlocks, f.block b
 
 theorem prependOps {s : LoweredSegment slice} (tail : f.segment s)
     {xs} (front : f.ops xs) (boundaries : List Origin) :
@@ -34,7 +34,7 @@ theorem forget_env {env : EarlySSAEnv slice} (h : f.env env) (r : PlaceId) :
 theorem splitSegment (seg : LoweredSegment slice) (tail : f.segment seg)
     (t : IntTy) (o : Origin) (nr nb : Nat) (d : MemoryPlace EarlyTy (.scalar (.int t)))
     (cs : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
-    (l r : SSARead EarlyTy (EarlyLowering slice).literal (.scalar (.int t))) {ls rs stores}
+    (l r : LegacySSARead EarlyTy (EarlyLowering slice).literal (.scalar (.int t))) {ls rs stores}
     (left : f.ops ls) (right : f.ops rs) (writes : f.ops stores)
     (added : f.ops [⟨o,.addWithOverflow t ⟨nr⟩ ⟨nr+1⟩ l r⟩])
     (params : ∀ p ∈ (continuationPlan cs env d ⟨nr⟩ (nr+2)).params, f.valid p.1)

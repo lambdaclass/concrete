@@ -9,15 +9,15 @@ namespace Concrete.Memory.ReferenceSSA
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {slice : Slice} {profile : Profile}
-private abbrev Params := List (Sigma (SSAValue EarlyTy))
+private abbrev Params := List (Sigma (LegacySSAValue EarlyTy))
 private abbrev MRead := Sigma (MemoryRead EarlyTy (Literal EarlyTy))
-private abbrev R := Sigma (SSARead EarlyTy (Literal EarlyTy))
+private abbrev R := Sigma (LegacySSARead EarlyTy (Literal EarlyTy))
 private abbrev SEdge := CFGEdge R
 
 private def Good (slice : Slice) (ps : Params) (r : R) : Prop :=
   match r with
   | ⟨ty, .literal lit⟩ => ((EarlyLang slice).literal ty lit.encoding).isSome = true
-  | ⟨ty, .value v⟩ => (⟨ty, v⟩ : Sigma (SSAValue EarlyTy)) ∈ ps
+  | ⟨ty, .value v⟩ => (⟨ty, v⟩ : Sigma (LegacySSAValue EarlyTy)) ∈ ps
 
 private def EnvGood (ps : Params) (env : EarlySSAEnv slice) : Prop :=
   ∀ root r, env root = some r → Good slice ps r
@@ -59,7 +59,7 @@ private theorem bind_good {ps : Params} {env : EarlySSAEnv slice} (he : EnvGood 
     | cons r rs =>
       apply ih (args := rs) (env := env.set p.2.logical.root r) ?_ (fun x h => ha x (.tail _ h))
       intro k read eq
-      unfold SSAEnv.set at eq
+      unfold LegacySSAEnv.set at eq
       split at eq
       · cases eq; exact ha _ (.head _)
       · exact he _ _ eq
@@ -73,7 +73,7 @@ private theorem slots_good (slots : List (PlaceId × EarlyTy)) (ps : Params) :
     | nil => exact fun _ _ h => nomatch h
     | cons v vs =>
       intro root r h
-      simp only [envFromSlots, SSAEnv.set] at h
+      simp only [envFromSlots, LegacySSAEnv.set] at h
       split at h
       · cases h; exact List.mem_cons_self
       · have ok := ih vs root r h
@@ -142,7 +142,7 @@ private abbrev EdgeGood (graph : EarlyMemGraph slice) (roots : List (PlaceId × 
     (sink e : SEdge) : Prop :=
   e = sink ∨ (∃ b ∈ graph.blocks.toList, e.target = ⟨b.id.id + 1⟩) ∧ e.arguments.map Sigma.fst = roots.map Prod.snd
 
-private def ReturnOK (result : Option EarlyTy) : RegTerminator (EarlyLowering slice) → Prop
+private def ReturnOK (result : Option EarlyTy) : LegacyRegTerminator (EarlyLowering slice) → Prop
   | .ret val => val.map Sigma.fst = result
   | .invalid => False
   | _ => True
@@ -158,7 +158,7 @@ private theorem term_good {graph : EarlyMemGraph slice} {ps : Params} {env : Ear
     (he : EnvGood ps env) (inputs : ∀ a ∈ terminatorReads t, a.2.formationOperand.check (EarlyLang slice) ls = true)
     (ret : MemoryReturnOK (slice := slice) result t) :
     let sink : SEdge := ⟨sinkId, []⟩
-    let out := RegTerminator.ofSSA (originlessTerm graph roots env sink t)
+    let out := LegacyRegTerminator.ofSSA (originlessTerm graph roots env sink t)
     (∀ edge ∈ out.successors, EdgeGood graph roots sink edge) ∧ ReturnOK result out ∧
       ∀ r ∈ out.reads, Good slice ps r := by
   let sink : SEdge := ⟨sinkId, []⟩
@@ -234,10 +234,10 @@ private theorem good_scoped {ps : Params} {r : R} (h : Good slice ps r) : ReadIn
   rcases r with ⟨ty, rd⟩
   cases rd with
   | literal _ => trivial
-  | value v => exact List.mem_map_of_mem (f := fun p : Sigma (SSAValue EarlyTy) => (p.2.id, p.1)) h
+  | value v => exact List.mem_map_of_mem (f := fun p : Sigma (LegacySSAValue EarlyTy) => (p.2.id, p.1)) h
 
 private theorem good_literal {ps : Params} {r : R} (h : Good slice ps r) :
-    readLiteralOk (EarlyLang slice) (lang := EarlyLowering slice) r = true := by
+    legacyReadLiteralOk (EarlyLang slice) (lang := EarlyLowering slice) r = true := by
   rcases r with ⟨ty, rd⟩
   cases rd with | literal _ => exact h | value _ => rfl
 
@@ -280,21 +280,21 @@ private theorem sink_bound {blocks : List (EarlyMemBlock slice)} (initial : Nat)
     · exact all x h
 
 private abbrev blockNorm (b : EarlySSABlock slice) :
-    Block (Sigma (SSAValue EarlyTy)) (LocatedOp (SSAInst (EarlyLowering slice))) (RegTerminator (EarlyLowering slice)) :=
-  ⟨b.id, b.params, b.body, RegTerminator.ofSSA b.ending, b.boundaryOrigins⟩
+    Block (Sigma (LegacySSAValue EarlyTy)) (LocatedOp (LegacySSAInst (EarlyLowering slice))) (LegacyRegTerminator (EarlyLowering slice)) :=
+  ⟨b.id, b.params, b.body, LegacyRegTerminator.ofSSA b.ending, b.boundaryOrigins⟩
 
-private theorem empty_formed {prog : NormalizedRegProgram (EarlyLowering slice) profile} {fn ls entry blocks sig}
+private theorem empty_formed {prog : LegacyNormalizedRegProgram (EarlyLowering slice) profile} {fn ls entry blocks sig}
     (loc : (List.map Prod.fst ls).Nodup ∧ ∀ p ∈ ls, typeValid (EarlyLang slice) prog.declarations profile.memoryTarget p.2 = true)
     (found : AList.lookup prog.signatures fn = some sig)
     (start : ∃ b ∈ blocks, b.id = entry ∧ b.params.map Sigma.fst = sig.parameters)
     (nodes : (blocks.map Block.id).Nodup) (unique : ((blocks.flatMap allBlockDefs).map Prod.fst).Nodup)
     (facts : ∀ b ∈ blocks, b.body = [] ∧
       (∀ p ∈ b.params, typeValid (EarlyLang slice) prog.declarations profile.memoryTarget p.1 = true) ∧
-      (∀ e ∈ (RegTerminator.ofSSA b.ending).successors, ∃ target ∈ blocks, target.id = e.target ∧
+      (∀ e ∈ (LegacyRegTerminator.ofSSA b.ending).successors, ∃ target ∈ blocks, target.id = e.target ∧
         e.arguments.map Sigma.fst = target.params.map Sigma.fst) ∧
-      ReturnOK sig.result (RegTerminator.ofSSA b.ending) ∧
-      ∀ r ∈ (RegTerminator.ofSSA b.ending).reads, Good slice b.params r) :
-    FunctionRegisterFormed (EarlyLang slice) prog fn ls (normalizedBlocks entry blocks) := by
+      ReturnOK sig.result (LegacyRegTerminator.ofSSA b.ending) ∧
+      ∀ r ∈ (LegacyRegTerminator.ofSSA b.ending).reads, Good slice b.params r) :
+    LegacyFunctionRegisterFormed (EarlyLang slice) prog fn ls (normalizedBlocks entry blocks) := by
   have scope := registerScope_of_blocks entry blocks nodes unique (by
     intro b hb
     obtain ⟨empty, _, _, _, reads⟩ := facts b hb
@@ -323,24 +323,24 @@ private theorem empty_formed {prog : NormalizedRegProgram (EarlyLowering slice) 
       obtain ⟨dest, hd, idEq, tys⟩ := edges e he
       exact ⟨blockNorm dest, List.mem_map_of_mem hd, idEq, tys⟩
     · dsimp only
-      cases he : RegTerminator.ofSSA old.ending <;> simp only [he, ReturnOK] at ret ⊢ <;> exact ret
+      cases he : LegacyRegTerminator.ofSSA old.ending <;> simp only [he, ReturnOK] at ret ⊢ <;> exact ret
     · intro op hop
       change op ∈ old.body.zipIdx at hop
       rw [empty] at hop
       cases hop
 
 private theorem normalized_successors (term : EarlySSATerm slice) :
-    (RegTerminator.ofSSA term).successors = term.successors := by cases term <;> rfl
+    (LegacyRegTerminator.ofSSA term).successors = term.successors := by cases term <;> rfl
 
 /-- Even with no location available for load/store instructions, direct root forwarding
 produces a formed function at the declared signature. -/
 theorem originlessGraph_formed {m : EarlyMem slice profile} (wf : m.HandoffWF (language := EarlyLang slice))
     {fn ls g} (hm : (fn, ls, g) ∈ m.functions) {entry : EarlyMemBlock slice}
     (lookup : g.blocks.find? (·.id == g.entry) = some entry)
-    (prog : NormalizedRegProgram (EarlyLowering slice) profile)
+    (prog : LegacyNormalizedRegProgram (EarlyLowering slice) profile)
     (decls : prog.declarations = m.declarations) (sigs : prog.signatures = m.signatures) :
     let out := originlessGraph g ls entry
-    FunctionRegisterFormed (EarlyLang slice) prog fn (physicalLocals m.storage fn ls)
+    LegacyFunctionRegisterFormed (EarlyLang slice) prog fn (physicalLocals m.storage fn ls)
       (normalizedBlocks out.entry out.blocks.toList) := by
   obtain ⟨_, cfg, sig, found, ⟨original, ho, idEq, entryTypes⟩, signatures⟩ := wf.tablesWF.2.2.2.2.2.2 _ _ _ hm
   have atEntry := Concrete.Memory.findBlock_of_mem cfg.1 ho
@@ -441,7 +441,7 @@ theorem originlessGraph_formed {m : EarlyMem slice profile} (wf : m.HandoffWF (l
     simp only [Nat.zero_add] at app
     rw [pos, app]
     exact List.nodup_range' ..
-  change FunctionRegisterFormed _ _ _ _ (normalizedBlocks ⟨0⟩ blocks)
+  change LegacyFunctionRegisterFormed _ _ _ _ (normalizedBlocks ⟨0⟩ blocks)
   apply empty_formed (decls ▸ physicalLocals_formed wf hm) (sigs ▸ found) ⟨begin, .head _, rfl, entrySig⟩ nodes unique
   intro sb hs
   rcases List.mem_cons.mp hs with rfl | more

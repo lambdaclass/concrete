@@ -927,20 +927,20 @@ private partial def scanTermStep (origin : Name) (e : Expr)
   | _ => return none
 
 /-- Recognize the exact five finite-ID structural renaming maps carried by the frozen
-`SSAGraph.LowersFrom` correspondence (`BlockId → BlockId`, `Nat → Nat`, `SSAEnv Ty lang`,
-`BlockId → SSAEnv Ty lang`, and `BlockId → List (SSABlock × LocatedOp SSAInst)`), verifying
+`LegacySSAGraph.LowersFrom` correspondence (`BlockId → BlockId`, `Nat → Nat`, `LegacySSAEnv Ty lang`,
+`BlockId → LegacySSAEnv Ty lang`, and `BlockId → List (LegacySSABlock × LocatedOp LegacySSAInst)`), verifying
 that every codomain carrier is data-only. Never admits arbitrary arrows or decoders. -/
 private partial def isSSACorrespondenceType (origin : Name) (ty : Expr)
     (inProgressData : List (Name × Array Expr)) (fuel : Nat) : AuditM Bool := do
   let ssaOrigins : List Name :=
-    [``Concrete.Interfaces.SSAGraph.LowersFrom,
-      ``Concrete.Interfaces.SSAGraph.InstsLower,
-      ``Concrete.Interfaces.SSAGraph.InstsLowerTrace,
-      ``Concrete.Interfaces.WriteDest,
-      ``Concrete.Interfaces.WriteBindings,
-      ``Concrete.Interfaces.EdgeLowers,
-      ``Concrete.Interfaces.TermLowers,
-      ``Concrete.Interfaces.EdgeTransfersEnv]
+    [``Concrete.Interfaces.LegacySSAGraph.LowersFrom,
+      ``Concrete.Interfaces.LegacySSAGraph.InstsLower,
+      ``Concrete.Interfaces.LegacySSAGraph.InstsLowerTrace,
+      ``Concrete.Interfaces.LegacyWriteDest,
+      ``Concrete.Interfaces.LegacyWriteBindings,
+      ``Concrete.Interfaces.LegacyEdgeLowers,
+      ``Concrete.Interfaces.LegacyTermLowers,
+      ``Concrete.Interfaces.LegacyEdgeTransfersEnv]
   unless ssaOrigins.contains origin do return false
   let tyW ← whnf ty
   match tyW with
@@ -953,15 +953,15 @@ private partial def isSSACorrespondenceType (origin : Name) (ty : Expr)
     if dW.isConstOf ``Nat && bW.isConstOf ``Nat then
       return true
     if dW.isConstOf ``ConcreteSpec.Core.PlaceId then
-      -- `SSAEnv Ty lang = PlaceId → Option (Sigma (SSARead Ty lang.literal))`
+      -- `LegacySSAEnv Ty lang = PlaceId → Option (Sigma (LegacySSARead Ty lang.literal))`
       if bW.getAppFn.isConstOf ``Option && bW.getAppArgs.size == 1 then
         return (← rejectNonDataTypeCore bW inProgressData (fuel - 1) false).isNone
       return false
     if dW.isConstOf ``ConcreteSpec.Core.BlockId then
-      -- `BlockId → SSAEnv Ty lang`
+      -- `BlockId → LegacySSAEnv Ty lang`
       if bW.isForall then
         return ← isSSACorrespondenceType origin bW inProgressData fuel
-      -- `BlockId → List (SSABlock lang × LocatedOp (SSAInst lang))`
+      -- `BlockId → List (LegacySSABlock lang × LocatedOp (LegacySSAInst lang))`
       if bW.getAppFn.isConstOf ``List && bW.getAppArgs.size == 1 then
         return (← rejectNonDataTypeCore bW inProgressData (fuel - 1) false).isNone
       return false
@@ -1481,8 +1481,8 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
             if exprW != expr then
               pure (some (← auditPropExprCore nextOrigin exprW pos inProgressData inProgressProps' inProgressTerms (fuel - 1)))
             else if isAuditPropNamespace env name then
-              -- Structurally recursive `Prop` definitions (e.g. `AllLoads`, `OperandsImage`,
-              -- `ParamStores`) do not reduce on an abstract list under `unfoldDefinition?`;
+              -- Structurally recursive `Prop` definitions (e.g. `LegacyAllLoads`, `LegacyOperandsImage`,
+              -- `LegacyParamStores`) do not reduce on an abstract list under `unfoldDefinition?`;
               -- instantiate their actual definition body and audit it via `recInfo`/`matchMatcherApp?`.
               let instVal := mkAppN (info.value.instantiateLevelParams info.levelParams lvls) args
               pure (some (← auditPropExprCore nextOrigin instVal pos inProgressData inProgressProps' inProgressTerms (fuel - 1)))
@@ -1652,7 +1652,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
             return some hit
         return none
     -- Handle Lean's `(I.brecOn.go ... t F).1` structural recursion into `Prop` directly
-    -- (generated when `I.brecOn` unfolds in recursive `Prop` definitions like `AllLoads`).
+    -- (generated when `I.brecOn` unfolds in recursive `Prop` definitions like `LegacyAllLoads`).
     if let .proj ``PProd 0 inner := fn then
       let innerFn := inner.getAppFn
       let innerArgs := inner.getAppArgs
@@ -1685,7 +1685,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
               mkAppN (mkAppN stepFn sxs) args
           auditPropExprCore origin applied pos inProgressData inProgressProps inProgressTerms (fuel - 1)
     -- Inductive-hypothesis projection `f.1` / `f.2.1` inside Lean's `*.brecOn` structural
-    -- recursion on `Prop` definitions (`AllLoads`, `OperandsImage`, `ParamStores`, etc.),
+    -- recursion on `Prop` definitions (`LegacyAllLoads`, `LegacyOperandsImage`, `LegacyParamStores`, etc.),
     -- where `f` has type `*.below ...` (rejected in all user binders by `rejectNonDataTypeCore`).
     let rec stripPProdProj : Expr → Option Expr
       | .proj ``PProd _ inner =>
@@ -2056,7 +2056,7 @@ both the BIR input and the profile-selected backend output at this slice and pro
 private inductive FixedTrust (slice : Slice) (profile : Profile) :
     {A B : Type} → Pipeline A B → Prop
   | llvm {target maxSlots maxStack maxWork}
-      {edge : Stage (BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+      {edge : Stage (LegacyBIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
         StageFailure (BackendOutput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)} :
       profile = ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ →
       edge.kind = .namedPremise "P_print" →
@@ -2064,7 +2064,7 @@ private inductive FixedTrust (slice : Slice) (profile : Profile) :
         ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ →
       FixedTrust slice profile (.next edge .done)
   | lcb {target maxSlots maxStack maxWork}
-      {edge : Stage (BIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)
+      {edge : Stage (LegacyBIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)
         StageFailure (BackendOutput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)} :
       profile = ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ →
       edge.kind = .directProof →
@@ -2316,7 +2316,7 @@ private def passingDataSubtype : Prop :=
 
 -- ISS-0131 controls: let-bound decoder existence and its negated hypothesis in `P_print`.
 private def plantedPPrintLetExists (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   let witness := ∃ decode : ByteArray → Option UInt8, decode ByteArray.empty = none
   ¬ witness → P_print (language := sliceLanguage slice0) bir output
 
@@ -2330,7 +2330,7 @@ private def plantedFunctionConstExists : Prop :=
   ¬ (Function.const Nat Exists 0) (fun (decode : ByteArray → Option UInt8) => decode ByteArray.empty = none)
 
 private def passingUnmodifiedPPrint (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   P_print (language := sliceLanguage slice0) bir output
 
 /-! ### Codex round-2 counterexample controls (ISS-0114 / ISS-0131, all 6 counterexamples) -/
@@ -2410,13 +2410,13 @@ private def passingFinWidthProp (bs : ByteArray) : Prop :=
 -- `W := ∃ decode : ByteArray → UInt64, decode out.packageBytes.component = 0`.
 -- 4a: `¬ (∃ _ : W, True)` (Prop-typed existential domain).
 private def plantedPPrintNegExistsProp (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   let W := ∃ decode : ByteArray → UInt64, decode output.packageBytes.component = 0
   ¬ (∃ _ : W, True) → P_print (language := sliceLanguage slice0) bir output
 
 -- 4b: Bool match on `decide W` (matcher discriminant carrying a classical decision of `W`).
 private noncomputable def plantedPPrintMatchDecide (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   open Classical in
   let W := ∃ decode : ByteArray → UInt64, decode output.packageBytes.component = 0
   (match decide W with
@@ -2425,7 +2425,7 @@ private noncomputable def plantedPPrintMatchDecide (profile : Profile)
 
 -- 4c: Function-typed equality `(fun d => d bs) = (fun _ => 0)`.
 private def plantedPPrintFnEq (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   ((fun d : ByteArray → UInt64 => d output.packageBytes.component) =
     (fun _ : ByteArray → UInt64 => (0 : UInt64))) →
     P_print (language := sliceLanguage slice0) bir output
@@ -2444,7 +2444,7 @@ open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open Lean Meta Elab Command
 
 private def plantedPPrintLocalLCBNamespace (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   LeanCompilerBackend.PlantedLocalGuard output.packageBytes.component →
     P_print (language := sliceLanguage slice0) bir output
 
@@ -2452,7 +2452,7 @@ private def plantedPPrintLocalLCBNamespace (profile : Profile)
   ⟨fun _ _ => ¬ ∃ decode : ByteArray → UInt64, decode bs = 0⟩
 
 private def plantedPPrintCustomLT (profile : Profile)
-    (bir : BIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR (sliceLoweringLanguage slice0) profile) (output : LLVMInput profile) : Prop :=
   @LT.lt Unit (evilLTInstance output.packageBytes.component) () () →
     P_print (language := sliceLanguage slice0) bir output
 

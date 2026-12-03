@@ -1350,24 +1350,24 @@ theorem reachable_transferCheckpoint {memory : Interfaces.Memory lang profile}
     memory.TransferCheckpoint q ceiling :=
   (reachable_residentHandles reached).transferCheckpoint hge
 
-/-- Every reachable state of `SSA.Execution` satisfies `ResidentHandles` (`ISS-0125`). -/
-theorem reachable_ssa_residentHandles {ssa : SSA lang profile}
+/-- Every reachable state of `LegacySSA.Execution` satisfies `ResidentHandles` (`ISS-0125`). -/
+theorem reachable_ssa_residentHandles {ssa : LegacySSA lang profile}
     {q : MemoryRegisters language profile}
-    (reached : (Interfaces.SSA.Execution (language := language)).finite ssa q) :
+    (reached : (Interfaces.LegacySSA.Execution (language := language)).finite ssa q) :
     ResidentHandles (ssa.memoryView (language := language)) q :=
-  finite_invariant (Interfaces.SSA.Execution (language := language)) ssa
+  finite_invariant (Interfaces.LegacySSA.Execution (language := language)) ssa
     (ResidentHandles (ssa.memoryView (language := language)))
     (fun _ hinit => ResidentHandles.initial (by
       have heq : _ = _ := hinit
       rw [heq]; exact ⟨rfl, rfl, rfl, rfl⟩))
     (fun _ _ h tick => h.of_step tick.2.1) reached
 
-/-- Every reachable state of `BIR.Execution` satisfies `ResidentHandles` (`ISS-0125`). -/
-theorem reachable_bir_residentHandles {bir : BIR lang profile}
+/-- Every reachable state of `LegacyBIR.Execution` satisfies `ResidentHandles` (`ISS-0125`). -/
+theorem reachable_bir_residentHandles {bir : LegacyBIR lang profile}
     {q : MemoryRegisters language profile}
-    (reached : (Interfaces.BIR.Execution (language := language)).finite bir q) :
+    (reached : (Interfaces.LegacyBIR.Execution (language := language)).finite bir q) :
     ResidentHandles (bir.memoryView (language := language)) q :=
-  finite_invariant (Interfaces.BIR.Execution (language := language)) bir
+  finite_invariant (Interfaces.LegacyBIR.Execution (language := language)) bir
     (ResidentHandles (bir.memoryView (language := language)))
     (fun _ hinit => ResidentHandles.initial (by
       have heq : _ = _ := hinit

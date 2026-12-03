@@ -55,7 +55,7 @@ theorem LocalFrame.edgePlan (roots : List PlaceId) (env : EarlySSAEnv slice)
   exact he.1 _ _ _ (captureBindings_mem.mp hp).2
 
 theorem LocalFrame.continuation (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
-    {t} (dst : MemoryPlace EarlyTy t) (wrapped : SSAValue EarlyTy t) (first : Nat)
+    {t} (dst : MemoryPlace EarlyTy t) (wrapped : LegacySSAValue EarlyTy t) (first : Nat)
     (he : f.env env) (ht : f.valid t) :
     let c := continuationPlan classes env dst wrapped first
     (∀ p ∈ c.params, f.valid p.1) ∧ LocalFrame.reads c.arguments ∧ f.env c.env := by

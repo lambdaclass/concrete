@@ -20,7 +20,7 @@ private abbrev nonzeroAddressLanguage : CoreLanguage :=
       obtain ⟨_, _, _, rfl⟩ := h
       exact bound}
 
-private def nonzeroAddressBIR (project : Project) : BIR testLowering testProfile :=
+private def nonzeroAddressBIR (project : Project) : LegacyBIR testLowering testProfile :=
   let block := {birReturnBlock false with
     body := [⟨testOrigin, .op (opcode := .named ⟨"address"⟩) (ty := ()) ⟨0⟩ () .nil
       [⟨(), ⟨shadowRoot, []⟩⟩]⟩]}
@@ -39,7 +39,7 @@ private def addressAtOne : MemoryRegisters nonzeroAddressLanguage testProfile :=
 set_option maxRecDepth 3072 in
 set_option maxHeartbeats 1000000 in
 example (project : Project) :
-    let exec := BIR.Execution (language := nonzeroAddressLanguage)
+    let exec := LegacyBIR.Execution (language := nonzeroAddressLanguage)
     ∃ next, exec.step (nonzeroAddressBIR project) addressAtOne next ∧
       next.addressIds = [(shadowRoot, ⟨0⟩)] ∧
       next.virtualValues = [(⟨2⟩, .scalar (.int .u8 17))] := by
@@ -68,7 +68,7 @@ example (project : Project) :
 
 -- An undeclared physical lifetime operand cannot start the synthetic storage
 -- reserved for a later register definition.
-private def unknownLifetimeBIR (project : Project) : BIR testLowering testProfile :=
+private def unknownLifetimeBIR (project : Project) : LegacyBIR testLowering testProfile :=
   let block := {birReturnBlock false with
     body := [⟨testOrigin, .beginLifetime shadowRoot⟩,
       ⟨testOrigin, .op (opcode := .named ⟨"unused"⟩) (ty := ()) ⟨0⟩ () .nil⟩]}
@@ -79,7 +79,7 @@ example (project : Project) :
     let bir := unknownLifetimeBIR project
     let view := bir.memoryView (language := testLanguage)
     view.classAt (language := testLanguage) bir.entry shadowRoot = none ∧
-    ∀ next, ¬ view.Begins (language := testLanguage) (BIR.entryState bir) shadowRoot next := by
+    ∀ next, ¬ view.Begins (language := testLanguage) (LegacyBIR.entryState bir) shadowRoot next := by
   refine ⟨by with_unfolding_all rfl, ?_⟩
   intro next begins
   rcases begins.2 with virtual | materialized

@@ -36,7 +36,7 @@ private def memoryLiteral (memory : Memory returnLowering testProfile) :
     | _ => .error (.invalidInput rule)
   | _ => .error (.invalidInput rule)
 
-private def ssaLiteral (ssa : SSA returnLowering testProfile) :
+private def ssaLiteral (ssa : LegacySSA returnLowering testProfile) :
     Except StageFailure (List UInt8 × List Origin) :=
   memoryLiteral (ssa.memoryView (language := earlyFixtureLanguage))
 
@@ -48,12 +48,12 @@ def literalReturnPasses : Passes slice0 testProfile :=
     lowerMemory := fun mir => .ok (mir.logicalView (language := earlyFixtureLanguage))
     buildSSA := fun memory => do
       let (bytes, origins) ← memoryLiteral memory
-      let graph : SSAGraph returnLowering :=
+      let graph : LegacySSAGraph returnLowering :=
         singleBlockGraph (.ret (some ⟨returnType, .literal ⟨bytes⟩⟩)) origins
       return ⟨memory.project, memory.entry, memory.signatures, [(memory.entry, [], graph)], memory.layouts, [], memory.declarations⟩
     buildBIR := fun ssa => do
       let (bytes, origins) ← ssaLiteral ssa
-      let graph : BIRGraph returnLowering :=
+      let graph : LegacyBIRGraph returnLowering :=
         singleBlockGraph (.ret (some ⟨returnType, .literal ⟨bytes⟩⟩)) origins
       return ⟨ssa.project, ssa.entry, ssa.signatures, [(ssa.entry, [], graph)], ssa.layouts, #[], [], ssa.declarations⟩
     emit := fun bir => do

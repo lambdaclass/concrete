@@ -8,18 +8,18 @@ namespace Concrete.Memory.ReferenceSSA
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
 theorem continuation_types {slice : Slice} (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
-    {ty} (dst : MemoryPlace EarlyTy ty) (w : SSAValue EarlyTy ty) (first : Nat) :
+    {ty} (dst : MemoryPlace EarlyTy ty) (w : LegacySSAValue EarlyTy ty) (first : Nat) :
     let c := continuationPlan classes env dst w first
     c.arguments.map Sigma.fst = c.params.map Sigma.fst := by
   simp [continuationPlan, allocFreshParams_types, List.map_map, Function.comp_def]
 
 theorem continuation_transfer {slice : Slice} (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice)
-    {ty} (dst : MemoryPlace EarlyTy ty) (w : SSAValue EarlyTy ty) (first : Nat)
+    {ty} (dst : MemoryPlace EarlyTy ty) (w : LegacySSAValue EarlyTy ty) (first : Nat)
     (block : EarlySSABlock slice) (id : BlockId) (eqId : block.id = id)
     (params : block.params = (continuationPlan classes env dst w first).params) :
     let before := if dst.storage = .virtual then env.set dst.logical.root ⟨ty, .value w⟩ else env
     let c := continuationPlan classes env dst w first
-    EdgeTransfersEnv before ⟨id, c.arguments⟩ block c.env := by
+    LegacyEdgeTransfersEnv before ⟨id, c.arguments⟩ block c.env := by
   dsimp only
   refine ⟨eqId, params ▸ continuation_types .., ?_⟩
   intro root resultTy targetRead found
@@ -32,7 +32,7 @@ theorem continuation_transfer {slice : Slice} (classes : AList PlaceId StorageCl
   change (if dst.storage = .virtual then restEnv.set dst.logical.root ⟨ty, .value ⟨first⟩⟩ else restEnv)
       root = some ⟨resultTy, targetRead⟩ at found
   have tail (inRest : restEnv root = some ⟨resultTy, targetRead⟩) :
-      ∃ (i : Nat) (pv : SSAValue EarlyTy resultTy) (av : SSARead EarlyTy (EarlyLowering slice).literal resultTy),
+      ∃ (i : Nat) (pv : LegacySSAValue EarlyTy resultTy) (av : LegacySSARead EarlyTy (EarlyLowering slice).literal resultTy),
         targetRead = .value pv ∧ extra[i]? = some ⟨resultTy, pv⟩ ∧
         (carried.map Prod.snd)[i]? = some ⟨resultTy, av⟩ ∧ env root = some ⟨resultTy, av⟩ ∧ skip ≠ some root := by
     obtain ⟨i,v,readEq,hs,hp⟩ := envFromSlots_some tyEq inRest
@@ -52,12 +52,12 @@ theorem continuation_transfer {slice : Slice} (classes : AList PlaceId StorageCl
     simp only [hst, ↓reduceIte] at found ⊢
     by_cases eq : root = dst.logical.root
     · subst root
-      simp only [SSAEnv.set, ↓reduceIte, Option.some.injEq] at found
+      simp only [LegacySSAEnv.set, ↓reduceIte, Option.some.injEq] at found
       cases found
-      exact ⟨0,⟨first⟩, .value w,rfl,rfl,rfl, by simp [SSAEnv.set]⟩
-    · simp only [SSAEnv.set,eq,↓reduceIte] at found
+      exact ⟨0,⟨first⟩, .value w,rfl,rfl,rfl, by simp [LegacySSAEnv.set]⟩
+    · simp only [LegacySSAEnv.set,eq,↓reduceIte] at found
       obtain ⟨i,p,a,hp,hpi,hai,has,_⟩ := tail found
-      exact ⟨i+1,p,a,hp,hpi,hai,by simpa [SSAEnv.set,eq] using has⟩
+      exact ⟨i+1,p,a,hp,hpi,hai,by simpa [LegacySSAEnv.set,eq] using has⟩
   | materialized =>
     simp only [hst, reduceCtorEq, ↓reduceIte] at found ⊢
     obtain ⟨i,p,a,hp,hpi,hai,has,_⟩ := tail found

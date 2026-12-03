@@ -14,8 +14,8 @@ private theorem signature_no_addresses {lang : CoreLanguage} {d target op tys t 
     unfold opcodeSignatureOk at ok
     cases op <;> simp_all
 
-theorem LocalFrame.ordinaryOp (o : Origin) {code ts t} (sv : SSAValue EarlyTy t)
-    (op : (EarlyLowering slice).operation code ts t) (args : Args (SSARead EarlyTy (EarlyLowering slice).literal) ts)
+theorem LocalFrame.ordinaryOp (o : Origin) {code ts t} (sv : LegacySSAValue EarlyTy t)
+    (op : (EarlyLowering slice).operation code ts t) (args : Args (LegacySSARead EarlyTy (EarlyLowering slice).literal) ts)
     (addresses : List (Sigma (MemoryPlace EarlyTy))) {dst mArgs checks}
     (formed : (MemoryInst.op dst op mArgs checks addresses).formationFacts.check (sliceLanguage slice)
       f.declarations f.target f.signatures f.source = true) (valid : f.valid t) (reads : LocalFrame.reads args.toReads) :
@@ -26,18 +26,18 @@ theorem LocalFrame.ordinaryOp (o : Origin) {code ts t} (sv : SSAValue EarlyTy t)
   | cons => cases empty
   | nil =>
     apply f.ops_singleton
-    · apply (instLocalOk_eq (sliceLanguage slice) (lang := EarlyLowering slice) f.declarations f.target f.signatures f.physical _).trans
+    · apply (legacyInstLocalOk_eq (sliceLanguage slice) (lang := EarlyLowering slice) f.declarations f.target f.signatures f.physical _).trans
       change (args.toReads.all _ && (opcodeSignatureOk (sliceLanguage slice) f.declarations f.target code ts t [] && true)) = true
       exact Bool.and_eq_true_iff.mpr ⟨List.all_eq_true.mpr reads,Bool.and_eq_true_iff.mpr ⟨sig,rfl⟩⟩
     · intro d hd; cases List.mem_singleton.mp hd; exact valid
 
-theorem LocalFrame.overflow (o : Origin) (t : IntTy) (dst : SSAValue EarlyTy (.scalar (.int t)))
-    (flag : SSAValue EarlyTy (.scalar .bool)) (l r : SSARead EarlyTy (EarlyLowering slice).literal (.scalar (.int t)))
+theorem LocalFrame.overflow (o : Origin) (t : IntTy) (dst : LegacySSAValue EarlyTy (.scalar (.int t)))
+    (flag : LegacySSAValue EarlyTy (.scalar .bool)) (l r : LegacySSARead EarlyTy (EarlyLowering slice).literal (.scalar (.int t)))
     (left : l.formationOperand.check (sliceLanguage slice) [] = true)
     (right : r.formationOperand.check (sliceLanguage slice) [] = true) :
     f.ops [⟨o,.addWithOverflow t dst flag l r⟩] := by
   apply f.ops_singleton
-  · apply (instLocalOk_eq (sliceLanguage slice) (lang := EarlyLowering slice) f.declarations f.target f.signatures f.physical _).trans
+  · apply (legacyInstLocalOk_eq (sliceLanguage slice) (lang := EarlyLowering slice) f.declarations f.target f.signatures f.physical _).trans
     apply Bool.and_eq_true_iff.mpr
     constructor
     · exact Bool.and_eq_true_iff.mpr ⟨left,Bool.and_eq_true_iff.mpr ⟨right,rfl⟩⟩
@@ -48,7 +48,7 @@ theorem LocalFrame.overflow (o : Origin) (t : IntTy) (dst : SSAValue EarlyTy (.s
     · rfl
     · cases List.mem_singleton.mp h; rfl
 
-theorem LocalFrame.writeBindings {o mb sb env env' stores} (img : WriteBindings (lang := EarlyLowering slice) o mb sb env env' stores)
+theorem LocalFrame.writeBindings {o mb sb env env' stores} (img : LegacyWriteBindings (lang := EarlyLowering slice) o mb sb env env' stores)
     (he : f.env env) (places : ∀ b ∈ mb, f.place b.2.2) :
     f.ops stores ∧ f.env env' ∧ mb.map (fun b => (b.1,b.2.1)) = sb.map (fun b => (b.1,b.2.1)) ∧
     ∀ b ∈ sb, f.valid b.2.1 := by
@@ -62,15 +62,15 @@ theorem LocalFrame.writeBindings {o mb sb env env' stores} (img : WriteBindings 
     · exact (places _ (.head _)).1
     · exact valid _ h
 
-theorem LocalFrame.destructure (o : Origin) {t} (src : MemoryPlace EarlyTy t) (agg : SSAAggregate EarlyTy t)
+theorem LocalFrame.destructure (o : Origin) {t} (src : MemoryPlace EarlyTy t) (agg : LegacySSAAggregate EarlyTy t)
     {mb sb} (formed : (MemoryInst.destructure (lang := EarlyLowering slice) src mb).formationFacts.check
       (sliceLanguage slice) f.declarations f.target f.signatures f.source = true)
     (backing : match agg with | .register _ => True | .materialized p => placeValid (sliceLanguage slice) f.physical p = true)
-    (fields : mb.map (fun b => (b.1,b.2.1)) = sb.map (fun b : FieldId × Sigma (SSAValue EarlyTy) => (b.1,b.2.1)))
+    (fields : mb.map (fun b => (b.1,b.2.1)) = sb.map (fun b : FieldId × Sigma (LegacySSAValue EarlyTy) => (b.1,b.2.1)))
     (valid : ∀ b ∈ sb, f.valid b.2.1) : f.ops [⟨o,.destructure agg sb⟩] := by
   have checked := (Bool.and_eq_true_iff.mp formed).2
   apply f.ops_singleton
-  · change (SSAInst.destructure (lang := EarlyLowering slice) agg sb).formationFacts.check (sliceLanguage slice) f.declarations f.target f.signatures f.physical = true
+  · change (LegacySSAInst.destructure (lang := EarlyLowering slice) agg sb).formationFacts.check (sliceLanguage slice) f.declarations f.target f.signatures f.physical = true
     unfold InstructionFacts.check
     apply Bool.and_eq_true_iff.mpr
     constructor
@@ -84,8 +84,8 @@ theorem LocalFrame.destructure (o : Origin) {t} (src : MemoryPlace EarlyTy t) (a
     obtain ⟨b,hb,rfl⟩ := List.mem_map.mp hd
     exact valid b hb
 
-theorem LocalFrame.call (o : Origin) (fn : FnId) (dst : Option (Sigma (SSAValue EarlyTy)))
-    (args : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))) {md ma ck}
+theorem LocalFrame.call (o : Origin) (fn : FnId) (dst : Option (Sigma (LegacySSAValue EarlyTy)))
+    (args : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))) {md ma ck}
     (formed : (MemoryInst.call (lang := EarlyLowering slice) fn md ma ck).formationFacts.check
       (sliceLanguage slice) f.declarations f.target f.signatures f.source = true)
     (reads : LocalFrame.reads args) (argTypes : ma.map Sigma.fst = args.map Sigma.fst)
@@ -93,7 +93,7 @@ theorem LocalFrame.call (o : Origin) (fn : FnId) (dst : Option (Sigma (SSAValue 
     f.ops [⟨o,.call fn dst args⟩] := by
   have checked := (Bool.and_eq_true_iff.mp formed).2
   apply f.ops_singleton
-  · apply (instLocalOk_eq (sliceLanguage slice) (lang := EarlyLowering slice) f.declarations f.target f.signatures f.physical _).trans
+  · apply (legacyInstLocalOk_eq (sliceLanguage slice) (lang := EarlyLowering slice) f.declarations f.target f.signatures f.physical _).trans
     apply Bool.and_eq_true_iff.mpr
     refine ⟨List.all_eq_true.mpr reads,?_⟩
     change (InstructionAction.call fn (args.map Sigma.fst) (dst.map Sigma.fst)).check (sliceLanguage slice) f.declarations f.target f.signatures f.physical = true

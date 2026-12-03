@@ -80,7 +80,7 @@ private def lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 64, 4096, 1000000⟩
 
 /-- Minimal BIR parameterized by project, profile, and trap table. -/
 private def mkBIR (profile : Profile) (proj : Project) (sites : TrapTable) :
-    BIR s0Lang profile :=
+    LegacyBIR s0Lang profile :=
   let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
   ⟨proj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], sites, [], []⟩
@@ -559,7 +559,7 @@ theorem component_and_launcher_byte_sensitivity :
     in42.packageBytes ≠ inLine2.packageBytes ∧
     -- `P_print` binds `packageBytes` on `.llvm`:
     (P_print (language := s0Core) bir0 in42 →
-      ProgramSafe (BIR.Execution (language := s0Core)) bir0 →
+      ProgramSafe (LegacyBIR.Execution (language := s0Core)) bir0 →
       ¬ llvmBehaviors (E := s0Core.operands.Event) in42.packageBytes .wrong) := by
   intro bir0 birLine2 in0 in42 inLine2
   have hMap0 : bir0.sites.toList.mapM (fun entry => entry.diagnosticLine bir0.project) =

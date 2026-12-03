@@ -57,16 +57,16 @@ program has a handoff and translates this occurrence into one load from the fiel
 theorem residual_field_read :
     mir.HandoffWF (language := language) ∧ lowerGraph (language := language) mir = .ok memory ∧
     memory.HandoffWF (language := language) ∧
-    ReferenceSSA.lowerRead (slice := slice0) (some origin) SSAEnv.empty (.copy ⟨byte, .materialized⟩) 1 =
+    ReferenceSSA.lowerRead (slice := slice0) (some origin) LegacySSAEnv.empty (.copy ⟨byte, .materialized⟩) 1 =
       .ok ([⟨origin, .load ⟨1⟩ byte⟩], .value ⟨1⟩, 2) ∧
-    ∀ ssa : Interfaces.SSA low profile, ¬ BuildsSSAStructure (mir.logicalView (language := language)) ssa := by
+    ∀ ssa : Interfaces.LegacySSA low profile, ¬ LegacyBuildsSSAStructure (mir.logicalView (language := language)) ssa := by
   have ok : lowerGraph (language := language) mir = .ok memory := by with_unfolding_all rfl
   refine ⟨admitted, ok, (lowerGraph_handoff ok admitted.1 admitted.promotionWF).handoff, rfl, ?_⟩
   intro ssa built
   let view := mir.logicalView (language := language)
   let graph := view.functions[0].2.2
   let first := graph.blocks[0]'(by decide +kernel)
-  have matchAdds : ResidualAddsMatch view ssa := built.2.2.2.2.2.1
+  have matchAdds : LegacyResidualAddsMatch view ssa := built.2.2.2.2.2.1
   have residual : (add .virtual).HasResidualAdd := ⟨check, .head _, rfl, rfl⟩
   obtain ⟨t, d, lhs, rhs, _, _, _, _, _, _, env, loads, _, plain, _, _, img, _⟩ :=
     matchAdds.guards_of_residualAdd (fn := base.entry) (mLocals := locals) (mGraph := graph)
@@ -75,26 +75,26 @@ theorem residual_field_read :
   cases t <;> cases plain
   exact (List.cons_ne_nil field []) img.1
 
-private abbrev loadByte : LocatedOp (SSAInst low) := ⟨origin, .load ⟨0⟩ byte⟩
-private abbrev guarded : LocatedOp (SSAInst low) :=
+private abbrev loadByte : LocatedOp (LegacySSAInst low) := ⟨origin, .load ⟨0⟩ byte⟩
+private abbrev guarded : LocatedOp (LegacySSAInst low) :=
   ⟨origin, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.literal ⟨[1]⟩)⟩
-private abbrev onSuccess : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩]⟩
-private def entryStores : List (LocatedOp (SSAInst low)) :=
+private abbrev onSuccess : CFGEdge (Sigma (LegacySSARead EarlyTy low.literal)) := ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩]⟩
+private def entryStores : List (LocatedOp (LegacySSAInst low)) :=
   [⟨origin, .beginLifetime root.root⟩, ⟨origin, .store root (.value ⟨4⟩)⟩]
-private def pro : SSABlock low := ⟨⟨3⟩,[⟨record, ⟨4⟩⟩],entryStores,.jump ⟨⟨0⟩,[]⟩,[]⟩
-private def headBlock : SSABlock low := ⟨⟨0⟩, [], [loadByte, guarded],
+private def pro : LegacySSABlock low := ⟨⟨3⟩,[⟨record, ⟨4⟩⟩],entryStores,.jump ⟨⟨0⟩,[]⟩,[]⟩
+private def headBlock : LegacySSABlock low := ⟨⟨0⟩, [], [loadByte, guarded],
   .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ onSuccess, [origin]⟩
-private def trapBlock : SSABlock low := ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩
-private def cont : SSABlock low := ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩
-private abbrev sg : SSAGraph low := ⟨pro.id, #[pro,headBlock,trapBlock,cont]⟩
+private def trapBlock : LegacySSABlock low := ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩
+private def cont : LegacySSABlock low := ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩
+private abbrev sg : LegacySSAGraph low := ⟨pro.id, #[pro,headBlock,trapBlock,cont]⟩
 private abbrev mg : MemoryGraph low := ⟨⟨0⟩, #[block]⟩
-private def afterGuard : SSAEnv EarlyTy low := SSAEnv.empty.set dst.root ⟨u8, .value ⟨3⟩⟩
-private def ssa : Interfaces.SSA low profile := {
+private def afterGuard : LegacySSAEnv EarlyTy low := LegacySSAEnv.empty.set dst.root ⟨u8, .value ⟨3⟩⟩
+private def ssa : Interfaces.LegacySSA low profile := {
   project := memory.project, entry := memory.entry, signatures := memory.signatures, declarations := memory.declarations
   functions := [(base.entry, [(root.root, record)], sg)], layouts := memory.layouts}
 
 private theorem lowers : sg.LowersFrom mg := by
-  refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], ?_, ?_, ?_, ?_, by unfold SSAGraph.EdgeCoverage; decide +kernel⟩
+  refine ⟨id, fun _ => LegacySSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], ?_, ?_, ?_, ?_, by unfold LegacySSAGraph.EdgeCoverage; decide +kernel⟩
   · exact ⟨block,.head _,rfl,pro,.head _,rfl,(by intro m hm; cases List.mem_singleton.mp hm; decide),
       rfl,.consMaterialized rfl (.inr rfl) .nil,headBlock,.tail _ (.head _),rfl,rfl,
       rfl,rfl,fun _ _ _ h => nomatch h⟩
@@ -105,21 +105,21 @@ private theorem lowers : sg.LowersFrom mg := by
       cases i with
       | zero => cases Option.some.inj hp; cases virtual
       | succ i => change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at hp; simp at hp
-    apply SSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (.inl rfl)
+    apply LegacySSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (.inl rfl)
     have guard : sg.BlockGuardsAddWithOverflow headBlock .u8 origin ⟨1⟩ ⟨2⟩
         (.value ⟨0⟩) (.literal ⟨[1]⟩) onSuccess cont ⟨3⟩ :=
       ⟨by decide, rfl, ⟨⟨1⟩, []⟩, trapBlock, rfl, rfl, .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
        .tail _ (.tail _ (.tail _ (.head _))), rfl, by decide, rfl, 0, rfl, rfl⟩
-    have transfer : EdgeTransfersEnv (SSAEnv.empty.set dst.root ⟨u8, .value ⟨1⟩⟩) onSuccess cont afterGuard := by
+    have transfer : LegacyEdgeTransfersEnv (LegacySSAEnv.empty.set dst.root ⟨u8, .value ⟨1⟩⟩) onSuccess cont afterGuard := by
       refine ⟨rfl, rfl, fun place ty read h => ?_⟩
-      unfold afterGuard SSAEnv.set SSAEnv.empty at h
+      unfold afterGuard LegacySSAEnv.set LegacySSAEnv.empty at h
       split at h
       · rename_i eq; subst eq
         cases Option.some.inj h
         exact ⟨0, ⟨3⟩, .value ⟨1⟩, rfl, rfl, rfl, rfl⟩
       · cases h
-    refine SSAGraph.InstsLowerTrace.residualAdd (lang := low) (t := .u8) (mInst := add .materialized)
-      (env := SSAEnv.empty) (envCont := afterGuard) (mDst := resultPlace)
+    refine LegacySSAGraph.InstsLowerTrace.residualAdd (lang := low) (t := .u8) (mInst := add .materialized)
+      (env := LegacySSAEnv.empty) (envCont := afterGuard) (mDst := resultPlace)
       (mLhs := .copy ⟨byte, .materialized⟩) (mRhs := .literal ⟨[1]⟩)
       (opLoads := [loadByte]) (contStores := []) (restContBody := [])
       (.mk ⟨check, .head _, rfl, rfl⟩) (.load rfl (.direct rfl .nil)) guard
@@ -148,7 +148,7 @@ The reference function builder produces this very graph. -/
 theorem classified_field_has_structural_output :
     ReferenceSSA.lowerFunction (slice := slice0) memory.storage (some origin) (base.entry, locals, mg) =
       .ok (base.entry, [(root.root, record)], sg) ∧
-    ssa.WF (language := language) ∧ BuildsSSAStructure memory ssa ∧
+    ssa.WF (language := language) ∧ LegacyBuildsSSAStructure memory ssa ∧
       ssa.mutableLocals = memory.materializedMutableLocals := by
   have residual : mg.HasResidualAdd :=
     ⟨block, .head _, ⟨origin, add .materialized⟩, .tail _ (.head _), check, .head _, rfl, rfl⟩

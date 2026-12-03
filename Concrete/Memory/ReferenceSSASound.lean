@@ -9,9 +9,9 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 theorem buildSSA_of_functionsFormed {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := sliceLanguage slice))
     (formed : ∀ rows, lowerFunctions m.storage m.origins.head? m.functions = .ok rows →
-      ∀ r ∈ (RegisterIR.ssa (candidate m rows)).normalize.functions,
-        FunctionRegisterFormed (EarlyLang slice) (RegisterIR.ssa (candidate m rows)).normalize r.1 r.2.1 r.2.2) :
-    ∃ s, buildSSA m = .ok s ∧ s.WF (language := sliceLanguage slice) ∧ BuildsSSAStructure m s ∧
+      ∀ r ∈ (LegacyRegisterIR.ssa (candidate m rows)).normalize.functions,
+        LegacyFunctionRegisterFormed (EarlyLang slice) (LegacyRegisterIR.ssa (candidate m rows)).normalize r.1 r.2.1 r.2.2) :
+    ∃ s, buildSSA m = .ok s ∧ s.WF (language := sliceLanguage slice) ∧ LegacyBuildsSSAStructure m s ∧
       s.mutableLocals = m.materializedMutableLocals := by
   obtain ⟨rows,run⟩ := lowerFunctions_total wf (regularBodiesTotal wf) m.origins.head?
   let s := candidate m rows
@@ -20,7 +20,7 @@ theorem buildSSA_of_functionsFormed {slice : Slice} {profile : Profile} {m : Ear
     unfold buildSSA
     simp only [run,bind,Except.bind]
     change (if s.checkRegisterFormation (language := EarlyLang slice) then _ else _) = (Except.ok s : Except StageFailure _)
-    rw [ite_eq_left ((SSA.checkRegisterFormation_eq_true_iff _).mpr reg)]
+    rw [ite_eq_left ((LegacySSA.checkRegisterFormation_eq_true_iff _).mpr reg)]
     rfl
   have origins := buildSSA_preservesOrigins success
   have view := reg.memoryView_viewWF wf.declarationsWF (fun o ho => wf.origins_bind o (origins.1 o ho))

@@ -14,16 +14,16 @@ def lcbReturnJob (status : BitVec 32) : LCBInput testProfile :=
   ⟨body, [], #[], (Backend.Runtime.qbeDiagnostics []).toUTF8⟩
 
 def birReturnBlock (alternate : Bool) :
-    Block (Sigma (SSAValue Unit)) (LocatedOp (SSAInst testLowering))
-      (BIRTerm (Sigma (SSARead Unit testLowering.literal)) (SSARead Unit testLowering.literal ())) :=
+    Block (Sigma (LegacySSAValue Unit)) (LocatedOp (LegacySSAInst testLowering))
+      (LegacyBIRTerm (Sigma (LegacySSARead Unit testLowering.literal)) (LegacySSARead Unit testLowering.literal ())) :=
   let literal : UInt8 := if alternate then 42 else 0
   ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[literal]⟩⟩), []⟩
 
-def birReturn (project : Project) (alternate : Bool) : BIR testLowering testProfile :=
+def birReturn (project : Project) (alternate : Bool) : LegacyBIR testLowering testProfile :=
   {(testBIR project (profile := testProfile)) with
     functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[birReturnBlock alternate]⟩)]}
 
-abbrev birExecution := BIR.Execution (language := testLanguage)
+abbrev birExecution := LegacyBIR.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
 
 end StageInterfaceControls

@@ -76,7 +76,7 @@ private def dummyRule : RuleId := ⟨`StageInterfaceControls.D5BIR.unused, 1⟩
 
 /-- Build a Slice 0 `Passes` bundle whose `buildBIR` field is `fn`. -/
 private def passesWithBuildBIR (profile : Profile)
-    (fn : SSA s0Low profile → Except StageFailure (BIR s0Low profile)) : Passes slice0 profile where
+    (fn : LegacySSA s0Low profile → Except StageFailure (LegacyBIR s0Low profile)) : Passes slice0 profile where
   lex _ := .error (.missingFile ⟨0⟩)
   elaborate _ := .error (.invalidTree ⟨0⟩)
   checkCore _ := .error (.fragment (.unsupportedSlice slice0))
@@ -103,70 +103,70 @@ example : Stage.Sound (prodPasses (llvmProfile 4)) .buildBIR :=
 
 /-! ### Shared fixtures on `slice0` -/
 
-private def returnSSA (value : UInt8) (profile : Profile) : SSA s0Low profile :=
-  let blk : SSABlock s0Low :=
+private def returnSSA (value : UInt8) (profile : Profile) : LegacySSA s0Low profile :=
+  let blk : LegacySSABlock s0Low :=
     ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[value]⟩⟩), [orig0]⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[blk]⟩)], [], [], []⟩
 
-private def checkedAddSSA (a b : UInt8) (profile : Profile) : SSA s0Low profile :=
-  let blk0 : SSABlock s0Low :=
+private def checkedAddSSA (a b : UInt8) (profile : Profile) : LegacySSA s0Low profile :=
+  let blk0 : LegacySSABlock s0Low :=
     ⟨⟨0⟩, [],
       [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-  let blk1 : SSABlock s0Low :=
+  let blk1 : LegacySSABlock s0Low :=
     ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩
-  let blk2 : SSABlock s0Low :=
+  let blk2 : LegacySSABlock s0Low :=
     ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[blk0, blk1, blk2]⟩)], [], [], []⟩
 
-private def twoSiteSSA (a b c : UInt8) (profile : Profile) : SSA s0Low profile :=
-  let blk0 : SSABlock s0Low :=
+private def twoSiteSSA (a b c : UInt8) (profile : Profile) : LegacySSA s0Low profile :=
+  let blk0 : LegacySSABlock s0Low :=
     ⟨⟨0⟩, [],
       [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-  let blk1 : SSABlock s0Low :=
+  let blk1 : LegacySSABlock s0Low :=
     ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩
-  let blk2 : SSABlock s0Low :=
+  let blk2 : LegacySSABlock s0Low :=
     ⟨⟨2⟩, [],
       [⟨orig1, .addWithOverflow .u8 ⟨2⟩ ⟨3⟩ (.value ⟨0⟩) (.literal ⟨[c]⟩)⟩],
       .branch (.value ⟨3⟩) ⟨⟨3⟩, []⟩ ⟨⟨4⟩, []⟩, []⟩
-  let blk3 : SSABlock s0Low :=
+  let blk3 : LegacySSABlock s0Low :=
     ⟨⟨3⟩, [], [], .trap .overflow orig1, []⟩
-  let blk4 : SSABlock s0Low :=
+  let blk4 : LegacySSABlock s0Low :=
     ⟨⟨4⟩, [], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
-  let blk5 : SSABlock s0Low :=
+  let blk5 : LegacySSABlock s0Low :=
     ⟨⟨5⟩, [], [], .trap .abort orig2, []⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[blk0, blk1, blk2, blk3, blk4, blk5]⟩)], [], [], []⟩
 
-private def zeroSlotLoopSSA (profile : Profile) : SSA s0Low profile :=
-  let blk : SSABlock s0Low := ⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩
+private def zeroSlotLoopSSA (profile : Profile) : LegacySSA s0Low profile :=
+  let blk : LegacySSABlock s0Low := ⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], none⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[blk]⟩)], [], [], []⟩
 
-private def mutableLocalSSA (profile : Profile) : SSA s0Low profile :=
-  let blk : SSABlock s0Low :=
+private def mutableLocalSSA (profile : Profile) : LegacySSA s0Low profile :=
+  let blk : LegacySSABlock s0Low :=
     ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
     [(mainFn, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[blk]⟩)],
     [(mainFn, [(⟨0⟩, ⟨1, 1, .nil⟩)])],
     [(mainFn, [⟨0⟩])], []⟩
 
-private def invalidTermSSA (profile : Profile) : SSA s0Low profile :=
-  let blk : SSABlock s0Low := ⟨⟨0⟩, [], [], .invalid, []⟩
+private def invalidTermSSA (profile : Profile) : LegacySSA s0Low profile :=
+  let blk : LegacySSABlock s0Low := ⟨⟨0⟩, [], [], .invalid, []⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], none⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[blk]⟩)], [], [], []⟩
 
-private def multiFnSSA (profile : Profile) : SSA s0Low profile :=
-  let mainBlk : SSABlock s0Low := ⟨⟨0⟩, [], [], .trap .abort orig0, []⟩
-  let hBlk0 : SSABlock s0Low :=
+private def multiFnSSA (profile : Profile) : LegacySSA s0Low profile :=
+  let mainBlk : LegacySSABlock s0Low := ⟨⟨0⟩, [], [], .trap .abort orig0, []⟩
+  let hBlk0 : LegacySSABlock s0Low :=
     ⟨⟨0⟩, [],
       [⟨orig1, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[10]⟩) (.literal ⟨[20]⟩)⟩],
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-  let hBlk1 : SSABlock s0Low := ⟨⟨1⟩, [], [], .trap .overflow orig1, []⟩
-  let hBlk2 : SSABlock s0Low := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
+  let hBlk1 : LegacySSABlock s0Low := ⟨⟨1⟩, [], [], .trap .overflow orig1, []⟩
+  let hBlk2 : LegacySSABlock s0Low := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨tabProject, mainFn,
     [(mainFn, ⟨[], some u8Ty⟩), (helperFn, ⟨[], some u8Ty⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[mainBlk]⟩),
@@ -177,7 +177,7 @@ private def multiFnSSA (profile : Profile) : SSA s0Low profile :=
 
 private theorem returnSSA_wf (value : UInt8) (profile : Profile)
     (hReg : (returnSSA value profile).checkRegisterFormation (language := s0Lang) = true) :
-    SSA.WF (language := s0Lang) (returnSSA value profile) := by
+    LegacySSA.WF (language := s0Lang) (returnSSA value profile) := by
   have hFns : ((returnSSA value profile).memoryView (language := s0Lang)).functions =
       [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[value]⟩⟩), [orig0]⟩]⟩)] := by
     with_unfolding_all rfl
@@ -193,14 +193,14 @@ private theorem returnSSA_wf (value : UInt8) (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((returnSSA value profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  have formed := (LegacySSA.checkRegisterFormation_eq_true_iff _).mp hReg
   refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
       first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
-    SSA.RegisterFormation.memoryView_tablesFormed formed,
-      SSA.RegisterFormation.memoryView_opSignatures formed⟩
+    LegacySSA.RegisterFormation.memoryView_tablesFormed formed,
+      LegacySSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -235,7 +235,7 @@ private theorem returnSSA_wf (value : UInt8) (profile : Profile)
 
 private theorem checkedAddSSA_wf (a b : UInt8) (profile : Profile)
     (hReg : (checkedAddSSA a b profile).checkRegisterFormation (language := s0Lang) = true) :
-    SSA.WF (language := s0Lang) (checkedAddSSA a b profile) := by
+    LegacySSA.WF (language := s0Lang) (checkedAddSSA a b profile) := by
   have hFns : ((checkedAddSSA a b profile).memoryView (language := s0Lang)).functions =
       [(mainFn, [(⟨0⟩, u8Ty), (⟨1⟩, boolTy)],
         ⟨⟨0⟩, #[
@@ -258,14 +258,14 @@ private theorem checkedAddSSA_wf (a b : UInt8) (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((checkedAddSSA a b profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  have formed := (LegacySSA.checkRegisterFormation_eq_true_iff _).mp hReg
   refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
       first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
-    SSA.RegisterFormation.memoryView_tablesFormed formed,
-      SSA.RegisterFormation.memoryView_opSignatures formed⟩
+    LegacySSA.RegisterFormation.memoryView_tablesFormed formed,
+      LegacySSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -318,7 +318,7 @@ private theorem checkedAddSSA_wf (a b : UInt8) (profile : Profile)
 
 private theorem twoSiteSSA_wf (a b c : UInt8) (profile : Profile)
     (hReg : (twoSiteSSA a b c profile).checkRegisterFormation (language := s0Lang) = true) :
-    SSA.WF (language := s0Lang) (twoSiteSSA a b c profile) := by
+    LegacySSA.WF (language := s0Lang) (twoSiteSSA a b c profile) := by
   have hFns : ((twoSiteSSA a b c profile).memoryView (language := s0Lang)).functions =
       [(mainFn, [(⟨0⟩, u8Ty), (⟨1⟩, boolTy), (⟨2⟩, u8Ty), (⟨3⟩, boolTy)],
         ⟨⟨0⟩, #[
@@ -346,14 +346,14 @@ private theorem twoSiteSSA_wf (a b c : UInt8) (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((twoSiteSSA a b c profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  have formed := (LegacySSA.checkRegisterFormation_eq_true_iff _).mp hReg
   refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
       first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
-    SSA.RegisterFormation.memoryView_tablesFormed formed,
-      SSA.RegisterFormation.memoryView_opSignatures formed⟩
+    LegacySSA.RegisterFormation.memoryView_tablesFormed formed,
+      LegacySSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -422,7 +422,7 @@ private theorem twoSiteSSA_wf (a b c : UInt8) (profile : Profile)
 
 private theorem zeroSlotLoopSSA_wf (profile : Profile)
     (hReg : (zeroSlotLoopSSA profile).checkRegisterFormation (language := s0Lang) = true) :
-    SSA.WF (language := s0Lang) (zeroSlotLoopSSA profile) := by
+    LegacySSA.WF (language := s0Lang) (zeroSlotLoopSSA profile) := by
   have hFns : ((zeroSlotLoopSSA profile).memoryView (language := s0Lang)).functions =
       [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩)] := by
     with_unfolding_all rfl
@@ -438,14 +438,14 @@ private theorem zeroSlotLoopSSA_wf (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((zeroSlotLoopSSA profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  have formed := (LegacySSA.checkRegisterFormation_eq_true_iff _).mp hReg
   refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
       first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
-    SSA.RegisterFormation.memoryView_tablesFormed formed,
-      SSA.RegisterFormation.memoryView_opSignatures formed⟩
+    LegacySSA.RegisterFormation.memoryView_tablesFormed formed,
+      LegacySSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -479,7 +479,7 @@ private theorem zeroSlotLoopSSA_wf (profile : Profile)
 
 private theorem mutableLocalSSA_wf (profile : Profile)
     (hReg : (mutableLocalSSA profile).checkRegisterFormation (language := s0Lang) = true) :
-    SSA.WF (language := s0Lang) (mutableLocalSSA profile) := by
+    LegacySSA.WF (language := s0Lang) (mutableLocalSSA profile) := by
   have hFns : ((mutableLocalSSA profile).memoryView (language := s0Lang)).functions =
       [(mainFn, [(⟨0⟩, u8Ty)],
         ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩)] := by
@@ -498,14 +498,14 @@ private theorem mutableLocalSSA_wf (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((mutableLocalSSA profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  have formed := (LegacySSA.checkRegisterFormation_eq_true_iff _).mp hReg
   refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
       first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
-    SSA.RegisterFormation.memoryView_tablesFormed formed,
-      SSA.RegisterFormation.memoryView_opSignatures formed⟩
+    LegacySSA.RegisterFormation.memoryView_tablesFormed formed,
+      LegacySSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; simp,
       ?_, ?_, ?_⟩
     · intro fn cls h
@@ -570,18 +570,18 @@ private theorem onInput_diverges_eq {A C B E : Type} {S : Semantics B E}
   rw [hEq]
   exact hDiv
 
-private theorem bir_observes_of_ssa {profile : Profile} {ssa : SSA s0Low profile}
-    {bir : BIR s0Low profile} {obs : Concrete.Contracts.Observation}
+private theorem bir_observes_of_ssa {profile : Profile} {ssa : LegacySSA s0Low profile}
+    {bir : LegacyBIR s0Low profile} {obs : Concrete.Contracts.Observation}
     (hBir : buildBIR ssa = .ok bir)
-    (hObs : (SSA.Execution (language := s0Lang)).observes ssa obs) :
-    (BIR.Execution (language := s0Lang)).observes bir obs :=
+    (hObs : (LegacySSA.Execution (language := s0Lang)).observes ssa obs) :
+    (LegacyBIR.Execution (language := s0Lang)).observes bir obs :=
   onInput_observes_eq (buildBIR_memoryView_eq (language := s0Lang) hBir) hObs
 
-private theorem bir_diverges_of_ssa {profile : Profile} {ssa : SSA s0Low profile}
-    {bir : BIR s0Low profile} {run : Nat → MemoryRegisters s0Lang profile}
+private theorem bir_diverges_of_ssa {profile : Profile} {ssa : LegacySSA s0Low profile}
+    {bir : LegacyBIR s0Low profile} {run : Nat → MemoryRegisters s0Lang profile}
     (hBir : buildBIR ssa = .ok bir)
-    (hDiv : (SSA.Execution (language := s0Lang)).diverges ssa run) :
-    (BIR.Execution (language := s0Lang)).diverges bir run :=
+    (hDiv : (LegacySSA.Execution (language := s0Lang)).diverges ssa run) :
+    (LegacyBIR.Execution (language := s0Lang)).diverges bir run :=
   onInput_diverges_eq (buildBIR_memoryView_eq (language := s0Lang) hBir) hDiv
 
 -- Witness 1: straight-line `return 42` at `maxBIRSlots = 0`.
@@ -596,16 +596,16 @@ example :
       edge.success ssa bir ∧
       bir.frameSlots = 0 ∧
       bir.sites = #[] ∧
-      (SSA.Execution (language := s0Lang)).observes ssa (.returned 42 ByteArray.empty) ∧
-      (BIR.Execution (language := s0Lang)).observes bir (.returned 42 ByteArray.empty) := by
+      (LegacySSA.Execution (language := s0Lang)).observes ssa (.returned 42 ByteArray.empty) ∧
+      (LegacyBIR.Execution (language := s0Lang)).observes bir (.returned 42 ByteArray.empty) := by
   intro p ssa edge
-  have hWF : SSA.WF (language := s0Lang) ssa := returnSSA_wf 42 p (by decide)
+  have hWF : LegacySSA.WF (language := s0Lang) ssa := returnSSA_wf 42 p (by decide)
   obtain ⟨bir, hBir⟩ := buildBIR_ok_of_wf hWF (by decide)
   let s0 : MemoryRegisters s0Lang p :=
     ⟨⟨mainFn, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
-  have hInit : (SSA.Execution (language := s0Lang)).initial ssa s0 := by
+  have hInit : (LegacySSA.Execution (language := s0Lang)).initial ssa s0 := by
     with_unfolding_all rfl
-  have hObsSSA : (SSA.Execution (language := s0Lang)).observes ssa (.returned 42 ByteArray.empty) := by
+  have hObsSSA : (LegacySSA.Execution (language := s0Lang)).observes ssa (.returned 42 ByteArray.empty) := by
     refine ⟨s0, ⟨s0, hInit, .nil _⟩, ?_⟩
     with_unfolding_all rfl
   refine ⟨bir, hWF, hBir, buildBIR_wf hWF hBir, ⟨buildBIR_buildsBIR hBir, buildBIR_mutableLocals_eq hBir⟩,
@@ -643,11 +643,11 @@ example :
       edge2.success ssa2 bir ∧
       bir.frameSlots = 2 ∧
       bir.sites = #[⟨.overflow, orig0⟩] ∧
-      (SSA.Execution (language := s0Lang)).observes ssa2 (.returned 42 ByteArray.empty) ∧
-      (BIR.Execution (language := s0Lang)).observes bir (.returned 42 ByteArray.empty) := by
+      (LegacySSA.Execution (language := s0Lang)).observes ssa2 (.returned 42 ByteArray.empty) ∧
+      (LegacyBIR.Execution (language := s0Lang)).observes bir (.returned 42 ByteArray.empty) := by
   intro p1 p2 ssa1 ssa2 edge1 edge2 expectedFailure
-  have hWF1 : SSA.WF (language := s0Lang) ssa1 := checkedAddSSA_wf 20 22 p1 (by decide)
-  have hWF2 : SSA.WF (language := s0Lang) ssa2 := checkedAddSSA_wf 20 22 p2 (by decide)
+  have hWF1 : LegacySSA.WF (language := s0Lang) ssa1 := checkedAddSSA_wf 20 22 p1 (by decide)
+  have hWF2 : LegacySSA.WF (language := s0Lang) ssa2 := checkedAddSSA_wf 20 22 p2 (by decide)
   have hSlots1 : ssa1.frameSlots = 2 := rfl
   have hRef1 : edge1.run ssa1 = .error expectedFailure :=
     buildBIR_refusal_of_gt (by decide : p1.maxBIRSlots < ssa1.frameSlots)
@@ -672,9 +672,9 @@ example :
       initialized := [⟨1⟩, ⟨0⟩]
       virtualValues := [(⟨1⟩, .scalar (.bool false)), (⟨0⟩, .scalar (.int .u8 42))]}
   let atRet : MemoryRegisters s0Lang p2 := {mid with block := ⟨2⟩, instruction := 0}
-  have hInit : (SSA.Execution (language := s0Lang)).initial ssa2 start := by
+  have hInit : (LegacySSA.Execution (language := s0Lang)).initial ssa2 start := by
     with_unfolding_all rfl
-  have hStep0 : (SSA.Execution (language := s0Lang)).step ssa2 start mid := by
+  have hStep0 : (LegacySSA.Execution (language := s0Lang)).step ssa2 start mid := by
     let st0 : MemoryRegisters s0Lang p2 := {start with live := [⟨0⟩]}
     let st1 : MemoryRegisters s0Lang p2 :=
       {st0 with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, .scalar (.int .u8 42))]}
@@ -690,11 +690,11 @@ example :
       · with_unfolding_all exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
       · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
-  have hStep1 : (SSA.Execution (language := s0Lang)).step ssa2 mid atRet := by
+  have hStep1 : (LegacySSA.Execution (language := s0Lang)).step ssa2 mid atRet := by
     with_unfolding_all
       exact ⟨rfl, ⟨_, rfl, rfl, .scalar (.bool false), mid, false, rfl, rfl,
         [], mid, _, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
-  have hObsSSA : (SSA.Execution (language := s0Lang)).observes ssa2 (.returned 42 ByteArray.empty) := by
+  have hObsSSA : (LegacySSA.Execution (language := s0Lang)).observes ssa2 (.returned 42 ByteArray.empty) := by
     refine ⟨atRet, ⟨start, hInit, .cons hStep0 (.cons hStep1 (.nil _))⟩, ?_⟩
     with_unfolding_all rfl
   refine ⟨hSlots1, hWF1, hRef1, ⟨rfl, rfl, hSlots1.symm, by decide⟩,
@@ -713,10 +713,10 @@ example :
     ∃ bir,
       buildBIR ssa = .ok bir ∧
       bir.sites = #[⟨.overflow, orig0⟩] ∧
-      (SSA.Execution (language := s0Lang)).observes ssa expectedObs ∧
-      (BIR.Execution (language := s0Lang)).observes bir expectedObs := by
+      (LegacySSA.Execution (language := s0Lang)).observes ssa expectedObs ∧
+      (LegacyBIR.Execution (language := s0Lang)).observes bir expectedObs := by
   intro p ssa site0 expectedObs
-  have hWF : SSA.WF (language := s0Lang) ssa := checkedAddSSA_wf 255 1 p (by decide)
+  have hWF : LegacySSA.WF (language := s0Lang) ssa := checkedAddSSA_wf 255 1 p (by decide)
   obtain ⟨bir, hBir⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
   have hSites : bir.sites = #[⟨.overflow, orig0⟩] := by
     have hEval : buildBIR ssa = .ok ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
@@ -738,9 +738,9 @@ example :
       initialized := [⟨1⟩, ⟨0⟩]
       virtualValues := [(⟨1⟩, .scalar (.bool true)), (⟨0⟩, .scalar (.int .u8 0))]}
   let atTrap : MemoryRegisters s0Lang p := {mid with block := ⟨1⟩, instruction := 0}
-  have hInit : (SSA.Execution (language := s0Lang)).initial ssa start := by
+  have hInit : (LegacySSA.Execution (language := s0Lang)).initial ssa start := by
     with_unfolding_all rfl
-  have hStep0 : (SSA.Execution (language := s0Lang)).step ssa start mid := by
+  have hStep0 : (LegacySSA.Execution (language := s0Lang)).step ssa start mid := by
     let st0 : MemoryRegisters s0Lang p := {start with live := [⟨0⟩]}
     let st1 : MemoryRegisters s0Lang p :=
       {st0 with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, .scalar (.int .u8 0))]}
@@ -756,11 +756,11 @@ example :
       · with_unfolding_all exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
       · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
-  have hStep1 : (SSA.Execution (language := s0Lang)).step ssa mid atTrap := by
+  have hStep1 : (LegacySSA.Execution (language := s0Lang)).step ssa mid atTrap := by
     with_unfolding_all
       exact ⟨rfl, ⟨_, rfl, rfl, .scalar (.bool true), mid, true, rfl, rfl,
         [], mid, _, rfl, rfl, rfl, .nil _⟩, _, rfl⟩
-  have hObsSSA : (SSA.Execution (language := s0Lang)).observes ssa expectedObs := by
+  have hObsSSA : (LegacySSA.Execution (language := s0Lang)).observes ssa expectedObs := by
     refine ⟨atTrap, ⟨start, hInit, .cons hStep0 (.cons hStep1 (.nil _))⟩, ?_⟩
     with_unfolding_all rfl
   exact ⟨bir, hBir, hSites, hObsSSA, bir_observes_of_ssa hBir hObsSSA⟩
@@ -791,10 +791,10 @@ example :
       edge4.success ssa4 bir ∧
       bir.frameSlots = 4 ∧
       bir.sites = #[⟨.overflow, orig0⟩, ⟨.overflow, orig1⟩, ⟨.abort, orig2⟩] ∧
-      (BIR.Execution (language := s0Lang)).observes bir expectedObs := by
+      (LegacyBIR.Execution (language := s0Lang)).observes bir expectedObs := by
   intro p3 p4 ssa3 ssa4 edge3 edge4 site1 expectedObs
-  have hWF3 : SSA.WF (language := s0Lang) ssa3 := twoSiteSSA_wf 100 100 100 p3 (by decide)
-  have hWF4 : SSA.WF (language := s0Lang) ssa4 := twoSiteSSA_wf 100 100 100 p4 (by decide)
+  have hWF3 : LegacySSA.WF (language := s0Lang) ssa3 := twoSiteSSA_wf 100 100 100 p3 (by decide)
+  have hWF4 : LegacySSA.WF (language := s0Lang) ssa4 := twoSiteSSA_wf 100 100 100 p4 (by decide)
   have hRef3 : edge3.run ssa3 = .error (.resource (frameSlotRefusal 4 3)) :=
     buildBIR_refusal_of_gt (by decide : p3.maxBIRSlots < ssa3.frameSlots)
   obtain ⟨bir, hBir⟩ := buildBIR_ok_of_wf hWF4 (by decide : ssa4.frameSlots ≤ p4.maxBIRSlots)
@@ -830,9 +830,9 @@ example :
       virtualValues := [(⟨3⟩, .scalar (.bool true)), (⟨2⟩, .scalar (.int .u8 44)),
         (⟨1⟩, .scalar (.bool false)), (⟨0⟩, .scalar (.int .u8 200))]}
   let s4 : MemoryRegisters s0Lang p4 := {s3 with block := ⟨3⟩, instruction := 0}
-  have hInit : (SSA.Execution (language := s0Lang)).initial ssa4 s0 := by
+  have hInit : (LegacySSA.Execution (language := s0Lang)).initial ssa4 s0 := by
     with_unfolding_all rfl
-  have h01 : (SSA.Execution (language := s0Lang)).step ssa4 s0 s1 := by
+  have h01 : (LegacySSA.Execution (language := s0Lang)).step ssa4 s0 s1 := by
     let st0 : MemoryRegisters s0Lang p4 := {s0 with live := [⟨0⟩]}
     let st1 : MemoryRegisters s0Lang p4 :=
       {st0 with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, .scalar (.int .u8 200))]}
@@ -848,11 +848,11 @@ example :
       · with_unfolding_all exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
       · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
-  have h12 : (SSA.Execution (language := s0Lang)).step ssa4 s1 s2 := by
+  have h12 : (LegacySSA.Execution (language := s0Lang)).step ssa4 s1 s2 := by
     with_unfolding_all
       exact ⟨rfl, ⟨_, rfl, rfl, .scalar (.bool false), s1, false, rfl, rfl,
         [], s1, _, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
-  have h23 : (SSA.Execution (language := s0Lang)).step ssa4 s2 s3 := by
+  have h23 : (LegacySSA.Execution (language := s0Lang)).step ssa4 s2 s3 := by
     let st0 : MemoryRegisters s0Lang p4 := {s2 with live := [⟨2⟩, ⟨1⟩, ⟨0⟩]}
     let st1 : MemoryRegisters s0Lang p4 :=
       {st0 with
@@ -871,11 +871,11 @@ example :
       · with_unfolding_all exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
       · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
-  have h34 : (SSA.Execution (language := s0Lang)).step ssa4 s3 s4 := by
+  have h34 : (LegacySSA.Execution (language := s0Lang)).step ssa4 s3 s4 := by
     with_unfolding_all
       exact ⟨rfl, ⟨_, rfl, rfl, .scalar (.bool true), s3, true, rfl, rfl,
         [], s3, _, rfl, rfl, rfl, .nil _⟩, _, rfl⟩
-  have hObsSSA : (SSA.Execution (language := s0Lang)).observes ssa4 expectedObs := by
+  have hObsSSA : (LegacySSA.Execution (language := s0Lang)).observes ssa4 expectedObs := by
     refine ⟨s4, ⟨s0, hInit, .cons h01 (.cons h12 (.cons h23 (.cons h34 (.nil _))))⟩, ?_⟩
     with_unfolding_all rfl
   refine ⟨rfl, hWF3, hRef3, ⟨rfl, rfl, rfl, by decide⟩,
@@ -883,7 +883,7 @@ example :
     buildBIR_frameSlots_eq hBir, hSites, bir_observes_of_ssa hBir hObsSSA⟩
 
 -- Witness 4: zero-slot self-loop accepted at `maxBIRSlots = 0` with diverging execution
--- in both `SSA.Execution` and `BIR.Execution`.
+-- in both `LegacySSA.Execution` and `LegacyBIR.Execution`.
 set_option maxRecDepth 4096 in
 example :
     let p := lcbProfile 0
@@ -897,19 +897,19 @@ example :
       edge.success ssa bir ∧
       bir.frameSlots = 0 ∧
       bir.sites = #[] ∧
-      (∃ run, (SSA.Execution (language := s0Lang)).diverges ssa run) ∧
-      (∃ run, (BIR.Execution (language := s0Lang)).diverges bir run) := by
+      (∃ run, (LegacySSA.Execution (language := s0Lang)).diverges ssa run) ∧
+      (∃ run, (LegacyBIR.Execution (language := s0Lang)).diverges bir run) := by
   intro p ssa edge
-  have hWF : SSA.WF (language := s0Lang) ssa := zeroSlotLoopSSA_wf p (by decide)
+  have hWF : LegacySSA.WF (language := s0Lang) ssa := zeroSlotLoopSSA_wf p (by decide)
   obtain ⟨bir, hBir, hZero, hBirWF, hBuilds⟩ := buildBIR_zero_slot_ok hWF rfl
   let s0 : MemoryRegisters s0Lang p :=
     ⟨⟨mainFn, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
-  have hInit : (SSA.Execution (language := s0Lang)).initial ssa s0 := by
+  have hInit : (LegacySSA.Execution (language := s0Lang)).initial ssa s0 := by
     with_unfolding_all rfl
-  have hLoopStep : (SSA.Execution (language := s0Lang)).step ssa s0 s0 := by
+  have hLoopStep : (LegacySSA.Execution (language := s0Lang)).step ssa s0 s0 := by
     with_unfolding_all
       exact ⟨rfl, ⟨_, rfl, rfl, [], s0, _, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
-  have hDivSSA : (SSA.Execution (language := s0Lang)).diverges ssa (fun _ => s0) :=
+  have hDivSSA : (LegacySSA.Execution (language := s0Lang)).diverges ssa (fun _ => s0) :=
     ⟨hInit, fun _ => hLoopStep⟩
   have hEmpty : bir.sites = #[] := by
     apply Array.ext'
@@ -935,7 +935,7 @@ example :
       edge.success ssa bir ∧
       bir.mutableLocals = [(mainFn, [⟨0⟩])] := by
   intro p ssa edge
-  have hWF : SSA.WF (language := s0Lang) ssa := mutableLocalSSA_wf p (by decide)
+  have hWF : LegacySSA.WF (language := s0Lang) ssa := mutableLocalSSA_wf p (by decide)
   obtain ⟨bir, hBir⟩ := buildBIR_ok_of_wf hWF (by decide)
   exact ⟨bir, hWF, hBir, buildBIR_wf hWF hBir,
     ⟨buildBIR_buildsBIR hBir, buildBIR_mutableLocals_eq hBir⟩, buildBIR_mutableLocals_eq hBir⟩
@@ -949,7 +949,7 @@ example :
 -- enforcement and deterministic cross-function sequential trap-slot allocation (`sites = [orig0, orig1]`).
 private theorem multiFnSSA_wf (profile : Profile)
     (hReg : (multiFnSSA profile).checkRegisterFormation (language := s0Lang) = true) :
-    SSA.WF (language := s0Lang) (multiFnSSA profile) := by
+    LegacySSA.WF (language := s0Lang) (multiFnSSA profile) := by
   have hFns : ((multiFnSSA profile).memoryView (language := s0Lang)).functions =
       [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .trap .abort orig0, []⟩]⟩),
        (helperFn, [(⟨0⟩, u8Ty), (⟨1⟩, boolTy)],
@@ -973,14 +973,14 @@ private theorem multiFnSSA_wf (profile : Profile)
     with_unfolding_all rfl
   have hDecl : ((multiFnSSA profile).memoryView (language := s0Lang)).declarations = [] := by
     with_unfolding_all rfl
-  have formed := (SSA.checkRegisterFormation_eq_true_iff _).mp hReg
+  have formed := (LegacySSA.checkRegisterFormation_eq_true_iff _).mp hReg
   refine ⟨formed, ?_, ?_, ?_, ?_, ?_, ?_,
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
       first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
-    SSA.RegisterFormation.memoryView_tablesFormed formed,
-      SSA.RegisterFormation.memoryView_opSignatures formed⟩
+    LegacySSA.RegisterFormation.memoryView_tablesFormed formed,
+      LegacySSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; decide, by rw [hSig]; decide, by rw [hStor]; decide, by rw [hLay]; exact .nil,
       ?_, by rw [hLay]; exact nofun, ?_⟩
     · intro fn cls h
@@ -1064,8 +1064,8 @@ example :
       bir.frameSlots = 2 ∧
       bir.sites = #[⟨.abort, orig0⟩, ⟨.overflow, orig1⟩] := by
   intro p1 p2 ssa1 ssa2 edge1 edge2
-  have hWF1 : SSA.WF (language := s0Lang) ssa1 := multiFnSSA_wf p1 (by decide)
-  have hWF2 : SSA.WF (language := s0Lang) ssa2 := multiFnSSA_wf p2 (by decide)
+  have hWF1 : LegacySSA.WF (language := s0Lang) ssa1 := multiFnSSA_wf p1 (by decide)
+  have hWF2 : LegacySSA.WF (language := s0Lang) ssa2 := multiFnSSA_wf p2 (by decide)
   have hRef1 : edge1.run ssa1 = .error (.resource (frameSlotRefusal 2 1)) :=
     buildBIR_refusal_of_gt (by decide : p1.maxBIRSlots < ssa1.frameSlots)
   obtain ⟨bir, hBir⟩ := buildBIR_ok_of_wf hWF2 (by decide : ssa2.frameSlots ≤ p2.maxBIRSlots)
@@ -1123,7 +1123,7 @@ example :
   let ssa := checkedAddSSA 255 1 p
   have hWF := checkedAddSSA_wf 255 1 p (by decide)
   obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
-  let bad : BIR s0Low p := { bir with sites := bir.sites.map fun e => { e with kind := .abort } }
+  let bad : LegacyBIR s0Low p := { bir with sites := bir.sites.map fun e => { e with kind := .abort } }
   have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
     dsimp only [registry, passesWithBuildBIR, mutant]
     rw [hOk]; rfl
@@ -1153,7 +1153,7 @@ example :
   let ssa := twoSiteSSA 100 100 100 p
   have hWF := twoSiteSSA_wf 100 100 100 p (by decide)
   obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
-  let bad : BIR s0Low p :=
+  let bad : LegacyBIR s0Low p :=
     { bir with sites := #[⟨.overflow, orig1⟩, ⟨.overflow, orig0⟩, ⟨.abort, orig2⟩] }
   have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
     dsimp only [registry, passesWithBuildBIR, mutant]
@@ -1179,7 +1179,7 @@ example :
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk'
   rcases hblk' with rfl | rfl | rfl | rfl | rfl | rfl
   · cases hBlkId
-  · cases BIRTerm.trap.inj hEnd
+  · cases LegacyBIRTerm.trap.inj hEnd
     cases Option.some.inj hGet
     cases hOrig
   · cases hBlkId
@@ -1197,7 +1197,7 @@ example :
   let ssa := checkedAddSSA 255 1 p
   have hWF := checkedAddSSA_wf 255 1 p (by decide)
   obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
-  let bad : BIR s0Low p := { bir with sites := #[] }
+  let bad : LegacyBIR s0Low p := { bir with sites := #[] }
   have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
     dsimp only [registry, passesWithBuildBIR, mutant]
     rw [hOk]; rfl
@@ -1217,7 +1217,7 @@ example :
   let ssa := returnSSA 42 p
   have hWF := returnSSA_wf 42 p (by decide)
   obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide)
-  let bad : BIR s0Low p := { bir with project := otherProject }
+  let bad : LegacyBIR s0Low p := { bir with project := otherProject }
   have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
     dsimp only [registry, passesWithBuildBIR, mutant]
     rw [hOk]; rfl
@@ -1234,7 +1234,7 @@ example :
   let ssa := mutableLocalSSA p
   have hWF := mutableLocalSSA_wf p (by decide)
   obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide)
-  let bad : BIR s0Low p := { bir with mutableLocals := [] }
+  let bad : LegacyBIR s0Low p := { bir with mutableLocals := [] }
   have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
     dsimp only [registry, passesWithBuildBIR, mutant]
     rw [hOk]; rfl
@@ -1256,7 +1256,7 @@ example :
 -- Mutant 8: reports wrong rule revision (rev 2 instead of rev 1) on an over-budget SSA.
 example :
     let p := lcbProfile 1
-    let badRefusal (measured limit : Nat) : ResourceRefusal := ⟨⟨``BIR.frameSlots, 2⟩, measured, limit⟩
+    let badRefusal (measured limit : Nat) : ResourceRefusal := ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 2⟩, measured, limit⟩
     let mutant := passesWithBuildBIR p fun ssa =>
       if p.maxBIRSlots < ssa.frameSlots then
         .error (.resource (badRefusal ssa.frameSlots p.maxBIRSlots))
@@ -1272,7 +1272,7 @@ example :
 -- Mutant 9: ignores the frame-slot ceiling and lowers an over-budget 2-slot SSA at `maxBIRSlots = 1`.
 example :
     let p := lcbProfile 1
-    let uncheckedLower (ssa : SSA s0Low p) : Except StageFailure (BIR s0Low p) :=
+    let uncheckedLower (ssa : LegacySSA s0Low p) : Except StageFailure (LegacyBIR s0Low p) :=
       match lowerFunctions ssa.functions #[] with
       | .error e => .error e
       | .ok (fns, sites) =>

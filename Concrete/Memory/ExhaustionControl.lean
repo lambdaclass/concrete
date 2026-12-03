@@ -310,7 +310,7 @@ Each recursive SSA/BIR activation opens its materialized `u8` local, stores `42`
 and suspends waiting for its virtual call destination `regRet` while keeping its
 materialized byte live on the heap. After `capacity` suspended callers occupy
 every usable 1-byte address, the next `beginLifetime` exhausts atomically in both
-`SSA.Execution` and `BIR.Execution`, retaining all `capacity` suspended callers. -/
+`LegacySSA.Execution` and `LegacyBIR.Execution`, retaining all `capacity` suspended callers. -/
 
 private def root : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 private def slot : MemoryPlace _ u8Ty := ⟨root.logical, .materialized⟩
@@ -318,26 +318,26 @@ private def value : Language.operands.Val := .scalar (.int .u8 42)
 
 private abbrev ssaProfile : Profile := ⟨.lcb, .x86_64Linux, 1, 4096, 1000000⟩
 private abbrev SSAState := MemoryRegisters Language ssaProfile
-private abbrev ssaExec := Interfaces.SSA.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
-private abbrev birExec := Interfaces.BIR.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
+private abbrev ssaExec := Interfaces.LegacySSA.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
+private abbrev birExec := Interfaces.LegacyBIR.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
 
-private def regRet : SSAValue Language.operands.Ty u8Ty := ⟨0⟩
+private def regRet : LegacySSAValue Language.operands.Ty u8Ty := ⟨0⟩
 private def regDest : MemoryPlace Language.operands.Ty u8Ty := ⟨⟨⟨1⟩, []⟩, .virtual⟩
 
 private def regBlock {Term : Type} (ending : Term) :
-    Block (Sigma (SSAValue Language.operands.Ty)) (LocatedOp (SSAInst Lowering)) Term :=
+    Block (Sigma (LegacySSAValue Language.operands.Ty)) (LocatedOp (LegacySSAInst Lowering)) Term :=
   ⟨⟨0⟩, [],
     [⟨originalOp.origin, .beginLifetime ⟨0⟩⟩,
      ⟨originalOp.origin, .store root.logical (.literal ⟨[42]⟩)⟩,
      ⟨originalOp.origin, .call mir.entry (some ⟨u8Ty, regRet⟩) []⟩],
     ending, []⟩
 
-private def recurSSA : SSA Lowering ssaProfile :=
+private def recurSSA : LegacySSA Lowering ssaProfile :=
   { project := mir.project, entry := mir.entry, signatures := mir.signatures
     functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[regBlock (.ret (some ⟨u8Ty, .value regRet⟩))]⟩)]
     layouts := [(mir.entry, [(⟨0⟩, ⟨1, 1, .nil⟩)])] }
 
-private def recurBIR : BIR Lowering ssaProfile :=
+private def recurBIR : LegacyBIR Lowering ssaProfile :=
   { project := mir.project, entry := mir.entry, signatures := mir.signatures
     functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[regBlock (.ret (some ⟨u8Ty, .value regRet⟩))]⟩)]
     layouts := [(mir.entry, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
@@ -385,11 +385,11 @@ private def ssaBound (n : Nat) : SSAState :=
 
 private theorem ssa_wf : recurSSA.WF (language := Language) := by
   letI := Language.typeDecidableEq
-  exact ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
+  exact ⟨(LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
     (checkView_iff _).mp (by with_unfolding_all decide)⟩
 
 private theorem bir_wf : recurBIR.WF (language := Language) := by
-  refine ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
+  refine ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
     ?_, by with_unfolding_all decide,
     fun o ho => ssa_wf.memoryView.origins_bind o (by with_unfolding_all exact ho),
     fun _ h => (List.not_mem_nil h).elim, ?_⟩
@@ -401,9 +401,9 @@ private theorem bir_wf : recurBIR.WF (language := Language) := by
   · rw [← ssa_bir_view_eq]
     exact ssa_wf.memoryView
 
-private theorem ssa_builds_bir : BuildsBIR (language := Language) recurSSA recurBIR := by
+private theorem ssa_builds_bir : LegacyBuildsBIR (language := Language) recurSSA recurBIR := by
   refine ⟨rfl, bir_wf.trapSlotsWF, ?_, ⟨fun _ h => h, fun _ h => h⟩, by with_unfolding_all decide,
-    ⟨rfl, rfl, by rw [ssa_bir_view_eq]; rfl⟩, Interfaces.BIR.refinesOfViewEq ssa_bir_view_eq⟩
+    ⟨rfl, rfl, by rw [ssa_bir_view_eq]; rfl⟩, Interfaces.LegacyBIR.refinesOfViewEq ssa_bir_view_eq⟩
   intro fn member block present _ _ trap
   cases List.mem_singleton.mp member
   change block ∈ [_] at present
@@ -565,11 +565,11 @@ theorem ssa_recursive_exhaustion :
    ssa_exhaust_step.1, ssa_exhaust_step.2, fun _ => ssa_exhaust_unique,
    _, finite_next (ssa_reach capacity (Nat.le_refl _)) ssa_exhaust_step.1, ssa_exhaust_step.2⟩
 
-/-- The exact same recursive suspended-caller exhaustion holds in `BIR.Execution`,
-witnessed through `BuildsBIR recurSSA recurBIR`. -/
+/-- The exact same recursive suspended-caller exhaustion holds in `LegacyBIR.Execution`,
+witnessed through `LegacyBuildsBIR recurSSA recurBIR`. -/
 theorem bir_recursive_exhaustion :
     recurBIR.WF (language := Language) ∧
-    BuildsBIR (language := Language) recurSSA recurBIR ∧
+    LegacyBuildsBIR (language := Language) recurSSA recurBIR ∧
     birExec.finite recurBIR (ssaEntry capacity) ∧
     (ssaEntry capacity).callers.length = capacity ∧
     birExec.step recurBIR (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧

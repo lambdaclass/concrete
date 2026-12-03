@@ -78,7 +78,7 @@ example (project : Project) (m : LoweringModels testLanguage testLowering macLLV
 -- Four BIR definitions exceed the registered profile's three-slot ceiling.
 example (project : Project) (m : LoweringModels testLanguage testLowering testProfile) :
     let block : Block _ _ _ := ⟨⟨0⟩, [⟨(), ⟨0⟩⟩, ⟨(), ⟨1⟩⟩, ⟨(), ⟨2⟩⟩, ⟨(), ⟨3⟩⟩], [], .ret none, []⟩
-    let bir : BIR testLowering testProfile :=
+    let bir : LegacyBIR testLowering testProfile :=
       { testBIR project (profile := testProfile) with functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)] }
     ¬ (r m parser).emit.inputInvariant bir := by
   dsimp
@@ -93,15 +93,15 @@ example (project : Project) (m : LoweringModels testLanguage testLowering testPr
 end
 
 private theorem birReturnResult (project : Project) (alternate : Bool) :
-    birExecution.result (birReturn project alternate) (BIR.entryState (birReturn project alternate))
+    birExecution.result (birReturn project alternate) (LegacyBIR.entryState (birReturn project alternate))
       (.returned (if alternate then 42 else 0) ByteArray.empty) := by
   cases alternate <;> with_unfolding_all rfl
 
 private theorem birReturnReachable (project : Project) (alternate : Bool) (state : birExecution.State)
     (finite : birExecution.finite (birReturn project alternate) state) :
-    state = BIR.entryState (birReturn project alternate) := by
+    state = LegacyBIR.entryState (birReturn project alternate) := by
   obtain ⟨start, initial, steps⟩ := finite
-  change start = BIR.entryState (birReturn project alternate) at initial
+  change start = LegacyBIR.entryState (birReturn project alternate) at initial
   subst start
   cases steps with
   | nil => rfl
@@ -124,7 +124,7 @@ private theorem mismatchLCB (project : Project) (alternate : Bool) :
   obtain ⟨p, reachable, wrong, _⟩ := (emits.2.2.2.2.2.2.1 safe).1 q _ finite result
   rw [birReturnReachable project alternate p reachable] at wrong
   have correct := birReturnResult project alternate
-  change BIR.hostedResult _ _ = some _ at wrong correct
+  change LegacyBIR.hostedResult _ _ = some _ at wrong correct
   have status := congrArg (fun o : Concrete.Contracts.Observation =>
     match o with | .returned code _ => code | _ => 255)
     (Option.some.inj (correct.symm.trans wrong))
@@ -185,7 +185,7 @@ example (project : Project) :
 
 theorem birReturnTables (project : Project) (profile : Profile) :
     let original := birReturn project false
-    let input : BIR testLowering profile :=
+    let input : LegacyBIR testLowering profile :=
       ⟨project, original.entry, [(Exec.Demo.mainF, ⟨[], some ()⟩)],
         original.functions, original.layouts, original.sites, [], []⟩
     (input.memoryView (language := testLanguage)).TablesWF := by
@@ -217,7 +217,7 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
     let stages (status : Nat) := fixtureEntries parser
       {testPasses (profile := macLLVM) [] with emit := fun _ => .ok (llvmReturn status)} hsteps
     let original := birReturn project false
-    let input : BIR testLowering macLLVM :=
+    let input : LegacyBIR testLowering macLLVM :=
       ⟨project, original.entry, [(Exec.Demo.mainF, ⟨[], some ()⟩)],
         original.functions, original.layouts, original.sites, [], []⟩
     let expected : Behavior Nat := .terminates (.returned 0 ByteArray.empty) []
@@ -230,7 +230,7 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
         (.terminates (.returned 42 ByteArray.empty) ([] : List (Concrete.Contracts.ProcessEvent Nat))) →
         ¬ (stages 42).emit.Checks) := by
   intro stages original input expected
-  let start := BIR.entryState (language := testLanguage) input
+  let start := LegacyBIR.entryState (language := testLanguage) input
   have hOwn42 : ComponentOwnsSymbols (llvmReturn 42).component.items (launcherItems []) :=
     ComponentOwnsSymbols.of_component_globals []
       (fun _ hg => List.mem_singleton.mp hg)
@@ -248,14 +248,14 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
         (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
         (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
         (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩⟩
-    · exact (BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
+    · exact (LegacyBIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
         (by with_unfolding_all rfl)
     · intro fn member block included slot trap
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
       cases trap
   have trusted := sound.2 input (llvmReturn 42) eligible rfl
-  let exec := BIR.Execution (language := testLanguage) (lang := testLowering) (profile := macLLVM)
+  let exec := LegacyBIR.Execution (language := testLanguage) (lang := testLowering) (profile := macLLVM)
   let zero : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
   have initial : ∀ p, exec.initial input p → p = start := fun _ h => h
   have result : exec.result input start zero := by with_unfolding_all rfl
@@ -268,7 +268,7 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
 
 def trapEntry : TrapEntry := ⟨.divisionByZero, testOrigin⟩
 
-private def trapBIR : BIR testLowering testProfile :=
+private def trapBIR : LegacyBIR testLowering testProfile :=
   {(birReturn tabProject false) with
     functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[{birReturnBlock false with ending := .trap ⟨0⟩}]⟩)]
     sites := #[trapEntry]}
@@ -304,7 +304,7 @@ example : EmitsLCB testLanguage trapBIR trapJob := by
   intro fn member block included slot trapped
   cases List.mem_singleton.mp member
   cases List.mem_singleton.mp included
-  cases BIRTerm.trap.inj trapped
+  cases LegacyBIRTerm.trap.inj trapped
   exact ⟨trapEntry, rfl⟩
 
 -- Preserve the trap table and runtime, but replace the emitted trap word
@@ -317,7 +317,7 @@ example :
   refine ⟨by with_unfolding_all rfl, ?_⟩
   intro emitted
   apply stationaryRejects birExecution (LCBInput.Execution Nat tabProject) (LCBInput.Execution Nat tabProject).result
-    (BIR.entryState (language := testLanguage) trapBIR) (some ⟨0, 0, #[]⟩)
+    (LegacyBIR.entryState (language := testLanguage) trapBIR) (some ⟨0, 0, #[]⟩)
     trapResult (.returned 134 ByteArray.empty) (fun _ h => h) ?_ ?_ ?_ ?_ emitted.2.2.2.2.2.2.1
   · with_unfolding_all rfl
   · with_unfolding_all rfl
@@ -341,13 +341,13 @@ private abbrev choiceLanguage : CoreLanguage :=
       obtain ⟨_, _, rfl⟩ := h
       exact bound}
 
-private def choiceBIR (project : Project) : BIR testLowering testProfile :=
+private def choiceBIR (project : Project) : LegacyBIR testLowering testProfile :=
   let block := {birReturnBlock false with
     body := [⟨testOrigin, .op (opcode := .named ⟨"choose"⟩) (ty := ()) ⟨0⟩ () .nil⟩]
     ending := .ret (some ⟨(), .value ⟨0⟩⟩)}
   {(birReturn project false) with functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)]}
 
-private abbrev choiceExecution := BIR.Execution (language := choiceLanguage)
+private abbrev choiceExecution := LegacyBIR.Execution (language := choiceLanguage)
   (lang := testLowering) (profile := testProfile)
 
 set_option maxRecDepth 3072 in
@@ -356,7 +356,7 @@ private theorem choiceReturns (project : Project) (alternate : Bool) :
       choiceExecution.result (choiceBIR project) state (.returned (if alternate then 1 else 0) ByteArray.empty) ∧
       choiceExecution.trace (choiceBIR project) state = [] := by
   let bir := choiceBIR project
-  let start := BIR.entryState (language := choiceLanguage) bir
+  let start := LegacyBIR.entryState (language := choiceLanguage) bir
   let value : CoreValue Unit := .scalar (.int .u8 (if alternate then 1 else 0))
   let live : MemoryRegisters choiceLanguage testProfile := {start with live := [⟨0⟩]}
   let stored : MemoryRegisters choiceLanguage testProfile :=
@@ -423,7 +423,7 @@ example (project : Project) :
   have different : (ByteArray.empty.size = (Backend.Runtime.qbeDiagnostics []).toUTF8.size) → False := by decide
   exact different wrong
 
-def bundledBIR (project : Project) : BIR testLowering testProfile :=
+def bundledBIR (project : Project) : LegacyBIR testLowering testProfile :=
   let entry := birReturn project false
   {entry with
     functions := List.append entry.functions [(callee, [], ⟨⟨0⟩, #[birReturnBlock true]⟩)]
@@ -466,9 +466,9 @@ example (project : Project) :
 -- an unused block parameter.
 example (project : Project) :
     let block := {birReturnBlock false with params := [⟨(), ⟨0⟩⟩]}
-    let bir : BIR testLowering testProfile := {(birReturn project false) with
+    let bir : LegacyBIR testLowering testProfile := {(birReturn project false) with
       functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)]}
-    BIR.hostedResult (language := testLanguage) bir (BIR.entryState bir) = none := by
+    LegacyBIR.hostedResult (language := testLanguage) bir (LegacyBIR.entryState bir) = none := by
   with_unfolding_all rfl
 
 end StageInterfaceControls

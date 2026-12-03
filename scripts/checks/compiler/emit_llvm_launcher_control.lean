@@ -55,7 +55,7 @@ def llvmProfile (target : Backend.LCB.Target) : Profile :=
   ⟨.llvm, target, 8, 4096, 1000000⟩
 
 /-- Sample BIR for `fn main() -> u8 { return 42; }`. -/
-def return42BIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=
+def return42BIR (target : Backend.LCB.Target) : LegacyBIR sLow (llvmProfile target) :=
   let b0 : EmitLLVM.BIRBlock sLow :=
     { id := ⟨0⟩
       params := []
@@ -72,7 +72,7 @@ def return42BIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=
     declarations := [] }
 
 /-- Sample BIR for `fn main() -> u8 { return 255 + 1; }` with runtime overflow trap at site 0. -/
-def overflowBIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=
+def overflowBIR (target : Backend.LCB.Target) : LegacyBIR sLow (llvmProfile target) :=
   let b0 : EmitLLVM.BIRBlock sLow :=
     { id := ⟨0⟩
       params := []
@@ -148,7 +148,7 @@ private def resolveTarget (arg? : Option String) : IO Backend.LCB.Target :=
     | none => throw (IO.userError s!"unknown target: {name}")
 
 private def emitCase {target : Backend.LCB.Target} (label : String)
-    (bir : BIR sLow (llvmProfile target)) (dest : System.FilePath) :
+    (bir : LegacyBIR sLow (llvmProfile target)) (dest : System.FilePath) :
     IO (LLVMInput (llvmProfile target)) := do
   match EmitLLVM.emit (language := sLang) bir with
   | .error _ => throw (IO.userError s!"EmitLLVM.emit failed on {label}")

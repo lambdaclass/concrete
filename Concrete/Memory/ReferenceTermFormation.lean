@@ -7,8 +7,8 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 variable {slice : Slice} (f : LocalFrame slice)
 
 private theorem bindsFormed {env : EarlySSAEnv slice} (he : env.LiteralsFormed (language := sliceLanguage slice))
-    (ps : List (Sigma (MemoryPlace EarlyTy))) (ss : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
-    (reads : LocalFrame.reads ss) : (SSAEnv.bindParams env ps ss).LiteralsFormed (language := sliceLanguage slice) := by
+    (ps : List (Sigma (MemoryPlace EarlyTy))) (ss : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal)))
+    (reads : LocalFrame.reads ss) : (LegacySSAEnv.bindParams env ps ss).LiteralsFormed (language := sliceLanguage slice) := by
   induction ps generalizing ss with
   | nil => exact he
   | cons p ps ih =>
@@ -63,7 +63,7 @@ theorem LocalFrame.lowerEdge {g : EarlyMemGraph slice} {plans fb env e first pre
         simp only [hs] at run
         have out := f.operandLoads (lowerOperands_sound hr) he reads places
         have ops := f.ops_append out.1 (f.paramStores (lowerParamStores_sound hs).1 (params _ hm) out.2)
-        cases hg : gatherSlotArgs (SSAEnv.bindParams env target.params args) plan.virtSlots with
+        cases hg : gatherSlotArgs (LegacySSAEnv.bindParams env target.params args) plan.virtSlots with
         | error => simp [hg] at run
         | ok vals =>
             simp only [hg] at run

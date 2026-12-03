@@ -24,11 +24,11 @@ def valid (t : EarlyTy) := typeValid (sliceLanguage slice) f.declarations f.targ
 def place {t} (p : MemoryPlace EarlyTy t) : Prop :=
   f.valid t ∧ (p.storage = .materialized → placeValid (sliceLanguage slice) f.physical p.logical = true)
 
-def reads (ss : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))) : Prop :=
-  ∀ s ∈ ss, readLiteralOk (sliceLanguage slice) s = true
+def reads (ss : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))) : Prop :=
+  ∀ s ∈ ss, legacyReadLiteralOk (sliceLanguage slice) s = true
 
-def ops (operations : List (LocatedOp (SSAInst (EarlyLowering slice)))) : Prop :=
-  ∀ o ∈ operations, instLocalOk (sliceLanguage slice) f.declarations f.target f.signatures f.physical o.instruction = true ∧
+def ops (operations : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))) : Prop :=
+  ∀ o ∈ operations, legacyInstLocalOk (sliceLanguage slice) f.declarations f.target f.signatures f.physical o.instruction = true ∧
     ∀ d ∈ o.instruction.defs, f.valid d.2
 
 def env (bindings : EarlySSAEnv slice) : Prop :=
@@ -38,21 +38,21 @@ def env (bindings : EarlySSAEnv slice) : Prop :=
 theorem ops_append {xs ys} (a : f.ops xs) (b : f.ops ys) : f.ops (xs ++ ys) :=
   fun o h => (List.mem_append.mp h).elim (a o) (b o)
 
-theorem ops_singleton {o : LocatedOp (SSAInst (EarlyLowering slice))}
-    (localOk : instLocalOk (sliceLanguage slice) f.declarations f.target f.signatures f.physical o.instruction = true)
+theorem ops_singleton {o : LocatedOp (LegacySSAInst (EarlyLowering slice))}
+    (localOk : legacyInstLocalOk (sliceLanguage slice) f.declarations f.target f.signatures f.physical o.instruction = true)
     (defs : ∀ d ∈ o.instruction.defs, f.valid d.2) : f.ops [o] :=
   fun _ h => List.mem_singleton.mp h ▸ ⟨localOk, defs⟩
 
-theorem env_set {bindings : EarlySSAEnv slice} (he : f.env bindings) {k t} {v : SSARead EarlyTy (EarlyLowering slice).literal t}
+theorem env_set {bindings : EarlySSAEnv slice} (he : f.env bindings) {k t} {v : LegacySSARead EarlyTy (EarlyLowering slice).literal t}
     (ht : f.valid t) (hv : v.formationOperand.check (sliceLanguage slice) [] = true) :
     f.env (bindings.set k ⟨t,v⟩) := by
   refine ⟨he.1.set hv, fun r u w hit => ?_⟩
-  unfold SSAEnv.set at hit
+  unfold LegacySSAEnv.set at hit
   split at hit
   · cases Option.some.inj hit; exact ht
   · exact he.2 _ _ _ hit
 
-theorem operandLoads {env : EarlySSAEnv slice} {ms ss loads} (img : OperandLoads env ms ss loads)
+theorem operandLoads {env : EarlySSAEnv slice} {ms ss loads} (img : LegacyOperandLoads env ms ss loads)
     (he : env.LiteralsFormed (language := sliceLanguage slice))
     (hm : ∀ r ∈ ms, r.2.formationOperand.check (sliceLanguage slice) f.source = true)
     (places : ∀ r ∈ ms, ∀ p ∈ r.2.promotionPlaces, f.place p.2) :
@@ -79,7 +79,7 @@ theorem operandLoads {env : EarlySSAEnv slice} {ms ss loads} (img : OperandLoads
     refine ⟨?_, fun a ha => ?_⟩
     · apply f.ops_append (ys := _) (xs := [_]) _ ops
       apply f.ops_singleton
-      · simpa [instLocalOk, SSAInst.formationFacts, InstructionFacts.check, OperandFact.check, InstructionAction.check] using h.2
+      · simpa [legacyInstLocalOk, LegacySSAInst.formationFacts, InstructionFacts.check, OperandFact.check, InstructionAction.check] using h.2
       · intro d hd
         cases List.mem_singleton.mp hd
         exact h.1
@@ -87,7 +87,7 @@ theorem operandLoads {env : EarlySSAEnv slice} {ms ss loads} (img : OperandLoads
       · rfl
       · exact reads _ h
 
-theorem store (o : Origin) {t} (p : Place EarlyTy t) (s : SSARead EarlyTy (EarlyLowering slice).literal t)
+theorem store (o : Origin) {t} (p : Place EarlyTy t) (s : LegacySSARead EarlyTy (EarlyLowering slice).literal t)
     (valid : placeValid (sliceLanguage slice) f.physical p = true)
     (read : s.formationOperand.check (sliceLanguage slice) [] = true) :
     f.ops [⟨o, .store p s⟩] := by
@@ -99,7 +99,7 @@ theorem store (o : Origin) {t} (p : Place EarlyTy t) (s : SSARead EarlyTy (Early
   rfl
 
 theorem write {env env' : EarlySSAEnv slice} {o t} {p : MemoryPlace EarlyTy t} {s stores}
-    (img : WriteDest o p s env env' stores) (he : f.env env) (hp : f.place p)
+    (img : LegacyWriteDest o p s env env' stores) (he : f.env env) (hp : f.place p)
     (read : s.formationOperand.check (sliceLanguage slice) [] = true) :
     f.ops stores ∧ f.env env' := by
   obtain ⟨pl, cls⟩ := p
@@ -111,7 +111,7 @@ theorem write {env env' : EarlySSAEnv slice} {o t} {p : MemoryPlace EarlyTy t} {
     obtain ⟨rfl,rfl⟩ := img
     exact ⟨f.store o pl s (hp.2 rfl) read, he⟩
 
-theorem paramStores {ms ss stores} (img : ParamStores (lang := EarlyLowering slice) ms ss stores)
+theorem paramStores {ms ss stores} (img : LegacyParamStores (lang := EarlyLowering slice) ms ss stores)
     (ps : ∀ p ∈ ms, f.place p.2) (args : reads ss) : f.ops stores := by
   induction img with
   | nil => exact nofun
@@ -125,7 +125,7 @@ theorem paramStores {ms ss stores} (img : ParamStores (lang := EarlyLowering sli
     · apply f.ops_append (xs := [_]) _ store
       refine f.ops_singleton ?_ (fun d h => List.not_mem_nil h |>.elim)
       obtain ⟨_,found,_⟩ := placeValid_lookup (language := sliceLanguage slice) p.logical valid
-      simp [instLocalOk, SSAInst.formationFacts, InstructionFacts.check,InstructionAction.check,found]
+      simp [legacyInstLocalOk, LegacySSAInst.formationFacts, InstructionFacts.check,InstructionAction.check,found]
 
 end LocalFrame
 

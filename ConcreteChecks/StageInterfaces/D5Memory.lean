@@ -216,7 +216,7 @@ theorem valid_unused_signature_and_empty_row :
 /-- On identical tables the two boundaries reject the same invalid unused declaration.
 Changing just its parameter type gives a formed register program. -/
 theorem copied_signature_formation_agrees :
-    let ssa (ty : EarlyTy) : SSA s0Low lcbProfile :=
+    let ssa (ty : EarlyTy) : LegacySSA s0Low lcbProfile :=
       { project := base.project, entry := mainFn, signatures := (tableMemory ty mainFn).signatures,
         layouts := [(mainFn, [])], functions := [(mainFn, [],
           ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩]⟩)] }
@@ -225,7 +225,7 @@ theorem copied_signature_formation_agrees :
     (ssa u8Ty).RegisterFormation (language := s0Lang) := by
   intro ssa
   refine ⟨invalid_unused_signature_rejected, fun formed => ?_,
-    (SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide)⟩
+    (LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide)⟩
   have h := (checkHandoffTables_iff _).mpr formed.memoryView_tablesFormed
   exact Bool.noConfusion (show false = true by with_unfolding_all exact h)
 
@@ -508,7 +508,7 @@ private def mutableMemory : M :=
     storage := [(mainFn, [(⟨0⟩, .virtual)])], layouts := [(mainFn, [])]
     mutableLocals := [(mainFn, [⟨0⟩])] }
 
-private def promotedReturn : Interfaces.SSA s0Low lcbProfile :=
+private def promotedReturn : Interfaces.LegacySSA s0Low lcbProfile :=
   { project := base.project, entry := mainFn, signatures := base.signatures
     functions := [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩),
       [orig, orig]⟩]⟩)]
@@ -550,7 +550,7 @@ theorem mutable_virtual_ssa_success (passes : Passes slice0 lcbProfile) :
       · with_unfolding_all exact ⟨rfl, ⟨_, rfl, opened, ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩, rfl⟩, [], rfl⟩
       · with_unfolding_all exact ⟨rfl, ⟨_, rfl, val42, opened.advance, _, rfl,
           ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩, rfl⟩, [], rfl⟩
-    apply refinesToTerminal Dst (Interfaces.SSA.Execution (language := s0Lang)) finished startState
+    apply refinesToTerminal Dst (Interfaces.LegacySSA.Execution (language := s0Lang)) finished startState
       (.returned 42 ByteArray.empty) reach
     · with_unfolding_all rfl
     · with_unfolding_all rfl

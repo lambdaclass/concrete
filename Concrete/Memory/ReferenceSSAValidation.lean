@@ -14,7 +14,7 @@ theorem buildSSA_structural {slice : Slice} {profile : Profile}
     (m : Interfaces.Memory (sliceLoweringLanguage slice) profile)
     (wf : m.HandoffWF (language := sliceLanguage slice)) :
     ∃ s, buildSSA m = .ok s ∧ s.WF (language := sliceLanguage slice) ∧
-      BuildsSSAStructure m s ∧ s.mutableLocals = m.materializedMutableLocals := by
+      LegacyBuildsSSAStructure m s ∧ s.mutableLocals = m.materializedMutableLocals := by
   apply buildSSA_of_functionsFormed wf
   intro rows run row hr
   obtain ⟨⟨fn, sl, sg⟩, member, rfl⟩ := List.mem_map.mp hr
@@ -34,7 +34,7 @@ theorem buildSSA_structural {slice : Slice} {profile : Profile}
     rename_i pro pr
     cases Except.ok.inj ok
     have localFacts := regularGraph_local wf (fun _ _ _ hf _ hb => regularSegments_formed wf hf hb) hm regular ran
-    have formed := regularGraph_formed_of_local wf hm (RegisterIR.ssa (candidate m rows)).normalize rfl rfl found ran pr (by
+    have formed := regularGraph_formed_of_local wf hm (LegacyRegisterIR.ssa (candidate m rows)).normalize rfl rfl found ran pr (by
       intro b hb
       rcases List.mem_cons.mp hb with rfl | h
       · exact prologue_local wf hm (Array.mem_def.mp (Array.mem_of_find?_eq_some found)) pr
@@ -45,7 +45,7 @@ theorem buildSSA_structural {slice : Slice} {profile : Profile}
 theorem buildSSA_structurallySatisfiable {slice : Slice} {profile : Profile}
     (m : Interfaces.Memory (sliceLoweringLanguage slice) profile)
     (wf : m.HandoffWF (language := sliceLanguage slice)) :
-    ∃ s, s.WF (language := sliceLanguage slice) ∧ BuildsSSAStructure m s ∧
+    ∃ s, s.WF (language := sliceLanguage slice) ∧ LegacyBuildsSSAStructure m s ∧
       s.mutableLocals = m.materializedMutableLocals := by
   obtain ⟨s, _, formed, structureOK, mutableOK⟩ := buildSSA_structural m wf
   exact ⟨s, formed, structureOK, mutableOK⟩

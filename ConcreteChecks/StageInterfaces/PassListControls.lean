@@ -8,7 +8,7 @@ import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.Formation
 
 /-!
-# Slice 0 freeze controls (unit F9c): `passesAt` folds, `RoutePipeline` indexing, and `AccountsFor`
+# Slice 0 freeze controls (unit F9c): `passesAt` folds, `RoutePipeline` indexing, and `LegacyAccountsFor`
 
 Standalone freeze controls written directly against the frozen interface modules
 (`Concrete.Interfaces.*`, `Concrete.Lex.StreamProofs`, `Concrete.IntegratedCore`,
@@ -28,20 +28,20 @@ Standalone freeze controls written directly against the frozen interface modules
    - identity fallback on declined (`none`) candidates at all 4 points on both routes;
    - genuine nonidentity block-renaming `PassPost`, `PassPost.compose`, `(pass.toStage).Validated`,
      and `foldPasses.Validated` at all 4 insertion points with non-empty remapped `Occurrence`s.
-3. `AccountsFor`, `PassPost`, and `IRPass.toStage.Validated` negative & positive controls:
-   - swapped trap origins (both position-wise witness failing `AccountsFor` and cross-mapped witness
+3. `LegacyAccountsFor`, `PassPost`, and `IRPass.toStage.Validated` negative & positive controls:
+   - swapped trap origins (both position-wise witness failing `LegacyAccountsFor` and cross-mapped witness
      failing `BehaviorRefinement` / `PassPost` / `Validated`);
    - lost shared-origin occurrence (same `Origin` retained via another occurrence, still rejected by
-     `AccountsFor`, `PassPost`, and `Validated`);
+     `LegacyAccountsFor`, `PassPost`, and `Validated`);
    - false elimination reasons: live trap marked `.deadValue`, used pure value marked `.deadValue`,
      reachable block marked `.unreachableBlock`, and self-justifying dead-value cycle
      (`x = read y; y = read x`) all rejected; genuine unused pure value (`.deadValue`) and
      genuinely unreachable block (`.unreachableBlock`) accepted.
 4. Helper-function elimination and mutation controls:
-   - uncalled helper eliminated with `.unreachableFunction` passes `AccountsFor` and `PassPost`;
-   - called helper eliminated with `.unreachableFunction` fails `AccountsFor` and `PassPost`;
-   - uncalled helper mutated (`1 → 99`) passes `AccountsFor` and `PassPost`;
-   - called helper mutated (`1 → 99`) passes `AccountsFor` and `BIR.WF` but fails
+   - uncalled helper eliminated with `.unreachableFunction` passes `LegacyAccountsFor` and `PassPost`;
+   - called helper eliminated with `.unreachableFunction` fails `LegacyAccountsFor` and `PassPost`;
+   - uncalled helper mutated (`1 → 99`) passes `LegacyAccountsFor` and `PassPost`;
+   - called helper mutated (`1 → 99`) passes `LegacyAccountsFor` and `LegacyBIR.WF` but fails
      `BehaviorRefinement`, `PassPost`, and `(pass.toStage).Validated`.
 -/
 
@@ -597,7 +597,7 @@ private def renameTerm {A C : Type} (f : Nat → Nat) : Terminator A C → Termi
   | .trap k o => .trap k o
   | .invalid => .invalid
 
-private def renameBIRTerm {A C : Type} (f : Nat → Nat) : BIRTerm A C → BIRTerm A C
+private def renameBIRTerm {A C : Type} (f : Nat → Nat) : LegacyBIRTerm A C → LegacyBIRTerm A C
   | .ret v => .ret v
   | .jump e => .jump { e with target := ⟨f e.target.id⟩ }
   | .branch t y n => .branch t { y with target := ⟨f y.target.id⟩ } { n with target := ⟨f n.target.id⟩ }
@@ -620,12 +620,12 @@ private def renameMemoryPass (f : Nat → Nat) : IRPass s0Lang llvmProfile .memo
   (renameAccount f (AtLang.occurrences (point := .memory) mem)).map fun acc => (out, acc)
 
 private def renameSSAPass (f : Nat → Nat) : IRPass s0Lang llvmProfile .ssa := fun ssa =>
-  let out : SSA s0Lang llvmProfile :=
+  let out : LegacySSA s0Lang llvmProfile :=
     { ssa with functions := List.map (fun e => (e.1, e.2.1, renameCFG f (renameTerm f) e.2.2)) ssa.functions }
   (renameAccount f (AtLang.occurrences (point := .ssa) ssa)).map fun acc => (out, acc)
 
 private def renameBIRPass (f : Nat → Nat) : IRPass s0Lang llvmProfile .bir := fun bir =>
-  let out : BIR s0Lang llvmProfile :=
+  let out : LegacyBIR s0Lang llvmProfile :=
     { bir with functions := List.map (fun e => (e.1, e.2.1, renameCFG f (renameBIRTerm f) e.2.2)) bir.functions }
   (renameAccount f (AtLang.occurrences (point := .bir) bir)).map fun acc => (out, acc)
 
@@ -638,11 +638,11 @@ private def memBlock (b : Nat) : Memory s0Lang llvmProfile :=
     [(ctrlMain, [], ⟨⟨b⟩, #[⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩)],
     [], [(ctrlMain, [])], [], []⟩
 
-private def ssaBlock (b : Nat) : SSA s0Lang llvmProfile :=
+private def ssaBlock (b : Nat) : LegacySSA s0Lang llvmProfile :=
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨b⟩, #[⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩)], [], [], []⟩
 
-private def birBlock (b : Nat) : BIR s0Lang llvmProfile :=
+private def birBlock (b : Nat) : LegacyBIR s0Lang llvmProfile :=
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨b⟩, #[⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩)],
     [], #[], [], []⟩
@@ -665,22 +665,22 @@ private theorem renameAccount_singleton (f : Nat → Nat) (b : Nat) :
 private theorem renameMIRPass_mirBlock (f : Nat → Nat) (b : Nat) :
     renameMIRPass f (mirBlock b) = some (mirBlock (f b), renameBoundaryAcc b (f b)) := by
   simp [renameMIRPass, mirBlock, renameCFG, renameTerm, AtLang.occurrences, MIR.occurrences,
-    CFG.occurrences, Block.occurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
+    CFG.legacyOccurrences, Block.legacyOccurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
 
 private theorem renameMemoryPass_memBlock (f : Nat → Nat) (b : Nat) :
     renameMemoryPass f (memBlock b) = some (memBlock (f b), renameBoundaryAcc b (f b)) := by
   simp [renameMemoryPass, memBlock, renameCFG, renameTerm, AtLang.occurrences, Memory.occurrences,
-    CFG.occurrences, Block.occurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
+    CFG.legacyOccurrences, Block.legacyOccurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
 
 private theorem renameSSAPass_ssaBlock (f : Nat → Nat) (b : Nat) :
     renameSSAPass f (ssaBlock b) = some (ssaBlock (f b), renameBoundaryAcc b (f b)) := by
-  simp [renameSSAPass, ssaBlock, renameCFG, renameTerm, AtLang.occurrences, SSA.occurrences,
-    CFG.occurrences, Block.occurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
+  simp [renameSSAPass, ssaBlock, renameCFG, renameTerm, AtLang.occurrences, LegacySSA.occurrences,
+    CFG.legacyOccurrences, Block.legacyOccurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
 
 private theorem renameBIRPass_birBlock (f : Nat → Nat) (b : Nat) :
     renameBIRPass f (birBlock b) = some (birBlock (f b), renameBoundaryAcc b (f b)) := by
-  simp [renameBIRPass, birBlock, renameCFG, renameBIRTerm, AtLang.occurrences, BIR.occurrences,
-    CFG.occurrences, Block.occurrences, renameAccount_singleton]; rfl
+  simp [renameBIRPass, birBlock, renameCFG, renameBIRTerm, AtLang.occurrences, LegacyBIR.occurrences,
+    CFG.legacyOccurrences, Block.legacyOccurrences, renameAccount_singleton]; rfl
 
 private def entryBlockId {L P I T : Type} (entry : FnId) (fns : AList FnId (L × CFG P I T)) : Nat :=
   match AList.lookup fns entry with
@@ -748,9 +748,9 @@ private theorem pipeline_append_run {A B C : Type} (p1 : Pipeline A B) (p2 : Pip
 
 private theorem emit_birBlock
     (passesAt : (k : IRPoint) → List (IRPass s0Lang llvmProfile k)) (b : Nat)
-    (hSup : firstUnsupported (language := s0Core) (birBlock b) = none) :
+    (hSup : legacyFirstUnsupported (language := s0Core) (birBlock b) = none) :
     (registry (mkTestPasses passesAt)).emit.run (birBlock b) = .ok (llvmTagOut b) := by
-  have hEq : firstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
+  have hEq : legacyFirstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
       (profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩) (birBlock b) = none := hSup
   dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
   rw [hEq]
@@ -844,7 +844,7 @@ private theorem testPasses_run_eq_loweringChain
               have hBS (m : Memory s0Lang llvmProfile) :
                   (registry (mkTestPasses passesAt)).buildSSA.run m =
                     .ok (ssaBlock (entryBlockId m.entry m.functions)) := rfl
-              have hBB (s : SSA s0Lang llvmProfile) :
+              have hBB (s : LegacySSA s0Lang llvmProfile) :
                   (registry (mkTestPasses passesAt)).buildBIR.run s =
                     .ok (birBlock (entryBlockId s.entry s.functions)) := rfl
               rw [pipeline_append_run]
@@ -996,7 +996,7 @@ theorem passesAt_all_four_folds_both_routes :
         ((registry (mkTestPasses pa)).emit.run bir1).mapError fun e => ⟨_, e⟩)))) = .ok (llvmTagOut n) →
       (Registry.pipeline (mkTestPasses pa) r).run src42 = .ok (llvmTagOut n) :=
     fun pa r _ h => (testPasses_run_eq_loweringChain pa r).trans h
-  have hEmit (pa) (n : Nat) (h : firstUnsupported (language := s0Core) (birBlock n) = none) :=
+  have hEmit (pa) (n : Nat) (h : legacyFirstUnsupported (language := s0Core) (birBlock n) = none) :=
     emit_birBlock pa n h
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     llvmTagOut_ne (by decide), ?_, ?_, ?_, ?_, llvmTagOut_ne (by decide), ?_, ?_, ?_⟩
@@ -1187,7 +1187,7 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
       (ssaBlock b1) (ssaBlock b2) (renameBoundaryAcc b1 b2) ∧
     PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       (birBlock b1) (birBlock b2) (renameBoundaryAcc b1 b2) := by
-  have hAccMIR : AccountsFor (slice := slice0) (profile := llvmProfile) (point := .mir)
+  have hAccMIR : LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .mir)
       (mirBlock b1) (mirBlock b2) (renameBoundaryAcc b1 b2) := by
     refine ⟨⟨?_, ?_, ?_, (fun _ h => nomatch h), ?_⟩, ?_, ?_, (fun _ _ h => nomatch h)⟩
     · intro out hout; rcases List.mem_singleton.mp hout with rfl; exact List.mem_cons_self
@@ -1202,14 +1202,14 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [AtLang.originOf, AtLang.occurrences, MIR.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [AtLang.originOf, AtLang.occurrences, MIR.occurrences, CFG.legacyOccurrences, Block.legacyOccurrences,
           mirBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
       obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
       rcases List.mem_singleton.mp hsrc with rfl
       exact ⟨by simp, fun h => nomatch h⟩
-  have hAccMem : AccountsFor (slice := slice0) (profile := llvmProfile) (point := .memory)
+  have hAccMem : LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .memory)
       (memBlock b1) (memBlock b2) (renameBoundaryAcc b1 b2) := by
     refine ⟨⟨?_, ?_, ?_, (fun _ h => nomatch h), ?_⟩, ?_, ?_, (fun _ _ h => nomatch h)⟩
     · intro out hout; rcases List.mem_singleton.mp hout with rfl; exact List.mem_cons_self
@@ -1224,14 +1224,14 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [AtLang.originOf, AtLang.occurrences, Memory.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [AtLang.originOf, AtLang.occurrences, Memory.occurrences, CFG.legacyOccurrences, Block.legacyOccurrences,
           memBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
       obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
       rcases List.mem_singleton.mp hsrc with rfl
       exact ⟨by simp, fun h => nomatch h⟩
-  have hAccSSA : AccountsFor (slice := slice0) (profile := llvmProfile) (point := .ssa)
+  have hAccSSA : LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .ssa)
       (ssaBlock b1) (ssaBlock b2) (renameBoundaryAcc b1 b2) := by
     refine ⟨⟨?_, ?_, ?_, (fun _ h => nomatch h), ?_⟩, ?_, ?_, (fun _ _ h => nomatch h)⟩
     · intro out hout; rcases List.mem_singleton.mp hout with rfl; exact List.mem_cons_self
@@ -1246,14 +1246,14 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [AtLang.originOf, AtLang.occurrences, SSA.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [AtLang.originOf, AtLang.occurrences, LegacySSA.occurrences, CFG.legacyOccurrences, Block.legacyOccurrences,
           ssaBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
       obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
       rcases List.mem_singleton.mp hsrc with rfl
       exact ⟨by simp, fun h => nomatch h⟩
-  have hAccBIR : AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have hAccBIR : LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       (birBlock b1) (birBlock b2) (renameBoundaryAcc b1 b2) := by
     refine ⟨⟨?_, ?_, ?_, (fun _ h => nomatch h), ?_⟩, ?_, ?_, (fun _ _ h => nomatch h)⟩
     · intro out hout; rcases List.mem_singleton.mp hout with rfl; exact List.mem_cons_self
@@ -1268,7 +1268,7 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [AtLang.originOf, AtLang.occurrences, BIR.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [AtLang.originOf, AtLang.occurrences, LegacyBIR.occurrences, CFG.legacyOccurrences, Block.legacyOccurrences,
           birBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
@@ -1305,44 +1305,44 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     exact (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
       (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
       htr
-  have hRefSSA : BehaviorRefinement (SSA.Execution (language := s0Core)) (SSA.Execution (language := s0Core))
-      (SSA.Execution (language := s0Core)).result (SSA.Execution (language := s0Core)).result
+  have hRefSSA : BehaviorRefinement (LegacySSA.Execution (language := s0Core)) (LegacySSA.Execution (language := s0Core))
+      (LegacySSA.Execution (language := s0Core)).result (LegacySSA.Execution (language := s0Core)).result
       (ssaBlock b1) (ssaBlock b2) := by
     let p0 := mkRegState llvmProfile ctrlMain b1 0 [] [] []
     let q0 := mkRegState llvmProfile ctrlMain b2 0 [] [] []
-    have hpRes : (SSA.Execution (language := s0Core)).result (ssaBlock b1) p0 (retObs 42) := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_hostedResult b1
-    have hqRes : (SSA.Execution (language := s0Core)).result (ssaBlock b2) q0 (retObs 42) := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_hostedResult b2
-    have htr : (SSA.Execution (language := s0Core)).trace (ssaBlock b1) p0 =
-        (SSA.Execution (language := s0Core)).trace (ssaBlock b2) q0 := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView, hSsaView]
+    have hpRes : (LegacySSA.Execution (language := s0Core)).result (ssaBlock b1) p0 (retObs 42) := by
+      unfold LegacySSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_hostedResult b1
+    have hqRes : (LegacySSA.Execution (language := s0Core)).result (ssaBlock b2) q0 (retObs 42) := by
+      unfold LegacySSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_hostedResult b2
+    have htr : (LegacySSA.Execution (language := s0Core)).trace (ssaBlock b1) p0 =
+        (LegacySSA.Execution (language := s0Core)).trace (ssaBlock b2) q0 := by
+      unfold LegacySSA.Execution Semantics.onInput; dsimp only; rw [hSsaView, hSsaView]
       exact (memBlock_trace b1).trans (memBlock_trace b2).symm
-    have hpInit : (SSA.Execution (language := s0Core)).initial (ssaBlock b1) p0 := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_initial b1
-    have hqInit : ∀ s, (SSA.Execution (language := s0Core)).initial (ssaBlock b2) s → s = q0 := by
-      intro s hs; unfold SSA.Execution Semantics.onInput at hs; dsimp only at hs
+    have hpInit : (LegacySSA.Execution (language := s0Core)).initial (ssaBlock b1) p0 := by
+      unfold LegacySSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_initial b1
+    have hqInit : ∀ s, (LegacySSA.Execution (language := s0Core)).initial (ssaBlock b2) s → s = q0 := by
+      intro s hs; unfold LegacySSA.Execution Semantics.onInput at hs; dsimp only at hs
       rw [hSsaView] at hs; exact (memBlock_entryState b2 s).mp hs
     exact (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
       (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
       htr
-  have hRefBIR : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-      (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
+  have hRefBIR : BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+      (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result
       (birBlock b1) (birBlock b2) := by
     let p0 := mkRegState llvmProfile ctrlMain b1 0 [] [] []
     let q0 := mkRegState llvmProfile ctrlMain b2 0 [] [] []
-    have hpRes : (BIR.Execution (language := s0Core)).result (birBlock b1) p0 (retObs 42) := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_hostedResult b1
-    have hqRes : (BIR.Execution (language := s0Core)).result (birBlock b2) q0 (retObs 42) := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_hostedResult b2
-    have htr : (BIR.Execution (language := s0Core)).trace (birBlock b1) p0 =
-        (BIR.Execution (language := s0Core)).trace (birBlock b2) q0 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView, hBirView]
+    have hpRes : (LegacyBIR.Execution (language := s0Core)).result (birBlock b1) p0 (retObs 42) := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_hostedResult b1
+    have hqRes : (LegacyBIR.Execution (language := s0Core)).result (birBlock b2) q0 (retObs 42) := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_hostedResult b2
+    have htr : (LegacyBIR.Execution (language := s0Core)).trace (birBlock b1) p0 =
+        (LegacyBIR.Execution (language := s0Core)).trace (birBlock b2) q0 := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hBirView, hBirView]
       exact (memBlock_trace b1).trans (memBlock_trace b2).symm
-    have hpInit : (BIR.Execution (language := s0Core)).initial (birBlock b1) p0 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_initial b1
-    have hqInit : ∀ s, (BIR.Execution (language := s0Core)).initial (birBlock b2) s → s = q0 := by
-      intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs
+    have hpInit : (LegacyBIR.Execution (language := s0Core)).initial (birBlock b1) p0 := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_initial b1
+    have hqInit : ∀ s, (LegacyBIR.Execution (language := s0Core)).initial (birBlock b2) s → s = q0 := by
+      intro s hs; unfold LegacyBIR.Execution Semantics.onInput at hs; dsimp only at hs
       rw [hBirView] at hs; exact (memBlock_entryState b2 s).mp hs
     exact (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
       (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
@@ -1391,12 +1391,12 @@ private theorem isMainU8Sig_eq {sigs : List (FnId × FunctionSignature s0Core.op
           rw [eqEarlyTy_eq hty]
 
 private def isRet42Term :
-    BIRTerm (Sigma (SSARead s0Core.operands.Ty s0Lang.literal)) (SSARead s0Core.operands.Ty s0Lang.literal boolTy) → Bool
+    LegacyBIRTerm (Sigma (LegacySSARead s0Core.operands.Ty s0Lang.literal)) (LegacySSARead s0Core.operands.Ty s0Lang.literal boolTy) → Bool
   | .ret (some ⟨ty, .literal ⟨[b42]⟩⟩) => eqEarlyTy ty u8Ty && decide (b42 = 42)
   | _ => false
 
 private theorem isRet42Term_eq
-    {t : BIRTerm (Sigma (SSARead s0Core.operands.Ty s0Lang.literal)) (SSARead s0Core.operands.Ty s0Lang.literal boolTy)}
+    {t : LegacyBIRTerm (Sigma (LegacySSARead s0Core.operands.Ty s0Lang.literal)) (LegacySSARead s0Core.operands.Ty s0Lang.literal boolTy)}
     (h : isRet42Term t = true) : t = .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩) := by
   cases t with
   | ret rv =>
@@ -1422,16 +1422,16 @@ private theorem isRet42Term_eq
   | branch _ _ _ => cases h
   | trap _ => cases h
 
-private def isRet42Block (srcB : Nat) (blk : Block (Sigma (SSAValue s0Core.operands.Ty))
-    (LocatedOp (SSAInst s0Lang))
-    (BIRTerm (Sigma (SSARead s0Core.operands.Ty s0Lang.literal)) (SSARead s0Core.operands.Ty s0Lang.literal boolTy))) : Bool :=
+private def isRet42Block (srcB : Nat) (blk : Block (Sigma (LegacySSAValue s0Core.operands.Ty))
+    (LocatedOp (LegacySSAInst s0Lang))
+    (LegacyBIRTerm (Sigma (LegacySSARead s0Core.operands.Ty s0Lang.literal)) (LegacySSARead s0Core.operands.Ty s0Lang.literal boolTy))) : Bool :=
   match blk.params, blk.body, blk.boundaryOrigins with
   | [], [], o :: [] => decide (blk.id.id = srcB ∧ o = orig0) && isRet42Term blk.ending
   | _, _, _ => false
 
-private theorem isRet42Block_eq {srcB : Nat} {blk : Block (Sigma (SSAValue s0Core.operands.Ty))
-    (LocatedOp (SSAInst s0Lang))
-    (BIRTerm (Sigma (SSARead s0Core.operands.Ty s0Lang.literal)) (SSARead s0Core.operands.Ty s0Lang.literal boolTy))}
+private theorem isRet42Block_eq {srcB : Nat} {blk : Block (Sigma (LegacySSAValue s0Core.operands.Ty))
+    (LocatedOp (LegacySSAInst s0Lang))
+    (LegacyBIRTerm (Sigma (LegacySSARead s0Core.operands.Ty s0Lang.literal)) (LegacySSARead s0Core.operands.Ty s0Lang.literal boolTy))}
     (h : isRet42Block srcB blk = true) :
     blk = ⟨⟨srcB⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩ := by
   cases blk with
@@ -1454,7 +1454,7 @@ private theorem isRet42Block_eq {srcB : Nat} {blk : Block (Sigma (SSAValue s0Cor
               obtain ⟨⟨rfl, rfl⟩, hEnd⟩ := h
               rw [isRet42Term_eq hEnd]
 
-private def isMainRetFns (srcB : Nat) : AList FnId (LocalTypes s0Core.operands.Ty × BIRGraph s0Lang) → Bool
+private def isMainRetFns (srcB : Nat) : AList FnId (LocalTypes s0Core.operands.Ty × LegacyBIRGraph s0Lang) → Bool
   | f :: [] =>
     match f.2.1, f.2.2.blocks.toList with
     | [], blk :: [] => decide (f.1 = ctrlMain ∧ f.2.2.entry.id = srcB) && isRet42Block srcB blk
@@ -1462,7 +1462,7 @@ private def isMainRetFns (srcB : Nat) : AList FnId (LocalTypes s0Core.operands.T
   | _ => false
 
 private theorem isMainRetFns_eq {srcB : Nat}
-    {fns : AList FnId (LocalTypes s0Core.operands.Ty × BIRGraph s0Lang)}
+    {fns : AList FnId (LocalTypes s0Core.operands.Ty × LegacyBIRGraph s0Lang)}
     (h : isMainRetFns srcB fns = true) :
     fns = [(ctrlMain, [], ⟨⟨srcB⟩, #[⟨⟨srcB⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩)] := by
   cases fns with
@@ -1491,13 +1491,13 @@ private theorem isMainRetFns_eq {srcB : Nat}
                   obtain ⟨⟨rfl, rfl⟩, hBlk⟩ := h
                   rw [isRet42Block_eq hBlk]
 
-private def isBirBlock (srcB : Nat) (bir : BIR s0Lang llvmProfile) : Bool :=
+private def isBirBlock (srcB : Nat) (bir : LegacyBIR s0Lang llvmProfile) : Bool :=
   decide (bir.entry = ctrlMain) &&
   bir.layouts.isEmpty && bir.sites.isEmpty && bir.mutableLocals.isEmpty && bir.declarations.isEmpty &&
   isMainU8Sig bir.signatures &&
   isMainRetFns srcB bir.functions
 
-private theorem isBirBlock_eq {srcB : Nat} {bir : BIR s0Lang llvmProfile}
+private theorem isBirBlock_eq {srcB : Nat} {bir : LegacyBIR s0Lang llvmProfile}
     (h : isBirBlock srcB bir = true) : bir = { birBlock srcB with project := bir.project } := by
   cases bir with
   | mk proj entry sigs fns layouts sites muts decls =>
@@ -1518,8 +1518,8 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
     PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       { birBlock b1 with project := proj } { birBlock b2 with project := proj }
       (renameBoundaryAcc b1 b2) := by
-  let inB : BIR s0Lang llvmProfile := { birBlock b1 with project := proj }
-  let outB : BIR s0Lang llvmProfile := { birBlock b2 with project := proj }
+  let inB : LegacyBIR s0Lang llvmProfile := { birBlock b1 with project := proj }
+  let outB : LegacyBIR s0Lang llvmProfile := { birBlock b2 with project := proj }
   let inM : Memory s0Lang llvmProfile := { memBlock b1 with project := proj }
   let outM : Memory s0Lang llvmProfile := { memBlock b2 with project := proj }
   have hInView : inB.memoryView (language := s0Core) = inM := by with_unfolding_all rfl
@@ -1559,7 +1559,7 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
       have horig' : orig ∈ ([orig0] : List Origin) := by with_unfolding_all exact horig
       rcases List.mem_singleton.mp horig' with rfl
       exact hSpan
-  have hAcc : AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have hAcc : LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       inB outB (renameBoundaryAcc b1 b2) := by
     refine ⟨⟨?_, ?_, ?_, (fun _ h => nomatch h), ?_⟩, ?_, ?_, (fun _ _ h => nomatch h)⟩
     · intro out hout; rcases List.mem_singleton.mp hout with rfl; exact List.mem_cons_self
@@ -1574,7 +1574,7 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [inB, outB, AtLang.originOf, AtLang.occurrences, BIR.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [inB, outB, AtLang.originOf, AtLang.occurrences, LegacyBIR.occurrences, CFG.legacyOccurrences, Block.legacyOccurrences,
           birBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
@@ -1607,29 +1607,29 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
     rw [hFind]; rfl
   let p0 := mkRegState llvmProfile ctrlMain b1 0 [] [] []
   let q0 := mkRegState llvmProfile ctrlMain b2 0 [] [] []
-  have hpRes : (BIR.Execution (language := s0Core)).result inB p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hInView]
+  have hpRes : (LegacyBIR.Execution (language := s0Core)).result inB p0 (retObs 42) := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hInView]
     with_unfolding_all change Option.bind (inM.terminalObservation p0) _ = some (retObs 42)
     rw [hTerm b1]; rfl
-  have hqRes : (BIR.Execution (language := s0Core)).result outB q0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hOutView]
+  have hqRes : (LegacyBIR.Execution (language := s0Core)).result outB q0 (retObs 42) := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hOutView]
     with_unfolding_all change Option.bind (outM.terminalObservation q0) _ = some (retObs 42)
     rw [hTerm b2]; rfl
-  have hpTr : (BIR.Execution (language := s0Core)).trace inB p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hInView]
+  have hpTr : (LegacyBIR.Execution (language := s0Core)).trace inB p0 = [] := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hInView]
     with_unfolding_all change [] ++ ((Option.bind (inM.terminalObservation p0) _).map _).getD [] = []
     rw [hTerm b1]; rfl
-  have hqTr : (BIR.Execution (language := s0Core)).trace outB q0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hOutView]
+  have hqTr : (LegacyBIR.Execution (language := s0Core)).trace outB q0 = [] := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hOutView]
     with_unfolding_all change [] ++ ((Option.bind (outM.terminalObservation q0) _).map _).getD [] = []
     rw [hTerm b2]; rfl
-  have hpInit : (BIR.Execution (language := s0Core)).initial inB p0 := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hInView]; exact (hEntry b1 p0).mpr rfl
-  have hqInit : ∀ s, (BIR.Execution (language := s0Core)).initial outB s → s = q0 := by
-    intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hOutView] at hs
+  have hpInit : (LegacyBIR.Execution (language := s0Core)).initial inB p0 := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hInView]; exact (hEntry b1 p0).mpr rfl
+  have hqInit : ∀ s, (LegacyBIR.Execution (language := s0Core)).initial outB s → s = q0 := by
+    intro s hs; unfold LegacyBIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hOutView] at hs
     exact (hEntry b2 s).mp hs
-  have hRef : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-      (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result inB outB :=
+  have hRef : BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+      (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result inB outB :=
     (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
       (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
       (hpTr.trans hqTr.symm)
@@ -1684,7 +1684,7 @@ theorem nonidentity_block_renaming_passPost_and_validated :
     PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       (birBlock 0) (birBlock 7) (renameBoundaryAcc 0 7) ∧
     -- `Account.identityFor` fails for nonidentity block renaming (occurrence address truly moved):
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       (birBlock 0) (birBlock 7) (Account.identityFor (point := .bir) (birBlock 0)) ∧
     -- Validated nonidentity `foldPasses` pipeline with `PassPost.compose`:
     (foldPasses (language := s0Core) [pAdd, pDbl]).Validated ∧
@@ -1711,9 +1711,9 @@ theorem nonidentity_block_renaming_passPost_and_validated :
   · simp only [pDblFirst, pAddSecond, foldPasses, Pipeline.run, IRPass.toStage, IRPass.runOrIdentity,
       validatedBIRRenamePass_apply]
 
-/-! ## Section 3: `AccountsFor`, `PassPost`, and `IRPass.toStage.Validated` negative controls -/
+/-! ## Section 3: `LegacyAccountsFor`, `PassPost`, and `IRPass.toStage.Validated` negative controls -/
 
-private def birTwoTrapSites (swap : Bool) : BIR s0Lang llvmProfile :=
+private def birTwoTrapSites (swap : Bool) : LegacyBIR s0Lang llvmProfile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
       [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
@@ -1747,15 +1747,15 @@ private theorem birTwoTrap_step0 (swap : Bool) :
     let s0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
     let s1 := mkRegState llvmProfile ctrlMain 0 1 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
       [(⟨1⟩, .scalar (.bool true)), (⟨0⟩, .scalar (.int .u8 0))]
-    (BIR.Execution (language := s0Core)).step bir s0 s1 ∧
-    ∀ next, (BIR.Execution (language := s0Core)).step bir s0 next → next = s1 := by
+    (LegacyBIR.Execution (language := s0Core)).step bir s0 s1 ∧
+    ∀ next, (LegacyBIR.Execution (language := s0Core)).step bir s0 next → next = s1 := by
   intro bir s0 s1
   let mid0 := mkRegState llvmProfile ctrlMain 0 0 [⟨0⟩] [] []
   let mid1 := mkRegState llvmProfile ctrlMain 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
   let mid2 := mkRegState llvmProfile ctrlMain 0 0 [⟨1⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
   have hView := birTwoTrap_view_eq swap
   constructor
-  · unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
+  · unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]
     refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
     refine ⟨birTwoTrapB0View, rfl, rfl, rfl, Or.inl (by decide),
       .scalar (.int .u8 255), s0, .scalar (.int .u8 1), s0, 255, 1,
@@ -1811,8 +1811,8 @@ private theorem birTwoTrap_chain (swap : Bool) :
     let s0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
     let s2 := mkRegState llvmProfile ctrlMain 1 0 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
       [(⟨1⟩, .scalar (.bool true)), (⟨0⟩, .scalar (.int .u8 0))]
-    DetChain ((BIR.Execution (language := s0Core)).step bir) s0 s2 ∧
-    (∀ o, (BIR.Execution (language := s0Core)).result bir s2 o ↔
+    DetChain ((LegacyBIR.Execution (language := s0Core)).step bir) s0 s2 ∧
+    (∀ o, (LegacyBIR.Execution (language := s0Core)).result bir s2 o ↔
       o = if swap then trapObs1 else trapObs0) := by
   intro bir s0 s2
   let s1 := mkRegState llvmProfile ctrlMain 0 1 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
@@ -1820,14 +1820,14 @@ private theorem birTwoTrap_chain (swap : Bool) :
   let b1V : MemoryBlock s0Lang := ⟨⟨1⟩, [], [], .trap .overflow (if swap then orig1 else orig0), []⟩
   have hView := birTwoTrap_view_eq swap
   obtain ⟨step01, step01u⟩ := birTwoTrap_step0 swap
-  have step12 : (BIR.Execution (language := s0Core)).step bir s1 s2 := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
+  have step12 : (LegacyBIR.Execution (language := s0Core)).step bir s1 s2 := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]
     cases swap <;>
       exact ⟨by with_unfolding_all rfl,
         ⟨birTwoTrapB0View, rfl, rfl, .scalar (.bool true), s1, true, rfl, rfl,
           [], s1, b1V, rfl, rfl, rfl, .nil _⟩,
         ⟨_, by with_unfolding_all rfl⟩⟩
-  have step12u : ∀ next, (BIR.Execution (language := s0Core)).step bir s1 next → next = s2 := by
+  have step12u : ∀ next, (LegacyBIR.Execution (language := s0Core)).step bir s1 next → next = s2 := by
     intro next ⟨_, hst, _⟩
     change (bir.memoryView (language := s0Core)).Step s1 next true at hst
     rw [hView] at hst
@@ -1859,8 +1859,8 @@ private theorem birTwoTrap_chain (swap : Bool) :
       subst htgtEq
       exact writeParams_nil_eq hwp
   refine ⟨.cons step01 step01u (.cons step12 step12u (.nil s2)), fun o => ?_⟩
-  have hr : (BIR.Execution (language := s0Core)).result bir s2 (if swap then trapObs1 else trapObs0) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
+  have hr : (LegacyBIR.Execution (language := s0Core)).result bir s2 (if swap then trapObs1 else trapObs0) := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]
     cases swap <;> with_unfolding_all rfl
   exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩
 
@@ -1916,9 +1916,9 @@ private theorem birTwoTrapSites_wf : (birTwoTrapSites false).WF (language := s0C
     rcases List.mem_cons.mp hblk with rfl | hb1
     · cases htrap
     · rcases List.mem_cons.mp hb1 with rfl | hb2
-      · cases BIRTerm.trap.inj htrap; exact ⟨⟨.overflow, orig0⟩, rfl⟩
+      · cases LegacyBIRTerm.trap.inj htrap; exact ⟨⟨.overflow, orig0⟩, rfl⟩
       · rcases List.mem_singleton.mp hb2 with rfl
-        cases BIRTerm.trap.inj htrap; exact ⟨⟨.overflow, orig1⟩, rfl⟩
+        cases LegacyBIRTerm.trap.inj htrap; exact ⟨⟨.overflow, orig1⟩, rfl⟩
   · intro orig horig
     have horig' : orig ∈ ([orig0, orig0, orig1] : List Origin) := by with_unfolding_all exact horig
     rcases List.mem_cons.mp horig' with rfl | h1
@@ -1931,7 +1931,7 @@ private theorem birTwoTrapSites_wf : (birTwoTrapSites false).WF (language := s0C
     · exact span0_binds
     · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
 
-private def birSharedOriginTwoOps : BIR s0Lang llvmProfile :=
+private def birSharedOriginTwoOps : LegacyBIR s0Lang llvmProfile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
       [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[42]⟩) .nil)⟩,
@@ -1940,7 +1940,7 @@ private def birSharedOriginTwoOps : BIR s0Lang llvmProfile :=
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
 
-private def birSharedOriginDropped : BIR s0Lang llvmProfile :=
+private def birSharedOriginDropped : LegacyBIR s0Lang llvmProfile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
       [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[42]⟩) .nil)⟩],
@@ -2008,7 +2008,7 @@ private theorem birSharedOriginTwoOps_wf : birSharedOriginTwoOps.WF (language :=
 
 /-- Control 3a: Swapped trap origins (both under position-wise accounting and under cross-mapped
 accounting) AND lost shared-origin occurrence (even though the `Origin` remains in `origins`) are
-rejected by `AccountsFor` and `PassPost`. The trap swaps also fail `IRPass.toStage.Validated`,
+rejected by `LegacyAccountsFor` and `PassPost`. The trap swaps also fail `IRPass.toStage.Validated`,
 and the lost occurrence fails `IRPass.ExactAccount` for the returned account. -/
 theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
     let origBIR := birTwoTrapSites false
@@ -2026,30 +2026,30 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
       { mapped := [(⟨ctrlMain, ⟨0⟩, .instruction 0⟩, [⟨ctrlMain, ⟨0⟩, .instruction 0⟩])],
         eliminated := [] }
     let lostPass : IRPass s0Lang llvmProfile .bir := fun _ => some (birSharedOriginDropped, lostAcc)
-    -- 1. Position-wise swapped trap origins fail `AccountsFor`, `PassPost`, and `Validated`:
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) origBIR swappedBIR posAcc ∧
+    -- 1. Position-wise swapped trap origins fail `LegacyAccountsFor`, `PassPost`, and `Validated`:
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) origBIR swappedBIR posAcc ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) origBIR swappedBIR posAcc ∧
     ¬ (swapPosPass.toStage (language := s0Core)).Validated ∧
     -- 2. Cross-mapped swapped trap origins fail `BehaviorRefinement`, `PassPost`, and `Validated`
     -- (so NO accounting witness can validate swapping trap sites):
     (∀ acc, ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) origBIR swappedBIR acc) ∧
     ¬ (swapCrossPass.toStage (language := s0Core)).Validated ∧
-    -- 3. Lost shared-origin occurrence: `PreservesOrigins` holds, yet `AccountsFor`, `PassPost`, and `ExactAccount` reject its returned account.
+    -- 3. Lost shared-origin occurrence: `PreservesOrigins` holds, yet `LegacyAccountsFor`, `PassPost`, and `ExactAccount` reject its returned account.
     PreservesOrigins birSharedOriginTwoOps.origins birSharedOriginDropped.origins ∧
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc ∧
     ¬ lostPass.ExactAccount (language := s0Core) := by
   intro origBIR swappedBIR posAcc crossAcc swapPosPass swapCrossPass lostAcc lostPass
-  have hNoPos : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have hNoPos : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       origBIR swappedBIR posAcc := by decide
-  have hNoRef : ¬ BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-      (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
+  have hNoRef : ¬ BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+      (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result
       origBIR swappedBIR := by
     have hOrig := birTwoTrap_chain false
     have hSwap := birTwoTrap_chain true
-    have hSwapObs : (BIR.Execution (language := s0Core)).observes swappedBIR trapObs1 :=
+    have hSwapObs : (LegacyBIR.Execution (language := s0Core)).observes swappedBIR trapObs1 :=
       (hSwap.1.observes_iff (by with_unfolding_all rfl) (fun _ h => by with_unfolding_all exact h)
         hSwap.2 trapObs1).mpr rfl
     have hNe : trapObs1 ≠ trapObs0 := by
@@ -2058,7 +2058,7 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
       exact (by decide : (⟨1⟩ : SiteId) ≠ ⟨0⟩) (congrArg DiagnosticSite.id hSite)
     exact hOrig.1.rejects_refinement (by with_unfolding_all rfl)
       (fun _ h => by with_unfolding_all exact h) hOrig.2 hSwapObs hNe
-  have hNoLost : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have hNoLost : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc := by decide
   have hPresOrig : PreservesOrigins birSharedOriginTwoOps.origins birSharedOriginDropped.origins := by
     have h1 : birSharedOriginTwoOps.origins = [orig0, orig0] := by with_unfolding_all rfl
@@ -2086,14 +2086,14 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
 
 /-- Control 3b: False elimination reasons (live trap as `.deadValue`, used pure value as `.deadValue`,
 reachable block as `.unreachableBlock`, and self-justifying cycle `v0 = read v1; v1 = read v0` as
-`.deadValue`) are ALL rejected by `AccountsFor` and `PassPost`, whereas a genuinely unused pure
+`.deadValue`) are ALL rejected by `LegacyAccountsFor` and `PassPost`, whereas a genuinely unused pure
 value (`.deadValue`) and genuinely unreachable block (`.unreachableBlock`) are accepted. -/
 theorem accountsFor_false_elimination_reasons_rejected :
     -- 1. Live trap eliminated with `.deadValue`
-    let liveTrapBIR : BIR s0Lang llvmProfile :=
+    let liveTrapBIR : LegacyBIR s0Lang llvmProfile :=
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .trap ⟨0⟩, []⟩]⟩)], [], #[⟨.overflow, orig0⟩], [], []⟩
-    let emptyRetBIR : BIR s0Lang llvmProfile :=
+    let emptyRetBIR : LegacyBIR s0Lang llvmProfile :=
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩]⟩)], [], #[], [], []⟩
     let trapAsDead : Account := { mapped := [], eliminated := [(⟨ctrlMain, ⟨0⟩, .trap⟩, .deadValue)] }
@@ -2103,7 +2103,7 @@ theorem accountsFor_false_elimination_reasons_rejected :
     -- 3. Reachable block occurrence eliminated with `.unreachableBlock`
     let reachAsUnreach : Account := { mapped := [], eliminated := [(⟨ctrlMain, ⟨0⟩, .instruction 0⟩, .unreachableBlock)] }
     -- 4. Self-justifying dead-value cycle (`v0 = read v1; v1 = read v0`, both marked `.deadValue`)
-    let cycleBIR : BIR s0Lang llvmProfile :=
+    let cycleBIR : LegacyBIR s0Lang llvmProfile :=
       let b0 : Block _ _ _ :=
         ⟨⟨0⟩, [],
           [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.value ⟨1⟩) .nil)⟩,
@@ -2118,34 +2118,34 @@ theorem accountsFor_false_elimination_reasons_rejected :
     let goodDeadAcc : Account :=
       { mapped := [(⟨ctrlMain, ⟨0⟩, .instruction 0⟩, [⟨ctrlMain, ⟨0⟩, .instruction 0⟩])],
         eliminated := [(⟨ctrlMain, ⟨0⟩, .instruction 1⟩, .deadValue)] }
-    let withDeadBlockBIR : BIR s0Lang llvmProfile :=
+    let withDeadBlockBIR : LegacyBIR s0Lang llvmProfile :=
       let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
       let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[b0, b1]⟩)], [], #[⟨.overflow, orig0⟩], [], []⟩
     let goodUnreachBlockAcc : Account :=
       { mapped := [], eliminated := [(⟨ctrlMain, ⟨1⟩, .trap⟩, .unreachableBlock)] }
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) liveTrapBIR emptyRetBIR trapAsDead ∧
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) liveTrapBIR emptyRetBIR trapAsDead ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) liveTrapBIR emptyRetBIR trapAsDead ∧
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) usedPureBIR emptyRetBIR usedAsDead ∧
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) usedPureBIR emptyRetBIR usedAsDead ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) usedPureBIR emptyRetBIR usedAsDead ∧
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) usedPureBIR emptyRetBIR reachAsUnreach ∧
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) usedPureBIR emptyRetBIR reachAsUnreach ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) usedPureBIR emptyRetBIR reachAsUnreach ∧
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) cycleBIR emptyRetBIR cycleAsDead ∧
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir) cycleBIR emptyRetBIR cycleAsDead ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) cycleBIR emptyRetBIR cycleAsDead ∧
-    AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       birSharedOriginTwoOps birSharedOriginDropped goodDeadAcc ∧
-    AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       withDeadBlockBIR emptyRetBIR goodUnreachBlockAcc := by
   intro liveTrapBIR emptyRetBIR trapAsDead usedPureBIR usedAsDead reachAsUnreach
     cycleBIR cycleAsDead goodDeadAcc withDeadBlockBIR goodUnreachBlockAcc
-  have h1 : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have h1 : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       liveTrapBIR emptyRetBIR trapAsDead := by decide
-  have h2 : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have h2 : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       usedPureBIR emptyRetBIR usedAsDead := by decide
-  have h3 : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have h3 : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       usedPureBIR emptyRetBIR reachAsUnreach := by decide
-  have h4 : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have h4 : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       cycleBIR emptyRetBIR cycleAsDead := by decide
   exact ⟨h1, fun h => h1 h.2.2.2.2.2.1, h2, fun h => h2 h.2.2.2.2.2.1,
     h3, fun h => h3 h.2.2.2.2.2.1, h4, fun h => h4 h.2.2.2.2.2.1,
@@ -2153,13 +2153,13 @@ theorem accountsFor_false_elimination_reasons_rejected :
 
 /-! ## Section 4: Uncalled vs called helper function elimination and mutation controls -/
 
-private def birUncalledHelper (helperVal : UInt8) : BIR s0Lang llvmProfile :=
+private def birUncalledHelper (helperVal : UInt8) : LegacyBIR s0Lang llvmProfile :=
   let m0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩
   let h0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[helperVal]⟩⟩), [origHelper]⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[m0]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0]⟩)], [], #[], [], []⟩
 
-private def birCalledHelper (helperVal : UInt8) : BIR s0Lang llvmProfile :=
+private def birCalledHelper (helperVal : UInt8) : LegacyBIR s0Lang llvmProfile :=
   let m0 : Block _ _ _ :=
     ⟨⟨0⟩, [], [⟨orig0, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
@@ -2296,10 +2296,10 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
     let bir := birCalledHelper v
     let s0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
     let s2 := mkRegState llvmProfile ctrlMain 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 (v.toNat : Int)))]
-    (BIR.Execution (language := s0Core)).initial bir s0 ∧
-    (∀ s, (BIR.Execution (language := s0Core)).initial bir s → s = s0) ∧
-    DetChain ((BIR.Execution (language := s0Core)).step bir) s0 s2 ∧
-    (∀ o, (BIR.Execution (language := s0Core)).result bir s2 o ↔ o = retObs v) := by
+    (LegacyBIR.Execution (language := s0Core)).initial bir s0 ∧
+    (∀ s, (LegacyBIR.Execution (language := s0Core)).initial bir s → s = s0) ∧
+    DetChain ((LegacyBIR.Execution (language := s0Core)).step bir) s0 s2 ∧
+    (∀ o, (LegacyBIR.Execution (language := s0Core)).result bir s2 o ↔ o = retObs v) := by
   intro bir s0 s2
   let m0V : MemoryBlock s0Lang :=
     ⟨⟨0⟩, [], [⟨orig0, .call ctrlHelper (some ⟨u8Ty, ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩) [] []⟩],
@@ -2319,17 +2319,17 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
           [], [(ctrlMain, [(⟨0⟩, .virtual)]), (ctrlHelper, [])],
           [(ctrlMain, [⟨0⟩])], []⟩ := by
       with_unfolding_all rfl
-    have hInit : (BIR.Execution (language := s0Core)).initial bir s0 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]; with_unfolding_all rfl
-    have hInitU : ∀ s, (BIR.Execution (language := s0Core)).initial bir s → s = s0 := by
-      intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hView] at hs
+    have hInit : (LegacyBIR.Execution (language := s0Core)).initial bir s0 := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]; with_unfolding_all rfl
+    have hInitU : ∀ s, (LegacyBIR.Execution (language := s0Core)).initial bir s → s = s0 := by
+      intro s hs; unfold LegacyBIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hView] at hs
       with_unfolding_all exact hs
-    have step01 : (BIR.Execution (language := s0Core)).step bir s0 s1 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
+    have step01 : (LegacyBIR.Execution (language := s0Core)).step bir s0 s1 := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]
       refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
       exact ⟨m0V, rfl, rfl, [], s0, ⟨⟨0⟩, #[h0V]⟩, h0V, rfl,
         by simp [Memory.graphAt, AList.lookup, hMainNeHelper], rfl, rfl, .nil _⟩
-    have step01u : ∀ next, (BIR.Execution (language := s0Core)).step bir s0 next → next = s1 := by
+    have step01u : ∀ next, (LegacyBIR.Execution (language := s0Core)).step bir s0 next → next = s1 := by
       intro next ⟨_, hst, _⟩
       change (bir.memoryView (language := s0Core)).Step s0 next true at hst
       rw [hView] at hst
@@ -2361,8 +2361,8 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
         have hentEq : ent = h0V := Option.some.inj hbe.symm
         subst hentEq
         exact writeParams_nil_eq hwp
-    have step12 : (BIR.Execution (language := s0Core)).step bir s1 s2 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
+    have step12 : (LegacyBIR.Execution (language := s0Core)).step bir s1 s2 := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]
       refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
       have hH0 : (⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
           [(ctrlMain, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[m0V]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0V]⟩)],
@@ -2377,7 +2377,7 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
       · exact ⟨List.not_mem_nil, Or.inl ⟨rfl, rfl⟩⟩
       · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
-    have step12u : ∀ next, (BIR.Execution (language := s0Core)).step bir s1 next → next = s2 := by
+    have step12u : ∀ next, (LegacyBIR.Execution (language := s0Core)).step bir s1 next → next = s2 := by
       intro next ⟨_, hst, _⟩
       change (bir.memoryView (language := s0Core)).Step s1 next true at hst
       rw [hView] at hst
@@ -2415,15 +2415,15 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
             exact (writeParams_nil_eq hnil).trans hstor'
           · exact absurd hMat (by intro h; cases h)
     refine ⟨hInit, hInitU, .cons step01 step01u (.cons step12 step12u (.nil s2)), fun o => ?_⟩
-    have hr : (BIR.Execution (language := s0Core)).result bir s2 retO := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]; with_unfolding_all rfl
+    have hr : (LegacyBIR.Execution (language := s0Core)).result bir s2 retO := by
+      unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hView]; with_unfolding_all rfl
     exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩)
 
 /-- Control 4: Uncalled vs called helper function elimination and mutation:
-1. Eliminating an uncalled helper with `.unreachableFunction` passes `AccountsFor` and `PassPost`;
-2. Eliminating a called helper with `.unreachableFunction` fails `AccountsFor` and `PassPost`;
-3. Mutating an uncalled helper (`1 → 99`) passes `AccountsFor` and `PassPost`;
-4. Mutating a called helper (`1 → 99`) passes `AccountsFor` and `BIR.WF` but fails
+1. Eliminating an uncalled helper with `.unreachableFunction` passes `LegacyAccountsFor` and `PassPost`;
+2. Eliminating a called helper with `.unreachableFunction` fails `LegacyAccountsFor` and `PassPost`;
+3. Mutating an uncalled helper (`1 → 99`) passes `LegacyAccountsFor` and `PassPost`;
+4. Mutating a called helper (`1 → 99`) passes `LegacyAccountsFor` and `LegacyBIR.WF` but fails
    `BehaviorRefinement`, `PassPost`, and `(pass.toStage).Validated`. -/
 theorem helper_function_elimination_and_mutation_controls :
     let uncalled1 := birUncalledHelper 1
@@ -2439,28 +2439,28 @@ theorem helper_function_elimination_and_mutation_controls :
         eliminated := [(⟨ctrlHelper, ⟨0⟩, .boundary 0⟩, .unreachableFunction)] }
     let mutCalledPass : IRPass s0Lang llvmProfile .bir := fun _ =>
       some (called99, Account.identityFor (point := .bir) called1)
-    -- 1. Uncalled helper eliminated: PASSES `AccountsFor` and `PassPost`
-    AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    -- 1. Uncalled helper eliminated: PASSES `LegacyAccountsFor` and `PassPost`
+    LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       uncalled1 mainOnly elimUncalledAcc ∧
     PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       uncalled1 mainOnly elimUncalledAcc ∧
-    -- 2. Called helper eliminated: FAILS `AccountsFor` and `PassPost`
-    ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    -- 2. Called helper eliminated: FAILS `LegacyAccountsFor` and `PassPost`
+    ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       called1 mainOnly elimCalledAcc ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       called1 mainOnly elimCalledAcc ∧
-    -- 3. Uncalled helper mutated (`1 → 99`): PASSES `AccountsFor` and `PassPost`
-    AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    -- 3. Uncalled helper mutated (`1 → 99`): PASSES `LegacyAccountsFor` and `PassPost`
+    LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       uncalled1 uncalled99 (Account.identityFor (point := .bir) uncalled1) ∧
     PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       uncalled1 uncalled99 (Account.identityFor (point := .bir) uncalled1) ∧
-    -- 4. Called helper mutated (`1 → 99`): `AccountsFor` and `BIR.WF` pass, yet
+    -- 4. Called helper mutated (`1 → 99`): `LegacyAccountsFor` and `LegacyBIR.WF` pass, yet
     -- `BehaviorRefinement`, `PassPost`, and `Validated` ALL reject it!
-    AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       called1 called99 (Account.identityFor (point := .bir) called1) ∧
     called99.WF (language := s0Core) ∧
-    ¬ BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-        (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
+    ¬ BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+        (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result
         called1 called99 ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       called1 called99 (Account.identityFor (point := .bir) called1) ∧
@@ -2473,46 +2473,46 @@ theorem helper_function_elimination_and_mutation_controls :
          (ctrlHelper, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[v]⟩⟩), [origHelper]⟩]⟩)],
         [], [(ctrlMain, []), (ctrlHelper, [])], [], []⟩ := by with_unfolding_all rfl
   have hMainView : mainOnly.memoryView (language := s0Core) = memBlock 0 := by with_unfolding_all rfl
-  have hpRes1 : (BIR.Execution (language := s0Core)).result uncalled1 p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
-  have hpInit1 : (BIR.Execution (language := s0Core)).initial uncalled1 p0 := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
-  have hpTr1 : (BIR.Execution (language := s0Core)).trace uncalled1 p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
-  have hqResMain : (BIR.Execution (language := s0Core)).result mainOnly p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hMainView]; exact memBlock_hostedResult 0
-  have hqInitMain : ∀ s, (BIR.Execution (language := s0Core)).initial mainOnly s → s = p0 := by
-    intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hMainView] at hs
+  have hpRes1 : (LegacyBIR.Execution (language := s0Core)).result uncalled1 p0 (retObs 42) := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
+  have hpInit1 : (LegacyBIR.Execution (language := s0Core)).initial uncalled1 p0 := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
+  have hpTr1 : (LegacyBIR.Execution (language := s0Core)).trace uncalled1 p0 = [] := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
+  have hqResMain : (LegacyBIR.Execution (language := s0Core)).result mainOnly p0 (retObs 42) := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hMainView]; exact memBlock_hostedResult 0
+  have hqInitMain : ∀ s, (LegacyBIR.Execution (language := s0Core)).initial mainOnly s → s = p0 := by
+    intro s hs; unfold LegacyBIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hMainView] at hs
     exact (memBlock_entryState 0 s).mp hs
-  have hqTrMain : (BIR.Execution (language := s0Core)).trace mainOnly p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hMainView]; exact memBlock_trace 0
-  have hRefUncalledToMain : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-      (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
+  have hqTrMain : (LegacyBIR.Execution (language := s0Core)).trace mainOnly p0 = [] := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hMainView]; exact memBlock_trace 0
+  have hRefUncalledToMain : BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+      (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result
       uncalled1 mainOnly :=
     (DetChain.nil p0).refines ⟨p0, hpInit1, .nil p0⟩ hpRes1 hqInitMain
       (fun o => ⟨fun h => (Option.some.inj (hqResMain.symm.trans h)).symm, fun h => h ▸ hqResMain⟩)
       (hpTr1.trans hqTrMain.symm)
-  have hqRes99 : (BIR.Execution (language := s0Core)).result uncalled99 p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 99]; with_unfolding_all rfl
-  have hqInit99 : ∀ s, (BIR.Execution (language := s0Core)).initial uncalled99 s → s = p0 := by
-    intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hUncView 99] at hs
+  have hqRes99 : (LegacyBIR.Execution (language := s0Core)).result uncalled99 p0 (retObs 42) := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hUncView 99]; with_unfolding_all rfl
+  have hqInit99 : ∀ s, (LegacyBIR.Execution (language := s0Core)).initial uncalled99 s → s = p0 := by
+    intro s hs; unfold LegacyBIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hUncView 99] at hs
     with_unfolding_all exact hs
-  have hqTr99 : (BIR.Execution (language := s0Core)).trace uncalled99 p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 99]; with_unfolding_all rfl
-  have hRefUncalledMut : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-      (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
+  have hqTr99 : (LegacyBIR.Execution (language := s0Core)).trace uncalled99 p0 = [] := by
+    unfold LegacyBIR.Execution Semantics.onInput; dsimp only; rw [hUncView 99]; with_unfolding_all rfl
+  have hRefUncalledMut : BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+      (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result
       uncalled1 uncalled99 :=
     (DetChain.nil p0).refines ⟨p0, hpInit1, .nil p0⟩ hpRes1 hqInit99
       (fun o => ⟨fun h => (Option.some.inj (hqRes99.symm.trans h)).symm, fun h => h ▸ hqRes99⟩)
       (hpTr1.trans hqTr99.symm)
-  have hNoElimCalled : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+  have hNoElimCalled : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       called1 mainOnly elimCalledAcc := by decide
-  have hNoRefCalledMut : ¬ BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
-      (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
+  have hNoRefCalledMut : ¬ BehaviorRefinement (LegacyBIR.Execution (language := s0Core)) (LegacyBIR.Execution (language := s0Core))
+      (LegacyBIR.Execution (language := s0Core)).result (LegacyBIR.Execution (language := s0Core)).result
       called1 called99 := by
     obtain ⟨hInit1, hInitU1, hCh1, hRes1⟩ := birCalledHelper_chain 1 (Or.inl rfl)
     obtain ⟨hInit99, hInitU99, hCh99, hRes99⟩ := birCalledHelper_chain 99 (Or.inr rfl)
-    have hObs99 : (BIR.Execution (language := s0Core)).observes called99 (retObs 99) :=
+    have hObs99 : (LegacyBIR.Execution (language := s0Core)).observes called99 (retObs 99) :=
       (hCh99.observes_iff hInit99 hInitU99 hRes99 (retObs 99)).mpr rfl
     have hNe : retObs 99 ≠ retObs 1 := fun h =>
       (by decide : (99 : UInt8) ≠ 1) (Concrete.Contracts.Observation.returned.inj h).1
@@ -2542,7 +2542,7 @@ private theorem birSharedOriginDropped_wf : birSharedOriginDropped.WF (language 
   exact (Concrete.Memory.checkView_iff _).mp (by with_unfolding_all decide)
 
 private theorem shared_origin_drop_refines :
-    let exec := BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
+    let exec := LegacyBIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
     BehaviorRefinement exec exec exec.result exec.result
       birSharedOriginTwoOps birSharedOriginDropped := by
   intro exec
@@ -2675,7 +2675,7 @@ theorem shared_origin_drop_stage_verdict :
   · intro exactAccount
     have post := exactAccount birSharedOriginTwoOps birSharedOriginDropped lostAcc
       birSharedOriginTwoOps_wf run
-    exact (by decide : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+    exact (by decide : ¬ LegacyAccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc) post.2.2.2.2.2.1
 
 private def requireOutput (value : Nat) : Stage Nat Unit Nat where
@@ -2700,7 +2700,7 @@ theorem certified_rejects_mismatched_middle :
   cases impossible
 
 theorem stage_success_independent_of_returned_account
-    (input output : BIR s0Lang llvmProfile) (first second : Account) :
+    (input output : LegacyBIR s0Lang llvmProfile) (first second : Account) :
     (IRPass.toStage (language := s0Core) (fun _ => some (output, first) : IRPass s0Lang llvmProfile .bir)).success input output =
     (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := by
   unfold IRPass.toStage

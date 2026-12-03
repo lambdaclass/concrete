@@ -10,12 +10,12 @@ namespace StageInterfaceControls
 private def abortMemory (kind : TrapKind) : Memory testLowering testProfile :=
   (abortMIR kind).logicalView (language := testLanguage)
 
-private def abortSSA (kind : TrapKind) : SSA testLowering testProfile :=
+private def abortSSA (kind : TrapKind) : LegacySSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
   ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
     [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
 
-private def abortBIR (kind : TrapKind) : BIR testLowering testProfile :=
+private def abortBIR (kind : TrapKind) : LegacyBIR testLowering testProfile :=
   let block := {birReturnBlock false with ending := .trap ⟨0⟩}
   ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
     [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], #[⟨kind, testOrigin⟩], [], []⟩
@@ -144,13 +144,13 @@ example :
 
 set_option maxRecDepth 4096 in
 example :
-    BuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .abort) ∧
-    ¬ BuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .divisionByZero) := by
+    LegacyBuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .abort) ∧
+    ¬ LegacyBuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .divisionByZero) := by
   constructor
   · let block : MemoryBlock testLowering := ⟨⟨0⟩, [], [], .trap .abort testOrigin, []⟩
     have hMemFns : (abortMemory .abort).functions = [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)] := by
       with_unfolding_all rfl
-    have hres : ResidualAddsMatch (abortMemory .abort) (abortSSA .abort) := by
+    have hres : LegacyResidualAddsMatch (abortMemory .abort) (abortSSA .abort) := by
       constructor
       · intro _ _ _ hFn ⟨mBlock, hMB, _, hMO, _⟩
         rw [hMemFns] at hFn
@@ -183,15 +183,15 @@ example :
 
 set_option maxRecDepth 4096 in
 example :
-    BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
-    ¬ BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
+    LegacyBuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
+    ¬ LegacyBuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
   constructor
   · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩,
-      BIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
+      LegacyBIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
-      cases BIRTerm.trap.inj trapped
+      cases LegacyBIRTerm.trap.inj trapped
       exact ⟨⟨.abort, testOrigin⟩, rfl⟩
     · intro fn member block included kind origin trapped
       cases List.mem_singleton.mp member
@@ -230,11 +230,11 @@ example :
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
-      cases BIRTerm.trap.inj trapped
+      cases LegacyBIRTerm.trap.inj trapped
       exact ⟨⟨.abort, testOrigin⟩, rfl⟩
   · intro emitted
     apply stationaryRejects birExecution (LCBInput.Execution Nat tabProject) (LCBInput.Execution Nat tabProject).result
-      (BIR.entryState (language := testLanguage) (abortBIR .abort)) (some ⟨0, 0, #[]⟩)
+      (LegacyBIR.entryState (language := testLanguage) (abortBIR .abort)) (some ⟨0, 0, #[]⟩)
       (helperTrap .abort) (.returned 0 ByteArray.empty) (fun _ h => h)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
       emitted.2.2.2.2.2.2.1

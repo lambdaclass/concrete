@@ -134,10 +134,10 @@ theorem after_params_permutation {ps qs : List (Sigma (MemoryPlace EarlyTy))}
 theorem bindParams_available {base : EarlySSAEnv slice} {incoming : PlaceId → EarlyTy → Prop}
     (baseOK : ∀ r t, incoming r t → ∃ v, base r = some ⟨t, v⟩)
     (params : List (Sigma (MemoryPlace EarlyTy)))
-    (args : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
+    (args : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal)))
     (types : params.map Sigma.fst = args.map Sigma.fst) (r : PlaceId) (t : EarlyTy)
     (need : BindingEvent.after incoming (params.reverse.flatMap fun p => p.2.bindingWrites) r t) :
-    ∃ v, SSAEnv.bindParams base params args r = some ⟨t,v⟩ := by
+    ∃ v, LegacySSAEnv.bindParams base params args r = some ⟨t,v⟩ := by
   have seen := (after_params params incoming r t).mp need
   clear need
   induction params generalizing args with
@@ -160,9 +160,9 @@ theorem bindParams_available {base : EarlySSAEnv slice} {incoming : PlaceId → 
         · subst r
           have eq : ty = t := by simpa [virtualParamsOf, AList.lookup] using seen
           subst t
-          exact ⟨arg, by simp [SSAEnv.bindParams, SSAEnv.set]⟩
+          exact ⟨arg, by simp [LegacySSAEnv.bindParams, LegacySSAEnv.set]⟩
         · have tail := ih rest tps (by simpa [virtualParamsOf, AList.lookup, Ne.symm hr] using seen)
-          simpa [SSAEnv.bindParams, SSAEnv.set, hr] using tail
+          simpa [LegacySSAEnv.bindParams, LegacySSAEnv.set, hr] using tail
 
 private theorem param_absent {params : List (PlaceId × EarlyTy)} {r : PlaceId}
     (absent : AList.lookup params r = none) : params.any (·.1 == r) = false := by
@@ -290,7 +290,7 @@ theorem lowerArgs_total (env : EarlySSAEnv slice) (origin : Origin) {tys}
 
 theorem lowerParamStores_total (origin : Origin) (beginLife : Bool)
     (params : List (Sigma (MemoryPlace EarlyTy)))
-    (args : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)))
+    (args : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal)))
     (types : params.map Sigma.fst = args.map Sigma.fst) :
     ∃ stores, lowerParamStores (some origin) beginLife params args = .ok stores := by
   induction params generalizing args with
@@ -385,7 +385,7 @@ theorem lowerEdge_total {m : Interfaces.Memory (EarlyLowering slice) profile}
   have slots : (makePlan g target start).1.virtSlots = incomingSlots g target := rfl
   have source : Covers env (fun r t => (r,t) ∈ g.incomingBindings (sliceLanguage slice).operands.isCopy target.id) :=
     fun r t hin => covers.after_reads e.arguments r t (supplies r t (id ▸ hin))
-  obtain ⟨send, gathered⟩ := gatherSlotArgs_total (SSAEnv.bindParams env target.params args) (incomingSlots g target)
+  obtain ⟨send, gathered⟩ := gatherSlotArgs_total (LegacySSAEnv.bindParams env target.params args) (incomingSlots g target)
     (fun f h => bindParams_available source _ _ types.symm f.1 f.2 ((incomingSlots_iff wf hf ht _ _).mp h))
   simp [slots, gathered, pure, Except.pure]
 
@@ -411,8 +411,8 @@ theorem forwardedParams_slots (ps : List (Sigma (MemoryPlace EarlyTy))) (args : 
     (nd : ((virtualParamsOf ps).map Prod.fst).Nodup) (types : args.map Sigma.fst = ps.map Sigma.fst) :
     (forwardedParams ps args).map Sigma.fst = (virtualParamsOf ps).map Prod.snd ∧
       ∀ (i : Nat) r t, (virtualParamsOf ps)[i]? = some (r,t) →
-        ∃ v : SSARead EarlyTy (EarlyLowering slice).literal t, (forwardedParams ps args)[i]? = some (⟨t,v⟩ : TypedRead slice) ∧
-          SSAEnv.bindParams SSAEnv.empty ps args r = some ⟨t,v⟩ := by
+        ∃ v : LegacySSARead EarlyTy (EarlyLowering slice).literal t, (forwardedParams ps args)[i]? = some (⟨t,v⟩ : TypedRead slice) ∧
+          LegacySSAEnv.bindParams LegacySSAEnv.empty ps args r = some ⟨t,v⟩ := by
   induction ps generalizing args with
   | nil => cases args <;> simp_all [virtualParamsOf,forwardedParams]
   | cons p ps ih =>
@@ -435,13 +435,13 @@ theorem forwardedParams_slots (ps : List (Sigma (MemoryPlace EarlyTy))) (args : 
         cases i with
         | zero =>
           cases Option.some.inj idx
-          exact ⟨x,rfl,by simp [SSAEnv.bindParams,SSAEnv.set]⟩
+          exact ⟨x,rfl,by simp [LegacySSAEnv.bindParams,LegacySSAEnv.set]⟩
         | succ k =>
           change (virtualParamsOf ps)[k]? = some (r,ty) at idx
           obtain ⟨v,atArg,hit⟩ := elems k r ty idx
           have ne : r ≠ pl.root := by
             rintro rfl
             exact absent (List.mem_map_of_mem (f := Prod.fst) (List.mem_of_getElem? idx))
-          exact ⟨v,atArg,by simpa [SSAEnv.bindParams,SSAEnv.set,ne] using hit⟩
+          exact ⟨v,atArg,by simpa [LegacySSAEnv.bindParams,LegacySSAEnv.set,ne] using hit⟩
 
 end Concrete.Memory.ReferenceSSA

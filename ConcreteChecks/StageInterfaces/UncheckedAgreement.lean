@@ -141,9 +141,9 @@ private abbrev literalMIRExecution := MIR.Execution (language := earlyFixtureLan
   (lang := returnLowering) (profile := testProfile)
 private abbrev literalMemoryExecution := Memory.Execution (language := earlyFixtureLanguage)
   (lang := returnLowering) (profile := testProfile)
-private abbrev literalSSAExecution := SSA.Execution (language := earlyFixtureLanguage)
+private abbrev literalSSAExecution := LegacySSA.Execution (language := earlyFixtureLanguage)
   (lang := returnLowering) (profile := testProfile)
-private abbrev literalBIRExecution := BIR.Execution (language := earlyFixtureLanguage)
+private abbrev literalBIRExecution := LegacyBIR.Execution (language := earlyFixtureLanguage)
   (lang := returnLowering) (profile := testProfile)
 private abbrev literalJobExecution := LCBInput.Execution (profile := testProfile)
   earlyFixtureLanguage.operands.Event elaborationSource.project
@@ -160,11 +160,11 @@ private def literalMIR : MIR returnLowering testProfile :=
 
 private def literalMemory : Memory returnLowering testProfile := literalMIR.logicalView
 
-private def literalSSA : SSA returnLowering testProfile :=
+private def literalSSA : LegacySSA returnLowering testProfile :=
   ⟨elaborationSource.project, earlyEntry, literalSignatures,
     [(earlyEntry, [], singleBlockGraph (.ret (some ⟨returnType, .literal ⟨[42]⟩⟩)) [literalOrigin])], [], [], []⟩
 
-private def literalBIR : BIR returnLowering testProfile :=
+private def literalBIR : LegacyBIR returnLowering testProfile :=
   ⟨elaborationSource.project, earlyEntry, literalSignatures,
     [(earlyEntry, [], singleBlockGraph (.ret (some ⟨returnType, .literal ⟨[42]⟩⟩)) [literalOrigin])], [], #[], [], []⟩
 
@@ -336,8 +336,8 @@ private theorem literalMemoryContract : LowersMemory (language := earlyFixtureLa
       exact ⟨⟨frame, rfl, nofun, ⟨rfl, nofun⟩, .nil, rfl, rfl⟩, rfl⟩
 
 set_option maxRecDepth 4096 in
-private theorem literalSSAContract : BuildsSSA (language := earlyFixtureLanguage) literalMemory literalSSA := by
-  have hres : ResidualAddsMatch literalMemory literalSSA := by
+private theorem literalSSAContract : LegacyBuildsSSA (language := earlyFixtureLanguage) literalMemory literalSSA := by
+  have hres : LegacyResidualAddsMatch literalMemory literalSSA := by
     constructor
     · intro _ _ _ hFn ⟨_, hB, _, hO, _⟩
       rw [literalMemory_functions] at hFn
@@ -355,9 +355,9 @@ private theorem literalSSAContract : BuildsSSA (language := earlyFixtureLanguage
       (fun _ h => h) (fun _ h => (Option.some.inj h).symm) rfl
 
 set_option maxRecDepth 4096 in
-private theorem literalBIRContract : BuildsBIR (language := earlyFixtureLanguage) literalSSA literalBIR := by
+private theorem literalBIRContract : LegacyBuildsBIR (language := earlyFixtureLanguage) literalSSA literalBIR := by
   with_unfolding_all
-    refine ⟨rfl, ?_, ?_, ⟨fun _ h => h, fun _ h => h⟩, by decide, ⟨rfl, rfl, rfl⟩, BIR.refinesOfViewEq rfl⟩
+    refine ⟨rfl, ?_, ?_, ⟨fun _ h => h, fun _ h => h⟩, by decide, ⟨rfl, rfl, rfl⟩, LegacyBIR.refinesOfViewEq rfl⟩
     · intro fn present block inside slot trap
       cases List.mem_singleton.mp present
       cases List.mem_singleton.mp inside
@@ -389,11 +389,11 @@ example (route : Route) :
   have fragment : literalCore.InFragment := ⟨_, representsReturn 42⟩
   have elaborates : (registry literalReturnPasses).elaborator.success parsedReturn pendingReturn :=
     ⟨returnProgram, rfl, rfl⟩
-  have ssaWF : SSA.WF (language := earlyFixtureLanguage) literalSSA :=
-    ⟨(SSA.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalSSA).mp (by decide),
+  have ssaWF : LegacySSA.WF (language := earlyFixtureLanguage) literalSSA :=
+    ⟨(LegacySSA.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalSSA).mp (by decide),
       by with_unfolding_all exact literalHandoff.1⟩
-  have birWF : BIR.WF (language := earlyFixtureLanguage) literalBIR :=
-    ⟨(BIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalBIR).mp (by decide),
+  have birWF : LegacyBIR.WF (language := earlyFixtureLanguage) literalBIR :=
+    ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalBIR).mp (by decide),
       literalBIRContract.2.1, by decide,
       by with_unfolding_all exact literalHandoff.origins_bind, nofun,
       by with_unfolding_all exact literalHandoff.1⟩

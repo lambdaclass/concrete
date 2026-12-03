@@ -17,15 +17,15 @@ theorem allocFreshParams_types (types : List EarlyTy) (nextReg : Nat) :
     simp only [allocFreshParams, List.map_cons, ih (nextReg + 1)]
 
 theorem envFromSlots_some {slice : Slice}
-    {slots : List (PlaceId × EarlyTy)} {params : List (Sigma (SSAValue EarlyTy))}
+    {slots : List (PlaceId × EarlyTy)} {params : List (Sigma (LegacySSAValue EarlyTy))}
     (hTypes : params.map Sigma.fst = slots.map Prod.snd)
-    {root : PlaceId} {ty : EarlyTy} {sRead : SSARead EarlyTy (EarlyLowering slice).literal ty}
+    {root : PlaceId} {ty : EarlyTy} {sRead : LegacySSARead EarlyTy (EarlyLowering slice).literal ty}
     (hEq : envFromSlots (slice := slice) slots params root = some ⟨ty, sRead⟩) :
-    ∃ (idx : Nat) (v : SSAValue EarlyTy ty),
+    ∃ (idx : Nat) (v : LegacySSAValue EarlyTy ty),
       sRead = .value v ∧ slots[idx]? = some (root, ty) ∧ params[idx]? = some ⟨ty, v⟩ := by
   induction slots generalizing params with
   | nil =>
-    cases params <;> simp [envFromSlots, SSAEnv.empty] at hEq
+    cases params <;> simp [envFromSlots, LegacySSAEnv.empty] at hEq
   | cons sl sRest ih =>
     cases params with
     | nil => cases hTypes
@@ -34,7 +34,7 @@ theorem envFromSlots_some {slice : Slice}
       rcases pa with ⟨pty, v⟩
       simp only [List.map_cons, List.cons.injEq] at hTypes
       rcases hTypes with ⟨rfl, hTailTypes⟩
-      unfold envFromSlots SSAEnv.set at hEq
+      unfold envFromSlots LegacySSAEnv.set at hEq
       by_cases hr : root = r
       · subst hr
         simp only [↓reduceIte, Option.some.injEq, Sigma.mk.injEq] at hEq
@@ -46,12 +46,12 @@ theorem envFromSlots_some {slice : Slice}
         exact ⟨idx + 1, v', hsr, hsGet, hpGet⟩
 
 theorem envFromSlots_getElem {slice : Slice}
-    {slots : List (PlaceId × EarlyTy)} {params : List (Sigma (SSAValue EarlyTy))}
+    {slots : List (PlaceId × EarlyTy)} {params : List (Sigma (LegacySSAValue EarlyTy))}
     (hNd : (List.map Prod.fst slots).Nodup)
     (hTypes : params.map Sigma.fst = slots.map Prod.snd)
     {idx : Nat} {root : PlaceId} {ty : EarlyTy}
     (hGet : slots[idx]? = some (root, ty)) :
-    ∃ v : SSAValue EarlyTy ty,
+    ∃ v : LegacySSAValue EarlyTy ty,
       params[idx]? = some ⟨ty, v⟩ ∧
       envFromSlots (slice := slice) slots params root = some ⟨ty, .value v⟩ := by
   induction slots generalizing params idx with
@@ -69,7 +69,7 @@ theorem envFromSlots_getElem {slice : Slice}
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hGet
         rcases hGet with ⟨rfl, rfl⟩
-        exact ⟨v, rfl, by simp [envFromSlots, SSAEnv.set]⟩
+        exact ⟨v, rfl, by simp [envFromSlots, LegacySSAEnv.set]⟩
       | succ k =>
         simp only [List.getElem?_cons_succ] at hGet
         obtain ⟨v', hpGet, hEnv⟩ := ih hNd.2 hTailTypes hGet
@@ -78,16 +78,16 @@ theorem envFromSlots_getElem {slice : Slice}
           subst heq
           have hMem : (root, ty) ∈ sRest := List.mem_of_getElem? hGet
           exact hNd.1 (List.mem_map.mpr ⟨(root, ty), hMem, rfl⟩)
-        exact ⟨v', hpGet, by simp [envFromSlots, SSAEnv.set, hNe, hEnv]⟩
+        exact ⟨v', hpGet, by simp [envFromSlots, LegacySSAEnv.set, hNe, hEnv]⟩
 
 theorem gatherSlotArgs_sound {slice : Slice} {envAfter : EarlySSAEnv slice}
     {slots : List (PlaceId × EarlyTy)}
-    {args : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))}
+    {args : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))}
     (h : gatherSlotArgs envAfter slots = .ok args) :
     args.map Sigma.fst = slots.map Prod.snd ∧
     ∀ (idx : Nat) (root : PlaceId) (ty : EarlyTy), slots[idx]? = some (root, ty) →
-      ∃ argRead : SSARead EarlyTy (EarlyLowering slice).literal ty,
-        args[idx]? = some (⟨ty, argRead⟩ : Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) ∧
+      ∃ argRead : LegacySSARead EarlyTy (EarlyLowering slice).literal ty,
+        args[idx]? = some (⟨ty, argRead⟩ : Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal)) ∧
         envAfter root = some ⟨ty, argRead⟩ := by
   induction slots generalizing args with
   | nil =>
@@ -119,34 +119,34 @@ theorem gatherSlotArgs_sound {slice : Slice} {envAfter : EarlySSAEnv slice}
 theorem bindParams_entry_transfer {slice : Slice}
     {env : EarlySSAEnv slice}
     {mParams : List (Sigma (MemoryPlace EarlyTy))}
-    {sParams : List (Sigma (SSAValue EarlyTy))}
-    {sArgReads : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))}
+    {sParams : List (Sigma (LegacySSAValue EarlyTy))}
+    {sArgReads : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))}
     (hParTypes : sParams.map Sigma.fst = mParams.map Sigma.fst)
     (hArgTypes : sArgReads.map Sigma.fst = sParams.map Sigma.fst)
     {sTarget : EarlySSABlock slice} {targetId : BlockId}
     (hId : sTarget.id = targetId) (hPar : sTarget.params = sParams) :
-    EdgeTransfersEnv (SSAEnv.bindParams env mParams sArgReads) ⟨targetId, sArgReads⟩ sTarget
-      (SSAEnv.bindParams SSAEnv.empty mParams (sParams.map fun p => ⟨p.1, .value p.2⟩)) := by
+    LegacyEdgeTransfersEnv (LegacySSAEnv.bindParams env mParams sArgReads) ⟨targetId, sArgReads⟩ sTarget
+      (LegacySSAEnv.bindParams LegacySSAEnv.empty mParams (sParams.map fun p => ⟨p.1, .value p.2⟩)) := by
   refine ⟨hId, by rw [hPar]; exact hArgTypes, ?_⟩
   rw [hPar]
   intro root ty targetRead hLook
   have hAux : ∀ (mp : List (Sigma (MemoryPlace EarlyTy)))
-      (sp : List (Sigma (SSAValue EarlyTy)))
-      (sa : List (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))),
+      (sp : List (Sigma (LegacySSAValue EarlyTy)))
+      (sa : List (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))),
       sp.map Sigma.fst = mp.map Sigma.fst →
       sa.map Sigma.fst = sp.map Sigma.fst →
-      SSAEnv.bindParams SSAEnv.empty mp (sp.map fun p => ⟨p.1, .value p.2⟩) root = some ⟨ty, targetRead⟩ →
-      ∃ (idx : Nat) (paramVal : SSAValue EarlyTy ty)
-        (argRead : SSARead EarlyTy (EarlyLowering slice).literal ty),
+      LegacySSAEnv.bindParams LegacySSAEnv.empty mp (sp.map fun p => ⟨p.1, .value p.2⟩) root = some ⟨ty, targetRead⟩ →
+      ∃ (idx : Nat) (paramVal : LegacySSAValue EarlyTy ty)
+        (argRead : LegacySSARead EarlyTy (EarlyLowering slice).literal ty),
         targetRead = .value paramVal ∧
         sp[idx]? = some ⟨ty, paramVal⟩ ∧
         sa[idx]? = some ⟨ty, argRead⟩ ∧
-        SSAEnv.bindParams env mp sa root = some ⟨ty, argRead⟩ := by
+        LegacySSAEnv.bindParams env mp sa root = some ⟨ty, argRead⟩ := by
     intro mp
     induction mp with
     | nil =>
       intro sp sa _ _ hL
-      cases sp <;> simp [SSAEnv.bindParams, SSAEnv.empty] at hL
+      cases sp <;> simp [LegacySSAEnv.bindParams, LegacySSAEnv.empty] at hL
     | cons mHd mTl ih =>
       intro sp sa hPT hAT hL
       cases sp with
@@ -163,11 +163,11 @@ theorem bindParams_entry_transfer {slice : Slice}
           rcases hAT with ⟨rfl, hATtl⟩
           cases hst : mPlace.storage with
           | materialized =>
-            simp only [SSAEnv.bindParams, hst, List.map_cons] at hL ⊢
+            simp only [LegacySSAEnv.bindParams, hst, List.map_cons] at hL ⊢
             obtain ⟨idx, pv, ar, htr, hsp, hsa, hba⟩ := ih sTl aTl hPTtl hATtl hL
             exact ⟨idx + 1, pv, ar, htr, hsp, hsa, hba⟩
           | virtual =>
-            simp only [SSAEnv.bindParams, hst, List.map_cons, SSAEnv.set] at hL ⊢
+            simp only [LegacySSAEnv.bindParams, hst, List.map_cons, LegacySSAEnv.set] at hL ⊢
             by_cases hr : root = mPlace.logical.root
             · subst hr
               simp only [↓reduceIte, Option.some.injEq, Sigma.mk.injEq] at hL ⊢
@@ -197,7 +197,7 @@ theorem lookupPlan_buildBlockPlansAux {slice : Slice} {g : EarlyMemGraph slice}
       exact ⟨first, by simpa [buildBlockPlansAux, lookupPlan, makePlan_id, ne] using good⟩
 
 def planEnv {slice : Slice} (plans : List (BlockPlan slice)) (id : BlockId) : EarlySSAEnv slice :=
-  match lookupPlan plans id with | some plan => plan.env | none => SSAEnv.empty
+  match lookupPlan plans id with | some plan => plan.env | none => LegacySSAEnv.empty
 
 theorem lowerBlocks_has_heads {slice : Slice}
     {classes : AList PlaceId StorageClass} {mGraph : EarlyMemGraph slice}
@@ -227,8 +227,8 @@ theorem lowerBlocks_has_heads {slice : Slice}
       exact ⟨plan', sb', hp', List.mem_cons_of_mem _ (List.mem_append_right _ hsb'), hid', hpar'⟩
 
 theorem allLoads_auxiliary {slice : Slice}
-    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))} (h : AllLoads ops)
-    {op : LocatedOp (SSAInst (EarlyLowering slice))} (hMem : op ∈ ops) :
+    {ops : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))} (h : LegacyAllLoads ops)
+    {op : LocatedOp (LegacySSAInst (EarlyLowering slice))} (hMem : op ∈ ops) :
     Auxiliary op.instruction := by
   induction ops with
   | nil => cases hMem
@@ -243,16 +243,16 @@ theorem lowerEdge_sound {slice : Slice}
     {plans : List (BlockPlan slice)} {fallbackOrigin : Option Origin}
     {env : EarlySSAEnv slice}
     {mEdge : CFGEdge (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))} {nextReg : Nat}
-    {sPrefix : List (LocatedOp (SSAInst (EarlyLowering slice)))}
-    {sEdge : CFGEdge (Sigma (SSARead EarlyTy (EarlyLowering slice).literal))} {nextReg' : Nat}
+    {sPrefix : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))}
+    {sEdge : CFGEdge (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))} {nextReg' : Nat}
     (hPlans : plans = (buildBlockPlansAux mGraph mGraph.blocks.toList 0).1)
     (hNd : (mGraph.blocks.toList.map Block.id).Nodup)
     (hHeads : ∀ mBlock ∈ mGraph.blocks.toList, ∃ plan sBlock,
       lookupPlan plans mBlock.id = some plan ∧
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
     (h : lowerEdge mGraph plans fallbackOrigin env mEdge nextReg = .ok (sPrefix, sEdge, nextReg')) :
-    EdgeBodyLowers mGraph sGraph id
-      (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
+    LegacyEdgeBodyLowers mGraph sGraph id
+      (fun bid => match lookupPlan plans bid with | some p => p.env | none => LegacySSAEnv.empty)
       env sPrefix mEdge sEdge ∧
     ∀ op ∈ sPrefix, Auxiliary op.instruction := by
   unfold lowerEdge at h
@@ -288,7 +288,7 @@ theorem lowerEdge_sound {slice : Slice}
           obtain ⟨first, hLook2⟩ := lookupPlan_buildBlockPlansAux (g := mGraph) hNd hTgtMem 0
           rw [← hPlans, hTgtId, hPlan] at hLook2
           have planEq := Option.some.inj hLook2
-          cases hG : gatherSlotArgs (SSAEnv.bindParams env mTarget.params sArgReads) targetPlan.virtSlots with
+          cases hG : gatherSlotArgs (LegacySSAEnv.bindParams env mTarget.params sArgReads) targetPlan.virtSlots with
           | error e => simp [hG] at h
           | ok sEdgeArgs =>
             simp only [hG, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -298,7 +298,7 @@ theorem lowerEdge_sound {slice : Slice}
             have hEnvEq : targetPlan.env = envFromSlots targetPlan.virtSlots targetPlan.params := by
               simp [planEq, makePlan]
             obtain ⟨hArgTy, hArgElem⟩ := gatherSlotArgs_sound hG
-            have hTrans : EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads)
+            have hTrans : LegacyEdgeTransfersEnv (LegacySSAEnv.bindParams env mTarget.params sArgReads)
                 ⟨mEdge.target, sEdgeArgs⟩ sTarget targetPlan.env := by
               refine ⟨hSTgtId.trans hTgtId, by rw [hSTgtParams, hArgTy, hParTy], ?_⟩
               intro root ty targetRead hLookEnv
@@ -374,8 +374,8 @@ theorem edgePlan_transfer {slice : Slice} (plans) (env : EarlySSAEnv slice) (edg
     (id : BlockId) (ops outgoing next) :
     let p := edgePlan (edgeInputs plans edge) env nr
     let e := LoweredEdge.mkBlock id p ops outgoing next
-    EdgeTransfersEnv env e.incoming e.block p.env ∧
-      EdgeCaptures env p.env (planEnv plans edge.target) edge e.incoming e.block := by
+    LegacyEdgeTransfersEnv env e.incoming e.block p.env ∧
+      LegacyEdgeCaptures env p.env (planEnv plans edge.target) edge e.incoming e.block := by
   let roots := edgeInputs plans edge
   let carried := captureBindings roots env
   let slots := carried.map (fun (r,v) => (r,v.1))
@@ -428,8 +428,8 @@ theorem lowerEdgeBlock_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGr
       lookupPlan plans mBlock.id = some plan ∧
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
     (run : lowerEdgeBlock mGraph plans o env edge nr nb = .ok e) (member : e.block ∈ sGraph.blocks.toList) :
-    EdgeLowers mGraph sGraph id
-      (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
+    LegacyEdgeLowers mGraph sGraph id
+      (fun bid => match lookupPlan plans bid with | some p => p.env | none => LegacySSAEnv.empty)
       env edge e.incoming ∧
     (∀ op ∈ e.block.body, Auxiliary op.instruction) ∧
     ∃ outgoing target, e.block.ending = .jump outgoing ∧ target ∈ sGraph.blocks.toList ∧
@@ -452,8 +452,8 @@ theorem lowerTerm_sound {slice : Slice} {mGraph : EarlyMemGraph slice} {sGraph :
       sBlock ∈ sGraph.blocks.toList ∧ sBlock.id = mBlock.id ∧ sBlock.params = plan.params)
     (run : lowerTerm mGraph plans o env term nr nb = .ok seg)
     (extra : ∀ b ∈ seg.extraBlocks, b ∈ sGraph.blocks.toList) :
-    TermLowers mGraph sGraph id
-      (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
+    LegacyTermLowers mGraph sGraph id
+      (fun bid => match lookupPlan plans bid with | some p => p.env | none => LegacySSAEnv.empty)
       env seg.body term seg.ending ∧
     (∀ op ∈ seg.body, Auxiliary op.instruction) ∧
     ∀ b ∈ seg.extraBlocks, (∀ op ∈ b.body, Auxiliary op.instruction) ∧

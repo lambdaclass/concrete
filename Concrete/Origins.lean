@@ -115,7 +115,7 @@ theorem appendTrap_binds (table : TrapTable) (kind : TrapKind) (origin : Origin)
 /-- The matching block in the emitted function names a slot that resolves to
 the SSA trap's kind and its source location. Membership includes unreachable blocks. -/
 theorem emittedTrap_binds {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {ssa : SSA lang profile} {bir : BIR lang profile}
+    {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
     (matched : bir.TrapsMatch ssa) (sameProject : bir.project = ssa.project)
     {fn} (inFunction : fn ∈ ssa.functions)
     {block} (inBlock : block ∈ fn.2.2.blocks.toList)

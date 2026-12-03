@@ -34,8 +34,8 @@ theorem Allocated.bounds {lo ids hi} (a : Allocated lo ids hi) :
       omega
 
 private abbrev Fact := Nat × EarlyTy
-private abbrev Instr (slice : Slice) := LocatedOp (SSAInst (EarlyLowering slice))
-private abbrev SRead (ty : EarlyTy) := SSARead EarlyTy (Literal EarlyTy) ty
+private abbrev Instr (slice : Slice) := LocatedOp (LegacySSAInst (EarlyLowering slice))
+private abbrev SRead (ty : EarlyTy) := LegacySSARead EarlyTy (Literal EarlyTy) ty
 
 def bodyDefs {slice : Slice} (body : List (Instr slice)) : List Fact :=
   body.flatMap fun op => op.instruction.defs
@@ -85,12 +85,12 @@ theorem EnvIn.weaken {slice : Slice} {env : EarlySSAEnv slice} {a b}
 theorem EnvIn.set {slice : Slice} {env : EarlySSAEnv slice} {a root ty} {r : SRead ty}
     (h : EnvIn env a) (rd : ReadIn a r) : EnvIn (env.set root ⟨ty, r⟩) a := by
   intro x t q member
-  unfold SSAEnv.set at member
+  unfold LegacySSAEnv.set at member
   split at member
   · cases Option.some.inj member; exact rd
   · exact h _ _ _ member
 
-def paramDefs (ps : List (Sigma (SSAValue EarlyTy))) : List Fact :=
+def paramDefs (ps : List (Sigma (LegacySSAValue EarlyTy))) : List Fact :=
   ps.map fun v => (v.2.id, v.1)
 
 theorem allocFreshParams_allocated (types : List EarlyTy) (next : Nat) :
@@ -101,7 +101,7 @@ theorem allocFreshParams_allocated (types : List EarlyTy) (next : Nat) :
   | cons ty ts ih => exact .cons (ih (next + 1))
 
 theorem envFromSlots_in {slice : Slice} (slots : List (PlaceId × EarlyTy))
-    (params : List (Sigma (SSAValue EarlyTy))) :
+    (params : List (Sigma (LegacySSAValue EarlyTy))) :
     EnvIn (envFromSlots (slice := slice) slots params) (paramDefs params) := by
   induction slots generalizing params with
   | nil => intro _ _ _ h; cases h
@@ -111,10 +111,10 @@ theorem envFromSlots_in {slice : Slice} (slots : List (PlaceId × EarlyTy))
     | cons p ps =>
       exact ((ih ps).weaken (fun _ h => .tail _ h)).set (List.mem_cons_self)
 
-private theorem SSAEnv.bindParams_in {slice : Slice} {env : EarlySSAEnv slice} {a}
+private theorem LegacySSAEnv.bindParams_in {slice : Slice} {env : EarlySSAEnv slice} {a}
     (h : EnvIn env a) (params : List (Sigma (MemoryPlace EarlyTy)))
     (reads : List (Sigma (SRead))) (rs : ∀ p ∈ reads, ReadIn a p.2) :
-    EnvIn (SSAEnv.bindParams env params reads) a := by
+    EnvIn (LegacySSAEnv.bindParams env params reads) a := by
   induction params generalizing reads with
   | nil => exact h
   | cons p ps ih =>
@@ -122,8 +122,8 @@ private theorem SSAEnv.bindParams_in {slice : Slice} {env : EarlySSAEnv slice} {
     | nil => exact h
     | cons r rest =>
       change EnvIn (match p.2.storage with
-        | .virtual => (SSAEnv.bindParams env ps rest).set p.2.logical.root r
-        | .materialized => SSAEnv.bindParams env ps rest) a
+        | .virtual => (LegacySSAEnv.bindParams env ps rest).set p.2.logical.root r
+        | .materialized => LegacySSAEnv.bindParams env ps rest) a
       have tail := ih rest (fun _ hm => rs _ (.tail _ hm))
       cases p.2.storage with
       | virtual => exact tail.set (rs _ List.mem_cons_self)
@@ -269,7 +269,7 @@ theorem ScopedBody.source_of_use {slice : Slice} {available : List Fact} {body :
       · exact .inr ⟨j+1, Nat.succ_lt_succ lt, e, get, member⟩
 
 private abbrev NormalBlock (slice : Slice) :=
-  Block (Sigma (SSAValue EarlyTy)) (Instr slice) (RegTerminator (EarlyLowering slice))
+  Block (Sigma (LegacySSAValue EarlyTy)) (Instr slice) (LegacyRegTerminator (EarlyLowering slice))
 
 private def blockDefs {slice : Slice} (b : NormalBlock slice) : List (Nat × (EarlyTy × DefSite)) :=
   (b.params.map fun p => (p.2.id, (p.1, ⟨b.id, .param⟩))) ++
@@ -291,7 +291,7 @@ private theorem instDef_mem {slice : Slice} (b : NormalBlock slice) {i op r ty}
 
 /-- A lexical prefix certificate gives the exact definition site used by register formation,
 including strict order in an unreachable block. -/
-theorem instruction_dominance {slice : Slice} (g : NormalizedCFG (EarlyLowering slice))
+theorem instruction_dominance {slice : Slice} (g : LegacyNormalizedCFG (EarlyLowering slice))
     (unique : (List.map Prod.fst (functionDefTable g)).Nodup) (b : NormalBlock slice) (hb : b ∈ g.blocks)
     (locals : ScopedBody (paramDefs b.params) b.body) {i op}
     (get : b.body[i]? = some op) {use} (used : use ∈ op.instruction.regUses) :
@@ -306,7 +306,7 @@ theorem instruction_dominance {slice : Slice} (g : NormalizedCFG (EarlyLowering 
   · exact ⟨_, lookup .param (paramDef_mem b param), by simp [DefSite.DominatesUse, DefPoint.strictlyBefore]⟩
   · exact ⟨_, lookup (.inst j) (instDef_mem b where_ defn), by simp [DefSite.DominatesUse, DefPoint.strictlyBefore, lt]⟩
 
-theorem term_dominance {slice : Slice} (g : NormalizedCFG (EarlyLowering slice))
+theorem term_dominance {slice : Slice} (g : LegacyNormalizedCFG (EarlyLowering slice))
     (unique : (List.map Prod.fst (functionDefTable g)).Nodup) (b : NormalBlock slice) (hb : b ∈ g.blocks)
     {use : Fact} (known : use ∈ paramDefs b.params ++ bodyDefs b.body) :
     ∃ site, AList.lookup (functionDefTable g) use.1 = some (use.2, site) ∧
@@ -326,9 +326,9 @@ theorem term_dominance {slice : Slice} (g : NormalizedCFG (EarlyLowering slice))
 def ReadListIn (a : List Fact) (reads : List (Sigma SRead)) : Prop :=
   ∀ p ∈ reads, ReadIn a p.2
 
-private theorem readUses_in {slice : Slice} {a : List Fact} (inst : SSAInst (EarlyLowering slice))
+private theorem readUses_in {slice : Slice} {a : List Fact} (inst : LegacySSAInst (EarlyLowering slice))
     (reads : ReadListIn a inst.reads)
-    (aggregate : ∀ {ty} {v : SSAValue EarlyTy ty} {fields},
+    (aggregate : ∀ {ty} {v : LegacySSAValue EarlyTy ty} {fields},
       inst = .destructure (.register v) fields → (v.id, ty) ∈ a) :
     ∀ f ∈ inst.regUses, f ∈ a := by
   intro f m
@@ -343,7 +343,7 @@ private theorem readUses_in {slice : Slice} {a : List Fact} (inst : SSAInst (Ear
     | literal => cases eq
     | value v => cases eq; exact reads _ member
 
-theorem termUses_in {slice : Slice} {a : List Fact} (term : RegTerminator (EarlyLowering slice))
+theorem termUses_in {slice : Slice} {a : List Fact} (term : LegacyRegTerminator (EarlyLowering slice))
     (reads : ReadListIn a term.reads) : ∀ f ∈ term.regUses, f ∈ a := by
   intro f m
   obtain ⟨⟨ty, r⟩, member, eq⟩ := List.mem_filterMap.mp m
@@ -369,7 +369,7 @@ private theorem StoresIn.weaken {slice : Slice} {a b} {ops : List (Instr slice)}
     (x : StoresIn a ops) (more : ∀ f ∈ a, f ∈ b) : StoresIn b ops :=
   ⟨x.uses.weaken more, x.noDefs⟩
 
-private theorem StoresIn.single {slice : Slice} {a o} {i : SSAInst (EarlyLowering slice)}
+private theorem StoresIn.single {slice : Slice} {a o} {i : LegacySSAInst (EarlyLowering slice)}
     (uses : ∀ f ∈ i.regUses, f ∈ a) (defs : i.defs = []) : StoresIn a [⟨o, i⟩] :=
   ⟨.cons uses (.nil _), by simpa [bodyDefs] using defs⟩
 
@@ -455,22 +455,22 @@ private theorem lowerEdge_emission {slice : Slice} {env : EarlySSAEnv slice} {a 
           have whole : Emission a (loads ++ stores) lo mid :=
             ⟨emitted.availableUses.append ss.uses, eq ▸ emitted.allocated⟩
           simp only [target, lookup, load, store, bind, Except.bind] at ok
-          cases gather : gatherSlotArgs (SSAEnv.bindParams env m.params args) plan.virtSlots with
+          cases gather : gatherSlotArgs (LegacySSAEnv.bindParams env m.params args) plan.virtSlots with
           | error => simp [gather] at ok
           | ok rs =>
               simp only [gather, pure, Except.pure, Except.ok.injEq] at ok; cases ok
-              exact ⟨whole, eq ▸ gatherSlotArgs_in (SSAEnv.bindParams_in
+              exact ⟨whole, eq ▸ gatherSlotArgs_in (LegacySSAEnv.bindParams_in
                 (inside.weaken (fun _ h => List.mem_append_left _ h)) _ _ vals) gather⟩
 
 
 private theorem continuation_allocated {slice : Slice} (classes : AList PlaceId StorageClass)
-    (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat) :
+    (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : LegacySSAValue EarlyTy ty) (next : Nat) :
     let c := continuationPlan classes env dst v next
     Allocated next ((paramDefs c.params).map Prod.fst) c.nextReg :=
   .cons (allocFreshParams_allocated _ _)
 
 private theorem continuation_envIn {slice : Slice} (classes : AList PlaceId StorageClass)
-    (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat) :
+    (env : EarlySSAEnv slice) {ty} (dst : MemoryPlace EarlyTy ty) (v : LegacySSAValue EarlyTy ty) (next : Nat) :
     let c := continuationPlan classes env dst v next
     EnvIn c.env (paramDefs c.params) := by
   cases h : dst.storage <;> simp only [continuationPlan, h, ↓reduceIte, reduceCtorEq]
@@ -478,7 +478,7 @@ private theorem continuation_envIn {slice : Slice} (classes : AList PlaceId Stor
   · exact EnvIn.weaken (envFromSlots_in _ _) (fun _ m => .tail _ m)
 
 private theorem continuation_argsIn {slice : Slice} (classes : AList PlaceId StorageClass)
-    (env : EarlySSAEnv slice) {a ty} (dst : MemoryPlace EarlyTy ty) (v : SSAValue EarlyTy ty) (next : Nat)
+    (env : EarlySSAEnv slice) {a ty} (dst : MemoryPlace EarlyTy ty) (v : LegacySSAValue EarlyTy ty) (next : Nat)
     (inside : EnvIn env a) (value : (v.id, ty) ∈ a) :
     ReadListIn a (continuationPlan classes env dst v next).arguments := by
   intro p m
@@ -503,7 +503,7 @@ def allBlockDefs {slice : Slice} (b : EarlySSABlock slice) : List Fact :=
 
 def blockScoped {slice : Slice} (b : EarlySSABlock slice) : Prop :=
   ScopedBody (paramDefs b.params) b.body ∧
-    ReadListIn (allBlockDefs b) (RegTerminator.ofSSA b.ending).reads
+    ReadListIn (allBlockDefs b) (LegacyRegTerminator.ofSSA b.ending).reads
 
 /-- Fresh block IDs increase. A caller that seeds the counter below a source
 head may skip the reserved IDs when allocating an edge block. -/
@@ -534,7 +534,7 @@ private theorem BlockAllocation.bounds {lo ids hi} (x : BlockAllocation lo ids h
 private structure SegmentScope {slice : Slice} (a : List Fact) (lo blockLo : Nat)
     (s : LoweredSegment slice) : Prop where
   headUses : ScopedBody a s.body
-  endingUses : ReadListIn (a ++ bodyDefs s.body) (RegTerminator.ofSSA s.ending).reads
+  endingUses : ReadListIn (a ++ bodyDefs s.body) (LegacyRegTerminator.ofSSA s.ending).reads
   extraUses : ∀ b ∈ s.extraBlocks, blockScoped b
   registers : Allocated lo ((bodyDefs s.body ++ s.extraBlocks.flatMap allBlockDefs).map Prod.fst) s.nextReg
   blocks : BlockAllocation blockLo (s.extraBlocks.map fun b => b.id.id) s.nextBlock
@@ -554,7 +554,7 @@ private theorem StoresIn.emission {slice : Slice} {a} {ops : List (Instr slice)}
 private theorem Emission.stores {slice : Slice} {a xs ys lo mid} (x : Emission (slice := slice) a xs lo mid)
     (y : StoresIn (a ++ bodyDefs xs) ys) : Emission a (xs ++ ys) lo mid := x.append (y.emission mid)
 
-private theorem Emission.single {slice : Slice} {a : List Fact} {o} {inst : SSAInst (EarlyLowering slice)} {lo hi}
+private theorem Emission.single {slice : Slice} {a : List Fact} {o} {inst : LegacySSAInst (EarlyLowering slice)} {lo hi}
     (uses : ∀ f ∈ inst.regUses, f ∈ a) (defs : Allocated lo (inst.defs.map Prod.fst) hi) :
     Emission a [⟨o, inst⟩] lo hi :=
   ⟨.cons uses (.nil _), by simpa only [bodyDefs, List.flatMap_cons, List.flatMap_nil, List.append_nil] using defs⟩
@@ -567,7 +567,7 @@ private theorem Emission.readsEnv {slice : Slice} {a ops lo hi env} (_ : Emissio
     (inside : EnvIn (slice := slice) env a) : EnvIn env (a ++ bodyDefs ops) :=
   inside.weaken fun _ m => List.mem_append_left _ m
 
-private def fieldDefs (fields : List (FieldId × Sigma (SSAValue EarlyTy))) : List Fact :=
+private def fieldDefs (fields : List (FieldId × Sigma (LegacySSAValue EarlyTy))) : List Fact :=
   fields.map fun f => (f.2.2.id, f.2.1)
 
 private theorem edgeBlock_scope {slice : Slice} {g plans fb} {env : EarlySSAEnv slice}
@@ -596,7 +596,7 @@ private theorem lowerTerm_scope {slice : Slice} {g plans fb} {env : EarlySSAEnv 
       by simpa only [List.flatMap_nil,List.append_nil] using em.allocated,.nil _⟩
   | jump h =>
     obtain ⟨scope,args,regs,bound⟩ := edgeBlock_scope inside h
-    refine ⟨.nil _,by simpa [bodyDefs,RegTerminator.ofSSA,RegTerminator.reads] using args,?_,?_,.cons bound (.nil _)⟩
+    refine ⟨.nil _,by simpa [bodyDefs,LegacyRegTerminator.ofSSA,LegacyRegTerminator.reads] using args,?_,?_,.cons bound (.nil _)⟩
     · intro b m; cases List.mem_singleton.mp m; exact scope
     · simpa [bodyDefs] using regs
   | branch ht hy hn =>
@@ -639,7 +639,7 @@ private theorem destructure_scoped {slice : Slice} {o : Origin} {env : EarlySSAE
         cases ok
         let a' : List Fact := a ++ [(lo, ty)]
         have inA : EnvIn env a' := inside.weaken fun _ m => List.mem_append_left _ m
-        have known : ReadIn a' (.value (⟨lo⟩ : SSAValue EarlyTy ty)) := List.mem_append_right _ List.mem_cons_self
+        have known : ReadIn a' (.value (⟨lo⟩ : LegacySSAValue EarlyTy ty)) := List.mem_append_right _ List.mem_cons_self
         have ⟨front, new⟩ := lowerWrite_scoped inA known w
         have ⟨fresh, later, nextEnv⟩ := ih new t
         refine ⟨.cons fresh, ?_, ?_⟩
@@ -722,7 +722,7 @@ private theorem lowerInsts_scope {slice : Slice}
       rw [bind_ok] at ok
       obtain ⟨⟨rs, r, n2⟩, hr, ok⟩ := ok
       let cont := continuationPlan classes env dst ⟨n2⟩ (n2 + 2)
-      have hContRes : ∃ (contStores : List (LocatedOp (SSAInst (EarlyLowering slice)))),
+      have hContRes : ∃ (contStores : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))),
           StoresIn (paramDefs cont.params) contStores ∧
           (do
             let contSeg ← lowerInsts classes mGraph plans fallbackOrigin cont.env mPost mEnding
@@ -732,7 +732,7 @@ private theorem lowerInsts_scope {slice : Slice}
             let contBlock : EarlySSABlock slice :=
               ⟨⟨nextBlock + 1⟩, cont.params,
                 contStores ++ contSeg.body, contSeg.ending, contSeg.boundaryOrigins⟩
-            let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+            let addOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) :=
               ⟨mOrigin, .addWithOverflow t ⟨n2⟩ ⟨n2 + 1⟩ l r⟩
             let guardTerm : EarlySSATerm slice :=
               .branch (.value ⟨n2 + 1⟩) ⟨⟨nextBlock⟩, []⟩ ⟨⟨nextBlock + 1⟩, cont.arguments⟩
@@ -769,7 +769,7 @@ private theorem lowerInsts_scope {slice : Slice}
         have flag : (n2+1, .scalar .bool) ∈ scopeFacts := by
           exact List.mem_append_right _ (List.mem_flatMap.mpr
             ⟨add, List.mem_append_right _ List.mem_cons_self, .tail _ List.mem_cons_self⟩)
-        have forwarded := continuation_argsIn classes env dst (⟨n2⟩ : SSAValue EarlyTy (.scalar (.int t)))
+        have forwarded := continuation_argsIn classes env dst (⟨n2⟩ : LegacySSAValue EarlyTy (.scalar (.int t)))
           (n2+2) (emitted.readsEnv inside) wrapped
         intro p h
         rcases List.mem_cons.mp h with rfl | rest
@@ -822,7 +822,7 @@ private theorem lowerInsts_scope {slice : Slice}
         have added : Emission (a ++ bodyDefs loads) [sOp] mid (mid + 1) :=
           Emission.single (readUses_in _ reads (by intros; contradiction)) (.cons (.nil _))
         have front := e.append added
-        have dstIn : ReadIn (a ++ bodyDefs (loads ++ [sOp])) (.value (⟨mid⟩ : SSAValue EarlyTy _)) :=
+        have dstIn : ReadIn (a ++ bodyDefs (loads ++ [sOp])) (.value (⟨mid⟩ : LegacySSAValue EarlyTy _)) :=
           List.mem_append_right _ (List.mem_flatMap.mpr ⟨sOp, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
         have ⟨s, afterIn⟩ := lowerWrite_scoped (front.readsEnv inside) dstIn hw
         exact SegmentScope.prepend (front.stores s) (ih (front.stores_env s afterIn) ht)
@@ -856,10 +856,10 @@ private theorem lowerInsts_scope {slice : Slice}
         obtain ⟨loads, rl, rr⟩ := readPair_emission inside hl hr
         have e := loads.append (overflow_emission (slice := slice) _ mOrigin t rl rr n2)
         let a' := a ++ bodyDefs (ls ++ rs ++ [add])
-        have useDst : ReadIn a' (.value (⟨n2⟩ : SSAValue EarlyTy (.scalar (.int t)))) :=
+        have useDst : ReadIn a' (.value (⟨n2⟩ : LegacySSAValue EarlyTy (.scalar (.int t)))) :=
           List.mem_append_right _ (List.mem_flatMap.mpr
             ⟨add, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
-        have useFlag : ReadIn a' (.value (⟨n2+1⟩ : SSAValue EarlyTy (.scalar .bool))) :=
+        have useFlag : ReadIn a' (.value (⟨n2+1⟩ : LegacySSAValue EarlyTy (.scalar .bool))) :=
           List.mem_append_right _ (List.mem_flatMap.mpr
             ⟨add, List.mem_append_right _ List.mem_cons_self, .tail _ List.mem_cons_self⟩)
         obtain ⟨writes, in1⟩ := lowerWrite_scoped (e.readsEnv inside) useDst hw
@@ -872,7 +872,7 @@ private theorem lowerInsts_scope {slice : Slice}
         rw [eqBody]
         exact SegmentScope.prepend (e.stores stores) ready
       | @destructure ty src bindings =>
-        have finish (agg : SSAAggregate EarlyTy ty) (known : ∀ v, agg = .register v → (v.id, ty) ∈ a)
+        have finish (agg : LegacySSAAggregate EarlyTy ty) (known : ∀ v, agg = .register v → (v.id, ty) ∈ a)
             (h : (do
               let (fields, stores, en, nr) ← lowerDestructureBindings mOrigin env bindings nextReg
               let tail ← lowerInsts classes mGraph plans fallbackOrigin en mPost mEnding nr nextBlock
@@ -939,7 +939,7 @@ private theorem lowerInsts_scope {slice : Slice}
               have emitted : Emission (a ++ bodyDefs loads) [call] mid (mid + 1) :=
                 Emission.single (readUses_in _ reads (by intros; contradiction)) (.cons (.nil _))
               have front := e.append emitted
-              have result : ReadIn (a ++ bodyDefs (loads ++ [call])) (.value (⟨mid⟩ : SSAValue EarlyTy ty)) :=
+              have result : ReadIn (a ++ bodyDefs (loads ++ [call])) (.value (⟨mid⟩ : LegacySSAValue EarlyTy ty)) :=
                 List.mem_append_right _ (List.mem_flatMap.mpr
                   ⟨call, List.mem_append_right _ List.mem_cons_self, List.mem_cons_self⟩)
               have ⟨writes, new⟩ := lowerWrite_scoped (front.readsEnv inside) result w
@@ -947,11 +947,11 @@ private theorem lowerInsts_scope {slice : Slice}
 
 /-- The block view used by the declarative register formation judgment. -/
 def normalizedBlocks {slice : Slice} (entry : BlockId) (blocks : List (EarlySSABlock slice)) :
-    NormalizedCFG (EarlyLowering slice) :=
-  ⟨entry, blocks.map fun b => ⟨b.id, b.params, b.body, RegTerminator.ofSSA b.ending, b.boundaryOrigins⟩⟩
+    LegacyNormalizedCFG (EarlyLowering slice) :=
+  ⟨entry, blocks.map fun b => ⟨b.id, b.params, b.body, LegacyRegTerminator.ofSSA b.ending, b.boundaryOrigins⟩⟩
 
 /-- The uniqueness and register-use obligations for a single normalized SSA graph. -/
-structure GraphRegisterScope {slice : Slice} (g : NormalizedCFG (EarlyLowering slice)) : Prop where
+structure GraphRegisterScope {slice : Slice} (g : LegacyNormalizedCFG (EarlyLowering slice)) : Prop where
   nodes : (g.blocks.map Block.id).Nodup
   definitions : (List.map Prod.fst (functionDefTable g)).Nodup
   endingUses : ∀ b ∈ g.blocks, ∀ use ∈ b.ending.regUses,

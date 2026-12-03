@@ -72,17 +72,17 @@ theorem lowerFunctions_backward {slice : Slice} {storage fallback} {sources targ
 theorem candidate_registerFormation {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := EarlyLang slice)) {functions}
     (run : lowerFunctions m.storage m.origins.head? m.functions = .ok functions)
-    (formed : ∀ r ∈ (RegisterIR.ssa (candidate m functions)).normalize.functions,
-      FunctionRegisterFormed (EarlyLang slice) (RegisterIR.ssa (candidate m functions)).normalize r.1 r.2.1 r.2.2) :
+    (formed : ∀ r ∈ (LegacyRegisterIR.ssa (candidate m functions)).normalize.functions,
+      LegacyFunctionRegisterFormed (EarlyLang slice) (LegacyRegisterIR.ssa (candidate m functions)).normalize r.1 r.2.1 r.2.2) :
     (candidate m functions).RegisterFormation (language := EarlyLang slice) := by
-  let prog := (RegisterIR.ssa (candidate m functions)).normalize
+  let prog := (LegacyRegisterIR.ssa (candidate m functions)).normalize
   have keys : List.map Prod.fst prog.functions = List.map Prod.fst m.functions := by
-    simpa only [prog, RegisterIR.normalize, candidate, List.map_map, Function.comp_def] using lowerFunctions_keys run
+    simpa only [prog, LegacyRegisterIR.normalize, candidate, List.map_map, Function.comp_def] using lowerFunctions_keys run
   have fnUnique := keys ▸ wf.tablesWF.1
   have normMem {t} (ht : t ∈ functions) : ∃ g, (t.1, t.2.1, g) ∈ prog.functions :=
     ⟨_, List.mem_map.mpr ⟨t,ht,rfl⟩⟩
   have mutKeys : List.map Prod.fst prog.mutableLocals = List.map Prod.fst m.mutableLocals := by
-    simp only [prog, RegisterIR.normalize, candidate, Memory.materializedMutableLocals, List.map_map, Function.comp_def]
+    simp only [prog, LegacyRegisterIR.normalize, candidate, Memory.materializedMutableLocals, List.map_map, Function.comp_def]
   refine ⟨fnUnique, wf.tablesWF.2.1, wf.tablesWF.2.2.2.1, mutKeys ▸ wf.mutableLocalsWF.1,
     wf.declarationsWF.1, ?_, ?_, ?_, ?_, ?_, formed⟩
   · obtain ⟨⟨_, data⟩, hm, eq⟩ := List.mem_map.mp (keys ▸ wf.entry_mem)

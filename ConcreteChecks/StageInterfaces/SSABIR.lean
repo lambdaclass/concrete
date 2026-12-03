@@ -18,17 +18,17 @@ private def physicalFields : MemoryRegisters physicalFieldLanguage testProfile :
     materialized := [(storeRoot, {storeRange with extent := 2})]
     bytes := ⟨[(⟨0⟩, {storeBlock with size := 2, bytes := [.init 17 none, .init 25 none]})], 1⟩}
 
-private def physicalFieldLoads : List (LocatedOp (SSAInst testLowering)) :=
-  [SSAInst.load (ty := ()) ⟨0⟩ ⟨storeRoot, [splitField]⟩,
-    SSAInst.load (ty := ()) ⟨1⟩ ⟨storeRoot, [secondSplitField]⟩].map (LocatedOp.mk testOrigin)
+private def physicalFieldLoads : List (LocatedOp (LegacySSAInst testLowering)) :=
+  [LegacySSAInst.load (ty := ()) ⟨0⟩ ⟨storeRoot, [splitField]⟩,
+    LegacySSAInst.load (ty := ()) ⟨1⟩ ⟨storeRoot, [secondSplitField]⟩].map (LocatedOp.mk testOrigin)
 
-private def physicalFieldSSA : SSA testLowering testProfile :=
+private def physicalFieldSSA : LegacySSA testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [],
       physicalFieldLoads, .ret none, []⟩]⟩)],
     [(Exec.Demo.mainF, [(storeRoot, pairLayout)])], [], []⟩
 
-private def physicalFieldBIR : BIR testLowering testProfile :=
+private def physicalFieldBIR : LegacyBIR testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [], physicalFieldLoads, .ret none, []⟩]⟩)],
     physicalFieldSSA.layouts, #[], [], []⟩
@@ -47,8 +47,8 @@ example :
       some (.scalar (.int .u8 25), {first with
         movedFields := (storeRoot, [secondSplitField]) :: first.movedFields}) ∧
     ∃ next,
-      (SSA.Execution (language := physicalFieldLanguage)).step physicalFieldSSA physicalFields next ∧
-      (BIR.Execution (language := physicalFieldLanguage)).step physicalFieldBIR physicalFields next ∧
+      (LegacySSA.Execution (language := physicalFieldLanguage)).step physicalFieldSSA physicalFields next ∧
+      (LegacyBIR.Execution (language := physicalFieldLanguage)).step physicalFieldBIR physicalFields next ∧
       next.movedFields = first.movedFields := by
   let memory := physicalFieldBIR.memoryView (language := physicalFieldLanguage)
   let first : MemoryRegisters physicalFieldLanguage testProfile :=
@@ -72,17 +72,17 @@ example :
     exact ⟨rfl, rfl, rfl, stored.advance,
       ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩, ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩, rfl⟩
 
-private def splitRegisters : List (FieldId × Sigma (SSAValue Unit)) :=
+private def splitRegisters : List (FieldId × Sigma (LegacySSAValue Unit)) :=
   [(splitField, ⟨(), ⟨0⟩⟩), (secondSplitField, ⟨(), ⟨1⟩⟩)]
 
-private def splitSSA (project : Project) (dropSecond : Bool := false) : SSA testLowering testProfile :=
+private def splitSSA (project : Project) (dropSecond : Bool := false) : LegacySSA testLowering testProfile :=
   ⟨project, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [],
       [⟨testOrigin, .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
         (if dropSecond then splitRegisters.take 1 else splitRegisters)⟩], .ret none, []⟩]⟩)],
     [(Exec.Demo.mainF, [(storeRoot, ⟨1, 1, .nil⟩)])], [], []⟩
 
-private def splitBIR (project : Project) : BIR testLowering testProfile :=
+private def splitBIR (project : Project) : LegacyBIR testLowering testProfile :=
   ⟨project, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [],
       [⟨testOrigin, .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
@@ -127,8 +127,8 @@ set_option maxRecDepth 3072 in
 set_option maxHeartbeats 1000000 in
 example (project : Project) :
     (splitMemory project).Step (language := twoFieldLanguage) splitBefore splitAfter ∧
-    (SSA.Execution (language := twoFieldLanguage)).step (splitSSA project) splitBefore splitAfter ∧
-    (BIR.Execution (language := twoFieldLanguage)).step (splitBIR project) splitBefore splitAfter ∧
+    (LegacySSA.Execution (language := twoFieldLanguage)).step (splitSSA project) splitBefore splitAfter ∧
+    (LegacyBIR.Execution (language := twoFieldLanguage)).step (splitBIR project) splitBefore splitAfter ∧
     (splitMemory project).readValue (language := twoFieldLanguage) splitAfter (.move storePlace) = none ∧
     (splitMemory project).readValue (language := twoFieldLanguage) splitAfter (.move (fieldRegister 1)) =
       some (.scalar (.int .u8 17), {splitAfter with
@@ -171,16 +171,16 @@ private abbrev copySplitLanguage : CoreLanguage :=
     safety := fun _ => []}
 
 private def copySplitGraph {T : Type} (ending : T) :
-    CFG (Sigma (SSAValue Unit)) (LocatedOp (SSAInst testLowering)) T :=
+    CFG (Sigma (LegacySSAValue Unit)) (LocatedOp (LegacySSAInst testLowering)) T :=
   ⟨⟨0⟩, #[⟨⟨0⟩, [⟨(), ⟨0⟩⟩],
     [⟨testOrigin, .destructure (.register (ty := ()) ⟨0⟩)
       [(splitField, ⟨(), ⟨1⟩⟩), (secondSplitField, ⟨(), ⟨2⟩⟩)]⟩], ending, []⟩]⟩
 
-private def copySplitSSA : SSA testLowering testProfile :=
+private def copySplitSSA : LegacySSA testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [], copySplitGraph (.ret none))], [], [], []⟩
 
-private def copySplitBIR : BIR testLowering testProfile :=
+private def copySplitBIR : LegacyBIR testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [], copySplitGraph (.ret none))], [], #[], [], []⟩
 
@@ -201,8 +201,8 @@ example :
         initialized := [storeRoot]
         virtualValues := [(storeRoot, .other ())]}
     ∃ next, copySplitMIR.Step before next ∧ memory.Step before next ∧
-      (SSA.Execution (language := copySplitLanguage)).step copySplitSSA before next ∧
-      (BIR.Execution (language := copySplitLanguage)).step copySplitBIR before next ∧
+      (LegacySSA.Execution (language := copySplitLanguage)).step copySplitSSA before next ∧
+      (LegacyBIR.Execution (language := copySplitLanguage)).step copySplitBIR before next ∧
       memory.readValue next (.copy (fieldRegister 0)) = some (.other (), next) ∧
       memory.readValue next (.copy (fieldRegister 1)) = some (.scalar (.int .u8 17), next) ∧
       memory.readValue next (.copy (fieldRegister 2)) = some (.scalar (.int .u8 25), next) := by
@@ -253,7 +253,7 @@ example (project : Project) :
 -- A consuming split cannot omit a linear field.
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    ∀ next, ¬ (SSA.Execution (language := twoFieldLanguage)).step
+    ∀ next, ¬ (LegacySSA.Execution (language := twoFieldLanguage)).step
       (splitSSA project true) splitBefore next := by
   intro next execution
   obtain ⟨_, _, block, fetch, tick⟩ := Memory.Step.exists_outcome execution.2.1
@@ -276,24 +276,24 @@ private def fullSplitState (state : MemoryRegisters twoFieldLanguage testProfile
   ⟨state.toMemoryFrame, state.bytes, state.callers, state.effects, state.ownership,
     state.nextAddressId, state.resourceExhausted⟩
 
-private def fullSplitBody (dropSecond : Bool := false) : List (LocatedOp (SSAInst testLowering)) :=
-  let split : SSAInst testLowering := .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
+private def fullSplitBody (dropSecond : Bool := false) : List (LocatedOp (LegacySSAInst testLowering)) :=
+  let split : LegacySSAInst testLowering := .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
     (if dropSecond then splitRegisters.take 1 else splitRegisters)
-  let sum : SSAInst testLowering := .op (opcode := .named ⟨"sumFields"⟩) (types := [(), ()]) (ty := ()) ⟨2⟩ ()
+  let sum : LegacySSAInst testLowering := .op (opcode := .named ⟨"sumFields"⟩) (types := [(), ()]) (ty := ()) ⟨2⟩ ()
     (.cons (.value ⟨0⟩) (.cons (.value ⟨1⟩) .nil))
   [.beginLifetime storeRoot, .op (opcode := .named ⟨"constructEmpty"⟩) (ty := ()) ⟨3⟩ () .nil,
     .store (ty := ()) ⟨storeRoot, []⟩ (.value ⟨3⟩), split,
     .endLifetime storeRoot, sum].map (LocatedOp.mk testOrigin)
 
-private def fullSplitReturn : Option (Sigma (SSARead Unit testLowering.literal)) :=
+private def fullSplitReturn : Option (Sigma (LegacySSARead Unit testLowering.literal)) :=
   some ⟨(), .value ⟨2⟩⟩
 
-private def fullSplitBIR (project : Project) (dropSecond : Bool := false) : BIR testLowering fullSplitProfile :=
+private def fullSplitBIR (project : Project) (dropSecond : Bool := false) : LegacyBIR testLowering fullSplitProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], fullSplitBody dropSecond, .ret fullSplitReturn, []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[block]⟩)],
     (splitBIR project).layouts, #[], [], []⟩
 
-private def fullSplitSSA (project : Project) : SSA testLowering fullSplitProfile :=
+private def fullSplitSSA (project : Project) : LegacySSA testLowering fullSplitProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], fullSplitBody, .ret fullSplitReturn, []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[block]⟩)],
     (splitSSA project).layouts, [], []⟩
@@ -319,15 +319,15 @@ private def fullSplitMemory (project : Project) : Memory testLowering fullSplitP
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1600000 in
 private theorem fullSplitReturns (project : Project) :
-    (BIR.Execution (language := twoFieldLanguage)).observes (fullSplitBIR project)
+    (LegacyBIR.Execution (language := twoFieldLanguage)).observes (fullSplitBIR project)
       (.returned 42 ByteArray.empty) ∧
     (∃ start finish : MemoryRegisters twoFieldLanguage fullSplitProfile,
       (fullSplitMemory project).Initial start ∧
       Concrete.Contracts.Steps (fullSplitMemory project).Step start finish ∧
       (fullSplitMemory project).terminalObservation finish = some (.returned 42 ByteArray.empty)) := by
   let bir := fullSplitBIR project
-  let exec := BIR.Execution (language := twoFieldLanguage) (lang := testLowering) (profile := fullSplitProfile)
-  let start := BIR.entryState (language := twoFieldLanguage) bir
+  let exec := LegacyBIR.Execution (language := twoFieldLanguage) (lang := testLowering) (profile := fullSplitProfile)
+  let start := LegacyBIR.entryState (language := twoFieldLanguage) bir
   let allocated : MemoryRegisters twoFieldLanguage fullSplitProfile := fullSplitState (backingBefore ⟨0⟩ 1)
   let bound : MemoryRegisters twoFieldLanguage fullSplitProfile := fullSplitState (backingAfter ⟨0⟩ 1)
   let split : MemoryRegisters twoFieldLanguage fullSplitProfile := {fullSplitState splitAfter with instruction := 3}
@@ -487,16 +487,16 @@ private theorem fullSplitReturns (project : Project) :
 
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    (SSA.Execution (language := twoFieldLanguage)).observes (fullSplitSSA project)
+    (LegacySSA.Execution (language := twoFieldLanguage)).observes (fullSplitSSA project)
       (.returned 42 ByteArray.empty) := by
   with_unfolding_all exact (fullSplitReturns project).1
 
 -- The reachable aggregate witness also satisfies the function-preservation
 -- check. Removing either binding changes the decoded program.
 example (project : Project) :
-    BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) := by
+    LegacyBuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) := by
   refine ⟨rfl, ?_, ?_, ?_, by change 4 ≤ 4; decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩,
-    BIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
+    LegacyBIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
   · intro fn member block included slot trap
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp included
@@ -509,7 +509,7 @@ example (project : Project) :
 
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    ¬ BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project true) := by
+    ¬ LegacyBuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project true) := by
   intro builds
   have bindings := congrArg (fun program => do
     let graph ← program
@@ -520,7 +520,7 @@ example (project : Project) :
   have wrong : some 2 = some 1 := by with_unfolding_all exact bindings
   cases wrong
 
-private def returnSSA (project : Project) : SSA testLowering testProfile :=
+private def returnSSA (project : Project) : LegacySSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
 
@@ -531,9 +531,9 @@ example (original forged : Project) (different : forged ≠ original) :
     let ssa := returnSSA original
     let bir := birReturn forged false
     (bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
-      bir.frameSlots ≤ testProfile.maxBIRSlots ∧ BIR.EntryMatches (language := testLanguage) ssa bir ∧
-      BIR.PreservesProgram (language := testLanguage) ssa bir) ∧
-    ¬ BuildsBIR (language := testLanguage) ssa bir := by
+      bir.frameSlots ≤ testProfile.maxBIRSlots ∧ LegacyBIR.EntryMatches (language := testLanguage) ssa bir ∧
+      LegacyBIR.PreservesProgram (language := testLanguage) ssa bir) ∧
+    ¬ LegacyBuildsBIR (language := testLanguage) ssa bir := by
   refine ⟨⟨?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl, by with_unfolding_all rfl⟩, ?_⟩, ?_⟩
   · intro fn member block included index trap
     cases List.mem_singleton.mp member

@@ -9,7 +9,7 @@ function table returned by the constructor. -/
 theorem candidate_residualAddsMatch {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := sliceLanguage slice)) {rows}
     (run : lowerFunctions m.storage m.origins.head? m.functions = .ok rows) :
-    ResidualAddsMatch m (candidate m rows) := by
+    LegacyResidualAddsMatch m (candidate m rows) := by
   constructor
   · intro fn ls mg hm res
     obtain ⟨⟨fn',ls',sg⟩,hs,ok⟩ := lowerFunctions_forward run (fn,ls,mg) hm

@@ -481,18 +481,18 @@ def Memory.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (memory : Memory lang profile) : List Origin :=
   memory.functions.flatMap fun fn => fn.2.2.origins Terminator.origins
 
-def SSA.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (ssa : SSA lang profile) : List Origin :=
+def LegacySSA.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ssa : LegacySSA lang profile) : List Origin :=
   ssa.functions.flatMap fun fn => fn.2.2.origins Terminator.origins
 
-def BIR.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : BIR lang profile) : List Origin :=
+def LegacyBIR.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : LegacyBIR lang profile) : List Origin :=
   bir.functions.flatMap fun fn => fn.2.2.origins fun
     | .trap slot => (bir.sites[slot.index]?.map TrapEntry.origin).toList
     | _ => []
 
-def BIR.TrapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : BIR lang profile) : Prop :=
+def LegacyBIR.TrapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : LegacyBIR lang profile) : Prop :=
   ∀ fn ∈ bir.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ slot,
     block.ending = .trap slot → ∃ entry, bir.sites[slot.index]? = some entry
 
@@ -2945,8 +2945,8 @@ theorem LowersMemory.memoryRoot_declared {mir : MIR lang profile} {memory : Memo
   obtain ⟨srcLocals, srcGraph, hSrcFn, hEquiv⟩ := lowered.retainsTypedRoots.backward hDstFn
   exact ⟨srcLocals, srcGraph, hSrcFn, (hEquiv place ty).mp hLocal⟩
 
-def BIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+def LegacyBIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ssa : LegacySSA lang profile) (bir : LegacyBIR lang profile) : Prop :=
   ∀ fn ∈ ssa.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ kind origin,
     block.ending = .trap kind origin →
     ∃ after ∈ bir.functions, after.1 = fn.1 ∧
@@ -3000,31 +3000,31 @@ theorem Memory.InstructionsFormed.opSignaturesWF {memory : Memory lang profile}
     exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp localOk).2).1
   | _ => rfl
 
-namespace BIR
+namespace LegacyBIR
 
 def register (base : Nat) {ty : language.operands.Ty}
-    (value : SSAValue _ ty) : MemoryPlace _ ty :=
+    (value : LegacySSAValue _ ty) : MemoryPlace _ ty :=
   ⟨⟨⟨base + value.id⟩, []⟩, .virtual⟩
 
 private def materialized {ty : language.operands.Ty} (place : Place _ ty) : MemoryPlace _ ty :=
   ⟨place, .materialized⟩
 
 def registerRead (base : Nat) {ty : language.operands.Ty} :
-    SSARead _ lang.literal ty → MemoryRead _ lang.literal ty
+    LegacySSARead _ lang.literal ty → MemoryRead _ lang.literal ty
   | .literal literal => .literal literal
   | .value value =>
     if language.operands.isCopy ty then .copy (register base value) else .move (register base value)
 
-def operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
+def operand (base : Nat) (arg : Sigma (LegacySSARead _ lang.literal)) :
     Sigma (MemoryRead language.operands.Ty lang.literal) :=
   ⟨arg.1, registerRead base arg.2⟩
 
 private def arguments (base : Nat) : {types : List language.operands.Ty} →
-    Args (SSARead _ lang.literal) types → Args (MemoryRead _ lang.literal) types
+    Args (LegacySSARead _ lang.literal) types → Args (MemoryRead _ lang.literal) types
   | _, .nil => .nil
   | _, .cons arg rest => .cons (registerRead base arg) (arguments base rest)
 
-def instruction (base : Nat) : SSAInst lang → MemoryInst lang
+def instruction (base : Nat) : LegacySSAInst lang → MemoryInst lang
   | .op dst op args addresses =>
     .op (register base dst) op (arguments base args) [] (addresses.map fun p => ⟨p.1, materialized p.2⟩)
   | .addWithOverflow t dst flag lhs rhs =>
@@ -3044,7 +3044,7 @@ def instruction (base : Nat) : SSAInst lang → MemoryInst lang
   | .call fn dst args => .call fn (dst.map fun p => ⟨p.1, register base p.2⟩)
       (args.map (operand base)) []
 
-def registerDeclarations (base : Nat) : SSAInst lang → LocalTypes language.operands.Ty
+def registerDeclarations (base : Nat) : LegacySSAInst lang → LocalTypes language.operands.Ty
   | .op (ty := ty) dst .. | .load (ty := ty) dst .. => [((register base dst).logical.root, ty)]
   | .addWithOverflow t dst flag .. =>
     [((register base dst).logical.root, lang.intTy t),
@@ -3054,13 +3054,13 @@ def registerDeclarations (base : Nat) : SSAInst lang → LocalTypes language.ope
   | .call _ (some ⟨ty, dst⟩) _ => [((register base dst).logical.root, ty)]
   | _ => []
 
-private theorem registerDeclarations_length_eq_slotCount (base : Nat) (inst : SSAInst lang) :
+private theorem registerDeclarations_length_eq_slotCount (base : Nat) (inst : LegacySSAInst lang) :
     (registerDeclarations (language := language) (lang := lang) base inst).length = inst.slotCount := by
   cases inst with
   | op _ _ _ _ => rfl
   | addWithOverflow _ _ _ _ _ => rfl
   | load _ _ => rfl
-  | destructure _ bindings => simp [registerDeclarations, SSAInst.slotCount]
+  | destructure _ bindings => simp [registerDeclarations, LegacySSAInst.slotCount]
   | store _ _ => rfl
   | beginLifetime _ => rfl
   | endLifetime _ => rfl
@@ -3082,8 +3082,8 @@ private theorem nodup_of_flatMap_mem {α β : Type} {xs : List α} {f : α → L
     · exact (List.nodup_append.mp h).1
     · exact ih (List.nodup_append.mp h).2.1 hrest
 
-private def terminator (bir : BIR lang profile) (base : Nat) :
-    BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool) → MemoryTerm lang
+private def terminator (bir : LegacyBIR lang profile) (base : Nat) :
+    LegacyBIRTerm (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool) → MemoryTerm lang
   | .ret value => .ret (value.map (operand base))
   | .jump edge => .jump ⟨edge.target, edge.arguments.map (operand base)⟩
   | .branch test yes no => .branch (registerRead base test)
@@ -3097,7 +3097,7 @@ byte-backed roots occupy disjoint namespaces. Trap slots resolve in this graph's
 def registerView {T : Type} (project : Project) (entry : FnId)
     (signatures : AList FnId (FunctionSignature language.operands.Ty))
     (functions : AList FnId (LocalTypes language.operands.Ty ×
-      CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T))
+      CFG (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T))
     (layouts : AList FnId (AList PlaceId Layout)) (mutableLocals : AList FnId (List PlaceId))
     (declarations : Declarations) (lowerTerm : Nat → T → MemoryTerm lang) :
     Memory lang profile :=
@@ -3130,7 +3130,7 @@ def registerView {T : Type} (project : Project) (entry : FnId)
 private theorem registerView_opSignatures {T : Type} {project entry signatures functions layouts mutableLocals
     declarations} {lowerTerm : Nat → T → MemoryTerm lang}
     (formed : ∀ fn ∈ functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,
-      instLocalOk language declarations profile.memoryTarget signatures fn.2.1 op.instruction = true) :
+      legacyInstLocalOk language declarations profile.memoryTarget signatures fn.2.1 op.instruction = true) :
     (registerView project entry signatures functions layouts mutableLocals declarations lowerTerm).OpSignaturesWF
       (language := language) (profile := profile) := by
   intro fn hf b hb op hop
@@ -3143,7 +3143,7 @@ private theorem registerView_opSignatures {T : Type} {project entry signatures f
   obtain ⟨old, hold, rfl⟩ := List.mem_map.mp hop
   have ok := formed _ hg _ hblock _ hold
   cases hi : old.instruction <;> first | rfl | skip
-  simp only [instLocalOk_eq, hi, Bool.and_eq_true] at ok
+  simp only [legacyInstLocalOk_eq, hi, Bool.and_eq_true] at ok
   have projectAddresses (xs : List (Sigma (Place language.operands.Ty))) :
       xs.map (fun p => ⟨p.1, p.2⟩) = xs := by
     induction xs with
@@ -3156,14 +3156,14 @@ private theorem registerView_addWithOverflow_aliased_not_tablesWF {T : Type}
     {project : Project} {entry : FnId}
     {signatures : AList FnId (FunctionSignature language.operands.Ty)}
     {functions : AList FnId (LocalTypes language.operands.Ty ×
-      CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T)}
+      CFG (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T)}
     {layouts : AList FnId (AList PlaceId Layout)} {mutableLocals : AList FnId (List PlaceId)}
     {declarations : Declarations} {lowerTerm : Nat → T → MemoryTerm lang}
     {fn : FnId} {locals : LocalTypes language.operands.Ty}
-    {graph : CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T}
-    {block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T}
-    {origin : Origin} {t : IntTy} {dst : SSAValue _ (lang.intTy t)}
-    {flag : SSAValue _ lang.bool} {lhs rhs : SSARead _ lang.literal (lang.intTy t)}
+    {graph : CFG (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T}
+    {block : Block (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T}
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue _ (lang.intTy t)}
+    {flag : LegacySSAValue _ lang.bool} {lhs rhs : LegacySSARead _ lang.literal (lang.intTy t)}
     (hFn : (fn, locals, graph) ∈ functions)
     (hBlock : block ∈ graph.blocks.toList)
     (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ block.body)
@@ -3197,36 +3197,36 @@ private theorem registerView_addWithOverflow_aliased_not_tablesWF {T : Type}
   exact hOpNodup.1 trivial
 
 
-def memoryView (bir : BIR lang profile) : Memory lang profile :=
+def memoryView (bir : LegacyBIR lang profile) : Memory lang profile :=
   registerView bir.project bir.entry bir.signatures bir.functions bir.layouts bir.mutableLocals bir.declarations (terminator bir)
 
-def entryState (bir : BIR lang profile) : MemoryRegisters language profile :=
+def entryState (bir : LegacyBIR lang profile) : MemoryRegisters language profile :=
   entryStateFor (bir.memoryView (language := language))
 
 private def stepFor (memory : Memory lang profile) (state next : MemoryRegisters language profile) : Prop :=
   memory.Step state next (startDefinitions := true)
 
-def step (bir : BIR lang profile) (state next : MemoryRegisters language profile) : Prop :=
+def step (bir : LegacyBIR lang profile) (state next : MemoryRegisters language profile) : Prop :=
   stepFor (bir.memoryView (language := language)) state next
 
-def hostedResult (bir : BIR lang profile) (state : MemoryRegisters language profile) :
+def hostedResult (bir : LegacyBIR lang profile) (state : MemoryRegisters language profile) :
     Option Concrete.Contracts.Observation :=
   hostedResultFor (bir.memoryView (language := language)) state
 
 private def registerExecution : Semantics (Memory lang profile) language.operands.Event :=
   graphExecution stepFor (fun memory => entryStateFor memory) hostedResultFor
 
-def Execution : Semantics (BIR lang profile) language.operands.Event :=
+def Execution : Semantics (LegacyBIR lang profile) language.operands.Event :=
   registerExecution.onInput (memoryView (language := language))
 
 /-- An aliased two-result `addWithOverflow` (`dst.id = flag.id`) breaks `TablesWF` in
-the decoded `BIR.memoryView`. -/
-theorem memoryView_addWithOverflow_aliased_not_tablesWF {bir : BIR lang profile}
-    {fn : FnId} {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
-    {block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang))
-      (BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool))}
-    {origin : Origin} {t : IntTy} {dst : SSAValue _ (lang.intTy t)}
-    {flag : SSAValue _ lang.bool} {lhs rhs : SSARead _ lang.literal (lang.intTy t)}
+the decoded `LegacyBIR.memoryView`. -/
+theorem memoryView_addWithOverflow_aliased_not_tablesWF {bir : LegacyBIR lang profile}
+    {fn : FnId} {locals : LocalTypes language.operands.Ty} {graph : LegacyBIRGraph lang}
+    {block : Block (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang))
+      (LegacyBIRTerm (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool))}
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue _ (lang.intTy t)}
+    {flag : LegacySSAValue _ lang.bool} {lhs rhs : LegacySSARead _ lang.literal (lang.intTy t)}
     (hFn : (fn, locals, graph) ∈ bir.functions)
     (hBlock : block ∈ graph.blocks.toList)
     (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ block.body)
@@ -3234,7 +3234,7 @@ theorem memoryView_addWithOverflow_aliased_not_tablesWF {bir : BIR lang profile}
     ¬ (bir.memoryView (language := language)).TablesWF :=
   registerView_addWithOverflow_aliased_not_tablesWF hFn hBlock hOp hAlias
 
-end BIR
+end LegacyBIR
 
 /-- Canonical LLVM return type of the hosted entry body (`i32`), matching the call
 `call i32 @concrete_body()` inside `Backend.Runtime.llvmDiagnostics`. -/
@@ -3396,7 +3396,7 @@ theorem ComponentOwnsSymbols.of_component_globals
    `llvmBodyGlobal` appears in both modules (forbidding the component from defining or colliding
    with `.main`, `.writeAll`, `.bad`, `.site _`, `.write`, `.exit`, or `.abort`). -/
 def LauncherMatches {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR lang profile) (output : LLVMInput profile) : Prop :=
   ∃ diagnostics,
     bir.sites.toList.mapM (fun entry => entry.diagnosticLine bir.project) = some diagnostics ∧
     output.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
@@ -3404,7 +3404,7 @@ def LauncherMatches {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     ComponentOwnsSymbols output.component.items output.launcher.items
 
 theorem LauncherMatches.launcher_unique {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {left right : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {left right : LLVMInput profile}
     (hLeft : LauncherMatches bir left) (hRight : LauncherMatches bir right) :
     left.launcher = right.launcher := by
   obtain ⟨d₁, hMap₁, _, hItems₁, _⟩ := hLeft
@@ -3416,7 +3416,7 @@ theorem LauncherMatches.launcher_unique {Ty : Type} {lang : LoweringLanguage Ty}
   exact congrArg LLVMModule.mk (hItems₁.trans hItems₂.symm)
 
 theorem LauncherMatches.launcher_items_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile} {diagnostics : List String}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile} {diagnostics : List String}
     (hMatch : LauncherMatches bir output)
     (hDiag : bir.sites.toList.mapM (fun entry => entry.diagnosticLine bir.project) = some diagnostics) :
     output.launcher.items = launcherItems diagnostics := by
@@ -3428,7 +3428,7 @@ theorem LauncherMatches.launcher_items_eq {Ty : Type} {lang : LoweringLanguage T
 /-- Every `LauncherMatches` handoff has `llvmBodyDefinition` as the unique `@concrete_body`
 top-level item in `output.component.items`. -/
 theorem LauncherMatches.component_body_header_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) :
     output.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] :=
   let ⟨_, _, hComp, _, _⟩ := hMatch
@@ -3436,7 +3436,7 @@ theorem LauncherMatches.component_body_header_eq {Ty : Type} {lang : LoweringLan
 
 /-- Every `LauncherMatches` handoff externally defines `@concrete_body` in `output.component`. -/
 theorem LauncherMatches.component_defines_body {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) :
     llvmBodyDefinition ∈ output.component.items := by
   obtain ⟨_, _, hComp, _, _⟩ := hMatch
@@ -3446,7 +3446,7 @@ theorem LauncherMatches.component_defines_body {Ty : Type} {lang : LoweringLangu
 
 /-- Every `LauncherMatches` handoff enforces the component/launcher symbol-ownership split. -/
 theorem LauncherMatches.component_owns_symbols {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) :
     ComponentOwnsSymbols output.component.items output.launcher.items :=
   let ⟨_, _, _, _, hOwn⟩ := hMatch
@@ -3454,7 +3454,7 @@ theorem LauncherMatches.component_owns_symbols {Ty : Type} {lang : LoweringLangu
 
 /-- Every global defined by the component is disjoint from every global defined by the launcher. -/
 theorem LauncherMatches.defines_disjoint {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) :
     ∀ g, g ∈ llvmModuleDefines output.component.items →
       g ∉ llvmModuleDefines output.launcher.items :=
@@ -3462,7 +3462,7 @@ theorem LauncherMatches.defines_disjoint {Ty : Type} {lang : LoweringLanguage Ty
 
 /-- Any top-level global present in both component and launcher is `llvmBodyGlobal`. -/
 theorem LauncherMatches.shared_global_eq_body {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) :
     ∀ g, g ∈ llvmModuleGlobals output.component.items →
       g ∈ llvmModuleGlobals output.launcher.items → g = llvmBodyGlobal :=
@@ -3470,7 +3470,7 @@ theorem LauncherMatches.shared_global_eq_body {Ty : Type} {lang : LoweringLangua
 
 /-- The component cannot bind `@concrete_body` as a constant global. -/
 theorem LauncherMatches.no_component_constant_body {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) (bytes : ByteArray) :
     Backend.LLVM.Item.constant llvmBodyGlobal bytes ∉ output.component.items := by
   intro hMem
@@ -3483,7 +3483,7 @@ theorem LauncherMatches.no_component_constant_body {Ty : Type} {lang : LoweringL
 /-- The declaration at the head of `output.launcher.items` matches `output.component`'s
 unique external body definition in return type, global symbol, and parameter types. -/
 theorem LauncherMatches.body_decl_matches_define {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (hMatch : LauncherMatches bir output) :
     ∃ result fn params rest,
       output.component.items.filter isLLVMBodyHeader = [.define false result fn params] ∧
@@ -3497,87 +3497,87 @@ triple headers are rendered unconditionally from `profile` inside `LLVMInput.byt
 and semantic correctness of the exact rendered component and launcher bytes is the
 trusted-base assumption `P_print`. -/
 def LLVMMetadataMatches {Ty : Type} {lang : LoweringLanguage Ty}
-    (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
+    (bir : LegacyBIR lang profile) (output : LLVMInput profile) : Prop :=
   profile.backend = .llvm ∧ output.sites = bir.sites ∧ LauncherMatches bir output
 
 theorem LLVMMetadataMatches.launcherMatches {Ty : Type} {lang : LoweringLanguage Ty}
-    {bir : BIR lang profile} {output : LLVMInput profile}
+    {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (h : LLVMMetadataMatches bir output) : LauncherMatches bir output :=
   h.2.2
 
-def SSA.viewTerm (base : Nat)
-    (ending : Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) : MemoryTerm lang :=
+def LegacySSA.viewTerm (base : Nat)
+    (ending : Terminator (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool)) : MemoryTerm lang :=
   match ending with
-  | .ret value => .ret (value.map (BIR.operand base))
-  | .jump edge => .jump ⟨edge.target, edge.arguments.map (BIR.operand base)⟩
-  | .branch test yes no => .branch (BIR.registerRead base test)
-        ⟨yes.target, yes.arguments.map (BIR.operand base)⟩
-        ⟨no.target, no.arguments.map (BIR.operand base)⟩
+  | .ret value => .ret (value.map (LegacyBIR.operand base))
+  | .jump edge => .jump ⟨edge.target, edge.arguments.map (LegacyBIR.operand base)⟩
+  | .branch test yes no => .branch (LegacyBIR.registerRead base test)
+        ⟨yes.target, yes.arguments.map (LegacyBIR.operand base)⟩
+        ⟨no.target, no.arguments.map (LegacyBIR.operand base)⟩
   | .trap kind origin => .trap kind origin
   | .invalid => .invalid
 
-def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
-  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations SSA.viewTerm
+def LegacySSA.memoryView (ssa : LegacySSA lang profile) : Memory lang profile :=
+  LegacyBIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations LegacySSA.viewTerm
 
-private theorem formed_instLocalOk {ir : RegisterIR lang profile}
-    (formed : RegisterFormation (language := language) ir)
+private theorem formed_instLocalOk {ir : LegacyRegisterIR lang profile}
+    (formed : LegacyRegisterFormation (language := language) ir)
     {fn ls g} (hf : (fn, ls, g) ∈ ir.normalize.functions)
     {b} (hb : b ∈ g.blocks) {op} (ho : op ∈ b.body) :
-    instLocalOk language ir.normalize.declarations profile.memoryTarget ir.normalize.signatures ls op.instruction = true := by
+    legacyInstLocalOk language ir.normalize.declarations profile.memoryTarget ir.normalize.signatures ls op.instruction = true := by
   obtain ⟨_, _, _, _, _, blocks⟩ := (formed.2.2.2.2.2.2.2.2.2.2 _ hf).2.2.2
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
   exact ((blocks _ hb).2.2.2.2 (op, i) (List.mem_zipIdx_iff_getElem?.mpr hi)).1
 
-theorem SSA.RegisterFormation.memoryView_tablesFormed {ir : SSA lang profile}
+theorem LegacySSA.RegisterFormation.memoryView_tablesFormed {ir : LegacySSA lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).TablesFormed (language := language) := by
   have tables := formed.2.2.2.2.2.2.1
-  simpa only [Memory.TablesFormed, SSA.memoryView, BIR.registerView, RegisterIR.normalize,
+  simpa only [Memory.TablesFormed, LegacySSA.memoryView, LegacyBIR.registerView, LegacyRegisterIR.normalize,
     List.map_map, Function.comp_def] using tables
 
-theorem SSA.RegisterFormation.memoryView_opSignatures {ir : SSA lang profile}
+theorem LegacySSA.RegisterFormation.memoryView_opSignatures {ir : LegacySSA lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
-  apply BIR.registerView_opSignatures
+  apply LegacyBIR.registerView_opSignatures
   intro ⟨fn, ls, g⟩ hf block hb op ho
   apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
 
-theorem BIR.RegisterFormation.memoryView_tablesFormed {ir : BIR lang profile}
+theorem LegacyBIR.RegisterFormation.memoryView_tablesFormed {ir : LegacyBIR lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).TablesFormed (language := language) := by
   have tables := formed.2.2.2.2.2.2.1
-  simpa only [Memory.TablesFormed, BIR.memoryView, BIR.registerView, RegisterIR.normalize,
+  simpa only [Memory.TablesFormed, LegacyBIR.memoryView, LegacyBIR.registerView, LegacyRegisterIR.normalize,
     List.map_map, Function.comp_def] using tables
 
-theorem BIR.RegisterFormation.memoryView_opSignatures {ir : BIR lang profile}
+theorem LegacyBIR.RegisterFormation.memoryView_opSignatures {ir : LegacyBIR lang profile}
     (formed : ir.RegisterFormation (language := language)) :
     (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
-  apply BIR.registerView_opSignatures
+  apply LegacyBIR.registerView_opSignatures
   intro ⟨fn, ls, g⟩ hf block hb op ho
   apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
 
 /-- An aliased two-result `addWithOverflow` (`dst.id = flag.id`) breaks `TablesWF` in
-the decoded `SSA.memoryView`. -/
-theorem SSA.memoryView_addWithOverflow_aliased_not_tablesWF {ssa : SSA lang profile}
-    {fn : FnId} {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang}
-    {block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang))
-      (Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool))}
-    {origin : Origin} {t : IntTy} {dst : SSAValue _ (lang.intTy t)}
-    {flag : SSAValue _ lang.bool} {lhs rhs : SSARead _ lang.literal (lang.intTy t)}
+the decoded `LegacySSA.memoryView`. -/
+theorem LegacySSA.memoryView_addWithOverflow_aliased_not_tablesWF {ssa : LegacySSA lang profile}
+    {fn : FnId} {locals : LocalTypes language.operands.Ty} {graph : LegacySSAGraph lang}
+    {block : Block (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang))
+      (Terminator (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool))}
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue _ (lang.intTy t)}
+    {flag : LegacySSAValue _ lang.bool} {lhs rhs : LegacySSARead _ lang.literal (lang.intTy t)}
     (hFn : (fn, locals, graph) ∈ ssa.functions)
     (hBlock : block ∈ graph.blocks.toList)
     (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ block.body)
     (hAlias : dst.id = flag.id) :
     ¬ (ssa.memoryView (language := language)).TablesWF :=
-  BIR.registerView_addWithOverflow_aliased_not_tablesWF hFn hBlock hOp hAlias
+  LegacyBIR.registerView_addWithOverflow_aliased_not_tablesWF hFn hBlock hOp hAlias
 
-def SSA.Execution : Semantics (SSA lang profile) language.operands.Event :=
-  BIR.registerExecution.onInput (SSA.memoryView (language := language))
+def LegacySSA.Execution : Semantics (LegacySSA lang profile) language.operands.Event :=
+  LegacyBIR.registerExecution.onInput (LegacySSA.memoryView (language := language))
 
 /-- Abbreviation for an SSA CFG block. -/
-abbrev SSABlock {Ty : Type} (lang : LoweringLanguage Ty) :=
-  Block (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang))
-    (Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+abbrev LegacySSABlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang))
+    (Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool))
 
 /-- A Memory instruction is a residual plain addition of width `t` writing `dst` from
 operands `lhs` and `rhs` when it performs `.arithmetic (.plain .add)` on
@@ -4377,46 +4377,46 @@ theorem Memory.checkDefinitelyBound_iff {language : CoreLanguage} {lang : Loweri
   simp only [checkDefinitelyBound, DefinitelyBound, List.all_eq_true, MemoryGraph.checkDefinitelyBound_iff]
 
 /-- Virtual local renaming map from Memory `PlaceId`s to their current SSA read image. -/
-abbrev SSAEnv (Ty : Type) (lang : LoweringLanguage Ty) :=
-  PlaceId → Option (Sigma (SSARead Ty lang.literal))
+abbrev LegacySSAEnv (Ty : Type) (lang : LoweringLanguage Ty) :=
+  PlaceId → Option (Sigma (LegacySSARead Ty lang.literal))
 
-def SSAEnv.empty {Ty : Type} {lang : LoweringLanguage Ty} : SSAEnv Ty lang :=
+def LegacySSAEnv.empty {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAEnv Ty lang :=
   fun _ => none
 
-def SSAEnv.set {Ty : Type} {lang : LoweringLanguage Ty}
-    (env : SSAEnv Ty lang) (root : PlaceId) (val : Sigma (SSARead Ty lang.literal)) :
-    SSAEnv Ty lang :=
+def LegacySSAEnv.set {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : LegacySSAEnv Ty lang) (root : PlaceId) (val : Sigma (LegacySSARead Ty lang.literal)) :
+    LegacySSAEnv Ty lang :=
   fun p => if p = root then some val else env p
 
 /-- Parallel update of virtual local bindings from Memory block parameters and their
 corresponding SSA reads. Materialized parameters do not enter the virtual renaming. -/
-def SSAEnv.bindParams {Ty : Type} {lang : LoweringLanguage Ty}
-    (base : SSAEnv Ty lang) :
-    List (Sigma (MemoryPlace Ty)) → List (Sigma (SSARead Ty lang.literal)) → SSAEnv Ty lang
+def LegacySSAEnv.bindParams {Ty : Type} {lang : LoweringLanguage Ty}
+    (base : LegacySSAEnv Ty lang) :
+    List (Sigma (MemoryPlace Ty)) → List (Sigma (LegacySSARead Ty lang.literal)) → LegacySSAEnv Ty lang
   | [], _ => base
   | _, [] => base
   | ⟨_, mParam⟩ :: mRest, sArg :: sRest =>
-    let rest := SSAEnv.bindParams base mRest sRest
+    let rest := LegacySSAEnv.bindParams base mRest sRest
     match mParam.storage with
     | .virtual => rest.set mParam.logical.root sArg
     | .materialized => rest
 
-/-- Every instruction in a read-preparation prefix is an `SSAInst.load`. -/
-def AllLoads {Ty : Type} {lang : LoweringLanguage Ty} :
-    List (LocatedOp (SSAInst lang)) → Prop
+/-- Every instruction in a read-preparation prefix is an `LegacySSAInst.load`. -/
+def LegacyAllLoads {Ty : Type} {lang : LoweringLanguage Ty} :
+    List (LocatedOp (LegacySSAInst lang)) → Prop
   | [] => True
   | op :: rest =>
-    (∃ (ty : Ty) (dst : SSAValue Ty ty) (src : Place Ty ty), op.instruction = .load dst src) ∧
-      AllLoads rest
+    (∃ (ty : Ty) (dst : LegacySSAValue Ty ty) (src : Place Ty ty), op.instruction = .load dst src) ∧
+      LegacyAllLoads rest
 
 /-- `sRead` is the SSA image of Memory operand `mRead` under virtual renaming `env` and
 preceding operand loads `opLoads`:
 - a literal maps to the exact same literal;
 - a virtual read (`path = []`) resolves through `env` at its root with the exact type;
 - a materialized read resolves to an SSA value loaded from its exact logical place in `opLoads`. -/
-def ReadImage {Ty : Type} {lang : LoweringLanguage Ty}
-    (env : SSAEnv Ty lang) (opLoads : List (LocatedOp (SSAInst lang)))
-    {ty : Ty} (mRead : MemoryRead Ty lang.literal ty) (sRead : SSARead Ty lang.literal ty) : Prop :=
+def LegacyReadImage {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : LegacySSAEnv Ty lang) (opLoads : List (LocatedOp (LegacySSAInst lang)))
+    {ty : Ty} (mRead : MemoryRead Ty lang.literal ty) (sRead : LegacySSARead Ty lang.literal ty) : Prop :=
   match mRead with
   | .literal lit => sRead = .literal lit
   | .copy place | .move place =>
@@ -4425,33 +4425,33 @@ def ReadImage {Ty : Type} {lang : LoweringLanguage Ty}
     | .materialized =>
       ∃ v, sRead = .value v ∧ ∃ lo ∈ opLoads, lo.instruction = .load v place.logical
 
-/-- Pointwise lift of `ReadImage` to typed operator argument lists. -/
-inductive ArgsImage {Ty : Type} {lang : LoweringLanguage Ty}
-    (env : SSAEnv Ty lang) (opLoads : List (LocatedOp (SSAInst lang))) :
+/-- Pointwise lift of `LegacyReadImage` to typed operator argument lists. -/
+inductive LegacyArgsImage {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : LegacySSAEnv Ty lang) (opLoads : List (LocatedOp (LegacySSAInst lang))) :
     {types : List Ty} → Args (MemoryRead Ty lang.literal) types →
-    Args (SSARead Ty lang.literal) types → Prop where
-  | nil : ArgsImage env opLoads .nil .nil
+    Args (LegacySSARead Ty lang.literal) types → Prop where
+  | nil : LegacyArgsImage env opLoads .nil .nil
   | cons {ty : Ty} {types : List Ty}
-      {mArg : MemoryRead Ty lang.literal ty} {sArg : SSARead Ty lang.literal ty}
+      {mArg : MemoryRead Ty lang.literal ty} {sArg : LegacySSARead Ty lang.literal ty}
       {mRest : Args (MemoryRead Ty lang.literal) types}
-      {sRest : Args (SSARead Ty lang.literal) types} :
-      ReadImage env opLoads mArg sArg →
-      ArgsImage env opLoads mRest sRest →
-      ArgsImage env opLoads (.cons mArg mRest) (.cons sArg sRest)
+      {sRest : Args (LegacySSARead Ty lang.literal) types} :
+      LegacyReadImage env opLoads mArg sArg →
+      LegacyArgsImage env opLoads mRest sRest →
+      LegacyArgsImage env opLoads (.cons mArg mRest) (.cons sArg sRest)
 
-/-- Pointwise lift of `ReadImage` to sigma-typed operand lists (calls and CFG edges). -/
-inductive OperandsImage {Ty : Type} {lang : LoweringLanguage Ty}
-    (env : SSAEnv Ty lang) (opLoads : List (LocatedOp (SSAInst lang))) :
+/-- Pointwise lift of `LegacyReadImage` to sigma-typed operand lists (calls and CFG edges). -/
+inductive LegacyOperandsImage {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : LegacySSAEnv Ty lang) (opLoads : List (LocatedOp (LegacySSAInst lang))) :
     List (Sigma (MemoryRead Ty lang.literal)) →
-    List (Sigma (SSARead Ty lang.literal)) → Prop where
-  | nil : OperandsImage env opLoads [] []
+    List (Sigma (LegacySSARead Ty lang.literal)) → Prop where
+  | nil : LegacyOperandsImage env opLoads [] []
   | cons {ty : Ty}
-      {mArg : MemoryRead Ty lang.literal ty} {sArg : SSARead Ty lang.literal ty}
+      {mArg : MemoryRead Ty lang.literal ty} {sArg : LegacySSARead Ty lang.literal ty}
       {mRest : List (Sigma (MemoryRead Ty lang.literal))}
-      {sRest : List (Sigma (SSARead Ty lang.literal))} :
-      ReadImage env opLoads mArg sArg →
-      OperandsImage env opLoads mRest sRest →
-      OperandsImage env opLoads (⟨ty, mArg⟩ :: mRest) (⟨ty, sArg⟩ :: sRest)
+      {sRest : List (Sigma (LegacySSARead Ty lang.literal))} :
+      LegacyReadImage env opLoads mArg sArg →
+      LegacyOperandsImage env opLoads mRest sRest →
+      LegacyOperandsImage env opLoads (⟨ty, mArg⟩ :: mRest) (⟨ty, sArg⟩ :: sRest)
 
 /-- The materialized source of a read, when the operand needs a load. -/
 def MemoryRead.loadSource {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
@@ -4462,16 +4462,16 @@ def MemoryRead.loadSource {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
 /-- Read preparations consume operands in evaluation order. Each physical occurrence
 consumes one load with its exact source and result. Direct reads consume no instructions.
 The origin of a preparation is tracked separately by module origin preservation. -/
-inductive OperandLoads {Ty : Type} {lang : LoweringLanguage Ty} (env : SSAEnv Ty lang) :
-    List (Sigma (MemoryRead Ty lang.literal)) → List (Sigma (SSARead Ty lang.literal)) →
-    List (LocatedOp (SSAInst lang)) → Prop where
-  | nil : OperandLoads env [] [] []
-  | direct {ty} {m : MemoryRead Ty lang.literal ty} {s : SSARead Ty lang.literal ty}
-      {ms ss loads} : ReadImage env [] m s → OperandLoads env ms ss loads →
-      OperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, s⟩ :: ss) loads
-  | load {ty} {m : MemoryRead Ty lang.literal ty} {p : Place Ty ty} {v : SSAValue Ty ty}
-      {origin ms ss loads} : m.loadSource = some p → OperandLoads env ms ss loads →
-      OperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, .value v⟩ :: ss) (⟨origin, .load v p⟩ :: loads)
+inductive LegacyOperandLoads {Ty : Type} {lang : LoweringLanguage Ty} (env : LegacySSAEnv Ty lang) :
+    List (Sigma (MemoryRead Ty lang.literal)) → List (Sigma (LegacySSARead Ty lang.literal)) →
+    List (LocatedOp (LegacySSAInst lang)) → Prop where
+  | nil : LegacyOperandLoads env [] [] []
+  | direct {ty} {m : MemoryRead Ty lang.literal ty} {s : LegacySSARead Ty lang.literal ty}
+      {ms ss loads} : LegacyReadImage env [] m s → LegacyOperandLoads env ms ss loads →
+      LegacyOperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, s⟩ :: ss) loads
+  | load {ty} {m : MemoryRead Ty lang.literal ty} {p : Place Ty ty} {v : LegacySSAValue Ty ty}
+      {origin ms ss loads} : m.loadSource = some p → LegacyOperandLoads env ms ss loads →
+      LegacyOperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, .value v⟩ :: ss) (⟨origin, .load v p⟩ :: loads)
 
 def Args.memoryReads {Ty : Type} {Lit : Ty → Type} :
     {tys : List Ty} → Args (MemoryRead Ty Lit) tys → List (Sigma (MemoryRead Ty Lit))
@@ -4485,16 +4485,16 @@ theorem Args.bindingEvents_eq {Ty : Type} {Lit : Ty → Type} {tys}
   | nil => rfl
   | cons x xs ih => simp only [bindingEvents, memoryReads, List.flatMap_cons, ih]
 
-theorem OperandLoads.allLoads {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
-    {ms ss loads} (h : OperandLoads env ms ss loads) : AllLoads loads := by
+theorem LegacyOperandLoads.allLoads {Ty : Type} {lang : LoweringLanguage Ty} {env : LegacySSAEnv Ty lang}
+    {ms ss loads} (h : LegacyOperandLoads env ms ss loads) : LegacyAllLoads loads := by
   induction h with
   | nil => trivial
   | direct _ _ ih => exact ih
   | load _ _ ih => exact ⟨⟨_, _, _, rfl⟩, ih⟩
 
-private theorem ReadImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
-    {ms ns : List (LocatedOp (SSAInst lang))} {ty} {m : MemoryRead Ty lang.literal ty} {s}
-    (h : ReadImage env ms m s) (sub : ∀ op ∈ ms, op ∈ ns) : ReadImage env ns m s := by
+private theorem LegacyReadImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : LegacySSAEnv Ty lang}
+    {ms ns : List (LocatedOp (LegacySSAInst lang))} {ty} {m : MemoryRead Ty lang.literal ty} {s}
+    (h : LegacyReadImage env ms m s) (sub : ∀ op ∈ ms, op ∈ ns) : LegacyReadImage env ns m s := by
   cases m with
   | literal => exact h
   | copy p | move p =>
@@ -4505,16 +4505,16 @@ private theorem ReadImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : S
         obtain ⟨v, rfl, op, ho, eq⟩ := h
         exact ⟨v, rfl, op, sub op ho, eq⟩
 
-private theorem OperandsImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
-    {ms ns : List (LocatedOp (SSAInst lang))} {as bs}
-    (h : OperandsImage env ms as bs) (sub : ∀ op ∈ ms, op ∈ ns) :
-    OperandsImage env ns as bs := by
+private theorem LegacyOperandsImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : LegacySSAEnv Ty lang}
+    {ms ns : List (LocatedOp (LegacySSAInst lang))} {as bs}
+    (h : LegacyOperandsImage env ms as bs) (sub : ∀ op ∈ ms, op ∈ ns) :
+    LegacyOperandsImage env ns as bs := by
   induction h with
   | nil => exact .nil
   | cons h _ ih => exact .cons (h.mono sub) ih
 
-theorem OperandLoads.images {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
-    {ms ss loads} (h : OperandLoads env ms ss loads) : OperandsImage env loads ms ss := by
+theorem LegacyOperandLoads.images {Ty : Type} {lang : LoweringLanguage Ty} {env : LegacySSAEnv Ty lang}
+    {ms ss loads} (h : LegacyOperandLoads env ms ss loads) : LegacyOperandsImage env loads ms ss := by
   induction h with
   | nil => exact .nil
   | direct h _ ih => exact .cons (h.mono (by simp)) ih
@@ -4528,19 +4528,19 @@ theorem OperandLoads.images {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAE
         subst p
         exact ⟨v, rfl, _, .head _, rfl⟩
 
-private theorem OperandLoads.pairImages {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+private theorem LegacyOperandLoads.pairImages {Ty : Type} {lang : LoweringLanguage Ty} {env : LegacySSAEnv Ty lang}
     {ty₁ ty₂} {a : MemoryRead Ty lang.literal ty₁} {b : MemoryRead Ty lang.literal ty₂}
-    {x y loads} (h : OperandLoads env [⟨ty₁, a⟩, ⟨ty₂, b⟩] [⟨ty₁, x⟩, ⟨ty₂, y⟩] loads) :
-    ReadImage env loads a x ∧ ReadImage env loads b y := by
+    {x y loads} (h : LegacyOperandLoads env [⟨ty₁, a⟩, ⟨ty₂, b⟩] [⟨ty₁, x⟩, ⟨ty₂, y⟩] loads) :
+    LegacyReadImage env loads a x ∧ LegacyReadImage env loads b y := by
   cases h.images with
   | cons ha tail => cases tail with | cons hb _ => exact ⟨ha, hb⟩
 
 /-- Lowering a destination write of `sRead` into `mDst` at `origin`:
 - a virtual destination (`path = []`) updates `env` with no store;
 - a materialized destination emits `⟨origin, .store mDst.logical sRead⟩` and leaves `env` unchanged. -/
-def WriteDest {Ty : Type} {lang : LoweringLanguage Ty}
-    (origin : Origin) {ty : Ty} (mDst : MemoryPlace Ty ty) (sRead : SSARead Ty lang.literal ty)
-    (env env' : SSAEnv Ty lang) (stores : List (LocatedOp (SSAInst lang))) : Prop :=
+def LegacyWriteDest {Ty : Type} {lang : LoweringLanguage Ty}
+    (origin : Origin) {ty : Ty} (mDst : MemoryPlace Ty ty) (sRead : LegacySSARead Ty lang.literal ty)
+    (env env' : LegacySSAEnv Ty lang) (stores : List (LocatedOp (LegacySSAInst lang))) : Prop :=
   match mDst.storage with
   | .virtual =>
     mDst.logical.path = [] ∧ stores = [] ∧ env' = env.set mDst.logical.root ⟨ty, sRead⟩
@@ -4548,137 +4548,137 @@ def WriteDest {Ty : Type} {lang : LoweringLanguage Ty}
     stores = [⟨origin, .store mDst.logical sRead⟩] ∧ env' = env
 
 /-- Lowering destructure field destination bindings in order. -/
-inductive WriteBindings {Ty : Type} {lang : LoweringLanguage Ty} (origin : Origin) :
+inductive LegacyWriteBindings {Ty : Type} {lang : LoweringLanguage Ty} (origin : Origin) :
     List (FieldId × Sigma (MemoryPlace Ty)) →
-    List (FieldId × Sigma (SSAValue Ty)) →
-    SSAEnv Ty lang → SSAEnv Ty lang → List (LocatedOp (SSAInst lang)) → Prop where
-  | nil (env : SSAEnv Ty lang) : WriteBindings origin [] [] env env []
-  | cons {field : FieldId} {ty : Ty} {mDst : MemoryPlace Ty ty} {sVal : SSAValue Ty ty}
+    List (FieldId × Sigma (LegacySSAValue Ty)) →
+    LegacySSAEnv Ty lang → LegacySSAEnv Ty lang → List (LocatedOp (LegacySSAInst lang)) → Prop where
+  | nil (env : LegacySSAEnv Ty lang) : LegacyWriteBindings origin [] [] env env []
+  | cons {field : FieldId} {ty : Ty} {mDst : MemoryPlace Ty ty} {sVal : LegacySSAValue Ty ty}
       {mRest : List (FieldId × Sigma (MemoryPlace Ty))}
-      {sRest : List (FieldId × Sigma (SSAValue Ty))}
-      {env envMid env' : SSAEnv Ty lang}
-      {s1 s2 : List (LocatedOp (SSAInst lang))} :
-      WriteDest origin mDst (.value sVal) env envMid s1 →
-      WriteBindings origin mRest sRest envMid env' s2 →
-      WriteBindings origin ((field, ⟨ty, mDst⟩) :: mRest) ((field, ⟨ty, sVal⟩) :: sRest)
+      {sRest : List (FieldId × Sigma (LegacySSAValue Ty))}
+      {env envMid env' : LegacySSAEnv Ty lang}
+      {s1 s2 : List (LocatedOp (LegacySSAInst lang))} :
+      LegacyWriteDest origin mDst (.value sVal) env envMid s1 →
+      LegacyWriteBindings origin mRest sRest envMid env' s2 →
+      LegacyWriteBindings origin ((field, ⟨ty, mDst⟩) :: mRest) ((field, ⟨ty, sVal⟩) :: sRest)
         env env' (s1 ++ s2)
 
 /-- Lowering parameter writes for materialized block or function parameters. -/
-inductive ParamStores {Ty : Type} {lang : LoweringLanguage Ty} :
+inductive LegacyParamStores {Ty : Type} {lang : LoweringLanguage Ty} :
     List (Sigma (MemoryPlace Ty)) →
-    List (Sigma (SSARead Ty lang.literal)) →
-    List (LocatedOp (SSAInst lang)) → Prop where
-  | nil : ParamStores [] [] []
-  | consVirtual {ty : Ty} {mParam : MemoryPlace Ty ty} {sArg : SSARead Ty lang.literal ty}
-      {mRest : List (Sigma (MemoryPlace Ty))} {sRest : List (Sigma (SSARead Ty lang.literal))}
-      {stores : List (LocatedOp (SSAInst lang))} :
+    List (Sigma (LegacySSARead Ty lang.literal)) →
+    List (LocatedOp (LegacySSAInst lang)) → Prop where
+  | nil : LegacyParamStores [] [] []
+  | consVirtual {ty : Ty} {mParam : MemoryPlace Ty ty} {sArg : LegacySSARead Ty lang.literal ty}
+      {mRest : List (Sigma (MemoryPlace Ty))} {sRest : List (Sigma (LegacySSARead Ty lang.literal))}
+      {stores : List (LocatedOp (LegacySSAInst lang))} :
       mParam.storage = .virtual →
-      ParamStores mRest sRest stores →
-      ParamStores (⟨ty, mParam⟩ :: mRest) (⟨ty, sArg⟩ :: sRest) stores
-  | consMaterialized {ty : Ty} {mParam : MemoryPlace Ty ty} {sArg : SSARead Ty lang.literal ty}
-      {mRest : List (Sigma (MemoryPlace Ty))} {sRest : List (Sigma (SSARead Ty lang.literal))}
-      {origin : Origin} {prefixOps stores : List (LocatedOp (SSAInst lang))} :
+      LegacyParamStores mRest sRest stores →
+      LegacyParamStores (⟨ty, mParam⟩ :: mRest) (⟨ty, sArg⟩ :: sRest) stores
+  | consMaterialized {ty : Ty} {mParam : MemoryPlace Ty ty} {sArg : LegacySSARead Ty lang.literal ty}
+      {mRest : List (Sigma (MemoryPlace Ty))} {sRest : List (Sigma (LegacySSARead Ty lang.literal))}
+      {origin : Origin} {prefixOps stores : List (LocatedOp (LegacySSAInst lang))} :
       mParam.storage = .materialized →
       (prefixOps = [⟨origin, .store mParam.logical sArg⟩] ∨
        prefixOps = [⟨origin, .beginLifetime mParam.logical.root⟩, ⟨origin, .store mParam.logical sArg⟩]) →
-      ParamStores mRest sRest stores →
-      ParamStores (⟨ty, mParam⟩ :: mRest) (⟨ty, sArg⟩ :: sRest) (prefixOps ++ stores)
+      LegacyParamStores mRest sRest stores →
+      LegacyParamStores (⟨ty, mParam⟩ :: mRest) (⟨ty, sArg⟩ :: sRest) (prefixOps ++ stores)
 
 /-- An SSA CFG edge `sEdge` to `sTarget` transfers virtual environment `envAfter` into
 `envTarget`: argument types match `sTarget.params`, and every root bound in `envTarget`
 comes from a matching `(sEdge.arguments[idx], sTarget.params[idx])` transfer slot
 whose edge argument matches `envAfter`. -/
-def EdgeTransfersEnv {Ty : Type} {lang : LoweringLanguage Ty}
-    (envAfter : SSAEnv Ty lang)
-    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal)))
-    (sTarget : SSABlock lang)
-    (envTarget : SSAEnv Ty lang) : Prop :=
+def LegacyEdgeTransfersEnv {Ty : Type} {lang : LoweringLanguage Ty}
+    (envAfter : LegacySSAEnv Ty lang)
+    (sEdge : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
+    (sTarget : LegacySSABlock lang)
+    (envTarget : LegacySSAEnv Ty lang) : Prop :=
   sTarget.id = sEdge.target ∧
   sEdge.arguments.map Sigma.fst = sTarget.params.map Sigma.fst ∧
   ∀ root ty targetRead, envTarget root = some ⟨ty, targetRead⟩ →
-    ∃ (idx : Nat) (paramVal : SSAValue Ty ty) (argRead : SSARead Ty lang.literal ty),
+    ∃ (idx : Nat) (paramVal : LegacySSAValue Ty ty) (argRead : LegacySSARead Ty lang.literal ty),
       targetRead = .value paramVal ∧
-      sTarget.params[idx]? = some (⟨ty, paramVal⟩ : Sigma (SSAValue Ty)) ∧
-      sEdge.arguments[idx]? = some (⟨ty, argRead⟩ : Sigma (SSARead Ty lang.literal)) ∧
+      sTarget.params[idx]? = some (⟨ty, paramVal⟩ : Sigma (LegacySSAValue Ty)) ∧
+      sEdge.arguments[idx]? = some (⟨ty, argRead⟩ : Sigma (LegacySSARead Ty lang.literal)) ∧
       envAfter root = some ⟨ty, argRead⟩
 
 /-- Exact work and outgoing transfer of a selected Memory edge. -/
-def EdgeBodyLowers {Ty : Type} {lang : LoweringLanguage Ty}
-    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
-    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
-    (env : SSAEnv Ty lang) (sPrefix : List (LocatedOp (SSAInst lang)))
+def LegacyEdgeBodyLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : LegacySSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → LegacySSAEnv Ty lang)
+    (env : LegacySSAEnv Ty lang) (sPrefix : List (LocatedOp (LegacySSAInst lang)))
     (mEdge : CFGEdge (Sigma (MemoryRead Ty lang.literal)))
-    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal))) : Prop :=
+    (sEdge : CFGEdge (Sigma (LegacySSARead Ty lang.literal))) : Prop :=
   ∃ mTarget ∈ mGraph.blocks.toList, mTarget.id = mEdge.target ∧
     ∃ opLoads stores sArgReads,
       sPrefix = opLoads ++ stores ∧
-      OperandLoads env mEdge.arguments sArgReads opLoads ∧
-      ParamStores mTarget.params sArgReads stores ∧
+      LegacyOperandLoads env mEdge.arguments sArgReads opLoads ∧
+      LegacyParamStores mTarget.params sArgReads stores ∧
       ∃ sTarget ∈ sGraph.blocks.toList, sTarget.id = blockMap mEdge.target ∧
-        EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads) sEdge sTarget (envAt mEdge.target)
+        LegacyEdgeTransfersEnv (LegacySSAEnv.bindParams env mTarget.params sArgReads) sEdge sTarget (envAt mEdge.target)
 
 /-- A split edge captures each required predecessor root at most once. Each
 incoming argument supplies the parameter that represents that same root locally. -/
-def EdgeCaptures {Ty : Type} {lang : LoweringLanguage Ty} (before after dest : SSAEnv Ty lang)
-    (edge : CFGEdge (Sigma (MemoryRead Ty lang.literal))) (incoming : CFGEdge (Sigma (SSARead Ty lang.literal)))
-    (b : SSABlock lang) : Prop :=
-  ∃ captured : List (PlaceId × Sigma (SSARead Ty lang.literal)),
+def LegacyEdgeCaptures {Ty : Type} {lang : LoweringLanguage Ty} (before after dest : LegacySSAEnv Ty lang)
+    (edge : CFGEdge (Sigma (MemoryRead Ty lang.literal))) (incoming : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
+    (b : LegacySSABlock lang) : Prop :=
+  ∃ captured : List (PlaceId × Sigma (LegacySSARead Ty lang.literal)),
     (captured.map Prod.fst).Nodup ∧ captured.map Prod.snd = incoming.arguments ∧
     (∀ root, (after root).isSome → root ∈ captured.map Prod.fst) ∧
-    ∀ (i : Nat) (root : PlaceId) (ty : Ty) (read : SSARead Ty lang.literal ty), captured[i]? = some (root,⟨ty,read⟩) →
+    ∀ (i : Nat) (root : PlaceId) (ty : Ty) (read : LegacySSARead Ty lang.literal ty), captured[i]? = some (root,⟨ty,read⟩) →
       before root = some ⟨ty,read⟩ ∧
       ((∃ t, BindingEvent.read root t ∈ edge.arguments.flatMap (fun a => a.2.bindingEvents)) ∨ (dest root).isSome) ∧
-      ∃ v : SSAValue Ty ty, b.params[i]? = some ⟨ty,v⟩ ∧ after root = some ⟨ty,.value v⟩
+      ∃ v : LegacySSAValue Ty ty, b.params[i]? = some ⟨ty,v⟩ ∧ after root = some ⟨ty,.value v⟩
 
 /-- Each source successor enters a fresh SSA edge block. Its parameters carry
 rooted predecessor values and its entire body evaluates the selected arguments
 before writing the destination parameters. Only its jump enters the mapped head. -/
-def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
-    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
-    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
-    (env : SSAEnv Ty lang) (mEdge : CFGEdge (Sigma (MemoryRead Ty lang.literal)))
-    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal))) : Prop :=
+def LegacyEdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : LegacySSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → LegacySSAEnv Ty lang)
+    (env : LegacySSAEnv Ty lang) (mEdge : CFGEdge (Sigma (MemoryRead Ty lang.literal)))
+    (sEdge : CFGEdge (Sigma (LegacySSARead Ty lang.literal))) : Prop :=
   ∃ b ∈ sGraph.blocks.toList, (∀ m ∈ mGraph.blocks.toList, b.id ≠ blockMap m.id) ∧
-    ∃ localEnv outgoing, EdgeTransfersEnv env sEdge b localEnv ∧
-      EdgeCaptures env localEnv (envAt mEdge.target) mEdge sEdge b ∧
+    ∃ localEnv outgoing, LegacyEdgeTransfersEnv env sEdge b localEnv ∧
+      LegacyEdgeCaptures env localEnv (envAt mEdge.target) mEdge sEdge b ∧
       b.ending = .jump outgoing ∧
-      EdgeBodyLowers mGraph sGraph blockMap envAt localEnv b.body mEdge outgoing
+      LegacyEdgeBodyLowers mGraph sGraph blockMap envAt localEnv b.body mEdge outgoing
 
 /-- Lowering a Memory block terminator `mEnding` at the end of an SSA block segment. -/
-def TermLowers {Ty : Type} {lang : LoweringLanguage Ty}
-    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
-    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
-    (env : SSAEnv Ty lang) (sRem : List (LocatedOp (SSAInst lang)))
+def LegacyTermLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : LegacySSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → LegacySSAEnv Ty lang)
+    (env : LegacySSAEnv Ty lang) (sRem : List (LocatedOp (LegacySSAInst lang)))
     (mEnding : MemoryTerm lang)
-    (sEnding : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) : Prop :=
+    (sEnding : Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) : Prop :=
   match mEnding with
   | .ret none => sRem = [] ∧ sEnding = .ret none
   | .ret (some ⟨ty, mRead⟩) =>
-    ∃ (sRead : SSARead Ty lang.literal ty),
-      OperandLoads env [⟨ty, mRead⟩] [⟨ty, sRead⟩] sRem ∧ sEnding = .ret (some ⟨ty, sRead⟩)
+    ∃ (sRead : LegacySSARead Ty lang.literal ty),
+      LegacyOperandLoads env [⟨ty, mRead⟩] [⟨ty, sRead⟩] sRem ∧ sEnding = .ret (some ⟨ty, sRead⟩)
   | .trap kind origin => sRem = [] ∧ sEnding = .trap kind origin
   | .invalid => sRem = [] ∧ sEnding = .invalid
   | .jump mEdge =>
     sRem = [] ∧ ∃ sEdge, sEnding = .jump sEdge ∧
-      EdgeLowers mGraph sGraph blockMap envAt env mEdge sEdge
+      LegacyEdgeLowers mGraph sGraph blockMap envAt env mEdge sEdge
   | .branch mTest mYes mNo =>
     ∃ sTest sYes sNo,
-      OperandLoads env [⟨lang.bool, mTest⟩] [⟨lang.bool, sTest⟩] sRem ∧
+      LegacyOperandLoads env [⟨lang.bool, mTest⟩] [⟨lang.bool, sTest⟩] sRem ∧
       sEnding = .branch sTest sYes sNo ∧
-      EdgeLowers mGraph sGraph blockMap envAt env mYes sYes ∧
-      EdgeLowers mGraph sGraph blockMap envAt env mNo sNo
+      LegacyEdgeLowers mGraph sGraph blockMap envAt env mYes sYes ∧
+      LegacyEdgeLowers mGraph sGraph blockMap envAt env mNo sNo
 
 /-- A specific SSA block `block` guards an `addWithOverflow` of width `t` at `origin`
 producing distinct `(dst, flag)` from operands `(lhs, rhs)`, branching on `flag` to an
 empty `.trap .overflow origin` block on `true` and supplying the wrapped value `.value dst`
 along `no` to continuation block `contBlock` as parameter `contVal` on `false`. -/
-def SSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
-    (graph : SSAGraph lang) (block : SSABlock lang)
+def LegacySSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : LegacySSAGraph lang) (block : LegacySSABlock lang)
     (t : IntTy) (origin : Origin)
-    (dst : SSAValue Ty (lang.intTy t)) (flag : SSAValue Ty lang.bool)
-    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
-    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
-    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
+    (dst : LegacySSAValue Ty (lang.intTy t)) (flag : LegacySSAValue Ty lang.bool)
+    (lhs rhs : LegacySSARead Ty lang.literal (lang.intTy t))
+    (no : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
+    (contBlock : LegacySSABlock lang) (contVal : LegacySSAValue Ty (lang.intTy t)) : Prop :=
   dst.id ≠ flag.id ∧
   block.body.getLast? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∧
   ∃ yes trapBlock,
@@ -4691,60 +4691,60 @@ def SSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
     contBlock.id ≠ trapBlock.id ∧
     no.arguments.map Sigma.fst = contBlock.params.map Sigma.fst ∧
     ∃ idx : Nat,
-      no.arguments[idx]? = some (⟨lang.intTy t, .value dst⟩ : Sigma (SSARead Ty lang.literal)) ∧
-      contBlock.params[idx]? = some (⟨lang.intTy t, contVal⟩ : Sigma (SSAValue Ty))
+      no.arguments[idx]? = some (⟨lang.intTy t, .value dst⟩ : Sigma (LegacySSARead Ty lang.literal)) ∧
+      contBlock.params[idx]? = some (⟨lang.intTy t, contVal⟩ : Sigma (LegacySSAValue Ty))
 
 /-- Some block in `graph` guards an `addWithOverflow` of width `t` at `origin` on the
 given SSA operands `lhs` and `rhs`, supplying the wrapped value along `no` to `contBlock`
 as parameter `contVal` and branching to an empty `.overflow` trap block at `origin` on `true`. -/
-def SSAGraph.GuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
-    (graph : SSAGraph lang) (t : IntTy) (origin : Origin)
-    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
-    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
-    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
+def LegacySSAGraph.GuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : LegacySSAGraph lang) (t : IntTy) (origin : Origin)
+    (lhs rhs : LegacySSARead Ty lang.literal (lang.intTy t))
+    (no : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
+    (contBlock : LegacySSABlock lang) (contVal : LegacySSAValue Ty (lang.intTy t)) : Prop :=
   ∃ block ∈ graph.blocks.toList, ∃ dst flag,
     graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no contBlock contVal
 
-abbrev AddOccurrences {Ty : Type} (lang : LoweringLanguage Ty) :=
-  List (SSABlock lang × LocatedOp (SSAInst lang))
+abbrev LegacyAddOccurrences {Ty : Type} (lang : LoweringLanguage Ty) :=
+  List (LegacySSABlock lang × LocatedOp (LegacySSAInst lang))
 
 /-- Structural lowering of a Memory block tail `(mBody, mEnding)` into `sGraph` starting
 from SSA block `sBlock`, remaining SSA instructions `sRem`, and virtual renaming `env`,
 recording overflow instructions and non-residual plain adds in separate occurrence lists. -/
-inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
-    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
-    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang) :
-    SSABlock lang → SSAEnv Ty lang →
+inductive LegacySSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : LegacySSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → LegacySSAEnv Ty lang) :
+    LegacySSABlock lang → LegacySSAEnv Ty lang →
     List (LocatedOp (MemoryInst lang)) → MemoryTerm lang →
-    List (LocatedOp (SSAInst lang)) →
-    AddOccurrences lang → AddOccurrences lang → Prop where
+    List (LocatedOp (LegacySSAInst lang)) →
+    LegacyAddOccurrences lang → LegacyAddOccurrences lang → Prop where
   | nil {sBlock env mEnding sRem} :
-      TermLowers mGraph sGraph blockMap envAt env sRem mEnding sBlock.ending →
+      LegacyTermLowers mGraph sGraph blockMap envAt env sRem mEnding sBlock.ending →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env [] mEnding sRem [] []
   | bind {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
-      {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
+      {mPost mEnding sBlock opLoads stores sRest} {sRead : LegacySSARead Ty lang.literal ty}
       {env env' emitted plain} :
-      OperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
-      WriteDest mOrigin mDst sRead env env' stores →
+      LegacyOperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
+      LegacyWriteDest mOrigin mDst sRead env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .bind mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted plain
   | assign {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
-      {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
+      {mPost mEnding sBlock opLoads stores sRest} {sRead : LegacySSARead Ty lang.literal ty}
       {env env' emitted plain} :
-      OperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
-      WriteDest mOrigin mDst sRead env env' stores →
+      LegacyOperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
+      LegacyWriteDest mOrigin mDst sRead env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .assign mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted plain
   | op {mOrigin opcode types ty} {mDst : MemoryPlace Ty ty}
       {op : lang.operation opcode types ty} {mArgs : Args (MemoryRead Ty lang.literal) types}
       {checks addresses mPost mEnding sBlock opLoads stores sRest}
-      {sDst : SSAValue Ty ty} {sArgs : Args (SSARead Ty lang.literal) types}
+      {sDst : LegacySSAValue Ty ty} {sArgs : Args (LegacySSARead Ty lang.literal) types}
       {env env' emitted plain} :
       ¬ (MemoryInst.op (opcode := opcode) mDst op mArgs checks addresses).HasResidualAdd →
-      OperandLoads env mArgs.memoryReads sArgs.toReads opLoads →
-      WriteDest mOrigin mDst (.value sDst) env env' stores →
+      LegacyOperandLoads env mArgs.memoryReads sArgs.toReads opLoads →
+      LegacyWriteDest mOrigin mDst (.value sDst) env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .op mDst op mArgs checks addresses⟩ :: mPost) mEnding
@@ -4756,24 +4756,24 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
   | residualAdd {mOrigin t} {mDst : MemoryPlace Ty (lang.intTy t)}
       {mLhs mRhs : MemoryRead Ty lang.literal (lang.intTy t)} {mInst : MemoryInst lang}
       {mPost mEnding sBlock contBlock opLoads contStores restContBody}
-      {sDst : SSAValue Ty (lang.intTy t)} {sFlag : SSAValue Ty lang.bool}
-      {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
-      {no : CFGEdge (Sigma (SSARead Ty lang.literal))}
-      {contVal : SSAValue Ty (lang.intTy t)}
+      {sDst : LegacySSAValue Ty (lang.intTy t)} {sFlag : LegacySSAValue Ty lang.bool}
+      {sLhs sRhs : LegacySSARead Ty lang.literal (lang.intTy t)}
+      {no : CFGEdge (Sigma (LegacySSARead Ty lang.literal))}
+      {contVal : LegacySSAValue Ty (lang.intTy t)}
       {env envAfter envCont emitted plain} :
       mInst.ResidualPlainAdd t mDst mLhs mRhs →
-      OperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
+      LegacyOperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
       sGraph.BlockGuardsAddWithOverflow sBlock t mOrigin sDst sFlag sLhs sRhs no contBlock contVal →
       (match mDst.storage with
        | .virtual =>
          mDst.logical.path = [] ∧
          envAfter = env.set mDst.logical.root ⟨lang.intTy t, .value sDst⟩ ∧
-         EdgeTransfersEnv envAfter no contBlock envCont ∧
+         LegacyEdgeTransfersEnv envAfter no contBlock envCont ∧
          envCont mDst.logical.root = some ⟨lang.intTy t, .value contVal⟩ ∧
          contStores = []
        | .materialized =>
          envAfter = env ∧
-         EdgeTransfersEnv envAfter no contBlock envCont ∧
+         LegacyEdgeTransfersEnv envAfter no contBlock envCont ∧
          contStores = [⟨mOrigin, .store mDst.logical (.value contVal)⟩]) →
       contBlock.body = contStores ++ restContBody →
       InstsLowerTrace mGraph sGraph blockMap envAt contBlock envCont mPost mEnding restContBody emitted plain →
@@ -4785,13 +4785,13 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
       {mFlag : MemoryPlace Ty lang.bool}
       {mLhs mRhs : MemoryRead Ty lang.literal (lang.intTy t)}
       {mPost mEnding sBlock opLoads dstStores flagStores sRest}
-      {sDst : SSAValue Ty (lang.intTy t)} {sFlag : SSAValue Ty lang.bool}
-      {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
+      {sDst : LegacySSAValue Ty (lang.intTy t)} {sFlag : LegacySSAValue Ty lang.bool}
+      {sLhs sRhs : LegacySSARead Ty lang.literal (lang.intTy t)}
       {env envMid env' emitted plain} :
       sDst.id ≠ sFlag.id →
-      OperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
-      WriteDest mOrigin mDst (.value sDst) env envMid dstStores →
-      WriteDest mOrigin mFlag (.value sFlag) envMid env' flagStores →
+      LegacyOperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
+      LegacyWriteDest mOrigin mDst (.value sDst) env envMid dstStores →
+      LegacyWriteDest mOrigin mFlag (.value sFlag) envMid env' flagStores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .addWithOverflow t mDst mFlag mLhs mRhs⟩ :: mPost) mEnding
@@ -4811,60 +4811,60 @@ inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
         (⟨mOrigin, .endLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted plain
   | destructure {mOrigin ty} {mSrc : MemoryPlace Ty ty}
       {mBindings : List (FieldId × Sigma (MemoryPlace Ty))}
-      {sAgg : SSAAggregate Ty ty} {sBindings : List (FieldId × Sigma (SSAValue Ty))}
+      {sAgg : LegacySSAAggregate Ty ty} {sBindings : List (FieldId × Sigma (LegacySSAValue Ty))}
       {mPost mEnding sBlock stores sRest env env' emitted plain} :
       (match mSrc.storage with
        | .virtual =>
          mSrc.logical.path = [] ∧
          ∃ v, env mSrc.logical.root = some ⟨ty, .value v⟩ ∧ sAgg = .register v
        | .materialized => sAgg = .materialized mSrc.logical) →
-      WriteBindings mOrigin mBindings sBindings env env' stores →
+      LegacyWriteBindings mOrigin mBindings sBindings env env' stores →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .destructure mSrc mBindings⟩ :: mPost) mEnding
         (⟨mOrigin, .destructure sAgg sBindings⟩ :: (stores ++ sRest)) emitted plain
   | call {mOrigin callee mDst mArgs checks mPost mEnding sBlock opLoads stores sRest}
-      {sDst : Option (Sigma (SSAValue Ty))} {sArgs : List (Sigma (SSARead Ty lang.literal))}
+      {sDst : Option (Sigma (LegacySSAValue Ty))} {sArgs : List (Sigma (LegacySSARead Ty lang.literal))}
       {env env' emitted plain} :
-      OperandLoads env mArgs sArgs opLoads →
+      LegacyOperandLoads env mArgs sArgs opLoads →
       (match mDst with
        | none => sDst = none ∧ stores = [] ∧ env' = env
        | some ⟨ty, dstPlace⟩ =>
-         ∃ sVal : SSAValue Ty ty, sDst = some ⟨ty, sVal⟩ ∧
-           WriteDest mOrigin dstPlace (.value sVal) env env' stores) →
+         ∃ sVal : LegacySSAValue Ty ty, sDst = some ⟨ty, sVal⟩ ∧
+           LegacyWriteDest mOrigin dstPlace (.value sVal) env env' stores) →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
       InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
         (⟨mOrigin, .call callee mDst mArgs checks⟩ :: mPost) mEnding
         (opLoads ++ [⟨mOrigin, .call callee sDst sArgs⟩] ++ stores ++ sRest) emitted plain
 
 /-- Instruction lowering with the plain-add occurrence list existentially hidden. -/
-def SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
-    (mg : MemoryGraph lang) (sg : SSAGraph lang) (bm : BlockId → BlockId)
-    (ea : BlockId → SSAEnv Ty lang) (sb : SSABlock lang) (env : SSAEnv Ty lang)
+def LegacySSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : LegacySSAGraph lang) (bm : BlockId → BlockId)
+    (ea : BlockId → LegacySSAEnv Ty lang) (sb : LegacySSABlock lang) (env : LegacySSAEnv Ty lang)
     (body : List (LocatedOp (MemoryInst lang))) (ending : MemoryTerm lang)
-    (rest : List (LocatedOp (SSAInst lang))) (emitted : AddOccurrences lang) : Prop :=
+    (rest : List (LocatedOp (LegacySSAInst lang))) (emitted : LegacyAddOccurrences lang) : Prop :=
   ∃ plain, InstsLowerTrace mg sg bm ea sb env body ending rest emitted plain
 
 /-- Every residual plain addition in `mBody` lowered by `InstsLower` produces a matching
 guarded `addWithOverflow` block in `sGraph` on the SSA images of its operands, supplying
 the wrapped value along `no` to its continuation block `contBlock` as `contVal`, and is
 recorded in `emitted`. -/
-theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
-    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
-    {blockMap : BlockId → BlockId} {envAt : BlockId → SSAEnv Ty lang}
-    {sBlock : SSABlock lang} {env : SSAEnv Ty lang}
+theorem LegacySSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : LegacySSAGraph lang}
+    {blockMap : BlockId → BlockId} {envAt : BlockId → LegacySSAEnv Ty lang}
+    {sBlock : LegacySSABlock lang} {env : LegacySSAEnv Ty lang}
     {mBody : List (LocatedOp (MemoryInst lang))} {mEnding : MemoryTerm lang}
-    {sRem : List (LocatedOp (SSAInst lang))}
-    {emitted : List (SSABlock lang × LocatedOp (SSAInst lang))}
-    (hLower : SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock env mBody mEnding sRem emitted)
+    {sRem : List (LocatedOp (LegacySSAInst lang))}
+    {emitted : List (LegacySSABlock lang × LocatedOp (LegacySSAInst lang))}
+    (hLower : LegacySSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock env mBody mEnding sRem emitted)
     (hSBlock : sBlock ∈ sGraph.blocks.toList)
     {mOp : LocatedOp (MemoryInst lang)} (hMem : mOp ∈ mBody)
     (hRes : mOp.instruction.HasResidualAdd) :
     ∃ t mDst mLhs mRhs guardBlock sDst sFlag sLhs sRhs no contBlock contVal envHere opLoads,
       mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
-      AllLoads opLoads ∧
-      ReadImage envHere opLoads mLhs sLhs ∧
-      ReadImage envHere opLoads mRhs sRhs ∧
+      LegacyAllLoads opLoads ∧
+      LegacyReadImage envHere opLoads mLhs sLhs ∧
+      LegacyReadImage envHere opLoads mRhs sRhs ∧
       guardBlock ∈ sGraph.blocks.toList ∧
       sGraph.BlockGuardsAddWithOverflow guardBlock t mOp.origin sDst sFlag sLhs sRhs no contBlock contVal ∧
       (guardBlock, ⟨mOp.origin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) ∈ emitted := by
@@ -4924,17 +4924,17 @@ theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLang
     | tail _ hTail => exact ih hSBlock hTail
 
 /-- Every `(sBlock, sOp)` recorded in `emitted` by `InstsLower` is a distinct-destination
-`SSAInst.addWithOverflow` that traces to either a matching guarded residual plain addition
+`LegacySSAInst.addWithOverflow` that traces to either a matching guarded residual plain addition
 (with operand images and continuation) or an existing `MemoryInst.addWithOverflow` in `mBody`. -/
-theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage Ty}
-    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
-    {blockMap : BlockId → BlockId} {envAt : BlockId → SSAEnv Ty lang}
-    {sBlock : SSABlock lang} {env : SSAEnv Ty lang}
+theorem LegacySSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : LegacySSAGraph lang}
+    {blockMap : BlockId → BlockId} {envAt : BlockId → LegacySSAEnv Ty lang}
+    {sBlock : LegacySSABlock lang} {env : LegacySSAEnv Ty lang}
     {mBody : List (LocatedOp (MemoryInst lang))} {mEnding : MemoryTerm lang}
-    {sRem : List (LocatedOp (SSAInst lang))}
-    {emitted : List (SSABlock lang × LocatedOp (SSAInst lang))}
-    (hLower : SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock env mBody mEnding sRem emitted)
-    {emBlock : SSABlock lang} {sOp : LocatedOp (SSAInst lang)}
+    {sRem : List (LocatedOp (LegacySSAInst lang))}
+    {emitted : List (LegacySSABlock lang × LocatedOp (LegacySSAInst lang))}
+    (hLower : LegacySSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock env mBody mEnding sRem emitted)
+    {emBlock : LegacySSABlock lang} {sOp : LocatedOp (LegacySSAInst lang)}
     (hEm : (emBlock, sOp) ∈ emitted) :
     ∃ t sDst sFlag sLhs sRhs mOp,
       mOp ∈ mBody ∧
@@ -4942,15 +4942,15 @@ theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage T
       sDst.id ≠ sFlag.id ∧
       ((∃ mDst mLhs mRhs no contBlock contVal envHere opLoads,
           mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
-          AllLoads opLoads ∧
-          ReadImage envHere opLoads mLhs sLhs ∧
-          ReadImage envHere opLoads mRhs sRhs ∧
+          LegacyAllLoads opLoads ∧
+          LegacyReadImage envHere opLoads mLhs sLhs ∧
+          LegacyReadImage envHere opLoads mRhs sRhs ∧
           sGraph.BlockGuardsAddWithOverflow emBlock t mOp.origin sDst sFlag sLhs sRhs no contBlock contVal) ∨
         (∃ mDst mFlag mLhs mRhs envHere opLoads,
           mOp.instruction = .addWithOverflow t mDst mFlag mLhs mRhs ∧
-          AllLoads opLoads ∧
-          ReadImage envHere opLoads mLhs sLhs ∧
-          ReadImage envHere opLoads mRhs sRhs)) := by
+          LegacyAllLoads opLoads ∧
+          LegacyReadImage envHere opLoads mLhs sLhs ∧
+          LegacyReadImage envHere opLoads mRhs sRhs)) := by
   obtain ⟨_, trace⟩ := hLower
   induction trace with
   | nil _ => cases hEm
@@ -5002,13 +5002,13 @@ def MemoryInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst 
   | .op (opcode := code) .. => code = .arithmetic (.plain .add)
   | _ => False
 
-def SSAInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → Prop
+def LegacySSAInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → Prop
   | .op (opcode := code) .. => code = .arithmetic (.plain .add)
   | _ => False
 
 /-- Membership in the plain-add trace identifies a non-residual Memory source. -/
-theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguage Ty}
-    {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm ea sb env body ending rest emitted plain}
+theorem LegacySSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : LegacySSAGraph lang} {bm ea sb env body ending rest emitted plain}
     (trace : InstsLowerTrace mg sg bm ea sb env body ending rest emitted plain)
     {block op} (member : (block, op) ∈ plain) :
     ∃ m ∈ body, m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
@@ -5031,20 +5031,20 @@ theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguag
 /-- Subdividing a source edge preserves the incoming-edge multiplicity at its
 mapped destination and adds one incoming occurrence at each synthetic block.
 Occurrences include both arms of a branch even when they share a destination. -/
-def SSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
-    (mg : MemoryGraph lang) (sg : SSAGraph lang) (blockMap : BlockId → BlockId) : Prop :=
+def LegacySSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : LegacySSAGraph lang) (blockMap : BlockId → BlockId) : Prop :=
   (sg.entry :: (mg.blocks.toList.map fun b => blockMap b.id) ++
     sg.blocks.toList.flatMap (fun b => b.ending.successors.map CFGEdge.target)).Perm
   (blockMap mg.entry :: (sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
     (fun b => b.ending.successors.map fun e => blockMap e.target))
 
 /-- Every fresh block has one arrival. The call supplies the prologue's arrival. -/
-theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguage Ty}
-    {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm : BlockId → BlockId}
+theorem LegacySSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : LegacySSAGraph lang} {bm : BlockId → BlockId}
     (coverage : sg.EdgeCoverage mg bm)
     (closed : mg.WF Terminator.successors (fun p => p.1) Sigma.fst)
     (unique : (sg.blocks.toList.map Block.id).Nodup)
-    {b : SSABlock lang} (stored : b ∈ sg.blocks.toList)
+    {b : LegacySSABlock lang} (stored : b ∈ sg.blocks.toList)
     (fresh : ∀ m ∈ mg.blocks.toList, b.id ≠ bm m.id) :
     (sg.entry :: sg.blocks.toList.flatMap (fun p => p.ending.successors.map CFGEdge.target)).count b.id = 1 := by
   have noHead : b.id ∉ mg.blocks.toList.map (fun p => bm p.id) := by
@@ -5065,36 +5065,36 @@ theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguag
 
 /-- The call initializes the materialized parameters once. Only virtual argument
 values continue to the ordinary entry head, in declaration order. -/
-def SSAGraph.EntryPrologue {Ty : Type} {lang : LoweringLanguage Ty}
-    (mg : MemoryGraph lang) (sg : SSAGraph lang) (bm : BlockId → BlockId)
-    (envAt : BlockId → SSAEnv Ty lang) : Prop :=
+def LegacySSAGraph.EntryPrologue {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : LegacySSAGraph lang) (bm : BlockId → BlockId)
+    (envAt : BlockId → LegacySSAEnv Ty lang) : Prop :=
   ∃ entry ∈ mg.blocks.toList, entry.id = mg.entry ∧
     ∃ pro ∈ sg.blocks.toList, pro.id = sg.entry ∧ (∀ m ∈ mg.blocks.toList, pro.id ≠ bm m.id) ∧
       pro.params.map Sigma.fst = entry.params.map Sigma.fst ∧
-      let args := pro.params.map fun p => (⟨p.1,.value p.2⟩ : Sigma (SSARead Ty lang.literal))
-      ParamStores entry.params args pro.body ∧
+      let args := pro.params.map fun p => (⟨p.1,.value p.2⟩ : Sigma (LegacySSARead Ty lang.literal))
+      LegacyParamStores entry.params args pro.body ∧
       ∃ head ∈ sg.blocks.toList, head.id = bm mg.entry ∧
         let outgoing := (entry.params.zip args).filterMap fun (p,a) =>
           if p.2.storage == .virtual then some a else none
-        let edge := (⟨bm mg.entry, outgoing⟩ : CFGEdge (Sigma (SSARead Ty lang.literal)))
+        let edge := (⟨bm mg.entry, outgoing⟩ : CFGEdge (Sigma (LegacySSARead Ty lang.literal)))
         pro.ending = .jump edge ∧
-        EdgeTransfersEnv (SSAEnv.bindParams SSAEnv.empty entry.params args) edge head (envAt mg.entry)
+        LegacyEdgeTransfersEnv (LegacySSAEnv.bindParams LegacySSAEnv.empty entry.params args) edge head (envAt mg.entry)
 
 /-- Full CFG lowering correspondence for a function containing residual plain additions:
 every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
 renaming `envAt` (initialized from `mGraph.entry`'s parameters and propagated across every
-CFG edge via `EdgeTransfersEnv`), lowering every residual plain addition to a guarded
+CFG edge via `LegacyEdgeTransfersEnv`), lowering every residual plain addition to a guarded
 `addWithOverflow` on the SSA images of its operands whose false edge supplies the wrapped
 value to the continuation lowering the remainder of the Memory block, and accounting for
 every overflow instruction and every plain SSA add. This contract covers all stored blocks.
-Each source successor grounds its fresh edge block through `EdgeLowers`; these blocks
+Each source successor grounds its fresh edge block through `LegacyEdgeLowers`; these blocks
 have incoming transfers and cannot supply bindings to a predecessorless Memory head.
 A pass that creates dead blocks must keep them well-bound or delete them and park their origins
 in `boundaryOrigins`. -/
-def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
-    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang) : Prop :=
-  ∃ (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
-    (emittedBy plainBy : BlockId → AddOccurrences lang),
+def LegacySSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : LegacySSAGraph lang) : Prop :=
+  ∃ (blockMap : BlockId → BlockId) (envAt : BlockId → LegacySSAEnv Ty lang)
+    (emittedBy plainBy : BlockId → LegacyAddOccurrences lang),
     sGraph.EntryPrologue mGraph blockMap envAt ∧
     (∀ mBlock ∈ mGraph.blocks.toList,
       ∃ sBlock ∈ sGraph.blocks.toList, sBlock.id = blockMap mBlock.id ∧
@@ -5103,12 +5103,12 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
             ∀ i ty (mParam : MemoryPlace Ty ty),
               mBlock.params[i]? = some ⟨ty, mParam⟩ → mParam.storage = .virtual →
               mParam.logical.path = [] ∧
-              ∃ v : SSAValue Ty ty, sBlock.params[slot i]? = some ⟨ty, v⟩ ∧
+              ∃ v : LegacySSAValue Ty ty, sBlock.params[slot i]? = some ⟨ty, v⟩ ∧
                 envAt mBlock.id mParam.logical.root = some ⟨ty, .value v⟩) ∧
           ((∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mBlock.id) →
             ∀ root val, envAt mBlock.id root = some val →
               ∃ p ∈ mBlock.params, p.2.storage = .virtual ∧ p.2.logical.root = root) ∧
-          SSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
+          LegacySSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
             mBlock.body mBlock.ending sBlock.body (emittedBy mBlock.id) (plainBy mBlock.id)) ∧
     (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
       match sOp.instruction with
@@ -5119,54 +5119,54 @@ def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
       ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id) ∧
     sGraph.EdgeCoverage mGraph blockMap
 
-theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
-    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
+theorem LegacySSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : LegacySSAGraph lang}
     (hLower : sGraph.LowersFrom mGraph)
     {mBlock : MemoryBlock lang} (hMBlock : mBlock ∈ mGraph.blocks.toList)
     {mOp : LocatedOp (MemoryInst lang)} (hMOp : mOp ∈ mBlock.body)
     (hRes : mOp.instruction.HasResidualAdd) :
     ∃ t mDst mLhs mRhs sLhs sRhs no contBlock contVal envHere opLoads,
       mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
-      AllLoads opLoads ∧
-      ReadImage envHere opLoads mLhs sLhs ∧
-      ReadImage envHere opLoads mRhs sRhs ∧
+      LegacyAllLoads opLoads ∧
+      LegacyReadImage envHere opLoads mLhs sLhs ∧
+      LegacyReadImage envHere opLoads mRhs sRhs ∧
       sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal := by
   obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, _⟩ := hLower
   obtain ⟨sBlock, hSBlock, _, _, _, hIL⟩ := hBlocks mBlock hMBlock
   obtain ⟨t, mDst, mLhs, mRhs, guardBlock, sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
     envHere, opLoads, hPlain, hLoads, hLhsImg, hRhsImg, hGuardMem, hGuard, _⟩ :=
-    (show SSAGraph.InstsLower _ _ _ _ _ _ _ _ _ _ from ⟨_,hIL⟩).residualAdd_guarded hSBlock hMOp hRes
+    (show LegacySSAGraph.InstsLower _ _ _ _ _ _ _ _ _ _ from ⟨_,hIL⟩).residualAdd_guarded hSBlock hMOp hRes
   exact ⟨t, mDst, mLhs, mRhs, sLhs, sRhs, no, contBlock, contVal, envHere, opLoads,
     hPlain, hLoads, hLhsImg, hRhsImg, ⟨guardBlock, hGuardMem, sDst, sFlag, hGuard⟩⟩
 
-/-- Every `SSAInst.addWithOverflow` in `sGraph` lowered via `LowersFrom mGraph` has distinct
+/-- Every `LegacySSAInst.addWithOverflow` in `sGraph` lowered via `LowersFrom mGraph` has distinct
 destinations and traces to either a matching guarded residual plain addition (with operand
 images and continuation) or an existing `MemoryInst.addWithOverflow` in `mGraph`. -/
-theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : LoweringLanguage Ty}
-    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
+theorem LegacySSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : LegacySSAGraph lang}
     (hLower : sGraph.LowersFrom mGraph)
-    {sBlock : SSABlock lang} (hSBlock : sBlock ∈ sGraph.blocks.toList)
-    {origin : Origin} {t : IntTy} {dst : SSAValue Ty (lang.intTy t)}
-    {flag : SSAValue Ty lang.bool} {lhs rhs : SSARead Ty lang.literal (lang.intTy t)}
+    {sBlock : LegacySSABlock lang} (hSBlock : sBlock ∈ sGraph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue Ty (lang.intTy t)}
+    {flag : LegacySSAValue Ty lang.bool} {lhs rhs : LegacySSARead Ty lang.literal (lang.intTy t)}
     (hSOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ sBlock.body) :
     dst.id ≠ flag.id ∧
     ∃ mBlock ∈ mGraph.blocks.toList, ∃ mOp ∈ mBlock.body, mOp.origin = origin ∧
       ((∃ mDst mLhs mRhs no contBlock contVal envHere opLoads,
           mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
-          AllLoads opLoads ∧
-          ReadImage envHere opLoads mLhs lhs ∧
-          ReadImage envHere opLoads mRhs rhs ∧
+          LegacyAllLoads opLoads ∧
+          LegacyReadImage envHere opLoads mLhs lhs ∧
+          LegacyReadImage envHere opLoads mRhs rhs ∧
           sGraph.BlockGuardsAddWithOverflow sBlock t origin dst flag lhs rhs no contBlock contVal) ∨
         (∃ mDst mFlag mLhs mRhs envHere opLoads,
           mOp.instruction = .addWithOverflow t mDst mFlag mLhs mRhs ∧
-          AllLoads opLoads ∧
-          ReadImage envHere opLoads mLhs lhs ∧
-          ReadImage envHere opLoads mRhs rhs)) := by
+          LegacyAllLoads opLoads ∧
+          LegacyReadImage envHere opLoads mLhs lhs ∧
+          LegacyReadImage envHere opLoads mRhs rhs)) := by
   obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, hAccounted, _⟩ := hLower
   obtain ⟨mBlock, hMBlock, hInEm⟩ :=
     hAccounted sBlock hSBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hSOp
   obtain ⟨sEntry, _, _, _, _, trace⟩ := hBlocks mBlock hMBlock
-  have hIL : SSAGraph.InstsLower mGraph sGraph blockMap envAt sEntry (envAt mBlock.id)
+  have hIL : LegacySSAGraph.InstsLower mGraph sGraph blockMap envAt sEntry (envAt mBlock.id)
       mBlock.body mBlock.ending sEntry.body (emittedBy mBlock.id) := ⟨_,trace⟩
   obtain ⟨t', sDst', sFlag', sLhs', sRhs', mOp, hMOp, hOpEq, hNe, hCase⟩ :=
     hIL.emitted_sound hInEm
@@ -5178,8 +5178,8 @@ theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : Loweri
   exact ⟨hNe, mBlock, hMBlock, mOp, hMOp, rfl, hCase⟩
 
 /-- Backward coverage uses the same derivation as forward lowering. -/
-theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLanguage Ty}
-    {mg : MemoryGraph lang} {sg : SSAGraph lang} (lower : sg.LowersFrom mg)
+theorem LegacySSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : LegacySSAGraph lang} (lower : sg.LowersFrom mg)
     {sb op} (hb : sb ∈ sg.blocks.toList) (ho : op ∈ sb.body) (plain : op.instruction.IsPlainAdd) :
     ∃ mb ∈ mg.blocks.toList, ∃ m ∈ mb.body,
       m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
@@ -5189,19 +5189,19 @@ theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLangu
   exact ⟨mb, hm, trace.plain_sound member⟩
 
 /-- Every residual plain addition in `memory` lowers in the same function of `ssa` through
-a structural SSA correspondence (`SSAGraph.LowersFrom`):
+a structural SSA correspondence (`LegacySSAGraph.LowersFrom`):
 - the guard block's last instruction is an `addWithOverflow` at the exact same origin and
   width with distinct destinations, operating on the SSA images of the Memory op's arguments;
 - the true edge branches with no arguments to an empty `.trap .overflow` block at that origin;
 - the false edge supplies the wrapped value to the continuation block, which lowers the
   remaining instructions and terminator of the Memory block;
 - every plain SSA add in the graph traces to a non-residual Memory add; and
-- every `SSAInst.addWithOverflow` in `ssa` has distinct destinations and traces either to
+- every `LegacySSAInst.addWithOverflow` in `ssa` has distinct destinations and traces either to
   that guarded lowering of a residual plain addition or to an existing `MemoryInst.addWithOverflow`
   of the same width at the same origin in `memory` (preventing spurious runtime overflow guards
   on discharged plain additions). -/
-def ResidualAddsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
+def LegacyResidualAddsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) (ssa : LegacySSA lang profile) : Prop :=
   (∀ fn mLocals mGraph, (fn, mLocals, mGraph) ∈ memory.functions →
     mGraph.HasResidualAdd →
       ∃ sLocals sGraph, (fn, sLocals, sGraph) ∈ ssa.functions ∧
@@ -5223,9 +5223,9 @@ def ResidualAddsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profil
 
 /-- Every residual plain addition in `memory` has a matching SSA guard bound to the SSA
 images of its arguments, its overflow trap block, and its continuation receiving the wrapped value. -/
-theorem ResidualAddsMatch.guards_of_residualAdd {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} {memory : Memory lang profile} {ssa : SSA lang profile}
-    (hMatch : ResidualAddsMatch memory ssa)
+theorem LegacyResidualAddsMatch.guards_of_residualAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {memory : Memory lang profile} {ssa : LegacySSA lang profile}
+    (hMatch : LegacyResidualAddsMatch memory ssa)
     {fn mLocals mGraph} (hFn : (fn, mLocals, mGraph) ∈ memory.functions)
     {mBlock : MemoryBlock lang} (hMBlock : mBlock ∈ mGraph.blocks.toList)
     {mOp : LocatedOp (MemoryInst lang)} (hMOp : mOp ∈ mBlock.body)
@@ -5233,9 +5233,9 @@ theorem ResidualAddsMatch.guards_of_residualAdd {Ty : Type} {lang : LoweringLang
     ∃ t mDst mLhs mRhs sLocals sGraph sLhs sRhs no contBlock contVal envHere opLoads,
       mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
       (fn, sLocals, sGraph) ∈ ssa.functions ∧
-      AllLoads opLoads ∧
-      ReadImage envHere opLoads mLhs sLhs ∧
-      ReadImage envHere opLoads mRhs sRhs ∧
+      LegacyAllLoads opLoads ∧
+      LegacyReadImage envHere opLoads mLhs sLhs ∧
+      LegacyReadImage envHere opLoads mRhs sRhs ∧
       sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal ∧
       ∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
         sOp.instruction.IsPlainAdd →
@@ -5251,39 +5251,39 @@ theorem ResidualAddsMatch.guards_of_residualAdd {Ty : Type} {lang : LoweringLang
     envHere, opLoads, hPlain, hSFn, hLoads, hLhsImg, hRhsImg, hGuard,
     fun _ hb _ ho plain => hLower.plainAdd_accounted hb ho plain⟩
 
-/-- Every `SSAInst.addWithOverflow` in an SSA graph satisfying `ResidualAddsMatch` has
+/-- Every `LegacySSAInst.addWithOverflow` in an SSA graph satisfying `LegacyResidualAddsMatch` has
 distinct result and overflow-flag destinations. -/
-theorem ResidualAddsMatch.addWithOverflow_distinct {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} {memory : Memory lang profile} {ssa : SSA lang profile}
-    (hMatch : ResidualAddsMatch memory ssa)
+theorem LegacyResidualAddsMatch.addWithOverflow_distinct {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {memory : Memory lang profile} {ssa : LegacySSA lang profile}
+    (hMatch : LegacyResidualAddsMatch memory ssa)
     {fn sLocals sGraph} (hFn : (fn, sLocals, sGraph) ∈ ssa.functions)
-    {sBlock : SSABlock lang} (hBlock : sBlock ∈ sGraph.blocks.toList)
-    {origin : Origin} {t : IntTy} {dst : SSAValue Ty (lang.intTy t)}
-    {flag : SSAValue Ty lang.bool} {lhs rhs : SSARead Ty lang.literal (lang.intTy t)}
+    {sBlock : LegacySSABlock lang} (hBlock : sBlock ∈ sGraph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue Ty (lang.intTy t)}
+    {flag : LegacySSAValue Ty lang.bool} {lhs rhs : LegacySSARead Ty lang.literal (lang.intTy t)}
     (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ sBlock.body) :
     dst.id ≠ flag.id :=
   (hMatch.2 fn sLocals sGraph hFn sBlock hBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hOp).1
 
-/-- Backward accountability of `ResidualAddsMatch`: every `SSAInst.addWithOverflow` in `ssa`
+/-- Backward accountability of `LegacyResidualAddsMatch`: every `LegacySSAInst.addWithOverflow` in `ssa`
 has distinct destinations and traces in the same function of `memory` to either a matching
 guarded residual plain addition (with operand images and continuation) or an existing
 `MemoryInst.addWithOverflow` of the same width at the same origin. -/
-theorem ResidualAddsMatch.addWithOverflow_accounted {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} {memory : Memory lang profile} {ssa : SSA lang profile}
-    (hMatch : ResidualAddsMatch memory ssa)
+theorem LegacyResidualAddsMatch.addWithOverflow_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {memory : Memory lang profile} {ssa : LegacySSA lang profile}
+    (hMatch : LegacyResidualAddsMatch memory ssa)
     {fn sLocals sGraph} (hFn : (fn, sLocals, sGraph) ∈ ssa.functions)
-    {sBlock : SSABlock lang} (hBlock : sBlock ∈ sGraph.blocks.toList)
-    {origin : Origin} {t : IntTy} {dst : SSAValue Ty (lang.intTy t)}
-    {flag : SSAValue Ty lang.bool} {lhs rhs : SSARead Ty lang.literal (lang.intTy t)}
+    {sBlock : LegacySSABlock lang} (hBlock : sBlock ∈ sGraph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue Ty (lang.intTy t)}
+    {flag : LegacySSAValue Ty lang.bool} {lhs rhs : LegacySSARead Ty lang.literal (lang.intTy t)}
     (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ sBlock.body) :
     dst.id ≠ flag.id ∧
     ∃ mLocals mGraph, (fn, mLocals, mGraph) ∈ memory.functions ∧
       ∃ mBlock ∈ mGraph.blocks.toList, ∃ mOp ∈ mBlock.body, mOp.origin = origin ∧
         ((∃ mDst mLhs mRhs no contBlock contVal envHere opLoads,
             mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
-            AllLoads opLoads ∧
-            ReadImage envHere opLoads mLhs lhs ∧
-            ReadImage envHere opLoads mRhs rhs ∧
+            LegacyAllLoads opLoads ∧
+            LegacyReadImage envHere opLoads mLhs lhs ∧
+            LegacyReadImage envHere opLoads mRhs rhs ∧
             sGraph.BlockGuardsAddWithOverflow sBlock t origin dst flag lhs rhs no contBlock contVal) ∨
           match mOp.instruction with
           | .addWithOverflow mt .. => mt = t
@@ -5302,39 +5302,39 @@ theorem ResidualAddsMatch.addWithOverflow_accounted {Ty : Type} {lang : Lowering
 
 /-- All obligations on the concrete SSA output. The final proposition is instantiated
 with behavioral refinement at registration and with True for structural realizability. -/
-def BuildsSSAWith (memory : Memory lang profile) (ssa : SSA lang profile) (post : Prop) : Prop :=
+def LegacyBuildsSSAWith (memory : Memory lang profile) (ssa : LegacySSA lang profile) (post : Prop) : Prop :=
   ssa.project = memory.project ∧ ssa.entry = memory.entry ∧ ssa.layouts = memory.layouts ∧
   (ssa.signatures = memory.signatures ∧ ssa.declarations = memory.declarations) ∧
-  PreservesOrigins memory.origins ssa.origins ∧ ResidualAddsMatch memory ssa ∧ post
+  PreservesOrigins memory.origins ssa.origins ∧ LegacyResidualAddsMatch memory ssa ∧ post
 
-abbrev BuildsSSAStructure (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
-  BuildsSSAWith memory ssa True
+abbrev LegacyBuildsSSAStructure (memory : Memory lang profile) (ssa : LegacySSA lang profile) : Prop :=
+  LegacyBuildsSSAWith memory ssa True
 
-def BuildsSSA (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
-  BuildsSSAWith memory ssa
-    (BehaviorRefinement (Memory.Execution (language := language)) (SSA.Execution (language := language))
-      (Memory.Execution (language := language)).result (SSA.Execution (language := language)).result memory ssa)
+def LegacyBuildsSSA (memory : Memory lang profile) (ssa : LegacySSA lang profile) : Prop :=
+  LegacyBuildsSSAWith memory ssa
+    (BehaviorRefinement (Memory.Execution (language := language)) (LegacySSA.Execution (language := language))
+      (Memory.Execution (language := language)).result (LegacySSA.Execution (language := language)).result memory ssa)
 
-theorem BuildsSSA.residualAddsMatch {memory : Memory lang profile} {ssa : SSA lang profile}
-    (built : BuildsSSA (language := language) memory ssa) :
-    ResidualAddsMatch memory ssa :=
+theorem LegacyBuildsSSA.residualAddsMatch {memory : Memory lang profile} {ssa : LegacySSA lang profile}
+    (built : LegacyBuildsSSA (language := language) memory ssa) :
+    LegacyResidualAddsMatch memory ssa :=
   built.2.2.2.2.2.1
 
 /-- BIR formation re-encodes the entry graph. Linked behavior is checked
 separately, so unreachable helper bodies can differ. -/
-def BIR.PreservesProgram (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
-  BehaviorRefinement (SSA.Execution (language := language)) (BIR.Execution (language := language))
-    (SSA.Execution (language := language)).result (BIR.Execution (language := language)).result ssa bir
+def LegacyBIR.PreservesProgram (ssa : LegacySSA lang profile) (bir : LegacyBIR lang profile) : Prop :=
+  BehaviorRefinement (LegacySSA.Execution (language := language)) (LegacyBIR.Execution (language := language))
+    (LegacySSA.Execution (language := language)).result (LegacyBIR.Execution (language := language)).result ssa bir
 
-def BIR.EntryMatches (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+def LegacyBIR.EntryMatches (ssa : LegacySSA lang profile) (bir : LegacyBIR lang profile) : Prop :=
   bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations ∧
   (ssa.memoryView (language := language)).graphAt ssa.entry =
     (bir.memoryView (language := language)).graphAt bir.entry
 
-theorem BIR.refinesOfViewEq {ssa : SSA lang profile} {bir : BIR lang profile}
+theorem LegacyBIR.refinesOfViewEq {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
     (same : ssa.memoryView (language := language) = bir.memoryView (language := language)) :
-    BIR.PreservesProgram (language := language) ssa bir := by
-  let exec := BIR.registerExecution (language := language) (lang := lang) (profile := profile)
+    LegacyBIR.PreservesProgram (language := language) ssa bir := by
+  let exec := LegacyBIR.registerExecution (language := language) (lang := lang) (profile := profile)
   change BehaviorRefinement exec exec exec.result exec.result
     (ssa.memoryView (language := language)) (bir.memoryView (language := language))
   rw [same]
@@ -5342,26 +5342,26 @@ theorem BIR.refinesOfViewEq {ssa : SSA lang profile} {bir : BIR lang profile}
   exact ⟨fun state _ reached result => ⟨state, reached, result, rfl⟩,
     fun run infinite => ⟨run, infinite, fun _ => Iff.rfl⟩, safe⟩
 
-def BuildsBIR (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+def LegacyBuildsBIR (ssa : LegacySSA lang profile) (bir : LegacyBIR lang profile) : Prop :=
   bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
-  bir.frameSlots ≤ profile.maxBIRSlots ∧ BIR.EntryMatches (language := language) ssa bir ∧
-  BIR.PreservesProgram (language := language) ssa bir
+  bir.frameSlots ≤ profile.maxBIRSlots ∧ LegacyBIR.EntryMatches (language := language) ssa bir ∧
+  LegacyBIR.PreservesProgram (language := language) ssa bir
 
-theorem BuildsBIR.refines {ssa : SSA lang profile} {bir : BIR lang profile}
-    (built : BuildsBIR (language := language) ssa bir) :
-    BIR.PreservesProgram (language := language) ssa bir :=
+theorem LegacyBuildsBIR.refines {ssa : LegacySSA lang profile} {bir : LegacyBIR lang profile}
+    (built : LegacyBuildsBIR (language := language) ssa bir) :
+    LegacyBIR.PreservesProgram (language := language) ssa bir :=
   built.2.2.2.2.2.2
 
 /-- Visit only CFG successors of the entry. Each distinct block is expanded at
 most once. Fuel covers the entry plus at most two queued edges per block. -/
-private def reachableCall (graph : BIRGraph lang) :
+private def legacyReachableCall (graph : LegacyBIRGraph lang) :
     Nat → List BlockId → List BlockId → Bool
   | 0, _, _ | _, [], _ => false
   | fuel + 1, id :: pending, visited =>
-    if visited.contains id then reachableCall graph fuel pending visited
+    if visited.contains id then legacyReachableCall graph fuel pending visited
     else
       match graph.blocks.find? (·.id == id) with
-      | none => reachableCall graph fuel pending visited
+      | none => legacyReachableCall graph fuel pending visited
       | some block =>
         let hasCall := block.body.any fun op =>
           match op.instruction with
@@ -5371,20 +5371,20 @@ private def reachableCall (graph : BIRGraph lang) :
           | .jump edge => [edge.target]
           | .branch _ yes no => [yes.target, no.target]
           | .ret _ | .trap _ => []
-        hasCall || reachableCall graph fuel (successors ++ pending) (id :: visited)
+        hasCall || legacyReachableCall graph fuel (successors ++ pending) (id :: visited)
 
-def BIR.requiresLCBLinking (bir : BIR lang profile) : Bool :=
+def LegacyBIR.requiresLCBLinking (bir : LegacyBIR lang profile) : Bool :=
   match AList.lookup bir.functions bir.entry with
   | none => false
-  | some (_, graph) => reachableCall graph (2 * graph.blocks.size + 1) [graph.entry] []
+  | some (_, graph) => legacyReachableCall graph (2 * graph.blocks.size + 1) [graph.entry] []
 
 def LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
+    {profile : Profile} (bir : LegacyBIR lang profile) (output : LCBInput profile) : Prop :=
   ((Backend.LCBJob.lcbFunctionJob output.body :: List.map Prod.snd output.additionalJobs).map
     (fun job => job.code.symbol.name)).Nodup ∧
   output.sites = bir.sites ∧ output.RuntimeMatches bir.project ∧
-  BehaviorRefinement (BIR.Execution (language := language)) (LCBInput.Execution _ bir.project)
-    (BIR.Execution (language := language)).result (LCBInput.Execution _ bir.project).result bir output ∧
+  BehaviorRefinement (LegacyBIR.Execution (language := language)) (LCBInput.Execution _ bir.project)
+    (LegacyBIR.Execution (language := language)).result (LCBInput.Execution _ bir.project).result bir output ∧
   (List.map Prod.fst bir.functions).Nodup ∧
   (bir.entry :: List.map Prod.fst output.additionalJobs).Nodup ∧
   (∀ fn, fn ∈ List.map Prod.fst bir.functions ↔ fn ∈ bir.entry :: List.map Prod.fst output.additionalJobs) ∧
@@ -5392,7 +5392,7 @@ def LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.oper
   bir.TrapSlotsWF
 
 def EmitsLCB (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
+    {profile : Profile} (bir : LegacyBIR lang profile) (output : LCBInput profile) : Prop :=
   profile.backend = .lcb ∧
   LeanCompilerBackend.Verified.validateJob (Backend.LCBJob.lcbFunctionJob output.body) = .ok () ∧
   (∀ pair ∈ output.additionalJobs, LeanCompilerBackend.Verified.validateJob pair.2 = .ok ()) ∧
@@ -5401,11 +5401,11 @@ def EmitsLCB (language : CoreLanguage) {lang : LoweringLanguage language.operand
 end Concrete.Interfaces
 
 -- Realize equation lemmas here so importers share the definer’s realization.
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.entryState.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.hostedResult.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.operand.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.entryState.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.hostedResult.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.operand.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.origins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyBIR.origins._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BindingEvent.Ready.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BindingEvent.after.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.origins.eq_1
@@ -5463,15 +5463,15 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryFrame.backingRanges.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.HasResidualAdd.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.PreservesOrigins.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ReadImage.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.origins.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.viewTerm.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAEnv.bindParams.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAEnv.empty.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAEnv.set.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.IsPlainAdd.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyReadImage.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSA.origins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSA.viewTerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSAEnv.bindParams.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSAEnv.empty.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSAEnv.set.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSAInst.IsPlainAdd.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.origins.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.WriteDest.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyWriteDest.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.cfgBindingStarts.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.isLLVMBodyHeader.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.launcherItems.eq_1

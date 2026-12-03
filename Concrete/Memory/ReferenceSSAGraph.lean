@@ -151,12 +151,12 @@ private theorem orphan_start {slice : Slice} {g : EarlyMemGraph slice} {b : Earl
     exact False.elim (orphan blk hb e he (congrArg Prod.snd eq))
 
 private theorem member_recorded {slice : Slice} (k) (sb : EarlySSABlock slice)
-    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))} {op}
+    {ops : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))} {op}
     (member : op ∈ ops) (r : recorded k op.instruction) :
     (sb,op) ∈ addOpsOfBody k sb ops :=
   List.mem_filterMap.mpr ⟨op, member, by simp [r]⟩
 
-private theorem recorded_aux_false {slice : Slice} (k) {i : SSAInst (EarlyLowering slice)}
+private theorem recorded_aux_false {slice : Slice} (k) {i : LegacySSAInst (EarlyLowering slice)}
     (aux : Auxiliary i) : recorded k i = false := by
   cases i <;> first | rfl | exact aux.elim
 
@@ -244,7 +244,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
       mGraph.blocks.toList (computeBlockPlans mGraph).2
       (mGraph.blocks.toList.foldl (fun n b => max n (b.id.id + 1)) 0) = .ok (blocks,nr,nb))
     (pr : lowerPrologue entry ((mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback)) nr nb = .ok pro) :
-    SSAGraph.LowersFrom mGraph (⟨pro.id, (pro :: blocks).toArray⟩ : EarlySSAGraph slice) := by
+    LegacySSAGraph.LowersFrom mGraph (⟨pro.id, (pro :: blocks).toArray⟩ : EarlySSAGraph slice) := by
   have cfg := ((wf.tablesWF.2.2.2.2.2.2 _ _ _ hf).2.1)
   have hNd := cfg.1
   let plans := (computeBlockPlans mGraph).1
@@ -256,7 +256,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
     obtain ⟨pl,s,hit,mem,i,ps⟩ := lowerBlocks_has_heads hb m hm
     exact ⟨pl,s,hit,List.mem_cons_of_mem _ mem,i,ps⟩
   let envAt : BlockId → EarlySSAEnv slice :=
-    fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty
+    fun bid => match lookupPlan plans bid with | some p => p.env | none => LegacySSAEnv.empty
   -- Inductively build the finite `emittedTable` and verify every block and every `addWithOverflow`.
   have hBlksLowers :
       ∀ (mBlocks : List (EarlyMemBlock slice)) (nReg nBlk : Nat)
@@ -267,7 +267,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
         lowerBlocks classes mGraph plans
           ((mGraph.origins Terminator.origins).head?.orElse (fun _ => globalFallback))
           mBlocks nReg nBlk = .ok (sBlks, nrF, nbF) →
-        ∃ table : AList BlockId (OccurrenceKind → AddOccurrences (EarlyLowering slice)),
+        ∃ table : AList BlockId (OccurrenceKind → LegacyAddOccurrences (EarlyLowering slice)),
           (List.map Prod.fst table = mBlocks.map Block.id) ∧
           (∀ mBlock ∈ mBlocks,
             ∃ sBlock ∈ sBlks, sBlock.id = mBlock.id ∧
@@ -276,12 +276,12 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
                   ∀ i ty (mParam : MemoryPlace EarlyTy ty),
                     mBlock.params[i]? = some ⟨ty, mParam⟩ → mParam.storage = .virtual →
                     mParam.logical.path = [] ∧
-                    ∃ v : SSAValue EarlyTy ty, sBlock.params[slot i]? = some ⟨ty, v⟩ ∧
+                    ∃ v : LegacySSAValue EarlyTy ty, sBlock.params[slot i]? = some ⟨ty, v⟩ ∧
                       envAt mBlock.id mParam.logical.root = some ⟨ty, .value v⟩) ∧
                 ((∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mBlock.id) →
                   ∀ root val, envAt mBlock.id root = some val →
                     ∃ p ∈ mBlock.params, p.2.storage = .virtual ∧ p.2.logical.root = root) ∧
-                SSAGraph.InstsLowerTrace mGraph sGraph id envAt sBlock (envAt mBlock.id)
+                LegacySSAGraph.InstsLowerTrace mGraph sGraph id envAt sBlock (envAt mBlock.id)
                   mBlock.body mBlock.ending sBlock.body (((AList.lookup table mBlock.id).getD (fun _ => [])) .overflow)
                           (((AList.lookup table mBlock.id).getD (fun _ => [])) .plain)) ∧
           (∀ k sBlock, sBlock ∈ sBlks → ∀ sOp ∈ sBlock.body, recorded k sOp.instruction →
@@ -318,7 +318,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
         obtain ⟨restTable, hRestKeys, hRestLowers, hRestAcc⟩ :=
           ih seg.nextReg seg.nextBlock restBlks nEnd bEnd hSubNd.2
             (fun b hb => hSubIn b (List.mem_cons_of_mem _ hb)) hRestIn hRest
-        have hHeadLowers : SSAGraph.InstsLowerTrace mGraph sGraph id envAt headBlock plan.env
+        have hHeadLowers : LegacySSAGraph.InstsLowerTrace mGraph sGraph id envAt headBlock plan.env
             mBlock.body mBlock.ending seg.body (segmentAddOps .overflow headBlock seg) (segmentAddOps .plain headBlock seg) :=
           lowerInsts_lowers rfl hNd hHeads hSeg
             (sBlock := headBlock) (preOps := []) rfl rfl hExtraIn
@@ -443,7 +443,7 @@ theorem regularGraph_lowersFrom {slice : Slice} {profile : Profile} {memory : Ea
   · intro sb hs op ho p
     apply countCover .plain sb hs op ho
     cases eq : op.instruction with
-    | op => simpa [eq,recorded,SSAInst.IsPlainAdd] using p
+    | op => simpa [eq,recorded,LegacySSAInst.IsPlainAdd] using p
     | _ => rw [eq] at p; exact False.elim p
   · apply List.perm_iff_count.mpr
     intro k

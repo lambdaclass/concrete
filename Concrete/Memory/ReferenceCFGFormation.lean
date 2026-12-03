@@ -20,8 +20,8 @@ private def targetTerm {slice : Slice} (blocks : List (EarlySSABlock slice)) (re
 
 private theorem termLower_formed {slice : Slice} {g : EarlyMemGraph slice} {sg : EarlySSAGraph slice}
     {f starts env ops mt st result} (initial : sourceReturn (slice := slice) result mt)
-    (lowered : TermLowers g sg f starts env ops mt st) : targetTerm sg.blocks.toList result st := by
-  have edge {env mEdge sEdge} (h : EdgeLowers g sg f starts env mEdge sEdge) :
+    (lowered : LegacyTermLowers g sg f starts env ops mt st) : targetTerm sg.blocks.toList result st := by
+  have edge {env mEdge sEdge} (h : LegacyEdgeLowers g sg f starts env mEdge sEdge) :
       ∃ b ∈ sg.blocks.toList, b.id = sEdge.target ∧ sEdge.arguments.map Sigma.fst = b.params.map Sigma.fst := by
     obtain ⟨b,m,_,_,_,transfer,_⟩ := h
     exact ⟨b, m, transfer.1, transfer.2.1⟩
@@ -70,7 +70,7 @@ private theorem segment_termFormation {slice : Slice} {g : EarlyMemGraph slice} 
       rw [bind_ok] at run; obtain ⟨⟨ls, l, n1⟩, _, run⟩ := run
       rw [bind_ok] at run; obtain ⟨⟨rs, r, n2⟩, _, run⟩ := run
       let cont := continuationPlan classes env dst ⟨n2⟩ (n2 + 2)
-      have step : ∃ (stores : List (LocatedOp (SSAInst (EarlyLowering slice)))) (tail : LoweredSegment slice),
+      have step : ∃ (stores : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))) (tail : LoweredSegment slice),
           lowerInsts classes g plans fallback cont.env body srcTerm cont.nextReg (nb+2) = .ok tail ∧
           seg.ending = .branch (.value ⟨n2+1⟩) ⟨⟨nb⟩, []⟩ ⟨⟨nb+1⟩, cont.arguments⟩ ∧
           seg.extraBlocks = ⟨⟨nb⟩, [], [], .trap .overflow o, []⟩ ::
@@ -154,13 +154,13 @@ private theorem lowerBlocks_termFormation {slice : Slice} {g : EarlyMemGraph sli
         · exact fromRest _ h
 
 private theorem successors_ofSSA {slice : Slice} (t : EarlySSATerm slice) :
-    (RegTerminator.ofSSA t).successors = t.successors := by cases t <;> rfl
+    (LegacyRegTerminator.ofSSA t).successors = t.successors := by cases t <;> rfl
 
 /-- Formation of the regular lowering; local instruction and literal checks are
 separate from graph edge, return, and register proofs. -/
 theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : EarlyMem slice profile}
     (wf : m.HandoffWF (language := EarlyLang slice)) {fn ls g} (hm : (fn,ls,g) ∈ m.functions)
-    (prog : NormalizedRegProgram (EarlyLowering slice) profile)
+    (prog : LegacyNormalizedRegProgram (EarlyLowering slice) profile)
     (decls : prog.declarations = m.declarations) (sigs : prog.signatures = m.signatures)
     {fallback blocks nr nb pro entry}
     (found : g.blocks.find? (·.id == g.entry) = some entry)
@@ -169,11 +169,11 @@ theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : Ea
     (pr : lowerPrologue entry fallback nr nb = .ok pro)
     (localFacts : ∀ b ∈ pro :: blocks,
       (∀ p ∈ b.params, typeValid (EarlyLang slice) m.declarations profile.memoryTarget p.1 = true) ∧
-      (∀ op ∈ b.body, instLocalOk (EarlyLang slice) m.declarations profile.memoryTarget m.signatures
+      (∀ op ∈ b.body, legacyInstLocalOk (EarlyLang slice) m.declarations profile.memoryTarget m.signatures
         (physicalLocals m.storage fn ls) op.instruction = true ∧
         ∀ d ∈ op.instruction.defs, typeValid (EarlyLang slice) m.declarations profile.memoryTarget d.2 = true) ∧
-      (∀ r ∈ (RegTerminator.ofSSA b.ending).reads, readLiteralOk (EarlyLang slice) r = true)) :
-    FunctionRegisterFormed (EarlyLang slice) prog fn (physicalLocals m.storage fn ls) (normalizedBlocks pro.id (pro :: blocks)) := by
+      (∀ r ∈ (LegacyRegTerminator.ofSSA b.ending).reads, legacyReadLiteralOk (EarlyLang slice) r = true)) :
+    LegacyFunctionRegisterFormed (EarlyLang slice) prog fn (physicalLocals m.storage fn ls) (normalizedBlocks pro.id (pro :: blocks)) := by
   let sg : EarlySSAGraph slice := ⟨pro.id, (pro :: blocks).toArray⟩
   obtain ⟨_, cfg, sig, hs, ⟨ent, mem, id, params⟩, all⟩ := wf.tablesWF.2.2.2.2.2.2 _ _ _ hm
   have scope := (prologueScope cfg.1 run pr).1
@@ -241,12 +241,12 @@ theorem regularGraph_formed_of_local {slice : Slice} {profile : Profile} {m : Ea
     have good := terms b mem
     refine ⟨?_, ?_, localOk.2.2, scope.endingUses _ mb, ?_⟩
     · intro edge me
-      change edge ∈ (RegTerminator.ofSSA b.ending).successors at me
+      change edge ∈ (LegacyRegTerminator.ofSSA b.ending).successors at me
       obtain ⟨target, mt, id, args⟩ := good.1 edge ((successors_ofSSA _ ▸ me) : edge ∈ b.ending.successors)
       exact ⟨_, List.mem_map_of_mem mt, id, args⟩
     · dsimp only
       have ret := good.2
-      cases h : b.ending <;> simp only [h, RegTerminator.ofSSA] at ret ⊢ <;> assumption
+      cases h : b.ending <;> simp only [h, LegacyRegTerminator.ofSSA] at ret ⊢ <;> assumption
     · intro p mp
       have inBody := List.mem_iff_getElem?.mpr ⟨p.2, List.mem_zipIdx_iff_getElem?.mp mp⟩
       exact ⟨by rw [decls,sigs]; exact (localOk.2.1 _ inBody).1, scope.bodyUses _ mb p mp⟩

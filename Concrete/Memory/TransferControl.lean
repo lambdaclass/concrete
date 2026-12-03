@@ -52,28 +52,28 @@ theorem fitting_transfer :
 -- The register interpreters reach the same fragmented allocator through two
 -- explicit begins and a store. Only the terminator encoding differs.
 private def registerGraph {Term : Type} (ret : Term) :
-    CFG (Sigma (SSAValue Language.operands.Ty)) (LocatedOp (SSAInst Lowering)) Term :=
+    CFG (Sigma (LegacySSAValue Language.operands.Ty)) (LocatedOp (LegacySSAInst Lowering)) Term :=
   ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime backing⟩, ⟨origin, .beginLifetime byte.logical.root⟩,
     ⟨origin, .store byte.logical (.literal ⟨[42]⟩)⟩, ⟨origin, .beginLifetime word.logical.root⟩], ret, []⟩]⟩
 
-private def ssa : SSA Lowering profile :=
+private def ssa : LegacySSA Lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts
    functions := [(mir.entry, locals, registerGraph (.ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩)))]}
 
-private def bir : BIR Lowering profile :=
+private def bir : LegacyBIR Lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts, sites := #[]
    functions := [(mir.entry, locals, registerGraph (.ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩)))]}
 
 private def atBegin : State := {writtenByte 2 with block := ⟨0⟩, instruction := 3}
 private def halted : State := {atBegin with resourceExhausted := true}
-private abbrev ssaExec := Interfaces.SSA.Execution (language := Language) (lang := Lowering) (profile := profile)
-private abbrev birExec := Interfaces.BIR.Execution (language := Language) (lang := Lowering) (profile := profile)
+private abbrev ssaExec := Interfaces.LegacySSA.Execution (language := Language) (lang := Lowering) (profile := profile)
+private abbrev birExec := Interfaces.LegacyBIR.Execution (language := Language) (lang := Lowering) (profile := profile)
 
 theorem ssa_exhaustion : ssa.WF (language := Language) ∧ ssaExec.finite ssa atBegin ∧
     ssaExec.step ssa atBegin halted ∧ ssaExec.result ssa halted .resourceExhausted := by
   refine ⟨?_, ?_, ?_, by with_unfolding_all rfl⟩
   · letI := Language.typeDecidableEq
-    exact ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
+    exact ⟨(LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
       (checkView_iff _).mp (by with_unfolding_all decide)⟩
   · refine ⟨start, by with_unfolding_all rfl,
       .cons (b := jumping) ?_ (.cons (b := forced) ?_ (.cons ?_ (.nil _)))⟩
@@ -92,7 +92,7 @@ theorem ssa_exhaustion : ssa.WF (language := Language) ∧ ssaExec.finite ssa at
 theorem bir_exhaustion : bir.WF (language := Language) ∧ birExec.finite bir atBegin ∧
     birExec.step bir atBegin halted ∧ birExec.result bir halted .resourceExhausted := by
   refine ⟨?_, ?_⟩
-  · refine ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
+  · refine ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
       ?_, by with_unfolding_all decide,
       fun o ho => ssa_exhaustion.1.memoryView.origins_bind o (by with_unfolding_all exact ho),
       fun _ h => (List.not_mem_nil h).elim, by with_unfolding_all exact ssa_exhaustion.1.memoryView⟩

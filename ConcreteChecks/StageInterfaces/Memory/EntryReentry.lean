@@ -292,7 +292,7 @@ theorem reference_refines : BehaviorRefinement sem tgt sem.result tgt.result src
 
 /-- The same safe source whose every structural image failed at the previous seal now has
 a formed reference output satisfying the complete success relation. -/
-theorem reference_buildsSSA : output.WF (language := L) ∧ BuildsSSA (language := L) src output := by
+theorem reference_buildsSSA : output.WF (language := L) ∧ LegacyBuildsSSA (language := L) src output := by
   obtain ⟨s,built,wf,structureOK,_⟩ := buildSSA_structural src admitted
   cases Except.ok.inj (constructed.symm.trans built)
   obtain ⟨project,entry,tables,layouts,origins,adds,_⟩ := structureOK

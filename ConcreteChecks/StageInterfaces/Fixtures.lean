@@ -170,7 +170,7 @@ def testMIR (project : Project) (checks : List OperationCheck)
 
 private def badBody : LeanCompilerBackend.Verified.Source.Function := ⟨.word, #[], #[], #[]⟩
 
-def testBIR (project : Project) {profile : Profile} : BIR testLowering profile :=
+def testBIR (project : Project) {profile : Profile} : LegacyBIR testLowering profile :=
   ⟨project, Exec.Demo.mainF, [], [], [], #[], [], []⟩
 
 private def testOutput {profile : Profile} : LCBInput profile := ⟨badBody, [], #[], ByteArray.empty⟩
@@ -200,7 +200,7 @@ structure FixtureEntries (profile : Profile) where
   parser : Stage TokenStream ParseRefusal (Parsed (grammar.value grammar.start))
   admission : Stage (AdmissionInput testLanguage) AdmissionFailure (Admitted testLanguage)
   lowerUnchecked : Stage (CoreInput testLanguage) StageFailure (MIR testLowering profile)
-  emit : Stage (BIR testLowering profile) StageFailure (BackendOutput profile)
+  emit : Stage (LegacyBIR testLowering profile) StageFailure (BackendOutput profile)
 
 private theorem parseArgs_integer_ne_exhausted (tbl : CheckedTable grammar)
     (tokens : Array SurfaceToken) (targetSlice : Slice) (eof : FileSpan) (c : ParseCursor)

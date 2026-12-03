@@ -7,7 +7,7 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 
 namespace StageInterfaceControls
 
-private def callingSSA (kind : TrapKind) : SSA testLowering testProfile :=
+private def callingSSA (kind : TrapKind) : LegacySSA testLowering testProfile :=
   let entry : Block _ _ _ := ⟨⟨0⟩, [], [⟨testOrigin, .call callee none []⟩],
     .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
   let helper : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
@@ -17,7 +17,7 @@ private def callingSSA (kind : TrapKind) : SSA testLowering testProfile :=
 abbrev memoryExecution := Memory.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
 
-abbrev ssaExecution := SSA.Execution (language := testLanguage)
+abbrev ssaExecution := LegacySSA.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
 
 private def helperState : MemoryRegisters testLanguage testProfile :=
@@ -63,7 +63,7 @@ private theorem callAtEntryUnique {startDefinitions : Bool} (kind : TrapKind) (q
 set_option maxRecDepth 4096 in
 example :
     let source := (callingSSA .divisionByZero).memoryView (language := testLanguage)
-    ¬ BuildsSSA (language := testLanguage) source (callingSSA .abort) := by
+    ¬ LegacyBuildsSSA (language := testLanguage) source (callingSSA .abort) := by
   dsimp only
   intro lowered
   let source := (callingSSA .divisionByZero).memoryView (language := testLanguage)
@@ -108,11 +108,11 @@ set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1400000 in
 example :
     let ssa := callingSSA .divisionByZero
-    BuildsSSA (language := testLanguage) (ssa.memoryView (language := testLanguage)) ssa := by
+    LegacyBuildsSSA (language := testLanguage) (ssa.memoryView (language := testLanguage)) ssa := by
   let ssa := callingSSA .divisionByZero
   let memory := ssa.memoryView (language := testLanguage)
   let outcome := helperTrap .divisionByZero
-  have hres : ResidualAddsMatch memory ssa := by
+  have hres : LegacyResidualAddsMatch memory ssa := by
     constructor
     · intro fn mLocals mGraph hFn ⟨mBlock, hMB, mOp, hMO, hRes⟩
       have hMem : (fn, mLocals, mGraph) ∈

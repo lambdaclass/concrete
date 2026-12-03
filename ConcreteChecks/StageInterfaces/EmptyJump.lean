@@ -7,17 +7,17 @@ open Concrete Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteS
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-- A jump with no arguments to a parameterless block has exactly one successor. -/
-theorem emptyJump {ssa : SSA lang profile} {s : MemoryRegisters language profile}
+theorem emptyJump {ssa : LegacySSA lang profile} {s : MemoryRegisters language profile}
     {src dst : MemoryBlock lang} {id : BlockId}
     (running : s.resourceExhausted = false)
-    (ready : ∀ o, ¬ (SSA.Execution (language := language)).result ssa s o)
+    (ready : ∀ o, ¬ (LegacySSA.Execution (language := language)).result ssa s o)
     (here : (ssa.memoryView (language := language)).blockAt s = some src)
     (pc : s.instruction = src.body.length) (jump : src.ending = .jump ⟨id,[]⟩)
     (there : (ssa.memoryView (language := language)).blockAt {s with block := id} = some dst)
     (empty : dst.params = [])
-    (trace : (SSA.Execution (language := language)).trace ssa s =
-      (SSA.Execution (language := language)).trace ssa {s with block := id, instruction := 0}) :
-    let sem := SSA.Execution (language := language)
+    (trace : (LegacySSA.Execution (language := language)).trace ssa s =
+      (LegacySSA.Execution (language := language)).trace ssa {s with block := id, instruction := 0}) :
+    let sem := LegacySSA.Execution (language := language)
     let next : MemoryRegisters language profile := {s with block := id,instruction := 0}
     sem.step ssa s next ∧ ∀ q, sem.step ssa s q → q = next := by
   let m := ssa.memoryView (language := language)

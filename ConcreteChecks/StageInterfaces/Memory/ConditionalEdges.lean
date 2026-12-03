@@ -73,7 +73,7 @@ private theorem admitted (b : Bool) : (sourceProgram b).HandoffWF (language := L
 private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> rfl
 
 private abbrev source := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
-private abbrev target := SSA.Execution (lang := low) (language := L) (profile := profile)
+private abbrev target := LegacySSA.Execution (lang := low) (language := L) (profile := profile)
 private abbrev S := MemoryRegisters L profile
 private abbrev view (b : Bool) := (referenceProgram b).memoryView (language := L)
 private abbrev obs := Concrete.Contracts.Observation.returned 42 ByteArray.empty
@@ -371,13 +371,13 @@ private def shared : EarlySSAGraph slice0 := {output with blocks := output.block
 
 /-- Redirecting the untaken arm into the taken arm's preparation both shares
 block 3 and orphans block 4. Each occurrence count independently rejects it. -/
-theorem shared_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
+theorem shared_edge_rejected : ¬ LegacySSAGraph.EdgeCoverage memory shared id := by
   intro coverage
   have counts := List.perm_iff_count.mp coverage (⟨3⟩ : BlockId)
   revert counts
   decide +kernel
 
-theorem orphan_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
+theorem orphan_edge_rejected : ¬ LegacySSAGraph.EdgeCoverage memory shared id := by
   intro coverage
   have counts := List.perm_iff_count.mp coverage (⟨4⟩ : BlockId)
   revert counts
@@ -387,26 +387,26 @@ theorem orphan_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
 private abbrev arg : Sigma (MemoryRead EarlyTy low.literal) := ⟨u8,.copy sum⟩
 
 theorem repeated_root_captured_once :
-    let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
+    let env : EarlySSAEnv slice0 := LegacySSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
     let plan := edgePlan (edgeInputs (computeBlockPlans memory).1 ⟨⟨1⟩,[arg,arg]⟩) env 10
     plan.arguments = [⟨u8,.value ⟨9⟩⟩] ∧ plan.params = [⟨u8,⟨10⟩⟩] := ⟨rfl,rfl⟩
 
 /-- A predecessor value in scope at both ends still needs a transfer slot. -/
 theorem uncaptured_read_rejected :
-    let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
+    let env : EarlySSAEnv slice0 := LegacySSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
     let b : EarlySSABlock slice0 := ⟨⟨1⟩,[],[],retByte 42,[]⟩
-    ¬ EdgeTransfersEnv env ⟨b.id,[]⟩ b env := by
+    ¬ LegacyEdgeTransfersEnv env ⟨b.id,[]⟩ b env := by
   intro env b transfer
   obtain ⟨i,v,rd,_,slot,_⟩ := transfer.2.2 sum.logical.root u8 (.value ⟨9⟩) (by rfl)
-  change ([] : List (Sigma (SSAValue EarlyTy)))[i]? = _ at slot
+  change ([] : List (Sigma (LegacySSAValue EarlyTy)))[i]? = _ at slot
   simp at slot
 
 /-- Two roots may name the same predecessor read. One incoming slot cannot bind both roots locally. -/
 theorem aliased_capture_rejected :
-    let bind (v : SSAValue EarlyTy u8) : EarlySSAEnv slice0 :=
-      (SSAEnv.empty.set ⟨2⟩ ⟨u8,.value v⟩).set ⟨3⟩ ⟨u8,.value v⟩
+    let bind (v : LegacySSAValue EarlyTy u8) : EarlySSAEnv slice0 :=
+      (LegacySSAEnv.empty.set ⟨2⟩ ⟨u8,.value v⟩).set ⟨3⟩ ⟨u8,.value v⟩
     let b : EarlySSABlock slice0 := ⟨⟨1⟩,[⟨u8,⟨10⟩⟩],[],retByte 42,[]⟩
-    ¬ EdgeCaptures (bind ⟨9⟩) (bind ⟨10⟩) (bind ⟨10⟩) ⟨⟨1⟩,[]⟩ ⟨b.id,[⟨u8,.value ⟨9⟩⟩]⟩ b := by
+    ¬ LegacyEdgeCaptures (bind ⟨9⟩) (bind ⟨10⟩) (bind ⟨10⟩) ⟨⟨1⟩,[]⟩ ⟨b.id,[⟨u8,.value ⟨9⟩⟩]⟩ b := by
   intro bind b h
   obtain ⟨captured,_,args,all,_⟩ := h
   have len : captured.length = 1 := by simpa using congrArg List.length args

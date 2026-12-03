@@ -17,17 +17,17 @@ production pure LCB emitter (`Concrete.Backend.EmitLCB`) to the frozen
    `EmitLLVM.emit` and `.lcb` profiles to `EmitLCB.emitUnvalidated` so that
    `Concrete.Interfaces.emitGuarded emit` agrees identically with `EmitLLVM.emit` on `.llvm`
    and with `EmitLCB.emit` on `.lcb` (enforcing `ISS-0115` and `ISS-0117` width policy via
-   `firstUnsupported` and preserving Case 4 `invalidLCBJob` classification).
+   `legacyFirstUnsupported` and preserving Case 4 `invalidLCBJob` classification).
 2. **Entry-only reachability theorem (`entry_no_reachable_calls`, `bir_reachable_stays_in_entry`)**:
-   proves that `firstUnsupported = none` alone, on a well-formed LCB `BIR`, excludes all
+   proves that `legacyFirstUnsupported = none` alone, on a well-formed LCB `BIR`, excludes all
    `.call` (and storage/lifetime/destructure) instructions from every entry-reachable block
-   (via `lcb_reachable_inst_classify`), so every reachable `BIR.Execution` state stays in
+   (via `lcb_reachable_inst_classify`), so every reachable `LegacyBIR.Execution` state stays in
    `bir.entry` with `callers = []`. Together with `LCBInput.Execution` running only
    `output.body`, this justifies `EmitLCB.unreachableHelperBody` for non-entry helper jobs.
    The `requiresLCBLinking = false` invariant is enforced separately: `emitUnvalidated`
    refuses linking, and `emitUnvalidated_structural` carries it into `LCBEncoding`.
 3. **Constructive LCB semantic preservation (`emitLCB_refines`)**: proves full safe-source
-   backward `BehaviorRefinement` from `BIR.Execution` to pinned `LCBInput.Execution`
+   backward `BehaviorRefinement` from `LegacyBIR.Execution` to pinned `LCBInput.Execution`
    (`Concrete.Backend.lcbSemanticsFor`) via `Concrete.Backend.LCBWordLemmas` (`wrap_steps`,
    `checkedAdd_steps`, `u8_wordBits_*`, `trapWordBits_*`), covering termination (ordinary `u8`
    exits and traps with exact stderr), constructive divergence without `Classical.choice`,
@@ -64,7 +64,7 @@ On `.llvm` profiles it delegates to `EmitLLVM.emit`. On `.lcb` profiles it deleg
 validation rejections cleanly under Case 4 of `PassFunctions.emitEntry.refusal`. -/
 def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} :
     {profile : Profile} →
-    BIR lang profile → Except StageFailure (BackendOutput profile)
+    LegacyBIR lang profile → Except StageFailure (BackendOutput profile)
   | ⟨.llvm, _, _, _, _⟩, bir => EmitLLVM.emit (language := language) bir
   | ⟨.lcb, _, _, _, _⟩, bir => EmitLCB.emitUnvalidated (language := language) bir
 
@@ -72,12 +72,12 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 theorem emitGuarded_emit_llvm {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
     {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    (bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
+    (bir : LegacyBIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLLVM.emit (language := language) bir := by
   unfold emitGuarded
   dsimp only
-  cases hSup : firstUnsupported (language := language) bir with
+  cases hSup : legacyFirstUnsupported (language := language) bir with
   | some cause =>
     exact (EmitLLVM.emit_refusal_of_firstUnsupported (language := language) rfl hSup).symm
   | none => rfl
@@ -86,7 +86,7 @@ theorem emitGuarded_emit_llvm {language : CoreLanguage}
 theorem emitGuarded_emit_lcb {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
     {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    (bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
+    (bir : LegacyBIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLCB.emit (language := language) bir :=
   (EmitLCB.emit_eq_emitGuarded (language := language) bir).symm
@@ -245,10 +245,10 @@ private theorem lcbExecution_trace_eq {E : Type} {profile : Profile}
       | returned v =>
         cases v <;> with_unfolding_all rfl
 
-/-! ### Transparent mirror of `BIR.memoryView` (polymorphic in `language` / `lang`) -/
+/-! ### Transparent mirror of `LegacyBIR.memoryView` (polymorphic in `language` / `lang`) -/
 
 private def birBase {Ty : Type} {lang : LoweringLanguage Ty} (locals : LocalTypes Ty)
-    (graph : BIRGraph lang) : Nat :=
+    (graph : LegacyBIRGraph lang) : Nat :=
   let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
   graph.blocks.foldl (fun limit block =>
     block.body.foldl (fun limit op =>
@@ -256,7 +256,7 @@ private def birBase {Ty : Type} {lang : LoweringLanguage Ty} (locals : LocalType
       | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
       | _ => limit) limit) declaredLimit
 
-private def birReg {Ty : Type} (base : Nat) {ty : Ty} (v : SSAValue Ty ty) : MemoryPlace Ty ty :=
+private def birReg {Ty : Type} (base : Nat) {ty : Ty} (v : LegacySSAValue Ty ty) : MemoryPlace Ty ty :=
   ⟨⟨⟨base + v.id⟩, []⟩, .virtual⟩
 
 private def birMat {Ty : Type} {ty : Ty} (p : Place Ty ty) : MemoryPlace Ty ty :=
@@ -264,27 +264,27 @@ private def birMat {Ty : Type} {ty : Ty} (p : Place Ty ty) : MemoryPlace Ty ty :
 
 private def birRead {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     (base : Nat) {ty : language.operands.Ty} :
-    SSARead language.operands.Ty lang.literal ty →
+    LegacySSARead language.operands.Ty lang.literal ty →
     MemoryRead language.operands.Ty lang.literal ty
   | .literal lit => .literal lit
   | .value v =>
     if language.operands.isCopy ty then .copy (birReg base v) else .move (birReg base v)
 
 private def birOpnd {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    (base : Nat) (arg : Sigma (SSARead language.operands.Ty lang.literal)) :
+    (base : Nat) (arg : Sigma (LegacySSARead language.operands.Ty lang.literal)) :
     Sigma (MemoryRead language.operands.Ty lang.literal) :=
   ⟨arg.1, birRead (language := language) base arg.2⟩
 
 private def birArgs {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     (base : Nat) :
     {types : List language.operands.Ty} →
-    Args (SSARead language.operands.Ty lang.literal) types →
+    Args (LegacySSARead language.operands.Ty lang.literal) types →
     Args (MemoryRead language.operands.Ty lang.literal) types
   | _, .nil => .nil
   | _, .cons arg rest => .cons (birRead (language := language) base arg) (birArgs (language := language) base rest)
 
 private def birInst {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    (base : Nat) : SSAInst lang → MemoryInst lang
+    (base : Nat) : LegacySSAInst lang → MemoryInst lang
   | .op dst op args addresses =>
     .op (birReg base dst) op (birArgs (language := language) base args) []
       (addresses.map fun p => ⟨p.1, birMat p.2⟩)
@@ -304,7 +304,7 @@ private def birInst {language : CoreLanguage} {lang : LoweringLanguage language.
       (args.map (birOpnd (language := language) base)) []
 
 private def birRegDecls {Ty : Type} {lang : LoweringLanguage Ty} (base : Nat) :
-    SSAInst lang → LocalTypes Ty
+    LegacySSAInst lang → LocalTypes Ty
   | .op (ty := ty) dst .. | .load (ty := ty) dst .. => [((birReg base dst).logical.root, ty)]
   | .addWithOverflow t dst flag .. =>
     [((birReg base dst).logical.root, lang.intTy t),
@@ -315,9 +315,9 @@ private def birRegDecls {Ty : Type} {lang : LoweringLanguage Ty} (base : Nat) :
   | _ => []
 
 private def birTerm {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) (base : Nat) :
-    BIRTerm (Sigma (SSARead language.operands.Ty lang.literal))
-      (SSARead language.operands.Ty lang.literal lang.bool) →
+    {profile : Profile} (bir : LegacyBIR lang profile) (base : Nat) :
+    LegacyBIRTerm (Sigma (LegacySSARead language.operands.Ty lang.literal))
+      (LegacySSARead language.operands.Ty lang.literal lang.bool) →
     MemoryTerm lang
   | .ret value => .ret (value.map (birOpnd (language := language) base))
   | .jump edge => .jump ⟨edge.target, edge.arguments.map (birOpnd (language := language) base)⟩
@@ -329,7 +329,7 @@ private def birTerm {language : CoreLanguage} {lang : LoweringLanguage language.
     | none => .invalid
 
 private def birMemoryGraph {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) (base : Nat) (graph : BIRGraph lang) :
+    {profile : Profile} (bir : LegacyBIR lang profile) (base : Nat) (graph : LegacyBIRGraph lang) :
     MemoryGraph lang :=
   ⟨graph.entry, graph.blocks.map fun block =>
     ⟨block.id, block.params.map (fun p => ⟨p.1, birReg base p.2⟩),
@@ -337,7 +337,7 @@ private def birMemoryGraph {language : CoreLanguage} {lang : LoweringLanguage la
       birTerm (language := language) bir base block.ending, block.boundaryOrigins⟩⟩
 
 private def birMemoryView {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) :
+    {profile : Profile} (bir : LegacyBIR lang profile) :
     Memory lang profile :=
   let views := List.map (fun (fn, locals, graph) =>
     let base := birBase locals graph
@@ -357,7 +357,7 @@ private def birMemoryView {language : CoreLanguage} {lang : LoweringLanguage lan
 
 private theorem birMemoryView_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (bir : BIR lang profile) :
+    (bir : LegacyBIR lang profile) :
     birMemoryView (language := language) bir = bir.memoryView (language := language) := by
   conv => rhs; whnf
   unfold birMemoryView
@@ -376,7 +376,7 @@ private theorem birMemoryView_eq {language : CoreLanguage}
   funext fnEntry
   rcases fnEntry with ⟨fn, locals, graph⟩
   dsimp only [birMemoryGraph]
-  have hBaseRw : ∀ (f : Nat → LocatedOp (SSAInst lang) → Nat)
+  have hBaseRw : ∀ (f : Nat → LocatedOp (LegacySSAInst lang) → Nat)
       (g : Nat → PlaceId × language.operands.Ty → Nat),
       (∀ n op, f n op = match op.instruction with
         | .beginLifetime root | .endLifetime root => max n (root.id + 1)
@@ -460,16 +460,16 @@ private def birHostedResult {language : CoreLanguage} {lang : LoweringLanguage l
   | .resourceExhausted => return .resourceExhausted
 
 private theorem birEntryState_eq {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) :
-    BIR.entryState (language := language) bir =
+    {profile : Profile} (bir : LegacyBIR lang profile) :
+    LegacyBIR.entryState (language := language) bir =
       birEntryState (birMemoryView (language := language) bir) := by
-  rw [BIR.entryState, ← birMemoryView_eq bir]; rfl
+  rw [LegacyBIR.entryState, ← birMemoryView_eq bir]; rfl
 
 private theorem birHostedResult_eq {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) (state : MemoryRegisters language profile) :
-    BIR.hostedResult (language := language) bir state =
+    {profile : Profile} (bir : LegacyBIR lang profile) (state : MemoryRegisters language profile) :
+    LegacyBIR.hostedResult (language := language) bir state =
       birHostedResult (birMemoryView (language := language) bir) state := by
-  rw [BIR.hostedResult, ← birMemoryView_eq bir]; rfl
+  rw [LegacyBIR.hostedResult, ← birMemoryView_eq bir]; rfl
 
 /-! ### Transparent properties of `birMemoryView` -/
 
@@ -527,22 +527,22 @@ private theorem alist_lookup_append_none_left {κ α : Type} [DecidableEq κ]
 
 private theorem birMemoryView_graphAt {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    {bir : LegacyBIR lang profile} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : LegacyBIRGraph lang}
     (hLk : AList.lookup bir.functions fn = some (locals, graph)) :
     (birMemoryView (language := language) bir).graphAt fn =
       some (birMemoryGraph (language := language) bir (birBase locals graph) graph) := by
   unfold Memory.graphAt birMemoryView
   dsimp only
   rw [List.map_map]
-  let g : LocalTypes language.operands.Ty × BIRGraph lang →
+  let g : LocalTypes language.operands.Ty × LegacyBIRGraph lang →
       LocalTypes language.operands.Ty × MemoryGraph lang := fun pair =>
     let base := birBase pair.1 pair.2
     let registers := pair.2.blocks.toList.flatMap fun block =>
       (block.params.map fun q => ((birReg base q.2).logical.root, q.1)) ++
       (block.body.flatMap fun op => birRegDecls base op.instruction)
     (pair.1 ++ registers, birMemoryGraph (language := language) bir base pair.2)
-  have hMap : (List.map (Prod.fst ∘ fun (p : FnId × LocalTypes language.operands.Ty × BIRGraph lang) =>
+  have hMap : (List.map (Prod.fst ∘ fun (p : FnId × LocalTypes language.operands.Ty × LegacyBIRGraph lang) =>
       let base := birBase p.2.1 p.2.2
       let registers := p.2.2.blocks.toList.flatMap fun block =>
         (block.params.map fun q => ((birReg base q.2).logical.root, q.1)) ++
@@ -573,7 +573,7 @@ private theorem foldl_max_mem {α : Type} (f : α → Nat) :
       exact foldl_max_mem f rest (max init (f a)) htl
 
 private theorem birBase_gt_locals {Ty : Type} {lang : LoweringLanguage Ty}
-    {locals : LocalTypes Ty} {graph : BIRGraph lang} {root : PlaceId} {ty : Ty}
+    {locals : LocalTypes Ty} {graph : LegacyBIRGraph lang} {root : PlaceId} {ty : Ty}
     (hMem : (root, ty) ∈ locals) :
     root.id < birBase locals graph := by
   unfold birBase
@@ -591,7 +591,7 @@ private theorem birBase_gt_locals {Ty : Type} {lang : LoweringLanguage Ty}
     | nil => intro acc; exact Nat.le_refl _
     | cons b rest ih =>
       intro acc
-      have hStep : ∀ (ops : List (LocatedOp (SSAInst lang))) (n : Nat),
+      have hStep : ∀ (ops : List (LocatedOp (LegacySSAInst lang))) (n : Nat),
           n ≤ ops.foldl (fun limit op =>
             match op.instruction with
             | .beginLifetime r | .endLifetime r => max limit (r.id + 1)
@@ -614,22 +614,22 @@ private theorem birBase_gt_locals {Ty : Type} {lang : LoweringLanguage Ty}
 `.materialized` in `birMemoryView bir`. -/
 private theorem birMemoryView_classAt_reg_ne_mat {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    {bir : LegacyBIR lang profile} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : LegacyBIRGraph lang}
     (hLk : AList.lookup bir.functions fn = some (locals, graph)) (r : Nat) :
     (birMemoryView (language := language) bir).classAt fn ⟨birBase locals graph + r⟩ ≠
       some .materialized := by
   unfold Memory.classAt birMemoryView
   dsimp only
   rw [List.map_map]
-  let g : LocalTypes language.operands.Ty × BIRGraph lang → AList PlaceId StorageClass := fun pair =>
+  let g : LocalTypes language.operands.Ty × LegacyBIRGraph lang → AList PlaceId StorageClass := fun pair =>
     let base := birBase pair.1 pair.2
     let registers := pair.2.blocks.toList.flatMap fun block =>
       (block.params.map fun q => ((birReg base q.2).logical.root, q.1)) ++
       (block.body.flatMap fun op => birRegDecls base op.instruction)
     List.map (fun q => (q.1, StorageClass.materialized)) pair.1 ++
       List.map (fun q => (q.1, StorageClass.virtual)) registers
-  have hMap : (List.map ((fun x => x.2.1) ∘ fun (p : FnId × LocalTypes language.operands.Ty × BIRGraph lang) =>
+  have hMap : (List.map ((fun x => x.2.1) ∘ fun (p : FnId × LocalTypes language.operands.Ty × LegacyBIRGraph lang) =>
       let base := birBase p.2.1 p.2.2
       let registers := p.2.2.blocks.toList.flatMap fun block =>
         (block.params.map fun q => ((birReg base q.2).logical.root, q.1)) ++
@@ -662,8 +662,8 @@ private theorem birMemoryView_classAt_reg_ne_mat {language : CoreLanguage}
 
 private theorem bir_freshLayouts_virtual {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {fn : FnId}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    {bir : LegacyBIR lang profile} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : LegacyBIRGraph lang}
     (hLk : AList.lookup bir.functions fn = some (locals, graph))
     (roots : List PlaceId) (hAll : ∀ root ∈ roots, ∃ r, root = ⟨birBase locals graph + r⟩) :
     ∀ live, (birMemoryView (language := language) bir).freshLayoutsFrom fn live roots = [] := by
@@ -682,8 +682,8 @@ private theorem bir_freshLayouts_virtual {language : CoreLanguage}
 
 private theorem bir_paramSpaceFits_regs {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    {bir : LegacyBIR lang profile}
+    {locals : LocalTypes language.operands.Ty} {graph : LegacyBIRGraph lang}
     {state : MemoryRegisters language profile}
     (hFrame : state.frame = bir.entry)
     (hLk : AList.lookup bir.functions bir.entry = some (locals, graph))
@@ -715,22 +715,22 @@ private theorem mem_zipIdx_of_mem {α : Type} {xs : List α} {x : α} (h : x ∈
   exact go 0 xs h
 
 private theorem mem_reachableFunctions_entry {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} {bir : BIR lang profile}
+    {profile : Profile} {bir : LegacyBIR lang profile}
     (hEntry : bir.entry ∈ List.map Prod.fst bir.functions) :
     bir.entry ∈ bir.reachableFunctions := by
-  unfold BIR.reachableFunctions
+  unfold LegacyBIR.reachableFunctions
   rw [mem_reachGraph_iff]
   exact .refl hEntry (by intro h; cases h)
 
 private def birInstFeats {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (bir : BIR lang profile) (fn : FnId) (entryReachable : Bool)
-    (pos : FeaturePosition) (inst : SSAInst lang) : List (FeatureCause profile) :=
+    {profile : Profile} (bir : LegacyBIR lang profile) (fn : FnId) (entryReachable : Bool)
+    (pos : FeaturePosition) (inst : LegacySSAInst lang) : List (FeatureCause profile) :=
   let wCand : language.operands.Ty → List (FeatureCause profile) := fun ty =>
     match language.scalarType ty with
     | some (.int intTy) => [.unsupportedWidth intTy fn pos]
     | _ => []
   match inst with
-  | @SSAInst.op _ _ opcode types ty _ _ _ addresses =>
+  | @LegacySSAInst.op _ _ opcode types ty _ _ _ addresses =>
     (if addresses.isEmpty then [.unsupportedStorage .registerOnly fn pos]
      else [.unsupportedStorage .addressOperand fn pos]) ++
     [.unsupportedOperation (Operator.policyOperation opcode) fn pos] ++
@@ -756,40 +756,40 @@ private def birInstFeats {language : CoreLanguage} {lang : LoweringLanguage lang
       (dst.toList.flatMap (fun d => wCand d.1) ++ args.flatMap (fun a => wCand a.1))
 
 /-- Full classification of every instruction in a reachable block of `bir.entry` when
-`firstUnsupported = none` on a well-formed LCB `BIR`:
+`legacyFirstUnsupported = none` on a well-formed LCB `BIR`:
 only `.read`, `.arithmetic` (plain/wrapping add/sub/mul on `inWordProfile`), and
 `.addWithOverflow` (on `inWordProfile`) can appear; `.call`, `.load`, `.store`,
 `.beginLifetime`, `.endLifetime`, and `.destructure` are impossible. -/
 private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
-    (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
     {blk : BIRBlock (sliceLoweringLanguage slice)}
     (hBlk : blk ∈ graph.blocks.toList)
-    (hReach : blk.id ∈ BIR.reachableBlocks graph)
-    {op : LocatedOp (SSAInst (sliceLoweringLanguage slice))}
+    (hReach : blk.id ∈ LegacyBIR.reachableBlocks graph)
+    {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     (hOp : op ∈ blk.body) :
-    (∃ (ty : (sliceLanguage slice).operands.Ty) (dst : SSAValue (sliceLanguage slice).operands.Ty ty)
+    (∃ (ty : (sliceLanguage slice).operands.Ty) (dst : LegacySSAValue (sliceLanguage slice).operands.Ty ty)
         (fop : (sliceLoweringLanguage slice).operation .read [ty] ty)
-        (arg : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty),
+        (arg : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty),
       op.instruction = .op dst fop (.cons arg .nil) []) ∨
     (∃ (mOp : MachineOp) (wOp : WrapOp) (t : IntTy)
-        (dst : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t))
+        (dst : LegacySSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t))
         (fop : (sliceLoweringLanguage slice).operation (.arithmetic mOp)
           [(sliceLoweringLanguage slice).intTy t, (sliceLoweringLanguage slice).intTy t]
           ((sliceLoweringLanguage slice).intTy t))
-        (lhs rhs : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal
+        (lhs rhs : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal
           ((sliceLoweringLanguage slice).intTy t)),
       wrapOpOfMachineOp mOp = some wOp ∧ inWordProfile t = true ∧
       op.instruction = .op dst fop (.cons lhs (.cons rhs .nil)) []) ∨
     (∃ (t : IntTy)
-        (dst : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t))
-        (flag : SSAValue (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).bool)
-        (lhs rhs : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal
+        (dst : LegacySSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t))
+        (flag : LegacySSAValue (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).bool)
+        (lhs rhs : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal
           ((sliceLoweringLanguage slice).intTy t)),
       inWordProfile t = true ∧ dst.id ≠ flag.id ∧
       op.instruction = .addWithOverflow t dst flag lhs rhs) := by
@@ -801,8 +801,8 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
   have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
   have hEntryReach : bir.entry ∈ bir.reachableFunctions :=
     mem_reachableFunctions_entry hWF.registerFormation.entry_mem
-  have hAllSup := (firstUnsupported_none_iff (language := sLang) bir).mp hSup
-  have hER : (bir.reachableFunctions.contains bir.entry && (BIR.reachableBlocks graph).contains blk.id) = true := by
+  have hAllSup := (legacyFirstUnsupported_none_iff (language := sLang) bir).mp hSup
+  have hER : (bir.reachableFunctions.contains bir.entry && (LegacyBIR.reachableBlocks graph).contains blk.id) = true := by
     simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq]
     exact ⟨hEntryReach, hReach⟩
   have hPolicyLcb : profile.policyProfile.backend = .lcb := by
@@ -811,29 +811,29 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     · rw [hb] at hBackend; cases hBackend
     · rfl
   obtain ⟨idx, hIdx⟩ := mem_zipIdx_of_mem hOp
-  let normGraphCfg : NormalizedCFG sLow :=
+  let normGraphCfg : LegacyNormalizedCFG sLow :=
     ⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (RegisterIR.bir bir).normalize.functions := by
-    unfold RegisterIR.normalize
+      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
+  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions := by
+    unfold LegacyRegisterIR.normalize
     exact List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
   have hFnFormed := hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem
   obtain ⟨_, _, _, _, _, hBlksFormed⟩ := hFnFormed.2.2.2
-  have hNormBlk : (⟨blk.id, blk.params, blk.body, RegTerminator.ofBIR bir.sites.size blk.ending,
-      blk.boundaryOrigins⟩ : Block _ _ (RegTerminator sLow)) ∈ normGraphCfg.blocks :=
+  have hNormBlk : (⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR bir.sites.size blk.ending,
+      blk.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator sLow)) ∈ normGraphCfg.blocks :=
     List.mem_map.mpr ⟨blk, hBlk, rfl⟩
-  have hLocal : instLocalOk sLang bir.declarations profile.memoryTarget bir.signatures locals inst = true :=
+  have hLocal : legacyInstLocalOk sLang bir.declarations profile.memoryTarget bir.signatures locals inst = true :=
     ((hBlksFormed _ hNormBlk).2.2.2.2 (⟨orig, inst⟩, idx) hIdx).1
-  rw [instLocalOk_eq] at hLocal
+  rw [legacyInstLocalOk_eq] at hLocal
   have hBodyLocal := (Bool.and_eq_true_iff.mp hLocal).2
   have hInstIn : ∀ c : FeatureCause profile,
       c ∈ birInstFeats (language := sLang) bir bir.entry
-        (bir.reachableFunctions.contains bir.entry && (BIR.reachableBlocks graph).contains blk.id)
+        (bir.reachableFunctions.contains bir.entry && (LegacyBIR.reachableBlocks graph).contains blk.id)
         (.instruction blk.id idx) inst →
       BackendPolicy.FeatureSupported profile.policyProfile c.feature := by
     intro c hc
     apply hAllSup
-    unfold BIR.featureCandidates
+    unfold LegacyBIR.featureCandidates
     refine List.mem_flatMap.mpr ⟨(bir.entry, locals, graph), hFnMem, ?_⟩
     apply List.mem_append_right
     refine List.mem_flatMap.mpr ⟨blk, hBlk, ?_⟩
@@ -953,9 +953,9 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
       (List.mem_cons_of_mem _ List.mem_cons_self))
     have hNe : dst.id ≠ flag.id := by
       intro hEq
-      have hOpMem : (⟨orig, SSAInst.addWithOverflow t dst flag lhs rhs⟩ : LocatedOp (SSAInst sLow)) ∈ blk.body :=
+      have hOpMem : (⟨orig, LegacySSAInst.addWithOverflow t dst flag lhs rhs⟩ : LocatedOp (LegacySSAInst sLow)) ∈ blk.body :=
         hInst ▸ hOp
-      exact BIR.memoryView_addWithOverflow_aliased_not_tablesWF
+      exact LegacyBIR.memoryView_addWithOverflow_aliased_not_tablesWF
         (language := sLang) hFnMem hBlk hOpMem hEq hWF.2.2.2.2.2.1
     exact Or.inr (Or.inr ⟨t, dst, flag, lhs, rhs, htProf, hNe, rfl⟩)
   | load _ _ =>
@@ -990,22 +990,22 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
       cases hBad
 
 /-- Explicit no-entry-reachable-call theorem for LCB: on a well-formed LCB `BIR` with
-`firstUnsupported = none`, no block reachable from `bir.entry`'s entry block contains a
+`legacyFirstUnsupported = none`, no block reachable from `bir.entry`'s entry block contains a
 `.call` (or storage/lifetime/destructure) instruction. This guarantees that non-entry helper
 functions in `bir.functions` are unreachable from `bir.entry`, justifying
 `EmitLCB.unreachableHelperBody` in `buildAdditionalJobs`. -/
 theorem entry_no_reachable_calls {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
-    (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
     {blk : BIRBlock (sliceLoweringLanguage slice)}
     (hBlk : blk ∈ graph.blocks.toList)
-    (hReach : blk.id ∈ BIR.reachableBlocks graph)
-    {op : LocatedOp (SSAInst (sliceLoweringLanguage slice))}
+    (hReach : blk.id ∈ LegacyBIR.reachableBlocks graph)
+    {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     (hOp : op ∈ blk.body) :
     match op.instruction with
     | .call .. | .load .. | .store .. | .beginLifetime _ | .endLifetime _ | .destructure .. => False
@@ -1105,27 +1105,27 @@ private theorem blockBase_add_size_le_valueCount {Ty : Type} {lang : LoweringLan
   exact Nat.add_assoc norm.paramCount _ _ ▸ Nat.add_le_add_left hSum norm.paramCount
 
 private theorem instBase_add_width_le_next {Ty : Type} {lang : LoweringLanguage Ty}
-    (j : Nat) (blk : NormBlock lang) {i₁ i₂ : Nat} {op₁ : LocatedOp (SSAInst lang)}
+    (j : Nat) (blk : NormBlock lang) {i₁ i₂ : Nat} {op₁ : LocatedOp (LegacySSAInst lang)}
     (h1 : blk.body[i₁]? = some op₁) (hLt : i₁ < i₂) :
     instBase j blk i₁ + instWidth op₁.instruction ≤ instBase j blk i₂ := by
   unfold instBase
-  have hStep := list_sum_take_add (fun op : LocatedOp (SSAInst lang) => instWidth op.instruction) h1
-  have hMono := list_sum_take_mono (fun op : LocatedOp (SSAInst lang) => instWidth op.instruction)
+  have hStep := list_sum_take_add (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction) h1
+  have hMono := list_sum_take_mono (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction)
     blk.body (show i₁ + 1 ≤ i₂ by omega)
   omega
 
 private theorem instBase_add_width_le_blockSize {Ty : Type} {lang : LoweringLanguage Ty}
-    (j : Nat) (blk : NormBlock lang) {i : Nat} {op : LocatedOp (SSAInst lang)}
+    (j : Nat) (blk : NormBlock lang) {i : Nat} {op : LocatedOp (LegacySSAInst lang)}
     (hi : blk.body[i]? = some op) :
     instBase j blk i + instWidth op.instruction ≤ blockSize j blk := by
   unfold instBase blockSize
-  have hStep := list_sum_take_add (fun op : LocatedOp (SSAInst lang) => instWidth op.instruction) hi
-  have hAll := list_sum_take_le_all (fun op : LocatedOp (SSAInst lang) => instWidth op.instruction)
+  have hStep := list_sum_take_add (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction) hi
+  have hAll := list_sum_take_le_all (fun op : LocatedOp (LegacySSAInst lang) => instWidth op.instruction)
     blk.body (i + 1)
   omega
 
 private theorem instDefs_off_lt_width {Ty : Type} {lang : LoweringLanguage Ty}
-    {inst : SSAInst lang} {r off : Nat} (h : (r, off) ∈ instDefs inst) :
+    {inst : LegacySSAInst lang} {r off : Nat} (h : (r, off) ∈ instDefs inst) :
     off < instWidth inst := by
   cases inst with
   | @op opcode _ _ _ _ _ _ =>
@@ -1144,7 +1144,7 @@ private theorem instDefs_off_lt_width {Ty : Type} {lang : LoweringLanguage Ty}
     cases h
 
 private theorem instDefs_unique_at_off {Ty : Type} {lang : LoweringLanguage Ty}
-    {inst : SSAInst lang} {r₁ r₂ off : Nat}
+    {inst : LegacySSAInst lang} {r₁ r₂ off : Nat}
     (h₁ : (r₁, off) ∈ instDefs inst) (h₂ : (r₂, off) ∈ instDefs inst) :
     r₁ = r₂ := by
   cases inst with
@@ -1227,7 +1227,7 @@ must be defined by `op` at that exact offset! -/
 private theorem regIds_at_inst_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
     {norm : NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {j i off r : Nat} {nb : NormBlock lang} {op : LocatedOp (SSAInst lang)}
+    {j i off r : Nat} {nb : NormBlock lang} {op : LocatedOp (LegacySSAInst lang)}
     (hNb : norm.blocks[j]? = some nb) (hi : nb.body[i]? = some op)
     (hoff : off < instWidth op.instruction)
     (hMem : (r, blockBase norm j + instBase j nb i + off) ∈ regIds norm) :
@@ -1270,7 +1270,7 @@ of block `j`! -/
 private theorem regIds_at_param_slot_iff {Ty : Type} {lang : LoweringLanguage Ty}
     {norm : NormGraph lang}
     (hZeroParams : ∀ b0, norm.blocks[0]? = some b0 → b0.params = [])
-    {j k r : Nat} {nb : NormBlock lang} {p : Sigma (SSAValue Ty)}
+    {j k r : Nat} {nb : NormBlock lang} {p : Sigma (LegacySSAValue Ty)}
     (hNb : norm.blocks[j]? = some nb) (hjNe : j ≠ 0) (hp : nb.params[k]? = some p)
     (hMem : (r, blockBase norm j + k) ∈ regIds norm) :
     r = p.2.id := by
@@ -1342,7 +1342,7 @@ private theorem mapM_except_getElem? {α β ε : Type} {f : α → Except ε β}
 
 private theorem emitInst_length {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {norm : NormGraph lang} {base : Nat} {inst : SSAInst lang} {xs : List Source.Instruction}
+    {norm : NormGraph lang} {base : Nat} {inst : LegacySSAInst lang} {xs : List Source.Instruction}
     (h : emitInst language norm base inst = .ok xs) :
     xs.length = instWidth inst := by
   unfold emitInst at h
@@ -1519,7 +1519,7 @@ private theorem emitBlock_inst_slice {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
     {norm : NormGraph lang} {j : Nat} {nb : NormBlock lang} {lb : Source.Block}
     (h : emitBlock language norm (j, nb) = .ok lb)
-    {i : Nat} {op : LocatedOp (SSAInst lang)} (hi : nb.body[i]? = some op) :
+    {i : Nat} {op : LocatedOp (LegacySSAInst lang)} (hi : nb.body[i]? = some op) :
     ∃ xs, emitInst language norm (blockBase norm j + instBase j nb i) op.instruction = .ok xs ∧
       ∀ k, k < instWidth op.instruction →
         lb.instructions[((nb.body.take i).map fun o => instWidth o.instruction).sum + k]? = xs[k]? := by
@@ -1757,8 +1757,8 @@ private def execWriteParams {language : CoreLanguage} {lang : LoweringLanguage l
 
 private theorem execWriteParams_of_writeParams {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile}
-    {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    {bir : LegacyBIR lang profile}
+    {locals : LocalTypes language.operands.Ty} {graph : LegacyBIRGraph lang}
     (hLk : AList.lookup bir.functions bir.entry = some (locals, graph))
     {params : List (Sigma (MemoryPlace language.operands.Ty))} {values : List language.operands.Val}
     {state next : MemoryRegisters language profile}
@@ -2308,7 +2308,7 @@ private theorem execEarlyOp_sound {slice : Slice} {env : Declarations}
 (`execBIRStep_sound`) and complete on reachable LCB states, enabling a 100% constructive
 `BehaviorRefinement` proof with zero `Classical.choice`. -/
 private def execBIRStep {slice : Slice} {profile : Profile}
-    (bir : BIR (sliceLoweringLanguage slice) profile)
+    (bir : LegacyBIR (sliceLoweringLanguage slice) profile)
     (state : MemoryRegisters (sliceLanguage slice) profile) :
     Option (MemoryRegisters (sliceLanguage slice) profile) :=
   let mem := birMemoryView (language := sliceLanguage slice) bir
@@ -2389,7 +2389,7 @@ private def execBIRStep {slice : Slice} {profile : Profile}
 /-! ## 6. Frame purity, value-update helpers, and BIR-to-LCB simulation -/
 
 private structure FramePure {slice : Slice} {profile : Profile}
-    (bir : BIR (sliceLoweringLanguage slice) profile)
+    (bir : LegacyBIR (sliceLoweringLanguage slice) profile)
     (p : MemoryRegisters (sliceLanguage slice) profile) : Prop where
   frame : p.frame = bir.entry
   callers : p.callers = []
@@ -2402,9 +2402,9 @@ private structure FramePure {slice : Slice} {profile : Profile}
   bytes : p.bytes = Mem.Memory.empty
 
 private theorem loadValue_virtual_lookup {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {base : Nat} {ty : (sliceLanguage slice).operands.Ty}
-    {reg : SSAValue (sliceLanguage slice).operands.Ty ty}
+    {reg : LegacySSAValue (sliceLanguage slice).operands.Ty ty}
     {p : MemoryRegisters (sliceLanguage slice) profile}
     {v : (sliceLanguage slice).operands.Val}
     (hLoad : (birMemoryView (language := sliceLanguage slice) bir).loadValue p (birReg base reg) = some v) :
@@ -2435,14 +2435,14 @@ private theorem loadValue_virtual_lookup {slice : Slice} {profile : Profile}
 private def readMatchesVirtual {slice : Slice} {profile : Profile} (base : Nat)
     {ty : (sliceLanguage slice).operands.Ty} (p : MemoryRegisters (sliceLanguage slice) profile)
     (v : (sliceLanguage slice).operands.Val) :
-    SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty → Prop
+    LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty → Prop
   | .literal lit => (sliceLanguage slice).literal ty lit.encoding = some v
   | .value reg => AList.lookup p.virtualValues ⟨base + reg.id⟩ = some v
 
 private theorem readValue_virtual_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {base : Nat} {ty : (sliceLanguage slice).operands.Ty}
-    {read : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty}
+    {read : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ty}
     {p afterRead : MemoryRegisters (sliceLanguage slice) profile}
     {v : (sliceLanguage slice).operands.Val}
     (hPure : FramePure bir p)
@@ -2529,8 +2529,8 @@ private theorem readValue_virtual_inv {slice : Slice} {profile : Profile}
           exact hSub p.virtualValues ⟨base + reg.id⟩ ⟨base + r⟩ hu
 
 private theorem readOperands_virtual_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {base : Nat}
-    {args : List (Sigma (SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal))}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {base : Nat}
+    {args : List (Sigma (LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal))}
     {p afterRead : MemoryRegisters (sliceLanguage slice) profile}
     {values : List (sliceLanguage slice).operands.Val}
     (hPure : FramePure bir p)
@@ -2541,7 +2541,7 @@ private theorem readOperands_virtual_inv {slice : Slice} {profile : Profile}
     values.length = args.length ∧
     (∀ r u, AList.lookup afterRead.virtualValues ⟨base + r⟩ = some u →
       AList.lookup p.virtualValues ⟨base + r⟩ = some u) ∧
-    (∀ (k : Nat) (arg : Sigma (SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal))
+    (∀ (k : Nat) (arg : Sigma (LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal))
       (val : (sliceLanguage slice).operands.Val), args[k]? = some arg → values[k]? = some val →
       match arg.2 with
       | .literal lit => (sliceLanguage slice).literal arg.1 lit.encoding = some val
@@ -2599,9 +2599,9 @@ private theorem alist_lookup_erase_ne {κ α : Type} [DecidableEq κ] {k₁ k₂
       · exact alist_lookup_erase_ne hne rest
 
 private theorem writeValue_reg_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {base : Nat} {ty : (sliceLanguage slice).operands.Ty}
-    {reg : SSAValue (sliceLanguage slice).operands.Ty ty}
+    {reg : LegacySSAValue (sliceLanguage slice).operands.Ty ty}
     {v : (sliceLanguage slice).operands.Val}
     {p stored : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p)
@@ -2635,11 +2635,11 @@ private theorem writeValue_reg_inv {slice : Slice} {profile : Profile}
         exact alist_lookup_erase_ne hNe p.virtualValues
 
 private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hLk : AList.lookup bir.functions bir.entry = some (locals, graph))
-    {regs : List (Sigma (SSAValue (sliceLanguage slice).operands.Ty))}
+    {regs : List (Sigma (LegacySSAValue (sliceLanguage slice).operands.Ty))}
     {values : List (sliceLanguage slice).operands.Val}
     {p stored : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p)
@@ -2649,7 +2649,7 @@ private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
     FramePure bir stored ∧
     stored.block = p.block ∧ stored.instruction = p.instruction ∧
     values.length = regs.length ∧
-    (∀ (k : Nat) (q : Sigma (SSAValue (sliceLanguage slice).operands.Ty))
+    (∀ (k : Nat) (q : Sigma (LegacySSAValue (sliceLanguage slice).operands.Ty))
       (v : (sliceLanguage slice).operands.Val), regs[k]? = some q → values[k]? = some v →
       AList.lookup stored.virtualValues ⟨birBase locals graph + q.2.id⟩ = some v) ∧
     (∀ r, (∀ q ∈ regs, q.2.id ≠ r) →
@@ -2704,12 +2704,12 @@ private theorem writeParams_regs_inv {slice : Slice} {profile : Profile}
 
 /-- Convenience specialization for 1-register writes (`.read`, `.arithmetic`). -/
 private theorem writeParams_one_reg_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hLk : AList.lookup bir.functions bir.entry = some (locals, graph))
     {ty : (sliceLanguage slice).operands.Ty}
-    {dst : SSAValue (sliceLanguage slice).operands.Ty ty}
+    {dst : LegacySSAValue (sliceLanguage slice).operands.Ty ty}
     {v : (sliceLanguage slice).operands.Val}
     {p stored : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p)
@@ -2730,13 +2730,13 @@ private theorem writeParams_one_reg_inv {slice : Slice} {profile : Profile}
 
 /-- Convenience specialization for 2-register writes (`.addWithOverflow`). -/
 private theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hLk : AList.lookup bir.functions bir.entry = some (locals, graph))
     {ty₁ ty₂ : (sliceLanguage slice).operands.Ty}
-    {dst : SSAValue (sliceLanguage slice).operands.Ty ty₁}
-    {flag : SSAValue (sliceLanguage slice).operands.Ty ty₂}
+    {dst : LegacySSAValue (sliceLanguage slice).operands.Ty ty₁}
+    {flag : LegacySSAValue (sliceLanguage slice).operands.Ty ty₂}
     {v₁ v₂ : (sliceLanguage slice).operands.Val}
     {p stored : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p) (hNe : dst.id ≠ flag.id)
@@ -2751,7 +2751,7 @@ private theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
       AList.lookup stored.virtualValues ⟨birBase locals graph + r⟩ =
         AList.lookup p.virtualValues ⟨birBase locals graph + r⟩ := by
   have hNd : ([⟨ty₁, dst⟩, ⟨ty₂, flag⟩].map
-      fun (q : Sigma (SSAValue (sliceLanguage slice).operands.Ty)) => q.2.id).Nodup := by
+      fun (q : Sigma (LegacySSAValue (sliceLanguage slice).operands.Ty)) => q.2.id).Nodup := by
     simp [hNe]
   have h := writeParams_regs_inv hLk (regs := [⟨ty₁, dst⟩, ⟨ty₂, flag⟩]) (values := [v₁, v₂])
     hPure hNd hWP
@@ -2765,7 +2765,7 @@ private theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
     · exact hr1.symm
     · exact hr2.symm
 
-/-! ### Full `BIR.Execution` frame-purity theorem (`bir_reachable_stays_in_entry`) -/
+/-! ### Full `LegacyBIR.Execution` frame-purity theorem (`bir_reachable_stays_in_entry`) -/
 
 private theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → List β}
     (h : (xs.flatMap f).Nodup) {x : α} (hx : x ∈ xs) : (f x).Nodup := by
@@ -2790,7 +2790,7 @@ private theorem applyOperation_pure_callers_zero {slice : Slice} {profile : Prof
       rfl
 
 private theorem applyOperation_pure_eq {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {p : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p) :
     Memory.applyOperation (Memory.prepareAddresses p []) false
@@ -2899,11 +2899,11 @@ private theorem readOperands_preserves_pure_base {language : CoreLanguage}
         exact ⟨hC1.trans hC0, hZ1, hE1.trans hE0⟩
 
 private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {state next : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir state)
     (hExec : execBIRStep bir state = some next) :
-    (BIR.Execution (language := sliceLanguage slice)).step bir state next := by
+    (LegacyBIR.Execution (language := sliceLanguage slice)).step bir state next := by
   let sLang := sliceLanguage slice
   let mem := birMemoryView (language := sLang) bir
   unfold execBIRStep at hExec
@@ -2915,14 +2915,14 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
   | some _ => simp [hRes] at hExec
   | none =>
     simp only [hRes, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hExec
-    have hHostedNone : BIR.hostedResult (language := sLang) bir state = none := by
+    have hHostedNone : LegacyBIR.hostedResult (language := sLang) bir state = none := by
       rw [birHostedResult_eq]; exact hRes
     have hTracePref : Concrete.Contracts.TracePrefix
-        ((BIR.Execution (language := sLang)).trace bir state)
-        ((BIR.Execution (language := sLang)).trace bir next) := by
-      have hTrNil : (BIR.Execution (language := sLang)).trace bir state = [] := by
+        ((LegacyBIR.Execution (language := sLang)).trace bir state)
+        ((LegacyBIR.Execution (language := sLang)).trace bir next) := by
+      have hTrNil : (LegacyBIR.Execution (language := sLang)).trace bir state = [] := by
         change (state.effects.map ProcessEvent.effect ++
-          ((BIR.hostedResult (language := sLang) bir state).map
+          ((LegacyBIR.hostedResult (language := sLang) bir state).map
             fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = []
         rw [hPure.effects, hHostedNone]; rfl
       rw [hTrNil]
@@ -3115,17 +3115,17 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                     · simp only [hTyEq, decide_false, Bool.not_false, ↓reduceIte] at hExec; cases hExec
 
 private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
-    (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
-    {locals : LocalTypes (sliceLanguage slice).operands.Ty} {graph : BIRGraph (sliceLoweringLanguage slice)}
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
+    {locals : LocalTypes (sliceLanguage slice).operands.Ty} {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
     {p p' : MemoryRegisters (sliceLanguage slice) profile}
     (hPure : FramePure bir p)
-    (hReach : p.block ∈ BIR.reachableBlocks graph)
-    (hStep : (BIR.Execution (language := sliceLanguage slice)).step bir p p') :
-    FramePure bir p' ∧ p'.block ∈ BIR.reachableBlocks graph := by
+    (hReach : p.block ∈ LegacyBIR.reachableBlocks graph)
+    (hStep : (LegacyBIR.Execution (language := sliceLanguage slice)).step bir p p') :
+    FramePure bir p' ∧ p'.block ∈ LegacyBIR.reachableBlocks graph := by
   let sLang := sliceLanguage slice
   let sLow := sliceLoweringLanguage slice
   have hMemEq := birMemoryView_eq bir
@@ -3303,18 +3303,18 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
   subst hBlkEq
   have hRawId : blk.id = p.block := hBlkId
   -- Obtain block-param nodup from `hWF.registerFormation`
-  let normGraphCfg : NormalizedCFG sLow :=
+  let normGraphCfg : LegacyNormalizedCFG sLow :=
     ⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
+      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
   have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (RegisterIR.bir bir).normalize.functions :=
+  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions :=
     List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
   obtain ⟨_, _, _, hDefsNd, _, _⟩ :=
     (hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem).2.2.2
   have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
     intro b hb
-    have hnb : (⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending,
-        b.boundaryOrigins⟩ : Block _ _ (RegTerminator sLow)) ∈ normGraphCfg.blocks :=
+    have hnb : (⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending,
+        b.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator sLow)) ∈ normGraphCfg.blocks :=
       List.mem_map.mpr ⟨b, hb, rfl⟩
     unfold functionDefTable at hDefsNd
     rw [List.map_flatMap] at hDefsNd
@@ -3393,7 +3393,7 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
         edge ∈ blk.ending.successors → FramePure bir st →
         (birMemoryView bir).Transfer ⟨edge.target, edge.arguments.map (birOpnd (birBase locals graph))⟩
           st p' false →
-        FramePure bir p' ∧ p'.block ∈ BIR.reachableBlocks graph := by
+        FramePure bir p' ∧ p'.block ∈ LegacyBIR.reachableBlocks graph := by
       intro edge st hEdgeMem hStPure hTr
       obtain ⟨values, afterRead, tgtBlk, hRd, hTgtAt, _, hPO⟩ := hTr
       have hPr := (readOperands_virtual_inv hStPure hRd).1
@@ -3409,8 +3409,8 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
           hPr.zeroValues, hPr.addressIds, hPr.movedFields, hPr.bytes⟩
       obtain ⟨hPureEnd, hBlkEnd, _, _, _, _⟩ :=
         writeParams_regs_inv hEntry hStartPure (hParamsNd rawTgt hRawTgtMem) hPO
-      have hTgtReach : edge.target ∈ BIR.reachableBlocks graph := by
-        unfold BIR.reachableBlocks at hReach ⊢
+      have hTgtReach : edge.target ∈ LegacyBIR.reachableBlocks graph := by
+        unfold LegacyBIR.reachableBlocks at hReach ⊢
         rw [mem_reachGraph_iff] at hReach ⊢
         refine .snoc (hRawId ▸ hReach) ?_ (List.mem_map.mpr ⟨rawTgt, hRawTgtMem, hTgtId⟩)
           (by intro h; cases h)
@@ -3427,27 +3427,27 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
       cases hS : bir.sites[slot.index]? <;> rw [hS] at hCtrl <;> exact False.elim hCtrl
     | jump edge =>
       rw [hEnd] at hCtrl
-      exact hTrStep edge p (by simp [hEnd, BIRTerm.successors]) hPure hCtrl
+      exact hTrStep edge p (by simp [hEnd, LegacyBIRTerm.successors]) hPure hCtrl
     | branch test yes no =>
       rw [hEnd] at hCtrl
       obtain ⟨_, afterRead, flag, hRd, _, hTr⟩ := hCtrl
       have hPr := (readValue_virtual_inv hPure hRd).1
       cases flag with
       | true =>
-        exact hTrStep yes afterRead (by simp [hEnd, BIRTerm.successors]) hPr hTr
+        exact hTrStep yes afterRead (by simp [hEnd, LegacyBIRTerm.successors]) hPr hTr
       | false =>
-        exact hTrStep no afterRead (by simp [hEnd, BIRTerm.successors]) hPr hTr
+        exact hTrStep no afterRead (by simp [hEnd, LegacyBIRTerm.successors]) hPr hTr
 
-/-- Every reachable execution state of `BIR.Execution` on a well-formed LCB `BIR` with
-`firstUnsupported = none` remains in `bir.entry` with `callers = []` and pure virtual frame
+/-- Every reachable execution state of `LegacyBIR.Execution` on a well-formed LCB `BIR` with
+`legacyFirstUnsupported = none` remains in `bir.entry` with `callers = []` and pure virtual frame
 state (no materialized allocations, no side effects, no resource exhaustion). -/
 theorem bir_reachable_stays_in_entry {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
-    (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {s : MemoryRegisters (sliceLanguage slice) profile}
-    (hFin : (BIR.Execution (language := sliceLanguage slice)).finite bir s) :
+    (hFin : (LegacyBIR.Execution (language := sliceLanguage slice)).finite bir s) :
     s.frame = bir.entry ∧ s.callers = [] ∧ s.resourceExhausted = false ∧
     s.effects = [] ∧ s.materialized = [] ∧ s.zeroValues = [] ∧
     s.addressIds = [] ∧ s.movedFields = [] ∧ s.bytes = Mem.Memory.empty := by
@@ -3461,37 +3461,37 @@ theorem bir_reachable_stays_in_entry {slice : Slice} {profile : Profile}
     exact ⟨(loc, gr), alist_lookup_of_mem_nodup hnd hm⟩
   obtain ⟨⟨locals, graph⟩, hEntry⟩ := hEntryEx
   obtain ⟨start, hInit, hSteps⟩ := hFin
-  have hInitEq : start = BIR.entryState bir := hInit
+  have hInitEq : start = LegacyBIR.entryState bir := hInit
   subst hInitEq
-  have hEntryBlkReach : (BIR.entryState (language := sLang) bir).block ∈ BIR.reachableBlocks graph := by
+  have hEntryBlkReach : (LegacyBIR.entryState (language := sLang) bir).block ∈ LegacyBIR.reachableBlocks graph := by
     have hMemEq := birMemoryView_eq bir
     have hGraphAt := birMemoryView_graphAt hEntry
     have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
-    let normGraphCfg : NormalizedCFG sLow :=
+    let normGraphCfg : LegacyNormalizedCFG sLow :=
       ⟨graph.entry, graph.blocks.toList.map fun b =>
-        ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-    have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (RegisterIR.bir bir).normalize.functions :=
+        ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
+    have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions :=
       List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
     obtain ⟨_, _, ⟨normEntry, hNE, hNEId, _⟩, _, _, _⟩ :=
       (hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem).2.2.2
     obtain ⟨entryBlk, hEBMem, hEBEq⟩ := List.mem_map.mp hNE
     have hEBId : entryBlk.id = graph.entry := (congrArg Block.id hEBEq).trans hNEId
-    have hBlkEq : (BIR.entryState (language := sLang) bir).block = graph.entry := by
-      unfold BIR.entryState
+    have hBlkEq : (LegacyBIR.entryState (language := sLang) bir).block = graph.entry := by
+      unfold LegacyBIR.entryState
       rw [← hMemEq]
       show (((birMemoryView bir).graphAt (birMemoryView bir).entry).map CFG.entry).getD ⟨0⟩ = graph.entry
       change (((birMemoryView bir).graphAt bir.entry).map CFG.entry).getD ⟨0⟩ = graph.entry
       rw [hGraphAt]
       rfl
     rw [hBlkEq]
-    unfold BIR.reachableBlocks
+    unfold LegacyBIR.reachableBlocks
     rw [mem_reachGraph_iff]
     exact .refl (List.mem_map.mpr ⟨entryBlk, hEBMem, hEBId⟩) (by intro h; cases h)
-  have hStartPure : FramePure bir (BIR.entryState (language := sLang) bir) :=
+  have hStartPure : FramePure bir (LegacyBIR.entryState (language := sLang) bir) :=
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have hInv : ∀ {a b}, Steps ((BIR.Execution (language := sLang)).step bir) a b →
-      FramePure bir a → a.block ∈ BIR.reachableBlocks graph →
-      FramePure bir b ∧ b.block ∈ BIR.reachableBlocks graph := by
+  have hInv : ∀ {a b}, Steps ((LegacyBIR.Execution (language := sLang)).step bir) a b →
+      FramePure bir a → a.block ∈ LegacyBIR.reachableBlocks graph →
+      FramePure bir b ∧ b.block ∈ LegacyBIR.reachableBlocks graph := by
     intro a b hSt
     induction hSt with
     | nil _ => intro hp hr; exact ⟨hp, hr⟩
@@ -3524,12 +3524,12 @@ private theorem block_eq_of_id_eq {Ty : Type} {lang : LoweringLanguage Ty}
       | tail _ h2t => exact ih hnd.2 h1t h2t
 
 private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {blocks : List (BIRBlock lang)}
+    {graph : LegacyBIRGraph lang} {blocks : List (BIRBlock lang)}
     (hOrd : orderedReachableBlocks graph = some blocks)
     (hNd : (graph.blocks.toList.map Block.id).Nodup) :
     (blocks.map Block.id).Nodup ∧
-    (∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ BIR.reachableBlocks graph) ∧
-    (∀ blk ∈ graph.blocks.toList, blk.id ∈ BIR.reachableBlocks graph → blk ∈ blocks) ∧
+    (∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ LegacyBIR.reachableBlocks graph) ∧
+    (∀ blk ∈ graph.blocks.toList, blk.id ∈ LegacyBIR.reachableBlocks graph → blk ∈ blocks) ∧
     (∃ e0 rest, blocks = e0 :: rest ∧ e0.id = graph.entry) := by
   unfold orderedReachableBlocks at hOrd
   cases hFind : graph.blocks.toList.find? (·.id == graph.entry) with
@@ -3539,8 +3539,8 @@ private theorem orderedReachable_nodup {Ty : Type} {lang : LoweringLanguage Ty}
     cases Option.some.inj hOrd
     have hEMem := List.mem_of_find?_eq_some hFind
     have hEId : entryBlk.id = graph.entry := eq_of_beq (by simpa using List.find?_some hFind)
-    have hEReach : graph.entry ∈ BIR.reachableBlocks graph := by
-      unfold BIR.reachableBlocks
+    have hEReach : graph.entry ∈ LegacyBIR.reachableBlocks graph := by
+      unfold LegacyBIR.reachableBlocks
       rw [mem_reachGraph_iff]
       exact .refl (List.mem_map.mpr ⟨entryBlk, hEMem, hEId⟩) (by intro h; cases h)
     refine ⟨?_, ?_, ?_, ⟨entryBlk, _, rfl, hEId⟩⟩
@@ -3839,12 +3839,12 @@ private theorem list_zipIdx_flatMap_eq {α β : Type} (f : α → List β) :
   | k, a :: rest => by simp [List.zipIdx, list_zipIdx_flatMap_eq f (k + 1) rest]
 
 private theorem emitUnvalidated_ok_inv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (h : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output) :
     profile.backend = .lcb ∧
     ¬ (LCBInput.trapCapacity < bir.sites.size) ∧
     bir.requiresLCBLinking = false ∧
-    firstUnsupported (language := sliceLanguage slice) bir = none ∧
+    legacyFirstUnsupported (language := sliceLanguage slice) bir = none ∧
     output.sites = bir.sites ∧
     ∃ locals graph blocks norm sBlocks,
       AList.lookup bir.functions bir.entry = some (locals, graph) ∧
@@ -3868,7 +3868,7 @@ private theorem emitUnvalidated_ok_inv {slice : Slice} {profile : Profile}
     · simp only [hCap, ↓reduceIte] at h
       cases hLink : bir.requiresLCBLinking
       · simp only [hLink, Bool.false_eq_true, ↓reduceIte] at h
-        cases hSup : firstUnsupported (language := sliceLanguage slice) bir with
+        cases hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir with
         | some _ => simp only [hSup, throw, throwThe, MonadExceptOf.throw] at h; cases h
         | none =>
           simp only [hSup] at h
@@ -3903,15 +3903,15 @@ private theorem emitUnvalidated_ok_inv {slice : Slice} {profile : Profile}
   · simp only [hBack, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h; cases h
 
 private structure LCBCtx {slice : Slice} {profile : Profile}
-    (bir : BIR (sliceLoweringLanguage slice) profile) (output : LCBInput profile) where
-  hWF : BIR.WF (language := sliceLanguage slice) bir
+    (bir : LegacyBIR (sliceLoweringLanguage slice) profile) (output : LCBInput profile) where
+  hWF : LegacyBIR.WF (language := sliceLanguage slice) bir
   hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output
   hBackend : profile.backend = .lcb
   hCap : ¬ (LCBInput.trapCapacity < bir.sites.size)
-  hSup : firstUnsupported (language := sliceLanguage slice) bir = none
+  hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none
   hSitesEq : output.sites = bir.sites
   locals : LocalTypes (sliceLanguage slice).operands.Ty
-  graph : BIRGraph (sliceLoweringLanguage slice)
+  graph : LegacyBIRGraph (sliceLoweringLanguage slice)
   blocks : List (BIRBlock (sliceLoweringLanguage slice))
   norm : NormGraph (sliceLoweringLanguage slice)
   sBlocks : List Source.Block
@@ -3930,8 +3930,8 @@ private structure LCBCtx {slice : Slice} {profile : Profile}
   hNodesNd : (graph.blocks.toList.map Block.id).Nodup
   hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup
   hBlocksNd : (blocks.map Block.id).Nodup
-  hBlocksSub : ∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ BIR.reachableBlocks graph
-  hBlocksCov : ∀ blk ∈ graph.blocks.toList, blk.id ∈ BIR.reachableBlocks graph → blk ∈ blocks
+  hBlocksSub : ∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ LegacyBIR.reachableBlocks graph
+  hBlocksCov : ∀ blk ∈ graph.blocks.toList, blk.id ∈ LegacyBIR.reachableBlocks graph → blk ∈ blocks
   hBlocksCons : blocks = entryBlk :: restBlks
   hEntryBlkId : entryBlk.id = graph.entry
   hRealBlocks : (indexed blocks).mapM
@@ -3953,7 +3953,7 @@ private structure LCBCtx {slice : Slice} {profile : Profile}
 namespace LCBCtx
 
 variable {slice : Slice} {profile : Profile}
-  {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+  {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
 
 private abbrev base (ctx : LCBCtx bir output) : Nat := birBase ctx.locals ctx.graph
 private abbrev entryHasPreds (ctx : LCBCtx bir output) : Bool := hasIncomingEdge ctx.blocks ctx.graph.entry
@@ -4091,7 +4091,7 @@ private theorem indicesAt (ctx : LCBCtx bir output) {rk : Nat} {blk : BIRBlock (
   alist_lookup_of_mem_nodup ctx.indicesNodup (List.mem_map.mpr ⟨(rk, blk), getElem?_indexed_mem hGet, rfl⟩)
 
 private theorem regIdParam (ctx : LCBCtx bir output) {j k : Nat}
-    {nb : NormBlock (sliceLoweringLanguage slice)} {p : Sigma (SSAValue EarlyTy)}
+    {nb : NormBlock (sliceLoweringLanguage slice)} {p : Sigma (LegacySSAValue EarlyTy)}
     (hNb : ctx.norm.blocks[j]? = some nb) (hjNe : j ≠ 0) (hp : nb.params[k]? = some p) :
     regId ctx.norm p.2.id = some (blockBase ctx.norm j + k) := by
   apply alist_lookup_of_mem_nodup ctx.hRegIdsKeysNodup
@@ -4101,7 +4101,7 @@ private theorem regIdParam (ctx : LCBCtx bir output) {j k : Nat}
 
 private theorem regIdInst (ctx : LCBCtx bir output) {j i r off : Nat}
     {nb : NormBlock (sliceLoweringLanguage slice)}
-    {op : LocatedOp (SSAInst (sliceLoweringLanguage slice))}
+    {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     (hNb : ctx.norm.blocks[j]? = some nb) (hi : nb.body[i]? = some op)
     (hDef : (r, off) ∈ instDefs op.instruction) :
     regId ctx.norm r = some (blockBase ctx.norm j + instBase j nb i + off) := by
@@ -4153,16 +4153,16 @@ private theorem blockAt (ctx : LCBCtx bir output) {p : MemoryRegisters (sliceLan
 end LCBCtx
 
 private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     {blocks : List (BIRBlock (sliceLoweringLanguage slice))}
     {entryBlk : BIRBlock (sliceLoweringLanguage slice)}
     {restBlks : List (BIRBlock (sliceLoweringLanguage slice))}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
     (hOrd : orderedReachableBlocks graph = some blocks)
     (hBlocksCons : blocks = entryBlk :: restBlks)
-    (hSafe : ProgramSafe (BIR.Execution (language := sliceLanguage slice)) bir) :
+    (hSafe : ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice)) bir) :
     entryBlk.params = [] := by
   let sLang := sliceLanguage slice
   let sLow := sliceLoweringLanguage slice
@@ -4172,9 +4172,9 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
   by_cases hEP : entryBlk.params.length = 0
   · exact List.eq_nil_of_length_eq_zero hEP
   · exfalso
-    let p0 := BIR.entryState (language := sLang) bir
+    let p0 := LegacyBIR.entryState (language := sLang) bir
     have hP0Blk : p0.block = graph.entry := by
-      unfold p0 BIR.entryState
+      unfold p0 LegacyBIR.entryState
       rw [← hMemEq]
       change (((birMemoryView bir).graphAt bir.entry).map CFG.entry).getD ⟨0⟩ = graph.entry
       rw [hGraphAt]; rfl
@@ -4251,7 +4251,7 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
       rw [List.length_map] at hEqLen
       exact Nat.succ_ne_self _ hEqLen
     · intro o hRes
-      change BIR.hostedResult (language := sLang) bir p0 = some o at hRes
+      change LegacyBIR.hostedResult (language := sLang) bir p0 = some o at hRes
       rw [birHostedResult_eq] at hRes
       have hTermNone : (birMemoryView bir).terminalObservation p0 = none := by
         unfold Memory.terminalObservation
@@ -4273,12 +4273,12 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
       cases hRes
 
 private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
-    (hSup : firstUnsupported (language := sliceLanguage slice) bir = none)
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
-    {graph : BIRGraph (sliceLoweringLanguage slice)}
+    {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     {blocks : List (BIRBlock (sliceLoweringLanguage slice))}
     {norm : NormGraph (sliceLoweringLanguage slice)}
     {entryBlk : BIRBlock (sliceLoweringLanguage slice)}
@@ -4287,10 +4287,10 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     (hNodesNd : (graph.blocks.toList.map Block.id).Nodup)
     (hDefsNd : (List.map Prod.fst (functionDefTable
       (⟨graph.entry, graph.blocks.toList.map fun b =>
-        ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩ :
-        NormalizedCFG (sliceLoweringLanguage slice)))).Nodup)
+        ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩ :
+        LegacyNormalizedCFG (sliceLoweringLanguage slice)))).Nodup)
     (hBlocksNd : (blocks.map Block.id).Nodup)
-    (hBlocksSub : ∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ BIR.reachableBlocks graph)
+    (hBlocksSub : ∀ blk ∈ blocks, blk ∈ graph.blocks.toList ∧ blk.id ∈ LegacyBIR.reachableBlocks graph)
     (hRealBlocks : (indexed blocks).mapM
       (normalizeBlock (if hasIncomingEdge blocks graph.entry then 1 else 0)
         (blockIndexTable (if hasIncomingEdge blocks graph.entry then 1 else 0) blocks)
@@ -4333,14 +4333,14 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
         congr 1
         rw [List.map_append, List.map_map, List.map_flatMap]
         congr 1
-        · have hP : ∀ m (ps : List (Sigma (SSAValue EarlyTy))),
+        · have hP : ∀ m (ps : List (Sigma (LegacySSAValue EarlyTy))),
               (Backend.Runtime.indexedFrom m ps).map (fun q => q.2.2.id) = ps.map (fun p => p.2.id) := by
             intro m ps
             induction ps generalizing m with
             | nil => rfl
             | cons a r ihp => simp [Backend.Runtime.indexedFrom, ihp]
           exact hP 0 nb.params
-        · have hB : ∀ m (ops : List (LocatedOp (SSAInst sLow))),
+        · have hB : ∀ m (ops : List (LocatedOp (LegacySSAInst sLow))),
               (Backend.Runtime.indexedFrom m ops).flatMap
                 (fun o => (instDefs o.2.instruction).map Prod.fst) =
               ops.flatMap (fun op => (instDefs op.instruction).map Prod.fst) := by
@@ -4348,7 +4348,7 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
             induction ops generalizing m with
             | nil => rfl
             | cons a r ihb => simp [Backend.Runtime.indexedFrom, ihb]
-          have h1 : ∀ (o : Nat × LocatedOp (SSAInst sLow)),
+          have h1 : ∀ (o : Nat × LocatedOp (LegacySSAInst sLow)),
               ((instDefs o.2.instruction).map (fun d => (d.1, blockBase norm n + instBase n nb o.1 + d.2))).map Prod.fst =
               (instDefs o.2.instruction).map Prod.fst := by
             intro o; rw [List.map_map]; rfl
@@ -4427,7 +4427,7 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
           rcases lcb_reachable_inst_classify hBackend hWF hSup hEntry hBlkGraph hBlkReach hOp with
             ⟨_, _, _, _, hI⟩ | ⟨_, _, _, _, _, _, _, _, _, hI⟩ | ⟨_, _, _, _, _, _, _, hI⟩ <;>
             rw [hI] <;> rfl
-        have hFM : ∀ (ops : List (LocatedOp (SSAInst sLow))),
+        have hFM : ∀ (ops : List (LocatedOp (LegacySSAInst sLow))),
             (∀ op ∈ ops, (instDefs op.instruction).map Prod.fst = op.instruction.defs.map Prod.fst) →
             ops.flatMap (fun op => (instDefs op.instruction).map Prod.fst) =
             ops.flatMap (fun op => op.instruction.defs.map Prod.fst) := by
@@ -4454,7 +4454,7 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
       intro blk
       rw [List.map_append, List.map_map, List.map_flatMap]
       congr 1
-      have hM : ∀ p : LocatedOp (SSAInst sLow) × Nat,
+      have hM : ∀ p : LocatedOp (LegacySSAInst sLow) × Nat,
           (p.1.instruction.defs.map fun d => (d.1, (d.2, DefSite.mk blk.id (.inst p.2)))).map Prod.fst =
           p.1.instruction.defs.map Prod.fst := fun p => by rw [List.map_map]; rfl
       simp only [hM]
@@ -4480,19 +4480,19 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     (fun b hb => (hBlocksSub b hb).1)
 
 private theorem buildLCBCtx {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output)
-    (hSafe : ProgramSafe (BIR.Execution (language := sliceLanguage slice)) bir) :
+    (hSafe : ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice)) bir) :
     Nonempty (LCBCtx bir output) := by
   let sLow := sliceLoweringLanguage slice
   obtain ⟨hBackend, hCap, _, hSup, hSitesEq, locals, graph, blocks, norm, sBlocks,
     hEntry, hOrd, hNorm, hSBlocks, hBodyEq⟩ := emitUnvalidated_ok_inv hEmit
   have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
-  let normGraphCfg : NormalizedCFG sLow :=
+  let normGraphCfg : LegacyNormalizedCFG sLow :=
     ⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (RegisterIR.bir bir).normalize.functions :=
+      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
+  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions :=
     List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
   have hFnFormed := hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem
   have hNodesNd : (graph.blocks.toList.map Block.id).Nodup := by
@@ -4500,8 +4500,8 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
   obtain ⟨_, _, _, hDefsNd, _, _⟩ := hFnFormed.2.2.2
   have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
     intro b hb
-    have hnb : (⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending,
-        b.boundaryOrigins⟩ : Block _ _ (RegTerminator sLow)) ∈ normGraphCfg.blocks :=
+    have hnb : (⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending,
+        b.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator sLow)) ∈ normGraphCfg.blocks :=
       List.mem_map.mpr ⟨b, hb, rfl⟩
     unfold functionDefTable at hDefsNd
     rw [List.map_flatMap] at hDefsNd
@@ -4549,7 +4549,7 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
     hNormBlksEq, hEntryParamsEmpty, hRegIdsKeysNodup⟩⟩
 
 private structure SimInv {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     (p : MemoryRegisters (sliceLanguage slice) profile) (q : Source.State) : Prop where
   pure : FramePure bir p
@@ -4570,10 +4570,10 @@ private structure SimInv {slice : Slice} {profile : Profile}
     ∀ slot, regId ctx.norm r = some slot → q.environment[slot]? = some (some (encVal v))
 
 private theorem sim_readAgree {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
-    {ty : EarlyTy} {read : SSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
+    {ty : EarlyTy} {read : LegacySSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
     {opnd : Source.Operand} {v : EarlyValue} {afterRead : MemoryRegisters (sliceLanguage slice) profile}
     (hSim : SimInv ctx p q)
     (hEm : emitRead (sliceLanguage slice) ctx.norm read = .ok opnd)
@@ -4606,15 +4606,15 @@ private theorem sim_readAgree {slice : Slice} {profile : Profile}
         bind, Except.bind, pure, Except.pure]
 
 private theorem sim_terminal {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {obs : Concrete.Contracts.Observation}
     (hSim : SimInv ctx p q)
-    (hRes : (BIR.Execution (language := sliceLanguage slice)).result bir p obs) :
+    (hRes : (LegacyBIR.Execution (language := sliceLanguage slice)).result bir p obs) :
     ∃ w, Source.step output.body q = .ok (.returned w) ∧
       lcbRuntimeResult bir.project output w = some obs ∧
-      (BIR.Execution (language := sliceLanguage slice)).trace bir p =
+      (LegacyBIR.Execution (language := sliceLanguage slice)).trace bir p =
         (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).trace output (some q) := by
   let sLang := sliceLanguage slice
   let sLow := sliceLoweringLanguage slice
@@ -4623,7 +4623,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
   have hBlkAt := ctx.blockAt hSim.pure hBlkGet hPBlk
   have hBlkGraph := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).1
   have hBlkReach := (ctx.hBlocksSub blk (List.mem_of_getElem? hBlkGet)).2
-  change BIR.hostedResult (language := sLang) bir p = some obs at hRes
+  change LegacyBIR.hostedResult (language := sLang) bir p = some obs at hRes
   rw [birHostedResult_eq] at hRes
   have hResOrig : birHostedResult (birMemoryView (language := sLang) bir) p = some obs := hRes
   unfold birHostedResult at hRes
@@ -4751,10 +4751,10 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                   simp only [hLt, ↓reduceIte]
                 refine ⟨word n, hStepRet, hRt, ?_⟩
                 change (p.effects.map ProcessEvent.effect ++
-                  ((BIR.hostedResult (language := sLang) bir p).map
+                  ((LegacyBIR.hostedResult (language := sLang) bir p).map
                     fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = _
                 rw [lcbExecution_trace_eq]
-                have hHosted : BIR.hostedResult (language := sLang) bir p =
+                have hHosted : LegacyBIR.hostedResult (language := sLang) bir p =
                     some (.returned (UInt8.ofNat n.toNat) ByteArray.empty) := by
                   rw [birHostedResult_eq]; unfold birHostedResult; rw [hTObs]; rfl
                 rw [hHosted, hSim.pure.effects]
@@ -4813,10 +4813,10 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
           rw [hDiagEq]; exact hRt
         refine ⟨trapWord slot.index, hStepRet, hRtObs, ?_⟩
         change (p.effects.map ProcessEvent.effect ++
-          ((BIR.hostedResult (language := sLang) bir p).map
+          ((LegacyBIR.hostedResult (language := sLang) bir p).map
             fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = _
         rw [lcbExecution_trace_eq]
-        have hHosted : BIR.hostedResult (language := sLang) bir p =
+        have hHosted : LegacyBIR.hostedResult (language := sLang) bir p =
             some (.trapped 134 entry.kind resolved
               (trapDiagnostic bir.project entry.kind entry.origin.operation entry.origin.lexical)) := by
           rw [birHostedResult_eq]; exact hResOrig
@@ -4825,15 +4825,15 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
           List.map_nil, List.nil_append]
 
 private theorem sim_step_read {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
     {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
-    {op : LocatedOp (SSAInst (sliceLoweringLanguage slice))}
-    {ty : EarlyTy} {dst : SSAValue EarlyTy ty}
+    {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
+    {ty : EarlyTy} {dst : LegacySSAValue EarlyTy ty}
     {fop : (sliceLoweringLanguage slice).operation .read [ty] ty}
-    {arg : SSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
+    {arg : LegacySSARead EarlyTy (sliceLoweringLanguage slice).literal ty}
     (hSim : SimInv ctx p q) (hPure' : FramePure bir p')
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
     (hBlkGet : ctx.blocks[rk]? = some blk) (hPBlk : p.block = blk.id) (hQBlk : q.block = ctx.offset + rk)
@@ -4973,16 +4973,16 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
           exact hAt slot hSlot
 
 private theorem sim_step_arith {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
     {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
-    {op : LocatedOp (SSAInst (sliceLoweringLanguage slice))}
+    {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
     {mOp : MachineOp} {wOp : WrapOp} {t : IntTy}
-    {dst : SSAValue EarlyTy (.scalar (.int t))}
+    {dst : LegacySSAValue EarlyTy (.scalar (.int t))}
     {fop : (sliceLoweringLanguage slice).operation (.arithmetic mOp) [.scalar (.int t), .scalar (.int t)] (.scalar (.int t))}
-    {lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal (.scalar (.int t))}
+    {lhs rhs : LegacySSARead EarlyTy (sliceLoweringLanguage slice).literal (.scalar (.int t))}
     (hWOp : wrapOpOfMachineOp mOp = some wOp) (htProf : inWordProfile t = true)
     (hSim : SimInv ctx p q) (hPure' : FramePure bir p')
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
@@ -5164,15 +5164,15 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
               exact hAt slot hSlot
 
 private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
     {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
-    {op : LocatedOp (SSAInst (sliceLoweringLanguage slice))}
-    {t : IntTy} {dst : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t)}
-    {flag : SSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).bool)}
-    {lhs rhs : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}
+    {op : LocatedOp (LegacySSAInst (sliceLoweringLanguage slice))}
+    {t : IntTy} {dst : LegacySSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).intTy t)}
+    {flag : LegacySSAValue (sliceLanguage slice).operands.Ty ((sliceLoweringLanguage slice).bool)}
+    {lhs rhs : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}
     (htProf : inWordProfile t = true) (hNe : dst.id ≠ flag.id)
     (hSim : SimInv ctx p q) (hPure' : FramePure bir p')
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
@@ -5331,7 +5331,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
             exact hAt slot hSlot
 
 private theorem sim_doTransfer {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {st p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
@@ -5602,10 +5602,10 @@ private theorem sim_doTransfer {slice : Slice} {profile : Profile}
     hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT,
     by rw [hInstEnd]; exact Nat.zero_le _, by simp [hInstEnd]⟩, hEnv'Sz, ?_⟩
   intro r v hr
-  have hInParamsDec : (∃ (k : Nat) (pParam : Sigma (SSAValue EarlyTy)), tgtBlk.params[k]? = some pParam ∧ pParam.2.id = r) ∨
+  have hInParamsDec : (∃ (k : Nat) (pParam : Sigma (LegacySSAValue EarlyTy)), tgtBlk.params[k]? = some pParam ∧ pParam.2.id = r) ∨
       (∀ qParam ∈ tgtBlk.params, qParam.2.id ≠ r) := by
-    have go : ∀ (ps : List (Sigma (SSAValue EarlyTy))),
-        (∃ (j : Nat) (pParam : Sigma (SSAValue EarlyTy)), ps[j]? = some pParam ∧ pParam.2.id = r) ∨
+    have go : ∀ (ps : List (Sigma (LegacySSAValue EarlyTy))),
+        (∃ (j : Nat) (pParam : Sigma (LegacySSAValue EarlyTy)), ps[j]? = some pParam ∧ pParam.2.id = r) ∨
         (∀ qParam ∈ ps, qParam.2.id ≠ r) := by
       intro ps
       induction ps with
@@ -5684,7 +5684,7 @@ private theorem nat_beq_false_of_ne {a b : Nat} (h : a ≠ b) : (a == b) = false
   | true => exact absurd (Nat.eq_of_beq_eq_true hB) h
 
 private theorem sim_step_jump {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
@@ -5730,11 +5730,11 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
     obtain ⟨raw, hRawMem, hRawEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
     exact ⟨raw, hRawMem, (congrArg Block.id hRawEq).trans hId, hRawEq.symm⟩
   obtain ⟨tgtBlk, hTgtGraphMem, hTgtId, hMTgtEq⟩ := hTgtGraph
-  have hTgtReach : edge.target ∈ BIR.reachableBlocks ctx.graph := by
-    unfold BIR.reachableBlocks at hBlkReach ⊢
+  have hTgtReach : edge.target ∈ LegacyBIR.reachableBlocks ctx.graph := by
+    unfold LegacyBIR.reachableBlocks at hBlkReach ⊢
     rw [mem_reachGraph_iff] at hBlkReach ⊢
     refine .snoc hBlkReach ?_ (List.mem_map.mpr ⟨tgtBlk, hTgtGraphMem, hTgtId⟩) (by intro h; cases h)
-    exact List.mem_flatMap.mpr ⟨blk, hBlkGraph, List.mem_map.mpr ⟨edge, by simp [hEnd, BIRTerm.successors], rfl⟩⟩
+    exact List.mem_flatMap.mpr ⟨blk, hBlkGraph, List.mem_map.mpr ⟨edge, by simp [hEnd, LegacyBIRTerm.successors], rfl⟩⟩
   have hTgtInBlks : tgtBlk ∈ ctx.blocks := ctx.hBlocksCov tgtBlk hTgtGraphMem (hTgtId.symm ▸ hTgtReach)
   obtain ⟨tgtRk, hTgtGet⟩ := List.mem_iff_getElem?.mp hTgtInBlks
   obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
@@ -5775,7 +5775,7 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
     rw [hMTgtEq] at hPO ⊢
     exact execWriteParams_of_writeParams ctx.hEntry hPrAR.frame hPrAR.movedFields
       (fun q hq => by obtain ⟨p0, _, rfl⟩ := List.mem_map.mp hq; exact ⟨⟨p0.2.id, rfl⟩, rfl, rfl⟩) hPO
-  obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet (by simp [hEnd, BIRTerm.successors]) hSim
+  obtain ⟨q', hTrOk, hSim'⟩ := sim_doTransfer ctx hBlkGet (by simp [hEnd, LegacyBIRTerm.successors]) hSim
     ⟨values, afterRead, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ hNormGet
     hTgtGet hTgtId hTgtNorm hTgtBody hTgtEmit hTgtSrc hTgtP hTgtB hTgtNT
     (fun _ => by rw [hNbTerm]; simp only [edgesTo, nat_beq_self, ↓reduceIte])
@@ -5783,12 +5783,12 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
 
 private theorem sim_step_branch {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     {rk : Nat} {blk : BIRBlock (sliceLoweringLanguage slice)}
     {nb : NormBlock (sliceLoweringLanguage slice)} {lb : Source.Block}
-    {test : SSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).bool)}
+    {test : LegacySSARead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).bool)}
     {yes no : BIREdge (sliceLoweringLanguage slice)}
     (hSim : SimInv ctx p q)
     (hResNone : birHostedResult (birMemoryView (language := sliceLanguage slice) bir) p = none)
@@ -5836,7 +5836,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
       fun r v hr => hSim.env r v (hPrTest.2.2.2.1 r v hr)⟩
   let chosenEdge := if flag then yes else no
   have hChosenMem : chosenEdge ∈ blk.ending.successors := by
-    cases flag <;> simp [chosenEdge, hEnd, BIRTerm.successors]
+    cases flag <;> simp [chosenEdge, hEnd, LegacyBIRTerm.successors]
   obtain ⟨values, afterArgs, mTgtBlk, hRdOps, hTgtAt, hArgTypes, hPO⟩ := hTr
   have hTgtGraph : ∃ tgtBlk ∈ ctx.graph.blocks.toList, tgtBlk.id = chosenEdge.target ∧
       mTgtBlk = ⟨tgtBlk.id, tgtBlk.params.map (fun r => ⟨r.1, birReg ctx.base r.2⟩),
@@ -5851,8 +5851,8 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
     obtain ⟨raw, hRawMem, hRawEq⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hTgtAt)
     exact ⟨raw, hRawMem, (congrArg Block.id hRawEq).trans hId, hRawEq.symm⟩
   obtain ⟨tgtBlk, hTgtGraphMem, hTgtId, hMTgtEq⟩ := hTgtGraph
-  have hTgtReach : chosenEdge.target ∈ BIR.reachableBlocks ctx.graph := by
-    unfold BIR.reachableBlocks at hBlkReach ⊢
+  have hTgtReach : chosenEdge.target ∈ LegacyBIR.reachableBlocks ctx.graph := by
+    unfold LegacyBIR.reachableBlocks at hBlkReach ⊢
     rw [mem_reachGraph_iff] at hBlkReach ⊢
     refine .snoc hBlkReach ?_ (List.mem_map.mpr ⟨tgtBlk, hTgtGraphMem, hTgtId⟩) (by intro h; cases h)
     exact List.mem_flatMap.mpr ⟨blk, hBlkGraph, List.mem_map.mpr ⟨chosenEdge, hChosenMem, rfl⟩⟩
@@ -6060,11 +6060,11 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
             exact ⟨hDet, 1, q', Nat.zero_lt_one, .succ hStep1 (.zero _), hSim'⟩
 
 private theorem sim_step_and_det {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
     {p p' : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     (hSim : SimInv ctx p q)
-    (hStep : (BIR.Execution (language := sliceLanguage slice)).step bir p p') :
+    (hStep : (LegacyBIR.Execution (language := sliceLanguage slice)).step bir p p') :
     execBIRStep bir p = some p' ∧
     ∃ k q', 0 < k ∧ Source.Steps output.body k q q' ∧ SimInv ctx p' q' := by
   let sLang := sliceLanguage slice
@@ -6133,20 +6133,20 @@ private theorem sim_step_and_det {slice : Slice} {profile : Profile}
         hSrcId hNbP hNbB hNormTerm hPcEq hQPos hEnd hCtrl
 
 private theorem sim_init {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output) :
     ∃ q0 k0 q1,
       Source.initial output.body #[] = .ok q0 ∧
       Source.Steps output.body k0 q0 q1 ∧
-      SimInv ctx (BIR.entryState (language := sliceLanguage slice) bir) q1 := by
+      SimInv ctx (LegacyBIR.entryState (language := sliceLanguage slice) bir) q1 := by
   let sLang := sliceLanguage slice
   let sLow := sliceLoweringLanguage slice
-  let p0 := BIR.entryState (language := sLang) bir
+  let p0 := LegacyBIR.entryState (language := sLang) bir
   have hMemEq := birMemoryView_eq (language := sLang) bir
   have hGraphAt := birMemoryView_graphAt (language := sLang) ctx.hEntry
   have hP0Pure : FramePure bir p0 := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have hP0Blk : p0.block = ctx.entryBlk.id := by
-    unfold p0 BIR.entryState
+    unfold p0 LegacyBIR.entryState
     rw [← hMemEq]
     change (((birMemoryView bir).graphAt bir.entry).map CFG.entry).getD ⟨0⟩ = ctx.entryBlk.id
     rw [hGraphAt, ctx.hEntryBlkId]; rfl
@@ -6231,15 +6231,15 @@ private theorem sim_init {slice : Slice} {profile : Profile}
       by simpa [hOff1] using hSimAt⟩
 
 private theorem bir_progress_or_term {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (ctx : LCBCtx bir output)
-    (hSafe : ProgramSafe (BIR.Execution (language := sliceLanguage slice)) bir)
+    (hSafe : ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice)) bir)
     {p : MemoryRegisters (sliceLanguage slice) profile} {q : Source.State}
     (hSim : SimInv ctx p q)
-    (hFin : (BIR.Execution (language := sliceLanguage slice)).finite bir p) :
-    (∃ obs, (BIR.Execution (language := sliceLanguage slice)).result bir p obs) ∨
-    (∃ pNext, (BIR.Execution (language := sliceLanguage slice)).step bir p pNext) := by
-  cases hRes : BIR.hostedResult (language := sliceLanguage slice) bir p with
+    (hFin : (LegacyBIR.Execution (language := sliceLanguage slice)).finite bir p) :
+    (∃ obs, (LegacyBIR.Execution (language := sliceLanguage slice)).result bir p obs) ∨
+    (∃ pNext, (LegacyBIR.Execution (language := sliceLanguage slice)).step bir p pNext) := by
+  cases hRes : LegacyBIR.hostedResult (language := sliceLanguage slice) bir p with
   | some obs => exact Or.inl ⟨obs, hRes⟩
   | none =>
     cases hEx : execBIRStep bir p with
@@ -6250,30 +6250,30 @@ private theorem bir_progress_or_term {slice : Slice} {profile : Profile}
       refine ⟨hFin, fun nxt hS => ?_, fun o hR => ?_⟩
       · have hDet := (sim_step_and_det ctx hSim hS).1
         rw [hEx] at hDet; cases hDet
-      · change BIR.hostedResult (language := sliceLanguage slice) bir p = some o at hR
+      · change LegacyBIR.hostedResult (language := sliceLanguage slice) bir p = some o at hR
         rw [hRes] at hR; cases hR
 
-/-- Safe-source backward `BehaviorRefinement` for `EmitLCB.emitUnvalidated` from `BIR.Execution`
+/-- Safe-source backward `BehaviorRefinement` for `EmitLCB.emitUnvalidated` from `LegacyBIR.Execution`
 to pinned `LCBInput.Execution` (`Concrete.Backend.lcbSemanticsFor`), proved constructively via
 `Concrete.Backend.LCBWordLemmas` without `Classical.choice` or `sorry`. -/
 theorem emitLCB_refines {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output) :
     BehaviorRefinement
-      (BIR.Execution (language := sliceLanguage slice))
+      (LegacyBIR.Execution (language := sliceLanguage slice))
       (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project)
-      (BIR.Execution (language := sliceLanguage slice)).result
+      (LegacyBIR.Execution (language := sliceLanguage slice)).result
       (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result
       bir output := by
   let sLang := sliceLanguage slice
   let sLow := sliceLoweringLanguage slice
-  let birExec := BIR.Execution (language := sLang) (lang := sLow) (profile := profile)
+  let birExec := LegacyBIR.Execution (language := sLang) (lang := sLow) (profile := profile)
   let lcbExec := LCBInput.Execution (profile := profile) sLang.operands.Event bir.project
   intro hSafe
   obtain ⟨ctx⟩ := buildLCBCtx hWF hEmit hSafe
   obtain ⟨q0, k0, q1, hInit0, hStepsInit, hSim0⟩ := sim_init ctx
-  let p0 := BIR.entryState (language := sLang) bir
+  let p0 := LegacyBIR.entryState (language := sLang) bir
   let birRun : Nat → MemoryRegisters sLang profile := fun n =>
     Nat.rec p0 (fun _ prev => (execBIRStep bir prev).getD prev) n
   have hBirRunSucc : ∀ n, birRun (n + 1) = (execBIRStep bir (birRun n)).getD (birRun n) := fun _ => rfl
@@ -6453,8 +6453,8 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
         obtain ⟨p1, hBir0⟩ := hStep0
         obtain ⟨hDet, _⟩ := sim_step_and_det ctx hSim0 hBir0
         have hRun1 : birRun 1 = p1 := by
-          change (execBIRStep bir (BIR.entryState (language := sliceLanguage slice) bir)).getD
-            (BIR.entryState (language := sliceLanguage slice) bir) = p1
+          change (execBIRStep bir (LegacyBIR.entryState (language := sliceLanguage slice) bir)).getD
+            (LegacyBIR.entryState (language := sliceLanguage slice) bir) = p1
           rw [hDet]; rfl
         exact ⟨⟨k0, q1, hAtK0, hSim0⟩, hRun1.symm ▸ hBir0, hFin0⟩
       | succ m' ih =>
@@ -6480,7 +6480,7 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
         exact ⟨⟨n + k, q', hAtNK, hSimNext⟩, hRunNext.symm ▸ hBirNext, hFinNext⟩
     refine ⟨birRun, ⟨rfl, fun i => (hBirDivChain i).2.1⟩, ?_⟩
     have hBirTrEmpty : ∀ i,
-        (BIR.Execution (language := sliceLanguage slice)).trace bir (birRun i) = [] := by
+        (LegacyBIR.Execution (language := sliceLanguage slice)).trace bir (birRun i) = [] := by
       intro i
       obtain ⟨⟨_, _, _, hSimI⟩, hStepI, _⟩ := hBirDivChain i
       have hNone : bir.hostedResult (birRun i) = none := hStepI.1
@@ -6528,21 +6528,21 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
 `LCBEncoding` contract (combining `EmitLCB.emitUnvalidated_structural` and `emitLCB_refines`).
 Depends only on `[propext, Quot.sound]` (zero `Classical.choice`). -/
 theorem emitLCB_encoding {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output) :
     LCBEncoding (sliceLanguage slice) bir output := by
   obtain ⟨_, _, hSymNd, hSites, hRt, hFnNd, hAddNd, hBij, hLink, hTraps⟩ :=
     EmitLCB.emitUnvalidated_structural hWF hEmit
   exact ⟨hSymNd, hSites, hRt, emitLCB_refines hWF hEmit, hFnNd, hAddNd, hBij, hLink, hTraps⟩
 
-/-- Every successful `EmitLCB.emit` on a well-formed `BIR` establishes `firstUnsupported = none`
+/-- Every successful `EmitLCB.emit` on a well-formed `BIR` establishes `legacyFirstUnsupported = none`
 and the full `EmitsLCB` contract. -/
 theorem emitLCB_emitsLCB {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emit (language := sliceLanguage slice) bir = .ok output) :
-    firstUnsupported (language := sliceLanguage slice) bir = none ∧
+    legacyFirstUnsupported (language := sliceLanguage slice) bir = none ∧
     EmitsLCB (sliceLanguage slice) bir output := by
   have hUnval : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output := by
     unfold EmitLCB.emit at hEmit
@@ -6563,9 +6563,9 @@ theorem emitLCB_emitsLCB {slice : Slice} {profile : Profile}
 /-- Complete 4-branch refusal classification for `EmitLCB.emit` on any well-formed LCB `BIR`,
 including the `LCBEncoding` conjunct in Case 4 matching `PassFunctions.emitEntry.refusal`. -/
 theorem emitLCB_error_of_wf {slice : Slice} {profile : Profile}
-    {bir : BIR (sliceLoweringLanguage slice) profile} {failure : StageFailure}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {failure : StageFailure}
     (hBackend : profile.backend = .lcb)
-    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
     (hErr : EmitLCB.emit (language := sliceLanguage slice) bir = .error failure) :
     (LCBInput.trapCapacity < bir.sites.size ∧
       failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
@@ -6574,11 +6574,11 @@ theorem emitLCB_error_of_wf {slice : Slice} {profile : Profile}
       failure = .lcbLinkingUnavailable) ∨
     (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
       bir.requiresLCBLinking = false ∧
-      ∃ cause, firstUnsupported (language := sliceLanguage slice) bir = some cause ∧
+      ∃ cause, legacyFirstUnsupported (language := sliceLanguage slice) bir = some cause ∧
         failure = .unsupportedFeature profile cause) ∨
     (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
       bir.requiresLCBLinking = false ∧
-      firstUnsupported (language := sliceLanguage slice) bir = none ∧
+      legacyFirstUnsupported (language := sliceLanguage slice) bir = none ∧
       ∃ reason output, EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output ∧
         LCBEncoding (sliceLanguage slice) bir output ∧
         EmitLCB.validateJobs output = .error reason ∧
@@ -6663,9 +6663,9 @@ theorem emit_sound_llvm_of_print {slice : Slice} {target : Backend.LCB.Target}
     {maxSlots maxStack maxWork : Nat}
     (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
     (hEmit : passes.emit = emit (language := sliceLanguage slice))
-    (hPrint : ∀ (bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hPrint : ∀ (bir : LegacyBIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
       (output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩),
-      BIR.WF (language := sliceLanguage slice) bir →
+      LegacyBIR.WF (language := sliceLanguage slice) bir →
       EmitLLVM.emit (language := sliceLanguage slice) bir = .ok output →
       P_print (language := sliceLanguage slice) bir output) :
     Stage.Sound passes .emit := by

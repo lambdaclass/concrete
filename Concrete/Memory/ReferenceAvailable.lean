@@ -15,7 +15,7 @@ abbrev Facts := PlaceId → EarlyTy → Prop
 structure Available (classes : AList PlaceId StorageClass) (env : EarlySSAEnv slice) (facts : Facts) : Prop where
   covers : Covers env facts
   stored : ∀ r t, facts r t → AList.lookup classes r = some .virtual
-  formed : SSAEnv.LiteralsFormed (language := sliceLanguage slice) env
+  formed : LegacySSAEnv.LiteralsFormed (language := sliceLanguage slice) env
 
 def Classified (classes : AList PlaceId StorageClass) (ps : List (Sigma (MemoryPlace EarlyTy))) : Prop :=
   (∀ p ∈ ps, AList.lookup classes p.2.logical.root = some p.2.storage) ∧ WholeVirtual ps
@@ -47,7 +47,7 @@ theorem Available.after_reads {cs} {env : EarlySSAEnv slice} {facts} (av : Avail
     exact ih (av.after_read r.2)
 
 theorem Available.set {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
-    {r ty} {s : SSARead EarlyTy (EarlyLowering slice).literal ty}
+    {r ty} {s : LegacySSARead EarlyTy (EarlyLowering slice).literal ty}
     (stored : AList.lookup cs r = some .virtual)
     (formed : s.formationOperand.check (sliceLanguage slice) [] = true) :
     Available cs (env.set r ⟨ty,s⟩) (BindingEvent.after facts [.write r ty]) := by
@@ -55,8 +55,8 @@ theorem Available.set {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs 
   · intro k t h
     change (if r = k then ty = t else facts k t) at h
     by_cases eq : r = k
-    · subst k; rw [ite_eq_left rfl] at h; subst t; exact ⟨s,by simp [SSAEnv.set]⟩
-    · simpa [SSAEnv.set,Ne.symm eq] using av.covers k t (by simpa [eq] using h)
+    · subst k; rw [ite_eq_left rfl] at h; subst t; exact ⟨s,by simp [LegacySSAEnv.set]⟩
+    · simpa [LegacySSAEnv.set,Ne.symm eq] using av.covers k t (by simpa [eq] using h)
   · intro k t h
     change (if r = k then ty = t else facts k t) at h
     by_cases eq : r = k
@@ -78,7 +78,7 @@ theorem Available.forget {cs} {env : EarlySSAEnv slice} {facts} (av : Available 
     split at h <;> first | contradiction | exact av.formed k t s h
 
 theorem lowerWrite_total {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
-    (o : Origin) {ty} (d : MemoryPlace EarlyTy ty) (s : SSARead EarlyTy (EarlyLowering slice).literal ty)
+    (o : Origin) {ty} (d : MemoryPlace EarlyTy ty) (s : LegacySSARead EarlyTy (EarlyLowering slice).literal ty)
     (ok : AList.lookup cs d.logical.root = some d.storage ∧ (d.storage = .virtual → d.logical.path = []))
     (formed : s.formationOperand.check (sliceLanguage slice) [] = true) :
     ∃ stores env', lowerWrite o env d s = .ok (stores,env') ∧ Available cs env' (BindingEvent.after facts d.bindingWrites) := by
@@ -130,7 +130,7 @@ private theorem carried_available {cs} {env : EarlySSAEnv slice} {facts} (av : A
   · intro r t h
     obtain ⟨v,hv⟩ := av.covers r t h.1
     have hr := AList.lookup_mem (av.stored r t h.1)
-    have member : (r,(⟨t,v⟩ : Sigma (SSARead EarlyTy (EarlyLowering slice).literal))) ∈ carried := by
+    have member : (r,(⟨t,v⟩ : Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal))) ∈ carried := by
       apply List.mem_filterMap.mpr
       exact ⟨(r,.virtual),hr,by simp [beq_false_of_ne h.2,hv]⟩
     have inSlots : (r,t) ∈ slots := List.mem_map.mpr ⟨_,member,rfl⟩
@@ -144,7 +144,7 @@ private theorem carried_available {cs} {env : EarlySSAEnv slice} {facts} (av : A
     rfl
 
 theorem Available.continuation {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
-    (nd : (List.map Prod.fst cs).Nodup) {ty} (d : MemoryPlace EarlyTy ty) (wrapped : SSAValue EarlyTy ty)
+    (nd : (List.map Prod.fst cs).Nodup) {ty} (d : MemoryPlace EarlyTy ty) (wrapped : LegacySSAValue EarlyTy ty)
     (first : Nat) (stored : AList.lookup cs d.logical.root = some d.storage) :
     Available cs (continuationPlan cs env d wrapped first).env (BindingEvent.after facts d.bindingWrites) := by
   let skip := if d.storage = .virtual then some d.logical.root else none

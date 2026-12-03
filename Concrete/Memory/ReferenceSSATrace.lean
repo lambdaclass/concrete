@@ -10,26 +10,26 @@ open Concrete.Interfaces
 
 inductive OccurrenceKind where | overflow | plain deriving DecidableEq
 
-def recorded {slice : Slice} (k : OccurrenceKind) : SSAInst (EarlyLowering slice) → Bool
+def recorded {slice : Slice} (k : OccurrenceKind) : LegacySSAInst (EarlyLowering slice) → Bool
   | .addWithOverflow .. => decide (k = .overflow)
   | .op (opcode := code) .. => decide (k = .plain ∧ code = .arithmetic (.plain .add))
   | _ => false
 
 def addOpsOfBody {slice : Slice} (k : OccurrenceKind) (sBlock : EarlySSABlock slice)
-    (ops : List (LocatedOp (SSAInst (EarlyLowering slice)))) : AddOccurrences (EarlyLowering slice) :=
+    (ops : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))) : LegacyAddOccurrences (EarlyLowering slice) :=
   ops.filterMap fun op => if recorded k op.instruction then some (sBlock, op) else none
 
 def segmentAddOps {slice : Slice} (k : OccurrenceKind) (sBlock : EarlySSABlock slice)
-    (seg : LoweredSegment slice) : AddOccurrences (EarlyLowering slice) :=
+    (seg : LoweredSegment slice) : LegacyAddOccurrences (EarlyLowering slice) :=
   addOpsOfBody k sBlock seg.body ++ seg.extraBlocks.flatMap fun eb => addOpsOfBody k eb eb.body
 
 theorem addOpsOfBody_append {slice : Slice} (k : OccurrenceKind) (sBlock : EarlySSABlock slice)
-    (xs ys : List (LocatedOp (SSAInst (EarlyLowering slice)))) :
+    (xs ys : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))) :
     addOpsOfBody k sBlock (xs ++ ys) = addOpsOfBody k sBlock xs ++ addOpsOfBody k sBlock ys :=
   List.filterMap_append
 
 theorem addOpsOfBody_eq_nil {slice : Slice} (k : OccurrenceKind) (sBlock : EarlySSABlock slice)
-    {ops : List (LocatedOp (SSAInst (EarlyLowering slice)))} (aux : ∀ op ∈ ops, Auxiliary op.instruction) :
+    {ops : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))} (aux : ∀ op ∈ ops, Auxiliary op.instruction) :
     addOpsOfBody k sBlock ops = [] := by
   apply List.filterMap_eq_nil_iff.mpr
   intro op ho
@@ -51,15 +51,15 @@ theorem lowerInsts_lowers {slice : Slice}
     {mEnding : MemoryTerm (EarlyLowering slice)} {nextReg nextBlock : Nat}
     {seg : LoweredSegment slice}
     (h : lowerInsts classes mGraph plans fallbackOrigin env mBody mEnding nextReg nextBlock = .ok seg)
-    {sBlock : EarlySSABlock slice} {preOps : List (LocatedOp (SSAInst (EarlyLowering slice)))}
+    {sBlock : EarlySSABlock slice} {preOps : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))}
     (hBodyEq : sBlock.body = preOps ++ seg.body)
     (hEndEq : sBlock.ending = seg.ending)
     (hExtraIn : ∀ eb ∈ seg.extraBlocks, eb ∈ sGraph.blocks.toList) :
-    SSAGraph.InstsLowerTrace mGraph sGraph id
-      (fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty)
+    LegacySSAGraph.InstsLowerTrace mGraph sGraph id
+      (fun bid => match lookupPlan plans bid with | some p => p.env | none => LegacySSAEnv.empty)
       sBlock env mBody mEnding seg.body (segmentAddOps .overflow sBlock seg) (segmentAddOps .plain sBlock seg) := by
   let envAt : BlockId → EarlySSAEnv slice :=
-    fun bid => match lookupPlan plans bid with | some p => p.env | none => SSAEnv.empty
+    fun bid => match lookupPlan plans bid with | some p => p.env | none => LegacySSAEnv.empty
   induction mBody generalizing env nextReg nextBlock seg sBlock preOps with
   | nil =>
     obtain ⟨term,head,aux⟩ := lowerTerm_sound hPlans hNd hHeads h hExtraIn
@@ -87,19 +87,19 @@ theorem lowerInsts_lowers {slice : Slice}
         | ok rr =>
           rcases rr with ⟨rhsLoads, sRhs, nr2⟩
           simp only [hr] at h
-          let sDst : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2⟩
-          let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩
-          let contVal : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2 + 2⟩
+          let sDst : LegacySSAValue EarlyTy (.scalar (.int t)) := ⟨nr2⟩
+          let sFlag : LegacySSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩
+          let contVal : LegacySSAValue EarlyTy (.scalar (.int t)) := ⟨nr2 + 2⟩
           let trapId : BlockId := ⟨nextBlock⟩
           let contId : BlockId := ⟨nextBlock + 1⟩
-          let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+          let addOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) :=
             ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩
           let cont := continuationPlan classes env mDst sDst (nr2+2)
-          let noEdge : CFGEdge (Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) :=
+          let noEdge : CFGEdge (Sigma (LegacySSARead EarlyTy (EarlyLowering slice).literal)) :=
             ⟨contId, cont.arguments⟩
           let guardTerm : EarlySSATerm slice :=
             .branch (.value sFlag) ⟨trapId, []⟩ noEdge
-          have hContRes : ∃ (contStores : List (LocatedOp (SSAInst (EarlyLowering slice)))),
+          have hContRes : ∃ (contStores : List (LocatedOp (LegacySSAInst (EarlyLowering slice)))),
               (∀ op ∈ contStores, Auxiliary op.instruction) ∧
               (match mDst.storage with
                | .virtual =>
@@ -179,13 +179,13 @@ theorem lowerInsts_lowers {slice : Slice}
               cases k <;> rfl
             rw [hEmEq .overflow,hEmEq .plain]
             have trans := continuation_transfer classes env mDst sDst (nr2+2) contBlock contId rfl rfl
-            apply SSAGraph.InstsLowerTrace.residualAdd (.mk hRes) hPair hGuard (envCont := cont.env)
+            apply LegacySSAGraph.InstsLowerTrace.residualAdd (.mk hRes) hPair hGuard (envCont := cont.env)
               (envAfter := if mDst.storage = .virtual then env.set mDst.logical.root ⟨_,.value sDst⟩ else env)
               _ rfl hContLowers
             cases hst : mDst.storage with
             | virtual =>
               simp only [hst, ↓reduceIte] at trans hCSMatch ⊢
-              exact ⟨hCSMatch.1,rfl,trans,by simp [cont, continuationPlan,hst,SSAEnv.set,contVal]; rfl,hCSMatch.2⟩
+              exact ⟨hCSMatch.1,rfl,trans,by simp [cont, continuationPlan,hst,LegacySSAEnv.set,contVal]; rfl,hCSMatch.2⟩
             | materialized =>
               simp only [hst, reduceCtorEq, ↓reduceIte] at trans hCSMatch ⊢
               exact ⟨trivial,trans,hCSMatch⟩
@@ -277,7 +277,7 @@ theorem lowerInsts_lowers {slice : Slice}
               have hArgsImg := lowerArgs_sound ha
               have hAllL := hArgsImg.allLoads
               obtain ⟨hWD, hStNoAdd⟩ := lowerWrite_sound hw
-              let sOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+              let sOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) :=
                 ⟨mOrigin, .op ⟨nr1⟩ op sArgs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩
               have hEmEq (k) : segmentAddOps k sBlock
                   ⟨opLoads ++ [sOp] ++ stores ++ seg'.body, seg'.ending, seg'.boundaryOrigins,
@@ -289,7 +289,7 @@ theorem lowerInsts_lowers {slice : Slice}
                   addOpsOfBody_eq_nil k sBlock hStNoAdd, List.nil_append]
                 cases k <;> by_cases ar : opcode = .arithmetic (.plain .add) <;> simp [sOp, addOpsOfBody, recorded, ar]
               rw [hEmEq .overflow,hEmEq .plain]
-              have hLow := SSAGraph.InstsLowerTrace.op hNotRes hArgsImg hWD
+              have hLow := LegacySSAGraph.InstsLowerTrace.op hNotRes hArgsImg hWD
                 (ih hSeg (preOps := preOps ++ opLoads ++ [sOp] ++ stores)
                   (by simpa [sOp, List.append_assoc] using hBodyEq) hEndEq hExtraIn)
               by_cases ar : opcode = .arithmetic (.plain .add) <;> simpa [ar,sOp] using hLow
@@ -326,7 +326,7 @@ theorem lowerInsts_lowers {slice : Slice}
                   have hPair := lowerRead_sound hl hRI
                   obtain ⟨hWD1, hNA1⟩ := lowerWrite_sound hw1
                   obtain ⟨hWD2, hNA2⟩ := lowerWrite_sound hw2
-                  let addOp : LocatedOp (SSAInst (EarlyLowering slice)) :=
+                  let addOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) :=
                     ⟨mOrigin, .addWithOverflow t ⟨nr2⟩ ⟨nr2 + 1⟩ sLhs sRhs⟩
                   have hEmEq (k) : segmentAddOps k sBlock
                       ⟨lhsLoads ++ rhsLoads ++ [addOp] ++ dstStores ++ flagStores ++ seg'.body,
@@ -338,9 +338,9 @@ theorem lowerInsts_lowers {slice : Slice}
                       addOpsOfBody_eq_nil k sBlock hNA1,
                       addOpsOfBody_eq_nil k sBlock hNA2, List.nil_append]
                     cases k <;> rfl
-                  have hLow := SSAGraph.InstsLowerTrace.addWithOverflow
-                    (sDst := (⟨nr2⟩ : SSAValue EarlyTy (.scalar (.int t))))
-                    (sFlag := (⟨nr2 + 1⟩ : SSAValue EarlyTy (.scalar .bool)))
+                  have hLow := LegacySSAGraph.InstsLowerTrace.addWithOverflow
+                    (sDst := (⟨nr2⟩ : LegacySSAValue EarlyTy (.scalar (.int t))))
+                    (sFlag := (⟨nr2 + 1⟩ : LegacySSAValue EarlyTy (.scalar .bool)))
                     (by intro hEq; dsimp only at hEq; omega) hPair
                     hWD1 hWD2
                     (ih hSeg (preOps := preOps ++ lhsLoads ++ rhsLoads ++ [addOp] ++ dstStores ++ flagStores)
@@ -369,7 +369,7 @@ theorem lowerInsts_lowers {slice : Slice}
                     seg'.extraBlocks, seg'.nextReg, seg'.nextBlock⟩ =
                   segmentAddOps k sBlock seg' := rfl
               rw [hEmEq .overflow,hEmEq .plain]
-              have hL := SSAGraph.InstsLowerTrace.beginLifetime (mOrigin := mOrigin) (place := place)
+              have hL := LegacySSAGraph.InstsLowerTrace.beginLifetime (mOrigin := mOrigin) (place := place)
                 (sPrefix := []) (.inl rfl)
                 (ih hSeg (preOps := preOps) hBodyEq hEndEq hExtraIn)
               simpa only [List.nil_append] using hL
@@ -383,7 +383,7 @@ theorem lowerInsts_lowers {slice : Slice}
                 simp [segmentAddOps, addOpsOfBody, recorded]
               rw [hEmEq .overflow,hEmEq .plain]
               simpa only [List.singleton_append] using
-                SSAGraph.InstsLowerTrace.beginLifetime (.inr rfl)
+                LegacySSAGraph.InstsLowerTrace.beginLifetime (.inr rfl)
                   (ih hSeg (preOps := preOps ++ [⟨mOrigin, .beginLifetime place⟩])
                     (by simpa [List.append_assoc] using hBodyEq) hEndEq hExtraIn)
       | endLifetime place =>
@@ -405,7 +405,7 @@ theorem lowerInsts_lowers {slice : Slice}
                     seg'.extraBlocks, seg'.nextReg, seg'.nextBlock⟩ =
                   segmentAddOps k sBlock seg' := rfl
               rw [hEmEq .overflow,hEmEq .plain]
-              have hL := SSAGraph.InstsLowerTrace.endLifetime (mOrigin := mOrigin) (place := place)
+              have hL := LegacySSAGraph.InstsLowerTrace.endLifetime (mOrigin := mOrigin) (place := place)
                 (sPrefix := []) (.inl rfl)
                 (ih hSeg (preOps := preOps) hBodyEq hEndEq hExtraIn)
               simpa only [List.nil_append] using hL
@@ -419,12 +419,12 @@ theorem lowerInsts_lowers {slice : Slice}
                 simp [segmentAddOps, addOpsOfBody, recorded]
               rw [hEmEq .overflow,hEmEq .plain]
               simpa only [List.singleton_append] using
-                SSAGraph.InstsLowerTrace.endLifetime (.inr rfl)
+                LegacySSAGraph.InstsLowerTrace.endLifetime (.inr rfl)
                   (ih hSeg (preOps := preOps ++ [⟨mOrigin, .endLifetime place⟩])
                     (by simpa [List.append_assoc] using hBodyEq) hEndEq hExtraIn)
       | @destructure ty mSrc mBindings =>
         simp only [bind, Except.bind] at h
-        have hAggRes : ∃ sAgg : SSAAggregate EarlyTy ty,
+        have hAggRes : ∃ sAgg : LegacySSAAggregate EarlyTy ty,
             (match mSrc.storage with
              | .virtual =>
                mSrc.logical.path = [] ∧
@@ -433,7 +433,7 @@ theorem lowerInsts_lowers {slice : Slice}
             (do
               let (sBindings, stores, env', nr1) ← lowerDestructureBindings mOrigin env mBindings nextReg
               let seg' ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nr1 nextBlock
-              let destrOp : LocatedOp (SSAInst (EarlyLowering slice)) := ⟨mOrigin, .destructure sAgg sBindings⟩
+              let destrOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) := ⟨mOrigin, .destructure sAgg sBindings⟩
               return (⟨destrOp :: (stores ++ seg'.body), seg'.ending, seg'.boundaryOrigins,
                 seg'.extraBlocks, seg'.nextReg, seg'.nextBlock⟩ : LoweredSegment slice)) = .ok seg := by
           cases hst : mSrc.storage with
@@ -470,7 +470,7 @@ theorem lowerInsts_lowers {slice : Slice}
             simp only [hSeg, pure, Except.pure, Except.ok.injEq] at h
             subst h
             obtain ⟨hWB, hStNoAdd⟩ := lowerDestructureBindings_sound hDb
-            let destrOp : LocatedOp (SSAInst (EarlyLowering slice)) := ⟨mOrigin, .destructure sAgg sBindings⟩
+            let destrOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) := ⟨mOrigin, .destructure sAgg sBindings⟩
             have hEmEq (k) : segmentAddOps k sBlock
                 ⟨destrOp :: (stores ++ seg'.body), seg'.ending, seg'.boundaryOrigins,
                   seg'.extraBlocks, seg'.nextReg, seg'.nextBlock⟩ =
@@ -491,18 +491,18 @@ theorem lowerInsts_lowers {slice : Slice}
         | ok rOps =>
           rcases rOps with ⟨opLoads, sArgs, nr1⟩
           simp only [hOps] at h
-          have hDstRes : ∃ (sDst : Option (Sigma (SSAValue EarlyTy)))
-              (stores : List (LocatedOp (SSAInst (EarlyLowering slice))))
+          have hDstRes : ∃ (sDst : Option (Sigma (LegacySSAValue EarlyTy)))
+              (stores : List (LocatedOp (LegacySSAInst (EarlyLowering slice))))
               (env' : EarlySSAEnv slice) (nr2 : Nat),
               (∀ op ∈ stores, Auxiliary op.instruction) ∧
               (match mDst with
                | none => sDst = none ∧ stores = [] ∧ env' = env
                | some ⟨ty, dstPlace⟩ =>
-                 ∃ sVal : SSAValue EarlyTy ty, sDst = some ⟨ty, sVal⟩ ∧
-                   WriteDest mOrigin dstPlace (.value sVal) env env' stores) ∧
+                 ∃ sVal : LegacySSAValue EarlyTy ty, sDst = some ⟨ty, sVal⟩ ∧
+                   LegacyWriteDest mOrigin dstPlace (.value sVal) env env' stores) ∧
               (do
                 let seg' ← lowerInsts classes mGraph plans fallbackOrigin env' mPost mEnding nr2 nextBlock
-                let callOp : LocatedOp (SSAInst (EarlyLowering slice)) := ⟨mOrigin, .call callee sDst sArgs⟩
+                let callOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) := ⟨mOrigin, .call callee sDst sArgs⟩
                 return (⟨opLoads ++ [callOp] ++ stores ++ seg'.body, seg'.ending, seg'.boundaryOrigins,
                   seg'.extraBlocks, seg'.nextReg, seg'.nextBlock⟩ : LoweredSegment slice)) = .ok seg := by
             cases mDst with
@@ -525,7 +525,7 @@ theorem lowerInsts_lowers {slice : Slice}
             subst h
             have hOpsImg := lowerOperands_sound hOps
             have hAllL := hOpsImg.allLoads
-            let callOp : LocatedOp (SSAInst (EarlyLowering slice)) := ⟨mOrigin, .call callee sDst sArgs⟩
+            let callOp : LocatedOp (LegacySSAInst (EarlyLowering slice)) := ⟨mOrigin, .call callee sDst sArgs⟩
             have hEmEq (k) : segmentAddOps k sBlock
                 ⟨opLoads ++ [callOp] ++ stores ++ seg'.body, seg'.ending, seg'.boundaryOrigins,
                   seg'.extraBlocks, seg'.nextReg, seg'.nextBlock⟩ =
@@ -537,11 +537,11 @@ theorem lowerInsts_lowers {slice : Slice}
             rw [hEmEq .overflow,hEmEq .plain]
             cases mDst with
             | none =>
-              exact SSAGraph.InstsLowerTrace.call hOpsImg hDstCond
+              exact LegacySSAGraph.InstsLowerTrace.call hOpsImg hDstCond
                 (ih hSeg (preOps := preOps ++ opLoads ++ [callOp] ++ stores)
                   (by rw [hBodyEq]; simp only [callOp, List.append_assoc]) hEndEq hExtraIn)
             | some p =>
-              exact SSAGraph.InstsLowerTrace.call hOpsImg hDstCond
+              exact LegacySSAGraph.InstsLowerTrace.call hOpsImg hDstCond
                 (ih hSeg (preOps := preOps ++ opLoads ++ [callOp] ++ stores)
                   (by rw [hBodyEq]; simp only [callOp, List.append_assoc]) hEndEq hExtraIn)
 

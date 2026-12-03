@@ -22,9 +22,9 @@ private def memory : Interfaces.Memory lang profile :=
       ⟨⟨7⟩, [⟨ty, slot⟩], [], .jump ⟨⟨8⟩, []⟩, []⟩,
       ⟨⟨8⟩, [], [], .ret (some ⟨ty, .copy slot⟩), []⟩]⟩)] }
 
-private def value (i : Nat) : Sigma (SSAValue EarlyTy) := ⟨ty, ⟨i⟩⟩
-private def useValue (i : Nat) : Sigma (SSARead EarlyTy lang.literal) := ⟨ty, .value ⟨i⟩⟩
-private def expected : SSA lang profile :=
+private def value (i : Nat) : Sigma (LegacySSAValue EarlyTy) := ⟨ty, ⟨i⟩⟩
+private def useValue (i : Nat) : Sigma (LegacySSARead EarlyTy lang.literal) := ⟨ty, .value ⟨i⟩⟩
+private def expected : LegacySSA lang profile :=
   { project := memory.project, entry := memory.entry, signatures := memory.signatures, layouts := memory.layouts
     functions := [(memory.entry, [(⟨0⟩, ty)], ⟨⟨0⟩, #[
       ⟨⟨0⟩, [value 0], [], .jump ⟨⟨8⟩, [useValue 0]⟩, []⟩,
@@ -37,7 +37,7 @@ theorem forwards_materialized_argument :
     expected.WF (language := L) ∧ expected.origins = [] := by
   letI := L.typeDecidableEq
   exact ⟨(Concrete.Memory.checkHandoff_iff _).mp (by decide +kernel), rfl, by with_unfolding_all rfl,
-    ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by decide +kernel),
+    ⟨(LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by decide +kernel),
       (Concrete.Memory.checkView_iff _).mp (by decide +kernel)⟩, rfl⟩
 
 end StageInterfaceControls.OriginlessSSA
