@@ -244,6 +244,22 @@ theorem missingSumLifetime_breaksProgramRenaming :
   obtain ⟨ops, tail, rename, shape⟩ := emitted
   exact missingSumLifetime_breaksShape ⟨plan.env, plan.env, ops, [], tail, rename, body.trans shape⟩
 
+private def buildWithoutSumLifetime (memory : Mem) : Except StageFailure Output := do
+  let built ← edge.run memory
+  return {built with functions := List.map (fun (fn, locals, graph) =>
+    (fn, locals, {graph with blocks := graph.blocks.map fun block =>
+      {block with body := block.body.filter fun
+        | .located _ (.beginLifetime root) => root != ⟨0⟩
+        | _ => true}})) built.functions}
+
+/-- The faulty producer succeeds on the same program and emits the
+concrete output ruled out by the program renaming theorem. -/
+theorem plantedProducer_breaksRenaming :
+    buildWithoutSumLifetime input = .ok missingSumLifetime ∧
+    ¬ Nonempty (ProgramRenaming (language := L) input missingSumLifetime
+      (ReferenceBlockHead input missingSumLifetime)) :=
+  ⟨by with_unfolding_all rfl, missingSumLifetime_breaksProgramRenaming⟩
+
 #guard_msgs (drop info) in #print axioms mixedOverflowAdmitted
 #guard_msgs (drop info) in #print axioms mixedOverflowBuilt
 #guard_msgs (drop info) in #print axioms mixedOverflowNoWholeFrameMetadata
@@ -251,5 +267,6 @@ theorem missingSumLifetime_breaksProgramRenaming :
 #guard_msgs (drop info) in #print axioms mixedOverflowTick
 #guard_msgs (drop info) in #print axioms missingSumLifetime_breaksShape
 #guard_msgs (drop info) in #print axioms missingSumLifetime_breaksProgramRenaming
+#guard_msgs (drop info) in #print axioms plantedProducer_breaksRenaming
 
 end ConcreteChecks.SSARenaming
