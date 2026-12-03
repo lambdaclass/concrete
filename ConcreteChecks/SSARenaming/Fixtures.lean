@@ -179,7 +179,9 @@ theorem firstRenamesWith (x y : UInt8) :
   refine ⟨⟨_, _, _, 1, .head _, .head _, rfl, rfl, rfl⟩,
     ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
   refine ⟨[], residualGraphWith x y, (residualGraphWith x y).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
-    .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_⟩
+    .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+  · change ([⟨5⟩, ⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩] : List BlockId).Nodup
+    decide
   exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith x y).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
     .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
@@ -194,7 +196,7 @@ theorem secondRenames :
   refine ⟨⟨_, _, _, 3, .head _, .head _, rfl, rfl, rfl⟩,
     ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
   refine ⟨[], residualGraph, residualGraph.blocks[3], 0, rfl, .head _, rfl,
-    .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, rfl, ?_⟩
+    .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, rfl, by decide, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨3⟩, []⟩, residualGraph.blocks[4], rfl, rfl,
     .tail _ (.tail _ (.tail _ (.tail _ (.head _)))), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))), rfl, by decide, rfl, 0, rfl, rfl⟩
@@ -494,7 +496,7 @@ theorem wrongGuardRefused (lhs rhs : SSARead EarlyTy low.literal u8) :
     change ReadRenames _ _ (.literal _) _ _ _ at right
     cases left
     cases right
-    obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _, _⟩ := rename.guard.stored
+    obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _, _, _⟩ := rename.guard.stored
     have pair : ([], residualGraphWith 4 2) = (locals, graph) := Option.some.inj found
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj pair
     have selected : (residualGraphWith 4 2).blocks[1] = block := Option.some.inj lookup

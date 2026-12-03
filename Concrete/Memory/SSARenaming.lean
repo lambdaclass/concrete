@@ -79,12 +79,13 @@ structure ResidualGuard (ssa : SSA lang profile) (fn : FnId) (origin : Origin) (
     occ.slot = .instruction idx ∧ idx + 1 = block.body.length ∧
     block.body[idx]? = some (.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) ∧
     graph.blocks.find? (·.id == edge.target) = some next ∧
+    (graph.blocks.toList.map Block.id).Nodup ∧
     graph.BlockGuardsAddWithOverflow block t origin sum flag lhs rhs edge next param
 
 theorem ResidualGuard.guardAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
     (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
     ssa.GuardAt occ t origin := by
-  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, last, found, _, paired⟩ :=
+  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, last, found, _, _, paired⟩ :=
     guard.stored
   exact ⟨locals, graph, block, idx, sum, flag, lhs, rhs, edge, next, param,
     guard.function.symm ▸ member, inGraph, id, slot, last, found, paired⟩

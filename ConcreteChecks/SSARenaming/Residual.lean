@@ -172,11 +172,11 @@ private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
   exact ⟨owners, valid, live, initializes, auth, fun _ => rfl⟩
 
 private theorem firstState :
-    ResidualState residualInput rView.metaView 0 mainFn emptyRho rSource₁ rHead rGuard₁
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ .u8 (virtualByte 0)
+    ResidualAddEntry residualInput rView.metaView 0 mainFn emptyRho rSource₁ rHead rGuard₁
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
-  · intro l r shape
+  · intro l r _ _ _ shape
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
   · intro l r shape values pt eval
@@ -191,11 +191,11 @@ private theorem firstState :
     with_unfolding_all rfl
 
 private theorem secondState :
-    ResidualState residualInput rView.metaView 0 mainFn continuationRho rSource₃ rCont₁ rGuard₂
-      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ .u8 (virtualByte 1)
+    ResidualAddEntry residualInput rView.metaView 0 mainFn continuationRho rSource₃ rCont₁ rGuard₂
+      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       (.value ⟨2⟩) (.literal ⟨[3]⟩) ⟨3⟩ ⟨4⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
-  · intro l r shape
+  · intro l r _ _ _ shape
     cases shape
     exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
   · intro l r shape values pt eval
@@ -240,7 +240,7 @@ private theorem residualSource : Steps (memSem.step residualInput)
     apply Memory.execution_step_iff.mpr
     have result := firstRenames.step firstState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₁ _ _).mpr ⟨rfl, rfl⟩)
-    rcases result with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
+    rcases result.2.2 with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
     · cases bad
     · have same : p = rSource₂ := checkedSourceFixed
         (m := residualInput) (p := rSource₁) (x := 1) (y := 2) rfl rfl rfl rfl tick
@@ -253,7 +253,7 @@ private theorem residualSource : Steps (memSem.step residualInput)
     apply Memory.execution_step_iff.mpr
     have result := secondRenames.step secondState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       ((rAdd₂ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₂ _ _).mpr ⟨rfl, rfl⟩)
-    rcases result with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
+    rcases result.2.2 with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
     · cases bad
     · have same : p = rSourceEnd := checkedSourceFixed
         (m := residualInput) (p := rSource₃) (x := 3) (y := 3) rfl rfl rfl rfl tick
@@ -339,11 +339,11 @@ private def trapEnd : State := fixturePoint trapGuard 1 0
 private def trapSource : State := (openVirtual (trapInput.entryState (language := L)) 0).advance
 
 private theorem trapState :
-    ResidualState trapInput trapView.metaView 0 mainFn emptyRho trapSource trapHead trapGuard
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ .u8 (virtualByte 0)
+    ResidualAddEntry trapInput trapView.metaView 0 mainFn emptyRho trapSource trapHead trapGuard
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[255]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
-  · intro l r shape
+  · intro l r _ _ _ shape
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
   · intro l r shape values pt eval
@@ -376,9 +376,10 @@ theorem residualTrueEdge :
       apply (viewOutcome (rv := trapView) (q := trapGuard) (n := trapEnd) (mode := false) rfl rfl).mpr
       exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
   have traced := (firstRenamesWith 255 2).step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
-  refine ⟨by with_unfolding_all rfl, add, branch, ?_, by with_unfolding_all rfl⟩
-  rcases traced with ⟨trap, _⟩ | ⟨_, step, _, _, _⟩
-  · exact trap
+  refine ⟨by with_unfolding_all rfl, add, branch, ?_⟩
+  rcases traced.2.2 with ⟨trap, _, _, endpoint⟩ | ⟨_, step, _, _, _⟩
+  · refine ⟨trap, ?_⟩
+    with_unfolding_all exact (endpoint.terminalObservation rfl).trans (by rfl)
   · obtain ⟨_, _, _, _, _, _, _, read, absent, _⟩ := step
     have computed : trapInput.readArgs (language := L) (.cons (literalByte 255) (.cons (literalByte 2) .nil))
         trapSource = some ([byte 255, byte 2], trapSource) := rfl

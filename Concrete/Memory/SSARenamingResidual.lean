@@ -1,5 +1,9 @@
 import Concrete.Memory.SSARenamingSteps
+import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
+
+-- Step 4 obligations
+-- Derive ResidualAddEntry by simulating the stored synthetic loads in order.
 
 namespace Concrete.Memory.SSARenaming
 
@@ -63,6 +67,77 @@ private theorem registerBlock {ssa : SSA lang profile} {q : MemoryRegisters lang
     change (graph.blocks.find? (·.id == q.block)).map _ = _
     rw [found]
     rfl
+
+private theorem registerClass {ssa : SSA lang profile} {fn locals graph}
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (reg : Sigma (SSAValue language.operands.Ty)) (defined : reg ∈ graphDefs graph) :
+    (ssa.regView (language := language)).metaView.classAt fn
+      (BIR.register (graphBase locals graph) reg.2).logical.root = some .virtual := by
+  unfold SSA.regView registerView Memory.classAt
+  simp only [List.map_map, Function.comp_def]
+  let base := graphBase locals graph
+  let root := (BIR.register (language := language) base reg.2).logical.root
+  let classes := fun (p : LocalTypes language.operands.Ty × SSAGraph lang) =>
+    List.map (fun (l : PlaceId × language.operands.Ty) => (l.1, StorageClass.materialized)) p.1 ++
+      List.map (fun (r : PlaceId × language.operands.Ty) => (r.1, StorageClass.virtual))
+        (registerDecls (graphBase p.1 p.2) p.2)
+  change (AList.lookup (AList.map classes ssa.functions) fn).bind
+    (fun cs => AList.lookup cs root) = _
+  rw [AList.lookup_map, lookup]
+  change AList.lookup (classes (locals, graph)) root = _
+  unfold classes
+  rw [AList.lookup_append_none]
+  · obtain ⟨cls, found⟩ := AList.lookup_isSome_of_mem (k := root) (a := StorageClass.virtual)
+      (l := List.map (fun (r : PlaceId × language.operands.Ty) => (r.1, StorageClass.virtual)) (registerDecls base graph))
+      (List.mem_map.mpr ⟨regDecl base reg, List.mem_map_of_mem defined, rfl⟩)
+    have ⟨_, _, eq⟩ := List.mem_map.mp (AList.lookup_mem found)
+    exact found.trans (congrArg some (congrArg Prod.snd eq).symm)
+  · cases found : AList.lookup (List.map (fun l => (l.1, StorageClass.materialized)) locals) root with
+    | none => rfl
+    | some cls =>
+      obtain ⟨localDecl, member, eq⟩ := List.mem_map.mp (AList.lookup_mem found)
+      have ids := congrArg PlaceId.id (congrArg Prod.fst eq)
+      have bound := local_lt_graphBase (g := graph) member
+      change localDecl.1.id = base + reg.2.id at ids
+      change localDecl.1.id + 1 ≤ base at bound
+      omega
+
+private theorem virtualParamSpace {machine : Memory lang profile} {q : MemoryRegisters language profile}
+    {params : List (Sigma (MemoryPlace language.operands.Ty))}
+    (virtuals : ∀ p ∈ params, machine.classAt q.frame p.2.logical.root = some .virtual) :
+    machine.ParamSpaceFits params q := by
+  have empty : ∀ live, machine.freshLayoutsFrom q.frame live
+      (params.map fun p => p.2.logical.root) = [] := by
+    induction params with
+    | nil => intro; rfl
+    | cons p ps ih =>
+      intro live
+      have cls := virtuals p (.head _)
+      have tail := ih (fun p mem => virtuals p (.tail _ mem))
+      simp [Memory.freshLayoutsFrom, cls, tail]
+  unfold Memory.ParamSpaceFits Memory.freshLayouts
+  rw [empty]
+  trivial
+
+private theorem registerTransfer_normal {ssa : SSA lang profile} {locals graph next}
+    {q endState : MemoryRegisters language profile} {edge : CFGEdge (Sigma (SSARead _ lang.literal))}
+    {mode : Bool}
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (found : graph.blocks.find? (·.id == edge.target) = some next)
+    (transfer : (ssa.regView (language := language)).metaView.Transfer
+      (lowerEdge (graphBase locals graph) edge) q endState mode) : mode = false := by
+  cases mode with
+  | false => rfl
+  | true =>
+    obtain ⟨values, after, header, reads, actual, _, writes⟩ := transfer
+    obtain ⟨_, expected⟩ := registerBlock (ssa := ssa) (q := {q with block := edge.target}) lookup found
+    cases Option.some.inj (actual.symm.trans expected)
+    apply False.elim
+    refine (virtualParamSpace (fun p member => ?_)).not_exhausted writes
+    obtain ⟨reg, mem, rfl⟩ := List.mem_map.mp member
+    rw [show after.frame = q.frame from (Memory.readOperands_frame reads).frame]
+    exact registerClass lookup reg (List.mem_flatMap.mpr
+      ⟨next, by simpa using Array.mem_of_find?_eq_some found, List.mem_append_left _ mem⟩)
 
 end Fetch
 
@@ -229,24 +304,25 @@ structure GuardPoints (q guard : SliceState slice profile) (target : Occurrence)
 The writes are the target machine's ordered parameter batch. -/
 theorem ResidualGuard.fetchSteps
     {ssa : SSA (sliceLoweringLanguage slice) profile} {fn origin t sum flag lhs rhs target edge next param}
-    {q guard endState : SliceState slice profile}
+    {q guard endState : SliceState slice profile} {addMode branchMode : Bool}
     (witness : ResidualGuard (language := sliceLanguage slice) ssa fn origin t sum flag lhs rhs target edge next param)
     (points : GuardPoints q guard target)
-    (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome q guard false)
-    (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard endState false) :
+    (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome q guard addMode)
+    (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard endState branchMode) :
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     let machine := (ssa.regView (language := sliceLanguage slice)).metaView
-    machine.InstructionStepWith q guard false true
+    addMode = false ∧ machine.InstructionStepWith q guard false true
       (decodeInst base (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) ∧
     ∃ yes trap graph locals,
       AList.lookup ssa.functions fn = some (locals, graph) ∧
-      trap ∈ graph.blocks.toList ∧ trap.id = yes.target ∧ trap.params = [] ∧ trap.body = [] ∧
+      graph.blocks.find? (·.id == yes.target) = some trap ∧ yes.arguments = [] ∧
+      trap.params = [] ∧ trap.body = [] ∧
       trap.ending = .trap .overflow origin ∧
       graph.blocks.find? (·.id == edge.target) = some next ∧ next.id = edge.target ∧
       (∃ i : Nat, edge.arguments[i]? = some ⟨(sliceLoweringLanguage slice).intTy t, .value sum⟩ ∧
         next.params[i]? = some ⟨(sliceLoweringLanguage slice).intTy t, param⟩) ∧
-      machine.ControlStep guard endState (lowerSSATerm base (.branch (.value flag) yes edge)) := by
-  obtain ⟨locals, graph, block, idx, lookup, _, found, _, _, slot, last, op, nextFound, paired⟩ := witness.stored
+      machine.ControlStep guard endState (lowerSSATerm base (.branch (.value flag) yes edge)) branchMode := by
+  obtain ⟨locals, graph, block, idx, lookup, _, found, _, _, slot, last, op, nextFound, unique, paired⟩ := witness.stored
   have idxEq : q.instruction = idx := OccurrenceSlot.instruction.inj (points.slot.symm.trans slot)
   have baseEq := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
   have fnEq : q.frame = fn := points.frame.trans witness.function
@@ -254,7 +330,7 @@ theorem ResidualGuard.fetchSteps
     (fnEq.symm ▸ lookup) (points.block.symm ▸ found)
   obtain ⟨bodyGuard, headerGuard⟩ := registerBlock (ssa := ssa) (q := guard)
     ((points.guardFrame.trans fnEq).symm ▸ lookup) ((points.guardBlock.trans points.block).symm ▸ found)
-  obtain ⟨_, _, yes, trap, ending, _, trapMem, trapId, trapParams, trapBody, trapEnd,
+  obtain ⟨_, _, yes, trap, ending, yesArgs, trapMem, trapId, trapParams, trapBody, trapEnd,
     _, nextId, _, _, i, arg, bound⟩ := paired
   have addStep := (viewOutcome body header).mp add
   rw [List.getElem?_map, idxEq, op] at addStep
@@ -264,10 +340,25 @@ theorem ResidualGuard.fetchSteps
   change _ ∧ _ at branchStep
   dsimp only
   rw [baseEq]
-  refine ⟨addStep, yes, trap, graph, locals, lookup, trapMem, trapId, trapParams, trapBody, trapEnd,
+  have opMem := List.mem_of_getElem? op
+  have defs : ∀ reg ∈ opDefs (.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)),
+      reg ∈ graphDefs graph := fun reg mem =>
+    List.mem_flatMap.mpr ⟨block, by simpa using Array.mem_of_find?_eq_some found,
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, opMem, mem⟩)⟩
+  have normal : addMode = false := by
+    cases addMode with
+    | false => rfl
+    | true =>
+      exact (Memory.addWithOverflow_virtual_cannot_exhaust
+        (registerClass (fnEq.symm ▸ lookup) ⟨_, sum⟩ (defs _ (by simp [opDefs, destDefs])))
+        (registerClass (fnEq.symm ▸ lookup) ⟨_, flag⟩ (defs _ (by simp [opDefs, destDefs])))
+        addStep).elim
+  subst addMode
+  have trapFound := trapId ▸ Concrete.Memory.findBlock_of_mem unique trapMem
+  refine ⟨rfl, addStep, yes, trap, graph, locals, lookup, trapFound, yesArgs, trapParams, trapBody, trapEnd,
     nextFound, nextId, ⟨i, arg, bound⟩, ?_⟩
   have lowered := branchStep.2
-  change (ssa.regView (language := sliceLanguage slice)).metaView.ControlStep guard endState (lowerSSATerm (graphBase locals graph) block.ending) at lowered
+  change (ssa.regView (language := sliceLanguage slice)).metaView.ControlStep guard endState (lowerSSATerm (graphBase locals graph) block.ending) branchMode at lowered
   rw [ending] at lowered
   exact lowered
 
@@ -379,18 +470,20 @@ private theorem residual_write_from_safe
     rw [Memory.applyOperation_id unaddressed] at write
     exact ⟨stored, write⟩
 
-/-- State facts at a residual add, after any synthetic operand loads.
-Virtual roots carry their write permissions. A materialized write uses
+/-- Step 4 derives the entry facts by simulating the stored load list, using
+the load-list equality in the operand renaming. Virtual roots carry their write permissions. A materialized write uses
 source safety at the fetched, reachable instruction. -/
-structure ResidualState
+structure ResidualAddEntry
     (source target : Memory (sliceLoweringLanguage slice) profile) (base : Nat)
     (fn : FnId) (afterReads : SliceRho slice)
     (p q guard : SliceState slice profile) (inst : LocatedOp (MemoryInst (sliceLoweringLanguage slice)))
+    (loads : List (SSAOp (sliceLoweringLanguage slice)))
     (t : IntTy) (dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
     (sum : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (flag : SSAValue EarlyTy (sliceLoweringLanguage slice).bool) : Prop where
-  inputs : ∀ l r, inst.instruction.ResidualPlainAdd t dst l r →
+  inputs : ∀ l r leftLoads rightLoads, loads = leftLoads ++ rightLoads →
+    inst.instruction.ResidualPlainAdd t dst l r →
     OperandState source target base p q l lhs ∧
     ∀ v pt qt, source.readValue (language := sliceLanguage slice) p l = some (v, pt) →
       target.readValue (language := sliceLanguage slice) q (BIR.registerRead base lhs) = some (v, qt) →
@@ -416,40 +509,60 @@ structure ResidualState
       (carried.map fun entry => BIR.operand base entry.2) guard).map Prod.fst =
         carried.mapM fun entry => AList.lookup pt.virtualValues entry.1
 
+/-- The endpoint of the selected overflow edge has no instructions or parameters. -/
+structure ResidualTrapAt (rv : RegView (sliceLoweringLanguage slice) profile)
+    (q : SliceState slice profile) (origin : Origin) : Prop where
+  entry : q.instruction = 0
+  body : rv.bodyAt q.frame q.block = some []
+  header : ∃ block, rv.metaView.blockAt q = some block ∧
+    block.params = [] ∧ block.ending = .trap .overflow origin
+
+theorem ResidualTrapAt.terminalObservation {rv : RegView (sliceLoweringLanguage slice) profile}
+    {q : SliceState slice profile} {origin : Origin}
+    (trap : ResidualTrapAt rv q origin) (running : q.resourceExhausted = false) :
+    rv.terminalObservation q =
+      (do
+        let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped .overflow origin.operation) | none
+        return .trapped status kind origin.lexical
+          (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)) := by
+  obtain ⟨pc, body, _, found, _, ending⟩ := trap
+  simp [RegView.terminalObservation, running, body, found, pc, ending] <;> rfl
+
 /-- Simulate the fetched overflow operation and its stored guard. The true
 edge witnesses the matching source trap. The false edge exposes the actual
 continuation transfer, including the full argument and parameter batch. -/
 theorem InstRenames.ResidualAdd.step
     {source : Memory (sliceLoweringLanguage slice) profile} {ssa : SSA (sliceLoweringLanguage slice) profile}
     {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
-    {p q guard endState : SliceState slice profile}
+    {p q guard endState : SliceState slice profile} {addMode branchMode : Bool}
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
       t dst sum flag lhs rhs occurrence edge next param resume)
-    (state : ResidualState source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) fn afterReads p q guard inst t dst lhs rhs sum flag)
+    (state : ResidualAddEntry source (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) fn afterReads p q guard inst loads t dst lhs rhs sum flag)
     (points : GuardPoints q guard occurrence)
-    (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome q guard false)
-    (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard endState false) :
+    (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome q guard addMode)
+    (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard endState branchMode) :
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     let machine := (ssa.regView (language := sliceLanguage slice)).metaView
-    (source.instructionTrap (language := sliceLanguage slice) p inst.instruction = some .overflow ∧
+    addMode = false ∧ branchMode = false ∧
+    ((source.instructionTrap (language := sliceLanguage slice) p inst.instruction = some .overflow ∧
       ∃ yes, machine.Transfer (lowerEdge base yes) guard endState ∧
-        ssa.GuardAt (language := sliceLanguage slice) occurrence t inst.origin) ∨
+        ResidualTrapAt (ssa.regView (language := sliceLanguage slice)) endState inst.origin) ∨
     (∃ p', source.InstructionStep p p' false inst.instruction ∧
       ResidualDestination (language := sliceLanguage slice) inst.origin dst next param resume ∧
       machine.Transfer (lowerEdge base edge) guard endState ∧
       ResidualContinuationValues source dst base
-        ((residualCarries (memory := source) fn afterReads dst).map Prod.fst) next p' endState) := by
+        ((residualCarries (memory := source) fn afterReads dst).map Prod.fst) next p' endState)) := by
   dsimp only
-  obtain ⟨addStep, yes, trap, graph, locals, lookup, _, _, _, _, _, nextFound, _, _, branchStep⟩ :=
+  obtain ⟨addNormal, addStep, yes, trap, graph, locals, lookup, trapFound, yesArgs, trapParams, trapBody, trapEnd, nextFound, _, _, branchStep⟩ :=
     rename.guard.fetchSteps points add branch
   obtain ⟨_, _, _, lv, qt, rv, qu, x, y, stored, hl, hr, hx, hy, writes, advance⟩ := addStep
   change lv = .scalar (.int t x) at hx
   change rv = .scalar (.int t y) at hy
   subst lv
   subst rv
-  obtain ⟨l, r, middle, _, _, shape, left, right, _⟩ := rename.operands
-  obtain ⟨leftState, rightState⟩ := state.inputs l r shape
+  obtain ⟨l, r, middle, leftLoads, rightLoads, shape, left, right, loadList⟩ := rename.operands
+  obtain ⟨leftState, rightState⟩ := state.inputs l r leftLoads rightLoads loadList shape
   obtain ⟨pt, leftRead⟩ := left.eval leftState hl
   obtain ⟨pu, rightRead⟩ := right.eval (rightState _ _ _ leftRead hl) hr
   have reads : source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
@@ -483,6 +596,10 @@ theorem InstRenames.ResidualAdd.step
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (flagRead.symm.trans testRead))
   change some overflow = some selected at test
   cases Option.some.inj test
+  have guardFrame := points.guardFrame.trans (points.frame.trans rename.guard.function)
+  have baseEq : graphBase locals graph = base :=
+    (SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm
+  refine ⟨addNormal, ?_⟩
   cases inst with
   | mk origin inst =>
     cases shape with
@@ -492,10 +609,35 @@ theorem InstRenames.ResidualAdd.step
       have supported := residualSupportAt rename.checks rename.sourceAt hasResidual
       cases supported.1
       by_cases fails : checked t .add x y = .error .overflow
-      · exact .inl ⟨residual_trap reads rename.checks rename.sourceAt hasResidual fails, yes,
-          by simpa [overflow, fails] using transfer, rename.guard.guardAt⟩
-      · have noAlias : sumPlace.logical.root ≠ flagPlace.logical.root := by
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, distinct, _⟩ := rename.guard.stored
+      · have trueTransfer : machine.Transfer (lowerEdge base yes) guard endState branchMode :=
+          by simpa [overflow, fails] using transfer
+        have normal := registerTransfer_normal (guardFrame.symm ▸ lookup) trapFound
+          (baseEq.symm ▸ trueTransfer)
+        subst branchMode
+        refine ⟨rfl, .inl ⟨residual_trap reads rename.checks rename.sourceAt hasResidual fails,
+          yes, trueTransfer, ?_⟩⟩
+        obtain ⟨values, after, header, eval, found, _, bound⟩ := trueTransfer
+        have emptyRead : machine.readOperands (lowerEdge base yes).arguments guard = some ([], guard) := by
+          simp [lowerEdge, yesArgs, Memory.readOperands]
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (emptyRead.symm.trans eval))
+        obtain ⟨body, metadata⟩ := registerBlock (ssa := ssa) (q := atPoint guard yes.target 0)
+          (guardFrame.symm ▸ lookup) trapFound
+        cases Option.some.inj (found.symm.trans metadata)
+        change machine.WriteParams (decodedHeader (graphBase locals graph) trap).params [] _ endState false at bound
+        have emptyParams : (decodedHeader (graphBase locals graph) trap).params = [] := by
+          simp [decodedHeader, trapParams]
+        rw [emptyParams] at bound
+        cases bound
+        exact ⟨rfl, by simpa [trapBody, atPoint, lowerEdge] using body,
+          _, metadata, emptyParams, by simp [decodedHeader, trapEnd, lowerSSATerm]⟩
+      · have transferNo : machine.Transfer (lowerEdge base edge) guard endState branchMode :=
+          by simpa [overflow, fails] using transfer
+        have normal := registerTransfer_normal (guardFrame.symm ▸ lookup) nextFound
+          (baseEq.symm ▸ transferNo)
+        subst branchMode
+        refine ⟨rfl, ?_⟩
+        have noAlias : sumPlace.logical.root ≠ flagPlace.logical.root := by
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, distinct, _⟩ := rename.guard.stored
           exact fun eq => distinct (Nat.add_left_cancel (PlaceId.mk.inj eq))
         have resultAtGuard : AList.lookup guard.virtualValues sumPlace.logical.root = some wrapped := by
           rw [advance, show stored.advance.virtualValues = stored.virtualValues from rfl]
@@ -509,9 +651,7 @@ theorem InstRenames.ResidualAdd.step
           rfl
         have resultRead : machine.readValue guard (BIR.registerRead base (.value sum)) = some (wrapped, guard) :=
           state.sumAccess.copyRead (by cases t <;> rfl) resultAtGuard
-        have falseTransfer : machine.Transfer (lowerEdge base edge) guard endState :=
-          by simpa [overflow, fails] using transfer
-        have returnedValues := falseTransfer
+        have returnedValues := transferNo
         obtain ⟨values, after, header, eval, found, _, bound⟩ := returnedValues
         have frame : (atPoint guard edge.target 0).frame = fn :=
           points.guardFrame.trans (points.frame.trans rename.guard.function)
@@ -519,8 +659,6 @@ theorem InstRenames.ResidualAdd.step
           (frame.symm ▸ lookup) nextFound
         have headerEq := Option.some.inj (found.symm.trans headerFound)
         subst header
-        have baseEq : graphBase locals graph = base :=
-          (SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm
         rw [baseEq] at bound
         obtain ⟨args, _, _, distinct⟩ := rename.continuation
         let captures := residualCarries (memory := source) fn afterReads dst
@@ -614,7 +752,7 @@ theorem InstRenames.ResidualAdd.step
           have capturesAtSource : ((captures.map Prod.fst).mapM (AList.lookup ps.advance.virtualValues)) =
               some carriedValues := List.mapM_map.trans sourceValues
           exact .inr ⟨ps.advance, residual_step reads rename.checks rename.sourceAt hasResidual fails noAddresses write,
-            rename.destination, falseTransfer, ⟨_, _, loaded, capturesAtSource, actualValues⟩⟩
+            rename.destination, transferNo, ⟨_, _, loaded, capturesAtSource, actualValues⟩⟩
 
 end Execute
 
