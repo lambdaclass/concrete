@@ -731,10 +731,13 @@ private theorem legacy_operand (base : Nat) (arg : Sigma (SSARead _ lang.literal
 private theorem filter_checks_nil (checks : List OperationCheck)
     (clear : checks.all (·.disposition != .residual) = true) :
     checks.filter (·.disposition == .residual) = [] := by
-  apply List.filter_eq_nil_iff.mpr
-  intro check mem
-  have h := List.all_eq_true.mp clear check mem
-  cases d : check.disposition <;> simp_all
+  induction checks with
+  | nil => rfl
+  | cons check rest ih =>
+    have both := Bool.and_eq_true_iff.mp clear
+    cases d : check.disposition with
+    | residual => simpa [d] using both.1
+    | discharged => simp [d, ih both.2]
 
 private theorem legacy_args (base : Nat) {tys} (args : Args (SSARead _ lang.literal) tys) :
     LegacyBIR.arguments (language := language) base (BIR.legacyArgs args) =
