@@ -1,3 +1,4 @@
+import Concrete.Profile
 import Concrete.Interfaces.Pipeline
 import ConcreteSpecEvidence.ExecExamples
 import ConcreteChecks.StageInterfaces.Models
@@ -143,7 +144,7 @@ abbrev testLanguage : CoreLanguage where
 def testLowering : LoweringLanguage Unit :=
   ⟨fun _ _ _ => Unit, (), fun _ => ()⟩
 
-def testProfile : Profile := ⟨.lcb, .x86_64Linux, 3, 4096⟩
+def testProfile : Profile := ⟨.lcb, .x86_64Linux, 3, 4096, Profile.defaultMaxSSAWork⟩
 
 def testOrigin : Origin := ⟨testSite, span, ⟨.function Exec.Demo.mainF, ⟨[]⟩⟩⟩
 
@@ -191,8 +192,8 @@ def testPasses {profile : Profile} (checks : List OperationCheck) :
   buildSSA _ := .error (.invalidInput rule)
   buildBIR _ := .error (.invalidInput rule)
   emit := match profile with
-    | ⟨.llvm, _, _, _⟩ => fun bir => .ok ⟨⟨[]⟩, ⟨[]⟩, bir.sites⟩
-    | ⟨.lcb, _, _, _⟩ => fun _ => .ok testOutput
+    | ⟨.llvm, _, _, _, _⟩ => fun bir => .ok ⟨⟨[]⟩, ⟨[]⟩, bir.sites⟩
+    | ⟨.lcb, _, _, _, _⟩ => fun _ => .ok testOutput
 
 structure FixtureEntries (profile : Profile) where
   lexer : Stage Source LexRefusal TokenStream

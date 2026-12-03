@@ -52,8 +52,8 @@ open Concrete.Interfaces
 
 /-! ### Compilation profiles and production pass bundles -/
 
-private def lcbProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096⟩
-private def llvmProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096⟩
+private def lcbProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
+private def llvmProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩
 
 private def stubRule : RegisteredRule :=
   ⟨ConcreteSpec.Core.registeredRules.head (by decide), List.head_mem _⟩

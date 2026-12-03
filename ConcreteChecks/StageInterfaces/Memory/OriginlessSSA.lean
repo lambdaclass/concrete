@@ -7,7 +7,7 @@ open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 private abbrev L := sliceLanguage slice0
 private abbrev lang := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev ty : EarlyTy := .scalar (.int .u8)
 private def slot : MemoryPlace EarlyTy ty := ⟨⟨⟨0⟩, []⟩, .materialized⟩
 

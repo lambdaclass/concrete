@@ -1023,7 +1023,7 @@ theorem emit_refusal_invalidJob {language : CoreLanguage}
 `Concrete.Interfaces.emitGuarded EmitLCB.emitUnvalidated`. -/
 theorem emit_eq_emitGuarded {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {target : Backend.LCB.Target}
-    {maxSlots maxStack : Nat} (bir : BIR lang ⟨.lcb, target, maxSlots, maxStack⟩) :
+    {maxSlots maxStack maxWork : Nat} (bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
     emit (language := language) bir =
       emitGuarded (language := language) (emitUnvalidated (language := language)) bir := by
   unfold emitGuarded
@@ -2516,7 +2516,7 @@ private def ctrlOrigin0 : Origin :=
 private def ctrlOrigin1 : Origin :=
   ⟨⟨1⟩, ⟨⟨0⟩, 25, 28, 1, 26⟩, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 
-private def ctrlProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096⟩
+private def ctrlProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
 
 private def addOvfBIR (p : Profile) (t : IntTy) (lhsBytes rhsBytes : List UInt8) : BIR cLow p :=
   let ty := cLow.intTy t
@@ -2719,7 +2719,7 @@ example :
 
 -- Negative control: calling `EmitLCB.emit` on an LLVM profile fails closed.
 example :
-    let llvmProf : Profile := ⟨.llvm, .x86_64Linux, 8, 4096⟩
+    let llvmProf : Profile := ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩
     emit (language := cLang) (addOvfBIR llvmProf .u8 [20] [22]) = .error (.unsupportedProfile wrongBackendRule) := by
   rfl
 

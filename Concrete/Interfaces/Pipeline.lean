@@ -944,17 +944,17 @@ def emitGuarded {language : CoreLanguage} {lang : LoweringLanguage language.oper
     {profile : Profile} →
     (BIR lang profile → Except StageFailure (BackendOutput profile)) →
     BIR lang profile → Except StageFailure (BackendOutput profile)
-  | ⟨.llvm, target, maxSlots, maxStack⟩, emitFn, bir =>
+  | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
     match firstUnsupported (language := language) bir with
-    | some cause => .error (.unsupportedFeature ⟨.llvm, target, maxSlots, maxStack⟩ cause)
+    | some cause => .error (.unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => emitFn bir
-  | ⟨.lcb, target, maxSlots, maxStack⟩, emitFn, bir =>
+  | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
     if LCBInput.trapCapacity < bir.sites.size then
       .error (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
     else if bir.requiresLCBLinking then
       .error .lcbLinkingUnavailable
     else match firstUnsupported (language := language) bir with
-    | some cause => .error (.unsupportedFeature ⟨.lcb, target, maxSlots, maxStack⟩ cause)
+    | some cause => .error (.unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => do
       let output ← emitFn bir
       output.validateJobs.mapError StageFailure.invalidLCBJob
@@ -974,23 +974,23 @@ def PassFunctions.emitEntry :
     {profile : Profile} →
     PassFunctions grammar language lang profile →
     Stage (BIR lang profile) StageFailure (BackendOutput profile)
-  | ⟨.llvm, target, maxSlots, maxStack⟩, passes =>
+  | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit
       kind := .namedPremise "P_print"
       inputInvariant := BIR.WF (language := language)
-      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack⟩, LLVMMetadataMatches bir output
+      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output
       success := fun bir output =>
         firstUnsupported (language := language) bir = none ∧
         LLVMMetadataMatches bir output
       refusal := fun bir failure =>
         ∃ cause, firstUnsupported (language := language) bir = some cause ∧
-          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack⟩ cause
+          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause
       trust := P_print (language := language) }
-  | ⟨.lcb, target, maxSlots, maxStack⟩, passes =>
+  | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit
       kind := .directProof
       inputInvariant := BIR.WF (language := language)
-      outputInvariant := fun output => ∃ bir : BIR lang ⟨.lcb, target, maxSlots, maxStack⟩, EmitsLCB language bir output
+      outputInvariant := fun output => ∃ bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, EmitsLCB language bir output
       success := fun bir output =>
         firstUnsupported (language := language) bir = none ∧
         EmitsLCB language bir output
@@ -1003,7 +1003,7 @@ def PassFunctions.emitEntry :
         (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
           bir.requiresLCBLinking = false ∧
           ∃ cause, firstUnsupported (language := language) bir = some cause ∧
-            failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack⟩ cause) ∨
+            failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause) ∨
         (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
           bir.requiresLCBLinking = false ∧
           firstUnsupported (language := language) bir = none ∧
@@ -1016,13 +1016,13 @@ theorem PassFunctions.emitEntry_inputInvariant {profile : Profile}
     (passes : PassFunctions grammar language lang profile) (bir : BIR lang profile) :
     (passes.emitEntry).inputInvariant bir ↔ BIR.WF (language := language) bir := by
   cases profile with
-  | mk backend _ _ _ => cases backend <;> exact Iff.rfl
+  | mk backend _ _ _ _ => cases backend <;> exact Iff.rfl
 
 theorem PassFunctions.emitEntry_trusted_of_lcb {profile : Profile}
     (passes : PassFunctions grammar language lang profile) (hLCB : profile.backend = .lcb) :
     (passes.emitEntry).Trusted := by
   cases profile with
-  | mk backend target maxSlots maxStack =>
+  | mk backend target maxSlots maxStack maxWork =>
     cases backend
     · cases hLCB
     · intro _ _ _ _; trivial
@@ -1089,7 +1089,9 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
   buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
     SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
       BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
-    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩
+    fun _ r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
+                  b.limit = profile.maxSSAWork ∧ b.limit < b.measured)
+            ∨ ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩
   ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
   buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
     BIR.WF (language := sliceLanguage slice), (fun ssa bir =>
@@ -1125,7 +1127,7 @@ def Stage.Sound {slice : Slice} (passes : Passes slice profile) : Edge → Prop
   | .emit => (registry passes).emit.Checks
 
 /-- Registered end-to-end pipeline statically indexed by slice, full compilation profile
-(backend, platform target, BIR slot budget, and image stack budget), and route
+(backend, platform target, BIR slot budget, image stack budget, and SSA work budget), and route
 (`.checked` vs `.unchecked`). Construction is private to `Concrete.Interfaces.Pipeline`,
 so callers can only obtain a `RoutePipeline` via `Registry.pipeline`. -/
 structure RoutePipeline (slice : Slice) (profile : Profile) (route : Route) where
@@ -1171,6 +1173,27 @@ private def Registry.loweringChain {slice : Slice} (r : Registry slice profile) 
   .next r.buildBIR <|
   pipelineAppend r.birPasses <|
   .next r.emit .done
+
+-- Exercise the actual lowering chain with both a work refusal and a later slot refusal.
+example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (mir : MIR (sliceLoweringLanguage slice) profile)
+    (memory : Memory (sliceLoweringLanguage slice) profile)
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
+    (overSlots : profile.maxBIRSlots < ssa.frameSlots) :
+    let work : ResourceRefusal :=
+      ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
+    let slots : ResourceRefusal :=
+      ⟨⟨``BIR.frameSlots, 1⟩, ssa.frameSlots, profile.maxBIRSlots⟩
+    let base := { passes with
+      passesAt := fun _ => []
+      lowerMemory := fun _ => .ok memory
+      buildSSA := fun _ => .ok ssa
+      buildBIR := fun _ => .error (.resource slots) }
+    let mock := { base with buildSSA := fun _ => .error (.resource work) }
+    (registry base).buildBIR.refusal ssa (.resource slots) ∧
+    (registry base).loweringChain.run mir = .error ⟨StageFailure, .resource slots⟩ ∧
+    (registry mock).loweringChain.run mir = .error ⟨StageFailure, .resource work⟩ := by
+  exact ⟨⟨rfl, rfl, rfl, overSlots⟩, rfl, rfl⟩
 
 private def Registry.chain {slice : Slice} (r : Registry slice profile) (route : Route) :
     Pipeline Source (BackendOutput profile) :=
@@ -1349,24 +1372,24 @@ example {profile} (passes : Passes ⟨⟨3, by decide⟩⟩ profile) : Registry 
   {registry passes with admission := passes.admissionEntry ⟨⟨3, by decide⟩⟩}
 
 -- `RoutePipeline` rejects cross-slice, cross-route, cross-backend, cross-slot-budget,
--- cross-stack-budget, and cross-platform substitutions at elaboration time.
+-- cross-stack-budget, cross-work-budget, and cross-platform substitutions at elaboration time.
 /--
 error: Type mismatch
   Registry.pipeline passes Route.checked
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline sliceOne
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1374,17 +1397,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
-    Route.unchecked
+      maxImageStackBytes := 4096, maxSSAWork := 1000001 }
+    Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000001⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1392,17 +1415,35 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
+    Route.checked
+but is expected to have type
+  RoutePipeline slice0
+    { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
+    Route.unchecked
+-/
+#guard_msgs (error, drop info) in
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked)
+
+/--
+error: Type mismatch
+  Registry.pipeline passes Route.checked
+has type
+  RoutePipeline slice0
+    { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1410,17 +1451,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 4,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1428,17 +1469,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 8192 }
+      maxImageStackBytes := 8192, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1446,20 +1487,20 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.aarch64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096, 1000000⟩ .checked)
 
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   Registry.pipeline passes .checked
 
 -- Empty and cons `foldPasses` + identity fallback control on declined candidates.

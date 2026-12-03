@@ -62,7 +62,7 @@ open ConcreteSpec.GrammarData
 /-! ## Section 1: Fixed Slice 0 and Slice 1 pass bundles and universal soundness -/
 
 def d5Profile : Profile :=
-  ⟨.lcb, .x86_64Linux, 8, 4096⟩
+  ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
 
 private def stubRule : RuleId :=
   ⟨`ConcreteSpec.Core.Slice0Rules.Parsed, 1⟩

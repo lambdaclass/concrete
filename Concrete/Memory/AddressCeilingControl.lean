@@ -45,7 +45,7 @@ private abbrev Language : CoreLanguage := {sliceLanguage slice0 with
     · simp [baseLang.literalCopy _ _ _ h]
   encodeOther := encode, decodeOther := decode}
 private abbrev lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩
 private abbrev State := MemoryRegisters Language profile
 private abbrev M := Interfaces.Memory lowering profile
 private abbrev exec := Interfaces.Memory.Execution (language := Language) (lang := lowering) (profile := profile)

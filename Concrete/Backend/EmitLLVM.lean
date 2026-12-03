@@ -1653,8 +1653,8 @@ private def ctrlProject : Project :=
 private def ctrlOrigin : Origin :=
   ⟨⟨0⟩, ⟨⟨0⟩, 29, 30, 1, 30⟩, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 
-private def ctrlProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096⟩
-private def ctrlMacProfile : Profile := ⟨.llvm, .aarch64Macos, 8, 4096⟩
+private def ctrlProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩
+private def ctrlMacProfile : Profile := ⟨.llvm, .aarch64Macos, 8, 4096, 1000000⟩
 
 private def addOvfBIR (p : Profile) (lhs rhs : UInt8) : BIR cLow p :=
   let b0 : BIRBlock cLow :=
@@ -1853,7 +1853,7 @@ example :
 
 -- Negative control: calling `EmitLLVM.emit` on an LCB profile fails closed.
 example :
-    let lcbProf : Profile := ⟨.lcb, .x86_64Linux, 8, 4096⟩
+    let lcbProf : Profile := ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
     emit (language := cLang) (addOvfBIR lcbProf 20 22) = .error (.unsupportedProfile wrongBackendRule) := by
   rfl
 

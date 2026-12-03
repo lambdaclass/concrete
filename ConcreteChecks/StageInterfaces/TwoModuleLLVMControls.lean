@@ -73,10 +73,10 @@ private def origSite7 : Origin := origAt 7 1 30
 private def origLine2 : Origin := origAt 0 2 30
 private def origCol31 : Origin := origAt 0 1 31
 
-private def llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩
-private def llvmAarch64Linux : Profile := ⟨.llvm, .aarch64Linux, 64, 4096⟩
-private def llvmMac : Profile := ⟨.llvm, .aarch64Macos, 64, 4096⟩
-private def lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 64, 4096⟩
+private def llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
+private def llvmAarch64Linux : Profile := ⟨.llvm, .aarch64Linux, 64, 4096, 1000000⟩
+private def llvmMac : Profile := ⟨.llvm, .aarch64Macos, 64, 4096, 1000000⟩
+private def lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 64, 4096, 1000000⟩
 
 /-- Minimal BIR parameterized by project, profile, and trap table. -/
 private def mkBIR (profile : Profile) (proj : Project) (sites : TrapTable) :

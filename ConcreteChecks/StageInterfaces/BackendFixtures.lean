@@ -6,7 +6,7 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 
 namespace StageInterfaceControls
 
-def macLLVM : Profile := ⟨.llvm, .aarch64Macos, 2, 4096⟩
+def macLLVM : Profile := ⟨.llvm, .aarch64Macos, 2, 4096, 1000000⟩
 
 def lcbReturnJob (status : BitVec 32) : LCBInput testProfile :=
   let body : LeanCompilerBackend.Verified.Source.Function :=

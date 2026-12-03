@@ -1870,8 +1870,9 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
         for bk in [``BackendKind.llvm, ``BackendKind.lcb] do
           let hit ← withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
             withLocalDeclD `slots (mkConst ``Nat) fun slots =>
-            withLocalDeclD `bytes (mkConst ``Nat) fun bytes => do
-              let prof := mkAppN (mkConst ``Profile.mk) #[mkConst bk, target, slots, bytes]
+            withLocalDeclD `bytes (mkConst ``Nat) fun bytes =>
+            withLocalDeclD `maxWork (mkConst ``Nat) fun maxWork => do
+              let prof := mkAppN (mkConst ``Profile.mk) #[mkConst bk, target, slots, bytes, maxWork]
               auditTopLevel origin (body.instantiate1 prof) pos allowTopPasses (fuel - 1)
           if let some hit := hit then return some hit
         return none
@@ -1917,8 +1918,9 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
       for bk in [``BackendKind.llvm, ``BackendKind.lcb] do
         let hit ← withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
           withLocalDeclD `slots (mkConst ``Nat) fun slots =>
-          withLocalDeclD `bytes (mkConst ``Nat) fun bytes => do
-            let prof := mkAppN (mkConst ``Profile.mk) #[mkConst bk, target, slots, bytes]
+          withLocalDeclD `bytes (mkConst ``Nat) fun bytes =>
+          withLocalDeclD `maxWork (mkConst ``Nat) fun maxWork => do
+            let prof := mkAppN (mkConst ``Profile.mk) #[mkConst bk, target, slots, bytes, maxWork]
             auditTopLevel origin (body.instantiate1 prof) pos allowTopPasses (fuel - 1)
         if let some hit := hit then return some hit
       return none
@@ -1990,8 +1992,9 @@ private def badRegisteredPasses : AuditM (Option (Name × String)) := do
       withLocalDeclD `slice (mkConst ``Slice) fun slice =>
       withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
       withLocalDeclD `slots (mkConst ``Nat) fun slots =>
-      withLocalDeclD `bytes (mkConst ``Nat) fun bytes => do
-        let profile := mkAppN (mkConst ``Profile.mk) #[mkConst bk, target, slots, bytes]
+      withLocalDeclD `bytes (mkConst ``Nat) fun bytes =>
+      withLocalDeclD `maxWork (mkConst ``Nat) fun maxWork => do
+        let profile := mkAppN (mkConst ``Profile.mk) #[mkConst bk, target, slots, bytes, maxWork]
         badPassFieldAtWithReason ``PassFunctions
           #[mkApp (mkConst ``sliceGrammarCount) slice,
             mkApp (mkConst ``sliceGrammar) slice,
@@ -2032,6 +2035,13 @@ example {A : Type} : (Pipeline.done (A := A)).Trusted = True := rfl
 example {A R B C : Type} (edge : Stage A R B) (rest : Pipeline B C) :
     (Pipeline.next edge rest).Trusted = (edge.Trusted ∧ rest.Trusted) := rfl
 
+example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (memory : Memory (sliceLoweringLanguage slice) profile) (failure : StageFailure) :
+    (registry passes).buildSSA.refusal memory failure =
+      ((∃ b, failure = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
+        b.limit = profile.maxSSAWork ∧ b.limit < b.measured) ∨
+        ∃ rule site, failure = .validationFailed rule site) := rfl
+
 /-- Every stage in a prefix pipeline carries direct/validator evidence and trivial trust. -/
 private inductive DirectPrefix : {A B : Type} → Pipeline A B → Prop
   | done {A : Type} : DirectPrefix (.done : Pipeline A A)
@@ -2045,18 +2055,18 @@ private inductive DirectPrefix : {A B : Type} → Pipeline A B → Prop
 both the BIR input and the profile-selected backend output at this slice and profile. -/
 private inductive FixedTrust (slice : Slice) (profile : Profile) :
     {A B : Type} → Pipeline A B → Prop
-  | llvm {target maxSlots maxStack}
-      {edge : Stage (BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack⟩)
-        StageFailure (BackendOutput ⟨.llvm, target, maxSlots, maxStack⟩)} :
-      profile = ⟨.llvm, target, maxSlots, maxStack⟩ →
+  | llvm {target maxSlots maxStack maxWork}
+      {edge : Stage (BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+        StageFailure (BackendOutput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)} :
+      profile = ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ →
       edge.kind = .namedPremise "P_print" →
       edge.trust = @P_print (sliceLanguage slice) (sliceLoweringLanguage slice)
-        ⟨.llvm, target, maxSlots, maxStack⟩ →
+        ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ →
       FixedTrust slice profile (.next edge .done)
-  | lcb {target maxSlots maxStack}
-      {edge : Stage (BIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack⟩)
-        StageFailure (BackendOutput ⟨.lcb, target, maxSlots, maxStack⟩)} :
-      profile = ⟨.lcb, target, maxSlots, maxStack⟩ →
+  | lcb {target maxSlots maxStack maxWork}
+      {edge : Stage (BIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)
+        StageFailure (BackendOutput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)} :
+      profile = ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ →
       edge.kind = .directProof →
       edge.trust = (fun _ _ => True) →
       FixedTrust slice profile (.next edge .done)
@@ -2082,7 +2092,7 @@ private theorem directPrefix_foldPasses {slice : Slice} {profile : Profile} {k :
 
 example (slice : Slice) (profile : Profile) (passes : Passes slice profile) (route : Route) :
     FixedTrust slice profile (Registry.pipeline passes route).pipeline := by
-  obtain ⟨backend, target, slots, bytes⟩ := profile
+  obtain ⟨backend, target, slots, bytes, maxWork⟩ := profile
   cases route <;> cases backend <;>
     repeat' first
       | exact FixedTrust.llvm rfl rfl rfl
@@ -2310,10 +2320,10 @@ private def plantedPPrintLetExists (profile : Profile)
   let witness := ∃ decode : ByteArray → Option UInt8, decode ByteArray.empty = none
   ¬ witness → P_print (language := sliceLanguage slice0) bir output
 
-private def plantedLetExistsPipeline (target : Concrete.Backend.LCB.Target) (slots bytes : Nat)
-    (passes : Passes slice0 ⟨.llvm, target, slots, bytes⟩) : Prop :=
+private def plantedLetExistsPipeline (target : Concrete.Backend.LCB.Target) (slots bytes maxWork : Nat)
+    (passes : Passes slice0 ⟨.llvm, target, slots, bytes, maxWork⟩) : Prop :=
   let emit := {(registry passes).emit with
-    trust := plantedPPrintLetExists ⟨.llvm, target, slots, bytes⟩}
+    trust := plantedPPrintLetExists ⟨.llvm, target, slots, bytes, maxWork⟩}
   (Pipeline.next emit .done).Trusted
 
 private def plantedFunctionConstExists : Prop :=

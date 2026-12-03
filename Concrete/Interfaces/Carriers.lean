@@ -44,6 +44,8 @@ structure Profile where
   backendTarget : Backend.LCB.Target
   maxBIRSlots : Nat
   maxImageStackBytes : Nat
+  /-- SSA validator budget measured in checker steps, per the 2026-12-03 owner decision. -/
+  maxSSAWork : Nat
   deriving DecidableEq, Repr
 
 def Profile.isa (profile : Profile) : ISA :=
@@ -59,7 +61,7 @@ def Profile.byteOrder (profile : Profile) := profile.memoryTarget.byteOrder
 
 theorem Profile.targetWF (profile : Profile) : profile.memoryTarget.WellFormed := by
   cases profile with
-  | mk _ platform _ _ => cases platform <;> exact example_existing_profile_is_well_formed
+  | mk _ platform _ _ _ => cases platform <;> exact example_existing_profile_is_well_formed
 
 def BackendKind.policy : BackendKind → BackendPolicy.Backend
   | .llvm => .llvm
@@ -2150,13 +2152,13 @@ def BackendOutput (profile : Profile) : Type :=
   | .llvm => LLVMInput profile
   | .lcb => LCBInput profile
 
-theorem BackendOutput.llvm_eq (target : Backend.LCB.Target) (maxSlots maxStack : Nat) :
-    BackendOutput ⟨.llvm, target, maxSlots, maxStack⟩ =
-      LLVMInput ⟨.llvm, target, maxSlots, maxStack⟩ := rfl
+theorem BackendOutput.llvm_eq (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) :
+    BackendOutput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ =
+      LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ := rfl
 
-theorem BackendOutput.lcb_eq (target : Backend.LCB.Target) (maxSlots maxStack : Nat) :
-    BackendOutput ⟨.lcb, target, maxSlots, maxStack⟩ =
-      LCBInput ⟨.lcb, target, maxSlots, maxStack⟩ := rfl
+theorem BackendOutput.lcb_eq (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) :
+    BackendOutput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ =
+      LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ := rfl
 
 theorem BackendOutput.eq_llvm {profile : Profile} (h : profile.backend = .llvm) :
     BackendOutput profile = LLVMInput profile := by

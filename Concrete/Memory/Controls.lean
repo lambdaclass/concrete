@@ -13,7 +13,7 @@ namespace BindReturn
 private abbrev mir := bindReturnControl slice0
 private abbrev Language := sliceLanguage slice0
 private abbrev Lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev State := MemoryRegisters Language profile
 private abbrev M := Interfaces.Memory Lowering profile
 private abbrev target := Interfaces.Memory.Execution (language := Language) (lang := Lowering) (profile := profile)

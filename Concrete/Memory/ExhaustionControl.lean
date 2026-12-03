@@ -11,7 +11,7 @@ namespace RecursiveControl
 private abbrev mir := bindReturnControl slice0
 private abbrev Language := sliceLanguage slice0
 private abbrev Lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 -- A one-byte nominal cell gives every recursive activation physical storage.
 private def cellId : DeclId := ⟨mir.entry.module, ⟨"Cell"⟩⟩
 private abbrev cellTy : EarlyTy := .nominal cellId
@@ -316,7 +316,7 @@ private def root : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 private def slot : MemoryPlace _ u8Ty := ⟨root.logical, .materialized⟩
 private def value : Language.operands.Val := .scalar (.int .u8 42)
 
-private abbrev ssaProfile : Profile := ⟨.lcb, .x86_64Linux, 1, 4096⟩
+private abbrev ssaProfile : Profile := ⟨.lcb, .x86_64Linux, 1, 4096, 1000000⟩
 private abbrev SSAState := MemoryRegisters Language ssaProfile
 private abbrev ssaExec := Interfaces.SSA.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
 private abbrev birExec := Interfaces.BIR.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
@@ -603,7 +603,7 @@ namespace TransferProgressControls
 private abbrev baseLang := sliceLanguage slice0
 local instance : DecidableEq baseLang.operands.Ty := baseLang.typeDecidableEq
 private abbrev lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩
 private abbrev mir := bindReturnControl slice0
 private abbrev origin := mir.functions[0].2.2.blocks[0].body[0].origin
 private abbrev calleeFn : FnId := ⟨mir.entry.module, ⟨"callee"⟩⟩

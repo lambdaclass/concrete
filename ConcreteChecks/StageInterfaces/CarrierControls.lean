@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Carriers
+import Concrete.Refusal
 
 /-!
 Carrier controls migrated from `Concrete/Interfaces/Carriers.lean` (F-1, F-2, and N-1).
@@ -163,8 +164,8 @@ example (p : Profile) : LLVMInput p :=
 -- F-1 positive control: `LLVMInput.bytesAt` renders the resolved profile's data layout and triple
 -- for both roles, and changing the profile changes the rendered bytes for identical module items.
 example :
-    let linuxP : Profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩
-    let macP : Profile := ⟨.llvm, .aarch64Macos, 64, 4096⟩
+    let linuxP : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
+    let macP : Profile := ⟨.llvm, .aarch64Macos, 64, 4096, 1000000⟩
     let compMod : LLVMModule := ⟨[.blank]⟩
     let launchMod : LLVMModule := ⟨[]⟩
     let linuxIn : LLVMInput linuxP := ⟨compMod, launchMod, #[]⟩
@@ -205,6 +206,15 @@ theorem stageFailure_exhaustive (f : StageFailure) :
   | validationFailed r site => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨r, site, rfl⟩)))))
   | lcbLinkingUnavailable => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))))
   | invalidLCBJob r => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨r, rfl⟩))))))
+
+theorem resource_incomplete (bound : ResourceRefusal) :
+    (StageFailure.resource bound).outcome = .incomplete := by
+  rfl
+
+example (bound : ResourceRefusal) :
+    (StageFailure.resource bound).outcome.exitCode = 2 := by
+  rw [resource_incomplete]
+  rfl
 
 theorem validationFailed_internal (rule : RuleId) (site : ValidationSite) :
     (StageFailure.validationFailed rule site).outcome = .internal := by

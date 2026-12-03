@@ -38,17 +38,17 @@ LEXER = (
     "  refusal := LexRefuses"
 )
 LLVM_EMIT = (
-    "  | ⟨.llvm, target, maxSlots, maxStack⟩, passes =>\n"
+    "  | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, passes =>\n"
     "    { run := emitGuarded (language := language) passes.emit\n"
     "      kind := .namedPremise \"P_print\"\n"
     "      inputInvariant := BIR.WF (language := language)\n"
-    "      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack⟩, LLVMMetadataMatches bir output\n"
+    "      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output\n"
     "      success := fun bir output =>\n"
     "        firstUnsupported (language := language) bir = none ∧\n"
     "        LLVMMetadataMatches bir output\n"
     "      refusal := fun bir failure =>\n"
     "        ∃ cause, firstUnsupported (language := language) bir = some cause ∧\n"
-    "          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack⟩ cause\n"
+    "          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause\n"
     "      trust := P_print (language := language) }"
 )
 PRINT = "  let source := BIR.Execution (language := language)"
@@ -367,8 +367,24 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
 
 def stage_failure_cases():
     outcome = "  | .invalidInput _ | .validationFailed .. => .internal"
-    clause = "    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩"
+    resource_outcome = "  | .resource _ | .unsupportedProfile _ | .unsupportedFeature .. | .lcbLinkingUnavailable =>"
+    clause = (
+        "    fun _ r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧\n"
+        "                  b.limit = profile.maxSSAWork ∧ b.limit < b.measured)\n"
+        "            ∨ ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩"
+    )
     return [
+        *pinned_proof_case(
+            "resource failure exit class", Path("Concrete/Interfaces/Carriers.lean"),
+            resource_outcome,
+            "  | .resource _ => .internal\n" + resource_outcome.replace(".resource _ | ", ""),
+            "CarrierControls", "resource_incomplete", "  rfl",
+            ("Tactic `rfl` failed", "StageFailure.resource", "FailureClass.incomplete")),
+        *pinned_proof_case(
+            "buildSSA admits work exhaustion", PIPELINE, clause,
+            "    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩",
+            "Refusals", "buildSSA_work_refusal", "  change (∃ b : ResourceRefusal",
+            ("'change' tactic failed", "StageFailure.validationFailed", ".buildSSA.refusal")),
         *pinned_proof_case(
             "validation failure exit class", Path("Concrete/Interfaces/Carriers.lean"),
             outcome, "  | .invalidInput _ => .internal\n  | .validationFailed .. => .refused",
@@ -377,7 +393,7 @@ def stage_failure_cases():
         *pinned_proof_case(
             "buildSSA excludes invalid input", PIPELINE, clause,
             "    fun _ _ => True, fun _ _ => True⟩",
-            "Refusals", "buildSSA_invalidInput_excluded", "  change ∃ rejectedRule",
+            "Refusals", "buildSSA_invalidInput_excluded", "  change (∃ b : ResourceRefusal",
             ("'change' tactic failed", "StageFailure.validationFailed", ".buildSSA.refusal")),
     ]
 

@@ -8,7 +8,7 @@ open Concrete Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec
 
 private abbrev language := sliceLanguage slice0
 private abbrev low := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev u8 : EarlyTy := .scalar (.int .u8)
 private abbrev base : MIR low profile := bindReturnControl slice0
 private abbrev mainFn := base.entry

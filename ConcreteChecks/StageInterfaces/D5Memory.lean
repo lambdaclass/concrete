@@ -47,8 +47,8 @@ private abbrev s0Low : LoweringLanguage s0Lang.operands.Ty := sliceLoweringLangu
 private abbrev u8Ty : s0Lang.operands.Ty := .scalar (.int .u8)
 private abbrev boolTy : s0Lang.operands.Ty := .scalar (.bool)
 
-private def lcbProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
-private def llvmProfile : Profile := ⟨.llvm, .aarch64Macos, 4, 4096⟩
+private def lcbProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
+private def llvmProfile : Profile := ⟨.llvm, .aarch64Macos, 4, 4096, 1000000⟩
 
 private abbrev State := MemoryRegisters s0Lang lcbProfile
 private abbrev M := Interfaces.Memory s0Low lcbProfile

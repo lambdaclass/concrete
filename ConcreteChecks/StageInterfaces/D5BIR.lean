@@ -36,8 +36,8 @@ private abbrev boolTy : s0Lang.operands.Ty := s0Low.bool
 private def mainFn : FnId := ⟨⟨⟨⟨"d5"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"main"⟩], by decide⟩, ⟨"main"⟩⟩
 private def helperFn : FnId := ⟨⟨⟨⟨"d5"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"main"⟩], by decide⟩, ⟨"helper"⟩⟩
 
-private def lcbProfile (slots : Nat) : Profile := ⟨.lcb, .x86_64Linux, slots, 4096⟩
-private def llvmProfile (slots : Nat) : Profile := ⟨.llvm, .aarch64Macos, slots, 4096⟩
+private def lcbProfile (slots : Nat) : Profile := ⟨.lcb, .x86_64Linux, slots, 4096, 1000000⟩
+private def llvmProfile (slots : Nat) : Profile := ⟨.llvm, .aarch64Macos, slots, 4096, 1000000⟩
 
 private def otherProject : Project :=
   Project.singleton mainSourcePath (SourceText.ofBytes [97, 9, 99])
@@ -198,7 +198,7 @@ private theorem returnSSA_wf (value : UInt8) (profile : Profile)
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
-      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+      first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
     SSA.RegisterFormation.memoryView_tablesFormed formed,
       SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
@@ -263,7 +263,7 @@ private theorem checkedAddSSA_wf (a b : UInt8) (profile : Profile)
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
-      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+      first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
     SSA.RegisterFormation.memoryView_tablesFormed formed,
       SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
@@ -351,7 +351,7 @@ private theorem twoSiteSSA_wf (a b c : UInt8) (profile : Profile)
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
-      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+      first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
     SSA.RegisterFormation.memoryView_tablesFormed formed,
       SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
@@ -443,7 +443,7 @@ private theorem zeroSlotLoopSSA_wf (profile : Profile)
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
-      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+      first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
     SSA.RegisterFormation.memoryView_tablesFormed formed,
       SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; exact .nil,
@@ -503,7 +503,7 @@ private theorem mutableLocalSSA_wf (profile : Profile)
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
-      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+      first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
     SSA.RegisterFormation.memoryView_tablesFormed formed,
       SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; simp, by rw [hSig]; simp, by rw [hStor]; simp, by rw [hLay]; simp,
@@ -538,7 +538,7 @@ private theorem mutableLocalSSA_wf (profile : Profile)
     cases List.mem_singleton.mp ht
     cases List.mem_singleton.mp hslot
     cases profile with
-    | mk bk tg slots stk => cases tg <;> dsimp only [Profile.memoryTarget] <;> decide
+    | mk bk tg slots stk _ => cases tg <;> dsimp only [Profile.memoryTarget] <;> decide
   · rw [hDecl]
     exact ⟨.nil, by decide, nofun⟩
   · refine ⟨by rw [hMut]; simp, ?_⟩
@@ -978,7 +978,7 @@ private theorem multiFnSSA_wf (profile : Profile)
     (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by
       unfold Concrete.Memory.checkLayoutsMatch
       rw [hFns, hStor, hLay, hDecl]
-      first | rfl | cases profile with | mk _ target _ _ => cases target <;> rfl),
+      first | rfl | cases profile with | mk _ target _ _ _ => cases target <;> rfl),
     SSA.RegisterFormation.memoryView_tablesFormed formed,
       SSA.RegisterFormation.memoryView_opSignatures formed⟩
   · refine ⟨by rw [hFns]; decide, by rw [hSig]; decide, by rw [hStor]; decide, by rw [hLay]; exact .nil,

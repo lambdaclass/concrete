@@ -3655,8 +3655,8 @@ private def ctrlExtern : FnId := { ctrlMain with name := ⟨"extern_fn"⟩ }
 private def ctrlOrigin (site : Nat) : Origin :=
   ⟨⟨site⟩, ctrlSpan, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 
-private def ctrlLCB : Profile := ⟨.lcb, .x86_64Linux, 64, 4096⟩
-private def ctrlLLVM : Profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩
+private def ctrlLCB : Profile := ⟨.lcb, .x86_64Linux, 64, 4096, 1000000⟩
+private def ctrlLLVM : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
 
 private abbrev s0Lang := sliceLoweringLanguage slice0
 private abbrev s0Core := sliceLanguage slice0

@@ -730,7 +730,7 @@ theorem checkHandoff_iff {language : CoreLanguage} {lang : LoweringLanguage lang
     Interfaces.SSA.WF]
 
 private abbrev controlLanguage := sliceLoweringLanguage slice0
-private def controlProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private def controlProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 
 private def loopControl (ending : Terminator
     (Sigma (SSARead _ controlLanguage.literal)) (SSARead _ controlLanguage.literal controlLanguage.bool)) :

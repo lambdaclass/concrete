@@ -173,7 +173,7 @@ theorem sliceLanguage_stepLanguage (slice : Slice) (profile : Profile) :
   materializedScalar env ty layout hlay hpos := by
     have htgt : profile.memoryTarget = linuxX8664 := by
       cases profile with
-      | mk _ bt _ _ => cases bt <;> rfl
+      | mk _ bt _ _ _ => cases bt <;> rfl
     rw [htgt] at hlay
     cases ty with
     | nominal id =>

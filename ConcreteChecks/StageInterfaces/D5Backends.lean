@@ -64,10 +64,10 @@ private theorem helperFn_ne_mainFn : helperFn ≠ mainFn := by
   have hn := congrArg (fun f => f.name.text) h
   exact (show "helper" ≠ "main" from by decide) hn
 
-private abbrev lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 16, 4096⟩
-private abbrev lcbMac : Profile := ⟨.lcb, .aarch64Macos, 16, 4096⟩
-private abbrev llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 16, 4096⟩
-private abbrev llvmMac : Profile := ⟨.llvm, .aarch64Macos, 16, 4096⟩
+private abbrev lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 16, 4096, 1000000⟩
+private abbrev lcbMac : Profile := ⟨.lcb, .aarch64Macos, 16, 4096, 1000000⟩
+private abbrev llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 16, 4096, 1000000⟩
+private abbrev llvmMac : Profile := ⟨.llvm, .aarch64Macos, 16, 4096, 1000000⟩
 
 private def span0 : FileSpan := ⟨⟨0⟩, 0, 1, 1, 1⟩
 private def checkedSpan0 : ConcreteSpec.Core.Span :=

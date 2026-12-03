@@ -659,7 +659,7 @@ namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
-private def profileControl : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private def profileControl : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private def slice1 : Slice := ⟨⟨1, by decide⟩⟩
 
 open ConcreteSpec.Core.SourcePathSpan

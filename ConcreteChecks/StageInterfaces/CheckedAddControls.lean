@@ -71,8 +71,8 @@ private def span1 : FileSpan := ⟨⟨0⟩, 33, 34, 1, 34⟩
 private def orig0 : Origin := ⟨⟨0⟩, span0, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 private def orig1 : Origin := ⟨⟨1⟩, span1, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 
-private def lcbProfile (slots : Nat := 64) : Profile := ⟨.lcb, .x86_64Linux, slots, 4096⟩
-private def llvmProfile (slots : Nat := 64) : Profile := ⟨.llvm, .x86_64Linux, slots, 4096⟩
+private def lcbProfile (slots : Nat := 64) : Profile := ⟨.lcb, .x86_64Linux, slots, 4096, 1000000⟩
+private def llvmProfile (slots : Nat := 64) : Profile := ⟨.llvm, .x86_64Linux, slots, 4096, 1000000⟩
 
 private def trapLine0 : String :=
   s!"concrete: trap: overflow at {mainSourcePath.render.text}:1:30 (site 0)\n"
@@ -2108,7 +2108,7 @@ theorem llvm_success_vs_lcb_trapCapacity_resource
   · dsimp only [registry, PassFunctions.emitEntry, lcbProfile, emitGuarded]
     exact ite_eq_left hOverLCB
   · have hEq : firstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
-        (profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩) birLLVM = none := hSupLLVM
+        (profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩) birLLVM = none := hSupLLVM
     dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
     rw [hEq]; rfl
 

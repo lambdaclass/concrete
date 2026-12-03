@@ -24,7 +24,7 @@ open ConcreteSpec.StageInterface
 
 /-! ## Shared standalone fixtures (directly over `sliceLanguage` / `sliceLoweringLanguage`) -/
 
-private def ctrlProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096⟩
+private def ctrlProfile : Profile := ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
 private def ctrlTarget : ConcreteSpec.Core.Target := ctrlProfile.memoryTarget
 
 private abbrev lang0 := sliceLanguage slice0

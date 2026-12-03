@@ -52,7 +52,7 @@ def expectedTrapLine : String :=
   "concrete: trap: overflow at src/main.con:1:30 (site 0)\n"
 
 def llvmProfile (target : Backend.LCB.Target) : Profile :=
-  ⟨.llvm, target, 8, 4096⟩
+  ⟨.llvm, target, 8, 4096, 1000000⟩
 
 /-- Sample BIR for `fn main() -> u8 { return 42; }`. -/
 def return42BIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=

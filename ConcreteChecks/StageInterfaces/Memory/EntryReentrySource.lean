@@ -8,7 +8,7 @@ set_option maxHeartbeats 4000000
 namespace StageInterfaceControls.EntryReentry
 
 /-- A call enters a helper whose only reachable edge writes 7 back to its own materialized entry parameter. -/
-abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 abbrev low := EarlyLowering slice0
 abbrev L := sliceLanguage slice0
 abbrev base := bindReturnControl slice0

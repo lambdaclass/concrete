@@ -968,7 +968,7 @@ private theorem emptyNominal_layout {slice : Slice} (profile : Profile) {decls :
     {name : ConcreteSpec.Name} (empty : decls.emptyLinear (nominalId name) = true) :
     (sliceLanguage slice).layout decls profile.memoryTarget (nominalTy name) = some (.scalar 0 1) := by
   have target : profile.memoryTarget = linuxX8664 := by
-    cases profile with | mk _ backend _ _ => cases backend <;> rfl
+    cases profile with | mk _ backend _ _ _ => cases backend <;> rfl
   rw [target]
   unfold sliceLanguage
   dsimp only

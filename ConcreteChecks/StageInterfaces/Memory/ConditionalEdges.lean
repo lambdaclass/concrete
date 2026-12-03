@@ -11,7 +11,7 @@ open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpe
 open Concrete.Memory.ReferenceSSA
 set_option maxRecDepth 6000
 
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev low := EarlyLowering slice0
 private abbrev L := sliceLanguage slice0
 private abbrev base := bindReturnControl slice0

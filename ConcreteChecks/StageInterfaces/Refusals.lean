@@ -358,9 +358,22 @@ theorem buildSSA_invalidInput_excluded {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (memory : Memory (sliceLoweringLanguage slice) profile)
     (rule : RuleId) : ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
   intro refuses
-  change ∃ rejectedRule site, StageFailure.invalidInput rule =
-    StageFailure.validationFailed rejectedRule site at refuses
-  obtain ⟨_, _, impossible⟩ := refuses
-  cases impossible
+  change (∃ b : ResourceRefusal, StageFailure.invalidInput rule = .resource b ∧
+    b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ b.limit = profile.maxSSAWork ∧ b.limit < b.measured) ∨
+    (∃ rejectedRule site, StageFailure.invalidInput rule = .validationFailed rejectedRule site) at refuses
+  rcases refuses with ⟨_, impossible, _⟩ | ⟨_, _, impossible⟩ <;> cases impossible
+
+-- The mocked work refusal used in the lowering-chain precedence control is admitted.
+theorem buildSSA_work_refusal {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (memory : Memory (sliceLoweringLanguage slice) profile) :
+    let bound : ResourceRefusal :=
+      ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
+    let mock := { passes with buildSSA := fun _ => .error (.resource bound) }
+    (registry mock).buildSSA.refusal memory (.resource bound) := by
+  intro bound mock
+  change (∃ b : ResourceRefusal, StageFailure.resource bound = .resource b ∧
+    b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ b.limit = profile.maxSSAWork ∧ b.limit < b.measured) ∨
+    (∃ rule site, StageFailure.resource bound = .validationFailed rule site)
+  exact Or.inl ⟨_, rfl, rfl, rfl, Nat.lt_succ_self _⟩
 
 end StageInterfaceControls

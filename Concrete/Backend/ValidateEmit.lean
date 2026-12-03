@@ -65,14 +65,14 @@ validation rejections cleanly under Case 4 of `PassFunctions.emitEntry.refusal`.
 def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} :
     {profile : Profile} →
     BIR lang profile → Except StageFailure (BackendOutput profile)
-  | ⟨.llvm, _, _, _⟩, bir => EmitLLVM.emit (language := language) bir
-  | ⟨.lcb, _, _, _⟩, bir => EmitLCB.emitUnvalidated (language := language) bir
+  | ⟨.llvm, _, _, _, _⟩, bir => EmitLLVM.emit (language := language) bir
+  | ⟨.lcb, _, _, _, _⟩, bir => EmitLCB.emitUnvalidated (language := language) bir
 
 /-- On every `.llvm` profile, `emitGuarded emit` agrees identically with `EmitLLVM.emit`. -/
 theorem emitGuarded_emit_llvm {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {target : Backend.LCB.Target} {maxSlots maxStack : Nat}
-    (bir : BIR lang ⟨.llvm, target, maxSlots, maxStack⟩) :
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLLVM.emit (language := language) bir := by
   unfold emitGuarded
@@ -85,8 +85,8 @@ theorem emitGuarded_emit_llvm {language : CoreLanguage}
 /-- On every `.lcb` profile, `emitGuarded emit` agrees identically with `EmitLCB.emit`. -/
 theorem emitGuarded_emit_lcb {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
-    {target : Backend.LCB.Target} {maxSlots maxStack : Nat}
-    (bir : BIR lang ⟨.lcb, target, maxSlots, maxStack⟩) :
+    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLCB.emit (language := language) bir :=
   (EmitLCB.emit_eq_emitGuarded (language := language) bir).symm
@@ -6599,7 +6599,7 @@ theorem emit_validated {slice : Slice} {profile : Profile}
     (hEmit : passes.emit = emit (language := sliceLanguage slice)) :
     (registry passes).emit.Validated := by
   cases profile with
-  | mk backend target maxSlots maxStack =>
+  | mk backend target maxSlots maxStack maxWork =>
     cases backend with
     | llvm =>
       constructor
@@ -6632,8 +6632,8 @@ theorem emit_validated {slice : Slice} {profile : Profile}
             by rw [hEmit]; exact hUnval, hEnc, hVal, hFail⟩))
 
 /-- LLVM-only specialization of `emit_validated` (introduces zero local `Classical.choice`). -/
-theorem emit_llvm_validated {slice : Slice} {target : Backend.LCB.Target} {maxSlots maxStack : Nat}
-    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack⟩)
+theorem emit_llvm_validated {slice : Slice} {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
     (hEmit : passes.emit = emit (language := sliceLanguage slice)) :
     (registry passes).emit.Validated := by
   constructor
@@ -6660,11 +6660,11 @@ theorem emit_sound_lcb {slice : Slice} {profile : Profile}
 and refusal obligations via `emit_llvm_validated` and isolating semantic soundness strictly
 to the trusted `P_print` premise. -/
 theorem emit_sound_llvm_of_print {slice : Slice} {target : Backend.LCB.Target}
-    {maxSlots maxStack : Nat}
-    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack⟩)
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
     (hEmit : passes.emit = emit (language := sliceLanguage slice))
-    (hPrint : ∀ (bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack⟩)
-      (output : LLVMInput ⟨.llvm, target, maxSlots, maxStack⟩),
+    (hPrint : ∀ (bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+      (output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩),
       BIR.WF (language := sliceLanguage slice) bir →
       EmitLLVM.emit (language := sliceLanguage slice) bir = .ok output →
       P_print (language := sliceLanguage slice) bir output) :

@@ -13,6 +13,7 @@ import Concrete.Backend.ValidateEmit
 import Concrete.Premises
 import Concrete.Lex
 import Concrete.Refusal
+import Concrete.Profile
 import Concrete.Parse
 import Concrete.Core
 import Concrete.Elab

@@ -76,7 +76,7 @@ private def orig0 : Origin := ⟨⟨0⟩, span0, ⟨.function ctrlMain, ⟨[]⟩
 private def orig1 : Origin := ⟨⟨1⟩, span1, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 private def origHelper : Origin := ⟨⟨2⟩, span1, ⟨.function ctrlHelper, ⟨[]⟩⟩⟩
 
-private def llvmProfile : Profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩
+private def llvmProfile : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
 
 private def trapLine0 : String :=
   s!"concrete: trap: overflow at {mainSourcePath.render.text}:1:19 (site 0)\n"
@@ -237,48 +237,48 @@ private def mkRegState (profile : Profile) (fn : FnId) (blk : Nat) (pc : Nat)
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   RoutePipeline.mk _pLCB
 
 /--
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   RoutePipeline.mk _pLCB
 
 /--
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked :=
+example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   RoutePipeline.mk _pLLVM
 
 /--
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   RoutePipeline.mk _pLLVM
 
 /--
 error: Invalid `⟨...⟩` notation: Constructor for `Concrete.Interfaces.RoutePipeline` is marked as private
 -/
 #guard_msgs in
-example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   ⟨_pLCB⟩
 
 /--
 error: Invalid `⟨...⟩` notation: Constructor for `Concrete.Interfaces.RoutePipeline` is marked as private
 -/
 #guard_msgs in
-example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   ⟨_pLLVM⟩
 
 /--
@@ -291,16 +291,16 @@ error: Unknown constant `Concrete.Interfaces.Registry.mk`
 error: Invalid `⟨...⟩` notation: Constructor for `Concrete.Interfaces.Registry` is marked as private
 -/
 #guard_msgs in
-example : Registry slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ :=
+example : Registry slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ :=
   ⟨⟩
 
 -- Positive baseline controls: matching indices elaborate via `Registry.pipeline`.
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   Registry.pipeline passes .checked
 
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   Registry.pipeline passes .unchecked
 
 -- Cross-index rejections on `.checked` (`slice`, `route`, `backend`, `maxBIRSlots`,
@@ -311,18 +311,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline sliceOne
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -331,18 +331,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -351,18 +351,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -371,18 +371,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 4,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 4, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -391,18 +391,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 8192 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 8192,
+      maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -411,18 +411,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := LCB.Target.aarch64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -431,18 +431,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := LCB.Target.aarch64Macos, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .aarch64Macos, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .aarch64Macos, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -454,17 +454,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline sliceOne
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline sliceOne ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline sliceOne ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -474,17 +474,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -494,17 +494,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -514,17 +514,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 4,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 4, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 4, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -534,17 +534,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 8192 }
+      maxImageStackBytes := 8192, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 8192⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 8192, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -554,17 +554,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.aarch64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .aarch64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .aarch64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -574,17 +574,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.aarch64Macos, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .aarch64Macos, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .aarch64Macos, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -751,7 +751,7 @@ private theorem emit_birBlock
     (hSup : firstUnsupported (language := s0Core) (birBlock b) = none) :
     (registry (mkTestPasses passesAt)).emit.run (birBlock b) = .ok (llvmTagOut b) := by
   have hEq : firstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
-      (profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩) (birBlock b) = none := hSup
+      (profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩) (birBlock b) = none := hSup
   dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
   rw [hEq]
   simp only [mkTestPasses, entryBlockId, birBlock, AList.lookup]
