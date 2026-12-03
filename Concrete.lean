@@ -22,6 +22,9 @@ import Concrete.MIR
 import Concrete.Memory
 import Concrete.Memory.StepChoice
 import Concrete.Memory.SSARenaming
+import Concrete.Memory.SSARenamingSteps
+import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingPlacement
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes
