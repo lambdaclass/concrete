@@ -1600,6 +1600,7 @@ end Concrete.Interfaces
 
 /-! Equation owners for the final SSA and BIR API. -/
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opBodyOk.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opBodyOk.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.BodiesFormed.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.BodyKeysMatch.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.ViewWF.eq_1

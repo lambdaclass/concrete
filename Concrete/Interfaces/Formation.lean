@@ -2119,6 +2119,8 @@ private def instFeatureCandidates {language : CoreLanguage}
       ((dst.toList.flatMap fun d => typeWidthCause language fn pos d.1) ++
         args.flatMap fun a => typeWidthCause language fn pos a.1)
 
+#guard_msgs (drop info) in #print axioms instFeatureCandidates.eq_1
+
 private def termFeatureCandidates {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (fn : FnId) (pos : FeaturePosition)
@@ -2131,6 +2133,8 @@ private def termFeatureCandidates {language : CoreLanguage}
     (yes.arguments ++ no.arguments).flatMap fun a => typeWidthCause language fn pos a.1
   | .ret (some arg) => typeWidthCause language fn pos arg.1
   | .ret none | .trap _ => []
+
+#guard_msgs (drop info) in #print axioms termFeatureCandidates.eq_1
 
 /-- Every backend-feature candidate in `bir` in deterministic stored order:
 for each function in `bir.functions`: signature parameters, signature result, local declarations,
@@ -4149,16 +4153,24 @@ def ssaInstUseIds {Ty : Type} {lang : LoweringLanguage Ty} (op : SSAOp lang) : L
 private def regOpDefIds {Ty : Type} {lang : LoweringLanguage Ty} (op : SSAOp lang) : List Nat :=
   op.defs.map Prod.fst
 
+#guard_msgs (drop info) in #print axioms regOpDefIds.eq_1
+
 private def regTermUseIds {Ty : Type} {lang : LoweringLanguage Ty} (term : RegTerminator lang) :
     List Nat := term.regUses.map Prod.fst
+
+#guard_msgs (drop info) in #print axioms regTermUseIds.eq_1
 
 private def regCallee {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Option FnId
   | .located _ (.call callee ..) => some callee
   | _ => none
 
+#guard_msgs (drop info) in #print axioms regCallee.eq_1
+
 private def regSSASuccs {Ty : Type} {lang : LoweringLanguage Ty}
     (term : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
     List BlockId := term.successors.map CFGEdge.target
+
+#guard_msgs (drop info) in #print axioms regSSASuccs.eq_1
 
 private def regBIRSuccs {Ty : Type} {lang : LoweringLanguage Ty}
     (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
@@ -4169,12 +4181,12 @@ def RegisterIR.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : P
   | .ssa input => input.occurrences
   | .bir input => input.occurrences
 
-private def RegisterIR.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+def RegisterIR.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     RegisterIR lang profile → List FnId
   | .ssa input => progReachableFunctions regSSASuccs regCallee input.entry input.functions
   | .bir input => input.reachableFunctions
 
-private def RegisterIR.blockUnreachable {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def RegisterIR.blockUnreachable {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ir : RegisterIR lang profile) (fn : FnId) (block : BlockId) : Bool :=
   match ir with
   | .ssa input =>
@@ -4186,27 +4198,27 @@ private def RegisterIR.blockUnreachable {Ty : Type} {lang : LoweringLanguage Ty}
     | none => true
     | some (_, graph) => !(BIR.reachableBlocks graph).contains block
 
-private def RegisterIR.occurrencePure {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+def RegisterIR.occurrencePure {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     RegisterIR lang profile → Occurrence → Bool
   | .ssa input => cfgOccurrencePure ssaInstPure input.functions
   | .bir input => cfgOccurrencePure ssaInstPure input.functions
 
-private def RegisterIR.occurrenceUsers {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+def RegisterIR.occurrenceUsers {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     RegisterIR lang profile → Occurrence → List Occurrence
   | .ssa input => cfgOccurrenceUsers regOpDefIds ssaInstUseIds input.functions
   | .bir input => cfgOccurrenceUsers regOpDefIds ssaInstUseIds input.functions
 
-private def RegisterIR.occurrenceTermUserBlocks {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+def RegisterIR.occurrenceTermUserBlocks {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     RegisterIR lang profile → Occurrence → List BlockId
   | .ssa input => cfgOccurrenceTermUserBlocks regOpDefIds (regTermUseIds ∘ RegTerminator.ofSSA) input.functions
   | .bir input => cfgOccurrenceTermUserBlocks regOpDefIds
       (regTermUseIds ∘ RegTerminator.ofBIR input.sites.size) input.functions
 
-private def RegisterIR.originOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def RegisterIR.originOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ir : RegisterIR lang profile) (occ : Occurrence) : Option Origin :=
   AList.lookup ir.occurrences occ
 
-private def RegisterIR.trapIdentityOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+def RegisterIR.trapIdentityOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ir : RegisterIR lang profile) (occ : Occurrence) : Option TrapIdentity :=
   match ir with
   | .ssa input =>
@@ -4854,39 +4866,64 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.normalize.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.normalize.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofSSA.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofSSA.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofBIR.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofBIR.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.successors.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.successors.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.reads.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.reads.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.regUses.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.ssaReads.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.ssaReads.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.defs.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.reads.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.reads.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.regUses.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.regUses.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.regUses.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerFunctionDefTable.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.placesDisjoint.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSARead.formationOperand.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSARead.formationOperand.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.formationOperands.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.formationOperands.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.formationFacts.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.formationFacts.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.checks.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.checks.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaOpLocalOk.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaOpLocalOk.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.FunctionRegisterFormed.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.NormalizedRegProgram.Formed.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterFormation.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.collapseStorageForms.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.collapseStorageForms.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.isRegister.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.isRegister.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.destinations.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.destinations.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.successors.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.successors.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.reachableBlocks.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.reachableFunctions.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.featureCandidates.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.firstUnsupported.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.CollapseStorageReady.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaInstPure.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaInstPure.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaInstUseIds.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrences.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrences.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.AccountsFor.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.normalizeSSAGraph.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.pathsOverlap.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.FunctionRegisterFormed._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaReadLiteralOk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.reachableFunctions.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.blockUnreachable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrencePure.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrenceUsers.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrenceTermUserBlocks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.originOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.trapIdentityOf.eq_1

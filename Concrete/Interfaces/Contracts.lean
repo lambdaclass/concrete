@@ -3145,7 +3145,7 @@ def lowerEdge (base : Nat) (e : CFGEdge (Sigma (SSARead language.operands.Ty lan
   ⟨e.target, e.arguments.map (BIR.operand (lang := lang) base)⟩
 
 /-- Lower a terminator: every SSA read reads its register at `base`. -/
-private def lowerSSATerm (base : Nat) : Terminator (Sigma (SSARead language.operands.Ty lang.literal)) (SSARead language.operands.Ty lang.literal lang.bool) → MemoryTerm lang
+def lowerSSATerm (base : Nat) : Terminator (Sigma (SSARead language.operands.Ty lang.literal)) (SSARead language.operands.Ty lang.literal lang.bool) → MemoryTerm lang
   | .jump e => .jump (lowerEdge base e)
   | .branch test yes no =>
     .branch (BIR.registerRead (lang := lang) base test) (lowerEdge base yes) (lowerEdge base no)
@@ -3275,24 +3275,26 @@ def RegView.terminalObservation (rv : RegView lang profile)
   if state.resourceExhausted then return .resourceExhausted
   let body ← rv.bodyAt state.frame state.block
   let block ← rv.metaView.blockAt state
-  if let some op := body[state.instruction]? then
+  match body[state.instruction]? with
+  | some op =>
     let (kind, origin) ← rv.opTrap state op
     let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
     return .trapped status kind origin.lexical
       (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
-  else if state.instruction != body.length then none else
-  match block.ending with
-  | .ret (some ⟨_, operand⟩) => do
-    if !state.callers.isEmpty || state.frame != rv.metaView.entry then none else
-    let (value, afterRead) ← rv.metaView.readValue state operand
-    if !(afterRead.live.all (rv.metaView.canEnd afterRead)) then none else
-    let .returned status ← language.hostedResult (.returned value) | none
-    return .returned status ByteArray.empty
-  | .trap kind origin => do
-    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-    return .trapped status kind origin.lexical
-      (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
-  | _ => none
+  | none =>
+    if state.instruction != body.length then none else
+    match block.ending with
+    | .ret (some ⟨_, operand⟩) => do
+      if !state.callers.isEmpty || state.frame != rv.metaView.entry then none else
+      let (value, afterRead) ← rv.metaView.readValue state operand
+      if !(afterRead.live.all (rv.metaView.canEnd afterRead)) then none else
+      let .returned status ← language.hostedResult (.returned value) | none
+      return .returned status ByteArray.empty
+    | .trap kind origin => do
+      let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+      return .trapped status kind origin.lexical
+        (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
+    | .ret none | .jump _ | .branch .. | .invalid => none
 
 /-- **The trap origin of the register view**, read from the lowered body at
 the register view's PC: a located op carries its source origin, so the lowered call (at a PC
@@ -3310,7 +3312,7 @@ def RegView.trapOrigin (rv : RegView lang profile) (state : MemoryRegisters lang
     | _ => none
 
 /-- The hosted result of a terminal observation, with the trap origin read only for a trap. -/
-private def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (origin : Option Origin) :
+def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (origin : Option Origin) :
     Option Concrete.Contracts.Observation := do
   match ← obs with
   | .returned status bytes => return .returned status bytes
@@ -6290,7 +6292,7 @@ def SSA.GuardAt (ssa : SSA lang profile) (occ : Occurrence) (t : IntTy) (origin 
     block.body[idx]? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
     graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no next param
 
-private def CheckedAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
+def CheckedAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     (source target : Occurrence) : Prop :=
   source.fn = target.fn ∧ ∃ origin t,
     (∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t ∧
@@ -6300,7 +6302,7 @@ private def CheckedAddPair (memory : Memory lang profile) (ssa : SSA lang profil
       ssa.InstructionAt target (.located origin (.addWithOverflow t dst flag lhs rhs)) ∧
       dst.Disjoint flag)
 
-private def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
+def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     (source target : Occurrence) : Prop :=
   source.fn = target.fn ∧ ∃ origin ty mInst sInst,
     memory.InstructionAt source ⟨origin, mInst⟩ ∧
@@ -6392,6 +6394,8 @@ private def reachableCall (graph : BIRGraph lang) :
           | .branch _ yes no => [yes.target, no.target]
           | .ret _ | .trap _ => []
         hasCall || reachableCall graph fuel (successors ++ pending) (id :: visited)
+
+#guard_msgs (drop info) in #print axioms reachableCall.eq_1
 
 def BIR.requiresLCBLinking (bir : BIR lang profile) : Bool :=
   match AList.lookup bir.functions bir.entry with
@@ -6514,16 +6518,22 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.hostedResult.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.register.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.registerRead.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.registerRead.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.operand.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeArgs.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeArgs.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeDest.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeDest.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeRegOp.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeRegOp.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.bodyAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.regDecl.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerDecls.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.maxOf.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.graphBase.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.lowerEdge.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerView.eq_1
@@ -6535,6 +6545,7 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.regView.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opStep.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opTrap.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opTrap.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.StepOutcome.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.Step.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.Initial.eq_1
@@ -6549,6 +6560,7 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.InstructionAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.GuardAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAGraph.BlockGuardsAddWithOverflow.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSAWith.eq_1
@@ -6564,3 +6576,12 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_4
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_5
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.IsNonResidualPlainAddAt.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.IsNonResidualPlainAddAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.lowerSSATerm.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.lowerSSATerm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.hostedOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CheckedAddPair.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.PlainAddPair.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.IsPlainAddAt.eq_1
+-- Lean shares these sparse matchers with the earlier Memory definitions.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.origins._sparseCasesOn_1.else_eq
