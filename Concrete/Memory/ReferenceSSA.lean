@@ -342,10 +342,7 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
     let operandSite := CFGSite.instOperand fn source instIndex
     match classifyResidualAdd mInst with
     | .malformed _ => .error malformedResidualAddRule
-    | .residual t mDst mLhs mRhs _ checks addresses _ => do
-        unless addresses.isEmpty && checks.all (fun check => check.disposition != .residual ||
-            (check.trap == .overflow && check.discriminator == 0)) do
-          throw malformedResidualAddRule
+    | .residual t mDst mLhs mRhs .. => do
         let (lhsLoads, sLhs, nr1) ← lowerRead (operandSite 0) env mLhs nextReg
         let afterLhs := env.afterRead mLhs
         let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1
