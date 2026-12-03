@@ -41,9 +41,11 @@ def checkedAdd (dst : MemoryPlace EarlyTy u8) (lhs rhs : MemoryRead EarlyTy low.
   .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8])
     dst () (.cons lhs (.cons rhs .nil)) [⟨0, .overflow, .residual⟩] []
 
-def residualInputWith (x y : UInt8) : Mem :=
+def residualInputWith (x y : UInt8) (withInit : Bool := false) : Mem :=
   let body : List (LocatedOp (MemoryInst low)) :=
-    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩,
+    [⟨origin, .beginLifetime ⟨0⟩⟩] ++
+    (if withInit then [⟨origin, .bind (virtualByte 0) (literalByte 7)⟩] else []) ++
+    [⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩,
      ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩]
   { project := base.project, entry := mainFn, signatures := base.signatures
     functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
@@ -85,11 +87,11 @@ def destructureOutput : Output :=
 private abbrev regRead (id : Nat) : Sigma (SSARead EarlyTy low.literal) := ⟨u8, .value ⟨id⟩⟩
 private abbrev regParam (id : Nat) : Sigma (SSAValue EarlyTy) := ⟨u8, ⟨id⟩⟩
 
-private def residualGraphWith (x y : UInt8) : SSAGraph low := ⟨⟨5⟩, #[
+private def residualGraphWith (x y : UInt8) (withInit : Bool := false) : SSAGraph low := ⟨⟨5⟩, #[
   ⟨⟨5⟩, [], [], jump 0, []⟩,
   ⟨⟨0⟩, [], [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩)
       (.literal ⟨[x]⟩) (.literal ⟨[y]⟩))],
-    .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [regRead 0]⟩, [origin]⟩,
+    .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [regRead 0]⟩, (if withInit then [origin, origin] else [origin])⟩,
   ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩,
   ⟨⟨2⟩, [regParam 2], [.located origin (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩)
       (.value ⟨2⟩) (.literal ⟨[3]⟩))],
@@ -99,8 +101,8 @@ private def residualGraphWith (x y : UInt8) : SSAGraph low := ⟨⟨5⟩, #[
 
 private abbrev residualGraph := residualGraphWith 1 2
 
-def residualOutputWith (x y : UInt8) : Output :=
-  Register.candidate (residualInputWith x y) [(mainFn, [], residualGraphWith x y)]
+def residualOutputWith (x y : UInt8) (withInit : Bool := false) : Output :=
+  Register.candidate (residualInputWith x y withInit) [(mainFn, [], residualGraphWith x y withInit)]
 
 abbrev residualOutput : Output := residualOutputWith 1 2
 
@@ -172,17 +174,22 @@ private abbrev secondEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨
 
 theorem residualSupported : residualInput.SSAResidualChecksSupported = true := rfl
 
-theorem firstRenamesWith (x y : UInt8) :
-    InstRenames.ResidualAdd (residualInputWith x y) (residualOutputWith x y) mainFn ⟨0⟩ 1 emptyRho emptyRho
+abbrev firstAddRho (withInit : Bool) : Rho EarlyTy low.literal :=
+  if withInit then updateRho emptyRho ⟨0⟩ (some ⟨u8, .literal ⟨[7]⟩⟩) else emptyRho
+
+theorem firstRenamesWith (x y : UInt8) (withInit : Bool := false) :
+    InstRenames.ResidualAdd (residualInputWith x y withInit) (residualOutputWith x y withInit)
+      mainFn ⟨0⟩ (if withInit then 2 else 1) (firstAddRho withInit) (firstAddRho withInit)
       ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[x]⟩) (.literal ⟨[y]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
-  refine ⟨⟨_, _, _, 1, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
-  refine ⟨[], residualGraphWith x y, (residualGraphWith x y).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
+  refine ⟨?_,
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by cases withInit <;> with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by cases withInit <;> with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
+  · cases withInit <;> exact ⟨_, _, _, _, .head _, .head _, rfl, rfl, rfl⟩
+  refine ⟨[], residualGraphWith x y withInit, (residualGraphWith x y withInit).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
     .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
   · change ([⟨5⟩, ⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩] : List BlockId).Nodup
     decide
-  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith x y).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
+  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith x y withInit).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
     .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
 

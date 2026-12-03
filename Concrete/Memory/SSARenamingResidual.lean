@@ -472,8 +472,10 @@ structure ResidualAddEntry
     ∀ v pt qt, source.readValue (language := sliceLanguage slice) p l = some (v, pt) →
       target.readValue (language := sliceLanguage slice) q (BIR.registerRead base lhs) = some (v, qt) →
       OperandState source target base pt qt r rhs
-  ready : ∀ l r, inst.instruction.ResidualPlainAdd t dst l r → ∀ values pt,
-    source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p = some (values, pt) →
+  ready : ∀ l r, inst.instruction.ResidualPlainAdd t dst l r → ∀ x y pt,
+    source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
+      some ([.scalar (.int t x), .scalar (.int t y)], pt) →
+    checked t .add x y ≠ .error .overflow →
     (Memory.operationStore pt false).addressedValues = [] ∧
     match dst.storage with
     | .virtual => dst.logical.path = [] ∧ ∃ owners, VirtualRootReady (language := sliceLanguage slice)
@@ -553,7 +555,6 @@ theorem InstRenames.ResidualAdd.step
       some ([.scalar (.int t x), .scalar (.int t y)], pu) := by
     simp [Memory.readArgs, leftRead, rightRead, bind, Option.bind]
   have carried := state.carry l r shape _ _ reads
-  obtain ⟨noAddresses, ready⟩ := state.ready l r shape _ _ reads
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   let machine := (ssa.regView (language := sliceLanguage slice)).metaView
   let sumPlace := BIR.register (language := sliceLanguage slice) base sum
@@ -583,6 +584,7 @@ theorem InstRenames.ResidualAdd.step
   have guardFrame := points.guardFrame.trans (points.frame.trans rename.guard.function)
   have baseEq : graphBase locals graph = base :=
     (SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm
+  have writeReady := state.ready l r shape x y pu reads
   refine ⟨addNormal, ?_⟩
   cases inst with
   | mk origin inst =>
@@ -614,7 +616,8 @@ theorem InstRenames.ResidualAdd.step
         cases bound
         exact ⟨rfl, by simpa [trapBody, atPoint, lowerEdge] using body,
           _, metadata, emptyParams, by simp [decodedHeader, trapEnd, lowerSSATerm]⟩
-      · have transferNo : machine.Transfer (lowerEdge base edge) guard endState branchMode :=
+      · obtain ⟨noAddresses, ready⟩ := writeReady fails
+        have transferNo : machine.Transfer (lowerEdge base edge) guard endState branchMode :=
           by simpa [overflow, fails] using transfer
         have normal := registerTransfer_normal (guardFrame.symm ▸ lookup) nextFound
           (baseEq.symm ▸ transferNo)

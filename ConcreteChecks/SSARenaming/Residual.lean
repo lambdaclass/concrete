@@ -179,10 +179,10 @@ private theorem firstState :
   · intro l r _ _ _ shape
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
-  · intro l r shape values pt eval
+  · intro l r shape x y pt eval _
     cases shape
-    change some ([byte 1, byte 2], rSource₁) = some (values, pt) at eval
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    change some ([byte 1, byte 2], rSource₁) = some ([byte x, byte y], pt) at eval
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
     exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
   · intro l r shape values pt eval
     cases shape
@@ -198,10 +198,10 @@ private theorem secondState :
   · intro l r _ _ _ shape
     cases shape
     exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
-  · intro l r shape values pt eval
+  · intro l r shape x y pt eval _
     cases shape
-    change some ([byte 3, byte 3], rSource₃) = some (values, pt) at eval
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    change some ([byte 3, byte 3], rSource₃) = some ([byte x, byte y], pt) at eval
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
     exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
   · intro l r shape values pt eval
     cases shape
@@ -329,37 +329,56 @@ theorem explicitOverflowTick :
   refine ⟨p, ?_, related⟩
   with_unfolding_all exact ⟨_, rfl, sourceStep⟩
 
-private abbrev trapInput := residualInputWith 255 2
-private abbrev trapOutput := residualOutputWith 255 2
+private abbrev trapInput := residualInputWith 255 2 true
+private abbrev trapOutput := residualOutputWith 255 2 true
 private abbrev trapView := trapOutput.regView (language := L)
 private def trapHead : State := fixturePoint trapView.entryState 0 0
 private def trapStored : State := defineVirtual (defineVirtual trapHead 0 (byte 1)) 1 (bool true)
 private def trapGuard : State := trapStored.advance
 private def trapEnd : State := fixturePoint trapGuard 1 0
-private def trapSource : State := (openVirtual (trapInput.entryState (language := L)) 0).advance
+private def trapOpened : State := (openVirtual (trapInput.entryState (language := L)) 0).advance
+private def trapInitialized : State := setVirtual trapOpened 0 (byte 7)
+private def trapSource : State := trapInitialized.advance
+
+private theorem trapSourceReachable :
+    Steps (memSem.step trapInput) (trapInput.entryState (language := L)) trapSource := by
+  refine .cons (b := trapOpened) (Memory.execution_step_iff.mpr ?_)
+    (.cons (Memory.execution_step_iff.mpr ?_) (.nil _))
+  · with_unfolding_all
+      exact ⟨_, rfl, openVirtual (trapInput.entryState (language := L)) 0,
+        ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  · refine ⟨_, by with_unfolding_all rfl, ?_⟩
+    exact ⟨byte 7, trapOpened, trapInitialized, rfl, virtualWrite rfl rfl rfl rfl, rfl⟩
 
 private theorem trapState :
-    ResidualAddEntry trapInput trapView.metaView 0 mainFn emptyRho trapSource trapHead trapGuard
+    ResidualAddEntry trapInput trapView.metaView 0 mainFn (firstAddRho true) trapSource trapHead trapGuard
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[255]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
   · intro l r _ _ _ shape
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
-  · intro l r shape values pt eval
+  · intro l r shape x y pt eval noOverflow
     cases shape
-    change some ([byte 255, byte 2], trapSource) = some (values, pt) at eval
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
+    change some ([byte 255, byte 2], trapSource) = some ([byte x, byte y], pt) at eval
+    obtain ⟨values, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    obtain ⟨left, tail⟩ := List.cons.inj values
+    have right := (List.cons.inj tail).1
+    cases (CVal.int.inj (CoreValue.scalar.inj left)).2
+    cases (CVal.int.inj (CoreValue.scalar.inj right)).2
+    exact (noOverflow rfl).elim
   · intro l r shape values pt eval
     cases shape
     change some ([byte 255, byte 2], trapSource) = some (values, pt) at eval
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
     with_unfolding_all rfl
 
-/-- The registered checked-add expansion also takes its true edge on overflow. -/
+/-- Overflow takes the true edge even when the initialized destination forbids writes. -/
 theorem residualTrueEdge :
-    edge.run trapInput = .ok trapOutput ∧
+    edge.inputInvariant trapInput ∧ edge.run trapInput = .ok trapOutput ∧
+    Steps (memSem.step trapInput) (trapInput.entryState (language := L)) trapSource ∧
+    trapInput.loadValue trapSource (virtualByte 0) = some (byte 7) ∧
+    trapInput.authorizeWrite trapSource (virtualByte 0) = none ∧
     trapView.StepOutcome trapHead trapGuard false ∧ trapView.StepOutcome trapGuard trapEnd false ∧
     trapInput.instructionTrap (language := L) trapSource
       (checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)) = some .overflow ∧
@@ -375,8 +394,10 @@ theorem residualTrueEdge :
     with_unfolding_all
       apply (viewOutcome (rv := trapView) (q := trapGuard) (n := trapEnd) (mode := false) rfl rfl).mpr
       exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
-  have traced := (firstRenamesWith 255 2).step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
-  refine ⟨by with_unfolding_all rfl, add, branch, ?_⟩
+  have traced := (firstRenamesWith 255 2 true).step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
+  refine ⟨?_, by with_unfolding_all rfl, trapSourceReachable, rfl, rfl, add, branch, ?_⟩
+  · letI := L.typeDecidableEq
+    exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
   rcases traced.2.2 with ⟨trap, _, _, endpoint⟩ | ⟨_, step, _, _, _⟩
   · refine ⟨trap, ?_⟩
     with_unfolding_all exact (endpoint.terminalObservation rfl).trans (by rfl)
