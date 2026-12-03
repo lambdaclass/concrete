@@ -14,6 +14,26 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-03-unsupported-check-refusal"></a>
+## Decided 2026-12-03 — An unsupported check is refused as bad input
+
+Status: decided
+Source: delegated (Claude and Codex agree; owner direction below)
+
+Context: during slice 0 step 2 the reference SSA producer was made to refuse any residual check it
+cannot expand exactly (for example a check on a call, or an overflow check that is not active),
+instead of dropping or guessing it. The coordinator asked (verbatim from the chat, formatting removed):
+
+> How the "unsupported check" refusal is reported. Option 1 keeps it as "internal validation failed": safe, but it wrongly suggests a compiler bug, and no locked contract changes. Option 2 gives it its own "input has a check this stage can't handle" error, which adds one small clause to the locked contracts. Codex and I recommend option 2. It needs deciding before the contracts are re-locked.
+
+Owner's direction (2026-12-03), verbatim:
+
+> continue without agy, use yourself to do everything and codex
+
+Decided, option 2: the SSA stage refuses a residual check it cannot expand with its own
+invalid-input rule, admitted by one added clause of the sealed stage contract at step 2; SSA
+formation keeps rejecting such checks as a backstop.
+
 <a id="decided-2026-12-03-work-limit"></a>
 ## Decided 2026-12-03 — Proof checkers have a fixed work limit
 
