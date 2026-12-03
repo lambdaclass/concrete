@@ -602,6 +602,8 @@ def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profi
           (requested.foldlM (m := Option) (fun remaining key =>
             if remaining.contains key then some (remaining.erase key) else none) guards).isSome
 
+#guard_msgs (drop info) in #print axioms Env.set.eq_1
+#guard_msgs (drop info) in #print axioms continuationPlan.eq_1
 #guard_msgs (drop info) in #print axioms allocFreshParams.eq_1
 #guard_msgs (drop info) in #print axioms lowerParams.eq_1
 #guard_msgs (drop info) in #print axioms lowerPrologue.eq_1

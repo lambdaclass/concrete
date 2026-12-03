@@ -976,6 +976,13 @@ theorem PlacementMetadata.checkpoint {m s : Memory lang profile} (h : PlacementM
   simp only [h.resident q block pc]
   rfl
 
+theorem PlacementMetadata.sharedCheckpoint {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    {p q : MemoryRegisters language profile} {ceiling}
+    (frame : p.frame = q.frame) (ranges : p.materialized = q.materialized) (bytes : p.bytes = q.bytes) :
+    m.TransferCheckpoint p ceiling ↔ s.TransferCheckpoint q ceiling := by
+  unfold Memory.TransferCheckpoint Memory.resident Memory.layoutAt
+  rw [frame, ranges, bytes, h.layouts]
+
 private theorem PlacementMetadata.ceiling {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     (q : (MemoryRegisters language profile)) (block pc) (roots : List PlaceId)
     (tracked : ∀ root ∈ roots, scope q.frame root) :

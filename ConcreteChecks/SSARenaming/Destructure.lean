@@ -167,7 +167,9 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
       apply ParameterState.empty (fun _ _ _ => rfl)
       intro p q ceiling rel checkpoint
       change atPoint q p.block p.instruction = p at rel
-      exact rel ▸ (metadata.checkpoint q p.block p.instruction ceiling).mp checkpoint
+      exact (metadata.sharedCheckpoint
+        (congrArg (fun state : State => state.frame) rel) (congrArg (fun state : State => state.materialized) rel)
+        (congrArg (fun state : State => state.bytes) rel)).mp checkpoint
     have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
         (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false :=
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
