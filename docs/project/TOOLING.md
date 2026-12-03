@@ -77,12 +77,14 @@ Paths are relative to `scripts/`.
 ## CI and repository checks
 
 - `checks/archived_references.sh` Checks for retired repository references so tooling uses the live repository.
+- `checks/ci_wait.sh` Runs the CI run waiter's offline controls (`checks/lib/ci_wait_test.py`) to check its polling floor, deadline, rate-limit waits, lock and verdicts.
 - `checks/doc_links.sh` Checks that Markdown files link to existing files and headings.
 - `checks/external_toolchain.sh` Exercises the external checker’s toolchain isolation, cache handling and call-site scan after relative invocation.
 - `checks/issues.sh` Checks the issue ledger’s structure and IDs so defects stay traceable.
 - `checks/lake_packages.sh` Exercises pinned Lake dependency cache verification, cleanup and bounded-retry fetch controls offline.
 - `checks/lean_threads.sh` Checks the Lean worker limit so builds respect their resource budget.
 - `checks/legacy_frozen.sh` Checks the frozen tree and retention approvals to protect historical material.
+- `checks/lib/ci_wait_test.py` Checks the CI run waiter against a fake `gh`, a fake clock and real flock(2) locks.
 - `checks/lib/archived_references.py` Identifies retired references and recognizes historical exceptions.
 - `checks/lib/bounded.sh` Applies command time limits and reports repeated timeouts as incomplete.
 - `checks/lib/bounded_exec.py` Controls process groups so timed-out commands stop with their children.
@@ -105,5 +107,6 @@ Paths are relative to `scripts/`.
 - `checks/shared_build.sh` Runs the shared Lean build handoff offline with a fake Lean to check that stale, altered or mismatched builds are refused.
 - `checks/shell_assignments.sh` Runs the Bash declaration check with passing and failing controls.
 - `checks/workflow_yaml.sh` Checks workflow syntax, the landing job inventory and the controls for the required verdict.
+- `ci-wait.py` Waits for one CI run by run id, SHA or branch, at most one API request per 5 minutes, and prints one result line.
 - `worktree-new.sh` Gives each writer a separate checkout to prevent overlapping edits.
 - `../.githooks/pre-push` Scans WIP commits for conflict markers before backup pushes.
