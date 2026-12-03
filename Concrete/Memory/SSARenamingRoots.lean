@@ -9,11 +9,12 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 /-- Preconditions for writing an existing virtual root. The stored state
 is computed by the machine's ownership and value updates. -/
 structure VirtualRootReady (memory : Memory lang profile) (q : MemoryRegisters language profile)
-    {ty : language.operands.Ty} (root : PlaceId) (owners : Own.State) : Prop where
+    {ty : language.operands.Ty} (root : PlaceId) (owners : Own.State)
+    (ceiling : Nat := profile.memoryTarget.addressCeiling) : Prop where
   valid : memory.validPlace q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) = true
   live : q.live.contains root = true
-  initializes : memory.mayInitialize q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) = true
-  authorized : memory.authorizeWrite q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) = some owners
+  initializes : memory.mayInitialize q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) ceiling = true
+  authorized : memory.authorizeWrite q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) ceiling = some owners
   copy : Memory.initializedAt q root [] = true → language.operands.isCopy ty = true
 
 def storeVirtualRoot (q : MemoryRegisters language profile) (root : PlaceId) (ty : language.operands.Ty)
@@ -22,10 +23,10 @@ def storeVirtualRoot (q : MemoryRegisters language profile) (root : PlaceId) (ty
   {marked with virtualValues := (root, value) :: AList.erase q.virtualValues root}
 
 theorem VirtualRootReady.writes {memory : Memory lang profile} {q : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {root owners}
-    (ready : VirtualRootReady memory q (ty := ty) root owners) (value : language.operands.Val) :
+    {ty : language.operands.Ty} {root owners ceiling}
+    (ready : VirtualRootReady memory q (ty := ty) root owners ceiling) (value : language.operands.Val) :
     memory.Writes q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value
-      (storeVirtualRoot q root ty value owners) := by
+      (storeVirtualRoot q root ty value owners) ceiling := by
   refine ⟨⟨ready.valid, ready.copy⟩, nofun, ?_, ?_, nofun⟩
   · simp only [Memory.writeValue, ready.live, ready.initializes, Bool.not_true, Bool.or_self,
       Bool.false_eq_true, ite_false, ready.authorized, bind, Option.bind]
@@ -72,6 +73,38 @@ theorem virtualWriteTable {memory : Memory lang profile} {q next : MemoryRegiste
     change some (storeVirtualRoot q root ty value owners) = some next at tick
     cases Option.some.inj tick
     rfl
+
+theorem materializedWriteTable {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : Place _ ty} {value ceiling}
+    (write : memory.Writes q ⟨place, .materialized⟩ value next ceiling) :
+    next.virtualValues = q.virtualValues := by
+  have tick := write.2.2.1
+  simp only [Memory.writeValue] at tick
+  split at tick
+  · cases tick
+  let dest : MemoryPlace _ ty := ⟨place, .materialized⟩
+  cases auth : memory.authorizeWrite q dest ceiling with
+  | none => rw [auth] at tick; cases tick
+  | some owners =>
+    rw [auth] at tick
+    simp only [bind, Option.bind] at tick
+    split at tick
+    · cases update : Memory.replaceLocal (language := language) (Memory.markWritten q dest owners).zeroValues place value <;> rw [update] at tick
+      · cases tick
+      · cases Option.some.inj tick
+        rfl
+    · cases rangeEq : memory.rangeAt (Memory.markWritten q dest owners) place <;> rw [rangeEq] at tick
+      · cases tick
+      · rename_i range
+        dsimp only at tick
+        cases valueRuns : Memory.byteRuns (language := language) profile.memoryTarget ty value <;> rw [valueRuns] at tick
+        · cases tick
+        · rename_i runs
+          dsimp only at tick
+          cases store : Memory.storeRuns profile.memoryTarget ceiling range runs (Memory.markWritten q dest owners).bytes <;> rw [store] at tick
+          · cases tick
+          · cases Option.some.inj tick
+            rfl
 
 private theorem beginTable {memory : Memory lang profile} {q opened : MemoryRegisters language profile}
     {root ceiling}
@@ -142,7 +175,7 @@ theorem virtualParamValues {memory : Memory lang profile} {q next : MemoryRegist
     simp only [List.map_cons, List.mapM_cons, head, tail]
     rfl
 
-private theorem mapVirtualLookup {α : Type} (entries : List α) (key : α → PlaceId)
+theorem mapVirtualLookup {α : Type} (entries : List α) (key : α → PlaceId)
     (table : AList PlaceId language.operands.Val) (root : PlaceId) (value : language.operands.Val)
     (different : ∀ entry ∈ entries, key entry ≠ root) :
     entries.mapM (fun entry => AList.lookup ((root, value) :: AList.erase table root) (key entry)) =
@@ -153,21 +186,6 @@ private theorem mapVirtualLookup {α : Type} (entries : List α) (key : α → P
     have notRoot := different first (.head _)
     rw [List.mapM_cons, List.mapM_cons, ih (fun entry member => different entry (.tail _ member))]
     simp only [AList.lookup_cons, AList.lookup_erase, ite_eq_right notRoot, ite_eq_right (Ne.symm notRoot)]
-
-/-- Updating the result root preserves the complete carried vector. -/
-theorem storeVirtualRoot_carried {α : Type} (entries : List α) (key : α → PlaceId)
-    (q : MemoryRegisters language profile) (root : PlaceId) (ty : language.operands.Ty)
-    (value : language.operands.Val) (owners : Own.State)
-    (different : ∀ entry ∈ entries, key entry ≠ root) :
-    (root :: entries.map key).mapM (AList.lookup (storeVirtualRoot q root ty value owners).virtualValues) =
-      (entries.mapM (fun entry => AList.lookup q.virtualValues (key entry))).map (value :: ·) := by
-  rw [List.mapM_cons, List.mapM_map]
-  change (do
-    let fresh ← AList.lookup ((root, value) :: AList.erase q.virtualValues root) root
-    let carried ← entries.mapM (fun entry => AList.lookup ((root, value) :: AList.erase q.virtualValues root) (key entry))
-    some (fresh :: carried)) = _
-  rw [AList.lookup_cons, ite_eq_left rfl, mapVirtualLookup entries key _ _ _ different]
-  cases entries.mapM (fun entry => AList.lookup q.virtualValues (key entry)) <;> rfl
 
 /-- A copy from a live and initialized virtual root reads its table entry. -/
 structure VirtualCopyReady (memory : Memory lang profile) (q : MemoryRegisters language profile)

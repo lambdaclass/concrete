@@ -70,6 +70,12 @@ theorem PlacementMetadata.loadValue {m s : Memory lang profile}
   rw [h.loadBacking q block pc]
   rfl
 
+theorem loadValue_advance {m : Memory lang profile} (q : MemoryRegisters language profile)
+    {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
+    m.loadValue q.advance place = m.loadValue q place :=
+  (PlacementMetadata.loadValue (m := m) (s := m) ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+    q q.block (q.instruction + 1) place _).symm
+
 private theorem PlacementMetadata.discardRemainder {m s : Memory lang profile}
     (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (copy ceiling) :

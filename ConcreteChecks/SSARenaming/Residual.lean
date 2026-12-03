@@ -172,10 +172,10 @@ private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
   exact ⟨owners, valid, live, initializes, auth, fun _ => rfl⟩
 
 private theorem firstState :
-    ResidualVirtualState residualInput rView.metaView 0 mainFn emptyRho rSource₁ rHead rGuard₁
-      (checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)) .u8 (virtualByte 0)
+    ResidualState residualInput rView.metaView 0 mainFn emptyRho rSource₁ rHead rGuard₁
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ .u8 (virtualByte 0)
       (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
-  refine ⟨⟨rfl, rfl⟩, ?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
   · intro l r shape
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
@@ -183,7 +183,7 @@ private theorem firstState :
     cases shape
     change some ([byte 1, byte 2], rSource₁) = some (values, pt) at eval
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    exact ⟨rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
+    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
   · intro l r shape values pt eval
     cases shape
     change some ([byte 1, byte 2], rSource₁) = some (values, pt) at eval
@@ -191,10 +191,10 @@ private theorem firstState :
     with_unfolding_all rfl
 
 private theorem secondState :
-    ResidualVirtualState residualInput rView.metaView 0 mainFn continuationRho rSource₃ rCont₁ rGuard₂
-      (checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)) .u8 (virtualByte 1)
+    ResidualState residualInput rView.metaView 0 mainFn continuationRho rSource₃ rCont₁ rGuard₂
+      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ .u8 (virtualByte 1)
       (.value ⟨2⟩) (.literal ⟨[3]⟩) ⟨3⟩ ⟨4⟩ := by
-  refine ⟨⟨rfl, rfl⟩, ?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
   · intro l r shape
     cases shape
     exact ⟨rfl, fun _ _ _ _ _ => trivial⟩
@@ -202,7 +202,7 @@ private theorem secondState :
     cases shape
     change some ([byte 3, byte 3], rSource₃) = some (values, pt) at eval
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    exact ⟨rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
+    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
   · intro l r shape values pt eval
     cases shape
     change some ([byte 3, byte 3], rSource₃) = some (values, pt) at eval
@@ -238,7 +238,7 @@ private theorem residualSource : Steps (memSem.step residualInput)
     with_unfolding_all exact ⟨_, rfl, openVirtual rSource₀ 0, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
   have firstAdd : memSem.step residualInput rSource₁ rSource₂ := by
     apply Memory.execution_step_iff.mpr
-    have result := firstRenames.virtual_step firstState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have result := firstRenames.step firstState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₁ _ _).mpr ⟨rfl, rfl⟩)
     rcases result with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
     · cases bad
@@ -251,7 +251,7 @@ private theorem residualSource : Steps (memSem.step residualInput)
     with_unfolding_all exact ⟨_, rfl, openVirtual rSource₂ 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
   have secondAdd : memSem.step residualInput rSource₃ rSourceEnd := by
     apply Memory.execution_step_iff.mpr
-    have result := secondRenames.virtual_step secondState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have result := secondRenames.step secondState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       ((rAdd₂ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₂ _ _).mpr ⟨rfl, rfl⟩)
     rcases result with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
     · cases bad
@@ -277,11 +277,6 @@ private def overflowSource : State :=
 
 private def overflowRelated (p q : State) : Prop :=
   explicitOverflowInput.loadValue p (overflowSlot 1) = rView.metaView.loadValue q (overflowSlot 1)
-
-private theorem loadAdvance {m : Mem} (q : State) {ty : EarlyTy} (place : MemoryPlace EarlyTy ty) :
-    m.loadValue (language := L) q.advance place = m.loadValue q place :=
-  (PlacementMetadata.loadValue (m := m) (s := m) ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
-    q q.block (q.instruction + 1) place _).symm
 
 private theorem explicitOverflowState :
     OverflowState explicitOverflowInput rView.metaView 0 overflowSource rHead .u8
@@ -311,9 +306,9 @@ private theorem explicitOverflowState :
     exact ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
   · intro ps sum mid overflow stored qs qm qf qn first flag firstTarget flagTarget
     unfold overflowRelated
-    exact (loadAdvance (m := explicitOverflowInput) stored (overflowSlot 1)).trans
+    exact (loadValue_advance (m := explicitOverflowInput) stored (overflowSlot 1)).trans
       (flag.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
-        (loadAdvance (m := rView.metaView) qn (overflowSlot 1)).symm))
+        (loadValue_advance (m := rView.metaView) qn (overflowSlot 1)).symm))
 
 /-- A target add with two SSA results simulates an existing source instruction
 whose sum and overflow destinations were already live. -/
@@ -344,10 +339,10 @@ private def trapEnd : State := fixturePoint trapGuard 1 0
 private def trapSource : State := (openVirtual (trapInput.entryState (language := L)) 0).advance
 
 private theorem trapState :
-    ResidualVirtualState trapInput trapView.metaView 0 mainFn emptyRho trapSource trapHead trapGuard
-      (checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)) .u8 (virtualByte 0)
+    ResidualState trapInput trapView.metaView 0 mainFn emptyRho trapSource trapHead trapGuard
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ .u8 (virtualByte 0)
       (.literal ⟨[255]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
-  refine ⟨⟨rfl, rfl⟩, ?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
   · intro l r shape
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
@@ -355,7 +350,7 @@ private theorem trapState :
     cases shape
     change some ([byte 255, byte 2], trapSource) = some (values, pt) at eval
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    exact ⟨rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
+    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
   · intro l r shape values pt eval
     cases shape
     change some ([byte 255, byte 2], trapSource) = some (values, pt) at eval
@@ -380,7 +375,7 @@ theorem residualTrueEdge :
     with_unfolding_all
       apply (viewOutcome (rv := trapView) (q := trapGuard) (n := trapEnd) (mode := false) rfl rfl).mpr
       exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
-  have traced := (firstRenamesWith 255 2).virtual_step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
+  have traced := (firstRenamesWith 255 2).step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
   refine ⟨by with_unfolding_all rfl, add, branch, ?_, by with_unfolding_all rfl⟩
   rcases traced with ⟨trap, _⟩ | ⟨_, step, _, _, _⟩
   · exact trap

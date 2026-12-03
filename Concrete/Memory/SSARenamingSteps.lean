@@ -167,6 +167,32 @@ private def decodeParameter (base : Nat) (parameter : Sigma (SSADest language.op
     Sigma (MemoryPlace language.operands.Ty) :=
   ⟨parameter.1, decodeDest base parameter.2⟩
 
+/-- An existing source destination either shares the target's backing storage
+or is a virtual root with permission to accept a value. -/
+def ExistingDestinationState (source target : Memory lang profile)
+    (p opened : MemoryRegisters language profile) {ty : language.operands.Ty}
+    (dst : MemoryPlace _ ty) (reg : SSADest _ ty)
+    (ceiling : Nat := profile.memoryTarget.addressCeiling) : Prop :=
+  match reg with
+  | .place _ => PlacementMetadata target source ∧
+      p = atPoint opened p.block p.instruction
+  | .reg _ => ∃ owners, VirtualRootReady source p (ty := ty) dst.logical.root owners ceiling
+
+private theorem DestRenames.writeExisting {source target : Memory lang profile}
+    {base p opened saved ty dst reg value ceiling} {before after : Rho language.operands.Ty lang.literal}
+    (rename : DestRenames before (ty := ty) dst reg after)
+    (state : ExistingDestinationState source target p opened dst reg ceiling)
+    (write : target.Writes opened (decodeDest base reg) value saved ceiling) :
+    ∃ result, source.Writes p dst value result ceiling := by
+  cases rename with
+  | materialized =>
+    obtain ⟨metaEq, point⟩ := state
+    refine ⟨atPoint saved p.block p.instruction, ?_⟩
+    exact point ▸ metaEq.writes write p.block p.instruction
+  | virtual =>
+    obtain ⟨owners, ready⟩ := state
+    exact ⟨_, ready.writes value⟩
+
 /-- Placement correspondence at one parameter batch. The slot rule is applied
 at each prefix, while the capacity rules also account for rollback. -/
 structure ParameterState (source target : Memory lang profile) (base : Nat)
@@ -178,10 +204,11 @@ structure ParameterState (source target : Memory lang profile) (base : Nat)
     ∀ p q opened saved v ceiling, related p q →
       (if q.live.contains (decodeDest base b).logical.root then opened = q
         else target.Begins q (decodeDest base b).logical.root opened ceiling) →
-      target.Writes opened (decodeDest base b) v saved ceiling →
-      ∃ pOpen pSaved, (if p.live.contains a.logical.root then pOpen = p
+      ∃ pOpen, (if p.live.contains a.logical.root then pOpen = p
         else source.Begins p a.logical.root pOpen ceiling) ∧
-        source.Writes pOpen a v pSaved ceiling ∧ related pSaved saved
+        ExistingDestinationState source target pOpen opened a b ceiling ∧
+        ∀ pSaved, source.Writes pOpen a v pSaved ceiling →
+          target.Writes opened (decodeDest base b) v saved ceiling → related pSaved saved
   space : ∀ {before after : Rho _ lang.literal} {as bs},
     ParameterRenames before as bs after → (∀ a ∈ as, a ∈ src) → (∀ b ∈ bs, b ∈ dst) →
     ∀ p q, related p q →
@@ -207,8 +234,10 @@ private theorem ParameterRenames.writeParams {source target : Memory lang profil
   | @cons before middle after ty a b as bs head tail ih =>
     cases writes with
     | cons openTarget write rest =>
-      obtain ⟨opened, saved, openSource, writeSource, relSaved⟩ :=
-        state.slot head (subA _ (.head _)) (subB _ (.head _)) _ _ _ _ _ _ rel openTarget write
+      obtain ⟨opened, openSource, writeState, preserve⟩ :=
+        state.slot head (subA _ (.head _)) (subB _ (.head _)) _ _ _ _ _ _ rel openTarget
+      obtain ⟨saved, writeSource⟩ := head.writeExisting writeState write
+      have relSaved := preserve _ writeSource write
       obtain ⟨stored, tailWrites, relEnd⟩ :=
         ih (fun a h => subA a (.tail _ h)) (fun b h => subB b (.tail _ h)) relSaved rest
       exact ⟨stored, .cons openSource writeSource tailWrites, relEnd⟩
@@ -280,30 +309,29 @@ theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
     change (none : Option (List EarlyValue)) = some fields at extracted
     cases extracted
 
-/-- An existing source destination either shares the target's backing storage
-or is a virtual root with permission to accept a value. -/
-def ExistingDestinationState (source target : Memory lang profile)
-    (p opened : MemoryRegisters language profile) {ty : language.operands.Ty}
-    (dst : MemoryPlace _ ty) (reg : SSADest _ ty) : Prop :=
-  match reg with
-  | .place _ => PlacementMetadata target source ∧
-      p = atPoint opened p.block p.instruction
-  | .reg _ => ∃ owners, VirtualRootReady source p (ty := ty) dst.logical.root owners
-
-private theorem DestRenames.writeExisting {source target : Memory lang profile}
-    {base p opened saved ty dst reg value} {before after : Rho language.operands.Ty lang.literal}
-    (rename : DestRenames before (ty := ty) dst reg after)
-    (state : ExistingDestinationState source target p opened dst reg)
-    (write : target.Writes opened (decodeDest base reg) value saved) :
-    ∃ result, source.Writes p dst value result := by
-  cases rename with
-  | materialized =>
-    obtain ⟨metaEq, point⟩ := state
-    refine ⟨atPoint saved p.block p.instruction, ?_⟩
-    exact point ▸ metaEq.writes write p.block p.instruction
-  | virtual =>
-    obtain ⟨owners, ready⟩ := state
-    exact ⟨_, ready.writes value⟩
+/-- A running, reachable state that fetches a nonempty slice destructure is
+stuck. It therefore rules out the safe-source premise of behavior refinement. -/
+theorem slice_destructure_stuck {slice : Slice} {profile : Profile}
+    {memory : Memory (sliceLoweringLanguage slice) profile}
+    {q : MemoryRegisters (sliceLanguage slice) profile} {ty : EarlyTy}
+    {src : MemoryPlace EarlyTy ty} {bindings : List (FieldId × Sigma (MemoryPlace EarlyTy))}
+    {block : MemoryBlock (sliceLoweringLanguage slice)} {origin : Origin}
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite memory q)
+    (running : q.resourceExhausted = false) (blockAt : memory.blockAt q = some block)
+    (fetched : block.body[q.instruction]? = some ⟨origin, .destructure src bindings⟩)
+    (nonempty : bindings ≠ []) :
+    (Memory.Execution (language := sliceLanguage slice)).stuck memory q := by
+  refine ⟨reached, ?_, ?_⟩
+  · intro next step
+    obtain ⟨_, _, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
+    exact slice_destructure_no_step nonempty (outcome.instructionAt blockAt fetched)
+  · intro o observed
+    have absent : memory.terminalObservation q = none := by
+      unfold Memory.terminalObservation
+      rw [running]
+      simp only [Bool.false_eq_true, ite_false, blockAt, bind, Option.bind, fetched, Memory.instructionTrap]
+    have result := Memory.execution_result_iff.mp observed
+    simp [Memory.hostedResult, absent] at result
 
 /-- Facts about the states around an existing two-destination instruction.
 The physical allocation check concerns the target definitions. Authorization
