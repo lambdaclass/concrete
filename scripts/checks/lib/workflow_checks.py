@@ -23,6 +23,14 @@ LAKE_PACKAGES_CACHE_PATH = ".lake/packages"
 LAKE_PACKAGES_HASH_INPUTS = frozenset({"lake-manifest.json", "lean-toolchain"})
 AGGREGATE = "landing-gates"
 AGGREGATE_NAME = "Landing gates"
+BUILD_JOB = "lean-build"
+BUILD_OUTPUTS = ("artifact-name", "artifact-key", "artifact-sha256")
+PROOF_BUILD_ACTION_DIR = ".github/actions/proof-build"
+PROOF_BUILD_ACTION_USE = f"./{PROOF_BUILD_ACTION_DIR}"
+# Jobs that check the Lean build of this run instead of building their own.
+BUILD_READERS = frozenset({"spec", "proof-axioms", "proof-trust-ban", "kernel-replay", "external-recheck"})
+# An empty artifact name downloads every artifact of the run; the fallback makes a missing name fail.
+ARCHIVE_NAME_GUARD = "${{ inputs.artifact-name || 'missing-lake-build' }}"
 
 GHA_EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 RUNNER_OS_EXPR_RE = re.compile(r"^\s*runner\.os\s*$", re.IGNORECASE)
@@ -117,6 +125,55 @@ def require_success(names, pages):
         for name in names if conclusions.get(name) != "success"
     ]
     problems.extend(f"{name}: unlisted" for name in sorted(set(conclusions) - set(names)))
+    if problems:
+        raise ValueError("\n".join(problems))
+
+
+def check_build_wiring(workflow, proof_build_action):
+    """Every job that reads this run's Lean build waits for it and restores it with no way to skip."""
+    problems = []
+    jobs = workflow.get("jobs", {})
+    build = jobs.get(BUILD_JOB)
+    if not isinstance(build, dict):
+        problems.append(f"{WORKFLOW}: missing the {BUILD_JOB} job")
+    else:
+        outputs = build.get("outputs", {})
+        missing = [name for name in BUILD_OUTPUTS if name not in outputs]
+        if missing:
+            problems.append(f"{WORKFLOW}: {BUILD_JOB} must output {', '.join(missing)}")
+    readers = set()
+    for job_id, job in jobs.items():
+        restores = [step for step in job.get("steps", [])
+                    if isinstance(step, dict) and step.get("uses") == PROOF_BUILD_ACTION_USE]
+        if not restores:
+            continue
+        readers.add(job_id)
+        needs = job.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        if BUILD_JOB not in needs:
+            problems.append(f"{WORKFLOW}: {job_id} restores the Lean build but does not need {BUILD_JOB}")
+        elif needs != [BUILD_JOB]:
+            # Each reader reports on its own: a failure in another job must not skip it.
+            problems.append(f"{WORKFLOW}: {job_id} must need only {BUILD_JOB}, not {', '.join(needs)}")
+        if "continue-on-error" in job or "if" in job:
+            problems.append(f"{WORKFLOW}: {job_id} reads the Lean build and must not be skippable or soft-fail")
+        for step in restores:
+            if "continue-on-error" in step or "if" in step:
+                problems.append(f"{WORKFLOW}: {job_id} must restore the Lean build unconditionally, without a soft-fail")
+            expected = {name: f"${{{{ needs.{BUILD_JOB}.outputs.{name} }}}}" for name in BUILD_OUTPUTS}
+            if step.get("with") != expected:
+                problems.append(f"{WORKFLOW}: {job_id} must pass exactly the {BUILD_JOB} outputs to {PROOF_BUILD_ACTION_USE}")
+    for job_id in sorted(BUILD_READERS - readers):
+        problems.append(f"{WORKFLOW}: {job_id} must restore the Lean build with {PROOF_BUILD_ACTION_USE}")
+    for job_id in sorted(readers - BUILD_READERS):
+        problems.append(f"{WORKFLOW}: {job_id} restores the Lean build but is not listed in BUILD_READERS")
+    steps = proof_build_action.get("runs", {}).get("steps", [])
+    if any(isinstance(step, dict) and ("continue-on-error" in step or "if" in step) for step in steps):
+        problems.append(f"{PROOF_BUILD_ACTION_DIR}: every step must run unconditionally, without a soft-fail")
+    downloads = [step for step in steps if isinstance(step, dict)
+                 and str(step.get("uses", "")).startswith("actions/download-artifact@")]
+    if len(downloads) != 1 or downloads[0].get("with", {}).get("name") != ARCHIVE_NAME_GUARD:
+        problems.append(f"{PROOF_BUILD_ACTION_DIR}: the download must name the artifact as {ARCHIVE_NAME_GUARD}")
     if problems:
         raise ValueError("\n".join(problems))
 
@@ -1350,6 +1407,53 @@ def check_workflows(names):
 
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     check_inventory(workflow, names)
+    proof_build_action = local_actions.get(PROOF_BUILD_ACTION_DIR)
+    if proof_build_action is None:
+        raise ValueError(f"missing {PROOF_BUILD_ACTION_DIR}/action.yml")
+    check_build_wiring(workflow, proof_build_action)
+    print(f"  ok   {BUILD_JOB} wiring ({len(BUILD_READERS)} readers)")
+
+    # Controls on the Lean build handoff: each reader waits for it and restores it with no soft-fail.
+    def reader_control(label, diagnostic, edit, job="proof-axioms"):
+        changed = copy.deepcopy(workflow)
+        edit(changed["jobs"][job], next(step for step in changed["jobs"][job]["steps"]
+                                        if step.get("uses") == PROOF_BUILD_ACTION_USE))
+        expect_failure(check_build_wiring, diagnostic, changed, proof_build_action, label=label)
+
+    reader_control("a reader without needs: lean-build", f"does not need {BUILD_JOB}",
+                   lambda job, step: job.pop("needs"))
+    reader_control("a reader needing another job", f"does not need {BUILD_JOB}",
+                   lambda job, step: job.update(needs=["root-checks"]), job="spec")
+    reader_control("a proof job moved back under Spec build", f"must need only {BUILD_JOB}",
+                   lambda job, step: job.update(needs=[BUILD_JOB, "spec"]))
+    reader_control("a soft-failing restore step", "without a soft-fail",
+                   lambda job, step: step.update({"continue-on-error": "true"}))
+    reader_control("a conditional restore step", "without a soft-fail",
+                   lambda job, step: step.update({"if": "always()"}), job="external-recheck")
+    reader_control("a soft-failing reader job", "must not be skippable or soft-fail",
+                   lambda job, step: job.update({"continue-on-error": "true"}), job="kernel-replay")
+    reader_control("a restore fed another key", "must pass exactly",
+                   lambda job, step: step["with"].update({"artifact-key": "fixed"}))
+    reader_control("a reader that dropped the restore", "must restore the Lean build",
+                   lambda job, step: job["steps"].remove(step), job="proof-trust-ban")
+    unlisted_reader = copy.deepcopy(workflow)
+    unlisted_reader["jobs"]["tests"]["steps"].append(
+        copy.deepcopy(next(step for step in workflow["jobs"]["spec"]["steps"]
+                           if step.get("uses") == PROOF_BUILD_ACTION_USE)))
+    expect_failure(check_build_wiring, "does not need", unlisted_reader, proof_build_action,
+                   label="an unlisted reader without needs: lean-build")
+    no_outputs = copy.deepcopy(workflow)
+    del no_outputs["jobs"][BUILD_JOB]["outputs"]["artifact-sha256"]
+    expect_failure(check_build_wiring, "must output artifact-sha256", no_outputs, proof_build_action)
+    for label, edit in (
+        ("a download without the archive-name guard",
+         lambda steps: steps[0]["with"].update(name="${{ inputs.artifact-name }}")),
+        ("a soft-failing download", lambda steps: steps[0].update({"continue-on-error": "true"})),
+        ("a conditional restore in the action", lambda steps: steps[1].update({"if": "success()"})),
+    ):
+        changed_action = copy.deepcopy(proof_build_action)
+        edit(changed_action["runs"]["steps"])
+        expect_failure(check_build_wiring, PROOF_BUILD_ACTION_DIR, workflow, changed_action, label=label)
 
     # Controls on lean-action, checkout cleanliness, repository build paths, and restore-keys.
     retry_cache = copy.deepcopy(workflow)

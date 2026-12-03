@@ -3,6 +3,7 @@ Landing gates
 
 # Jobs that must succeed for Landing gates, one exact name per line.
 Root checks
+Lean build
 # Includes Lean-derived spec publication and rule-registry controls.
 Spec build
 Grammar projections
