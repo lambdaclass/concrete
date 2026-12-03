@@ -3858,7 +3858,7 @@ def operand (base : Nat) (arg : Sigma (LegacySSARead _ lang.literal)) :
     Sigma (MemoryRead language.operands.Ty lang.literal) :=
   ⟨arg.1, registerRead base arg.2⟩
 
-private def arguments (base : Nat) : {types : List language.operands.Ty} →
+def arguments (base : Nat) : {types : List language.operands.Ty} →
     Args (LegacySSARead _ lang.literal) types → Args (MemoryRead _ lang.literal) types
   | _, .nil => .nil
   | _, .cons arg rest => .cons (registerRead base arg) (arguments base rest)

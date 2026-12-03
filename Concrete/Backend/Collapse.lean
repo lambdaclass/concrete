@@ -716,4 +716,112 @@ theorem eraseDischarged_trace (m : Memory lang profile) (q : MemoryRegisters lan
       (Memory.Execution (language := language)).trace m q := by
   simp only [Memory.execution_trace_eq, eraseDischarged_hostedResult]
 
+
+private theorem legacy_read (base : Nat) {ty} (read : SSARead _ lang.literal ty) :
+    LegacyBIR.registerRead (language := language) base (BIR.legacyRead read) =
+      BIR.registerRead (language := language) base read := by
+  cases read <;> rfl
+
+private theorem legacy_operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
+    LegacyBIR.operand (language := language) base (BIR.legacyOperand arg) =
+      BIR.operand (language := language) base arg := by
+  cases arg
+  simp only [LegacyBIR.operand, BIR.legacyOperand, BIR.operand, legacy_read]
+
+private theorem filter_checks_nil (checks : List OperationCheck)
+    (clear : checks.all (·.disposition != .residual) = true) :
+    checks.filter (·.disposition == .residual) = [] := by
+  apply List.filter_eq_nil_iff.mpr
+  intro check mem
+  have h := List.all_eq_true.mp clear check mem
+  cases d : check.disposition <;> simp_all
+
+private theorem legacy_args (base : Nat) {tys} (args : Args (SSARead _ lang.literal) tys) :
+    LegacyBIR.arguments (language := language) base (BIR.legacyArgs args) =
+      decodeArgs (language := language) base args := by
+  induction args with
+  | nil => rfl
+  | cons arg rest ih => simp only [BIR.legacyArgs, LegacyBIR.arguments, decodeArgs, legacy_read, ih]
+
+private theorem legacy_op_decode (base : Nat) (op : SSAOp lang)
+    (ready : op.collapseStorageForms = [])
+    (clear : match op with
+      | .located _ inst => inst.checks.all (·.disposition != .residual) = true
+      | .synthetic .. => True) :
+    (op |> decodeRegOp (language := language) base |> located).map eraseLocated =
+      (BIR.legacyOp op).map (fun op => ⟨op.origin, LegacyBIR.instruction (language := language) base op.instruction⟩) := by
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | op dst f args checks addresses =>
+    cases dst with
+    | place => cases regs _ List.mem_cons_self
+    | reg =>
+      simp only [decodeRegOp, located, Option.map_some, eraseLocated, eraseChecks, decodeInst,
+        BIR.legacyOp, BIR.legacyDest, bind, Option.bind, pure,
+        LegacyBIR.instruction, legacy_args, filter_checks_nil checks clear]
+      rfl
+  | addWithOverflow t dst flag lhs rhs =>
+    have dstReg := regs ⟨_, dst⟩ List.mem_cons_self
+    have flagReg := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> try contradiction
+    simp only [decodeRegOp, located, Option.map_some, eraseLocated, eraseChecks, decodeInst,
+      BIR.legacyOp, BIR.legacyDest, bind, Option.bind, pure,
+      LegacyBIR.instruction, legacy_read]
+    rfl
+  | assign => cases ready
+  | beginLifetime => rfl
+  | endLifetime => rfl
+  | call fn dst args checks =>
+    have hArgs : List.map (LegacyBIR.operand (language := language) base) (args.map BIR.legacyOperand) =
+        args.map (BIR.operand (language := language) base) := by
+      simp only [List.map_map, Function.comp_def, legacy_operand]
+    cases dst with
+    | none =>
+      simp only [decodeRegOp, located, Option.map_some, eraseLocated, eraseChecks, decodeInst,
+        BIR.legacyOp, bind, Option.bind, pure, LegacyBIR.instruction,
+        filter_checks_nil checks clear, Option.map_none, hArgs]
+    | some dst =>
+      have hReg := regs dst List.mem_cons_self
+      obtain ⟨ty, dst⟩ := dst
+      cases dst with
+      | place => cases hReg
+      | reg =>
+        simp only [decodeRegOp, located, Option.map_some, eraseLocated, eraseChecks, decodeInst,
+          BIR.legacyOp, BIR.legacyDest, bind, Option.bind, pure, LegacyBIR.instruction,
+          filter_checks_nil checks clear, hArgs]
+        rfl
+  | destructure src fields =>
+    have hFields : ∃ oldFields : List (FieldId × Sigma (LegacySSAValue _)),
+        (fields.mapM fun x => do
+          let dst ← BIR.legacyDest x.2.2
+          return (x.1, (⟨x.2.1, dst⟩ : Sigma (LegacySSAValue _)))) = some oldFields ∧
+        (oldFields.map fun (field, dst) =>
+          (field, (⟨dst.1, LegacyBIR.register (language := language) base dst.2⟩ : Sigma (MemoryPlace _)))) =
+        fields.map (fun b => (b.1, ⟨b.2.1, decodeDest (language := language) base b.2.2⟩)) := by
+      change ∀ dst ∈ fields.map Prod.snd, dst.2.isRegister = true at regs
+      clear clear ready
+      induction fields with
+      | nil => exact ⟨[], rfl, rfl⟩
+      | cons field fields ih =>
+        obtain ⟨old, converted, decoded⟩ := ih fun dst mem => regs dst (by simp [mem])
+        obtain ⟨field, ty, dst⟩ := field
+        have hReg := regs ⟨ty, dst⟩ (by simp)
+        cases dst with
+        | place => cases hReg
+        | reg dst =>
+          refine ⟨(field, ⟨ty, ⟨dst.id⟩⟩) :: old, ?_, ?_⟩
+          · rw [List.mapM_cons, converted]
+            rfl
+          · simp only [List.map_cons, decoded]
+            rfl
+    obtain ⟨old, converted, decoded⟩ := hFields
+    simp only [bind, Option.bind, pure] at converted
+    cases src <;>
+      simp only [decodeRegOp, located, Option.map_some, eraseLocated, eraseChecks, decodeInst,
+        BIR.legacyOp, bind, Option.bind, pure, LegacyBIR.instruction]
+    all_goals
+      rw [converted]
+      simp only [Option.map_some, decoded]
+      rfl
+
 end Concrete.Backend.Collapse

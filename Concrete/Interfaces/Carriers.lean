@@ -655,7 +655,7 @@ def legacyTerm {Ty : Type} {lang : LoweringLanguage Ty} :
   | .branch test yes no => .branch (legacyRead test)
       ⟨yes.target, yes.arguments.map legacyOperand⟩ ⟨no.target, no.arguments.map legacyOperand⟩
 
-private def legacyDest {Ty : Type} {ty : Ty} : SSADest Ty ty → Option (LegacySSAValue Ty ty)
+def legacyDest {Ty : Type} {ty : Ty} : SSADest Ty ty → Option (LegacySSAValue Ty ty)
   | .reg v => some ⟨v.id⟩
   | .place _ => none
 
