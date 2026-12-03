@@ -239,6 +239,55 @@ theorem execution_matches_legacy {language : CoreLanguage}
     rw [BIR.execution_result_iff, host]
     rfl
 
+
+/-- Transport a refinement along the same-state execution bridge. -/
+theorem refinement_of_legacy {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    {A : Type} (target : Semantics A language.operands.Event)
+    (result : A → target.State → Concrete.Contracts.Observation → Prop)
+    (output : A)
+    (refines : BehaviorRefinement (LegacyBIR.Execution (language := language)) target
+      (LegacyBIR.Execution (language := language)).result result bir.toLegacy output) :
+    BehaviorRefinement (BIR.Execution (language := language)) target
+      (BIR.Execution (language := language)).result result bir output := by
+  obtain ⟨initial, step, observed, trace⟩ := execution_matches_legacy wf supported
+  let final := BIR.Execution (language := language) (lang := lang) (profile := profile)
+  let legacy := LegacyBIR.Execution (language := language) (lang := lang) (profile := profile)
+  have steps (q next : MemoryRegisters language profile) :
+      Steps (final.step bir) q next ↔ Steps (legacy.step bir.toLegacy) q next := by
+    constructor <;> intro path <;> induction path with
+    | nil => exact .nil _
+    | cons tick _ ih => first
+      | exact .cons ((step _ _).mp tick) ih
+      | exact .cons ((step _ _).mpr tick) ih
+  have finite (q : MemoryRegisters language profile) :
+      final.finite bir q ↔ legacy.finite bir.toLegacy q := by
+    constructor
+    · rintro ⟨start, ini, path⟩
+      exact ⟨start, (initial _).mp ini, (steps _ _).mp path⟩
+    · rintro ⟨start, ini, path⟩
+      exact ⟨start, (initial _).mpr ini, (steps _ _).mpr path⟩
+  intro safe
+  have legacySafe : ProgramSafe legacy bir.toLegacy := by
+    intro q stuck
+    exact safe q ⟨(finite _).mpr stuck.1, fun _ tick => stuck.2.1 _ ((step _ _).mp tick),
+      fun _ obs => stuck.2.2 _ ((observed _ _).mp obs)⟩
+  obtain ⟨term, div, targetSafe⟩ := refines legacySafe
+  refine ⟨?_, ?_, targetSafe⟩
+  · intro q obs reached result
+    obtain ⟨p, reached, result, events⟩ := term q obs reached result
+    exact ⟨p, (finite _).mpr reached, (observed _ _).mpr result, (trace _).trans events⟩
+  · intro run infinite
+    obtain ⟨matching, ⟨ini, ticks⟩, events⟩ := div run infinite
+    refine ⟨matching, ⟨(initial _).mpr ini, fun i => (step _ _).mpr (ticks i)⟩, ?_⟩
+    have traces : (fun i => final.trace bir (matching i)) = fun i => legacy.trace bir.toLegacy (matching i) :=
+      funext fun i => trace (matching i)
+    show SameInfiniteTrace (fun i => final.trace bir (matching i)) _
+    rw [traces]
+    exact events
+
 /-! ## 2. Value encoding, constructive range lemmas, and transparent semantic mirrors -/
 
 /-- Encode an `EarlyValue` (`(sliceLanguage slice).operands.Val`) as a 32-bit LCB `Source.Value`,
