@@ -628,6 +628,89 @@ structure BIR {Ty : Type} (lang : LoweringLanguage Ty) (_profile : Profile) wher
   mutableLocals : AList FnId (List PlaceId) := []
   declarations : Declarations := []
 
+
+/-! The legacy proof carrier for the register-only LCB fragment. -/
+namespace BIR
+
+def legacyRead {Ty : Type} {lit : Ty → Type} {ty : Ty} :
+    SSARead Ty lit ty → LegacySSARead Ty lit ty
+  | .literal v => .literal v
+  | .value v => .value ⟨v.id⟩
+
+def legacyOperand {Ty : Type} {lit : Ty → Type} (arg : Sigma (SSARead Ty lit)) :
+    Sigma (LegacySSARead Ty lit) :=
+  ⟨arg.1, legacyRead arg.2⟩
+
+def legacyArgs {Ty : Type} {lit : Ty → Type} {tys : List Ty} :
+    Args (SSARead Ty lit) tys → Args (LegacySSARead Ty lit) tys
+  | .nil => .nil
+  | .cons arg rest => .cons (legacyRead arg) (legacyArgs rest)
+
+def legacyTerm {Ty : Type} {lang : LoweringLanguage Ty} :
+    BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool) →
+    LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)
+  | .ret value => .ret (value.map legacyOperand)
+  | .trap slot => .trap slot
+  | .jump e => .jump ⟨e.target, e.arguments.map legacyOperand⟩
+  | .branch test yes no => .branch (legacyRead test)
+      ⟨yes.target, yes.arguments.map legacyOperand⟩ ⟨no.target, no.arguments.map legacyOperand⟩
+
+private def legacyDest {Ty : Type} {ty : Ty} : SSADest Ty ty → Option (LegacySSAValue Ty ty)
+  | .reg v => some ⟨v.id⟩
+  | .place _ => none
+
+def legacyOp {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Option (LocatedOp (LegacySSAInst lang))
+  | .located o (.op dst op args _ addresses) => do
+    let dst ← legacyDest dst
+    return ⟨o, .op dst op (legacyArgs args) addresses⟩
+  | .located o (.addWithOverflow t dst flag lhs rhs) => do
+    let dst ← legacyDest dst
+    let flag ← legacyDest flag
+    return ⟨o, .addWithOverflow t dst flag (legacyRead lhs) (legacyRead rhs)⟩
+  | .located o (.destructure src bindings) => do
+    let fields ← bindings.mapM fun (field, ⟨ty, dst⟩) => do
+      let dst ← legacyDest dst
+      return (field, ⟨ty, dst⟩)
+    let src := match src with
+      | .register v => LegacySSAAggregate.register ⟨v.id⟩
+      | .materialized p => LegacySSAAggregate.materialized p
+    return ⟨o, .destructure src fields⟩
+  | .located o (.assign dst src) => some ⟨o, .store dst (legacyRead src)⟩
+  | .located o (.beginLifetime root) => some ⟨o, .beginLifetime root⟩
+  | .located o (.endLifetime root) => some ⟨o, .endLifetime root⟩
+  | .located o (.call fn dst args _) => do
+    let dst ← match dst with
+      | none => some none
+      | some ⟨ty, dst⟩ => (legacyDest dst).map fun v => some ⟨ty, v⟩
+    return ⟨o, .call fn dst (args.map legacyOperand)⟩
+  | .synthetic .. => none
+
+def toLegacyBlock {Ty : Type} {lang : LoweringLanguage Ty}
+    (block : Block (Sigma (SSAValue Ty)) (SSAOp lang)
+      (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))) :
+    Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang))
+      (LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool)) :=
+  ⟨block.id, block.params.map fun p => ⟨p.1, ⟨p.2.id⟩⟩,
+    block.body.filterMap legacyOp, legacyTerm block.ending, block.boundaryOrigins⟩
+
+def toLegacyGraph {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) : LegacyBIRGraph lang :=
+  ⟨graph.entry, graph.blocks.map toLegacyBlock⟩
+
+/-- Project into the legacy proof carrier. The backend's storage check excludes
+operations outside the representable fragment before this bridge is used. -/
+def toLegacy {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : LegacyBIR lang profile :=
+  { project := bir.project
+    entry := bir.entry
+    signatures := bir.signatures
+    functions := List.map (fun (fn, locals, graph) => (fn, locals, toLegacyGraph graph)) bir.functions
+    layouts := bir.layouts
+    sites := bir.sites
+    mutableLocals := bir.mutableLocals
+    declarations := bir.declarations }
+
+end BIR
+
 /-- The register a destination defines, if any. -/
 def destDefs {Ty : Type} : {ty : Ty} → SSADest Ty ty →
     List (Sigma (SSAValue Ty))
