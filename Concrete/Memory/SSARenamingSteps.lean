@@ -120,7 +120,7 @@ theorem MaterializedState.read {source target : Memory lang profile}
         (source.ownerView p place.root ty .owned).2).isSome = true from owner ▸ available.1)
       (load.symm.trans (moveValue evaluated))
 
-private theorem operandValue_read {m : Memory lang profile} {base q next ty v}
+theorem operandValue_read {m : Memory lang profile} {base q next ty v}
     {arg : SSARead language.operands.Ty lang.literal ty}
     (read : m.readValue q (BIR.registerRead base arg) = some (v, next)) :
     operandValue m base q arg = some v := by
@@ -672,6 +672,43 @@ theorem virtualLoad_afterRead {memory : Memory lang profile} {q after : MemoryRe
         AList.lookup_erase, ite_eq_right (Ne.symm distinct)]
       simp only [List.contains_eq_mem, List.mem_erase_of_ne (Ne.symm distinct)]
 
+/-- A successful later operand read can use only values that were
+readable before an earlier register read. A moved register is erased. -/
+theorem operandValue_beforeRegisterRead {memory : Memory lang profile}
+    {q after : MemoryRegisters language profile} {base ty readTy v value}
+    {operand : SSARead _ lang.literal ty} {first : SSARead _ lang.literal readTy}
+    (evaluated : memory.readValue q (BIR.registerRead base first) = some (v, after))
+    (later : operandValue memory base after operand = some value) :
+    operandValue memory base q operand = some value := by
+  cases operand with
+  | literal => exact later
+  | value secondReg =>
+    change memory.loadValue after (BIR.register base secondReg) = some value at later
+    change memory.loadValue q (BIR.register base secondReg) = some value
+    cases first with
+    | literal literal =>
+      change memory.readValue q (.literal literal) = some (v, after) at evaluated
+      rw [Memory.readLiteral_eq] at evaluated
+      obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp evaluated
+      exact (Prod.mk.inj eq).2.symm ▸ later
+    | value firstReg =>
+      unfold BIR.registerRead at evaluated
+      split at evaluated
+      · exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ later
+      · let firstRoot := (BIR.register (language := language) base firstReg).logical.root
+        let secondRoot := (BIR.register (language := language) base secondReg).logical.root
+        by_cases eq : firstRoot = secondRoot
+        · have got := virtualLoad_lookup later
+          simp only [Memory.readValue] at evaluated
+          obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+          obtain ⟨_, _, finish⟩ := Option.bind_eq_some_iff.mp rest
+          cases (Prod.mk.inj (Option.some.inj finish)).2
+          change AList.lookup (AList.erase q.virtualValues firstRoot) secondRoot = some value at got
+          rw [AList.lookup_erase, eq] at got
+          simp at got
+        · exact (virtualLoad_afterRead (ty := ty) (root := secondRoot)
+            (fun _ same => by cases same; exact eq) evaluated).symm.trans later
+
 /-- Opening and saving a virtual whole-root destination leaves other
 virtual roots' backing intact. -/
 theorem virtualLoad_afterDefinition {memory : Memory lang profile} {q opened saved : MemoryRegisters language profile}
@@ -1019,6 +1056,32 @@ private theorem write_preserves_initialized_unique {memory : Memory lang profile
   · rename_i absent
     exact List.nodup_cons.mpr ⟨fun member => absent (List.contains_iff_mem.mpr member), unique⟩
 
+private theorem read_preserves_addressIds {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (evaluated : memory.readValue q operand = some (value, read)) :
+    read.addressIds = q.addressIds := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj same).2 ▸ rfl
+  | copy place => rw [((Memory.copyRead_iff ..).mp evaluated).2.2.2]
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp rest
+    split at after <;> cases (Prod.mk.inj (Option.some.inj after)).2 <;> rfl
+
+private theorem read_preserves_unaddressed {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (plain : q.addressIds = [] ∧ ∀ c ∈ q.callers, c.caller.addressIds = [])
+    (evaluated : memory.readValue q operand = some (value, read)) :
+    read.addressIds = [] ∧ ∀ c ∈ read.callers, c.caller.addressIds = [] := by
+  rw [read_preserves_addressIds evaluated, (Memory.readValue_frame evaluated).callers]
+  exact plain
+
 /-- Agreement on the materialized part of a point, also used at the
 intermediate states of a synthetic operand-load prefix. -/
 structure InstructionBacking (source target : Memory lang profile)
@@ -1032,6 +1095,32 @@ structure InstructionBacking (source target : Memory lang profile)
   targetDetached : ∀ root, target.classAt q.frame root = some .virtual → VirtualRootDetached q root
   sourceUnique : p.initialized.Nodup
   targetUnique : q.initialized.Nodup
+  sourceUnaddressed : p.addressIds = [] ∧ ∀ c ∈ p.callers, c.caller.addressIds = []
+
+theorem InstructionBacking.noAddressesAfterArgs {source target : Memory lang profile}
+    {p q read : MemoryRegisters language profile} {types : List language.operands.Ty}
+    {args : Args (MemoryRead _ lang.literal) types} {values}
+    (point : InstructionBacking source target p q)
+    (evaluated : source.readArgs args p = some (values, read)) :
+    (Memory.operationStore read false).addressedValues = [] := by
+  have plain := point.sourceUnaddressed
+  clear point
+  induction args generalizing p values with
+  | nil =>
+    cases evaluated
+    exact Memory.operationStore_addressed_nil plain.1 plain.2
+  | cons operand rest ih =>
+    obtain ⟨⟨_, next⟩, first, remaining⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨⟨_, finish⟩, tail, done⟩ := Option.bind_eq_some_iff.mp remaining
+    cases (Prod.mk.inj (Option.some.inj done)).2
+    exact ih tail (read_preserves_unaddressed plain first)
+
+/-- Values bound to virtual roots at a lowering point. This component is
+also used when the target has already executed its synthetic loads. -/
+def VirtualEnvironment (source target : Memory lang profile) (base : Nat)
+    (rho : Rho language.operands.Ty lang.literal) (p q : MemoryRegisters language profile) : Prop :=
+  ∀ root ty operand, rho root = some ⟨ty, operand⟩ →
+    source.loadValue p (ty := ty) ⟨⟨root, []⟩, .virtual⟩ = operandValue target base q operand
 
 /-- The source and decoded target states at a lowering point share the
 placement of declared materialized roots and the values named by the
@@ -1039,14 +1128,13 @@ renaming environment. The environment refers only to whole virtual roots. -/
 structure InstructionPoint (source target : Memory lang profile) (base : Nat)
     (rho : Rho language.operands.Ty lang.literal) (p q : MemoryRegisters language profile) : Prop
     extends InstructionBacking source target p q where
-  virtual : ∀ root ty operand, rho root = some ⟨ty, operand⟩ →
-    source.loadValue p (ty := ty) ⟨⟨root, []⟩, .virtual⟩ = operandValue target base q operand
+  virtual : VirtualEnvironment source target base rho p q
 
 /-- A virtual source read gets its value from the point environment. A
 physical read gets its value from shared backing when its synthetic load runs. -/
-theorem InstructionPoint.virtualOperand {source target : Memory lang profile}
+theorem VirtualEnvironment.operand {source target : Memory lang profile}
     {base p q site ty read ops operand rho after v next}
-    (point : InstructionPoint source target base rho p q)
+    (values : VirtualEnvironment source target base rho p q)
     (rename : ReadRenames (language := language) site rho (ty := ty) read ops operand after)
     (skipped : ops = [])
     (evaluated : source.readValue p read = some (v, next)) :
@@ -1057,10 +1145,19 @@ theorem InstructionPoint.virtualOperand {source target : Memory lang profile}
     obtain ⟨_, decoded, same⟩ := Option.map_eq_some_iff.mp evaluated
     exact (Prod.mk.inj same).1 ▸ decoded
   | virtualCopy binding =>
-    exact (point.virtual _ _ _ binding).symm.trans ((Memory.copyRead_iff ..).mp evaluated).2.2.1
+    exact (values _ _ _ binding).symm.trans ((Memory.copyRead_iff ..).mp evaluated).2.2.1
   | virtualMove binding =>
-    exact (point.virtual _ _ _ binding).symm.trans (moveValue evaluated)
+    exact (values _ _ _ binding).symm.trans (moveValue evaluated)
   | materializedCopy | materializedMove => cases skipped
+
+theorem InstructionPoint.virtualOperand {source target : Memory lang profile}
+    {base p q site ty read ops operand rho after v next}
+    (point : InstructionPoint source target base rho p q)
+    (rename : ReadRenames (language := language) site rho (ty := ty) read ops operand after)
+    (skipped : ops = [])
+    (evaluated : source.readValue p read = some (v, next)) :
+    operandValue target base q operand = some v :=
+  point.virtual.operand rename skipped evaluated
 
 theorem InstructionPoint.virtualOperandState {source target : Memory lang profile}
     {base p q site ty read ops operand rho after v next}
@@ -1079,7 +1176,8 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
     InstructionBacking source target next q := by
   have frame := (Memory.readValue_frame evaluated).frame
   refine ⟨frame.trans point.frame, point.metadata, ?_, ?_, point.targetDetached,
-    read_preserves_initialized_unique point.sourceUnique evaluated, point.targetUnique⟩
+    read_preserves_initialized_unique point.sourceUnique evaluated, point.targetUnique,
+    read_preserves_unaddressed point.sourceUnaddressed evaluated⟩
   · intro root tracked
     rw [frame] at tracked
     exact virtualRead_preservesBacking rename evaluated point.sourceDetached tracked.choose_spec.2
@@ -1198,7 +1296,8 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
     have targetPhysical : rv.metaView.classAt q.frame place.root = some .materialized :=
       (point.metadata.classes _ _ trackedTarget).trans trackedTarget.choose_spec.2
     refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, ?_, ?_, ?_,
-      read_preserves_initialized_unique point.sourceUnique sourceValue, ?_⟩
+      read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
+      read_preserves_unaddressed point.sourceUnaddressed sourceValue⟩
     · intro root sourceTracked
       rw [sourceFrame] at sourceTracked
       obtain ⟨rootBacking, _, _⟩ := physical.afterSharedRead (point.backing _ sourceTracked)

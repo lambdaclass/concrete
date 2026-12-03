@@ -341,6 +341,20 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
       InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩
         [.located origin (.endLifetime root)] [] (updateRho rho root none)
 
+theorem InstRenames.emptyMaterializedDestructure
+    {memory : Memory lang profile} {fn block idx origin ty} {place : Place _ ty}
+    {before after : Rho language.operands.Ty lang.literal} {ops origins}
+    (rename : InstRenames memory fn block idx before
+      ⟨origin, .destructure ⟨place, .materialized⟩ []⟩ ops origins after) :
+    InstRenames memory fn block idx before ⟨origin, .destructure ⟨place, .materialized⟩ []⟩
+      [.located origin (.destructure (.materialized place) [])] [] before := by
+  cases rename with
+  | destructure read fields =>
+    cases read
+    cases fields
+    exact .destructure .materialized .nil
+
+
 example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
     (rho : Rho language.operands.Ty lang.literal) (origin : Origin) (t : IntTy)
     (sumRoot flagRoot : PlaceId) (sumReg : SSAValue _ (lang.intTy t)) (flagReg : SSAValue _ lang.bool)
@@ -845,6 +859,13 @@ index counts all operations in the stored block, including synthetic ones. -/
 def ResidualLoadInterval {slice : Slice} (body loads : List (SSAOp (sliceLoweringLanguage slice)))
     (addIdx : Nat) : Prop :=
   loads.length ≤ addIdx ∧ ((body.take addIdx).drop (addIdx - loads.length)) = loads
+
+theorem residualLoadInterval_split {slice : Slice}
+    (prelude loads tail : List (SSAOp (sliceLoweringLanguage slice))) :
+    ResidualLoadInterval (prelude ++ loads ++ tail) loads (prelude.length + loads.length) := by
+  unfold ResidualLoadInterval
+  rw [← List.length_append, List.take_left]
+  simp
 
 theorem residualLoadInterval_append {slice : Slice}
     (prelude loads : List (SSAOp (sliceLoweringLanguage slice))) (add : SSAOp (sliceLoweringLanguage slice)) :

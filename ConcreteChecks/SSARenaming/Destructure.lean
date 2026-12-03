@@ -173,18 +173,47 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
     have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
         (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false :=
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
+    have point : InstructionPoint destructureInput dView.metaView 1 emptyRho dBuilt dBuilt := by
+      refine ⟨⟨rfl, buildSSA_placementMetadata destructureBuilt.1, ?_, ?_, ?_,
+        by decide, by decide, ⟨rfl, nofun⟩⟩, nofun⟩
+      · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · intro root classified
+        by_cases same : root = ⟨0⟩
+        · subst root
+          cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
+        · change AList.lookup [(⟨0⟩, StorageClass.materialized)] root = some StorageClass.virtual at classified
+          simp [AList.lookup, Ne.symm same] at classified
+      · intro root classified
+        by_cases same : root = ⟨0⟩
+        · subst root
+          cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
+        · refine ⟨?_, rfl, nofun⟩
+          change AList.lookup [(⟨0⟩, dValue)] root = none
+          simp [AList.lookup, Ne.symm same]
     have aggregate : AggregateState destructureInput dView.metaView 1 dBuilt dBuilt related
         emptyPlace (.materialized emptyPlace.logical) := by
-      refine ⟨metadata, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩
+      refine point.aggregateState (.instOperand mainFn ⟨0⟩ 2 0) .materialized
+        (fun _ => ⟨⟨emptyTy, rfl⟩, rfl⟩) (show _ = some (dValue, dMoved) from rfl) ?_
       intro value ps qs sourceRead targetRead
       have same := sourceRead.symm.trans (show _ = some (value, qs) from targetRead)
       cases (Prod.mk.inj (Option.some.inj same)).2
       exact atPoint_self _
+    let graph := (destructureInput.functions[0]'(by decide)).2.2
+    let block := graph.blocks[0]'(by change 0 < 1; decide)
+    have stored : StoredInstRenaming destructureInput destructureOutput mainFn ⟨0⟩ 2
+        ⟨origin, .destructure emptyPlace []⟩ :=
+      buildSSA_destructureRenaming destructureBuilt.1 (fn := mainFn) (graph := graph) (block := block)
+        rfl (.head _) rfl
+    have structural : ∃ rho, InstRenames (language := L) destructureInput mainFn ⟨0⟩ 2 rho
+        ⟨origin, .destructure emptyPlace []⟩ [.located origin (.destructure (.materialized emptyPlace.logical) [])] [] rho := by
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation⟩ := stored
+      exact ⟨_, derivation.emptyMaterializedDestructure⟩
+    obtain ⟨rho, structural⟩ := structural
     obtain ⟨p, simulated, _⟩ := destructure_step (source := destructureInput) (target := dView.metaView)
       (p := dBuilt) (q := dBuilt) (q' := dSplit) (src := emptyPlace)
       (base := 1) (exhausting := false) (related := related)
-      (before := emptyRho) (fields := []) (fn := mainFn) (block := ⟨0⟩) (idx := 2) (origin := origin)
-      (.destructure .materialized .nil) rfl aggregate placement
+      (before := rho) (fields := []) (fn := mainFn) (block := ⟨0⟩) (idx := 2) (origin := origin)
+      structural rfl aggregate placement
       (fun _ _ rel => congrArg MemoryRegisters.advance rel) tick
     have same : p = dSplit := by
       obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated
