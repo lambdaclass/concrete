@@ -1,3 +1,4 @@
+import Concrete.Memory
 import Concrete.IntegratedCore
 import Concrete.Admission
 import Concrete.Parse
@@ -56,10 +57,19 @@ example :
        (⟨2⟩, ⟨.function earlyEntry, ⟨[⟨.return, .ordinal 0⟩]⟩⟩)] := by decide
 
 private def sourceKeys (sourceText : String) : Option SiteKeyTable := do
-  let tokens ← (Lex.lex sourceText.toUTF8).toOption
-  let ast ← (Parse.parse (Parse.eofSpan sourceText.toUTF8) tokens).toOption
+  let ast ← (Parse.parseBytes sourceText.toUTF8).toOption
   let program ← (SurfacePreparation.prepareSurface0 ast).toOption
   return AList.map Origin.evidenceKey (AdmissionView.zero program).execution.origins
+
+private def sourceKeysSparse (sourceText : String) : Option SiteKeyTable := do
+  let ast ← (Parse.KernelEval.parseForDriverSparse (Parse.sourceOfBytes sourceText.toUTF8)).toOption
+  let program ← (SurfacePreparation.prepareSurface0 ast).toOption
+  return AList.map Origin.evidenceKey (AdmissionView.zero program).execution.origins
+
+private theorem sourceKeys_eq_sparse (sourceText : String) :
+    sourceKeys sourceText = sourceKeysSparse sourceText := by
+  unfold sourceKeys sourceKeysSparse
+  rw [Parse.KernelEval.parseBytes_eq_sparse]
 
 -- Inserting y changes x's lexical site. Both source programs issue the spec's full table,
 -- and looking up x at either site yields the very same named key.
@@ -72,6 +82,7 @@ example :
     old = some (KeyConstruct.assignFunctionTable earlyEntry 0 [bind "x", ret]) ∧
     new = some (KeyConstruct.assignFunctionTable earlyEntry 0 [bind "y", bind "x", ret]) ∧
     (old.bind (AList.lookup · ⟨0⟩)) = some x ∧ (new.bind (AList.lookup · ⟨1⟩)) = some x := by
+  simp only [sourceKeys_eq_sparse]
   decide +kernel
 
 -- A nested addition creates a temporary before y. The return addition creates another
@@ -82,6 +93,7 @@ example :
     sourceKeys src = some (KeyConstruct.assignFunctionTable earlyEntry 0
       [⟨.binding, .named ⟨"x"⟩, []⟩, temp, ⟨.binding, .named ⟨"y"⟩, []⟩, temp,
        ⟨.return, .unnamed none, []⟩]) := by
+  simp only [sourceKeys_eq_sparse]
   decide +kernel
 
 private def parseAndElaborate (tokens : ParserView) : Option (CoreInput (sliceLanguage slice0)) := do
@@ -92,14 +104,35 @@ private def parseAndElaborate (tokens : ParserView) : Option (CoreInput (sliceLa
 
 -- Exercise the registered parser implementation and exact elaboration function.
 example : parseAndElaborate returnTokens = some expected := by
-  with_unfolding_all rfl
+  let sp (a b : Nat) : ConcreteSpec.Surface0.Span := ⟨a, b, 1, a + 1, ⟨0⟩⟩
+  let prog : ConcreteSpec.Surface0.Program :=
+    ⟨"main", sp 3 7, [.ret (.integer 42 none (sp 25 27)) (sp 18 28)], sp 29 30⟩
+  have hsurf : ConcreteSpec.Surface0.Derives (returnTokens.tokens.toList.map toSurface0Token) prog :=
+    .main (sp 0 2) (sp 3 7) (sp 7 8) (sp 8 9) (sp 10 12) (sp 13 15) (sp 16 17) (sp 29 30)
+      (.ret (sp 18 24) (sp 27 28) (.expr (.integer 42 none (sp 25 27)) (.nil _)) .nil)
+  obtain ⟨tree, steps, hder, hdec⟩ :=
+    (earlyGrammar_slice0_equiv returnTokens.tokens.toList prog).mpr hsurf
+  have hwf : returnTokens.WF := rfl
+  have hrun : ((sliceParser slice0).run returnTokens).2 = some (.ok ⟨returnTokens.source, .inl tree⟩) :=
+    (sliceParser_ok_derives_iff slice0 returnTokens (.inl tree)).mpr ⟨hwf, steps, hder⟩
+  have helab : elaborate slice0 ⟨returnTokens.source, .inl tree⟩ =
+      .ok (.pending source.project (.zero prog) rfl) := by
+    rw [elaborate_slice0_inl returnTokens.source tree rfl, show Concrete.Elab.surfaceProgram tree = some prog from hdec]
+    rfl
+  unfold parseAndElaborate
+  rw [hrun]
+  dsimp only [Bind.bind, Option.bind, Except.toOption]
+  rw [helab]
+  rfl
 
 -- A parser-view token can have the same payload and still carry an invalid end offset.
 example :
     let bad := {returnTokens with tokens := returnTokens.tokens.modify 8 (
       fun token => {token with span := {token.span with endOffset := 31}})}
-    ((sliceParser slice0).run bad).2 = some (.error (.invalidStream ⟨⟨0⟩, 25, 31, 1, 26⟩)) := by
-  with_unfolding_all rfl
+    let refusal := ParseRefusal.invalidStream ⟨⟨0⟩, 25, 31, 1, 26⟩ (.pastEnd 30)
+    ((sliceParser slice0).run bad).2 = some (.error refusal) ∧
+    refusal.ruleId = ⟨``SourcePathSpan.EndInSource, 2⟩ := by
+  with_unfolding_all exact ⟨rfl, rfl⟩
 
 example :
     elaborate slice0 ⟨source, .inl (.node .body [])⟩ =
@@ -108,21 +141,21 @@ example :
 -- An empty body crosses elaboration intact and receives its refusal at preparation.
 example :
     ((elaborate slice0 ⟨source, .inl (.node .program [
-      .leaf ⟨⟨⟨0⟩, 3, 7, 1, 4⟩, .name "main"⟩, .node .body []])⟩).toOption.map (·.prepare)) =
-      some (.error (.surface (.fallthrough ⟨3, 7, 1, 4, ⟨0⟩⟩) : RefusalCause)) := rfl
-
-example :
-    elaborate slice0 ⟨source, .inr true⟩ =
-      .error (.unexpectedExtension ⟨0⟩) := rfl
+      .node .declList [],
+      .leaf ⟨⟨⟨0⟩, 3, 7, 1, 4⟩, .name "main"⟩,
+      .leaf ⟨⟨⟨0⟩, 13, 15, 1, 14⟩, .fixed .u8 rfl⟩,
+      .node .body [],
+      .leaf ⟨⟨⟨0⟩, 29, 30, 1, 30⟩, .fixed .rbrace rfl⟩])⟩).toOption.map (·.prepare)) =
+      some (.error (.surface (.fallthrough ⟨29, 30, 1, 30, ⟨0⟩⟩) : RefusalCause)) := rfl
 
 private def slice1 : Slice := ⟨⟨1, by decide⟩⟩
 
 example :
-    elaborate slice1 ⟨{source with slice := slice1}, .inr true⟩ =
+    elaborate slice1 ⟨{source with slice := slice1}, .inl (.node .body [])⟩ =
       .error (.unsupportedSlice slice1) := rfl
 
 example :
-    elaborate slice0 ⟨{source with slice := slice1}, .inr true⟩ =
+    elaborate slice0 ⟨{source with slice := slice1}, .inl (.node .body [])⟩ =
       .error (.sliceMismatch slice0 sliceOne) := rfl
 
 private def profile : Profile := ⟨.lcb, .x86_64Linux, 3, 4096⟩
@@ -137,8 +170,7 @@ private def fragmentPasses (slice : Slice) : Passes slice profile where
   lowerMemory _ := .error (.invalidInput ⟨``elaborate, 1⟩)
   buildSSA _ := .error (.invalidInput ⟨``elaborate, 1⟩)
   buildBIR _ := .error (.invalidInput ⟨``elaborate, 1⟩)
-  emitLLVM _ := .error (.invalidInput ⟨``elaborate, 1⟩)
-  emitLCB _ := .error (.invalidInput ⟨``elaborate, 1⟩)
+  emit _ := .error (.invalidInput ⟨``elaborate, 1⟩)
 
 private abbrev elaborationPasses := fragmentPasses slice0
 
@@ -213,7 +245,7 @@ private def wildByte : LocatedStraightBinding :=
 -- candidate whose only executable operation returns the chosen byte.
 private def wildcardMIR (status : UInt8) : MIR (sliceLoweringLanguage sliceOne) profile :=
   let core := tokenInput [wildToken]
-  let u8 : (sliceLanguage sliceOne).operands.Ty := .inl (.scalar (.int .u8))
+  let u8 : (sliceLanguage sliceOne).operands.Ty := .scalar (.int .u8)
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8, .literal ⟨[status]⟩⟩),
     List.map Prod.snd core.machineProgram.origins⟩
   ⟨core.project, earlyEntry, [(earlyEntry, ⟨[], some u8⟩)],
@@ -246,7 +278,7 @@ private theorem refusedStatic {v pos why rule} (typed : ConcreteSpec.Admission.S
     simp [rejected, Except.map, Except.mapError]
   · change (if v.slice = v.slice then _ else _)
     rw [ite_eq_left rfl]
-    exact ⟨_, rejected, rfl⟩
+    exact ⟨_, rejected, ConcreteSpec.Admission.checkStatic_refused rejected, rfl⟩
   · intro target mir lowered
     have ok := (ConcreteSpec.Admission.checkStatic_iff lowered.1.1).2 lowered.1
     rw [rejected] at ok
@@ -365,8 +397,10 @@ example :
     let later : Slice := ⟨⟨2, by decide⟩⟩
     ({tokenInput [introToken] with slice := later}).decode = .error (.unsupportedSlice later) := rfl
 
+private def closeBraceSpan : ConcreteSpec.Surface0.Span := ⟨29, 30, 1, 30, ⟨0⟩⟩
+
 private def sourceReturn (e : ConcreteSpec.Surface0.Expr) : AdmissionInput (sliceLanguage slice0) :=
-  .pending source.project (.zero ⟨"main", binderSpan, [.ret e useSpan]⟩) rfl
+  .pending source.project (.zero ⟨"main", binderSpan, [.ret e useSpan], closeBraceSpan⟩) rfl
 
 example :
     let valid := sourceReturn (.integer 42 none useSpan)
@@ -392,7 +426,7 @@ private def binding (name : String) : ConcreteSpec.Surface0.Statement :=
   .bind ⟨name, binderSpan, .integer 42 none useSpan⟩ useSpan
 
 private def sourceBody (body : List ConcreteSpec.Surface0.Statement) : AdmissionInput (sliceLanguage slice0) :=
-  .pending source.project (.zero ⟨"main", binderSpan, body⟩) rfl
+  .pending source.project (.zero ⟨"main", binderSpan, body, closeBraceSpan⟩) rfl
 
 /-- Both routes preserve the same cause. Substituting any other rule, revision
 or primary range fails the registered eligibility contract. -/
@@ -415,10 +449,10 @@ example :
     | (rintro rfl; exact ⟨_, rfl, rfl⟩)
 
 -- The same located syntax crosses elaboration in every case. Each visited
--- statement retains its own source rule and span.
+-- statement retains its own source rule and span; fallthrough cites the closing brace.
 example :
     let ret := ConcreteSpec.Surface0.Statement.ret (.integer 42 none useSpan) useSpan
-    (sourceBody [binding "x"]).prepare = .error (.surface (.fallthrough useSpan)) ∧
+    (sourceBody [binding "x"]).prepare = .error (.surface (.fallthrough closeBraceSpan)) ∧
     (sourceBody [ret, .ret (.local "missing" binderSpan) binderSpan]).prepare =
       .error (.surface (.unreachable binderSpan)) ∧
     (sourceReturn (.integer 42 (some .u8) useSpan)).prepare =
@@ -443,7 +477,7 @@ example :
       .error (.refused failure) := rfl
 
 private abbrev nominalLang := sliceLanguage sliceOne
-private abbrev nominalTy : nominalLang.operands.Ty := .inl (.nominal tokenId)
+private abbrev nominalTy : nominalLang.operands.Ty := .nominal tokenId
 private def root : MemoryPlace _ nominalTy := ⟨⟨⟨0⟩, []⟩, .materialized⟩
 private def memory : Memory (sliceLoweringLanguage sliceOne) profile :=
   { project := source.project, entry := earlyEntry, signatures := []
@@ -521,7 +555,7 @@ example (p : EarlyProgram) : (AdmissionView.zero p).program = ConcreteSpec.Slice
 
 example :
     let badEntry : AdmissionInput (sliceLanguage slice0) :=
-      .pending source.project (.zero ⟨"other", binderSpan, []⟩) rfl
+      .pending source.project (.zero ⟨"other", binderSpan, [], closeBraceSpan⟩) rfl
     let ret := ConcreteSpec.Surface0.Statement.ret (.integer 42 none useSpan) useSpan
     badEntry.prepare = .error (.surface (.unexpectedEntry binderSpan) : RefusalCause) ∧
     (sourceBody [binding "_", ret]).prepare = .error (.surface (.wildcard binderSpan) : RefusalCause) :=
@@ -549,18 +583,31 @@ example :
     (Exec.run machine.body (fun _ prim => nomatch prim) 32 machine.initial).ending = .stuck := by
   with_unfolding_all exact ⟨rfl, rfl⟩
 
-private def parseSource (text : String) := (Lex.lex text.toUTF8).bind (Parse.parseForDriver (Parse.eofSpan text.toUTF8))
+private def parseSource (text : String) := Parse.parseBytes text.toUTF8
 
 example :
     ((parseSource r"fn main() -> u8 { return 42; let Option: u8 = 1; }").bind
       (Admission.prepareParsed .admission)) =
       .error (.source (.surface (.unreachable ⟨29, 48, 1, 30, ⟨0⟩⟩))) := by
-  with_unfolding_all rfl
+  apply Parse.KernelEval.eq_error_of_exceptError
+  unfold parseSource
+  rw [Parse.KernelEval.parseBytes_eq_sparse]
+  decide +kernel
 
 private def pendingSource (text : String) : Option (AdmissionInput (sliceLanguage slice0)) := do
   let ast ← (parseSource text).toOption
   return .pending (Project.singleton mainSourcePath (SourceText.ofBytes text.toUTF8.data.toList))
     (.zero ast) rfl
+
+private def pendingSourceSparse (text : String) : Option (AdmissionInput (sliceLanguage slice0)) := do
+  let ast ← (Parse.KernelEval.parseForDriverSparse (Parse.sourceOfBytes text.toUTF8)).toOption
+  return .pending (Project.singleton mainSourcePath (SourceText.ofBytes text.toUTF8.data.toList))
+    (.zero ast) rfl
+
+private theorem pendingSource_eq_sparse (text : String) :
+    pendingSource text = pendingSourceSparse text := by
+  unfold pendingSource pendingSourceSparse parseSource
+  rw [Parse.KernelEval.parseBytes_eq_sparse]
 
 -- These spellings and suffixes must be checked before Core erases them.
 example (purpose : SurfacePreparation.Purpose) :
@@ -585,14 +632,16 @@ example :
     sourceDiagnostic r"fn main() -> u8 { return 256 + 1; }" = literalAt 25 ∧
     sourceDiagnostic r"fn main() -> u8 { return 1 + 256; }" = literalAt 29 ∧
     sourceDiagnostic r"fn main() -> u8 { return 256 + 256; }" = literalAt 25 := by
-  with_unfolding_all exact ⟨rfl, rfl, rfl⟩
+  simp only [sourceDiagnostic, pendingSource_eq_sparse]
+  decide +kernel
 
 example :
     let why := ConcreteSpec.Admission.Refusal.atPosition 2 (.unusedBinding ⟨0⟩)
     sourceDiagnostic r"fn main() -> u8 { let x: u8 = 1; return 20 + 22; }" =
       some (.core .slice0 ⟨⟨0⟩, 33, 48, 1, 34⟩
         [(⟨"binding"⟩, ⟨⟨0⟩, 22, 23, 1, 23⟩)] why) := by
-  with_unfolding_all rfl
+  simp only [sourceDiagnostic, pendingSource_eq_sparse]
+  decide +kernel
 
 example :
     let otherName : ConcreteSpec.Name := ⟨"Other"⟩
@@ -600,16 +649,16 @@ example :
     let env := (tokenId, ⟨tokenName, false, []⟩) :: [(other, ⟨otherName, false, []⟩)]
     nominalLang.activeFields env nominalTy (.other other) = none ∧
     nominalLang.evalIn env [] ⟨[], Mem.Memory.empty⟩
-      (.inl (.consumeEmpty tokenId (.constructEmpty other))) = .stuck ∧
+      (.consumeEmpty tokenId (.constructEmpty other)) = .stuck ∧
     nominalLang.activeFields env nominalTy (.other tokenId) = some [] ∧
     nominalLang.evalIn env [] ⟨[], Mem.Memory.empty⟩
-      (.inl (.consumeEmpty other (.constructEmpty other))) = .ok (.scalar .unit, ⟨[], Mem.Memory.empty⟩) :=
+      (.consumeEmpty other (.constructEmpty other)) = .ok (.scalar .unit, ⟨[], Mem.Memory.empty⟩) :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 -- The same two initialized octets go through the materialized byte-range load.
 example :
     let big := {linuxX8664 with byteOrder := .big}
-    let ty : nominalLang.operands.Ty := .inl (.scalar (.int .i16))
+    let ty : nominalLang.operands.Ty := .scalar (.int .i16)
     let place : MemoryPlace _ ty := ⟨⟨⟨0⟩, []⟩, .materialized⟩
     let mem : Memory (sliceLoweringLanguage sliceOne) profile := {memory with
       functions := [(earlyEntry, [(⟨0⟩, ty)], ⟨⟨0⟩, #[]⟩)],
@@ -636,7 +685,7 @@ private def overflowView : AdmissionView := .zero
 private def overflowCore : CoreInput (sliceLanguage slice0) := ⟨overflowProject, slice0, .straightLine overflowView rfl⟩
 private def plusOrigin : Origin := overflowView.located.bindingOrigins[0].2
 private def returnOrigin := overflowView.located.endingOrigin.2
-private abbrev byteTy : (sliceLanguage slice0).operands.Ty := .inl (.scalar (.int .u8))
+private abbrev byteTy : (sliceLanguage slice0).operands.Ty := .scalar (.int .u8)
 private abbrev overflowMachine := overflowCore.machineProgram
 private def nextConfig (q : Exec.Config overflowMachine.machine) :=
   match Exec.step overflowMachine.body q with
@@ -666,8 +715,8 @@ example :
   with_unfolding_all exact ⟨rfl, _, rfl, fun h => by cases h⟩
 
 private def addOp : CoreOperation (sliceLanguage slice0).operands :=
-  .expression (.inl (.add .u8 (.literal (.int .u8 255)) (.literal (.int .u8 1))))
-private def retOp : CoreOperation (sliceLanguage slice0).operands := .expression (.inl (.read (.copy ⟨0⟩)))
+  .expression (.add .u8 (.literal (.int .u8 255)) (.literal (.int .u8 1)))
+private def retOp : CoreOperation (sliceLanguage slice0).operands := .expression (.read (.copy ⟨0⟩))
 
 private theorem overflowWF : overflowCore.WF := by
   have plusBinds : ∃ span, plusOrigin.lexical.Binds overflowProject span :=
@@ -720,8 +769,12 @@ private theorem overflowWF : overflowCore.WF := by
     · exact ⟨⟨⟨0⟩, 25, 28, by decide, 1, 26, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
     · exact ⟨⟨⟨0⟩, 31, 32, by decide, 1, 32, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
 
-private theorem overflowHandoff : overflowMIR.logicalView.HandoffWF := by
-  refine ⟨?_, List.mem_singleton_self _, ?_, nofun⟩
+private theorem overflowHandoff : overflowMIR.HandoffWF (language := sliceLanguage slice0) := by
+  refine ⟨⟨?_, List.mem_singleton_self _, ?_, nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
+        (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+        (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
+        (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, ?_,
+      (Concrete.Memory.checkPromotion_iff _).mp (by with_unfolding_all rfl)⟩
   · with_unfolding_all
       refine ⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩
       · intro fn classes member
@@ -746,6 +799,10 @@ private theorem overflowHandoff : overflowMIR.logicalView.HandoffWF := by
     · exact (overflowWF.1.2.2.2.2.2 _ _ (.head _)).2
     · cases List.mem_singleton.mp last
       exact (overflowWF.1.2.2.2.2.2 _ _ (.tail _ (.head _))).2
+  · intro fn locals graph hfn place ty hloc _
+    cases List.mem_singleton.mp hfn
+    cases List.mem_singleton.mp hloc
+    exact ⟨.scalar 1 1, rfl, by decide⟩
 
 private theorem overflowConsumes : ConsumesEvidence overflowCore [] overflowMIR := by
   refine ⟨by decide, ?_, ?_, ?_, overflowWF.2.1⟩
@@ -816,5 +873,49 @@ example :
     r.lowerUnchecked.outputInvariant overflowMIR ∧
     r.lowerUnchecked.success overflowCore overflowMIR ∧ overflowSem.observes overflowMIR overflowAnswer := by
   exact ⟨rfl, rfl, rfl, rfl, overflowHandoff, overflowLowers, _, ⟨_, rfl, .nil _⟩, by with_unfolding_all rfl⟩
+
+-- F1a binds an atomic left operand before lowering a nested right addition.
+-- Compiled addition sites, trap order, and `SiteId` keys agree with the spec.
+example :
+    let src := r"fn main() -> u8 { return 1 + (255 + 1); }"
+    let temp : KeyConstruct := ⟨.binding, .unnamed none, []⟩
+    let innerPlus : ConcreteSpec.Surface0.Span := ⟨34, 35, 1, 35, ⟨0⟩⟩
+    let outerPlus : ConcreteSpec.Surface0.Span := ⟨27, 28, 1, 28, ⟨0⟩⟩
+    sourceKeys src = some (KeyConstruct.assignFunctionTable earlyEntry 0
+      [temp, temp, temp, ⟨.return, .unnamed none, []⟩]) ∧
+    (do
+      let ast ← (parseSource src).toOption
+      let core ← (Admission.prepareParsed .eligibility ast).toOption
+      let view := AdmissionView.zero core.located
+      let firstSite ← Agreement.firstTrapSite view.program.decls [] 0 view.program.body
+      let specOrigin ← view.originAt firstSite.id
+      let compilerSites := core.sites.map (fun s => (s.binding, s.operator))
+      return (firstSite, specOrigin.lexical, compilerSites)) =
+      some (⟨1⟩, surfaceFileSpan innerPlus, [(⟨1⟩, innerPlus), (⟨2⟩, outerPlus)]) ∧
+    ((parseSource r"fn main() -> u8 { }").bind (Admission.prepareParsed .admission)) =
+      .error (.source (.surface (.fallthrough ⟨18, 19, 1, 19, ⟨0⟩⟩))) := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [sourceKeys_eq_sparse]
+    decide +kernel
+  · unfold parseSource
+    rw [Parse.KernelEval.parseBytes_eq_sparse]
+    decide +kernel
+  · apply Parse.KernelEval.eq_error_of_exceptError
+    unfold parseSource
+    rw [Parse.KernelEval.parseBytes_eq_sparse]
+    decide +kernel
+
+-- Stage-order surface preparation on the driver/registry boundary: surface rules run
+-- before Core checking, while valid surface right-nested additions check `256` first.
+example :
+    let litReason := ConcreteSpec.Admission.Refusal.atPosition 0 (.literalOutOfRange .u8 256)
+    sourceDiagnostic r"fn main() -> u8 { let x: u8 = 256; let Option: u8 = 1; return x; }" =
+      some (.surface (.reservedBinder "Option" ⟨39, 45, 1, 40, ⟨0⟩⟩)) ∧
+    sourceDiagnostic r"fn main() -> u8 { return (256 + missing); }" =
+      some (.surface (.unknownLocal "missing" ⟨32, 39, 1, 33, ⟨0⟩⟩)) ∧
+    sourceDiagnostic r"fn main() -> u8 { return 256 + (255 + 1); }" =
+      some (.core .slice0 ⟨⟨0⟩, 25, 28, 1, 26⟩ [] litReason) := by
+  simp only [sourceDiagnostic, pendingSource_eq_sparse]
+  decide +kernel
 
 end Concrete.IntegratedCore

@@ -21,6 +21,6 @@
   the repair groups, steps 1–7 at +10–25k as a provisional proxy), splits slices 13–15 provisionally, and
   subtotals about 0.53–1.03M before the repair groups and `LP0`. New
   checking-tool work proceeds only under the soundness condition of the November 20 risk rule;
-  other proposed checks are not built. The checker-first proof strategy (R-0744) is an open
-  proposal, with per-compile kernel checking separated from nightly and release external
+  other proposed checks are not built. The checker-first proof strategy (R-0744) was at this point an open
+  proposal (adopted later the same day), with per-compile kernel checking separated from nightly and release external
   re-checking. Its design reviews compare representative structural passes.

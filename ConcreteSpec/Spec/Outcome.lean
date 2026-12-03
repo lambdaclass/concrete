@@ -111,3 +111,10 @@ theorem example_successful_value_continues_normally_while_mapping : (Res.ok 4).b
     Res.map (fun n : Nat => n + 1) (.trap .abort) = .trap .abort := ⟨rfl, rfl⟩
 
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Res.bind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Res.map.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.TrapKind.name.eq_1

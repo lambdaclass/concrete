@@ -9,6 +9,7 @@ import ConcreteSpec.Spec.Slice1Ownership
 import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Statics
+import ConcreteSpec.SealedEquations.Spec.Slice0Syntax
 
 /-!
 # The slice-0 fragment: `slice0_exits`, `slice0_never_traps`, `toCore_injective`

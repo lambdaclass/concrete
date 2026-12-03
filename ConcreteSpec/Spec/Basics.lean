@@ -105,3 +105,15 @@ example : map (· * 2) [(1, 10), (2, 20)] = [(1, 20), (2, 40)] := rfl
 end AList
 
 end ConcreteSpec.Core
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.AList.erase.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.AList.lookup.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.AList.map.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.AList.update.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.ResultSatisfies.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Name.text.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.instDecidableEqName.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.instDecidableEqName.decEq.eq_1

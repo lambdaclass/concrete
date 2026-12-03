@@ -346,3 +346,34 @@ def depthRule : Core.RuleId := ⟨``DepthAccepted, 2⟩
 def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 1⟩
 
 end ConcreteSpec.Project.Manifest
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ByteSpan.start.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Definitions.dottedTables.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Definitions.explicitTables.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Definitions.keys.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.DepthAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.DepthAccepted._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.DepthAccepted._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Remainder.weaken.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SyntaxAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.kind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.span.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.bareKeyChar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.consumeMark.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.decimalInteger.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.document.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.dottedPrefixes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.escape._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.invalid.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.lex.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.look.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.path.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pathLimitError.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pathLimitError._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.punctuation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.validate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.value.eq_1

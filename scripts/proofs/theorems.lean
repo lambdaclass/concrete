@@ -21,6 +21,10 @@ source): every constant in the selected library. The proof-integrity checks
       the trust ban reads every constant.
   PROOF_MODE=modules …
       the modules that declare at least one theorem of the population, one per line.
+  PROOF_MODE=generated …
+      the theorems of the population that have no declaration ranges, one per line: those Lean
+      generated (simp auxiliaries `_simp_<i>_<j>`, equation lemmas), never one written in a source
+      file, whatever its name. scripts/proofs/axioms.sh folds only these into their parents.
   PROOF_MODE=imported …
       the selected source modules in the actual import closure of the selected root.
   PROOF_MODE=environment …
@@ -28,7 +32,12 @@ source): every constant in the selected library. The proof-integrity checks
   PROOF_MODE=decls PROOF_NAMES=<file> PROOF_OUT=<out> …
       writes to <out> every constant whose name is listed in <file> (one per line; the declarations
       of a lean4export stream), rendered in the canonical declaration form `export_inventory.py decls` renders from
-      that stream. The two must be equal: that is the check that the exporter handed the external
+      that stream. The constants are read from the environment the export was made from: the
+      export root (`ConcreteSpecEvidence` for SpecAndEvidence, else the package) imported alone,
+      as lean4export imports it, not this file's header, which also imports Concrete. Two modules
+      may realize the same equation lemma with different private support (ISS-0085), and the
+      environment that imports both keeps whichever it loaded last.
+      The two must be equal: that is the check that the exporter handed the external
       checkers the declarations Lean checked (types, definition bodies, proofs, inductive types,
       constructors and recursors), not merely declarations of the same names.
 
@@ -192,7 +201,8 @@ def rowSafe : Name → Bool
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
-  unless ["theorems", "encoded", "constants", "modules", "imported", "environment", "decls", "heads", "examples"].contains mode do
+  unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
+      "examples"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
   -- Fail closed, once, before any mode writes a row: every constant and module name of the
   -- environment (the population, the axioms its constants depend on, the inductive heads of
@@ -208,8 +218,13 @@ def rowSafe : Name → Bool
     let some out ← IO.getEnv "PROOF_OUT" | throwError "PROOF_MODE=decls needs PROOF_OUT"
     let wanted : Std.HashSet String := Std.HashSet.ofList
       ((← IO.FS.lines path).toList.filter (· != ""))
+    let root := if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg
+    let arts ← match ← IO.getEnv "PROOF_SETUP" with
+      | some path => pure (← ModuleSetup.load path).importArts
+      | none => pure {}
+    let exported ← importModules #[{ module := root }] {} (arts := arts)
     let mut found : Std.HashMap String (Name × ConstantInfo) := {}
-    for (n, ci) in env.constants.map₁.toList ++ env.constants.map₂.toList do
+    for (n, ci) in exported.constants.map₁.toList ++ exported.constants.map₂.toList do
       let s := enc n
       if wanted.contains s then
         if found.contains s then throwError s!"two constants encode as {s}"
@@ -257,6 +272,8 @@ def rowSafe : Name → Bool
         if mode == "modules" then
           if let some i := env.getModuleIdxFor? n then
             if let some m := env.header.moduleNames[i.toNat]? then rows := rows.push (nm m)
+        else if mode == "generated" then
+          if (← findDeclarationRanges? n).isNone then rows := rows.push s!"{n}"
         else if mode == "encoded" then
           rows := rows.push s!"{n}\t{enc n}"
         else if mode == "heads" then

@@ -424,7 +424,7 @@ NE=$(grep -c . "$TMP/examples.tsv"); X=$(nonstandard "$TMP/examples.tsv")
 
 echo "=== negative controls ==="
 python3 "$PROOFS_DIR/test_lean_lex.py" > "$TMP/lexer-tests.log" 2>&1; RC=$?
-[ "$RC" = 0 ] && ok "control: literal boundaries, interpolation spoofing and compiler module graph regressions" \
+[ "$RC" = 0 ] && ok "control: literal boundaries, quote tokens against the token table, interpolation spoofing and compiler module graph regressions" \
   || { cat "$TMP/lexer-tests.log" >&2; no "lexer regression controls (rc=$RC)"; }
 # Bypass the evidence umbrella to simulate dropping its import of the spec root,
 # while keeping the evidence leaf dependencies available to the enumerator. Isolate

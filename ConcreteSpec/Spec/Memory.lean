@@ -373,3 +373,29 @@ theorem example_from_exposed_address_inside_exposed_block_gets : (do
       (m.fromExposed ⟨0⟩ 8192).prov)) = some (some ⟨0⟩, some ⟨0⟩, none) := by decide
 
 end ConcreteSpec.Core.Mem
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Block.Candidate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Block.Overlaps.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.Fits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.access.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.alloc.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.block.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.empty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.expose.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.free.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.load.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.modify.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Memory.store.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Ptr.Valid.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.Ptr.eqAddr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.candidate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.decodeInt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.encodeInt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.intBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.leBytes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.leValue.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.octets.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Core.Mem.ordered.eq_1

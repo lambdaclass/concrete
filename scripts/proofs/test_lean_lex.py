@@ -84,6 +84,68 @@ end Witness{index}
                          [i for i, c in enumerate(result) if c == '\n'])
         self.assertEqual(lexer.count_examples(source), 1)
 
+    # One Lean term per QUOTE_TOKENS entry, with character literals of the same characters beside it.
+    QUOTE_TOKEN_WITNESSES = {
+        "]'": "example : Nat := [1, 2][1]'(by decide)",
+        "Σ'": "example : Σ' n : Nat, n = n := ⟨0, rfl⟩",
+        "×'": "example : Nat ×' Nat := ⟨0, 1⟩",
+        "⊕'": "example : Nat ⊕' Nat := PSum.inl 0",
+    }
+
+    def test_quote_tokens_are_not_character_literals(self):
+        self.assertEqual(set(self.QUOTE_TOKEN_WITNESSES), set(lexer.QUOTE_TOKENS))
+        chars = "def c : List Char := [']', 'Σ', '×', '⊕', '\\'']\n"
+        source = chars + "".join(w + "\n" for w in self.QUOTE_TOKEN_WITNESSES.values()) \
+            + "def h (xs : List Nat) (h : 0 < xs.length) : Nat := xs[0]'h\n"
+        result = lexer.lex(source)
+        self.assertEqual(len(result), len(source))
+        self.assertEqual(lexer.count_examples(source), len(self.QUOTE_TOKEN_WITNESSES))
+        # The literals are literals: blanked with literals=False, while every token's `'` stays.
+        code = lexer.lex(source, literals=False)
+        first = code.splitlines()[0]
+        self.assertEqual([c for c in first if c in "'Σ×⊕]"], ["]"])
+        for token in lexer.QUOTE_TOKENS:
+            self.assertIn(token, code)
+        # Elsewhere a `'` after a non-identifier character opens a literal, as in Lean.
+        for bad in ("def x := f '(1)", "def x := (1, 'ab')", "def x := 1 +' 2"):
+            with self.subTest(source=bad), self.assertRaises(lexer.LexError):
+                lexer.lex(bad)
+        # Differential witness: Lean accepts the source with no imports, so every token is in
+        # Init and so in every lexed file's scope.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "QuoteTokens.lean"
+            path.write_text(source)
+            result = subprocess.run(["lake", "env", "lean", str(path)],
+                                    text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_quote_tokens_match_the_token_table(self):
+        # The token table of the library's environment (every scanned source is in the import
+        # closure of these roots; Lean and Std give a superset of what any file imports).
+        program = ("import Lean\nimport Std\nimport ConcreteSpec\nimport ConcreteSpecEvidence\n"
+                   "import Concrete\nopen Lean in\n#eval show CoreM Unit from do\n"
+                   "  for t in (Parser.getTokenTable (← getEnv)).values do IO.println s!\"TOKEN\\t{t}\"\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Tokens.lean"
+            path.write_text(program)
+            result = subprocess.run(["lake", "env", "lean", str(path)],
+                                    text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tokens = [line.split("\t", 1)[1] for line in result.stdout.splitlines()
+                  if line.startswith("TOKEN\t")]
+        self.assertGreater(len(tokens), 100)
+        self.assertIn("]'", tokens)
+        quote = {t for t in tokens
+                 if any(c == "'" and not lexer._is_lean_ident_rest(t[k - 1])
+                        for k, c in enumerate(t) if k > 0)}
+        self.assertEqual(quote, set(lexer.QUOTE_TOKENS))
+        self.assertEqual([t for t in tokens if t.startswith("'")], [])
+        for token in lexer.QUOTE_TOKENS:
+            with self.subTest(token=token):
+                self.assertEqual(len(token), 2)
+                self.assertFalse(lexer._is_lean_ident_rest(token[0]))
+                self.assertEqual([t for t in tokens if token[0] in t[1:]], [])
+
     def test_example_renaming_line_start(self):
         source = '-- example\nexample : True := by trivial\n'
         self.assertEqual(lexer.rename_examples(source, lambda line: f'probe{line}'),

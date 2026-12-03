@@ -128,3 +128,16 @@ example : decodeVal [] (.scalar .bool) (encodeVal (.scalar (.bool false))) =
     some (.scalar (.bool false)) := by decide
 
 end ConcreteSpec.Rep
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.Ty.size.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeNat.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeScalar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.decodeVal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeNat.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeScalar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.encodeVal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.ofBits.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Rep.scalarSize.eq_1

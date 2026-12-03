@@ -607,6 +607,7 @@ structure Program where
   name : String
   nameSpan : Span
   body : List Statement
+  closeBrace : Span
   deriving Repr
 
 inductive BodyError where
@@ -753,7 +754,7 @@ inductive Derives : List Token → Program → Prop
       BodyDerives body statements →
       Derives ([fixed .fn keyword, named name binder, fixed .lparen lp, fixed .rparen rp,
                 fixed .arrow arrow, fixed .u8 ty, fixed .lbrace lb] ++ body ++ [fixed .rbrace rb])
-        ⟨name, binder, statements⟩
+        ⟨name, binder, statements, rb⟩
 
 /-- Decided builtin type and trait names (OD43 and the token ballot). Primitive types
 and the Copy marker already have fixed word tokens. The remaining names lex as identifiers. -/
@@ -781,3 +782,22 @@ instance (locals : List String) (name : String) : Decidable (BinderLegal locals 
   infer_instance
 
 end ConcreteSpec.Surface0
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.ByteEscape.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.DigitsAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Position.advance.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Position.span.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.StringEscape.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.SuffixAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.TokenValue.fixed.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Encodes.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Four.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.One.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Three.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Two.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.fixed.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.intTySpelling.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.wordValue.eq_1

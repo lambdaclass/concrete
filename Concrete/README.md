@@ -107,7 +107,8 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Pass | Current evidence |
 |---|---|
 | Lexer | Successful lexing implies the lexical judgment (`Lex.lex_correct`). |
-| Parser and elaboration | The scalar frontend premise record still assumes parser soundness and preservation of evaluation by elaboration. |
+| Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). `P_parse` is retired. |
+| Elaboration | The scalar frontend premise record (`FrontendPremises`) retains `P_elab` (preservation of evaluation by elaboration). |
 | Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. Successful compilation preserves the Core outcome through Memory (`Stages.compile_core_correct`). |
 | SSA | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
@@ -178,7 +179,7 @@ Main.lean at the repository root implements the CLI. Concrete/Stages.lean implem
 | `Core.lean`, `Elab.lean`, `Admission.lean`, `Refusal.lean` | Core embedding, surface sites and reference AST evaluator, preparation and admission, and diagnostics. |
 | `MIR.lean`, `Memory.lean`, `SSA.lean` | Scalar lowering and validation. Memory proves `lower_correct`, `lower_admitted_correct` and `lower_unchecked_correct`. |
 | `BIR.lean`, `BIR/Progress.lean` | Backend IR, `binOvf_spec`, and progress for well-formed BIR. |
-| `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, and the integrated Core bridge. |
+| `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `Memory/RunLemmas.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, generic run lemmas, and the integrated Core bridge. |
 | `Interfaces/` — `Behavior.lean`, `Carriers.lean`, `Contracts.lean`, `Pipeline.lean`, `SurfaceElaboration.lean` | Slice-indexed refinement, IR types, stage contracts, registry and structural elaboration. |
 | `Backend/` | LLVM IR and printer (`LLVMIR.lean`, `LLVM.lean`), LCB adapter, runtime and observation bridge. |
 | `Driver/` | Project, reference and launcher boundaries in `Project.lean`, `Reference.lean` and `Launcher.lean`. |
@@ -196,8 +197,9 @@ The root inventory (`scripts/checks/root_inventory.txt`) lists each new root ent
   computed nullable, FIRST and FOLLOW sets and disjointness of the prediction sets.
   `ll1_sound` shows that at most one production of a nonterminal is predicted for any lookahead.
   The Slice 0, Slice 1 and shared recognition projections discharge the check by `decide`.
-  The parser starts at the grammar's start symbol and accepts only a `CheckedTable`, whose
-  entries must equal `makeTable` of that grammar. The parser uses the precomputed Slice 0 entries. `table0_checked` proves that they equal the generated table.
+  The driver parser runs the certified 78-production `ConcreteSpec.StageGrammar.sliceParser slice0`
+  paired with the frozen `Elab.surfaceProgram` decoder (`Parse.parseStream_derives`,
+  `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`).
   Later slices extend the shared surface grammar and must pass the same LL(1) check.
 - **`Derives : List Token → Surface0.Program → Prop`** binds token payloads as well as token kinds.
 - **Elaboration.** `ConcreteSpec/Spec/Surface0.lean` defines `Lexes`, `Derives` and `checkBody`. The declarative `Elaborates` relation lives in `Concrete/Theorem.lean`. Preservation of evaluation by elaboration is the open premise `P_elab`.
@@ -209,7 +211,7 @@ Scalar Core, MIR and Memory are compared on outcomes. BIR's `behaviour` distingu
 
 ## Premises and target profile
 
-The live definitions in `Concrete/Premises.lean` are `FrontendPremises` (parse and elaborate) and, under `Concrete.Native`, `BackendModel`, `LLVMPremises`, `World` and `Premises`. The original Slice 0 design sketch below uses earlier names. The current theorems are `Native.lcb_emit_correct` and `Native.observed_behaviour`.
+The live definitions in `Concrete/Premises.lean` are `FrontendPremises` (`elaborate`; `P_parse` is retired and proved directly by `FrontendPremises.parse_discharged`) and, under `Concrete.Native`, `BackendModel`, `LLVMPremises`, `World` and `Premises`. The original Slice 0 design sketch below uses earlier names. The current theorems are `Native.lcb_emit_correct` and `Native.observed_behaviour`.
 
 ```lean
 /-- Claims about fixed frontend implementations, used only by the universal theorem.
@@ -300,7 +302,6 @@ The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS. The 
 
 | Premise | Trust class | Retired by |
 |---|---|---|
-| P_parse | implementation | the generic table-parser theorem |
 | P_elab | implementation | ANF and resolution preservation |
 | P_print | implementation | an LLVM-IR semantics; not planned for slice 0 |
 | P_toolchain[llvm] | toolchain | not planned |
@@ -643,12 +644,14 @@ These follow-ups record the earlier design. The roadmap governs staging.
 ## What LCB must provide
 
 LCB is our own project. The items below track work for LCB. Concrete pins LCB at
-`1d2584c0f6cfa9ba10bd918bc62234c5878dd38f`. LCB's scaling gate covers numbered
+`add88486a8582c48ee64f6e4a5814da4b6bc72d6`. LCB's scaling gate covers numbered
 validation and the x86-64 Linux and AArch64 macOS emitters. Separate compatibility
 emitter cases scale the block count, phi count, and phi fan-in. The gate also
 counts byte comparisons for long names that differ at the first byte as suffix
 length and lookup count vary independently. LCB's `compiler-build.json` records
-build identity `581c7ceb46686862f1d1c8f0b37db8a1de1658da681a60d7026be00673b50364`.
+build identity `07e88fd21b416369e3d52bb841cc38943deab16738eac0d7e6770ef74c54249c`.
+Each LCB definition's equation lemmas are realized in its defining module, so no
+importer, in LCB or in Concrete, exports its own realization (ISS-0085).
 The pin also adds typed high-multiply proofs and an execution-closure audit. The audit rejects
 reachable partial definitions and unaudited externs, requires equality proofs
 using only standard axioms for reachable `csimp` substitutions, checks

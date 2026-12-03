@@ -1,7 +1,9 @@
-import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Formation
 import Concrete.Lex
 import Concrete.Interfaces.Behavior
 import Concrete.Backend.Observation
+import Concrete.Backend.Runtime
+import Concrete.Backend.LCBJob
 import Concrete.Interfaces.SurfaceElaboration
 import ConcreteSpec.StageGrammar
 
@@ -57,6 +59,29 @@ def Stage.Validated {A R B : Type} (edge : Stage A R B) : Prop :=
     edge.outputInvariant b ∧ edge.success a b) ∧
   (∀ a r, edge.inputInvariant a → edge.run a = .error r → edge.refusal a r)
 
+/-- The registered run returns a witness to its entire success postcondition on each input
+in its domain. -/
+def Stage.TotalSuccess {A R B : Type} (edge : Stage A R B) : Prop :=
+  ∀ a, edge.inputInvariant a →
+    ∃ b, edge.run a = .ok b ∧ edge.outputInvariant b ∧ edge.success a b
+
+theorem Stage.totalSuccess_iff_validated {A R B : Type} (edge : Stage A R B)
+    (noRefusal : ∀ a r, edge.inputInvariant a → ¬ edge.refusal a r) :
+    edge.TotalSuccess ↔ edge.Validated := by
+  constructor
+  · intro total
+    constructor
+    · intro a b ha ran
+      obtain ⟨out, ok, post⟩ := total a ha
+      exact Except.ok.inj (ok.symm.trans ran) ▸ post
+    · intro a r ha refused
+      obtain ⟨_, ok, _⟩ := total a ha
+      cases ok.symm.trans refused
+  · intro valid a ha
+    cases ran : edge.run a with
+    | ok b => exact ⟨b, rfl, valid.1 a b ha ran⟩
+    | error r => exact (noRefusal a r ha (valid.2 a r ha ran)).elim
+
 def Stage.Checks {A R B : Type} (edge : Stage A R B) : Prop :=
   edge.Validated ∧ edge.Trusted
 
@@ -77,6 +102,212 @@ def Pipeline.run {A C : Type} (pipeline : Pipeline A C) (input : A) :
     match stage.run input with
     | .error failure => .error ⟨_, failure⟩
     | .ok output => rest.run output
+
+inductive Pipeline.Validated : {A B : Type} → Pipeline A B → Prop where
+  | done {A : Type} : Validated (.done : Pipeline A A)
+  | last {A R B : Type} {edge : Stage A R B} : edge.Validated → Validated (.next edge .done)
+  | next {A R B S C D : Type} {edge : Stage A R B} {after : Stage B S C}
+      {rest : Pipeline C D} : edge.Validated → edge.Compatible after →
+      Validated (.next after rest) → Validated (.next edge (.next after rest))
+
+def Pipeline.Trusted {A B : Type} : Pipeline A B → Prop
+  | .done => True
+  | .next edge rest => edge.Trusted ∧ rest.Trusted
+
+def Pipeline.Sound {A B : Type} (pipeline : Pipeline A B) : Prop :=
+  pipeline.Validated ∧ pipeline.Trusted
+
+def Pipeline.Ready {A B : Type} (pipeline : Pipeline A B) (input : A) : Prop :=
+  match pipeline with
+  | .done => True
+  | .next edge _ => edge.inputInvariant input
+
+/-- A successful run retains the exact intermediate values, their invariants,
+and the verified and trusted correspondence obligations at each edge. -/
+def Pipeline.Corresponds {A B : Type} (pipeline : Pipeline A B) (input : A) (output : B) : Prop :=
+  match pipeline with
+  | .done => input = output
+  | .next edge rest =>
+    ∃ middle, Graph edge.run input middle ∧ edge.outputInvariant middle ∧
+      edge.success input middle ∧ edge.trust input middle ∧ rest.Corresponds middle output
+
+theorem Pipeline.compose {A B : Type} {pipeline : Pipeline A B}
+    (validated : pipeline.Validated) (trusted : pipeline.Trusted)
+    {input : A} {output : B} (ready : pipeline.Ready input)
+    (ran : pipeline.run input = .ok output) : pipeline.Corresponds input output := by
+  induction validated with
+  | done => exact Except.ok.inj ran
+  | @last _ _ _ edge proof =>
+    change (match edge.run input with
+      | .error failure => Except.error (⟨_, failure⟩ : Σ R : Type, R)
+      | .ok middle => Except.ok middle) = Except.ok output at ran
+    cases h : edge.run input with
+    | error failure => rw [h] at ran; cases ran
+    | ok middle =>
+      have same : middle = output := by rw [h] at ran; exact Except.ok.inj ran
+      subst output
+      have checked := proof.1 _ _ ready h
+      exact ⟨middle, h, checked.1, checked.2, trusted.1 _ _ ready h, rfl⟩
+  | @next _ _ _ _ _ _ edge after rest proof compatible _ ih =>
+    change (match edge.run input with
+      | .error failure => Except.error (⟨_, failure⟩ : Σ R : Type, R)
+      | .ok middle => (Pipeline.next after rest).run middle) = .ok output at ran
+    cases h : edge.run input with
+    | error failure => rw [h] at ran; cases ran
+    | ok middle =>
+      rw [h] at ran
+      have checked := proof.1 _ _ ready h
+      exact ⟨middle, h, checked.1, checked.2, trusted.1 _ _ ready h,
+        ih trusted.2 (compatible middle checked.1) ran⟩
+
+/-- Boundary compatibility between two sequentially composed pipelines: when both are
+non-empty, the final stage of `left` establishes the input invariant of the first stage
+of `right`. An empty pipeline (`.done`) imposes no extra boundary obligation. -/
+def Pipeline.Compatible {A B C : Type} : Pipeline A B → Pipeline B C → Prop
+  | .done, _ => True
+  | _, .done => True
+  | .next edge .done, .next after _ => edge.Compatible after
+  | .next _ (.next nextEdge rest), right => Pipeline.Compatible (.next nextEdge rest) right
+
+/-- Sequential composition of two heterogeneous stage pipelines. -/
+def pipelineAppend {A B C : Type} : Pipeline A B → Pipeline B C → Pipeline A C
+  | .done, right => right
+  | .next edge rest, right => .next edge (pipelineAppend rest right)
+
+theorem pipelineAppend_done_left {A B : Type} (right : Pipeline A B) :
+    pipelineAppend .done right = right := rfl
+
+theorem pipelineAppend_done_right {A B : Type} (left : Pipeline A B) :
+    pipelineAppend left .done = left := by
+  induction left with
+  | done => rfl
+  | next edge rest ih => simp only [pipelineAppend, ih]
+
+theorem pipelineAppend_assoc {A B C D : Type}
+    (first : Pipeline A B) (second : Pipeline B C) (third : Pipeline C D) :
+    pipelineAppend (pipelineAppend first second) third =
+      pipelineAppend first (pipelineAppend second third) := by
+  induction first with
+  | done => rfl
+  | next edge rest ih => simp only [pipelineAppend, ih]
+
+/-- Executing `pipelineAppend left right` is exact sequential monadic bind of `left.run`
+followed by `right.run`. -/
+theorem pipelineAppend_run {A B C : Type}
+    (left : Pipeline A B) (right : Pipeline B C) (input : A) :
+    (pipelineAppend left right).run input = (left.run input).bind right.run := by
+  induction left with
+  | done => rfl
+  | next edge rest ih =>
+    simp only [pipelineAppend, Pipeline.run]
+    cases edge.run input with
+    | error failure => rfl
+    | ok output => exact ih right output
+
+theorem pipelineAppend_run_ok_iff {A B C : Type}
+    (left : Pipeline A B) (right : Pipeline B C) (input : A) (output : C) :
+    (pipelineAppend left right).run input = .ok output ↔
+      ∃ middle, left.run input = .ok middle ∧ right.run middle = .ok output := by
+  rw [pipelineAppend_run]
+  cases hLeft : left.run input with
+  | error failure => simp [Except.bind]
+  | ok middle => simp [Except.bind]
+
+theorem Pipeline.corresponds_run {A B : Type} {pipeline : Pipeline A B} {input : A} {output : B}
+    (corr : pipeline.Corresponds input output) : pipeline.run input = .ok output := by
+  induction pipeline with
+  | done => exact congrArg Except.ok corr
+  | next edge rest ih =>
+    obtain ⟨middle, hGraph, _, _, _, hRest⟩ := corr
+    unfold Graph at hGraph
+    simp only [Pipeline.run, hGraph]
+    exact ih hRest
+
+theorem pipelineAppend_validated {A B C : Type} {left : Pipeline A B} {right : Pipeline B C}
+    (hLeft : left.Validated) (hRight : right.Validated) (hCompat : left.Compatible right) :
+    (pipelineAppend left right).Validated := by
+  induction hLeft with
+  | done => exact hRight
+  | @last _ _ _ edge hEdge =>
+    cases right with
+    | done => exact .last hEdge
+    | next after rest => exact .next hEdge hCompat hRight
+  | @next _ _ _ _ _ _ edge after rest hEdge hEdgeCompat _ ih =>
+    cases right with
+    | done =>
+      have hRest := ih .done trivial
+      exact .next hEdge hEdgeCompat hRest
+    | next rEdge rRest =>
+      exact .next hEdge hEdgeCompat (ih hRight hCompat)
+
+theorem pipelineAppend_trusted {A B C : Type} (left : Pipeline A B) (right : Pipeline B C) :
+    (pipelineAppend left right).Trusted ↔ left.Trusted ∧ right.Trusted := by
+  induction left with
+  | done => simp [pipelineAppend, Pipeline.Trusted]
+  | next edge rest ih =>
+    simp only [pipelineAppend, Pipeline.Trusted, ih, and_assoc]
+
+theorem pipelineAppend_sound {A B C : Type} {left : Pipeline A B} {right : Pipeline B C}
+    (hLeft : left.Sound) (hRight : right.Sound) (hCompat : left.Compatible right) :
+    (pipelineAppend left right).Sound :=
+  ⟨pipelineAppend_validated hLeft.1 hRight.1 hCompat,
+    (pipelineAppend_trusted left right).mpr ⟨hLeft.2, hRight.2⟩⟩
+
+/-- Correspondence across `pipelineAppend left right` decomposes at the exact intermediate
+value `middle : B` handed from `left` to `right`. -/
+theorem pipelineAppend_corresponds {A B C : Type}
+    (left : Pipeline A B) (right : Pipeline B C) (input : A) (output : C) :
+    (pipelineAppend left right).Corresponds input output ↔
+      ∃ middle, left.Corresponds input middle ∧ right.Corresponds middle output := by
+  induction left with
+  | done =>
+    simp only [pipelineAppend, Pipeline.Corresponds]
+    constructor
+    · intro h; exact ⟨input, rfl, h⟩
+    · rintro ⟨middle, rfl, h⟩; exact h
+  | next edge rest ih =>
+    simp only [pipelineAppend, Pipeline.Corresponds]
+    constructor
+    · rintro ⟨stepOut, hGraph, hInv, hSucc, hTrust, hRest⟩
+      obtain ⟨middle, hLeft, hRight⟩ := (ih right stepOut).mp hRest
+      exact ⟨middle, ⟨stepOut, hGraph, hInv, hSucc, hTrust, hLeft⟩, hRight⟩
+    · rintro ⟨middle, ⟨stepOut, hGraph, hInv, hSucc, hTrust, hLeft⟩, hRight⟩
+      exact ⟨stepOut, hGraph, hInv, hSucc, hTrust, (ih right stepOut).mpr ⟨middle, hLeft, hRight⟩⟩
+
+theorem pipelineAppend_corresponds_of_run {A B C : Type}
+    {left : Pipeline A B} {right : Pipeline B C}
+    (hLeft : left.Sound) (hRight : right.Sound) (hCompat : left.Compatible right)
+    {input : A} {output : C}
+    (ready : (pipelineAppend left right).Ready input)
+    (ran : (pipelineAppend left right).run input = .ok output) :
+    ∃ middle, left.run input = .ok middle ∧ right.run middle = .ok output ∧
+      left.Corresponds input middle ∧ right.Corresponds middle output := by
+  have hSound := pipelineAppend_sound hLeft hRight hCompat
+  have hCorr := Pipeline.compose hSound.1 hSound.2 ready ran
+  obtain ⟨middle, hL, hR⟩ := (pipelineAppend_corresponds left right input output).mp hCorr
+  exact ⟨middle, Pipeline.corresponds_run hL, Pipeline.corresponds_run hR, hL, hR⟩
+
+theorem Pipeline.compatible_append_right_of_next {A B R C D : Type}
+    (first : Pipeline A B) (edge : Stage B R C) (rest : Pipeline C D) :
+    first.Compatible (pipelineAppend (.next edge .done) rest) ↔
+      first.Compatible (.next edge .done) := by
+  induction first with
+  | done => rfl
+  | next _ tail ih =>
+    cases tail with
+    | done => rfl
+    | next _ _ => exact ih edge
+
+theorem Pipeline.compatible_append_left_of_next {A B R C D E : Type}
+    (first : Pipeline A B) (edge : Stage B R C) (rest : Pipeline C D) (after : Pipeline D E) :
+    (pipelineAppend first (.next edge rest)).Compatible after ↔
+      (Pipeline.next edge rest).Compatible after := by
+  induction first with
+  | done => rfl
+  | next _ tail ih =>
+    cases tail with
+    | done => cases after <;> rfl
+    | next _ _ => cases after <;> exact ih edge
 
 private def fileSpan (span : ConcreteSpec.Surface0.Span) : FileSpan :=
   ⟨span.fileId, span.start, span.stop, span.line, span.column⟩
@@ -227,6 +458,13 @@ def BIR.TrapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
   ∀ fn ∈ bir.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ slot,
     block.ending = .trap slot → ∃ entry, bir.sites[slot.index]? = some entry
 
+/-- Mutable roots that survive promotion to SSA locals, in source table order. -/
+def Memory.materializedMutableLocals {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : AList FnId (List PlaceId) :=
+  List.map (fun (fn, roots) =>
+    let classes := (AList.lookup memory.storage fn).getD []
+    (fn, roots.filter fun root => AList.lookup classes root == some .materialized)) memory.mutableLocals
+
 /-- Every materialized root gets the spec layout. Virtual roots need no byte allocation. -/
 def LayoutsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (layout : LayoutOf Ty) (memory : Memory lang profile) : Prop :=
@@ -290,6 +528,312 @@ def PromotionSound {language : CoreLanguage} {lang : LoweringLanguage language.o
       (fn, source, sourceGraph) ∈ mir.functions ∧ (place, ty) ∈ source ∧
       (fn, target, targetGraph) ∈ memory.functions ∧ (place, ty) ∈ target ∧
       (language.scalarType ty).isSome ∧ ¬ mir.Escapes fn place
+
+/-- Every root in `mir` that must be materialized on `profile` (either non-scalar or
+address-taken) admits a well-formed physical layout in `mir.declarations` under the
+single geometry authority `Layout.WellFormed`. -/
+def Materializable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (mir : MIR lang profile) : Prop :=
+  ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+    ∀ place ty, (place, ty) ∈ locals →
+      ((language.scalarType ty).isNone ∨ mir.Escapes fn place) →
+        ∃ d, language.layout mir.declarations profile.memoryTarget ty = some d ∧
+          d.WellFormed profile.memoryTarget = true
+
+private theorem alist_lookup_mem_local {κ α : Type} [DecidableEq κ] {l : AList κ α} {k : κ} {v : α}
+    (h : AList.lookup l k = some v) : (k, v) ∈ l := by
+  induction l with
+  | nil => cases h
+  | cons hd tl ih =>
+    rcases hd with ⟨k', v'⟩
+    simp only [AList.lookup] at h
+    split at h
+    · rename_i heq
+      subst heq
+      cases Option.some.inj h
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+private theorem alist_lookup_of_mem_local {κ α : Type} [DecidableEq κ] {l : AList κ α}
+    (hNodup : (List.map Prod.fst l).Nodup) {k : κ} {v : α} (hMem : (k, v) ∈ l) :
+    AList.lookup l k = some v := by
+  induction l with
+  | nil => cases hMem
+  | cons hd tl ih =>
+    rcases hd with ⟨k', v'⟩
+    rw [List.map_cons, List.nodup_cons] at hNodup
+    simp only [AList.lookup]
+    cases hMem with
+    | head =>
+      simp only [↓reduceIte]
+    | tail _ hTail =>
+      split
+      · rename_i heq
+        subst heq
+        exact absurd (List.mem_map.mpr ⟨(k', v), hTail, rfl⟩) hNodup.1
+      · exact ih hNodup.2 hTail
+
+/-- Function-keyed typed root lookup in `mir` (polymorphic in the type carrier). -/
+def MIR.rootTypeAt {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (mir : MIR lang profile) (fn : FnId) (place : PlaceId) : Option Ty :=
+  (AList.lookup mir.functions fn).bind fun entry => AList.lookup entry.1 place
+
+/-- Function-keyed typed root lookup in `memory` (polymorphic in the type carrier). -/
+def Memory.rootTypeAt {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) (fn : FnId) (place : PlaceId) : Option Ty :=
+  (AList.lookup memory.functions fn).bind fun entry => AList.lookup entry.1 place
+
+/-- Function-keyed typed root inventory equality in both directions under unique keys on
+both sides: `mir` and `memory` have duplicate-free function keys and duplicate-free
+per-function local root keys, declare the exact same set of functions, and declare the
+exact same typed local roots for every function (so lowering cannot drop, add, or retype
+any function or root). -/
+def RetainsTypedRoots {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (mir : MIR lang profile) (memory : Memory lang profile) : Prop :=
+  (List.map Prod.fst mir.functions).Nodup ∧
+  (List.map Prod.fst memory.functions).Nodup ∧
+  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions → (List.map Prod.fst locals).Nodup) ∧
+  (∀ fn locals graph, (fn, locals, graph) ∈ memory.functions → (List.map Prod.fst locals).Nodup) ∧
+  (∀ fn srcLocals srcGraph, (fn, srcLocals, srcGraph) ∈ mir.functions →
+    ∃ dstLocals dstGraph, (fn, dstLocals, dstGraph) ∈ memory.functions ∧
+      ∀ place ty, (place, ty) ∈ srcLocals ↔ (place, ty) ∈ dstLocals) ∧
+  (∀ fn dstLocals dstGraph, (fn, dstLocals, dstGraph) ∈ memory.functions →
+    ∃ srcLocals srcGraph, (fn, srcLocals, srcGraph) ∈ mir.functions ∧
+      ∀ place ty, (place, ty) ∈ dstLocals ↔ (place, ty) ∈ srcLocals)
+
+theorem RetainsTypedRoots.mir_fns_nodup {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) :
+    (List.map Prod.fst mir.functions).Nodup :=
+  h.1
+
+theorem RetainsTypedRoots.memory_fns_nodup {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) :
+    (List.map Prod.fst memory.functions).Nodup :=
+  h.2.1
+
+theorem RetainsTypedRoots.mir_locals_nodup {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) {fn srcLocals srcGraph}
+    (hMem : (fn, srcLocals, srcGraph) ∈ mir.functions) :
+    (List.map Prod.fst srcLocals).Nodup :=
+  h.2.2.1 fn srcLocals srcGraph hMem
+
+theorem RetainsTypedRoots.memory_locals_nodup {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) {fn dstLocals dstGraph}
+    (hMem : (fn, dstLocals, dstGraph) ∈ memory.functions) :
+    (List.map Prod.fst dstLocals).Nodup :=
+  h.2.2.2.1 fn dstLocals dstGraph hMem
+
+theorem RetainsTypedRoots.forward {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) {fn srcLocals srcGraph}
+    (hMem : (fn, srcLocals, srcGraph) ∈ mir.functions) :
+    ∃ dstLocals dstGraph, (fn, dstLocals, dstGraph) ∈ memory.functions ∧
+      ∀ place ty, (place, ty) ∈ srcLocals ↔ (place, ty) ∈ dstLocals :=
+  h.2.2.2.2.1 fn srcLocals srcGraph hMem
+
+theorem RetainsTypedRoots.backward {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) {fn dstLocals dstGraph}
+    (hMem : (fn, dstLocals, dstGraph) ∈ memory.functions) :
+    ∃ srcLocals srcGraph, (fn, srcLocals, srcGraph) ∈ mir.functions ∧
+      ∀ place ty, (place, ty) ∈ dstLocals ↔ (place, ty) ∈ srcLocals :=
+  h.2.2.2.2.2 fn dstLocals dstGraph hMem
+
+theorem RetainsTypedRoots.fn_mem_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) (fn : FnId) :
+    fn ∈ List.map Prod.fst mir.functions ↔ fn ∈ List.map Prod.fst memory.functions := by
+  constructor
+  · intro hIn
+    obtain ⟨⟨fn', srcLocals, srcGraph⟩, hMem, hEq⟩ := List.mem_map.mp hIn
+    dsimp only at hEq
+    subst hEq
+    obtain ⟨dstLocals, dstGraph, hDst, _⟩ := h.forward hMem
+    exact List.mem_map.mpr ⟨(fn', dstLocals, dstGraph), hDst, rfl⟩
+  · intro hIn
+    obtain ⟨⟨fn', dstLocals, dstGraph⟩, hMem, hEq⟩ := List.mem_map.mp hIn
+    dsimp only at hEq
+    subst hEq
+    obtain ⟨srcLocals, srcGraph, hSrc, _⟩ := h.backward hMem
+    exact List.mem_map.mpr ⟨(fn', srcLocals, srcGraph), hSrc, rfl⟩
+
+theorem RetainsTypedRoots.lookup_isSome_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) (fn : FnId) :
+    (AList.lookup mir.functions fn).isSome ↔ (AList.lookup memory.functions fn).isSome := by
+  constructor
+  · intro hSome
+    cases hLk : AList.lookup mir.functions fn with
+    | none => rw [hLk] at hSome; cases hSome
+    | some entry =>
+      obtain ⟨srcLocals, srcGraph⟩ := entry
+      have hMem := alist_lookup_mem_local hLk
+      obtain ⟨dstLocals, dstGraph, hDst, _⟩ := h.forward hMem
+      rw [alist_lookup_of_mem_local h.memory_fns_nodup hDst]
+      rfl
+  · intro hSome
+    cases hLk : AList.lookup memory.functions fn with
+    | none => rw [hLk] at hSome; cases hSome
+    | some entry =>
+      obtain ⟨dstLocals, dstGraph⟩ := entry
+      have hMem := alist_lookup_mem_local hLk
+      obtain ⟨srcLocals, srcGraph, hSrc, _⟩ := h.backward hMem
+      rw [alist_lookup_of_mem_local h.mir_fns_nodup hSrc]
+      rfl
+
+theorem RetainsTypedRoots.rootTypeAt_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (h : RetainsTypedRoots mir memory) (fn : FnId) (place : PlaceId) :
+    mir.rootTypeAt fn place = memory.rootTypeAt fn place := by
+  unfold MIR.rootTypeAt Memory.rootTypeAt
+  cases hMir : AList.lookup mir.functions fn with
+  | none =>
+    cases hMem : AList.lookup memory.functions fn with
+    | none => rfl
+    | some dstEntry =>
+      have hSome : (AList.lookup mir.functions fn).isSome :=
+        (h.lookup_isSome_iff fn).mpr (by rw [hMem]; rfl)
+      rw [hMir] at hSome
+      cases hSome
+  | some srcEntry =>
+    obtain ⟨srcLocals, srcGraph⟩ := srcEntry
+    have hSrcMem := alist_lookup_mem_local hMir
+    obtain ⟨dstLocals, dstGraph, hDstMem, hEquiv⟩ := h.forward hSrcMem
+    rw [alist_lookup_of_mem_local h.memory_fns_nodup hDstMem]
+    simp only [Option.bind_some]
+    cases hSrcLk : AList.lookup srcLocals place with
+    | none =>
+      cases hDstLk : AList.lookup dstLocals place with
+      | none => rfl
+      | some ty =>
+        have hInSrc : (place, ty) ∈ srcLocals := (hEquiv place ty).mpr (alist_lookup_mem_local hDstLk)
+        have hEq := alist_lookup_of_mem_local (h.mir_locals_nodup hSrcMem) hInSrc
+        rw [hSrcLk] at hEq
+        cases hEq
+    | some ty =>
+      have hInDst : (place, ty) ∈ dstLocals := (hEquiv place ty).mp (alist_lookup_mem_local hSrcLk)
+      exact (alist_lookup_of_mem_local (h.memory_locals_nodup hDstMem) hInDst).symm
+
+/-- Constructive equivalence between `RetainsTypedRoots` and exact equality of function
+domains and function-keyed typed root lookups under unique keys on both sides. -/
+theorem RetainsTypedRoots.iff_lookup {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (mir : MIR lang profile) (memory : Memory lang profile) :
+    RetainsTypedRoots mir memory ↔
+      (List.map Prod.fst mir.functions).Nodup ∧
+      (List.map Prod.fst memory.functions).Nodup ∧
+      (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions → (List.map Prod.fst locals).Nodup) ∧
+      (∀ fn locals graph, (fn, locals, graph) ∈ memory.functions → (List.map Prod.fst locals).Nodup) ∧
+      (∀ fn, (AList.lookup mir.functions fn).isSome ↔ (AList.lookup memory.functions fn).isSome) ∧
+      (∀ fn place, mir.rootTypeAt fn place = memory.rootTypeAt fn place) := by
+  constructor
+  · intro h
+    exact ⟨h.mir_fns_nodup, h.memory_fns_nodup,
+      fun fn locals graph hm => h.mir_locals_nodup hm,
+      fun fn locals graph hm => h.memory_locals_nodup hm,
+      h.lookup_isSome_iff, h.rootTypeAt_eq⟩
+  · rintro ⟨hMirFns, hMemFns, hMirLocals, hMemLocals, hDom, hRootEq⟩
+    refine ⟨hMirFns, hMemFns, hMirLocals, hMemLocals, ?_, ?_⟩
+    · intro fn srcLocals srcGraph hSrcMem
+      have hSrcLk := alist_lookup_of_mem_local hMirFns hSrcMem
+      have hMemSome : (AList.lookup memory.functions fn).isSome :=
+        (hDom fn).mp (by rw [hSrcLk]; rfl)
+      cases hMemLk : AList.lookup memory.functions fn with
+      | none => rw [hMemLk] at hMemSome; cases hMemSome
+      | some dstEntry =>
+        obtain ⟨dstLocals, dstGraph⟩ := dstEntry
+        have hDstMem := alist_lookup_mem_local hMemLk
+        refine ⟨dstLocals, dstGraph, hDstMem, fun place ty => ?_⟩
+        have hEq := hRootEq fn place
+        unfold MIR.rootTypeAt Memory.rootTypeAt at hEq
+        rw [hSrcLk, hMemLk] at hEq
+        simp only [Option.bind_some] at hEq
+        constructor
+        · intro hIn
+          have hSL := alist_lookup_of_mem_local (hMirLocals fn srcLocals srcGraph hSrcMem) hIn
+          rw [hSL] at hEq
+          exact alist_lookup_mem_local hEq.symm
+        · intro hIn
+          have hDL := alist_lookup_of_mem_local (hMemLocals fn dstLocals dstGraph hDstMem) hIn
+          rw [hDL] at hEq
+          exact alist_lookup_mem_local hEq
+    · intro fn dstLocals dstGraph hDstMem
+      have hMemLk := alist_lookup_of_mem_local hMemFns hDstMem
+      have hMirSome : (AList.lookup mir.functions fn).isSome :=
+        (hDom fn).mpr (by rw [hMemLk]; rfl)
+      cases hSrcLk : AList.lookup mir.functions fn with
+      | none => rw [hSrcLk] at hMirSome; cases hMirSome
+      | some srcEntry =>
+        obtain ⟨srcLocals, srcGraph⟩ := srcEntry
+        have hSrcMem := alist_lookup_mem_local hSrcLk
+        refine ⟨srcLocals, srcGraph, hSrcMem, fun place ty => ?_⟩
+        have hEq := hRootEq fn place
+        unfold MIR.rootTypeAt Memory.rootTypeAt at hEq
+        rw [hSrcLk, hMemLk] at hEq
+        simp only [Option.bind_some] at hEq
+        constructor
+        · intro hIn
+          have hDL := alist_lookup_of_mem_local (hMemLocals fn dstLocals dstGraph hDstMem) hIn
+          rw [hDL] at hEq
+          exact alist_lookup_mem_local hEq
+        · intro hIn
+          have hSL := alist_lookup_of_mem_local (hMirLocals fn srcLocals srcGraph hSrcMem) hIn
+          rw [hSL] at hEq
+          exact alist_lookup_mem_local hEq.symm
+
+/-- Any lowering preserving the ordered `(fn, locals)` inventory (as production `prepareGraph`
+and `lowerGraph` do) satisfies `RetainsTypedRoots` under unique source keys. -/
+theorem RetainsTypedRoots.of_inventories_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (hInv : List.map (fun e => (e.1, e.2.1)) memory.functions =
+      List.map (fun e => (e.1, e.2.1)) mir.functions)
+    (hSrcFns : (List.map Prod.fst mir.functions).Nodup)
+    (hSrcLocals : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+      (List.map Prod.fst locals).Nodup) :
+    RetainsTypedRoots mir memory := by
+  have hMemFnsEq : List.map Prod.fst memory.functions = List.map Prod.fst mir.functions := by
+    have h := congrArg (List.map Prod.fst) hInv
+    simpa only [List.map_map, Function.comp_def] using h
+  refine ⟨hSrcFns, hMemFnsEq ▸ hSrcFns, hSrcLocals, ?_, ?_, ?_⟩
+  · intro fn dstLocals dstGraph hDstMem
+    have hPair : (fn, dstLocals) ∈ List.map (fun e => (e.1, e.2.1)) mir.functions := by
+      rw [← hInv]
+      exact List.mem_map.mpr ⟨(fn, dstLocals, dstGraph), hDstMem, rfl⟩
+    obtain ⟨⟨srcFn, srcLocals, srcGraph⟩, hSrcMem, hEq⟩ := List.mem_map.mp hPair
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
+    exact hSrcLocals srcFn srcLocals srcGraph hSrcMem
+  · intro fn srcLocals srcGraph hSrcMem
+    have hPair : (fn, srcLocals) ∈ List.map (fun e => (e.1, e.2.1)) memory.functions := by
+      rw [hInv]
+      exact List.mem_map.mpr ⟨(fn, srcLocals, srcGraph), hSrcMem, rfl⟩
+    obtain ⟨⟨dstFn, dstLocals, dstGraph⟩, hDstMem, hEq⟩ := List.mem_map.mp hPair
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
+    exact ⟨dstLocals, dstGraph, hDstMem, fun _ _ => Iff.rfl⟩
+  · intro fn dstLocals dstGraph hDstMem
+    have hPair : (fn, dstLocals) ∈ List.map (fun e => (e.1, e.2.1)) mir.functions := by
+      rw [← hInv]
+      exact List.mem_map.mpr ⟨(fn, dstLocals, dstGraph), hDstMem, rfl⟩
+    obtain ⟨⟨srcFn, srcLocals, srcGraph⟩, hSrcMem, hEq⟩ := List.mem_map.mp hPair
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
+    exact ⟨srcLocals, srcGraph, hSrcMem, fun _ _ => Iff.rfl⟩
+
+/-- Direct corollary for any pass (such as `prepareGraph` composed with `placeFunction` in
+production `lowerGraph`) that maps each function's CFG while retaining `(fn, locals)`. -/
+theorem RetainsTypedRoots.of_map_functions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (lowerBody : FnId → LocalTypes Ty → MIRGraph lang → MemoryGraph lang)
+    (hFns : memory.functions = List.map (fun e =>
+      (e.1, e.2.1, lowerBody e.1 e.2.1 e.2.2)) mir.functions)
+    (hSrcFns : (List.map Prod.fst mir.functions).Nodup)
+    (hSrcLocals : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+      (List.map Prod.fst locals).Nodup) :
+    RetainsTypedRoots mir memory := by
+  apply RetainsTypedRoots.of_inventories_eq _ hSrcFns hSrcLocals
+  rw [hFns, List.map_map]
+  rfl
 
 /-- The logical MIR frame used to verify Memory's representation of live places. -/
 structure LogicalFrame (Value : Type) where
@@ -1078,6 +1622,12 @@ def applyOperation (state : MemoryRegisters language profile) (logical : Bool)
     bytes := store.bytes
     ownership := store.ownership}
 
+/-- Two logical places are disjoint when they name distinct roots or non-overlapping field
+paths under the same root. For whole-root places (`path = []`), this reduces to `left.root ≠ right.root`. -/
+def placesDisjoint {Ty : Type} {ty₁ ty₂ : Ty}
+    (left : Place Ty ty₁) (right : Place Ty ty₂) : Prop :=
+  left.root ≠ right.root ∨ pathsOverlap left.path right.path = false
+
 def InstructionStepWith (memory : Memory lang profile)
     (state next : MemoryRegisters language profile) (logical startDefinitions : Bool) (instruction : MemoryInst lang)
     (exhausting : Bool := false) : Prop := match instruction with
@@ -1100,6 +1650,24 @@ def InstructionStepWith (memory : Memory lang profile)
       (if logical || startDefinitions then memory.ParamOutcome [⟨_, dst⟩] [result] afterOperation stored exhausting
         else if exhausting then False else memory.Writes afterOperation dst result stored) ∧
       next = {stored.advance with effects := stored.effects ++ effects}
+  | @MemoryInst.addWithOverflow _ _ t dst flag lhs rhs =>
+    language.scalarType (lang.intTy t) = some (.int t) ∧
+    language.scalarType lang.bool = some .bool ∧
+    placesDisjoint dst.logical flag.logical ∧
+    ∃ lv afterLhs rv afterReads x y stored,
+      memory.readValue state lhs = some (lv, afterLhs) ∧
+      memory.readValue afterLhs rhs = some (rv, afterReads) ∧
+      language.valueShape ▸ lv = CoreValue.scalar (.int t x) ∧
+      language.valueShape ▸ rv = CoreValue.scalar (.int t y) ∧
+      let sum : language.operands.Val :=
+        language.valueShape.symm ▸ CoreValue.scalar (.int t (wrapping t .add x y))
+      let overflowed : language.operands.Val :=
+        language.valueShape.symm ▸ CoreValue.scalar (.bool (decide (checked t .add x y = .error .overflow)))
+      (if logical || startDefinitions then
+        memory.ParamOutcome [⟨_, dst⟩, ⟨_, flag⟩] [sum, overflowed] afterReads stored exhausting
+      else if exhausting then False
+      else ∃ mid, memory.Writes afterReads dst sum mid ∧ memory.Writes mid flag overflowed stored) ∧
+      next = stored.advance
   | .beginLifetime place => if exhausting then memory.BeginExhausted state place else
     ∃ started, memory.Begins state place started ∧ next = started.advance
   | .endLifetime place => if exhausting then False else
@@ -1114,6 +1682,213 @@ def InstructionStepWith (memory : Memory lang profile)
   | .call callee dst args checks =>
     memory.instructionTrap state (.call callee dst args checks) = none ∧
       memory.Call callee dst args state next exhausting
+
+/-! ### `addWithOverflow` step lemmas -/
+
+theorem addWithOverflow_no_trap (memory : Memory lang profile)
+    (state : MemoryRegisters language profile) (t : IntTy)
+    (dst : MemoryPlace _ (lang.intTy t)) (flag : MemoryPlace _ lang.bool)
+    (lhs rhs : MemoryRead _ lang.literal (lang.intTy t)) :
+    memory.instructionTrap state (.addWithOverflow t dst flag lhs rhs) = none :=
+  rfl
+
+theorem addWithOverflow_cannot_exhaust {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {t : IntTy}
+    {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
+    {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)} :
+    ¬ memory.InstructionStepWith state next false false (.addWithOverflow t dst flag lhs rhs) true := by
+  rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hFail, _⟩
+  exact hFail
+
+theorem addWithOverflow_distinct {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {logical startDefinitions exhausting : Bool}
+    {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
+    {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)}
+    (step : memory.InstructionStepWith state next logical startDefinitions
+      (.addWithOverflow t dst flag lhs rhs) exhausting) :
+    placesDisjoint dst.logical flag.logical :=
+  step.2.2.1
+
+theorem addWithOverflow_aliased_stuck {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {logical startDefinitions exhausting : Bool}
+    {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
+    {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)}
+    (hRoot : dst.logical.root = flag.logical.root)
+    (hDstPath : dst.logical.path = []) (hFlagPath : flag.logical.path = []) :
+    ¬ memory.InstructionStepWith state next logical startDefinitions
+      (.addWithOverflow t dst flag lhs rhs) exhausting := by
+  intro step
+  rcases addWithOverflow_distinct step with hNe | hNoOverlap
+  · exact hNe hRoot
+  · simp [pathsOverlap, hDstPath, hFlagPath] at hNoOverlap
+
+private theorem readValue_instruction_eq {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {read : MemoryRead _ lang.literal ty} {v : language.operands.Val}
+    (h : memory.readValue state read = some (v, next)) :
+    next.instruction = state.instruction ∧ next.effects = state.effects := by
+  cases read with
+  | literal lit =>
+    simp only [readValue] at h
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp h
+    cases eq
+    exact ⟨rfl, rfl⟩
+  | copy place =>
+    obtain rfl := ((copyRead_iff memory state place v next).mp h).2.2.2
+    exact ⟨rfl, rfl⟩
+  | move place =>
+    simp only [readValue, bind, Option.bind] at h
+    cases ho : Own.move (memory.ownerView state place.logical.root ty .owned).1
+        (memory.ownerView state place.logical.root ty .owned).2 <;>
+      cases hv : memory.loadValue state place <;> simp only [ho, hv] at h <;> try contradiction
+    split at h <;> obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h) <;> exact ⟨rfl, rfl⟩
+
+private theorem writeValue_instruction_eq {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : MemoryPlace _ ty} {v : language.operands.Val} {ceiling : Nat}
+    (h : memory.writeValue state place v ceiling = some next) :
+    next.instruction = state.instruction ∧ next.effects = state.effects := by
+  simp only [writeValue] at h
+  split at h
+  · cases h
+  · simp only [bind, Option.bind] at h
+    cases ha : memory.authorizeWrite state place ceiling with
+    | none => simp [ha] at h
+    | some owners =>
+      simp only [ha] at h
+      cases hst : place.storage with
+      | virtual =>
+        simp only [hst] at h
+        cases hr : replaceLocal (language := language) (markWritten state place owners).virtualValues place.logical v with
+        | none => simp [hr] at h
+        | some tbl =>
+          simp only [hr, pure, Option.some.injEq] at h
+          subst h; exact ⟨rfl, rfl⟩
+      | materialized =>
+        simp only [hst] at h
+        split at h
+        · cases hr : replaceLocal (language := language) (markWritten state place owners).zeroValues place.logical v with
+          | none => simp [hr] at h
+          | some tbl =>
+            simp only [hr, pure, Option.some.injEq] at h
+            subst h; exact ⟨rfl, rfl⟩
+        · cases hrg : memory.rangeAt (markWritten state place owners) place.logical with
+          | none => simp [hrg] at h
+          | some rg =>
+            simp only [hrg] at h
+            cases hbr : byteRuns profile.memoryTarget ty v with
+            | none => simp [hbr] at h
+            | some runs =>
+              simp only [hbr] at h
+              cases hsr : storeRuns profile.memoryTarget ceiling rg runs (markWritten state place owners).bytes with
+              | none => simp [hsr] at h
+              | some bs =>
+                simp only [hsr, pure, Option.some.injEq] at h
+                subst h; exact ⟨rfl, rfl⟩
+
+private theorem begins_instruction_eq {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {place : PlaceId} {ceiling : Nat}
+    (h : memory.Begins state place next ceiling) :
+    next.instruction = state.instruction ∧ next.effects = state.effects := by
+  rcases h.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> exact ⟨rfl, rfl⟩
+
+private theorem writeParams_instruction_eq {memory : Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {state next : MemoryRegisters language profile} {exhausting : Bool} {ceiling : Nat}
+    (h : memory.WriteParams ps vs state next exhausting ceiling) :
+    next.instruction = state.instruction ∧ next.effects = state.effects := by
+  induction h with
+  | nil _ => exact ⟨rfl, rfl⟩
+  | @cons _ _ _ _ _ state' started' stored' _ _ _ hStart hWrite _ ih =>
+    have hs : started'.instruction = state'.instruction ∧ started'.effects = state'.effects := by
+      split at hStart
+      · subst hStart; exact ⟨rfl, rfl⟩
+      · exact begins_instruction_eq hStart
+    have hw := writeValue_instruction_eq hWrite.2.2.1
+    exact ⟨ih.1.trans (hw.1.trans hs.1), ih.2.trans (hw.2.trans hs.2)⟩
+  | exhausted _ => exact ⟨rfl, rfl⟩
+
+/-- A normal `addWithOverflow` step advances the program counter by exactly one and
+emits no side effects. -/
+theorem addWithOverflow_step_advances {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {logical startDefinitions : Bool}
+    {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
+    {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)}
+    (step : memory.InstructionStepWith state next logical startDefinitions
+      (.addWithOverflow t dst flag lhs rhs) false) :
+    next.instruction = state.instruction + 1 ∧ next.effects = state.effects := by
+  obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hLhs, hRhs, _, _, hStore, rfl⟩ := step
+  have h1 := readValue_instruction_eq hLhs
+  have h2 := readValue_instruction_eq hRhs
+  have h3 : stored.instruction = afterReads.instruction ∧ stored.effects = afterReads.effects := by
+    cases hMode : (logical || startDefinitions)
+    · simp only [hMode, Bool.false_eq_true, ↓reduceIte] at hStore
+      obtain ⟨mid, hW1, hW2⟩ := hStore
+      have hw1 := writeValue_instruction_eq hW1.2.2.1
+      have hw2 := writeValue_instruction_eq hW2.2.2.1
+      exact ⟨hw2.1.trans hw1.1, hw2.2.trans hw1.2⟩
+    · simp only [hMode, ↓reduceIte, ParamOutcome, Bool.false_eq_true] at hStore
+      exact writeParams_instruction_eq hStore
+  exact ⟨by simp only [MemoryRegisters.advance, h3.1, h2.1, h1.1],
+    by simp only [MemoryRegisters.advance, h3.2, h2.2, h1.2]⟩
+
+/-- Virtual two-result `addWithOverflow` (as decoded from SSA/BIR registers) can never
+exhaust physical allocation space. -/
+theorem addWithOverflow_virtual_cannot_exhaust {memory : Memory lang profile}
+    {state next : MemoryRegisters language profile} {logical startDefinitions : Bool}
+    {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
+    {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)}
+    (hDst : memory.classAt state.frame dst.logical.root = some .virtual)
+    (hFlag : memory.classAt state.frame flag.logical.root = some .virtual) :
+    ¬ memory.InstructionStepWith state next logical startDefinitions
+      (.addWithOverflow t dst flag lhs rhs) true := by
+  rintro ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hLhs, hRhs, _, _, hStore, _⟩
+  cases hMode : (logical || startDefinitions)
+  · simp only [hMode, Bool.false_eq_true, ↓reduceIte] at hStore
+  · simp only [hMode, ↓reduceIte, ParamOutcome] at hStore
+    have hFrame1 : afterLhs.frame = state.frame := by
+      cases lhs with
+      | literal _ =>
+        simp only [readValue] at hLhs
+        obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp hLhs
+        cases eq; rfl
+      | copy place => exact congrArg (fun s => s.frame) (((copyRead_iff ..).mp hLhs).2.2.2)
+      | move place =>
+        simp only [readValue, bind, Option.bind] at hLhs
+        cases ho : Own.move (memory.ownerView state place.logical.root (lang.intTy t) .owned).1
+            (memory.ownerView state place.logical.root (lang.intTy t) .owned).2 <;>
+          cases hv : memory.loadValue state place <;> simp only [ho, hv] at hLhs <;> try contradiction
+        split at hLhs <;> obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hLhs) <;> rfl
+    have hFrame2 : afterReads.frame = afterLhs.frame := by
+      cases rhs with
+      | literal _ =>
+        simp only [readValue] at hRhs
+        obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp hRhs
+        cases eq; rfl
+      | copy place => exact congrArg (fun s => s.frame) (((copyRead_iff ..).mp hRhs).2.2.2)
+      | move place =>
+        simp only [readValue, bind, Option.bind] at hRhs
+        cases ho : Own.move (memory.ownerView afterLhs place.logical.root (lang.intTy t) .owned).1
+            (memory.ownerView afterLhs place.logical.root (lang.intTy t) .owned).2 <;>
+          cases hv : memory.loadValue afterLhs place <;> simp only [ho, hv] at hRhs <;> try contradiction
+        split at hRhs <;> obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hRhs) <;> rfl
+    have hFrame : afterReads.frame = state.frame := hFrame2.trans hFrame1
+    have hEmpty : memory.freshLayouts afterReads [dst.logical.root, flag.logical.root] = [] := by
+      have hSingle (live : List PlaceId) :
+          memory.freshLayoutsFrom state.frame live [flag.logical.root] = [] := by
+        unfold freshLayoutsFrom
+        split
+        · rfl
+        · simp [freshLayoutsFrom, hFlag]
+      unfold freshLayouts freshLayoutsFrom
+      rw [hFrame]
+      split
+      · exact hSingle afterReads.live
+      · simp [hDst, hSingle]
+    have hFits : memory.ParamSpaceFits [⟨_, dst⟩, ⟨_, flag⟩] afterReads := by
+      unfold ParamSpaceFits ReservationsFit
+      simp only [List.map_cons, List.map_nil, hEmpty, List.foldr_nil]
+    exact hStore.2.2 hFits
 
 def InstructionStep (memory : Memory lang profile)
     (state next : MemoryRegisters language profile) (logical : Bool := false) (op : MemoryInst lang)
@@ -1160,21 +1935,143 @@ def Initial (memory : Memory lang profile) (state : MemoryRegisters language pro
 
 end Memory
 
-/-- Render the hosted trap diagnostic from the originating source location. -/
-private def trapMessage (kind : TrapKind) (site : SiteId) (span : FileSpan) (file : File) :
-    String :=
-  s!"concrete: trap: {kind.name} at {file.path.render.text}:{span.line}:{span.col} (site {site.id})\n"
+/-! ### `addWithOverflow` arithmetic pair lemmas -/
 
+theorem checked_add_overflow_iff (t : IntTy) (x y : Int) :
+    decide (checked t .add x y = .error .overflow) = true ↔ ¬ t.InRange (x + y) := by
+  simp only [checked, inRangeOr]
+  split
+  · rename_i hIn
+    constructor
+    · intro h; cases (of_decide_eq_true h)
+    · intro hNot; exact absurd hIn hNot
+  · rename_i hNot
+    exact ⟨fun _ => hNot, fun _ => rfl⟩
+
+theorem checked_add_no_overflow_iff (t : IntTy) (x y : Int) :
+    decide (checked t .add x y = .error .overflow) = false ↔ t.InRange (x + y) := by
+  simp only [checked, inRangeOr]
+  split
+  · rename_i hIn
+    exact ⟨fun _ => hIn, fun _ => decide_eq_false (fun h => by cases h)⟩
+  · rename_i hNot
+    exact ⟨fun h => absurd rfl (of_decide_eq_false h), fun hIn => absurd hIn hNot⟩
+
+private theorem toBitsAtWidth_lt (width : Nat) (n : Int) :
+    toBitsAtWidth width n < 2 ^ width := by
+  unfold toBitsAtWidth
+  have hPos : (0 : Int) < (2 : Int) ^ width := Int.pow_pos (by decide)
+  have hModNonneg : 0 ≤ n % (2 : Int) ^ width := Int.emod_nonneg n (Int.ne_of_gt hPos)
+  have hModLt : n % (2 : Int) ^ width < (2 : Int) ^ width := Int.emod_lt_of_pos n hPos
+  have hCast : ((n % (2 : Int) ^ width).toNat : Int) = n % (2 : Int) ^ width :=
+    Int.toNat_of_nonneg hModNonneg
+  have hPow : (((2 ^ width : Nat) : Int)) = (2 : Int) ^ width := by
+    exact Int.natCast_pow 2 width
+  omega
+
+private theorem wrap_inRange_local (t : IntTy) (n : Int) : t.InRange (wrap t n) := by
+  have hLt : toBits t n < 2 ^ t.bits := toBitsAtWidth_lt t.bits n
+  unfold wrap ofBits IntTy.InRange
+  split
+  · rename_i hCond
+    obtain ⟨hSigned, hGe⟩ := hCond
+    cases t with
+    | i8 | i16 | i32 | i64 =>
+      simp only [IntTy.min, IntTy.max, IntTy.signed, IntTy.bits, ↓reduceIte, Nat.reduceSub,
+        Nat.reducePow, Int.reducePow] at hLt hGe ⊢
+      exact ⟨by omega, by omega⟩
+    | u8 | u16 | u32 | u64 => cases hSigned
+  · rename_i hNot
+    have hSignedLt (hs : t.signed = true) : toBits t n < 2 ^ (t.bits - 1) := by
+      cases Nat.lt_or_ge (toBits t n) (2 ^ (t.bits - 1)) with
+      | inl h => exact h
+      | inr h => exact absurd ⟨hs, h⟩ hNot
+    cases t with
+    | i8 | i16 | i32 | i64 =>
+      have hLtHalf := hSignedLt rfl
+      simp only [IntTy.min, IntTy.max, IntTy.signed, IntTy.bits, ↓reduceIte, Nat.reduceSub,
+        Nat.reducePow, Int.reducePow] at hLt hLtHalf ⊢
+      exact ⟨by omega, by omega⟩
+    | u8 | u16 | u32 | u64 =>
+      simp only [IntTy.min, IntTy.max, IntTy.signed, IntTy.bits, Bool.false_eq_true, ↓reduceIte,
+        Nat.reducePow, Int.reducePow] at hLt ⊢
+      exact ⟨by omega, by omega⟩
+
+private theorem wrap_of_inRange_local (t : IntTy) (n : Int) (h : t.InRange n) : wrap t n = n := by
+  cases t <;>
+    simp [IntTy.InRange, IntTy.min, IntTy.max, IntTy.signed, IntTy.bits] at h <;>
+    simp [wrap, ofBits, toBits, toBitsAtWidth, IntTy.signed, IntTy.bits] <;>
+    (try split) <;> omega
+
+theorem wrapping_add_inRange (t : IntTy) (x y : Int) :
+    t.InRange (wrapping t .add x y) :=
+  wrap_inRange_local t (x + y)
+
+theorem wrapping_add_eq_of_no_overflow (t : IntTy) (x y : Int)
+    (h : decide (checked t .add x y = .error .overflow) = false) :
+    wrapping t .add x y = x + y :=
+  wrap_of_inRange_local t (x + y) ((checked_add_no_overflow_iff t x y).mp h)
+
+theorem plain_add_eq_ok_of_no_overflow (t : IntTy) (x y : Int)
+    (h : decide (checked t .add x y = .error .overflow) = false) :
+    plain t .add x y = .ok (wrapping t .add x y) := by
+  have hIn : t.InRange (x + y) := (checked_add_no_overflow_iff t x y).mp h
+  rw [wrapping_add_eq_of_no_overflow t x y h]
+  unfold plain checked inRangeOr
+  simp [hIn]
+
+theorem plain_add_eq_trap_of_overflow (t : IntTy) (x y : Int)
+    (h : decide (checked t .add x y = .error .overflow) = true) :
+    plain t .add x y = .trap .overflow := by
+  have hErr : checked t .add x y = .error .overflow := of_decide_eq_true h
+  unfold plain
+  rw [hErr]
+  rfl
+
+/-- Combined arithmetic specification of the `(wrapping, overflow)` pair computed by
+`addWithOverflow`: the wrapped sum is always in `t.InRange`, equals `x + y` and the plain
+result when `overflow = false`, and coincides with `plain t .add x y = .trap .overflow`
+when `overflow = true`. -/
+theorem addWithOverflow_pair_spec (t : IntTy) (x y : Int) :
+    let sum := wrapping t .add x y
+    let ovf := decide (checked t .add x y = .error .overflow)
+    t.InRange sum ∧
+      (ovf = false → plain t .add x y = .ok sum ∧ sum = x + y) ∧
+      (ovf = true → plain t .add x y = .trap .overflow) := by
+  refine ⟨wrapping_add_inRange t x y,
+    fun h => ⟨plain_add_eq_ok_of_no_overflow t x y h, wrapping_add_eq_of_no_overflow t x y h⟩,
+    fun h => plain_add_eq_trap_of_overflow t x y h⟩
+
+/-- Render the hosted trap diagnostic from the originating source location using the
+single canonical format `Carriers.renderTrapLine`. -/
 def trapDiagnostic (project : Project) (kind : TrapKind) (site : SiteId)
     (span : FileSpan) : ByteArray :=
-  (project.files[span.file.index]?.map fun file => (trapMessage kind site span file).toUTF8)
+  ((project.fileAt span.file).map fun file =>
+    (renderTrapLine kind ⟨site, ⟨file.path.render.text, span.line, span.col⟩⟩).toUTF8)
     |>.getD ByteArray.empty
+
+theorem trapDiagnostic_origin (project : Project) (kind : TrapKind) (origin : Origin) :
+    trapDiagnostic project kind origin.operation origin.lexical =
+      ((runtimeSite project origin).map fun site =>
+        (renderTrapLine kind site).toUTF8).getD ByteArray.empty := by
+  unfold trapDiagnostic runtimeSite
+  cases project.fileAt origin.lexical.file <;> rfl
 
 def coreTrapDiagnostic {language : CoreLanguage} (core : CoreInput language)
     (kind : TrapKind) (site : SiteId) : ByteArray :=
   match AList.lookup core.machineProgram.origins site with
-  | some origin => trapDiagnostic core.project kind site origin.lexical
+  | some origin =>
+    ((runtimeSite core.project {origin with operation := site}).map fun resolved =>
+      (renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
   | none => ByteArray.empty
+
+theorem coreTrapDiagnostic_of_origin {language : CoreLanguage} {core : CoreInput language}
+    {kind : TrapKind} {site : SiteId} {origin : Origin}
+    {resolved : Concrete.Contracts.DiagnosticSite}
+    (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
+    (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
+    coreTrapDiagnostic core kind site = (renderTrapLine kind resolved).toUTF8 := by
+  simp [coreTrapDiagnostic, hOrigin, hSite]
 
 /-- A hosted observation comes from the terminator at the current PC. Return
 operands use the same target-indexed reads as instructions. A callee return
@@ -1227,7 +2124,8 @@ private def logicalArgs : {types : List language.operands.Ty} →
   | _, .nil => .nil
   | _, .cons read rest => .cons (logicalRead read) (logicalArgs rest)
 
-private def logicalInstruction : MIRInst lang → MemoryInst lang
+/-- Project a MIR instruction into the all-virtual logical Memory view. -/
+def logicalInstruction : MIRInst lang → MemoryInst lang
   | .bind dst src => .bind (logicalPlace dst) (logicalRead src)
   | .assign dst src => .assign (logicalPlace dst) (logicalRead src)
   | .op dst op args checks addresses =>
@@ -1268,6 +2166,22 @@ def logicalView (mir : MIR lang profile) : Memory lang profile where
   storage := mir.functions.map fun (locals, _) =>
     locals.map fun _ => .virtual
 
+/-- Logical evaluation classifies every declared root as virtual. -/
+theorem logicalView_layoutsMatch (mir : MIR lang profile)
+    (tables : (mir.logicalView (language := language)).TablesWF) :
+    LayoutsMatch language.layout (mir.logicalView (language := language)) := by
+  refine ⟨?_, fun _ _ _ _ h => nomatch h⟩
+  intro fn locals graph member place ty localMem
+  obtain ⟨⟨key, ls, g⟩, src, eq⟩ := List.mem_map.mp member
+  cases eq
+  let classes := locals.map fun _ => StorageClass.virtual
+  have row : (key, classes) ∈ mir.logicalView.storage :=
+    List.mem_map_of_mem (f := fun e => (e.1, List.map (fun l => (l.1, StorageClass.virtual)) e.2.1)) src
+  refine ⟨classes, alist_lookup_of_mem_local tables.2.2.1 row, Or.inl ?_⟩
+  apply alist_lookup_of_mem_local
+  · exact tables.2.2.2.2.1 _ _ row
+  · exact List.mem_map_of_mem (f := fun l => (l.1, StorageClass.virtual)) localMem
+
 private def instructionAt (mir : MIR lang profile) (state : MemoryRegisters language profile) :
     Option (LocatedOp (MIRInst lang)) := do
   let (_, graph) ← AList.lookup mir.functions state.frame
@@ -1288,6 +2202,159 @@ def terminalObservation (mir : MIR lang profile) (state : MemoryRegisters langua
 
 end MIR
 
+end Concrete.Interfaces
+
+namespace Concrete.Memory
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+/-- Inspect the operand inventory of typed MIR. An address of any projection
+requires materializing its entire root. -/
+def takesAddress {Ty : Type} (operands : List (Ty × OperandRead)) (root : PlaceId) : Bool :=
+  operands.any fun (_, read) => match read with
+    | .address place _ => place == root
+    | _ => false
+
+private theorem takesAddress_iff {Ty : Type} (operands : List (Ty × OperandRead)) (root : PlaceId) :
+    takesAddress operands root = true ↔
+      ∃ ty path, (ty, .address root path) ∈ operands := by
+  rw [takesAddress, List.any_eq_true]
+  constructor
+  · rintro ⟨⟨ty, read⟩, member, found⟩
+    cases read <;> simp_all
+    case address place path => exact ⟨ty, path, member⟩
+  · rintro ⟨ty, path, member⟩
+    exact ⟨(ty, .address root path), member, by simp⟩
+
+def escapes {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (mir : MIR lang profile) (fn : FnId) (root : PlaceId) : Bool :=
+  mir.operations.any fun op => op.fn == fn && takesAddress op.operands root
+
+theorem escapes_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (mir : MIR lang profile) (fn : FnId) (root : PlaceId) :
+    escapes (language := language) mir fn root = true ↔ mir.Escapes fn root := by
+  simp [escapes, MIR.Escapes, List.any_eq_true, Bool.and_eq_true, takesAddress_iff]
+
+/-- A virtual local is scalar and has no address uses in its function. -/
+def storageClass {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (mir : MIR lang profile) (fn : FnId) (root : PlaceId)
+    (ty : language.operands.Ty) : StorageClass :=
+  if (language.scalarType ty).isSome && !escapes (language := language) mir fn root then .virtual
+  else .materialized
+
+theorem storageClass_virtual_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (mir : MIR lang profile) (fn : FnId) (root : PlaceId) (ty : language.operands.Ty) :
+    storageClass (language := language) mir fn root ty = .virtual ↔
+      (language.scalarType ty).isSome ∧ ¬ mir.Escapes fn root := by
+  unfold storageClass
+  cases hsc : (language.scalarType ty).isSome <;> cases hesc : escapes (language := language) mir fn root
+  · exact ⟨fun h => StorageClass.noConfusion h, fun h => Bool.noConfusion h.1⟩
+  · exact ⟨fun h => StorageClass.noConfusion h, fun h => Bool.noConfusion h.1⟩
+  · exact ⟨fun _ => ⟨rfl, fun h => Bool.noConfusion (hesc.symm.trans ((escapes_iff mir fn root).mpr h))⟩,
+      fun _ => rfl⟩
+  · exact ⟨fun h => StorageClass.noConfusion h, fun h => (h.2 ((escapes_iff mir fn root).mp hesc)).elim⟩
+
+section
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+def classifyPlace (classify : PlaceId → StorageClass) {ty : language.operands.Ty}
+    (place : MemoryPlace _ ty) : MemoryPlace _ ty :=
+  {place with storage := classify place.logical.root}
+
+def classifyRead (classify : PlaceId → StorageClass) {ty : language.operands.Ty} :
+    MemoryRead _ lang.literal ty → MemoryRead _ lang.literal ty
+  | .literal value => .literal value
+  | .copy place => .copy (classifyPlace classify place)
+  | .move place => .move (classifyPlace classify place)
+
+def classifyArg (classify : PlaceId → StorageClass)
+    (arg : Sigma (MemoryRead language.operands.Ty lang.literal)) :
+    Sigma (MemoryRead _ lang.literal) :=
+  ⟨arg.1, classifyRead classify arg.2⟩
+
+def classifyParam (classify : PlaceId → StorageClass)
+    (param : Sigma (MemoryPlace language.operands.Ty)) : Sigma (MemoryPlace language.operands.Ty) :=
+  ⟨param.1, classifyPlace classify param.2⟩
+
+def classifyArgs (classify : PlaceId → StorageClass) : {types : List language.operands.Ty} →
+    Args (MemoryRead _ lang.literal) types → Args (MemoryRead _ lang.literal) types
+  | _, .nil => .nil
+  | _, .cons arg rest => .cons (classifyRead classify arg) (classifyArgs classify rest)
+
+def classifyInst (classify : PlaceId → StorageClass) : MemoryInst lang → MemoryInst lang
+  | .bind dst src => .bind (classifyPlace classify dst) (classifyRead classify src)
+  | .assign dst src => .assign (classifyPlace classify dst) (classifyRead classify src)
+  | .op dst op args checks addresses =>
+    .op (classifyPlace classify dst) op (classifyArgs classify args) checks
+      (addresses.map (classifyParam classify))
+  | .addWithOverflow t dst flag lhs rhs =>
+    .addWithOverflow t (classifyPlace classify dst) (classifyPlace classify flag)
+      (classifyRead classify lhs) (classifyRead classify rhs)
+  | .beginLifetime place => .beginLifetime place
+  | .endLifetime place => .endLifetime place
+  | .destructure src bindings =>
+    .destructure (classifyPlace classify src)
+      (bindings.map fun (field, dst) => (field, classifyParam classify dst))
+  | .call callee dst args checks =>
+    .call callee (dst.map (classifyParam classify)) (args.map (classifyArg classify)) checks
+
+def classifyEdge (classify : PlaceId → StorageClass)
+    (edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))) :
+    CFGEdge (Sigma (MemoryRead _ lang.literal)) :=
+  {edge with arguments := edge.arguments.map (classifyArg classify)}
+
+def classifyTerm (classify : PlaceId → StorageClass) : MemoryTerm lang → MemoryTerm lang
+  | .jump next => .jump (classifyEdge classify next)
+  | .branch test yes no =>
+    .branch (classifyRead classify test) (classifyEdge classify yes) (classifyEdge classify no)
+  | .ret result => .ret (result.map (classifyArg classify))
+  | .trap kind origin => .trap kind origin
+  | .invalid => .invalid
+
+def classifyGraph (classes : AList PlaceId StorageClass) (graph : MemoryGraph lang) :
+    MemoryGraph lang :=
+  let classify := fun root => (AList.lookup classes root).getD .materialized
+  {graph with blocks := graph.blocks.map fun block =>
+    {block with
+      params := block.params.map (classifyParam classify)
+      body := block.body.map fun op => {op with instruction := classifyInst classify op.instruction}
+      ending := classifyTerm classify block.ending}}
+
+def classifyLocals (mir : MIR lang profile) (fn : FnId)
+    (locals : LocalTypes language.operands.Ty) : AList PlaceId StorageClass :=
+  List.map (fun (root, ty) => (root, storageClass (language := language) mir fn root ty)) locals
+
+end
+
+end Concrete.Memory
+
+namespace Concrete.Interfaces
+
+open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
+open Concrete.Contracts (ProcessEvent Semantics EvidenceKind Graph Steps)
+
+/-- The logical graph classified exactly as it is in Memory before lifetime placement.
+This projection is total even for a MIR whose physical layout cannot be computed. -/
+def MIR.promotionView {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (mir : MIR lang profile) : Memory lang profile :=
+  let view := mir.logicalView (language := language)
+  let classes := Concrete.Memory.classifyLocals (language := language) mir
+  {view with
+    functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals, Concrete.Memory.classifyGraph (classes fn locals) graph)) view.functions
+    storage := List.map (fun (fn, locals, _) => (fn, classes fn locals)) view.functions}
+
+theorem MIR.promotionView_virtualParamsWF_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (mir : MIR lang profile) :
+    (mir.promotionView (language := language)).VirtualParamsWF ↔
+      ∀ fn ∈ mir.functions, ∀ b ∈ fn.2.2.blocks.toList,
+        VirtualParamDestinations (b.params.map fun p => ⟨p.1, ⟨p.2,
+          (AList.lookup (Concrete.Memory.classifyLocals (language := language) mir fn.1 fn.2.1)
+            p.2.root).getD .materialized⟩⟩) := by
+  simp only [Memory.VirtualParamsWF, MIR.promotionView, MIR.logicalView, AList.map,
+    List.forall_mem_map, Concrete.Memory.classifyGraph, Array.toList_map, List.map_map, Function.comp_apply] <;> rfl
+
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 private def entryStateFor (memory : Memory lang profile) (arity : Nat := 0) :
@@ -1303,15 +2370,15 @@ private def hostedResultFor (memory : Memory lang profile) (state : MemoryRegist
     Option Concrete.Contracts.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
-  | .trapped status kind span bytes =>
+  | .trapped status kind _ bytes =>
     let block ← memory.blockAt state
     let origin ← match block.body[state.instruction]? with
       | some op => some op.origin
       | none => match block.ending with
         | .trap _ origin => some origin
         | _ => none
-    let file ← memory.project.files[span.file.index]?
-    return .trapped status kind ⟨⟨origin.operation.id⟩, ⟨file.path.render.text, span.line, span.col⟩⟩ bytes
+    let site ← runtimeSite memory.project origin
+    return .trapped status kind site bytes
   | .startupRefused status bytes => return .startupRefused status bytes
   | .resourceExhausted => return .resourceExhausted
 
@@ -1372,15 +2439,22 @@ private abbrev CoreState (language : CoreLanguage) :=
   (Σ env : AList ConcreteSpec.Var Own.Descriptor × Declarations, Exec.Config (language.instrumented env.1 env.2)) ×
     List language.operands.Event
 
-/-- Render a Core result using the source location on the executing input. -/
+/-- Render a Core result using the single runtime diagnostic site resolution on the executing input. -/
 def CoreInput.observeHosted (core : CoreInput language) : HostedResult → Option Concrete.Contracts.Observation
   | .returned status => some <| .returned status ByteArray.empty
   | .trapped status kind site => do
     let origin ← AList.lookup core.machineProgram.origins site
-    let file ← core.project.files[origin.lexical.file.index]?
-    return .trapped status kind ⟨⟨site.id⟩,
-      ⟨file.path.render.text, origin.lexical.line, origin.lexical.col⟩⟩
-      (coreTrapDiagnostic core kind site)
+    let resolved ← runtimeSite core.project {origin with operation := site}
+    return .trapped status kind resolved (coreTrapDiagnostic core kind site)
+
+theorem CoreInput.observeHosted_trapped_eq {core : CoreInput language}
+    {status : UInt8} {kind : TrapKind} {site : SiteId} {origin : Origin}
+    {resolved : Concrete.Contracts.DiagnosticSite}
+    (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
+    (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
+    CoreInput.observeHosted core (.trapped status kind site) =
+      some (.trapped status kind resolved (renderTrapLine kind resolved).toUTF8) := by
+  simp [CoreInput.observeHosted, hOrigin, hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
 
 private def coreHostedResult (core : CoreInput language) (state : CoreState language) :
     Option Concrete.Contracts.Observation := do
@@ -1476,6 +2550,33 @@ theorem CoreInput.safe_of_silent_path {core : CoreInput language} {q : Exec.Conf
       · exact (S.terminal _ _ _ observed _ tick).elim
     · rintro rfl
       exact ⟨_, ⟨_, rfl, lift path⟩, last⟩
+
+/-- Companion to `CoreInput.safe_of_silent_path`: a finite path of deterministic silent
+dispatcher steps to a hosted result rules out every infinite execution from the Core entry. -/
+theorem CoreInput.noDivergesOfSilentPath {core : CoreInput language}
+    {q : Exec.Config core.machineProgram.machine}
+    (path : Steps (fun p q => Exec.step core.machineProgram.body p = some (.next q))
+      core.machineProgram.initial q)
+    {f hosted result} (final : q.final? = some f) (host : language.hostedResult f = some hosted)
+    (render : CoreInput.observeHosted core hosted = some result) :
+    ¬ ∃ run, CoreInput.Execution.diverges core run := by
+  let S := CoreInput.Execution (language := language)
+  have last : S.result core (coreStateAt core q) result := by
+    change coreHostedResult _ _ = _
+    simp [coreHostedResult, coreStateAt, final, host, render]
+  rintro ⟨run, init, steps⟩
+  change run 0 = coreStateAt core core.machineProgram.initial at init
+  have follow {p r}
+      (h : Steps (fun a b => Exec.step core.machineProgram.body a = some (.next b)) p r) :
+      ∀ k, run k = coreStateAt core p → ∃ n, run n = coreStateAt core r := by
+    induction h with
+    | nil => intro k hk; exact ⟨k, hk⟩
+    | cons tick _ ih =>
+      intro k hk
+      obtain ⟨_, unique⟩ := silent_progress tick
+      exact ih (k + 1) (unique _ (hk ▸ steps k))
+  obtain ⟨n, hn⟩ := follow path 0 init
+  exact S.terminal core (coreStateAt core q) result last (run (n + 1)) (hn ▸ steps n)
 
 def MIR.Execution : Semantics (MIR lang profile) language.operands.Event :=
   graphExecution MIR.Step (fun mir => entryStateFor mir.logicalView)
@@ -1578,7 +2679,9 @@ def Memory.RepresentsCheckpoint (memory : Memory lang profile)
 def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop :=
   memory.project = mir.project ∧ memory.entry = mir.entry ∧
   PreservesOrigins mir.origins memory.origins ∧ LayoutsMatch language.layout memory ∧
-  (memory.signatures = mir.signatures ∧ memory.declarations = mir.declarations) ∧ PromotionSound (language := language) mir memory ∧
+  (memory.signatures = mir.signatures ∧ memory.declarations = mir.declarations) ∧
+  PromotionSound (language := language) mir memory ∧
+  RetainsTypedRoots mir memory ∧ memory.LayoutsWF ∧
   memory.TablesWF ∧ mir.logicalView.TablesWF ∧
   let source := MIR.Execution (language := language)
   let target := Memory.Execution (language := language)
@@ -1587,6 +2690,96 @@ def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop 
     ∃ sim : CheckpointSimulation source target source.result (Memory.MatchingResult (language := language)) mir memory,
       ∀ p q, source.finite mir p → target.finite memory q → sim.related p q →
         memory.RepresentsCheckpoint p q ∧ p.effects = q.effects)
+
+theorem LowersMemory.retainsTypedRoots {mir : MIR lang profile} {memory : Memory lang profile}
+    (lowered : LowersMemory (language := language) mir memory) :
+    RetainsTypedRoots mir memory :=
+  lowered.2.2.2.2.2.2.1
+
+theorem LowersMemory.layoutsWF {mir : MIR lang profile} {memory : Memory lang profile}
+    (lowered : LowersMemory (language := language) mir memory) :
+    memory.LayoutsWF :=
+  lowered.2.2.2.2.2.2.2.1
+
+theorem MIR.logicalView_inventories_eq (mir : MIR lang profile) :
+    List.map (fun e => (e.1, e.2.1)) (mir.logicalView (language := language)).functions =
+      List.map (fun e => (e.1, e.2.1)) mir.functions := by
+  simp only [MIR.logicalView, AList.map, List.map_map]
+  rfl
+
+/-- Bridge theorem for production `prepareGraph` / `lowerGraph`: any lowering whose
+`(fn, locals)` inventory matches `mir.logicalView.functions` under `mir.logicalView.TablesWF`
+satisfies bidirectional `RetainsTypedRoots mir memory`. -/
+theorem RetainsTypedRoots.of_logicalView_inventories_eq
+    {mir : MIR lang profile} {memory : Memory lang profile}
+    (hInv : List.map (fun e => (e.1, e.2.1)) memory.functions =
+      List.map (fun e => (e.1, e.2.1)) (mir.logicalView (language := language)).functions)
+    (hSrc : (mir.logicalView (language := language)).TablesWF) :
+    RetainsTypedRoots mir memory := by
+  have hInvMir : List.map (fun e => (e.1, e.2.1)) memory.functions =
+      List.map (fun e => (e.1, e.2.1)) mir.functions :=
+    hInv.trans (MIR.logicalView_inventories_eq (language := language) mir)
+  have hSrcFns : (List.map Prod.fst mir.functions).Nodup := by
+    have hKeys : List.map Prod.fst (mir.logicalView (language := language)).functions =
+        List.map Prod.fst mir.functions := by
+      have h := congrArg (List.map Prod.fst) (MIR.logicalView_inventories_eq (language := language) mir)
+      simpa only [List.map_map, Function.comp_def] using h
+    exact hKeys ▸ hSrc.1
+  have hSrcLocals : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+      (List.map Prod.fst locals).Nodup := by
+    intro fn locals graph hMem
+    have hPair : (fn, locals) ∈ List.map (fun e => (e.1, e.2.1)) (mir.logicalView (language := language)).functions := by
+      rw [MIR.logicalView_inventories_eq (language := language) mir]
+      exact List.mem_map.mpr ⟨(fn, locals, graph), hMem, rfl⟩
+    obtain ⟨⟨logFn, logLocals, logicalGraph⟩, hLogMem, hEq⟩ := List.mem_map.mp hPair
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
+    exact (hSrc.2.2.2.2.2.2 logFn logLocals logicalGraph hLogMem).1
+  exact RetainsTypedRoots.of_inventories_eq hInvMir hSrcFns hSrcLocals
+
+theorem RetainsTypedRoots.logicalView {mir : MIR lang profile}
+    (hSrc : (mir.logicalView (language := language)).TablesWF) :
+    RetainsTypedRoots mir (mir.logicalView (language := language)) :=
+  RetainsTypedRoots.of_logicalView_inventories_eq rfl hSrc
+
+/-- Any MIR that lowers validly to `Memory` is `Materializable` on `profile`: retaining
+the exact function-keyed typed root inventory in both directions, matching layouts, and
+enforcing `Layout.WellFormed` guarantees every non-scalar or escaping root admits a
+well-formed target layout in `mir.declarations`. -/
+theorem LowersMemory.materializable {mir : MIR lang profile} {memory : Memory lang profile}
+    (lowered : LowersMemory (language := language) mir memory) :
+    Materializable (language := language) mir := by
+  intro fn srcLocals srcGraph hFn place ty hLocal hNeed
+  obtain ⟨dstLocals, dstGraph, hDstFn, hRetained⟩ := lowered.retainsTypedRoots.forward hFn
+  obtain ⟨classes, storage, hStorageFn, hStoragePlace, hVirtualIff⟩ :=
+    lowered.2.2.2.2.2.1.1 fn srcLocals srcGraph hFn place ty hLocal
+  have hMat : storage = .materialized := by
+    cases storage with
+    | materialized => rfl
+    | virtual =>
+      obtain ⟨hScalar, hNoEsc⟩ := hVirtualIff.mp rfl
+      rcases hNeed with hNone | hEsc
+      · cases hs : language.scalarType ty <;> simp [hs] at hScalar hNone
+      · exact absurd hEsc hNoEsc
+  obtain ⟨classes', hStorageFn', hCase⟩ :=
+    lowered.2.2.2.1.1 fn dstLocals dstGraph hDstFn place ty ((hRetained place ty).mp hLocal)
+  rw [hStorageFn] at hStorageFn'
+  cases Option.some.inj hStorageFn'
+  rcases hCase with hVirt | ⟨_, slots, d, hSlots, hDesc, hLayout⟩
+  · rw [hStoragePlace, hMat] at hVirt
+    cases hVirt
+  · refine ⟨d, lowered.2.2.2.2.1.2 ▸ hLayout, ?_⟩
+    exact lowered.layoutsWF (fn, slots) (alist_lookup_mem_local hSlots)
+      (place, d) (alist_lookup_mem_local hDesc)
+
+/-- Backward root accountability of `LowersMemory`: every function and typed local root
+present in `memory` was declared with the exact same type in `mir`. -/
+theorem LowersMemory.memoryRoot_declared {mir : MIR lang profile} {memory : Memory lang profile}
+    (lowered : LowersMemory (language := language) mir memory)
+    {fn dstLocals dstGraph} (hDstFn : (fn, dstLocals, dstGraph) ∈ memory.functions)
+    {place ty} (hLocal : (place, ty) ∈ dstLocals) :
+    ∃ srcLocals srcGraph, (fn, srcLocals, srcGraph) ∈ mir.functions ∧ (place, ty) ∈ srcLocals := by
+  obtain ⟨srcLocals, srcGraph, hSrcFn, hEquiv⟩ := lowered.retainsTypedRoots.backward hDstFn
+  exact ⟨srcLocals, srcGraph, hSrcFn, (hEquiv place ty).mp hLocal⟩
 
 def BIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
@@ -1597,16 +2790,9 @@ def BIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
         ∃ slot, next.ending = .trap slot ∧
           ∃ entry, bir.sites[slot.index]? = some entry ∧ entry.kind = kind ∧ entry.origin = origin
 
-private def TrapEntry.runtimeFile (entry : TrapEntry) (project : Project) : Option File :=
-  project.files[entry.origin.lexical.file.index]?
-
-private def TrapEntry.runtimeMessage (entry : TrapEntry) (file : File) : String :=
-  trapMessage entry.kind entry.origin.operation entry.origin.lexical file
-
 def LCBInput.RuntimeMatches (output : LCBInput profile) (project : Project) : Prop :=
   ∃ diagnostics,
-    output.sites.toList.mapM (fun entry =>
-      (entry.runtimeFile project).map entry.runtimeMessage) = some diagnostics ∧
+    output.sites.toList.mapM (fun entry => entry.diagnosticLine project) = some diagnostics ∧
     output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8
 
 private def LCBInput.runtimeResult (project : Project) (output : LCBInput profile) :
@@ -1616,31 +2802,56 @@ private def LCBInput.runtimeResult (project : Project) (output : LCBInput profil
       return .returned (UInt8.ofNat word.toNat) ByteArray.empty
     else
       let entry ← output.sites[word.toNat - 256]?
-      let file ← entry.runtimeFile project
-      let site : Concrete.Contracts.DiagnosticSite := ⟨⟨entry.origin.operation.id⟩,
-        ⟨file.path.render.text, entry.origin.lexical.line, entry.origin.lexical.col⟩⟩
-      return .trapped 134 entry.kind site (entry.runtimeMessage file).toUTF8
+      let site ← runtimeSite project entry.origin
+      return .trapped 134 entry.kind site (renderTrapLine entry.kind site).toUTF8
   | _ => none
 
 def LCBInput.Execution (E : Type) (project : Project) : Semantics (LCBInput profile) E :=
   Backend.lcbSemanticsFor LCBInput.body (LCBInput.runtimeResult project)
 
+def Memory.TablesFormed (memory : Memory lang profile) : Prop :=
+  Interfaces.TablesFormed language memory.declarations profile.memoryTarget memory.signatures
+    (List.map Prod.fst memory.functions) (List.map Prod.fst memory.layouts)
+
+/-- Check an operation at its indexed operand and result types. Storage tags do
+not change the logical addresses supplied to register formation. -/
+def MemoryInst.opSignatureOk (decls : Declarations) (target : Target) : MemoryInst lang → Bool
+  | @MemoryInst.op _ _ code tys ty _ _ _ _ addresses =>
+    opcodeSignatureOk language decls target code tys ty (addresses.map fun p => ⟨p.1, p.2.logical⟩)
+  | _ => true
+
+/-- Opcode signatures hold throughout the stored CFG, including unreachable blocks. -/
+def Memory.OpSignaturesWF (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+    op.instruction.opSignatureOk (language := language) memory.declarations profile.memoryTarget = true
+
+/-- The shared instruction check entails the opcode-only obligation for every stored operation. -/
+theorem Memory.InstructionsFormed.opSignaturesWF {memory : Memory lang profile}
+    (formed : memory.InstructionsFormed language) : memory.OpSignaturesWF (language := language) := by
+  intro fn hf block hb op ho
+  have localOk := (formed fn hf block hb).2.1 op ho
+  cases eqn : op.instruction with
+  | op =>
+    rw [eqn] at localOk
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp localOk).2).1
+  | _ => rfl
+
 namespace BIR
 
-private def register (base : Nat) {ty : language.operands.Ty}
+def register (base : Nat) {ty : language.operands.Ty}
     (value : SSAValue _ ty) : MemoryPlace _ ty :=
   ⟨⟨⟨base + value.id⟩, []⟩, .virtual⟩
 
 private def materialized {ty : language.operands.Ty} (place : Place _ ty) : MemoryPlace _ ty :=
   ⟨place, .materialized⟩
 
-private def registerRead (base : Nat) {ty : language.operands.Ty} :
+def registerRead (base : Nat) {ty : language.operands.Ty} :
     SSARead _ lang.literal ty → MemoryRead _ lang.literal ty
   | .literal literal => .literal literal
   | .value value =>
     if language.operands.isCopy ty then .copy (register base value) else .move (register base value)
 
-private def operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
+def operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
     Sigma (MemoryRead language.operands.Ty lang.literal) :=
   ⟨arg.1, registerRead base arg.2⟩
 
@@ -1649,9 +2860,12 @@ private def arguments (base : Nat) : {types : List language.operands.Ty} →
   | _, .nil => .nil
   | _, .cons arg rest => .cons (registerRead base arg) (arguments base rest)
 
-private def instruction (base : Nat) : SSAInst lang → MemoryInst lang
+def instruction (base : Nat) : SSAInst lang → MemoryInst lang
   | .op dst op args addresses =>
     .op (register base dst) op (arguments base args) [] (addresses.map fun p => ⟨p.1, materialized p.2⟩)
+  | .addWithOverflow t dst flag lhs rhs =>
+    .addWithOverflow t (register base dst) (register base flag)
+      (registerRead base lhs) (registerRead base rhs)
   | .load (ty := ty) dst src =>
     .bind (register base dst) (if language.operands.isCopy ty then .copy (materialized src)
       else .move (materialized src))
@@ -1666,12 +2880,43 @@ private def instruction (base : Nat) : SSAInst lang → MemoryInst lang
   | .call fn dst args => .call fn (dst.map fun p => ⟨p.1, register base p.2⟩)
       (args.map (operand base)) []
 
-private def registerDeclarations (base : Nat) : SSAInst lang → LocalTypes language.operands.Ty
+def registerDeclarations (base : Nat) : SSAInst lang → LocalTypes language.operands.Ty
   | .op (ty := ty) dst .. | .load (ty := ty) dst .. => [((register base dst).logical.root, ty)]
+  | .addWithOverflow t dst flag .. =>
+    [((register base dst).logical.root, lang.intTy t),
+     ((register base flag).logical.root, lang.bool)]
   | .destructure _ bindings =>
     bindings.map fun (_, dst) => ((register base dst.2).logical.root, dst.1)
   | .call _ (some ⟨ty, dst⟩) _ => [((register base dst).logical.root, ty)]
   | _ => []
+
+private theorem registerDeclarations_length_eq_slotCount (base : Nat) (inst : SSAInst lang) :
+    (registerDeclarations (language := language) (lang := lang) base inst).length = inst.slotCount := by
+  cases inst with
+  | op _ _ _ _ => rfl
+  | addWithOverflow _ _ _ _ _ => rfl
+  | load _ _ => rfl
+  | destructure _ bindings => simp [registerDeclarations, SSAInst.slotCount]
+  | store _ _ => rfl
+  | beginLifetime _ => rfl
+  | endLifetime _ => rfl
+  | call _ dst _ => cases dst <;> rfl
+
+private theorem nodup_of_append_right {α : Type} {xs ys : List α} (h : (xs ++ ys).Nodup) :
+    ys.Nodup := by
+  induction xs with
+  | nil => exact h
+  | cons _ rest ih => exact ih (List.nodup_cons.mp h).2
+
+private theorem nodup_of_flatMap_mem {α β : Type} {xs : List α} {f : α → List β}
+    (h : (xs.flatMap f).Nodup) {x : α} (hx : x ∈ xs) : (f x).Nodup := by
+  induction xs with
+  | nil => cases hx
+  | cons a rest ih =>
+    rw [List.flatMap_cons] at h
+    rcases List.mem_cons.mp hx with rfl | hrest
+    · exact (List.nodup_append.mp h).1
+    · exact ih (List.nodup_append.mp h).2.1 hrest
 
 private def terminator (bir : BIR lang profile) (base : Nat) :
     BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool) → MemoryTerm lang
@@ -1685,7 +2930,7 @@ private def terminator (bir : BIR lang profile) (base : Nat) :
 
 /-- Interpret the exact BIR graph with the shared CFG rules. Register IDs and
 byte-backed roots occupy disjoint namespaces. Trap slots resolve in this graph's table. -/
-private def registerView {T : Type} (project : Project) (entry : FnId)
+def registerView {T : Type} (project : Project) (entry : FnId)
     (signatures : AList FnId (FunctionSignature language.operands.Ty))
     (functions : AList FnId (LocalTypes language.operands.Ty ×
       CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T))
@@ -1718,6 +2963,75 @@ private def registerView {T : Type} (project : Project) (entry : FnId)
     else (fn, registers ++ (AList.lookup table fn).getD []) :: AList.erase table fn) mutableLocals
   ⟨project, entry, signatures, views.map Prod.fst, layouts, views.map (·.2.1), mutableLocals, declarations⟩
 
+private theorem registerView_opSignatures {T : Type} {project entry signatures functions layouts mutableLocals
+    declarations} {lowerTerm : Nat → T → MemoryTerm lang}
+    (formed : ∀ fn ∈ functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,
+      instLocalOk language declarations profile.memoryTarget signatures fn.2.1 op.instruction = true) :
+    (registerView project entry signatures functions layouts mutableLocals declarations lowerTerm).OpSignaturesWF
+      (language := language) (profile := profile) := by
+  intro fn hf b hb op hop
+  unfold registerView at hf
+  simp only [List.map_map, List.mem_map] at hf
+  obtain ⟨⟨key, ls, g⟩, hg, rfl⟩ := hf
+  change b ∈ (g.blocks.map _).toList at hb
+  simp only [Array.toList_map, List.mem_map] at hb
+  obtain ⟨block, hblock, rfl⟩ := hb
+  obtain ⟨old, hold, rfl⟩ := List.mem_map.mp hop
+  have ok := formed _ hg _ hblock _ hold
+  cases hi : old.instruction <;> first | rfl | skip
+  simp only [instLocalOk_eq, hi, Bool.and_eq_true] at ok
+  have projectAddresses (xs : List (Sigma (Place language.operands.Ty))) :
+      xs.map (fun p => ⟨p.1, p.2⟩) = xs := by
+    induction xs with
+    | nil => rfl
+    | cons p rest ih => cases p; simp only [List.map_cons, ih]
+  simpa only [instruction, hi, MemoryInst.opSignatureOk, List.map_map, Function.comp_def,
+    materialized, projectAddresses, registerView] using ok.2.1
+
+private theorem registerView_addWithOverflow_aliased_not_tablesWF {T : Type}
+    {project : Project} {entry : FnId}
+    {signatures : AList FnId (FunctionSignature language.operands.Ty)}
+    {functions : AList FnId (LocalTypes language.operands.Ty ×
+      CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T)}
+    {layouts : AList FnId (AList PlaceId Layout)} {mutableLocals : AList FnId (List PlaceId)}
+    {declarations : Declarations} {lowerTerm : Nat → T → MemoryTerm lang}
+    {fn : FnId} {locals : LocalTypes language.operands.Ty}
+    {graph : CFG (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T}
+    {block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang)) T}
+    {origin : Origin} {t : IntTy} {dst : SSAValue _ (lang.intTy t)}
+    {flag : SSAValue _ lang.bool} {lhs rhs : SSARead _ lang.literal (lang.intTy t)}
+    (hFn : (fn, locals, graph) ∈ functions)
+    (hBlock : block ∈ graph.blocks.toList)
+    (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ block.body)
+    (hAlias : dst.id = flag.id) :
+    ¬ (registerView (language := language) (lang := lang) (profile := profile)
+        project entry signatures functions layouts mutableLocals declarations lowerTerm).TablesWF := by
+  intro wf
+  have hMemFn : ∃ regs body, (fn, locals ++ regs, body) ∈
+      (registerView (language := language) (lang := lang) (profile := profile)
+        project entry signatures functions layouts mutableLocals declarations lowerTerm).functions ∧
+      ∃ base, regs = graph.blocks.toList.flatMap fun b =>
+        (b.params.map fun p => ((register base p.2).logical.root, p.1)) ++
+        (b.body.flatMap fun op => registerDeclarations (language := language) (lang := lang) base op.instruction) := by
+    unfold registerView
+    dsimp only
+    rw [List.map_map]
+    refine ⟨_, _, List.mem_map.mpr ⟨(fn, locals, graph), hFn, rfl⟩, _, rfl⟩
+  obtain ⟨regs, body, hViewFn, base, hRegs⟩ := hMemFn
+  have hLocalsNodup : (List.map Prod.fst (locals ++ regs)).Nodup :=
+    (wf.2.2.2.2.2.2 fn (locals ++ regs) body hViewFn).1
+  rw [List.map_append] at hLocalsNodup
+  have hRegsNodup : (List.map Prod.fst regs).Nodup := nodup_of_append_right hLocalsNodup
+  rw [hRegs, List.map_flatMap] at hRegsNodup
+  have hBlockNodup := nodup_of_flatMap_mem hRegsNodup hBlock
+  rw [List.map_append] at hBlockNodup
+  have hBodyNodup := nodup_of_append_right hBlockNodup
+  rw [List.map_flatMap] at hBodyNodup
+  have hOpNodup := nodup_of_flatMap_mem hBodyNodup hOp
+  simp only [registerDeclarations, register, hAlias, List.map_cons, List.map_nil,
+    List.nodup_cons, List.mem_singleton] at hOpNodup
+  exact hOpNodup.1 trivial
+
 
 def memoryView (bir : BIR lang profile) : Memory lang profile :=
   registerView bir.project bir.entry bir.signatures bir.functions bir.layouts bir.mutableLocals bir.declarations (terminator bir)
@@ -1741,35 +3055,2118 @@ private def registerExecution : Semantics (Memory lang profile) language.operand
 def Execution : Semantics (BIR lang profile) language.operands.Event :=
   registerExecution.onInput (memoryView (language := language))
 
+/-- An aliased two-result `addWithOverflow` (`dst.id = flag.id`) breaks `TablesWF` in
+the decoded `BIR.memoryView`. -/
+theorem memoryView_addWithOverflow_aliased_not_tablesWF {bir : BIR lang profile}
+    {fn : FnId} {locals : LocalTypes language.operands.Ty} {graph : BIRGraph lang}
+    {block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang))
+      (BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool))}
+    {origin : Origin} {t : IntTy} {dst : SSAValue _ (lang.intTy t)}
+    {flag : SSAValue _ lang.bool} {lhs rhs : SSARead _ lang.literal (lang.intTy t)}
+    (hFn : (fn, locals, graph) ∈ bir.functions)
+    (hBlock : block ∈ graph.blocks.toList)
+    (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ block.body)
+    (hAlias : dst.id = flag.id) :
+    ¬ (bir.memoryView (language := language)).TablesWF :=
+  registerView_addWithOverflow_aliased_not_tablesWF hFn hBlock hOp hAlias
+
 end BIR
 
-/-- Structural obligations of the LLVM handoff. Semantic correctness of the
-exact printed module is the trusted-base assumption P_print. -/
+/-- Canonical LLVM return type of the hosted entry body (`i32`), matching the call
+`call i32 @concrete_body()` inside `Backend.Runtime.llvmDiagnostics`. -/
+def llvmBodyReturnType : Backend.LLVM.TypeCode := .integer .u32
+
+/-- Canonical LLVM global symbol of the hosted entry body (`@concrete_body`), matching
+the call inside `Backend.Runtime.llvmDiagnostics`. -/
+def llvmBodyGlobal : Backend.LLVM.Global := .body
+
+/-- Canonical LLVM parameter list of the hosted entry body (`()`), matching the
+0-argument call inside `Backend.Runtime.llvmDiagnostics`. -/
+def llvmBodyParams : List (Backend.LLVM.TypeCode × Backend.LLVM.Local) := []
+
+/-- External LLVM definition header of `@concrete_body` required in the component module. -/
+def llvmBodyDefinition : Backend.LLVM.Item :=
+  .define false llvmBodyReturnType llvmBodyGlobal llvmBodyParams
+
+/-- Matching LLVM `declare` item for `@concrete_body` prepended to the standalone
+launcher module, using the exact same return type, global symbol, and parameter types as
+`llvmBodyDefinition`. -/
+def llvmBodyDeclaration : Backend.LLVM.Item :=
+  .declare llvmBodyReturnType llvmBodyGlobal (llvmBodyParams.map Prod.fst)
+
+/-- The top-level global symbol declared, defined, or bound as a constant by an LLVM item, if any. -/
+def llvmItemGlobal : Backend.LLVM.Item → Option Backend.LLVM.Global
+  | .declare _ fn _ => some fn
+  | .define _ _ fn _ => some fn
+  | .constant name _ => some name
+  | .label _ | .instruction _ | .terminator _ | .endFunction | .blank => none
+
+/-- The global symbol defined (as a function or constant) by an LLVM item, if any. -/
+def llvmItemDefines : Backend.LLVM.Item → Option Backend.LLVM.Global
+  | .define _ _ fn _ => some fn
+  | .constant name _ => some name
+  | .declare _ _ _ | .label _ | .instruction _ | .terminator _ | .endFunction | .blank => none
+
+/-- All top-level global symbols declared or defined by an LLVM item list. -/
+def llvmModuleGlobals (items : List Backend.LLVM.Item) : List Backend.LLVM.Global :=
+  items.filterMap llvmItemGlobal
+
+/-- All global symbols defined (by `define` or `constant`) by an LLVM item list. -/
+def llvmModuleDefines (items : List Backend.LLVM.Item) : List Backend.LLVM.Global :=
+  items.filterMap llvmItemDefines
+
+/-- Whether an LLVM item introduces (declares, defines, or binds as a constant) the hosted entry
+body symbol `@concrete_body`. -/
+def isLLVMBodyHeader (item : Backend.LLVM.Item) : Bool :=
+  llvmItemGlobal item == some llvmBodyGlobal
+
+theorem isLLVMBodyHeader_eq_true_iff (item : Backend.LLVM.Item) :
+    isLLVMBodyHeader item = true ↔ llvmItemGlobal item = some llvmBodyGlobal := by
+  unfold isLLVMBodyHeader
+  cases h : llvmItemGlobal item with
+  | none => simp
+  | some g => cases g <;> simp [llvmBodyGlobal] <;> rfl
+
+theorem llvmItemGlobal_of_defines {item : Backend.LLVM.Item} {g : Backend.LLVM.Global}
+    (h : llvmItemDefines item = some g) : llvmItemGlobal item = some g := by
+  cases item <;> first | exact h | cases h
+
+theorem mem_llvmModuleGlobals_of_defines {items : List Backend.LLVM.Item} {g : Backend.LLVM.Global}
+    (h : g ∈ llvmModuleDefines items) : g ∈ llvmModuleGlobals items := by
+  obtain ⟨item, hMem, hDef⟩ := List.mem_filterMap.mp h
+  exact List.mem_filterMap.mpr ⟨item, hMem, llvmItemGlobal_of_defines hDef⟩
+
+/-- Exact LLVM assembly items of a standalone two-module launcher: the matching external
+body declaration (`llvmBodyDeclaration`) followed by
+`Backend.Runtime.llvmDiagnostics diagnostics`. Used by both `LauncherMatches` and
+`EmitLLVM.launcherModule` as a single source of truth. -/
+def launcherItems (diagnostics : List String) : List Backend.LLVM.Item :=
+  llvmBodyDeclaration :: Backend.Runtime.llvmDiagnostics diagnostics
+
+private theorem filterMap_map_some {α β γ : Type} {g : α → β} {f : β → Option γ} (h : α → γ)
+    (hfg : ∀ x, f (g x) = some (h x)) (xs : List α) :
+    (xs.map g).filterMap f = xs.map h := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih => simp only [List.map_cons, List.filterMap_cons, hfg, ih]
+
+private theorem filterMap_flatMap_nil {α β γ : Type} {g : α → List β} {f : β → Option γ}
+    (hNil : ∀ x, (g x).filterMap f = []) (xs : List α) :
+    (xs.flatMap g).filterMap f = [] := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih => simp only [List.flatMap_cons, List.filterMap_append, hNil, List.nil_append, ih]
+
+/-- Exact top-level global symbols declared or defined by `launcherItems diagnostics`. -/
+theorem llvmModuleGlobals_launcherItems (diagnostics : List String) :
+    llvmModuleGlobals (launcherItems diagnostics) =
+      llvmBodyGlobal :: ((Backend.Runtime.indexed diagnostics).map (fun p => Backend.LLVM.Global.site p.1) ++
+        [.bad, .write, .exit, .abort, .writeAll, .main]) := by
+  unfold llvmModuleGlobals launcherItems Backend.Runtime.llvmDiagnostics
+  simp only [List.filterMap_cons, llvmBodyDeclaration, llvmItemGlobal, List.filterMap_append]
+  rw [filterMap_map_some (f := llvmItemGlobal) (fun p => Backend.LLVM.Global.site p.1) (fun _ => rfl)]
+  rw [filterMap_flatMap_nil (f := llvmItemGlobal) (fun _ => rfl)]
+  simp only [List.filterMap, List.append_nil]
+
+/-- Exact global symbols defined (by `define` or `constant`) by `launcherItems diagnostics`. -/
+theorem llvmModuleDefines_launcherItems (diagnostics : List String) :
+    llvmModuleDefines (launcherItems diagnostics) =
+      (Backend.Runtime.indexed diagnostics).map (fun p => Backend.LLVM.Global.site p.1) ++
+        [.bad, .writeAll, .main] := by
+  unfold llvmModuleDefines launcherItems Backend.Runtime.llvmDiagnostics
+  simp only [List.filterMap_cons, llvmBodyDeclaration, llvmItemDefines, List.filterMap_append]
+  rw [filterMap_map_some (f := llvmItemDefines) (fun p => Backend.LLVM.Global.site p.1) (fun _ => rfl)]
+  rw [filterMap_flatMap_nil (f := llvmItemDefines) (fun _ => rfl)]
+  simp only [List.filterMap, List.append_nil]
+
+/-- Symbol-ownership split between the component and launcher modules:
+1. Every global the component defines is disjoint from every global the launcher defines.
+2. Any top-level global introduced (declared, defined, or bound as a constant) by both modules
+   is `llvmBodyGlobal` (`@concrete_body`), which the component defines uniquely as
+   `llvmBodyDefinition` and the launcher declares as `llvmBodyDeclaration`. -/
+def ComponentOwnsSymbols (component launcher : List Backend.LLVM.Item) : Prop :=
+  (∀ g, g ∈ llvmModuleDefines component → g ∉ llvmModuleDefines launcher) ∧
+  (∀ g, g ∈ llvmModuleGlobals component → g ∈ llvmModuleGlobals launcher → g = llvmBodyGlobal)
+
+/-- Sufficient condition for `ComponentOwnsSymbols` against `launcherItems diagnostics`:
+the component defines only `llvmBodyGlobal` and its only other top-level globals are LLVM
+overflow intrinsics. -/
+theorem ComponentOwnsSymbols.of_component_globals
+    {component : List Backend.LLVM.Item} (diagnostics : List String)
+    (hDefines : ∀ g ∈ llvmModuleDefines component, g = llvmBodyGlobal)
+    (hGlobals : ∀ g ∈ llvmModuleGlobals component,
+      g = llvmBodyGlobal ∨ ∃ op ty, g = .overflow op ty) :
+    ComponentOwnsSymbols component (launcherItems diagnostics) := by
+  constructor
+  · intro g hCompDef hLaunchDef
+    have hBody := hDefines g hCompDef
+    subst hBody
+    rw [llvmModuleDefines_launcherItems] at hLaunchDef
+    rcases List.mem_append.mp hLaunchDef with hSite | hFixed
+    · obtain ⟨_, _, hEq⟩ := List.mem_map.mp hSite
+      cases hEq
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hFixed
+      rcases hFixed with h | h | h <;> cases h
+  · intro g hCompGlob hLaunchGlob
+    rcases hGlobals g hCompGlob with rfl | ⟨op, ty, rfl⟩
+    · rfl
+    · rw [llvmModuleGlobals_launcherItems] at hLaunchGlob
+      rcases List.mem_cons.mp hLaunchGlob with hBody | hTail
+      · cases hBody
+      · rcases List.mem_append.mp hTail with hSite | hFixed
+        · obtain ⟨_, _, hEq⟩ := List.mem_map.mp hSite
+          cases hEq
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hFixed
+          rcases hFixed with h | h | h | h | h | h <;> cases h
+
+/-- The two-module LLVM launcher contract:
+1. `bir.sites` resolves in `bir.project` via `TrapEntry.diagnosticLine` to `diagnostics`;
+2. `output.component.items` has `llvmBodyDefinition` (`define i32 @concrete_body()`) as its
+   unique `@concrete_body` top-level item (non-internal, matching symbol, return type, and
+   parameters; no `.declare` or `.constant` for `.body`);
+3. `output.launcher.items` equals `launcherItems diagnostics` — the matching declaration
+   `llvmBodyDeclaration` (`declare i32 @concrete_body()`) followed by
+   `Backend.Runtime.llvmDiagnostics diagnostics`;
+4. `ComponentOwnsSymbols output.component.items output.launcher.items` — the component's defined
+   globals are disjoint from the launcher's defined globals, and no top-level global other than
+   `llvmBodyGlobal` appears in both modules (forbidding the component from defining or colliding
+   with `.main`, `.writeAll`, `.bad`, `.site _`, `.write`, `.exit`, or `.abort`). -/
+def LauncherMatches {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
+  ∃ diagnostics,
+    bir.sites.toList.mapM (fun entry => entry.diagnosticLine bir.project) = some diagnostics ∧
+    output.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
+    output.launcher.items = launcherItems diagnostics ∧
+    ComponentOwnsSymbols output.component.items output.launcher.items
+
+theorem LauncherMatches.launcher_unique {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {left right : LLVMInput profile}
+    (hLeft : LauncherMatches bir left) (hRight : LauncherMatches bir right) :
+    left.launcher = right.launcher := by
+  obtain ⟨d₁, hMap₁, _, hItems₁, _⟩ := hLeft
+  obtain ⟨d₂, hMap₂, _, hItems₂, _⟩ := hRight
+  have hDiag : d₁ = d₂ := Option.some.inj (hMap₁.symm.trans hMap₂)
+  subst hDiag
+  cases left; cases right
+  simp only at hItems₁ hItems₂
+  exact congrArg LLVMModule.mk (hItems₁.trans hItems₂.symm)
+
+theorem LauncherMatches.launcher_items_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile} {diagnostics : List String}
+    (hMatch : LauncherMatches bir output)
+    (hDiag : bir.sites.toList.mapM (fun entry => entry.diagnosticLine bir.project) = some diagnostics) :
+    output.launcher.items = launcherItems diagnostics := by
+  obtain ⟨d, hMap, _, hItems, _⟩ := hMatch
+  have hEq : d = diagnostics := Option.some.inj (hMap.symm.trans hDiag)
+  subst hEq
+  exact hItems
+
+/-- Every `LauncherMatches` handoff has `llvmBodyDefinition` as the unique `@concrete_body`
+top-level item in `output.component.items`. -/
+theorem LauncherMatches.component_body_header_eq {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) :
+    output.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] :=
+  let ⟨_, _, hComp, _, _⟩ := hMatch
+  hComp
+
+/-- Every `LauncherMatches` handoff externally defines `@concrete_body` in `output.component`. -/
+theorem LauncherMatches.component_defines_body {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) :
+    llvmBodyDefinition ∈ output.component.items := by
+  obtain ⟨_, _, hComp, _, _⟩ := hMatch
+  have hMem : llvmBodyDefinition ∈ output.component.items.filter isLLVMBodyHeader := by
+    rw [hComp]; exact List.mem_cons_self
+  exact (List.mem_filter.mp hMem).1
+
+/-- Every `LauncherMatches` handoff enforces the component/launcher symbol-ownership split. -/
+theorem LauncherMatches.component_owns_symbols {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) :
+    ComponentOwnsSymbols output.component.items output.launcher.items :=
+  let ⟨_, _, _, _, hOwn⟩ := hMatch
+  hOwn
+
+/-- Every global defined by the component is disjoint from every global defined by the launcher. -/
+theorem LauncherMatches.defines_disjoint {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) :
+    ∀ g, g ∈ llvmModuleDefines output.component.items →
+      g ∉ llvmModuleDefines output.launcher.items :=
+  hMatch.component_owns_symbols.1
+
+/-- Any top-level global present in both component and launcher is `llvmBodyGlobal`. -/
+theorem LauncherMatches.shared_global_eq_body {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) :
+    ∀ g, g ∈ llvmModuleGlobals output.component.items →
+      g ∈ llvmModuleGlobals output.launcher.items → g = llvmBodyGlobal :=
+  hMatch.component_owns_symbols.2
+
+/-- The component cannot bind `@concrete_body` as a constant global. -/
+theorem LauncherMatches.no_component_constant_body {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) (bytes : ByteArray) :
+    Backend.LLVM.Item.constant llvmBodyGlobal bytes ∉ output.component.items := by
+  intro hMem
+  have hIn : Backend.LLVM.Item.constant llvmBodyGlobal bytes ∈
+      output.component.items.filter isLLVMBodyHeader :=
+    List.mem_filter.mpr ⟨hMem, rfl⟩
+  rw [hMatch.component_body_header_eq] at hIn
+  cases List.mem_singleton.mp hIn
+
+/-- The declaration at the head of `output.launcher.items` matches `output.component`'s
+unique external body definition in return type, global symbol, and parameter types. -/
+theorem LauncherMatches.body_decl_matches_define {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (hMatch : LauncherMatches bir output) :
+    ∃ result fn params rest,
+      output.component.items.filter isLLVMBodyHeader = [.define false result fn params] ∧
+      output.launcher.items = .declare result fn (params.map Prod.fst) :: rest := by
+  obtain ⟨diagnostics, _, hComp, hLaunch, _⟩ := hMatch
+  exact ⟨llvmBodyReturnType, llvmBodyGlobal, llvmBodyParams,
+    Backend.Runtime.llvmDiagnostics diagnostics, hComp, hLaunch⟩
+
+/-- Structural obligations of the two-module LLVM handoff. The target datalayout and
+triple headers are rendered unconditionally from `profile` inside `LLVMInput.bytesAt`,
+and semantic correctness of the exact rendered component and launcher bytes is the
+trusted-base assumption `P_print`. -/
 def LLVMMetadataMatches {Ty : Type} {lang : LoweringLanguage Ty}
     (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
-  profile.backend = .llvm ∧ output.triple = profile.llvmTriple ∧
-  output.dataLayout = profile.llvmDataLayout ∧ output.sites = bir.sites
+  profile.backend = .llvm ∧ output.sites = bir.sites ∧ LauncherMatches bir output
 
-def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
-  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations fun base ending =>
-    match ending with
-    | .ret value => .ret (value.map (BIR.operand base))
-    | .jump edge => .jump ⟨edge.target, edge.arguments.map (BIR.operand base)⟩
-    | .branch test yes no => .branch (BIR.registerRead base test)
+theorem LLVMMetadataMatches.launcherMatches {Ty : Type} {lang : LoweringLanguage Ty}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (h : LLVMMetadataMatches bir output) : LauncherMatches bir output :=
+  h.2.2
+
+def SSA.viewTerm (base : Nat)
+    (ending : Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) : MemoryTerm lang :=
+  match ending with
+  | .ret value => .ret (value.map (BIR.operand base))
+  | .jump edge => .jump ⟨edge.target, edge.arguments.map (BIR.operand base)⟩
+  | .branch test yes no => .branch (BIR.registerRead base test)
         ⟨yes.target, yes.arguments.map (BIR.operand base)⟩
         ⟨no.target, no.arguments.map (BIR.operand base)⟩
-    | .trap kind origin => .trap kind origin
-    | .invalid => .invalid
+  | .trap kind origin => .trap kind origin
+  | .invalid => .invalid
+
+def SSA.memoryView (ssa : SSA lang profile) : Memory lang profile :=
+  BIR.registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts ssa.mutableLocals ssa.declarations SSA.viewTerm
+
+private theorem formed_instLocalOk {ir : RegisterIR lang profile}
+    (formed : RegisterFormation (language := language) ir)
+    {fn ls g} (hf : (fn, ls, g) ∈ ir.normalize.functions)
+    {b} (hb : b ∈ g.blocks) {op} (ho : op ∈ b.body) :
+    instLocalOk language ir.normalize.declarations profile.memoryTarget ir.normalize.signatures ls op.instruction = true := by
+  obtain ⟨_, _, _, _, _, blocks⟩ := (formed.2.2.2.2.2.2.2.2.2.2 _ hf).2.2.2
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
+  exact ((blocks _ hb).2.2.2.2 (op, i) (List.mem_zipIdx_iff_getElem?.mpr hi)).1
+
+theorem SSA.RegisterFormation.memoryView_tablesFormed {ir : SSA lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).TablesFormed (language := language) := by
+  have tables := formed.2.2.2.2.2.2.1
+  simpa only [Memory.TablesFormed, SSA.memoryView, BIR.registerView, RegisterIR.normalize,
+    List.map_map, Function.comp_def] using tables
+
+theorem SSA.RegisterFormation.memoryView_opSignatures {ir : SSA lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
+  apply BIR.registerView_opSignatures
+  intro ⟨fn, ls, g⟩ hf block hb op ho
+  apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
+
+theorem BIR.RegisterFormation.memoryView_tablesFormed {ir : BIR lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).TablesFormed (language := language) := by
+  have tables := formed.2.2.2.2.2.2.1
+  simpa only [Memory.TablesFormed, BIR.memoryView, BIR.registerView, RegisterIR.normalize,
+    List.map_map, Function.comp_def] using tables
+
+theorem BIR.RegisterFormation.memoryView_opSignatures {ir : BIR lang profile}
+    (formed : ir.RegisterFormation (language := language)) :
+    (ir.memoryView (language := language)).OpSignaturesWF (language := language) := by
+  apply BIR.registerView_opSignatures
+  intro ⟨fn, ls, g⟩ hf block hb op ho
+  apply formed_instLocalOk formed (List.mem_map_of_mem hf) (List.mem_map_of_mem hb) ho
+
+/-- An aliased two-result `addWithOverflow` (`dst.id = flag.id`) breaks `TablesWF` in
+the decoded `SSA.memoryView`. -/
+theorem SSA.memoryView_addWithOverflow_aliased_not_tablesWF {ssa : SSA lang profile}
+    {fn : FnId} {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang}
+    {block : Block (Sigma (SSAValue language.operands.Ty)) (LocatedOp (SSAInst lang))
+      (Terminator (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool))}
+    {origin : Origin} {t : IntTy} {dst : SSAValue _ (lang.intTy t)}
+    {flag : SSAValue _ lang.bool} {lhs rhs : SSARead _ lang.literal (lang.intTy t)}
+    (hFn : (fn, locals, graph) ∈ ssa.functions)
+    (hBlock : block ∈ graph.blocks.toList)
+    (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ block.body)
+    (hAlias : dst.id = flag.id) :
+    ¬ (ssa.memoryView (language := language)).TablesWF :=
+  BIR.registerView_addWithOverflow_aliased_not_tablesWF hFn hBlock hOp hAlias
 
 def SSA.Execution : Semantics (SSA lang profile) language.operands.Event :=
   BIR.registerExecution.onInput (SSA.memoryView (language := language))
 
-def BuildsSSA
+/-- Abbreviation for an SSA CFG block. -/
+abbrev SSABlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang))
+    (Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+
+/-- A Memory instruction is a residual plain addition of width `t` writing `dst` from
+operands `lhs` and `rhs` when it performs `.arithmetic (.plain .add)` on
+`[lang.intTy t, lang.intTy t] → lang.intTy t` with at least one residual `.overflow` check. -/
+inductive MemoryInst.ResidualPlainAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    (t : IntTy) (dst : MemoryPlace Ty (lang.intTy t))
+    (lhs rhs : MemoryRead Ty lang.literal (lang.intTy t)) : MemoryInst lang → Prop where
+  | mk {op : lang.operation (.arithmetic (.plain .add)) [lang.intTy t, lang.intTy t] (lang.intTy t)}
+      {checks : List OperationCheck} {addresses : List (Sigma (MemoryPlace Ty))}
+      (hRes : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow) :
+      MemoryInst.ResidualPlainAdd t dst lhs rhs
+        (.op (opcode := .arithmetic (.plain .add))
+          (types := [lang.intTy t, lang.intTy t]) (ty := lang.intTy t)
+          dst op (.cons lhs (.cons rhs .nil)) checks addresses)
+
+/-- A Memory instruction is a residual plain addition of width `t`. -/
+def MemoryInst.IsResidualPlainAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    (t : IntTy) (inst : MemoryInst lang) : Prop :=
+  ∃ dst lhs rhs, inst.ResidualPlainAdd t dst lhs rhs
+
+/-- A Memory instruction is a residual plain addition at any width. -/
+def MemoryInst.HasResidualAdd {Ty : Type} {lang : LoweringLanguage Ty} :
+    MemoryInst lang → Prop
+  | @MemoryInst.op _ _ (.arithmetic (.plain .add)) _ _ _ _ _ checks _ =>
+    ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow
+  | _ => False
+
+theorem MemoryInst.ResidualPlainAdd.hasResidualAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    {t : IntTy} {dst : MemoryPlace Ty (lang.intTy t)}
+    {lhs rhs : MemoryRead Ty lang.literal (lang.intTy t)} {inst : MemoryInst lang}
+    (h : inst.ResidualPlainAdd t dst lhs rhs) : inst.HasResidualAdd := by
+  cases h with
+  | mk hRes => exact hRes
+
+theorem MemoryInst.ResidualPlainAdd.isResidualPlainAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    {t : IntTy} {dst : MemoryPlace Ty (lang.intTy t)}
+    {lhs rhs : MemoryRead Ty lang.literal (lang.intTy t)} {inst : MemoryInst lang}
+    (h : inst.ResidualPlainAdd t dst lhs rhs) : inst.IsResidualPlainAdd t :=
+  ⟨dst, lhs, rhs, h⟩
+
+/-- A Memory CFG contains at least one residual plain addition. -/
+def MemoryGraph.HasResidualAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) : Prop :=
+  ∃ block ∈ graph.blocks.toList, ∃ op ∈ block.body, op.instruction.HasResidualAdd
+
+/-- A block in a certificate assumes a typed virtual root on entry, before parameter binding.
+Implications run backwards along CFG edges, from a successor's demand to its predecessor. -/
+inductive BindingRequirement where
+  | need (block : BlockId)
+  | implies (demand supplier : BlockId)
+  | forbid (block : BlockId)
+  | impossible
+
+def BindingRequirement.Holds (incoming : List BlockId) : BindingRequirement → Prop
+  | .need b => b ∈ incoming
+  | .implies b p => b ∈ incoming → p ∈ incoming
+  | .forbid b => b ∉ incoming
+  | .impossible => False
+
+private inductive BindingNode where
+  | start | block (id : BlockId) | failure
+  deriving DecidableEq
+
+private def BindingRequirement.edge : BindingRequirement → BindingNode × BindingNode
+  | .need b => (.start, .block b)
+  | .implies b p => (.block b, .block p)
+  | .forbid b => (.block b, .failure)
+  | .impossible => (.start, .failure)
+
+private def BindingNode.accepts (incoming : List BlockId) : BindingNode → Prop
+  | .start => True
+  | .block b => b ∈ incoming
+  | .failure => False
+
+private theorem BindingRequirement.holds_iff (req : BindingRequirement) (incoming : List BlockId) :
+    req.Holds incoming ↔ (req.edge.1.accepts incoming → req.edge.2.accepts incoming) := by
+  cases req <;> simp [Holds, edge, BindingNode.accepts]
+
+/-- Compute all assumptions forced by the body's reads and by successor requirements.
+A path to failure witnesses either an unavailable value or an ungrounded entry assumption. -/
+private def bindingClosure (reqs : List BindingRequirement) : List BindingNode :=
+  let edges := reqs.map BindingRequirement.edge
+  let nodes := (.start :: .failure :: edges.flatMap fun e => [e.1, e.2]).eraseDups
+  reachGraph nodes edges none .start
+
+private def bindingBlocks (reqs : List BindingRequirement) : List BlockId :=
+  (bindingClosure reqs).filterMap fun
+    | .block b => some b
+    | _ => none
+
+private theorem bindingBlocks_mem {reqs : List BindingRequirement} {b : BlockId} :
+    b ∈ bindingBlocks reqs ↔ .block b ∈ bindingClosure reqs := by
+  constructor
+  · intro member
+    obtain ⟨x, hx, eq⟩ := List.mem_filterMap.mp member
+    cases x <;> cases eq
+    exact hx
+  · intro h
+    exact List.mem_filterMap.mpr ⟨.block b, h, rfl⟩
+
+private theorem bindingBlocks_holds (reqs : List BindingRequirement) (h : BindingNode.failure ∉ bindingClosure reqs) :
+    ∀ r ∈ reqs, r.Holds (bindingBlocks reqs) := by
+  let edges := reqs.map BindingRequirement.edge
+  let nodes : List BindingNode := (.start :: .failure :: edges.flatMap fun e => [e.1, e.2]).eraseDups
+  have reachable (b : BindingNode) :
+      b ∈ bindingClosure reqs ↔ GraphPath nodes edges none .start b :=
+    mem_reachGraph_iff nodes edges none .start b
+  let incoming := bindingBlocks reqs
+  intro r hr
+  apply (r.holds_iff incoming).mpr
+  have accepts (n : BindingNode) : n.accepts incoming ↔ n ∈ bindingClosure reqs := by
+    cases n with
+    | failure => exact ⟨False.elim, h⟩
+    | start => exact ⟨fun _ => (reachable _).mpr (.refl (by simp [nodes]) nofun), fun _ => trivial⟩
+    | block b => exact bindingBlocks_mem
+  intro demand
+  have edge : r.edge ∈ edges := List.mem_map.mpr ⟨r, hr, rfl⟩
+  have target : r.edge.2 ∈ nodes := by
+    apply List.mem_eraseDups.mpr
+    exact .tail _ (.tail _ (List.mem_flatMap.mpr ⟨_, edge, .tail _ (.head _)⟩))
+  exact (accepts _).mpr ((reachable _).mpr (.snoc ((reachable _).mp ((accepts _).mp demand)) edge target nofun))
+
+private theorem bindingClosure_iff (reqs : List BindingRequirement) :
+    BindingNode.failure ∉ bindingClosure reqs ↔
+      ∃ incoming : List BlockId, ∀ r ∈ reqs, r.Holds incoming := by
+  let edges := reqs.map BindingRequirement.edge
+  let nodes : List BindingNode := (.start :: .failure :: edges.flatMap fun e => [e.1, e.2]).eraseDups
+  have reachable (b : BindingNode) :
+      b ∈ bindingClosure reqs ↔ GraphPath nodes edges none .start b :=
+    mem_reachGraph_iff nodes edges none .start b
+  constructor
+  · exact fun h => ⟨bindingBlocks reqs, bindingBlocks_holds reqs h⟩
+  · rintro ⟨incoming, good⟩ bad
+    have closed {n : BindingNode} (p : GraphPath nodes edges none .start n) : n.accepts incoming := by
+      induction p with
+      | refl => trivial
+      | snoc _ edge _ _ ih =>
+        obtain ⟨r, hr, eq⟩ := List.mem_map.mp edge
+        exact (congrArg (fun pair : BindingNode × BindingNode =>
+          pair.1.accepts incoming → pair.2.accepts incoming) eq ▸ (r.holds_iff incoming).mp (good _ hr)) ih
+    exact closed ((reachable _).mp bad)
+
+inductive BindingEvent (Ty : Type) where
+  | read (root : PlaceId) (ty : Ty)
+  | write (root : PlaceId) (ty : Ty)
+  | forget (root : PlaceId)
+
+private def virtualEvents {Ty : Type} {ty : Ty} (place : MemoryPlace Ty ty)
+    (events : List (BindingEvent Ty)) : List (BindingEvent Ty) :=
+  match place.storage with | .virtual => events | .materialized => []
+
+def MemoryRead.bindingEvents {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
+    MemoryRead Ty Lit ty → List (BindingEvent Ty)
+  | .literal _ => []
+  | .copy p => virtualEvents p [.read p.logical.root ty]
+  | .move p => virtualEvents p [.read p.logical.root ty, .forget p.logical.root]
+
+def MemoryPlace.bindingWrites {Ty : Type} {ty : Ty} (p : MemoryPlace Ty ty) : List (BindingEvent Ty) :=
+  virtualEvents p [.write p.logical.root ty]
+
+private def Args.bindingEvents {Ty : Type} {Lit : Ty → Type} :
+    {types : List Ty} → Args (MemoryRead Ty Lit) types → List (BindingEvent Ty)
+  | _, .nil => []
+  | _, .cons r rs => r.bindingEvents ++ rs.bindingEvents
+
+def MemoryInst.bindingEvents {Ty : Type} {lang : LoweringLanguage Ty} (isCopy : Ty → Bool) : MemoryInst lang → List (BindingEvent Ty)
+  | .bind dst src | .assign dst src => src.bindingEvents ++ MemoryPlace.bindingWrites dst
+  | .op dst _ args _ _ => args.bindingEvents ++ MemoryPlace.bindingWrites dst
+  | .addWithOverflow _ dst flag lhs rhs =>
+    lhs.bindingEvents ++ rhs.bindingEvents ++ MemoryPlace.bindingWrites dst ++ MemoryPlace.bindingWrites flag
+  | .call _ dst args _ => args.flatMap (fun p => p.2.bindingEvents) ++ dst.toList.flatMap (fun d => MemoryPlace.bindingWrites d.2)
+  | .beginLifetime _ => []
+  | .endLifetime root => [.forget root]
+  | .destructure (ty := ty) src bindings =>
+    (if isCopy ty then MemoryRead.copy src else (MemoryRead.move src : MemoryRead Ty lang.literal ty)).bindingEvents ++
+      bindings.flatMap fun binding => MemoryPlace.bindingWrites binding.2.2
+
+private inductive BindingSource where
+  | inherited | present | absent
+
+private def BindingSource.demand (atBlock : BlockId) : BindingSource → List BindingRequirement
+  | .inherited => [.need atBlock]
+  | .present => []
+  | .absent => [.impossible]
+
+private def BindingSource.transfer (pred target : BlockId) : BindingSource → List BindingRequirement
+  | .inherited => [.implies target pred]
+  | .present => []
+  | .absent => [.forbid target]
+
+private def scanBindings {Ty : Type} [DecidableEq Ty] (id : BlockId) (root : PlaceId) (ty : Ty) :
+    List (BindingEvent Ty) → BindingSource → BindingSource × List BindingRequirement
+  | [], state => (state, [])
+  | event :: rest, state =>
+    match event with
+    | .read place t =>
+      let (out, demands) := scanBindings id root ty rest state
+      (out, (if place = root ∧ t = ty then state.demand id else []) ++ demands)
+    | .write place t => scanBindings id root ty rest
+        (if place = root then (if t = ty then .present else .absent) else state)
+    | .forget place => scanBindings id root ty rest (if place = root then .absent else state)
+
+private def MemoryBlock.requirements {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (isCopy : Ty → Bool) (block : MemoryBlock lang) (root : PlaceId) (ty : Ty) : List BindingRequirement :=
+  let scan := scanBindings block.id root ty
+  let (bodyOut, bodyNeeds) := scan (block.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
+    block.body.flatMap (fun op => op.instruction.bindingEvents isCopy)) .inherited
+  let edgeNeeds := fun (out : BindingSource) (e : CFGEdge (Sigma (MemoryRead Ty lang.literal))) =>
+    let (argOut, needs) := scan (e.arguments.flatMap fun p => p.2.bindingEvents) out
+    needs ++ argOut.transfer block.id e.target
+  bodyNeeds ++ match block.ending with
+    | .ret arg => (scan (arg.toList.flatMap fun p => p.2.bindingEvents) bodyOut).2
+    | .jump edge => edgeNeeds bodyOut edge
+    | .branch test yes no =>
+      let (out, testNeeds) := scan test.bindingEvents bodyOut
+      testNeeds ++ edgeNeeds out yes ++ edgeNeeds out no
+    | .trap .. | .invalid => []
+
+/-- In every component with no incoming path from another component, use one block as
+an empty starting environment. The function entry is always a start. For a disconnected
+cycle the least block id makes the choice independent of storage order. -/
+def cfgBindingStarts (nodes : List BlockId) (edges : List (BlockId × BlockId))
+    (entry : BlockId) : List BlockId :=
+  let fromEntry := reachGraph nodes edges none entry
+  if nodes.all fromEntry.contains then [entry] else
+  let reach := nodes.map fun id => (id, reachGraph nodes edges none id)
+  let successors := fun id => (AList.lookup reach id).getD []
+  nodes.filter fun id => id == entry ||
+    (!fromEntry.contains id && reach.all fun (other, seen) =>
+      !seen.contains id || ((successors id).contains other && decide (id.id ≤ other.id)))
+
+def MemoryGraph.bindingStarts {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) : List BlockId :=
+  let blocks := graph.blocks.toList
+  cfgBindingStarts (blocks.map Block.id)
+    (blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)) graph.entry
+
+private def MemoryBlock.observedEvents {Ty : Type} {lang : LoweringLanguage Ty}
+    (b : MemoryBlock lang) (isCopy : Ty → Bool) : List (BindingEvent Ty) :=
+  b.body.flatMap (fun op => op.instruction.bindingEvents isCopy) ++
+    (match b.ending with
+     | .ret arg => arg.toList.flatMap (fun p => p.2.bindingEvents)
+     | .branch test _ _ => test.bindingEvents
+     | _ => []) ++
+    b.ending.successors.flatMap (fun e => e.arguments.flatMap (fun p => p.2.bindingEvents))
+
+private def MemoryGraph.readFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) : List (PlaceId × Ty) :=
+  let events := graph.blocks.toList.flatMap fun b => MemoryBlock.observedEvents b isCopy
+  (events.filterMap fun
+    | .read root ty => some (root, ty)
+    | _ => none).eraseDups
+
+private def MemoryGraph.bindingRequirements {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) (starts : List BlockId) (root : PlaceId) (ty : Ty) : List BindingRequirement :=
+  starts.map BindingRequirement.forbid ++ graph.blocks.toList.flatMap fun b => MemoryBlock.requirements isCopy b root ty
+
+/-- A finite certificate gives each typed local the list of blocks in which it is already
+bound on arrival. Parameters are installed before the first instruction. Each edge checks
+its own argument reads and supplies every assumption of its target. -/
+def MemoryGraph.DefinitelyBound {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) : Prop :=
+  ∀ fact ∈ graph.readFacts isCopy, ∃ incoming : List BlockId,
+    ∀ r ∈ graph.bindingRequirements isCopy graph.bindingStarts fact.1 fact.2, r.Holds incoming
+
+/-- Execute the binding events of a straight-line prefix. Reads check the most recent
+write's type; a move or lifetime end removes exactly its root. -/
+inductive BindingEvent.Run {Ty : Type} :
+    (PlaceId → Option Ty) → List (BindingEvent Ty) → (PlaceId → Option Ty) → Prop where
+  | nil (env) : Run env [] env
+  | read {env out root ty rest} : env root = some ty → Run env rest out →
+      Run env (.read root ty :: rest) out
+  | write {env out root ty rest} :
+      Run (fun r => if r = root then some ty else env r) rest out →
+      Run env (.write root ty :: rest) out
+  | forget {env out root rest} :
+      Run (fun r => if r = root then none else env r) rest out →
+      Run env (.forget root :: rest) out
+
+theorem BindingEvent.Run.append {Ty : Type} {a b c : PlaceId → Option Ty} {xs ys}
+    (left : Run a xs b) (right : Run b ys c) : Run a (xs ++ ys) c := by
+  induction left with
+  | nil => exact right
+  | read bound _ ih => exact .read bound (ih right)
+  | write _ ih => exact .write (ih right)
+  | forget _ ih => exact .forget (ih right)
+
+private theorem BindingEvent.Run.scan {Ty : Type} [DecidableEq Ty]
+    {env out : PlaceId → Option Ty} {events} (run : Run env events out)
+    (id : BlockId) (root : PlaceId) (ty : Ty) (source : BindingSource)
+    (input : env root = some ty → source = .present) :
+    (scanBindings id root ty events source).2 = [] ∧
+      (out root = some ty → (scanBindings id root ty events source).1 = .present) := by
+  induction run generalizing source with
+  | nil => exact ⟨rfl, input⟩
+  | @read env out r t rest found _ ih =>
+    obtain ⟨empty, post⟩ := ih source input
+    by_cases eq : r = root ∧ t = ty
+    · obtain ⟨rfl, rfl⟩ := eq
+      specialize input found
+      subst source
+      simpa [scanBindings, empty, BindingSource.demand] using post
+    · simpa [scanBindings, eq, empty] using post
+  | @write env out r t rest _ ih =>
+    apply ih
+    by_cases hr : r = root
+    · subst r
+      simp +contextual
+    · simpa [hr, Ne.symm hr] using input
+  | @forget env out r rest _ ih =>
+    apply ih
+    by_cases hr : r = root
+    · subst r; simp
+    · simpa [hr, Ne.symm hr] using input
+
+/-- A single-block function with no block parameters can discharge all incoming
+requirements with the empty certificate when its prefix and terminal reads run. -/
+theorem MemoryGraph.definitelyBound_of_run {Ty : Type} [DecidableEq Ty]
+    {lang : LoweringLanguage Ty} (isCopy : Ty → Bool) {block : MemoryBlock lang}
+    (params : block.params = []) {env : PlaceId → Option Ty}
+    (body : BindingEvent.Run (fun _ => none)
+      (block.body.flatMap fun op => op.instruction.bindingEvents isCopy) env)
+    (ending : match block.ending with
+      | .ret value => ∃ out, BindingEvent.Run env (value.toList.flatMap fun a => a.2.bindingEvents) out
+      | .trap .. | .invalid => True
+      | _ => False) :
+    MemoryGraph.DefinitelyBound (⟨block.id, #[block]⟩ : MemoryGraph lang) isCopy := by
+  intro fact _
+  refine ⟨[], ?_⟩
+  intro r hr
+  simp only [MemoryGraph.bindingRequirements, List.mem_append, List.mem_map,
+    List.flatMap_cons, List.flatMap_nil, List.append_nil] at hr
+  rcases hr with ⟨b, _, rfl⟩ | member
+  · simp [BindingRequirement.Holds]
+  · unfold MemoryBlock.requirements at member
+    simp only [params, List.reverse_nil, List.flatMap_nil, List.nil_append] at member
+    obtain ⟨empty, post⟩ := body.scan block.id fact.1 fact.2 .inherited (by simp)
+    simp only [empty, List.nil_append] at member
+    cases h : block.ending with
+    | ret arg =>
+      rw [h] at ending member
+      obtain ⟨_, run⟩ := ending
+      have := (run.scan block.id fact.1 fact.2 _ post).1
+      dsimp only at member
+      rw [this] at member; cases member
+    | trap | invalid => rw [h] at member; cases member
+    | jump | branch => rw [h] at ending; exact ending.elim
+
+def MemoryGraph.checkDefinitelyBound {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) : Bool :=
+  let starts := graph.bindingStarts
+  (graph.readFacts isCopy).all fun fact => !(bindingClosure (graph.bindingRequirements isCopy starts fact.1 fact.2)).contains .failure
+
+theorem MemoryGraph.checkDefinitelyBound_iff {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) :
+    graph.checkDefinitelyBound isCopy = true ↔ graph.DefinitelyBound isCopy := by
+  simp only [checkDefinitelyBound, DefinitelyBound, List.all_eq_true, Bool.not_eq_true',
+    List.contains_eq_mem, decide_eq_false_iff_not, bindingClosure_iff]
+
+/-- Redirect control-flow edges without changing any operand of a terminator. -/
+def Terminator.redirect {A C : Type} (f : BlockId → BlockId) : Terminator A C → Terminator A C
+  | .jump e => .jump {e with target := f e.target}
+  | .branch t l r => .branch t {l with target := f l.target} {r with target := f r.target}
+  | .ret r => .ret r
+  | .trap k o => .trap k o
+  | .invalid => .invalid
+
+/-- The least set of typed incoming demands at a block, before its parameters are bound. -/
+def MemoryGraph.incomingBindings {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (graph : MemoryGraph lang) (isCopy : Ty → Bool) (block : BlockId) : List (PlaceId × Ty) :=
+  (graph.readFacts isCopy).filter fun fact =>
+    (bindingClosure (graph.bindingRequirements isCopy graph.bindingStarts fact.1 fact.2)).contains (.block block)
+
+/-- The availability of one typed root after a prefix, and the justification of
+every read of that fact in the prefix. -/
+def BindingEvent.scanFact {Ty : Type} [DecidableEq Ty] (root : PlaceId) (ty : Ty) :
+    List (BindingEvent Ty) → Prop → Prop × Prop
+  | [], available => (available, True)
+  | .read r t :: rest, available =>
+    let (out, ready) := scanFact root ty rest available
+    (out, ((r = root ∧ t = ty) → available) ∧ ready)
+  | .write r t :: rest, available =>
+    scanFact root ty rest (if r = root then t = ty else available)
+  | .forget r :: rest, available =>
+    scanFact root ty rest (if r = root then False else available)
+
+/-- Abstract execution of a binding prefix. The abstract environment records only
+whether a particular root is bound at a particular type. -/
+def BindingEvent.after {Ty : Type} [DecidableEq Ty] (incoming : PlaceId → Ty → Prop)
+    (events : List (BindingEvent Ty)) (root : PlaceId) (ty : Ty) : Prop :=
+  (scanFact root ty events (incoming root ty)).1
+
+def BindingEvent.Ready {Ty : Type} [DecidableEq Ty] (incoming : PlaceId → Ty → Prop)
+    (events : List (BindingEvent Ty)) : Prop :=
+  ∀ root ty, (scanFact root ty events (incoming root ty)).2
+
+/-- One binding event sequence for each possible ending, with its optional CFG
+successor. Opposite arms of a branch have independent edge argument evaluations. -/
+def MemoryBlock.bindingRoutes {Ty : Type} {lang : LoweringLanguage Ty}
+    (block : MemoryBlock lang) (isCopy : Ty → Bool) : List (List (BindingEvent Ty) × Option BlockId) :=
+  let body := block.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
+    block.body.flatMap (fun op => op.instruction.bindingEvents isCopy)
+  let args := fun (e : CFGEdge (Sigma (MemoryRead Ty lang.literal))) =>
+    e.arguments.flatMap fun p => p.2.bindingEvents
+  match block.ending with
+  | .ret arg => [(body ++ arg.toList.flatMap (fun p => p.2.bindingEvents), none)]
+  | .jump e => [(body ++ args e, some e.target)]
+  | .branch test yes no =>
+    [((body ++ test.bindingEvents) ++ args yes, some yes.target),
+     ((body ++ test.bindingEvents) ++ args no, some no.target)]
+  | .trap .. | .invalid => [(body, none)]
+
+theorem BindingEvent.scanFact_append {Ty : Type} [DecidableEq Ty] (root : PlaceId) (ty : Ty)
+    (xs ys : List (BindingEvent Ty)) (incoming : Prop) :
+    scanFact root ty (xs ++ ys) incoming =
+      let a := scanFact root ty xs incoming
+      let b := scanFact root ty ys a.1
+      (b.1, a.2 ∧ b.2) := by
+  induction xs generalizing incoming with
+  | nil => simp [scanFact]
+  | cons x xs ih =>
+    cases x <;> simp [scanFact, ih, and_assoc]
+
+theorem BindingEvent.ready_append {Ty : Type} [DecidableEq Ty] (incoming : PlaceId → Ty → Prop)
+    (xs ys : List (BindingEvent Ty)) :
+    Ready incoming (xs ++ ys) ↔ Ready incoming xs ∧ Ready (after incoming xs) ys := by
+  simp only [Ready, after, scanFact_append, forall_and]
+
+theorem BindingEvent.after_append {Ty : Type} [DecidableEq Ty] (incoming : PlaceId → Ty → Prop)
+    (xs ys : List (BindingEvent Ty)) : after incoming (xs ++ ys) = after (after incoming xs) ys := by
+  funext r ty
+  simp only [after, scanFact_append]
+
+private def BindingSource.available (bs : List BlockId) (id : BlockId) : BindingSource → Prop
+  | .inherited => id ∈ bs
+  | .absent => False
+  | .present => True
+
+private theorem BindingSource.demand_holds (s : BindingSource) (bs : List BlockId) (id : BlockId) :
+    (∀ r ∈ s.demand id, r.Holds bs) ↔ s.available bs id := by
+  cases s <;> simp [BindingSource.demand, BindingRequirement.Holds, BindingSource.available]
+
+private theorem BindingSource.transfer_holds (s : BindingSource) (bs : List BlockId) (id to : BlockId) :
+    (∀ r ∈ s.transfer id to, r.Holds bs) ↔ (to ∈ bs → s.available bs id) := by
+  cases s <;> simp [BindingSource.transfer, BindingRequirement.Holds, BindingSource.available]
+
+private theorem scanFact_requirements {Ty : Type} [DecidableEq Ty] (bs : List BlockId) (id root ty)
+    (es : List (BindingEvent Ty)) (src : BindingSource) :
+    BindingEvent.scanFact root ty es (src.available bs id) =
+      let out := scanBindings id root ty es src
+      (out.1.available bs id, ∀ req ∈ out.2, req.Holds bs) := by
+  induction es generalizing src with
+  | nil => simp [BindingEvent.scanFact, scanBindings]
+  | cons event es ih =>
+    cases event with
+    | read r t =>
+      by_cases matchFact : r = root ∧ t = ty <;>
+        simp [BindingEvent.scanFact, scanBindings, ih, matchFact, -List.mem_append, List.forall_mem_append, BindingSource.demand_holds]
+    | write r t =>
+      by_cases hr : r = root <;> by_cases ht : t = ty <;>
+        simpa [BindingEvent.scanFact, scanBindings, hr, ht, BindingSource.available] using
+          ih (if r = root then (if t = ty then .present else .absent) else src)
+    | forget r =>
+      by_cases hr : r = root <;>
+        simpa [BindingEvent.scanFact, scanBindings, hr, BindingSource.available] using
+          ih (if r = root then .absent else src)
+
+theorem BindingEvent.ready_of_no_read {Ty : Type} [DecidableEq Ty] (root : PlaceId) (ty : Ty)
+    {es : List (BindingEvent Ty)} (h : BindingEvent.read root ty ∉ es) (incoming : Prop) :
+    (scanFact root ty es incoming).2 := by
+  induction es generalizing incoming with
+  | nil => trivial
+  | cons e es ih =>
+    simp only [List.mem_cons, not_or] at h
+    cases e with
+    | read r t =>
+      exact ⟨fun ⟨hr, ht⟩ => False.elim (h.1 (hr ▸ ht ▸ rfl)), ih h.2 incoming⟩
+    | write | forget => exact ih h.2 _
+
+private theorem blockRules_route {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (b : MemoryBlock lang) (isCopy : Ty → Bool) (bs : List BlockId) (root : PlaceId) (ty : Ty)
+    (ok : ∀ r ∈ MemoryBlock.requirements isCopy b root ty, r.Holds bs)
+    {es target} (route : (es, target) ∈ MemoryBlock.bindingRoutes b isCopy) :
+    let scan := BindingEvent.scanFact root ty es (b.id ∈ bs)
+    scan.2 ∧ ∀ dst, target = some dst → dst ∈ bs → scan.1 := by
+  let body := b.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) ++
+    b.body.flatMap (fun op => op.instruction.bindingEvents isCopy)
+  let bodyScan := scanBindings b.id root ty body .inherited
+  have scanned : BindingEvent.scanFact root ty body (b.id ∈ bs) =
+      (bodyScan.1.available bs b.id, ∀ req ∈ bodyScan.2, req.Holds bs) :=
+    scanFact_requirements bs b.id root ty body .inherited
+  let result (scan : Prop × Prop) (target : Option BlockId) := scan.2 ∧ ∀ dst, target = some dst → dst ∈ bs → scan.1
+  unfold MemoryBlock.requirements at ok
+  dsimp only at ok
+  cases e : b.ending <;>
+    simp only [MemoryBlock.bindingRoutes, e, List.mem_cons, List.not_mem_nil, or_false] at route <;>
+    rw [e] at ok
+  case ret arg =>
+    cases route
+    change result (BindingEvent.scanFact root ty (body ++ _) (b.id ∈ bs)) _
+    simp only [result, BindingEvent.scanFact_append, scanned, scanFact_requirements, List.forall_mem_append] at *
+    exact ⟨ok, fun _ => nofun⟩
+  case jump edge =>
+    cases route
+    change result (BindingEvent.scanFact root ty (body ++ _) (b.id ∈ bs)) _
+    simp only [result, BindingEvent.scanFact_append, scanned, scanFact_requirements, List.forall_mem_append,
+      BindingSource.transfer_holds] at *
+    exact ⟨⟨ok.1, ok.2.1⟩, fun _ eq => (Option.some.inj eq) ▸ ok.2.2⟩
+  case branch test yes no =>
+    rcases route with eq | eq <;> cases eq <;>
+      change result (BindingEvent.scanFact root ty ((body ++ test.bindingEvents) ++ _) (b.id ∈ bs)) _ <;>
+      simp only [result, BindingEvent.scanFact_append, scanned, scanFact_requirements, List.forall_mem_append,
+        BindingSource.transfer_holds] at *
+    · exact ⟨⟨⟨ok.1, ok.2.1.1⟩, ok.2.1.2.1⟩, fun _ eq => (Option.some.inj eq) ▸ ok.2.1.2.2⟩
+    · exact ⟨⟨⟨ok.1, ok.2.1.1⟩, ok.2.2.1⟩, fun _ eq => (Option.some.inj eq) ▸ ok.2.2.2⟩
+  case trap | invalid =>
+    cases route
+    exact ⟨(scanned ▸ show ∀ req ∈ bodyScan.2, req.Holds bs from fun req h => ok req (List.mem_append_left _ h)), fun _ => nofun⟩
+
+private theorem observed_read_of_route {Ty : Type} {lang : LoweringLanguage Ty}
+    (b : MemoryBlock lang) (isCopy : Ty → Bool) {root : PlaceId} {ty : Ty} {es target}
+    (route : (es, target) ∈ MemoryBlock.bindingRoutes b isCopy) (event : BindingEvent.read root ty ∈ es) :
+    BindingEvent.read root ty ∈ MemoryBlock.observedEvents b isCopy := by
+  have noParamRead : BindingEvent.read root ty ∉ b.params.reverse.flatMap (fun p => MemoryPlace.bindingWrites p.2) := by
+    intro h
+    obtain ⟨⟨_, ⟨p, cls⟩⟩, _, member⟩ := List.mem_flatMap.mp h
+    cases cls <;> simp [MemoryPlace.bindingWrites, virtualEvents] at member
+  cases e : b.ending <;>
+    simp only [MemoryBlock.bindingRoutes, e, List.mem_cons, List.not_mem_nil, or_false] at route
+  all_goals first | rcases route with (eq | eq) <;> cases eq | cases route
+  all_goals simp only [MemoryBlock.observedEvents, e, Terminator.successors, List.flatMap_cons,
+    List.flatMap_nil, List.append_nil, List.mem_append, noParamRead,
+    false_or] at *
+  all_goals first | exact event | exact event.imp id Or.inl | exact event.imp id Or.inr
+
+theorem MemoryGraph.DefinitelyBound.start_empty {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    {graph : MemoryGraph lang} {isCopy : Ty → Bool} (wf : graph.DefinitelyBound isCopy)
+    {b : BlockId} (start : b ∈ graph.bindingStarts) : graph.incomingBindings isCopy b = [] := by
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro fact h
+  obtain ⟨factRead, atBlock⟩ := List.mem_filter.mp h
+  let reqs := graph.bindingRequirements isCopy graph.bindingStarts fact.1 fact.2
+  have canonical := bindingBlocks_holds reqs ((bindingClosure_iff reqs).mpr (wf fact factRead))
+  have forbids : BindingRequirement.forbid b ∈ reqs := List.mem_append_left _ (List.mem_map_of_mem start)
+  exact canonical _ forbids (bindingBlocks_mem.mpr (List.contains_iff_mem.mp atBlock))
+
+theorem MemoryGraph.DefinitelyBound.route {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    {graph : MemoryGraph lang} {isCopy : Ty → Bool} (h : graph.DefinitelyBound isCopy)
+    {b : MemoryBlock lang} (hb : b ∈ graph.blocks.toList) {es target}
+    (hr : (es, target) ∈ MemoryBlock.bindingRoutes b isCopy) :
+    let incoming := fun r t => (r,t) ∈ graph.incomingBindings isCopy b.id
+    BindingEvent.Ready incoming es ∧ ∀ dst, target = some dst → ∀ r t,
+      (r,t) ∈ graph.incomingBindings isCopy dst → BindingEvent.after incoming es r t := by
+  let incoming := fun r t => (r,t) ∈ graph.incomingBindings isCopy b.id
+  have evaluated (r t) (seen : (r,t) ∈ graph.readFacts isCopy) :
+      (BindingEvent.scanFact r t es (incoming r t)).2 ∧
+        ∀ dst, target = some dst → (r,t) ∈ graph.incomingBindings isCopy dst → BindingEvent.after incoming es r t := by
+    let reqs := graph.bindingRequirements isCopy graph.bindingStarts r t
+    let cert := bindingBlocks reqs
+    have canonical := bindingBlocks_holds reqs ((bindingClosure_iff reqs).mpr (h (r,t) seen))
+    have atBlock (id : BlockId) : (r,t) ∈ graph.incomingBindings isCopy id ↔ id ∈ cert := by
+      simp [MemoryGraph.incomingBindings, seen, cert, reqs, bindingBlocks_mem, List.contains_eq_mem]
+    have fromBlock := blockRules_route b isCopy cert r t (fun req hreq =>
+      canonical _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨b, hb, hreq⟩))) hr
+    have eq : incoming r t = (b.id ∈ cert) := propext (atBlock _)
+    dsimp only [BindingEvent.after]
+    rw [eq]
+    exact ⟨fromBlock.1, fun dst next atTarget => fromBlock.2 dst next ((atBlock _).mp atTarget)⟩
+  constructor
+  · intro r t
+    by_cases read : BindingEvent.read r t ∈ es
+    · have seen := observed_read_of_route b isCopy hr read
+      have obs : BindingEvent.read r t ∈ graph.blocks.toList.flatMap (fun b => MemoryBlock.observedEvents b isCopy) := List.mem_flatMap.mpr ⟨b, hb, seen⟩
+      apply (evaluated r t ?_).1
+      apply List.mem_eraseDups.mpr
+      exact List.mem_filterMap.mpr ⟨.read r t, obs, rfl⟩
+    · exact BindingEvent.ready_of_no_read _ _ read _
+  · intro dst ht r t atTarget
+    exact (evaluated r t (List.mem_filter.mp atTarget).1).2 dst ht atTarget
+
+private abbrev VirtualReadIn {Ty : Type} (r : PlaceId) (t : Ty) (places : List (Sigma (MemoryPlace Ty))) : Prop :=
+  ∃ p : MemoryPlace Ty t, ⟨t, p⟩ ∈ places ∧ p.storage = .virtual ∧ p.logical.root = r
+
+private theorem VirtualReadIn.mono {Ty : Type} {r : PlaceId} {t : Ty} {a b : List (Sigma (MemoryPlace Ty))}
+    (h : VirtualReadIn r t a) (subset : ∀ p ∈ a, p ∈ b) : VirtualReadIn r t b := by
+  obtain ⟨p, hp, cls, eq⟩ := h
+  exact ⟨p, subset _ hp, cls, eq⟩
+
+private theorem MemoryRead.virtualReadIn {Ty : Type} {Lit : Ty → Type} {ty} (read : MemoryRead Ty Lit ty)
+    {r t} (h : BindingEvent.read r t ∈ read.bindingEvents) : VirtualReadIn r t read.promotionPlaces := by
+  cases read with
+  | literal => cases h
+  | copy p | move p =>
+    obtain ⟨logical, cls⟩ := p
+    cases cls <;> simp [MemoryRead.bindingEvents, virtualEvents] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, .head _, rfl, rfl⟩
+
+private theorem Args.virtualReadIn {Ty : Type} {Lit : Ty → Type} {tys}
+    (args : Args (MemoryRead Ty Lit) tys) {r t} (h : BindingEvent.read r t ∈ args.bindingEvents) :
+    VirtualReadIn r t args.promotionPlaces := by
+  induction args with
+  | nil => cases h
+  | cons read rest ih =>
+    rcases List.mem_append.mp h with first | later
+    · exact (read.virtualReadIn first).mono fun _ hm => List.mem_append_left _ hm
+    · exact (ih later).mono fun _ hm => List.mem_append_right _ hm
+
+private theorem noRead_MemoryPlace.bindingWrites {Ty : Type} {ty} (p : MemoryPlace Ty ty) (r t) :
+    BindingEvent.read r t ∉ MemoryPlace.bindingWrites p := by
+  obtain ⟨logical, cls⟩ := p
+  cases cls <;> simp [MemoryPlace.bindingWrites, virtualEvents]
+
+private theorem MemoryInst.virtualReadIn {Ty : Type} {lang : LoweringLanguage Ty} (i : MemoryInst lang) (isCopy : Ty → Bool)
+    {r t} (h : BindingEvent.read r t ∈ i.bindingEvents isCopy) : VirtualReadIn r t i.promotionPlaces := by
+  cases i <;> simp only [MemoryInst.bindingEvents, MemoryInst.promotionPlaces, List.mem_append,
+    noRead_MemoryPlace.bindingWrites, or_false, List.mem_flatMap] at *
+  case bind d read | assign d read =>
+    exact (read.virtualReadIn h).mono fun _ h => .tail _ h
+  case op d _ args _ _ =>
+    exact (args.virtualReadIn h).mono fun _ h => .tail _ (List.mem_append_left _ h)
+  case addWithOverflow _ d f lhs rhs =>
+    rcases h with hl | hr
+    · exact (lhs.virtualReadIn hl).mono fun _ x => .tail _ (.tail _ (List.mem_append_left _ x))
+    · exact (rhs.virtualReadIn hr).mono fun _ x => .tail _ (.tail _ (List.mem_append_right _ x))
+  case beginLifetime => cases h
+  case endLifetime => simp at h
+  case destructure ty src bindings =>
+    rcases h with read | ⟨_, _, bad⟩
+    · have hh := MemoryRead.virtualReadIn _ read
+      split at hh <;> exact hh.mono fun _ x => List.mem_cons.mpr (.inl (List.mem_singleton.mp x))
+    · exact bad.elim
+  case call fn dst args checks =>
+    rcases h with ⟨arg, ha, ev⟩ | ⟨_, _, bad⟩
+    · exact (arg.2.virtualReadIn ev).mono fun _ x => List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, ha, x⟩)
+    · exact bad.elim
+
+/-- A slot allocated by the binding analysis has a source occurrence at its exact
+type. This ties the certificate to the formation check on classified places. -/
+theorem MemoryGraph.incomingBindings_source {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    {g : MemoryGraph lang} {isCopy : Ty → Bool} {id r t} (h : (r,t) ∈ g.incomingBindings isCopy id) :
+    ∃ b ∈ g.blocks.toList, ∃ p : MemoryPlace Ty t,
+      ⟨t,p⟩ ∈ MemoryBlock.promotionPlaces b ∧ p.storage = .virtual ∧ p.logical.root = r := by
+  have read := List.mem_eraseDups.mp (List.mem_filter.mp h).1
+  obtain ⟨event, he, eq⟩ := List.mem_filterMap.mp read
+  cases event <;> cases eq
+  obtain ⟨b, hb, he⟩ := List.mem_flatMap.mp he
+  refine ⟨b, hb, ?_⟩
+  rcases List.mem_append.mp he with inBlock | edge
+  · rcases List.mem_append.mp inBlock with body | term
+    · obtain ⟨op, hop, hread⟩ := List.mem_flatMap.mp body
+      exact (op.instruction.virtualReadIn isCopy hread).mono fun _ hp =>
+        List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨op, hop, hp⟩))
+    · apply VirtualReadIn.mono (b := MemoryBlock.promotionPlaces b) (a := b.ending.promotionPlaces) (subset := fun _ hm => List.mem_append_right _ hm)
+      cases e : b.ending <;> simp only [e] at term
+      case ret a =>
+        obtain ⟨arg, ha, ev⟩ := List.mem_flatMap.mp term
+        exact (arg.2.virtualReadIn ev).mono fun _ hm => List.mem_flatMap.mpr ⟨_, ha, hm⟩
+      case branch test yes no => exact (test.virtualReadIn term).mono fun _ hm => List.mem_append_left _ hm
+      all_goals cases term
+  · obtain ⟨e, he, args⟩ := List.mem_flatMap.mp edge
+    obtain ⟨p, hp, ev⟩ := List.mem_flatMap.mp args
+    apply (p.2.virtualReadIn ev).mono
+    intro _ hm
+    apply List.mem_append_right
+    cases hEnd : b.ending <;> simp [hEnd, Terminator.successors] at he
+    case jump e' =>
+      cases he
+      exact List.mem_flatMap.mpr ⟨p, hp, hm⟩
+    case branch test yes no =>
+      apply List.mem_append_right
+      rcases he with rfl | rfl
+      · exact List.mem_flatMap.mpr ⟨p, List.mem_append_left _ hp, hm⟩
+      · exact List.mem_flatMap.mpr ⟨p, List.mem_append_right _ hp, hm⟩
+
+theorem eraseDups_nodup {α : Type} [DecidableEq α] (roots : List α) : roots.eraseDups.Nodup := by
+  let rec unique (xs : List α) : xs.eraseDups.Nodup := by
+    cases xs with
+    | nil => simp
+    | cons f rest =>
+      rw [List.eraseDups_cons, List.nodup_cons]
+      refine ⟨?_, unique _⟩
+      intro h
+      have hm := (List.mem_filter.mp (List.mem_eraseDups.mp h)).2
+      simp at hm
+  termination_by xs.length
+  decreasing_by exact Nat.lt_succ_of_le (List.length_filter_le _ _)
+  exact unique roots
+
+theorem MemoryGraph.incomingBindings_nodup {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (g : MemoryGraph lang) (isCopy : Ty → Bool) (id : BlockId) : (g.incomingBindings isCopy id).Nodup := by
+  exact List.filter_sublist.nodup (eraseDups_nodup _)
+
+private def BindingRequirement.rename (f : BlockId → BlockId) : BindingRequirement → BindingRequirement
+  | .need b => .need (f b)
+  | .forbid b => .forbid (f b)
+  | .implies b p => .implies (f b) (f p)
+  | .impossible => .impossible
+
+private theorem scanBindings_rename {Ty : Type} [DecidableEq Ty] (f : BlockId → BlockId)
+    (id root ty) (es : List (BindingEvent Ty)) (state) :
+    scanBindings (f id) root ty es state =
+      let (out, needs) := scanBindings id root ty es state
+      (out, needs.map (BindingRequirement.rename f)) := by
+  induction es generalizing state with
+  | nil => rfl
+  | cons e es ih =>
+    cases e with
+    | write | forget => simp only [scanBindings, ih]
+    | read place t =>
+      simp only [scanBindings, ih]
+      generalize scanBindings id root ty es state = result
+      rcases result with ⟨out, reqs⟩
+      split <;> cases state <;> simp [BindingSource.demand, BindingRequirement.rename]
+
+private theorem transfer_rename (f : BlockId → BlockId) (b e) (s : BindingSource) :
+    s.transfer (f b) (f e) = (s.transfer b e).map (BindingRequirement.rename f) := by
+  cases s <;> rfl
+
+/-- A block projection transports binding whenever the heads have the same parameter
+writes, their bodies induce the same ordered events, and their control edges project.
+Lifetime placement may insert instructions whose binding-event list is empty. -/
+structure MemoryGraph.BindingProjection {Ty : Type} {lang : LoweringLanguage Ty}
+    (isCopy : Ty → Bool) (f : BlockId → BlockId) (src dst : MemoryGraph lang) : Prop where
+  starts : ∀ id ∈ dst.bindingStarts, f id ∈ src.bindingStarts
+  blocks : ∀ b ∈ dst.blocks.toList, ∃ a ∈ src.blocks.toList,
+    a.id = f b.id ∧ a.params = b.params ∧
+    a.body.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+      b.body.flatMap (fun op => op.instruction.bindingEvents isCopy) ∧
+    a.ending = b.ending.redirect f
+
+private theorem block_requirements_rename {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    {a b : MemoryBlock lang} {f : BlockId → BlockId} {isCopy : Ty → Bool}
+    (id : a.id = f b.id) (params : a.params = b.params)
+    (body : a.body.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+      b.body.flatMap (fun op => op.instruction.bindingEvents isCopy))
+    (term : a.ending = b.ending.redirect f) (root ty) :
+    MemoryBlock.requirements isCopy a root ty =
+      (MemoryBlock.requirements isCopy b root ty).map (BindingRequirement.rename f) := by
+  unfold MemoryBlock.requirements
+  simp only [id, params, body, term, scanBindings_rename]
+  generalize scanBindings b.id root ty (b.params.reverse.flatMap _ ++ b.body.flatMap _) .inherited = res
+  obtain ⟨out, needs⟩ := res
+  cases b.ending <;> simp only [Terminator.redirect, transfer_rename, List.map_append]
+  all_goals rfl
+
+private theorem block_observed_eq {Ty : Type} {lang : LoweringLanguage Ty}
+    {a b : MemoryBlock lang} {f : BlockId → BlockId} {isCopy : Ty → Bool}
+    (body : a.body.flatMap (fun op => op.instruction.bindingEvents isCopy) =
+      b.body.flatMap (fun op => op.instruction.bindingEvents isCopy))
+    (term : a.ending = b.ending.redirect f) :
+    MemoryBlock.observedEvents a isCopy = MemoryBlock.observedEvents b isCopy := by
+  simp only [MemoryBlock.observedEvents, body, term]
+  cases b.ending <;> rfl
+
+private def BindingRequirement.ids : BindingRequirement → List BlockId
+  | .need b | .forbid b => [b]
+  | .implies b p => [b,p]
+  | .impossible => []
+
+theorem MemoryGraph.BindingProjection.definitelyBound {Ty : Type} [DecidableEq Ty]
+    {lang : LoweringLanguage Ty} {src dst : MemoryGraph lang} {f : BlockId → BlockId} {isCopy}
+    (cover : BindingProjection isCopy f src dst) (bound : src.DefinitelyBound isCopy) :
+    dst.DefinitelyBound isCopy := by
+  intro fact observed
+  have sourceRead : fact ∈ src.readFacts isCopy := by
+    unfold readFacts at observed ⊢
+    obtain ⟨ev, events, selected⟩ := List.mem_filterMap.mp (List.mem_eraseDups.mp observed)
+    obtain ⟨b, hb, member⟩ := List.mem_flatMap.mp events
+    obtain ⟨a, ha, _, _, body, ending⟩ := cover.blocks b hb
+    exact List.mem_eraseDups.mpr (List.mem_filterMap.mpr ⟨ev,
+      List.mem_flatMap.mpr ⟨a, ha, block_observed_eq body ending ▸ member⟩, selected⟩)
+  obtain ⟨incoming, good⟩ := bound fact sourceRead
+  let reqs := dst.bindingRequirements isCopy dst.bindingStarts fact.1 fact.2
+  let pulled := (reqs.flatMap BindingRequirement.ids).filter (fun b => incoming.contains (f b))
+  refine ⟨pulled, fun req hr => ?_⟩
+  have transport : req.rename f ∈ src.bindingRequirements isCopy src.bindingStarts fact.1 fact.2 := by
+    rcases List.mem_append.mp hr with start | blk
+    · obtain ⟨id, hs, rfl⟩ := List.mem_map.mp start
+      exact List.mem_append_left _ (List.mem_map_of_mem (f := BindingRequirement.forbid) (cover.starts id hs))
+    · obtain ⟨b, hb, r⟩ := List.mem_flatMap.mp blk
+      obtain ⟨a, ha, id, params, body, ending⟩ := cover.blocks b hb
+      apply List.mem_append_right _ (List.mem_flatMap.mpr ⟨a, ha, ?_⟩)
+      rw [block_requirements_rename id params body ending]
+      exact List.mem_map_of_mem r
+  have holds := good _ transport
+  have member {b} (used : b ∈ req.ids) : b ∈ pulled ↔ f b ∈ incoming := by
+    simp only [pulled, List.mem_filter, List.contains_iff_mem, List.mem_flatMap]
+    exact and_iff_right ⟨req, hr, used⟩
+  cases req with
+  | need id => exact (member (.head _)).mpr holds
+  | forbid id => exact fun h => holds ((member (.head _)).mp h)
+  | implies id pred => exact fun h => (member (.tail _ (.head _))).mpr (holds ((member (.head _)).mp h))
+  | impossible => exact holds
+
+/-- Definite binding is checked independently in each function, including its dead code. -/
+def Memory.DefinitelyBound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (memory : Memory lang profile) : Prop :=
+  letI := language.typeDecidableEq
+  ∀ fn ∈ memory.functions, MemoryGraph.DefinitelyBound fn.2.2 language.operands.isCopy
+
+def Memory.checkDefinitelyBound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (memory : Memory lang profile) : Bool :=
+  letI := language.typeDecidableEq
+  memory.functions.all fun fn => MemoryGraph.checkDefinitelyBound fn.2.2 language.operands.isCopy
+
+theorem Memory.checkDefinitelyBound_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (memory : Memory lang profile) : memory.checkDefinitelyBound (language := language) = true ↔ memory.DefinitelyBound (language := language) := by
+  simp only [checkDefinitelyBound, DefinitelyBound, List.all_eq_true, MemoryGraph.checkDefinitelyBound_iff]
+
+/-- Virtual local renaming map from Memory `PlaceId`s to their current SSA read image. -/
+abbrev SSAEnv (Ty : Type) (lang : LoweringLanguage Ty) :=
+  PlaceId → Option (Sigma (SSARead Ty lang.literal))
+
+def SSAEnv.empty {Ty : Type} {lang : LoweringLanguage Ty} : SSAEnv Ty lang :=
+  fun _ => none
+
+def SSAEnv.set {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : SSAEnv Ty lang) (root : PlaceId) (val : Sigma (SSARead Ty lang.literal)) :
+    SSAEnv Ty lang :=
+  fun p => if p = root then some val else env p
+
+/-- Parallel update of virtual local bindings from Memory block parameters and their
+corresponding SSA reads. Materialized parameters do not enter the virtual renaming. -/
+def SSAEnv.bindParams {Ty : Type} {lang : LoweringLanguage Ty}
+    (base : SSAEnv Ty lang) :
+    List (Sigma (MemoryPlace Ty)) → List (Sigma (SSARead Ty lang.literal)) → SSAEnv Ty lang
+  | [], _ => base
+  | _, [] => base
+  | ⟨_, mParam⟩ :: mRest, sArg :: sRest =>
+    let rest := SSAEnv.bindParams base mRest sRest
+    match mParam.storage with
+    | .virtual => rest.set mParam.logical.root sArg
+    | .materialized => rest
+
+/-- Every instruction in a read-preparation prefix is an `SSAInst.load`. -/
+def AllLoads {Ty : Type} {lang : LoweringLanguage Ty} :
+    List (LocatedOp (SSAInst lang)) → Prop
+  | [] => True
+  | op :: rest =>
+    (∃ (ty : Ty) (dst : SSAValue Ty ty) (src : Place Ty ty), op.instruction = .load dst src) ∧
+      AllLoads rest
+
+/-- `sRead` is the SSA image of Memory operand `mRead` under virtual renaming `env` and
+preceding operand loads `opLoads`:
+- a literal maps to the exact same literal;
+- a virtual read (`path = []`) resolves through `env` at its root with the exact type;
+- a materialized read resolves to an SSA value loaded from its exact logical place in `opLoads`. -/
+def ReadImage {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : SSAEnv Ty lang) (opLoads : List (LocatedOp (SSAInst lang)))
+    {ty : Ty} (mRead : MemoryRead Ty lang.literal ty) (sRead : SSARead Ty lang.literal ty) : Prop :=
+  match mRead with
+  | .literal lit => sRead = .literal lit
+  | .copy place | .move place =>
+    match place.storage with
+    | .virtual => place.logical.path = [] ∧ env place.logical.root = some ⟨ty, sRead⟩
+    | .materialized =>
+      ∃ v, sRead = .value v ∧ ∃ lo ∈ opLoads, lo.instruction = .load v place.logical
+
+/-- Pointwise lift of `ReadImage` to typed operator argument lists. -/
+inductive ArgsImage {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : SSAEnv Ty lang) (opLoads : List (LocatedOp (SSAInst lang))) :
+    {types : List Ty} → Args (MemoryRead Ty lang.literal) types →
+    Args (SSARead Ty lang.literal) types → Prop where
+  | nil : ArgsImage env opLoads .nil .nil
+  | cons {ty : Ty} {types : List Ty}
+      {mArg : MemoryRead Ty lang.literal ty} {sArg : SSARead Ty lang.literal ty}
+      {mRest : Args (MemoryRead Ty lang.literal) types}
+      {sRest : Args (SSARead Ty lang.literal) types} :
+      ReadImage env opLoads mArg sArg →
+      ArgsImage env opLoads mRest sRest →
+      ArgsImage env opLoads (.cons mArg mRest) (.cons sArg sRest)
+
+/-- Pointwise lift of `ReadImage` to sigma-typed operand lists (calls and CFG edges). -/
+inductive OperandsImage {Ty : Type} {lang : LoweringLanguage Ty}
+    (env : SSAEnv Ty lang) (opLoads : List (LocatedOp (SSAInst lang))) :
+    List (Sigma (MemoryRead Ty lang.literal)) →
+    List (Sigma (SSARead Ty lang.literal)) → Prop where
+  | nil : OperandsImage env opLoads [] []
+  | cons {ty : Ty}
+      {mArg : MemoryRead Ty lang.literal ty} {sArg : SSARead Ty lang.literal ty}
+      {mRest : List (Sigma (MemoryRead Ty lang.literal))}
+      {sRest : List (Sigma (SSARead Ty lang.literal))} :
+      ReadImage env opLoads mArg sArg →
+      OperandsImage env opLoads mRest sRest →
+      OperandsImage env opLoads (⟨ty, mArg⟩ :: mRest) (⟨ty, sArg⟩ :: sRest)
+
+/-- The materialized source of a read, when the operand needs a load. -/
+def MemoryRead.loadSource {Ty : Type} {Lit : Ty → Type} {ty : Ty} :
+    MemoryRead Ty Lit ty → Option (Place Ty ty)
+  | .literal _ => none
+  | .copy p | .move p => if p.storage = .materialized then some p.logical else none
+
+/-- Read preparations consume operands in evaluation order. Each physical occurrence
+consumes one load with its exact source and result. Direct reads consume no instructions.
+The origin of a preparation is tracked separately by module origin preservation. -/
+inductive OperandLoads {Ty : Type} {lang : LoweringLanguage Ty} (env : SSAEnv Ty lang) :
+    List (Sigma (MemoryRead Ty lang.literal)) → List (Sigma (SSARead Ty lang.literal)) →
+    List (LocatedOp (SSAInst lang)) → Prop where
+  | nil : OperandLoads env [] [] []
+  | direct {ty} {m : MemoryRead Ty lang.literal ty} {s : SSARead Ty lang.literal ty}
+      {ms ss loads} : ReadImage env [] m s → OperandLoads env ms ss loads →
+      OperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, s⟩ :: ss) loads
+  | load {ty} {m : MemoryRead Ty lang.literal ty} {p : Place Ty ty} {v : SSAValue Ty ty}
+      {origin ms ss loads} : m.loadSource = some p → OperandLoads env ms ss loads →
+      OperandLoads env (⟨ty, m⟩ :: ms) (⟨ty, .value v⟩ :: ss) (⟨origin, .load v p⟩ :: loads)
+
+def Args.memoryReads {Ty : Type} {Lit : Ty → Type} :
+    {tys : List Ty} → Args (MemoryRead Ty Lit) tys → List (Sigma (MemoryRead Ty Lit))
+  | _, .nil => []
+  | _, .cons read rest => ⟨_, read⟩ :: rest.memoryReads
+
+theorem Args.bindingEvents_eq {Ty : Type} {Lit : Ty → Type} {tys}
+    (args : Args (MemoryRead Ty Lit) tys) :
+    args.bindingEvents = args.memoryReads.flatMap fun p => p.2.bindingEvents := by
+  induction args with
+  | nil => rfl
+  | cons x xs ih => simp only [bindingEvents, memoryReads, List.flatMap_cons, ih]
+
+theorem OperandLoads.allLoads {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ss loads} (h : OperandLoads env ms ss loads) : AllLoads loads := by
+  induction h with
+  | nil => trivial
+  | direct _ _ ih => exact ih
+  | load _ _ ih => exact ⟨⟨_, _, _, rfl⟩, ih⟩
+
+private theorem ReadImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ns : List (LocatedOp (SSAInst lang))} {ty} {m : MemoryRead Ty lang.literal ty} {s}
+    (h : ReadImage env ms m s) (sub : ∀ op ∈ ms, op ∈ ns) : ReadImage env ns m s := by
+  cases m with
+  | literal => exact h
+  | copy p | move p =>
+    cases p with | mk place storage =>
+      cases storage with
+      | virtual => exact h
+      | materialized =>
+        obtain ⟨v, rfl, op, ho, eq⟩ := h
+        exact ⟨v, rfl, op, sub op ho, eq⟩
+
+private theorem OperandsImage.mono {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ns : List (LocatedOp (SSAInst lang))} {as bs}
+    (h : OperandsImage env ms as bs) (sub : ∀ op ∈ ms, op ∈ ns) :
+    OperandsImage env ns as bs := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih => exact .cons (h.mono sub) ih
+
+theorem OperandLoads.images {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ms ss loads} (h : OperandLoads env ms ss loads) : OperandsImage env loads ms ss := by
+  induction h with
+  | nil => exact .nil
+  | direct h _ ih => exact .cons (h.mono (by simp)) ih
+  | @load ty m p v origin _ _ _ src _ ih =>
+    refine .cons ?_ (ih.mono fun _ h => List.mem_cons_of_mem _ h)
+    cases m with
+    | literal => cases src
+    | copy q | move q =>
+      cases q with | mk place storage =>
+        cases storage <;> simp [MemoryRead.loadSource] at src
+        subst p
+        exact ⟨v, rfl, _, .head _, rfl⟩
+
+private theorem OperandLoads.pairImages {Ty : Type} {lang : LoweringLanguage Ty} {env : SSAEnv Ty lang}
+    {ty₁ ty₂} {a : MemoryRead Ty lang.literal ty₁} {b : MemoryRead Ty lang.literal ty₂}
+    {x y loads} (h : OperandLoads env [⟨ty₁, a⟩, ⟨ty₂, b⟩] [⟨ty₁, x⟩, ⟨ty₂, y⟩] loads) :
+    ReadImage env loads a x ∧ ReadImage env loads b y := by
+  cases h.images with
+  | cons ha tail => cases tail with | cons hb _ => exact ⟨ha, hb⟩
+
+/-- Lowering a destination write of `sRead` into `mDst` at `origin`:
+- a virtual destination (`path = []`) updates `env` with no store;
+- a materialized destination emits `⟨origin, .store mDst.logical sRead⟩` and leaves `env` unchanged. -/
+def WriteDest {Ty : Type} {lang : LoweringLanguage Ty}
+    (origin : Origin) {ty : Ty} (mDst : MemoryPlace Ty ty) (sRead : SSARead Ty lang.literal ty)
+    (env env' : SSAEnv Ty lang) (stores : List (LocatedOp (SSAInst lang))) : Prop :=
+  match mDst.storage with
+  | .virtual =>
+    mDst.logical.path = [] ∧ stores = [] ∧ env' = env.set mDst.logical.root ⟨ty, sRead⟩
+  | .materialized =>
+    stores = [⟨origin, .store mDst.logical sRead⟩] ∧ env' = env
+
+/-- Lowering destructure field destination bindings in order. -/
+inductive WriteBindings {Ty : Type} {lang : LoweringLanguage Ty} (origin : Origin) :
+    List (FieldId × Sigma (MemoryPlace Ty)) →
+    List (FieldId × Sigma (SSAValue Ty)) →
+    SSAEnv Ty lang → SSAEnv Ty lang → List (LocatedOp (SSAInst lang)) → Prop where
+  | nil (env : SSAEnv Ty lang) : WriteBindings origin [] [] env env []
+  | cons {field : FieldId} {ty : Ty} {mDst : MemoryPlace Ty ty} {sVal : SSAValue Ty ty}
+      {mRest : List (FieldId × Sigma (MemoryPlace Ty))}
+      {sRest : List (FieldId × Sigma (SSAValue Ty))}
+      {env envMid env' : SSAEnv Ty lang}
+      {s1 s2 : List (LocatedOp (SSAInst lang))} :
+      WriteDest origin mDst (.value sVal) env envMid s1 →
+      WriteBindings origin mRest sRest envMid env' s2 →
+      WriteBindings origin ((field, ⟨ty, mDst⟩) :: mRest) ((field, ⟨ty, sVal⟩) :: sRest)
+        env env' (s1 ++ s2)
+
+/-- Lowering parameter writes for materialized block or function parameters. -/
+inductive ParamStores {Ty : Type} {lang : LoweringLanguage Ty} :
+    List (Sigma (MemoryPlace Ty)) →
+    List (Sigma (SSARead Ty lang.literal)) →
+    List (LocatedOp (SSAInst lang)) → Prop where
+  | nil : ParamStores [] [] []
+  | consVirtual {ty : Ty} {mParam : MemoryPlace Ty ty} {sArg : SSARead Ty lang.literal ty}
+      {mRest : List (Sigma (MemoryPlace Ty))} {sRest : List (Sigma (SSARead Ty lang.literal))}
+      {stores : List (LocatedOp (SSAInst lang))} :
+      mParam.storage = .virtual →
+      ParamStores mRest sRest stores →
+      ParamStores (⟨ty, mParam⟩ :: mRest) (⟨ty, sArg⟩ :: sRest) stores
+  | consMaterialized {ty : Ty} {mParam : MemoryPlace Ty ty} {sArg : SSARead Ty lang.literal ty}
+      {mRest : List (Sigma (MemoryPlace Ty))} {sRest : List (Sigma (SSARead Ty lang.literal))}
+      {origin : Origin} {prefixOps stores : List (LocatedOp (SSAInst lang))} :
+      mParam.storage = .materialized →
+      (prefixOps = [⟨origin, .store mParam.logical sArg⟩] ∨
+       prefixOps = [⟨origin, .beginLifetime mParam.logical.root⟩, ⟨origin, .store mParam.logical sArg⟩]) →
+      ParamStores mRest sRest stores →
+      ParamStores (⟨ty, mParam⟩ :: mRest) (⟨ty, sArg⟩ :: sRest) (prefixOps ++ stores)
+
+/-- An SSA CFG edge `sEdge` to `sTarget` transfers virtual environment `envAfter` into
+`envTarget`: argument types match `sTarget.params`, and every root bound in `envTarget`
+comes from a matching `(sEdge.arguments[idx], sTarget.params[idx])` transfer slot
+whose edge argument matches `envAfter`. -/
+def EdgeTransfersEnv {Ty : Type} {lang : LoweringLanguage Ty}
+    (envAfter : SSAEnv Ty lang)
+    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal)))
+    (sTarget : SSABlock lang)
+    (envTarget : SSAEnv Ty lang) : Prop :=
+  sTarget.id = sEdge.target ∧
+  sEdge.arguments.map Sigma.fst = sTarget.params.map Sigma.fst ∧
+  ∀ root ty targetRead, envTarget root = some ⟨ty, targetRead⟩ →
+    ∃ (idx : Nat) (paramVal : SSAValue Ty ty) (argRead : SSARead Ty lang.literal ty),
+      targetRead = .value paramVal ∧
+      sTarget.params[idx]? = some (⟨ty, paramVal⟩ : Sigma (SSAValue Ty)) ∧
+      sEdge.arguments[idx]? = some (⟨ty, argRead⟩ : Sigma (SSARead Ty lang.literal)) ∧
+      envAfter root = some ⟨ty, argRead⟩
+
+/-- Exact work and outgoing transfer of a selected Memory edge. -/
+def EdgeBodyLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
+    (env : SSAEnv Ty lang) (sPrefix : List (LocatedOp (SSAInst lang)))
+    (mEdge : CFGEdge (Sigma (MemoryRead Ty lang.literal)))
+    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal))) : Prop :=
+  ∃ mTarget ∈ mGraph.blocks.toList, mTarget.id = mEdge.target ∧
+    ∃ opLoads stores sArgReads,
+      sPrefix = opLoads ++ stores ∧
+      OperandLoads env mEdge.arguments sArgReads opLoads ∧
+      ParamStores mTarget.params sArgReads stores ∧
+      ∃ sTarget ∈ sGraph.blocks.toList, sTarget.id = blockMap mEdge.target ∧
+        EdgeTransfersEnv (SSAEnv.bindParams env mTarget.params sArgReads) sEdge sTarget (envAt mEdge.target)
+
+/-- A split edge captures each required predecessor root at most once. Each
+incoming argument supplies the parameter that represents that same root locally. -/
+def EdgeCaptures {Ty : Type} {lang : LoweringLanguage Ty} (before after dest : SSAEnv Ty lang)
+    (edge : CFGEdge (Sigma (MemoryRead Ty lang.literal))) (incoming : CFGEdge (Sigma (SSARead Ty lang.literal)))
+    (b : SSABlock lang) : Prop :=
+  ∃ captured : List (PlaceId × Sigma (SSARead Ty lang.literal)),
+    (captured.map Prod.fst).Nodup ∧ captured.map Prod.snd = incoming.arguments ∧
+    (∀ root, (after root).isSome → root ∈ captured.map Prod.fst) ∧
+    ∀ (i : Nat) (root : PlaceId) (ty : Ty) (read : SSARead Ty lang.literal ty), captured[i]? = some (root,⟨ty,read⟩) →
+      before root = some ⟨ty,read⟩ ∧
+      ((∃ t, BindingEvent.read root t ∈ edge.arguments.flatMap (fun a => a.2.bindingEvents)) ∨ (dest root).isSome) ∧
+      ∃ v : SSAValue Ty ty, b.params[i]? = some ⟨ty,v⟩ ∧ after root = some ⟨ty,.value v⟩
+
+/-- Each source successor enters a fresh SSA edge block. Its parameters carry
+rooted predecessor values and its entire body evaluates the selected arguments
+before writing the destination parameters. Only its jump enters the mapped head. -/
+def EdgeLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
+    (env : SSAEnv Ty lang) (mEdge : CFGEdge (Sigma (MemoryRead Ty lang.literal)))
+    (sEdge : CFGEdge (Sigma (SSARead Ty lang.literal))) : Prop :=
+  ∃ b ∈ sGraph.blocks.toList, (∀ m ∈ mGraph.blocks.toList, b.id ≠ blockMap m.id) ∧
+    ∃ localEnv outgoing, EdgeTransfersEnv env sEdge b localEnv ∧
+      EdgeCaptures env localEnv (envAt mEdge.target) mEdge sEdge b ∧
+      b.ending = .jump outgoing ∧
+      EdgeBodyLowers mGraph sGraph blockMap envAt localEnv b.body mEdge outgoing
+
+/-- Lowering a Memory block terminator `mEnding` at the end of an SSA block segment. -/
+def TermLowers {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
+    (env : SSAEnv Ty lang) (sRem : List (LocatedOp (SSAInst lang)))
+    (mEnding : MemoryTerm lang)
+    (sEnding : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) : Prop :=
+  match mEnding with
+  | .ret none => sRem = [] ∧ sEnding = .ret none
+  | .ret (some ⟨ty, mRead⟩) =>
+    ∃ (sRead : SSARead Ty lang.literal ty),
+      OperandLoads env [⟨ty, mRead⟩] [⟨ty, sRead⟩] sRem ∧ sEnding = .ret (some ⟨ty, sRead⟩)
+  | .trap kind origin => sRem = [] ∧ sEnding = .trap kind origin
+  | .invalid => sRem = [] ∧ sEnding = .invalid
+  | .jump mEdge =>
+    sRem = [] ∧ ∃ sEdge, sEnding = .jump sEdge ∧
+      EdgeLowers mGraph sGraph blockMap envAt env mEdge sEdge
+  | .branch mTest mYes mNo =>
+    ∃ sTest sYes sNo,
+      OperandLoads env [⟨lang.bool, mTest⟩] [⟨lang.bool, sTest⟩] sRem ∧
+      sEnding = .branch sTest sYes sNo ∧
+      EdgeLowers mGraph sGraph blockMap envAt env mYes sYes ∧
+      EdgeLowers mGraph sGraph blockMap envAt env mNo sNo
+
+/-- A specific SSA block `block` guards an `addWithOverflow` of width `t` at `origin`
+producing distinct `(dst, flag)` from operands `(lhs, rhs)`, branching on `flag` to an
+empty `.trap .overflow origin` block on `true` and supplying the wrapped value `.value dst`
+along `no` to continuation block `contBlock` as parameter `contVal` on `false`. -/
+def SSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : SSAGraph lang) (block : SSABlock lang)
+    (t : IntTy) (origin : Origin)
+    (dst : SSAValue Ty (lang.intTy t)) (flag : SSAValue Ty lang.bool)
+    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
+    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
+    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
+  dst.id ≠ flag.id ∧
+  block.body.getLast? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∧
+  ∃ yes trapBlock,
+    block.ending = .branch (.value flag) yes no ∧
+    yes.arguments = [] ∧
+    trapBlock ∈ graph.blocks.toList ∧ trapBlock.id = yes.target ∧
+    trapBlock.params = [] ∧ trapBlock.body = [] ∧
+    trapBlock.ending = .trap .overflow origin ∧
+    contBlock ∈ graph.blocks.toList ∧ contBlock.id = no.target ∧
+    contBlock.id ≠ trapBlock.id ∧
+    no.arguments.map Sigma.fst = contBlock.params.map Sigma.fst ∧
+    ∃ idx : Nat,
+      no.arguments[idx]? = some (⟨lang.intTy t, .value dst⟩ : Sigma (SSARead Ty lang.literal)) ∧
+      contBlock.params[idx]? = some (⟨lang.intTy t, contVal⟩ : Sigma (SSAValue Ty))
+
+/-- Some block in `graph` guards an `addWithOverflow` of width `t` at `origin` on the
+given SSA operands `lhs` and `rhs`, supplying the wrapped value along `no` to `contBlock`
+as parameter `contVal` and branching to an empty `.overflow` trap block at `origin` on `true`. -/
+def SSAGraph.GuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : SSAGraph lang) (t : IntTy) (origin : Origin)
+    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
+    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
+    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
+  ∃ block ∈ graph.blocks.toList, ∃ dst flag,
+    graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no contBlock contVal
+
+abbrev AddOccurrences {Ty : Type} (lang : LoweringLanguage Ty) :=
+  List (SSABlock lang × LocatedOp (SSAInst lang))
+
+/-- Structural lowering of a Memory block tail `(mBody, mEnding)` into `sGraph` starting
+from SSA block `sBlock`, remaining SSA instructions `sRem`, and virtual renaming `env`,
+recording overflow instructions and non-residual plain adds in separate occurrence lists. -/
+inductive SSAGraph.InstsLowerTrace {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang)
+    (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang) :
+    SSABlock lang → SSAEnv Ty lang →
+    List (LocatedOp (MemoryInst lang)) → MemoryTerm lang →
+    List (LocatedOp (SSAInst lang)) →
+    AddOccurrences lang → AddOccurrences lang → Prop where
+  | nil {sBlock env mEnding sRem} :
+      TermLowers mGraph sGraph blockMap envAt env sRem mEnding sBlock.ending →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env [] mEnding sRem [] []
+  | bind {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
+      {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
+      {env env' emitted plain} :
+      OperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
+      WriteDest mOrigin mDst sRead env env' stores →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .bind mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted plain
+  | assign {mOrigin ty} {mDst : MemoryPlace Ty ty} {mSrc : MemoryRead Ty lang.literal ty}
+      {mPost mEnding sBlock opLoads stores sRest} {sRead : SSARead Ty lang.literal ty}
+      {env env' emitted plain} :
+      OperandLoads env [⟨ty, mSrc⟩] [⟨ty, sRead⟩] opLoads →
+      WriteDest mOrigin mDst sRead env env' stores →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .assign mDst mSrc⟩ :: mPost) mEnding (opLoads ++ stores ++ sRest) emitted plain
+  | op {mOrigin opcode types ty} {mDst : MemoryPlace Ty ty}
+      {op : lang.operation opcode types ty} {mArgs : Args (MemoryRead Ty lang.literal) types}
+      {checks addresses mPost mEnding sBlock opLoads stores sRest}
+      {sDst : SSAValue Ty ty} {sArgs : Args (SSARead Ty lang.literal) types}
+      {env env' emitted plain} :
+      ¬ (MemoryInst.op (opcode := opcode) mDst op mArgs checks addresses).HasResidualAdd →
+      OperandLoads env mArgs.memoryReads sArgs.toReads opLoads →
+      WriteDest mOrigin mDst (.value sDst) env env' stores →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .op mDst op mArgs checks addresses⟩ :: mPost) mEnding
+        (opLoads ++ [⟨mOrigin, .op sDst op sArgs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩] ++
+          stores ++ sRest) emitted
+        (if opcode = .arithmetic (.plain .add) then
+          (sBlock, ⟨mOrigin, .op sDst op sArgs (addresses.map fun p => ⟨p.1, p.2.logical⟩)⟩) :: plain
+         else plain)
+  | residualAdd {mOrigin t} {mDst : MemoryPlace Ty (lang.intTy t)}
+      {mLhs mRhs : MemoryRead Ty lang.literal (lang.intTy t)} {mInst : MemoryInst lang}
+      {mPost mEnding sBlock contBlock opLoads contStores restContBody}
+      {sDst : SSAValue Ty (lang.intTy t)} {sFlag : SSAValue Ty lang.bool}
+      {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
+      {no : CFGEdge (Sigma (SSARead Ty lang.literal))}
+      {contVal : SSAValue Ty (lang.intTy t)}
+      {env envAfter envCont emitted plain} :
+      mInst.ResidualPlainAdd t mDst mLhs mRhs →
+      OperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
+      sGraph.BlockGuardsAddWithOverflow sBlock t mOrigin sDst sFlag sLhs sRhs no contBlock contVal →
+      (match mDst.storage with
+       | .virtual =>
+         mDst.logical.path = [] ∧
+         envAfter = env.set mDst.logical.root ⟨lang.intTy t, .value sDst⟩ ∧
+         EdgeTransfersEnv envAfter no contBlock envCont ∧
+         envCont mDst.logical.root = some ⟨lang.intTy t, .value contVal⟩ ∧
+         contStores = []
+       | .materialized =>
+         envAfter = env ∧
+         EdgeTransfersEnv envAfter no contBlock envCont ∧
+         contStores = [⟨mOrigin, .store mDst.logical (.value contVal)⟩]) →
+      contBlock.body = contStores ++ restContBody →
+      InstsLowerTrace mGraph sGraph blockMap envAt contBlock envCont mPost mEnding restContBody emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, mInst⟩ :: mPost) mEnding
+        (opLoads ++ [⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩])
+        ((sBlock, ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) :: emitted) plain
+  | addWithOverflow {mOrigin t} {mDst : MemoryPlace Ty (lang.intTy t)}
+      {mFlag : MemoryPlace Ty lang.bool}
+      {mLhs mRhs : MemoryRead Ty lang.literal (lang.intTy t)}
+      {mPost mEnding sBlock opLoads dstStores flagStores sRest}
+      {sDst : SSAValue Ty (lang.intTy t)} {sFlag : SSAValue Ty lang.bool}
+      {sLhs sRhs : SSARead Ty lang.literal (lang.intTy t)}
+      {env envMid env' emitted plain} :
+      sDst.id ≠ sFlag.id →
+      OperandLoads env [⟨_, mLhs⟩, ⟨_, mRhs⟩] [⟨_, sLhs⟩, ⟨_, sRhs⟩] opLoads →
+      WriteDest mOrigin mDst (.value sDst) env envMid dstStores →
+      WriteDest mOrigin mFlag (.value sFlag) envMid env' flagStores →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .addWithOverflow t mDst mFlag mLhs mRhs⟩ :: mPost) mEnding
+        (opLoads ++ [⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩] ++
+          dstStores ++ flagStores ++ sRest)
+        ((sBlock, ⟨mOrigin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) :: emitted) plain
+  | beginLifetime {mOrigin place mPost mEnding sBlock sPrefix sRest env emitted plain} :
+      (sPrefix = [] ∨ sPrefix = [⟨mOrigin, .beginLifetime place⟩]) →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .beginLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted plain
+  | endLifetime {mOrigin place mPost mEnding sBlock sPrefix sRest env emitted plain} :
+      (sPrefix = [] ∨ sPrefix = [⟨mOrigin, .endLifetime place⟩]) →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock
+        (fun p => if p = place then none else env p) mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .endLifetime place⟩ :: mPost) mEnding (sPrefix ++ sRest) emitted plain
+  | destructure {mOrigin ty} {mSrc : MemoryPlace Ty ty}
+      {mBindings : List (FieldId × Sigma (MemoryPlace Ty))}
+      {sAgg : SSAAggregate Ty ty} {sBindings : List (FieldId × Sigma (SSAValue Ty))}
+      {mPost mEnding sBlock stores sRest env env' emitted plain} :
+      (match mSrc.storage with
+       | .virtual =>
+         mSrc.logical.path = [] ∧
+         ∃ v, env mSrc.logical.root = some ⟨ty, .value v⟩ ∧ sAgg = .register v
+       | .materialized => sAgg = .materialized mSrc.logical) →
+      WriteBindings mOrigin mBindings sBindings env env' stores →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .destructure mSrc mBindings⟩ :: mPost) mEnding
+        (⟨mOrigin, .destructure sAgg sBindings⟩ :: (stores ++ sRest)) emitted plain
+  | call {mOrigin callee mDst mArgs checks mPost mEnding sBlock opLoads stores sRest}
+      {sDst : Option (Sigma (SSAValue Ty))} {sArgs : List (Sigma (SSARead Ty lang.literal))}
+      {env env' emitted plain} :
+      OperandLoads env mArgs sArgs opLoads →
+      (match mDst with
+       | none => sDst = none ∧ stores = [] ∧ env' = env
+       | some ⟨ty, dstPlace⟩ =>
+         ∃ sVal : SSAValue Ty ty, sDst = some ⟨ty, sVal⟩ ∧
+           WriteDest mOrigin dstPlace (.value sVal) env env' stores) →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env' mPost mEnding sRest emitted plain →
+      InstsLowerTrace mGraph sGraph blockMap envAt sBlock env
+        (⟨mOrigin, .call callee mDst mArgs checks⟩ :: mPost) mEnding
+        (opLoads ++ [⟨mOrigin, .call callee sDst sArgs⟩] ++ stores ++ sRest) emitted plain
+
+/-- Instruction lowering with the plain-add occurrence list existentially hidden. -/
+def SSAGraph.InstsLower {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (bm : BlockId → BlockId)
+    (ea : BlockId → SSAEnv Ty lang) (sb : SSABlock lang) (env : SSAEnv Ty lang)
+    (body : List (LocatedOp (MemoryInst lang))) (ending : MemoryTerm lang)
+    (rest : List (LocatedOp (SSAInst lang))) (emitted : AddOccurrences lang) : Prop :=
+  ∃ plain, InstsLowerTrace mg sg bm ea sb env body ending rest emitted plain
+
+/-- Every residual plain addition in `mBody` lowered by `InstsLower` produces a matching
+guarded `addWithOverflow` block in `sGraph` on the SSA images of its operands, supplying
+the wrapped value along `no` to its continuation block `contBlock` as `contVal`, and is
+recorded in `emitted`. -/
+theorem SSAGraph.InstsLower.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
+    {blockMap : BlockId → BlockId} {envAt : BlockId → SSAEnv Ty lang}
+    {sBlock : SSABlock lang} {env : SSAEnv Ty lang}
+    {mBody : List (LocatedOp (MemoryInst lang))} {mEnding : MemoryTerm lang}
+    {sRem : List (LocatedOp (SSAInst lang))}
+    {emitted : List (SSABlock lang × LocatedOp (SSAInst lang))}
+    (hLower : SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock env mBody mEnding sRem emitted)
+    (hSBlock : sBlock ∈ sGraph.blocks.toList)
+    {mOp : LocatedOp (MemoryInst lang)} (hMem : mOp ∈ mBody)
+    (hRes : mOp.instruction.HasResidualAdd) :
+    ∃ t mDst mLhs mRhs guardBlock sDst sFlag sLhs sRhs no contBlock contVal envHere opLoads,
+      mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
+      AllLoads opLoads ∧
+      ReadImage envHere opLoads mLhs sLhs ∧
+      ReadImage envHere opLoads mRhs sRhs ∧
+      guardBlock ∈ sGraph.blocks.toList ∧
+      sGraph.BlockGuardsAddWithOverflow guardBlock t mOp.origin sDst sFlag sLhs sRhs no contBlock contVal ∧
+      (guardBlock, ⟨mOp.origin, .addWithOverflow t sDst sFlag sLhs sRhs⟩) ∈ emitted := by
+  obtain ⟨_, trace⟩ := hLower
+  induction trace with
+  | nil _ => cases hMem
+  | bind _ _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail => exact ih hSBlock hTail
+  | assign _ _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail => exact ih hSBlock hTail
+  | op hNoRes _ _ _ ih =>
+    cases hMem with
+    | head => exact absurd hRes hNoRes
+    | tail _ hTail => exact ih hSBlock hTail
+  | @residualAdd mOrigin t mDst mLhs mRhs mInst mPost mEnding sBlock' contBlock
+      opLoads contStores restContBody sDst sFlag sLhs sRhs no contVal env' envAfter envCont
+      emitted' _ hPlain hLoads hGuard _ _ _ ih =>
+    cases hMem with
+    | head =>
+      exact ⟨t, mDst, mLhs, mRhs, sBlock', sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
+        env', opLoads, hPlain, hLoads.allLoads, hLoads.pairImages.1, hLoads.pairImages.2, hSBlock, hGuard, List.mem_cons_self⟩
+    | tail _ hTail =>
+      have hContMem : contBlock ∈ sGraph.blocks.toList := by
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hCM, _⟩ := hGuard
+        exact hCM
+      obtain ⟨t', mDst', mLhs', mRhs', gb, sd, sf, sl, sr, no', cb, cv, eh, ol,
+        hp, hl, hli, hri, hgb, hbg, hem⟩ := ih hContMem hTail
+      exact ⟨t', mDst', mLhs', mRhs', gb, sd, sf, sl, sr, no', cb, cv, eh, ol,
+        hp, hl, hli, hri, hgb, hbg, List.mem_cons_of_mem _ hem⟩
+  | addWithOverflow _ _ _ _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail =>
+      obtain ⟨t', mDst', mLhs', mRhs', gb, sd, sf, sl, sr, no', cb, cv, eh, ol,
+        hp, hl, hli, hri, hgb, hbg, hem⟩ := ih hSBlock hTail
+      exact ⟨t', mDst', mLhs', mRhs', gb, sd, sf, sl, sr, no', cb, cv, eh, ol,
+        hp, hl, hli, hri, hgb, hbg, List.mem_cons_of_mem _ hem⟩
+  | beginLifetime _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail => exact ih hSBlock hTail
+  | endLifetime _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail => exact ih hSBlock hTail
+  | destructure _ _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail => exact ih hSBlock hTail
+  | call _ _ _ ih =>
+    cases hMem with
+    | head => cases hRes
+    | tail _ hTail => exact ih hSBlock hTail
+
+/-- Every `(sBlock, sOp)` recorded in `emitted` by `InstsLower` is a distinct-destination
+`SSAInst.addWithOverflow` that traces to either a matching guarded residual plain addition
+(with operand images and continuation) or an existing `MemoryInst.addWithOverflow` in `mBody`. -/
+theorem SSAGraph.InstsLower.emitted_sound {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
+    {blockMap : BlockId → BlockId} {envAt : BlockId → SSAEnv Ty lang}
+    {sBlock : SSABlock lang} {env : SSAEnv Ty lang}
+    {mBody : List (LocatedOp (MemoryInst lang))} {mEnding : MemoryTerm lang}
+    {sRem : List (LocatedOp (SSAInst lang))}
+    {emitted : List (SSABlock lang × LocatedOp (SSAInst lang))}
+    (hLower : SSAGraph.InstsLower mGraph sGraph blockMap envAt sBlock env mBody mEnding sRem emitted)
+    {emBlock : SSABlock lang} {sOp : LocatedOp (SSAInst lang)}
+    (hEm : (emBlock, sOp) ∈ emitted) :
+    ∃ t sDst sFlag sLhs sRhs mOp,
+      mOp ∈ mBody ∧
+      sOp = ⟨mOp.origin, .addWithOverflow t sDst sFlag sLhs sRhs⟩ ∧
+      sDst.id ≠ sFlag.id ∧
+      ((∃ mDst mLhs mRhs no contBlock contVal envHere opLoads,
+          mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
+          AllLoads opLoads ∧
+          ReadImage envHere opLoads mLhs sLhs ∧
+          ReadImage envHere opLoads mRhs sRhs ∧
+          sGraph.BlockGuardsAddWithOverflow emBlock t mOp.origin sDst sFlag sLhs sRhs no contBlock contVal) ∨
+        (∃ mDst mFlag mLhs mRhs envHere opLoads,
+          mOp.instruction = .addWithOverflow t mDst mFlag mLhs mRhs ∧
+          AllLoads opLoads ∧
+          ReadImage envHere opLoads mLhs sLhs ∧
+          ReadImage envHere opLoads mRhs sRhs)) := by
+  obtain ⟨_, trace⟩ := hLower
+  induction trace with
+  | nil _ => cases hEm
+  | bind _ _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | assign _ _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | op _ _ _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | @residualAdd mOrigin t mDst mLhs mRhs mInst mPost mEnding sBlock' contBlock
+      opLoads contStores restContBody sDst sFlag sLhs sRhs no contVal env' envAfter envCont
+      emitted' _ hPlain hLoads hGuard _ _ _ ih =>
+    cases hEm with
+    | head =>
+      exact ⟨t, sDst, sFlag, sLhs, sRhs, ⟨mOrigin, mInst⟩, List.mem_cons_self, rfl, hGuard.1,
+        .inl ⟨mDst, mLhs, mRhs, no, contBlock, contVal, env', opLoads,
+          hPlain, hLoads.allLoads, hLoads.pairImages.1, hLoads.pairImages.2, hGuard⟩⟩
+    | tail _ hTail =>
+      obtain ⟨t', sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hTail
+      exact ⟨t', sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | @addWithOverflow mOrigin t mDst mFlag mLhs mRhs mPost mEnding sBlock' opLoads
+      dstStores flagStores sRest sDst sFlag sLhs sRhs env' envMid env'' emitted' _
+      hNe hLoads _ _ _ ih =>
+    cases hEm with
+    | head =>
+      exact ⟨t, sDst, sFlag, sLhs, sRhs, ⟨mOrigin, .addWithOverflow t mDst mFlag mLhs mRhs⟩,
+        List.mem_cons_self, rfl, hNe,
+        .inr ⟨mDst, mFlag, mLhs, mRhs, env', opLoads, rfl, hLoads.allLoads, hLoads.pairImages.1, hLoads.pairImages.2⟩⟩
+    | tail _ hTail =>
+      obtain ⟨t', sd, sf, sl, sr, mOp, hM, hEq, hNe', hCase⟩ := ih hTail
+      exact ⟨t', sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe', hCase⟩
+  | beginLifetime _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | endLifetime _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | destructure _ _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+  | call _ _ _ ih =>
+    obtain ⟨t, sd, sf, sl, sr, mOp, hM, hEq, hNe, hCase⟩ := ih hEm
+    exact ⟨t, sd, sf, sl, sr, mOp, List.mem_cons_of_mem _ hM, hEq, hNe, hCase⟩
+
+def MemoryInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst lang → Prop
+  | .op (opcode := code) .. => code = .arithmetic (.plain .add)
+  | _ => False
+
+def SSAInst.IsPlainAdd {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → Prop
+  | .op (opcode := code) .. => code = .arithmetic (.plain .add)
+  | _ => False
+
+/-- Membership in the plain-add trace identifies a non-residual Memory source. -/
+theorem SSAGraph.InstsLowerTrace.plain_sound {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm ea sb env body ending rest emitted plain}
+    (trace : InstsLowerTrace mg sg bm ea sb env body ending rest emitted plain)
+    {block op} (member : (block, op) ∈ plain) :
+    ∃ m ∈ body, m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
+  induction trace with
+  | nil => cases member
+  | op noResidual _ _ _ ih =>
+    split at member
+    next plainAdd =>
+      rcases List.mem_cons.mp member with eq | tail
+      · cases eq
+        exact ⟨_, .head _, rfl, plainAdd, noResidual⟩
+      · obtain ⟨m, hm, source⟩ := ih tail
+        exact ⟨m, .tail _ hm, source⟩
+    next => obtain ⟨m, hm, source⟩ := ih member; exact ⟨m, .tail _ hm, source⟩
+  | bind | assign | residualAdd | addWithOverflow | beginLifetime | endLifetime | destructure | call =>
+    rename_i ih
+    obtain ⟨m, hm, source⟩ := ih member
+    exact ⟨m, .tail _ hm, source⟩
+
+/-- Subdividing a source edge preserves the incoming-edge multiplicity at its
+mapped destination and adds one incoming occurrence at each synthetic block.
+Occurrences include both arms of a branch even when they share a destination. -/
+def SSAGraph.EdgeCoverage {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (blockMap : BlockId → BlockId) : Prop :=
+  (sg.entry :: (mg.blocks.toList.map fun b => blockMap b.id) ++
+    sg.blocks.toList.flatMap (fun b => b.ending.successors.map CFGEdge.target)).Perm
+  (blockMap mg.entry :: (sg.blocks.toList.map Block.id) ++ mg.blocks.toList.flatMap
+    (fun b => b.ending.successors.map fun e => blockMap e.target))
+
+/-- Every fresh block has one arrival. The call supplies the prologue's arrival. -/
+theorem SSAGraph.EdgeCoverage.fresh_incoming {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : SSAGraph lang} {bm : BlockId → BlockId}
+    (coverage : sg.EdgeCoverage mg bm)
+    (closed : mg.WF Terminator.successors (fun p => p.1) Sigma.fst)
+    (unique : (sg.blocks.toList.map Block.id).Nodup)
+    {b : SSABlock lang} (stored : b ∈ sg.blocks.toList)
+    (fresh : ∀ m ∈ mg.blocks.toList, b.id ≠ bm m.id) :
+    (sg.entry :: sg.blocks.toList.flatMap (fun p => p.ending.successors.map CFGEdge.target)).count b.id = 1 := by
+  have noHead : b.id ∉ mg.blocks.toList.map (fun p => bm p.id) := by
+    rintro h
+    obtain ⟨m,hm,eq⟩ := List.mem_map.mp h
+    exact fresh m hm eq.symm
+  have noTarget : b.id ∉ mg.blocks.toList.flatMap (fun p => p.ending.successors.map (fun e => bm e.target)) := by
+    intro h
+    obtain ⟨m,hm,h⟩ := List.mem_flatMap.mp h
+    obtain ⟨e,he,eq⟩ := List.mem_map.mp h
+    obtain ⟨dst,hd,id,_⟩ := closed.2.2 m hm e he
+    exact fresh dst hd (id ▸ eq.symm)
+  obtain ⟨entry, member, eid⟩ := closed.2.1
+  have ne : bm mg.entry ≠ b.id := (eid ▸ fresh entry member).symm
+  simpa [List.count_cons,List.count_append, List.count_eq_zero.mpr noHead,List.count_eq_zero.mpr noTarget,
+    unique.count_of_mem (List.mem_map_of_mem (f := Block.id) stored),ne] using
+    (List.perm_iff_count.mp coverage b.id)
+
+/-- The call initializes the materialized parameters once. Only virtual argument
+values continue to the ordinary entry head, in declaration order. -/
+def SSAGraph.EntryPrologue {Ty : Type} {lang : LoweringLanguage Ty}
+    (mg : MemoryGraph lang) (sg : SSAGraph lang) (bm : BlockId → BlockId)
+    (envAt : BlockId → SSAEnv Ty lang) : Prop :=
+  ∃ entry ∈ mg.blocks.toList, entry.id = mg.entry ∧
+    ∃ pro ∈ sg.blocks.toList, pro.id = sg.entry ∧ (∀ m ∈ mg.blocks.toList, pro.id ≠ bm m.id) ∧
+      pro.params.map Sigma.fst = entry.params.map Sigma.fst ∧
+      let args := pro.params.map fun p => (⟨p.1,.value p.2⟩ : Sigma (SSARead Ty lang.literal))
+      ParamStores entry.params args pro.body ∧
+      ∃ head ∈ sg.blocks.toList, head.id = bm mg.entry ∧
+        let outgoing := (entry.params.zip args).filterMap fun (p,a) =>
+          if p.2.storage == .virtual then some a else none
+        let edge := (⟨bm mg.entry, outgoing⟩ : CFGEdge (Sigma (SSARead Ty lang.literal)))
+        pro.ending = .jump edge ∧
+        EdgeTransfersEnv (SSAEnv.bindParams SSAEnv.empty entry.params args) edge head (envAt mg.entry)
+
+/-- Full CFG lowering correspondence for a function containing residual plain additions:
+every Memory block lowers instruction-by-instruction into `sGraph` under a grounded SSA
+renaming `envAt` (initialized from `mGraph.entry`'s parameters and propagated across every
+CFG edge via `EdgeTransfersEnv`), lowering every residual plain addition to a guarded
+`addWithOverflow` on the SSA images of its operands whose false edge supplies the wrapped
+value to the continuation lowering the remainder of the Memory block, and accounting for
+every overflow instruction and every plain SSA add. This contract covers all stored blocks.
+Each source successor grounds its fresh edge block through `EdgeLowers`; these blocks
+have incoming transfers and cannot supply bindings to a predecessorless Memory head.
+A pass that creates dead blocks must keep them well-bound or delete them and park their origins
+in `boundaryOrigins`. -/
+def SSAGraph.LowersFrom {Ty : Type} {lang : LoweringLanguage Ty}
+    (mGraph : MemoryGraph lang) (sGraph : SSAGraph lang) : Prop :=
+  ∃ (blockMap : BlockId → BlockId) (envAt : BlockId → SSAEnv Ty lang)
+    (emittedBy plainBy : BlockId → AddOccurrences lang),
+    sGraph.EntryPrologue mGraph blockMap envAt ∧
+    (∀ mBlock ∈ mGraph.blocks.toList,
+      ∃ sBlock ∈ sGraph.blocks.toList, sBlock.id = blockMap mBlock.id ∧
+          (∃ slot : Nat → Nat,
+            (∀ i j, i < mBlock.params.length → j < mBlock.params.length → slot i = slot j → i = j) ∧
+            ∀ i ty (mParam : MemoryPlace Ty ty),
+              mBlock.params[i]? = some ⟨ty, mParam⟩ → mParam.storage = .virtual →
+              mParam.logical.path = [] ∧
+              ∃ v : SSAValue Ty ty, sBlock.params[slot i]? = some ⟨ty, v⟩ ∧
+                envAt mBlock.id mParam.logical.root = some ⟨ty, .value v⟩) ∧
+          ((∀ b ∈ mGraph.blocks.toList, ∀ e ∈ b.ending.successors, e.target ≠ mBlock.id) →
+            ∀ root val, envAt mBlock.id root = some val →
+              ∃ p ∈ mBlock.params, p.2.storage = .virtual ∧ p.2.logical.root = root) ∧
+          SSAGraph.InstsLowerTrace mGraph sGraph blockMap envAt sBlock (envAt mBlock.id)
+            mBlock.body mBlock.ending sBlock.body (emittedBy mBlock.id) (plainBy mBlock.id)) ∧
+    (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
+      match sOp.instruction with
+      | .addWithOverflow .. =>
+        ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ emittedBy mBlock.id
+      | _ => True) ∧
+    (∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body, sOp.instruction.IsPlainAdd →
+      ∃ mBlock ∈ mGraph.blocks.toList, (sBlock, sOp) ∈ plainBy mBlock.id) ∧
+    sGraph.EdgeCoverage mGraph blockMap
+
+theorem SSAGraph.LowersFrom.residualAdd_guarded {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
+    (hLower : sGraph.LowersFrom mGraph)
+    {mBlock : MemoryBlock lang} (hMBlock : mBlock ∈ mGraph.blocks.toList)
+    {mOp : LocatedOp (MemoryInst lang)} (hMOp : mOp ∈ mBlock.body)
+    (hRes : mOp.instruction.HasResidualAdd) :
+    ∃ t mDst mLhs mRhs sLhs sRhs no contBlock contVal envHere opLoads,
+      mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
+      AllLoads opLoads ∧
+      ReadImage envHere opLoads mLhs sLhs ∧
+      ReadImage envHere opLoads mRhs sRhs ∧
+      sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal := by
+  obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, _⟩ := hLower
+  obtain ⟨sBlock, hSBlock, _, _, _, hIL⟩ := hBlocks mBlock hMBlock
+  obtain ⟨t, mDst, mLhs, mRhs, guardBlock, sDst, sFlag, sLhs, sRhs, no, contBlock, contVal,
+    envHere, opLoads, hPlain, hLoads, hLhsImg, hRhsImg, hGuardMem, hGuard, _⟩ :=
+    (show SSAGraph.InstsLower _ _ _ _ _ _ _ _ _ _ from ⟨_,hIL⟩).residualAdd_guarded hSBlock hMOp hRes
+  exact ⟨t, mDst, mLhs, mRhs, sLhs, sRhs, no, contBlock, contVal, envHere, opLoads,
+    hPlain, hLoads, hLhsImg, hRhsImg, ⟨guardBlock, hGuardMem, sDst, sFlag, hGuard⟩⟩
+
+/-- Every `SSAInst.addWithOverflow` in `sGraph` lowered via `LowersFrom mGraph` has distinct
+destinations and traces to either a matching guarded residual plain addition (with operand
+images and continuation) or an existing `MemoryInst.addWithOverflow` in `mGraph`. -/
+theorem SSAGraph.LowersFrom.addWithOverflow_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {mGraph : MemoryGraph lang} {sGraph : SSAGraph lang}
+    (hLower : sGraph.LowersFrom mGraph)
+    {sBlock : SSABlock lang} (hSBlock : sBlock ∈ sGraph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : SSAValue Ty (lang.intTy t)}
+    {flag : SSAValue Ty lang.bool} {lhs rhs : SSARead Ty lang.literal (lang.intTy t)}
+    (hSOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ sBlock.body) :
+    dst.id ≠ flag.id ∧
+    ∃ mBlock ∈ mGraph.blocks.toList, ∃ mOp ∈ mBlock.body, mOp.origin = origin ∧
+      ((∃ mDst mLhs mRhs no contBlock contVal envHere opLoads,
+          mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
+          AllLoads opLoads ∧
+          ReadImage envHere opLoads mLhs lhs ∧
+          ReadImage envHere opLoads mRhs rhs ∧
+          sGraph.BlockGuardsAddWithOverflow sBlock t origin dst flag lhs rhs no contBlock contVal) ∨
+        (∃ mDst mFlag mLhs mRhs envHere opLoads,
+          mOp.instruction = .addWithOverflow t mDst mFlag mLhs mRhs ∧
+          AllLoads opLoads ∧
+          ReadImage envHere opLoads mLhs lhs ∧
+          ReadImage envHere opLoads mRhs rhs)) := by
+  obtain ⟨blockMap, envAt, emittedBy, plainBy, _, hBlocks, hAccounted, _⟩ := hLower
+  obtain ⟨mBlock, hMBlock, hInEm⟩ :=
+    hAccounted sBlock hSBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hSOp
+  obtain ⟨sEntry, _, _, _, _, trace⟩ := hBlocks mBlock hMBlock
+  have hIL : SSAGraph.InstsLower mGraph sGraph blockMap envAt sEntry (envAt mBlock.id)
+      mBlock.body mBlock.ending sEntry.body (emittedBy mBlock.id) := ⟨_,trace⟩
+  obtain ⟨t', sDst', sFlag', sLhs', sRhs', mOp, hMOp, hOpEq, hNe, hCase⟩ :=
+    hIL.emitted_sound hInEm
+  have hParts := LocatedOp.mk.inj hOpEq
+  have hOrigEq : origin = mOp.origin := hParts.1
+  have hInstEq := hParts.2
+  cases hOrigEq
+  cases hInstEq
+  exact ⟨hNe, mBlock, hMBlock, mOp, hMOp, rfl, hCase⟩
+
+/-- Backward coverage uses the same derivation as forward lowering. -/
+theorem SSAGraph.LowersFrom.plainAdd_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {mg : MemoryGraph lang} {sg : SSAGraph lang} (lower : sg.LowersFrom mg)
+    {sb op} (hb : sb ∈ sg.blocks.toList) (ho : op ∈ sb.body) (plain : op.instruction.IsPlainAdd) :
+    ∃ mb ∈ mg.blocks.toList, ∃ m ∈ mb.body,
+      m.origin = op.origin ∧ m.instruction.IsPlainAdd ∧ ¬ m.instruction.HasResidualAdd := by
+  obtain ⟨bm, ea, overflow, plainBy, _, blocks, _, coverage, _⟩ := lower
+  obtain ⟨mb, hm, member⟩ := coverage _ hb _ ho plain
+  obtain ⟨_, _, _, _, _, trace⟩ := blocks mb hm
+  exact ⟨mb, hm, trace.plain_sound member⟩
+
+/-- Every residual plain addition in `memory` lowers in the same function of `ssa` through
+a structural SSA correspondence (`SSAGraph.LowersFrom`):
+- the guard block's last instruction is an `addWithOverflow` at the exact same origin and
+  width with distinct destinations, operating on the SSA images of the Memory op's arguments;
+- the true edge branches with no arguments to an empty `.trap .overflow` block at that origin;
+- the false edge supplies the wrapped value to the continuation block, which lowers the
+  remaining instructions and terminator of the Memory block;
+- every plain SSA add in the graph traces to a non-residual Memory add; and
+- every `SSAInst.addWithOverflow` in `ssa` has distinct destinations and traces either to
+  that guarded lowering of a residual plain addition or to an existing `MemoryInst.addWithOverflow`
+  of the same width at the same origin in `memory` (preventing spurious runtime overflow guards
+  on discharged plain additions). -/
+def ResidualAddsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
+  (∀ fn mLocals mGraph, (fn, mLocals, mGraph) ∈ memory.functions →
+    mGraph.HasResidualAdd →
+      ∃ sLocals sGraph, (fn, sLocals, sGraph) ∈ ssa.functions ∧
+        sGraph.LowersFrom mGraph) ∧
+  ∀ fn sLocals sGraph, (fn, sLocals, sGraph) ∈ ssa.functions →
+    ∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
+      match sOp.instruction with
+      | .addWithOverflow t dst flag _ _ =>
+        dst.id ≠ flag.id ∧
+        ∃ mLocals mGraph, (fn, mLocals, mGraph) ∈ memory.functions ∧
+          ((mGraph.HasResidualAdd ∧ sGraph.LowersFrom mGraph) ∨
+            (¬ mGraph.HasResidualAdd ∧
+              ∃ mBlock ∈ mGraph.blocks.toList, ∃ mOp ∈ mBlock.body,
+                mOp.origin = sOp.origin ∧
+                match mOp.instruction with
+                | .addWithOverflow mt .. => mt = t
+                | _ => False))
+      | _ => True
+
+/-- Every residual plain addition in `memory` has a matching SSA guard bound to the SSA
+images of its arguments, its overflow trap block, and its continuation receiving the wrapped value. -/
+theorem ResidualAddsMatch.guards_of_residualAdd {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {memory : Memory lang profile} {ssa : SSA lang profile}
+    (hMatch : ResidualAddsMatch memory ssa)
+    {fn mLocals mGraph} (hFn : (fn, mLocals, mGraph) ∈ memory.functions)
+    {mBlock : MemoryBlock lang} (hMBlock : mBlock ∈ mGraph.blocks.toList)
+    {mOp : LocatedOp (MemoryInst lang)} (hMOp : mOp ∈ mBlock.body)
+    (hRes : mOp.instruction.HasResidualAdd) :
+    ∃ t mDst mLhs mRhs sLocals sGraph sLhs sRhs no contBlock contVal envHere opLoads,
+      mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
+      (fn, sLocals, sGraph) ∈ ssa.functions ∧
+      AllLoads opLoads ∧
+      ReadImage envHere opLoads mLhs sLhs ∧
+      ReadImage envHere opLoads mRhs sRhs ∧
+      sGraph.GuardsAddWithOverflow t mOp.origin sLhs sRhs no contBlock contVal ∧
+      ∀ sBlock ∈ sGraph.blocks.toList, ∀ sOp ∈ sBlock.body,
+        sOp.instruction.IsPlainAdd →
+          ∃ sourceBlock ∈ mGraph.blocks.toList, ∃ source ∈ sourceBlock.body,
+            source.origin = sOp.origin ∧ source.instruction.IsPlainAdd ∧
+              ¬ source.instruction.HasResidualAdd := by
+  obtain ⟨sLocals, sGraph, hSFn, hLower⟩ :=
+    hMatch.1 fn mLocals mGraph hFn ⟨mBlock, hMBlock, mOp, hMOp, hRes⟩
+  obtain ⟨t, mDst, mLhs, mRhs, sLhs, sRhs, no, contBlock, contVal, envHere, opLoads,
+    hPlain, hLoads, hLhsImg, hRhsImg, hGuard⟩ :=
+    hLower.residualAdd_guarded hMBlock hMOp hRes
+  exact ⟨t, mDst, mLhs, mRhs, sLocals, sGraph, sLhs, sRhs, no, contBlock, contVal,
+    envHere, opLoads, hPlain, hSFn, hLoads, hLhsImg, hRhsImg, hGuard,
+    fun _ hb _ ho plain => hLower.plainAdd_accounted hb ho plain⟩
+
+/-- Every `SSAInst.addWithOverflow` in an SSA graph satisfying `ResidualAddsMatch` has
+distinct result and overflow-flag destinations. -/
+theorem ResidualAddsMatch.addWithOverflow_distinct {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {memory : Memory lang profile} {ssa : SSA lang profile}
+    (hMatch : ResidualAddsMatch memory ssa)
+    {fn sLocals sGraph} (hFn : (fn, sLocals, sGraph) ∈ ssa.functions)
+    {sBlock : SSABlock lang} (hBlock : sBlock ∈ sGraph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : SSAValue Ty (lang.intTy t)}
+    {flag : SSAValue Ty lang.bool} {lhs rhs : SSARead Ty lang.literal (lang.intTy t)}
+    (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ sBlock.body) :
+    dst.id ≠ flag.id :=
+  (hMatch.2 fn sLocals sGraph hFn sBlock hBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hOp).1
+
+/-- Backward accountability of `ResidualAddsMatch`: every `SSAInst.addWithOverflow` in `ssa`
+has distinct destinations and traces in the same function of `memory` to either a matching
+guarded residual plain addition (with operand images and continuation) or an existing
+`MemoryInst.addWithOverflow` of the same width at the same origin. -/
+theorem ResidualAddsMatch.addWithOverflow_accounted {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {memory : Memory lang profile} {ssa : SSA lang profile}
+    (hMatch : ResidualAddsMatch memory ssa)
+    {fn sLocals sGraph} (hFn : (fn, sLocals, sGraph) ∈ ssa.functions)
+    {sBlock : SSABlock lang} (hBlock : sBlock ∈ sGraph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : SSAValue Ty (lang.intTy t)}
+    {flag : SSAValue Ty lang.bool} {lhs rhs : SSARead Ty lang.literal (lang.intTy t)}
+    (hOp : ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∈ sBlock.body) :
+    dst.id ≠ flag.id ∧
+    ∃ mLocals mGraph, (fn, mLocals, mGraph) ∈ memory.functions ∧
+      ∃ mBlock ∈ mGraph.blocks.toList, ∃ mOp ∈ mBlock.body, mOp.origin = origin ∧
+        ((∃ mDst mLhs mRhs no contBlock contVal envHere opLoads,
+            mOp.instruction.ResidualPlainAdd t mDst mLhs mRhs ∧
+            AllLoads opLoads ∧
+            ReadImage envHere opLoads mLhs lhs ∧
+            ReadImage envHere opLoads mRhs rhs ∧
+            sGraph.BlockGuardsAddWithOverflow sBlock t origin dst flag lhs rhs no contBlock contVal) ∨
+          match mOp.instruction with
+          | .addWithOverflow mt .. => mt = t
+          | _ => False) := by
+  obtain ⟨hNe, mLocals, mGraph, hMFn, hCases⟩ :=
+    hMatch.2 fn sLocals sGraph hFn sBlock hBlock ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ hOp
+  refine ⟨hNe, mLocals, mGraph, hMFn, ?_⟩
+  rcases hCases with ⟨_, hLower⟩ | ⟨_, mBlock, hMB, mOp, hMO, hOrig, hInst⟩
+  · obtain ⟨_, mBlock, hMB, mOp, hMO, hOrig, hCase⟩ :=
+      hLower.addWithOverflow_accounted hBlock hOp
+    refine ⟨mBlock, hMB, mOp, hMO, hOrig, ?_⟩
+    rcases hCase with hRes | ⟨mDst, mFlag, mLhs, mRhs, _, _, hEq, _, _, _⟩
+    · exact .inl hRes
+    · rw [hEq]; exact .inr rfl
+  · exact ⟨mBlock, hMB, mOp, hMO, hOrig, .inr hInst⟩
+
+/-- All obligations on the concrete SSA output. The final proposition is instantiated
+with behavioral refinement at registration and with True for structural realizability. -/
+def BuildsSSAWith (memory : Memory lang profile) (ssa : SSA lang profile) (post : Prop) : Prop :=
   ssa.project = memory.project ∧ ssa.entry = memory.entry ∧ ssa.layouts = memory.layouts ∧
-  (ssa.signatures = memory.signatures ∧ ssa.declarations = memory.declarations) ∧ PreservesOrigins memory.origins ssa.origins ∧
-  BehaviorRefinement (Memory.Execution (language := language)) (SSA.Execution (language := language))
-    (Memory.Execution (language := language)).result (SSA.Execution (language := language)).result memory ssa
+  (ssa.signatures = memory.signatures ∧ ssa.declarations = memory.declarations) ∧
+  PreservesOrigins memory.origins ssa.origins ∧ ResidualAddsMatch memory ssa ∧ post
+
+abbrev BuildsSSAStructure (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
+  BuildsSSAWith memory ssa True
+
+def BuildsSSA (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
+  BuildsSSAWith memory ssa
+    (BehaviorRefinement (Memory.Execution (language := language)) (SSA.Execution (language := language))
+      (Memory.Execution (language := language)).result (SSA.Execution (language := language)).result memory ssa)
+
+theorem BuildsSSA.residualAddsMatch {memory : Memory lang profile} {ssa : SSA lang profile}
+    (built : BuildsSSA (language := language) memory ssa) :
+    ResidualAddsMatch memory ssa :=
+  built.2.2.2.2.2.1
 
 /-- BIR formation re-encodes the entry graph. Linked behavior is checked
 separately, so unreachable helper bodies can differ. -/
@@ -1831,7 +5228,7 @@ def BIR.requiresLCBLinking (bir : BIR lang profile) : Bool :=
 
 def LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
-  ((Backend.LCB.job output.body :: List.map Prod.snd output.additionalJobs).map
+  ((Backend.LCBJob.lcbFunctionJob output.body :: List.map Prod.snd output.additionalJobs).map
     (fun job => job.code.symbol.name)).Nodup ∧
   output.sites = bir.sites ∧ output.RuntimeMatches bir.project ∧
   BehaviorRefinement (BIR.Execution (language := language)) (LCBInput.Execution _ bir.project)
@@ -1845,7 +5242,7 @@ def LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.oper
 def EmitsLCB (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
   profile.backend = .lcb ∧
-  LeanCompilerBackend.Verified.validateJob (Backend.LCB.job output.body) = .ok () ∧
+  LeanCompilerBackend.Verified.validateJob (Backend.LCBJob.lcbFunctionJob output.body) = .ok () ∧
   (∀ pair ∈ output.additionalJobs, LeanCompilerBackend.Verified.validateJob pair.2 = .ok ()) ∧
   LCBEncoding language bir output
 

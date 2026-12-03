@@ -2,6 +2,8 @@ import Concrete.Memory.Refinement
 import ConcreteSpec.Proofs.Hybrid
 import ConcreteSpec.Proofs.Memory
 import ConcreteSpec.Proofs.Scalar
+import Concrete.SealedEquations.Interfaces.Contracts
+import ConcreteSpec.SealedEquations.StageInterface
 
 namespace Concrete.Memory
 
@@ -54,34 +56,34 @@ structure StepLanguage (language : CoreLanguage) (profile : Profile)
     (∃ res, language.operation env op tys ty vals tgt [] before res [] before) ∨
     (∀ res, ¬ language.operation env op tys ty vals tgt [] before res [] before)
 
-def SliceValidVal : EarlyTy ⊕ Bool → EarlyValue → Prop
-  | .inl (.scalar (.int intTy)), .scalar (.int actual n) => actual = intTy ∧ intTy.InRange n
-  | .inl (.scalar .bool), .scalar (.bool _) => True
-  | .inl (.scalar .unit), .scalar .unit => True
-  | .inl (.scalar .char), .scalar (.char c) => CVal.Valid (.char c)
-  | .inl (.nominal id), .other actual => actual = id
+def SliceValidVal : EarlyTy → EarlyValue → Prop
+  | .scalar (.int intTy), .scalar (.int actual n) => actual = intTy ∧ intTy.InRange n
+  | .scalar .bool, .scalar (.bool _) => True
+  | .scalar .unit, .scalar .unit => True
+  | .scalar .char, .scalar (.char c) => CVal.Valid (.char c)
+  | .nominal id, .other actual => actual = id
   | _, _ => False
 
 private def earlyOpMirror (env : Declarations) (op : Operator)
-    (types : List (EarlyTy ⊕ Bool)) (ty : EarlyTy ⊕ Bool) (values : List EarlyValue) : Res EarlyValue :=
+    (types : List EarlyTy) (ty : EarlyTy) (values : List EarlyValue) : Res EarlyValue :=
   match op, types, ty, values with
-  | .named ⟨"destructureEmpty"⟩, [.inl (.nominal id)], .inl (.scalar .unit), [.other actual] =>
+  | .named ⟨"destructureEmpty"⟩, [.nominal id], .scalar .unit, [.other actual] =>
     if actual = id && env.emptyLinear id then .ok (.scalar .unit) else .stuck
-  | .named ⟨"constructEmpty"⟩, [], .inl (.nominal id), [] =>
+  | .named ⟨"constructEmpty"⟩, [], .nominal id, [] =>
     if env.emptyLinear id then .ok (.other id) else .stuck
-  | .read, [.inl (.nominal src)], .inl (.nominal dst), [.other value] =>
+  | .read, [.nominal src], .nominal dst, [.other value] =>
     if src = dst && value = dst && env.emptyLinear dst then .ok (.other value) else .stuck
-  | .read, [.inl (.scalar input)], .inl (.scalar result), [.scalar value] =>
+  | .read, [.scalar input], .scalar result, [.scalar value] =>
     if input = result ∧ value.ty = result then .ok (.scalar value) else .stuck
-  | .arithmetic (.plain .add), [.inl (.scalar (.int left)), .inl (.scalar (.int right))],
-      .inl (.scalar (.int result)), [.scalar (.int lt l), .scalar (.int rt r)] =>
+  | .arithmetic (.plain .add), [.scalar (.int left), .scalar (.int right)],
+      .scalar (.int result), [.scalar (.int lt l), .scalar (.int rt r)] =>
     if left = result ∧ right = result ∧ lt = result ∧ rt = result then
       (plain result .add l r).map (CoreValue.scalar ∘ CVal.int result)
     else .stuck
   | _, _, _, _ => .stuck
 
 private theorem earlyOpMirror_valid (env : Declarations)
-    (op : Operator) (tys : List (EarlyTy ⊕ Bool)) (ty : EarlyTy ⊕ Bool) (vals : List EarlyValue)
+    (op : Operator) (tys : List EarlyTy) (ty : EarlyTy) (vals : List EarlyValue)
     (res : EarlyValue) (hvals : Pairwise2 SliceValidVal tys vals) :
     earlyOpMirror env op tys ty vals = .ok res → SliceValidVal ty res := by
   fun_cases earlyOpMirror env op tys ty vals <;> intro hop
@@ -136,40 +138,34 @@ theorem sliceLanguage_stepLanguage (slice : Slice) (profile : Profile) :
   noFields _ _ := rfl
   noActiveFields env ty v fs h := by
     cases ty with
-    | inr _ => cases h
-    | inl ety =>
-      cases ety with
+    | scalar _ => cases h
+    | nominal id =>
+      cases v with
       | scalar _ => cases h
-      | nominal id =>
-        cases v with
-        | scalar _ => cases h
-        | other actual =>
-          simp only [sliceLanguage] at h
-          split at h
-          · cases h; rfl
-          · contradiction
+      | other actual =>
+        simp only [sliceLanguage] at h
+        split at h
+        · cases h; rfl
+        · contradiction
   pureOp _ _ _ _ _ _ _ _ _ _ _ h := ⟨h.1, h.2.2.1, h.2.2.2⟩
   opStoreIndep _ _ _ _ _ _ _ _ _ h := ⟨h.1, h.2.1, h.2.2.1, rfl⟩
   literalValid ty bs v h := by
     cases ty with
-    | inr _ => cases h
-    | inl ety =>
-      cases ety with
-      | nominal _ => cases h
-      | scalar sty =>
-        cases sty with
-        | bool | unit | char => cases h
-        | int intTy =>
-          simp only [sliceLanguage] at h
-          split at h
-          · rename_i hlen
-            cases h
-            refine ⟨rfl, ofBits_inRange_constructive intTy _ ?_⟩
-            have hlt := Mem.leValue_lt (bs.map UInt8.toFin)
-            rw [List.length_map, hlen] at hlt
-            rw [← Mem.intByte_power]
-            exact hlt
-          · contradiction
+    | nominal _ => cases h
+    | scalar sty =>
+      cases sty with
+      | bool | unit | char => cases h
+      | int intTy =>
+        simp only [sliceLanguage] at h
+        split at h
+        · rename_i hlen
+          cases h
+          refine ⟨rfl, ofBits_inRange_constructive intTy _ ?_⟩
+          have hlt := Mem.leValue_lt (bs.map UInt8.toFin)
+          rw [List.length_map, hlen] at hlt
+          rw [← Mem.intByte_power]
+          exact hlt
+        · contradiction
   operationValid env op tys ty vals _ _ _ res _ _ hvals h := by
     obtain ⟨_, hop, _, _⟩ := h
     exact earlyOpMirror_valid env op tys ty vals res hvals (by with_unfolding_all exact hop)
@@ -179,42 +175,43 @@ theorem sliceLanguage_stepLanguage (slice : Slice) (profile : Profile) :
       | mk _ bt _ _ => cases bt <;> rfl
     rw [htgt] at hlay
     cases ty with
-    | inr _ => with_unfolding_all simp [sliceLanguage] at hlay
-    | inl ety =>
-      cases ety with
-      | nominal id =>
-        with_unfolding_all simp only [sliceLanguage, Slice0Layout.linuxX8664Profile,
-          Slice0Layout.Profile.withByteOrder, bind, Option.bind, Option.pure_def] at hlay
-        split at hlay
+    | nominal id =>
+      with_unfolding_all simp only [sliceLanguage, Slice0Layout.linuxX8664Profile,
+        Slice0Layout.Profile.withByteOrder] at hlay
+      split at hlay
+      · split at hlay
         · contradiction
-        · split at hlay
-          · simp only [Slice0Layout.query, Slice0Layout.Layout.byteSize,
+        · rename_i shape heq
+          split at heq
+          · cases heq
+            simp only [Slice0Layout.query, Slice0Layout.Layout.byteSize,
               Slice0Layout.Layout.alignment, Option.some.injEq] at hlay
             cases hlay
             exact (Nat.lt_irrefl 0 hpos).elim
           · contradiction
-      | scalar sty =>
-        cases sty with
-        | bool | unit | char => with_unfolding_all simp [sliceLanguage] at hlay
-        | int intTy =>
-          with_unfolding_all simp only [sliceLanguage, Slice0Layout.linuxX8664Profile,
-            Slice0Layout.Profile.withByteOrder, bind, Option.bind, Option.pure_def] at hlay
-          split at hlay
-          · contradiction
-          · have hfits : intTy.byteSize ≤ linuxX8664.maxObject := by cases intTy <;> decide
-            simp only [Slice0Layout.query, hfits, ↓reduceDIte, Slice0Layout.Layout.byteSize,
-              Slice0Layout.Layout.alignment, Option.some.injEq] at hlay
-            subst layout
-            refine ⟨intTy, rfl, rfl, ?_⟩
-            intro v hv
-            cases v with
-            | other _ => exact hv.elim
-            | scalar sv =>
-              cases sv with
-              | bool _ | unit | char _ => exact hv.elim
-              | int actual n =>
-                obtain ⟨rfl, hr⟩ := hv
-                exact ⟨n, rfl, hr⟩
+      · contradiction
+    | scalar sty =>
+      cases sty with
+      | bool | unit | char => with_unfolding_all simp [sliceLanguage] at hlay
+      | int intTy =>
+        with_unfolding_all simp only [sliceLanguage, Slice0Layout.linuxX8664Profile,
+          Slice0Layout.Profile.withByteOrder] at hlay
+        split at hlay
+        · have hfits : intTy.byteSize ≤ linuxX8664.maxObject := by cases intTy <;> decide
+          simp only [Slice0Layout.query, hfits, ↓reduceDIte, Slice0Layout.Layout.byteSize,
+            Slice0Layout.Layout.alignment, Option.some.injEq] at hlay
+          subst layout
+          refine ⟨intTy, rfl, rfl, ?_⟩
+          intro v hv
+          cases v with
+          | other _ => exact hv.elim
+          | scalar sv =>
+            cases sv with
+            | bool _ | unit | char _ => exact hv.elim
+            | int actual n =>
+              obtain ⟨rfl, hr⟩ := hv
+              exact ⟨n, rfl, hr⟩
+        · contradiction
   opDecidable env op tys ty vals _ _ := by
     cases hop : earlyOpMirror env op tys ty vals with
     | ok res => exact .inl ⟨res, rfl, by with_unfolding_all exact hop, rfl, rfl⟩
@@ -239,6 +236,8 @@ private def instChange (inst : MemoryInst lang) (root : PlaceId) : Option Bool :
   | .call _ dst .. => if dst.any (·.2.logical.root == root) then some true else none
   | .destructure _ bindings =>
     if bindings.any (·.2.2.logical.root == root) then some true else none
+  | .addWithOverflow _ dst flag _ _ =>
+    if dst.logical.root = root || flag.logical.root = root then some true else none
   | .assign .. => none
 
 private def instIsBegin : MemoryInst lang → Bool
@@ -307,7 +306,7 @@ private theorem staticStep_begin_def {locals : LocalTypes Ty} {op : LocatedOp (M
       simp only [staticStep, instChange, hinst]
       by_cases eq : dst.logical.root = r <;> simp [eq]
     · cases hdef
-  | assign _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
+  | assign _ _ | addWithOverflow _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
     simp [definitionRoot, hinst] at hdef
 
 private theorem dynamicStep_begin_def {locals : LocalTypes Ty} {op : LocatedOp (MemoryInst lang)} {root : PlaceId}
@@ -329,7 +328,7 @@ private theorem dynamicStep_begin_def {locals : LocalTypes Ty} {op : LocatedOp (
       simp only [instChange]
       by_cases eq : dst.logical.root = r <;> simp [eq]
     · cases hdef
-  | assign _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
+  | assign _ _ | addWithOverflow _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
     simp [definitionRoot, hinst] at hdef
 
 private theorem bodyPlacement_dynamicFold_eq {locals : LocalTypes Ty} {live : PlaceId → Option Bool}
@@ -541,6 +540,8 @@ private def reclassInst (cls : PlaceId → StorageClass) : MemoryInst lang → M
   | .assign dst src => .assign (reclassPlace cls dst) (reclassRead cls src)
   | .op dst op args checks addresses =>
     .op (reclassPlace cls dst) op (reclassArgs cls args) checks (addresses.map (reclassParam cls))
+  | .addWithOverflow t dst flag lhs rhs =>
+    .addWithOverflow t (reclassPlace cls dst) (reclassPlace cls flag) (reclassRead cls lhs) (reclassRead cls rhs)
   | .beginLifetime p => .beginLifetime p
   | .endLifetime p => .endLifetime p
   | .destructure src bindings =>
@@ -585,7 +586,7 @@ private theorem reclassGraph_eq_prepare {language : CoreLanguage} {lang : Loweri
     prepared.functions = List.map (fun (fn, locals, graph) =>
       let classes := List.map (fun (r, ty) => (r, storageClass (language := language) mir fn r ty)) locals
       (fn, locals, reclassGraph classes graph)) mir.logicalView.functions := by
-  unfold prepareGraph at hprep
+  unfold prepareGraph MIR.promotionView at hprep
   simp only [bind, Except.bind] at hprep
   split at hprep
   · contradiction
@@ -625,6 +626,8 @@ private theorem reclassGraph_eq_prepare {language : CoreLanguage} {lang : Loweri
                   change Args.cons _ _ = Args.cons _ _
                   congr 1
                   · cases a <;> rfl
+              | addWithOverflow t dst flag lhs rhs =>
+                cases lhs <;> cases rhs <;> rfl
               | beginLifetime _ => rfl
               | endLifetime _ => rfl
               | destructure src bindings => rfl
@@ -873,6 +876,7 @@ private def InstVirtual {Ty : Type} {lowering : LoweringLanguage Ty} :
   | .assign dst src => dst.storage = .virtual ∧ ReadVirtual src
   | .op dst _ args _ addrs =>
     dst.storage = .virtual ∧ ArgsVirtual args ∧ ∀ a ∈ addrs, a.2.storage = .virtual
+  | .addWithOverflow .. => False
   | .beginLifetime _ => False
   | .endLifetime _ => True
   | .destructure src bs =>
@@ -994,11 +998,11 @@ private structure BlockCorresp (mir : MIR lang profile) (memory : Interfaces.Mem
 
 private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {fn locals srcGraph}
     (hsrc : AList.lookup mir.logicalView.functions fn = some (locals, srcGraph)) :
     ∃ physGraph, FnCorresp mir memory fn locals srcGraph physGraph := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨prepared, hprep, hplaced⟩ := handoff.placement
   obtain ⟨hstorEq, hfnsEq⟩ := reclassGraph_eq_prepare hprep
   obtain ⟨_, hmemStor, _⟩ := lowerGraph_fn_keys ok hprep
@@ -1008,11 +1012,11 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
     exact List.mem_map.mpr ⟨(fn, locals, srcGraph), hsrcMem, rfl⟩
   obtain ⟨physGraph, hdstMem, hpl⟩ := hplaced fn locals _ hprepMem
   have hdstLookup : AList.lookup memory.functions fn = some (locals, physGraph) :=
-    AList.lookup_of_mem handoff.handoff.1.1 hdstMem
+    AList.lookup_of_mem handoff.viewWF.1.1 hdstMem
   obtain ⟨hlocNd, hsrcWF, hsrcSig⟩ := sourceWF.1.2.2.2.2.2.2 fn locals srcGraph hsrcMem
-  obtain ⟨_, hdstWF, hdstSig⟩ := handoff.handoff.1.2.2.2.2.2.2 fn locals physGraph hdstMem
+  obtain ⟨_, hdstWF, hdstSig⟩ := handoff.viewWF.1.2.2.2.2.2.2 fn locals physGraph hdstMem
   have hstorLookup : AList.lookup memory.storage fn = some (fnClasses mir fn locals) := by
-    apply AList.lookup_of_mem handoff.handoff.1.2.2.1
+    apply AList.lookup_of_mem handoff.viewWF.1.2.2.1
     rw [hmemStor, hstorEq]
     exact List.mem_map.mpr ⟨(fn, locals, srcGraph), hsrcMem, rfl⟩
   have hsrcStorLookup : AList.lookup mir.logicalView.storage fn = some (locals.map fun _ => .virtual) := by
@@ -1030,11 +1034,11 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
 
 private theorem fnCorresp_of_dst {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {fn locals physGraph}
     (hdst : AList.lookup memory.functions fn = some (locals, physGraph)) :
     ∃ srcGraph, FnCorresp mir memory fn locals srcGraph physGraph := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨prepared, hprep, _⟩ := handoff.placement
   obtain ⟨hfnKeys, _, _⟩ := lowerGraph_fn_keys ok hprep
   obtain ⟨hprepKeys, _, _, _⟩ := prepareGraph_tables hprep sourceWF.1
@@ -1209,15 +1213,15 @@ private def observeHosted (memory : Interfaces.Memory lang profile)
     (state : MemoryRegisters language profile) : Option Concrete.Contracts.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
-  | .trapped status kind span bytes =>
+  | .trapped status kind _ bytes =>
     let block ← memory.blockAt state
     let origin ← match block.body[state.instruction]? with
       | some op => some op.origin
       | none => match block.ending with
         | .trap _ origin => some origin
         | _ => none
-    let file ← memory.project.files[span.file.index]?
-    return .trapped status kind ⟨⟨origin.operation.id⟩, ⟨file.path.render.text, span.line, span.col⟩⟩ bytes
+    let site ← runtimeSite memory.project origin
+    return .trapped status kind site bytes
   | .startupRefused status bytes => return .startupRefused status bytes
   | .resourceExhausted => return .resourceExhausted
 
@@ -1233,7 +1237,7 @@ private theorem dst_result_iff (memory : Interfaces.Memory lang profile) (q : Me
 
 private theorem entry_no_params {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir) :
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir) :
     ∃ locals srcGraph physGraph srcEntry physEntry,
       BlockCorresp mir memory mir.entry locals srcGraph physGraph srcEntry physEntry ∧
       srcEntry.id = srcGraph.entry ∧ physEntry.id = physGraph.entry ∧
@@ -1242,7 +1246,7 @@ private theorem entry_no_params {mir : MIR lang profile} {memory : Interfaces.Me
         ⟨⟨mir.entry, srcGraph.entry, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩ ∧
       ∀ q, Dst.initial memory q →
         q = ⟨⟨mir.entry, physGraph.entry, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩ := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   have hmem : mir.entry ∈ List.map Prod.fst mir.logicalView.functions := sourceWF.2.1
   obtain ⟨⟨fn', locals, srcGraph⟩, hsrcMem, hfeq⟩ := List.mem_map.mp hmem
   dsimp only at hfeq
@@ -2110,7 +2114,7 @@ private theorem sourceInv_step (hl : StepLanguage language profile ValidVal)
         hss.active.initSubLive, hss.active.initIffVals, hss.active.valsValid,
         hss.active.noMat, hss.active.noZero, hss.active.noMoved, hss.active.noAddr⟩,
         hss.callers, hss.callersVirtual, by simp [heffsNil, hss.noEffects], hss.noOwn, hss.noNextAddr, hss.notExhausted⟩
-    | beginLifetime root =>
+    | beginLifetime _ | addWithOverflow _ _ _ _ _ =>
       have hvir := (logicalView_graphVirtual mir (AList.lookup_mem hfn) srcBlock
         (List.mem_of_find?_eq_some (by rwa [Array.find?_toList]))).2.1 op (List.mem_of_getElem? hget)
       rw [hkind] at hvir; exact hvir.elim
@@ -2237,7 +2241,7 @@ private theorem sourceInv_step (hl : StepLanguage language profile ValidVal)
 private theorem sourceInv_reachable (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     {p : MemoryRegisters language profile} (hfin : Src.finite mir p) :
     SourceInv mir ValidVal p := by
   obtain ⟨locals, srcGraph, _, srcEntry, _, hbc, hseId, _, _, _, hsrcInit, _⟩ :=
@@ -2907,14 +2911,14 @@ private theorem targetInv_static_sound {mir : MIR lang profile} {memory : Interf
 
 private theorem targetInv_begin_valid {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {q : MemoryRegisters language profile} {locals srcGraph physGraph srcBlock physBlock}
     (ht : TargetInv mir memory q)
     (hbc : BlockCorresp mir memory q.frame locals srcGraph physGraph srcBlock physBlock)
     (root : PlaceId)
     (hdecl : (AList.lookup locals root).isSome = true) (hfresh : root ∉ q.live) :
     memory.BeginValid q root := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨ty, hlu⟩ := Option.isSome_iff_exists.mp hdecl
   obtain ⟨classes, hstor, hvir | ⟨hmat, slots, lay, hlayFn, hlayLu, _⟩⟩ :=
     handoff.layouts.1 q.frame locals physGraph hbc.fnC.dstMem root ty (AList.lookup_mem hlu)
@@ -2930,7 +2934,7 @@ private theorem targetInv_begin_valid {mir : MIR lang profile} {memory : Interfa
     · have hpos : 0 < lay.size := Nat.pos_of_ne_zero hz
       have hck : memory.TransferCheckpoint q profile.memoryTarget.addressCeiling :=
         targetStateWF_transferCheckpoint ht.stateWF (Nat.le_refl _)
-      have hfits := Interfaces.Memory.ParamSpaceFits.at_bound handoff.handoff.2.2.2 hck
+      have hfits := Interfaces.Memory.ParamSpaceFits.at_bound handoff.viewWF.layoutsWF hck
         [⟨ty, ⟨⟨root, []⟩, .materialized⟩⟩]
       simp only [Interfaces.Memory.ParamSpaceFits, Interfaces.Memory.freshLayouts,
         Interfaces.Memory.freshLayoutsFrom, List.map_cons, List.map_nil,
@@ -2942,11 +2946,11 @@ private theorem targetInv_begin_valid {mir : MIR lang profile} {memory : Interfa
 private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {q q' : MemoryRegisters language profile}
     (ht : TargetInv mir memory q) (htick : Dst.step memory q q') :
     TargetInv mir memory q' := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   have hraw : memory.Step q q' := htick.2.1
   unfold Interfaces.Memory.Step at hraw
   split at hraw
@@ -3184,6 +3188,25 @@ private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
                     by change afterRead.live.contains r = _; rw [hla, hl']⟩⟩
             · exact ht.callersAligned c (hca ▸ hc')
           exact ⟨hfinWF, hcalleeAlign, hcallersAlign⟩
+      | addWithOverflow _ _ _ _ _ =>
+        have hnoBeg : ∀ op' ∈ (reclassBlock (fnCls mir q.frame locals) srcBlock).body,
+            instIsBegin op'.instruction = false := by
+          intro op' hop'
+          simp only [reclassBlock, List.mem_map] at hop'
+          obtain ⟨sOp, hsOp, rfl⟩ := hop'
+          exact (reclassInst_noBegin _ _).trans (instVirtual_noBegin ((hfc.virtualGraph srcBlock
+            ((array_find_id_iff hfc.srcWF.1).mp hbc.srcFind).1).2.1 sOp hsOp))
+        have hbp := bodyPlacement_at_pc hbc.placedB.body hnoBeg (fun i => !instIsBegin i) (fun _ => rfl) (Nat.le_of_lt hlt)
+        rcases hbp.2.2 op hget with ⟨_, _, hbg, _⟩ | ⟨_, hsrcCls, _, _⟩
+        · rw [hkind] at hbg; cases hbg
+        · simp only [reclassBlock, List.getElem?_map] at hsrcCls
+          obtain ⟨sOp, hsget, hsrcCls⟩ := Option.map_eq_some_iff.mp hsrcCls
+          have hvir := (hfc.virtualGraph srcBlock
+            ((array_find_id_iff hfc.srcWF.1).mp hbc.srcFind).1).2.1 sOp (List.mem_of_getElem? hsget)
+          cases hsk : sOp.instruction with
+          | addWithOverflow _ _ _ _ _ => rw [hsk] at hvir; exact hvir.elim
+          | bind _ _ | assign _ _ | op _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
+            rw [← hsrcCls, hsk, reclassInst] at hkind; cases hkind
     | none =>
       rw [hget] at hbody
       obtain ⟨hpcLen, hctrl⟩ := hbody
@@ -3328,7 +3351,7 @@ private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
 private theorem targetInv_reachable (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     {q : MemoryRegisters language profile} (hfin : Dst.finite memory q) :
     TargetInv mir memory q := by
   obtain ⟨locals, srcGraph, physGraph, srcEntry, physEntry, hbc, _, hpeId, _, hphysEmpty, _, hdstInit⟩ :=
@@ -3478,11 +3501,11 @@ private theorem related_initializedAt_eq {mir : MIR lang profile} {memory : Inte
 
 private theorem related_ownerView_eq {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     (hrep : memory.RepresentsCheckpoint p q) (r : PlaceId) (ty : language.operands.Ty) (st : Own.Status) :
     memory.ownerView q r ty st = mir.logicalView.ownerView p r ty st := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   have hfn : p.frame = q.frame := hrep.1.2.1
   have haddr : p.addressIds = q.addressIds := hrep.2.2.2.1.1
   have hnext : p.nextAddressId = q.nextAddressId := hrep.2.2.2.2.2.1
@@ -3493,7 +3516,7 @@ private theorem related_ownerView_eq {mir : MIR lang profile} {memory : Interfac
 private theorem related_loadValue_eq (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -3502,7 +3525,7 @@ private theorem related_loadValue_eq (hl : StepLanguage language profile ValidVa
     {ty : language.operands.Ty} (srcPl : MemoryPlace _ ty) (hvir : srcPl.storage = .virtual) :
     memory.loadValue q (reclassPlace (fnCls mir q.frame locals) srcPl) =
       mir.logicalView.loadValue p srcPl := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   have hfn : p.frame = q.frame := hrep.1.2.1
   simp only [Interfaces.Memory.loadValue, reclassPlace, related_initializedAt_eq hs ht hrep]
   cases hinit : Interfaces.Memory.initializedAt p srcPl.logical.root srcPl.logical.path with
@@ -3528,7 +3551,7 @@ private theorem related_loadValue_eq (hl : StepLanguage language profile ValidVa
         simp [Interfaces.Memory.loadBacking, hvp, hpLive, hvir, hvalLu, hpath]
       obtain ⟨l', g', ty', stor', hfnMem', hlocLu', hcls', _, hvals'⟩ :=
         hrep.1.2.2.2.2.2.2.2.2.2.2.2.2 srcPl.logical.root hqLive
-      have hfnLu' := AList.lookup_of_mem handoff.handoff.1.1 hfnMem'
+      have hfnLu' := AList.lookup_of_mem handoff.viewWF.1.1 hfnMem'
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hfc.dstLookup.symm.trans hfnLu'))
       have hrtLu : AList.lookup locals srcPl.logical.root = some ty := by
         simpa only [Interfaces.Memory.rootType, hfn, hfc.srcLookup, bind, Option.bind] using hrt
@@ -3570,7 +3593,7 @@ private theorem related_backingRanges_nil {memory : Interfaces.Memory lang profi
 private theorem related_readValue (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -3836,7 +3859,7 @@ private theorem related_readValue (hl : StepLanguage language profile ValidVal)
 private theorem related_readArgs (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {types : List language.operands.Ty}
     (args : Args (MemoryRead _ lang.literal) types) (hvir : ArgsVirtual args)
     {p q : MemoryRegisters language profile}
@@ -3899,7 +3922,7 @@ private theorem related_readArgs (hl : StepLanguage language profile ValidVal)
 private theorem related_readOperands (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     (ops : List (Sigma (MemoryRead _ lang.literal))) (hvir : ∀ a ∈ ops, ReadVirtual a.2)
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
@@ -3962,7 +3985,7 @@ private theorem related_readOperands (hl : StepLanguage language profile ValidVa
 private theorem related_instructionTrap_eq (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -3999,10 +4022,11 @@ private theorem related_instructionTrap_eq (hl : StepLanguage language profile V
       obtain ⟨_, hp', _⟩ := hops.1 pair.1 pair.2 hq
       simp [hp']
   | bind _ _ | assign _ _ | beginLifetime _ | endLifetime _ | destructure _ _ => rfl
+  | addWithOverflow _ _ _ _ _ => exact hvir.elim
 
 private theorem related_canEnd_eq {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4030,16 +4054,16 @@ private theorem related_canEnd_extra {mir : MIR lang profile} {memory : Interfac
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
     (hrep : memory.RepresentsCheckpoint p q) {r : PlaceId}
     (hqLive : r ∈ q.live) (hpNotLive : r ∉ p.live) :
     memory.canEnd q r = true := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨l', g', ty, _, hfnMem', hlocLu', _, _, _⟩ :=
     hrep.1.2.2.2.2.2.2.2.2.2.2.2.2 r hqLive
-  have hfnLu' := AList.lookup_of_mem handoff.handoff.1.1 hfnMem'
+  have hfnLu' := AList.lookup_of_mem handoff.viewWF.1.1 hfnMem'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hfc.dstLookup.symm.trans hfnLu'))
   have hrt : memory.rootType q.frame r = some ty := by
     simp [Interfaces.Memory.rootType, hfc.dstLookup, hlocLu']
@@ -4056,7 +4080,7 @@ private theorem related_canEnd_extra {mir : MIR lang profile} {memory : Interfac
 
 private theorem related_all_canEnd_eq {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4345,7 +4369,7 @@ private theorem discardRemainder_of_noMoved {memory : Interfaces.Memory lang pro
 private theorem related_write_permits
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     {locals}
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -4392,7 +4416,7 @@ private theorem related_write_permits
 private theorem writes_target_to_source (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q q' : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4647,7 +4671,7 @@ private theorem writes_target_to_source (hl : StepLanguage language profile Vali
           have hvEq : val = v := by
             simp only [p', AList.lookup, ↓reduceIte, Option.some.injEq] at hvalLu; exact hvalLu.symm
           subst val
-          have hfnLu := AList.lookup_of_mem (lowerGraph_handoff ok sourceWF).handoff.1.1 hfm
+          have hfnLu := AList.lookup_of_mem (lowerGraph_formation ok sourceWF).viewWF.1.1 hfm
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hfc.dstLookup.symm.trans hfnLu))
           have hrtLu : AList.lookup locals srcPl.logical.root = some ty := by
             simpa only [Interfaces.Memory.rootType, hfn, hfc.srcLookup, bind, Option.bind] using hrtP
@@ -4884,7 +4908,7 @@ private theorem storeRuns_same_geom {tgt : Target} {c : Nat} {rg : Hybrid.Range}
 
 private theorem begins_at_ceiling {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {q : MemoryRegisters language profile} {c : Nat}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4898,7 +4922,7 @@ private theorem begins_at_ceiling {mir : MIR lang profile} {memory : Interfaces.
       q'.live = root :: q.live ∧ q'.initialized = q.initialized ∧ q'.callers = q.callers ∧
       Interfaces.Memory.ReservationsFit profile.memoryTarget c
         (memory.freshLayoutsFrom q'.frame q'.live tail) q'.bytes := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨classes, hstor, hvir | ⟨hmat, slots, lay, hlayFn, hlayLu, _⟩⟩ :=
     handoff.layouts.1 q.frame locals physGraph hfc.dstMem root ty (AList.lookup_mem hloc)
   · have hcls : memory.classAt q.frame root = some .virtual := by
@@ -4982,7 +5006,7 @@ private theorem begins_at_ceiling {mir : MIR lang profile} {memory : Interfaces.
 private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p p' q : MemoryRegisters language profile} {c : Nat}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -4999,7 +5023,7 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
       q'.effects = q.effects ∧ q'.resourceExhausted = q.resourceExhausted ∧
       List.map (fun e => {e.2 with bytes := []}) q'.bytes.blocks =
         List.map (fun e => {e.2 with bytes := []}) q.bytes.blocks := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   let physPl := reclassPlace (fnCls mir q.frame locals) srcPl
   obtain ⟨⟨hvpP, hcopyP⟩, _, hputP, _⟩ := hwP
   obtain ⟨hpath, hrtP, _⟩ := validPlace_path_nil hl hvpP
@@ -5296,7 +5320,7 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
 private theorem writeParams_target_to_source (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph}
     (srcPs : List (Sigma (MemoryPlace language.operands.Ty)))
     (hvir : ∀ a ∈ srcPs, a.2.storage = .virtual)
@@ -5384,7 +5408,7 @@ private theorem writeParams_target_to_source (hl : StepLanguage language profile
 private theorem writeParams_paramsValid (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph}
     (srcPs : List (Sigma (MemoryPlace language.operands.Ty)))
     (hvir : ∀ a ∈ srcPs, a.2.storage = .virtual)
@@ -5396,7 +5420,7 @@ private theorem writeParams_paramsValid (hl : StepLanguage language profile Vali
     (hpw : Pairwise2 ValidVal (srcPs.map Sigma.fst) vs)
     (hwp : mir.logicalView.WriteParams srcPs vs p p' false) :
     memory.ParamsValid (srcPs.map (reclassParam (fnCls mir q.frame locals))) vs q := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   let physPs := srcPs.map (reclassParam (fnCls mir q.frame locals))
   let ceil := memory.transferCeiling q (physPs.map fun p => p.2.logical.root)
   have hge : profile.memoryTarget.addressCeiling ≤ ceil := by
@@ -5404,7 +5428,7 @@ private theorem writeParams_paramsValid (hl : StepLanguage language profile Vali
   have hck : memory.TransferCheckpoint q ceil := targetStateWF_transferCheckpoint ht hge
   have hfits0 : Interfaces.Memory.ReservationsFit profile.memoryTarget ceil
       (memory.freshLayoutsFrom q.frame q.live (srcPs.map fun p => p.2.logical.root)) q.bytes := by
-    have hf := Interfaces.Memory.ParamSpaceFits.at_bound handoff.handoff.2.2.2 hck physPs
+    have hf := Interfaces.Memory.ParamSpaceFits.at_bound handoff.viewWF.layoutsWF hck physPs
     have hmapEq : (physPs.map fun p => p.2.logical.root) = (srcPs.map fun p => p.2.logical.root) := by
       simp [physPs, List.map_map, Function.comp_def, reclassParam, reclassPlace]
     show Interfaces.Memory.ReservationsFit profile.memoryTarget (memory.transferCeiling q (physPs.map fun p => p.2.logical.root))
@@ -5489,7 +5513,7 @@ private theorem writeParams_paramsValid (hl : StepLanguage language profile Vali
 
 private theorem ends_target_to_source {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q q' : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -5507,7 +5531,7 @@ private theorem ends_target_to_source {mir : MIR lang profile} {memory : Interfa
     rw [← related_canEnd_eq ok sourceWF hfc hs ht hrep root]; exact hcanQ
   have hloc : ∃ ty, AList.lookup locals root = some ty := by
     obtain ⟨_, _, ty, _, hfm, hlu, _, _, _⟩ := hrep.1.2.2.2.2.2.2.2.2.2.2.2.2 root hqLive
-    have hfnLu := AList.lookup_of_mem (lowerGraph_handoff ok sourceWF).handoff.1.1 hfm
+    have hfnLu := AList.lookup_of_mem (lowerGraph_formation ok sourceWF).viewWF.1.1 hfm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hfc.dstLookup.symm.trans hfnLu))
     exact ⟨ty, hlu⟩
   obtain ⟨ty, hlocTy⟩ := hloc
@@ -5671,7 +5695,7 @@ private theorem ends_target_to_source {mir : MIR lang profile} {memory : Interfa
 
 private theorem ends_source_to_target {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {q : MemoryRegisters language profile}
     {locals srcGraph physGraph}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
@@ -5683,7 +5707,7 @@ private theorem ends_source_to_target {mir : MIR lang profile} {memory : Interfa
     ∃ q', memory.Ends q root q' ∧ TargetStateWF memory q' ∧
       q'.frame = q.frame ∧ q'.block = q.block ∧ q'.instruction = q.instruction ∧
       q'.live = q.live.erase root ∧ q'.callers = q.callers := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   have hty : ∃ ty, AList.lookup locals root = some ty := by
     obtain ⟨view, hv, _⟩ := (Interfaces.Memory.canEnd_iff memory q root).mp hcanQ
     unfold Interfaces.Memory.endOwnerView at hv
@@ -5861,7 +5885,7 @@ private theorem endLocals_source_of_canEnd {mir : MIR lang profile} {memory : In
 
 private theorem endLocals_target_of_canEnd {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph} {q : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (ht : TargetStateWF memory q)
@@ -5902,7 +5926,7 @@ private theorem endLocals_target_of_canEnd {mir : MIR lang profile} {memory : In
 
 private theorem endLocals_target_to_source {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph} {p q endedQ : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -5923,14 +5947,14 @@ private theorem endLocals_target_to_source {mir : MIR lang profile} {memory : In
   have hdecl : ∀ r ∈ p.live, ∃ ty, AList.lookup locals r = some ty := by
     intro r hr
     obtain ⟨_, _, ty, _, hfm, hlu, _, _, _⟩ := hrep.1.2.2.2.2.2.2.2.2.2.2.2.2 r (hliveSub r hr)
-    have hfnLu := AList.lookup_of_mem (lowerGraph_handoff ok sourceWF).handoff.1.1 hfm
+    have hfnLu := AList.lookup_of_mem (lowerGraph_formation ok sourceWF).viewWF.1.1 hfm
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hfc.dstLookup.symm.trans hfnLu))
     exact ⟨ty, hlu⟩
   exact endLocals_source_of_canEnd (hfn.symm ▸ hfc) hs hs.active.liveNodup (fun _ h => h) hcanP hdecl
 
 private theorem endLocals_source_to_target {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph} {p endedP q : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -6044,7 +6068,7 @@ private theorem frameAligned_decode {mir : MIR lang profile} {memory : Interface
         cases hlu : (AList.lookup locals dst.logical.root).isSome with
         | true => simp only [hlu, ↓reduceIte, Option.some.injEq] at hdef; subst hdef; exact hlu
         | false => simp only [hlu, Bool.false_eq_true, ↓reduceIte] at hdef; cases hdef
-      | assign _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
+      | assign _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ | addWithOverflow _ _ _ _ _ =>
         rw [horg] at hdef; cases hdef
     have hnotLive : q.live.contains root = false :=
       targetInv_static_sound hbc halign hblkEq root
@@ -6085,14 +6109,14 @@ private theorem definitionRoot_reclass {locals : LocalTypes language.operands.Ty
 private theorem observeHosted_eq (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p q : MemoryRegisters language profile}
     (hs : SourceInv mir ValidVal p) (ht : TargetInv mir memory q)
     (hr : Related memory p q) (hqNotExh : q.resourceExhausted = false)
     (hnoBeg : ∀ blk op root, memory.blockAt q = some blk → blk.body[q.instruction]? = some op →
       op.instruction ≠ .beginLifetime root) :
     observeHosted memory q = observeHosted mir.logicalView p := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨locals, srcGraph, physGraph, physBlock, hfn, hdst, hfind, _, _⟩ := ht.liveAligned
   obtain ⟨srcGraph', hfc⟩ := fnCorresp_of_dst ok sourceWF hdst
   cases Option.some.inj (hfn.symm.trans hfc.srcLookup)
@@ -6201,7 +6225,7 @@ private theorem observeHosted_eq (hl : StepLanguage language profile ValidVal)
 private theorem transfer_target_to_source (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph} {p q q' : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -6262,7 +6286,7 @@ private theorem transfer_target_to_source (hl : StepLanguage language profile Va
 private theorem transfer_source_to_target (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {locals srcGraph physGraph} {p p' q : MemoryRegisters language profile}
     (hfc : FnCorresp mir memory q.frame locals srcGraph physGraph)
     (hs : SourceInv mir ValidVal p) (ht : TargetStateWF memory q)
@@ -6272,7 +6296,7 @@ private theorem transfer_source_to_target (hl : StepLanguage language profile Va
     (∃ q', memory.Transfer (reclassEdge (fnCls mir q.frame locals) edge) q q' false ∧
       q'.resourceExhausted = false) ∨
     (∃ partialQ, memory.Transfer (reclassEdge (fnCls mir q.frame locals) edge) q partialQ true) := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨vals, afterP, srcDst, hreadsP, hsrcBlkP, htyP, hwpP⟩ := htr
   obtain ⟨afterQ, hreadsQ, hpw, hrA, hsA, htA, hfpA, hfqA, _, _, _, _, _, _, _, _⟩ :=
     (related_readOperands hl ok sourceWF edge.arguments hvir hfc hs ht hr).2 vals afterP hreadsP
@@ -6319,7 +6343,7 @@ private theorem transfer_source_to_target (hl : StepLanguage language profile Va
     rw [hfqA, hparamsEq]] at hvalid
   match decidableParamSpaceFits memory physDst.params {afterQ with block := edge.target, instruction := 0} with
   | isTrue hfits =>
-    obtain ⟨q', hwpQ, _, hreQ'⟩ := hvalid.physical handoff.handoff.2.2.2 hfits
+    obtain ⟨q', hwpQ, _, hreQ'⟩ := hvalid.physical handoff.viewWF.layoutsWF hfits
     exact .inl ⟨q', ⟨vals, afterQ, physDst, hreadsQ, hdstBlkQ, htyQ, hwpQ⟩, hreQ'.trans hreAfterQ⟩
   | isFalse hfits =>
     exact .inr ⟨_, vals, afterQ, physDst, hreadsQ, hdstBlkQ, htyQ, hvalid.exhausted_of_no_space hfits⟩
@@ -6328,7 +6352,7 @@ private theorem transfer_source_to_target (hl : StepLanguage language profile Va
 
 private theorem correspondence_initial {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     (q : MemoryRegisters language profile) (hq : Dst.initial memory q) :
     ∃ p, Src.initial mir p ∧ Related memory p q := by
   obtain ⟨locals, srcGraph, physGraph, srcEntry, physEntry, hbc, hseId, hpeId,
@@ -6347,7 +6371,7 @@ private theorem correspondence_initial {mir : MIR lang profile} {memory : Interf
 private theorem correspondence_finish (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     (p q : MemoryRegisters language profile) (o : Concrete.Contracts.Observation)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (hmatch : memory.MatchingResult q o) :
@@ -6401,7 +6425,7 @@ private theorem callerDest_reclass (cls : PlaceId → StorageClass)
 private theorem correspondence_advance (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     (p q q' : MemoryRegisters language profile)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (htick : Dst.step memory q q')
@@ -6409,7 +6433,7 @@ private theorem correspondence_advance (hl : StepLanguage language profile Valid
     (∃ p', Src.step mir p p' ∧ Related memory p' q') ∨
       (Related memory p q' ∧ ∃ block op root, memory.blockAt q = some block ∧
         block.body[q.instruction]? = some op ∧ op.instruction = .beginLifetime root) := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   have hs := sourceInv_reachable hl ok sourceWF safe hp
   have ht := targetInv_reachable hl ok sourceWF safe hq
   have hobsQNone : observeHosted memory q = none := dst_step_obs_none htick
@@ -6624,7 +6648,7 @@ private theorem correspondence_advance (hl : StepLanguage language profile Valid
           src_step_of_raw hobsPNone hmirStep hs.noEffects,
           ⟨hrep2, hfa', by change ∀ pair ∈ storedP.callers.zip storedQ.callers, _; rw [hcp2, hcp1, hcpA, hcq2, hcqA]; exact hr.suspended,
             by simp [hs2.noEffects, ht2.noEffects]⟩⟩
-      | beginLifetime _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
+      | beginLifetime _ | addWithOverflow _ _ _ _ _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
       | endLifetime root =>
         rw [hkind] at hbody
         obtain ⟨endedQ, hendQ, rfl⟩ := hbody
@@ -6910,7 +6934,7 @@ private theorem correspondence_advance (hl : StepLanguage language profile Valid
                 cases sd with
                 | none => cases hd
                 | some sdd => simp only [Option.map_some, Option.some.injEq] at hd; subst hd; rfl
-              | bind _ _ | assign _ _ | op _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ =>
+              | bind _ _ | assign _ _ | op _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | addWithOverflow _ _ _ _ _ =>
                 rw [← hsrcCls, hsk, reclassInst] at hckind; cases hckind
           exact callerDest_reclass (fnCls mir callerQ.caller.frame cl)
             (hs.callersVirtual callerP (by rw [hcallP]; exact .head _))
@@ -7450,7 +7474,7 @@ private theorem src_step_decidable (hl : StepLanguage language profile ValidVal)
                 subst hopsNil; subst heffsNil
                 rw [← hchgEq, hprepP] at hop'
                 exact hnoOp res' hop'
-      | beginLifetime _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
+      | beginLifetime _ | addWithOverflow _ _ _ _ _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
       | endLifetime root =>
         rcases src_ends_decidable (mir := mir) p root with ⟨ended, hend⟩ | hno
         · refine .inl ⟨ended.advance, ?_⟩
@@ -7656,12 +7680,12 @@ private theorem src_step_decidable (hl : StepLanguage language profile ValidVal)
 private theorem correspondence_progress (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     (p q : MemoryRegisters language profile)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) :
     (∃ o, Dst.result memory q o) ∨ ∃ q', Dst.step memory q q' := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   cases hreQ : q.resourceExhausted with
   | true => exact .inl ⟨.resourceExhausted, memory.exhausted_result hreQ⟩
   | false =>
@@ -7691,7 +7715,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
       | some physOp =>
         cases hinst : physOp.instruction with
         | beginLifetime root => exact .inl ⟨physOp, root, rfl, hinst⟩
-        | bind _ _ | assign _ _ | op _ _ _ _ _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
+        | bind _ _ | assign _ _ | op _ _ _ _ _ | endLifetime _ | destructure _ _ | call _ _ _ _ | addWithOverflow _ _ _ _ _ =>
           exact .inr fun op' root h hbi => by
             cases Option.some.inj h; rw [hinst] at hbi; cases hbi
     rcases hbegDec with ⟨physOp, root, hgetQ, hbegInst⟩ | hnotBeg
@@ -7867,7 +7891,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
                 change memory.Writes (Interfaces.Memory.applyOperation afterQ false (Interfaces.Memory.operationStore afterQ false)) _ res storedQ
                 rw [applyOperation_id htA.active.noAddr (fun c hc => (htA.callers c hc).noAddr)]
                 exact hfqA ▸ hwQ
-            | beginLifetime _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
+            | beginLifetime _ | addWithOverflow _ _ _ _ _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
             | endLifetime root =>
               rw [hkind] at hinstP
               obtain ⟨endedP, hendP', _⟩ := hinstP
@@ -8007,7 +8031,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
                 rw [← hparamsEq] at hvalid
                 match decidableParamSpaceFits memory physCEntry.params qC0 with
                 | isTrue hfits =>
-                  obtain ⟨q', hwpQ, _, hreQ'⟩ := hvalid.physical handoff.handoff.2.2.2 hfits
+                  obtain ⟨q', hwpQ, _, hreQ'⟩ := hvalid.physical handoff.viewWF.layoutsWF hfits
                   refine .inr ⟨q', hstepOfOutcome q' ?_ hreQ'⟩
                   rw [hphysEq, hkind]
                   exact ⟨hnoTrapQ, vals, afterQ, physCG, physCEntry, hreadsQ,
@@ -8120,7 +8144,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
                       cases sd with
                       | none => cases hd
                       | some sdd => simp only [Option.map_some, Option.some.injEq] at hd; subst hd; rfl
-                    | bind _ _ | assign _ _ | op _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ =>
+                    | bind _ _ | assign _ _ | op _ _ _ _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | addWithOverflow _ _ _ _ _ =>
                       rw [← hsrcCls, hsk, reclassInst] at hckind; cases hckind
                 exact callerDest_reclass (fnCls mir callerQ.caller.frame cl)
                   (hs.callersVirtual callerP (by rw [hcallP]; exact .head _))
@@ -8196,7 +8220,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
               rw [← hdestMap] at hvalid
               match decidableParamSpaceFits memory callerQ.destination.toList qRes with
               | isTrue hfits =>
-                obtain ⟨q', hwpQ, _, hreQ'⟩ := hvalid.physical handoff.handoff.2.2.2 hfits
+                obtain ⟨q', hwpQ, _, hreQ'⟩ := hvalid.physical handoff.viewWF.layoutsWF hfits
                 refine .inr ⟨q', hstepCtrl q' ?_ hreQ'⟩
                 rw [hbc.placedB.ending.symm]; dsimp only [reclassBlock]; rw [hendS]
                 exact ⟨callerQ, restQ, vals, afterQ, endedQ, hcallQ, hmapOp ▸ hreadsQ, hendLocsQ, htyQ, hwpQ⟩
@@ -8278,7 +8302,7 @@ private def computeSourceStep (mir : MIR lang profile) (memory : Interfaces.Memo
       let res ← memory.loadValue q' physDst
       let stored ← computeSrcWriteParams mir [⟨_, dst⟩] [res] afterP
       some {stored.advance with effects := stored.effects ++ []}
-    | .beginLifetime _ => none
+    | .beginLifetime _ | .addWithOverflow _ _ _ _ _ => none
     | .endLifetime root => some (computeSrcEndLocals [root] p).advance
     | .destructure (ty := dty) src _ => do
       let (_, afterP) ← mir.logicalView.readValue p
@@ -8378,12 +8402,12 @@ private theorem computeSrcTransfer_of_transfer {mir : MIR lang profile}
 private theorem computeSourceStep_of_step (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     {p p' q q' : MemoryRegisters language profile}
     (hs : SourceInv mir ValidVal p) (hr : Related memory p q)
     (hstepP : Src.step mir p p') (hr' : Related memory p' q') :
     computeSourceStep mir memory p q q' = some p' := by
-  have handoff := lowerGraph_handoff ok sourceWF
+  have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨locals, srcGraph, hfnP, srcBlock, hpFind, _⟩ := hs.active.fnDecl
   have hblkAt : mir.logicalView.blockAt p = some srcBlock := by
     simp only [Interfaces.Memory.blockAt, Interfaces.Memory.graphAt, hfnP, Option.map_some,
@@ -8475,7 +8499,7 @@ private theorem computeSourceStep_of_step (hl : StepLanguage language profile Va
           have hq'Live : dst.logical.root ∈ q'.live := hact.2.2.1 dst.logical.root hdstLive
           obtain ⟨ls', g', ty', st', hfm', hlu', hcls', _, hvals'⟩ :=
             hact.2.2.2.2.2.2.2.2.2.2.2.2 dst.logical.root hq'Live
-          have hfnLu' := AList.lookup_of_mem handoff.handoff.1.1 hfm'
+          have hfnLu' := AList.lookup_of_mem handoff.viewWF.1.1 hfm'
           rw [hfq'] at hfnLu' hcls'
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hfc.dstLookup.symm.trans hfnLu'))
           cases Option.some.inj (hluLoc.symm.trans hlu')
@@ -8505,7 +8529,7 @@ private theorem computeSourceStep_of_step (hl : StepLanguage language profile Va
         have hwpRes : mir.logicalView.ParamOutcome [⟨_, dst⟩] [res] afterP storedP false :=
           .cons hbegP hwP (.nil _)
         simp only [hreadsP, hfnQ, hloadQ', computeSrcWriteParams_of_writeParams hwpRes]
-    | beginLifetime _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
+    | beginLifetime _ | addWithOverflow _ _ _ _ _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
     | endLifetime root =>
       rw [hkind] at hinstP
       obtain ⟨endedP, hendP, rfl⟩ := hinstP
@@ -8551,7 +8575,7 @@ private theorem computeSourceStep_of_step (hl : StepLanguage language profile Va
 private theorem correspondence_advance_begin (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     {p q q' : MemoryRegisters language profile}
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (htick : Dst.step memory q q')
@@ -8661,7 +8685,7 @@ private theorem trace_at_result_local {mir : MIR lang profile} {memory : Interfa
 private theorem correspondence_divergence (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) (safe : ProgramSafe Src mir)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
     {run : Nat → MemoryRegisters language profile}
     (infinite : Dst.diverges memory run) :
     ∃ matching, Src.diverges mir matching ∧
@@ -8769,7 +8793,7 @@ theorem lowerGraph_correspondence {language : CoreLanguage} {lang : LoweringLang
     (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := language))
     (safe : ProgramSafe (Interfaces.MIR.Execution (language := language)) mir) :
     LocalCorrespondence (language := language) mir memory where
   initial := correspondence_initial ok sourceWF safe
@@ -8783,9 +8807,9 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
     (hl : StepLanguage language profile ValidVal)
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) :
+    (sourceWF : mir.logicalView.ViewWF (language := language)) :
     LowersMemory (language := language) mir memory := by
-  have static := lowerGraph_handoff ok sourceWF
+  have static := lowerGraph_formation ok sourceWF
   let Src := Interfaces.MIR.Execution (language := language) (lang := lang) (profile := profile)
   let Dst := Interfaces.Memory.Execution (language := language) (lang := lang) (profile := profile)
   have matchStep (safe : ProgramSafe Src mir) {p q q'}
@@ -8828,7 +8852,7 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
         · exact ih (finite_next fin tick) _ hs r'
     exact follow path ⟨start, init, .nil _⟩ p ⟨p, atEntry, .nil _⟩ rel
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.handoff.1, sourceWF.1, ?_, ?_⟩
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, sourceWF.1, ?_, ?_⟩
   · intro safe
     refine ⟨?_, fun _ run => correspondence_divergence hl ok sourceWF safe run, ?_⟩
     · intro q o fin obs
@@ -8857,7 +8881,7 @@ theorem slice_lowerGraph_correspondence {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (ok : lowerGraph (language := sliceLanguage slice) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF)
+    (sourceWF : mir.logicalView.ViewWF (language := sliceLanguage slice))
     (safe : ProgramSafe (Interfaces.MIR.Execution (language := sliceLanguage slice)) mir) :
     LocalCorrespondence (language := sliceLanguage slice) mir memory :=
   lowerGraph_correspondence (sliceLanguage_stepLanguage slice profile) ok sourceWF safe
@@ -8867,7 +8891,7 @@ theorem slice_lowerGraph_lowersMemory {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
     (ok : lowerGraph (language := sliceLanguage slice) mir = .ok memory)
-    (sourceWF : mir.logicalView.HandoffWF) :
+    (sourceWF : mir.logicalView.ViewWF (language := sliceLanguage slice)) :
     LowersMemory (language := sliceLanguage slice) mir memory :=
   lowerGraph_lowersMemory (sliceLanguage_stepLanguage slice profile) ok sourceWF
 

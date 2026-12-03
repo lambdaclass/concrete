@@ -551,3 +551,23 @@ example : isScalar [0xC0, 0xAF] = false := rfl
 example : isScalar [0xED, 0xA0, 0x80] = false := rfl
 
 end ConcreteSpec.Borrow
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+-- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.Source.edge.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.Source.len.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.bodyCtx.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.boundary.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.cont.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.elem.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.elemIdx.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.isScalar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.knownValid._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.lockFor.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.openRange.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.restore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.validRange.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.view.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.viewIndex.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Borrow.vrun.eq_1
