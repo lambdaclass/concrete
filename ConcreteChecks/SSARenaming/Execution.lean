@@ -1,5 +1,6 @@
 import ConcreteChecks.SSARenaming.Fixtures
 import ConcreteChecks.SSARenaming.FiniteRun
+import Concrete.Memory.SSARenamingPlacement
 
 namespace ConcreteChecks.SSARenaming
 
@@ -15,8 +16,8 @@ abbrev State := MemoryRegisters L profile
 abbrev memSem := Memory.Execution (language := L) (lang := low) (profile := profile)
 abbrev ssaSem := SSA.Execution (language := L) (lang := low) (profile := profile)
 
-def fixturePoint (q : State) (block index : Nat) : State :=
-  {q with block := ⟨block⟩, instruction := index}
+abbrev fixturePoint (q : State) (block index : Nat) : State :=
+  atPoint q ⟨block⟩ index
 
 theorem closedTick {s : Output} {q next : State}
     (running : q.resourceExhausted = false) (nextRunning : next.resourceExhausted = false)

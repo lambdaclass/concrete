@@ -103,6 +103,20 @@ theorem destructure_step {source target : Memory lang profile} {p q q' : (Memory
   · rw [destinations.values]
     simpa only [List.mapM_map, Function.comp_def] using hvalues
 
+/-- Slice execution has no field projection, so a nonempty destructure
+cannot extract the values required by its instruction step. -/
+theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
+    {memory : Memory (sliceLoweringLanguage slice) profile}
+    {q next : MemoryRegisters (sliceLanguage slice) profile} {ty : EarlyTy}
+    {src : MemoryPlace EarlyTy ty} {bindings} {mode : Bool}
+    (nonempty : bindings ≠ []) :
+    ¬ memory.InstructionStep q next false (.destructure src bindings) mode := by
+  rcases bindings with _ | ⟨binding, rest⟩
+  · exact (nonempty rfl).elim
+  · rintro ⟨value, _, fields, _, _, _, extracted, _, _⟩
+    change (none : Option (List EarlyValue)) = some fields at extracted
+    cases extracted
+
 /-- Both destinations are written in sum-then-flag order. For an existing
 overflow instruction the source already owns both slots, so the backward
 placement obligation recovers the two source writes from the target batch. -/

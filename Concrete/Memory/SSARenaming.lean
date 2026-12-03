@@ -53,10 +53,14 @@ inductive ReadRenames (site : CFGSite) : Rho language.operands.Ty lang.literal �
   | virtualMove {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {x : PlaceId} {r : SSARead _ lang.literal ty} :
       rho x = some ⟨ty, r⟩ →
       ReadRenames site rho (.move ⟨⟨x, []⟩, .virtual⟩) [] r (updateRho rho x none)
-  | materializedLoad {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {mode : ReadMode}
+  | materializedCopy {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty}
       {p : Place _ ty} {r : SSAValue _ ty} :
-      ReadRenames site rho (mode.toMemoryRead ⟨p, .materialized⟩)
-        [.synthetic site (.load mode r p)] (.value r) rho
+      ReadRenames site rho (.copy ⟨p, .materialized⟩)
+        [.synthetic site (.load .copy r p)] (.value r) rho
+  | materializedMove {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty}
+      {p : Place _ ty} {r : SSAValue _ ty} :
+      ReadRenames site rho (.move ⟨p, .materialized⟩)
+        [.synthetic site (.load .move r p)] (.value r) rho
 
 /-- The operands being renamed belong to the very instruction fetched at the
 guard, and the false edge carries that instruction's sum to its continuation. -/
@@ -143,6 +147,14 @@ def ResidualChecksSupported : MemoryInst lang → Prop
         check.discriminator = 0 ∧ check.trap = .overflow
   | _ => False
 
+def ResidualDestination (origin : Origin) {t : IntTy}
+    (dst : MemoryPlace _ (lang.intTy t)) (next : SSABlock lang)
+    (param : SSAValue _ (lang.intTy t)) (resume : Rho _ lang.literal) : Prop :=
+  match dst.storage with
+  | .virtual => dst.logical.path = [] ∧ resume dst.logical.root = some ⟨lang.intTy t, .value param⟩
+  | .materialized =>
+    next.body.head? = some (.located origin (.assign dst.logical (.value param)))
+
 /-- A residual add ends a segment. Its success continuation is a separate
 segment, with its own entry renaming for the explicit carried arguments. -/
 structure InstRenames.ResidualAdd (memory : Memory lang profile) (ssa : SSA lang profile)
@@ -162,10 +174,7 @@ structure InstRenames.ResidualAdd (memory : Memory lang profile) (ssa : SSA lang
     loads = leftLoads ++ rightLoads
   checks : ResidualChecksSupported source.instruction
   guard : ResidualGuard ssa fn source.origin t sum flag lhs rhs target edge next param
-  destination : match dst.storage with
-    | .virtual => dst.logical.path = [] ∧ resume dst.logical.root = some ⟨lang.intTy t, .value param⟩
-    | .materialized =>
-      next.body.head? = some (.located source.origin (.assign dst.logical (.value param)))
+  destination : ResidualDestination source.origin dst next param resume
 
 theorem InstRenames.ResidualAdd.checkedAddPair {memory : Memory lang profile} {ssa : SSA lang profile}
     {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param resume}

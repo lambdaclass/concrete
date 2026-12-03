@@ -440,20 +440,37 @@ theorem wrongGuardStillHasPairShape :
   exact ⟨rfl, origin, .u8, .inl ⟨_, firstRenames.sourceAt, source.isResidualPlainAdd,
     secondRenames.guard.guardAt⟩⟩
 
-/-- Same origin and width do not let the first addition use the second guard. -/
-theorem wrongGuardRefused :
+private abbrev mutantResume (param : SSAValue EarlyTy u8) : Rho EarlyTy low.literal :=
+  updateRho emptyRho ⟨0⟩ (some ⟨u8, .value param⟩)
+
+theorem wrongGuardDestination (next : SSABlock low) (param : SSAValue EarlyTy u8) :
+    ResidualDestination origin (virtualByte 0) next param (mutantResume param) :=
+  ⟨rfl, rfl⟩
+
+/-- Re-pairing the first source add with the second target occurrence preserves
+the destination obligation, but the fetched operands belong to the other add. -/
+theorem wrongGuardRefused (sum : SSAValue EarlyTy u8) (flag : SSAValue EarlyTy low.bool)
+    (lhs rhs : SSARead EarlyTy low.literal u8) (edge : CFGEdge (Sigma (SSARead EarlyTy low.literal)))
+    (next : SSABlock low) (param : SSAValue EarlyTy u8) :
     ¬ InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho := by
+      sum flag lhs rhs (atInst 2 0) edge next param (mutantResume param) := by
   intro rename
-  obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _⟩ := rename.guard.stored
-  have pair : ([], residualGraph) = (locals, graph) := Option.some.inj found
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj pair
-  have selected : firstNext = block := Option.some.inj lookup
-  subst block
-  have index : 0 = idx := OccurrenceSlot.instruction.inj slot
-  subst idx
-  cases inst
+  obtain ⟨l, r, _, _, _, source, left, right, _⟩ := rename.operands
+  cases source with
+  | mk _ =>
+    change ReadRenames _ _ (.literal _) _ _ _ at left
+    change ReadRenames _ _ (.literal _) _ _ _ at right
+    cases left
+    cases right
+    obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _⟩ := rename.guard.stored
+    have pair : ([], residualGraph) = (locals, graph) := Option.some.inj found
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj pair
+    have selected : firstNext = block := Option.some.inj lookup
+    subst block
+    have index : 0 = idx := OccurrenceSlot.instruction.inj slot
+    subst idx
+    cases inst
 
 /-- Changing only the field identifier invalidates the destructure witness. -/
 theorem wrongFieldRefused (before after : Rho EarlyTy low.literal)
