@@ -15,7 +15,7 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
 <a id="decided-2026-12-03-without-agy"></a>
-## Decided 2026-12-03 — While agy is unavailable, Claude and Codex decide
+## Decided 2026-12-03 — Slices 0–1: while agy is unavailable, Claude and Codex decide
 
 Status: decided
 Source: owner
@@ -29,11 +29,11 @@ Owner's answer (2026-12-03), verbatim:
 
 > continue without agy, use yourself to do everything and codex
 
-Decided: while agy is unavailable, Claude and Codex do everything agy did, reviews and delegated
-decisions included; a Slice 0–1 delegated decision then needs Claude and Codex to agree.
+Decided: for Slices 0 and 1, while agy is unavailable, Claude and Codex do the reviews and delegated
+decisions agy took part in; such a decision then needs Claude and Codex to agree.
 
 <a id="decided-2026-12-03-unsupported-check-refusal"></a>
-## Decided 2026-12-03 — An unsupported check is refused as bad input
+## Decided 2026-12-03 — The SSA stage refuses an unsupported check with its own rule
 
 Status: decided
 Source: delegated to Claude and Codex ([rule while agy is unavailable](#decided-2026-12-03-without-agy))
@@ -50,9 +50,9 @@ the question to the owner (verbatim from the chat, formatting removed):
 
 > How the "unsupported check" refusal is reported. Option 1 keeps it as "internal validation failed": safe, but it wrongly suggests a compiler bug, and no locked contract changes. Option 2 gives it its own "input has a check this stage can't handle" error, which adds one small clause to the locked contracts. Codex and I recommend option 2. It needs deciding before the contracts are re-locked.
 
-Decided by Claude and Codex, option 2: the SSA stage refuses a residual check it cannot expand with a
-dedicated `.invalidInput` rule, admitted by one narrow clause added to the sealed contract at step 2.
-`Memory.HandoffWF` is unchanged, and SSA formation stays the backstop.
+Decided by Claude and Codex, option 2: the registered Slice 0 SSA producer refuses a residual check it cannot
+expand with a dedicated `.invalidInput` rule, admitted by one narrow sealed clause at step 2; the exit
+classification stays internal, `Memory.HandoffWF` is unchanged, and SSA formation stays the backstop.
 
 <a id="decided-2026-12-03-work-limit"></a>
 ## Decided 2026-12-03 — Proof checkers have a fixed work limit
