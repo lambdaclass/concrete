@@ -1132,7 +1132,7 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
     fun ssa failure =>
       match failure with
       | .resource bound =>
-        bound.rule = ⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧ bound.limit = profile.maxBIRSlots ∧
+        bound.rule = ⟨``BIR.frameSlots, 1⟩ ∧ bound.limit = profile.maxBIRSlots ∧
           bound.measured = ssa.frameSlots ∧ bound.limit < bound.measured
       | _ => False,
     fun _ _ => True⟩
@@ -1216,7 +1216,7 @@ example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     let work : ResourceRefusal :=
       ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
     let slots : ResourceRefusal :=
-      ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩, ssa.frameSlots, profile.maxBIRSlots⟩
+      ⟨⟨``BIR.frameSlots, 1⟩, ssa.frameSlots, profile.maxBIRSlots⟩
     let base := { passes with
       passesAt := fun _ => []
       lowerMemory := fun _ => .ok memory

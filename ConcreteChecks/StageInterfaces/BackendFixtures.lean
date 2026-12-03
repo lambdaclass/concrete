@@ -13,7 +13,7 @@ def lcbReturnJob (status : BitVec 32) : LCBInput testProfile :=
     ⟨.word, #[], #[], #[⟨#[], #[], .ret (.literal (.word status))⟩]⟩
   ⟨body, [], #[], (Backend.Runtime.qbeDiagnostics []).toUTF8⟩
 
-/-! Commit 5 deletes the legacy return graph and execution fixtures after their registry callers switch. -/
+/-! These fixtures use the carriers consumed by the registered backend stages. -/
 
 def birReturnBlock (alternate : Bool) :
     Block (Sigma (SSAValue Unit)) (SSAOp testLowering)

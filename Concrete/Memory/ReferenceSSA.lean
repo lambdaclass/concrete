@@ -645,9 +645,9 @@ def buildSSA {slice : Slice} {profile : Profile}
     .validationFailed rule .program
   let ssa := Register.candidate memory functions
   unless Concrete.SSA.checkHandoff (language := EarlyLang slice) ssa do
-    throw (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)
+    throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)
   unless Register.checkAdds memory ssa do
-    throw (.validationFailed ⟨`Concrete.Interfaces.ResidualAddsMatch, 1⟩ .program)
+    throw (.validationFailed ⟨``ResidualAddsMatch, 1⟩ .program)
   return ssa
 
 #guard_msgs (drop info) in #print axioms buildSSA.eq_1
