@@ -1,0 +1,410 @@
+import ConcreteChecks.SSARenaming.Execution
+import Concrete.Memory.SSARenamingResidual
+
+namespace ConcreteChecks.SSARenaming
+
+open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Contracts (Steps)
+open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
+open StageInterfaceControls.EntryReentry (profile low L base origin u8)
+
+set_option maxRecDepth 8000
+set_option maxHeartbeats 4000000
+
+private def openVirtual (q : State) (r : Nat) : State :=
+  {q with live := ⟨r⟩ :: q.live}
+
+private def setVirtual (q : State) (r : Nat) (v : EarlyValue) : State :=
+  {q with initialized := if q.initialized.contains ⟨r⟩ then q.initialized else ⟨r⟩ :: q.initialized
+          virtualValues := (⟨r⟩, v) :: AList.erase q.virtualValues ⟨r⟩}
+
+private def defineVirtual (q : State) (r : Nat) (v : EarlyValue) : State :=
+  setVirtual (openVirtual q r) r v
+
+private abbrev bool (b : Bool) : EarlyValue := .scalar (.bool b)
+private abbrev overflowSlot (r : Nat) : MemoryPlace EarlyTy (.scalar .bool) :=
+  ⟨⟨⟨r⟩, []⟩, .virtual⟩
+
+private theorem virtualWrite {m : Mem} {q : State} {r : Nat} {ty : EarlyTy} {v : EarlyValue}
+    (write : m.writeValue (language := L) q (⟨⟨⟨r⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) v =
+      some (setVirtual q r v))
+    (valid : m.validPlace q (⟨⟨⟨r⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) = true)
+    (copy : L.operands.isCopy ty = true)
+    (load : m.loadValue (setVirtual q r v) (⟨⟨⟨r⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) = some v) :
+    m.Writes q (⟨⟨⟨r⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) v (setVirtual q r v) :=
+  ⟨⟨valid, fun _ => copy⟩, nofun, write, load, nofun⟩
+
+private theorem definingVirtual {m : Mem} {q last : State} {tail vs} {r : Nat} {ty : EarlyTy} {v}
+    (fresh : ⟨r⟩ ∉ q.live)
+    (cls : m.classAt (language := L) q.frame ⟨r⟩ = some .virtual)
+    (write : m.Writes (openVirtual q r) (⟨⟨⟨r⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
+      v (defineVirtual q r v))
+    (rest : VirtualWrites (language := L) m tail vs (defineVirtual q r v) last) :
+    VirtualWrites (language := L) m (⟨ty, ⟨⟨⟨r⟩, []⟩, .virtual⟩⟩ :: tail) (v :: vs) q last := by
+  refine .cons cls ?_ write rest
+  have noLive : q.live.contains ⟨r⟩ = false := by
+    simpa using fresh
+  simp only [noLive, Bool.false_eq_true, ite_false]
+  exact ⟨fresh, .inl ⟨cls, rfl⟩⟩
+
+private theorem virtualAddTick {m : Mem} {q n stored : State} {mode : Bool} {r flag : Nat}
+    {lhs rhs : MemoryRead EarlyTy low.literal u8} {x y : Int}
+    (disjoint : placesDisjoint (virtualByte r).logical (overflowSlot flag).logical)
+    (left : m.readValue (language := L) q lhs = some (byte x, q))
+    (right : m.readValue (language := L) q rhs = some (byte y, q))
+    (write : VirtualWrites (language := L) m [⟨u8, virtualByte r⟩, ⟨_, overflowSlot flag⟩]
+      [byte (wrapping .u8 .add x y), bool (decide (ConcreteSpec.Core.checked .u8 .add x y = .error .overflow))] q stored)
+    (fits : m.ParamSpaceFits [⟨u8, virtualByte r⟩, ⟨_, overflowSlot flag⟩] q) :
+    m.InstructionStepWith q n false true (.addWithOverflow .u8 (virtualByte r) (overflowSlot flag) lhs rhs) mode ↔
+      mode = false ∧ n = stored.advance := by
+  constructor
+  · rintro ⟨_, _, _, lv, afterLhs, rv, afterReads, a, b, save, hl, hr, ha, hb, hw, rfl⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (left.symm.trans hl))
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (right.symm.trans hr))
+    change byte x = byte a at ha
+    change byte y = byte b at hb
+    cases (CVal.int.inj (CoreValue.scalar.inj ha)).2
+    cases (CVal.int.inj (CoreValue.scalar.inj hb)).2
+    obtain ⟨hm, eq⟩ := (write.outcome fits).mp hw
+    exact ⟨hm, congrArg MemoryRegisters.advance eq⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, disjoint, byte x, q, byte y, q, x, y, stored, left, right, rfl, rfl,
+      write.fixed.mpr rfl, rfl⟩
+
+private theorem falseBranchTick {m : Mem} {q n stored : State} {mode : Bool}
+    {test : MemoryRead EarlyTy low.literal (.scalar .bool)} {yes no} {values} {block : MemoryBlock low}
+    (evaluated : m.readValue (language := L) q test = some (bool false, q))
+    (args : m.readOperands no.arguments q = some (values, q))
+    (found : m.blockAt {q with block := no.target} = some block)
+    (tys : no.arguments.map Sigma.fst = block.params.map Sigma.fst)
+    (plan : VirtualWrites (language := L) m block.params values
+      {q with block := no.target, instruction := 0} stored)
+    (fits : m.ParamSpaceFits block.params {q with block := no.target, instruction := 0}) :
+    m.ControlStep q n (.branch test yes no) mode ↔ mode = false ∧ n = stored := by
+  constructor
+  · rintro ⟨value, afterTest, flag, htest, hflag, vals, read, dest, hread, hdest, _, transfer⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans htest))
+    have noOverflow : false = flag := Option.some.inj hflag
+    subst flag
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (args.symm.trans hread))
+    cases Option.some.inj (found.symm.trans hdest)
+    exact (plan.outcome fits).mp transfer
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨bool false, q, false, evaluated, rfl, values, q, block, args, found, tys, plan.fixed.mpr rfl⟩
+
+private abbrev rView := residualOutput.regView (language := L)
+private def rHead : State := fixturePoint rView.entryState 0 0
+private def rSum₁ : State := defineVirtual rHead 0 (byte 3)
+private def rFlag₁ : State := defineVirtual rSum₁ 1 (bool false)
+private def rGuard₁ : State := rFlag₁.advance
+private def rCont₁ : State := defineVirtual (fixturePoint rGuard₁ 2 0) 2 (byte 3)
+private def rSum₂ : State := defineVirtual rCont₁ 3 (byte 6)
+private def rFlag₂ : State := defineVirtual rSum₂ 4 (bool false)
+private def rGuard₂ : State := rFlag₂.advance
+private def rCont₂ : State := defineVirtual (fixturePoint rGuard₂ 4 0) 5 (byte 6)
+private def rEnd : State := defineVirtual rCont₂ 6 (byte 3)
+
+private theorem rPrologue : ∀ n mode, rView.StepOutcome rView.entryState n mode ↔ mode = false ∧ n = rHead := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rView.entryState) (n := n) (mode := mode) rfl rfl).trans ?_
+    exact (and_iff_right (by rfl : rView.entryState.instruction = ([] : List (MemoryViewOp low)).length)).trans
+      (emptyJump (m := rView.metaView) (q := rView.entryState) rfl rfl)
+
+private theorem rAdd₁ : ∀ n mode, rView.StepOutcome rHead n mode ↔ mode = false ∧ n = rGuard₁ := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rHead) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine virtualAddTick (q := rHead) (r := 0) (flag := 1) (x := 1) (y := 2) (stored := rFlag₁)
+      (.inl (by decide)) rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+private theorem rBranch₁ : ∀ n mode, rView.StepOutcome rGuard₁ n mode ↔ mode = false ∧ n = rCont₁ := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rGuard₁) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine (and_iff_right (by rfl : rGuard₁.instruction = 1)).trans ?_
+    refine falseBranchTick (q := rGuard₁) (stored := rCont₁) (values := [byte 3]) rfl rfl rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _)
+
+private theorem rAdd₂ : ∀ n mode, rView.StepOutcome rCont₁ n mode ↔ mode = false ∧ n = rGuard₂ := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rCont₁) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine virtualAddTick (q := rCont₁) (r := 3) (flag := 4) (x := 3) (y := 3) (stored := rFlag₂)
+      (.inl (by decide)) rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+private theorem rBranch₂ : ∀ n mode, rView.StepOutcome rGuard₂ n mode ↔ mode = false ∧ n = rEnd := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rGuard₂) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine (and_iff_right (by rfl : rGuard₂.instruction = 1)).trans ?_
+    refine falseBranchTick (q := rGuard₂) (stored := rEnd) (values := [byte 6, byte 3]) rfl rfl rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+private theorem residualRun : ClosedRun ssaSem residualOutput rView.entryState rEnd (returned 6) := by
+  have step₀ := closedTick (s := residualOutput) rfl rfl rPrologue
+  have step₁ := closedTick (s := residualOutput) rfl rfl rAdd₁
+  have step₂ := closedTick (s := residualOutput) rfl rfl rBranch₁
+  have step₃ := closedTick (s := residualOutput) rfl rfl rAdd₂
+  have step₄ := closedTick (s := residualOutput) rfl rfl rBranch₂
+  exact .next step₀.1 step₀.2 (.next step₁.1 step₁.2 (.next step₂.1 step₂.2
+    (.next step₃.1 step₃.2 (.next step₄.1 step₄.2 (.finish (SSA.execution_result_iff.mpr
+      (by with_unfolding_all rfl)))))))
+
+private def rSource₀ : State := residualInput.entryState (language := L)
+private def rSource₁ : State := (openVirtual rSource₀ 0).advance
+private def rSource₂ : State := (setVirtual rSource₁ 0 (byte 3)).advance
+private def rSource₃ : State := (openVirtual rSource₂ 1).advance
+private def rSourceEnd : State := (setVirtual rSource₃ 1 (byte 6)).advance
+
+private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
+    (valid : m.validPlace (language := L) q (virtualByte r) = true)
+    (live : q.live.contains ⟨r⟩ = true)
+    (initializes : m.mayInitialize (language := L) q (virtualByte r) = true)
+    (owner : ∃ owners, m.authorizeWrite (language := L) q (virtualByte r) = some owners) :
+    ∃ owners, VirtualRootReady (language := L) m q (ty := u8) ⟨r⟩ owners := by
+  obtain ⟨owners, auth⟩ := owner
+  exact ⟨owners, valid, live, initializes, auth, fun _ => rfl⟩
+
+private theorem firstState :
+    ResidualAddEntry residualInput rView.metaView 0 mainFn emptyRho rSource₁ rHead rGuard₁
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+      (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
+  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  · intro l r _ _ _ shape
+    cases shape
+    exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
+  · intro l r shape x y pt eval _
+    cases shape
+    change some ([byte 1, byte 2], rSource₁) = some ([byte x, byte y], pt) at eval
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
+  · intro l r shape values pt eval
+    cases shape
+    change some ([byte 1, byte 2], rSource₁) = some (values, pt) at eval
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    with_unfolding_all rfl
+
+private theorem secondState :
+    ResidualAddEntry residualInput rView.metaView 0 mainFn continuationRho rSource₃ rCont₁ rGuard₂
+      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
+      (.value ⟨2⟩) (.literal ⟨[3]⟩) ⟨3⟩ ⟨4⟩ := by
+  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  · intro l r _ _ _ shape
+    cases shape
+    exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
+  · intro l r shape x y pt eval _
+    cases shape
+    change some ([byte 3, byte 3], rSource₃) = some ([byte x, byte y], pt) at eval
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
+  · intro l r shape values pt eval
+    cases shape
+    change some ([byte 3, byte 3], rSource₃) = some (values, pt) at eval
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    with_unfolding_all rfl
+
+private theorem checkedSourceFixed {m : Mem} {p stored next : State} {dst : MemoryPlace EarlyTy u8}
+    {lhs rhs : MemoryRead EarlyTy low.literal u8} {x y sum : Int}
+    (reads : m.readArgs (language := L) (.cons lhs (.cons rhs .nil)) p = some ([byte x, byte y], p))
+    (evaluated : plain .u8 .add x y = .ok sum)
+    (noAddresses : (Memory.operationStore p false).addressedValues = [])
+    (written : m.writeValue (language := L) p dst (byte sum) = some stored)
+    (step : m.InstructionStep p next false (checkedAdd dst lhs rhs)) : next = stored.advance := by
+  obtain ⟨values, read, operands, result, effects, changed, save,
+    hr, _, args, hop, _, hw, rfl⟩ := step
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans hr))
+  change some [] = some operands at args
+  cases Option.some.inj args
+  obtain ⟨_, eval, rfl, rfl⟩ := hop
+  change (if IntTy.u8 = .u8 ∧ IntTy.u8 = .u8 ∧ IntTy.u8 = .u8 ∧ IntTy.u8 = .u8 then
+    (plain .u8 .add x y).map (CoreValue.scalar ∘ CVal.int .u8) else .stuck) = .ok result at eval
+  simp only [evaluated, Res.map, Res.bind, Function.comp_apply] at eval
+  cases eval
+  change m.Writes (Memory.applyOperation p false (Memory.operationStore p false)) dst (byte sum) save at hw
+  rw [Memory.applyOperation_id noAddresses] at hw
+  cases Option.some.inj (written.symm.trans hw.2.2.1)
+  exact congrArg (fun effects => { stored.advance with effects }) (List.append_nil stored.effects)
+
+private theorem residualSource : Steps (memSem.step residualInput)
+    (residualInput.entryState (language := L)) rSourceEnd := by
+  have firstLifetime : memSem.step residualInput rSource₀ rSource₁ := by
+    apply Memory.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, rfl, openVirtual rSource₀ 0, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have firstAdd : memSem.step residualInput rSource₁ rSource₂ := by
+    apply Memory.execution_step_iff.mpr
+    have result := firstRenames.step firstState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₁ _ _).mpr ⟨rfl, rfl⟩)
+    rcases result.2.2 with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
+    · cases bad
+    · have same : p = rSource₂ := checkedSourceFixed
+        (m := residualInput) (p := rSource₁) (x := 1) (y := 2) rfl rfl rfl rfl tick
+      subst p
+      with_unfolding_all exact ⟨_, rfl, tick⟩
+  have secondLifetime : memSem.step residualInput rSource₂ rSource₃ := by
+    apply Memory.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, rfl, openVirtual rSource₂ 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have secondAdd : memSem.step residualInput rSource₃ rSourceEnd := by
+    apply Memory.execution_step_iff.mpr
+    have result := secondRenames.step secondState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      ((rAdd₂ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₂ _ _).mpr ⟨rfl, rfl⟩)
+    rcases result.2.2 with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
+    · cases bad
+    · have same : p = rSourceEnd := checkedSourceFixed
+        (m := residualInput) (p := rSource₃) (x := 3) (y := 3) rfl rfl rfl rfl tick
+      subst p
+      with_unfolding_all exact ⟨_, rfl, tick⟩
+  exact .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.cons secondAdd (.nil _))))
+
+theorem residualRefines : Refinement residualInput residualOutput :=
+  closedFixture residualSource (by with_unfolding_all rfl) residualRun (by with_unfolding_all rfl) rfl
+
+
+private def explicitOverflowInput : Mem :=
+  { residualInput with
+    functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, .scalar .bool)],
+      ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .beginLifetime ⟨1⟩⟩,
+        ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩],
+        .ret (some ⟨u8, .copy (virtualByte 0)⟩), []⟩]⟩)] }
+
+private def overflowSource : State :=
+  (openVirtual (openVirtual (explicitOverflowInput.entryState (language := L)) 0) 1).advance.advance
+
+private def overflowRelated (p q : State) : Prop :=
+  explicitOverflowInput.loadValue p (overflowSlot 1) = rView.metaView.loadValue q (overflowSlot 1)
+
+private theorem explicitOverflowState :
+    OverflowState explicitOverflowInput rView.metaView 0 overflowSource rHead .u8
+      (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)
+      (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) overflowRelated := by
+  refine ⟨.inl (by decide), trivial, fun _ _ _ _ _ => trivial, ?_, ?_, ?_, ?_⟩
+  · intro lv pt qt rv ps qs lhsSource lhsTarget rhsSource rhsTarget
+    change some (byte 1, rHead) = some (lv, qt) at lhsTarget
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhsTarget)
+    change some (byte 2, rHead) = some (rv, qs) at rhsTarget
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhsTarget)
+    exact ⟨⟨.inr rfl⟩, ⟨.inr rfl⟩⟩
+  · intro lv pt rv ps qt qs lhs rhs opened
+    change some (byte 1, overflowSource) = some (lv, pt) at lhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
+    change some (byte 2, overflowSource) = some (rv, ps) at rhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
+    exact bareRootReady rfl rfl rfl ⟨_, rfl⟩
+  · intro lv pt rv ps sum mid qt qs lhs rhs written opened
+    change some (byte 1, overflowSource) = some (lv, pt) at lhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
+    change some (byte 2, overflowSource) = some (rv, ps) at rhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
+    have computed : explicitOverflowInput.writeValue (language := L) overflowSource (virtualByte 0) sum =
+        some (setVirtual overflowSource 0 sum) := by with_unfolding_all rfl
+    cases Option.some.inj (computed.symm.trans written.2.2.1)
+    exact ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  · intro ps sum mid overflow stored qs qm qf qn first flag firstTarget flagTarget
+    unfold overflowRelated
+    exact (loadValue_advance (m := explicitOverflowInput) stored (overflowSlot 1)).trans
+      (flag.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
+        (loadValue_advance (m := rView.metaView) qn (overflowSlot 1)).symm))
+
+/-- A target add with two SSA results simulates an existing source instruction
+whose sum and overflow destinations were already live. -/
+theorem explicitOverflowTick :
+    ∃ p, explicitOverflowInput.StepOutcome (language := L) overflowSource p false ∧ overflowRelated p rGuard₁ := by
+  have step : rView.metaView.InstructionStepWith rHead rGuard₁ false true
+      (decodeInst 0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) := by
+    have fetched := (viewOutcome (rv := rView) (q := rHead) (n := rGuard₁) (mode := false)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mp ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩)
+    exact fetched
+  have rename : InstRenames (language := L) explicitOverflowInput mainFn ⟨0⟩ 2 emptyRho
+      ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩
+      [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))]
+      [] (updateRho (updateRho emptyRho ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩
+        (some ⟨.scalar .bool, .value ⟨1⟩⟩)) :=
+    .addWithOverflow .literal .literal .virtual .virtual (by change (0 : Nat) ≠ 1; decide)
+  obtain ⟨_, p, sourceStep, related⟩ := addWithOverflow_step rename rfl explicitOverflowState step
+  refine ⟨p, ?_, related⟩
+  with_unfolding_all exact ⟨_, rfl, sourceStep⟩
+
+private abbrev trapInput := residualInputWith 255 2 true
+private abbrev trapOutput := residualOutputWith 255 2 true
+private abbrev trapView := trapOutput.regView (language := L)
+private def trapHead : State := fixturePoint trapView.entryState 0 0
+private def trapStored : State := defineVirtual (defineVirtual trapHead 0 (byte 1)) 1 (bool true)
+private def trapGuard : State := trapStored.advance
+private def trapEnd : State := fixturePoint trapGuard 1 0
+private def trapOpened : State := (openVirtual (trapInput.entryState (language := L)) 0).advance
+private def trapInitialized : State := setVirtual trapOpened 0 (byte 7)
+private def trapSource : State := trapInitialized.advance
+
+private theorem trapSourceReachable :
+    Steps (memSem.step trapInput) (trapInput.entryState (language := L)) trapSource := by
+  refine .cons (b := trapOpened) (Memory.execution_step_iff.mpr ?_)
+    (.cons (Memory.execution_step_iff.mpr ?_) (.nil _))
+  · with_unfolding_all
+      exact ⟨_, rfl, openVirtual (trapInput.entryState (language := L)) 0,
+        ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  · refine ⟨_, by with_unfolding_all rfl, ?_⟩
+    exact ⟨byte 7, trapOpened, trapInitialized, rfl, virtualWrite rfl rfl rfl rfl, rfl⟩
+
+private theorem trapState :
+    ResidualAddEntry trapInput trapView.metaView 0 mainFn (firstAddRho true) trapSource trapHead trapGuard
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+      (.literal ⟨[255]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
+  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  · intro l r _ _ _ shape
+    cases shape
+    exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
+  · intro l r shape x y pt eval noOverflow
+    cases shape
+    change some ([byte 255, byte 2], trapSource) = some ([byte x, byte y], pt) at eval
+    obtain ⟨values, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    obtain ⟨left, tail⟩ := List.cons.inj values
+    have right := (List.cons.inj tail).1
+    cases (CVal.int.inj (CoreValue.scalar.inj left)).2
+    cases (CVal.int.inj (CoreValue.scalar.inj right)).2
+    exact (noOverflow rfl).elim
+  · intro l r shape values pt eval
+    cases shape
+    change some ([byte 255, byte 2], trapSource) = some (values, pt) at eval
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    with_unfolding_all rfl
+
+/-- Overflow takes the true edge even when the initialized destination forbids writes. -/
+theorem residualTrueEdge :
+    edge.inputInvariant trapInput ∧ edge.run trapInput = .ok trapOutput ∧
+    Steps (memSem.step trapInput) (trapInput.entryState (language := L)) trapSource ∧
+    trapInput.loadValue trapSource (virtualByte 0) = some (byte 7) ∧
+    trapInput.authorizeWrite trapSource (virtualByte 0) = none ∧
+    trapView.StepOutcome trapHead trapGuard false ∧ trapView.StepOutcome trapGuard trapEnd false ∧
+    trapInput.instructionTrap (language := L) trapSource
+      (checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)) = some .overflow ∧
+    trapView.terminalObservation trapEnd = trapInput.terminalObservation trapSource := by
+  have add : trapView.StepOutcome trapHead trapGuard false := by
+    with_unfolding_all
+      apply (viewOutcome (rv := trapView) (q := trapHead) (n := trapGuard) (mode := false) rfl rfl).mpr
+    apply (virtualAddTick (m := trapView.metaView) (lhs := literalByte 255) (rhs := literalByte 2) (q := trapHead) (n := trapGuard) (r := 0) (flag := 1)
+      (x := 255) (y := 2) (stored := trapStored) (.inl (by decide)) rfl rfl ?_ trivial).mpr ⟨rfl, rfl⟩
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+  have branch : trapView.StepOutcome trapGuard trapEnd false := by
+    with_unfolding_all
+      apply (viewOutcome (rv := trapView) (q := trapGuard) (n := trapEnd) (mode := false) rfl rfl).mpr
+      exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
+  have traced := (firstRenamesWith 255 2 true).step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
+  refine ⟨?_, by with_unfolding_all rfl, trapSourceReachable, rfl, rfl, add, branch, ?_⟩
+  · letI := L.typeDecidableEq
+    exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
+  rcases traced.2.2 with ⟨trap, _, _, endpoint⟩ | ⟨_, step, _, _, _⟩
+  · refine ⟨trap, ?_⟩
+    with_unfolding_all exact (endpoint.terminalObservation rfl).trans (by rfl)
+  · obtain ⟨_, _, _, _, _, _, _, read, absent, _⟩ := step
+    have computed : trapInput.readArgs (language := L) (.cons (literalByte 255) (.cons (literalByte 2) .nil))
+        trapSource = some ([byte 255, byte 2], trapSource) := rfl
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (computed.symm.trans read))
+    cases absent
+
+end ConcreteChecks.SSARenaming

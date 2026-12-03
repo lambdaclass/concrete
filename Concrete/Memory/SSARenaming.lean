@@ -1,0 +1,256 @@
+import Concrete.Interfaces.Pipeline
+import Concrete.Memory.ReferenceSSA
+
+/-! The instruction cases and witness fields used by the seal-fit fixtures,
+adapted from the IR1 spike at `6580b6917`. -/
+
+namespace Concrete.Memory.SSARenaming
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+abbrev Rho (Ty : Type) (Literal : Ty → Type) := PlaceId → Option (Sigma (SSARead Ty Literal))
+
+def updateRho {Ty : Type} {Literal : Ty → Type} (rho : Rho Ty Literal) (x : PlaceId)
+    (value : Option (Sigma (SSARead Ty Literal))) : Rho Ty Literal :=
+  fun y => if y = x then value else rho y
+
+inductive DestRenames : Rho language.operands.Ty lang.literal →
+    {ty : language.operands.Ty} → MemoryPlace _ ty → SSADest _ ty →
+    Rho language.operands.Ty lang.literal → Prop where
+  | materialized {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {p : Place _ ty} :
+      DestRenames rho ⟨p, .materialized⟩ (.place p) rho
+  | virtual {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {x : PlaceId} {r : SSAValue _ ty} :
+      DestRenames rho ⟨⟨x, []⟩, .virtual⟩ (.reg r) (updateRho rho x (some ⟨ty, .value r⟩))
+
+inductive BindingsRename : Rho language.operands.Ty lang.literal →
+    List (FieldId × Sigma (MemoryPlace language.operands.Ty)) →
+    List (FieldId × Sigma (SSADest language.operands.Ty)) →
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {rho : Rho language.operands.Ty lang.literal} : BindingsRename rho [] [] rho
+  | cons {rho : Rho language.operands.Ty lang.literal} {rho' rho'' : Rho language.operands.Ty lang.literal} {f : FieldId} {ty}
+      {p : MemoryPlace _ ty} {d : SSADest _ ty} {ps ds} :
+      DestRenames rho p d rho' → BindingsRename rho' ps ds rho'' →
+      BindingsRename rho ((f, ⟨ty, p⟩) :: ps) ((f, ⟨ty, d⟩) :: ds) rho''
+
+inductive AggregateRenames : Rho language.operands.Ty lang.literal →
+    {ty : language.operands.Ty} → MemoryPlace _ ty → SSAAggregate _ ty →
+    Rho language.operands.Ty lang.literal → Prop where
+  | materialized {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {p : Place _ ty} :
+      AggregateRenames rho ⟨p, .materialized⟩ (.materialized p) rho
+  | virtual {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {x : PlaceId} {r : SSAValue _ ty} :
+      rho x = some ⟨ty, .value r⟩ →
+      AggregateRenames rho ⟨⟨x, []⟩, .virtual⟩ (.register r)
+        (if language.operands.isCopy ty then rho else updateRho rho x none)
+
+inductive ReadRenames (site : CFGSite) : Rho language.operands.Ty lang.literal →
+    {ty : language.operands.Ty} → MemoryRead _ lang.literal ty → List (SSAOp lang) →
+    SSARead _ lang.literal ty → Rho language.operands.Ty lang.literal → Prop where
+  | literal {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {v : lang.literal ty} :
+      ReadRenames site rho (.literal v) [] (.literal v) rho
+  | virtualCopy {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {x : PlaceId} {r : SSARead _ lang.literal ty} :
+      rho x = some ⟨ty, r⟩ → ReadRenames site rho (.copy ⟨⟨x, []⟩, .virtual⟩) [] r rho
+  | virtualMove {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {x : PlaceId} {r : SSARead _ lang.literal ty} :
+      rho x = some ⟨ty, r⟩ →
+      ReadRenames site rho (.move ⟨⟨x, []⟩, .virtual⟩) [] r (updateRho rho x none)
+  | materializedCopy {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty}
+      {p : Place _ ty} {r : SSAValue _ ty} :
+      ReadRenames site rho (.copy ⟨p, .materialized⟩)
+        [.synthetic site (.load .copy r p)] (.value r) rho
+  | materializedMove {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty}
+      {p : Place _ ty} {r : SSAValue _ ty} :
+      ReadRenames site rho (.move ⟨p, .materialized⟩)
+        [.synthetic site (.load .move r p)] (.value r) rho
+
+/-- The operands being renamed belong to the very instruction fetched at the
+guard, and the false edge carries that instruction's sum to its continuation. -/
+structure ResidualGuard (ssa : SSA lang profile) (fn : FnId) (origin : Origin) (t : IntTy)
+    (sum : SSAValue _ (lang.intTy t)) (flag : SSAValue _ lang.bool)
+    (lhs rhs : SSARead _ lang.literal (lang.intTy t))
+    (occ : Occurrence) (edge : CFGEdge (Sigma (SSARead _ lang.literal)))
+    (next : SSABlock lang) (param : SSAValue _ (lang.intTy t)) : Prop where
+  function : occ.fn = fn
+  stored : ∃ locals graph block idx,
+    AList.lookup ssa.functions fn = some (locals, graph) ∧
+    (fn, locals, graph) ∈ ssa.functions ∧
+    graph.blocks.find? (·.id == occ.block) = some block ∧
+    block ∈ graph.blocks.toList ∧ block.id = occ.block ∧
+    occ.slot = .instruction idx ∧ idx + 1 = block.body.length ∧
+    block.body[idx]? = some (.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) ∧
+    graph.blocks.find? (·.id == edge.target) = some next ∧
+    (graph.blocks.toList.map Block.id).Nodup ∧
+    graph.BlockGuardsAddWithOverflow block t origin sum flag lhs rhs edge next param
+
+theorem ResidualGuard.guardAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
+    (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
+    ssa.GuardAt occ t origin := by
+  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, last, found, _, _, paired⟩ :=
+    guard.stored
+  exact ⟨locals, graph, block, idx, sum, flag, lhs, rhs, edge, next, param,
+    guard.function.symm ▸ member, inGraph, id, slot, last, found, paired⟩
+
+inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat) :
+    Rho language.operands.Ty lang.literal → LocatedOp (MemoryInst lang) → List (SSAOp lang) →
+    List Origin → Rho language.operands.Ty lang.literal → Prop where
+  | destructure {rho : Rho language.operands.Ty lang.literal} {ty : language.operands.Ty} {origin : Origin}
+      {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty} {fields bindings}
+      {rho₁ rho₂ : Rho _ lang.literal} :
+      AggregateRenames rho src aggregate rho₁ → BindingsRename rho₁ fields bindings rho₂ →
+      InstRenames memory fn block idx rho ⟨origin, .destructure src fields⟩
+        [.located origin (.destructure aggregate bindings)] [] rho₂
+  | addWithOverflow {rho : Rho language.operands.Ty lang.literal} {t : IntTy} {origin : Origin} {dst flag lhs rhs dst' flag' lhs' rhs'}
+      {rho₁ rho₂ rho₃ rho₄ : Rho _ lang.literal} {leftLoads rightLoads : List (SSAOp lang)} :
+      ReadRenames (.instOperand fn block idx 0) rho lhs leftLoads lhs' rho₁ →
+      ReadRenames (.instOperand fn block idx 1) rho₁ rhs rightLoads rhs' rho₂ →
+      DestRenames rho₂ dst dst' rho₃ → DestRenames rho₃ flag flag' rho₄ → dst'.Disjoint flag' →
+      InstRenames memory fn block idx rho ⟨origin, .addWithOverflow t dst flag lhs rhs⟩
+        (leftLoads ++ rightLoads ++ [.located origin (.addWithOverflow t dst' flag' lhs' rhs')]) [] rho₄
+
+  | beginMaterialized {rho : Rho language.operands.Ty lang.literal} {origin : Origin} {root : PlaceId} :
+      memory.classAt fn root = some .materialized →
+      InstRenames memory fn block idx rho ⟨origin, .beginLifetime root⟩
+        [.located origin (.beginLifetime root)] [] rho
+  | endMaterialized {rho : Rho language.operands.Ty lang.literal} {origin : Origin} {root : PlaceId} :
+      memory.classAt fn root = some .materialized →
+      InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩
+        [.located origin (.endLifetime root)] [] rho
+  | closedOp {rho : Rho language.operands.Ty lang.literal} {origin : Origin}
+      {opcode : Operator} {ty : language.operands.Ty} {op : lang.operation opcode [] ty}
+      {place : Place _ ty} :
+      InstRenames memory fn block idx rho ⟨origin, .op ⟨place, .materialized⟩ op .nil [] []⟩
+        [.located origin (.op (.place place) op .nil [] [])] [] rho
+
+example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
+    (rho : Rho language.operands.Ty lang.literal) (origin : Origin) (t : IntTy)
+    (sumRoot flagRoot : PlaceId) (sumReg : SSAValue _ (lang.intTy t)) (flagReg : SSAValue _ lang.bool)
+    (lhs rhs : lang.literal (lang.intTy t)) (distinct : sumReg.id ≠ flagReg.id) :
+    InstRenames memory fn block idx rho
+      ⟨origin, .addWithOverflow t ⟨⟨sumRoot, []⟩, .virtual⟩ ⟨⟨flagRoot, []⟩, .virtual⟩
+        (.literal lhs) (.literal rhs)⟩
+      [.located origin (.addWithOverflow t (.reg sumReg) (.reg flagReg) (.literal lhs) (.literal rhs))] []
+      (updateRho (updateRho rho sumRoot (some ⟨_, .value sumReg⟩)) flagRoot (some ⟨_, .value flagReg⟩)) :=
+  .addWithOverflow .literal .literal .virtual .virtual distinct
+
+example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
+    (rho : Rho language.operands.Ty lang.literal) (origin : Origin)
+    {aggTy fieldTy : language.operands.Ty} (src : Place _ aggTy) (field : FieldId)
+    (root : PlaceId) (dest : SSAValue _ fieldTy) :
+    InstRenames memory fn block idx rho
+      ⟨origin, .destructure ⟨src, .materialized⟩ [(field, ⟨fieldTy, ⟨⟨root, []⟩, .virtual⟩⟩)]⟩
+      [.located origin (.destructure (.materialized src) [(field, ⟨fieldTy, .reg dest⟩)])] []
+      (updateRho rho root (some ⟨fieldTy, .value dest⟩)) :=
+  .destructure .materialized (.cons .virtual .nil)
+
+def ResidualDestination (origin : Origin) {t : IntTy}
+    (dst : MemoryPlace _ (lang.intTy t)) (next : SSABlock lang)
+    (param : SSAValue _ (lang.intTy t)) (resume : Rho _ lang.literal) : Prop :=
+  match dst.storage with
+  | .virtual => dst.logical.path = [] ∧ resume dst.logical.root = some ⟨lang.intTy t, .value param⟩
+  | .materialized =>
+    next.body.head? = some (.located origin (.assign dst.logical (.value param)))
+
+/-- The source reads determine their SSA operands and ordered synthetic loads. -/
+def ResidualAddOperands {slice : Slice} (fn : FnId) (block : BlockId) (idx : Nat)
+    (before afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal)
+    (inst : MemoryInst (sliceLoweringLanguage slice)) (loads : List (SSAOp (sliceLoweringLanguage slice)))
+    (t : IntTy) (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t))
+    (lhs rhs : SSARead _ (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)) : Prop :=
+  ∃ l r middle leftLoads rightLoads,
+    inst.ResidualPlainAdd t dst l r ∧
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
+    loads = leftLoads ++ rightLoads
+
+def ResidualAddContinuation {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
+    (fn : FnId) (afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal) {t : IntTy}
+    (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t))
+    (sum param : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
+    (edge : CFGEdge (Sigma (SSARead _ (sliceLoweringLanguage slice).literal)))
+    (next : SSABlock (sliceLoweringLanguage slice))
+    (resume : Rho EarlyTy (sliceLoweringLanguage slice).literal) : Prop :=
+  let plan := ReferenceSSA.Register.continuationPlan
+    ((AList.lookup memory.storage fn).getD []) afterReads dst sum param.id
+  edge.arguments = plan.arguments ∧ next.params = plan.params ∧ resume = plan.env ∧
+    (next.params.map fun p => p.2.id).Nodup
+
+/-- A residual add ends a segment. Its success continuation is a separate
+segment, with its own entry renaming for the explicit carried arguments. -/
+structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
+    (fn : FnId) (block : BlockId) (idx : Nat)
+    (before afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal)
+    (source : LocatedOp (MemoryInst (sliceLoweringLanguage slice))) (loads : List (SSAOp (sliceLoweringLanguage slice))) (t : IntTy)
+    (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t)) (sum : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
+    (flag : SSAValue _ (sliceLoweringLanguage slice).bool) (lhs rhs : SSARead _ (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
+    (target : Occurrence) (edge : CFGEdge (Sigma (SSARead _ (sliceLoweringLanguage slice).literal)))
+    (next : SSABlock (sliceLoweringLanguage slice)) (param : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
+    (resume : Rho EarlyTy (sliceLoweringLanguage slice).literal) : Prop where
+  sourceAt : memory.InstructionAt ⟨fn, block, .instruction idx⟩ source
+  operands : ResidualAddOperands (slice := slice) fn block idx before afterReads source.instruction loads t dst lhs rhs
+  checks : memory.SSAResidualChecksSupported = true
+  guard : ResidualGuard (language := sliceLanguage slice) ssa fn source.origin t sum flag lhs rhs target edge next param
+  destination : ResidualDestination (language := sliceLanguage slice) source.origin dst next param resume
+  continuation : ResidualAddContinuation memory fn afterReads dst sum param edge next resume
+
+theorem InstRenames.ResidualAdd.checkedAddPair {slice : Slice} {memory : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile}
+    {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param resume}
+    (add : InstRenames.ResidualAdd memory ssa fn block idx before afterReads source loads
+      t dst sum flag lhs rhs target edge next param resume) :
+    CheckedAddPair memory ssa ⟨fn, block, .instruction idx⟩ target := by
+  obtain ⟨_, _, _, _, _, inst, _, _, _⟩ := add.operands
+  cases source with
+  | mk origin instruction =>
+    exact ⟨add.guard.function.symm, origin, t,
+      .inl ⟨instruction, add.sourceAt, inst.isResidualPlainAdd, add.guard.guardAt⟩⟩
+
+inductive InstsRename (memory : Memory lang profile) (fn : FnId) (block : BlockId) :
+    Nat → Rho language.operands.Ty lang.literal →
+    List (LocatedOp (MemoryInst lang)) → List (SSAOp lang) → List Origin →
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {idx : Nat} {rho : Rho language.operands.Ty lang.literal} :
+      InstsRename memory fn block idx rho [] [] [] rho
+  | cons {idx : Nat} {rho₀ rho₁ rho₂ : Rho language.operands.Ty lang.literal}
+      {inst rest ops tailOps origins tailOrigins} :
+      InstRenames memory fn block idx rho₀ inst ops origins rho₁ →
+      InstsRename memory fn block (idx + 1) rho₁ rest tailOps tailOrigins rho₂ →
+      InstsRename memory fn block idx rho₀ (inst :: rest) (ops ++ tailOps) (origins ++ tailOrigins) rho₂
+
+structure RenamingWitness (Ty : Type) (Literal : Ty → Type) where
+  blockMap : BlockId → Option BlockId
+  entryRho : BlockId → Rho Ty Literal
+
+def SSA.baseOf (ssa : SSA lang profile) (fn : FnId) : Nat :=
+  ((AList.lookup ssa.functions fn).map fun (locals, graph) => graphBase locals graph).getD 0
+
+theorem SSA.baseOf_of_lookup {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph)) :
+    SSA.baseOf (language := language) ssa fn = graphBase locals graph := by
+  simp [SSA.baseOf, found]
+
+structure FrameCompat (memory : Memory lang profile) (ssa : SSA lang profile) (fn : FnId) : Prop where
+  types : ∀ p, memory.classAt fn p = some .materialized →
+    (ssa.regView (language := language)).metaView.rootType fn p = memory.rootType fn p
+  classes : ∀ p, memory.classAt fn p = some .materialized →
+    (ssa.regView (language := language)).metaView.classAt fn p = some .materialized
+  layouts : ∀ p, (ssa.regView (language := language)).metaView.layoutAt fn p = memory.layoutAt fn p
+  mutable : ∀ p, memory.classAt fn p = some .materialized →
+    ((AList.lookup (ssa.regView (language := language)).metaView.mutableLocals fn).getD []).contains p =
+      ((AList.lookup memory.mutableLocals fn).getD []).contains p
+
+-- The checker witness carries the local derivation at each source point.
+-- The block relation is a parameter here so the port can exercise the final
+-- carrier without assuming the spike's old entry and two-block edge layout.
+structure ProgramRenaming (memory : Memory lang profile) (ssa : SSA lang profile)
+    (BlockRenames : FnId → MemoryBlock lang → RenamingWitness _ lang.literal → Prop) where
+  witnessOf : FnId → RenamingWitness _ lang.literal
+  header : ssa.project = memory.project ∧ ssa.entry = memory.entry ∧
+    ssa.layouts = memory.layouts ∧ ssa.signatures = memory.signatures ∧
+    ssa.declarations = memory.declarations
+  compat : ∀ fn, (memory.graphAt fn).isSome → FrameCompat (language := language) memory ssa fn
+  defined : ∀ fn, (memory.graphAt fn).isSome = (AList.lookup ssa.functions fn).isSome
+  renamingOf : ∀ fn graph, memory.graphAt fn = some graph →
+    ∀ block ∈ graph.blocks.toList, BlockRenames fn block (witnessOf fn)
+
+end Concrete.Memory.SSARenaming
