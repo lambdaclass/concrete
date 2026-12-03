@@ -11,7 +11,6 @@ import ConcreteSpec.Proofs.Examples
 import ConcreteSpec.Proofs.Authority
 import ConcreteSpec.Proofs.Observe
 import ConcreteSpec.Proofs.Slice0
-import ConcreteSpec.Proofs.Slice0SourceSemantics
 import ConcreteSpec.Proofs.Surface0
 import ConcreteSpec.Proofs.LL1
 import ConcreteSpec.Surface1

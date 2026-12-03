@@ -1,4 +1,5 @@
 import Concrete.Elab
+import Concrete.SourcePreparationProof
 
 namespace Concrete.Admission
 
@@ -12,6 +13,46 @@ theorem prepareParsed_purpose_indep
     (p₁ p₂ : ConcreteSpec.StageInterface.SurfacePreparation.Purpose)
     (ast : ConcreteSpec.Surface0.Program) :
     prepareParsed p₁ ast = prepareParsed p₂ ast := rfl
+
+open ConcreteSpec.StageInterface (EarlyProgram)
+open ConcreteSpec.StageInterface.SurfacePreparation
+  (Purpose prepareSurface0 prepareSurface0_elaborates prepareSurface0_hasReturn
+    prepareSurface0_preservesExecution prepareSurface0_preservesLocated runLocated)
+
+theorem prepareParsed_payload {purpose : Purpose} {ast : ConcreteSpec.Surface0.Program}
+    {out : Elab.Output} (prepared : prepareParsed purpose ast = .ok out) :
+    ∃ located : EarlyProgram, prepareSurface0 ast purpose = .ok located ∧
+      Elab.LocatedOutput.erase located = out := by
+  cases h : prepareSurface0 ast purpose with
+  | error reason => simp [prepareParsed, h, Except.mapError, Bind.bind, Except.bind] at prepared
+  | ok located =>
+    simp [prepareParsed, h, Except.mapError, Bind.bind, Except.bind,
+      Pure.pure, Except.pure] at prepared
+    exact ⟨located, rfl, prepared⟩
+
+theorem prepareParsed_elaborates {purpose : Purpose} {ast : ConcreteSpec.Surface0.Program}
+    {out : Elab.Output} (prepared : prepareParsed purpose ast = .ok out) :
+    ImageTheorem.Elaborates purpose ast out := by
+  obtain ⟨located, ok, rfl⟩ := prepareParsed_payload prepared
+  exact prepareSurface0_elaborates ast purpose ok
+
+/-- Both driver preparation modes preserve the returned value and the first
+trapping source operation. -/
+theorem prepareParsed_preservesLocated {purpose : Purpose} {ast : ConcreteSpec.Surface0.Program}
+    {out : Elab.Output} (prepared : prepareParsed purpose ast = .ok out) :
+    ConcreteSpec.Slice0Source.run ast = runLocated out.located := by
+  obtain ⟨located, ok, rfl⟩ := prepareParsed_payload prepared
+  exact prepareSurface0_preservesLocated ast purpose ok
+
+/-- The former scalar frontend premise follows from the source-to-Core proof. -/
+theorem prepareParsed_preservesExecution {purpose : Purpose} {ast : ConcreteSpec.Surface0.Program}
+    {out : Elab.Output} (prepared : prepareParsed purpose ast = .ok out) :
+    let core := Core.toCore out.program
+    Elab.eval ast = Core.run core (core.body.length + 1) := by
+  obtain ⟨located, ok, rfl⟩ := prepareParsed_payload prepared
+  obtain ⟨shape, body⟩ := prepareSurface0_hasReturn ast purpose ok
+  simpa only [Elab.eval, body, Elab.Output.program, Elab.LocatedOutput.erase] using
+    prepareSurface0_preservesExecution ast purpose ok
 
 /-- The statically known result of an addition, indexed by the Core binder for that operation. -/
 structure Token where

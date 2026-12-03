@@ -27,13 +27,6 @@ theorem Backend.LLVM.Width.ofCore_bits (t : ConcreteSpec.Core.IntTy) :
     (Backend.LLVM.Width.ofCore t).bits = t.bits := by
   cases t <;> rfl
 
-/-- Open frontend premise (`P_elab`). `P_parse` is retired and proved directly by
-`Parse.parseStream_derives` / `FrontendPremises.parse_discharged`. -/
-structure FrontendPremises : Prop where
-  elaborate : ∀ purpose ast out, Admission.prepareParsed purpose ast = .ok out →
-    let p := Core.toCore out.program
-    Elab.eval ast = Core.run p (p.body.length + 1)
-
 /-- The retired Slice 0 parser obligation (`P_parse`), proved directly from the
 certified `sliceParser slice0` and frozen `Elab.surfaceProgram` cutover
 (`Parse.parseStream_derives`). -/
@@ -143,8 +136,6 @@ structure Premise where
 
 /-- The open premises for slice 0, in the README's order. -/
 def all : List Premise := [
-  ⟨"P_elab", .implementation, "ANF and resolution preservation",
-    "successful elaboration preserves the source AST evaluator's outcome in Core"⟩,
   ⟨"P_print", .implementation, "an LLVM-IR semantics; not planned for slice 0",
     "the printed LLVM text of a WF BIR means at most the BIR behaviour, encoded"⟩,
   ⟨"P_toolchain[llvm]", .toolchain, "not planned",
@@ -180,6 +171,11 @@ def theorems : List Lean.Name := [
   ``Concrete.Parse.parseStreamWithRefusal_ne_error_none,
   ``Concrete.Parse.parseStream_exhaustive,
   ``Concrete.FrontendPremises.parse_discharged,
+  ``Concrete.Admission.prepareParsed_preservesExecution,
+  ``Concrete.ImageTheorem.ElaborationContract.sound,
+  ``Concrete.ImageTheorem.sourceTrap_coreObservation,
+  ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
+  ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_firstTrap,
   -- Whole-driver lex+parse compositions (compose `Lex.lexStream` with `sliceParser slice0`).
   ``Concrete.Parse.driver_registry_parse_parity,
   ``Concrete.Parse.parseForDriver_derives,

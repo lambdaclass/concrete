@@ -12,6 +12,11 @@ Concrete.Admission.check_evidence	propext
 Concrete.Admission.instDecidableEqToken.decEq._proof_1	
 Concrete.Admission.instDecidableEqToken.decEq._proof_2	
 Concrete.Admission.instDecidableEqToken.decEq._proof_3	
+Concrete.Admission.prepareParsed.eq_1	propext
+Concrete.Admission.prepareParsed_elaborates	Classical.choice Quot.sound propext
+Concrete.Admission.prepareParsed_payload	propext
+Concrete.Admission.prepareParsed_preservesExecution	Classical.choice Quot.sound propext
+Concrete.Admission.prepareParsed_preservesLocated	Classical.choice Quot.sound propext
 Concrete.Admission.prepareParsed_purpose_indep	propext
 Concrete.Artifact.Digest.mk.congr_simp	
 Concrete.Artifact.Digest.mk.inj	
@@ -1710,12 +1715,15 @@ Concrete.Driver.Reference.Run.mk.sizeOf_spec
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_1	
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_2	
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_3	
+Concrete.Elab.LocatedOutput.erase.eq_1	
 Concrete.Elab.Output.mk.inj	
 Concrete.Elab.Output.mk.injEq	propext
 Concrete.Elab.Output.mk.sizeOf_spec	
+Concrete.Elab.Output.program.eq_1	
 Concrete.Elab.SourceSite.mk.inj	
 Concrete.Elab.SourceSite.mk.injEq	propext
 Concrete.Elab.SourceSite.mk.sizeOf_spec	
+Concrete.Elab.eval.eq_1	propext
 Concrete.Frontend.Validate.elaborator_sound	Classical.choice Quot.sound propext
 Concrete.Frontend.Validate.elaborator_validated	Classical.choice Quot.sound propext
 Concrete.Frontend.Validate.frontendPipeline_corresponds_of_ok	Classical.choice Quot.sound propext
@@ -1734,12 +1742,12 @@ Concrete.Frontend.Validate.registeredElaboratorStage_validated	Quot.sound propex
 Concrete.Frontend.Validate.registeredParserStage_checks	Quot.sound propext
 Concrete.Frontend.Validate.registeredParserStage_validated	Quot.sound propext
 Concrete.Frontend.Validate.sliceParser_elaborationDomain	Quot.sound propext
-Concrete.FrontendPremises.elaborate	propext
 Concrete.FrontendPremises.parse_discharged	Quot.sound propext
 Concrete.ImageTheorem.Elaborates.originWellFormed	propext
 Concrete.ImageTheorem.ElaboratesBindings.brecOn	propext
 Concrete.ImageTheorem.ElaboratesBindings.headLegal	propext
 Concrete.ImageTheorem.ElaboratesExpr.brecOn	propext
+Concrete.ImageTheorem.ElaborationContract.sound	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.ExecutionPolicy.mk.inj	
 Concrete.ImageTheorem.ExecutionPolicy.mk.injEq	propext
 Concrete.ImageTheorem.ExecutionPolicy.mk.sizeOf_spec	
@@ -1834,7 +1842,6 @@ Concrete.ImageTheorem.SharedSound.admittedOrigins	Classical.choice Quot.sound pr
 Concrete.ImageTheorem.SharedSound.birAdequacy	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.SharedSound.elabAdmit	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.SharedSound.elabUnchecked	Classical.choice Quot.sound propext
-Concrete.ImageTheorem.SharedSound.elaboration	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.SharedSound.lexParse	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.SharedSound.lexer	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.SharedSound.memory	Classical.choice Quot.sound propext
@@ -1871,6 +1878,7 @@ Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_4
 Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_5	
 Concrete.ImageTheorem.instDecidableEqToolRole._proof_1	
 Concrete.ImageTheorem.instDecidableEqToolRole._proof_2	
+Concrete.ImageTheorem.sourceTrap_coreObservation	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.ImageTheorem.unchecked_handoffs_of_run	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.Agreement.Observable._sparseCasesOn_1.else_eq	propext
 Concrete.IntegratedCore.Agreement.Observable.eq_1	Quot.sound propext
@@ -4933,11 +4941,28 @@ Concrete.instDecidableEqRefusal.decEq._proof_91
 Concrete.instDecidableEqRefusal.decEq._proof_92	
 Concrete.instDecidableEqRefusal.decEq._proof_93	
 Concrete.instDecidableEqRefusal.decEq._proof_94	
+ConcreteSpec.Slice0Source.add._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_2.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq	propext
+ConcreteSpec.Slice0Source.add.eq_1	propext
+ConcreteSpec.StageInterface.AdmissionInput.prepare_preservesSourceExecution	Classical.choice Quot.sound propext
+ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_elaborates	Classical.choice Quot.sound propext
+ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_firstTrap	Classical.choice Quot.sound propext
+ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_hasReturn	Classical.choice Quot.sound propext
+ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesExecution	Classical.choice Quot.sound propext
+ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated	Classical.choice Quot.sound propext
+ConcreteSpec.StageInterface.SurfacePreparation.runLocated.eq_1	propext
+ConcreteSpec.StageInterface.SurfacePreparation.runLocated_outcome	Quot.sound propext
+ConcreteSpec.Surface0.checkBody.eq_1	
+ConcreteSpec.Surface0.checkLocatedBody.eq_1	
 List.forM.eq_def	
 Std.Legacy.Range.mk.congr_simp	
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.inj	
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.injEq	propext
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.sizeOf_spec	
+_private.Concrete.Admission.0.Concrete.Elab.LocatedOutput.erase.match_1.eq_1	
+_private.Concrete.Admission.0.Concrete.Elab.LocatedOutput.erase.match_1.eq_2	
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.appendFrame.eq_1	
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.appendFrames.eq_1	
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.appendFrames_prefix	Quot.sound propext
@@ -9381,6 +9406,121 @@ _private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.Ope
 _private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_3	propext
 _private.Concrete.SealedEquations.Interfaces.Pipeline.0.Concrete.Interfaces.emitGuarded.match_5.eq_1	propext
 _private.Concrete.SealedEquations.Interfaces.Pipeline.0.Concrete.Interfaces.emitGuarded.match_5.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.Concrete.Elab.LocatedOutput.erase.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.Concrete.Elab.LocatedOutput.erase.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.Concrete.ImageTheorem.additionBinders.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.Concrete.ImageTheorem.additionBinders.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.Concrete.ImageTheorem.additionBinders_append	propext
+_private.Concrete.SourcePreparationProof.0.Concrete.ImageTheorem.elaboratesBindings_origins	propext
+_private.Concrete.SourcePreparationProof.0.Concrete.ImageTheorem.elaboratesExpr_origins	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.add.match_1.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.add.match_1.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.add.match_1.eq_3	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.evalExpr.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.evalExpr.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Advances.fault	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Advances.next	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Advances.populated	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Advances.preserve	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Advances.refl	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Advances.trans	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Available.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Available.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Available.read_ok	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Preserves.read_eq	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.Resolves.advance	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomResult.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomResult.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomResult.eq_3	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomResult.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomResult.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomResult.match_1.eq_3	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomize_correct	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.atomize_shape	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyWorker._proof_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_correct	Classical.choice Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_shape	Classical.choice Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.coreEnv.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_binding	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_binding.match_1_8.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_binding.match_1_8.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_binding.match_1_8.eq_3	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_finish	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_read	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.core_runBindings	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_advances	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_advances._proof_1_1	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_id	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_next	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_resolves	Classical.choice Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_scopeBelow	Classical.choice Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emit_values	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.emitted_bind	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalBinding_trap	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalBindings.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalPrefix.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalPrefix.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalPrefix.eq_def	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalPrefix.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalPrefix.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalPrefix_append	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalRhs.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.evalRhs.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expr_correct	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expr_correct.match_1_10.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expr_correct.match_1_10.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expr_shape	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expr_shape.match_1_3.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expr_shape.match_1_3.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.expressionWorker._proof_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.firstTrap_binding	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.force.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.force_correct	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lookup_fresh	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerLeft_correct	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_add	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_bind	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_bind._proof_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_bind_success	Classical.choice Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_ret	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_ret._sparseCasesOn_1.else_eq	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_ret.match_1.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_ret.match_1.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.pending.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.pending_add	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.read.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.read.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.read.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.read.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.read.match_3.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.read.match_3.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.row.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.row.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.row.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.row.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.runLocated_forward	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.scoped_nodup	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.sites.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.statements.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalAtom.match_1.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalAtom.match_1.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalAtom.match_1.eq_3	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalAtom.match_1.eq_4	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_1.eq_3	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_3.eq_1	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_3.eq_2	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_3.eq_3	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.evalExpr.match_3.eq_4	propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.readVar.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.readVar.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.readVar.match_1.eq_3	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.runBody.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.runBody.match_1.eq_2	
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.runBody.match_1.eq_3	
+_private.Concrete.SourcePreparationProof.0.Except.map.match_1.eq_1	
+_private.Concrete.SourcePreparationProof.0.Except.map.match_1.eq_2	
 _private.Concrete.Stages.0.Concrete.Stages.KernelEval.stagesSparse.eq_1	Classical.choice Quot.sound propext
 _private.Concrete.Stages.0.Concrete.Stages.KernelEval.stages_run_eq_sparse	Classical.choice Quot.sound propext
 _private.Concrete.Stages.0.Concrete.Stages.Output.mk.inj	Classical.choice Quot.sound propext
@@ -9471,9 +9611,9 @@ _private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.trapUnchecked	Classical
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.trapUnchecked._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.additionBinders.match_1.eq_1	
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.additionBinders.match_1.eq_2	
-_private.Concrete.Theorem.0.Concrete.ImageTheorem.additionBinders_append	propext
-_private.Concrete.Theorem.0.Concrete.ImageTheorem.elaboratesBindings_origins	propext
-_private.Concrete.Theorem.0.Concrete.ImageTheorem.elaboratesExpr_origins	propext
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith._sparseCasesOn_1.else_eq	propext
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith.match_1.eq_1	propext
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith.match_1.eq_2	propext
 _private.Concrete.Theorem.0.Except.map.match_1.eq_1	
 _private.Concrete.Theorem.0.Except.map.match_1.eq_2	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_1	

@@ -45,6 +45,16 @@ For Slice 0, the registered elaborator decodes the grammar tree directly into th
 
 `SurfacePreparation.prepareSurface0` resolves local names to fresh IDs and preserves locations during A-normalization. Both routes need a supported entry, a straight-line body with a final return, named destinations, resolvable reads and operands representable in Slice 0 Core. Both routes enforce source binder availability, uniqueness and the expected-type literal rule before elaboration erases the spelling. Preparation and the registered `Slice0Rules.UnreservedLocal` rule (revision 2) share the ballot’s `Surface0.UnreservedLocalName` predicate for the entry point, builtin types and intrinsics.
 
+For either Slice 0 preparation mode, `SurfacePreparation.prepareSurface0_preservesExecution`
+equates the independently defined `Slice0Source.run` outcome with `Core.run` on the embedded
+prepared payload at body length plus one fuel. `prepareSurface0_preservesLocated` preserves the
+first trap's operator span. `prepareSurface0_firstTrap` identifies the addition binding at the
+least trapping Core fuel and proves that its operation span is the source operator's span.
+`ImageTheorem.sourceTrap_coreObservation` proves that the unchecked diagnostic lookup renders
+that span and its coordinates. `AdmissionInput.prepare_preservesSourceExecution` lifts the
+located theorem to the carrier shared by the registry's preparation modes. These execution
+theorems apply after successful surface preparation, before Core admission.
+
 Every successful preparation of pending Slice 0 source produces an in-fragment Core payload in either mode. The eligibility proof uses this preparation theorem. For pending source, readiness requires well-formed prepared Core on success and project-bound diagnostic spans on refusal. Callers supplying Core directly must provide well-formed, in-fragment Core. The surface allocator proves that each binder it issues differs from every variable below its current counter.
 
 Both modes refuse `let main: u8 = 42; return main;` under `UnreservedLocal@2` at the binder. The registered Core refusal derives its rule from its checker reason, slice and terminator. The unchecked eligibility edge must return the exact `RefusalCause` computed by preparation. The diagnostic matches a candidate rule precisely when its name and revision equal the citation carried by that cause. The driver, its handoff and the independent frontend judgment all retain the static source obligations. For Core supplied directly, the registry checks freshness of the actual Core identifiers.

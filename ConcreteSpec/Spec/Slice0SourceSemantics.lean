@@ -52,3 +52,7 @@ def outcome : Except Fault Int → Outcome
   | .error fault => fault.outcome
 
 end ConcreteSpec.Slice0Source
+
+-- Own the equation lemmas used by the source-to-Core simulation.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.evalExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.evalBody.eq_1
