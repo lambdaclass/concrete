@@ -725,6 +725,63 @@ theorem InstRenames.ResidualAdd.simulateLoad
   rw [SSA.baseOf_of_lookup lookup]
   exact syntheticLoad_simulates metadata tracked backing regClass targetTick
 
+/-- An ordered target load run whose pre-load states have shared backing
+with the corresponding source read states. The last target state is at
+the fetched checked add. -/
+inductive ResidualLoadRun
+    (source : Memory (sliceLoweringLanguage slice) profile)
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
+    (fn : FnId) (occurrence : Occurrence)
+    (loads : List (SSAOp (sliceLoweringLanguage slice))) (addIdx : Nat)
+    (scope : FnId → PlaceId → Prop) :
+    Nat → List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal)) →
+      SliceState slice profile → SliceState slice profile → SliceState slice profile → Prop where
+  | nil {p q} (frame : q.frame = fn) (block : q.block = occurrence.block) (pc : q.instruction = addIdx) :
+      ResidualLoadRun source ssa fn occurrence loads addIdx scope loads.length [] p q q
+  | cons {i p q intermediate endState reads exhausting site mode ty place reg}
+      (frame : q.frame = fn) (block : q.block = occurrence.block)
+      (pc : q.instruction = addIdx - loads.length + i)
+      (load : loads[i]? = some (.synthetic site (.load (ty := ty) mode reg place)))
+      (tracked : scope q.frame place.root) (backing : MaterializedState q p place.root)
+      (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q intermediate exhausting)
+      (tail : ∀ value read, source.readValue (language := sliceLanguage slice) p
+          (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read) →
+        ResidualLoadRun source ssa fn occurrence loads addIdx scope (i + 1) reads read intermediate endState) :
+      ResidualLoadRun source ssa fn occurrence loads addIdx scope i
+        (⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩ :: reads) p q endState
+
+theorem InstRenames.ResidualAdd.simulateLoadPrefix
+    {source : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile}
+    {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
+    (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
+      t dst sum flag lhs rhs occurrence edge next param resume)
+    {addIdx scope i reads p q final}
+    (slot : occurrence.slot = .instruction addIdx)
+    (metadata : PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView source scope)
+    (run : ResidualLoadRun source ssa fn occurrence loads addIdx scope i reads p q final) :
+    ∃ values read,
+      source.readOperands (language := sliceLanguage slice) reads p = some (values, read) ∧
+      final.frame = fn ∧ final.block = occurrence.block ∧ final.instruction = addIdx := by
+  induction run with
+  | nil frame block pc => exact ⟨[], _, rfl, frame, block, pc⟩
+  | @cons i p q intermediate endState reads exhausting site mode ty place reg frame block pc load tracked backing tick tail ih =>
+    obtain ⟨_, value, pt, evaluated, loaded⟩ :=
+      rename.simulateLoad frame block slot pc load metadata tracked backing tick
+    obtain ⟨values, finalRead, rest, finalFrame, finalBlock, finalPC⟩ := ih value pt evaluated
+    refine ⟨value :: values, finalRead, ?_, finalFrame, finalBlock, finalPC⟩
+    change (do
+      let (v, after) ← source.readValue (language := sliceLanguage slice) p
+        (mode.toMemoryRead ⟨place, .materialized⟩)
+      let (vs, lastRead) ← source.readOperands (language := sliceLanguage slice) reads after
+      some (v :: vs, lastRead)) = _
+    with_unfolding_all rw [evaluated]
+    change (do
+      let (vs, lastRead) ← source.readOperands (language := sliceLanguage slice) reads pt
+      some (value :: vs, lastRead)) = _
+    with_unfolding_all rw [rest]
+    rfl
+
 /-- Simulate the fetched overflow operation and its stored guard. The true
 edge witnesses the matching source trap. The false edge exposes the actual
 continuation transfer, including the full argument and parameter batch. -/
