@@ -33,7 +33,7 @@ Fix (f) owns the lossless scanner. `Source` carries the admitted project, entry-
 
 ## Tokens → AST
 
-The registry selects the grammar, verification inputs, parser, language and elaborator from the slice through the closed six-selector family (`sliceGrammar`, `sliceVerifier`, `sliceProposal`, `sliceParser`, `sliceLanguage`, `elaborate`). The 78-production shared early grammar (`EarlyProposal`, `SliceGrammar`, `TableVerifier`, `VerifyMachine`, `StageGrammarCore`, `StageGrammar`) replaces the bootstrap table with a fixed word-machine verifier and kernel proofs of acceptance and exact row identity. The AST is indexed by the start symbol, and first-order actions construct the shared syntax tree from retained token payloads and coordinates. The verifier runs a closed word machine over proposal memory and certifies the exact dense prediction table used by the parser, with word-operation and memory budgets bounded by a fixed multiplier of grammar positions times the exact number of lookahead columns. The boundary validates file IDs, ranges and exact starting coordinates in one pass over project bytes and tokens (`ParserView.validateCoordinates` / `invalidLocation`), refusing coordinate-invalid streams with `.invalidStream` before grammar execution.
+The registry selects the grammar, verification inputs, parser, language and elaborator from the slice through the closed selector family (`sliceGrammar`, `sliceVerifierInputs`, `sliceParser`, `sliceLanguage`, `elaborate`). `sliceVerifierInputs` bundles the verifier, the proposal and the checked engine that `sliceParser` runs. The 78-production shared early grammar (`EarlyProposal`, `SliceGrammar`, `TableVerifier`, `VerifyMachine`, `StageGrammarCore`, `StageGrammar`) replaces the bootstrap table with a fixed word-machine verifier and kernel proofs of acceptance and exact row identity. The AST is indexed by the start symbol, and first-order actions construct the shared syntax tree from retained token payloads and coordinates. The verifier runs a closed word machine over proposal memory and certifies the exact dense prediction table used by the parser, with word-operation and memory budgets bounded by a fixed multiplier of grammar positions times the exact number of lookahead columns. The boundary validates file IDs, ranges and exact starting coordinates in one pass over project bytes and tokens (`ParserView.validateCoordinates` / `invalidLocation`), refusing coordinate-invalid streams with `.invalidStream` before grammar execution.
 
 The parser executes the frozen cursor machine with indexed lookups and first-order typed constructor actions, counting visits and action constructors on the same execution that returns the result and anchoring EOF diagnostics at `eofFileSpan`. A stage proof establishes completion within the linear token budget, including on refusal. `ParseCursor` tracks the whole-stream least admitting slice (`required`) separately from the write-once `firstUnsupportedHit` span and cause: malformed syntax, unexpected end and trailing tokens fail under `Parsed@1` ahead of slice eligibility, while a syntactically complete stream outside the active slice fails at `firstUnsupportedHit` under `AdmittedProduction@3` or `DecimalLiteral@1` (first violation in source order within the parser stage) while reporting the least slice admitting the full stream. Authoritative single-pass CST decoders (`decodeSurface0` / `Elab.surfaceProgram` and `decodeSurface1`) decode the start-symbol tree directly into located surface syntax, including `Surface0.Program.closeBrace`, retiring handwritten tables and secondary refusal parsers. Both compiler driver routes (`Concrete/Stages.lean` `compile` and `unchecked`) parse strictly through `Lex.lexStream` → `sliceParser slice0` → `Elab.surfaceProgram` (`Concrete/Parse.lean`), with `Parse.driver_registry_parse_parity` and `Parse.parseStream_derives` proving exact driver-to-registry agreement (including rule revision alignment in `Concrete/Refusal.lean`) and `Surface0.Derives` soundness. The registered output and elaborator input share `Parsed.ElaborationDomain`, and every successful handoff satisfies `AdmissionInput.Ready` in the issuing project.
 
@@ -186,8 +186,8 @@ identity is part of the refinement obligation.
 The shared declarative `RegisterFormation` checks function-wide register
 definition uniqueness, typed and dominating uses, layouts and place
 validity, including synthetic loads and transfers. Paired overflow
-destinations must be disjoint. R5 bans residual checks on located
-operations and calls. `RegView.ViewWF` checks Memory metadata formation,
+destinations must be disjoint. Formation bans residual checks on located
+operations and calls (the residual-disposition conjunct of `ssaOpLocalOk`). `RegView.ViewWF` checks Memory metadata formation,
 the body keys, and body formation, including bound origins, operation
 and call signatures, and transfer argument types. `SSA.WF` requires both
 formation and view well-formedness. The executable formation checker
@@ -233,7 +233,7 @@ The compatibility bridge was transitional and retired at cutover. The
 registry and the backend proofs now use the final carriers. The lowering
 correspondence belongs outside the seal, with K7 and origin preservation
 remaining at the interface. The exact-API seal-fit probe passed before
-the re-pin. Its follow-up accounted for the work-limit refusal in the
+the re-pin (branch `wip/slice0-step2-sealfit`, never landed). Its follow-up accounted for the work-limit refusal in the
 probe proof.
 
 Cutover exposed four defects in the compatibility path.
@@ -279,8 +279,8 @@ register view to the Memory model used in the emission proof.
 
 ## BIR → LLVM
 
-Fix (a) registers the exact emitter and the named LLVM premise. `LLVMInput` carries a target triple, data layout, structured LLVM items and the exact trap table. `LLVMMetadataMatches` checks the target fields and trap table. The trusted-base entry
-`P_print` states refinement from the exact emitted LLVM module bytes to the execution of the final `BIR` input. The renderer serializes the checked header and the structured body into the actual toolchain bytes. Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
+Fix (a) registers the exact emitter and the named LLVM premise. `LLVMInput` is a two-module handoff: a structured `component` module, a structured `launcher` module and the exact trap table shared between them. `LLVMInput.bytesAt` renders each module's target datalayout and triple header from the resolved `Profile`, so a mismatched header is unrepresentable. `LLVMMetadataMatches` checks the backend, the trap table and the launcher correspondence (`LauncherMatches`). The trusted-base entry
+`P_print` states refinement from the exact rendered package bytes, both the component and the launcher (`LLVMInput.packageBytes`), to the execution of the final `BIR` input; changing either module changes the bytes the premise covers. Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
 
 ## BIR → LCB
 
@@ -357,7 +357,7 @@ The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
 | --- | --- |
-| `P_print` | Behaviors of the exact rendered LLVM module bytes under the fixed opaque `llvmBehaviors` interpretation refine the originating BIR program. |
+| `P_print` | Behaviors of the exact rendered two-module LLVM package bytes (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine the originating BIR program. |
 
 The revised D5 asks for a reachable whole-program witness and a rejected
 wrong-compiler mutant on each verified edge. Existing edge proofs count toward
