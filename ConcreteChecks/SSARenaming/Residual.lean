@@ -172,9 +172,8 @@ private theorem residualSource : Steps (memSem.step residualInput)
     with_unfolding_all
       refine ⟨_, rfl, residual_step (memory := residualInput) (p := rSource₁)
         (afterReads := rSource₁) (stored := setVirtual rSource₁ 0 (byte 3))
-        (x := 1) (y := 2) rfl ?_ ⟨_, .head _, rfl⟩ (by decide) rfl
+        (x := 1) (y := 2) rfl (checkedAddSupported (virtualByte 0) (literalByte 1) (literalByte 2)).2 ⟨_, .head _, rfl⟩ (by decide) rfl
         (virtualWrite rfl rfl rfl rfl)⟩
-      exact fun check member _ => List.mem_singleton.mp member ▸ ⟨rfl, rfl⟩
   have secondLifetime : memSem.step residualInput rSource₂ rSource₃ := by
     apply Memory.execution_step_iff.mpr
     with_unfolding_all exact ⟨_, rfl, openVirtual rSource₂ 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
@@ -183,9 +182,8 @@ private theorem residualSource : Steps (memSem.step residualInput)
     with_unfolding_all
       refine ⟨_, rfl, residual_step (memory := residualInput) (p := rSource₃)
         (afterReads := rSource₃) (stored := setVirtual rSource₃ 1 (byte 6))
-        (x := 3) (y := 3) rfl ?_ ⟨_, .head _, rfl⟩ (by decide) rfl
+        (x := 3) (y := 3) rfl (checkedAddSupported (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)).2 ⟨_, .head _, rfl⟩ (by decide) rfl
         (virtualWrite rfl rfl rfl rfl)⟩
-      exact fun check member _ => List.mem_singleton.mp member ▸ ⟨rfl, rfl⟩
   exact .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.cons secondAdd (.nil _))))
 
 theorem residualRefines : Refinement residualInput residualOutput :=

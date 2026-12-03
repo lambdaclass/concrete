@@ -6,9 +6,7 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-local notation "State" => MemoryRegisters language profile
-
-def atPoint (q : State) (block : BlockId) (instruction : Nat) : State :=
+def atPoint (q : (MemoryRegisters language profile)) (block : BlockId) (instruction : Nat) : (MemoryRegisters language profile) :=
   {q with block, instruction}
 
 /-- Placement and writes consult frame metadata but do not consult CFG bodies
@@ -31,7 +29,7 @@ private theorem PlacementMetadata.layoutAt {m s : Memory lang profile}
   rw [h.layouts]
 
 private theorem PlacementMetadata.validPlace {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) :
     m.validPlace q dst = s.validPlace (atPoint q block pc) dst := by
   unfold Memory.validPlace
@@ -44,7 +42,7 @@ private theorem PlacementMetadata.zeroRoot {m s : Memory lang profile}
   rw [h.layoutAt]
 
 private theorem PlacementMetadata.rangeAt {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : Place _ ty) :
     m.rangeAt q dst = s.rangeAt (atPoint q block pc) dst := by
   unfold Memory.rangeAt
@@ -52,7 +50,7 @@ private theorem PlacementMetadata.rangeAt {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.loadBacking {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) :
     m.loadBacking q dst ceiling = s.loadBacking (atPoint q block pc) dst ceiling := by
   unfold Memory.loadBacking
@@ -64,7 +62,7 @@ private theorem PlacementMetadata.loadBacking {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.loadValue {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) :
     m.loadValue q dst ceiling = s.loadValue (atPoint q block pc) dst ceiling := by
   unfold Memory.loadValue
@@ -72,7 +70,7 @@ private theorem PlacementMetadata.loadValue {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.discardRemainder {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (copy ceiling) :
     m.discardRemainder q dst copy ceiling =
       s.discardRemainder (atPoint q block pc) dst copy ceiling := by
@@ -81,7 +79,7 @@ private theorem PlacementMetadata.discardRemainder {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.mayInitialize {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) :
     m.mayInitialize q dst ceiling = s.mayInitialize (atPoint q block pc) dst ceiling := by
   unfold Memory.mayInitialize
@@ -89,7 +87,7 @@ private theorem PlacementMetadata.mayInitialize {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.ownerView {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     (root : PlaceId) (ty : language.operands.Ty) (status) :
     m.ownerView q root ty status = s.ownerView (atPoint q block pc) root ty status := by
   unfold Memory.ownerView
@@ -97,7 +95,7 @@ private theorem PlacementMetadata.ownerView {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.authorizeWrite {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) :
     m.authorizeWrite q dst ceiling = s.authorizeWrite (atPoint q block pc) dst ceiling := by
   unfold Memory.authorizeWrite Memory.writeOwnerView
@@ -105,7 +103,7 @@ private theorem PlacementMetadata.authorizeWrite {m s : Memory lang profile}
   rfl
 
 private theorem PlacementMetadata.writeValue {m s : Memory lang profile}
-    (h : PlacementMetadata m s) (q : State) (block pc)
+    (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (value : language.operands.Val) (ceiling) :
     (m.writeValue q dst value ceiling).map (fun n => atPoint n block pc) =
       s.writeValue (atPoint q block pc) dst value ceiling := by
@@ -150,7 +148,7 @@ private theorem PlacementMetadata.writeValue {m s : Memory lang profile}
 
 
 theorem PlacementMetadata.writes {m s : Memory lang profile} (h : PlacementMetadata m s)
-    {q n : State} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value} {ceiling}
+    {q n : (MemoryRegisters language profile)} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value} {ceiling}
     (tick : m.Writes q dst value n ceiling) (block pc) :
     s.Writes (atPoint q block pc) dst value (atPoint n block pc) ceiling := by
   obtain ⟨⟨valid, copy⟩, layout, write, load, backing⟩ := tick
@@ -168,7 +166,7 @@ theorem PlacementMetadata.writes {m s : Memory lang profile} (h : PlacementMetad
     · exact .inr ⟨range, runs, (h.rangeAt n block pc dst.logical).symm ▸ loc, bytes, nonempty, extent⟩
 
 theorem PlacementMetadata.begins {m s : Memory lang profile} (h : PlacementMetadata m s)
-    {q n : State} {root ceiling} (tick : m.Begins q root n ceiling) (block pc) :
+    {q n : (MemoryRegisters language profile)} {root ceiling} (tick : m.Begins q root n ceiling) (block pc) :
     s.Begins (atPoint q block pc) root (atPoint n block pc) ceiling := by
   obtain ⟨fresh, ⟨cls, rfl⟩ | ⟨cls, layout, found, zero | alloc⟩⟩ := tick
   · exact ⟨fresh, .inl ⟨(h.classAt _ _).symm ▸ cls, rfl⟩⟩
@@ -192,14 +190,14 @@ private theorem PlacementMetadata.freshLayoutsFrom {m s : Memory lang profile}
     simp only [Memory.freshLayoutsFrom, h.classAt, h.layoutAt, ih]
 
 theorem PlacementMetadata.fits {m s : Memory lang profile} (h : PlacementMetadata m s)
-    (q : State) (block pc) (params : List (Sigma (MemoryPlace language.operands.Ty))) :
+    (q : (MemoryRegisters language profile)) (block pc) (params : List (Sigma (MemoryPlace language.operands.Ty))) :
     m.ParamSpaceFits params q ↔ s.ParamSpaceFits params (atPoint q block pc) := by
   unfold Memory.ParamSpaceFits Memory.freshLayouts
   rw [h.freshLayoutsFrom]
   rfl
 
 theorem PlacementMetadata.writeParams {m s : Memory lang profile} (h : PlacementMetadata m s)
-    {params values} {q n : State} {mode ceiling} (tick : m.WriteParams params values q n mode ceiling)
+    {params values} {q n : (MemoryRegisters language profile)} {mode ceiling} (tick : m.WriteParams params values q n mode ceiling)
     (block pc) : s.WriteParams params values (atPoint q block pc) (atPoint n block pc) mode ceiling := by
   induction tick with
   | nil => exact .nil _
@@ -216,28 +214,28 @@ theorem PlacementMetadata.writeParams {m s : Memory lang profile} (h : Placement
     exact .exhausted (fun fit => absent ((h.fits _ block pc _).mpr fit))
 
 private theorem PlacementMetadata.resident {m s : Memory lang profile} (h : PlacementMetadata m s)
-    (q : State) (block pc) (root : PlaceId) (range : Hybrid.Range) :
+    (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) (range : Hybrid.Range) :
     m.resident q root range = s.resident (atPoint q block pc) root range := by
   unfold Memory.resident
   rw [h.layoutAt]
   rfl
 
 private theorem PlacementMetadata.checkpoint {m s : Memory lang profile} (h : PlacementMetadata m s)
-    (q : State) (block pc ceiling) :
+    (q : (MemoryRegisters language profile)) (block pc ceiling) :
     m.TransferCheckpoint q ceiling ↔ s.TransferCheckpoint (atPoint q block pc) ceiling := by
   unfold Memory.TransferCheckpoint
   simp only [h.resident q block pc]
   rfl
 
 private theorem PlacementMetadata.ceiling {m s : Memory lang profile} (h : PlacementMetadata m s)
-    (q : State) (block pc) (roots : List PlaceId) :
+    (q : (MemoryRegisters language profile)) (block pc) (roots : List PlaceId) :
     m.transferCeiling q roots = s.transferCeiling (atPoint q block pc) roots := by
   unfold Memory.transferCeiling Memory.freshLayouts
   rw [h.freshLayoutsFrom]
   rfl
 
 theorem PlacementMetadata.paramOutcome {m s : Memory lang profile} (h : PlacementMetadata m s)
-    {params values} {q n : State} {mode} (tick : m.ParamOutcome params values q n mode)
+    {params values} {q n : (MemoryRegisters language profile)} {mode} (tick : m.ParamOutcome params values q n mode)
     (block pc) : s.ParamOutcome params values (atPoint q block pc) (atPoint n block pc) mode := by
   cases mode
   · exact h.writeParams tick block pc
@@ -249,7 +247,7 @@ theorem PlacementMetadata.paramOutcome {m s : Memory lang profile} (h : Placemen
     · rw [← h.ceiling]
       exact h.writeParams path block pc
 
-theorem writesPoint {m : Memory lang profile} {q n : State} {ty : language.operands.Ty}
+theorem writesPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {ty : language.operands.Ty}
     {dst : MemoryPlace _ ty} {value ceiling} (tick : m.Writes q dst value n ceiling) :
     n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
       n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
@@ -286,13 +284,13 @@ theorem writesPoint {m : Memory lang profile} {q n : State} {ty : language.opera
             · cases Option.some.inj write
               exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem beginsPoint {m : Memory lang profile} {q n : State} {root ceiling}
+theorem beginsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {root ceiling}
     (tick : m.Begins q root n ceiling) :
     n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
       n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
   rcases tick.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem writeParamsPoint {m : Memory lang profile} {q n : State} {params values mode ceiling}
+theorem writeParamsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {params values mode ceiling}
     (step : m.WriteParams params values q n mode ceiling) :
     n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
       n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
@@ -312,7 +310,7 @@ theorem writeParamsPoint {m : Memory lang profile} {q n : State} {params values 
       ih.2.2.1.trans (f'.trans f), ih.2.2.2.1.trans (c'.trans c),
       ih.2.2.2.2.1.trans (e'.trans e), ih.2.2.2.2.2.trans (flag'.trans flag)⟩
 
-theorem paramOutcomePoint {m : Memory lang profile} {q n : State} {params values mode}
+theorem paramOutcomePoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {params values mode}
     (tick : m.ParamOutcome params values q n mode) :
     n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
       n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
@@ -320,15 +318,15 @@ theorem paramOutcomePoint {m : Memory lang profile} {q n : State} {params values
   · exact writeParamsPoint tick
   · exact writeParamsPoint tick.1
 
-theorem atPoint_twice (q : State) (b b' : BlockId) (i i' : Nat) :
+theorem atPoint_twice (q : (MemoryRegisters language profile)) (b b' : BlockId) (i i' : Nat) :
     atPoint (atPoint q b i) b' i' = atPoint q b' i' := rfl
 
-theorem atPoint_self (q : State) : atPoint q q.block q.instruction = q := by
+theorem atPoint_self (q : (MemoryRegisters language profile)) : atPoint q q.block q.instruction = q := by
   rcases q with ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩
   rfl
 
 theorem PlacementMetadata.begins_same {m s : Memory lang profile} (h : PlacementMetadata m s)
-    {q n : State} {root ceiling} (step : m.Begins q root n ceiling) :
+    {q n : (MemoryRegisters language profile)} {root ceiling} (step : m.Begins q root n ceiling) :
     s.Begins q root n ceiling := by
   have ⟨blk, pc, _⟩ := beginsPoint step
   have tick := h.begins step q.block q.instruction
@@ -336,7 +334,7 @@ theorem PlacementMetadata.begins_same {m s : Memory lang profile} (h : Placement
   simpa only [atPoint_self, same] using tick
 
 theorem PlacementMetadata.beginExhausted_same {m s : Memory lang profile} (h : PlacementMetadata m s)
-    {q : State} {root} (tick : m.BeginExhausted q root) : s.BeginExhausted q root := by
+    {q : (MemoryRegisters language profile)} {root} (tick : m.BeginExhausted q root) : s.BeginExhausted q root := by
   refine ⟨?_, fun ⟨next, normal⟩ => tick.unavailable ⟨next, h.symm.begins_same normal⟩⟩
   obtain ⟨next, widened⟩ := tick.valid
   have bound : m.transferCeiling q [root] = s.transferCeiling q [root] := by
@@ -344,14 +342,14 @@ theorem PlacementMetadata.beginExhausted_same {m s : Memory lang profile} (h : P
   exact ⟨next, bound ▸ h.begins_same widened⟩
 
 theorem PlacementMetadata.canEnd {m s : Memory lang profile} (h : PlacementMetadata m s)
-    (q : State) (block pc) (root : PlaceId) :
+    (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) :
     m.canEnd q root = s.canEnd (atPoint q block pc) root := by
   unfold Memory.canEnd Memory.endOwnerView
   simp only [h.types, h.classAt, h.loadBacking q block pc, h.ownerView q block pc, h.declarations]
   rfl
 
 theorem PlacementMetadata.canEnd_same {m s : Memory lang profile} (h : PlacementMetadata m s)
-    (q : State) (root : PlaceId) : m.canEnd q root = s.canEnd q root := by
+    (q : (MemoryRegisters language profile)) (root : PlaceId) : m.canEnd q root = s.canEnd q root := by
   simpa only [atPoint_self] using h.canEnd q q.block q.instruction root
 
 end Concrete.Memory.SSARenaming

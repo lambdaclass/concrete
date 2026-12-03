@@ -7,9 +7,7 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-local notation "State" => MemoryRegisters language profile
-
-theorem viewOutcome {rv : RegView lang profile} {q n : State} {mode : Bool}
+theorem viewOutcome {rv : RegView lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
     {body : List (MemoryViewOp lang)} {block : MemoryBlock lang}
     (fetched : rv.bodyAt q.frame q.block = some body)
     (metadata : rv.metaView.blockAt q = some block) :
@@ -27,7 +25,7 @@ theorem viewOutcome {rv : RegView lang profile} {q n : State} {mode : Bool}
     refine ⟨body, block, fetched, metadata, ?_⟩
     cases hi : body[q.instruction]? <;> simpa only [hi] using h
 
-theorem memoryOutcome {memory : Memory lang profile} {q n : State} {mode : Bool}
+theorem memoryOutcome {memory : Memory lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
     {block : MemoryBlock lang} (found : memory.blockAt q = some block) :
     memory.StepOutcome q n mode ↔
       match block.body[q.instruction]? with
@@ -42,7 +40,7 @@ theorem memoryOutcome {memory : Memory lang profile} {q n : State} {mode : Bool}
     refine ⟨block, found, ?_⟩
     cases hi : block.body[q.instruction]? <;> simpa only [hi] using step
 
-theorem memoryEndOutcome {memory : Memory lang profile} {q n : State} {mode : Bool}
+theorem memoryEndOutcome {memory : Memory lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
     {block : MemoryBlock lang} (found : memory.blockAt q = some block)
     (pc : block.body[q.instruction]? = none) :
     memory.StepOutcome q n mode ↔
@@ -72,10 +70,10 @@ theorem BindingsRename.values {before after : Rho language.operands.Ty lang.lite
 /-- Local backward simulation for destructure. Read alignment includes the
 ownership effect of consuming the aggregate. Placement alignment compares
 the entire batch, including rollback on allocation failure. -/
-theorem destructure_step {source target : Memory lang profile} {p q q' : State}
+theorem destructure_step {source target : Memory lang profile} {p q q' : (MemoryRegisters language profile)}
     {ty : language.operands.Ty} {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
     {fields bindings} {before readEnv after : Rho language.operands.Ty lang.literal}
-    {base : Nat} {exhausting : Bool} {related : State → State → Prop}
+    {base : Nat} {exhausting : Bool} {related : (MemoryRegisters language profile) → (MemoryRegisters language profile) → Prop}
     (_aggregate : AggregateRenames before src aggregate readEnv)
     (destinations : BindingsRename readEnv fields bindings after)
     (declarations : source.declarations = target.declarations)
@@ -108,11 +106,11 @@ theorem destructure_step {source target : Memory lang profile} {p q q' : State}
 /-- Both destinations are written in sum-then-flag order. For an existing
 overflow instruction the source already owns both slots, so the backward
 placement obligation recovers the two source writes from the target batch. -/
-theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : State}
+theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : (MemoryRegisters language profile)}
     {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
     {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)} {dst' : SSADest _ (lang.intTy t)}
     {flag' : SSADest _ lang.bool} {lhs' rhs' : SSARead _ lang.literal (lang.intTy t)}
-    {base : Nat} {related : State → State → Prop}
+    {base : Nat} {related : (MemoryRegisters language profile) → (MemoryRegisters language profile) → Prop}
     (disjoint : placesDisjoint dst.logical flag.logical)
     (readLeft : ∀ v qt, target.readValue q (BIR.registerRead base lhs') = some (v, qt) →
       ∃ pt, source.readValue p lhs = some (v, pt) ∧ related pt qt)
@@ -137,8 +135,8 @@ theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : Sta
 /-- An instruction or edge that writes only virtual roots has no allocation
 choice. Each node supplies a successful write and its virtual class. -/
 inductive VirtualWrites (m : Memory lang profile) :
-    List (Sigma (MemoryPlace language.operands.Ty)) → List language.operands.Val → State → State → Prop where
-  | nil (q : State) : VirtualWrites m [] [] q q
+    List (Sigma (MemoryPlace language.operands.Ty)) → List language.operands.Val → (MemoryRegisters language profile) → (MemoryRegisters language profile) → Prop where
+  | nil (q : (MemoryRegisters language profile)) : VirtualWrites m [] [] q q
   | cons {ty} {dst : MemoryPlace language.operands.Ty ty} {dests v vs q opened saved last} :
       m.classAt (language := language) q.frame dst.logical.root = some .virtual →
       (if q.live.contains dst.logical.root then opened = q else
@@ -147,7 +145,7 @@ inductive VirtualWrites (m : Memory lang profile) :
       VirtualWrites m dests vs saved last →
       VirtualWrites m (⟨ty, dst⟩ :: dests) (v :: vs) q last
 
-private theorem virtualBeginUnique {m : Memory lang profile} {q a b : State} {root : PlaceId}
+private theorem virtualBeginUnique {m : Memory lang profile} {q a b : (MemoryRegisters language profile)} {root : PlaceId}
     (cls : m.classAt (language := language) q.frame root = some .virtual)
     (left : if q.live.contains root then a = q else m.Begins q root a)
     (right : if q.live.contains root then b = q else m.Begins q root b) : a = b := by
@@ -163,7 +161,7 @@ private theorem virtualBeginUnique {m : Memory lang profile} {q a b : State} {ro
     · have impossible := cls.symm.trans bad
       cases impossible
 
-theorem VirtualWrites.fixed {m : Memory lang profile} {params values} {q last n : State}
+theorem VirtualWrites.fixed {m : Memory lang profile} {params values} {q last n : (MemoryRegisters language profile)}
     (path : VirtualWrites m params values q last) :
     m.WriteParams params values q n false ↔ n = last := by
   induction path generalizing n with
@@ -185,7 +183,7 @@ theorem VirtualWrites.fixed {m : Memory lang profile} {params values} {q last n 
     · rintro rfl
       exact .cons start write (ih.mpr rfl)
 
-theorem VirtualWrites.outcome {m : Memory lang profile} {params values} {q last n : State}
+theorem VirtualWrites.outcome {m : Memory lang profile} {params values} {q last n : (MemoryRegisters language profile)}
     {mode : Bool} (path : VirtualWrites m params values q last)
     (fits : m.ParamSpaceFits params q) :
     m.ParamOutcome params values q n mode ↔ mode = false ∧ n = last := by

@@ -36,15 +36,15 @@ def destructureInput : Mem :=
 abbrev virtualByte (id : Nat) : MemoryPlace EarlyTy u8 := ⟨⟨⟨id⟩, []⟩, .virtual⟩
 abbrev literalByte (n : UInt8) : MemoryRead EarlyTy low.literal u8 := .literal ⟨[n]⟩
 
-def checked (dst : MemoryPlace EarlyTy u8) (lhs rhs : MemoryRead EarlyTy low.literal u8) :
+def checkedAdd (dst : MemoryPlace EarlyTy u8) (lhs rhs : MemoryRead EarlyTy low.literal u8) :
     MemoryInst low :=
   .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8])
     dst () (.cons lhs (.cons rhs .nil)) [⟨0, .overflow, .residual⟩] []
 
 def residualInput : Mem :=
   let body : List (LocatedOp (MemoryInst low)) :=
-    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, checked (virtualByte 0) (literalByte 1) (literalByte 2)⟩,
-     ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, checked (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩]
+    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩,
+     ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩]
   { project := base.project, entry := mainFn, signatures := base.signatures
     functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
       ⟨⟨0⟩, #[⟨⟨0⟩, [], body, .ret (some ⟨u8, .copy (virtualByte 1)⟩), []⟩]⟩)]
@@ -163,12 +163,16 @@ private abbrev secondNext : SSABlock low := residualGraph.blocks[5]
 private abbrev firstEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨2⟩, [regRead 0]⟩
 private abbrev secondEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨4⟩, [regRead 3, regRead 2]⟩
 
+theorem checkedAddSupported (dst : MemoryPlace EarlyTy u8) (lhs rhs : MemoryRead EarlyTy low.literal u8) :
+    ResidualChecksSupported (language := L) (checkedAdd dst lhs rhs) :=
+  ⟨rfl, fun _ member _ => List.mem_singleton.mp member ▸ ⟨rfl, rfl⟩⟩
+
 private theorem firstRenames :
-    ResidualAddRenames (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
-      ⟨origin, checked (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+    InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
   refine ⟨⟨_, _, _, 1, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, checkedAddSupported _ _ _, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
   refine ⟨[], residualGraph, residualGraph.blocks[1], 0, rfl, .head _, rfl,
     .tail _ (.head _), rfl, rfl, rfl, rfl, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, residualGraph.blocks[2], rfl, rfl,
@@ -176,12 +180,12 @@ private theorem firstRenames :
     .tail _ (.tail _ (.tail _ (.head _))), rfl, by decide, rfl, 0, rfl, rfl⟩
 
 private theorem secondRenames :
-    ResidualAddRenames (language := L) residualInput residualOutput mainFn ⟨0⟩ 3
+    InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 3
       continuationRho continuationRho
-      ⟨origin, checked (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
+      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho := by
   refine ⟨⟨_, _, _, 3, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, checkedAddSupported _ _ _, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
   refine ⟨[], residualGraph, residualGraph.blocks[3], 0, rfl, .head _, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨3⟩, []⟩, residualGraph.blocks[4], rfl, rfl,
@@ -221,9 +225,9 @@ private theorem residualSourceInventory (occ : Occurrence) (op : LocatedOp (Memo
   have h := instructionTable_mem found
   change (occ, op) ∈
     [(atInst 0 0, ⟨origin, .beginLifetime ⟨0⟩⟩),
-     (atInst 0 1, ⟨origin, checked (virtualByte 0) (literalByte 1) (literalByte 2)⟩),
+     (atInst 0 1, ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩),
      (atInst 0 2, ⟨origin, .beginLifetime ⟨1⟩⟩),
-     (atInst 0 3, ⟨origin, checked (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩)] at h
+     (atInst 0 3, ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩)] at h
   simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
   rcases h with ⟨_, rfl⟩ | ⟨eq, _⟩ | ⟨_, rfl⟩ | ⟨eq, _⟩
   · exact residual.elim
@@ -410,13 +414,13 @@ private def ResidualBody (fn : FnId) (m : MemoryBlock low)
   ∃ first,
     BlockImage residualOutput fn m w first ∧ EntryImage residualOutput fn m.id ∧
     first.body = [firstOp] ∧
-    ResidualAddRenames (language := L) residualInput residualOutput fn m.id 1
+    InstRenames.ResidualAdd (language := L) residualInput residualOutput fn m.id 1
       (w.entryRho m.id) (w.entryRho m.id)
-      ⟨origin, checked (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho ∧
-    ResidualAddRenames (language := L) residualInput residualOutput fn m.id 3
+    InstRenames.ResidualAdd (language := L) residualInput residualOutput fn m.id 3
       continuationRho continuationRho
-      ⟨origin, checked (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
+      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho
 
 def residualWitness : ProgramRenaming (language := L) residualInput residualOutput ResidualBody := by
@@ -428,10 +432,18 @@ def residualWitness : ProgramRenaming (language := L) residualInput residualOutp
     exact ⟨residualGraph.blocks[1], ⟨rfl, rfl, rfl⟩,
       ⟨_, _, _, rfl, rfl, rfl, by decide, rfl⟩, rfl, firstRenames, secondRenames⟩
 
+/-- K7's pair predicate accounts for positions and guard shape. The local
+renaming has to distinguish the operands even when the origin and width agree. -/
+theorem wrongGuardStillHasPairShape :
+    CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 2 0) := by
+  obtain ⟨_, _, _, _, _, source, _, _, _⟩ := firstRenames.operands
+  exact ⟨rfl, origin, .u8, .inl ⟨_, firstRenames.sourceAt, source.isResidualPlainAdd,
+    secondRenames.guard.guardAt⟩⟩
+
 /-- Same origin and width do not let the first addition use the second guard. -/
 theorem wrongGuardRefused :
-    ¬ ResidualAddRenames (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
-      ⟨origin, checked (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+    ¬ InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho := by
   intro rename
   obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _⟩ := rename.guard.stored

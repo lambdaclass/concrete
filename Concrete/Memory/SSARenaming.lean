@@ -135,9 +135,17 @@ example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
       (updateRho rho root (some ⟨fieldTy, .value dest⟩)) :=
   .destructure .materialized (.cons .virtual .nil)
 
+/-- The checked-add expansion preserves the one supported residual test.
+Discharged tests do not take part in execution. -/
+def ResidualChecksSupported : MemoryInst lang → Prop
+  | .op _ _ _ checks addresses =>
+      addresses = [] ∧ ∀ check ∈ checks, check.disposition = .residual →
+        check.discriminator = 0 ∧ check.trap = .overflow
+  | _ => False
+
 /-- A residual add ends a segment. Its success continuation is a separate
 segment, with its own entry renaming for the explicit carried arguments. -/
-structure ResidualAddRenames (memory : Memory lang profile) (ssa : SSA lang profile)
+structure InstRenames.ResidualAdd (memory : Memory lang profile) (ssa : SSA lang profile)
     (fn : FnId) (block : BlockId) (idx : Nat)
     (before afterReads : Rho language.operands.Ty lang.literal)
     (source : LocatedOp (MemoryInst lang)) (loads : List (SSAOp lang)) (t : IntTy)
@@ -152,15 +160,16 @@ structure ResidualAddRenames (memory : Memory lang profile) (ssa : SSA lang prof
     ReadRenames (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
     ReadRenames (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
     loads = leftLoads ++ rightLoads
+  checks : ResidualChecksSupported source.instruction
   guard : ResidualGuard ssa fn source.origin t sum flag lhs rhs target edge next param
   destination : match dst.storage with
     | .virtual => dst.logical.path = [] ∧ resume dst.logical.root = some ⟨lang.intTy t, .value param⟩
     | .materialized =>
       next.body.head? = some (.located source.origin (.assign dst.logical (.value param)))
 
-theorem ResidualAddRenames.checkedAddPair {memory : Memory lang profile} {ssa : SSA lang profile}
+theorem InstRenames.ResidualAdd.checkedAddPair {memory : Memory lang profile} {ssa : SSA lang profile}
     {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param resume}
-    (add : ResidualAddRenames memory ssa fn block idx before afterReads source loads
+    (add : InstRenames.ResidualAdd memory ssa fn block idx before afterReads source loads
       t dst sum flag lhs rhs target edge next param resume) :
     CheckedAddPair memory ssa ⟨fn, block, .instruction idx⟩ target := by
   obtain ⟨_, _, _, _, _, inst, _, _, _⟩ := add.operands

@@ -62,15 +62,11 @@ section Execute
 
 variable {slice : Slice} {profile : Profile}
 
-local notation "Lang" => sliceLoweringLanguage slice
-local notation "MemoryProgram" => Memory Lang profile
-local notation "State" => MemoryRegisters (sliceLanguage slice) profile
-
 /-- The true arm has exactly the source instruction's trap. The result
 comparison at program level additionally uses the shared origin and project. -/
-theorem residual_trap {memory : MemoryProgram} {p afterReads : State}
-    {t : IntTy} {dst : MemoryPlace EarlyTy ((Lang).intTy t)}
-    {lhs rhs : MemoryRead EarlyTy (Lang).literal ((Lang).intTy t)} {checks : List OperationCheck}
+theorem residual_trap {memory : Memory (sliceLoweringLanguage slice) profile} {p afterReads : MemoryRegisters (sliceLanguage slice) profile}
+    {t : IntTy} {dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t)}
+    {lhs rhs : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)} {checks : List OperationCheck}
     {x y : Int}
     (read : memory.readArgs (.cons lhs (.cons rhs .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], afterReads))
@@ -89,9 +85,9 @@ theorem residual_trap {memory : MemoryProgram} {p afterReads : State}
 /-- The false arm commits exactly the wrapped sum. The reference continuation
 carries it as a register argument and, for a materialized destination, writes
 it via its initial assignment. -/
-theorem residual_step {memory : MemoryProgram} {p afterReads stored : State}
-    {t : IntTy} {dst : MemoryPlace EarlyTy ((Lang).intTy t)}
-    {lhs rhs : MemoryRead EarlyTy (Lang).literal ((Lang).intTy t)} {checks : List OperationCheck}
+theorem residual_step {memory : Memory (sliceLoweringLanguage slice) profile} {p afterReads stored : MemoryRegisters (sliceLanguage slice) profile}
+    {t : IntTy} {dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t)}
+    {lhs rhs : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)} {checks : List OperationCheck}
     {x y : Int}
     (read : memory.readArgs (.cons lhs (.cons rhs .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], afterReads))
