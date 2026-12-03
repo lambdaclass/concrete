@@ -4383,6 +4383,7 @@ Concrete.Memory.SSARenaming.ResidualState.inputs	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualState.ready	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualState.sumAccess	Quot.sound propext
 Concrete.Memory.SSARenaming.SSA.baseOf.eq_1	Quot.sound propext
+Concrete.Memory.SSARenaming.SSA.baseOf_of_lookup	Quot.sound propext
 Concrete.Memory.SSARenaming.VirtualCopyReady.copyRead	Quot.sound propext
 Concrete.Memory.SSARenaming.VirtualCopyReady.initialized	Quot.sound propext
 Concrete.Memory.SSARenaming.VirtualCopyReady.live	Quot.sound propext
