@@ -4861,6 +4861,8 @@ Concrete.Memory.ReferenceSSA.originlessTerm.eq_6	Quot.sound propext
 Concrete.Memory.ReferenceSSA.paramReads.eq_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.physicalLocals_formed	Quot.sound propext
 Concrete.Memory.ReferenceSSA.planEnv.eq_1	Quot.sound propext
+Concrete.Memory.ReferenceSSA.preflightResidualChecks.eq_1	Quot.sound propext
+Concrete.Memory.ReferenceSSA.preflightResidualChecks_refuses_iff	Quot.sound propext
 Concrete.Memory.ReferenceSSA.regularBodiesTotal	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.regularSegments_formed	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.termRoutes.eq_1	Quot.sound propext

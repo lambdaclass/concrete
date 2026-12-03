@@ -328,11 +328,53 @@ private def withCallCheck (check : OperationCheck) : EarlyMem slice0 profile :=
       (fn, locals, {graph with blocks})) src.functions }
 
 
-/-- The call retains its check list. A residual check therefore reaches final formation
-and refuses the handoff instead of producing an unchecked call. -/
+/-- The input passes Memory formation, and the producer refuses its residual call check. -/
 theorem register_residual_call_refused :
-    ReferenceSSA.buildSSA (withCallCheck residual) =
-      .error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program) := by
-  with_unfolding_all rfl
+    (withCallCheck residual).HandoffWF (language := L) ∧
+    ReferenceSSA.buildSSA (withCallCheck residual) = .error residualCheckRefusal := by
+  letI := L.typeDecidableEq
+  exact ⟨(Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel),
+    by with_unfolding_all rfl⟩
+
+private def discharged : OperationCheck := { residual with disposition := .discharged }
+
+theorem register_discharged_call_retained :
+    ∃ ssa, ReferenceSSA.buildSSA (withCallCheck discharged) = .ok ssa ∧
+      (ssa.functions.flatMap (fun (_, _, graph) => graph.blocks.toList.flatMap Block.body)).any
+        (fun op => match op with
+          | .located _ (.call _ _ _ checks) => decide (checks = [discharged])
+          | _ => false) = true := by
+  with_unfolding_all exact ⟨_, rfl, rfl⟩
+
+private def withDeadOperation (op : MemoryInst low) : EarlyMem slice0 profile :=
+  let dead := { m1 with body := [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, op⟩] }
+  { src with functions := [(base.entry, [(⟨0⟩, u8)], ⟨⟨0⟩, #[m0, dead]⟩),
+      (helper, [(⟨0⟩, uT), (⟨1⟩, u8)], hg)] }
+
+private def deadArithmetic (opcode : ArithOp) (checks : List OperationCheck) : MemoryInst low :=
+  .op (opcode := .arithmetic (.plain opcode)) (types := [u8, u8])
+    (⟨⟨⟨0⟩, []⟩, .virtual⟩ : MemoryPlace EarlyTy u8) ()
+    (.cons (.literal ⟨[2]⟩) (.cons (.literal ⟨[1]⟩) .nil)) checks []
+
+theorem register_nonzero_discriminator_refused :
+    ReferenceSSA.buildSSA (withDeadOperation (deadArithmetic .add
+      [{ residual with discriminator := 1 }])) = .error residualCheckRefusal ∧
+    (ReferenceSSA.buildSSA (withDeadOperation (deadArithmetic .add
+      [{ discharged with discriminator := 1 }]))).toOption.isSome = true := by
+  with_unfolding_all exact ⟨rfl, rfl⟩
+
+theorem register_residual_non_add_refused :
+    ReferenceSSA.buildSSA (withDeadOperation (deadArithmetic .sub [residual])) =
+      .error residualCheckRefusal ∧
+    (ReferenceSSA.buildSSA (withDeadOperation (deadArithmetic .sub [discharged]))).toOption.isSome =
+      true := by
+  with_unfolding_all exact ⟨rfl, rfl⟩
+
+theorem register_mixed_residual_checks_refused :
+    ReferenceSSA.buildSSA (withDeadOperation (deadArithmetic .add
+      [residual, { residual with discriminator := 1 }])) = .error residualCheckRefusal ∧
+    (ReferenceSSA.buildSSA (withDeadOperation (deadArithmetic .add
+      [residual, { discharged with discriminator := 1 }]))).toOption.isSome = true := by
+  with_unfolding_all exact ⟨rfl, rfl⟩
 
 end StageInterfaceControls.EntryReentry
