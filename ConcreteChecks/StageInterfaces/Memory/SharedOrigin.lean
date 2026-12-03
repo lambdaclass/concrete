@@ -166,12 +166,29 @@ private theorem soleGuardTarget {src dst : Occurrence}
     have which : idx = 0 ∨ idx = 1 ∨ idx = 2 ∨ idx = 3 := by omega
     rcases which with rfl | rfl | rfl | rfl <;> cases fetched
 
+private theorem soleGuardExists : soleGuardSSA.GuardAt (sourceAt 0) .u8 origin := by
+  let trap := graph.blocks[2]'(by decide)
+  let cont := graph.blocks[3]'(by decide)
+  refine ⟨[], soleGuardGraph, soleGuardBlock, 0, ⟨1⟩, ⟨2⟩, .value ⟨0⟩, .value ⟨0⟩,
+    ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩, ⟨u8, .value ⟨0⟩⟩]⟩, cont, ⟨3⟩,
+    List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl, rfl,
+    by decide, rfl, ⟨⟨1⟩, []⟩, trap, rfl, rfl,
+    List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl, rfl, rfl,
+    List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self),
+    rfl, by decide, rfl, 0, rfl, rfl⟩
+
 theorem one_guard_rejected_by_residual_adds_match :
+    CheckedAddPair twoResidual soleGuardSSA (sourceAt 1) (sourceAt 0) ∧
+    CheckedAddPair twoResidual soleGuardSSA (sourceAt 3) (sourceAt 0) ∧
     ¬ ResidualAddsMatch twoResidual soleGuardSSA := by
   have first : twoResidual.InstructionAt (sourceAt 1) ⟨origin, add1 [residual]⟩ :=
     ⟨_, _, residualBlock, 1, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
   have second : twoResidual.InstructionAt (sourceAt 3) ⟨origin, add2⟩ :=
     ⟨_, _, residualBlock, 3, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
+  have check : ∃ c ∈ [residual], c.disposition = .residual ∧ c.trap = .overflow :=
+    ⟨residual, List.mem_cons_self, rfl, rfl⟩
+  refine ⟨⟨rfl, origin, .u8, .inl ⟨add1 [residual], first, ⟨vp1, _, _, .mk check⟩, soleGuardExists⟩⟩,
+    ⟨rfl, origin, .u8, .inl ⟨add2, second, ⟨vp0, _, _, .mk check⟩, soleGuardExists⟩⟩, ?_⟩
   exact residual_adds_match_requires_distinct_guards (core := language) (by decide) first second
     ⟨residual, List.mem_cons_self, rfl, rfl⟩ ⟨residual, List.mem_cons_self, rfl, rfl⟩
     (fun _ => soleGuardTarget) (fun _ => soleGuardTarget)
