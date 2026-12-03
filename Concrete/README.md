@@ -184,6 +184,7 @@ Main.lean at the repository root implements the CLI. Concrete/Stages.lean implem
 | `Backend/` | LLVM IR and printer (`LLVMIR.lean`, `LLVM.lean`), LCB adapter, runtime and observation bridge. |
 | `Driver/` | Project, reference and launcher boundaries in `Project.lean`, `Reference.lean` and `Launcher.lean`. |
 | `Artifact/` | Canonical framing and digests in `Encoding.lean` and `Sha256.lean`. |
+| `Validation/` | Nat-keyed radix tries, deterministic step budgets and lockstep list checks. |
 
 `tests/slice0/` holds active Concrete source fixtures. Compiler gates are in `scripts/checks/compiler/` and shared helpers in `scripts/checks/lib/`.
 
@@ -419,6 +420,49 @@ A **refusal certificate** proves the relevant stage returned `.error r` for each
 **Budget, and the per-pass design.** The time and size of each certificate are measured and gated. The LL(1) table is a precomputed constant.
 
 The certificate format is a **list of per-edge entries**, composed by the proved `compile_of_edges` (above). In slice 0, each edge is still checked by `decide` running that stage in the kernel, so in total the kernel does run the whole compiler. That is accepted for **slice 0 only**. Later, each edge carries a witness that is small and linear in program size: a name-binding map, an ANF map, an SSA dominance witness, or a register assignment. A proved validator checks the witness, and the universal pass theorem composes with it. From then on, the kernel never re-runs the whole compiler (R-0552/R-0521).
+
+### Checker-first validation kit
+
+[The checker-first decision](../docs/decisions.md#decided-2026-12-02-checker-first) governs the
+structural pass conversion. `Validation/Trie.lean` provides persistent Nat-keyed tables and
+proves lookup after insertion and agreement with first-binding-wins association lists.
+`Checker.run` returns a verdict and the exact steps spent. A step suspends the work until fuel
+is available. Terminal success or rejection spends no further fuel. Pass authors put each unit
+of validation work inside a step. `forPairs` spends one step on each pair of list constructors
+and lets its element checker spend additional steps. Its soundness theorem gives equal-length
+coverage and the element relation at every position.
+
+Run the [kernel benchmark](../scripts/proofs/validation-kernel-bench.sh) with
+`nix develop --command bash scripts/proofs/validation-kernel-bench.sh 64`.
+Each variant checks the same dense keys in order and spends exactly two steps per row plus one
+for the end of the lists. The direct computation is a linear control. The timings are medians
+of five wall-time measurements of kernel admission of an `Eq.refl true` proof. The measurements
+exclude Lean startup and construction and declaration of the closed input data.
+
+Measurements use one Lean worker on x86-64 Linux (Ryzen 9 9950X3D, Lean 4.35.0).
+Times below are in milliseconds.
+
+| Keys | Direct control | Binary trie | List scan | Array index |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 8.534 | 14.136 | 67.024 | 73.105 |
+| 128 | 17.175 | 35.447 | 306.274 | 301.378 |
+| 256 | 41.594 | 81.975 | 1398.733 | 1298.031 |
+| 512 | 81.694 | 180.158 | 5913.325 | 5459.343 |
+| 8× / 1× | 9.57× | 12.74× | 88.23× | 74.68× |
+
+Use `nix develop --command bash scripts/proofs/validation-kernel-bench.sh 1024 trie` to
+measure the trie and direct control at larger sizes.
+
+| Keys | Direct control | Binary trie |
+| ---: | ---: | ---: |
+| 1024 | 227.293 | 571.141 |
+| 2048 | 491.865 | 1284.437 |
+| 4096 | 975.798 | 2624.007 |
+| 8192 | 2071.174 | 5675.697 |
+| 8× / 1× | 9.11× | 9.94× |
+
+The dense trie sweep meets the 10.5× comparison at this scale. The Memory→SSA checker will
+have its own workload and replay measurements.
 
 ## Stage registry (historical scalar design)
 
