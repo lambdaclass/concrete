@@ -197,7 +197,7 @@ private theorem secondState :
   refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
   · intro l r shape
     cases shape
-    exact ⟨rfl, fun _ _ _ _ _ => trivial⟩
+    exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
   · intro l r shape values pt eval
     cases shape
     change some ([byte 3, byte 3], rSource₃) = some (values, pt) at eval

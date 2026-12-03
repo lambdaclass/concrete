@@ -47,17 +47,81 @@ theorem memoryEndOutcome {memory : Memory lang profile} {q n : (MemoryRegisters 
   apply (memoryOutcome found).trans
   rw [pc]
 
-/-- Agreement of the evaluated operands at the entry to one read. Literal
-evaluation has no state precondition. Nonliteral operands use either a
-renamed value or the register populated by a synthetic load. -/
+private def operandValue (target : Memory lang profile) (base : Nat) (q : MemoryRegisters language profile)
+    {ty : language.operands.Ty} : SSARead _ lang.literal ty → Option language.operands.Val
+  | .literal value => language.literal ty value.encoding
+  | .value value => target.loadValue q (BIR.register base value)
+
+/-- A placed operand needs permission and initialized backing. Reading it
+may then consume the source owner even if the target reads a register. -/
+private def PlaceReadReady (m : Memory lang profile) (q : MemoryRegisters language profile)
+    {ty : language.operands.Ty} (place : MemoryPlace _ ty) (mode : ReadMode) : Prop :=
+  let view := m.ownerView q place.logical.root ty .owned
+  match mode with
+  | .copy => language.operands.isCopy ty = true ∧ Own.ownerAccess view.1 view.2 .shared = true
+  | .move => (Own.move view.1 view.2).isSome = true
+
+private theorem moveValue {m : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {v}
+    (read : m.readValue p (.move place) = some (v, next)) :
+    m.loadValue p place = some v := by
+  simp only [Memory.readValue, bind, Option.bind] at read
+  generalize m.ownerView p place.logical.root ty .owned = view at read
+  obtain ⟨owners, id⟩ := view
+  cases move : Own.move owners id with
+  | none => rw [move] at read; cases read
+  | some owners =>
+    rw [move] at read
+    cases found : m.loadValue p place with
+    | none => rw [found] at read; cases read
+    | some value =>
+      rw [found] at read
+      dsimp only at read
+      split at read <;> exact congrArg some (Prod.mk.inj (Option.some.inj read)).1
+
+private theorem PlaceReadReady.read {m : Memory lang profile} {p : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {mode v}
+    (ready : PlaceReadReady m p place mode)
+    (loaded : m.loadValue p place = some v) :
+    ∃ next, m.readValue p (mode.toMemoryRead place) = some (v, next) := by
+  cases mode with
+  | copy =>
+    exact ⟨p, (Memory.copyRead_iff ..).mpr ⟨ready.1, ready.2, loaded, rfl⟩⟩
+  | move =>
+    have existsRead := (Memory.moveRead_iff m p place).mpr ⟨ready, by simp [loaded]⟩
+    obtain ⟨⟨value, next⟩, read⟩ := Option.isSome_iff_exists.mp existsRead
+    have same := Option.some.inj ((moveValue read).symm.trans loaded)
+    exact ⟨next, same ▸ read⟩
+
+private theorem operandValue_read {m : Memory lang profile} {base q next ty v}
+    {arg : SSARead language.operands.Ty lang.literal ty}
+    (read : m.readValue q (BIR.registerRead base arg) = some (v, next)) :
+    operandValue m base q arg = some v := by
+  cases arg with
+  | literal lit =>
+    change m.readValue q (.literal lit) = _ at read
+    rw [Memory.readLiteral_eq] at read
+    obtain ⟨_, decoded, eq⟩ := Option.map_eq_some_iff.mp read
+    exact (Prod.mk.inj eq).1 ▸ decoded
+  | value value =>
+    unfold BIR.registerRead at read
+    split at read
+    · exact ((Memory.copyRead_iff ..).mp read).2.2.1
+    · exact moveValue read
+
+/-- State correspondence at a renamed read. The relation compares backing
+values and source permissions. The execution proof recovers the read and
+its ownership update from those facts. -/
 def OperandState (source target : Memory lang profile)
     (base : Nat) (p q : MemoryRegisters language profile) {ty : language.operands.Ty}
     (read : MemoryRead _ lang.literal ty)
     (operand : SSARead _ lang.literal ty) : Prop :=
   match read with
   | .literal _ => True
-  | _ => (source.readValue (language := language) p read).map Prod.fst =
-      (target.readValue q (BIR.registerRead base operand)).map Prod.fst
+  | .copy place => PlaceReadReady source p place .copy ∧
+      source.loadValue p place = operandValue target base q operand
+  | .move place => PlaceReadReady source p place .move ∧
+      source.loadValue p place = operandValue target base q operand
 
 theorem ReadRenames.eval {source target : Memory lang profile}
     {site base p q ty} {before after : Rho language.operands.Ty lang.literal} {prefixOps}
@@ -69,16 +133,11 @@ theorem ReadRenames.eval {source target : Memory lang profile}
     ∃ pt, source.readValue (language := language) p read = some (v, pt) := by
   cases rename with
   | literal =>
-    rw [BIR.registerRead, Memory.readLiteral_eq] at evaluated
-    obtain ⟨value, decoded, eq⟩ := Option.map_eq_some_iff.mp evaluated
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    have decoded := operandValue_read evaluated
+    simp only [operandValue] at decoded
     exact ⟨p, by rw [Memory.readLiteral_eq, decoded]; rfl⟩
   | virtualCopy _ | virtualMove _ | materializedCopy | materializedMove =>
-    unfold OperandState at state
-    rw [evaluated] at state
-    obtain ⟨⟨_, pt⟩, read, rfl⟩ := Option.map_eq_some_iff.mp state
-    exact ⟨pt, read⟩
-
+    exact state.1.read (state.2.trans (operandValue_read evaluated))
 
 /-- A field binding may change its destination, but it preserves the field and its type. -/
 theorem BindingsRename.fields {before after : Rho language.operands.Ty lang.literal}
@@ -119,9 +178,8 @@ def AggregateState (source target : Memory lang profile)
   | .materialized _ =>
     PlacementMetadata target source ∧ p = atPoint q p.block p.instruction ∧
       ∀ read, related (atPoint read p.block p.instruction) read
-  | .register _ =>
-    (source.readValue p (aggregateRead src)).map Prod.fst =
-      (target.readValue q (aggregateRead (aggregatePlace base agg))).map Prod.fst ∧
+  | .register r =>
+    OperandState source target base p q (aggregateRead src) (.value r) ∧
     ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
       target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qs) → related ps qs
 
@@ -141,10 +199,16 @@ private theorem AggregateRenames.eval {source target : Memory lang profile} {bas
     rw [show target.readValue q (aggregateRead _) = some (v, qt) from read]
     rfl
   | virtual slot =>
-    obtain ⟨values, rel⟩ := state
-    rw [read] at values
-    obtain ⟨⟨_, pt⟩, sourceRead, rfl⟩ := Option.map_eq_some_iff.mp values
-    exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
+    obtain ⟨ready, rel⟩ := state
+    have targetValue := operandValue_read (show target.readValue q (BIR.registerRead base (.value _)) =
+      some (v, qt) from read)
+    by_cases copy : language.operands.isCopy ty = true
+    · simp only [aggregateRead, copy, ite_true] at ready rel read ⊢
+      obtain ⟨pt, sourceRead⟩ := ready.1.read (ready.2.trans targetValue)
+      exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
+    · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at ready rel read ⊢
+      obtain ⟨pt, sourceRead⟩ := ready.1.read (ready.2.trans targetValue)
+      exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
 
 /-- The ordered field list induces an ordered parameter list with the same values. -/
 inductive ParameterRenames : Rho language.operands.Ty lang.literal →
