@@ -158,9 +158,10 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
       dStored, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, dWrite, rfl⟩
   have splitAggregate : memSem.step destructureInput dBuilt dSplit := by
     let related : State → State → Prop := fun p q => atPoint q p.block p.instruction = p
-    have metadata : PlacementMetadata dView.metaView destructureInput := by
-      refine ⟨?_, rfl, rfl, rfl, rfl⟩
-      intro fn root
+    have metadata : PlacementMetadata dView.metaView destructureInput
+        (fun fn root => fn = dBuilt.frame ∧ root = emptyPlace.logical.root) := by
+      refine ⟨?_, fun _ _ _ => rfl, rfl, fun _ _ _ => rfl, rfl⟩
+      intro fn root _
       have types : AList.map Prod.fst dView.metaView.functions =
           AList.map Prod.fst destructureInput.functions := by
         with_unfolding_all rfl

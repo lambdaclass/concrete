@@ -63,6 +63,102 @@ inductive ReadRenames (site : CFGSite) : Rho language.operands.Ty lang.literal �
       ReadRenames site rho (.move ⟨p, .materialized⟩)
         [.synthetic site (.load .move r p)] (.value r) rho
 
+section ReferenceOperands
+
+open ReferenceSSA.Register
+
+private theorem lookupTyped_sound {slice : Slice} {env : Env slice} {root ty value}
+    (found : lookupTyped env root ty = some value) : env root = some ⟨ty, value⟩ := by
+  unfold lookupTyped at found
+  cases h : env root with
+  | none => simp [h] at found
+  | some binding =>
+    obtain ⟨actual, read⟩ := binding
+    simp only [h] at found
+    split at found
+    · rename_i same
+      subst actual
+      cases Option.some.inj found
+      rfl
+    · cases found
+
+theorem lowerRead_renames {slice : Slice} {site} {env : Env slice} {ty : EarlyTy}
+    {read : MemoryRead _ (sliceLoweringLanguage slice).literal ty} {fresh loads value next}
+    (lowered : lowerRead site env read fresh = .ok (loads, value, next)) :
+    ReadRenames (language := sliceLanguage slice) site env read loads value (env.afterRead read) := by
+  cases read with
+  | literal lit =>
+    cases lowered
+    exact .literal
+  | copy place =>
+    obtain ⟨⟨root, path⟩, storage⟩ := place
+    cases storage
+    · cases path with
+      | nil =>
+        cases h : lookupTyped env root ty with
+        | none => simp [lowerRead, h] at lowered
+        | some operand =>
+          simp [lowerRead, h] at lowered
+          obtain ⟨rfl, rfl, rfl⟩ := lowered
+          exact .virtualCopy (lookupTyped_sound h)
+      | cons _ _ => simp [lowerRead] at lowered
+    · cases lowered
+      exact .materializedCopy
+  | move place =>
+    obtain ⟨⟨root, path⟩, storage⟩ := place
+    cases storage
+    · cases path with
+      | nil =>
+        cases h : lookupTyped env root ty with
+        | none => simp [lowerRead, h] at lowered
+        | some operand =>
+          simp [lowerRead, h] at lowered
+          obtain ⟨rfl, rfl, rfl⟩ := lowered
+          exact .virtualMove (lookupTyped_sound h)
+      | cons _ _ => simp [lowerRead] at lowered
+    · cases lowered
+      exact .materializedMove
+
+theorem lowerDest_renames {slice : Slice} {env : Env slice} {ty : EarlyTy}
+    {dst : MemoryPlace _ ty} {fresh value after next}
+    (lowered : lowerDest env dst fresh = .ok (value, after, next)) :
+    DestRenames (language := sliceLanguage slice) env dst value after := by
+  obtain ⟨⟨root, path⟩, storage⟩ := dst
+  cases storage with
+  | materialized =>
+    cases lowered
+    exact .materialized
+  | virtual =>
+    cases path with
+    | nil =>
+      cases lowered
+      exact .virtual
+    | cons _ _ => simp [lowerDest] at lowered
+
+theorem lowerDestructureBindings_renames {slice : Slice} {env : Env slice}
+    {fields fresh bindings after next}
+    (lowered : lowerDestructureBindings env fields fresh = .ok (bindings, after, next)) :
+    BindingsRename (language := sliceLanguage slice) env fields bindings after := by
+  induction fields generalizing env fresh bindings after next with
+  | nil =>
+    cases lowered
+    exact .nil
+  | cons field fields ih =>
+    obtain ⟨name, ty, dst⟩ := field
+    cases head : lowerDest env dst fresh with
+    | error rule => simp [lowerDestructureBindings, head, bind, Except.bind] at lowered
+    | ok dest =>
+      obtain ⟨value, middle, headNext⟩ := dest
+      cases tail : lowerDestructureBindings middle fields headNext with
+      | error rule => simp [lowerDestructureBindings, head, tail, bind, Except.bind] at lowered
+      | ok result =>
+        obtain ⟨renamed, final, tailNext⟩ := result
+        simp [lowerDestructureBindings, head, tail, bind, Except.bind, pure, Except.pure] at lowered
+        obtain ⟨rfl, rfl, rfl⟩ := lowered
+        exact .cons (lowerDest_renames head) (ih tail)
+
+end ReferenceOperands
+
 /-- The operands being renamed belong to the very instruction fetched at the
 guard, and the false edge carries that instruction's sum to its continuation. -/
 structure ResidualGuard (ssa : SSA lang profile) (fn : FnId) (origin : Origin) (t : IntTy)

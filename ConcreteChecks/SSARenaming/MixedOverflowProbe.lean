@@ -42,26 +42,12 @@ theorem mixedOverflowBuilt : edge.run input = .ok output := by
 
 /-- The reference producer preserves the materialized sum root and renumbers
 the virtual flag. Whole-frame metadata equality fails independently of the states. -/
-theorem mixedOverflowNoExistingDestinationState (p q : State) :
-    ¬ ExistingDestinationState input target p q (bytePlace 0) (.place (bytePlace 0).logical) := by
-  intro ready
-  have same := ready.1.types mainFn ⟨10⟩
+theorem mixedOverflowNoWholeFrameMetadata :
+    ¬ PlacementMetadata target input (fun _ _ => True) := by
+  intro metadata
+  have same := metadata.types mainFn ⟨10⟩ trivial
   change (none : Option EarlyTy) = some (.scalar .bool) at same
   cases same
-
-/-- Once the preserved sum root is live, the sum-readiness field would force
-the impossible whole-frame metadata equality. Both operands are literals. -/
-theorem mixedOverflowNoStepPremises (p q : State) (live : (⟨0⟩ : PlaceId) ∈ q.live)
-    (related : State → State → Prop) :
-    ¬ OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
-      (.place (bytePlace 0).logical) (.reg ⟨0⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) related := by
-  intro premises
-  apply mixedOverflowNoExistingDestinationState p q
-  refine premises.sumReady (byte 1) p (byte 2) p q q ?_ ?_ ?_
-  · with_unfolding_all rfl
-  · with_unfolding_all rfl
-  · change (if q.live.contains ⟨0⟩ then q = q else target.Begins q ⟨0⟩ q)
-    simp only [List.contains_iff_mem.mpr live, ite_true]
 
 private abbrev view := output.regView (language := L)
 
@@ -106,7 +92,7 @@ theorem mixedOverflowReachable :
 
 #guard_msgs (drop info) in #print axioms mixedOverflowAdmitted
 #guard_msgs (drop info) in #print axioms mixedOverflowBuilt
-#guard_msgs (drop info) in #print axioms mixedOverflowNoStepPremises
+#guard_msgs (drop info) in #print axioms mixedOverflowNoWholeFrameMetadata
 #guard_msgs (drop info) in #print axioms mixedOverflowReachable
 
 end ConcreteChecks.SSARenaming

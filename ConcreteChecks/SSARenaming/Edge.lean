@@ -14,9 +14,9 @@ set_option maxHeartbeats 4000000
 private abbrev edgeMemory := edgeInput
 private abbrev edgeMeta := edgeView.metaView
 
-private theorem edgeMetadata : PlacementMetadata (language := L) edgeMemory edgeMeta := by
-  refine ⟨?_, rfl, rfl, rfl, rfl⟩
-  intro fn root
+private theorem edgeMetadata : PlacementMetadata (language := L) edgeMemory edgeMeta (fun _ _ => True) := by
+  refine ⟨?_, fun _ _ _ => rfl, rfl, fun _ _ _ => rfl, rfl⟩
+  intro fn root _
   unfold Memory.rootType
   let locals : LocalTypes EarlyTy := [(⟨0⟩, u8), (⟨1⟩, u8)]
   have a : ∃ graph, edgeMemory.functions = [(mainFn, locals, graph)] := by with_unfolding_all exact ⟨_, rfl⟩

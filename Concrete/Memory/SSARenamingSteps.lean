@@ -176,7 +176,8 @@ def AggregateState (source target : Memory lang profile)
     {ty : language.operands.Ty} (src : MemoryPlace _ ty) (agg : SSAAggregate _ ty) : Prop :=
   match agg with
   | .materialized _ =>
-    PlacementMetadata target source ∧ p = atPoint q p.block p.instruction ∧
+    PlacementMetadata target source (fun fn root => fn = q.frame ∧ root = src.logical.root) ∧
+      p = atPoint q p.block p.instruction ∧
       ∀ read, related (atPoint read p.block p.instruction) read
   | .register r =>
     OperandState source target base p q (aggregateRead src) (.value r) ∧
@@ -191,11 +192,13 @@ private theorem AggregateRenames.eval {source target : Memory lang profile} {bas
     ∃ pt, source.readValue p (aggregateRead src) = some (v, pt) ∧ related pt qt := by
   cases rename with
   | materialized =>
+    rename_i place
     simp only [aggregatePlace] at read
     obtain ⟨metaEq, point, rel⟩ := state
     refine ⟨atPoint qt p.block p.instruction, ?_, rel qt⟩
     refine (congrArg (fun state => source.readValue state (aggregateRead _)) point).trans ?_
-    refine (metaEq.readValue q p.block p.instruction (aggregateRead _)).symm.trans ?_
+    refine (metaEq.readValue q p.block p.instruction (aggregateRead (⟨place, .materialized⟩ : MemoryPlace _ ty))
+      (by by_cases copy : language.operands.isCopy ty = true <;> simp [aggregateRead, copy])).symm.trans ?_
     rw [show target.readValue q (aggregateRead _) = some (v, qt) from read]
     rfl
   | virtual slot =>
@@ -238,7 +241,8 @@ def ExistingDestinationState (source target : Memory lang profile)
     (dst : MemoryPlace _ ty) (reg : SSADest _ ty)
     (ceiling : Nat := profile.memoryTarget.addressCeiling) : Prop :=
   match reg with
-  | .place _ => PlacementMetadata target source ∧
+  | .place place =>
+    PlacementMetadata target source (fun fn root => fn = opened.frame ∧ root = place.root) ∧
       p = atPoint opened p.block p.instruction
   | .reg _ => ∃ owners, VirtualRootReady source p (ty := ty) dst.logical.root owners ceiling
 
@@ -252,7 +256,7 @@ private theorem DestRenames.writeExisting {source target : Memory lang profile}
   | materialized =>
     obtain ⟨metaEq, point⟩ := state
     refine ⟨atPoint saved p.block p.instruction, ?_⟩
-    exact point ▸ metaEq.writes write p.block p.instruction
+    exact point ▸ metaEq.writes write p.block p.instruction ⟨rfl, rfl⟩
   | virtual =>
     obtain ⟨owners, ready⟩ := state
     exact ⟨_, ready.writes value⟩
