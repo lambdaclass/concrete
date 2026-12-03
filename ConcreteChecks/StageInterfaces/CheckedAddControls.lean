@@ -3,6 +3,8 @@ import ConcreteChecks.StageInterfaces.EmptyJump
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LCBJob
+import Concrete.Backend.ValidateEmit
+import Concrete.BIR.Build
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.CoreEquations
@@ -1644,14 +1646,6 @@ theorem memory_addWithOverflow_aliased_stuck (profile : Profile)
 
 /-! ## Section 3: Frame-slot budget (2-slot passes, 1-slot fails) and `LegacyRegisterFormation` -/
 
-private def ssaSingleAdd (profile : Profile) : LegacySSA s0Lang profile :=
-  let b0 : LegacySSABlock s0Lang :=
-    ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
-      .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], [], []⟩
-
 private def birSingleAdd (profile : Profile) : LegacyBIR s0Lang profile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
@@ -1660,115 +1654,45 @@ private def birSingleAdd (profile : Profile) : LegacyBIR s0Lang profile :=
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
 
-/-- Minimal dummy `Passes` bundle whose `buildBIR` refuses when `maxBIRSlots < ssa.frameSlots`. -/
-private def mkBudgetPasses (profile : Profile) : Passes slice0 profile where
-  lex _ := .error (.missingFile ⟨0⟩)
-  elaborate _ := .error (.unsupportedSlice slice0)
-  checkCore _ := .error (.fragment (.sliceMismatch slice0 slice0))
-  lowerCore _ := .error .lcbLinkingUnavailable
-  lowerUnchecked _ := .error .lcbLinkingUnavailable
-  lowerMemory _ := .error .lcbLinkingUnavailable
-  buildSSA _ := .error .lcbLinkingUnavailable
-  buildBIR ssa :=
-    if profile.maxBIRSlots < ssa.frameSlots then
-      .error (.resource ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩, ssa.frameSlots, profile.maxBIRSlots⟩)
-    else .error .lcbLinkingUnavailable
-  emit _ := .error .lcbLinkingUnavailable
 
-private theorem birSingleAdd_WF (p : Profile)
-    (hReg : (birSingleAdd p).RegisterFormation (language := s0Core))
-    (hSlots : 2 ≤ p.maxBIRSlots) :
-    (birSingleAdd p).WF (language := s0Core) := by
-  have hView : (birSingleAdd p).memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [(⟨0⟩, u8Ty), (⟨1⟩, boolTy)],
-          ⟨⟨0⟩, #[⟨⟨0⟩, [],
-            [⟨orig0, .addWithOverflow .u8 ⟨⟨⟨0⟩, []⟩, .virtual⟩ ⟨⟨⟨1⟩, []⟩, .virtual⟩
-              (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
-            .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩]⟩)],
-        [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
-        [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩ := by
-    with_unfolding_all rfl
-  have hMemWF : ((birSingleAdd p).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
-    rw [hView]
-    have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
-    have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
-    have hNodupB0 : ([⟨0⟩] : List BlockId).Nodup := by decide
-    refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
-    · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
-      · intro fn cls hmem
-        obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-        exact hNodup01
-      · intro fn ls gr hmem
-        obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple hmem
-        refine ⟨hNodup01, ⟨hNodupB0, ⟨_, List.mem_cons_self, rfl⟩, ?_⟩,
-          ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_cons_self, rfl, rfl⟩, ?_⟩⟩
-        · intro blk hblk edge hedge
-          rcases List.mem_singleton.mp hblk with rfl; cases hedge
-        · intro blk hblk
-          rcases List.mem_singleton.mp hblk with rfl
-          exact ⟨rfl, fun op hop => by rcases List.mem_singleton.mp hop with rfl; trivial⟩
-    · intro orig horig
-      have horig' : orig ∈ ([orig0] : List Origin) := by with_unfolding_all exact horig
-      rcases List.mem_singleton.mp horig' with rfl
-      exact span0_binds
-    · refine ⟨hNodup1, fun fn roots hmem => ?_⟩
-      obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-      refine ⟨_, _, List.mem_cons_self, fun root hroot => ?_⟩
-      rcases List.mem_cons.mp hroot with rfl | hrest
-      · exact ⟨u8Ty, List.mem_cons_self⟩
-      · rcases List.mem_singleton.mp hrest with rfl
-        exact ⟨boolTy, List.mem_cons_of_mem _ List.mem_cons_self⟩
-  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hMemWF⟩
-  · intro fn hfn blk hblk slot htrap
-    rcases List.mem_singleton.mp hfn with rfl
-    rcases List.mem_singleton.mp hblk with rfl
-    cases htrap
-  · intro orig horig
-    have horig' : orig ∈ ([orig0] : List Origin) := by with_unfolding_all exact horig
-    rcases List.mem_singleton.mp horig' with rfl
-    exact span0_binds
+open StageInterfaceControls.SSAFixtures in
+private def finalSingleAddSSA (p : Profile) : SSA lowering p :=
+  ssa p ⟨⟨0⟩, #[⟨⟨0⟩, [],
+    [.located addOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 20) (byteRead 22))],
+    .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩
 
-/-- Control 3a: A single `addWithOverflow` charges exactly 2 frame slots:
-`maxBIRSlots = 2` passes `LegacyBIR.WF` and `LegacyBuildsBIR`, while `maxBIRSlots = 1` fails both and
-satisfies `(registry passes).buildBIR.refusal` with the exact `.resource` refusal. -/
+open StageInterfaceControls.SSAFixtures in
+private def finalSingleAddBIR (p : Profile) : BIR lowering p :=
+  bir p ⟨⟨0⟩, #[⟨⟨0⟩, [],
+    [.located addOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 20) (byteRead 22))],
+    .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩
+
+/-- A two-result addition uses exactly two slots in the final build stage. -/
 theorem checkedAdd_slot_budget_2_passes_1_fails :
     let p2 := lcbProfile 2
     let p1 := lcbProfile 1
-    let ssa2 := ssaSingleAdd p2
-    let bir2 := birSingleAdd p2
-    let ssa1 := ssaSingleAdd p1
-    let bir1 := birSingleAdd p1
+    let ssa2 := finalSingleAddSSA p2
+    let bir2 := finalSingleAddBIR p2
+    let ssa1 := finalSingleAddSSA p1
+    let bir1 := finalSingleAddBIR p1
     ssa2.frameSlots = 2 ∧
     bir2.frameSlots = 2 ∧
     bir2.WF (language := s0Core) ∧
-    LegacyBuildsBIR (language := s0Core) ssa2 bir2 ∧
+    BuildsBIR (language := s0Core) ssa2 bir2 ∧
     ¬ bir1.WF (language := s0Core) ∧
-    ¬ LegacyBuildsBIR (language := s0Core) ssa1 bir1 ∧
-    (registry (mkBudgetPasses p1)).buildBIR.run ssa1 =
-      .error (.resource ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩, 2, 1⟩) ∧
-    (registry (mkBudgetPasses p1)).buildBIR.refusal ssa1
-      (.resource ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩, 2, 1⟩) := by
+    ¬ BuildsBIR (language := s0Core) ssa1 bir1 ∧
+    (Concrete.BIR.Build.buildEntry (language := s0Core)).run ssa1 =
+      .error (.resource (Concrete.BIR.Build.frameSlotRefusal 2 1)) ∧
+    (Concrete.BIR.Build.buildEntry (language := s0Core)).refusal ssa1
+      (.resource (Concrete.BIR.Build.frameSlotRefusal 2 1)) := by
   intro p2 p1 ssa2 bir2 ssa1 bir1
-  have hView2 : ssa2.memoryView (language := s0Core) = bir2.memoryView (language := s0Core) := by
-    with_unfolding_all rfl
-  have hBir2WF : bir2.WF (language := s0Core) := birSingleAdd_WF p2 (by decide) (by decide)
-  have hBuilds2 : LegacyBuildsBIR (language := s0Core) ssa2 bir2 := by
-    refine ⟨rfl, hBir2WF.trapSlotsWF, ?_, ⟨fun _ h => h, fun _ h => h⟩, by decide,
-      ⟨rfl, rfl, congrArg (fun m => m.graphAt ctrlMain) hView2⟩,
-      LegacyBIR.refinesOfViewEq hView2⟩
-    intro fn hfn blk hblk k o htrap
-    rcases List.mem_singleton.mp hfn with rfl
-    rcases List.mem_singleton.mp hblk with rfl
-    cases htrap
-  exact ⟨rfl, rfl, hBir2WF, hBuilds2,
-    fun h => (by decide : ¬ 2 ≤ 1) h.frameSlots_le,
+  have wf2 := (Concrete.SSA.checkHandoff_iff (language := s0Core) ssa2).mp (by with_unfolding_all rfl)
+  have wf1 := (Concrete.SSA.checkHandoff_iff (language := s0Core) ssa1).mp (by with_unfolding_all rfl)
+  have success := (Concrete.BIR.Build.build_validated (language := s0Core)).1 ssa2 bir2 wf2 rfl
+  exact ⟨rfl, rfl, success.1, success.2.1,
+    fun h => (by decide : ¬ 2 ≤ 1) h.2.2.1,
     fun h => (by decide : ¬ 2 ≤ 1) h.2.2.2.2.1,
-    rfl, ⟨rfl, rfl, rfl, by decide⟩⟩
+    rfl, (Concrete.BIR.Build.build_validated (language := s0Core)).2 ssa1 _ wf1 rfl⟩
 
 /-- Control 3b: `LegacyRegisterFormation` positive controls (`u8`/`u32` checked-add, zero-slot self-loop
 with `maxBIRSlots = 0`, parameterized loop) and negative controls (sibling-block non-dominance,
@@ -1990,46 +1914,56 @@ theorem firstUnsupported_and_emitGuarded_controls :
       | _ => false) = true := by
   decide
 
-/-- Control 4c: An always-refusing emitter fails `emitEntry.Validated` on BOTH `.llvm` and `.lcb`
-on supported `u8` BIR (`birSingleAdd`), and `emitEntry.refusal` rejects wrong rule IDs and wrong
-revisions on `u32` LCB. -/
+
+open StageInterfaceControls.SSAFixtures in
+private def finalWidthRefusalBIR (p : Profile) : BIR lowering p :=
+  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some (lowering.intTy .u32)⟩)],
+    [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [],
+      .ret (some ⟨lowering.intTy .u32, .literal ⟨[42, 0, 0, 0]⟩⟩), []⟩]⟩)], [], #[], [], []⟩
+
+/-- The final contracts reject spurious refusals and mismatched feature causes. -/
 theorem always_refusing_emitter_and_wrong_rule_rejected :
     let lcb := lcbProfile
     let llvm := llvmProfile
-    let badPassesLCB : Passes slice0 lcb :=
-      { mkBudgetPasses lcb with emit := fun _ => .error (.unsupportedProfile ⟨`bogus, 99⟩) }
-    let badPassesLLVM : Passes slice0 llvm :=
-      { mkBudgetPasses llvm with emit := fun _ => .error (.unsupportedProfile ⟨`bogus, 99⟩) }
-    ¬ (registry badPassesLCB).emit.Validated ∧
-    ¬ (registry badPassesLLVM).emit.Validated ∧
-    ¬ (registry badPassesLCB).emit.refusal (birU32 lcb)
-        (.unsupportedProfile ⟨BackendPolicy.intWidthRule.name, 2⟩) ∧
-    ¬ (registry badPassesLCB).emit.refusal (birU32 lcb)
-        (.unsupportedFeature lcb (.unsupportedOperation .addWithOverflow ctrlMain .signatureResult)) := by
-  intro lcb llvm badPassesLCB badPassesLLVM
+    let lcbEntry : Stage (BIR s0Lang lcb) StageFailure (LCBInput lcb) :=
+      Concrete.Backend.ValidateEmit.emitBIRLCBEntry (slice := slice0)
+    let llvmEntry : Stage (BIR s0Lang llvm) StageFailure (LLVMInput llvm) :=
+      Concrete.Backend.EmitLLVM.emitBIREntry (language := s0Core)
+    let badLCB := { lcbEntry with run := fun _ => .error (StageFailure.unsupportedProfile ⟨`bogus, 99⟩) }
+    let badLLVM := { llvmEntry with run := fun _ => .error (StageFailure.unsupportedProfile ⟨`bogus, 99⟩) }
+    ¬ badLCB.Validated ∧ ¬ badLLVM.Validated ∧
+    ¬ badLCB.refusal (finalWidthRefusalBIR lcb) (.unsupportedProfile ⟨BackendPolicy.intWidthRule.name, 2⟩) ∧
+    ¬ badLCB.refusal (finalWidthRefusalBIR lcb)
+      (.unsupportedFeature lcb (.unsupportedOperation .addWithOverflow ctrlMain .signatureResult)) := by
+  intro lcb llvm lcbEntry llvmEntry badLCB badLLVM
+  have wf (p : Profile) (formed : (finalSingleAddSSA p).WF (language := s0Core))
+      (ok : Concrete.BIR.Build.build (finalSingleAddSSA p) = .ok (finalSingleAddBIR p)) :
+      (finalSingleAddBIR p).WF (language := s0Core) :=
+    Concrete.BIR.Build.build_wf_register ok formed
   refine ⟨?_, ?_, ?_, ?_⟩
-  · intro hVal
-    have hRef := hVal.2 (birSingleAdd lcb) (.unsupportedProfile ⟨`bogus, 99⟩)
-      (birSingleAdd_WF lcb (by decide) (by decide)) (by with_unfolding_all rfl)
-    rcases hRef with ⟨_, hEq⟩ | ⟨_, _, hEq⟩ | ⟨_, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, _, hEq⟩ <;> cases hEq
-  · intro hVal
-    have hRef := hVal.2 (birSingleAdd llvm) (.unsupportedProfile ⟨`bogus, 99⟩)
-      (birSingleAdd_WF llvm (by decide) (by decide)) (by with_unfolding_all rfl)
-    obtain ⟨_, _, hEq⟩ := hRef
-    cases hEq
-  · intro hRef
-    rcases hRef with ⟨_, hEq⟩ | ⟨_, _, hEq⟩ | ⟨_, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, _, hEq⟩ <;> cases hEq
-  · intro hRef
-    rcases hRef with ⟨_, hEq⟩ | ⟨_, _, hEq⟩ | ⟨_, _, cause, hFU, hEq⟩ | ⟨_, _, _, _, _, _, _, _, hEq⟩
-    · cases hEq
-    · cases hEq
-    · have hActual : legacyFirstUnsupported (language := s0Core) (birU32 lcb) =
-          some (.unsupportedWidth .u32 ctrlMain .signatureResult) := by decide
-      change legacyFirstUnsupported (language := s0Core) (birU32 lcb) = some cause at hFU
-      rw [hActual] at hFU
-      cases Option.some.inj hFU
-      cases hEq
-    · cases hEq
+  · intro valid
+    have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA lcb)).mp
+      (by with_unfolding_all rfl)
+    have refusal := valid.2 (finalSingleAddBIR lcb) _ (wf lcb formed rfl) rfl
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
+  · intro valid
+    have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA llvm)).mp
+      (by with_unfolding_all rfl)
+    obtain ⟨_, _, eq⟩ := valid.2 (finalSingleAddBIR llvm) _ (wf llvm formed rfl) rfl
+    cases eq
+  · intro refusal
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
+  · intro refusal
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, cause, scan, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩
+    · cases eq
+    · cases eq
+    · have actual : firstUnsupported (language := s0Core) (finalWidthRefusalBIR lcb) =
+          some (.unsupportedWidth .u32 ctrlMain .signatureResult) := rfl
+      have found : firstUnsupported (language := s0Core) (finalWidthRefusalBIR lcb) = some cause := scan
+      rw [actual] at found
+      cases Option.some.inj found
+      cases eq
+    · cases eq
 
 /-- Control 4d: Missing helper job fails `LCBEncoding` and `EmitsLCB`, while supplying the helper's
 keyed `FunctionJob` with a distinct symbol passes `EmitsLCB`. -/
@@ -2087,31 +2021,29 @@ theorem missing_helper_job_rejected_and_present_accepted :
         rcases List.mem_singleton.mp hblk with rfl; cases htrap
   exact ⟨hMissing, fun h => hMissing h.2.2.2, hEmits⟩
 
-/-- Control 4e (LLVM-success / LCB-resource fixture): for ANY supported BIR (`legacyFirstUnsupported = none`)
-whose trap table exceeds `LCBInput.trapCapacity`, `emitGuarded` on `.lcb` unconditionally refuses with
-`.resource (LCBInput.trapCapacityRefusal bir.sites.size)` (satisfying `emitEntry.refusal`), while on
-`.llvm` `emitGuarded` does not hit the LCB word-capacity bound and succeeds via `emitFn`. -/
+
+/-- LCB rejects an oversized trap table before encoding. The LLVM stage accepts a formed,
+supported input without applying the LCB word capacity. -/
 theorem llvm_success_vs_lcb_trapCapacity_resource
-    (birLCB : LegacyBIR s0Lang (lcbProfile)) (birLLVM : LegacyBIR s0Lang (llvmProfile))
+    (birLCB : BIR s0Lang lcbProfile) (birLLVM : BIR s0Lang llvmProfile)
     (hOverLCB : LCBInput.trapCapacity < birLCB.sites.size)
-    (hSupLLVM : legacyFirstUnsupported (language := s0Core) birLLVM = none)
-    (outLLVM : LLVMInput (llvmProfile))
-    (emitLCB : LegacyBIR s0Lang (lcbProfile) → Except StageFailure (LCBInput (lcbProfile))) :
-    let passesLCB : Passes slice0 (lcbProfile) := { mkBudgetPasses (lcbProfile) with emit := emitLCB }
-    let passesLLVM : Passes slice0 (llvmProfile) := { mkBudgetPasses (llvmProfile) with emit := fun _ => .ok outLLVM }
-    (registry passesLCB).emit.run birLCB =
-      .error (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
-    (registry passesLCB).emit.refusal birLCB
-      (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
-    (registry passesLLVM).emit.run birLLVM = .ok outLLVM := by
-  intro passesLCB passesLLVM
+    (wf : birLLVM.WF (language := s0Core))
+    (supported : firstUnsupported (language := s0Core) birLLVM = none) :
+    let lcbEntry : Stage (BIR s0Lang lcbProfile) StageFailure (LCBInput lcbProfile) :=
+      Concrete.Backend.ValidateEmit.emitBIRLCBEntry (slice := slice0)
+    let llvmEntry : Stage (BIR s0Lang llvmProfile) StageFailure (LLVMInput llvmProfile) :=
+      Concrete.Backend.EmitLLVM.emitBIREntry (language := s0Core)
+    lcbEntry.run birLCB = .error (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
+    lcbEntry.refusal birLCB (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
+    ∃ out, llvmEntry.run birLLVM = .ok out := by
+  intro lcbEntry llvmEntry
   refine ⟨?_, Or.inl ⟨hOverLCB, rfl⟩, ?_⟩
-  · dsimp only [registry, PassFunctions.emitEntry, lcbProfile, emitGuarded]
-    exact ite_eq_left hOverLCB
-  · have hEq : legacyFirstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
-        (profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩) birLLVM = none := hSupLLVM
-    dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
-    rw [hEq]; rfl
+  · change Concrete.Backend.EmitLCB.emitBIR (language := s0Core) birLCB = _
+    unfold Concrete.Backend.EmitLCB.emitBIR Concrete.Backend.EmitLCB.emitBIRUnvalidated
+    simp only [lcbProfile, bne_self_eq_false, Bool.false_eq_true, hOverLCB,
+      ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+  · obtain ⟨out, emitted, _⟩ := Concrete.Backend.EmitLLVM.Final.emitBIR_ok_of_wf rfl wf supported
+    exact ⟨out, emitted⟩
 
 section FinalCarrier
 
