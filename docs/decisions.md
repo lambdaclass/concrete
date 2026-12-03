@@ -20,9 +20,14 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 Status: decided
 Source: delegated (Claude and Codex agree; owner direction below)
 
-Context: during slice 0 step 2 the reference SSA producer was made to refuse any residual check it
-cannot expand exactly (for example a check on a call, or an overflow check that is not active),
-instead of dropping or guessing it. The coordinator asked (verbatim from the chat, formatting removed):
+Context: during slice 0 step 2 the old SSA producer was found to drop or misread residual checks
+it cannot expand (a check on a call or another non-add operation, or an overflow check with a
+discriminator the trap semantics never fires). The step-2 branch adds a preflight that refuses them,
+reported today as a validation failure. Codex's ruling on the classification ended, verbatim:
+
+> **Reject unsupported residual checks at the input to the registered SSA producer.** Use a dedicated `.invalidInput` rule and seal the narrow refusal clause at step 2. `Memory.HandoffWF` should continue to describe Memory well-formedness.
+
+The coordinator (Claude) agreed and asked the owner (verbatim from the chat, formatting removed):
 
 > How the "unsupported check" refusal is reported. Option 1 keeps it as "internal validation failed": safe, but it wrongly suggests a compiler bug, and no locked contract changes. Option 2 gives it its own "input has a check this stage can't handle" error, which adds one small clause to the locked contracts. Codex and I recommend option 2. It needs deciding before the contracts are re-locked.
 
@@ -30,9 +35,9 @@ Owner's direction (2026-12-03), verbatim:
 
 > continue without agy, use yourself to do everything and codex
 
-Decided, option 2: the SSA stage refuses a residual check it cannot expand with its own
-invalid-input rule, admitted by one added clause of the sealed stage contract at step 2; SSA
-formation keeps rejecting such checks as a backstop.
+Decided by Claude and Codex, option 2: the SSA stage refuses a residual check it cannot expand with a
+dedicated `.invalidInput` rule, admitted by one narrow clause added to the sealed contract at step 2;
+`Memory.HandoffWF` is unchanged, discharged checks still succeed, and SSA formation stays the backstop.
 
 <a id="decided-2026-12-03-work-limit"></a>
 ## Decided 2026-12-03 — Proof checkers have a fixed work limit
