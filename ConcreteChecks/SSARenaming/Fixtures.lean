@@ -41,14 +41,16 @@ def checkedAdd (dst : MemoryPlace EarlyTy u8) (lhs rhs : MemoryRead EarlyTy low.
   .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8])
     dst () (.cons lhs (.cons rhs .nil)) [⟨0, .overflow, .residual⟩] []
 
-def residualInput : Mem :=
+def residualInputWith (x y : UInt8) : Mem :=
   let body : List (LocatedOp (MemoryInst low)) :=
-    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩,
+    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩,
      ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩]
   { project := base.project, entry := mainFn, signatures := base.signatures
     functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
       ⟨⟨0⟩, #[⟨⟨0⟩, [], body, .ret (some ⟨u8, .copy (virtualByte 1)⟩), []⟩]⟩)]
     layouts := [(mainFn, [])], storage := [(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])] }
+
+abbrev residualInput : Mem := residualInputWith 1 2
 
 abbrev bytePlace (id : Nat) : MemoryPlace EarlyTy u8 :=
   ⟨⟨⟨id⟩, []⟩, .materialized⟩
@@ -83,10 +85,10 @@ def destructureOutput : Output :=
 private abbrev regRead (id : Nat) : Sigma (SSARead EarlyTy low.literal) := ⟨u8, .value ⟨id⟩⟩
 private abbrev regParam (id : Nat) : Sigma (SSAValue EarlyTy) := ⟨u8, ⟨id⟩⟩
 
-private def residualGraph : SSAGraph low := ⟨⟨5⟩, #[
+private def residualGraphWith (x y : UInt8) : SSAGraph low := ⟨⟨5⟩, #[
   ⟨⟨5⟩, [], [], jump 0, []⟩,
   ⟨⟨0⟩, [], [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩)
-      (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))],
+      (.literal ⟨[x]⟩) (.literal ⟨[y]⟩))],
     .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [regRead 0]⟩, [origin]⟩,
   ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩,
   ⟨⟨2⟩, [regParam 2], [.located origin (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩)
@@ -95,7 +97,12 @@ private def residualGraph : SSAGraph low := ⟨⟨5⟩, #[
   ⟨⟨3⟩, [], [], .trap .overflow origin, []⟩,
   ⟨⟨4⟩, [regParam 5, regParam 6], [], .ret (some (regRead 5)), []⟩]⟩
 
-def residualOutput : Output := Register.candidate residualInput [(mainFn, [], residualGraph)]
+private abbrev residualGraph := residualGraphWith 1 2
+
+def residualOutputWith (x y : UInt8) : Output :=
+  Register.candidate (residualInputWith x y) [(mainFn, [], residualGraphWith x y)]
+
+abbrev residualOutput : Output := residualOutputWith 1 2
 
 def edgeOutput : Output :=
   let transfer : SSAOp low := .synthetic (.jumpEdge mainFn ⟨0⟩ ⟨1⟩)
@@ -165,17 +172,19 @@ private abbrev secondEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨
 
 theorem residualSupported : residualInput.SSAResidualChecksSupported = true := rfl
 
-theorem firstRenames :
-    InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
+theorem firstRenamesWith (x y : UInt8) :
+    InstRenames.ResidualAdd (residualInputWith x y) (residualOutputWith x y) mainFn ⟨0⟩ 1 emptyRho emptyRho
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩ [] .u8 (virtualByte 0)
+      ⟨0⟩ ⟨1⟩ (.literal ⟨[x]⟩) (.literal ⟨[y]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
   refine ⟨⟨_, _, _, 1, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
-  refine ⟨[], residualGraph, residualGraph.blocks[1], 0, rfl, .head _, rfl,
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+  refine ⟨[], residualGraphWith x y, (residualGraphWith x y).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
     .tail _ (.head _), rfl, rfl, rfl, rfl, ?_⟩
-  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, residualGraph.blocks[2], rfl, rfl,
+  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith x y).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
     .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
-    .tail _ (.tail _ (.tail _ (.head _))), rfl, by decide, rfl, 0, rfl, rfl⟩
+    .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
+
+abbrev firstRenames := firstRenamesWith 1 2
 
 theorem secondRenames :
     InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 3

@@ -61,7 +61,7 @@ private theorem PlacementMetadata.loadBacking {m s : Memory lang profile}
   rw [h.rangeAt q block pc]
   rfl
 
-private theorem PlacementMetadata.loadValue {m s : Memory lang profile}
+theorem PlacementMetadata.loadValue {m s : Memory lang profile}
     (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
     {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) :
     m.loadValue q dst ceiling = s.loadValue (atPoint q block pc) dst ceiling := by
