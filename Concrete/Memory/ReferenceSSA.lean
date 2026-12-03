@@ -672,6 +672,9 @@ def buildSSA {slice : Slice} {profile : Profile}
     throw (.validationFailed ⟨``ResidualAddsMatch, 1⟩ .program)
   return ssa
 
+#guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
+#guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1
+#guard_msgs (drop info) in #print axioms spendSSAWork.eq_1
 #guard_msgs (drop info) in #print axioms buildSSA.eq_1
 
 end Concrete.Memory.ReferenceSSA

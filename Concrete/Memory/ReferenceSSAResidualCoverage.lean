@@ -1,3 +1,4 @@
+import Concrete.SealedEquations.Interfaces.Pipeline
 import Concrete.Core.LowerMIR
 import Concrete.Memory.Validate
 import Concrete.Memory.Lifetimes
