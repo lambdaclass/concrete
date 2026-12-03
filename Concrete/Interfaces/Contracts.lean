@@ -3921,7 +3921,7 @@ private theorem nodup_of_flatMap_mem {α β : Type} {xs : List α} {f : α → L
     · exact (List.nodup_append.mp h).1
     · exact ih (List.nodup_append.mp h).2.1 hrest
 
-private def terminator (bir : LegacyBIR lang profile) (base : Nat) :
+def terminator (bir : LegacyBIR lang profile) (base : Nat) :
     LegacyBIRTerm (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool) → MemoryTerm lang
   | .ret value => .ret (value.map (operand base))
   | .jump edge => .jump ⟨edge.target, edge.arguments.map (operand base)⟩
@@ -3930,6 +3930,16 @@ private def terminator (bir : LegacyBIR lang profile) (base : Nat) :
   | .trap slot => match bir.sites[slot.index]? with
     | some entry => .trap entry.kind entry.origin
     | none => .invalid
+
+/-- The legacy virtual-register namespace starts above every local and lifetime root. -/
+def registerBase {T : Type} (locals : LocalTypes language.operands.Ty)
+    (graph : CFG (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T) : Nat :=
+  let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
+  graph.blocks.foldl (fun limit block =>
+    block.body.foldl (fun limit op =>
+      match op.instruction with
+      | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
+      | _ => limit) limit) declaredLimit
 
 /-- Interpret the exact BIR graph with the shared CFG rules. Register IDs and
 byte-backed roots occupy disjoint namespaces. Trap slots resolve in this graph's table. -/
@@ -3941,13 +3951,7 @@ def registerView {T : Type} (project : Project) (entry : FnId)
     (declarations : Declarations) (lowerTerm : Nat → T → MemoryTerm lang) :
     Memory lang profile :=
   let views := List.map (fun (fn, locals, graph) =>
-    let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
-    -- Even an undeclared physical lifetime operand must not alias a virtual register.
-    let base := graph.blocks.foldl (fun limit block =>
-      block.body.foldl (fun limit op =>
-        match op.instruction with
-        | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
-        | _ => limit) limit) declaredLimit
+    let base := registerBase locals graph
     let registers := graph.blocks.toList.flatMap fun block =>
       (block.params.map fun p => ((register base p.2).logical.root, p.1)) ++
       (block.body.flatMap fun op => registerDeclarations base op.instruction)

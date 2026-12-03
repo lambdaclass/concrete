@@ -743,11 +743,14 @@ private theorem legacy_args (base : Nat) {tys} (args : Args (SSARead _ lang.lite
   | nil => rfl
   | cons arg rest ih => simp only [BIR.legacyArgs, LegacyBIR.arguments, decodeArgs, legacy_read, ih]
 
+private def ChecksClear (op : SSAOp lang) : Prop :=
+  match op with
+  | .located _ inst => inst.checks.all (·.disposition != .residual) = true
+  | .synthetic .. => True
+
 private theorem legacy_op_decode (base : Nat) (op : SSAOp lang)
     (ready : op.collapseStorageForms = [])
-    (clear : match op with
-      | .located _ inst => inst.checks.all (·.disposition != .residual) = true
-      | .synthetic .. => True) :
+    (clear : ChecksClear op) :
     (op |> decodeRegOp (language := language) base |> located).map eraseLocated =
       (BIR.legacyOp op).map (fun op => ⟨op.origin, LegacyBIR.instruction (language := language) base op.instruction⟩) := by
   obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
@@ -823,5 +826,325 @@ private theorem legacy_op_decode (base : Nat) (op : SSAOp lang)
       rw [converted]
       simp only [Option.map_some, decoded]
       rfl
+
+
+private theorem maxOf_append (xs ys : List Nat) : maxOf (xs ++ ys) = max (maxOf xs) (maxOf ys) := by
+  induction xs with
+  | nil => simp [maxOf]
+  | cons x xs ih =>
+    change max x (maxOf (xs ++ ys)) = max (max x (maxOf xs)) (maxOf ys)
+    rw [ih, Nat.max_assoc]
+
+private theorem foldl_maxOf {A : Type} (xs : List A) (f : A → List Nat) (start : Nat) :
+    xs.foldl (fun limit x => max limit (maxOf (f x))) start =
+      max start (maxOf (xs.flatMap f)) := by
+  induction xs generalizing start with
+  | nil => simp [maxOf]
+  | cons x xs ih =>
+    simp only [List.foldl_cons, List.flatMap_cons, ih, maxOf_append, Nat.max_assoc]
+
+private def lifetimeIds (op : SSAOp lang) : List Nat :=
+  (opLifetimeRoots op).map (·.id + 1)
+
+private def legacyLifetimeIds (op : LocatedOp (LegacySSAInst lang)) : List Nat :=
+  match op.instruction with
+  | .beginLifetime root | .endLifetime root => [root.id + 1]
+  | _ => []
+
+private theorem legacy_lifetimeIds (op : SSAOp lang) :
+    ((BIR.legacyOp op).map legacyLifetimeIds).getD [] = lifetimeIds op := by
+  cases op with
+  | synthetic => rfl
+  | located origin inst =>
+    cases inst with
+    | op dst => cases dst <;> rfl
+    | addWithOverflow _ dst flag => cases dst <;> cases flag <;> rfl
+    | call _ dst =>
+      rcases dst with _ | ⟨ty, dst⟩
+      · rfl
+      · cases dst <;> rfl
+    | destructure =>
+      simp only [BIR.legacyOp, lifetimeIds, opLifetimeRoots, bind, Option.bind]
+      split <;> rfl
+    | _ => rfl
+
+private theorem legacy_lifetimeFold (body : List (SSAOp lang)) (initial : Nat) :
+    (body.filterMap BIR.legacyOp).foldl
+      (fun limit op => match op.instruction with
+        | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
+        | _ => limit) initial = max initial (maxOf (body.flatMap lifetimeIds)) := by
+  have normalize (op : LocatedOp (LegacySSAInst lang)) (limit : Nat) :
+      (match op.instruction with
+        | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
+        | _ => limit) = max limit (maxOf (legacyLifetimeIds op)) := by
+    cases op with
+    | mk origin inst => cases inst <;> simp [legacyLifetimeIds, maxOf]
+  induction body generalizing initial with
+  | nil => simp [maxOf]
+  | cons op body ih =>
+    have ids := legacy_lifetimeIds op
+    rw [List.filterMap_cons, List.flatMap_cons, maxOf_append]
+    cases h : BIR.legacyOp op with
+    | none =>
+      rw [h] at ids
+      change [] = lifetimeIds op at ids
+      simp only [ids.symm, maxOf, List.foldr_nil, Nat.zero_le, Nat.max_eq_right]
+      exact ih initial
+    | some old =>
+      rw [h] at ids
+      change legacyLifetimeIds old = lifetimeIds op at ids
+      rw [List.foldl_cons, normalize, ids, ih, Nat.max_assoc]
+
+private theorem legacy_base (locals : LocalTypes language.operands.Ty) (graph : BIRGraph lang) :
+    LegacyBIR.registerBase locals (BIR.toLegacyGraph graph) = graphBase locals graph := by
+  unfold LegacyBIR.registerBase
+  have localsBase : locals.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 =
+      maxOf (List.map (fun e => e.1.id + 1) locals) := by
+    have mapped : locals.flatMap (fun e => [e.1.id + 1]) = List.map (fun e => e.1.id + 1) locals := by
+      induction locals <;> simp_all
+    simpa [mapped, maxOf] using (foldl_maxOf locals (fun e => [e.1.id + 1]) 0)
+  simp only [BIR.toLegacyGraph, ← Array.foldl_toList, Array.toList_map, List.foldl_map,
+    BIR.toLegacyBlock, localsBase, graphBase, maxOf_append, List.map_flatMap]
+  erw [← foldl_maxOf graph.blocks.toList (fun block => block.body.flatMap lifetimeIds)]
+  congr 1
+  funext limit block
+  exact legacy_lifetimeFold block.body limit
+
+
+private theorem legacy_op_decls (base : Nat) (op : SSAOp lang) (ready : op.collapseStorageForms = []) :
+    ((BIR.legacyOp op).map (fun old =>
+      LegacyBIR.registerDeclarations (language := language) base old.instruction)).getD [] =
+      (opDefs op).map (regDecl (language := language) base) := by
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | op dst =>
+    have h := regs ⟨_, dst⟩ List.mem_cons_self
+    cases dst <;> first | contradiction | rfl
+  | addWithOverflow _ dst flag =>
+    have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
+    have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> first | contradiction | rfl
+  | call _ dst =>
+    rcases dst with _ | ⟨ty, dst⟩
+    · rfl
+    · have h := regs ⟨ty, dst⟩ List.mem_cons_self
+      cases dst <;> first | contradiction | rfl
+  | destructure src fields =>
+    have relation : ∃ old : List (FieldId × Sigma (LegacySSAValue _)),
+        (fields.mapM fun x => do
+          let v ← BIR.legacyDest x.2.2
+          return (x.1, (⟨x.2.1, v⟩ : Sigma (LegacySSAValue _)))) = some old ∧
+        (old.map fun b => ((LegacyBIR.register (language := language) base b.2.2).logical.root, b.2.1)) =
+          (fields.flatMap fun b => destDefs b.2.2).map (regDecl (language := language) base) := by
+      change ∀ dst ∈ fields.map Prod.snd, dst.2.isRegister = true at regs
+      clear ready
+      induction fields with
+      | nil => exact ⟨[], rfl, rfl⟩
+      | cons binding bindings ih =>
+        obtain ⟨old, conv, decls⟩ := ih fun dst found => regs dst (List.mem_cons_of_mem _ found)
+        obtain ⟨field, ty, dst⟩ := binding
+        have h := regs ⟨ty, dst⟩ (by simp)
+        cases dst with
+        | place => cases h
+        | reg dst =>
+          refine ⟨(field, ⟨ty, ⟨dst.id⟩⟩) :: old, ?_, ?_⟩
+          · rw [List.mapM_cons, conv]
+            rfl
+          · simp only [List.map_cons, List.flatMap_cons, destDefs, List.singleton_append, decls]
+            rfl
+    obtain ⟨old, conv, decls⟩ := relation
+    simp only [bind, Option.bind, pure] at conv
+    simp only [BIR.legacyOp, bind, Option.bind, pure, opDefs, conv, Option.map_some,
+      Option.getD_some, LegacyBIR.registerDeclarations]
+    exact decls
+  | _ => rfl
+
+
+private theorem legacy_decls (base : Nat) (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) :
+    (body.filterMap BIR.legacyOp).flatMap (fun op =>
+      LegacyBIR.registerDeclarations (language := language) base op.instruction) =
+      (body.flatMap opDefs).map (regDecl (language := language) base) := by
+  induction body with
+  | nil => rfl
+  | cons op body ih =>
+    have same := legacy_op_decls (language := language) base op (ready op List.mem_cons_self)
+    have ih := ih fun op mem => ready op (List.mem_cons_of_mem _ mem)
+    rw [List.filterMap_cons, List.flatMap_cons, List.map_append, ← same]
+    cases BIR.legacyOp op <;> simp only [Option.map_none, Option.map_some, Option.getD_none,
+      Option.getD_some, List.flatMap_cons, List.nil_append, ih]
+
+private theorem legacy_graph_decls (base : Nat) (graph : BIRGraph lang)
+    (ready : ∀ b ∈ graph.blocks.toList, ∀ op ∈ b.body, op.collapseStorageForms = []) :
+    (BIR.toLegacyGraph graph).blocks.toList.flatMap (fun b =>
+      (b.params.map fun p => ((LegacyBIR.register (language := language) base p.2).logical.root, p.1)) ++
+      b.body.flatMap (fun op => LegacyBIR.registerDeclarations (language := language) base op.instruction)) =
+      registerDecls (language := language) base graph := by
+  simp only [BIR.toLegacyGraph, Array.toList_map, List.flatMap_map, registerDecls,
+    graphDefs, List.map_flatMap]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro b hb
+  simp only [BIR.toLegacyBlock, List.map_map, blockDefs, List.map_append, legacy_decls base _ (ready b hb)]
+  rfl
+
+private def decodedBIRTerm (bir : BIR lang profile) (base : Nat) :
+    BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool) → MemoryTerm lang
+  | .jump e => .jump (lowerEdge base e)
+  | .branch test yes no => .branch (BIR.registerRead base test) (lowerEdge base yes) (lowerEdge base no)
+  | .ret value => .ret (value.map (BIR.operand base))
+  | .trap slot =>
+    match bir.sites[slot.index]? with
+    | some site => .trap site.kind site.origin
+    | none => .invalid
+
+private theorem legacy_term_decode (bir : BIR lang profile) (base : Nat) (term :
+    BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) :
+    LegacyBIR.terminator (language := language) bir.toLegacy base (BIR.legacyTerm term) =
+      decodedBIRTerm (language := language) bir base term := by
+  cases term with
+  | trap => rfl
+  | ret =>
+    simp only [BIR.legacyTerm, LegacyBIR.terminator, Option.map_map, Function.comp_def, legacy_operand,
+      decodedBIRTerm]
+  | jump =>
+    simp only [BIR.legacyTerm, LegacyBIR.terminator, decodedBIRTerm, lowerEdge,
+      List.map_map, Function.comp_def, legacy_operand]
+  | branch =>
+    simp only [BIR.legacyTerm, LegacyBIR.terminator, decodedBIRTerm, lowerEdge,
+      List.map_map, Function.comp_def, legacy_operand, legacy_read]
+
+private theorem legacy_body (base : Nat) (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = [])
+    (clear : ∀ op ∈ body, ChecksClear op) :
+    (((body.map (decodeRegOp (language := language) base)).filterMap located).map eraseLocated) =
+      (body.filterMap BIR.legacyOp).map (fun op =>
+        ⟨op.origin, LegacyBIR.instruction (language := language) base op.instruction⟩) := by
+  simp only [List.filterMap_map, List.map_filterMap, Function.comp_def]
+  induction body with
+  | nil => rfl
+  | cons op body ih =>
+    have tail := ih (fun op mem => ready op (List.mem_cons_of_mem _ mem))
+      (fun op mem => clear op (List.mem_cons_of_mem _ mem))
+    simp only [List.filterMap_cons, legacy_op_decode base op (ready op List.mem_cons_self)
+      (clear op List.mem_cons_self), tail]
+
+
+private theorem legacy_clear_at {bir : BIR lang profile} (wf : bir.WF (language := language))
+    {fn locals graph} (hf : (fn, locals, graph) ∈ bir.functions)
+    {block} (hb : block ∈ graph.blocks.toList) {op} (ho : op ∈ block.body) :
+    ChecksClear op := by
+  let base := graphBase locals graph
+  let blocks := graph.blocks.toList.map fun b => (b.id, b.body.map (decodeRegOp (language := language) base))
+  have fnMem : (fn, blocks) ∈ (bir.regView (language := language)).bodies := by
+    simp only [BIR.regView, registerView, List.map_map]
+    exact List.mem_map.mpr ⟨_, hf, rfl⟩
+  have blockMem : (block.id, block.body.map (decodeRegOp (language := language) base)) ∈ blocks :=
+    List.mem_map.mpr ⟨_, hb, rfl⟩
+  have known := wf.2.2.2.2.2.2.1.residualFree _ fnMem _ blockMem
+  cases op with
+  | synthetic => trivial
+  | located origin inst =>
+    have member : RegOp.located origin (decodeInst (language := language) base inst) ∈
+        block.body.map (decodeRegOp (language := language) base) :=
+      List.mem_map.mpr ⟨_, ho, rfl⟩
+    have clear := known _ _ member
+    cases inst <;> first | exact clear | rfl
+
+private theorem legacy_lookup_body {bir : BIR lang profile} {fn locals graph}
+    (wf : bir.WF (language := language)) (hf : (fn, locals, graph) ∈ bir.functions)
+    {block} (hb : block ∈ graph.blocks.toList)
+    (blocksUnique : (graph.blocks.toList.map Block.id).Nodup) :
+    (bir.regView (language := language)).bodyAt fn block.id =
+      some (block.body.map (decodeRegOp (language := language) (graphBase locals graph))) := by
+  let blocks := graph.blocks.toList.map fun b =>
+    (b.id, b.body.map (decodeRegOp (language := language) (graphBase locals graph)))
+  have fnMem : (fn, blocks) ∈ (bir.regView (language := language)).bodies := by
+    simp only [BIR.regView, registerView, List.map_map]
+    exact List.mem_map.mpr ⟨_, hf, rfl⟩
+  have keys : (List.map Prod.fst (bir.regView (language := language)).bodies).Nodup := by
+    simp only [BIR.regView, registerView, List.map_map, Function.comp_def]
+    simpa only [RegisterIR.normalize, List.map_map, Function.comp_def] using wf.1.1
+  have blockKeys : (List.map Prod.fst blocks).Nodup := by
+    simpa only [blocks, List.map_map, Function.comp_def] using blocksUnique
+  unfold RegView.bodyAt
+  rw [AList.lookup_of_mem keys fnMem]
+  exact AList.lookup_of_mem blockKeys (List.mem_map.mpr ⟨_, hb, rfl⟩)
+
+
+/-- The supported register fragment has the same Memory program after erasing discharged checks.
+Trap indices are resolved against the same site table in both views. -/
+theorem eraseDischarged_collapse_eq_legacy {bir : BIR lang profile}
+    (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none) :
+    eraseDischarged (memory (bir.regView (language := language))) =
+      (bir.toLegacy.memoryView (language := language)) := by
+  have ready := firstUnsupported_collapseStorageReady supported
+  have graphUnique (fn : FnId) (locals : LocalTypes language.operands.Ty) (graph : BIRGraph lang)
+      (hf : (fn, locals, graph) ∈ bir.functions) : (graph.blocks.toList.map Block.id).Nodup := by
+    have inNorm : (fn, locals, _) ∈ (RegisterIR.bir bir).normalize.functions := List.mem_map.mpr
+      ⟨(fn, locals, graph), hf, rfl⟩
+    have h := (wf.1.2.2.2.2.2.2.2.2.2.2 _ inNorm).2.2.1
+    simpa only [List.map_map, Function.comp_def] using h
+  have body (fn : FnId) (locals : LocalTypes language.operands.Ty) (graph : BIRGraph lang)
+      (hf : (fn, locals, graph) ∈ bir.functions) (block) (hb : block ∈ graph.blocks.toList) :
+      ((((bir.regView (language := language)).bodyAt fn block.id).getD []).filterMap located).map eraseLocated =
+        (block.body.filterMap BIR.legacyOp).map (fun op =>
+          ⟨op.origin, LegacyBIR.instruction (language := language) (graphBase locals graph) op.instruction⟩) := by
+    rw [legacy_lookup_body wf hf hb (graphUnique fn locals graph hf)]
+    exact legacy_body _ _ (ready _ hf _ hb) (fun _ ho => legacy_clear_at wf hf hb ho)
+  have foldl_agree {A B : Type} (xs : List A) (init : B) (left right : B → A → B)
+      (same : ∀ x ∈ xs, ∀ y, left y x = right y x) :
+      xs.foldl left init = xs.foldl right init := by
+    induction xs generalizing init with
+    | nil => rfl
+    | cons x xs ih =>
+      simp only [List.foldl_cons, same x List.mem_cons_self]
+      exact ih _ (fun x hx => same x (List.mem_cons_of_mem _ hx))
+  unfold eraseDischarged memory editedMemory erasure collapseEdit
+  unfold BIR.regView registerView LegacyBIR.memoryView BIR.toLegacy LegacyBIR.registerView
+  dsimp only
+  simp only [List.map_map, Function.comp_def]
+  congr 1
+  case e_functions =>
+    apply List.map_congr_left
+    rintro ⟨fn, locals, graph⟩ hf
+    dsimp only
+    have baseEq := legacy_base locals graph
+    have declEq := legacy_graph_decls (language := language) (graphBase locals graph) graph (ready _ hf)
+    rw [baseEq, declEq]
+    congr 2
+    simp only [fillGraph, BIR.toLegacyGraph, CFG.mk.injEq, true_and]
+    apply Array.toList_inj.mp
+    simp only [Array.toList_map, List.map_map, Function.comp_def]
+    apply List.map_congr_left
+    intro block hb
+    simp only [fillBlock, BIR.toLegacyBlock]
+    change (⟨block.id, _, _, decodedBIRTerm (language := language) bir (graphBase locals graph) block.ending,
+      block.boundaryOrigins⟩ : MemoryBlock lang) =
+      ⟨block.id, _, _, LegacyBIR.terminator (language := language) bir.toLegacy _ (BIR.legacyTerm block.ending),
+        block.boundaryOrigins⟩
+    rw [legacy_term_decode]
+    congr 1
+    · simp only [List.map_map, Function.comp_def]
+      rfl
+    · simpa only [BIR.regView, registerView, List.map_map, Function.comp_def] using
+        body fn locals graph hf block hb
+  case e_storage =>
+    apply List.map_congr_left
+    rintro ⟨fn, locals, graph⟩ hf
+    dsimp only
+    have baseEq := legacy_base locals graph
+    have declEq := legacy_graph_decls (language := language) (graphBase locals graph) graph (ready _ hf)
+    rw [baseEq, declEq]
+  case e_mutableLocals =>
+    simp only [List.foldl_map]
+    apply foldl_agree
+    rintro ⟨fn, locals, graph⟩ hf table
+    dsimp only
+    have baseEq := legacy_base locals graph
+    have declEq := legacy_graph_decls (language := language) (graphBase locals graph) graph (ready _ hf)
+    rw [baseEq, declEq]
+    simp only [List.isEmpty_map]
 
 end Concrete.Backend.Collapse
