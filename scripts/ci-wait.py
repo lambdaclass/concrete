@@ -197,9 +197,10 @@ def parse_args(argv):
             target = arg
     if target is None:
         raise Usage("missing run id, SHA or branch")
-    if not target or any(c.isspace() or not c.isprintable() for c in target):
-        # An empty target would select runs with no filter at all; git refs never hold whitespace
-        # or control characters, so such a target can only be a mistake.
+    if not target or any(c == " " or ord(c) < 0x20 or ord(c) == 0x7F for c in target):
+        # An empty target would select runs with no filter at all. Git refs never hold an ASCII
+        # space or ASCII control character (git check-ref-format), so such a target can only be a
+        # mistake; any other character, Unicode included, may be part of a branch name.
         raise Usage(f"not a run id, SHA or branch: {target!r}")
     for name in ("--interval", "--timeout", "--appear-timeout"):
         if not COUNT_RE.fullmatch(opts[name]):

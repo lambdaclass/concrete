@@ -354,13 +354,23 @@ class ShortSha(Base):
 
 class Arguments(Base):
     def test_empty_or_blank_target_is_refused(self):
-        for target in ("", " ", "\t", "\n", " 77", "wip/x ", "a\x00b", "a\x1bb"):
+        for target in ("", " ", "\t", "\n", " 77", "wip/x ", "a\x00b", "a\x1bb", "a\x1fb", "a\x7fb"):
             w = FakeWorld([])
             out = io.StringIO()
             with redirect_stdout(out):
                 self.assertEqual(ci_wait.main([target], w), 2, repr(target))
             self.assertEqual(w.calls, [], repr(target))
             self.assertEqual(out.getvalue(), "", repr(target))
+
+    def test_unicode_branch_names_are_accepted(self):
+        # git check-ref-format accepts these: an emoji with a zero-width joiner, a non-ASCII letter,
+        # and a no-break space (only ASCII space and ASCII controls are refused).
+        import urllib.parse
+        for branch in ("wip/\U0001F469\u200D\U0001F4BB", "wip/\u00f1and\u00fa", "wip/a\u00a0b"):
+            ep = f"{R}/runs?per_page=20&branch={urllib.parse.quote(branch, safe='')}"
+            w = FakeWorld([(ep, runs((RUN, SHA, "CI"))), (RUN_EP, run()), (jobs_ep(), jobs()), (RUN_EP, run())])
+            self.assertEqual(self.wait(w, target=branch), (0, f"ci-wait: run {RUN} sha {SHA} conclusion success failed -"),
+                             repr(branch))
 
     def test_usage(self):
         for args in (["--interval", "60"], ["--interval", "0300"], ["--timeout", "x"], ["--repo", "bad"],
