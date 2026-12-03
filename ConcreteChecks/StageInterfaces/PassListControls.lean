@@ -2556,9 +2556,9 @@ theorem certified_rejects_mismatched_middle :
 
 theorem stage_success_independent_of_returned_account
     (input output : BIR s0Lang llvmProfile) (first second : Account) :
-    (BIR.Pass.toStage (language := s0Core) (fun _ => some (output, first) : BIR.Pass s0Lang llvmProfile)).success input output =
-    (BIR.Pass.toStage (language := s0Core) (fun _ => some (output, second) : BIR.Pass s0Lang llvmProfile)).success input output := by
-  unfold BIR.Pass.toStage
+    (IRPass.toStage (language := s0Core) (fun _ => some (output, first) : IRPass s0Lang llvmProfile .bir)).success input output =
+    (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := by
+  unfold IRPass.toStage
   rfl
 
 section FinalCarrier
@@ -2572,13 +2572,13 @@ theorem final_pass_fold_runs_in_order :
     let intermediate := birReturning p ⟨1⟩ 19
     let output := birReturning p ⟨0⟩ 42
     let account : Account := { mapped := [], eliminated := [] }
-    let prepare : BIR.Pass lowering p := fun _ => some (intermediate, account)
-    let decline : BIR.Pass lowering p := fun _ => none
-    let finish : BIR.Pass lowering p := fun candidate =>
+    let prepare : IRPass lowering p .bir := fun _ => some (intermediate, account)
+    let decline : IRPass lowering p .bir := fun _ => none
+    let finish : IRPass lowering p .bir := fun candidate =>
       match candidate.functions with
       | [(_, _, graph)] => if graph.entry = ⟨1⟩ then some (output, account) else none
       | _ => none
-    (BIR.Pass.fold (language := sliceLanguage slice0) [prepare, decline, finish]).run input =
+    (foldPasses (language := sliceLanguage slice0) [prepare, decline, finish]).run input =
       .ok output := by
   rfl
 

@@ -407,11 +407,11 @@ def stage_failure_cases():
 def stage_success_cases():
     return pinned_proof_case(
         "pass success depends on candidates", PIPELINE,
-        "  success input output := ∃ account, BIR.PassPost (language := language) input output account",
+        "  success input output := ∃ account, PassPostLang (language := language) input output account",
         "  success input output :=\n"
         "    match pass input with\n"
-        "    | some (candidate, account) => output = candidate ∧ BIR.PassPost (language := language) input candidate account\n"
-        "    | none => output = input ∧ ∃ account, BIR.PassPost (language := language) input input account",
+        "    | some (candidate, account) => output = candidate ∧ PassPostLang (language := language) input candidate account\n"
+        "    | none => output = input ∧ ∃ account, PassPostLang (language := language) input input account",
         "PassListControls", "stage_success_independent_of_returned_account", "  rfl",
         ("Tactic `rfl` failed", "first", "second"),
         context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "))

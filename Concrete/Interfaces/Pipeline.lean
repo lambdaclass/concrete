@@ -595,41 +595,6 @@ theorem BIR.WF.collapseReady {bir : BIR lang profile} (wf : bir.WF (language := 
   ⟨firstUnsupported_collapseStorageReady supported, wf.2.2.2.2.2.2.1.residualFree⟩
 
 
-/-- A final-carrier BIR pass returns a candidate and its occurrence account. -/
-abbrev BIR.Pass {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) :=
-  BIR lang profile → Option (BIR lang profile × Account)
-
-def BIR.PassPost {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (input output : BIR lang profile) (account : Account) : Prop :=
-  output.WF (language := language) ∧ output.project = input.project ∧
-  output.entry = input.entry ∧ output.declarations = input.declarations ∧
-  (∀ fn roots, (fn, roots) ∈ output.mutableLocals → ∀ root ∈ roots,
-    ∃ previous, (fn, previous) ∈ input.mutableLocals ∧ root ∈ previous) ∧
-  BIR.AccountsFor input output account ∧
-  BehaviorRefinement (BIR.Execution (language := language)) (BIR.Execution (language := language))
-    (BIR.Execution (language := language)).result (BIR.Execution (language := language)).result input output
-
-/-- Declined candidates retain the input. Successful passes admit any account witnessing the
-output's postcondition. -/
-def BIR.Pass.toStage {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (pass : BIR.Pass lang profile) : Stage (BIR lang profile) StageFailure (BIR lang profile) where
-  run input := match pass input with
-    | some (candidate, _) => .ok candidate
-    | none => .ok input
-  kind := .provedValidator
-  inputInvariant := BIR.WF (language := language)
-  outputInvariant := BIR.WF (language := language)
-  success input output := ∃ account, BIR.PassPost (language := language) input output account
-  refusal _ _ := False
-  trust _ _ := True
-
-/-- Compose final-carrier BIR passes in their configured order. -/
-def BIR.Pass.fold {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} : List (BIR.Pass lang profile) → Pipeline (BIR lang profile) (BIR lang profile)
-  | [] => .done
-  | pass :: rest => .next (pass.toStage (language := language)) (BIR.Pass.fold (language := language) rest)
-
-
 /-! ### Intra-IR pass postconditions and list folding (`PassPost`, `foldPasses`) -/
 
 def AtLang.entry {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
