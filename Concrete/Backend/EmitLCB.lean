@@ -877,28 +877,11 @@ section LegacyAdapter
 
 variable {Ty : Type} {lang : LoweringLanguage Ty}
 
-private theorem legacy_successor_targets
-    (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
-    (BIR.legacyTerm term).successors.map CFGEdge.target = term.successors.map CFGEdge.target := by
-  cases term <;> rfl
-
-private theorem legacy_reachable (graph : BIRGraph lang) :
-    LegacyBIR.reachableBlocks (BIR.toLegacyGraph graph) = BIR.reachableBlocks graph := by
-  simp only [LegacyBIR.reachableBlocks, BIR.reachableBlocks, BIR.toLegacyGraph, Array.toList_map,
-    List.map_map, List.flatMap_map]
-  congr 1
-  apply congrArg List.flatten
-  apply List.map_congr_left
-  intro block _
-  simp only [BIR.toLegacyBlock]
-  have h := congrArg (List.map (block.id, ·)) (legacy_successor_targets block.ending)
-  simpa only [List.map_map, Function.comp_def] using h
-
 private theorem legacy_ordered (graph : BIRGraph lang) :
     orderedReachableBlocks (BIR.toLegacyGraph graph) =
       (Final.orderedReachableBlocks graph).map (List.map BIR.toLegacyBlock) := by
   unfold orderedReachableBlocks Final.orderedReachableBlocks
-  rw [legacy_reachable]
+  rw [BIR.reachableBlocks_toLegacy]
   simp only [BIR.toLegacyGraph, Array.toList_map, List.find?_map, Function.comp_def, BIR.toLegacyBlock]
   rw [List.filter_map]
   cases graph.blocks.toList.find? (·.id == graph.entry) <;> rfl
@@ -1048,45 +1031,7 @@ private theorem legacy_all_instructions (body : List (SSAOp lang))
   | cons op body ih =>
     have opReady := ready op List.mem_cons_self
     have tail := ih fun op ho => ready op (List.mem_cons_of_mem _ ho)
-    have present : (BIR.legacyOp op).isSome = true := by
-      obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms opReady
-      cases inst with
-      | op dst =>
-        have h := regs ⟨_, dst⟩ List.mem_cons_self
-        cases dst <;> first | contradiction | rfl
-      | addWithOverflow _ dst flag =>
-        have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
-        have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
-        cases dst <;> cases flag <;> first | contradiction | rfl
-      | call _ dst =>
-        rcases dst with _ | ⟨ty, dst⟩
-        · rfl
-        · have h := regs ⟨ty, dst⟩ List.mem_cons_self
-          cases dst <;> first | contradiction | rfl
-      | destructure src fields =>
-        have conv : ∃ out : List (FieldId × Sigma (LegacySSAValue Ty)),
-            (fields.mapM fun x => do
-              let v ← BIR.legacyDest x.2.2
-              return (x.1, (⟨x.2.1, v⟩ : Sigma (LegacySSAValue Ty)))) = some out := by
-          change ∀ dst ∈ fields.map Prod.snd, dst.2.isRegister = true at regs
-          clear ready opReady tail
-          induction fields with
-          | nil => exact ⟨[], rfl⟩
-          | cons x xs ih =>
-            obtain ⟨out, conv⟩ := ih (fun dst found => regs dst (List.mem_cons_of_mem _ found))
-            obtain ⟨field, ty, dst⟩ := x
-            have h := regs ⟨ty, dst⟩ (by simp)
-            cases dst with
-            | place => cases h
-            | reg dst =>
-              refine ⟨(field, ⟨ty, ⟨dst.id⟩⟩) :: out, ?_⟩
-              rw [List.mapM_cons, conv]
-              rfl
-        obtain ⟨out, conv⟩ := conv
-        simp only [BIR.legacyOp]
-        erw [conv]
-        rfl
-      | _ => rfl
+    have present := op.legacyOp_isSome_of_storageReady opReady
     cases converted : BIR.legacyOp op with
     | none => simp [converted] at present
     | some old => simp only [List.filterMap_cons, converted, List.map_cons, legacyInstruction,
@@ -1899,17 +1844,6 @@ private theorem mem_zipIdx_of_mem {α : Type} {xs : List α} {x : α} (h : x ∈
   exact go 0 xs h
 
 
-private theorem lookup_legacy_functions {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} (bir : BIR lang profile) (fn : FnId) :
-    AList.lookup bir.toLegacy.functions fn =
-      (AList.lookup bir.functions fn).map (fun (locals, graph) => (locals, BIR.toLegacyGraph graph)) := by
-  simp only [BIR.toLegacy]
-  induction bir.functions with
-  | nil => rfl
-  | cons entry entries ih =>
-    obtain ⟨key, locals, graph⟩ := entry
-    by_cases h : key = fn <;> simp [AList.lookup, h, ih]
-
 private theorem legacy_additionalJobs {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (bir : BIR lang profile) :
     buildAdditionalJobs bir.toLegacy = additionalJobsFor bir.entry bir.functions := by
@@ -1970,7 +1904,7 @@ theorem emitUnvalidated_toLegacy {language : CoreLanguage} {lang : LoweringLangu
       | none =>
         simp only [supported] at emitted
         have diag : siteDiagnostics bir.toLegacy = bir.sites.toList.mapM (·.diagnosticLine bir.project) := rfl
-        rw [diag, show bir.toLegacy.entry = bir.entry from rfl, lookup_legacy_functions, legacy_additionalJobs]
+        rw [diag, show bir.toLegacy.entry = bir.entry from rfl, BIR.lookup_toLegacy_functions, legacy_additionalJobs]
         cases diagnostic : bir.sites.toList.mapM (·.diagnosticLine bir.project) with
         | none =>
           simp only [diagnostic, throw, throwThe, MonadExceptOf.throw] at emitted

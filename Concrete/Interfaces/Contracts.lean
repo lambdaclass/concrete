@@ -6475,17 +6475,8 @@ private theorem legacy_reachableCall_eq {language : CoreLanguage} {low : Lowerin
 theorem BIR.requiresLCBLinking_toLegacy {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR low profile) (ready : bir.CollapseStorageReady) :
     bir.toLegacy.requiresLCBLinking = bir.requiresLCBLinking := by
-  have lookup :
-      AList.lookup bir.toLegacy.functions bir.entry =
-        (AList.lookup bir.functions bir.entry).map (fun (locals, graph) => (locals, BIR.toLegacyGraph graph)) := by
-    simp only [BIR.toLegacy]
-    induction bir.functions with
-    | nil => rfl
-    | cons entry entries ih =>
-      obtain ⟨key, locals, graph⟩ := entry
-      by_cases h : key = bir.entry <;> simp [AList.lookup, h, ih]
   unfold LegacyBIR.requiresLCBLinking BIR.requiresLCBLinking
-  rw [show bir.toLegacy.entry = bir.entry from rfl, lookup]
+  rw [show bir.toLegacy.entry = bir.entry from rfl, BIR.lookup_toLegacy_functions]
   cases found : AList.lookup bir.functions bir.entry with
   | none => rfl
   | some pair =>
