@@ -6951,7 +6951,7 @@ theorem emitBIRLCB_refines {slice : Slice} {profile : Profile}
 
 /-- Every successful `EmitLCB.emitBIRUnvalidated` on a well-formed `BIR` establishes the
 encoding contract. -/
-private theorem emitBIRLCB_encoding {slice : Slice} {profile : Profile}
+theorem emitBIRLCB_encoding {slice : Slice} {profile : Profile}
     {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
     (hWF : BIR.WF (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output) :

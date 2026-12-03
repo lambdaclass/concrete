@@ -2042,7 +2042,7 @@ theorem llvm_success_vs_lcb_trapCapacity_resource
     unfold Concrete.Backend.EmitLCB.emitBIR Concrete.Backend.EmitLCB.emitBIRUnvalidated
     simp only [lcbProfile, bne_self_eq_false, Bool.false_eq_true, hOverLCB,
       ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-  · obtain ⟨out, emitted, _⟩ := Concrete.Backend.EmitLLVM.Final.emitBIR_ok_of_wf rfl wf supported
+  · obtain ⟨out, emitted, _⟩ := Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf rfl wf supported
     exact ⟨out, emitted⟩
 
 section FinalCarrier

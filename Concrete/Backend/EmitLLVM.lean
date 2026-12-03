@@ -40,16 +40,7 @@ open Concrete.Interfaces
 open Concrete.Backend.LLVM
 open Concrete.Backend.Runtime (indexed)
 
-/-- Commit 5 deletes this legacy CFG block alias. -/
-abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
-  Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang))
-    (LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool))
-
-/-- Commit 5 deletes this legacy CFG edge alias. -/
-abbrev BIREdge {Ty : Type} (lang : LoweringLanguage Ty) :=
-  CFGEdge (Sigma (LegacySSARead Ty lang.literal))
-
-/-- Rule identifier cited when an off-domain (non-`LegacyBIR.WF`) input fails structural lowering. -/
+/-- Rule identifier cited when an input outside `BIR.WF` fails structural lowering. -/
 def invalidInputRule : RuleId := ⟨`Concrete.Interfaces.BIR.WF, 1⟩
 
 /-- Rule identifier cited when `emit` is invoked directly on a non-LLVM profile. -/
@@ -94,6 +85,17 @@ def decodeLiteralArg (language : CoreLanguage) {ty : language.operands.Ty}
     | .scalar (.bool b) => .immediate (.natural (if b then 1 else 0))
     | .scalar (.char c) => .immediate (.natural c.val.toNat)
     | .scalar .unit | .other _ => .immediate (.natural 0)
+
+namespace Legacy
+
+/-- Commit 5 deletes this legacy CFG block alias. -/
+abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang))
+    (LegacyBIRTerm (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool))
+
+/-- Commit 5 deletes this legacy CFG edge alias. -/
+abbrev BIREdge {Ty : Type} (lang : LoweringLanguage Ty) :=
+  CFGEdge (Sigma (LegacySSARead Ty lang.literal))
 
 /-- Lower a typed `LegacySSARead` to an LLVM `Argument`. -/
 def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
@@ -355,7 +357,7 @@ def emitComponentGraph (language : CoreLanguage) {lang : LoweringLanguage langua
 Enforces `profile.backend = .llvm` and `legacyFirstUnsupported` before emitting the
 component (`llvmBodyDefinition`, i.e. `@concrete_body`) and standalone launcher
 (`Concrete.Interfaces.launcherItems`) modules. -/
-def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+def _root_.Concrete.Backend.EmitLLVM.emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : LegacyBIR lang profile) :
     Except StageFailure (LLVMInput profile) := do
   if profile.backend != .llvm then
@@ -370,7 +372,7 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
     let component ← emitComponentGraph language graph
     return ⟨component, launcherModule diagnostics, bir.sites⟩
 
-namespace Final
+end Legacy
 
 abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
   Block (Sigma (SSAValue Ty)) (SSAOp lang)
@@ -630,8 +632,6 @@ def emitComponentGraph (language : CoreLanguage) {lang : LoweringLanguage langua
   return ⟨decls ++ [.blank, llvmBodyDefinition] ++
     entryTrampoline ++ blockItems.flatten ++ splitItems ++ [.endFunction]⟩
 
-end Final
-
 /-- Emit the component and launcher from a final-carrier BIR. The final policy scan
 owns feature classification before the component encoding kernel runs. -/
 def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -646,7 +646,7 @@ def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands
       | throw (.invalidInput invalidInputRule)
     let some (_, graph) := AList.lookup bir.functions bir.entry
       | throw (.invalidInput invalidInputRule)
-    let component ← Final.emitComponentGraph language graph
+    let component ← emitComponentGraph language graph
     return ⟨component, launcherModule diagnostics, bir.sites⟩
 
 /-! ## Constructive structural and refusal theorems -/
@@ -854,6 +854,8 @@ private theorem llvmItemDefines_none_of_global_none {item : Item}
 private theorem isLLVMBodyHeader_false_of_global_none {item : Item}
     (h : llvmItemGlobal item = none) : isLLVMBodyHeader item = false := by
   simp [isLLVMBodyHeader, h]
+
+namespace Legacy
 
 private theorem intrinsicDeclarations_globals {Ty : Type} {lang : LoweringLanguage Ty}
     (blocks : List (BIRBlock lang)) :
@@ -1169,7 +1171,7 @@ theorem emitComponentGraph_ownsSymbols {language : CoreLanguage}
     (emitComponentGraph_symbolStructure h).2.2
 
 /-- Every successful `EmitLLVM.emit` satisfies `LauncherMatches`. -/
-theorem emit_launcherMatches {language : CoreLanguage}
+theorem _root_.Concrete.Backend.EmitLLVM.emit_launcherMatches {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (h : emit (language := language) bir = .ok output) :
@@ -1209,7 +1211,7 @@ theorem emit_launcherMatches {language : CoreLanguage}
     cases h
 
 /-- Every successful `EmitLLVM.emit` satisfies `LLVMMetadataMatches` (including `LauncherMatches`). -/
-theorem emit_metadataMatches {language : CoreLanguage}
+theorem _root_.Concrete.Backend.EmitLLVM.emit_metadataMatches {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : LegacyBIR lang profile} {output : LLVMInput profile}
     (h : emit (language := language) bir = .ok output) :
@@ -1254,7 +1256,7 @@ theorem emit_metadataMatches {language : CoreLanguage}
 
 /-- When `legacyFirstUnsupported` detects an unsupported feature on an LLVM profile, `EmitLLVM.emit`
 returns the exact `.unsupportedFeature profile cause` refusal. -/
-theorem emit_refusal_of_firstUnsupported {language : CoreLanguage}
+theorem _root_.Concrete.Backend.EmitLLVM.emit_refusal_of_firstUnsupported {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : LegacyBIR lang profile} {cause : FeatureCause profile}
     (hBackend : profile.backend = .llvm)
@@ -1263,7 +1265,7 @@ theorem emit_refusal_of_firstUnsupported {language : CoreLanguage}
   unfold emit
   simp [hBackend, hSup, throw, throwThe, MonadExceptOf.throw]
 
-namespace Final
+end Legacy
 
 private theorem intrinsicDeclarations_globals {Ty : Type} {lang : LoweringLanguage Ty}
     (blocks : List (BIRBlock lang)) :
@@ -1586,8 +1588,6 @@ theorem emitComponentGraph_ownsSymbols {language : CoreLanguage}
     (emitComponentGraph_symbolStructure h).2.1
     (emitComponentGraph_symbolStructure h).2.2
 
-end Final
-
 /-- Launcher and symbol obligations for the final carrier. -/
 def _root_.Concrete.Interfaces.BIR.LauncherMatches {Ty : Type} {lang : LoweringLanguage Ty}
     {profile : Profile} (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
@@ -1710,15 +1710,15 @@ theorem emitBIR_launcherMatches {language : CoreLanguage}
         | some fnPair =>
           rcases fnPair with ⟨locals, graph⟩
           simp only [hFn] at h
-          cases hComp : Final.emitComponentGraph language graph with
+          cases hComp : emitComponentGraph language graph with
           | error e =>
             simp only [hComp, bind, Except.bind] at h
             cases h
           | ok component =>
             simp only [hComp, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
             subst h
-            exact ⟨diagnostics, hDiag, Final.emitComponentGraph_bodyHeader hComp, rfl,
-              Final.emitComponentGraph_ownsSymbols hComp diagnostics⟩
+            exact ⟨diagnostics, hDiag, emitComponentGraph_bodyHeader hComp, rfl,
+              emitComponentGraph_ownsSymbols hComp diagnostics⟩
   · simp only [hBack, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
     cases h
 
@@ -1755,7 +1755,7 @@ theorem emitBIR_metadataMatches {language : CoreLanguage}
         | some fnPair =>
           rcases fnPair with ⟨locals, graph⟩
           simp only [hFn] at h
-          cases hComp : Final.emitComponentGraph language graph with
+          cases hComp : emitComponentGraph language graph with
           | error e =>
             simp only [hComp, bind, Except.bind] at h
             cases h
@@ -1782,14 +1782,14 @@ theorem emitBIR_refusal_of_firstUnsupported {language : CoreLanguage}
 Commit 5 deletes the legacy structural, totality and refusal proofs with the registry entry. -/
 
 private theorem decodeLiteralArg_some_of_ok {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {ty : language.operands.Ty}
-    {lit : Literal language.operands.Ty ty}
-    (hOk : legacyReadLiteralOk language (lang := lang) ⟨ty, .literal lit⟩ = true) :
+    {ty : language.operands.Ty} {lit : Literal language.operands.Ty ty}
+    (hOk : (language.literal ty lit.encoding).isSome = true) :
     ∃ arg, decodeLiteralArg language lit = some arg := by
-  change (language.literal ty lit.encoding).isSome = true at hOk
   cases hl : language.literal ty lit.encoding with
   | none => rw [hl] at hOk; cases hOk
   | some v => exact ⟨_, by unfold decodeLiteralArg; rw [hl]; rfl⟩
+
+namespace Legacy
 
 private theorem emitRead_ok_of_literalOk {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {ty : language.operands.Ty}
@@ -2093,7 +2093,7 @@ private theorem emitInst_ok_of_supported {language : CoreLanguage}
 /-- Universal totality theorem for `EmitLLVM.emit`: every well-formed `BIR` targeting an LLVM
 profile with `legacyFirstUnsupported = none` succeeds and satisfies `LLVMMetadataMatches` (including
 `LauncherMatches`). -/
-theorem emit_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem _root_.Concrete.Backend.EmitLLVM.emit_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : LegacyBIR lang profile}
     (hBackend : profile.backend = .llvm)
     (hWF : LegacyBIR.WF (language := language) bir)
@@ -2410,7 +2410,7 @@ theorem emit_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage languag
   exact ⟨⟨component, launcherModule diagnostics, bir.sites⟩, hEmitOk, emit_metadataMatches hEmitOk⟩
 
 /-- On any well-formed LLVM `BIR`, `EmitLLVM.emit` can fail only via `legacyFirstUnsupported`. -/
-theorem emit_error_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem _root_.Concrete.Backend.EmitLLVM.emit_error_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : LegacyBIR lang profile} {failure : StageFailure}
     (hBackend : profile.backend = .llvm)
     (hWF : LegacyBIR.WF (language := language) bir)
@@ -2428,7 +2428,7 @@ theorem emit_error_of_wf {language : CoreLanguage} {lang : LoweringLanguage lang
     rw [hOk] at hErr
     cases hErr
 
-namespace Final
+end Legacy
 
 theorem emitBIR_firstUnsupported_none {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2479,7 +2479,7 @@ private theorem emitRead_ok_of_literalOk {language : CoreLanguage}
   cases read with
   | value v => exact ⟨.local (.register v.id), rfl⟩
   | literal lit =>
-    obtain ⟨arg, harg⟩ := decodeLiteralArg_some_of_ok (lang := lang) hOk
+    obtain ⟨arg, harg⟩ := decodeLiteralArg_some_of_ok hOk
     exact ⟨arg, by simp [emitRead, harg]⟩
 
 private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage Ty}
@@ -3060,7 +3060,7 @@ theorem emitBIR_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage lang
             simp only [hYes, hNo, pure, Except.pure]
             exact ⟨_, rfl⟩
           | literal lit =>
-            obtain ⟨arg', hArg⟩ := decodeLiteralArg_some_of_ok (lang := lang) hTestOk
+            obtain ⟨arg', hArg⟩ := decodeLiteralArg_some_of_ok hTestOk
             unfold emitTerm
             simp only [hYes, hNo, hArg, pure, Except.pure]
             exact ⟨_, rfl⟩
@@ -3101,8 +3101,6 @@ theorem emitBIR_error_of_wf {language : CoreLanguage} {lang : LoweringLanguage l
     rw [hOk] at hErr
     cases hErr
 
-end Final
-
 /-- Trusted interpretation of the emitted package on the final BIR execution. -/
 def _root_.Concrete.Interfaces.BIR.P_print {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -3140,10 +3138,10 @@ theorem emitBIR_validated {language : CoreLanguage} {lang : LoweringLanguage lan
   · intro bir output _ ok
     change emitBIR (language := language) bir = .ok output at ok
     have metadata := emitBIR_metadataMatches ok
-    exact ⟨⟨bir, metadata⟩, Final.emitBIR_firstUnsupported_none ok, metadata⟩
+    exact ⟨⟨bir, metadata⟩, emitBIR_firstUnsupported_none ok, metadata⟩
   · intro bir failure wf error
     change emitBIR (language := language) bir = .error failure at error
-    exact Final.emitBIR_error_of_wf rfl wf error
+    exact emitBIR_error_of_wf rfl wf error
 
 /-! ## Focused kernel-checked controls -/
 
@@ -3171,15 +3169,15 @@ private def ctrlProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩
 private def ctrlMacProfile : Profile := ⟨.llvm, .aarch64Macos, 8, 4096, 1000000⟩
 
 private def addOvfBIR (p : Profile) (lhs rhs : UInt8) : BIR cLow p :=
-  let b0 : Final.BIRBlock cLow :=
+  let b0 : BIRBlock cLow :=
     { id := ⟨0⟩
       params := []
       body := [.located ctrlOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[lhs]⟩) (.literal ⟨[rhs]⟩))]
       ending := .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨cU8, .value ⟨0⟩⟩]⟩
       boundaryOrigins := [] }
-  let b1 : Final.BIRBlock cLow :=
+  let b1 : BIRBlock cLow :=
     { id := ⟨1⟩, params := [], body := [], ending := .trap ⟨0⟩, boundaryOrigins := [] }
-  let b2 : Final.BIRBlock cLow :=
+  let b2 : BIRBlock cLow :=
     { id := ⟨2⟩, params := [⟨cU8, ⟨2⟩⟩], body := [], ending := .ret (some ⟨cU8, .value ⟨2⟩⟩), boundaryOrigins := [] }
   { project := ctrlProject
     entry := ctrlMain
@@ -3294,7 +3292,7 @@ example :
 -- Positive control: LLVM supports 32-bit `addWithOverflow` (`@llvm.uadd.with.overflow.i32`)
 -- and emits distinct target headers across `x86_64Linux` vs `aarch64Macos`.
 example :
-    let b0 : Final.BIRBlock cLow :=
+    let b0 : BIRBlock cLow :=
       { id := ⟨0⟩
         params := []
         body := [.located ctrlOrigin (.addWithOverflow .u32 (.reg ⟨0⟩) (.reg ⟨1⟩)
@@ -3319,7 +3317,7 @@ example :
 -- Positive control: zero-slot self-loop on entry inserts `Label.entry` trampoline so `%b0`
 -- is never the first basic block of `@concrete_body`.
 example :
-    let b0 : Final.BIRBlock cLow :=
+    let b0 : BIRBlock cLow :=
       { id := ⟨0⟩, params := [], body := [], ending := .jump ⟨⟨0⟩, []⟩, boundaryOrigins := [] }
     let bir : BIR cLow ctrlProfile :=
       { project := ctrlProject, entry := ctrlMain, signatures := [(ctrlMain, ⟨[], some cU8⟩)],
@@ -3334,10 +3332,10 @@ example :
 -- Positive control: an unreachable block containing a `.call` (admitted by `BackendPolicy`)
 -- is pruned during component emission instead of causing emission failure.
 example :
-    let b0 : Final.BIRBlock cLow :=
+    let b0 : BIRBlock cLow :=
       { id := ⟨0⟩, params := [], body := [], ending := .ret (some ⟨cU8, .literal ⟨[42]⟩⟩),
         boundaryOrigins := [] }
-    let bDead : Final.BIRBlock cLow :=
+    let bDead : BIRBlock cLow :=
       { id := ⟨1⟩, params := [],
         body := [.located ctrlOrigin (.call ctrlMain (some ⟨cU8, .reg ⟨0⟩⟩) [] [])],
         ending := .ret (some ⟨cU8, .value ⟨0⟩⟩), boundaryOrigins := [] }
@@ -3353,7 +3351,7 @@ example :
 -- Negative control: unsupported storage form (`.load`) is refused with the exact
 -- `firstUnsupported` feature cause.
 example :
-    let b0 : Final.BIRBlock cLow :=
+    let b0 : BIRBlock cLow :=
       { id := ⟨0⟩, params := [],
         body := [.synthetic (.instOperand ctrlMain ⟨0⟩ 0 0) (.load .copy (ty := cU8) ⟨0⟩ ⟨⟨0⟩, []⟩)],
         ending := .ret (some ⟨cU8, .value ⟨0⟩⟩), boundaryOrigins := [] }

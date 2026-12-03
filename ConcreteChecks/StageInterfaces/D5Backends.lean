@@ -10,8 +10,7 @@ import Concrete.Interfaces.Contracts
 # D5 production backend witnesses, width-policy controls (`ISS-0115`/`ISS-0117`), and mutants
 
 Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slice0`,
-`sliceLoweringLanguage slice0`) exercising the unified production emitter
-`Concrete.Backend.ValidateEmit.emit` through the registered `(registry passes).emit` stage:
+`sliceLoweringLanguage slice0`) exercising the final BIR emitter stages and their success and refusal contracts:
 
 1. **Universal registered validation and soundness on fixed `slice0`**:
    - final emitter stage validation across LCB and LLVM profiles;
@@ -20,7 +19,7 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
      (`.kind = .namedPremise "P_print"`).
 2. **Reachable whole-program witnesses**:
    - straight-line `return 42` on LCB (`EmitsLCB`, `validateJob`, observes exit 42 in both
-     `LegacyBIR.Execution` and `LCBInput.Execution`) and LLVM (`LLVMMetadataMatches`, `LauncherMatches`,
+     `BIR.Execution` and `LCBInput.Execution`) and LLVM (`LLVMMetadataMatches`, `LauncherMatches`,
      `ComponentOwnsSymbols`, distinct `x86_64Linux` vs `aarch64Macos` component and launcher headers);
    - two-result `u8` `addWithOverflow`:
      - `20 + 22` → exit 42 on LCB (`LCBEncoding` + `LCBInput.Execution`) and LLVM
@@ -31,26 +30,22 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
      (`LLVMMetadataMatches`) and refused by LCB with `.unsupportedFeature` citing
      `BackendPolicy.intWidthRule` (`IntWidthSupported@1`), paired with passing LCB controls for
      `u8`, `i8`, `u16`, and `i16`;
-   - entry zero-slot self-loop (trampoline block 0 inserted, diverges in both `LegacyBIR.Execution`
+   - entry zero-slot self-loop (trampoline block 0 inserted, diverges in both `BIR.Execution`
      and `LCBInput.Execution`);
    - same-target parameterized branch (split block inserted, observes exit 42 on `true` and
      exit 7 on `false` in `LCBInput.Execution`);
    - unreachable helper function containing a `.call` (`requiresLCBLinking = false`,
-     `entry_no_reachable_calls`, `additionalJobs` gets validated `concrete_fn_0`, `EmitsLCB`);
+     `additionalJobs` gets validated `concrete_fn_0`, `EmitsLCB`);
    - LCB refusal precedence:
-     - `requiresLCBLinking = true` beats `legacyFirstUnsupported` (`.lcbLinkingUnavailable`);
+     - `requiresLCBLinking = true` beats `firstUnsupported` (`.lcbLinkingUnavailable`);
      - `.load` refused with `BackendPolicy.storageFormRule` (`StorageFormSupported@1`);
-     - Case 4 `.invalidLCBJob` on a 9-parameter well-formed entry BIR where `emitUnvalidated`
+     - Case 4 `.invalidLCBJob` on a 9-parameter well-formed entry BIR where `EmitLCB.emitBIRUnvalidated`
        succeeds with `LCBEncoding` and `validateJobs` rejects `parameters > 8`.
 3. **Eleven rejected wrong-compiler mutants**, proving `¬ mutant.Validated` on the final stages
    (and refusal-cause rejection on fixed `slice0`) across both LCB and LLVM profiles.
 -/
 
 namespace StageInterfaceControls.D5Backends
-
-/-! Commit 5 deletes the legacy stage controls after their final-carrier
-counterparts cover the same registry obligations. -/
-
 
 open Concrete.Backend
 open Concrete.Backend.LCBWordLemmas
@@ -78,12 +73,6 @@ private abbrev llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 16, 4096, 1000000�
 private abbrev llvmMac : Profile := ⟨.llvm, .aarch64Macos, 16, 4096, 1000000⟩
 
 private def span0 : FileSpan := ⟨⟨0⟩, 0, 1, 1, 1⟩
-private def checkedSpan0 : ConcreteSpec.Core.Span :=
-  ⟨⟨0⟩, 0, 1, by decide, 1, 1, by decide, by decide⟩
-
-private theorem span0_binds : ∃ s, span0.Binds tabProject s :=
-  ⟨checkedSpan0, File.load mainSourcePath tabSource, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
-
 private def orig0 : Origin := ⟨⟨0⟩, span0, ⟨.function mainFn, ⟨[]⟩⟩⟩
 private def origHelper : Origin := ⟨⟨1⟩, span0, ⟨.function helperFn, ⟨[]⟩⟩⟩
 
@@ -99,25 +88,6 @@ private theorem renderTrapLine_overflow0 :
     renderTrapLine .overflow expectedTrapSite = expectedOverflowLine := rfl
 
 private def dummyRule : RuleId := ⟨`StageInterfaceControls.D5Backends.unused, 1⟩
-
-/-- Build a Slice 0 `Passes` bundle whose `emit` field is `fn`. -/
-private def passesWithEmit (profile : Profile)
-    (fn : LegacyBIR s0Low profile → Except StageFailure (BackendOutput profile)) :
-    Passes slice0 profile where
-  lex _ := .error (.missingFile ⟨0⟩)
-  elaborate _ := .error (.invalidTree ⟨0⟩)
-  checkCore _ := .error (.fragment (.unsupportedSlice slice0))
-  lowerCore _ := .error (.invalidInput dummyRule)
-  lowerUnchecked _ := .error (.invalidInput dummyRule)
-  lowerMemory _ := .error (.invalidInput dummyRule)
-  buildSSA _ := .error (.invalidInput dummyRule)
-  buildBIR _ := .error (.invalidInput dummyRule)
-  emit := fn
-
-private def prodPasses (profile : Profile) : Passes slice0 profile :=
-  passesWithEmit profile (ValidateEmit.emit (language := s0Lang))
-
-/-! ### 1. Universal registered validation and soundness on fixed `slice0` -/
 
 theorem d5_emit_validated_lcbLinux :
     (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
@@ -157,105 +127,91 @@ theorem d5_emit_sound_llvmMac
 
 /-! ### Shared Slice 0 BIR fixtures -/
 
-private def returnBIR (value : UInt8) (profile : Profile) : LegacyBIR s0Low profile :=
-  let blk : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[value]⟩⟩), [orig0]⟩
-  ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[blk]⟩)], [], #[], [], []⟩
+private def checkedAddBody (a b : UInt8) : List (SSAOp s0Low) :=
+  [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[a]⟩) (.literal ⟨[b]⟩))]
 
-private def checkedAddBIR (a b : UInt8) (profile : Profile) : LegacyBIR s0Low profile :=
-  let blk0 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
-      .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
-  let blk1 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
-  let blk2 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
+private def checkedAddSSA (a b : UInt8) (profile : Profile) : SSA s0Low profile :=
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[blk0, blk1, blk2]⟩)], [], #[⟨.overflow, orig0⟩], [], []⟩
+    [(mainFn, [], ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], checkedAddBody a b, .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩,
+      ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩,
+      ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩]⟩)], [], [], []⟩
+
+private def checkedAddBIR (a b : UInt8) (profile : Profile) : BIR s0Low profile :=
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], checkedAddBody a b, .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩,
+      ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩,
+      ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩]⟩)], [], #[⟨.overflow, orig0⟩], [], []⟩
 
 private def intLitBytes (t : Core.IntTy) (n : UInt8) : List UInt8 :=
   n :: List.replicate (t.byteSize - 1) 0
 
-private def widthArithBIR (t : Core.IntTy) (profile : Profile) : LegacyBIR s0Low profile :=
+private def widthArithBody (t : Core.IntTy) : List (SSAOp s0Low) :=
   let ty := s0Low.intTy t
-  let lit1 : LegacySSARead s0Lang.operands.Ty s0Low.literal ty := .literal ⟨intLitBytes t 1⟩
-  let lit2 : LegacySSARead s0Lang.operands.Ty s0Low.literal ty := .literal ⟨intLitBytes t 2⟩
-  let inst : LegacySSAInst s0Low :=
-    @LegacySSAInst.op _ s0Low (.arithmetic (.wrapping .add)) [ty, ty] ty ⟨0⟩ ()
-      (.cons lit1 (.cons lit2 .nil)) []
-  let blk0 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [], [⟨orig0, inst⟩], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
+  let lhs : SSARead EarlyTy s0Low.literal ty := .literal ⟨intLitBytes t 1⟩
+  let rhs : SSARead EarlyTy s0Low.literal ty := .literal ⟨intLitBytes t 2⟩
+  [.located orig0 (.op (opcode := .arithmetic (.wrapping .add)) (types := [ty, ty]) (ty := ty)
+    (.reg ⟨0⟩) () (.cons lhs (.cons rhs .nil)))]
+
+private def widthArithSSA (t : Core.IntTy) (profile : Profile) : SSA s0Low profile :=
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[blk0]⟩)], [], #[], [], []⟩
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], widthArithBody t, .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩]⟩)],
+    [], [], []⟩
 
-private def entryLoopBIR (profile : Profile) : LegacyBIR s0Low profile :=
-  let blk0 : EmitLCB.BIRBlock s0Low := ⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩
-  ⟨tabProject, mainFn, [(mainFn, ⟨[], none⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[blk0]⟩)], [], #[], [], []⟩
-
-private def sameTargetBranchBIR (flag : Bool) (profile : Profile) : LegacyBIR s0Low profile :=
-  let aByte : UInt8 := if flag then 255 else 0
-  let blk0 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.literal ⟨[aByte]⟩) (.literal ⟨[1]⟩)⟩],
-      .branch (.value ⟨2⟩)
-        ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[42]⟩⟩]⟩
-        ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[7]⟩⟩]⟩, []⟩
-  let blk1 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨1⟩, [⟨u8Ty, ⟨0⟩⟩], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
+private def widthArithBIR (t : Core.IntTy) (profile : Profile) : BIR s0Low profile :=
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[blk0, blk1]⟩)], [], #[], [], []⟩
-
-private def unreachableHelperBIR (profile : Profile) : LegacyBIR s0Low profile :=
-  let mainBlk : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩
-  let helperBlk : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [],
-      [⟨origHelper, .call mainFn (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
-      .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-  ⟨tabProject, mainFn,
-    [(mainFn, ⟨[], some u8Ty⟩), (helperFn, ⟨[], some u8Ty⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[mainBlk]⟩), (helperFn, [], ⟨⟨0⟩, #[helperBlk]⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], widthArithBody t, .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩]⟩)],
     [], #[], [], []⟩
 
-private def linkingAndU32BIR (profile : Profile) : LegacyBIR s0Low profile :=
-  let ty32 := s0Low.intTy .u32
-  let lit1 : LegacySSARead s0Lang.operands.Ty s0Low.literal ty32 := .literal ⟨intLitBytes .u32 1⟩
-  let lit2 : LegacySSARead s0Lang.operands.Ty s0Low.literal ty32 := .literal ⟨intLitBytes .u32 2⟩
-  let addInst : LegacySSAInst s0Low :=
-    @LegacySSAInst.op _ s0Low (.arithmetic (.wrapping .add)) [ty32, ty32] ty32 ⟨0⟩ ()
-      (.cons lit1 (.cons lit2 .nil)) []
-  let mainBlk : EmitLCB.BIRBlock s0Low :=
+private def entryLoopSSA : SSA s0Low lcbLinux :=
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩)], [], [], []⟩
+
+private def entryLoopBIR : BIR s0Low lcbLinux :=
+  (Concrete.BIR.Build.build entryLoopSSA).toOption.get (by with_unfolding_all rfl)
+
+private def sameTargetBranchSSA (flag : Bool) : SSA s0Low lcbLinux :=
+  let aByte : UInt8 := if flag then 255 else 0
+  let blk0 : SSABlock s0Low :=
     ⟨⟨0⟩, [],
-      [⟨orig0, addInst⟩,
-       ⟨orig0, .call helperFn (some ⟨u8Ty, ⟨1⟩⟩) []⟩],
+      [.located orig0 (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.literal ⟨[aByte]⟩) (.literal ⟨[1]⟩))],
+      .branch (.value ⟨2⟩) ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[42]⟩⟩]⟩ ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[7]⟩⟩]⟩, []⟩
+  let blk1 : SSABlock s0Low :=
+    ⟨⟨1⟩, [⟨u8Ty, ⟨0⟩⟩], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[blk0, blk1]⟩)], [], [], []⟩
+
+private def sameTargetBranchBIR (flag : Bool) : BIR s0Low lcbLinux :=
+  (Concrete.BIR.Build.build (sameTargetBranchSSA flag)).toOption.get (by cases flag <;> with_unfolding_all rfl)
+
+private def linkingAndU32BIR : BIR s0Low lcbLinux :=
+  let mainBlk : EmitLCB.Final.BIRBlock s0Low :=
+    ⟨⟨0⟩, [], widthArithBody .u32 ++ [.located orig0 (.call helperFn (some ⟨u8Ty, .reg ⟨1⟩⟩) [])],
       .ret (some ⟨u8Ty, .value ⟨1⟩⟩), []⟩
-  let helperBlk : EmitLCB.BIRBlock s0Low :=
+  let helperBlk : EmitLCB.Final.BIRBlock s0Low :=
     ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
   ⟨tabProject, mainFn,
     [(mainFn, ⟨[], some u8Ty⟩), (helperFn, ⟨[], some u8Ty⟩)],
     [(mainFn, [], ⟨⟨0⟩, #[mainBlk]⟩), (helperFn, [], ⟨⟨0⟩, #[helperBlk]⟩)],
     [], #[], [], []⟩
 
-private def loadBIR (profile : Profile) : LegacyBIR s0Low profile :=
-  let blk0 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, [],
-      [⟨orig0, @LegacySSAInst.load _ s0Low u8Ty ⟨0⟩ ⟨⟨0⟩, []⟩⟩],
+private def loadBIR : BIR s0Low lcbLinux :=
+  let blk : EmitLCB.Final.BIRBlock s0Low :=
+    ⟨⟨0⟩, [], [.synthetic (.entryPrologue mainFn) (.load (ty := u8Ty) .copy ⟨0⟩ ⟨⟨0⟩, []⟩)],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
-    [(mainFn, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[blk0]⟩)],
+    [(mainFn, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[blk]⟩)],
     [(mainFn, [(⟨0⟩, ⟨1, 1, .nil⟩)])], #[], [], []⟩
 
-private def nineParamBIR (profile : Profile) : LegacyBIR s0Low profile :=
-  let params : List (Sigma (LegacySSAValue s0Lang.operands.Ty)) :=
-    [⟨u8Ty, ⟨0⟩⟩, ⟨u8Ty, ⟨1⟩⟩, ⟨u8Ty, ⟨2⟩⟩, ⟨u8Ty, ⟨3⟩⟩, ⟨u8Ty, ⟨4⟩⟩,
-     ⟨u8Ty, ⟨5⟩⟩, ⟨u8Ty, ⟨6⟩⟩, ⟨u8Ty, ⟨7⟩⟩, ⟨u8Ty, ⟨8⟩⟩]
-  let blk0 : EmitLCB.BIRBlock s0Low :=
-    ⟨⟨0⟩, params, [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), [orig0]⟩
+private def nineParamSSA : SSA s0Low lcbLinux :=
+  let params : List (Sigma (SSAValue s0Lang.operands.Ty)) :=
+    (List.range 9).map fun n => ⟨u8Ty, ⟨n⟩⟩
   ⟨tabProject, mainFn, [(mainFn, ⟨List.replicate 9 u8Ty, some u8Ty⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[blk0]⟩)], [], #[], [], []⟩
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, params, [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), [orig0]⟩]⟩)], [], [], []⟩
+
+private def nineParamBIR : BIR s0Low lcbLinux :=
+  (Concrete.BIR.Build.build nineParamSSA).toOption.get (by with_unfolding_all rfl)
 
 /-! ### Standalone `validateJob`, LLVM header, runtime-bytes, and constructive LCB step helpers -/
 
@@ -432,409 +388,29 @@ private theorem transfer_one_phi {f : Source.Function} {pred target : Source.Blo
 
 /-! ### Well-formedness proofs for all Slice 0 BIR fixtures -/
 
-private theorem declsOk_nil : ConcreteSpec.DeclsOk [] := by decide
-
-private theorem mutableLocalsWF_single {G : Type} (fn : FnId)
-    (regs : List (PlaceId × s0Lang.operands.Ty)) (g : G) :
-    MutableLocalsWF [(fn, [] ++ regs, g)]
-      (if (List.map Prod.fst regs).isEmpty then [] else [(fn, List.map Prod.fst regs ++ [])]) := by
-  cases hE : (List.map Prod.fst regs).isEmpty with
-  | true => exact ⟨.nil, nofun⟩
-  | false =>
-    refine ⟨.cons nofun .nil, fun f roots hm => ?_⟩
-    cases List.mem_singleton.mp hm
-    refine ⟨[] ++ regs, g, List.mem_singleton_self _, fun r hr => ?_⟩
-    simp only [List.append_nil, List.nil_append] at hr ⊢
-    obtain ⟨⟨r', ty⟩, hMem, hEq⟩ := List.mem_map.mp hr
-    subst hEq
-    exact ⟨ty, hMem⟩
-
-private theorem bir_wf_single_simple {profile : Profile}
-    (sig : FunctionSignature s0Lang.operands.Ty)
-    (blocks : Array (EmitLCB.BIRBlock s0Low))
-    (sites : TrapTable)
-    (hReg : (LegacyBIR.mk tabProject mainFn [(mainFn, sig)] [(mainFn, [], ⟨⟨0⟩, blocks⟩)]
-        [] sites [] [] : LegacyBIR s0Low profile).checkRegisterFormation (language := s0Lang) = true)
-    (hTraps : (LegacyBIR.mk tabProject mainFn [(mainFn, sig)] [(mainFn, [], ⟨⟨0⟩, blocks⟩)]
-        [] sites [] [] : LegacyBIR s0Low profile).TrapSlotsWF)
-    (hSlots : (LegacyBIR.mk tabProject mainFn [(mainFn, sig)] [(mainFn, [], ⟨⟨0⟩, blocks⟩)]
-        [] sites [] [] : LegacyBIR s0Low profile).frameSlots ≤ profile.maxBIRSlots)
-    (hOrig : ∀ origin ∈ (LegacyBIR.mk tabProject mainFn [(mainFn, sig)] [(mainFn, [], ⟨⟨0⟩, blocks⟩)]
-        [] sites [] [] : LegacyBIR s0Low profile).origins, ∃ s, origin.lexical.Binds tabProject s)
-    (hSitesBind : ∀ site ∈ sites.toList, ∃ s, site.origin.lexical.Binds tabProject s)
-    (hMemOrig : ∀ origin ∈ ((LegacyBIR.mk tabProject mainFn [(mainFn, sig)] [(mainFn, [], ⟨⟨0⟩, blocks⟩)]
-        [] sites [] [] : LegacyBIR s0Low profile).memoryView (language := s0Lang)).origins,
-        ∃ s, origin.lexical.Binds tabProject s)
-    (hStorNd : ∀ cls, (mainFn, cls) ∈ ((LegacyBIR.mk tabProject mainFn [(mainFn, sig)] [(mainFn, [], ⟨⟨0⟩, blocks⟩)]
-        [] sites [] [] : LegacyBIR s0Low profile).memoryView (language := s0Lang)).storage →
-        (List.map Prod.fst cls).Nodup)
-    (hLocNd : ∀ locals graph, (mainFn, locals, graph) ∈ ((LegacyBIR.mk tabProject mainFn [(mainFn, sig)]
-        [(mainFn, [], ⟨⟨0⟩, blocks⟩)] [] sites [] [] : LegacyBIR s0Low profile).memoryView (language := s0Lang)).functions →
-        (List.map Prod.fst locals).Nodup)
-    (hBlocksNd : (blocks.toList.map Block.id).Nodup)
-    (hEntryBlk : ∃ b ∈ blocks.toList, b.id = ⟨0⟩ ∧ b.params.map Sigma.fst = sig.parameters)
-    (hEdges : ∀ b ∈ blocks.toList, ∀ e ∈ b.ending.successors,
-      ∃ b' ∈ blocks.toList, b'.id = e.target ∧ e.arguments.map Sigma.fst = b'.params.map Sigma.fst)
-    (hRets : ∀ b ∈ blocks.toList,
-      (∀ v, b.ending = .ret v → v.map Sigma.fst = sig.result))
-    (hNoCalls : ∀ b ∈ blocks.toList, ∀ op ∈ b.body,
-      ∀ callee dst args, op.instruction ≠ .call callee dst args) :
-    LegacyBIR.WF (language := s0Lang)
-      (⟨tabProject, mainFn, [(mainFn, sig)], [(mainFn, [], ⟨⟨0⟩, blocks⟩)],
-        [], sites, [], []⟩ : LegacyBIR s0Low profile) := by
-  refine ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp hReg, hTraps, hSlots, hOrig, hSitesBind, ?_⟩
-  refine ⟨⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩,
-    List.mem_singleton_self _, hMemOrig, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_, ?_,
-    LegacyBIR.RegisterFormation.memoryView_tablesFormed ((LegacyBIR.checkRegisterFormation_eq_true_iff _).mp hReg),
-      LegacyBIR.RegisterFormation.memoryView_opSignatures ((LegacyBIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
-  · intro fn cls hm
-    have hEq := List.mem_singleton.mp hm
-    cases congrArg Prod.fst hEq
-    exact hStorNd cls hm
-  · intro fn locals graph hm
-    have hEq := List.mem_singleton.mp hm
-    cases congrArg Prod.fst hEq
-    have hLoc := hLocNd locals graph hm
-    cases congrArg (fun p => p.2.2) hEq
-    obtain ⟨eb, hebMem, hebId, hebParams⟩ := hEntryBlk
-    refine ⟨hLoc, ⟨?_, ?_, ?_⟩, ⟨sig, rfl, ?_, ?_⟩⟩
-    · rw [Array.toList_map, List.map_map]
-      exact hBlocksNd
-    · exact ⟨_, by rw [Array.toList_map]; exact List.mem_map.mpr ⟨eb, hebMem, rfl⟩, hebId⟩
-    · intro mb hmb e he
-      rw [Array.toList_map] at hmb
-      obtain ⟨b, hbMem, rfl⟩ := List.mem_map.mp hmb
-      have hSucc : ∃ e0 ∈ b.ending.successors,
-          e0.target = e.target ∧ e.arguments.map Sigma.fst = e0.arguments.map Sigma.fst := by
-        cases hEnd : b.ending with
-        | jump j =>
-          rw [hEnd] at he
-          cases List.mem_singleton.mp he
-          exact ⟨j, List.mem_singleton_self _, rfl, by rw [List.map_map]; rfl⟩
-        | branch t y n =>
-          rw [hEnd] at he
-          cases he with
-          | head => exact ⟨y, List.mem_cons_self, rfl, by rw [List.map_map]; rfl⟩
-          | tail _ htl =>
-            cases List.mem_singleton.mp htl
-            exact ⟨n, List.mem_cons_of_mem _ List.mem_cons_self, rfl, by rw [List.map_map]; rfl⟩
-        | ret _ => rw [hEnd] at he; cases he
-        | trap slot =>
-          rw [hEnd] at he
-          with_unfolding_all
-          change e ∈ (match sites[slot.index]? with
-            | some entry => Terminator.trap entry.kind entry.origin | none => .invalid : MemoryTerm s0Low).successors at he
-          cases hS : sites[slot.index]? with
-          | none => rw [hS] at he; cases he
-          | some entry => rw [hS] at he; cases he
-      obtain ⟨e0, he0Mem, he0Tgt, he0Args⟩ := hSucc
-      obtain ⟨b', hb'Mem, hb'Id, hb'Args⟩ := hEdges b hbMem e0 he0Mem
-      refine ⟨_, by rw [Array.toList_map]; exact List.mem_map.mpr ⟨b', hb'Mem, rfl⟩,
-        hb'Id.trans he0Tgt, ?_⟩
-      dsimp only
-      rw [List.map_map]
-      exact he0Args.trans hb'Args
-    · refine ⟨_, by rw [Array.toList_map]; exact List.mem_map.mpr ⟨eb, hebMem, rfl⟩, hebId, ?_⟩
-      dsimp only
-      rw [List.map_map]
-      exact hebParams
-    · intro mb hmb
-      rw [Array.toList_map] at hmb
-      obtain ⟨b, hbMem, hMb⟩ := List.mem_map.mp hmb
-      refine ⟨?_, ?_⟩
-      · cases hBEnd : b.ending with
-        | jump _ => rw [← hMb, hBEnd]; trivial
-        | branch _ _ _ => rw [← hMb, hBEnd]; trivial
-        | trap slot =>
-          obtain ⟨entry, hEntry⟩ := hTraps _ (List.mem_singleton_self _) b hbMem slot hBEnd
-          have hEndEq : mb.ending = .trap entry.kind entry.origin := by
-            rw [← hMb, hBEnd]
-            with_unfolding_all
-              change (match sites[slot.index]? with
-                | some e => Terminator.trap e.kind e.origin | none => .invalid : MemoryTerm s0Low) = _
-              rw [hEntry]
-          rw [hEndEq]; trivial
-        | ret ov =>
-          rw [← hMb, hBEnd]
-          have hR := hRets b hbMem ov hBEnd
-          cases ov with
-          | none => exact hR
-          | some pair => exact hR
-      · rw [← hMb]
-        intro op hop
-        obtain ⟨raw, hRawMem, rfl⟩ := List.mem_map.mp hop
-        cases hInst : raw.instruction with
-        | call callee dst args => exact (hNoCalls b hbMem raw hRawMem callee dst args hInst).elim
-        | op _ _ _ _ | addWithOverflow _ _ _ _ _ | load _ _ | destructure _ _
-        | store _ _ | beginLifetime _ | endLifetime _ => trivial
-  · exact mutableLocalsWF_single mainFn _ _
-  · refine ⟨?_, nofun⟩
-    intro fn locals g hf root ty hr
-    cases List.mem_singleton.mp hf
-    refine ⟨_, by with_unfolding_all rfl, Or.inl ?_⟩
-    have virtualLookup (xs : LocalTypes s0Lang.operands.Ty) (member : (root, ty) ∈ xs) :
-        AList.lookup (xs.map fun _ => StorageClass.virtual) root = some .virtual := by
-      obtain ⟨v, hv⟩ := AList.lookup_isSome_of_mem member
-      rw [AList.lookup_map, hv]
-      rfl
-    exact virtualLookup _ hr
-
-private theorem returnBIR_wf (value : UInt8) (profile : Profile)
-    (hReg : (returnBIR value profile).checkRegisterFormation (language := s0Lang) = true) :
-    LegacyBIR.WF (language := s0Lang) (returnBIR value profile) := by
-  refine bir_wf_single_simple ⟨[], some u8Ty⟩ _ #[]
-    hReg
-    (by intro fn hm blk hb slot ht; cases List.mem_singleton.mp hm; cases List.mem_singleton.mp hb; cases ht)
-    (Nat.zero_le _)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by intro s hs; cases hs)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by intro cls h; cases List.mem_singleton.mp h; exact .nil)
-    (by intro locs g h; cases List.mem_singleton.mp h; exact .nil)
-    (.cons nofun .nil)
-    ⟨_, List.mem_singleton_self _, rfl, rfl⟩
-    (by intro b hb e he; cases List.mem_singleton.mp hb; cases he)
-    (by intro b hb v hv; cases List.mem_singleton.mp hb; cases hv; rfl)
-    (by intro b hb op hop; cases List.mem_singleton.mp hb; cases hop)
-
 private theorem checkedAddBIR_wf (a b : UInt8) (profile : Profile)
-    (hReg : (checkedAddBIR a b profile).checkRegisterFormation (language := s0Lang) = true)
-    (hSlots : 2 ≤ profile.maxBIRSlots) :
-    LegacyBIR.WF (language := s0Lang) (checkedAddBIR a b profile) := by
-  refine bir_wf_single_simple ⟨[], some u8Ty⟩ _ #[⟨.overflow, orig0⟩]
-    hReg
-    (by
-      intro fn hm blk hb slot ht
-      cases List.mem_singleton.mp hm
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
-      rcases hb with rfl | rfl | rfl
-      · cases ht
-      · cases LegacyBIRTerm.trap.inj ht; exact ⟨⟨.overflow, orig0⟩, rfl⟩
-      · cases ht)
-    (by change 2 ≤ profile.maxBIRSlots; exact hSlots)
-    (by
-      intro o ho
-      have h : o ∈ [orig0, orig0] := (by with_unfolding_all exact ho)
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-      rcases h with rfl | rfl <;> exact span0_binds)
-    (by intro s hs; cases List.mem_singleton.mp hs; exact span0_binds)
-    (by
-      intro o ho
-      have h : o ∈ [orig0, orig0] := (by with_unfolding_all exact ho)
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-      rcases h with rfl | rfl <;> exact span0_binds)
-    (by
-      intro cls h; cases List.mem_singleton.mp h
-      show ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup; decide)
-    (by
-      intro locs g h; cases List.mem_singleton.mp h
-      show ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup; decide)
-    (by show ([⟨0⟩, ⟨1⟩, ⟨2⟩] : List BlockId).Nodup; decide)
-    ⟨_, List.mem_cons_self, rfl, rfl⟩
-    (by
-      intro blk hblk e he
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk
-      rcases hblk with rfl | rfl | rfl
-      · simp only [LegacyBIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at he
-        rcases he with rfl | rfl
-        · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl⟩
-        · exact ⟨_, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self), rfl, rfl⟩
-      · cases he
-      · cases he)
-    (by
-      intro blk hblk v hv
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk
-      rcases hblk with rfl | rfl | rfl
-      · cases hv
-      · cases hv
-      · cases hv; rfl)
-    (by
-      intro blk hblk op hop _ _ _ hC
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk
-      rcases hblk with rfl | rfl | rfl
-      · cases List.mem_singleton.mp hop; cases hC
-      · cases hop
-      · cases hop)
+    (formed : Concrete.SSA.checkHandoff (language := s0Lang) (checkedAddSSA a b profile) = true)
+    (built : Concrete.BIR.Build.build (checkedAddSSA a b profile) = .ok (checkedAddBIR a b profile)) :
+    BIR.WF (language := s0Lang) (checkedAddBIR a b profile) :=
+  Concrete.BIR.Build.build_wf_register built ((Concrete.SSA.checkHandoff_iff (language := s0Lang) _).mp formed)
 
 private theorem widthArithBIR_wf (t : Core.IntTy) (profile : Profile)
-    (hReg : (widthArithBIR t profile).checkRegisterFormation (language := s0Lang) = true)
-    (hSlots : 1 ≤ profile.maxBIRSlots) :
-    LegacyBIR.WF (language := s0Lang) (widthArithBIR t profile) := by
-  refine bir_wf_single_simple ⟨[], some u8Ty⟩ _ #[]
-    hReg
-    (by intro fn hm blk hb slot ht; cases List.mem_singleton.mp hm; cases List.mem_singleton.mp hb; cases ht)
-    (by change 1 ≤ profile.maxBIRSlots; exact hSlots)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by intro s hs; cases hs)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by intro cls h; cases List.mem_singleton.mp h; exact .cons nofun .nil)
-    (by intro locs g h; cases List.mem_singleton.mp h; exact .cons nofun .nil)
-    (.cons nofun .nil)
-    ⟨_, List.mem_singleton_self _, rfl, rfl⟩
-    (by intro blk hblk e he; cases List.mem_singleton.mp hblk; cases he)
-    (by intro blk hblk v hv; cases List.mem_singleton.mp hblk; cases hv; rfl)
-    (by intro blk hblk op hop _ _ _ hC; cases List.mem_singleton.mp hblk; cases List.mem_singleton.mp hop; cases hC)
+    (formed : Concrete.SSA.checkHandoff (language := s0Lang) (widthArithSSA t profile) = true)
+    (built : Concrete.BIR.Build.build (widthArithSSA t profile) = .ok (widthArithBIR t profile)) :
+    BIR.WF (language := s0Lang) (widthArithBIR t profile) :=
+  Concrete.BIR.Build.build_wf_register built ((Concrete.SSA.checkHandoff_iff (language := s0Lang) _).mp formed)
 
-private theorem entryLoopBIR_wf (profile : Profile)
-    (hReg : (entryLoopBIR profile).checkRegisterFormation (language := s0Lang) = true) :
-    LegacyBIR.WF (language := s0Lang) (entryLoopBIR profile) := by
-  refine bir_wf_single_simple ⟨[], none⟩ _ #[]
-    hReg
-    (by intro fn hm blk hb slot ht; cases List.mem_singleton.mp hm; cases List.mem_singleton.mp hb; cases ht)
-    (Nat.zero_le _)
-    (by intro o ho; have h : o ∈ ([] : List Origin) := (by with_unfolding_all exact ho); cases h)
-    (by intro s hs; cases hs)
-    (by intro o ho; have h : o ∈ ([] : List Origin) := (by with_unfolding_all exact ho); cases h)
-    (by intro cls h; cases List.mem_singleton.mp h; exact .nil)
-    (by intro locs g h; cases List.mem_singleton.mp h; exact .nil)
-    (.cons nofun .nil)
-    ⟨_, List.mem_singleton_self _, rfl, rfl⟩
-    (by
-      intro blk hblk e he
-      cases List.mem_singleton.mp hblk
-      cases List.mem_singleton.mp he
-      exact ⟨_, List.mem_singleton_self _, rfl, rfl⟩)
-    (by intro blk hblk v hv; cases List.mem_singleton.mp hblk; cases hv)
-    (by intro blk hblk op hop; cases List.mem_singleton.mp hblk; cases hop)
+private theorem entryLoopBIR_wf : entryLoopBIR.WF (language := s0Lang) :=
+  Concrete.BIR.Build.build_wf_register (ssa := entryLoopSSA) rfl
+    ((Concrete.SSA.checkHandoff_iff (language := s0Lang) _).mp (by decide +kernel))
 
-private theorem sameTargetBranchBIR_wf (flag : Bool) (profile : Profile)
-    (hReg : (sameTargetBranchBIR flag profile).checkRegisterFormation (language := s0Lang) = true)
-    (hSlots : 3 ≤ profile.maxBIRSlots) :
-    LegacyBIR.WF (language := s0Lang) (sameTargetBranchBIR flag profile) := by
-  refine bir_wf_single_simple ⟨[], some u8Ty⟩ _ #[]
-    hReg
-    (by
-      intro fn hm blk hb slot ht
-      cases List.mem_singleton.mp hm
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
-      rcases hb with rfl | rfl <;> cases ht)
-    (by change 3 ≤ profile.maxBIRSlots; exact hSlots)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by intro s hs; cases hs)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by
-      intro cls h; cases List.mem_singleton.mp h
-      show ([⟨1⟩, ⟨2⟩, ⟨0⟩] : List PlaceId).Nodup; decide)
-    (by
-      intro locs g h; cases List.mem_singleton.mp h
-      show ([⟨1⟩, ⟨2⟩, ⟨0⟩] : List PlaceId).Nodup; decide)
-    (by show ([⟨0⟩, ⟨1⟩] : List BlockId).Nodup; decide)
-    ⟨_, List.mem_cons_self, rfl, rfl⟩
-    (by
-      intro blk hblk e he
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk
-      rcases hblk with rfl | rfl
-      · simp only [LegacyBIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at he
-        rcases he with rfl | rfl
-        · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl⟩
-        · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl⟩
-      · cases he)
-    (by
-      intro blk hblk v hv
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk
-      rcases hblk with rfl | rfl
-      · cases hv
-      · cases hv; rfl)
-    (by
-      intro blk hblk op hop _ _ _ hC
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk
-      rcases hblk with rfl | rfl
-      · cases List.mem_singleton.mp hop; cases hC
-      · cases hop)
+private theorem sameTargetBranchBIR_wf (flag : Bool) : (sameTargetBranchBIR flag).WF (language := s0Lang) := by
+  cases flag <;> exact Concrete.BIR.Build.build_wf_register (ssa := sameTargetBranchSSA _) rfl
+    ((Concrete.SSA.checkHandoff_iff (language := s0Lang) _).mp (by decide +kernel))
 
-private theorem nineParamBIR_wf (profile : Profile)
-    (hReg : (nineParamBIR profile).checkRegisterFormation (language := s0Lang) = true)
-    (hSlots : 9 ≤ profile.maxBIRSlots) :
-    LegacyBIR.WF (language := s0Lang) (nineParamBIR profile) := by
-  refine bir_wf_single_simple ⟨List.replicate 9 u8Ty, some u8Ty⟩ _ #[]
-    hReg
-    (by intro fn hm blk hb slot ht; cases List.mem_singleton.mp hm; cases List.mem_singleton.mp hb; cases ht)
-    (by change 9 ≤ profile.maxBIRSlots; exact hSlots)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by intro s hs; cases hs)
-    (by intro o ho; have h : o ∈ [orig0] := (by with_unfolding_all exact ho); cases List.mem_singleton.mp h; exact span0_binds)
-    (by
-      intro cls h; cases List.mem_singleton.mp h
-      show ([⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩, ⟨8⟩] : List PlaceId).Nodup; decide)
-    (by
-      intro locs g h; cases List.mem_singleton.mp h
-      show ([⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩, ⟨8⟩] : List PlaceId).Nodup; decide)
-    (.cons nofun .nil)
-    ⟨_, List.mem_singleton_self _, rfl, rfl⟩
-    (by intro blk hblk e he; cases List.mem_singleton.mp hblk; cases he)
-    (by intro blk hblk v hv; cases List.mem_singleton.mp hblk; cases hv; rfl)
-    (by intro blk hblk op hop; cases List.mem_singleton.mp hblk; cases hop)
-
-private theorem unreachableHelperBIR_wf (profile : Profile)
-    (hReg : (unreachableHelperBIR profile).checkRegisterFormation (language := s0Lang) = true)
-    (hSlots : 1 ≤ profile.maxBIRSlots) :
-    LegacyBIR.WF (language := s0Lang) (unreachableHelperBIR profile) := by
-  have hNdFns : [mainFn, helperFn].Nodup :=
-    .cons (fun a ha hEq => helperFn_ne_mainFn ((List.mem_singleton.mp ha).symm.trans hEq.symm))
-      (.cons nofun .nil)
-  refine ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp hReg,
-    (by
-      intro fn hm blk hb slot ht
-      simp only [unreachableHelperBIR, List.mem_cons, List.not_mem_nil, or_false] at hm
-      rcases hm with rfl | rfl <;> (cases List.mem_singleton.mp hb; cases ht)),
-    (by change 1 ≤ profile.maxBIRSlots; exact hSlots),
-    (by
-      intro o ho
-      have h : o ∈ [orig0, origHelper] := (by with_unfolding_all exact ho)
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-      rcases h with rfl | rfl <;> exact span0_binds),
-    (by intro s hs; cases hs), ?_⟩
-  refine ⟨⟨hNdFns, hNdFns, hNdFns, .nil, ?_, nofun, ?_⟩,
-    List.mem_cons_self, ?_, nofun, ⟨.nil, declsOk_nil, nofun⟩, ?_, ?_,
-    LegacyBIR.RegisterFormation.memoryView_tablesFormed ((LegacyBIR.checkRegisterFormation_eq_true_iff _).mp hReg),
-      LegacyBIR.RegisterFormation.memoryView_opSignatures ((LegacyBIR.checkRegisterFormation_eq_true_iff _).mp hReg)⟩
-  · intro fn cls hm
-    have hm' : (fn, cls) ∈ [(mainFn, []), (helperFn, [(⟨0⟩, StorageClass.virtual)])] := by
-      with_unfolding_all exact hm
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm'
-    rcases hm' with h | h
-    · cases h; exact .nil
-    · cases h; exact .cons nofun .nil
-  · intro fn locals graph hm
-    have hm' : (fn, locals, graph) ∈
-        ((unreachableHelperBIR profile).memoryView (language := s0Lang)).functions := hm
-    have hFns : ((unreachableHelperBIR profile).memoryView (language := s0Lang)).functions =
-        [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩),
-         (helperFn, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[⟨⟨0⟩, [],
-            [⟨origHelper, .call mainFn (some ⟨u8Ty, ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩) []⟩],
-            .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩]⟩)] := by
-      with_unfolding_all rfl
-    rw [hFns] at hm'
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm'
-    rcases hm' with h | h
-    · cases h
-      refine ⟨.nil, ⟨.cons nofun .nil, ⟨_, List.mem_singleton_self _, rfl⟩,
-          fun b hb e he => by cases List.mem_singleton.mp hb; cases he⟩,
-        ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_singleton_self _, rfl, rfl⟩,
-          fun b hb => by
-            cases List.mem_singleton.mp hb
-            exact ⟨rfl, fun op hop => by cases hop⟩⟩⟩
-    · cases h
-      refine ⟨.cons nofun .nil, ⟨.cons nofun .nil, ⟨_, List.mem_singleton_self _, rfl⟩,
-          fun b hb e he => by cases List.mem_singleton.mp hb; cases he⟩,
-        ⟨⟨[], some u8Ty⟩, by with_unfolding_all rfl,
-          ⟨_, List.mem_singleton_self _, rfl, rfl⟩,
-          fun b hb => by
-            cases List.mem_singleton.mp hb
-            refine ⟨rfl, fun op hop => ?_⟩
-            cases List.mem_singleton.mp hop
-            exact ⟨⟨[], some u8Ty⟩, rfl, rfl, rfl⟩⟩⟩
-  · intro o ho
-    have h : o ∈ [orig0, origHelper] := by with_unfolding_all exact ho
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-    rcases h with rfl | rfl <;> exact span0_binds
-  · refine ⟨.cons nofun .nil, fun fn roots hm => ?_⟩
-    cases List.mem_singleton.mp hm
-    exact ⟨_, _, List.mem_cons_of_mem _ List.mem_cons_self, fun r hr => by
-      cases List.mem_singleton.mp hr
-      exact ⟨u8Ty, List.mem_singleton_self _⟩⟩
-
-  · exact (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl)
+private theorem nineParamBIR_wf : nineParamBIR.WF (language := s0Lang) :=
+  Concrete.BIR.Build.build_wf_register (ssa := nineParamSSA) rfl
+    ((Concrete.SSA.checkHandoff_iff (language := s0Lang) _).mp (by decide +kernel))
 
 /-! ### Explicit emitted LCB bodies for fast constructive execution proofs -/
 
@@ -926,89 +502,24 @@ private theorem checkedAddLCB_block0_steps {x y : Int}
     (t := .u8) rfl hx hy rfl hq (read_word_literal _ x) (read_word_literal _ y) hW
     (by simp)
 
-/-! ### 2. Reachable whole-program witnesses through `(registry (prodPasses p)).emit` -/
-
--- Witness 1a: `return 42` through registered LCB emitter observes exit 42 in both BIR and LCB
--- and establishes `EmitsLCB`.
-theorem d5_witness_1a_return42_lcb :
-    ∃ out : LCBInput lcbLinux,
-      (registry (prodPasses lcbLinux)).emit.run (returnBIR 42 lcbLinux) = .ok out ∧
-      EmitsLCB s0Lang (returnBIR 42 lcbLinux) out ∧
-      (LegacyBIR.Execution (language := s0Lang)).observes (returnBIR 42 lcbLinux) (.returned 42 ByteArray.empty) ∧
-      (LCBInput.Execution s0Lang.operands.Event tabProject).observes out (.returned 42 ByteArray.empty) := by
-  let out : LCBInput lcbLinux := ⟨retBody 42, [], #[], EmitLCB.runtimeBytes []⟩
-  have hUnval : EmitLCB.emitUnvalidated (language := s0Lang) (returnBIR 42 lcbLinux) = .ok out := rfl
-  have hVal : EmitLCB.validateJobs out = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ => .ok ()) = .ok ()
-    rw [validateJob_ret42]; rfl
-  have hEmit : EmitLCB.emit (language := s0Lang) (returnBIR 42 lcbLinux) = .ok out := by
-    unfold EmitLCB.emit
-    rw [hUnval]
-    dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
-    rw [hVal]
-  have hRun : (registry (prodPasses lcbLinux)).emit.run (returnBIR 42 lcbLinux) = .ok out := by
-    change emitGuarded (language := s0Lang) (prodPasses lcbLinux).emit (returnBIR 42 lcbLinux) = .ok out
-    rw [show (prodPasses lcbLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_lcb]
-    exact hEmit
-  have hEmits : EmitsLCB s0Lang (returnBIR 42 lcbLinux) out :=
-    (emitLCB_emitsLCB (returnBIR_wf 42 lcbLinux (by decide)) hEmit).2
-  have hBirObs : (LegacyBIR.Execution (language := s0Lang)).observes (returnBIR 42 lcbLinux)
-      (.returned 42 ByteArray.empty) :=
-    ⟨LegacyBIR.entryState (language := s0Lang) (returnBIR 42 lcbLinux),
-      ⟨_, rfl, .nil _⟩, by with_unfolding_all rfl⟩
-  have hLcbObs : (LCBInput.Execution s0Lang.operands.Event tabProject).observes out
-      (.returned 42 ByteArray.empty) :=
-    retBody_observes out (by decide) rfl
-  exact ⟨out, hRun, hEmits, hBirObs, hLcbObs⟩
-
--- Witness 1b: `return 42` through registered LLVM emitter on `x86_64Linux` vs `aarch64Macos`
--- establishes `LLVMMetadataMatches`, `LauncherMatches`, `ComponentOwnsSymbols`, and distinct
--- target headers on BOTH `.component` and `.launcher`.
-theorem d5_witness_1b_return42_llvm_targets :
-    ∃ (outLinux : LLVMInput llvmLinux) (outMac : LLVMInput llvmMac),
-      (registry (prodPasses llvmLinux)).emit.run (returnBIR 42 llvmLinux) = .ok outLinux ∧
-      (registry (prodPasses llvmMac)).emit.run (returnBIR 42 llvmMac) = .ok outMac ∧
-      LLVMMetadataMatches (returnBIR 42 llvmLinux) outLinux ∧
-      LLVMMetadataMatches (returnBIR 42 llvmMac) outMac ∧
-      outLinux.packageBytes.component ≠ outMac.packageBytes.component ∧
-      outLinux.packageBytes.launcher ≠ outMac.packageBytes.launcher := by
-  obtain ⟨outLinux, hOutL⟩ : ∃ o, EmitLLVM.emit (language := s0Lang) (returnBIR 42 llvmLinux) = .ok o :=
-    ⟨_, rfl⟩
-  obtain ⟨outMac, hOutM⟩ : ∃ o, EmitLLVM.emit (language := s0Lang) (returnBIR 42 llvmMac) = .ok o :=
-    ⟨_, rfl⟩
-  have hRunL : (registry (prodPasses llvmLinux)).emit.run (returnBIR 42 llvmLinux) = .ok outLinux := by
-    change emitGuarded (language := s0Lang) (prodPasses llvmLinux).emit (returnBIR 42 llvmLinux) = .ok outLinux
-    rw [show (prodPasses llvmLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_llvm]
-    exact hOutL
-  have hRunM : (registry (prodPasses llvmMac)).emit.run (returnBIR 42 llvmMac) = .ok outMac := by
-    change emitGuarded (language := s0Lang) (prodPasses llvmMac).emit (returnBIR 42 llvmMac) = .ok outMac
-    rw [show (prodPasses llvmMac).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_llvm]
-    exact hOutM
-  exact ⟨outLinux, outMac, hRunL, hRunM,
-    EmitLLVM.emit_metadataMatches hOutL, EmitLLVM.emit_metadataMatches hOutM,
-    llvm_linux_ne_mac_bytesAt outLinux outMac .component,
-    llvm_linux_ne_mac_bytesAt outLinux outMac .launcher⟩
+/-! ### 2. Whole-program emitter witnesses -/
 
 -- Witness 2a: Two-result `u8` `addWithOverflow` (`20 + 22`) on LCB (`LCBEncoding` + exact exit 42)
 -- and LLVM (`LLVMMetadataMatches` + `@llvm.uadd.with.overflow.i8` declaration).
 theorem d5_witness_2a_checkedAdd_ok :
     ∃ (outLCB : LCBInput lcbLinux) (outLLVM : LLVMInput llvmMac),
-      EmitLCB.emitUnvalidated (language := s0Lang) (checkedAddBIR 20 22 lcbLinux) = .ok outLCB ∧
-      LCBEncoding s0Lang (checkedAddBIR 20 22 lcbLinux) outLCB ∧
+      EmitLCB.emitBIRUnvalidated (language := s0Lang) (checkedAddBIR 20 22 lcbLinux) = .ok outLCB ∧
+      BIR.LCBEncoding s0Lang (checkedAddBIR 20 22 lcbLinux) outLCB ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
         (.returned 42 ByteArray.empty) ∧
-      (registry (prodPasses llvmMac)).emit.run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM ∧
-      LLVMMetadataMatches (checkedAddBIR 20 22 llvmMac) outLLVM ∧
+      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM ∧
+      BIR.LLVMMetadataMatches (checkedAddBIR 20 22 llvmMac) outLLVM ∧
       (.declare (.overflowPair .u8) (.overflow .add .u8) [.integer .u8, .integer .u8] ∈
         outLLVM.component.items) := by
   let outLCB : LCBInput lcbLinux :=
     ⟨checkedAddLCBBody 20 22, [], #[⟨.overflow, orig0⟩], EmitLCB.runtimeBytes [expectedOverflowLine]⟩
-  have hOutLCB : EmitLCB.emitUnvalidated (language := s0Lang) (checkedAddBIR 20 22 lcbLinux) = .ok outLCB := rfl
-  have hEnc := emitLCB_encoding (checkedAddBIR_wf 20 22 lcbLinux (by decide) (by decide)) hOutLCB
+  have hOutLCB : EmitLCB.emitBIRUnvalidated (language := s0Lang) (checkedAddBIR 20 22 lcbLinux) = .ok outLCB := rfl
+  have hEnc := emitBIRLCB_encoding (checkedAddBIR_wf 20 22 lcbLinux (by decide +kernel) rfl) hOutLCB
   have hLcbObs : (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
       (.returned 42 ByteArray.empty) := by
     have hInit : Source.initial outLCB.body #[] = .ok ⟨0, 0, Array.replicate 6 none⟩ :=
@@ -1046,35 +557,31 @@ theorem d5_witness_2a_checkedAdd_ok :
     exact lcb_observes_u8 tabProject outLCB (n := 42) (by decide) hInit
       (steps_append hSteps6 (.succ hBr (.zero _))) hRet
   obtain ⟨outLLVM, hOutLLVM⟩ :
-      ∃ o, EmitLLVM.emit (language := s0Lang) (checkedAddBIR 20 22 llvmMac) = .ok o :=
+      ∃ o, EmitLLVM.emitBIR (language := s0Lang) (checkedAddBIR 20 22 llvmMac) = .ok o :=
     ⟨_, rfl⟩
-  have hRunLLVM : (registry (prodPasses llvmMac)).emit.run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM := by
-    change emitGuarded (language := s0Lang) (prodPasses llvmMac).emit (checkedAddBIR 20 22 llvmMac) = .ok outLLVM
-    rw [show (prodPasses llvmMac).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_llvm]
-    exact hOutLLVM
+  have hRunLLVM : (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM := hOutLLVM
   have hDeclMem : .declare (.overflowPair .u8) (.overflow .add .u8) [.integer .u8, .integer .u8] ∈
       outLLVM.component.items := by
     cases Except.ok.inj hOutLLVM
     exact List.mem_cons_self
   exact ⟨outLCB, outLLVM, hOutLCB, hEnc, hLcbObs, hRunLLVM,
-    EmitLLVM.emit_metadataMatches hOutLLVM, hDeclMem⟩
+    EmitLLVM.emitBIR_metadataMatches hOutLLVM, hDeclMem⟩
 
 -- Witness 2b: Overflowing `u8` `addWithOverflow` (`255 + 1`) observes trap 134 with exact stderr
 -- `concrete: trap: overflow at src/main.con:1:1 (site 0)\n` on LCB and exact `launcherItems` on LLVM.
 theorem d5_witness_2b_checkedAdd_overflow_trap :
     ∃ (outLCB : LCBInput lcbLinux) (outLLVM : LLVMInput llvmMac),
-      EmitLCB.emitUnvalidated (language := s0Lang) (checkedAddBIR 255 1 lcbLinux) = .ok outLCB ∧
-      LCBEncoding s0Lang (checkedAddBIR 255 1 lcbLinux) outLCB ∧
+      EmitLCB.emitBIRUnvalidated (language := s0Lang) (checkedAddBIR 255 1 lcbLinux) = .ok outLCB ∧
+      BIR.LCBEncoding s0Lang (checkedAddBIR 255 1 lcbLinux) outLCB ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
         (.trapped 134 .overflow expectedTrapSite expectedOverflowLine.toUTF8) ∧
-      (registry (prodPasses llvmMac)).emit.run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM ∧
-      LLVMMetadataMatches (checkedAddBIR 255 1 llvmMac) outLLVM ∧
+      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM ∧
+      BIR.LLVMMetadataMatches (checkedAddBIR 255 1 llvmMac) outLLVM ∧
       outLLVM.launcher.items = launcherItems [expectedOverflowLine] := by
   let outLCB : LCBInput lcbLinux :=
     ⟨checkedAddLCBBody 255 1, [], #[⟨.overflow, orig0⟩], EmitLCB.runtimeBytes [expectedOverflowLine]⟩
-  have hOutLCB : EmitLCB.emitUnvalidated (language := s0Lang) (checkedAddBIR 255 1 lcbLinux) = .ok outLCB := rfl
-  have hEnc := emitLCB_encoding (checkedAddBIR_wf 255 1 lcbLinux (by decide) (by decide)) hOutLCB
+  have hOutLCB : EmitLCB.emitBIRUnvalidated (language := s0Lang) (checkedAddBIR 255 1 lcbLinux) = .ok outLCB := rfl
+  have hEnc := emitBIRLCB_encoding (checkedAddBIR_wf 255 1 lcbLinux (by decide +kernel) rfl) hOutLCB
   have hLcbObs : (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
       (.trapped 134 .overflow expectedTrapSite expectedOverflowLine.toUTF8) := by
     have hInit : Source.initial outLCB.body #[] = .ok ⟨0, 0, Array.replicate 6 none⟩ :=
@@ -1110,14 +617,10 @@ theorem d5_witness_2b_checkedAdd_overflow_trap :
       (steps_append hSteps6 (.succ hBr (.zero _))) hRet rfl runtimeSite_orig0
     simpa only [renderTrapLine_overflow0] using hObs
   obtain ⟨outLLVM, hOutLLVM⟩ :
-      ∃ o, EmitLLVM.emit (language := s0Lang) (checkedAddBIR 255 1 llvmMac) = .ok o :=
+      ∃ o, EmitLLVM.emitBIR (language := s0Lang) (checkedAddBIR 255 1 llvmMac) = .ok o :=
     ⟨_, rfl⟩
-  have hRunLLVM : (registry (prodPasses llvmMac)).emit.run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM := by
-    change emitGuarded (language := s0Lang) (prodPasses llvmMac).emit (checkedAddBIR 255 1 llvmMac) = .ok outLLVM
-    rw [show (prodPasses llvmMac).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_llvm]
-    exact hOutLLVM
-  have hMeta := EmitLLVM.emit_metadataMatches hOutLLVM
+  have hRunLLVM : (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM := hOutLLVM
+  have hMeta := EmitLLVM.emitBIR_metadataMatches hOutLLVM
   have hLaunch : outLLVM.launcher.items = launcherItems [expectedOverflowLine] := by
     obtain ⟨diags, hDiags, _, hItems, _⟩ := hMeta.launcherMatches
     have hD : diags = [expectedOverflowLine] := Option.some.inj (hDiags.symm.trans rfl)
@@ -1128,50 +631,39 @@ theorem d5_witness_2b_checkedAdd_overflow_trap :
 -- and REFUSED by LCB with `.unsupportedFeature` citing `BackendPolicy.intWidthRule`, while
 -- `u8`, `i8`, `u16`, and `i16` are all ACCEPTED by LCB with `LCBEncoding`.
 theorem d5_witness_3_width_policy_iss0117 :
-    (∃ outLLVM, (registry (prodPasses llvmLinux)).emit.run (widthArithBIR .u32 llvmLinux) = .ok outLLVM ∧
-      LLVMMetadataMatches (widthArithBIR .u32 llvmLinux) outLLVM) ∧
-    (registry (prodPasses lcbLinux)).emit.run (widthArithBIR .u32 lcbLinux) =
+    (∃ outLLVM, (EmitLLVM.emitBIREntry (language := s0Lang) (target := .x86_64Linux)).run (widthArithBIR .u32 llvmLinux) = .ok outLLVM ∧
+      BIR.LLVMMetadataMatches (widthArithBIR .u32 llvmLinux) outLLVM) ∧
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run (widthArithBIR .u32 lcbLinux) =
       .error (.unsupportedFeature lcbLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0))) ∧
     FeatureCause.rule (profile := lcbLinux) (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)) =
       BackendPolicy.intWidthRule ∧
     (∀ t ∈ ([.u8, .i8, .u16, .i16] : List Core.IntTy),
-      ∃ outLCB, EmitLCB.emitUnvalidated (language := s0Lang) (widthArithBIR t lcbLinux) = .ok outLCB ∧
-        LCBEncoding s0Lang (widthArithBIR t lcbLinux) outLCB) := by
+      ∃ outLCB, EmitLCB.emitBIRUnvalidated (language := s0Lang) (widthArithBIR t lcbLinux) = .ok outLCB ∧
+        BIR.LCBEncoding s0Lang (widthArithBIR t lcbLinux) outLCB) := by
   obtain ⟨outLLVM, hOutLLVM⟩ :
-      ∃ o, EmitLLVM.emit (language := s0Lang) (widthArithBIR .u32 llvmLinux) = .ok o :=
+      ∃ o, EmitLLVM.emitBIR (language := s0Lang) (widthArithBIR .u32 llvmLinux) = .ok o :=
     ⟨_, rfl⟩
-  have hRunLLVM : (registry (prodPasses llvmLinux)).emit.run (widthArithBIR .u32 llvmLinux) = .ok outLLVM := by
-    change emitGuarded (language := s0Lang) (prodPasses llvmLinux).emit (widthArithBIR .u32 llvmLinux) = .ok outLLVM
-    rw [show (prodPasses llvmLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_llvm]
-    exact hOutLLVM
-  have hRefuseLCB : (registry (prodPasses lcbLinux)).emit.run (widthArithBIR .u32 lcbLinux) =
-      .error (.unsupportedFeature lcbLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0))) := by
-    change emitGuarded (language := s0Lang) (prodPasses lcbLinux).emit (widthArithBIR .u32 lcbLinux) = _
-    rw [show (prodPasses lcbLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_lcb]
-    rfl
-  refine ⟨⟨outLLVM, hRunLLVM, EmitLLVM.emit_metadataMatches hOutLLVM⟩, hRefuseLCB, rfl, ?_⟩
+  refine ⟨⟨outLLVM, hOutLLVM, EmitLLVM.emitBIR_metadataMatches hOutLLVM⟩, rfl, rfl, ?_⟩
   intro t ht
   simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
   rcases ht with rfl | rfl | rfl | rfl
-  · exact ⟨_, rfl, emitLCB_encoding (widthArithBIR_wf .u8 lcbLinux (by decide) (by decide)) rfl⟩
-  · exact ⟨_, rfl, emitLCB_encoding (widthArithBIR_wf .i8 lcbLinux (by decide) (by decide)) rfl⟩
-  · exact ⟨_, rfl, emitLCB_encoding (widthArithBIR_wf .u16 lcbLinux (by decide) (by decide)) rfl⟩
-  · exact ⟨_, rfl, emitLCB_encoding (widthArithBIR_wf .i16 lcbLinux (by decide) (by decide)) rfl⟩
+  · exact ⟨_, rfl, emitBIRLCB_encoding (widthArithBIR_wf .u8 lcbLinux (by decide +kernel) rfl) rfl⟩
+  · exact ⟨_, rfl, emitBIRLCB_encoding (widthArithBIR_wf .i8 lcbLinux (by decide +kernel) rfl) rfl⟩
+  · exact ⟨_, rfl, emitBIRLCB_encoding (widthArithBIR_wf .u16 lcbLinux (by decide +kernel) rfl) rfl⟩
+  · exact ⟨_, rfl, emitBIRLCB_encoding (widthArithBIR_wf .i16 lcbLinux (by decide +kernel) rfl) rfl⟩
 
 -- Witness 4: Entry zero-slot self-loop inserts synthetic trampoline block 0 and diverges in both
--- `LegacyBIR.Execution` and `LCBInput.Execution`.
+-- `BIR.Execution` and `LCBInput.Execution`.
 theorem d5_witness_4_entry_self_loop_diverges :
     ∃ outLCB : LCBInput lcbLinux,
-      EmitLCB.emitUnvalidated (language := s0Lang) (entryLoopBIR lcbLinux) = .ok outLCB ∧
-      LCBEncoding s0Lang (entryLoopBIR lcbLinux) outLCB ∧
+      EmitLCB.emitBIRUnvalidated (language := s0Lang) entryLoopBIR = .ok outLCB ∧
+      BIR.LCBEncoding s0Lang entryLoopBIR outLCB ∧
       outLCB.body.blocks.size = 2 ∧
       (∃ run, (LCBInput.Execution s0Lang.operands.Event tabProject).diverges outLCB run) ∧
-      (∃ run, (LegacyBIR.Execution (language := s0Lang)).diverges (entryLoopBIR lcbLinux) run) := by
+      (∃ run, (BIR.Execution (language := s0Lang)).diverges entryLoopBIR run) := by
   let outLCB : LCBInput lcbLinux := ⟨entryLoopLCBBody, [], #[], EmitLCB.runtimeBytes []⟩
-  have hOutLCB : EmitLCB.emitUnvalidated (language := s0Lang) (entryLoopBIR lcbLinux) = .ok outLCB := rfl
-  have hEnc := emitLCB_encoding (entryLoopBIR_wf lcbLinux (by decide)) hOutLCB
+  have hOutLCB : EmitLCB.emitBIRUnvalidated (language := s0Lang) entryLoopBIR = .ok outLCB := rfl
+  have hEnc := emitBIRLCB_encoding entryLoopBIR_wf hOutLCB
   have hLcbDiv : ∃ run, (LCBInput.Execution s0Lang.operands.Event tabProject).diverges outLCB run := by
     let run : Nat → Option Source.State := fun n =>
       match n with
@@ -1192,13 +684,10 @@ theorem d5_witness_4_entry_self_loop_diverges :
       cases i with
       | zero => exact ⟨⟨0, 0, #[]⟩, ⟨1, 0, #[]⟩, rfl, rfl, hStep0⟩
       | succ _ => exact ⟨⟨1, 0, #[]⟩, ⟨1, 0, #[]⟩, rfl, rfl, hStep1⟩
-  have hBirDiv : ∃ run, (LegacyBIR.Execution (language := s0Lang)).diverges (entryLoopBIR lcbLinux) run := by
-    let p0 := LegacyBIR.entryState (language := s0Lang) (entryLoopBIR lcbLinux)
+  have hBirDiv : ∃ run, (BIR.Execution (language := s0Lang)).diverges entryLoopBIR run := by
+    let p0 := entryLoopBIR.regView.entryState (language := s0Lang)
     refine ⟨fun _ => p0, rfl, fun _ => ?_⟩
-    refine ⟨by with_unfolding_all rfl, ?_, ⟨[], List.append_nil _⟩⟩
-    with_unfolding_all
-    refine ⟨_, rfl, rfl, [], p0, _, rfl, rfl, rfl, ?_⟩
-    exact .nil p0
+    exact execCollapsedStep_sound entryLoopBIR_wf rfl rfl rfl rfl (by with_unfolding_all rfl)
   exact ⟨outLCB, hOutLCB, hEnc, rfl, hLcbDiv, hBirDiv⟩
 
 private theorem sameTargetBranch_block0_steps {x : Int} (hx : Core.IntTy.u8.InRange x) :
@@ -1321,81 +810,38 @@ private theorem sameTargetBranch_observes_false :
 -- observes exit 42 on `true` and exit 7 on `false` in `LCBInput.Execution`.
 theorem d5_witness_5_same_target_branch_split :
     ∃ (outT outF : LCBInput lcbLinux),
-      EmitLCB.emitUnvalidated (language := s0Lang) (sameTargetBranchBIR true lcbLinux) = .ok outT ∧
-      EmitLCB.emitUnvalidated (language := s0Lang) (sameTargetBranchBIR false lcbLinux) = .ok outF ∧
-      LCBEncoding s0Lang (sameTargetBranchBIR true lcbLinux) outT ∧
-      LCBEncoding s0Lang (sameTargetBranchBIR false lcbLinux) outF ∧
+      EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR true) = .ok outT ∧
+      EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR false) = .ok outF ∧
+      BIR.LCBEncoding s0Lang (sameTargetBranchBIR true) outT ∧
+      BIR.LCBEncoding s0Lang (sameTargetBranchBIR false) outF ∧
       outT.body.blocks.size = 3 ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outT (.returned 42 ByteArray.empty) ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outF (.returned 7 ByteArray.empty) := by
   let outT : LCBInput lcbLinux := ⟨sameTargetBranchLCBBody 255, [], #[], EmitLCB.runtimeBytes []⟩
   let outF : LCBInput lcbLinux := ⟨sameTargetBranchLCBBody 0, [], #[], EmitLCB.runtimeBytes []⟩
-  have hOutT : EmitLCB.emitUnvalidated (language := s0Lang) (sameTargetBranchBIR true lcbLinux) = .ok outT := rfl
-  have hOutF : EmitLCB.emitUnvalidated (language := s0Lang) (sameTargetBranchBIR false lcbLinux) = .ok outF := rfl
-  have hEncT := emitLCB_encoding (sameTargetBranchBIR_wf true lcbLinux (by decide) (by decide)) hOutT
-  have hEncF := emitLCB_encoding (sameTargetBranchBIR_wf false lcbLinux (by decide) (by decide)) hOutF
+  have hOutT : EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR true) = .ok outT := rfl
+  have hOutF : EmitLCB.emitBIRUnvalidated (language := s0Lang) (sameTargetBranchBIR false) = .ok outF := rfl
+  have hEncT := emitBIRLCB_encoding (sameTargetBranchBIR_wf true) hOutT
+  have hEncF := emitBIRLCB_encoding (sameTargetBranchBIR_wf false) hOutF
   exact ⟨outT, outF, hOutT, hOutF, hEncT, hEncF, rfl,
     sameTargetBranch_observes_true, sameTargetBranch_observes_false⟩
 
--- Witness 6: Unreachable helper function containing a `.call` has `requiresLCBLinking = false`,
--- satisfies `entry_no_reachable_calls` and `EmitsLCB`, and emits uniquely named `concrete_fn_0`
--- in `additionalJobs`.
-theorem d5_witness_6_unreachable_helper_call :
-    (unreachableHelperBIR lcbLinux).requiresLCBLinking = false ∧
-    ∃ out : LCBInput lcbLinux,
-      (registry (prodPasses lcbLinux)).emit.run (unreachableHelperBIR lcbLinux) = .ok out ∧
-      EmitsLCB s0Lang (unreachableHelperBIR lcbLinux) out ∧
-      out.additionalJobs.length = 1 ∧
-      List.map (fun p => p.2.code.symbol.name) out.additionalJobs = ["concrete_fn_0"] := by
-  let out : LCBInput lcbLinux :=
-    ⟨retBody 42, [(helperFn, EmitLCB.helperJob 0)], #[], EmitLCB.runtimeBytes []⟩
-  have hOut : EmitLCB.emitUnvalidated (language := s0Lang) (unreachableHelperBIR lcbLinux) = .ok out := rfl
-  have hVal : EmitLCB.validateJobs out = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ =>
-      validateJob (EmitLCB.helperJob 0) >>= (fun _ => .ok ())) = .ok ()
-    rw [validateJob_ret42, EmitLCB.helperJob_validateJob 0]; rfl
-  have hEmit : EmitLCB.emit (language := s0Lang) (unreachableHelperBIR lcbLinux) = .ok out := by
-    unfold EmitLCB.emit
-    rw [hOut]
-    dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
-    rw [hVal]
-  have hRun : (registry (prodPasses lcbLinux)).emit.run (unreachableHelperBIR lcbLinux) = .ok out := by
-    change emitGuarded (language := s0Lang) (prodPasses lcbLinux).emit (unreachableHelperBIR lcbLinux) = .ok out
-    rw [show (prodPasses lcbLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_lcb]
-    exact hEmit
-  have hEmits := (emitLCB_emitsLCB (unreachableHelperBIR_wf lcbLinux (by decide) (by decide)) hEmit).2
-  exact ⟨rfl, out, hRun, hEmits, rfl, rfl⟩
-
--- Witness 7: LCB refusal precedence (`requiresLCBLinking` beats `legacyFirstUnsupported`; `.load` cites
+-- Witness 7: LCB refusal precedence (`requiresLCBLinking` beats `firstUnsupported`; `.load` cites
 -- `StorageFormSupported@1`; Case 4 `.invalidLCBJob` on 9-parameter entry BIR with `LCBEncoding`).
 theorem d5_witness_7_lcb_refusal_precedence :
-    (linkingAndU32BIR lcbLinux).requiresLCBLinking = true ∧
-    (legacyFirstUnsupported (language := s0Lang) (linkingAndU32BIR lcbLinux)).isSome = true ∧
-    (registry (prodPasses lcbLinux)).emit.run (linkingAndU32BIR lcbLinux) =
+    linkingAndU32BIR.requiresLCBLinking = true ∧
+    (firstUnsupported (language := s0Lang) linkingAndU32BIR).isSome = true ∧
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run linkingAndU32BIR =
       .error .lcbLinkingUnavailable ∧
-    (registry (prodPasses lcbLinux)).emit.run (loadBIR lcbLinux) =
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run loadBIR =
       .error (.unsupportedFeature lcbLinux (.unsupportedStorage .load mainFn (.instruction ⟨0⟩ 0))) ∧
     FeatureCause.rule (profile := lcbLinux) (.unsupportedStorage .load mainFn (.instruction ⟨0⟩ 0)) =
       BackendPolicy.storageFormRule ∧
     (∃ reason out,
-      EmitLCB.emitUnvalidated (language := s0Lang) (nineParamBIR lcbLinux) = .ok out ∧
-      LCBEncoding s0Lang (nineParamBIR lcbLinux) out ∧
-      (registry (prodPasses lcbLinux)).emit.run (nineParamBIR lcbLinux) =
+      EmitLCB.emitBIRUnvalidated (language := s0Lang) nineParamBIR = .ok out ∧
+      BIR.LCBEncoding s0Lang nineParamBIR out ∧
+      (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run nineParamBIR =
         .error (.invalidLCBJob reason)) := by
-  have hRunLink : (registry (prodPasses lcbLinux)).emit.run (linkingAndU32BIR lcbLinux) =
-      .error .lcbLinkingUnavailable := by
-    change emitGuarded (language := s0Lang) (prodPasses lcbLinux).emit (linkingAndU32BIR lcbLinux) = _
-    rw [show (prodPasses lcbLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_lcb]
-    rfl
-  have hRunLoad : (registry (prodPasses lcbLinux)).emit.run (loadBIR lcbLinux) =
-      .error (.unsupportedFeature lcbLinux (.unsupportedStorage .load mainFn (.instruction ⟨0⟩ 0))) := by
-    change emitGuarded (language := s0Lang) (prodPasses lcbLinux).emit (loadBIR lcbLinux) = _
-    rw [show (prodPasses lcbLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_lcb]
-    rfl
   let out9 : LCBInput lcbLinux :=
     ⟨{ resultWidth := .word
        parameters := Array.replicate 9 .word
@@ -1404,22 +850,20 @@ theorem d5_witness_7_lcb_refusal_precedence :
                      instructions := #[]
                      terminator := .ret (.literal (.word (BitVec.ofInt 32 0))) }] },
      [], #[], EmitLCB.runtimeBytes []⟩
-  have hOut9 : EmitLCB.emitUnvalidated (language := s0Lang) (nineParamBIR lcbLinux) = .ok out9 := rfl
-  have hEnc9 := emitLCB_encoding (nineParamBIR_wf lcbLinux (by decide) (by decide)) hOut9
+  have hOut9 : EmitLCB.emitBIRUnvalidated (language := s0Lang) nineParamBIR = .ok out9 := rfl
+  have hEnc9 := emitBIRLCB_encoding nineParamBIR_wf hOut9
   have hVal9 : EmitLCB.validateJobs out9 = .error (.admission (.resourceLimit "parameters" 9 8)) := by
     unfold EmitLCB.validateJobs
     change validateJob (LCBJob.lcbFunctionJob _) >>= (fun _ => .ok ()) = _
     rw [validateJob_nineParam_err]; rfl
-  have hRun9 : (registry (prodPasses lcbLinux)).emit.run (nineParamBIR lcbLinux) =
+  have hRun9 : (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run nineParamBIR =
       .error (.invalidLCBJob (.admission (.resourceLimit "parameters" 9 8))) := by
-    change emitGuarded (language := s0Lang) (prodPasses lcbLinux).emit (nineParamBIR lcbLinux) = _
-    rw [show (prodPasses lcbLinux).emit = ValidateEmit.emit (language := s0Lang) from rfl,
-      emitGuarded_emit_lcb]
-    unfold EmitLCB.emit
+    change EmitLCB.emitBIR (language := s0Lang) nineParamBIR = _
+    unfold EmitLCB.emitBIR
     rw [hOut9]
     dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
-    rw [hVal9]; rfl
-  exact ⟨rfl, rfl, hRunLink, hRunLoad, rfl, _, out9, hOut9, hEnc9, hRun9⟩
+    rw [hVal9]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, _, out9, hOut9, hEnc9, hRun9⟩
 
 section FinalCarrier
 
@@ -1452,7 +896,7 @@ example :
   have wfSSA := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
   obtain ⟨out, ok, _⟩ :=
-    Concrete.Backend.EmitLLVM.Final.emitBIR_ok_of_wf (bir := bir) rfl wf rfl
+    Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf (bir := bir) rfl wf rfl
   exact ⟨out, ok, (Concrete.Backend.EmitLLVM.emitBIR_validated (language := language)).1 bir out wf ok |>.2⟩
 
 -- The same fixture reaches the final LCB encoder and its exact job validator.
@@ -1513,28 +957,36 @@ private theorem finalHelper_wf : finalHelper.WF (language := language) :=
   Concrete.BIR.Build.build_wf_register (ssa := finalHelperSSA) (bir := finalHelper) rfl
     ((Concrete.SSA.checkHandoff_iff (language := language) finalHelperSSA).mp (by with_unfolding_all rfl))
 
-private def finalWidthSSA (p : Profile) : SSA lowering p :=
-  let ty := lowering.intTy .u32
-  let lhs : SSARead EarlyTy lowering.literal ty := .literal ⟨intLitBytes .u32 1⟩
-  let rhs : SSARead EarlyTy lowering.literal ty := .literal ⟨intLitBytes .u32 2⟩
-  let op : SSAInst lowering :=
-    .op (opcode := .arithmetic (.wrapping .add)) (types := [ty, ty]) (ty := ty)
-      (.reg ⟨0⟩) () (.cons lhs (.cons rhs .nil))
-  ⟨tabProject, mainFn, [(mainFn, ⟨[], some byteTy⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [.located orig0 op], .ret (some ⟨byteTy, byteRead 0⟩), []⟩]⟩)],
-    [], [], []⟩
-
-private def finalWidth (p : Profile) : BIR lowering p :=
-  ⟨tabProject, mainFn, [(mainFn, ⟨[], some byteTy⟩)],
-    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [],
-      [.located orig0 (.op (opcode := .arithmetic (.wrapping .add))
-        (types := [lowering.intTy .u32, lowering.intTy .u32]) (ty := lowering.intTy .u32) (.reg ⟨0⟩) ()
-        (.cons (.literal ⟨intLitBytes .u32 1⟩) (.cons (.literal ⟨intLitBytes .u32 2⟩) .nil)))],
-      .ret (some ⟨byteTy, byteRead 0⟩), []⟩]⟩)], [], #[], [], []⟩
+-- Witness 6: Unreachable helper function containing a `.call` has `requiresLCBLinking = false`,
+-- satisfies `BIR.EmitsLCB` and emits uniquely named `concrete_fn_0`
+-- in `additionalJobs`.
+theorem d5_witness_6_unreachable_helper_call :
+    finalHelper.requiresLCBLinking = false ∧
+    ∃ out : LCBInput lcbLinux,
+      (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run finalHelper = .ok out ∧
+      BIR.EmitsLCB s0Lang finalHelper out ∧
+      out.additionalJobs.length = 1 ∧
+      List.map (fun p => p.2.code.symbol.name) out.additionalJobs = ["concrete_fn_0"] := by
+  let out : LCBInput lcbLinux :=
+    ⟨retBody 42, [(helperFn, EmitLCB.helperJob 0)], #[], EmitLCB.runtimeBytes []⟩
+  have hOut : EmitLCB.emitBIRUnvalidated (language := s0Lang) finalHelper = .ok out := rfl
+  have hVal : EmitLCB.validateJobs out = .ok () := by
+    unfold EmitLCB.validateJobs
+    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ =>
+      validateJob (EmitLCB.helperJob 0) >>= (fun _ => .ok ())) = .ok ()
+    rw [validateJob_ret42, EmitLCB.helperJob_validateJob 0]; rfl
+  have hEmit : EmitLCB.emitBIR (language := s0Lang) finalHelper = .ok out := by
+    unfold EmitLCB.emitBIR
+    rw [hOut]
+    dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
+    rw [hVal]
+  have hRun : (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run finalHelper = .ok out := hEmit
+  have hEmits := ((ValidateEmit.emitBIRLCB_validated (slice := slice0)).1 _ _ finalHelper_wf hRun).2.2
+  exact ⟨rfl, out, hRun, hEmits, rfl, rfl⟩
 
 /-- An unsupported width on the final LCB route produces no assembly. -/
 theorem finalLCB_width_refusal_has_no_assembly :
-    assembleBIRLCB (language := language) (finalWidth lcbLinux) =
+    assembleBIRLCB (language := language) (widthArithBIR .u32 lcbLinux) =
       .error (.inl (.unsupportedFeature lcbLinux
         (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))) :=
   assembleBIRLCB_of_emit_error (by with_unfolding_all rfl)
@@ -1543,6 +995,58 @@ private theorem finalReturn_result :
     (BIR.Execution (language := language)).result (finalReturn lcbLinux 42)
       (finalReturn lcbLinux 42).regView.entryState (.returned 42 ByteArray.empty) :=
   by with_unfolding_all rfl
+
+-- Witness 1a: `return 42` through the final LCB stage observes exit 42 in both BIR and LCB
+-- and establishes `EmitsLCB`.
+theorem d5_witness_1a_return42_lcb :
+    ∃ out : LCBInput lcbLinux,
+      (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run (finalReturn lcbLinux 42) = .ok out ∧
+      ValidateEmit.emitBIR (language := s0Lang) (finalReturn lcbLinux 42) = .ok out ∧
+      BIR.EmitsLCB s0Lang (finalReturn lcbLinux 42) out ∧
+      (BIR.Execution (language := s0Lang)).observes (finalReturn lcbLinux 42) (.returned 42 ByteArray.empty) ∧
+      (LCBInput.Execution s0Lang.operands.Event tabProject).observes out (.returned 42 ByteArray.empty) := by
+  let out : LCBInput lcbLinux := ⟨retBody 42, [], #[], EmitLCB.runtimeBytes []⟩
+  have hUnval : EmitLCB.emitBIRUnvalidated (language := s0Lang) (finalReturn lcbLinux 42) = .ok out := rfl
+  have hVal : EmitLCB.validateJobs out = .ok () := by
+    unfold EmitLCB.validateJobs
+    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ => .ok ()) = .ok ()
+    rw [validateJob_ret42]; rfl
+  have hEmit : EmitLCB.emitBIR (language := s0Lang) (finalReturn lcbLinux 42) = .ok out := by
+    unfold EmitLCB.emitBIR
+    rw [hUnval]
+    dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
+    rw [hVal]
+  have hRun : (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run (finalReturn lcbLinux 42) = .ok out := hEmit
+  have hEmits : BIR.EmitsLCB s0Lang (finalReturn lcbLinux 42) out :=
+    ((ValidateEmit.emitBIRLCB_validated (slice := slice0)).1
+      _ _ (finalReturn_wf lcbLinux) hRun).2.2
+  have hBirObs : (BIR.Execution (language := s0Lang)).observes (finalReturn lcbLinux 42)
+      (.returned 42 ByteArray.empty) :=
+    ⟨_, ⟨_, rfl, .nil _⟩, finalReturn_result⟩
+  have hLcbObs : (LCBInput.Execution s0Lang.operands.Event tabProject).observes out
+      (.returned 42 ByteArray.empty) :=
+    retBody_observes out (by decide) rfl
+  exact ⟨out, hRun, hEmit, hEmits, hBirObs, hLcbObs⟩
+
+-- Witness 1b: `return 42` through the final LLVM stages on `x86_64Linux` vs `aarch64Macos`
+-- establishes `LLVMMetadataMatches`, `LauncherMatches`, `ComponentOwnsSymbols`, and distinct
+-- target headers on BOTH `.component` and `.launcher`.
+theorem d5_witness_1b_return42_llvm_targets :
+    ∃ (outLinux : LLVMInput llvmLinux) (outMac : LLVMInput llvmMac),
+      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .x86_64Linux)).run (finalReturn llvmLinux 42) = .ok outLinux ∧
+      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (finalReturn llvmMac 42) = .ok outMac ∧
+      BIR.LLVMMetadataMatches (finalReturn llvmLinux 42) outLinux ∧
+      BIR.LLVMMetadataMatches (finalReturn llvmMac 42) outMac ∧
+      outLinux.packageBytes.component ≠ outMac.packageBytes.component ∧
+      outLinux.packageBytes.launcher ≠ outMac.packageBytes.launcher := by
+  obtain ⟨outLinux, hOutL⟩ : ∃ o, EmitLLVM.emitBIR (language := s0Lang) (finalReturn llvmLinux 42) = .ok o :=
+    ⟨_, rfl⟩
+  obtain ⟨outMac, hOutM⟩ : ∃ o, EmitLLVM.emitBIR (language := s0Lang) (finalReturn llvmMac 42) = .ok o :=
+    ⟨_, rfl⟩
+  exact ⟨outLinux, outMac, hOutL, hOutM,
+    EmitLLVM.emitBIR_metadataMatches hOutL, EmitLLVM.emitBIR_metadataMatches hOutM,
+    llvm_linux_ne_mac_bytesAt outLinux outMac .component,
+    llvm_linux_ne_mac_bytesAt outLinux outMac .launcher⟩
 
 private theorem finalReturn_safe : ProgramSafe (BIR.Execution (language := language)) (finalReturn lcbLinux 42) := by
   intro st hStuck
@@ -1674,14 +1178,14 @@ theorem d5_mutant_07_lcb_invalid_input_refusal :
   rcases refused with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
 
 theorem d5_mutant_08_lcb_wrong_feature_cause_iss0117 :
-    ¬ (ValidateEmit.emitBIRLCBEntry (slice := slice0)).refusal (finalWidth lcbLinux)
+    ¬ (ValidateEmit.emitBIRLCBEntry (slice := slice0)).refusal (widthArithBIR .u32 lcbLinux)
       (.unsupportedFeature lcbLinux
         (.unsupportedOperation (.arithmetic (.wrapping .add)) mainFn (.instruction ⟨0⟩ 0))) := by
   intro refused
   rcases refused with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, cause, scan, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩
   · cases eq
   · cases eq
-  · have actual : firstUnsupported (language := language) (finalWidth lcbLinux) =
+  · have actual : firstUnsupported (language := language) (widthArithBIR .u32 lcbLinux) =
         some (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)) := rfl
     rw [actual] at scan
     cases Option.some.inj scan
@@ -1721,11 +1225,9 @@ theorem d5_mutant_11_llvm_spurious_u32_refusal :
       (stack := llvmLinux.maxImageStackBytes) (work := llvmLinux.maxSSAWork) fun _ =>
         .error (.unsupportedFeature llvmLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))).Validated := by
   intro valid
-  have wf : (finalWidth llvmLinux).WF (language := language) :=
-    Concrete.BIR.Build.build_wf_register (ssa := finalWidthSSA llvmLinux) (bir := finalWidth llvmLinux) rfl
-      ((Concrete.SSA.checkHandoff_iff (language := language) (finalWidthSSA llvmLinux)).mp (by with_unfolding_all rfl))
-  obtain ⟨cause, scan, _⟩ := valid.2 (finalWidth llvmLinux) _ wf rfl
-  have noneFound : firstUnsupported (language := language) (finalWidth llvmLinux) = none := rfl
+  have wf := widthArithBIR_wf .u32 llvmLinux (by decide +kernel) rfl
+  obtain ⟨cause, scan, _⟩ := valid.2 (widthArithBIR .u32 llvmLinux) _ wf rfl
+  have noneFound : firstUnsupported (language := language) (widthArithBIR .u32 llvmLinux) = none := rfl
   rw [noneFound] at scan
   cases scan
 

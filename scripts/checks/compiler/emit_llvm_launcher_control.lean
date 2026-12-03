@@ -5,7 +5,7 @@ import Concrete.Backend.EmitLLVM
 
 Renders the component (`@concrete_body`) and standalone launcher (`launcherItems`, i.e.,
 `declare i32 @concrete_body()` followed by `Backend.Runtime.llvmDiagnostics`) emitted by
-`Concrete.Backend.EmitLLVM.emit` for two sample programs:
+`Concrete.Backend.EmitLLVM.emitBIR` for two sample programs:
 
 1. `fn main() -> u8 { return 42; }` (must exit 42 with empty stdout and stderr);
 2. `fn main() -> u8 { return 255 + 1; }` (must exit 134 with empty stdout and the exact trap
@@ -55,7 +55,7 @@ def llvmProfile (target : Backend.LCB.Target) : Profile :=
   ⟨.llvm, target, 8, 4096, 1000000⟩
 
 /-- Sample BIR for `fn main() -> u8 { return 42; }`. -/
-def return42BIR (target : Backend.LCB.Target) : LegacyBIR sLow (llvmProfile target) :=
+def return42BIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=
   let b0 : EmitLLVM.BIRBlock sLow :=
     { id := ⟨0⟩
       params := []
@@ -72,12 +72,12 @@ def return42BIR (target : Backend.LCB.Target) : LegacyBIR sLow (llvmProfile targ
     declarations := [] }
 
 /-- Sample BIR for `fn main() -> u8 { return 255 + 1; }` with runtime overflow trap at site 0. -/
-def overflowBIR (target : Backend.LCB.Target) : LegacyBIR sLow (llvmProfile target) :=
+def overflowBIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=
   let b0 : EmitLLVM.BIRBlock sLow :=
     { id := ⟨0⟩
       params := []
-      body := [⟨overflowOrigin, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩
-        (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩]
+      body := [.located overflowOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩)
+        (.literal ⟨[255]⟩) (.literal ⟨[1]⟩))]
       ending := .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨sU8, .value ⟨0⟩⟩]⟩
       boundaryOrigins := [] }
   let b1 : EmitLLVM.BIRBlock sLow :=
@@ -98,26 +98,26 @@ def overflowBIR (target : Backend.LCB.Target) : LegacyBIR sLow (llvmProfile targ
 -- `LLVMMetadataMatches` / `LauncherMatches`, tying `launcherItems` to `llvmBodyDefinition`.
 example :
     ∃ out,
-      EmitLLVM.emit (language := sLang) (return42BIR .x86_64Linux) = .ok out ∧
-      LLVMMetadataMatches (return42BIR .x86_64Linux) out ∧
+      EmitLLVM.emitBIR (language := sLang) (return42BIR .x86_64Linux) = .ok out ∧
+      BIR.LLVMMetadataMatches (return42BIR .x86_64Linux) out ∧
       out.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
       out.launcher.items = launcherItems [] := by
   refine ⟨_, rfl, ?_, rfl, rfl⟩
-  exact EmitLLVM.emit_metadataMatches (language := sLang) (bir := return42BIR .x86_64Linux) rfl
+  exact EmitLLVM.emitBIR_metadataMatches (language := sLang) (bir := return42BIR .x86_64Linux) rfl
 
 example :
     ∃ out,
-      EmitLLVM.emit (language := sLang) (overflowBIR .x86_64Linux) = .ok out ∧
-      LLVMMetadataMatches (overflowBIR .x86_64Linux) out ∧
+      EmitLLVM.emitBIR (language := sLang) (overflowBIR .x86_64Linux) = .ok out ∧
+      BIR.LLVMMetadataMatches (overflowBIR .x86_64Linux) out ∧
       out.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
       out.launcher.items = launcherItems [expectedTrapLine] := by
   refine ⟨_, rfl, ?_, rfl, rfl⟩
-  exact EmitLLVM.emit_metadataMatches (language := sLang) (bir := overflowBIR .x86_64Linux) rfl
+  exact EmitLLVM.emitBIR_metadataMatches (language := sLang) (bir := overflowBIR .x86_64Linux) rfl
 
 -- Kernel-checked negative control: bare `Backend.Runtime.llvmDiagnostics` (missing the
 -- body declaration) violates `LauncherMatches`.
 example :
-    ¬ LauncherMatches (overflowBIR .x86_64Linux)
+    ¬ BIR.LauncherMatches (overflowBIR .x86_64Linux)
       ⟨⟨[llvmBodyDefinition, .endFunction]⟩,
        ⟨Backend.Runtime.llvmDiagnostics [expectedTrapLine]⟩,
        (overflowBIR .x86_64Linux).sites⟩ := by
@@ -148,10 +148,10 @@ private def resolveTarget (arg? : Option String) : IO Backend.LCB.Target :=
     | none => throw (IO.userError s!"unknown target: {name}")
 
 private def emitCase {target : Backend.LCB.Target} (label : String)
-    (bir : LegacyBIR sLow (llvmProfile target)) (dest : System.FilePath) :
+    (bir : BIR sLow (llvmProfile target)) (dest : System.FilePath) :
     IO (LLVMInput (llvmProfile target)) := do
-  match EmitLLVM.emit (language := sLang) bir with
-  | .error _ => throw (IO.userError s!"EmitLLVM.emit failed on {label}")
+  match EmitLLVM.emitBIR (language := sLang) bir with
+  | .error _ => throw (IO.userError s!"EmitLLVM.emitBIR failed on {label}")
   | .ok out =>
     IO.FS.createDirAll dest
     IO.FS.writeBinFile (dest / "component.ll") (out.bytesAt .component)
