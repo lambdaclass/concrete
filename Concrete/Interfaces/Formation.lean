@@ -962,36 +962,66 @@ def MemoryBlock.promotionPlaces {Ty : Type} {lang : LoweringLanguage Ty} (block 
     List (Sigma (MemoryPlace Ty)) :=
   block.params ++ block.body.flatMap (fun op => op.instruction.promotionPlaces) ++ block.ending.promotionPlaces
 
-/-- Each promoted place agrees with the classification that selects physical locals.
-A virtual place denotes a whole register value. Every place type must be suitable
+/-- Every virtual place in this inventory denotes a whole register value. -/
+def WholeVirtual {Ty : Type} (places : List (Sigma (MemoryPlace Ty))) : Prop :=
+  ∀ p ∈ places, p.2.storage = .virtual → p.2.logical.path = []
+
+def Memory.VirtualPlacesWhole {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, WholeVirtual (MemoryBlock.promotionPlaces b)
+
+/-- Addresses are taken only from materialized places. -/
+def MemoryInst.addressOperands {Ty : Type} {lang : LoweringLanguage Ty} :
+    MemoryInst lang → List (Sigma (MemoryPlace Ty))
+  | .op _ _ _ _ addresses => addresses
+  | _ => []
+
+def Memory.AddressesMaterialized {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : Prop :=
+  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ op ∈ b.body,
+    ∀ addr ∈ op.instruction.addressOperands, addr.2.storage = .materialized
+
+def Memory.checkAddressesMaterialized {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (memory : Memory lang profile) : Bool :=
+  memory.functions.all fun fn => fn.2.2.blocks.toList.all fun b => b.body.all fun op =>
+    op.instruction.addressOperands.all fun addr => addr.2.storage == .materialized
+
+theorem Memory.checkAddressesMaterialized_iff {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} (memory : Memory lang profile) :
+    memory.checkAddressesMaterialized = true ↔ memory.AddressesMaterialized := by
+  simp only [checkAddressesMaterialized, AddressesMaterialized, List.all_eq_true, beq_iff_eq]
+
+/-- Each promoted place agrees with its storage classification and has a type suitable
 for an SSA definition, including the result of loading a projected field. -/
 def Memory.PromotionPlacesWF (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Memory lang profile) : Prop :=
-  ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ p ∈ MemoryBlock.promotionPlaces b,
-    AList.lookup ((AList.lookup memory.storage fn.1).getD []) p.2.logical.root = some p.2.storage ∧
-    (p.2.storage = .virtual → p.2.logical.path = []) ∧
-    typeValid language memory.declarations profile.memoryTarget p.1 = true
+  memory.VirtualPlacesWhole ∧ memory.AddressesMaterialized ∧
+    ∀ fn ∈ memory.functions, ∀ b ∈ fn.2.2.blocks.toList, ∀ p ∈ MemoryBlock.promotionPlaces b,
+      AList.lookup ((AList.lookup memory.storage fn.1).getD []) p.2.logical.root = some p.2.storage ∧
+      typeValid language memory.declarations profile.memoryTarget p.1 = true
 
 def Memory.checkPromotionPlaces (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Memory lang profile) : Bool :=
-  memory.functions.all fun fn =>
-    let classes := (AList.lookup memory.storage fn.1).getD []
-    fn.2.2.blocks.toList.all fun b => (MemoryBlock.promotionPlaces b).all fun p =>
-      (AList.lookup classes p.2.logical.root == some p.2.storage) &&
-      (decide (p.2.storage = .virtual → p.2.logical.path = []) &&
-       typeValid language memory.declarations profile.memoryTarget p.1)
+  (memory.functions.all fun fn => fn.2.2.blocks.toList.all fun b =>
+    (MemoryBlock.promotionPlaces b).all fun p => decide (p.2.storage = .virtual → p.2.logical.path = [])) &&
+  (memory.checkAddressesMaterialized &&
+    memory.functions.all fun fn =>
+      let classes := (AList.lookup memory.storage fn.1).getD []
+      fn.2.2.blocks.toList.all fun b => (MemoryBlock.promotionPlaces b).all fun p =>
+        (AList.lookup classes p.2.logical.root == some p.2.storage) &&
+        typeValid language memory.declarations profile.memoryTarget p.1)
 
 theorem Memory.checkPromotionPlaces_iff (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Memory lang profile) :
     memory.checkPromotionPlaces language = true ↔ memory.PromotionPlacesWF language := by
-  simp only [checkPromotionPlaces, PromotionPlacesWF, List.all_eq_true, Bool.and_eq_true,
-    beq_iff_eq, decide_eq_true_eq]
+  simp only [checkPromotionPlaces, PromotionPlacesWF, VirtualPlacesWhole, WholeVirtual,
+    checkAddressesMaterialized_iff, List.all_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
 
-/-- Each virtual block parameter names a distinct whole root in the renaming environment.
+/-- Virtual block parameters name distinct roots in the renaming environment.
 Materialized destinations are written in order and may overlap. -/
 def VirtualParamDestinations {Ty : Type} (params : List (Sigma (MemoryPlace Ty))) : Prop :=
   let ps := params.filter fun p => p.2.storage == .virtual
-  (ps.map (fun p => p.2.logical.root)).Nodup ∧ ∀ p ∈ ps, p.2.logical.path = []
+  (ps.map (fun p => p.2.logical.root)).Nodup
 
 def Memory.VirtualParamsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (memory : Memory lang profile) : Prop :=
@@ -1001,12 +1031,13 @@ def Memory.checkVirtualParams {Ty : Type} {lang : LoweringLanguage Ty} {profile 
     (memory : Memory lang profile) : Bool :=
   memory.functions.all fun fn => fn.2.2.blocks.toList.all fun b =>
     let ps := b.params.filter (fun p => p.2.storage == .virtual)
-    decide (ps.map (fun p => p.2.logical.root)).Nodup && ps.all (fun p => p.2.logical.path.isEmpty)
+    decide (ps.map (fun p => p.2.logical.root)).Nodup
 
 theorem Memory.checkVirtualParams_iff {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (memory : Memory lang profile) : memory.checkVirtualParams = true ↔ memory.VirtualParamsWF := by
-  simp only [checkVirtualParams, VirtualParamsWF, VirtualParamDestinations, List.all_eq_true, Bool.and_eq_true,
-    decide_eq_true_eq, List.isEmpty_iff]
+    (memory : Memory lang profile) :
+    memory.checkVirtualParams = true ↔ memory.VirtualParamsWF := by
+  simp only [checkVirtualParams, VirtualParamsWF, VirtualParamDestinations, List.all_eq_true,
+    decide_eq_true_eq]
 
 /-- These checks include instruction destinations, block parameters and terminators, whose
 operands do not all occur in an opcode's argument list. They inspect every stored block. -/
@@ -4165,3 +4196,32 @@ example :
 end Controls
 
 end Concrete.Interfaces
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.originOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.regReads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.successors.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.DefPoint.strictlyBefore.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.DefSite.DominatesUse.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryBlock.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.formationFacts.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryRead.formationOperand.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryRead.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryTerm.formationOperands.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Reachable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofBIR.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofSSA.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.reads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.expandGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.functionDefTable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.isIntType.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opcodeSignatureOk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.placeValid.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.reachGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.typeValid.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.promotionPlaces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.normalize.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.addressOperands.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.addressOperands._sparseCasesOn_1.else_eq

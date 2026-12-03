@@ -734,3 +734,9 @@ def earlyProposal : Array UInt64 :=
   earlyProposalTree.fill (Array.replicate (earlyRawGrammar.layout.scratch + 1) 0)
 
 end ConcreteSpec.GrammarVerification
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarVerification.SparseTree.bounded.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarVerification.SparseTree.fill.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarVerification.SparseTree.lookup.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarVerification.earlyProposal.eq_1

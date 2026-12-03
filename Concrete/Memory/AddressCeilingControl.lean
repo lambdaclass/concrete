@@ -34,7 +34,16 @@ private abbrev Language : CoreLanguage := {sliceLanguage slice0 with
     | .primitive prim args => baseLang.safety (.primitive prim args)
     | .call callee args => baseLang.safety (.call callee args)
     | .abort => baseLang.safety .abort
-  layout, literal, encodeOther := encode, decodeOther := decode}
+  layout, literal,
+  literalCopy := by
+    intro ty bytes value h
+    change (ty == aggregateTy || ty == blockTy || baseLang.operands.isCopy ty) = true
+    unfold literal at h
+    split at h
+    · rename_i selected
+      simp [(Bool.and_eq_true_iff.mp selected).1]
+    · simp [baseLang.literalCopy _ _ _ h]
+  encodeOther := encode, decodeOther := decode}
 private abbrev lowering := sliceLoweringLanguage slice0
 private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
 private abbrev State := MemoryRegisters Language profile

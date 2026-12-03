@@ -1,6 +1,6 @@
 import Concrete.Memory.Refinement
 import Concrete.Memory.TransferRollbackControl
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 namespace Concrete.Memory.TransferControl
 

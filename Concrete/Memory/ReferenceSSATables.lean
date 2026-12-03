@@ -1,7 +1,7 @@
 import Concrete.Memory.ReferenceSSA
 import ConcreteSpec.Proofs.Basics
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Formation
 
 namespace Concrete.Memory.ReferenceSSA
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces

@@ -78,7 +78,13 @@ def main():
             return run(['lean', '-DwarningAsError=true', '-DautoImplicit=false',
                         '-R', tmp, '-o', str(file.with_suffix('.olean')), str(file)], env=env)
 
-        scans = [('ConcreteSpec', 'semantic environment scan', None)]
+        scans = [
+            ('ConcreteSpec', 'semantic environment scan', None),
+            # Realizing decodeStatement1's equations in the definer brings the
+            # nested-pattern splitter into this protected import closure. The
+            # uncached syntax walk exhausted the scanner's heartbeat budget.
+            ('ConcreteSpec.Spec.SliceGrammar', 'grammar with realized equation splitters', None),
+        ]
         serial = 0
 
         def semantic_file(source, *, namespace=None):

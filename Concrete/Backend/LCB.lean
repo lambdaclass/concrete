@@ -226,6 +226,12 @@ def jobRefusal : LeanCompilerBackend.Verified.CompileError → Refusal
     .backendProfile "LCB" error.message
   | e => .internal s!"LCB job: {repr e}"
 
+theorem jobRefusal_exitCode (e : LeanCompilerBackend.Verified.CompileError) :
+    (jobRefusal e).exitCode = (Interfaces.StageFailure.invalidLCBJob e).outcome.exitCode := by
+  cases e <;> try rfl
+  rename_i cause
+  cases cause <;> rfl
+
 /-- Map pure `EmitLCB.AssembleError` to provisional `Refusal`. -/
 def assembleRefusal : EmitLCB.AssembleError → Refusal
   | .compile e => jobRefusal e

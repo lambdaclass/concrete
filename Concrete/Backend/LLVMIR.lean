@@ -342,3 +342,44 @@ def renderPieces (pieces : List Piece) : String := String.join (pieces.map Piece
 def render (items : List Item) : String := renderPieces (items.flatMap Item.pieces)
 
 end Concrete.Backend.LLVM
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Immediate.natural.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Immediate.token.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Immediate.value.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Item.pieces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Opening.char.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Piece.render.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Separator.char.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Width.bits.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.Width.ofCore.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.decimal.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.instBEqGlobal.beq._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.render.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.renderPieces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.NumberPrefix.text.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.arg.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.arithmetic.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.assign.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.byteString.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.byteText.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.callArgs.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.callArgs.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.callPieces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.commaSeparated.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.conversion.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.defineEnd.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.defineEndTail.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.defineEndTail.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.framed.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.global.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.imm.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.instructionPieces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.labelName.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.localName.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.numbered.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.terminatorPieces.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.text.congr_simp
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.text.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.typeCode.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LLVM.typed.eq_1

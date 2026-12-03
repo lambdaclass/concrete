@@ -160,11 +160,13 @@ private def argLanguage : CoreLanguage where
   layout := fun _ _ _ => some ⟨1, 1, .nil⟩
   scalarType := fun _ => some (.int .u8)
   literal := fun _ bytes => bytes.head?.map fun byte => .scalar (.int .u8 (Int.ofNat byte.toNat))
+  literalCopy := by intros; rfl
   typeDecidableEq := inferInstance
   fieldType := fun _ _ => none
   activeFields := fun _ _ _ => none
   operation := fun _ _ _ _ _ _ _ _ _ _ _ => False
   preservesResidentHandles := by intro _ _ _ _ _ _ _ _ _ _ _ h; cases h
+  preservesOwnIdsBounded := by intro _ _ _ _ _ _ _ _ _ _ _ h; cases h
   checkTrap := fun _ _ _ => false
   field := fun _ _ => none
   replaceField := fun _ _ _ => none

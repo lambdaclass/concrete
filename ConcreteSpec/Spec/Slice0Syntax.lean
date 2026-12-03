@@ -34,3 +34,8 @@ def Expr.toCore : Expr → ConcreteSpec.Expr
 def Stmt.toCore (s : Stmt) : ConcreteSpec.Stmt := .let_ (.name s.x) (.scalar (.int .u8)) s.e.toCore
 
 end ConcreteSpec.Slice0
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0.Atom.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0.Expr.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0.Stmt.toCore.eq_1

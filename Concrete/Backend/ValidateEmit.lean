@@ -2,9 +2,9 @@ import Concrete.Interfaces.Pipeline
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB
 import Concrete.Backend.LCBWordLemmas
-import Concrete.SealedEquations.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Contracts
-import ConcreteSpec.SealedEquations.StageInterface
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
+import ConcreteSpec.StageInterface
 
 /-!
 # Production backend emitter selection, LCB semantic preservation, and validator

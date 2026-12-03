@@ -145,6 +145,18 @@ inductive ElabRefusal where
   | sliceMismatch (expected actual : Slice)
   | source (cause : RefusalCause)
 
+/-- Scope of a failed check on a producer's candidate. -/
+inductive ValidationSite where
+  | program
+  | function (fn : FnId)
+  | position (fn : FnId) (pos : FeaturePosition)
+
+inductive FailureClass where
+  | refused
+  | incomplete
+  | internal
+  deriving DecidableEq
+
 /-- Failure channel shared by post-elaboration compiler stages. Checker refusals on
 both checked and unchecked routes use `.admission (.refused cause)` so there is one
 refusal representation across both routes. -/
@@ -154,8 +166,23 @@ inductive StageFailure where
   | unsupportedProfile (rule : RuleId)
   | unsupportedFeature (profile : Profile) (cause : FeatureCause profile)
   | invalidInput (rule : RuleId)
+  | validationFailed (rule : RuleId) (site : ValidationSite)
   | lcbLinkingUnavailable
   | invalidLCBJob (reason : LeanCompilerBackend.Verified.CompileError)
+
+/-- Classify a stage failure by the corresponding driver's exit class. -/
+def StageFailure.outcome : StageFailure → FailureClass
+  | .admission (.refused (.parser (.internal _) _)) => .internal
+  | .admission (.refused (.lexical (.digitLimit _) _)) => .incomplete
+  | .admission (.refused _) => .refused
+  | .admission (.fragment _) | .admission (.missingLocation _) | .admission .unmappedEvidence => .internal
+  | .resource _ | .unsupportedProfile _ | .unsupportedFeature .. | .lcbLinkingUnavailable =>
+    .incomplete
+  | .invalidInput _ | .validationFailed .. => .internal
+  | .invalidLCBJob (.admission (.resourceLimit ..))
+  | .invalidLCBJob (.admission (.unsupported _))
+  | .invalidLCBJob (.admission (.unsupportedHighMultiplyWidth ..)) => .incomplete
+  | .invalidLCBJob _ => .internal
 
 /-- Local value types and field projections use the integrated spec type family. -/
 structure Place (Ty : Type) (_ty : Ty) where
@@ -2140,3 +2167,48 @@ theorem BackendOutput.eq_lcb {profile : Profile} (h : profile.backend = .lcb) :
   unfold BackendOutput; rw [h]
 
 end Concrete.Interfaces
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Account.sourcesOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.AtLang.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.body.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.boundaryOrigins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.ending.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.id.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.params.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.blocks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.entry.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFGEdge.arguments.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFGEdge.target.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LCBInput.body.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LLVMInput.component.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LLVMInput.moduleAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LLVMModule.items.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LocatedOp.instruction.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.LocatedOp.origin.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.declarations.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.entry.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.functions.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.mutableLocals.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.project.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.signatures.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryPlace.logical.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Place.root.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Profile.backendTarget.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Profile.llvmDataLayout.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Profile.llvmTriple.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.successors.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.successors.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.trapOrigin.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.TrapEntry.diagnosticLine.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.sliceLoweringLanguage.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Account.MapsTo.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.slotCount.eq_1

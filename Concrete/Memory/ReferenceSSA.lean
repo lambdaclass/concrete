@@ -1,5 +1,5 @@
 import Concrete.Interfaces.Pipeline
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-!
 # Typed Memory-to-SSA construction
@@ -866,7 +866,7 @@ def buildSSA {slice : Slice} {profile : Profile}
   if ssa.checkRegisterFormation (language := EarlyLang slice) then
     return ssa
   else
-    throw (.invalidInput invalidMemoryRule)
+    throw (.validationFailed ⟨``SSA.RegisterFormation, 1⟩ .program)
 
 theorem buildSSA_registerFormation {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}

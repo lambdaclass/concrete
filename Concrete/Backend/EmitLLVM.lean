@@ -1,9 +1,9 @@
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
-import Concrete.SealedEquations.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Formation
 
 /-!
 # Production two-module LLVM emitter

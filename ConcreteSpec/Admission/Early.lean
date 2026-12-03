@@ -1,6 +1,5 @@
 import ConcreteSpec.Admission
 import ConcreteSpec.StageInterface
-import ConcreteSpec.SealedEquations.StageInterface
 
 namespace ConcreteSpec.Admission
 open StageInterface

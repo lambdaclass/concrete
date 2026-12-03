@@ -700,3 +700,11 @@ theorem VerificationInputs.exactTable {count : Nat} {grammar : SharedGrammar cou
     Option.map_some]
 
 end ConcreteSpec.StageGrammar
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.CheckedTable.mk.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.ParseCursor.require.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.SharedGrammar.grammar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.SharedGrammar.rawGrammar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.acceptedRank.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.zeroTokenStepBound.eq_1

@@ -54,3 +54,8 @@ def verifyRun (program : Array VerifyInstruction) (s : VerifyState) : Nat → Na
       (steps + 1, result)
 
 end ConcreteSpec.StageGrammar
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.VerifyState.advance.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.VerifyState.step.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.verifyRun.eq_1
