@@ -1,4 +1,4 @@
-import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Pipeline
 
 /-! The instruction cases and witness fields used by the seal-fit fixtures,
 adapted from the IR1 spike at `6580b6917`. -/
@@ -139,14 +139,6 @@ example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
       (updateRho rho root (some ⟨fieldTy, .value dest⟩)) :=
   .destructure .materialized (.cons .virtual .nil)
 
-/-- The checked-add expansion preserves the one supported residual test.
-Discharged tests do not take part in execution. -/
-def ResidualChecksSupported : MemoryInst lang → Prop
-  | .op _ _ _ checks addresses =>
-      addresses = [] ∧ ∀ check ∈ checks, check.disposition = .residual →
-        check.discriminator = 0 ∧ check.trap = .overflow
-  | _ => False
-
 def ResidualDestination (origin : Origin) {t : IntTy}
     (dst : MemoryPlace _ (lang.intTy t)) (next : SSABlock lang)
     (param : SSAValue _ (lang.intTy t)) (resume : Rho _ lang.literal) : Prop :=
@@ -157,26 +149,28 @@ def ResidualDestination (origin : Origin) {t : IntTy}
 
 /-- A residual add ends a segment. Its success continuation is a separate
 segment, with its own entry renaming for the explicit carried arguments. -/
-structure InstRenames.ResidualAdd (memory : Memory lang profile) (ssa : SSA lang profile)
+structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
     (fn : FnId) (block : BlockId) (idx : Nat)
-    (before afterReads : Rho language.operands.Ty lang.literal)
-    (source : LocatedOp (MemoryInst lang)) (loads : List (SSAOp lang)) (t : IntTy)
-    (dst : MemoryPlace _ (lang.intTy t)) (sum : SSAValue _ (lang.intTy t))
-    (flag : SSAValue _ lang.bool) (lhs rhs : SSARead _ lang.literal (lang.intTy t))
-    (target : Occurrence) (edge : CFGEdge (Sigma (SSARead _ lang.literal)))
-    (next : SSABlock lang) (param : SSAValue _ (lang.intTy t))
-    (resume : Rho language.operands.Ty lang.literal) : Prop where
+    (before afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal)
+    (source : LocatedOp (MemoryInst (sliceLoweringLanguage slice))) (loads : List (SSAOp (sliceLoweringLanguage slice))) (t : IntTy)
+    (dst : MemoryPlace _ ((sliceLoweringLanguage slice).intTy t)) (sum : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
+    (flag : SSAValue _ (sliceLoweringLanguage slice).bool) (lhs rhs : SSARead _ (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
+    (target : Occurrence) (edge : CFGEdge (Sigma (SSARead _ (sliceLoweringLanguage slice).literal)))
+    (next : SSABlock (sliceLoweringLanguage slice)) (param : SSAValue _ ((sliceLoweringLanguage slice).intTy t))
+    (resume : Rho EarlyTy (sliceLoweringLanguage slice).literal) : Prop where
   sourceAt : memory.InstructionAt ⟨fn, block, .instruction idx⟩ source
   operands : ∃ l r middle leftLoads rightLoads,
     source.instruction.ResidualPlainAdd t dst l r ∧
-    ReadRenames (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
-    ReadRenames (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
+    ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
     loads = leftLoads ++ rightLoads
-  checks : ResidualChecksSupported source.instruction
-  guard : ResidualGuard ssa fn source.origin t sum flag lhs rhs target edge next param
-  destination : ResidualDestination source.origin dst next param resume
+  checks : memory.SSAResidualChecksSupported = true
+  guard : ResidualGuard (language := sliceLanguage slice) ssa fn source.origin t sum flag lhs rhs target edge next param
+  destination : ResidualDestination (language := sliceLanguage slice) source.origin dst next param resume
 
-theorem InstRenames.ResidualAdd.checkedAddPair {memory : Memory lang profile} {ssa : SSA lang profile}
+theorem InstRenames.ResidualAdd.checkedAddPair {slice : Slice} {memory : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile}
     {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param resume}
     (add : InstRenames.ResidualAdd memory ssa fn block idx before afterReads source loads
       t dst sum flag lhs rhs target edge next param resume) :

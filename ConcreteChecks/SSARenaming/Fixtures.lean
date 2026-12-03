@@ -163,29 +163,27 @@ private abbrev secondNext : SSABlock low := residualGraph.blocks[5]
 private abbrev firstEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨2⟩, [regRead 0]⟩
 private abbrev secondEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨4⟩, [regRead 3, regRead 2]⟩
 
-theorem checkedAddSupported (dst : MemoryPlace EarlyTy u8) (lhs rhs : MemoryRead EarlyTy low.literal u8) :
-    ResidualChecksSupported (language := L) (checkedAdd dst lhs rhs) :=
-  ⟨rfl, fun _ member _ => List.mem_singleton.mp member ▸ ⟨rfl, rfl⟩⟩
+theorem residualSupported : residualInput.SSAResidualChecksSupported = true := rfl
 
-private theorem firstRenames :
-    InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+theorem firstRenames :
+    InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
   refine ⟨⟨_, _, _, 1, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, checkedAddSupported _ _ _, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
   refine ⟨[], residualGraph, residualGraph.blocks[1], 0, rfl, .head _, rfl,
     .tail _ (.head _), rfl, rfl, rfl, rfl, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, residualGraph.blocks[2], rfl, rfl,
     .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, by decide, rfl, 0, rfl, rfl⟩
 
-private theorem secondRenames :
-    InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 3
+theorem secondRenames :
+    InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 3
       continuationRho continuationRho
       ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho := by
   refine ⟨⟨_, _, _, 3, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, checkedAddSupported _ _ _, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
   refine ⟨[], residualGraph, residualGraph.blocks[3], 0, rfl, .head _, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨3⟩, []⟩, residualGraph.blocks[4], rfl, rfl,
@@ -414,11 +412,11 @@ private def ResidualBody (fn : FnId) (m : MemoryBlock low)
   ∃ first,
     BlockImage residualOutput fn m w first ∧ EntryImage residualOutput fn m.id ∧
     first.body = [firstOp] ∧
-    InstRenames.ResidualAdd (language := L) residualInput residualOutput fn m.id 1
+    InstRenames.ResidualAdd residualInput residualOutput fn m.id 1
       (w.entryRho m.id) (w.entryRho m.id)
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho ∧
-    InstRenames.ResidualAdd (language := L) residualInput residualOutput fn m.id 3
+    InstRenames.ResidualAdd residualInput residualOutput fn m.id 3
       continuationRho continuationRho
       ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho
@@ -452,7 +450,7 @@ the destination obligation, but the fetched operands belong to the other add. -/
 theorem wrongGuardRefused (sum : SSAValue EarlyTy u8) (flag : SSAValue EarlyTy low.bool)
     (lhs rhs : SSARead EarlyTy low.literal u8) (edge : CFGEdge (Sigma (SSARead EarlyTy low.literal)))
     (next : SSABlock low) (param : SSAValue EarlyTy u8) :
-    ¬ InstRenames.ResidualAdd (language := L) residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+    ¬ InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       sum flag lhs rhs (atInst 2 0) edge next param (mutantResume param) := by
   intro rename

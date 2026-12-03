@@ -5,9 +5,47 @@ namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
+section Support
+
+variable {slice : Slice} {profile : Profile}
+variable {memory : Memory (sliceLoweringLanguage slice) profile} {occ : Occurrence}
+variable {origin : Origin} {t : IntTy}
+variable {dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t)}
+variable {lhs rhs : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}
+variable {checks : List OperationCheck} {addresses : List (Sigma (MemoryPlace EarlyTy))}
+
+/-- Specialize the registry preflight to a fetched residual plain add. -/
+theorem residualSupportAt
+    (supported : memory.SSAResidualChecksSupported = true)
+    (fetched : memory.InstructionAt occ
+      ⟨origin, .op (opcode := .arithmetic (.plain .add)) dst () (.cons lhs (.cons rhs .nil)) checks addresses⟩)
+    (residual : ∃ check ∈ checks, check.disposition = .residual) :
+    addresses = [] ∧ ∀ check ∈ checks, check.disposition = .residual →
+      check.discriminator = 0 ∧ check.trap = .overflow := by
+  obtain ⟨locals, graph, block, idx, fnMem, blockMem, _, _, opAt⟩ := fetched
+  unfold Memory.SSAResidualChecksSupported at supported
+  dsimp only at supported
+  have support := List.all_eq_true.mp
+    (List.all_eq_true.mp (List.all_eq_true.mp supported _ fnMem) _ blockMem)
+    _ (List.mem_of_getElem? opAt)
+  dsimp only at support
+  obtain ⟨active, member, disp⟩ := residual
+  rw [Bool.or_eq_true] at support
+  rcases support with discharged | checked
+  · have absent := List.all_eq_true.mp discharged active member
+    simp [disp] at absent
+  · obtain ⟨shape, each⟩ := Bool.and_eq_true_iff.mp checked
+    obtain ⟨shape, _⟩ := Bool.and_eq_true_iff.mp shape
+    obtain ⟨_, noAddresses⟩ := Bool.and_eq_true_iff.mp shape
+    refine ⟨List.isEmpty_iff.mp noAddresses, fun check member disp => ?_⟩
+    have thisCheck := List.all_eq_true.mp each check member
+    simpa [disp, Bool.and_eq_true, and_comm] using thisCheck
+
+end Support
+
 /-- Each active check on a supported residual addition is the width-specific
 overflow test. Discharged checks can carry arbitrary metadata. -/
-theorem residual_firstTrap {slice : Slice} {checks : List OperationCheck}
+private theorem residual_firstTrap {slice : Slice} {checks : List OperationCheck}
     (supported : ∀ check ∈ checks, check.disposition = .residual →
       check.discriminator = 0 ∧ check.trap = .overflow)
     (residual : ∃ check ∈ checks, check.disposition = .residual)
@@ -67,11 +105,12 @@ comparison at program level additionally uses the shared origin and project. -/
 theorem residual_trap {memory : Memory (sliceLoweringLanguage slice) profile} {p afterReads : MemoryRegisters (sliceLanguage slice) profile}
     {t : IntTy} {dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t)}
     {lhs rhs : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)} {checks : List OperationCheck}
-    {x y : Int}
+    {x y : Int} {occ : Occurrence} {origin : Origin}
     (read : memory.readArgs (.cons lhs (.cons rhs .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], afterReads))
-    (supported : ∀ check ∈ checks, check.disposition = .residual →
-      check.discriminator = 0 ∧ check.trap = .overflow)
+    (supported : memory.SSAResidualChecksSupported = true)
+    (fetched : memory.InstructionAt occ
+      ⟨origin, .op (opcode := .arithmetic (.plain .add)) dst () (.cons lhs (.cons rhs .nil)) checks []⟩)
     (residual : ∃ check ∈ checks, check.disposition = .residual)
     (overflow : checked t .add x y = .error .overflow) :
     memory.instructionTrap p
@@ -80,7 +119,7 @@ theorem residual_trap {memory : Memory (sliceLoweringLanguage slice) profile} {p
   change (memory.readArgs (.cons lhs (.cons rhs .nil)) p).bind
     (fun r => Memory.firstTrap (.operator (.arithmetic (.plain .add))) r.1 checks) = _
   rw [read]
-  simp [residual_firstTrap supported residual, overflow]
+  simp [residual_firstTrap (residualSupportAt supported fetched residual).2 residual, overflow]
 
 /-- The false arm commits exactly the wrapped sum. The reference continuation
 carries it as a register argument and, for a materialized destination, writes
@@ -88,11 +127,12 @@ it via its initial assignment. -/
 theorem residual_step {memory : Memory (sliceLoweringLanguage slice) profile} {p afterReads stored : MemoryRegisters (sliceLanguage slice) profile}
     {t : IntTy} {dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t)}
     {lhs rhs : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)} {checks : List OperationCheck}
-    {x y : Int}
+    {x y : Int} {occ : Occurrence} {origin : Origin}
     (read : memory.readArgs (.cons lhs (.cons rhs .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], afterReads))
-    (supported : ∀ check ∈ checks, check.disposition = .residual →
-      check.discriminator = 0 ∧ check.trap = .overflow)
+    (supported : memory.SSAResidualChecksSupported = true)
+    (fetched : memory.InstructionAt occ
+      ⟨origin, .op (opcode := .arithmetic (.plain .add)) dst () (.cons lhs (.cons rhs .nil)) checks []⟩)
     (residual : ∃ check ∈ checks, check.disposition = .residual)
     (noOverflow : checked t .add x y ≠ .error .overflow)
     (unaddressed : (Memory.operationStore afterReads false).addressedValues = [])
@@ -100,7 +140,7 @@ theorem residual_step {memory : Memory (sliceLoweringLanguage slice) profile} {p
     memory.InstructionStep p stored.advance false
       (.op (opcode := .arithmetic (.plain .add)) dst () (.cons lhs (.cons rhs .nil)) checks []) := by
   refine ⟨_, afterReads, [], .scalar (.int t (wrapping t .add x y)), [], _, stored, read, ?_, rfl, ?_, rfl, ?_, ?_⟩
-  · simp [residual_firstTrap supported residual, noOverflow]
+  · simp [residual_firstTrap (residualSupportAt supported fetched residual).2 residual, noOverflow]
   · refine ⟨rfl, ?_, rfl, rfl⟩
     change (if t = t ∧ t = t ∧ t = t ∧ t = t then
       (plain t .add x y).map (CoreValue.scalar ∘ CVal.int t) else .stuck) = _
