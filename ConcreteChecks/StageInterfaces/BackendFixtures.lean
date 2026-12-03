@@ -1,3 +1,4 @@
+import Concrete.Backend.ValidateEmit
 import ConcreteChecks.StageInterfaces.Fixtures
 
 open Concrete
@@ -13,7 +14,7 @@ def lcbReturnJob (status : BitVec 32) : LCBInput testProfile :=
     ⟨.word, #[], #[], #[⟨#[], #[], .ret (.literal (.word status))⟩]⟩
   ⟨body, [], #[], (Backend.Runtime.qbeDiagnostics []).toUTF8⟩
 
-/-! Commit 5 deletes the legacy return graph and execution fixtures after their registry callers switch. -/
+/-! These fixtures use the carriers consumed by the registered backend stages. -/
 
 def birReturnBlock (alternate : Bool) :
     Block (Sigma (SSAValue Unit)) (SSAOp testLowering)
@@ -40,5 +41,24 @@ def finalBirReturn (project : Project) (alternate : Bool) : BIR testLowering tes
 
 abbrev finalBirExecution := BIR.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
+
+private def unusedBackendControlRule : RuleId := ⟨`StageInterfaceControls.unusedBackendControl, 1⟩
+
+/-- Build a Slice 0 `Passes` bundle whose `emit` field is `fn`. -/
+def backendControlPassesWithEmit (profile : Profile)
+    (fn : BIR (sliceLoweringLanguage slice0) profile → Except StageFailure (BackendOutput profile)) :
+    Passes slice0 profile where
+  lex _ := .error (.missingFile ⟨0⟩)
+  elaborate _ := .error (.invalidTree ⟨0⟩)
+  checkCore _ := .error (.fragment (.unsupportedSlice slice0))
+  lowerCore _ := .error (.invalidInput unusedBackendControlRule)
+  lowerUnchecked _ := .error (.invalidInput unusedBackendControlRule)
+  lowerMemory _ := .error (.invalidInput unusedBackendControlRule)
+  buildSSA _ := .error (.invalidInput unusedBackendControlRule)
+  buildBIR _ := .error (.invalidInput unusedBackendControlRule)
+  emit := fn
+
+def backendControlPasses (profile : Profile) : Passes slice0 profile :=
+  backendControlPassesWithEmit profile (Backend.ValidateEmit.emit (language := (sliceLanguage slice0)))
 
 end StageInterfaceControls

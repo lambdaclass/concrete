@@ -311,9 +311,9 @@ def backend_policy_cases():
 
 
 def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnostic,
-                      context=(), adapt=lambda source: source):
+                      context=(), adapt=lambda source: source, imports=(), opens=()):
     """Replay the named repository proof against a consistent variant library."""
-    roots = [changed.with_suffix("").as_posix().replace("/", ".")]
+    roots = [changed.with_suffix("").as_posix().replace("/", "."), *imports]
     graph = module_graph(roots)
     source = changed.read_text()
     controls = (Path("ConcreteChecks/StageInterfaces") / f"{control}.lean").read_text()
@@ -322,9 +322,10 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
         raise HarnessError(f"{control}: expected exactly one theorem {theorem}")
     proof = controls.split(anchor, 1)[1].split("\n\n", 1)[0]
     lines = [
-        f"import {roots[0]}",
+        *[f"import {root}" for root in roots],
         "",
         "open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface",
+        *[f"open {namespace}" for namespace in opens],
         "set_option warningAsError true",
         *[line for line in controls.splitlines() if line.startswith(context)],
     ]
@@ -404,17 +405,95 @@ def stage_failure_cases():
     ]
 
 
+def prove_candidate_dependent_stage(source):
+    """Keep the mutant type-correct by proving validation with its stricter account requirement."""
+    replacements = [
+        (
+            "  exact ⟨IRPass.toStage_run_none pass h, hwf, _, PassPostLang.identity hwf⟩",
+            "  refine ⟨IRPass.toStage_run_none pass h, hwf, ?_⟩\n"
+            "  simp only [IRPass.toStage, h]\n"
+            "  exact ⟨True.intro, _, PassPostLang.identity hwf⟩",
+        ),
+        (
+            "        ∃ acc, PassPostLang (language := language) input candidate acc := by",
+            "        PassPostLang (language := language) input candidate account := by",
+        ),
+        (
+            "    exact (hval.1 input candidate hwf (IRPass.toStage_run_some pass hpass)).2",
+            "    have post := (hval.1 input candidate hwf (IRPass.toStage_run_some pass hpass)).2\n"
+            "    simp only [IRPass.toStage, hpass] at post\n"
+            "    exact post.2",
+        ),
+        (
+            "        exact ⟨hwf, _, PassPostLang.identity hwf⟩",
+            "        exact ⟨hwf, (IRPass.toStage_fallback pass hwf hpass).2.2⟩",
+        ),
+        (
+            "        obtain ⟨acc, post⟩ := hall input output account hwf hpass\n"
+            "        exact ⟨post.1, acc, post⟩",
+            "        have post := hall input output account hwf hpass\n"
+            "        refine ⟨post.1, ?_⟩\n"
+            "        simp only [IRPass.toStage, hpass]\n"
+            "        exact ⟨True.intro, post⟩",
+        ),
+        (
+            "    ⟨account, exactAccount input candidate account wf ran⟩",
+            "    exactAccount input candidate account wf ran",
+        ),
+    ]
+    for old, new in replacements:
+        expected = 2 if old.lstrip().startswith("∃ acc,") else 1
+        if source.count(old) != expected:
+            raise HarnessError(f"pass success mutant: expected {expected} sites for {old!r}")
+        source = source.replace(old, new)
+    return source
+
+
 def stage_success_cases():
     return pinned_proof_case(
         "pass success depends on candidates", PIPELINE,
-        "  success input output := ∃ account, BIR.PassPost (language := language) input output account",
+        "  success input output := ∃ account, PassPostLang (language := language) input output account",
         "  success input output :=\n"
         "    match pass input with\n"
-        "    | some (candidate, account) => output = candidate ∧ BIR.PassPost (language := language) input candidate account\n"
-        "    | none => output = input ∧ ∃ account, BIR.PassPost (language := language) input input account",
+        "    | some (candidate, account) => output = candidate ∧ PassPostLang (language := language) input candidate account\n"
+        "    | none => output = input ∧ ∃ account, PassPostLang (language := language) input input account",
         "PassListControls", "stage_success_independent_of_returned_account", "  rfl",
         ("Tactic `rfl` failed", "first", "second"),
-        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "))
+        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "),
+        adapt=prove_candidate_dependent_stage)
+
+
+def residual_add_injectivity_cases():
+    return pinned_proof_case(
+        "residual add targets may be reused", Path("Concrete/Interfaces/Contracts.lean"),
+        "    (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup ∧",
+        "    (pairs.map Prod.fst).Nodup ∧ True ∧",
+        "Memory/SharedOrigin", "residual_adds_match_requires_distinct_guards",
+        "  have unique :", ("Type mismatch", "True", "Nodup"),
+    )
+
+
+def work_limit_cases():
+    producer = Path("Concrete/Memory/ReferenceSSA.lean")
+    observer = "Memory/EntryReentry"
+    fixture = ("ConcreteChecks.StageInterfaces.Memory.EntryReentrySource",)
+    namespaces = ("Concrete.Memory.ReferenceSSA", "StageInterfaceControls.EntryReentry")
+    bound = "⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩"
+    return [
+        *pinned_proof_case(
+            "SSA work refusal under budget", producer,
+            "  | .ok _ => .ok ()\n  | .error _ => .error (.resource",
+            f"  | .ok _ => .error (.resource {bound})\n  | .error _ => .error (.resource",
+            observer, "work_fixture_succeeds_under_budget", "  with_unfolding_all rfl",
+            ("Tactic `rfl` failed", "workFixture 12", "true"), imports=fixture, opens=namespaces,
+        ),
+        *pinned_proof_case(
+            "SSA work reports the wrong attempted step", producer, bound,
+            bound.replace("+ 1", "+ 2"),
+            observer, "work_fixture_reports_first_excess_attempt", "  with_unfolding_all rfl",
+            ("Tactic `rfl` failed", "StageFailure.resource"), imports=fixture, opens=namespaces,
+        ),
+    ]
 
 
 def build_ssa_reachability_cases():
@@ -468,7 +547,7 @@ theorem entry_reentry_reachable :
 def main():
     configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
-    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases()]
+    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *residual_add_injectivity_cases(), *work_limit_cases(), *build_ssa_reachability_cases()]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")

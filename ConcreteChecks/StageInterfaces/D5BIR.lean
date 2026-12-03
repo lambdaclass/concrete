@@ -93,6 +93,43 @@ example :
   exact (production_validated p).2 input _ wf rfl
 
 
+private def helperFn : FnId := { mainFn with name := ⟨"helper"⟩ }
+
+private def helperOrigin : Origin := ⟨⟨1⟩, span1, ⟨.function helperFn, ⟨[]⟩⟩⟩
+
+private def multiFnSSA (p : Profile) : SSA lowering p :=
+  let entry : SSABlock lowering := ⟨⟨0⟩, [], [], .trap .abort orig0, []⟩
+  let helper : SSAGraph lowering := ⟨⟨0⟩, #[
+    ⟨⟨0⟩, [], [.located helperOrigin
+      (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 10) (byteRead 20))],
+      .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩,
+    ⟨⟨1⟩, [], [], .trap .overflow helperOrigin, []⟩,
+    ⟨⟨2⟩, [], [], .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some byteTy⟩), (helperFn, ⟨[], some byteTy⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[entry]⟩), (helperFn, [], helper)], [], [], []⟩
+
+/-- The slot ceiling is per frame, while trap indices are allocated across the program. -/
+theorem cross_function_slots_and_trap_table :
+    let p1 := profile .lcb 1
+    let p2 := profile .lcb 2
+    let failed := (registry (productionPasses p1)).buildBIR
+    let passed := (registry (productionPasses p2)).buildBIR
+    let bound := .resource (frameSlotRefusal 2 1)
+    failed.run (multiFnSSA p1) = .error bound ∧ failed.refusal (multiFnSSA p1) bound ∧
+    ∃ output, passed.run (multiFnSSA p2) = .ok output ∧ passed.success (multiFnSSA p2) output ∧
+      output.frameSlots = 2 ∧ output.sites = #[⟨.abort, orig0⟩, ⟨.overflow, helperOrigin⟩] ∧
+      (do let (_, entry) ← AList.lookup output.functions mainFn
+          let block ← entry.blocks[0]?
+          pure block.ending) = some (.trap ⟨0⟩) ∧
+      (do let (_, helper) ← AList.lookup output.functions helperFn
+          let block ← helper.blocks[1]?
+          pure block.ending) = some (.trap ⟨1⟩) := by
+  intro p1 p2 failed passed bound
+  have wf1 := (Concrete.SSA.checkHandoff_iff (language := language) (multiFnSSA p1)).mp (by decide +kernel)
+  have wf2 := (Concrete.SSA.checkHandoff_iff (language := language) (multiFnSSA p2)).mp (by decide +kernel)
+  exact ⟨rfl, (production_validated p1).2 _ _ wf1 rfl, _, rfl,
+    (production_validated p2).1 _ _ wf2 rfl |>.2, rfl, rfl, rfl, rfl⟩
+
 private def buildMutant {p : Profile} (run : SSA lowering p → Except StageFailure (BIR lowering p)) :
     Stage (SSA lowering p) StageFailure (BIR lowering p) :=
   (registry (passesWithBuildBIR p run)).buildBIR

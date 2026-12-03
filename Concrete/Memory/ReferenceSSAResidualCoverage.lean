@@ -1,3 +1,4 @@
+import Concrete.SealedEquations.Interfaces.Pipeline
 import Concrete.Core.LowerMIR
 import Concrete.Memory.Validate
 import Concrete.Memory.Lifetimes
@@ -6,19 +7,21 @@ namespace Concrete.Core.LowerMIR
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
-/-- Every residual check in the registered early path is an overflow check on a
-well-typed plain add. In particular, a call cannot carry a residual check. -/
-def ResidualChecksCovered {slice : Slice} (inst : MemoryInst (sliceLoweringLanguage slice)) : Prop :=
-  match inst with
-  | .op _ _ _ checks _ | .call _ _ _ checks =>
+private def ResidualChecksCovered {slice : Slice} :
+    MemoryInst (sliceLoweringLanguage slice) → Prop
+  | .op (opcode := .arithmetic (.plain .add))
+      (types := [.scalar (.int .u8), .scalar (.int .u8)]) (ty := .scalar (.int .u8))
+      _ _ _ checks [] =>
     ∀ check ∈ checks, check.disposition = .residual →
-      check.trap = .overflow ∧ inst.IsResidualPlainAdd .u8
+      check.trap = .overflow ∧ check.discriminator = 0
+  | .op _ _ _ checks _ | .call _ _ _ checks =>
+    ∀ check ∈ checks, check.disposition ≠ .residual
   | _ => True
 
-private theorem addCheck_trap {slice : Slice} (ds : Discharges (sliceLanguage slice)) (site : SiteId) :
-    (addCheck ds site).trap = .overflow := by
+private theorem addCheck_metadata {slice : Slice} (ds : Discharges (sliceLanguage slice)) (site : SiteId) :
+    (addCheck ds site).trap = .overflow ∧ (addCheck ds site).discriminator = 0 := by
   unfold addCheck
-  split <;> rfl
+  split <;> exact ⟨rfl, rfl⟩
 
 private theorem lowerBinding_residualCoverage {slice : Slice} (ds : Discharges (sliceLanguage slice))
     {base pos : Nat} {origin : Origin} {binding : StraightBinding} {row : LowerRow slice}
@@ -33,9 +36,9 @@ private theorem lowerBinding_residualCoverage {slice : Slice} (ds : Discharges (
     simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true,
       MIR.logicalInstruction, Concrete.Memory.classifyInst, ResidualChecksCovered]
   all_goals
-    intro residual
-    have trap := addCheck_trap ds ⟨pos⟩
-    exact ⟨trap, ⟨_, _, _, .mk ⟨_, List.mem_singleton_self _, residual, trap⟩⟩⟩
+    intro check member _
+    obtain rfl := List.mem_singleton.mp member
+    exact addCheck_metadata ds ⟨pos⟩
 
 private theorem lowerBindings_residualCoverage {slice : Slice} (ds : Discharges (sliceLanguage slice))
     (base : Nat) (classes : PlaceId → StorageClass) (bindings : List LocatedStraightBinding)
@@ -112,6 +115,38 @@ theorem lowerMemory_residualCoverage {slice : Slice} {profile : Profile}
         (lowerWith_residualCoverage coreRan classes)
     · contradiction
 
-#guard_msgs (drop info) in #print axioms ResidualChecksCovered.eq_1
+/-- The common registered lowering path satisfies the exact promotion preflight. -/
+theorem lowerMemory_SSAResidualChecksSupported {slice : Slice} {profile : Profile}
+    {input : CoreInput (sliceLanguage slice)} {ds : Discharges (sliceLanguage slice)}
+    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (coreRan : lowerWith input ds = .ok mir)
+    (memRan : Concrete.Memory.Validate.lowerMemory mir = .ok memory) :
+    memory.SSAResidualChecksSupported = true := by
+  unfold Memory.SSAResidualChecksSupported
+  dsimp only
+  simp only [List.all_eq_true]
+  intro fn hFn block hBlock op hOp
+  have covered := lowerMemory_residualCoverage coreRan memRan fn hFn block hBlock op hOp
+  generalize op.instruction = inst at *
+  unfold ResidualChecksCovered at covered
+  split at covered
+  · rename_i _ _ _ checks
+    rw [Bool.or_eq_true]
+    right
+    change (checks.all _) = true
+    rw [List.all_eq_true]
+    intro check member
+    by_cases residual : check.disposition = .residual
+    · obtain ⟨trap, discriminator⟩ := covered check member residual
+      simp [trap, discriminator]
+    · simp [residual]
+  · rw [Bool.or_eq_true]
+    exact .inl (List.all_eq_true.mpr fun check member => bne_iff_ne.mpr (covered check member))
+  · exact List.all_eq_true.mpr fun check member => bne_iff_ne.mpr (covered check member)
+  · rename_i notOp notCall
+    cases inst <;> first | rfl | exact (notOp _ _ _ _ _ _ _ _ rfl).elim | exact (notCall _ _ _ _ rfl).elim
+
+#guard_msgs (drop info) in #print axioms lowerMemory_SSAResidualChecksSupported
 
 end Concrete.Core.LowerMIR

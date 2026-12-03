@@ -1,3 +1,4 @@
+import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
 import Concrete.Backend.ValidateEmit
@@ -47,6 +48,7 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
 
 namespace StageInterfaceControls.D5Backends
 
+open StageInterfaceControls (backendControlPasses backendControlPassesWithEmit)
 open Concrete.Backend
 open Concrete.Backend.LCBWordLemmas
 open Concrete.Backend.ValidateEmit
@@ -89,41 +91,31 @@ private theorem renderTrapLine_overflow0 :
 
 private def dummyRule : RuleId := ⟨`StageInterfaceControls.D5Backends.unused, 1⟩
 
-theorem d5_emit_validated_lcbLinux :
-    (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
-      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
-  ValidateEmit.emitBIRLCB_validated
+theorem d5_emit_validated_lcbLinux : (registry (backendControlPasses lcbLinux)).emit.Validated :=
+  emit_validated (backendControlPasses lcbLinux) rfl
 
-theorem d5_emit_validated_lcbMac :
-    (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .aarch64Macos)
-      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
-  ValidateEmit.emitBIRLCB_validated
+theorem d5_emit_validated_lcbMac : (registry (backendControlPasses lcbMac)).emit.Validated :=
+  emit_validated (backendControlPasses lcbMac) rfl
 
-theorem d5_emit_validated_llvmLinux :
-    (EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .x86_64Linux)
-      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
-  EmitLLVM.emitBIR_validated
+theorem d5_emit_validated_llvmLinux : (registry (backendControlPasses llvmLinux)).emit.Validated :=
+  emit_llvm_validated (backendControlPasses llvmLinux) rfl
 
-theorem d5_emit_validated_llvmMac :
-    (EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .aarch64Macos)
-      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
-  EmitLLVM.emitBIR_validated
+theorem d5_emit_validated_llvmMac : (registry (backendControlPasses llvmMac)).emit.Validated :=
+  emit_llvm_validated (backendControlPasses llvmMac) rfl
 
 theorem d5_emit_sound_lcbLinux :
-    let edge := ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
-      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)
-    edge.kind = .directProof ∧ edge.Validated ∧ edge.Trusted :=
-  ⟨rfl, d5_emit_validated_lcbLinux, fun _ _ _ _ => trivial⟩
+    (registry (backendControlPasses lcbLinux)).emit.kind = .directProof ∧
+    Stage.Sound (backendControlPasses lcbLinux) .emit :=
+  ⟨rfl, emit_sound_lcb (backendControlPasses lcbLinux) rfl rfl⟩
 
 theorem d5_emit_sound_llvmMac
     (hPrint : ∀ (bir : BIR s0Low llvmMac) (output : LLVMInput llvmMac),
-      bir.WF (language := s0Lang) →
+      BIR.WF (language := s0Lang) bir →
       EmitLLVM.emitBIR (language := s0Lang) bir = .ok output →
       bir.P_print (language := s0Lang) output) :
-    let edge := EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .aarch64Macos)
-      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)
-    edge.kind = .namedPremise "P_print" ∧ edge.Validated ∧ edge.Trusted :=
-  ⟨rfl, d5_emit_validated_llvmMac, hPrint⟩
+    (registry (backendControlPasses llvmMac)).emit.kind = .namedPremise "P_print" ∧
+    Stage.Sound (backendControlPasses llvmMac) .emit :=
+  ⟨rfl, emit_sound_llvm_of_print (backendControlPasses llvmMac) rfl hPrint⟩
 
 /-! ### Shared Slice 0 BIR fixtures -/
 
@@ -512,7 +504,7 @@ theorem d5_witness_2a_checkedAdd_ok :
       LCBEncoding s0Lang (checkedAddBIR 20 22 lcbLinux) outLCB ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
         (.returned 42 ByteArray.empty) ∧
-      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM ∧
+      (registry (backendControlPasses llvmMac)).emit.run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM ∧
       LLVMMetadataMatches (checkedAddBIR 20 22 llvmMac) outLLVM ∧
       (.declare (.overflowPair .u8) (.overflow .add .u8) [.integer .u8, .integer .u8] ∈
         outLLVM.component.items) := by
@@ -559,7 +551,7 @@ theorem d5_witness_2a_checkedAdd_ok :
   obtain ⟨outLLVM, hOutLLVM⟩ :
       ∃ o, EmitLLVM.emitBIR (language := s0Lang) (checkedAddBIR 20 22 llvmMac) = .ok o :=
     ⟨_, rfl⟩
-  have hRunLLVM : (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM := hOutLLVM
+  have hRunLLVM : (registry (backendControlPasses llvmMac)).emit.run (checkedAddBIR 20 22 llvmMac) = .ok outLLVM := hOutLLVM
   have hDeclMem : .declare (.overflowPair .u8) (.overflow .add .u8) [.integer .u8, .integer .u8] ∈
       outLLVM.component.items := by
     cases Except.ok.inj hOutLLVM
@@ -575,7 +567,7 @@ theorem d5_witness_2b_checkedAdd_overflow_trap :
       LCBEncoding s0Lang (checkedAddBIR 255 1 lcbLinux) outLCB ∧
       (LCBInput.Execution s0Lang.operands.Event tabProject).observes outLCB
         (.trapped 134 .overflow expectedTrapSite expectedOverflowLine.toUTF8) ∧
-      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM ∧
+      (registry (backendControlPasses llvmMac)).emit.run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM ∧
       LLVMMetadataMatches (checkedAddBIR 255 1 llvmMac) outLLVM ∧
       outLLVM.launcher.items = launcherItems [expectedOverflowLine] := by
   let outLCB : LCBInput lcbLinux :=
@@ -619,7 +611,7 @@ theorem d5_witness_2b_checkedAdd_overflow_trap :
   obtain ⟨outLLVM, hOutLLVM⟩ :
       ∃ o, EmitLLVM.emitBIR (language := s0Lang) (checkedAddBIR 255 1 llvmMac) = .ok o :=
     ⟨_, rfl⟩
-  have hRunLLVM : (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM := hOutLLVM
+  have hRunLLVM : (registry (backendControlPasses llvmMac)).emit.run (checkedAddBIR 255 1 llvmMac) = .ok outLLVM := hOutLLVM
   have hMeta := EmitLLVM.emitBIR_metadataMatches hOutLLVM
   have hLaunch : outLLVM.launcher.items = launcherItems [expectedOverflowLine] := by
     obtain ⟨diags, hDiags, _, hItems, _⟩ := hMeta.launcherMatches
@@ -631,9 +623,9 @@ theorem d5_witness_2b_checkedAdd_overflow_trap :
 -- and REFUSED by LCB with `.unsupportedFeature` citing `BackendPolicy.intWidthRule`, while
 -- `u8`, `i8`, `u16`, and `i16` are all ACCEPTED by LCB with `LCBEncoding`.
 theorem d5_witness_3_width_policy_iss0117 :
-    (∃ outLLVM, (EmitLLVM.emitBIREntry (language := s0Lang) (target := .x86_64Linux)).run (widthArithBIR .u32 llvmLinux) = .ok outLLVM ∧
+    (∃ outLLVM, (registry (backendControlPasses llvmLinux)).emit.run (widthArithBIR .u32 llvmLinux) = .ok outLLVM ∧
       LLVMMetadataMatches (widthArithBIR .u32 llvmLinux) outLLVM) ∧
-    (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run (widthArithBIR .u32 lcbLinux) =
+    (registry (backendControlPasses lcbLinux)).emit.run (widthArithBIR .u32 lcbLinux) =
       .error (.unsupportedFeature lcbLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0))) ∧
     FeatureCause.rule (profile := lcbLinux) (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)) =
       BackendPolicy.intWidthRule ∧
@@ -831,16 +823,16 @@ theorem d5_witness_5_same_target_branch_split :
 theorem d5_witness_7_lcb_refusal_precedence :
     linkingAndU32BIR.requiresLCBLinking = true ∧
     (firstUnsupported (language := s0Lang) linkingAndU32BIR).isSome = true ∧
-    (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run linkingAndU32BIR =
+    (registry (backendControlPasses lcbLinux)).emit.run linkingAndU32BIR =
       .error .lcbLinkingUnavailable ∧
-    (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run loadBIR =
+    (registry (backendControlPasses lcbLinux)).emit.run loadBIR =
       .error (.unsupportedFeature lcbLinux (.unsupportedStorage .load mainFn (.instruction ⟨0⟩ 0))) ∧
     FeatureCause.rule (profile := lcbLinux) (.unsupportedStorage .load mainFn (.instruction ⟨0⟩ 0)) =
       BackendPolicy.storageFormRule ∧
     (∃ reason out,
       EmitLCB.emitBIRUnvalidated (language := s0Lang) nineParamBIR = .ok out ∧
       LCBEncoding s0Lang nineParamBIR out ∧
-      (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run nineParamBIR =
+      (registry (backendControlPasses lcbLinux)).emit.run nineParamBIR =
         .error (.invalidLCBJob reason)) := by
   let out9 : LCBInput lcbLinux :=
     ⟨{ resultWidth := .word
@@ -856,13 +848,14 @@ theorem d5_witness_7_lcb_refusal_precedence :
     unfold EmitLCB.validateJobs
     change validateJob (LCBJob.lcbFunctionJob _) >>= (fun _ => .ok ()) = _
     rw [validateJob_nineParam_err]; rfl
-  have hRun9 : (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run nineParamBIR =
+  have hRun9 : (registry (backendControlPasses lcbLinux)).emit.run nineParamBIR =
       .error (.invalidLCBJob (.admission (.resourceLimit "parameters" 9 8))) := by
     change EmitLCB.emitBIR (language := s0Lang) nineParamBIR = _
     unfold EmitLCB.emitBIR
     rw [hOut9]
     dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
     rw [hVal9]
+    rfl
   exact ⟨rfl, rfl, rfl, rfl, rfl, _, out9, hOut9, hEnc9, hRun9⟩
 
 section FinalCarrier
@@ -889,7 +882,7 @@ example :
 example :
     let p := profile .llvm
     let bir := birAdd p 255 1
-    ∃ out, Concrete.Backend.EmitLLVM.emitBIR (language := language) bir = .ok out ∧
+    ∃ out, (registry (backendControlPasses p)).emit.run bir = .ok out ∧
       firstUnsupported (language := language) bir = none ∧ LLVMMetadataMatches bir out := by
   intro p bir
   let input := ssaAdd p 255 1
@@ -897,7 +890,10 @@ example :
   have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
   obtain ⟨out, ok, _⟩ :=
     Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf (bir := bir) rfl wf rfl
-  exact ⟨out, ok, (Concrete.Backend.EmitLLVM.emitBIR_validated (language := language)).1 bir out wf ok |>.2⟩
+  have run : (registry (backendControlPasses p)).emit.run bir = .ok out := by
+    change emitGuarded (language := language) (ValidateEmit.emit (language := language)) bir = _
+    exact (emitGuarded_emit_llvm (language := language) bir).trans ok
+  exact ⟨out, run, (emit_llvm_validated (backendControlPasses p) rfl).1 bir out wf run |>.2⟩
 
 -- The same fixture reaches the final LCB encoder and its exact job validator.
 example :
@@ -918,18 +914,14 @@ example :
 private def lcbMutant
     (emit : BIR lowering lcbLinux → Except StageFailure (LCBInput lcbLinux)) :
     Stage (BIR lowering lcbLinux) StageFailure (LCBInput lcbLinux) :=
-  { ValidateEmit.emitBIRLCBEntry (slice := slice0) with
-    run := fun bir => do
-      let out ← emit bir
-      (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob
-      return out }
+  (registry (backendControlPassesWithEmit lcbLinux emit)).emit
 
 private def llvmMutant {target : LCB.Target} {slots stack work : Nat}
     (emit : BIR lowering ⟨.llvm, target, slots, stack, work⟩ →
       Except StageFailure (LLVMInput ⟨.llvm, target, slots, stack, work⟩)) :
     Stage (BIR lowering ⟨.llvm, target, slots, stack, work⟩) StageFailure
       (LLVMInput ⟨.llvm, target, slots, stack, work⟩) :=
-  { EmitLLVM.emitBIREntry (language := language) with run := emit }
+  (registry (backendControlPassesWithEmit _ emit)).emit
 
 private def finalReturnSSA (p : Profile) (value : UInt8) : SSA lowering p :=
   { ssaReturning p ⟨0⟩ value with project := tabProject }
@@ -963,7 +955,7 @@ private theorem finalHelper_wf : finalHelper.WF (language := language) :=
 theorem d5_witness_6_unreachable_helper_call :
     finalHelper.requiresLCBLinking = false ∧
     ∃ out : LCBInput lcbLinux,
-      (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run finalHelper = .ok out ∧
+      (registry (backendControlPasses lcbLinux)).emit.run finalHelper = .ok out ∧
       EmitsLCB s0Lang finalHelper out ∧
       out.additionalJobs.length = 1 ∧
       List.map (fun p => p.2.code.symbol.name) out.additionalJobs = ["concrete_fn_0"] := by
@@ -980,8 +972,8 @@ theorem d5_witness_6_unreachable_helper_call :
     rw [hOut]
     dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
     rw [hVal]
-  have hRun : (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run finalHelper = .ok out := hEmit
-  have hEmits := ((ValidateEmit.emitBIRLCB_validated (slice := slice0)).1 _ _ finalHelper_wf hRun).2.2
+  have hRun : (registry (backendControlPasses lcbLinux)).emit.run finalHelper = .ok out := hEmit
+  have hEmits := (d5_emit_validated_lcbLinux.1 _ _ finalHelper_wf hRun).2.2
   exact ⟨rfl, out, hRun, hEmits, rfl, rfl⟩
 
 /-- An unsupported width on the final LCB route produces no assembly. -/
@@ -1000,7 +992,7 @@ private theorem finalReturn_result :
 -- and establishes `EmitsLCB`.
 theorem d5_witness_1a_return42_lcb :
     ∃ out : LCBInput lcbLinux,
-      (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run (finalReturn lcbLinux 42) = .ok out ∧
+      (registry (backendControlPasses lcbLinux)).emit.run (finalReturn lcbLinux 42) = .ok out ∧
       ValidateEmit.emit (language := s0Lang) (finalReturn lcbLinux 42) = .ok out ∧
       EmitsLCB s0Lang (finalReturn lcbLinux 42) out ∧
       (BIR.Execution (language := s0Lang)).observes (finalReturn lcbLinux 42) (.returned 42 ByteArray.empty) ∧
@@ -1016,9 +1008,9 @@ theorem d5_witness_1a_return42_lcb :
     rw [hUnval]
     dsimp only [bind, Except.bind, Except.mapError, pure, Except.pure]
     rw [hVal]
-  have hRun : (ValidateEmit.emitBIRLCBEntry (slice := slice0)).run (finalReturn lcbLinux 42) = .ok out := hEmit
+  have hRun : (registry (backendControlPasses lcbLinux)).emit.run (finalReturn lcbLinux 42) = .ok out := hEmit
   have hEmits : EmitsLCB s0Lang (finalReturn lcbLinux 42) out :=
-    ((ValidateEmit.emitBIRLCB_validated (slice := slice0)).1
+    (d5_emit_validated_lcbLinux.1
       _ _ (finalReturn_wf lcbLinux) hRun).2.2
   have hBirObs : (BIR.Execution (language := s0Lang)).observes (finalReturn lcbLinux 42)
       (.returned 42 ByteArray.empty) :=
@@ -1033,8 +1025,8 @@ theorem d5_witness_1a_return42_lcb :
 -- target headers on BOTH `.component` and `.launcher`.
 theorem d5_witness_1b_return42_llvm_targets :
     ∃ (outLinux : LLVMInput llvmLinux) (outMac : LLVMInput llvmMac),
-      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .x86_64Linux)).run (finalReturn llvmLinux 42) = .ok outLinux ∧
-      (EmitLLVM.emitBIREntry (language := s0Lang) (target := .aarch64Macos)).run (finalReturn llvmMac 42) = .ok outMac ∧
+      (registry (backendControlPasses llvmLinux)).emit.run (finalReturn llvmLinux 42) = .ok outLinux ∧
+      (registry (backendControlPasses llvmMac)).emit.run (finalReturn llvmMac 42) = .ok outMac ∧
       LLVMMetadataMatches (finalReturn llvmLinux 42) outLinux ∧
       LLVMMetadataMatches (finalReturn llvmMac 42) outMac ∧
       outLinux.packageBytes.component ≠ outMac.packageBytes.component ∧
@@ -1178,7 +1170,7 @@ theorem d5_mutant_07_lcb_invalid_input_refusal :
   rcases refused with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
 
 theorem d5_mutant_08_lcb_wrong_feature_cause_iss0117 :
-    ¬ (ValidateEmit.emitBIRLCBEntry (slice := slice0)).refusal (widthArithBIR .u32 lcbLinux)
+    ¬ (registry (backendControlPasses lcbLinux)).emit.refusal (widthArithBIR .u32 lcbLinux)
       (.unsupportedFeature lcbLinux
         (.unsupportedOperation (.arithmetic (.wrapping .add)) mainFn (.instruction ⟨0⟩ 0))) := by
   intro refused

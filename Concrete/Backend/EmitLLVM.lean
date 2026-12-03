@@ -1645,33 +1645,6 @@ def _root_.Concrete.Interfaces.BIR.P_print {language : CoreLanguage}
           Concrete.Contracts.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
       | .wrong => False
 
-/-- LLVM stage over final BIR, ready to register at the carrier cutover. -/
-def emitBIREntry {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
-    Stage (BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) StageFailure
-      (LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) where
-  run := emitBIR (language := language)
-  kind := .namedPremise "P_print"
-  inputInvariant := BIR.WF (language := language)
-  outputInvariant output := ∃ bir : BIR lang _, LLVMMetadataMatches bir output
-  success bir output := firstUnsupported (language := language) bir = none ∧ LLVMMetadataMatches bir output
-  refusal bir failure := ∃ cause, firstUnsupported (language := language) bir = some cause ∧
-    failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause
-  trust := BIR.P_print (language := language)
-
-theorem emitBIR_validated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
-    (emitBIREntry (language := language) (lang := lang) (target := target)
-      (maxSlots := maxSlots) (maxStack := maxStack) (maxWork := maxWork)).Validated := by
-  constructor
-  · intro bir output _ ok
-    change emitBIR (language := language) bir = .ok output at ok
-    have metadata := emitBIR_metadataMatches ok
-    exact ⟨⟨bir, metadata⟩, emitBIR_firstUnsupported_none ok, metadata⟩
-  · intro bir failure wf error
-    change emitBIR (language := language) bir = .error failure at error
-    exact emitBIR_error_of_wf rfl wf error
-
 /-! ## Focused kernel-checked controls -/
 
 section Controls

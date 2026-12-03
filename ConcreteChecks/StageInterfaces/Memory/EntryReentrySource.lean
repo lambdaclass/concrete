@@ -39,6 +39,11 @@ def src : EarlyMem slice0 profile := {
   layouts := [(base.entry, []), (helper, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
   mutableLocals := [(helper, [⟨0⟩])]}
 
+def workFixture (limit : Nat) : EarlyMem slice0 { profile with maxSSAWork := limit } :=
+  { project := src.project, entry := src.entry, declarations := src.declarations
+    signatures := src.signatures, functions := src.functions, storage := src.storage
+    layouts := src.layouts, mutableLocals := src.mutableLocals }
+
 theorem admitted : src.HandoffWF (language := L) := by
   letI := L.typeDecidableEq
   exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)

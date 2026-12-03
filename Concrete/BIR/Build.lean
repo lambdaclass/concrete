@@ -861,7 +861,7 @@ theorem build_zero_slot_ok {language : CoreLanguage}
   exact ⟨bir, hOk, (build_frameSlots_eq_register hOk).symm.trans hZero,
     build_wf_register hOk hWF, build_buildsBIR hOk⟩
 
-/-- Build stage over the final carriers, ready to register at the carrier cutover. -/
+/-- Build stage over the final carriers. -/
 def buildEntry {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} : Stage (SSA lang profile) StageFailure (BIR lang profile) where
   run := build

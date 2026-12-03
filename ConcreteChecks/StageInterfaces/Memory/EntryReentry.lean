@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Validation.RegisterFormation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 import ConcreteChecks.StageInterfaces.D5Core
@@ -14,6 +14,19 @@ def referencePasses : Passes slice0 profile :=
   { ConcreteChecks.StageInterfaces.D5Core.corePasses slice0 profile with
     buildSSA := ReferenceSSA.buildSSA
     buildBIR := Concrete.BIR.Build.build }
+
+theorem work_fixture_succeeds_under_budget :
+    (buildSSA (workFixture 12)).toOption.isSome = true := by
+  with_unfolding_all rfl
+
+theorem work_fixture_reports_first_excess_attempt :
+    buildSSA (workFixture 7) = .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 8, 7⟩) := by
+  with_unfolding_all rfl
+
+theorem work_fixture_count_and_exact_limit :
+    ssaWorkCount (workFixture 11) = 11 ∧
+      (buildSSA (workFixture 11)).toOption.isSome = true := by
+  with_unfolding_all exact ⟨rfl, rfl⟩
 
 private def registerOutput : Interfaces.SSA low profile :=
   let jump n : ReferenceSSA.Register.EarlySSATerm slice0 := .jump ⟨⟨n⟩, []⟩

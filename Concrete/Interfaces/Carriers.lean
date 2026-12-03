@@ -101,7 +101,7 @@ def FeaturePosition.block? : FeaturePosition → Option BlockId
 Every cause carries the offending construct, enclosing function and exact position, and
 projects to its single registered rule in `ConcreteSpec.Core.BackendPolicy`.
 The `profile` index is tied to the backend policy (`BackendPolicy.FeatureSupported`)
-by F6b's `legacyFirstUnsupported` contract rather than by an internal proof field here. -/
+by the final BIR feature scan and the registered emitter's refusal contract. -/
 inductive FeatureCause (_profile : Profile) where
   | unsupportedWidth (ty : IntTy) (fn : FnId) (position : FeaturePosition)
   | unsupportedOperation (op : BackendPolicy.Operation) (fn : FnId) (position : FeaturePosition)
