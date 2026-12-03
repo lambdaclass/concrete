@@ -39,4 +39,7 @@ def countingPasses (profile : Profile) : Passes slice0 profile :=
   { ConcreteChecks.StageInterfaces.D5Core.corePasses slice0 profile with
     buildSSA := buildCountingSSA }
 
+-- Realize the fuel-step equations here so the fixture proofs import their owner.
+#guard_msgs (drop info) in #print axioms spendSSAWork.eq_1
+
 end StageInterfaceControls.WorkLimit
