@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB
+import Concrete.Backend.Collapse
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Contracts
@@ -58,7 +59,8 @@ open LeanCompilerBackend.Verified
 
 /-! ## 1. Unified profile-selected production backend emitter -/
 
-/-- Unified production backend emitter wired into `PassFunctions.emit`.
+/-- Commit 5 deletes this legacy selector and the two registry agreement lemmas.
+The legacy registry wires this function into `PassFunctions.emit`.
 On `.llvm` profiles it delegates to `EmitLLVM.emit`. On `.lcb` profiles it delegates to
 `EmitLCB.emitUnvalidated` so that `emitGuarded` applies `validateJobs` and classifies
 validation rejections cleanly under Case 4 of `PassFunctions.emitEntry.refusal`. -/
@@ -90,6 +92,201 @@ theorem emitGuarded_emit_lcb {language : CoreLanguage}
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLCB.emit (language := language) bir :=
   (EmitLCB.emit_eq_emitGuarded (language := language) bir).symm
+
+/-- Select the validated backend entry point on the final BIR carrier. -/
+def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} :
+    {profile : Profile} →
+    BIR lang profile → Except StageFailure (BackendOutput profile)
+  | ⟨.llvm, _, _, _, _⟩, bir => EmitLLVM.emitBIR (language := language) bir
+  | ⟨.lcb, _, _, _, _⟩, bir => EmitLCB.emitBIR (language := language) bir
+
+/-- The emitter simulation can use the Memory step relation after the final BIR
+has passed formation and the backend feature scan. -/
+theorem execution_step_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state next : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).step bir state next ↔
+      (Collapse.memory (bir.regView (language := language))).Step state next true :=
+  BIR.execution_step_iff.trans (Collapse.step_iff wf supported state next)
+
+theorem execution_initial_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).initial bir state ↔
+      state = (Collapse.memory (bir.regView (language := language))).entryState := by
+  rw [BIR.execution_initial_iff, Collapse.entryState_eq wf supported]
+
+theorem execution_result_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state : MemoryRegisters language profile) (result : Concrete.Contracts.Observation) :
+    (BIR.Execution (language := language)).result bir state result ↔
+      (Collapse.memory (bir.regView (language := language))).hostedResult state = some result := by
+  rw [BIR.execution_result_iff, Collapse.hostedResult_eq wf supported]
+
+theorem execution_trace_eq_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).trace bir state =
+      (Memory.Execution (language := language)).trace
+        (Collapse.memory (bir.regView (language := language))) state := by
+  rw [BIR.execution_trace_eq, Memory.execution_trace_eq, Collapse.hostedResult_eq wf supported]
+
+/-- Finite final-carrier executions use the same states and transitions as the
+register-only Memory relation exposed by the collapse theorem. -/
+theorem execution_finite_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (q : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).finite bir q ↔
+      let m := Collapse.memory (bir.regView (language := language))
+      Concrete.Contracts.Steps (fun a b => m.Step a b true) m.entryState q := by
+  let m := Collapse.memory (bir.regView (language := language))
+  let source := BIR.Execution (language := language) (lang := lang) (profile := profile)
+  have step (a b : source.State) : source.step bir a b ↔ m.Step a b true :=
+    execution_step_iff_collapsed wf supported a b
+  have paths (a b : source.State) :
+      Steps (source.step bir) a b ↔ Steps (fun a b => m.Step a b true) a b := by
+    constructor <;> intro path <;> induction path with
+    | nil => exact .nil _
+    | cons first _ ih => first
+      | exact .cons ((step _ _).mp first) ih
+      | exact .cons ((step _ _).mpr first) ih
+  constructor
+  · rintro ⟨start, initial, path⟩
+    have startEq := (execution_initial_iff_collapsed wf supported start).mp initial
+    change Steps (fun a b => m.Step a b true) m.entryState q
+    rw [← startEq]
+    exact (paths start q).mp path
+  · intro path
+    exact ⟨m.entryState, (execution_initial_iff_collapsed wf supported _).mpr rfl,
+      (paths m.entryState q).mpr path⟩
+
+/-- Infinite final-carrier executions use the same register-only transitions. -/
+theorem execution_diverges_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (run : Nat → MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).diverges bir run ↔
+      let m := Collapse.memory (bir.regView (language := language))
+      run 0 = m.entryState ∧ ∀ i, m.Step (run i) (run (i + 1)) true := by
+  unfold Concrete.Contracts.Semantics.diverges
+  simp only [execution_initial_iff_collapsed wf supported, execution_step_iff_collapsed wf supported]
+
+/-! Commit 5 deletes the legacy simulation adapters once the final encoder's
+simulation owns the registry proof. -/
+
+private theorem legacyExecution_trace_eq {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (bir : LegacyBIR lang profile) (state : MemoryRegisters language profile) :
+    (LegacyBIR.Execution (language := language)).trace bir state =
+      state.effects.map ProcessEvent.effect ++
+        ((bir.hostedResult state).map fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD [] :=
+  Memory.execution_trace_eq bir.memoryView state
+
+
+/-- The final and legacy proof carriers admit the same initial state, steps, results and traces
+on the supported register fragment. This relates finite, infinite and stuck runs on the same states. -/
+theorem execution_matches_legacy {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none) :
+    let final := BIR.Execution (language := language)
+    let legacy := LegacyBIR.Execution (language := language)
+    (∀ q : MemoryRegisters language profile, final.initial bir q ↔ legacy.initial bir.toLegacy q) ∧
+    (∀ q next : MemoryRegisters language profile, final.step bir q next ↔ legacy.step bir.toLegacy q next) ∧
+    (∀ (q : MemoryRegisters language profile) o, final.result bir q o ↔ legacy.result bir.toLegacy q o) ∧
+    (∀ q : MemoryRegisters language profile, final.trace bir q = legacy.trace bir.toLegacy q) := by
+  let m := Collapse.memory (bir.regView (language := language))
+  have memoryEq : Collapse.eraseDischarged m = bir.toLegacy.memoryView :=
+    Collapse.eraseDischarged_collapse_eq_legacy wf supported
+  have host (q : MemoryRegisters language profile) :
+      (bir.regView (language := language)).hostedResult q = bir.toLegacy.hostedResult q := by
+    change _ = Memory.hostedResult bir.toLegacy.memoryView q
+    rw [← memoryEq, Collapse.eraseDischarged_hostedResult, Collapse.hostedResult_eq wf supported]
+  have trace (q : MemoryRegisters language profile) :
+      (BIR.Execution (language := language)).trace bir q =
+        (LegacyBIR.Execution (language := language)).trace bir.toLegacy q := by
+    rw [BIR.execution_trace_eq, legacyExecution_trace_eq, host]
+  refine ⟨?_, ?_, ?_, trace⟩
+  · intro q
+    rw [execution_initial_iff_collapsed wf supported]
+    change q = m.entryState ↔ q = Memory.entryState bir.toLegacy.memoryView
+    rw [← memoryEq, Collapse.eraseDischarged_entryState]
+  · intro q next
+    have ticks : (bir.regView (language := language)).Step q next ↔ bir.toLegacy.step q next := by
+      rw [Collapse.step_iff wf supported]
+      change m.Step q next true ↔ Memory.Step bir.toLegacy.memoryView q next true
+      rw [← memoryEq, Collapse.eraseDischarged_step_iff]
+    change
+      ((bir.regView (language := language)).hostedResult q = none ∧ bir.regView.Step q next ∧
+        TracePrefix ((BIR.Execution (language := language)).trace bir q)
+          ((BIR.Execution (language := language)).trace bir next)) ↔
+      (bir.toLegacy.hostedResult q = none ∧ bir.toLegacy.step q next ∧
+        TracePrefix ((LegacyBIR.Execution (language := language)).trace bir.toLegacy q)
+          ((LegacyBIR.Execution (language := language)).trace bir.toLegacy next))
+    rw [host, ticks, trace, trace]
+  · intro q o
+    rw [BIR.execution_result_iff, host]
+    rfl
+
+
+/-- Transport a refinement along the same-state execution bridge. -/
+theorem refinement_of_legacy {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    {A : Type} (target : Semantics A language.operands.Event)
+    (result : A → target.State → Concrete.Contracts.Observation → Prop)
+    (output : A)
+    (refines : BehaviorRefinement (LegacyBIR.Execution (language := language)) target
+      (LegacyBIR.Execution (language := language)).result result bir.toLegacy output) :
+    BehaviorRefinement (BIR.Execution (language := language)) target
+      (BIR.Execution (language := language)).result result bir output := by
+  obtain ⟨initial, step, observed, trace⟩ := execution_matches_legacy wf supported
+  let final := BIR.Execution (language := language) (lang := lang) (profile := profile)
+  let legacy := LegacyBIR.Execution (language := language) (lang := lang) (profile := profile)
+  have steps (q next : MemoryRegisters language profile) :
+      Steps (final.step bir) q next ↔ Steps (legacy.step bir.toLegacy) q next := by
+    constructor <;> intro path <;> induction path with
+    | nil => exact .nil _
+    | cons tick _ ih => first
+      | exact .cons ((step _ _).mp tick) ih
+      | exact .cons ((step _ _).mpr tick) ih
+  have finite (q : MemoryRegisters language profile) :
+      final.finite bir q ↔ legacy.finite bir.toLegacy q := by
+    constructor
+    · rintro ⟨start, ini, path⟩
+      exact ⟨start, (initial _).mp ini, (steps _ _).mp path⟩
+    · rintro ⟨start, ini, path⟩
+      exact ⟨start, (initial _).mpr ini, (steps _ _).mpr path⟩
+  intro safe
+  have legacySafe : ProgramSafe legacy bir.toLegacy := by
+    intro q stuck
+    exact safe q ⟨(finite _).mpr stuck.1, fun _ tick => stuck.2.1 _ ((step _ _).mp tick),
+      fun _ obs => stuck.2.2 _ ((observed _ _).mp obs)⟩
+  obtain ⟨term, div, targetSafe⟩ := refines legacySafe
+  refine ⟨?_, ?_, targetSafe⟩
+  · intro q obs reached result
+    obtain ⟨p, reached, result, events⟩ := term q obs reached result
+    exact ⟨p, (finite _).mpr reached, (observed _ _).mpr result, (trace _).trans events⟩
+  · intro run infinite
+    obtain ⟨matching, ⟨ini, ticks⟩, events⟩ := div run infinite
+    refine ⟨matching, ⟨(initial _).mpr ini, fun i => (step _ _).mpr (ticks i)⟩, ?_⟩
+    have traces : (fun i => final.trace bir (matching i)) = fun i => legacy.trace bir.toLegacy (matching i) :=
+      funext fun i => trace (matching i)
+    show SameInfiniteTrace (fun i => final.trace bir (matching i)) _
+    rw [traces]
+    exact events
 
 /-! ## 2. Value encoding, constructive range lemmas, and transparent semantic mirrors -/
 
@@ -390,7 +587,7 @@ private theorem birMemoryView_eq {language : CoreLanguage}
     congr 1
     · funext n blk; congr 1; funext n op; rw [hf]; cases op.instruction <;> rfl
     · congr 1; funext n x; rcases x with ⟨r, _⟩; exact hg n (r, _)
-  conv => rhs; rw [hBaseRw _ _ (fun _ op => by cases op.instruction <;> rfl) (fun _ ⟨_, _⟩ => rfl)]
+  conv => rhs; unfold LegacyBIR.registerBase; rw [hBaseRw _ _ (fun _ op => by cases op.instruction <;> rfl) (fun _ ⟨_, _⟩ => rfl)]
   have mkEntry_congr : ∀ {r₁ r₂ : LocalTypes language.operands.Ty} {g₁ g₂ : MemoryGraph lang},
       r₁ = r₂ → g₁ = g₂ →
       ((fn, locals ++ r₁, g₁),
@@ -755,6 +952,169 @@ private def birInstFeats {language : CoreLanguage} {lang : LoweringLanguage lang
     .unsupportedCall form (some callee) fn pos ::
       (dst.toList.flatMap (fun d => wCand d.1) ++ args.flatMap (fun a => wCand a.1))
 
+private theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → List β}
+    (h : (xs.flatMap f).Nodup) {x : α} (hx : x ∈ xs) : (f x).Nodup := by
+  induction xs with
+  | nil => cases hx
+  | cons a rest ih =>
+    rw [List.flatMap_cons, List.nodup_append] at h
+    cases hx with
+    | head => exact h.1
+    | tail _ htl => exact ih h.2.1 htl
+
+
+private def legacyProofGraph {Ty : Type} {lang : LoweringLanguage Ty}
+    (siteCount : Nat) (graph : LegacyBIRGraph lang) : LegacyNormalizedCFG lang :=
+  ⟨graph.entry, graph.blocks.toList.map fun b =>
+    ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR siteCount b.ending, b.boundaryOrigins⟩⟩
+
+/-- Formation evidence used by the LCB simulation on the proof carrier. -/
+private structure LCBProofFormation {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir : LegacyBIR lang profile) : Prop where
+  nodes : ∀ fn locals graph, (fn, locals, graph) ∈ bir.functions →
+    (graph.blocks.toList.map Block.id).Nodup
+  defs : ∀ fn locals graph, (fn, locals, graph) ∈ bir.functions →
+    (List.map Prod.fst (functionDefTable (legacyProofGraph bir.sites.size graph))).Nodup
+  ops : ∀ fn locals graph, (fn, locals, graph) ∈ bir.functions →
+    ∀ blk ∈ graph.blocks.toList, ∀ op ∈ blk.body,
+      legacyInstLocalOk language bir.declarations profile.memoryTarget bir.signatures locals op.instruction = true
+
+private theorem legacy_lcb_formation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : LegacyBIR lang profile}
+    (wf : bir.WF (language := language)) : LCBProofFormation (language := language) bir := by
+  have formed (fn locals graph) (mem : (fn, locals, graph) ∈ bir.functions) :=
+    wf.registerFormation.2.2.2.2.2.2.2.2.2.2 _ (show (fn, locals, legacyProofGraph bir.sites.size graph) ∈
+      (LegacyRegisterIR.bir bir).normalize.functions from List.mem_map.mpr ⟨_, mem, rfl⟩)
+  refine ⟨?_, ?_, ?_⟩
+  · intro fn locals graph mem
+    simpa only [legacyProofGraph, List.map_map, Function.comp_def] using (formed fn locals graph mem).2.2.1
+  · intro fn locals graph mem
+    obtain ⟨_, _, _, defs, _, _⟩ := (formed fn locals graph mem).2.2.2
+    exact defs
+  · intro fn locals graph mem blk hb op ho
+    obtain ⟨_, _, _, _, _, blocks⟩ := (formed fn locals graph mem).2.2.2
+    have normalized : (⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR bir.sites.size blk.ending,
+        blk.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator lang)) ∈
+          (legacyProofGraph bir.sites.size graph).blocks := List.mem_map.mpr ⟨_, hb, rfl⟩
+    obtain ⟨_, atOp⟩ := mem_zipIdx_of_mem ho
+    exact ((blocks _ normalized).2.2.2.2 _ atOp).1
+
+
+private def finalProofGraph {Ty : Type} {lang : LoweringLanguage Ty}
+    (siteCount : Nat) (graph : BIRGraph lang) : NormalizedCFG lang :=
+  ⟨graph.entry, graph.blocks.toList.map fun b =>
+    ⟨b.id, b.params, b.body, RegTerminator.ofBIR siteCount b.ending, b.boundaryOrigins⟩⟩
+
+private theorem legacy_body_defs {Ty : Type} {lang : LoweringLanguage Ty}
+    (b : BlockId) (ops : List (SSAOp lang))
+    (ready : ∀ op ∈ ops, op.collapseStorageForms = []) (start : Nat) :
+    ((ops.filterMap BIR.legacyOp).zipIdx start).flatMap (fun (op, idx) =>
+      op.instruction.defs.map fun (id, ty) => (id, (ty, DefSite.mk b (.inst idx)))) =
+    (ops.zipIdx start).flatMap (fun (op, idx) =>
+      op.defs.map fun (id, ty) => (id, (ty, DefSite.mk b (.inst idx)))) := by
+  induction ops generalizing start with
+  | nil => rfl
+  | cons op ops ih =>
+    have h := ready op List.mem_cons_self
+    obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms h
+    cases conv : BIR.legacyOp (.located origin inst) with
+    | none =>
+      have present := SSAOp.legacyOp_isSome_of_storageReady (.located origin inst) h
+      simp [conv] at present
+    | some old =>
+      have same := (SSAOp.legacyInstFacts h conv).1
+      simp only [List.filterMap_cons, conv, List.zipIdx_cons, List.flatMap_cons, same]
+      rw [ih (fun op ho => ready op (List.mem_cons_of_mem _ ho))]
+
+private theorem legacy_function_defs {Ty : Type} {lang : LoweringLanguage Ty}
+    (siteCount : Nat) (graph : BIRGraph lang)
+    (ready : ∀ blk ∈ graph.blocks.toList, ∀ op ∈ blk.body, op.collapseStorageForms = []) :
+    functionDefTable (legacyProofGraph siteCount (BIR.toLegacyGraph graph)) =
+      registerFunctionDefTable (finalProofGraph siteCount graph) := by
+  simp only [functionDefTable, registerFunctionDefTable, legacyProofGraph, finalProofGraph,
+    BIR.toLegacyGraph, Array.toList_map, List.map_map, List.flatMap_map]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro blk hb
+  simp only [Function.comp_def, BIR.toLegacyBlock, legacy_body_defs _ _ (ready _ hb)]
+  congr 1
+  have params : ∀ (ps : List (Sigma (SSAValue Ty))),
+      ((ps.map fun p => (⟨p.1, ⟨p.2.id⟩⟩ : Sigma (LegacySSAValue Ty))).map fun p =>
+        (p.2.id, (p.1, DefSite.mk blk.id .param))) =
+      ps.map fun p => (p.2.id, (p.1, DefSite.mk blk.id .param)) := by
+    intro ps
+    simp only [List.map_map]
+    rfl
+  exact params blk.params
+
+private theorem final_lcb_formation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile}
+    (wf : bir.WF (language := language)) (supported : firstUnsupported (language := language) bir = none) :
+    LCBProofFormation (language := language) bir.toLegacy := by
+  have ready := firstUnsupported_collapseStorageReady supported
+  have formed (fn locals graph) (mem : (fn, locals, graph) ∈ bir.functions) :=
+    wf.1.2.2.2.2.2.2.2.2.2.2 _ (show (fn, locals, finalProofGraph bir.sites.size graph) ∈
+      (RegisterIR.bir bir).normalize.functions from List.mem_map.mpr ⟨_, mem, rfl⟩)
+  refine ⟨?_, ?_, ?_⟩
+  · intro fn locals graph mem
+    obtain ⟨⟨f, ls, g⟩, hf, eq⟩ := List.mem_map.mp mem
+    change (f, ls, BIR.toLegacyGraph g) = (fn, locals, graph) at eq
+    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj eq
+    simpa only [BIR.toLegacyGraph, Array.toList_map, List.map_map, Function.comp_def,
+      BIR.toLegacyBlock, finalProofGraph] using (formed f locals g hf).2.2.1
+  · intro fn locals graph mem
+    obtain ⟨⟨f, ls, g⟩, hf, eq⟩ := List.mem_map.mp mem
+    change (f, ls, BIR.toLegacyGraph g) = (fn, locals, graph) at eq
+    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj eq
+    rw [show bir.toLegacy.sites = bir.sites from rfl, legacy_function_defs _ _ (ready _ hf)]
+    obtain ⟨_, _, _, defs, _, _⟩ := (formed f locals g hf).2.2.2
+    exact defs
+  · intro fn locals graph mem blk hb old ho
+    obtain ⟨⟨f, ls, g⟩, hf, eq⟩ := List.mem_map.mp mem
+    change (f, ls, BIR.toLegacyGraph g) = (fn, locals, graph) at eq
+    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj eq
+    simp only [BIR.toLegacyGraph, Array.toList_map] at hb
+    obtain ⟨block, source, rfl⟩ := List.mem_map.mp hb
+    have translated : old ∈ block.body.filterMap BIR.legacyOp := ho
+    obtain ⟨op, opMem, translated⟩ := List.mem_filterMap.mp translated
+    have storage := ready _ hf _ source _ opMem
+    obtain ⟨origin, inst, rfl, _⟩ := SSAOp.located_registers_of_collapseStorageForms storage
+    have facts := (SSAOp.legacyInstFacts storage translated).2
+    obtain ⟨_, _, _, _, _, blocks⟩ := (formed f locals g hf).2.2.2
+    have normalized : (⟨block.id, block.params, block.body, RegTerminator.ofBIR bir.sites.size block.ending,
+        block.boundaryOrigins⟩ : Block _ _ (RegTerminator lang)) ∈
+          (finalProofGraph bir.sites.size g).blocks := List.mem_map.mpr ⟨_, source, rfl⟩
+    obtain ⟨_, atOp⟩ := mem_zipIdx_of_mem opMem
+    have check := ((blocks _ normalized).2.2.2.2 _ atOp).1
+    change ssaOpLocalOk language bir.declarations profile.memoryTarget bir.signatures locals (.located origin inst) = true at check
+    have accepts := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp check).1).2
+    change legacyInstLocalOk language bir.declarations profile.memoryTarget bir.signatures locals old.instruction = true
+    unfold legacyInstLocalOk
+    rw [facts]
+    exact accepts
+
+private theorem lcb_pair_distinct {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : LegacyBIR lang profile}
+    (formation : LCBProofFormation (language := language) bir)
+    {fn locals graph} (hFn : (fn, locals, graph) ∈ bir.functions)
+    {blk} (hBlk : blk ∈ graph.blocks.toList)
+    {origin : Origin} {t : IntTy} {dst : LegacySSAValue _ (lang.intTy t)} {flag : LegacySSAValue _ lang.bool}
+    {lhs rhs} (hOp : (⟨origin, .addWithOverflow t dst flag lhs rhs⟩ : LocatedOp (LegacySSAInst lang)) ∈ blk.body) :
+    dst.id ≠ flag.id := by
+  have defs := formation.defs _ _ _ hFn
+  have hNormBlk : (⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR bir.sites.size blk.ending,
+      blk.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator lang)) ∈
+        (legacyProofGraph bir.sites.size graph).blocks := List.mem_map.mpr ⟨_, hBlk, rfl⟩
+  obtain ⟨idx, hIdx⟩ := mem_zipIdx_of_mem hOp
+  unfold functionDefTable at defs
+  rw [List.map_flatMap] at defs
+  have blockDefs := nodup_of_mem_flatMap defs hNormBlk
+  rw [List.map_append, List.nodup_append] at blockDefs
+  have bodyDefs := blockDefs.2.1
+  rw [List.map_flatMap] at bodyDefs
+  have pairDefs := nodup_of_mem_flatMap bodyDefs hIdx
+  simpa [LegacySSAInst.defs] using pairDefs
+
 /-- Full classification of every instruction in a reachable block of `bir.entry` when
 `legacyFirstUnsupported = none` on a well-formed LCB `BIR`:
 only `.read`, `.arithmetic` (plain/wrapping add/sub/mul on `inWordProfile`), and
@@ -763,7 +1123,7 @@ only `.read`, `.arithmetic` (plain/wrapping add/sub/mul on `inWordProfile`), and
 private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hWF : LCBProofFormation (language := sliceLanguage slice) bir)
     (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
@@ -800,7 +1160,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
   dsimp only
   have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
   have hEntryReach : bir.entry ∈ bir.reachableFunctions :=
-    mem_reachableFunctions_entry hWF.registerFormation.entry_mem
+    mem_reachableFunctions_entry (List.mem_map.mpr ⟨_, hFnMem, rfl⟩)
   have hAllSup := (legacyFirstUnsupported_none_iff (language := sLang) bir).mp hSup
   have hER : (bir.reachableFunctions.contains bir.entry && (LegacyBIR.reachableBlocks graph).contains blk.id) = true := by
     simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq]
@@ -811,19 +1171,8 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     · rw [hb] at hBackend; cases hBackend
     · rfl
   obtain ⟨idx, hIdx⟩ := mem_zipIdx_of_mem hOp
-  let normGraphCfg : LegacyNormalizedCFG sLow :=
-    ⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions := by
-    unfold LegacyRegisterIR.normalize
-    exact List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
-  have hFnFormed := hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem
-  obtain ⟨_, _, _, _, _, hBlksFormed⟩ := hFnFormed.2.2.2
-  have hNormBlk : (⟨blk.id, blk.params, blk.body, LegacyRegTerminator.ofBIR bir.sites.size blk.ending,
-      blk.boundaryOrigins⟩ : Block _ _ (LegacyRegTerminator sLow)) ∈ normGraphCfg.blocks :=
-    List.mem_map.mpr ⟨blk, hBlk, rfl⟩
   have hLocal : legacyInstLocalOk sLang bir.declarations profile.memoryTarget bir.signatures locals inst = true :=
-    ((hBlksFormed _ hNormBlk).2.2.2.2 (⟨orig, inst⟩, idx) hIdx).1
+    hWF.ops _ _ _ hFnMem _ hBlk _ hOp
   rw [legacyInstLocalOk_eq] at hLocal
   have hBodyLocal := (Bool.and_eq_true_iff.mp hLocal).2
   have hInstIn : ∀ c : FeatureCause profile,
@@ -951,12 +1300,7 @@ private theorem lcb_reachable_inst_classify {slice : Slice} {profile : Profile}
     rw [hInst] at hInstIn
     have htProf := hWidthProf (hInstIn (.unsupportedWidth t bir.entry (.instruction blk.id idx))
       (List.mem_cons_of_mem _ List.mem_cons_self))
-    have hNe : dst.id ≠ flag.id := by
-      intro hEq
-      have hOpMem : (⟨orig, LegacySSAInst.addWithOverflow t dst flag lhs rhs⟩ : LocatedOp (LegacySSAInst sLow)) ∈ blk.body :=
-        hInst ▸ hOp
-      exact LegacyBIR.memoryView_addWithOverflow_aliased_not_tablesWF
-        (language := sLang) hFnMem hBlk hOpMem hEq hWF.2.2.2.2.2.1
+    have hNe := lcb_pair_distinct hWF hFnMem hBlk (hInst ▸ hOp)
     exact Or.inr (Or.inr ⟨t, dst, flag, lhs, rhs, htProf, hNe, rfl⟩)
   | load _ _ =>
     rw [hInst] at hInstIn
@@ -1010,7 +1354,7 @@ theorem entry_no_reachable_calls {slice : Slice} {profile : Profile}
     match op.instruction with
     | .call .. | .load .. | .store .. | .beginLifetime _ | .endLifetime _ | .destructure .. => False
     | _ => True := by
-  rcases lcb_reachable_inst_classify hBackend hWF hSup hEntry hBlk hReach hOp with
+  rcases lcb_reachable_inst_classify hBackend (legacy_lcb_formation hWF) hSup hEntry hBlk hReach hOp with
     ⟨_, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, hEq⟩ <;>
     rw [hEq] <;> trivial
 
@@ -2304,14 +2648,11 @@ private theorem execEarlyOp_sound {slice : Slice} {env : Declarations}
                                           · simp only [hc, ↓reduceIte] at h'; cases h'
   exact aux op types ty values result h
 
-/-- Computable single-step interpreter for entry-only virtual BIR states. Both sound
-(`execBIRStep_sound`) and complete on reachable LCB states, enabling a 100% constructive
-`BehaviorRefinement` proof with zero `Classical.choice`. -/
-private def execBIRStep {slice : Slice} {profile : Profile}
-    (bir : LegacyBIR (sliceLoweringLanguage slice) profile)
+/-- Computable single-step interpreter for the register-only Memory view used by LCB. -/
+private def execMemoryStep {slice : Slice} {profile : Profile}
+    (mem : Memory (sliceLoweringLanguage slice) profile)
     (state : MemoryRegisters (sliceLanguage slice) profile) :
     Option (MemoryRegisters (sliceLanguage slice) profile) :=
-  let mem := birMemoryView (language := sliceLanguage slice) bir
   if state.resourceExhausted || (birHostedResult mem state).isSome then none
   else
     match mem.blockAt state with
@@ -2321,7 +2662,7 @@ private def execBIRStep {slice : Slice} {profile : Profile}
       | some op =>
         match op.instruction with
         | @MemoryInst.op _ _ opcode types ty dst _ args checks addresses =>
-          if !(checks.isEmpty && addresses.isEmpty) then none
+          if !(checks.all (·.disposition != .residual) && addresses.isEmpty) then none
           else
             match mem.readArgs args state with
             | none => none
@@ -2385,6 +2726,19 @@ private def execBIRStep {slice : Slice} {profile : Profile}
                   if !(decide (edge.arguments.map Sigma.fst = tgtBlk.params.map Sigma.fst)) then none
                   else execWriteParams mem tgtBlk.params values {afterArgs with block := edge.target, instruction := 0}
         | _ => none
+
+private def execBIRStep {slice : Slice} {profile : Profile}
+    (bir : LegacyBIR (sliceLoweringLanguage slice) profile)
+    (state : MemoryRegisters (sliceLanguage slice) profile) :
+    Option (MemoryRegisters (sliceLanguage slice) profile) :=
+  execMemoryStep (birMemoryView (language := sliceLanguage slice) bir) state
+
+/-- Compute the next register-only state using the final BIR's collapsed view. -/
+def execCollapsedStep {slice : Slice} {profile : Profile}
+    (bir : BIR (sliceLoweringLanguage slice) profile)
+    (state : MemoryRegisters (sliceLanguage slice) profile) :
+    Option (MemoryRegisters (sliceLanguage slice) profile) :=
+  execMemoryStep (Collapse.memory (bir.regView (language := sliceLanguage slice))) state
 
 /-! ## 6. Frame purity, value-update helpers, and BIR-to-LCB simulation -/
 
@@ -2767,15 +3121,6 @@ private theorem writeParams_two_regs_inv {slice : Slice} {profile : Profile}
 
 /-! ### Full `LegacyBIR.Execution` frame-purity theorem (`bir_reachable_stays_in_entry`) -/
 
-private theorem nodup_of_mem_flatMap {α β : Type} {xs : List α} {f : α → List β}
-    (h : (xs.flatMap f).Nodup) {x : α} (hx : x ∈ xs) : (f x).Nodup := by
-  induction xs with
-  | nil => cases hx
-  | cons a rest ih =>
-    rw [List.flatMap_cons, List.nodup_append] at h
-    cases hx with
-    | head => exact h.1
-    | tail _ htl => exact ih h.2.1 htl
 
 private theorem applyOperation_pure_callers_zero {slice : Slice} {profile : Profile}
     {p : MemoryRegisters (sliceLanguage slice) profile}
@@ -2898,40 +3243,36 @@ private theorem readOperands_preserves_pure_base {language : CoreLanguage}
         obtain ⟨hC1, hZ1, hE1⟩ := ih hZ0 h1
         exact ⟨hC1.trans hC0, hZ1, hE1.trans hE0⟩
 
-private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
-    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
+private theorem firstTrap_none_of_nonResidual {language : CoreLanguage} {opcode : Opcode}
+    {values : List language.operands.Val} {checks : List OperationCheck}
+    (ready : checks.all (·.disposition != .residual) = true) :
+    Memory.firstTrap (language := language) opcode values checks = none := by
+  induction checks with
+  | nil => rfl
+  | cons check rest ih =>
+    obtain ⟨headReady, tailReady⟩ := Bool.and_eq_true_iff.mp ready
+    have headNotResidual : (check.disposition == .residual) = false := by
+      simpa only [bne, Bool.not_eq_true'] using headReady
+    simpa only [Memory.firstTrap, List.find?_cons, headNotResidual, Bool.false_and,
+      Bool.false_eq_true, ↓reduceIte] using ih tailReady
+
+private theorem execMemoryStep_sound {slice : Slice} {profile : Profile}
+    {mem : Memory (sliceLoweringLanguage slice) profile}
     {state next : MemoryRegisters (sliceLanguage slice) profile}
-    (hPure : FramePure bir state)
-    (hExec : execBIRStep bir state = some next) :
-    (LegacyBIR.Execution (language := sliceLanguage slice)).step bir state next := by
+    (exhausted : state.resourceExhausted = false) (zeroValues : state.zeroValues = [])
+    (callers : state.callers = []) (hExec : execMemoryStep mem state = some next) :
+    mem.Step state next true := by
   let sLang := sliceLanguage slice
-  let mem := birMemoryView (language := sLang) bir
-  unfold execBIRStep at hExec
+  unfold execMemoryStep at hExec
   dsimp only [bind, Option.bind] at hExec
-  change (if state.resourceExhausted || (birHostedResult mem state).isSome then none else _) = some next at hExec
-  rw [hPure.exhausted] at hExec
+  rw [exhausted] at hExec
   simp only [Bool.false_or] at hExec
   cases hRes : birHostedResult mem state with
   | some _ => simp [hRes] at hExec
   | none =>
     simp only [hRes, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hExec
-    have hHostedNone : LegacyBIR.hostedResult (language := sLang) bir state = none := by
-      rw [birHostedResult_eq]; exact hRes
-    have hTracePref : Concrete.Contracts.TracePrefix
-        ((LegacyBIR.Execution (language := sLang)).trace bir state)
-        ((LegacyBIR.Execution (language := sLang)).trace bir next) := by
-      have hTrNil : (LegacyBIR.Execution (language := sLang)).trace bir state = [] := by
-        change (state.effects.map ProcessEvent.effect ++
-          ((LegacyBIR.hostedResult (language := sLang) bir state).map
-            fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = []
-        rw [hPure.effects, hHostedNone]; rfl
-      rw [hTrNil]
-      exact ⟨_, rfl⟩
-    refine ⟨hHostedNone, ?_, hTracePref⟩
-    rw [← birMemoryView_eq bir]
-    change mem.Step state next true
     unfold Memory.Step
-    rw [hPure.exhausted]
+    rw [exhausted]
     simp only [Bool.false_eq_true, ↓reduceIte]
     cases hBlk : mem.blockAt state with
     | none => rw [hBlk] at hExec; cases hExec
@@ -2945,45 +3286,42 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
           rw [hInst] at hExec; cases hExec
         | @op opcode types ty dst _ args checks addresses =>
           rw [hInst] at hExec; dsimp only at hExec
-          cases hCA : (checks.isEmpty && addresses.isEmpty) with
+          cases hCA : (checks.all (·.disposition != .residual) && addresses.isEmpty) with
           | false => simp [hCA] at hExec
           | true =>
             simp only [hCA, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hExec
-            have hChecksNil : checks = [] := by
-              cases hc : checks with
-              | nil => rfl
-              | cons _ _ => simp [hc] at hCA
+            have hChecks := (Bool.and_eq_true_iff.mp hCA).1
             have hAddrsNil : addresses = [] := by
               cases ha : addresses with
               | nil => rfl
               | cons _ _ => simp [ha] at hCA
-            subst hChecksNil; subst hAddrsNil
-            cases hRA : (birMemoryView (language := sLang) bir).readArgs args state with
+            subst hAddrsNil
+            cases hRA : mem.readArgs args state with
             | none => rw [hRA] at hExec; cases hExec
             | some pr =>
               rcases pr with ⟨values, afterReads⟩
               rw [hRA] at hExec; dsimp only at hExec
-              cases hEO : execEarlyOp (birMemoryView (language := sLang) bir).declarations opcode types ty values with
+              cases hEO : execEarlyOp mem.declarations opcode types ty values with
               | none => rw [hEO] at hExec; cases hExec
               | some result =>
                 rw [hEO] at hExec; dsimp only at hExec
-                cases hWP : execWriteParams (birMemoryView (language := sLang) bir) [⟨ty, dst⟩] [result] afterReads with
+                cases hWP : execWriteParams mem [⟨ty, dst⟩] [result] afterReads with
                 | none => rw [hWP] at hExec; cases hExec
                 | some stored =>
                   rw [hWP] at hExec
                   cases Option.some.inj hExec
-                  obtain ⟨hC, hZ, hE⟩ := readArgs_preserves_pure_base hPure.zeroValues hRA
+                  obtain ⟨hC, hZ, hE⟩ := readArgs_preserves_pure_base zeroValues hRA
                   obtain ⟨hWPOk, hExhS⟩ := writeParams_of_execWriteParams hWP
                   have hNextExh : stored.advance.resourceExhausted = false := by
                     change stored.resourceExhausted = false
-                    rw [hExhS, hE, hPure.exhausted]
+                    rw [hExhS, hE, exhausted]
                   simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                   refine ⟨block, hBlk, ?_⟩
                   rw [hBody]; dsimp only; rw [hInst]
                   refine ⟨values, afterReads, [], result, [], Memory.operationStore (Memory.prepareAddresses afterReads []) false,
-                    stored, hRA, rfl, rfl, execEarlyOp_sound hEO, rfl, ?_, ?_⟩
+                    stored, hRA, firstTrap_none_of_nonResidual hChecks, rfl, execEarlyOp_sound hEO, rfl, ?_, ?_⟩
                   · simp only [Bool.false_or, ↓reduceIte]
-                    rw [applyOperation_pure_callers_zero (hC.trans hPure.callers) hZ]
+                    rw [applyOperation_pure_callers_zero (hC.trans callers) hZ]
                     exact hWPOk
                   · simp [MemoryRegisters.advance]
         | addWithOverflow t dst flag lhs rhs =>
@@ -2994,12 +3332,12 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
             simp only [hDisj, Bool.false_eq_true, ↓reduceIte] at hExec
             have hRootNe : dst.logical.root ≠ flag.logical.root := by
               intro hEq; rw [hEq, beq_self_eq_true] at hDisj; cases hDisj
-            cases hR0 : (birMemoryView (language := sLang) bir).readValue state lhs with
+            cases hR0 : mem.readValue state lhs with
             | none => rw [hR0] at hExec; cases hExec
             | some pr0 =>
               rcases pr0 with ⟨lv, afterLhs⟩
               rw [hR0] at hExec; dsimp only at hExec
-              cases hR1 : (birMemoryView (language := sLang) bir).readValue afterLhs rhs with
+              cases hR1 : mem.readValue afterLhs rhs with
               | none => rw [hR1] at hExec; cases hExec
               | some pr1 =>
                 rcases pr1 with ⟨rv, afterReads⟩
@@ -3024,7 +3362,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                           have ht1Eq : t1 = t := eq_of_beq ht1
                           have ht2Eq : t2 = t := eq_of_beq ht2
                           cases ht1Eq; cases ht2Eq
-                          cases hWP : execWriteParams (birMemoryView (language := sLang) bir) [⟨_, dst⟩, ⟨_, flag⟩]
+                          cases hWP : execWriteParams mem [⟨_, dst⟩, ⟨_, flag⟩]
                               [CoreValue.scalar (.int t (wrapping t .add x y)),
                                CoreValue.scalar (.bool (decide (checked t .add x y = .error .overflow)))]
                               afterReads with
@@ -3032,12 +3370,12 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                           | some stored =>
                             rw [hWP] at hExec
                             cases Option.some.inj hExec
-                            obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base hPure.zeroValues hR0
+                            obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base zeroValues hR0
                             obtain ⟨_, _, hE1⟩ := readValue_preserves_pure_base hZ0 hR1
                             obtain ⟨hWPOk, hExhS⟩ := writeParams_of_execWriteParams hWP
                             have hNextExh : stored.advance.resourceExhausted = false := by
                               change stored.resourceExhausted = false
-                              rw [hExhS, hE1, hE0, hPure.exhausted]
+                              rw [hExhS, hE1, hE0, exhausted]
                             simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                             refine ⟨block, hBlk, ?_⟩
                             rw [hBody]; dsimp only; rw [hInst]
@@ -3059,7 +3397,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
           | ret _ | trap _ _ | invalid => rw [hEnd] at hExec; cases hExec
           | jump edge =>
             rw [hEnd] at hExec; dsimp only at hExec
-            cases hRO : (birMemoryView (language := sLang) bir).readOperands edge.arguments state with
+            cases hRO : mem.readOperands edge.arguments state with
             | none => rw [hRO] at hExec; cases hExec
             | some pr =>
               rcases pr with ⟨values, afterRead⟩
@@ -3070,10 +3408,10 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                 letI := sLang.typeDecidableEq
                 by_cases hTyEq : edge.arguments.map Sigma.fst = tgtBlk.params.map Sigma.fst
                 · simp only [hTyEq, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hExec
-                  obtain ⟨_, _, hE0⟩ := readOperands_preserves_pure_base hPure.zeroValues hRO
+                  obtain ⟨_, _, hE0⟩ := readOperands_preserves_pure_base zeroValues hRO
                   obtain ⟨hWPOk, hExhN⟩ := writeParams_of_execWriteParams hExec
                   have hNextExh : next.resourceExhausted = false := by
-                    rw [hExhN]; exact hE0.trans hPure.exhausted
+                    rw [hExhN]; exact hE0.trans exhausted
                   simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                   refine ⟨block, hBlk, ?_⟩
                   rw [hBody]; dsimp only; rw [hEnd]
@@ -3081,7 +3419,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                 · simp only [hTyEq, decide_false, Bool.not_false, ↓reduceIte] at hExec; cases hExec
           | branch test yes no =>
             rw [hEnd] at hExec; dsimp only at hExec
-            cases hRT : (birMemoryView (language := sliceLanguage slice) bir).readValue state test with
+            cases hRT : mem.readValue state test with
             | none => rw [hRT] at hExec; cases hExec
             | some pr0 =>
               rcases pr0 with ⟨val, afterRead⟩
@@ -3090,23 +3428,23 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
               | none => rw [hTest] at hExec; cases hExec
               | some flag =>
                 rw [hTest] at hExec; dsimp only at hExec
-                cases hRO : (birMemoryView (language := sliceLanguage slice) bir).readOperands (if flag then yes else no).arguments afterRead with
+                cases hRO : mem.readOperands (if flag then yes else no).arguments afterRead with
                 | none => rw [hRO] at hExec; cases hExec
                 | some pr1 =>
                   rcases pr1 with ⟨values, afterArgs⟩
                   rw [hRO] at hExec; dsimp only at hExec
-                  cases hTgt : (birMemoryView (language := sliceLanguage slice) bir).blockAt {afterRead with block := (if flag then yes else no).target} with
+                  cases hTgt : mem.blockAt {afterRead with block := (if flag then yes else no).target} with
                   | none => rw [hTgt] at hExec; cases hExec
                   | some tgtBlk =>
                     rw [hTgt] at hExec; dsimp only at hExec
                     letI := sLang.typeDecidableEq
                     by_cases hTyEq : (if flag then yes else no).arguments.map Sigma.fst = tgtBlk.params.map Sigma.fst
                     · simp only [hTyEq, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hExec
-                      obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base hPure.zeroValues hRT
+                      obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base zeroValues hRT
                       obtain ⟨_, _, hE1⟩ := readOperands_preserves_pure_base hZ0 hRO
                       obtain ⟨hWPOk, hExhN⟩ := writeParams_of_execWriteParams hExec
                       have hNextExh : next.resourceExhausted = false := by
-                        rw [hExhN]; exact hE1.trans (hE0.trans hPure.exhausted)
+                        rw [hExhN]; exact hE1.trans (hE0.trans exhausted)
                       simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                       refine ⟨block, hBlk, ?_⟩
                       rw [hBody]; dsimp only; rw [hEnd]
@@ -3114,10 +3452,52 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                         values, afterArgs, tgtBlk, hRO, hTgt, hTyEq, hWPOk⟩
                     · simp only [hTyEq, decide_false, Bool.not_false, ↓reduceIte] at hExec; cases hExec
 
+/-- The LCB interpreter's computed step is sound for final-carrier execution. -/
+theorem execCollapsedStep_sound {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile}
+    (wf : bir.WF (language := sliceLanguage slice))
+    (supported : firstUnsupported (language := sliceLanguage slice) bir = none)
+    {state next : MemoryRegisters (sliceLanguage slice) profile}
+    (exhausted : state.resourceExhausted = false) (zeroValues : state.zeroValues = [])
+    (callers : state.callers = []) (hExec : execCollapsedStep bir state = some next) :
+    (BIR.Execution (language := sliceLanguage slice)).step bir state next :=
+  (execution_step_iff_collapsed wf supported state next).mpr
+    (execMemoryStep_sound exhausted zeroValues callers hExec)
+
+private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
+    {state next : MemoryRegisters (sliceLanguage slice) profile}
+    (hPure : FramePure bir state)
+    (hExec : execBIRStep bir state = some next) :
+    (LegacyBIR.Execution (language := sliceLanguage slice)).step bir state next := by
+  let sLang := sliceLanguage slice
+  let mem := birMemoryView (language := sLang) bir
+  have hStep : mem.Step state next true :=
+    execMemoryStep_sound hPure.exhausted hPure.zeroValues hPure.callers hExec
+  unfold execBIRStep execMemoryStep at hExec
+  dsimp only [bind, Option.bind] at hExec
+  change (if state.resourceExhausted || (birHostedResult mem state).isSome then none else _) = some next at hExec
+  rw [hPure.exhausted] at hExec
+  simp only [Bool.false_or] at hExec
+  cases hRes : birHostedResult mem state with
+  | some _ => simp [hRes] at hExec
+  | none =>
+    have hHostedNone : LegacyBIR.hostedResult (language := sLang) bir state = none := by
+      rw [birHostedResult_eq]; exact hRes
+    have hTrNil : (LegacyBIR.Execution (language := sLang)).trace bir state = [] := by
+      rw [legacyExecution_trace_eq, hPure.effects, hHostedNone]
+      rfl
+    have hTracePref : Concrete.Contracts.TracePrefix
+        ((LegacyBIR.Execution (language := sLang)).trace bir state)
+        ((LegacyBIR.Execution (language := sLang)).trace bir next) := by
+      rw [hTrNil]
+      exact ⟨_, rfl⟩
+    exact ⟨hHostedNone, birMemoryView_eq bir ▸ hStep, hTracePref⟩
+
 private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hWF : LCBProofFormation (language := sliceLanguage slice) bir)
     (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty} {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
     (hEntry : AList.lookup bir.functions bir.entry = some (locals, graph))
@@ -3307,10 +3687,8 @@ private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Pro
     ⟨graph.entry, graph.blocks.toList.map fun b =>
       ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
   have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem hEntry
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions :=
-    List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
-  obtain ⟨_, _, _, hDefsNd, _, _⟩ :=
-    (hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem).2.2.2
+  have hDefsNd := hWF.defs _ _ _ hFnMem
+  change (List.map Prod.fst (functionDefTable normGraphCfg)).Nodup at hDefsNd
   have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
     intro b hb
     have hnb : (⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending,
@@ -3497,7 +3875,7 @@ theorem bir_reachable_stays_in_entry {slice : Slice} {profile : Profile}
     | nil _ => intro hp hr; exact ⟨hp, hr⟩
     | cons h1 _ ih =>
       intro hp hr
-      obtain ⟨hp', hr'⟩ := bir_step_preserves_pure_and_reach hBackend hWF hSup hEntry hp hr h1
+      obtain ⟨hp', hr'⟩ := bir_step_preserves_pure_and_reach hBackend (legacy_lcb_formation hWF) hSup hEntry hp hr h1
       exact ih hp' hr'
   obtain ⟨hp, _⟩ := hInv hSteps hStartPure hEntryBlkReach
   exact ⟨hp.frame, hp.callers, hp.exhausted, hp.effects, hp.materialized, hp.zeroValues,
@@ -3904,7 +4282,7 @@ private theorem emitUnvalidated_ok_inv {slice : Slice} {profile : Profile}
 
 private structure LCBCtx {slice : Slice} {profile : Profile}
     (bir : LegacyBIR (sliceLoweringLanguage slice) profile) (output : LCBInput profile) where
-  hWF : LegacyBIR.WF (language := sliceLanguage slice) bir
+  hWF : LCBProofFormation (language := sliceLanguage slice) bir
   hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output
   hBackend : profile.backend = .lcb
   hCap : ¬ (LCBInput.trapCapacity < bir.sites.size)
@@ -4275,7 +4653,7 @@ private theorem lcb_entry_params_empty {slice : Slice} {profile : Profile}
 private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
     (hBackend : profile.backend = .lcb)
-    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hWF : LCBProofFormation (language := sliceLanguage slice) bir)
     (hSup : legacyFirstUnsupported (language := sliceLanguage slice) bir = none)
     {locals : LocalTypes (sliceLanguage slice).operands.Ty}
     {graph : LegacyBIRGraph (sliceLoweringLanguage slice)}
@@ -4481,7 +4859,7 @@ private theorem lcb_regIds_keys_nodup {slice : Slice} {profile : Profile}
 
 private theorem buildLCBCtx {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
-    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hWF : LCBProofFormation (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output)
     (hSafe : ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice)) bir) :
     Nonempty (LCBCtx bir output) := by
@@ -4492,12 +4870,9 @@ private theorem buildLCBCtx {slice : Slice} {profile : Profile}
   let normGraphCfg : LegacyNormalizedCFG sLow :=
     ⟨graph.entry, graph.blocks.toList.map fun b =>
       ⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩
-  have hNormMem : (bir.entry, locals, normGraphCfg) ∈ (LegacyRegisterIR.bir bir).normalize.functions :=
-    List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
-  have hFnFormed := hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem
-  have hNodesNd : (graph.blocks.toList.map Block.id).Nodup := by
-    have hnd := hFnFormed.2.2.1; rw [List.map_map] at hnd; exact hnd
-  obtain ⟨_, _, _, hDefsNd, _, _⟩ := hFnFormed.2.2.2
+  have hNodesNd := hWF.nodes _ _ _ hFnMem
+  have hDefsNd := hWF.defs _ _ _ hFnMem
+  change (List.map Prod.fst (functionDefTable normGraphCfg)).Nodup at hDefsNd
   have hParamsNd : ∀ b ∈ graph.blocks.toList, (b.params.map fun q => q.2.id).Nodup := by
     intro b hb
     have hnb : (⟨b.id, b.params, b.body, LegacyRegTerminator.ofBIR bir.sites.size b.ending,
@@ -4750,9 +5125,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                   rw [u8_wordBits_toNat hNRng] at hLt ⊢
                   simp only [hLt, ↓reduceIte]
                 refine ⟨word n, hStepRet, hRt, ?_⟩
-                change (p.effects.map ProcessEvent.effect ++
-                  ((LegacyBIR.hostedResult (language := sLang) bir p).map
-                    fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = _
+                rw [legacyExecution_trace_eq]
                 rw [lcbExecution_trace_eq]
                 have hHosted : LegacyBIR.hostedResult (language := sLang) bir p =
                     some (.returned (UInt8.ofNat n.toNat) ByteArray.empty) := by
@@ -4812,9 +5185,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
               (trapDiagnostic bir.project entry.kind entry.origin.operation entry.origin.lexical)) := by
           rw [hDiagEq]; exact hRt
         refine ⟨trapWord slot.index, hStepRet, hRtObs, ?_⟩
-        change (p.effects.map ProcessEvent.effect ++
-          ((LegacyBIR.hostedResult (language := sLang) bir p).map
-            fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = _
+        rw [legacyExecution_trace_eq]
         rw [lcbExecution_trace_eq]
         have hHosted : LegacyBIR.hostedResult (language := sLang) bir p =
             some (.trapped 134 entry.kind resolved
@@ -4904,7 +5275,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     have hP'Eq : p' = stored.advance := by
       subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
     have hDet : execBIRStep bir p = some p' := by
-      unfold execBIRStep; dsimp only
+      unfold execBIRStep execMemoryStep; dsimp only
       simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
         Bool.false_eq_true, ↓reduceIte]
       rw [hBlkAt]; dsimp only
@@ -5078,7 +5449,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
       have hP'Eq : p' = stored.advance := by
         subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
       have hDet : execBIRStep bir p = some p' := by
-        unfold execBIRStep; dsimp only
+        unfold execBIRStep execMemoryStep; dsimp only
         simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
           Bool.false_eq_true, ↓reduceIte]
         rw [hBlkAt]; dsimp only
@@ -5223,7 +5594,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     intro hEq
     exact hNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
   have hDet : execBIRStep bir p = some p' := by
-    unfold execBIRStep; dsimp only
+    unfold execBIRStep execMemoryStep; dsimp only
     simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
       Bool.false_eq_true, ↓reduceIte]
     rw [hBlkAt]; dsimp only
@@ -5747,7 +6118,7 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   dsimp only [emitTerm] at hEmitTerm
   cases Except.ok.inj hEmitTerm
   have hDet : execBIRStep bir p = some p' := by
-    unfold execBIRStep; dsimp only
+    unfold execBIRStep execMemoryStep; dsimp only
     simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
       Bool.false_eq_true, ↓reduceIte]
     rw [hBlkAt]; dsimp only
@@ -5860,7 +6231,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
   obtain ⟨tgtRk, hTgtGet⟩ := List.mem_iff_getElem?.mp hTgtInBlks
   obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
   have hDet : execBIRStep bir p = some p' := by
-    unfold execBIRStep; dsimp only
+    unfold execBIRStep execMemoryStep; dsimp only
     simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
       Bool.false_eq_true, ↓reduceIte]
     rw [hBlkAt]; dsimp only
@@ -6256,9 +6627,9 @@ private theorem bir_progress_or_term {slice : Slice} {profile : Profile}
 /-- Safe-source backward `BehaviorRefinement` for `EmitLCB.emitUnvalidated` from `LegacyBIR.Execution`
 to pinned `LCBInput.Execution` (`Concrete.Backend.lcbSemanticsFor`), proved constructively via
 `Concrete.Backend.LCBWordLemmas` without `Classical.choice` or `sorry`. -/
-theorem emitLCB_refines {slice : Slice} {profile : Profile}
+private theorem emitLCB_refines_formed {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
-    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hWF : LCBProofFormation (language := sliceLanguage slice) bir)
     (hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output) :
     BehaviorRefinement
       (LegacyBIR.Execution (language := sliceLanguage slice))
@@ -6484,8 +6855,7 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
       intro i
       obtain ⟨⟨_, _, _, hSimI⟩, hStepI, _⟩ := hBirDivChain i
       have hNone : bir.hostedResult (birRun i) = none := hStepI.1
-      change ((birRun i).effects.map ProcessEvent.effect ++
-        ((bir.hostedResult (birRun i)).map fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = []
+      rw [legacyExecution_trace_eq]
       rw [hSimI.pure.effects, hNone]; rfl
     have hLcbTrEmpty : ∀ j,
         (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).trace output (qRun j) = [] := by
@@ -6522,7 +6892,204 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
         rw [lcbExecution_result_iff]
         simp [hRet, hRt]
 
-/-! ## 8. Full `LCBEncoding`, `EmitsLCB`, refusal classification, and unified stage validator -/
+/-- Safe-source backward refinement on the legacy carrier. -/
+theorem emitLCB_refines {slice : Slice} {profile : Profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : LegacyBIR.WF (language := sliceLanguage slice) bir)
+    (hEmit : EmitLCB.emitUnvalidated (language := sliceLanguage slice) bir = .ok output) :
+    BehaviorRefinement
+      (LegacyBIR.Execution (language := sliceLanguage slice))
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project)
+      (LegacyBIR.Execution (language := sliceLanguage slice)).result
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result
+      bir output :=
+  emitLCB_refines_formed (legacy_lcb_formation hWF) hEmit
+
+def _root_.Concrete.Interfaces.BIR.LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
+  ((Backend.LCBJob.lcbFunctionJob output.body :: List.map Prod.snd output.additionalJobs).map
+    (fun job => job.code.symbol.name)).Nodup ∧
+  output.sites = bir.sites ∧ output.RuntimeMatches bir.project ∧
+  BehaviorRefinement (BIR.Execution (language := language)) (LCBInput.Execution _ bir.project)
+    (BIR.Execution (language := language)).result (LCBInput.Execution _ bir.project).result bir output ∧
+  (List.map Prod.fst bir.functions).Nodup ∧
+  (bir.entry :: List.map Prod.fst output.additionalJobs).Nodup ∧
+  (∀ fn, fn ∈ List.map Prod.fst bir.functions ↔ fn ∈ bir.entry :: List.map Prod.fst output.additionalJobs) ∧
+  bir.requiresLCBLinking = false ∧
+  bir.TrapSlotsWF
+
+def _root_.Concrete.Interfaces.BIR.EmitsLCB (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
+  profile.backend = .lcb ∧
+  LeanCompilerBackend.Verified.validateJob (Backend.LCBJob.lcbFunctionJob output.body) = .ok () ∧
+  (∀ pair ∈ output.additionalJobs, LeanCompilerBackend.Verified.validateJob pair.2 = .ok ()) ∧
+  BIR.LCBEncoding language bir output
+
+/-- Safe-source backward refinement for the final BIR carrier. -/
+theorem emitBIRLCB_refines {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (wf : bir.WF (language := sliceLanguage slice))
+    (emitted : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output) :
+    BehaviorRefinement
+      (BIR.Execution (language := sliceLanguage slice))
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project)
+      (BIR.Execution (language := sliceLanguage slice)).result
+      (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).result bir output := by
+  let language := sliceLanguage slice
+  have structureOk := EmitLCB.emitBIRUnvalidated_structural (language := language) wf emitted
+  have supported : firstUnsupported (language := language) bir = none := structureOk.2.1
+  have unlinked : bir.requiresLCBLinking = false := structureOk.2.2.2.2.2.2.2.2.1
+  have ready := firstUnsupported_collapseStorageReady supported
+  have converted := EmitLCB.emitUnvalidated_toLegacy (language := language) wf
+    (bir.firstUnsupported_toLegacy supported) ((bir.requiresLCBLinking_toLegacy ready).trans unlinked) emitted
+  have legacy := emitLCB_refines_formed (slice := slice) (final_lcb_formation wf supported) converted
+  have project : bir.toLegacy.project = bir.project := rfl
+  rw [project] at legacy
+  exact refinement_of_legacy (language := language) wf supported
+    (LCBInput.Execution language.operands.Event bir.project)
+    (LCBInput.Execution language.operands.Event bir.project).result output legacy
+
+/-- Every successful `EmitLCB.emitBIRUnvalidated` on a well-formed `BIR` establishes the
+encoding contract. -/
+private theorem emitBIRLCB_encoding {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hEmit : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output) :
+    BIR.LCBEncoding (sliceLanguage slice) bir output := by
+  obtain ⟨_, _, hSymNd, hSites, hRt, hFnNd, hAddNd, hBij, hLink, hTraps⟩ :=
+    EmitLCB.emitBIRUnvalidated_structural hWF hEmit
+  exact ⟨hSymNd, hSites, hRt, emitBIRLCB_refines (slice := slice) hWF hEmit, hFnNd, hAddNd, hBij, hLink, hTraps⟩
+
+/-- Every successful `EmitLCB.emitBIR` on a well-formed `BIR` establishes `firstUnsupported = none`
+and the full `EmitsLCB` contract. -/
+theorem emitBIRLCB_emitsLCB {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hEmit : EmitLCB.emitBIR (language := sliceLanguage slice) bir = .ok output) :
+    firstUnsupported (language := sliceLanguage slice) bir = none ∧
+    BIR.EmitsLCB (sliceLanguage slice) bir output := by
+  have hUnval : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output := by
+    unfold EmitLCB.emitBIR at hEmit
+    cases hU : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir with
+    | error _ => rw [hU] at hEmit; cases hEmit
+    | ok out =>
+      rw [hU] at hEmit
+      cases hV : EmitLCB.validateJobs out with
+      | error _ => simp [hV, Except.mapError, bind, Except.bind] at hEmit
+      | ok u =>
+        cases u
+        simp only [hV, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hEmit
+        subst hEmit; rfl
+  obtain ⟨hBackend, hSup, _⟩ := EmitLCB.emitBIRUnvalidated_structural hWF hUnval
+  obtain ⟨hValBody, hValAdd⟩ := EmitLCB.emitBIR_validated_jobs hEmit
+  exact ⟨hSup, hBackend, hValBody, hValAdd, emitBIRLCB_encoding hWF hUnval⟩
+
+
+/-- Assembly is downstream of successful final-carrier emission and job validation. -/
+def assembleBIRLCB {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) :
+    Except (StageFailure ⊕ EmitLCB.AssembleError) String := do
+  let out ← (EmitLCB.emitBIR (language := language) bir).mapError Sum.inl
+  (EmitLCB.assemble out).mapError Sum.inr
+
+theorem assembleBIRLCB_of_emit_error {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} {failure : StageFailure}
+    (refused : EmitLCB.emitBIR (language := language) bir = .error failure) :
+    assembleBIRLCB (language := language) bir = .error (.inl failure) := by
+  unfold assembleBIRLCB
+  rw [refused]
+  rfl
+
+/-- A published assembly comes from a validated, behavior-refining LCB input. -/
+theorem assembleBIRLCB_correct {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {assembly : String}
+    (wf : bir.WF (language := sliceLanguage slice))
+    (published : assembleBIRLCB (language := sliceLanguage slice) bir = .ok assembly) :
+    ∃ output, EmitLCB.emitBIR (language := sliceLanguage slice) bir = .ok output ∧
+      EmitLCB.assemble output = .ok assembly ∧ BIR.EmitsLCB (sliceLanguage slice) bir output := by
+  unfold assembleBIRLCB at published
+  cases emitted : EmitLCB.emitBIR (language := sliceLanguage slice) bir with
+  | error e => rw [emitted] at published; cases published
+  | ok output =>
+    rw [emitted] at published
+    cases assembled : EmitLCB.assemble output with
+    | error e => simp [assembled, Except.mapError, bind, Except.bind] at published
+    | ok text =>
+      simp only [assembled, Except.mapError, bind, Except.bind, Except.ok.injEq] at published
+      subst text
+      exact ⟨output, rfl, assembled, (emitBIRLCB_emitsLCB (slice := slice) wf emitted).2⟩
+
+/-- Complete 4-branch refusal classification for `EmitLCB.emitBIR` on any well-formed LCB `BIR`,
+including the `LCBEncoding` conjunct in Case 4 matching `PassFunctions.emitEntry.refusal`. -/
+theorem emitBIRLCB_error_of_wf {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile} {failure : StageFailure}
+    (hBackend : profile.backend = .lcb)
+    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hErr : EmitLCB.emitBIR (language := sliceLanguage slice) bir = .error failure) :
+    (LCBInput.trapCapacity < bir.sites.size ∧
+      failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = true ∧
+      failure = .lcbLinkingUnavailable) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = false ∧
+      ∃ cause, firstUnsupported (language := sliceLanguage slice) bir = some cause ∧
+        failure = .unsupportedFeature profile cause) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = false ∧
+      firstUnsupported (language := sliceLanguage slice) bir = none ∧
+      ∃ reason output, EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output ∧
+        BIR.LCBEncoding (sliceLanguage slice) bir output ∧
+        EmitLCB.validateJobs output = .error reason ∧
+        failure = .invalidLCBJob reason) := by
+  rcases EmitLCB.Final.emitBIR_error_of_wf hBackend hWF hErr with
+    h1 | h2 | h3 | ⟨hCap, hLink, hSup, reason, output, hUnval, hVal, hFail⟩
+  · exact Or.inl h1
+  · exact Or.inr (Or.inl h2)
+  · exact Or.inr (Or.inr (Or.inl h3))
+  · exact Or.inr (Or.inr (Or.inr ⟨hCap, hLink, hSup, reason, output, hUnval,
+      emitBIRLCB_encoding hWF hUnval, hVal, hFail⟩))
+
+/-- LCB stage over final BIR. The job validator remains at the stage boundary. -/
+def emitBIRLCBEntry {slice : Slice} {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
+    Stage (BIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)
+      StageFailure (LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) where
+  run := EmitLCB.emitBIR (language := sliceLanguage slice)
+  kind := .directProof
+  inputInvariant := BIR.WF (language := sliceLanguage slice)
+  outputInvariant output := ∃ bir : BIR (sliceLoweringLanguage slice) _, BIR.EmitsLCB (sliceLanguage slice) bir output
+  success bir output := firstUnsupported (language := sliceLanguage slice) bir = none ∧
+    BIR.EmitsLCB (sliceLanguage slice) bir output
+  refusal bir failure :=
+    (LCBInput.trapCapacity < bir.sites.size ∧
+      failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = true ∧ failure = .lcbLinkingUnavailable) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧ bir.requiresLCBLinking = false ∧
+      ∃ cause, firstUnsupported (language := sliceLanguage slice) bir = some cause ∧
+        failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧ bir.requiresLCBLinking = false ∧
+      firstUnsupported (language := sliceLanguage slice) bir = none ∧
+      ∃ reason output, EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output ∧
+        BIR.LCBEncoding (sliceLanguage slice) bir output ∧
+        EmitLCB.validateJobs output = .error reason ∧ failure = .invalidLCBJob reason)
+
+theorem emitBIRLCB_validated {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat} :
+    (emitBIRLCBEntry (slice := slice) (target := target) (maxSlots := maxSlots)
+      (maxStack := maxStack) (maxWork := maxWork)).Validated := by
+  constructor
+  · intro bir output wf ok
+    change EmitLCB.emitBIR (language := sliceLanguage slice) bir = .ok output at ok
+    obtain ⟨supported, emits⟩ := emitBIRLCB_emitsLCB wf ok
+    exact ⟨⟨bir, emits⟩, supported, emits⟩
+  · intro bir failure wf error
+    change EmitLCB.emitBIR (language := sliceLanguage slice) bir = .error failure at error
+    exact emitBIRLCB_error_of_wf rfl wf error
+
+/-! ## Legacy LCB encoding and registered stage proofs
+
+Commit 5 deletes these adapters with the legacy registry. -/
 
 /-- Every successful `EmitLCB.emitUnvalidated` on a well-formed `BIR` establishes the full
 `LCBEncoding` contract (combining `EmitLCB.emitUnvalidated_structural` and `emitLCB_refines`).

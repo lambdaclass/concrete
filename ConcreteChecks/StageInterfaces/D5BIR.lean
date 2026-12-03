@@ -1,5 +1,7 @@
 import Concrete.Memory
 import Concrete.BIR.Build
+import Concrete.Validation.RegisterFormation
+import ConcreteChecks.StageInterfaces.SSAFixtures
 
 /-!
 # D5 BIR formation witnesses, ceiling/loop controls, and wrong-compiler mutants
@@ -7,7 +9,7 @@ import Concrete.BIR.Build
 Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slice0`,
 `sliceLoweringLanguage slice0`) exercising the production `Concrete.BIR.Build.buildBIR`
 pass through the registered `(registry passes).buildBIR` stage:
-1. universal validation and `Stage.Sound` across LLVM and LCB profiles (including `maxBIRSlots = 0`);
+1. universal validation and trust across LLVM and LCB profiles (including `maxBIRSlots = 0`);
 2. reachable whole-program witnesses:
    - straight-line `return 42` (`frameSlots = 0`, empty trap table, observes exit 42),
    - two-result `addWithOverflow` (`frameSlots = 2`, exact ceiling refusal at 1 and acceptance at 2,
@@ -17,11 +19,15 @@ pass through the registered `(registry passes).buildBIR` stage:
    - zero-slot self-loop accepted at `maxBIRSlots = 0` with diverging execution in both SSA and BIR,
    - materialized local with non-empty `mutableLocals` preserved across BIR formation,
    - off-domain `.invalid` terminator cleanly refused with `.invalidInput`;
-3. ten rejected wrong-compiler mutants, each proving `¬ (registry mutant).buildBIR.Validated` on
+3. ten rejected wrong-compiler mutants, each proving `¬ mutant.Validated` on
    the fixed Slice 0 instance.
 -/
 
 namespace StageInterfaceControls.D5BIR
+
+/-! Commit 5 deletes the legacy registry fixtures when
+the corresponding final-carrier controls take over. -/
+
 
 open Concrete.BIR.Build
 open Concrete.Contracts
@@ -92,14 +98,18 @@ private def prodPasses (profile : Profile) : Passes slice0 profile :=
 
 /-! ### 1. Universal registered validation and soundness on fixed `slice0` -/
 
-example : (registry (prodPasses (lcbProfile 0))).buildBIR.Validated :=
-  buildBIR_validated (prodPasses (lcbProfile 0)) rfl
+example : (buildEntry (language := s0Lang) (lang := s0Low) (profile := lcbProfile 0)).Validated :=
+  build_validated
 
-example : Stage.Sound (prodPasses (lcbProfile 2)) .buildBIR :=
-  buildBIR_sound (prodPasses (lcbProfile 2)) rfl
+example :
+    let edge := buildEntry (language := s0Lang) (lang := s0Low) (profile := lcbProfile 2)
+    edge.Validated ∧ edge.Trusted :=
+  ⟨build_validated, fun _ _ _ _ => trivial⟩
 
-example : Stage.Sound (prodPasses (llvmProfile 4)) .buildBIR :=
-  buildBIR_sound (prodPasses (llvmProfile 4)) rfl
+example :
+    let edge := buildEntry (language := s0Lang) (lang := s0Low) (profile := llvmProfile 4)
+    edge.Validated ∧ edge.Trusted :=
+  ⟨build_validated, fun _ _ _ _ => trivial⟩
 
 /-! ### Shared fixtures on `slice0` -/
 
@@ -1086,217 +1096,192 @@ example :
     bir, hWF2, hBir, buildBIR_wf hWF2 hBir, ⟨buildBIR_buildsBIR hBir, buildBIR_mutableLocals_eq hBir⟩,
     buildBIR_frameSlots_eq hBir, hSites⟩
 
-/-! ### 3. D5 rejected wrong-compiler mutants on fixed `slice0` -/
+section FinalCarrier
 
--- Mutant 1: alters the returned literal `42` to `43`.
-example :
-    let p := lcbProfile 0
-    let mutant := passesWithBuildBIR p fun _ =>
-      buildBIR (returnSSA 43 p)
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  have hWF := returnSSA_wf 42 p (by decide)
-  obtain ⟨bir43, hOk⟩ := buildBIR_ok_of_wf (returnSSA_wf 43 p (by decide)) (by decide)
-  have hSucc := (hVal.1 (returnSSA 42 p) bir43 hWF hOk).2.1
-  have hEntry := hSucc.2.2.2.2.2.1.2.2
-  have hBir43Entry : bir43.entry = (returnSSA 43 p).entry :=
-    (buildBIR_buildsBIR (language := s0Lang) hOk).2.2.2.2.2.1.1
-  have hView43 := buildBIR_memoryView_eq (language := s0Lang) hOk
-  rw [hView43, hBir43Entry] at hEntry
-  have hRet := congrArg (fun g => do
-    let graph ← g
-    let blk ← graph.blocks[0]?
-    match blk.ending with
-    | .ret (some ⟨_, .literal lit⟩) => some lit.encoding
-    | _ => none) hEntry
-  have hWrong : some ([42] : List UInt8) = some [43] := by with_unfolding_all exact hRet
-  cases Option.some.inj hWrong
+open StageInterfaceControls.SSAFixtures
 
--- Mutant 2: corrupts `bir.sites[0].kind` from `.overflow` to `.abort`.
 example :
-    let p := lcbProfile 2
-    let mutant := passesWithBuildBIR p fun ssa =>
-      (buildBIR ssa).map fun bir =>
-        { bir with sites := bir.sites.map fun e => { e with kind := .abort } }
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  let ssa := checkedAddSSA 255 1 p
-  have hWF := checkedAddSSA_wf 255 1 p (by decide)
-  obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
-  let bad : LegacyBIR s0Low p := { bir with sites := bir.sites.map fun e => { e with kind := .abort } }
-  have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
-    dsimp only [registry, passesWithBuildBIR, mutant]
-    rw [hOk]; rfl
-  have hTraps := (hVal.1 ssa bad hWF hRun).2.1.2.2.1
-  obtain ⟨_, _, _, _, _, _, slot, _, entry, hGet, hKind, _⟩ :=
-    hTraps (mainFn, [], _) List.mem_cons_self ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩
-      (List.mem_cons_of_mem _ List.mem_cons_self) .overflow orig0 rfl
-  have hAbort : entry.kind = .abort := by
-    simp only [bad, Array.getElem?_map] at hGet
-    cases hOrig : bir.sites[slot.index]? with
-    | none => rw [hOrig] at hGet; cases hGet
-    | some e =>
-      rw [hOrig] at hGet
-      cases Option.some.inj hGet
-      rfl
-  rw [hKind] at hAbort
-  cases hAbort
+    let p := profile .lcb 3
+    build (ssaAdd p 20 22) =
+      .ok (birAdd p 20 22) := rfl
 
--- Mutant 3: swaps `bir.sites[0]` and `bir.sites[1]` on `twoSiteSSA`.
 example :
-    let p := llvmProfile 4
-    let mutant := passesWithBuildBIR p fun ssa =>
-      (buildBIR ssa).map fun bir =>
-        { bir with sites := #[⟨.overflow, orig1⟩, ⟨.overflow, orig0⟩, ⟨.abort, orig2⟩] }
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  let ssa := twoSiteSSA 100 100 100 p
-  have hWF := twoSiteSSA_wf 100 100 100 p (by decide)
-  obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
-  let bad : LegacyBIR s0Low p :=
-    { bir with sites := #[⟨.overflow, orig1⟩, ⟨.overflow, orig0⟩, ⟨.abort, orig2⟩] }
-  have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
-    dsimp only [registry, passesWithBuildBIR, mutant]
-    rw [hOk]; rfl
-  have hTraps := (hVal.1 ssa bad hWF hRun).2.1.2.2.1
-  obtain ⟨fn', hfn', _, blk', hblk', hBlkId, slot, hEnd, entry, hGet, _, hOrig⟩ :=
-    hTraps (mainFn, [], _) List.mem_cons_self ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩
-      (List.mem_cons_of_mem _ List.mem_cons_self) .overflow orig0 rfl
-  have hEval : buildBIR ssa = .ok ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩)],
-      [(mainFn, [], ⟨⟨0⟩, #[
-        ⟨⟨0⟩, [], [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[100]⟩) (.literal ⟨[100]⟩)⟩],
-          .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩,
-        ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩,
-        ⟨⟨2⟩, [], [⟨orig1, .addWithOverflow .u8 ⟨2⟩ ⟨3⟩ (.value ⟨0⟩) (.literal ⟨[100]⟩)⟩],
-          .branch (.value ⟨3⟩) ⟨⟨3⟩, []⟩ ⟨⟨4⟩, []⟩, []⟩,
-        ⟨⟨3⟩, [], [], .trap ⟨1⟩, []⟩,
-        ⟨⟨4⟩, [], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩,
-        ⟨⟨5⟩, [], [], .trap ⟨2⟩, []⟩]⟩)],
-      [], #[⟨.overflow, orig0⟩, ⟨.overflow, orig1⟩, ⟨.abort, orig2⟩], [], []⟩ := rfl
-  rw [hEval] at hOk
-  cases Except.ok.inj hOk
-  cases List.mem_singleton.mp hfn'
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hblk'
-  rcases hblk' with rfl | rfl | rfl | rfl | rfl | rfl
-  · cases hBlkId
-  · cases LegacyBIRTerm.trap.inj hEnd
-    cases Option.some.inj hGet
-    cases hOrig
-  · cases hBlkId
-  · cases hBlkId
-  · cases hBlkId
-  · cases hBlkId
+    let p := profile .lcb 2
+    build (ssaAdd p 20 22) =
+      .error (.resource (frameSlotRefusal 3 2)) := rfl
 
--- Mutant 4: drops `bir.sites` to empty `#[]` leaving dangling trap slot `⟨0⟩`.
 example :
-    let p := lcbProfile 2
-    let mutant := passesWithBuildBIR p fun ssa =>
-      (buildBIR ssa).map fun bir => { bir with sites := #[] }
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  let ssa := checkedAddSSA 255 1 p
-  have hWF := checkedAddSSA_wf 255 1 p (by decide)
-  obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide : ssa.frameSlots ≤ p.maxBIRSlots)
-  let bad : LegacyBIR s0Low p := { bir with sites := #[] }
-  have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
-    dsimp only [registry, passesWithBuildBIR, mutant]
-    rw [hOk]; rfl
-  have hTraps := (hVal.1 ssa bad hWF hRun).2.1.2.2.1
-  obtain ⟨_, _, _, _, _, _, slot, _, _, hGet, _, _⟩ :=
-    hTraps (mainFn, [], _) List.mem_cons_self ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩
-      (List.mem_cons_of_mem _ List.mem_cons_self) .overflow orig0 rfl
-  cases hGet
+    let p := profile .llvm 0
+    build (ssaReturning p ⟨17⟩ 42) =
+      .ok (birReturning p ⟨17⟩ 42) := rfl
 
--- Mutant 5: substitutes `bir.project` with `otherProject ≠ tabProject`.
+-- The final stage certifies both the formed success and the measured slot refusal.
 example :
-    let p := lcbProfile 0
-    let mutant := passesWithBuildBIR p fun ssa =>
-      (buildBIR ssa).map fun bir => { bir with project := otherProject }
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  let ssa := returnSSA 42 p
-  have hWF := returnSSA_wf 42 p (by decide)
-  obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide)
-  let bad : LegacyBIR s0Low p := { bir with project := otherProject }
-  have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
-    dsimp only [registry, passesWithBuildBIR, mutant]
-    rw [hOk]; rfl
-  have hProj := (hVal.1 ssa bad hWF hRun).2.1.1
-  exact otherProject_ne_tabProject hProj
+    let p := profile .lcb 3
+    let input := ssaAdd p 20 22
+    let output := birAdd p 20 22
+    BIR.WF (language := language) output ∧ BuildsBIR (language := language) input output := by
+  intro p input output
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have success := (build_validated (language := language)).1 input output wf rfl
+  exact ⟨success.1, success.2.1⟩
 
--- Mutant 6: drops `bir.mutableLocals` to `[]` on `mutableLocalSSA`.
 example :
-    let p := lcbProfile 0
-    let mutant := passesWithBuildBIR p fun ssa =>
-      (buildBIR ssa).map fun bir => { bir with mutableLocals := [] }
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  let ssa := mutableLocalSSA p
-  have hWF := mutableLocalSSA_wf p (by decide)
-  obtain ⟨bir, hOk⟩ := buildBIR_ok_of_wf hWF (by decide)
-  let bad : LegacyBIR s0Low p := { bir with mutableLocals := [] }
-  have hRun : (registry mutant).buildBIR.run ssa = .ok bad := by
-    dsimp only [registry, passesWithBuildBIR, mutant]
-    rw [hOk]; rfl
-  have hMut := (hVal.1 ssa bad hWF hRun).2.2
-  cases hMut
+    let p := profile .lcb 2
+    let input := ssaAdd p 20 22
+    (buildEntry (language := language)).refusal input (.resource (frameSlotRefusal 3 2)) := by
+  intro p input
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact (build_validated (language := language)).2 input _ wf rfl
 
--- Mutant 7: spuriously refuses a valid zero-slot loop at `maxBIRSlots = 0`.
-example :
-    let p := lcbProfile 0
-    let mutant := passesWithBuildBIR p fun ssa =>
-      .error (.resource (frameSlotRefusal ssa.frameSlots p.maxBIRSlots))
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  let ssa := zeroSlotLoopSSA p
-  have hWF := zeroSlotLoopSSA_wf p (by decide)
-  have hRef := hVal.2 ssa (.resource (frameSlotRefusal ssa.frameSlots p.maxBIRSlots)) hWF rfl
-  exact Nat.lt_irrefl 0 hRef.2.2.2
 
--- Mutant 8: reports wrong rule revision (rev 2 instead of rev 1) on an over-budget SSA.
-example :
-    let p := lcbProfile 1
-    let badRefusal (measured limit : Nat) : ResourceRefusal := ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 2⟩, measured, limit⟩
-    let mutant := passesWithBuildBIR p fun ssa =>
-      if p.maxBIRSlots < ssa.frameSlots then
-        .error (.resource (badRefusal ssa.frameSlots p.maxBIRSlots))
-      else buildBIR ssa
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p badRefusal mutant hVal
-  let ssa := checkedAddSSA 20 22 p
-  have hWF := checkedAddSSA_wf 20 22 p (by decide)
-  have hRef := hVal.2 ssa (.resource (badRefusal 2 1)) hWF rfl
-  have hRev : (2 : Nat) = 1 := congrArg RuleId.rev hRef.1
-  cases hRev
+private def buildMutant {p : Profile} (run : SSA lowering p → Except StageFailure (BIR lowering p)) :
+    Stage (SSA lowering p) StageFailure (BIR lowering p) :=
+  { buildEntry (language := language) with run }
 
--- Mutant 9: ignores the frame-slot ceiling and lowers an over-budget 2-slot SSA at `maxBIRSlots = 1`.
-example :
-    let p := lcbProfile 1
-    let uncheckedLower (ssa : LegacySSA s0Low p) : Except StageFailure (LegacyBIR s0Low p) :=
-      match lowerFunctions ssa.functions #[] with
-      | .error e => .error e
-      | .ok (fns, sites) =>
-        .ok ⟨ssa.project, ssa.entry, ssa.signatures, fns, ssa.layouts, sites,
-          ssa.mutableLocals, ssa.declarations⟩
-    let mutant := passesWithBuildBIR p uncheckedLower
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p uncheckedLower mutant hVal
-  let ssa := checkedAddSSA 20 22 p
-  have hWF := checkedAddSSA_wf 20 22 p (by decide)
-  have hRun : ∃ bir, (registry mutant).buildBIR.run ssa = .ok bir ∧ bir.frameSlots = 2 :=
-    ⟨_, rfl, rfl⟩
-  obtain ⟨bir, hOk, hSlots⟩ := hRun
-  have hLe := (hVal.1 ssa bir hWF hOk).1.frameSlots_le
-  rw [hSlots] at hLe
-  exact (by decide : ¬ (2 ≤ 1)) hLe
+private def finalTwoSite (p : Profile) : SSA lowering p :=
+  { ssa p ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 100) (byteRead 100))],
+        .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩,
+      ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩,
+      ⟨⟨2⟩, [], [.located orig1 (.addWithOverflow .u8 (.reg ⟨2⟩) (.reg ⟨3⟩) (.value ⟨0⟩) (byteRead 100))],
+        .branch (.value ⟨3⟩) ⟨⟨3⟩, []⟩ ⟨⟨4⟩, []⟩, []⟩,
+      ⟨⟨3⟩, [], [], .trap .overflow orig1, []⟩,
+      ⟨⟨4⟩, [], [], .ret (some ⟨byteTy, .value ⟨2⟩⟩), []⟩,
+      ⟨⟨5⟩, [], [], .trap .abort orig2, []⟩]⟩ with project := tabProject }
 
--- Mutant 10: returns a non-resource `.invalidInput` failure on a well-formed SSA.
+private def finalMutableLocal (p : Profile) : SSA lowering p :=
+  { ssaReturning p ⟨0⟩ 42 with
+    functions := [(main, [(⟨0⟩, byteTy)], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨byteTy, byteRead 42⟩), []⟩]⟩)]
+    layouts := [(main, [(⟨0⟩, Layout.scalar 1 1)])]
+    mutableLocals := [(main, [⟨0⟩])] }
+
+private def finalZeroSlotLoop (p : Profile) : SSA lowering p :=
+  ssa p ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩
+
+private def firstLiteral (graph : Option (MemoryGraph lowering)) : Option (List UInt8) := do
+  let graph ← graph
+  let block ← graph.blocks[0]?
+  let .ret (some ⟨_, .literal lit⟩) := block.ending | none
+  return lit.encoding
+
+private def trapTag (idx : Nat) (graph : Option (MemoryGraph lowering)) : Option (TrapKind × SiteId) := do
+  let graph ← graph
+  let block ← graph.blocks[idx]?
+  let .trap kind origin := block.ending | none
+  return (kind, origin.operation)
+
+-- A successful build cannot substitute a different return literal.
 example :
-    let p := lcbProfile 4
-    let mutant := passesWithBuildBIR p fun _ => .error (.invalidInput dummyRule)
-    ¬ (registry mutant).buildBIR.Validated := by
-  intro p mutant hVal
-  have hWF := returnSSA_wf 42 p (by decide)
-  exact hVal.2 (returnSSA 42 p) (.invalidInput dummyRule) hWF rfl
+    let p := profile .lcb 0
+    ¬ (buildMutant (p := p) fun _ => build (ssaReturning p ⟨0⟩ 43)).Validated := by
+  intro p valid
+  let input := ssaReturning p ⟨0⟩ 42
+  let output := birReturning p ⟨0⟩ 43
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have built := (valid.1 input output wf rfl).2.1
+  have wrong : some ([42] : List UInt8) = some [43] := by
+    with_unfolding_all exact congrArg firstLiteral built.2.2.2.2.2.1.2.2.1
+  cases Option.some.inj wrong
+
+-- Changing the kind of the issued trap breaks the decoded entry graph.
+example :
+    let p := profile .lcb 3
+    let output := birAdd p 20 22 #[⟨.abort, addOrigin⟩]
+    ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
+  intro p output valid
+  let input := ssaAdd p 20 22
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have built := (valid.1 input output wf rfl).2.1
+  have wrong : some (TrapKind.overflow, (⟨0⟩ : SiteId)) = some (.abort, ⟨0⟩) := by
+    with_unfolding_all exact congrArg (trapTag 1) built.2.2.2.2.2.1.2.2.1
+  cases Option.some.inj wrong
+
+-- Swapping two same-kind slots changes the diagnostic site.
+example :
+    let p := profile .lcb 4
+    let _input := finalTwoSite p
+    let bad (output : BIR lowering p) := { output with sites := #[⟨.overflow, orig1⟩, ⟨.overflow, orig0⟩, ⟨.abort, orig2⟩] }
+    ¬ (buildMutant (p := p) fun s => (build s).map bad).Validated := by
+  intro p input bad valid
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  let output := (build input).toOption.get (by with_unfolding_all rfl)
+  have entry := (valid.1 input (bad output) wf (by with_unfolding_all rfl)).2.1.2.2.2.2.2.1.2.2.1
+  have wrong : some (TrapKind.overflow, (⟨0⟩ : SiteId)) = some (.overflow, ⟨1⟩) := by
+    with_unfolding_all exact congrArg (trapTag 1) entry
+  cases Option.some.inj wrong
+
+-- An empty trap table leaves the entry's trap terminator dangling.
+example :
+    let p := profile .lcb 3
+    let output := birAdd p 20 22 #[]
+    ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
+  intro p output valid
+  let input := ssaAdd p 20 22
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have built := (valid.1 input output wf rfl).2.1
+  have wrong : some (TrapKind.overflow, (⟨0⟩ : SiteId)) = none := by
+    with_unfolding_all exact congrArg (trapTag 1) built.2.2.2.2.2.1.2.2.1
+  cases wrong
+
+example :
+    let p := profile .lcb 0
+    ¬ (buildMutant (p := p) fun _ => .ok { birReturning p ⟨0⟩ 42 with project := otherProject }).Validated := by
+  intro p valid
+  let input : SSA lowering p := { ssaReturning p ⟨0⟩ 42 with project := tabProject }
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact otherProject_ne_tabProject ((valid.1 input _ wf rfl).2.1.1)
+
+example :
+    let p := profile .lcb 0
+    ¬ (buildMutant (p := p) fun s => (build s).map fun b => { b with mutableLocals := [] }).Validated := by
+  intro p valid
+  let input := finalMutableLocal p
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  obtain ⟨output, built⟩ := build_ok_of_wf wf (by decide)
+  have ok : (build input).map (fun b => { b with mutableLocals := [] }) =
+      .ok ({ output with mutableLocals := [] } : BIR lowering p) := congrArg (Except.map (fun b : BIR lowering p => ({ b with mutableLocals := [] } : BIR lowering p))) built
+  have wrong : ([] : AList FnId (List PlaceId)) = [(main, [⟨0⟩])] :=
+    (valid.1 input { output with mutableLocals := [] } wf ok).2.2
+  cases wrong
+
+-- A slot-limit refusal is invalid for a zero-slot loop.
+example :
+    let p := profile .lcb 0
+    ¬ (buildMutant (p := p) fun _ => .error (.resource (frameSlotRefusal 0 0))).Validated := by
+  intro p valid
+  let input := finalZeroSlotLoop p
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact (by decide : ¬ 0 < 0) ((valid.2 input _ wf rfl).2.2.2)
+
+-- A refusal must cite the registered revision of the frame-slot rule.
+example :
+    let p := profile .lcb 2
+    let bad : ResourceRefusal := ⟨⟨`Concrete.Interfaces.BIR.frameSlots, 2⟩, 3, 2⟩
+    ¬ (buildMutant (p := p) fun _ => .error (.resource bad)).Validated := by
+  intro p bad valid
+  let input := ssaAdd p 20 22
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have wrong : 2 = 1 := congrArg RuleId.rev (valid.2 input _ wf rfl).1
+  cases wrong
+
+-- An accepted BIR must remain within the final carrier's slot budget.
+example :
+    let p := profile .lcb 2
+    ¬ (buildMutant (p := p) fun _ => .ok (birAdd p 20 22)).Validated := by
+  intro p valid
+  let input := ssaAdd p 20 22
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact (by decide : ¬ 3 ≤ 2) ((valid.1 input (birAdd p 20 22) wf rfl).1.2.2.1)
+
+example :
+    let p := profile .lcb 0
+    ¬ (buildMutant (p := p) fun _ => .error (.invalidInput dummyRule)).Validated := by
+  intro p valid
+  let input := ssaReturning p ⟨0⟩ 42
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact valid.2 input _ wf rfl
+
+end FinalCarrier
 
 end StageInterfaceControls.D5BIR

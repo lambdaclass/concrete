@@ -398,111 +398,17 @@ def stage_failure_cases():
     ]
 
 
-def restore_exact_account_proofs(source):
-    """Use the producer-dependent proof obligations with the reverted success field."""
-    fallback = """  refine ⟨IRPass.toStage_run_none pass h, hwf, ?_⟩
-  dsimp only [IRPass.toStage]
-  rw [h]
-  exact ⟨rfl, PassPostLang.identity hwf⟩"""
-    validated = """theorem IRPass.toStage_validated_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {k : IRPoint} (pass : IRPass lang profile k) :
-    (pass.toStage (language := language)).Validated ↔
-      ∀ input candidate account, AtLang.WF (language := language) input →
-        pass input = some (candidate, account) →
-        PassPostLang (language := language) input candidate account := by
-  constructor
-  · intro hval input candidate account hwf hpass
-    have hrun : Graph (pass.toStage (language := language)).run input candidate :=
-      IRPass.toStage_run_some pass hpass
-    have hok := (hval.1 input candidate hwf hrun).2
-    dsimp only [IRPass.toStage] at hok
-    rw [hpass] at hok
-    exact hok.2
-  · intro hall
-    constructor
-    · intro input output hwf ran
-      change pass.runOrIdentity input = .ok output at ran
-      unfold IRPass.runOrIdentity at ran
-      cases hpass : pass input with
-      | none =>
-        rw [hpass] at ran
-        cases Except.ok.inj ran
-        have hid := PassPostLang.identity (language := language) hwf
-        refine ⟨hwf, ?_⟩
-        dsimp only [IRPass.toStage]
-        rw [hpass]
-        exact ⟨rfl, hid⟩
-      | some pair =>
-        rcases pair with ⟨candidate, account⟩
-        rw [hpass] at ran
-        cases Except.ok.inj ran
-        have hpost := hall input output account hwf hpass
-        refine ⟨hpost.1, ?_⟩
-        dsimp only [IRPass.toStage]
-        rw [hpass]
-        exact ⟨rfl, hpost⟩
-    · intro input failure _ ran
-      change pass.runOrIdentity input = .error failure at ran
-      unfold IRPass.runOrIdentity at ran
-      cases hpass : pass input with
-      | none => rw [hpass] at ran; cases ran
-      | some pair => rw [hpass] at ran; cases ran"""
-    folded = """theorem foldPasses_validated_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {k : IRPoint} (passes : List (IRPass lang profile k)) :
-    (foldPasses (language := language) passes).Validated ↔
-      ∀ pass ∈ passes, (pass.toStage (language := language)).Validated := by
-  induction passes with
-  | nil => exact ⟨fun _ _ hm => (List.not_mem_nil hm).elim, fun _ => Pipeline.Validated.done⟩
-  | cons pass rest ih =>
-    constructor
-    · intro hval p hp
-      have ⟨hpass, hrest⟩ : (pass.toStage (language := language)).Validated ∧
-          (foldPasses (language := language) rest).Validated := by
-        cases rest with
-        | nil =>
-          cases hval with
-          | last hv => exact ⟨hv, .done⟩
-        | cons _ _ =>
-          cases hval with
-          | next hv _ htail => exact ⟨hv, htail⟩
-      rcases List.mem_cons.mp hp with rfl | htail
-      · exact hpass
-      · exact (ih.mp hrest) p htail
-    · intro hall
-      exact foldPasses_cons_validated (hall pass List.mem_cons_self)
-        (ih.mpr fun p hp => hall p (List.mem_cons_of_mem _ hp))"""
-    source = source.replace(
-        "  exact ⟨IRPass.toStage_run_none pass h, hwf, _, PassPostLang.identity hwf⟩", fallback,
-    )
-    start = source.index("theorem IRPass.toStage_validated_iff")
-    end = source.index("theorem IRPass.toStage_validated_of_exactAccount", start)
-    source = source[:start] + validated + "\n\n" + source[end:]
-    source = source.replace(
-        "(IRPass.toStage_validated_iff pass).mpr fun input candidate account wf ran =>\n"
-        "    ⟨account, exactAccount input candidate account wf ran⟩",
-        "(IRPass.toStage_validated_iff pass).mpr exactAccount",
-    )
-    start = source.index("theorem foldPasses_validated_iff")
-    end = source.index("theorem foldPasses_trusted", start)
-    source = source[:start] + folded + "\n\n" + source[end:]
-    return source.replace(
-        "((foldPasses_validated_iff passes).mpr fun pass mem => (IRPass.toStage_validated_iff pass).mp (hpasses pass mem))",
-        "((foldPasses_validated_iff passes).mpr hpasses)",
-    )
-
-
 def stage_success_cases():
     return pinned_proof_case(
         "pass success depends on candidates", PIPELINE,
-        "  success input output := ∃ account, PassPostLang (language := language) input output account",
+        "  success input output := ∃ account, BIR.PassPost (language := language) input output account",
         "  success input output :=\n"
         "    match pass input with\n"
-        "    | some (candidate, account) => output = candidate ∧ PassPostLang (language := language) input candidate account\n"
-        "    | none => output = input ∧ PassPostLang (language := language) input input (Account.identityFor input)",
+        "    | some (candidate, account) => output = candidate ∧ BIR.PassPost (language := language) input candidate account\n"
+        "    | none => output = input ∧ ∃ account, BIR.PassPost (language := language) input input account",
         "PassListControls", "stage_success_independent_of_returned_account", "  rfl",
         ("Tactic `rfl` failed", "first", "second"),
-        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "),
-        adapt=restore_exact_account_proofs)
+        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "))
 
 
 def build_ssa_reachability_cases():

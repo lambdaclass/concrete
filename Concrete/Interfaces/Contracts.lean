@@ -3860,7 +3860,7 @@ def operand (base : Nat) (arg : Sigma (LegacySSARead _ lang.literal)) :
     Sigma (MemoryRead language.operands.Ty lang.literal) :=
   ⟨arg.1, registerRead base arg.2⟩
 
-private def arguments (base : Nat) : {types : List language.operands.Ty} →
+def arguments (base : Nat) : {types : List language.operands.Ty} →
     Args (LegacySSARead _ lang.literal) types → Args (MemoryRead _ lang.literal) types
   | _, .nil => .nil
   | _, .cons arg rest => .cons (registerRead base arg) (arguments base rest)
@@ -3923,7 +3923,7 @@ private theorem nodup_of_flatMap_mem {α β : Type} {xs : List α} {f : α → L
     · exact (List.nodup_append.mp h).1
     · exact ih (List.nodup_append.mp h).2.1 hrest
 
-private def terminator (bir : LegacyBIR lang profile) (base : Nat) :
+def terminator (bir : LegacyBIR lang profile) (base : Nat) :
     LegacyBIRTerm (Sigma (LegacySSARead _ lang.literal)) (LegacySSARead _ lang.literal lang.bool) → MemoryTerm lang
   | .ret value => .ret (value.map (operand base))
   | .jump edge => .jump ⟨edge.target, edge.arguments.map (operand base)⟩
@@ -3932,6 +3932,16 @@ private def terminator (bir : LegacyBIR lang profile) (base : Nat) :
   | .trap slot => match bir.sites[slot.index]? with
     | some entry => .trap entry.kind entry.origin
     | none => .invalid
+
+/-- The legacy virtual-register namespace starts above every local and lifetime root. -/
+def registerBase {T : Type} (locals : LocalTypes language.operands.Ty)
+    (graph : CFG (Sigma (LegacySSAValue language.operands.Ty)) (LocatedOp (LegacySSAInst lang)) T) : Nat :=
+  let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
+  graph.blocks.foldl (fun limit block =>
+    block.body.foldl (fun limit op =>
+      match op.instruction with
+      | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
+      | _ => limit) limit) declaredLimit
 
 /-- Interpret the exact BIR graph with the shared CFG rules. Register IDs and
 byte-backed roots occupy disjoint namespaces. Trap slots resolve in this graph's table. -/
@@ -3943,13 +3953,7 @@ def registerView {T : Type} (project : Project) (entry : FnId)
     (declarations : Declarations) (lowerTerm : Nat → T → MemoryTerm lang) :
     Memory lang profile :=
   let views := List.map (fun (fn, locals, graph) =>
-    let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
-    -- Even an undeclared physical lifetime operand must not alias a virtual register.
-    let base := graph.blocks.foldl (fun limit block =>
-      block.body.foldl (fun limit op =>
-        match op.instruction with
-        | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
-        | _ => limit) limit) declaredLimit
+    let base := registerBase locals graph
     let registers := graph.blocks.toList.flatMap fun block =>
       (block.params.map fun p => ((register base p.2).logical.root, p.1)) ++
       (block.body.flatMap fun op => registerDeclarations base op.instruction)
@@ -6195,6 +6199,13 @@ theorem LegacyBuildsBIR.refines {ssa : LegacySSA lang profile} {bir : LegacyBIR 
 
 /-- Visit only CFG successors of the entry. Each distinct block is expanded at
 most once. Fuel covers the entry plus at most two queued edges per block. -/
+private def isFinalCall {Ty : Type} {low : LoweringLanguage Ty} : SSAOp low → Bool
+  | .located _ (.call ..) => true
+  | _ => false
+
+private def isLegacyCall {Ty : Type} {low : LoweringLanguage Ty} (op : LocatedOp (LegacySSAInst low)) : Bool :=
+  match op.instruction with | .call .. => true | _ => false
+
 private def legacyReachableCall (graph : LegacyBIRGraph lang) :
     Nat → List BlockId → List BlockId → Bool
   | 0, _, _ | _, [], _ => false
@@ -6204,10 +6215,7 @@ private def legacyReachableCall (graph : LegacyBIRGraph lang) :
       match graph.blocks.find? (·.id == id) with
       | none => legacyReachableCall graph fuel pending visited
       | some block =>
-        let hasCall := block.body.any fun op =>
-          match op.instruction with
-          | .call .. => true
-          | _ => false
+        let hasCall := block.body.any isLegacyCall
         let successors := match block.ending with
           | .jump edge => [edge.target]
           | .branch _ yes no => [yes.target, no.target]
@@ -6385,10 +6393,7 @@ private def reachableCall (graph : BIRGraph lang) :
       match graph.blocks.find? (·.id == id) with
       | none => reachableCall graph fuel pending visited
       | some block =>
-        let hasCall := block.body.any fun op =>
-          match op with
-          | .located _ (.call ..) => true
-          | _ => false
+        let hasCall := block.body.any isFinalCall
         let successors := match block.ending with
           | .jump edge => [edge.target]
           | .branch _ yes no => [yes.target, no.target]
@@ -6401,6 +6406,88 @@ def BIR.requiresLCBLinking (bir : BIR lang profile) : Bool :=
   match AList.lookup bir.functions bir.entry with
   | none => false
   | some (_, graph) => reachableCall graph (2 * graph.blocks.size + 1) [graph.entry] []
+
+
+private theorem legacy_hasCall {Ty : Type} {low : LoweringLanguage Ty} (body : List (SSAOp low))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) :
+    (body.filterMap BIR.legacyOp).any isLegacyCall =
+      body.any isFinalCall := by
+  have head (op : SSAOp low) (storage : op.collapseStorageForms = []) :
+      ((BIR.legacyOp op).map isLegacyCall).getD false =
+        isFinalCall op := by
+    obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms storage
+    cases inst with
+    | op dst => cases dst <;> rfl
+    | addWithOverflow _ dst flag => cases dst <;> cases flag <;> rfl
+    | call _ dst =>
+      rcases dst with _ | ⟨ty, dst⟩
+      · rfl
+      · have h := regs ⟨ty, dst⟩ List.mem_cons_self
+        cases dst <;> first | contradiction | rfl
+    | destructure =>
+      simp only [BIR.legacyOp, bind, Option.bind]
+      split <;> rfl
+    | _ => rfl
+  induction body with
+  | nil => rfl
+  | cons op rest ih =>
+    have eq := head op (ready op List.mem_cons_self)
+    have tail := ih fun x hx => ready x (List.mem_cons_of_mem _ hx)
+    simp only [List.filterMap_cons, List.any_cons, ← eq]
+    cases BIR.legacyOp op <;> simp only [Option.map_none, Option.map_some, Option.getD_none,
+      Option.getD_some, Bool.false_or, List.any_cons, tail]
+
+private theorem legacy_reachableCall_eq {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty} (graph : BIRGraph low)
+    (ready : ∀ b ∈ graph.blocks.toList, ∀ op ∈ b.body, op.collapseStorageForms = [])
+    (fuel : Nat) (pending visited : List BlockId) :
+    legacyReachableCall (BIR.toLegacyGraph graph) fuel pending visited =
+      reachableCall (language := language) graph fuel pending visited := by
+  induction fuel generalizing pending visited with
+  | zero => rfl
+  | succ fuel ih =>
+    cases pending with
+    | nil => rfl
+    | cons id pending =>
+      simp only [legacyReachableCall, reachableCall, BIR.toLegacyGraph, ← Array.find?_toList,
+        Array.toList_map, List.find?_map, Function.comp_def, BIR.toLegacyBlock]
+      split
+      · exact ih _ _
+      · cases found : graph.blocks.toList.find? (·.id == id) with
+        | none => exact ih _ _
+        | some block =>
+          have b := List.mem_of_find?_eq_some found
+          have calls := legacy_hasCall block.body (ready block b)
+          have successors :
+              (match BIR.legacyTerm block.ending with
+                | .jump edge => [edge.target]
+                | .branch _ yes no => [yes.target, no.target]
+                | .ret _ | .trap _ => []) =
+              (match block.ending with
+                | .jump edge => [edge.target]
+                | .branch _ yes no => [yes.target, no.target]
+                | .ret _ | .trap _ => []) := by
+            cases block.ending <;> rfl
+          simp only [Option.map_some]
+          simp only [BIR.toLegacyBlock]
+          rw [calls]
+          congr 1
+          calc
+            _ = reachableCall graph fuel _ (id :: visited) := ih _ _
+            _ = _ := by
+              congr 2
+
+theorem BIR.requiresLCBLinking_toLegacy {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR low profile) (ready : bir.CollapseStorageReady) :
+    bir.toLegacy.requiresLCBLinking = bir.requiresLCBLinking := by
+  unfold LegacyBIR.requiresLCBLinking BIR.requiresLCBLinking
+  rw [show bir.toLegacy.entry = bir.entry from rfl, BIR.lookup_toLegacy_functions]
+  cases found : AList.lookup bir.functions bir.entry with
+  | none => rfl
+  | some pair =>
+    obtain ⟨locals, graph⟩ := pair
+    have mem := alist_lookup_mem_local found
+    simp only [Option.map_some, BIR.toLegacyGraph, Array.size_map]
+    exact legacy_reachableCall_eq graph (ready _ mem) _ _ _
 
 def LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : LegacyBIR lang profile) (output : LCBInput profile) : Prop :=

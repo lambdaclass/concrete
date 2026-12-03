@@ -1,5 +1,9 @@
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
 import Concrete.Backend.ValidateEmit
+import Concrete.BIR.Build
+import Concrete.Validation.RegisterFormation
+import Concrete.Backend.EmitLLVM
 import Concrete.Interfaces.Contracts
 
 /-!
@@ -10,9 +14,9 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
 `Concrete.Backend.ValidateEmit.emit` through the registered `(registry passes).emit` stage:
 
 1. **Universal registered validation and soundness on fixed `slice0`**:
-   - `(registry (prodPasses p)).emit.Validated` across LCB and LLVM profiles;
-   - unconditional `Stage.Sound (prodPasses p) .emit` on LCB (`.kind = .directProof`);
-   - conditional `Stage.Sound (prodPasses p) .emit` on LLVM under `P_print`
+   - final emitter stage validation across LCB and LLVM profiles;
+   - unconditional validation and trust on LCB (`.kind = .directProof`);
+   - conditional trust on LLVM under `P_print`
      (`.kind = .namedPremise "P_print"`).
 2. **Reachable whole-program witnesses**:
    - straight-line `return 42` on LCB (`EmitsLCB`, `validateJob`, observes exit 42 in both
@@ -38,11 +42,15 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
      - `.load` refused with `BackendPolicy.storageFormRule` (`StorageFormSupported@1`);
      - Case 4 `.invalidLCBJob` on a 9-parameter well-formed entry BIR where `emitUnvalidated`
        succeeds with `LCBEncoding` and `validateJobs` rejects `parameters > 8`.
-3. **Eleven rejected wrong-compiler mutants**, proving `¬ (registry mutant).emit.Validated`
+3. **Eleven rejected wrong-compiler mutants**, proving `¬ mutant.Validated` on the final stages
    (and refusal-cause rejection on fixed `slice0`) across both LCB and LLVM profiles.
 -/
 
 namespace StageInterfaceControls.D5Backends
+
+/-! Commit 5 deletes the legacy stage controls after their final-carrier
+counterparts cover the same registry obligations. -/
+
 
 open Concrete.Backend
 open Concrete.Backend.LCBWordLemmas
@@ -111,31 +119,41 @@ private def prodPasses (profile : Profile) : Passes slice0 profile :=
 
 /-! ### 1. Universal registered validation and soundness on fixed `slice0` -/
 
-theorem d5_emit_validated_lcbLinux : (registry (prodPasses lcbLinux)).emit.Validated :=
-  emit_validated (prodPasses lcbLinux) rfl
+theorem d5_emit_validated_lcbLinux :
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  ValidateEmit.emitBIRLCB_validated
 
-theorem d5_emit_validated_lcbMac : (registry (prodPasses lcbMac)).emit.Validated :=
-  emit_validated (prodPasses lcbMac) rfl
+theorem d5_emit_validated_lcbMac :
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .aarch64Macos)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  ValidateEmit.emitBIRLCB_validated
 
-theorem d5_emit_validated_llvmLinux : (registry (prodPasses llvmLinux)).emit.Validated :=
-  emit_llvm_validated (prodPasses llvmLinux) rfl
+theorem d5_emit_validated_llvmLinux :
+    (EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .x86_64Linux)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  EmitLLVM.emitBIR_validated
 
-theorem d5_emit_validated_llvmMac : (registry (prodPasses llvmMac)).emit.Validated :=
-  emit_llvm_validated (prodPasses llvmMac) rfl
+theorem d5_emit_validated_llvmMac :
+    (EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .aarch64Macos)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  EmitLLVM.emitBIR_validated
 
 theorem d5_emit_sound_lcbLinux :
-    (registry (prodPasses lcbLinux)).emit.kind = .directProof ∧
-    Stage.Sound (prodPasses lcbLinux) .emit :=
-  ⟨rfl, emit_sound_lcb (prodPasses lcbLinux) rfl rfl⟩
+    let edge := ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)
+    edge.kind = .directProof ∧ edge.Validated ∧ edge.Trusted :=
+  ⟨rfl, d5_emit_validated_lcbLinux, fun _ _ _ _ => trivial⟩
 
 theorem d5_emit_sound_llvmMac
-    (hPrint : ∀ (bir : LegacyBIR s0Low llvmMac) (output : LLVMInput llvmMac),
-      LegacyBIR.WF (language := s0Lang) bir →
-      EmitLLVM.emit (language := s0Lang) bir = .ok output →
-      P_print (language := s0Lang) bir output) :
-    (registry (prodPasses llvmMac)).emit.kind = .namedPremise "P_print" ∧
-    Stage.Sound (prodPasses llvmMac) .emit :=
-  ⟨rfl, emit_sound_llvm_of_print (prodPasses llvmMac) rfl hPrint⟩
+    (hPrint : ∀ (bir : BIR s0Low llvmMac) (output : LLVMInput llvmMac),
+      bir.WF (language := s0Lang) →
+      EmitLLVM.emitBIR (language := s0Lang) bir = .ok output →
+      bir.P_print (language := s0Lang) output) :
+    let edge := EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .aarch64Macos)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)
+    edge.kind = .namedPremise "P_print" ∧ edge.Validated ∧ edge.Trusted :=
+  ⟨rfl, d5_emit_validated_llvmMac, hPrint⟩
 
 /-! ### Shared Slice 0 BIR fixtures -/
 
@@ -1403,323 +1421,314 @@ theorem d5_witness_7_lcb_refusal_precedence :
     rw [hVal9]; rfl
   exact ⟨rfl, rfl, hRunLink, hRunLoad, rfl, _, out9, hOut9, hEnc9, hRun9⟩
 
-/-! ### 3. Rejected wrong-compiler mutants (`¬ (registry mutant).emit.Validated`) -/
+section FinalCarrier
 
-private theorem returnBIR_safe42 (profile : Profile) :
-    ProgramSafe (LegacyBIR.Execution (language := s0Lang)) (returnBIR 42 profile) := by
+open StageInterfaceControls.SSAFixtures
+
+example :
+    let bir := birAdd (profile .lcb) 20 22
+    (Concrete.Backend.ValidateEmit.emitBIR (language := language) bir).toOption.isSome = true := by decide +kernel
+
+example :
+    let bir := birAdd (profile .llvm) 255 1
+    (Concrete.Backend.ValidateEmit.emitBIR (language := language) bir).toOption.isSome = true := by with_unfolding_all rfl
+
+example :
+    let p := profile .llvm
+    let graph : BIRGraph lowering := ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.synthetic (.entryPrologue main) (.transfer [] [])],
+      .ret (some ⟨byteTy, byteRead 42⟩), []⟩]⟩
+    Concrete.Backend.ValidateEmit.emitBIR (language := language) (bir p graph) =
+      .error (.unsupportedFeature p (.unsupportedStorage .store main (.instruction ⟨0⟩ 0))) := rfl
+
+-- The guarded-add fixture satisfies the final LLVM stage's full success clause.
+example :
+    let p := profile .llvm
+    let bir := birAdd p 255 1
+    ∃ out, Concrete.Backend.EmitLLVM.emitBIR (language := language) bir = .ok out ∧
+      firstUnsupported (language := language) bir = none ∧ bir.LLVMMetadataMatches out := by
+  intro p bir
+  let input := ssaAdd p 255 1
+  have wfSSA := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
+  obtain ⟨out, ok, _⟩ :=
+    Concrete.Backend.EmitLLVM.Final.emitBIR_ok_of_wf (bir := bir) rfl wf rfl
+  exact ⟨out, ok, (Concrete.Backend.EmitLLVM.emitBIR_validated (language := language)).1 bir out wf ok |>.2⟩
+
+-- The same fixture reaches the final LCB encoder and its exact job validator.
+example :
+    let p := profile .lcb
+    let bir := birAdd p 20 22
+    ∃ out, Concrete.Backend.EmitLCB.emitBIRUnvalidated (language := language) bir = .ok out ∧
+      firstUnsupported (language := language) bir = none ∧ out.sites = bir.sites := by
+  intro p bir
+  let input := ssaAdd p 20 22
+  have wfSSA := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
+  obtain ⟨out, ok⟩ :=
+    Concrete.Backend.EmitLCB.Final.emitBIRUnvalidated_ok_of_wf (bir := bir) rfl wf (by decide) rfl rfl
+  obtain ⟨_, scan, _, sites, _⟩ := Concrete.Backend.EmitLCB.emitBIRUnvalidated_structural wf ok
+  exact ⟨out, ok, scan, sites⟩
+
+
+private def lcbMutant
+    (emit : BIR lowering lcbLinux → Except StageFailure (LCBInput lcbLinux)) :
+    Stage (BIR lowering lcbLinux) StageFailure (LCBInput lcbLinux) :=
+  { ValidateEmit.emitBIRLCBEntry (slice := slice0) with
+    run := fun bir => do
+      let out ← emit bir
+      (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob
+      return out }
+
+private def llvmMutant {target : LCB.Target} {slots stack work : Nat}
+    (emit : BIR lowering ⟨.llvm, target, slots, stack, work⟩ →
+      Except StageFailure (LLVMInput ⟨.llvm, target, slots, stack, work⟩)) :
+    Stage (BIR lowering ⟨.llvm, target, slots, stack, work⟩) StageFailure
+      (LLVMInput ⟨.llvm, target, slots, stack, work⟩) :=
+  { EmitLLVM.emitBIREntry (language := language) with run := emit }
+
+private def finalReturnSSA (p : Profile) (value : UInt8) : SSA lowering p :=
+  { ssaReturning p ⟨0⟩ value with project := tabProject }
+
+private def finalReturn (p : Profile) (value : UInt8) : BIR lowering p :=
+  { birReturning p ⟨0⟩ value with project := tabProject }
+
+private theorem finalReturn_wf (p : Profile) :
+    (finalReturn p 42).WF (language := language) := by
+  have formed := (Concrete.SSA.checkHandoff_iff (language := language) (finalReturnSSA p 42)).mp
+    (by with_unfolding_all rfl)
+  exact Concrete.BIR.Build.build_wf_register (ssa := finalReturnSSA p 42) (bir := finalReturn p 42) rfl formed
+
+private def finalHelperSSA : SSA lowering lcbLinux :=
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some u8Ty⟩), (helperFn, ⟨[], some u8Ty⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨byteTy, byteRead 42⟩), [orig0]⟩]⟩),
+     (helperFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [],
+       [.located origHelper (.call mainFn (some ⟨byteTy, .reg ⟨0⟩⟩) [])],
+       .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩)], [], [], []⟩
+
+private def finalHelper : BIR lowering lcbLinux :=
+  (Concrete.BIR.Build.build finalHelperSSA).toOption.get (by with_unfolding_all rfl)
+
+private theorem finalHelper_wf : finalHelper.WF (language := language) :=
+  Concrete.BIR.Build.build_wf_register (ssa := finalHelperSSA) (bir := finalHelper) rfl
+    ((Concrete.SSA.checkHandoff_iff (language := language) finalHelperSSA).mp (by with_unfolding_all rfl))
+
+private def finalWidthSSA (p : Profile) : SSA lowering p :=
+  let ty := lowering.intTy .u32
+  let lhs : SSARead EarlyTy lowering.literal ty := .literal ⟨intLitBytes .u32 1⟩
+  let rhs : SSARead EarlyTy lowering.literal ty := .literal ⟨intLitBytes .u32 2⟩
+  let op : SSAInst lowering :=
+    .op (opcode := .arithmetic (.wrapping .add)) (types := [ty, ty]) (ty := ty)
+      (.reg ⟨0⟩) () (.cons lhs (.cons rhs .nil))
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some byteTy⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [.located orig0 op], .ret (some ⟨byteTy, byteRead 0⟩), []⟩]⟩)],
+    [], [], []⟩
+
+private def finalWidth (p : Profile) : BIR lowering p :=
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some byteTy⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.located orig0 (.op (opcode := .arithmetic (.wrapping .add))
+        (types := [lowering.intTy .u32, lowering.intTy .u32]) (ty := lowering.intTy .u32) (.reg ⟨0⟩) ()
+        (.cons (.literal ⟨intLitBytes .u32 1⟩) (.cons (.literal ⟨intLitBytes .u32 2⟩) .nil)))],
+      .ret (some ⟨byteTy, byteRead 0⟩), []⟩]⟩)], [], #[], [], []⟩
+
+/-- An unsupported width on the final LCB route produces no assembly. -/
+theorem finalLCB_width_refusal_has_no_assembly :
+    assembleBIRLCB (language := language) (finalWidth lcbLinux) =
+      .error (.inl (.unsupportedFeature lcbLinux
+        (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))) :=
+  assembleBIRLCB_of_emit_error (by with_unfolding_all rfl)
+
+private theorem finalReturn_result :
+    (BIR.Execution (language := language)).result (finalReturn lcbLinux 42)
+      (finalReturn lcbLinux 42).regView.entryState (.returned 42 ByteArray.empty) :=
+  by with_unfolding_all rfl
+
+private theorem finalReturn_safe : ProgramSafe (BIR.Execution (language := language)) (finalReturn lcbLinux 42) := by
   intro st hStuck
-  obtain ⟨⟨start, hInit, hSteps⟩, _, hNoRes⟩ := hStuck
-  change start = LegacyBIR.entryState (language := s0Lang) (returnBIR 42 profile) at hInit
+  obtain ⟨⟨start, init, steps⟩, _, noResult⟩ := hStuck
+  change start = (finalReturn lcbLinux 42).regView.entryState (language := language) at init
   subst start
-  have hRes0 : (LegacyBIR.Execution (language := s0Lang)).result (returnBIR 42 profile)
-      (LegacyBIR.entryState (language := s0Lang) (returnBIR 42 profile))
-      (.returned 42 ByteArray.empty) := by with_unfolding_all rfl
-  cases hSteps with
-  | nil => exact hNoRes _ hRes0
-  | cons hS _ => exact (LegacyBIR.Execution.terminal _ _ _ hRes0 _ hS).elim
+  cases steps with
+  | nil => exact noResult _ finalReturn_result
+  | cons tick _ => exact (BIR.Execution.terminal _ _ _ finalReturn_result _ tick).elim
 
--- Mutant 1 (LCB): emits return literal `43` instead of `42` (passes `validateJob`, caught by
--- `BehaviorRefinement` inside `EmitsLCB`).
+private theorem lcbWrongReturn {n : Int} {out : LCBInput lcbLinux}
+    (range : Core.IntTy.u8.InRange n) (wrong : UInt8.ofNat n.toNat ≠ 42) (body : out.body = retBody n) :
+    ¬ (finalReturn lcbLinux 42).EmitsLCB language out := by
+  intro emits
+  have refined := emits.2.2.2.2.2.2.1 finalReturn_safe
+  obtain ⟨q, reached, finished⟩ := retBody_observes out range body
+  obtain ⟨p, ⟨start, init, steps⟩, result, _⟩ := refined.1 q _ reached finished
+  change start = (finalReturn lcbLinux 42).regView.entryState (language := language) at init
+  subst start
+  cases steps with
+  | nil =>
+    change (finalReturn lcbLinux 42).regView.hostedResult _ = some _ at result
+    have h := BIR.execution_result_iff.mp finalReturn_result
+    exact wrong (Concrete.Contracts.Observation.returned.inj (Option.some.inj (result.symm.trans h))).1
+  | cons tick _ => exact (BIR.Execution.terminal _ _ _ finalReturn_result _ tick).elim
+
 theorem d5_mutant_01_lcb_wrong_return_literal :
-    let mutant := passesWithEmit lcbLinux fun _ =>
-      EmitLCB.emitUnvalidated (language := s0Lang) (returnBIR 43 lcbLinux)
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let out43 : LCBInput lcbLinux := ⟨retBody 43, [], #[], EmitLCB.runtimeBytes []⟩
-  have hOut43 : EmitLCB.emitUnvalidated (language := s0Lang) (returnBIR 43 lcbLinux) = .ok out43 := rfl
-  have hVal43 : EmitLCB.validateJobs out43 = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 43)) >>= (fun _ => .ok ()) = .ok ()
-    rw [validateJob_ret43]; rfl
-  have hRun : (registry mutant).emit.run (returnBIR 42 lcbLinux) = .ok out43 := by
-    change emitGuarded (language := s0Lang) mutant.emit (returnBIR 42 lcbLinux) = .ok out43
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < (returnBIR 42 lcbLinux).sites.size) from by decide,
-      show (returnBIR 42 lcbLinux).requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) (returnBIR 42 lcbLinux) = none from rfl,
-      ↓reduceIte, mutant, passesWithEmit, hOut43, bind, Except.bind]
-    change (EmitLCB.validateJobs out43).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok out43) = .ok out43
-    rw [hVal43]; rfl
-  have hEmits : EmitsLCB s0Lang (returnBIR 42 lcbLinux) out43 :=
-    (hVal.1 (returnBIR 42 lcbLinux) out43 (returnBIR_wf 42 lcbLinux (by decide)) hRun).2.2
-  have hRef := hEmits.2.2.2.2.2.2.1 (returnBIR_safe42 lcbLinux)
-  have hObs43 : (LCBInput.Execution s0Lang.operands.Event tabProject).observes out43
-      (.returned 43 ByteArray.empty) :=
-    retBody_observes out43 (by decide) rfl
-  obtain ⟨q, hFinQ, hResQ⟩ := hObs43
-  obtain ⟨p, hFinP, hResP, _⟩ := hRef.1 q _ hFinQ hResQ
-  obtain ⟨start, hInit, hSteps⟩ := hFinP
-  change start = LegacyBIR.entryState (language := s0Lang) (returnBIR 42 lcbLinux) at hInit
-  subst start
-  have hRes42 : (LegacyBIR.Execution (language := s0Lang)).result (returnBIR 42 lcbLinux)
-      (LegacyBIR.entryState (language := s0Lang) (returnBIR 42 lcbLinux))
-      (.returned 42 ByteArray.empty) := by with_unfolding_all rfl
-  cases hSteps with
-  | nil => cases Option.some.inj (hRes42.symm.trans hResP)
-  | cons hS _ => exact (LegacyBIR.Execution.terminal _ _ _ hRes42 _ hS).elim
+    ¬ (lcbMutant fun _ => EmitLCB.emitBIRUnvalidated (language := language) (finalReturn lcbLinux 43)).Validated := by
+  intro valid
+  let out : LCBInput lcbLinux := ⟨retBody 43, [], #[], EmitLCB.runtimeBytes []⟩
+  have run : (lcbMutant fun _ => EmitLCB.emitBIRUnvalidated (language := language) (finalReturn lcbLinux 43)).run
+      (finalReturn lcbLinux 42) = .ok out := by
+    change (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok out) = _
+    have ok : EmitLCB.validateJobs out = .ok () := by
+      change validateJob (LCBJob.lcbFunctionJob (retBody 43)) >>= (fun _ => .ok ()) = .ok ()
+      rw [validateJob_ret43]; rfl
+    rw [ok]; rfl
+  exact lcbWrongReturn (n := 43) (by decide) (by decide) rfl ((valid.1 _ out (finalReturn_wf _) run).2.2)
 
--- Mutant 2 (LCB): encodes a return body with exit `134` instead of `42` (passes `validateJob`,
--- caught by `BehaviorRefinement` inside `EmitsLCB`).
 theorem d5_mutant_02_lcb_wrong_body_exit_134 :
-    let mutant := passesWithEmit lcbLinux fun bir =>
-      (EmitLCB.emitUnvalidated (language := s0Lang) bir).map fun out =>
-        { out with body := retBody 134 }
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := returnBIR 42 lcbLinux
-  let out : LCBInput lcbLinux := ⟨retBody 42, [], #[], EmitLCB.runtimeBytes []⟩
-  have hOut : EmitLCB.emitUnvalidated (language := s0Lang) bir = .ok out := rfl
-  let bad : LCBInput lcbLinux := ⟨retBody 134, [], #[], EmitLCB.runtimeBytes []⟩
-  have hValBad : EmitLCB.validateJobs bad = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 134)) >>= (fun _ => .ok ()) = .ok ()
-    rw [validateJob_ret134]; rfl
-  have hRun : (registry mutant).emit.run bir = .ok bad := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = .ok bad
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < bir.sites.size) from by decide,
-      show bir.requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      ↓reduceIte, mutant, passesWithEmit, hOut, Except.map, bind, Except.bind]
-    change (EmitLCB.validateJobs bad).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok bad) = .ok bad
-    rw [hValBad]; rfl
-  have hEmits := (hVal.1 bir bad (returnBIR_wf 42 lcbLinux (by decide)) hRun).2.2
-  have hRef := hEmits.2.2.2.2.2.2.1 (returnBIR_safe42 lcbLinux)
-  have hObs134 : (LCBInput.Execution s0Lang.operands.Event tabProject).observes bad
-      (.returned 134 ByteArray.empty) :=
-    retBody_observes bad (by decide) rfl
-  obtain ⟨q, hFinQ, hResQ⟩ := hObs134
-  obtain ⟨p, hFinP, hResP, _⟩ := hRef.1 q _ hFinQ hResQ
-  obtain ⟨start, hInit, hSteps⟩ := hFinP
-  change start = LegacyBIR.entryState (language := s0Lang) bir at hInit
-  subst start
-  have hRes42 : (LegacyBIR.Execution (language := s0Lang)).result bir
-      (LegacyBIR.entryState (language := s0Lang) bir) (.returned 42 ByteArray.empty) := by
-    with_unfolding_all rfl
-  cases hSteps with
-  | nil => cases Option.some.inj (hRes42.symm.trans hResP)
-  | cons hS _ => exact (LegacyBIR.Execution.terminal _ _ _ hRes42 _ hS).elim
+    let patch (out : LCBInput lcbLinux) := { out with body := retBody 134 }
+    ¬ (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).Validated := by
+  intro patch valid
+  let out : LCBInput lcbLinux := ⟨retBody 134, [], #[], EmitLCB.runtimeBytes []⟩
+  have run : (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).run
+      (finalReturn lcbLinux 42) = .ok out := by
+    change (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok out) = _
+    have ok : EmitLCB.validateJobs out = .ok () := by
+      change validateJob (LCBJob.lcbFunctionJob (retBody 134)) >>= (fun _ => .ok ()) = .ok ()
+      rw [validateJob_ret134]; rfl
+    rw [ok]; rfl
+  exact lcbWrongReturn (n := 134) (by decide) (by decide) rfl ((valid.1 _ out (finalReturn_wf _) run).2.2)
 
--- Mutant 3 (LCB): corrupts `output.runtimeInput` to `ByteArray.empty` (caught by `LCBEncoding`).
 theorem d5_mutant_03_lcb_empty_runtime_input :
-    let mutant := passesWithEmit lcbLinux fun bir =>
-      (EmitLCB.emitUnvalidated (language := s0Lang) bir).map fun out =>
-        { out with runtimeInput := ByteArray.empty }
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := returnBIR 42 lcbLinux
-  let out : LCBInput lcbLinux := ⟨retBody 42, [], #[], EmitLCB.runtimeBytes []⟩
-  have hOut : EmitLCB.emitUnvalidated (language := s0Lang) bir = .ok out := rfl
-  let bad : LCBInput lcbLinux := ⟨retBody 42, [], #[], ByteArray.empty⟩
-  have hValBad : EmitLCB.validateJobs bad = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ => .ok ()) = .ok ()
-    rw [validateJob_ret42]; rfl
-  have hRun : (registry mutant).emit.run bir = .ok bad := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = .ok bad
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < bir.sites.size) from by decide,
-      show bir.requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      ↓reduceIte, mutant, passesWithEmit, hOut, Except.map, bind, Except.bind]
-    change (EmitLCB.validateJobs bad).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok bad) = .ok bad
-    rw [hValBad]; rfl
-  have hRt := (hVal.1 bir bad (returnBIR_wf 42 lcbLinux (by decide)) hRun).2.2.2.2.2.2.2.1
-  obtain ⟨lines, hLines, hBytes⟩ := hRt
-  have hNil : lines = [] := Option.some.inj hLines.symm
-  subst hNil
-  exact runtimeBytes_nil_size_ne_zero (congrArg ByteArray.size hBytes.symm)
+    let patch (out : LCBInput lcbLinux) := { out with runtimeInput := ByteArray.empty }
+    ¬ (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).Validated := by
+  intro patch valid
+  let out : LCBInput lcbLinux := ⟨retBody 42, [], #[], ByteArray.empty⟩
+  have run : (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).run
+      (finalReturn lcbLinux 42) = .ok out := by
+    change (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok out) = _
+    have ok : EmitLCB.validateJobs out = .ok () := by
+      change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ => .ok ()) = .ok ()
+      rw [validateJob_ret42]; rfl
+    rw [ok]; rfl
+  have runtime := (valid.1 _ out (finalReturn_wf _) run).2.2.2.2.2.2.2.1
+  obtain ⟨diagnostics, table, bytes⟩ := runtime
+  change Option.some [] = some diagnostics at table
+  obtain rfl := (Option.some.inj table).symm
+  have wrong := congrArg ByteArray.size bytes
+  exact (by decide : (0 : Nat) ≠ (EmitLCB.runtimeBytes []).size) wrong
 
--- Mutant 4 (LCB): drops `additionalJobs` on `unreachableHelperBIR` (caught by function bijection).
 theorem d5_mutant_04_lcb_dropped_additional_jobs :
-    let mutant := passesWithEmit lcbLinux fun bir =>
-      (EmitLCB.emitUnvalidated (language := s0Lang) bir).map fun out =>
-        { out with additionalJobs := [] }
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := unreachableHelperBIR lcbLinux
-  let out : LCBInput lcbLinux :=
-    ⟨retBody 42, [(helperFn, EmitLCB.helperJob 0)], #[], EmitLCB.runtimeBytes []⟩
-  have hOut : EmitLCB.emitUnvalidated (language := s0Lang) bir = .ok out := rfl
-  let bad : LCBInput lcbLinux := ⟨retBody 42, [], #[], EmitLCB.runtimeBytes []⟩
-  have hValBad : EmitLCB.validateJobs bad = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ => .ok ()) = .ok ()
-    rw [validateJob_ret42]; rfl
-  have hRun : (registry mutant).emit.run bir = .ok bad := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = .ok bad
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < bir.sites.size) from by decide,
-      show bir.requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      ↓reduceIte, mutant, passesWithEmit, hOut, Except.map, bind, Except.bind]
-    change (EmitLCB.validateJobs bad).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok bad) = .ok bad
-    rw [hValBad]; rfl
-  have hBij := (hVal.1 bir bad (unreachableHelperBIR_wf lcbLinux (by decide) (by decide)) hRun).2.2.2.2.2.2.2.2.2.2.2.1
-  have hMem : helperFn ∈ bir.entry :: List.map Prod.fst bad.additionalJobs :=
-    (hBij helperFn).mp (List.mem_cons_of_mem _ List.mem_cons_self)
-  rcases List.mem_cons.mp hMem with hEq | hNil
-  · exact helperFn_ne_mainFn hEq
-  · cases hNil
+    let patch (out : LCBInput lcbLinux) := { out with additionalJobs := [] }
+    ¬ (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).Validated := by
+  intro patch valid
+  let out : LCBInput lcbLinux := ⟨retBody 42, [], #[], EmitLCB.runtimeBytes []⟩
+  have run : (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).run
+      finalHelper = .ok out := by
+    change (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok out) = _
+    have ok : EmitLCB.validateJobs out = .ok () := by
+      change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ => .ok ()) = .ok ()
+      rw [validateJob_ret42]; rfl
+    rw [ok]; rfl
+  have functions := (valid.1 _ out finalHelper_wf run).2.2.2.2.2.2.2.2.2.2.2.1
+  have missing : helperFn ∈ [mainFn] := (functions helperFn).mp (by
+    change helperFn ∈ [mainFn, helperFn]
+    simp)
+  exact helperFn_ne_mainFn (List.mem_singleton.mp missing)
 
--- Mutant 5 (LCB): gives the helper job the duplicate symbol `LCBJob.bodySymbol` (caught by
--- `symbol_nodup` in `LCBEncoding`).
 theorem d5_mutant_05_lcb_duplicate_helper_symbol :
-    let mutant := passesWithEmit lcbLinux fun bir =>
-      (EmitLCB.emitUnvalidated (language := s0Lang) bir).map fun out =>
-        { out with additionalJobs := List.map (fun (fn, j) =>
-            (fn, { j with code := { j.code with symbol := LCBJob.bodySymbol } })) out.additionalJobs }
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := unreachableHelperBIR lcbLinux
-  let out : LCBInput lcbLinux :=
-    ⟨retBody 42, [(helperFn, EmitLCB.helperJob 0)], #[], EmitLCB.runtimeBytes []⟩
-  have hOut : EmitLCB.emitUnvalidated (language := s0Lang) bir = .ok out := rfl
-  let dupJob : FunctionJob :=
+    let patch (out : LCBInput lcbLinux) := { out with additionalJobs := List.map (fun (fn, job) =>
+      (fn, { job with code := { job.code with symbol := LCBJob.bodySymbol } })) out.additionalJobs }
+    ¬ (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).Validated := by
+  intro patch valid
+  let helper : FunctionJob :=
     { EmitLCB.helperJob 0 with code := { (EmitLCB.helperJob 0).code with symbol := LCBJob.bodySymbol } }
-  let bad : LCBInput lcbLinux := ⟨retBody 42, [(helperFn, dupJob)], #[], EmitLCB.runtimeBytes []⟩
-  have hValBad : EmitLCB.validateJobs bad = .ok () := by
-    unfold EmitLCB.validateJobs
-    change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ =>
-      validateJob dupJob >>= (fun _ => .ok ())) = .ok ()
-    rw [validateJob_ret42, validateJob_dupHelper]; rfl
-  have hRun : (registry mutant).emit.run bir = .ok bad := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = .ok bad
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < bir.sites.size) from by decide,
-      show bir.requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      ↓reduceIte, mutant, passesWithEmit, hOut, Except.map, bind, Except.bind]
-    change (EmitLCB.validateJobs bad).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok bad) = .ok bad
-    rw [hValBad]; rfl
-  have hSymNd := (hVal.1 bir bad (unreachableHelperBIR_wf lcbLinux (by decide) (by decide)) hRun).2.2.2.2.2.1
-  change (["concrete_body", "concrete_body"]).Nodup at hSymNd
-  rw [List.nodup_cons] at hSymNd
-  exact hSymNd.1 (List.mem_singleton_self _)
+  let out : LCBInput lcbLinux := ⟨retBody 42, [(helperFn, helper)], #[], EmitLCB.runtimeBytes []⟩
+  have run : (lcbMutant fun bir => (EmitLCB.emitBIRUnvalidated (language := language) bir).map patch).run
+      finalHelper = .ok out := by
+    change (EmitLCB.validateJobs out).mapError StageFailure.invalidLCBJob >>= (fun _ => .ok out) = _
+    have ok : EmitLCB.validateJobs out = .ok () := by
+      change validateJob (LCBJob.lcbFunctionJob (retBody 42)) >>= (fun _ =>
+        validateJob helper >>= (fun _ => .ok ())) = .ok ()
+      rw [validateJob_ret42, validateJob_dupHelper]; rfl
+    rw [ok]; rfl
+  have symbols := (valid.1 _ out finalHelper_wf run).2.2.2.2.2.1
+  change (["concrete_body", "concrete_body"]).Nodup at symbols
+  exact (List.nodup_cons.mp symbols).1 List.mem_cons_self
 
--- Mutant 6 (LCB): spuriously refuses a valid `u8` BIR inside the inner emitter.
 theorem d5_mutant_06_lcb_spurious_u8_refusal :
-    let mutant := passesWithEmit lcbLinux fun _ =>
-      .error (.unsupportedFeature lcbLinux (.unsupportedWidth .u8 mainFn (.instruction ⟨0⟩ 0)))
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := returnBIR 42 lcbLinux
-  have hRun : (registry mutant).emit.run bir =
-      .error (.unsupportedFeature lcbLinux (.unsupportedWidth .u8 mainFn (.instruction ⟨0⟩ 0))) := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = _
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < bir.sites.size) from by decide,
-      show bir.requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      Bool.false_eq_true, ↓reduceIte, mutant, passesWithEmit, bind, Except.bind]
-  rcases hVal.2 bir _ (returnBIR_wf 42 lcbLinux (by decide)) hRun with
-    ⟨hCap, _⟩ | ⟨_, hLink, _⟩ | ⟨_, _, cause, hSup, _⟩ | ⟨_, _, _, _, _, _, _, _, hFail⟩
-  · exact (by decide : ¬ (LCBInput.trapCapacity < bir.sites.size)) hCap
-  · cases hLink
-  · have hNone : legacyFirstUnsupported (language := s0Lang) bir = none := rfl
-    rw [hNone] at hSup; cases hSup
-  · cases hFail
+    ¬ (lcbMutant fun _ => .error
+      (.unsupportedFeature lcbLinux (.unsupportedWidth .u8 mainFn (.instruction ⟨0⟩ 0)))).Validated := by
+  intro valid
+  let bir := finalReturn lcbLinux 42
+  have refused := valid.2 bir _ (finalReturn_wf _) rfl
+  rcases refused with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, cause, scan, _⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩
+  · cases eq
+  · cases eq
+  · have noneFound : firstUnsupported (language := language) bir = none := rfl
+    rw [noneFound] at scan
+    cases scan
+  · cases eq
 
--- Mutant 7 (LCB): returns `.invalidInput` from the inner emitter on valid `returnBIR 42`
--- (violates the closed 4-branch LCB refusal contract).
 theorem d5_mutant_07_lcb_invalid_input_refusal :
-    let mutant := passesWithEmit lcbLinux fun _ => .error (.invalidInput dummyRule)
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := returnBIR 42 lcbLinux
-  have hRun : (registry mutant).emit.run bir = .error (.invalidInput dummyRule) := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = _
-    unfold emitGuarded
-    simp only [show ¬ (LCBInput.trapCapacity < bir.sites.size) from by decide,
-      show bir.requiresLCBLinking = false from rfl,
-      show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      Bool.false_eq_true, ↓reduceIte, mutant, passesWithEmit, bind, Except.bind]
-  rcases hVal.2 bir _ (returnBIR_wf 42 lcbLinux (by decide)) hRun with
-    ⟨_, hFail⟩ | ⟨_, _, hFail⟩ | ⟨_, _, _, _, hFail⟩ | ⟨_, _, _, _, _, _, _, _, hFail⟩ <;>
-    cases hFail
+    ¬ (lcbMutant fun _ => .error (.invalidInput dummyRule)).Validated := by
+  intro valid
+  have refused := valid.2 (finalReturn lcbLinux 42) _ (finalReturn_wf _) rfl
+  rcases refused with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
 
--- Mutant 8 (LCB `ISS-0117` width-policy mismatch): wrong `FeatureCause` (`OperationSupported`
--- instead of `IntWidthSupported`) on `widthArithBIR .u32` is rejected by `.emit.refusal`.
 theorem d5_mutant_08_lcb_wrong_feature_cause_iss0117 :
-    let bir := widthArithBIR .u32 lcbLinux
-    ¬ (registry (prodPasses lcbLinux)).emit.refusal bir
-        (.unsupportedFeature lcbLinux
-          (.unsupportedOperation (.arithmetic (.wrapping .add)) mainFn (.instruction ⟨0⟩ 0))) := by
-  intro bir hRef
-  rcases hRef with ⟨_, hFail⟩ | ⟨_, _, hFail⟩ | ⟨_, _, cause, hSup, hFail⟩ | ⟨_, _, _, _, _, _, _, _, hFail⟩
-  · cases hFail
-  · cases hFail
-  · have hActual : legacyFirstUnsupported (language := s0Lang) bir =
+    ¬ (ValidateEmit.emitBIRLCBEntry (slice := slice0)).refusal (finalWidth lcbLinux)
+      (.unsupportedFeature lcbLinux
+        (.unsupportedOperation (.arithmetic (.wrapping .add)) mainFn (.instruction ⟨0⟩ 0))) := by
+  intro refused
+  rcases refused with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, cause, scan, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩
+  · cases eq
+  · cases eq
+  · have actual : firstUnsupported (language := language) (finalWidth lcbLinux) =
         some (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)) := rfl
-    rw [hActual] at hSup
-    cases Option.some.inj hSup
-    cases (StageFailure.unsupportedFeature.inj hFail).2
-  · cases hFail
+    rw [actual] at scan
+    cases Option.some.inj scan
+    cases (StageFailure.unsupportedFeature.inj eq).2
+  · cases eq
 
--- Mutant 9 (LLVM): emits an empty launcher module (caught by `LauncherMatches` in
--- `LLVMMetadataMatches`).
 theorem d5_mutant_09_llvm_empty_launcher :
-    let mutant := passesWithEmit llvmMac fun bir =>
-      (EmitLLVM.emit (language := s0Lang) bir).map fun out =>
-        { out with launcher := ⟨[]⟩ }
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := returnBIR 42 llvmMac
-  obtain ⟨out, hOut⟩ : ∃ out, EmitLLVM.emit (language := s0Lang) bir = .ok out := ⟨_, rfl⟩
-  let bad : LLVMInput llvmMac := { out with launcher := ⟨[]⟩ }
-  have hRun : (registry mutant).emit.run bir = .ok bad := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = .ok bad
-    unfold emitGuarded
-    simp only [show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      mutant, passesWithEmit, hOut, Except.map]
-    rfl
-  obtain ⟨_, _, _, hLaunch, _⟩ :=
-    (hVal.1 bir bad (returnBIR_wf 42 llvmMac (by decide)) hRun).2.2.launcherMatches
-  cases hLaunch
+    let patch (out : LLVMInput llvmMac) := { out with launcher := ⟨[]⟩ }
+    ¬ (llvmMutant fun bir => (EmitLLVM.emitBIR (language := language) bir).map patch).Validated := by
+  intro patch valid
+  let bir := finalReturn llvmMac 42
+  let out := (EmitLLVM.emitBIR (language := language) bir).toOption.get (by with_unfolding_all rfl)
+  have run : (llvmMutant fun bir => (EmitLLVM.emitBIR (language := language) bir).map patch).run bir =
+      .ok (patch out) := by with_unfolding_all rfl
+  obtain ⟨_, _, _, launcher, _⟩ := (valid.1 bir _ (finalReturn_wf _) run).2.2.launcherMatches
+  cases launcher
 
--- Mutant 10 (LLVM): component defines launcher-owned symbol `.main` (caught by
--- `ComponentOwnsSymbols` in `LLVMMetadataMatches`).
 theorem d5_mutant_10_llvm_component_defines_main :
-    let mutant := passesWithEmit llvmMac fun bir =>
-      (EmitLLVM.emit (language := s0Lang) bir).map fun out =>
-        { out with component := ⟨out.component.items ++ [.define false (.integer .u32) .main []]⟩ }
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := returnBIR 42 llvmMac
-  obtain ⟨out, hOut⟩ : ∃ out, EmitLLVM.emit (language := s0Lang) bir = .ok out := ⟨_, rfl⟩
-  let bad : LLVMInput llvmMac :=
-    { out with component := ⟨out.component.items ++ [.define false (.integer .u32) .main []]⟩ }
-  have hRun : (registry mutant).emit.run bir = .ok bad := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = .ok bad
-    unfold emitGuarded
-    simp only [show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      mutant, passesWithEmit, hOut, Except.map]
-    rfl
-  obtain ⟨diagnostics, _, _, hLaunch, hOwn⟩ :=
-    (hVal.1 bir bad (returnBIR_wf 42 llvmMac (by decide)) hRun).2.2.launcherMatches
-  have hDefComp : LLVM.Global.main ∈ llvmModuleDefines bad.component.items := by
-    simp [bad, llvmModuleDefines, llvmItemDefines]
-  have hDefLaunch : LLVM.Global.main ∈ llvmModuleDefines bad.launcher.items := by
-    rw [hLaunch, llvmModuleDefines_launcherItems]
+    let patch (out : LLVMInput llvmMac) :=
+      { out with component := ⟨out.component.items ++ [.define false (.integer .u32) .main []]⟩ }
+    ¬ (llvmMutant fun bir => (EmitLLVM.emitBIR (language := language) bir).map patch).Validated := by
+  intro patch valid
+  let bir := finalReturn llvmMac 42
+  let out := (EmitLLVM.emitBIR (language := language) bir).toOption.get (by with_unfolding_all rfl)
+  have run : (llvmMutant fun bir => (EmitLLVM.emitBIR (language := language) bir).map patch).run bir =
+      .ok (patch out) := by with_unfolding_all rfl
+  obtain ⟨diagnostics, _, _, launcher, owns⟩ := (valid.1 bir _ (finalReturn_wf _) run).2.2.launcherMatches
+  have inComp : LLVM.Global.main ∈ llvmModuleDefines (patch out).component.items := by
+    simp [patch, llvmModuleDefines, llvmItemDefines]
+  have inLaunch : LLVM.Global.main ∈ llvmModuleDefines (patch out).launcher.items := by
+    rw [launcher, llvmModuleDefines_launcherItems]
     exact List.mem_append_right _ (by simp)
-  exact hOwn.1 .main hDefComp hDefLaunch
+  exact owns.1 .main inComp inLaunch
 
--- Mutant 11 (LLVM `ISS-0117` width-policy alignment): spuriously refuses valid `u32` arithmetic
--- on LLVM (caught by `Validated.2` because LLVM supports all 8 integer widths).
 theorem d5_mutant_11_llvm_spurious_u32_refusal :
-    let mutant := passesWithEmit llvmLinux fun _ =>
-      .error (.unsupportedFeature llvmLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))
-    ¬ (registry mutant).emit.Validated := by
-  intro mutant hVal
-  let bir := widthArithBIR .u32 llvmLinux
-  have hRun : (registry mutant).emit.run bir =
-      .error (.unsupportedFeature llvmLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0))) := by
-    change emitGuarded (language := s0Lang) mutant.emit bir = _
-    unfold emitGuarded
-    simp only [show legacyFirstUnsupported (language := s0Lang) bir = none from rfl,
-      mutant, passesWithEmit]
-  obtain ⟨cause, hSup, _⟩ := hVal.2 bir _ (widthArithBIR_wf .u32 llvmLinux (by decide) (by decide)) hRun
-  have hNone : legacyFirstUnsupported (language := s0Lang) bir = none := rfl
-  rw [hNone] at hSup; cases hSup
+    ¬ (llvmMutant (target := llvmLinux.backendTarget) (slots := llvmLinux.maxBIRSlots)
+      (stack := llvmLinux.maxImageStackBytes) (work := llvmLinux.maxSSAWork) fun _ =>
+        .error (.unsupportedFeature llvmLinux (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))).Validated := by
+  intro valid
+  have wf : (finalWidth llvmLinux).WF (language := language) :=
+    Concrete.BIR.Build.build_wf_register (ssa := finalWidthSSA llvmLinux) (bir := finalWidth llvmLinux) rfl
+      ((Concrete.SSA.checkHandoff_iff (language := language) (finalWidthSSA llvmLinux)).mp (by with_unfolding_all rfl))
+  obtain ⟨cause, scan, _⟩ := valid.2 (finalWidth llvmLinux) _ wf rfl
+  have noneFound : firstUnsupported (language := language) (finalWidth llvmLinux) = none := rfl
+  rw [noneFound] at scan
+  cases scan
+
+end FinalCarrier
 
 end StageInterfaceControls.D5Backends

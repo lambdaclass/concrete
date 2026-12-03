@@ -2333,6 +2333,426 @@ def LegacyBIR.featureCandidates {language : CoreLanguage}
       paramCands ++ bodyCands ++ termCands
     sigCandidates ++ localCandidates ++ blockCandidates
 
+
+theorem BIR.lookup_toLegacy_functions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) (fn : FnId) :
+    AList.lookup bir.toLegacy.functions fn =
+      (AList.lookup bir.functions fn).map (fun (locals, graph) => (locals, BIR.toLegacyGraph graph)) := by
+  unfold BIR.toLegacy
+  dsimp only
+  induction bir.functions with
+  | nil => rfl
+  | cons entry entries ih =>
+    obtain ⟨key, locals, graph⟩ := entry
+    by_cases h : key = fn <;> simp [AList.lookup, h, ih]
+
+theorem BIR.reachableBlocks_toLegacy {Ty : Type} {lang : LoweringLanguage Ty} (g : BIRGraph lang) :
+    LegacyBIR.reachableBlocks (BIR.toLegacyGraph g) = BIR.reachableBlocks g := by
+  simp only [LegacyBIR.reachableBlocks, BIR.reachableBlocks, BIR.toLegacyGraph, Array.toList_map,
+    List.map_map, List.flatMap_map]
+  congr 1
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro b _
+  have h (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+      ((BIR.legacyTerm term).successors.map fun edge => (b.id, edge.target)) =
+        term.successors.map (fun edge => (b.id, edge.target)) := by
+    cases term <;> rfl
+  exact h b.ending
+
+private def finalCallee {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Option FnId
+  | .located _ (.call fn ..) => some fn
+  | _ => none
+
+private def legacyCallee {Ty : Type} {lang : LoweringLanguage Ty} (op : LocatedOp (LegacySSAInst lang)) :
+    Option FnId :=
+  match op.instruction with | .call fn .. => some fn | _ => none
+
+private theorem legacy_callee {Ty : Type} {lang : LoweringLanguage Ty}
+    (op : SSAOp lang) (ready : op.collapseStorageForms = []) :
+    (BIR.legacyOp op).bind legacyCallee = finalCallee op := by
+  obtain ⟨origin, inst, rfl, slots⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | op dst => cases dst <;> rfl
+  | addWithOverflow _ dst flag => cases dst <;> cases flag <;> rfl
+  | call _ dst =>
+    rcases dst with _ | ⟨ty, dst⟩
+    · rfl
+    · have h := slots ⟨ty, dst⟩ List.mem_cons_self
+      cases dst <;> first | contradiction | rfl
+  | destructure src fields =>
+    unfold BIR.legacyOp
+    let conv : Option (List (FieldId × Sigma (LegacySSAValue Ty))) :=
+      fields.mapM fun x => do
+        let v ← BIR.legacyDest x.2.2
+        return (x.1, ⟨x.2.1, v⟩)
+    change (conv.bind fun fields => some (⟨origin, .destructure _ fields⟩ :
+      LocatedOp (LegacySSAInst lang))).bind legacyCallee = _
+    cases conv <;> rfl
+  | _ => rfl
+
+private theorem legacy_calls {Ty : Type} {lang : LoweringLanguage Ty}
+    (fn : FnId) (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) :
+    ((body.filterMap BIR.legacyOp).filterMap fun op => (legacyCallee op).map (fn, ·)) =
+      body.filterMap fun op => (finalCallee op).map (fn, ·) := by
+  induction body with
+  | nil => rfl
+  | cons op body ih =>
+    have same := legacy_callee op (ready op List.mem_cons_self)
+    have tail := ih fun op mem => ready op (List.mem_cons_of_mem _ mem)
+    simp only [List.filterMap_cons, ← same]
+    cases BIR.legacyOp op <;> simp only [Option.bind_none, Option.bind_some, Option.map_none,
+      List.filterMap_cons, tail]
+
+private theorem legacy_reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) (ready : bir.CollapseStorageReady) :
+    bir.toLegacy.reachableFunctions = bir.reachableFunctions := by
+  unfold LegacyBIR.reachableFunctions BIR.reachableFunctions
+  simp only [BIR.toLegacy, List.map_map, List.flatMap_map]
+  congr 1
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  rintro ⟨fn, locals, graph⟩ hf
+  simp only [BIR.toLegacyGraph, Array.toList_map, List.flatMap_map]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro b hb
+  have hr := BIR.reachableBlocks_toLegacy graph
+  simp only [BIR.toLegacyGraph] at hr
+  simp only [BIR.toLegacyBlock, hr]
+  split
+  · have l : (fun op : LocatedOp (LegacySSAInst lang) => match op.instruction with
+        | .call callee .. => some (fn, callee)
+        | _ => none) = (fun op => (legacyCallee op).map (fn, ·)) := by
+      funext op
+      cases op with
+      | mk origin inst => cases inst <;> rfl
+    have r : (fun op : SSAOp lang => match op with
+        | .located _ (.call callee ..) => some (fn, callee)
+        | _ => none) = (fun op => (finalCallee op).map (fn, ·)) := by
+      funext op
+      cases op with
+      | synthetic => rfl
+      | located origin inst => cases inst <;> rfl
+    rw [l, r]
+    exact legacy_calls fn b.body (ready _ hf _ hb)
+  · rfl
+
+
+private theorem legacy_field_types {Ty : Type}
+    (fields : List (FieldId × Sigma (SSADest Ty))) (old : List (FieldId × Sigma (LegacySSAValue Ty)))
+    (converted : (fields.mapM fun x => do
+      let dst ← BIR.legacyDest x.2.2
+      return (x.1, (⟨x.2.1, dst⟩ : Sigma (LegacySSAValue Ty)))) = some old) :
+    old.map (fun f => f.2.1) = fields.map (fun f => f.2.1) := by
+  induction fields generalizing old with
+  | nil =>
+    obtain rfl : [] = old := Option.some.inj converted
+    rfl
+  | cons x xs ih =>
+    obtain ⟨field, ty, dst⟩ := x
+    rw [List.mapM_cons] at converted
+    cases dst with
+    | place => cases converted
+    | reg dst =>
+      dsimp only [BIR.legacyDest, bind, Option.bind, pure] at converted
+      split at converted
+      · cases converted
+      · rename_i tail
+        obtain rfl := Option.some.inj converted
+        simp only [List.map_cons, ih _ tail]
+
+private theorem legacy_inst_candidates {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (fn : FnId) (reachable : Bool) (pos : FeaturePosition)
+    (op : SSAOp lang) (ready : op.collapseStorageForms = [])
+    (old : LocatedOp (LegacySSAInst lang)) (converted : BIR.legacyOp op = some old) :
+    legacyInstFeatureCandidates (language := language) bir.toLegacy fn reachable pos old.instruction =
+      instFeatureCandidates (language := language) bir fn reachable pos op := by
+  obtain ⟨origin, inst, rfl, slots⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | op dst =>
+    have h := slots ⟨_, dst⟩ List.mem_cons_self
+    cases dst with
+    | place => cases h
+    | reg dst =>
+      have eq := Option.some.inj converted
+      subst old
+      simp only [instFeatureCandidates, ready, List.map_nil, List.nil_append,
+        legacyInstFeatureCandidates]
+  | addWithOverflow _ dst flag =>
+    have hd := slots ⟨_, dst⟩ List.mem_cons_self
+    have hf := slots ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> try contradiction
+    have eq := Option.some.inj converted
+    subst old
+    simp only [instFeatureCandidates, ready, List.map_nil, List.nil_append, legacyInstFeatureCandidates]
+  | assign => cases ready
+  | beginLifetime =>
+    have eq := Option.some.inj converted
+    subst old
+    rfl
+  | endLifetime =>
+    have eq := Option.some.inj converted
+    subst old
+    rfl
+  | destructure src fields =>
+    simp only [BIR.legacyOp, bind, Option.bind, pure] at converted
+    split at converted
+    · cases converted
+    · rename_i h
+      have types := legacy_field_types fields _ h
+      obtain rfl := (Option.some.inj converted).symm
+      cases src <;>
+        simp only [instFeatureCandidates, ready, List.map_nil, List.nil_append,
+          legacyInstFeatureCandidates]
+      all_goals
+        congr 2
+        simp only [← List.flatMap_map]
+        rw [types]
+  | call callee dst args =>
+    have look : (AList.lookup bir.toLegacy.functions callee).isSome = (AList.lookup bir.functions callee).isSome := by
+      rw [BIR.lookup_toLegacy_functions, Option.isSome_map]
+    have argTypes : (args.map BIR.legacyOperand).flatMap (fun a => typeWidthCause (profile := profile) language fn pos a.1) =
+        args.flatMap (fun a => typeWidthCause (profile := profile) language fn pos a.1) := by
+      simp only [List.flatMap_map]
+      rfl
+    cases dst with
+    | none =>
+      have eq := Option.some.inj converted
+      subst old
+      simp only [instFeatureCandidates, ready, List.map_nil, List.nil_append,
+        legacyInstFeatureCandidates, look, argTypes]
+      rfl
+    | some dst =>
+      have h := slots dst List.mem_cons_self
+      obtain ⟨ty, dst⟩ := dst
+      cases dst with
+      | place => cases h
+      | reg dst =>
+        have eq := Option.some.inj converted
+        subst old
+        simp only [instFeatureCandidates, ready, List.map_nil, List.nil_append,
+          legacyInstFeatureCandidates, look, argTypes]
+        rfl
+
+
+theorem SSAOp.legacyOp_isSome_of_storageReady {Ty : Type} {lang : LoweringLanguage Ty}
+    (op : SSAOp lang) (ready : op.collapseStorageForms = []) : (BIR.legacyOp op).isSome = true := by
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | op dst =>
+    have h := regs ⟨_, dst⟩ List.mem_cons_self
+    cases dst <;> first | contradiction | rfl
+  | addWithOverflow _ dst flag =>
+    have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
+    have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> first | contradiction | rfl
+  | call _ dst =>
+    rcases dst with _ | ⟨ty, dst⟩
+    · rfl
+    · have h := regs ⟨ty, dst⟩ List.mem_cons_self
+      cases dst <;> first | contradiction | rfl
+  | destructure src fields =>
+    have conv : ∃ out : List (FieldId × Sigma (LegacySSAValue Ty)),
+        (fields.mapM fun x => do
+          let v ← BIR.legacyDest x.2.2
+          return (x.1, (⟨x.2.1, v⟩ : Sigma (LegacySSAValue Ty)))) = some out := by
+      change ∀ dst ∈ fields.map Prod.snd, dst.2.isRegister = true at regs
+      clear ready
+      induction fields with
+      | nil => exact ⟨[], rfl⟩
+      | cons x xs ih =>
+        obtain ⟨out, conv⟩ := ih (fun dst found => regs dst (List.mem_cons_of_mem _ found))
+        obtain ⟨field, ty, dst⟩ := x
+        have h := regs ⟨ty, dst⟩ (by simp)
+        cases dst with
+        | place => cases h
+        | reg dst =>
+          refine ⟨(field, ⟨ty, ⟨dst.id⟩⟩) :: out, ?_⟩
+          rw [List.mapM_cons, conv]
+          rfl
+    obtain ⟨out, conv⟩ := conv
+    simp only [BIR.legacyOp]
+    erw [conv]
+    rfl
+  | _ => rfl
+
+private theorem legacy_body_candidates {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (fn : FnId) (reachable : Bool) (block : BlockId)
+    (body : List (SSAOp lang)) (ready : ∀ op ∈ body, op.collapseStorageForms = []) (start : Nat) :
+    ((body.filterMap BIR.legacyOp).zipIdx start).flatMap (fun (op, i) =>
+        legacyInstFeatureCandidates (language := language) bir.toLegacy fn reachable (.instruction block i) op.instruction) =
+      (body.zipIdx start).flatMap (fun (op, i) =>
+        instFeatureCandidates (language := language) bir fn reachable (.instruction block i) op) := by
+  induction body generalizing start with
+  | nil => rfl
+  | cons op rest ih =>
+    have good := ready op List.mem_cons_self
+    cases eq : BIR.legacyOp op with
+    | none =>
+      have present := op.legacyOp_isSome_of_storageReady good
+      simp [eq] at present
+    | some translated =>
+      simp only [List.filterMap_cons, eq, List.zipIdx_cons, List.flatMap_cons, legacy_inst_candidates _ _ _ _ _ good _ eq]
+      rw [ih (fun op mem => ready op (List.mem_cons_of_mem _ mem))]
+
+private theorem legacy_term_candidates {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (fn : FnId) (pos : FeaturePosition)
+    (term : BIRTerm (Sigma (SSARead _ lang.literal)) (SSARead _ lang.literal lang.bool)) :
+    legacyTermFeatureCandidates (language := language) (profile := profile) fn pos (BIR.legacyTerm term) =
+      termFeatureCandidates (language := language) fn pos term := by
+  cases term with
+  | ret value => cases value <;> rfl
+  | jump => simp only [BIR.legacyTerm, legacyTermFeatureCandidates, termFeatureCandidates, List.flatMap_map]; rfl
+  | branch =>
+    simp only [BIR.legacyTerm, legacyTermFeatureCandidates, termFeatureCandidates, ← List.map_append, List.flatMap_map]
+    rfl
+  | trap => rfl
+
+private theorem legacy_params_candidates {language : CoreLanguage} {profile : Profile} (fn : FnId) (block : BlockId)
+    (params : List (Sigma (SSAValue language.operands.Ty))) (start : Nat) :
+    ((params.map fun p => (⟨p.1, ⟨p.2.id⟩⟩ : Sigma (LegacySSAValue _))).zipIdx start).flatMap
+        (fun (p, idx) => typeWidthCause (profile := profile) language fn (.blockParam block idx) p.1) =
+      (params.zipIdx start).flatMap
+        (fun (p, idx) => typeWidthCause language fn (.blockParam block idx) p.1) := by
+  induction params generalizing start with
+  | nil => rfl
+  | cons p ps ih => simp only [List.map_cons, List.zipIdx_cons, List.flatMap_cons, ih]
+
+theorem BIR.featureCandidates_toLegacy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (ready : bir.CollapseStorageReady) :
+    bir.toLegacy.featureCandidates (language := language) = bir.featureCandidates (language := language) := by
+  unfold LegacyBIR.featureCandidates BIR.featureCandidates
+  rw [legacy_reachableFunctions bir ready]
+  simp only [BIR.toLegacy, List.flatMap_map]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  rintro ⟨fn, locals, graph⟩ hf
+  simp only [BIR.toLegacyGraph, Array.toList_map, List.flatMap_map]
+  congr 1
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro b hb
+  have reachable := BIR.reachableBlocks_toLegacy graph
+  simp only [BIR.toLegacyGraph] at reachable
+  simp only [BIR.toLegacyBlock, reachable, legacy_params_candidates, legacy_term_candidates]
+  exact congrArg (fun body => _ ++ body ++ _)
+    (legacy_body_candidates bir fn _ b.id b.body (ready _ hf _ hb) 0)
+
+
+
+private theorem legacy_read_fact {Ty : Type} {ty : Ty} (read : SSARead Ty (Literal Ty) ty) :
+    (BIR.legacyRead read).formationOperand = read.formationOperand := by
+  cases read <;> rfl
+
+private theorem legacy_args_facts {Ty : Type} {types : List Ty} (args : Args (SSARead Ty (Literal Ty)) types) :
+    (BIR.legacyArgs args).formationOperands LegacySSARead.formationOperand =
+      args.formationOperands SSARead.formationOperand := by
+  induction args with
+  | nil => rfl
+  | cons arg rest ih => simp only [BIR.legacyArgs, Args.formationOperands, legacy_read_fact, ih]
+
+/-- The legacy proof carrier has the same register definitions and local operand facts on the
+register-only fragment. -/
+theorem SSAOp.legacyInstFacts {Ty : Type} {lang : LoweringLanguage Ty}
+    {origin : Origin} {inst : SSAInst lang} {old : LocatedOp (LegacySSAInst lang)}
+    (ready : SSAOp.collapseStorageForms (.located origin inst) = [])
+    (converted : BIR.legacyOp (.located origin inst) = some old) :
+    old.instruction.defs = SSAOp.defs (.located origin inst) ∧
+    old.instruction.formationFacts = inst.formationFacts := by
+  obtain ⟨_, _, eq, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  obtain ⟨rfl, rfl⟩ := RegOp.located.inj eq
+  cases inst with
+  | op dst =>
+    have h := regs ⟨_, dst⟩ List.mem_cons_self
+    cases dst with
+    | place => cases h
+    | reg dst =>
+      obtain rfl := (Option.some.inj converted).symm
+      constructor
+      · rfl
+      · simp only [LegacySSAInst.formationFacts, SSAInst.formationFacts, legacy_args_facts]
+        rfl
+  | addWithOverflow _ dst flag =>
+    have hd := regs ⟨_, dst⟩ List.mem_cons_self
+    have hf := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> try contradiction
+    obtain rfl := (Option.some.inj converted).symm
+    constructor
+    · rfl
+    · simp only [LegacySSAInst.formationFacts, SSAInst.formationFacts, legacy_read_fact]
+      rfl
+  | assign => cases ready
+  | beginLifetime =>
+    obtain rfl := (Option.some.inj converted).symm
+    exact ⟨rfl, rfl⟩
+  | endLifetime =>
+    obtain rfl := (Option.some.inj converted).symm
+    exact ⟨rfl, rfl⟩
+  | call callee dst args =>
+    have reads : (args.map BIR.legacyOperand).map (fun a => a.2.formationOperand) =
+        args.map (fun a => a.2.formationOperand) := by
+      simp only [List.map_map, Function.comp_def, BIR.legacyOperand, legacy_read_fact]
+    cases dst with
+    | none =>
+      obtain rfl := (Option.some.inj converted).symm
+      constructor
+      · rfl
+      · simp [LegacySSAInst.formationFacts, SSAInst.formationFacts, reads, List.map_map,
+          Function.comp_def, BIR.legacyOperand]
+    | some dst =>
+      have h := regs dst List.mem_cons_self
+      obtain ⟨ty, dst⟩ := dst
+      cases dst with
+      | place => cases h
+      | reg dst =>
+        obtain rfl := (Option.some.inj converted).symm
+        constructor
+        · rfl
+        · simp [LegacySSAInst.formationFacts, SSAInst.formationFacts, reads, List.map_map,
+            Function.comp_def, BIR.legacyOperand, SSADest.formationOperands]
+  | destructure src fields =>
+    have bundled : ∀ (out : List (FieldId × Sigma (LegacySSAValue Ty))),
+        (fields.mapM fun x => do
+          let dst ← BIR.legacyDest x.2.2
+          return (x.1, (⟨x.2.1, dst⟩ : Sigma (LegacySSAValue Ty)))) = some out →
+        (out.map (fun f => (f.2.2.id, f.2.1))) =
+          ((fields.flatMap (fun b => destDefs b.2.2)).map fun d => (d.2.id, d.1)) ∧
+        out.map (fun (f, d) => (f, d.1)) = fields.map (fun (f, d) => (f, d.1)) ∧
+        fields.flatMap (fun b => b.2.2.formationOperands) = [] := by
+      clear eq ready converted regs
+      induction fields with
+      | nil =>
+        intro out eq
+        obtain rfl := (Option.some.inj eq).symm
+        exact ⟨rfl, rfl, rfl⟩
+      | cons field fields ih =>
+        intro out conv
+        obtain ⟨field, ty, dst⟩ := field
+        rw [List.mapM_cons] at conv
+        cases dst with
+        | place => cases conv
+        | reg dst =>
+          dsimp only [BIR.legacyDest, bind, Option.bind, pure] at conv
+          split at conv
+          · cases conv
+          · rename_i tail
+            obtain rfl := (Option.some.inj conv).symm
+            obtain ⟨defs, fieldsEq, noPlace⟩ := ih _ tail
+            simp only [List.map_cons, List.flatMap_cons, destDefs, List.singleton_append,
+              SSADest.formationOperands, List.nil_append, defs, fieldsEq]
+            exact ⟨trivial, trivial, noPlace⟩
+    simp only [BIR.legacyOp, bind, Option.bind, pure] at converted
+    split at converted
+    · cases converted
+    · rename_i conv
+      obtain rfl := (Option.some.inj converted).symm
+      obtain ⟨defs, fieldsEq, noPlace⟩ := bundled _ conv
+      cases src <;>
+        simp only [LegacySSAInst.defs, SSAOp.defs, opDefs, defs, LegacySSAInst.formationFacts,
+          SSAInst.formationFacts, fieldsEq, noPlace, List.append_nil, and_self]
+
 /-- Return the first unsupported backend feature in `bir` under `profile.policyProfile`,
 scanning functions and blocks in stored order with fixed per-occurrence precedence.
 Every returned cause is guaranteed to fail `BackendPolicy.supportsFeature profile.policyProfile`.
@@ -2390,6 +2810,14 @@ theorem legacyFirstUnsupported_rule_eq {language : CoreLanguage}
   refine ⟨by simp [legacyFirstUnsupportedRule, h], cause.rule_val, ?_⟩
   rw [cause.rule_val]
   exact BackendPolicy.featureRule_mem cause.feature
+
+theorem BIR.firstUnsupported_toLegacy {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (bir : BIR lang profile) (supported : firstUnsupported (language := language) bir = none) :
+    legacyFirstUnsupported (language := language) bir.toLegacy = none := by
+  unfold legacyFirstUnsupported
+  rw [BIR.featureCandidates_toLegacy bir (firstUnsupported_collapseStorageReady supported)]
+  exact supported
 
 theorem legacyFirstUnsupported_none_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
