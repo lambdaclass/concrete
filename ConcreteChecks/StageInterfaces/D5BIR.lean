@@ -1,5 +1,6 @@
 import Concrete.Memory
 import Concrete.BIR.Build
+import Concrete.Validation.RegisterFormation
 import ConcreteChecks.StageInterfaces.SSAFixtures
 
 /-!
@@ -23,6 +24,10 @@ pass through the registered `(registry passes).buildBIR` stage:
 -/
 
 namespace StageInterfaceControls.D5BIR
+
+/-! Commit 5 deletes the legacy registry fixtures and mutant harness when
+the corresponding final-carrier controls take over. -/
+
 
 open Concrete.BIR.Build
 open Concrete.Contracts
@@ -1318,6 +1323,25 @@ example :
     let p := profile .llvm 0
     build (ssaReturning p ⟨17⟩ 42) =
       .ok (birReturning p ⟨17⟩ 42) := rfl
+
+-- The final stage certifies both the formed success and the measured slot refusal.
+example :
+    let p := profile .lcb 3
+    let input := ssaAdd p 20 22
+    let output := birAdd p 20 22
+    BIR.WF (language := language) output ∧ BuildsBIR (language := language) input output := by
+  intro p input output
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have success := (build_validated (language := language)).1 input output wf rfl
+  exact ⟨success.1, success.2.1⟩
+
+example :
+    let p := profile .lcb 2
+    let input := ssaAdd p 20 22
+    (buildEntry (language := language)).refusal input (.resource (frameSlotRefusal 3 2)) := by
+  intro p input
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact (build_validated (language := language)).2 input _ wf rfl
 
 end FinalCarrier
 

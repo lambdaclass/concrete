@@ -119,13 +119,13 @@ def build {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
            mutableLocals := ssa.mutableLocals
            declarations := ssa.declarations }
 
-/-- Trap allocation for the legacy registry and its controls during the carrier transition. -/
+/-- Commit 5 deletes this entry point. Trap allocation for the legacy registry and its controls during the carrier transition. -/
 def lowerFunctions {Ty : Type} {lang : LoweringLanguage Ty}
     (functions : AList FnId (LocalTypes Ty × LegacySSAGraph lang)) (sites : TrapTable) :
     Except StageFailure (AList FnId (LocalTypes Ty × LegacyBIRGraph lang) × TrapTable) :=
   lowerFunctionTable (lowerTerminator (lang := lang)) functions sites
 
-/-- Production SSA-to-LegacyBIR lowering pass. Enforces `profile.maxBIRSlots`, allocates
+/-- Commit 5 deletes this entry point. Production SSA-to-LegacyBIR lowering pass. Enforces `profile.maxBIRSlots`, allocates
 sequential trap-table entries across all functions and blocks, and preserves zero-slot
 loops, declarations, layouts, origins, and `mutableLocals`. -/
 def buildBIR {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
@@ -862,6 +862,75 @@ theorem build_refusal_of_gt {Ty : Type} {lang : LoweringLanguage Ty} {profile : 
   unfold build
   rw [ite_eq_left over]
   rfl
+
+/-- Final-carrier success obligations for the registry's build edge. -/
+theorem build_success {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {ssa : SSA lang profile} {bir : BIR lang profile}
+    (wf : ssa.WF (language := language)) (ok : build ssa = .ok bir) :
+    bir.WF (language := language) ∧ BuildsBIR (language := language) ssa bir ∧
+      bir.mutableLocals = ssa.mutableLocals :=
+  ⟨build_wf_register ok wf, build_buildsBIR ok,
+    congrArg SSA.mutableLocals (build_restoreSSA_eq ok)⟩
+
+theorem build_error_spec {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {ssa : SSA lang profile} {failure : StageFailure}
+    (hWF : SSA.WF (language := language) ssa)
+    (hErr : build ssa = .error failure) :
+    ∃ bound, failure = .resource bound ∧
+      bound.rule = ⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧
+      bound.limit = profile.maxBIRSlots ∧
+      bound.measured = ssa.frameSlots ∧
+      bound.limit < bound.measured := by
+  by_cases hGt : profile.maxBIRSlots < ssa.frameSlots
+  · have hRef := build_refusal_of_gt hGt
+    rw [hRef] at hErr
+    cases Except.error.inj hErr
+    exact ⟨frameSlotRefusal ssa.frameSlots profile.maxBIRSlots, rfl, rfl, rfl, rfl, hGt⟩
+  · obtain ⟨bir, hOk⟩ := build_ok_of_wf hWF (Nat.le_of_not_lt hGt)
+    rw [hOk] at hErr
+    cases hErr
+
+/-- Any well-formed zero-slot SSA program (including a one-block zero-slot self-loop)
+succeeds under `build` at every profile, including `profile.maxBIRSlots = 0`. -/
+theorem build_zero_slot_ok {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {ssa : SSA lang profile}
+    (hWF : SSA.WF (language := language) ssa)
+    (hZero : ssa.frameSlots = 0) :
+    ∃ bir, build ssa = .ok bir ∧
+      bir.frameSlots = 0 ∧
+      BIR.WF (language := language) bir ∧
+      BuildsBIR (language := language) ssa bir := by
+  obtain ⟨bir, hOk⟩ := build_ok_of_wf hWF (hZero ▸ Nat.zero_le _)
+  exact ⟨bir, hOk, (build_frameSlots_eq_register hOk).symm.trans hZero,
+    build_wf_register hOk hWF, build_buildsBIR hOk⟩
+
+/-- Build stage over the final carriers, ready to register at the carrier cutover. -/
+def buildEntry {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} : Stage (SSA lang profile) StageFailure (BIR lang profile) where
+  run := build
+  kind := .provedValidator
+  inputInvariant := SSA.WF (language := language)
+  outputInvariant := BIR.WF (language := language)
+  success ssa bir := BuildsBIR (language := language) ssa bir ∧ bir.mutableLocals = ssa.mutableLocals
+  refusal ssa
+    | .resource bound =>
+      bound.rule = ⟨`Concrete.Interfaces.BIR.frameSlots, 1⟩ ∧ bound.limit = profile.maxBIRSlots ∧
+        bound.measured = ssa.frameSlots ∧ bound.limit < bound.measured
+    | _ => False
+
+theorem build_validated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} : (buildEntry (language := language) (lang := lang) (profile := profile)).Validated := by
+  constructor
+  · intro ssa bir wf ok
+    exact build_success wf ok
+  · intro ssa failure wf error
+    obtain ⟨bound, rfl, rule, limit, measured, over⟩ := build_error_spec wf error
+    exact ⟨rule, limit, measured, over⟩
+
+/-! Commit 5 deletes this legacy build proof chain with the old registry edge. -/
 
 private def LegacyTermLowers {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable) :
     Terminator (Sigma (LegacySSARead Ty lang.literal)) (LegacySSARead Ty lang.literal lang.bool) →

@@ -59,7 +59,8 @@ open LeanCompilerBackend.Verified
 
 /-! ## 1. Unified profile-selected production backend emitter -/
 
-/-- Unified production backend emitter wired into `PassFunctions.emit`.
+/-- Commit 5 deletes this legacy selector and the two registry agreement lemmas.
+The legacy registry wires this function into `PassFunctions.emit`.
 On `.llvm` profiles it delegates to `EmitLLVM.emit`. On `.lcb` profiles it delegates to
 `EmitLCB.emitUnvalidated` so that `emitGuarded` applies `validateJobs` and classifies
 validation rejections cleanly under Case 4 of `PassFunctions.emitEntry.refusal`. -/
@@ -137,6 +138,52 @@ theorem execution_trace_eq_collapsed {language : CoreLanguage}
       (Memory.Execution (language := language)).trace
         (Collapse.memory (bir.regView (language := language))) state := by
   rw [BIR.execution_trace_eq, Memory.execution_trace_eq, Collapse.hostedResult_eq wf supported]
+
+/-- Finite final-carrier executions use the same states and transitions as the
+register-only Memory relation exposed by the collapse theorem. -/
+theorem execution_finite_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (q : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).finite bir q ↔
+      let m := Collapse.memory (bir.regView (language := language))
+      Concrete.Contracts.Steps (fun a b => m.Step a b true) m.entryState q := by
+  let m := Collapse.memory (bir.regView (language := language))
+  let source := BIR.Execution (language := language) (lang := lang) (profile := profile)
+  have step (a b : source.State) : source.step bir a b ↔ m.Step a b true :=
+    execution_step_iff_collapsed wf supported a b
+  have paths (a b : source.State) :
+      Steps (source.step bir) a b ↔ Steps (fun a b => m.Step a b true) a b := by
+    constructor <;> intro path <;> induction path with
+    | nil => exact .nil _
+    | cons first _ ih => first
+      | exact .cons ((step _ _).mp first) ih
+      | exact .cons ((step _ _).mpr first) ih
+  constructor
+  · rintro ⟨start, initial, path⟩
+    have startEq := (execution_initial_iff_collapsed wf supported start).mp initial
+    change Steps (fun a b => m.Step a b true) m.entryState q
+    rw [← startEq]
+    exact (paths start q).mp path
+  · intro path
+    exact ⟨m.entryState, (execution_initial_iff_collapsed wf supported _).mpr rfl,
+      (paths m.entryState q).mpr path⟩
+
+/-- Infinite final-carrier executions use the same register-only transitions. -/
+theorem execution_diverges_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (run : Nat → MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).diverges bir run ↔
+      let m := Collapse.memory (bir.regView (language := language))
+      run 0 = m.entryState ∧ ∀ i, m.Step (run i) (run (i + 1)) true := by
+  unfold Concrete.Contracts.Semantics.diverges
+  simp only [execution_initial_iff_collapsed wf supported, execution_step_iff_collapsed wf supported]
+
+/-! Commit 5 deletes the legacy simulation adapters once the final encoder's
+simulation owns the registry proof. -/
 
 private theorem legacyExecution_trace_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -6617,7 +6664,147 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
         rw [lcbExecution_result_iff]
         simp [hRet, hRt]
 
-/-! ## 8. Full `LCBEncoding`, `EmitsLCB`, refusal classification, and unified stage validator -/
+def _root_.Concrete.Interfaces.BIR.LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
+  ((Backend.LCBJob.lcbFunctionJob output.body :: List.map Prod.snd output.additionalJobs).map
+    (fun job => job.code.symbol.name)).Nodup ∧
+  output.sites = bir.sites ∧ output.RuntimeMatches bir.project ∧
+  BehaviorRefinement (BIR.Execution (language := language)) (LCBInput.Execution _ bir.project)
+    (BIR.Execution (language := language)).result (LCBInput.Execution _ bir.project).result bir output ∧
+  (List.map Prod.fst bir.functions).Nodup ∧
+  (bir.entry :: List.map Prod.fst output.additionalJobs).Nodup ∧
+  (∀ fn, fn ∈ List.map Prod.fst bir.functions ↔ fn ∈ bir.entry :: List.map Prod.fst output.additionalJobs) ∧
+  bir.requiresLCBLinking = false ∧
+  bir.TrapSlotsWF
+
+def _root_.Concrete.Interfaces.BIR.EmitsLCB (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) (output : LCBInput profile) : Prop :=
+  profile.backend = .lcb ∧
+  LeanCompilerBackend.Verified.validateJob (Backend.LCBJob.lcbFunctionJob output.body) = .ok () ∧
+  (∀ pair ∈ output.additionalJobs, LeanCompilerBackend.Verified.validateJob pair.2 = .ok ()) ∧
+  BIR.LCBEncoding language bir output
+
+/-- The semantic obligation for the final LCB encoder on a formed input. -/
+def LCBRefines (slice : Slice) (profile : Profile) : Prop :=
+  ∀ {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile},
+    BIR.WF (language := sliceLanguage slice) bir →
+    EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output →
+    BehaviorRefinement
+      (BIR.Execution (language := sliceLanguage slice))
+      (LCBInput.Execution _ bir.project)
+      (BIR.Execution (language := sliceLanguage slice)).result
+      (LCBInput.Execution _ bir.project).result bir output
+
+/-- Every successful `EmitLCB.emitBIRUnvalidated` on a well-formed `BIR` establishes the
+encoding contract given the semantic refinement obligation. -/
+private theorem emitBIRLCB_encoding {slice : Slice} {profile : Profile}
+    (refines : LCBRefines slice profile)
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hEmit : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output) :
+    BIR.LCBEncoding (sliceLanguage slice) bir output := by
+  obtain ⟨_, _, hSymNd, hSites, hRt, hFnNd, hAddNd, hBij, hLink, hTraps⟩ :=
+    EmitLCB.emitBIRUnvalidated_structural hWF hEmit
+  exact ⟨hSymNd, hSites, hRt, refines hWF hEmit, hFnNd, hAddNd, hBij, hLink, hTraps⟩
+
+/-- Every successful `EmitLCB.emitBIR` on a well-formed `BIR` establishes `firstUnsupported = none`
+and the full `EmitsLCB` contract. -/
+theorem emitBIRLCB_emitsLCB {slice : Slice} {profile : Profile}
+    (refines : LCBRefines slice profile)
+    {bir : BIR (sliceLoweringLanguage slice) profile} {output : LCBInput profile}
+    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hEmit : EmitLCB.emitBIR (language := sliceLanguage slice) bir = .ok output) :
+    firstUnsupported (language := sliceLanguage slice) bir = none ∧
+    BIR.EmitsLCB (sliceLanguage slice) bir output := by
+  have hUnval : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output := by
+    unfold EmitLCB.emitBIR at hEmit
+    cases hU : EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir with
+    | error _ => rw [hU] at hEmit; cases hEmit
+    | ok out =>
+      rw [hU] at hEmit
+      cases hV : EmitLCB.validateJobs out with
+      | error _ => simp [hV, Except.mapError, bind, Except.bind] at hEmit
+      | ok u =>
+        cases u
+        simp only [hV, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hEmit
+        subst hEmit; rfl
+  obtain ⟨hBackend, hSup, _⟩ := EmitLCB.emitBIRUnvalidated_structural hWF hUnval
+  obtain ⟨hValBody, hValAdd⟩ := EmitLCB.emitBIR_validated_jobs hEmit
+  exact ⟨hSup, hBackend, hValBody, hValAdd, emitBIRLCB_encoding refines hWF hUnval⟩
+
+/-- Complete 4-branch refusal classification for `EmitLCB.emitBIR` on any well-formed LCB `BIR`,
+including the `LCBEncoding` conjunct in Case 4 matching `PassFunctions.emitEntry.refusal`. -/
+theorem emitBIRLCB_error_of_wf {slice : Slice} {profile : Profile}
+    (refines : LCBRefines slice profile)
+    {bir : BIR (sliceLoweringLanguage slice) profile} {failure : StageFailure}
+    (hBackend : profile.backend = .lcb)
+    (hWF : BIR.WF (language := sliceLanguage slice) bir)
+    (hErr : EmitLCB.emitBIR (language := sliceLanguage slice) bir = .error failure) :
+    (LCBInput.trapCapacity < bir.sites.size ∧
+      failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = true ∧
+      failure = .lcbLinkingUnavailable) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = false ∧
+      ∃ cause, firstUnsupported (language := sliceLanguage slice) bir = some cause ∧
+        failure = .unsupportedFeature profile cause) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = false ∧
+      firstUnsupported (language := sliceLanguage slice) bir = none ∧
+      ∃ reason output, EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output ∧
+        BIR.LCBEncoding (sliceLanguage slice) bir output ∧
+        EmitLCB.validateJobs output = .error reason ∧
+        failure = .invalidLCBJob reason) := by
+  rcases EmitLCB.Final.emitBIR_error_of_wf hBackend hWF hErr with
+    h1 | h2 | h3 | ⟨hCap, hLink, hSup, reason, output, hUnval, hVal, hFail⟩
+  · exact Or.inl h1
+  · exact Or.inr (Or.inl h2)
+  · exact Or.inr (Or.inr (Or.inl h3))
+  · exact Or.inr (Or.inr (Or.inr ⟨hCap, hLink, hSup, reason, output, hUnval,
+      emitBIRLCB_encoding refines hWF hUnval, hVal, hFail⟩))
+
+/-- LCB stage over final BIR. The job validator remains at the stage boundary. -/
+def emitBIRLCBEntry {slice : Slice} {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
+    Stage (BIR (sliceLoweringLanguage slice) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)
+      StageFailure (LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) where
+  run := EmitLCB.emitBIR (language := sliceLanguage slice)
+  kind := .directProof
+  inputInvariant := BIR.WF (language := sliceLanguage slice)
+  outputInvariant output := ∃ bir : BIR (sliceLoweringLanguage slice) _, BIR.EmitsLCB (sliceLanguage slice) bir output
+  success bir output := firstUnsupported (language := sliceLanguage slice) bir = none ∧
+    BIR.EmitsLCB (sliceLanguage slice) bir output
+  refusal bir failure :=
+    (LCBInput.trapCapacity < bir.sites.size ∧
+      failure = .resource (LCBInput.trapCapacityRefusal bir.sites.size)) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
+      bir.requiresLCBLinking = true ∧ failure = .lcbLinkingUnavailable) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧ bir.requiresLCBLinking = false ∧
+      ∃ cause, firstUnsupported (language := sliceLanguage slice) bir = some cause ∧
+        failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause) ∨
+    (¬ (LCBInput.trapCapacity < bir.sites.size) ∧ bir.requiresLCBLinking = false ∧
+      firstUnsupported (language := sliceLanguage slice) bir = none ∧
+      ∃ reason output, EmitLCB.emitBIRUnvalidated (language := sliceLanguage slice) bir = .ok output ∧
+        BIR.LCBEncoding (sliceLanguage slice) bir output ∧
+        EmitLCB.validateJobs output = .error reason ∧ failure = .invalidLCBJob reason)
+
+theorem emitBIRLCB_validated {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (refines : LCBRefines slice ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) :
+    (emitBIRLCBEntry (slice := slice) (target := target) (maxSlots := maxSlots)
+      (maxStack := maxStack) (maxWork := maxWork)).Validated := by
+  constructor
+  · intro bir output wf ok
+    change EmitLCB.emitBIR (language := sliceLanguage slice) bir = .ok output at ok
+    obtain ⟨supported, emits⟩ := emitBIRLCB_emitsLCB refines wf ok
+    exact ⟨⟨bir, emits⟩, supported, emits⟩
+  · intro bir failure wf error
+    change EmitLCB.emitBIR (language := sliceLanguage slice) bir = .error failure at error
+    exact emitBIRLCB_error_of_wf refines rfl wf error
+
+/-! ## Legacy LCB encoding and registered stage proofs
+
+Commit 5 deletes these adapters with the legacy registry. -/
 
 /-- Every successful `EmitLCB.emitUnvalidated` on a well-formed `BIR` establishes the full
 `LCBEncoding` contract (combining `EmitLCB.emitUnvalidated_structural` and `emitLCB_refines`).

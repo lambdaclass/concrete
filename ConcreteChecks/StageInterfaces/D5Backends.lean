@@ -1,6 +1,9 @@
 import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
 import Concrete.Backend.ValidateEmit
+import Concrete.BIR.Build
+import Concrete.Validation.RegisterFormation
+import Concrete.Backend.EmitLLVM
 import Concrete.Interfaces.Contracts
 
 /-!
@@ -44,6 +47,10 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
 -/
 
 namespace StageInterfaceControls.D5Backends
+
+/-! Commit 5 deletes the legacy stage controls after their final-carrier
+counterparts cover the same registry obligations. -/
+
 
 open Concrete.Backend
 open Concrete.Backend.LCBWordLemmas
@@ -1742,6 +1749,35 @@ example :
       .ret (some ⟨byteTy, byteRead 42⟩), []⟩]⟩
     Concrete.Backend.ValidateEmit.emitBIR (language := language) (bir p graph) =
       .error (.unsupportedFeature p (.unsupportedStorage .store main (.instruction ⟨0⟩ 0))) := rfl
+
+-- The guarded-add fixture satisfies the final LLVM stage's full success clause.
+example :
+    let p := profile .llvm
+    let bir := birAdd p 255 1
+    ∃ out, Concrete.Backend.EmitLLVM.emitBIR (language := language) bir = .ok out ∧
+      firstUnsupported (language := language) bir = none ∧ bir.LLVMMetadataMatches out := by
+  intro p bir
+  let input := ssaAdd p 255 1
+  have wfSSA := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
+  obtain ⟨out, ok, _⟩ :=
+    Concrete.Backend.EmitLLVM.Final.emitBIR_ok_of_wf (bir := bir) rfl wf rfl
+  exact ⟨out, ok, (Concrete.Backend.EmitLLVM.emitBIR_validated (language := language)).1 bir out wf ok |>.2⟩
+
+-- The same fixture reaches the final LCB encoder and its exact job validator.
+example :
+    let p := profile .lcb
+    let bir := birAdd p 20 22
+    ∃ out, Concrete.Backend.EmitLCB.emitBIRUnvalidated (language := language) bir = .ok out ∧
+      firstUnsupported (language := language) bir = none ∧ out.sites = bir.sites := by
+  intro p bir
+  let input := ssaAdd p 20 22
+  have wfSSA := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  have wf := Concrete.BIR.Build.build_wf_register (bir := bir) (ssa := input) rfl wfSSA
+  obtain ⟨out, ok⟩ :=
+    Concrete.Backend.EmitLCB.Final.emitBIRUnvalidated_ok_of_wf (bir := bir) rfl wf (by decide) rfl rfl
+  obtain ⟨_, scan, _, sites, _⟩ := Concrete.Backend.EmitLCB.emitBIRUnvalidated_structural wf ok
+  exact ⟨out, ok, scan, sites⟩
 
 end FinalCarrier
 
