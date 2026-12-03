@@ -100,8 +100,15 @@ class FakeWorld(ci_wait.World):
     def lock_dir(self):
         return self._lock_dir
 
-    def git_commit(self, rev):
-        return None
+    git_answer = None  # what a short-SHA lookup finds
+    git_cost = 0  # seconds the lookup takes
+
+    def git_commit(self, rev, timeout=None):
+        if timeout is None:  # a waiter that does not bound the lookup gets the old fixed limit
+            timeout = 10
+        self.git_timeouts = getattr(self, "git_timeouts", []) + [timeout]
+        self.t += min(self.git_cost, timeout)
+        return self.git_answer if self.git_cost < timeout else None
 
     def gh(self, endpoint, timeout):
         self.calls.append(endpoint)
@@ -314,7 +321,47 @@ class Deadline(Base):
         self.assertEqual(w.sleeps, [300, 150])
 
 
+class ShortSha(Base):
+    def test_lookup_is_inside_the_deadline(self):
+        # The lookup takes longer than the whole wait: no request, no verdict, timeout at the deadline.
+        w = FakeWorld([])
+        w.git_answer, w.git_cost = SHA, 2
+        self.assertEqual(self.wait(w, "--timeout", "1", target="aaaaaaa"),
+                         (3, "ci-wait: run - sha - conclusion timeout failed -"))
+        self.assertEqual(w.git_timeouts, [1])
+        self.assertEqual(w.calls, [])
+        self.assertEqual(w.t, 1)
+        # A lookup cut off by the deadline established nothing: no claim that the target is a branch.
+        self.assertFalse(any("branch" in n for n in w.notes), w.notes)
+
+    def test_lookup_time_counts_against_the_deadline(self):
+        ep = f"{R}/runs?per_page=20&head_sha={SHA}"
+        w = FakeWorld([(ep, runs()), (ep, runs())])
+        w.git_answer, w.git_cost = SHA, 5
+        self.assertEqual(self.wait(w, "--timeout", "400", target="aaaaaaa")[1].split()[6], "timeout")
+        self.assertEqual(w.git_timeouts, [10])
+        self.assertEqual(w.sleeps, [300, 95])
+
+    def test_short_sha_found_and_not_found(self):
+        ep = f"{R}/runs?per_page=20&head_sha={SHA}"
+        w = FakeWorld([(ep, runs((RUN, SHA, "CI"))), (RUN_EP, run()), (jobs_ep(), jobs()), (RUN_EP, run())])
+        w.git_answer = SHA
+        self.assertEqual(self.wait(w, target="aaaaaaa")[0], 0)
+        w = FakeWorld([(f"{R}/runs?per_page=20&branch=abcdef0", runs((RUN, SHA, "CI"))), (RUN_EP, run()),
+                       (jobs_ep(), jobs()), (RUN_EP, run())])
+        self.assertEqual(self.wait(w, target="abcdef0")[0], 0)
+
+
 class Arguments(Base):
+    def test_empty_or_blank_target_is_refused(self):
+        for target in ("", " ", "\t", "\n", " 77", "wip/x ", "a\x00b", "a\x1bb"):
+            w = FakeWorld([])
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(ci_wait.main([target], w), 2, repr(target))
+            self.assertEqual(w.calls, [], repr(target))
+            self.assertEqual(out.getvalue(), "", repr(target))
+
     def test_usage(self):
         for args in (["--interval", "60"], ["--interval", "0300"], ["--timeout", "x"], ["--repo", "bad"],
                      ["--bogus"], ["1", "2"], []):
@@ -443,6 +490,21 @@ class RealWorld(unittest.TestCase):
         done = subprocess.run([sys.executable, "-I", WAITER_PATH, "--timeout", "0", str(RUN)], env=self.env,
                               capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stdout), (3, f"ci-wait: run {RUN} sha - conclusion timeout failed -\n"))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "calls")))
+
+    def test_a_slow_git_lookup_ends_at_the_deadline(self):
+        # Codex's probe: --timeout 1 and a 2 s short-SHA lookup must end at about 1 s, with no verdict.
+        git = os.path.join(self.dir, "git")
+        with open(git, "w") as f:
+            f.write("#!/usr/bin/env bash\nsleep 2\necho " + SHA + "\n")
+        os.chmod(git, 0o755)
+        self.fake_gh('echo "gh $*" >> "$(dirname "$0")/calls"; exit 1')
+        start = time.monotonic()
+        done = subprocess.run([sys.executable, "-I", WAITER_PATH, "--timeout", "1", "aaaaaaa"], env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        took = time.monotonic() - start
+        self.assertEqual((done.returncode, done.stdout), (3, "ci-wait: run - sha - conclusion timeout failed -\n"))
+        self.assertLess(took, 1.9)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "calls")))
 
     def test_the_script_reads_a_run(self):

@@ -104,11 +104,12 @@ class World:
             return 1, "", f"gh could not run: {error}"
         return done.returncode, done.stdout, done.stderr
 
-    def git_commit(self, rev):
-        """The full SHA of commit REV in the current directory, or None."""
+    def git_commit(self, rev, timeout):
+        """The full SHA of commit REV in the current directory, or None. A lookup over its time
+        limit is killed."""
         try:
             done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
-                                  capture_output=True, text=True, timeout=GIT_CALL_LIMIT,
+                                  capture_output=True, text=True, timeout=timeout,
                                   stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -196,6 +197,10 @@ def parse_args(argv):
             target = arg
     if target is None:
         raise Usage("missing run id, SHA or branch")
+    if not target or any(c.isspace() or not c.isprintable() for c in target):
+        # An empty target would select runs with no filter at all; git refs never hold whitespace
+        # or control characters, so such a target can only be a mistake.
+        raise Usage(f"not a run id, SHA or branch: {target!r}")
     for name in ("--interval", "--timeout", "--appear-timeout"):
         if not COUNT_RE.fullmatch(opts[name]):
             raise Usage(f"not a number of seconds: {opts[name]}")
@@ -431,8 +436,37 @@ class Waiter:
         code = 3 if unreadable else EXIT.get(conclusion, 3)
         return DONE, (f"ci-wait: run {run_id} sha {sha or '-'} conclusion {conclusion} failed {jobs}", code)
 
+    def resolve(self):
+        """A full SHA first (40 digits is never a run id), then a run id, then a short SHA, then a
+        branch. The git lookup for a short SHA is bounded by the time left; None when the deadline
+        passed during it."""
+        o, target = self.o, self.o["target"]
+        o.update(run_id=None, sha="", branch="")
+        if SHA_RE.fullmatch(target):
+            o["sha"] = target
+        elif COUNT_RE.fullmatch(target):
+            o["run_id"] = int(target)
+        elif SHORT_SHA_RE.fullmatch(target):
+            rest = self.left()
+            if rest <= 0:
+                return None
+            sha = self.w.git_commit(target, min(GIT_CALL_LIMIT, rest))
+            if self.left() <= 0:
+                return None
+            if sha:
+                self.w.note(f"{target} is commit {sha}")
+                o["sha"] = sha
+            else:
+                self.w.note(f"{target} is not a commit here; treating it as a branch name")
+                o["branch"] = target
+        else:
+            o["branch"] = target
+        return True
+
     def run(self):
         o = self.o
+        if not self.resolve():
+            return self.result("-", "-", "timeout")[1]
         run_id = o["run_id"]
         run_sha = o["sha"] or "-"
         if run_id is None:
@@ -448,28 +482,10 @@ class Waiter:
             os.close(self.lock_fd)  # releases the lock
 
 
-def resolve_target(world, opts):
-    """A full SHA first (40 digits is never a run id), then a run id, then a short SHA, then a branch."""
-    target = opts["target"]
-    opts.update(run_id=None, sha="", branch="")
-    if SHA_RE.fullmatch(target):
-        opts["sha"] = target
-    elif COUNT_RE.fullmatch(target):
-        opts["run_id"] = int(target)
-    elif SHORT_SHA_RE.fullmatch(target) and (sha := world.git_commit(target)):
-        world.note(f"{target} is commit {sha}")
-        opts["sha"] = sha
-    else:
-        if SHORT_SHA_RE.fullmatch(target):
-            world.note(f"{target} is not a commit here; treating it as a branch name")
-        opts["branch"] = target
-
-
 def main(argv, world=None):
     world = world or World()
     try:
         opts = parse_args(argv)
-        resolve_target(world, opts)
         line, code = Waiter(world, opts).run()
     except Usage as error:
         world.note(str(error))
