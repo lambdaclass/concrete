@@ -1036,6 +1036,487 @@ private theorem legacy_normalize (graph : BIRGraph lang) :
       cases blocks <;> simp only [List.map_cons, List.map_nil, BIR.toLegacyBlock, List.length_map] <;>
         split <;> simp [*, legacyNormBlock, legacyNormTerm]
 
+
+private def legacyInstruction (op : SSAOp lang) : LegacySSAInst lang :=
+  ((BIR.legacyOp op).map LocatedOp.instruction).getD (.beginLifetime ⟨0⟩)
+
+private theorem legacy_all_instructions (body : List (SSAOp lang))
+    (ready : ∀ op ∈ body, op.collapseStorageForms = []) :
+    (body.filterMap BIR.legacyOp).map LocatedOp.instruction = body.map legacyInstruction := by
+  induction body with
+  | nil => rfl
+  | cons op body ih =>
+    have opReady := ready op List.mem_cons_self
+    have tail := ih fun op ho => ready op (List.mem_cons_of_mem _ ho)
+    have present : (BIR.legacyOp op).isSome = true := by
+      obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms opReady
+      cases inst with
+      | op dst =>
+        have h := regs ⟨_, dst⟩ List.mem_cons_self
+        cases dst <;> first | contradiction | rfl
+      | addWithOverflow _ dst flag =>
+        have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
+        have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+        cases dst <;> cases flag <;> first | contradiction | rfl
+      | call _ dst =>
+        rcases dst with _ | ⟨ty, dst⟩
+        · rfl
+        · have h := regs ⟨ty, dst⟩ List.mem_cons_self
+          cases dst <;> first | contradiction | rfl
+      | destructure src fields =>
+        have conv : ∃ out : List (FieldId × Sigma (LegacySSAValue Ty)),
+            (fields.mapM fun x => do
+              let v ← BIR.legacyDest x.2.2
+              return (x.1, (⟨x.2.1, v⟩ : Sigma (LegacySSAValue Ty)))) = some out := by
+          change ∀ dst ∈ fields.map Prod.snd, dst.2.isRegister = true at regs
+          clear ready opReady tail
+          induction fields with
+          | nil => exact ⟨[], rfl⟩
+          | cons x xs ih =>
+            obtain ⟨out, conv⟩ := ih (fun dst found => regs dst (List.mem_cons_of_mem _ found))
+            obtain ⟨field, ty, dst⟩ := x
+            have h := regs ⟨ty, dst⟩ (by simp)
+            cases dst with
+            | place => cases h
+            | reg dst =>
+              refine ⟨(field, ⟨ty, ⟨dst.id⟩⟩) :: out, ?_⟩
+              rw [List.mapM_cons, conv]
+              rfl
+        obtain ⟨out, conv⟩ := conv
+        simp only [BIR.legacyOp]
+        erw [conv]
+        rfl
+      | _ => rfl
+    cases converted : BIR.legacyOp op with
+    | none => simp [converted] at present
+    | some old => simp only [List.filterMap_cons, converted, List.map_cons, legacyInstruction,
+        Option.map_some, Option.getD_some, tail]
+
+private theorem legacy_instWidth (op : SSAOp lang) (ready : op.collapseStorageForms = []) :
+    instWidth (legacyInstruction op) = Final.instWidth op := by
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | @op opcode _ _ dst _ _ _ _ =>
+    have h := regs ⟨_, dst⟩ List.mem_cons_self
+    cases dst with
+    | place => cases h
+    | reg => cases opcode <;> rfl
+  | addWithOverflow _ dst flag =>
+    have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
+    have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> first | contradiction | rfl
+  | call _ dst =>
+    rcases dst with _ | ⟨ty, dst⟩
+    · rfl
+    · cases dst <;> rfl
+  | destructure =>
+    simp only [legacyInstruction, BIR.legacyOp, bind, Option.bind]
+    split <;> rfl
+  | _ => rfl
+
+private theorem legacy_instDefs (op : SSAOp lang) (ready : op.collapseStorageForms = []) :
+    instDefs (legacyInstruction op) = Final.instDefs op := by
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms ready
+  cases inst with
+  | @op opcode _ _ dst _ _ _ _ =>
+    have h := regs ⟨_, dst⟩ List.mem_cons_self
+    cases dst with
+    | place => cases h
+    | reg => cases opcode <;> rfl
+  | addWithOverflow _ dst flag =>
+    have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
+    have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> first | contradiction | rfl
+  | call _ dst =>
+    rcases dst with _ | ⟨ty, dst⟩
+    · rfl
+    · cases dst <;> rfl
+  | destructure =>
+    simp only [legacyInstruction, BIR.legacyOp, bind, Option.bind]
+    split <;> rfl
+  | _ => rfl
+
+private def BodyReady (body : List (SSAOp lang)) : Prop :=
+  ∀ op ∈ body, op.collapseStorageForms = []
+
+private def NormReady (norm : Final.NormGraph lang) : Prop :=
+  ∀ block ∈ norm.blocks, BodyReady block.body
+
+private theorem legacy_taken_widths (body : List (SSAOp lang)) (ready : BodyReady body) (n : Nat) :
+    (((body.filterMap BIR.legacyOp).take n).map fun op => instWidth op.instruction) =
+      ((body.take n).map Final.instWidth) := by
+  have conv := congrArg (List.take n) (legacy_all_instructions body ready)
+  simp only [← List.map_take] at conv
+  have h := congrArg (List.map instWidth) conv
+  simp only [List.map_map, Function.comp_def] at h
+  rw [h]
+  exact List.map_congr_left fun op mem => legacy_instWidth op (ready op (List.mem_of_mem_take mem))
+
+private theorem legacy_widths (body : List (SSAOp lang)) (ready : BodyReady body) :
+    ((body.filterMap BIR.legacyOp).map fun op => instWidth op.instruction) = body.map Final.instWidth := by
+  have h := congrArg (List.map instWidth) (legacy_all_instructions body ready)
+  simp only [List.map_map, Function.comp_def] at h
+  rw [h]
+  exact List.map_congr_left fun op mem => legacy_instWidth op (ready op mem)
+
+private theorem legacy_blockSize (j : Nat) (b : Final.NormBlock lang) (ready : BodyReady b.body) :
+    blockSize j (legacyNormBlock b) = Final.blockSize j b := by
+  simp only [blockSize, Final.blockSize, blockPhiCount, Final.blockPhiCount, legacyNormBlock,
+    List.length_map, legacy_widths _ ready]
+
+private theorem legacy_instBase (j i : Nat) (b : Final.NormBlock lang) (ready : BodyReady b.body) :
+    instBase j (legacyNormBlock b) i = Final.instBase j b i := by
+  simp only [instBase, Final.instBase, blockPhiCount, Final.blockPhiCount, legacyNormBlock,
+    List.length_map, legacy_taken_widths _ ready]
+
+private theorem legacy_indexed_mem {A : Type} {xs : List A} {j : Nat} {x : A}
+    (mem : (j, x) ∈ indexed xs) : x ∈ xs := by
+  have aux : ∀ (xs : List A) n, (j, x) ∈ Runtime.indexedFrom n xs → x ∈ xs := by
+    intro xs n
+    induction xs generalizing n with
+    | nil => intro h; cases h
+    | cons a xs ih =>
+      intro mem
+      rcases List.mem_cons.mp mem with h | h
+      · exact List.mem_cons.mpr (.inl (congrArg Prod.snd h))
+      · exact List.mem_cons_of_mem _ (ih _ h)
+  exact aux xs 0 mem
+
+private theorem legacy_blockBase (norm : Final.NormGraph lang) (ready : NormReady norm) (n : Nat) :
+    blockBase (legacyNorm norm) n = Final.blockBase norm n := by
+  simp only [blockBase, Final.blockBase, legacyNorm, indexed, legacy_indexedFrom_map, ← List.map_take, List.map_map]
+  congr 2
+  apply List.map_congr_left
+  rintro ⟨j, b⟩ found
+  exact legacy_blockSize j b (ready b (legacy_indexed_mem (List.mem_of_mem_take found)))
+
+private theorem legacy_valueCount (norm : Final.NormGraph lang) (ready : NormReady norm) :
+    valueCount (legacyNorm norm) = Final.valueCount norm := by
+  simp only [valueCount, Final.valueCount, legacyNorm, indexed, legacy_indexedFrom_map, List.map_map]
+  congr 2
+  apply List.map_congr_left
+  rintro ⟨j, b⟩ found
+  exact legacy_blockSize j b (ready b (legacy_indexed_mem found))
+
+private theorem legacy_ordered_mem {graph : BIRGraph lang} {blocks : List (Final.BIRBlock lang)}
+    (ordered : Final.orderedReachableBlocks graph = some blocks) :
+    ∀ block ∈ blocks, block ∈ graph.blocks.toList := by
+  unfold Final.orderedReachableBlocks at ordered
+  cases found : graph.blocks.toList.find? (·.id == graph.entry) <;>
+    simp only [found, Option.some.injEq, reduceCtorEq] at ordered
+  subst blocks
+  intro b hb
+  rcases List.mem_cons.mp hb with rfl | hb
+  · exact List.mem_of_find?_eq_some found
+  · exact (List.mem_filter.mp hb).1
+
+private theorem normalized_origin {A B : Type} (f : A → Except StageFailure B)
+    {xs : List A} {ys : List B} (converted : xs.mapM f = .ok ys) :
+    ∀ y ∈ ys, ∃ x ∈ xs, f x = .ok y := by
+  induction xs generalizing ys with
+  | nil =>
+    cases Except.ok.inj converted
+    intro y h
+    cases h
+  | cons x xs ih =>
+    rw [List.mapM_cons] at converted
+    cases head : f x with
+    | error => simp [head, bind, Except.bind] at converted
+    | ok first =>
+      cases tail : xs.mapM f with
+      | error => simp [head, tail, bind, Except.bind] at converted
+      | ok rest =>
+        simp only [head, tail, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at converted
+        subst ys
+        intro y mem
+        rcases List.mem_cons.mp mem with rfl | mem
+        · exact ⟨x, List.mem_cons_self, head⟩
+        · obtain ⟨a, ha, eq⟩ := ih tail _ mem
+          exact ⟨a, List.mem_cons_of_mem _ ha, eq⟩
+
+private theorem final_normalized_body_origin {graph : BIRGraph lang} {norm : Final.NormGraph lang}
+    (normalized : Final.normalizeGraph graph = .ok norm) (b : Final.NormBlock lang) (hb : b ∈ norm.blocks) :
+    b.body = [] ∨ ∃ block ∈ graph.blocks.toList, b.body = block.body := by
+  unfold Final.normalizeGraph at normalized
+  cases found : Final.orderedReachableBlocks graph with
+  | none => simp [found] at normalized
+  | some blocks =>
+    simp only [found] at normalized
+    let preds := Final.hasIncomingEdge blocks graph.entry
+    let offset := if preds then 1 else 0
+    let indices := Final.blockIndexTable offset blocks
+    let splits := Final.collectSplitEdges offset blocks indices
+    cases rebuilt : (indexed blocks).mapM (Final.normalizeBlock offset indices splits) with
+    | error err =>
+      simp [preds, offset, indices, splits, rebuilt, bind, Except.bind] at normalized
+    | ok rebuiltBlocks =>
+      simp [preds, offset, indices, splits, rebuilt, bind, Except.bind, pure, Except.pure] at normalized
+      subst norm
+      rw [List.mem_append, List.mem_append] at hb
+      rcases hb with h | h | h
+      · left
+        by_cases preds : Final.hasIncomingEdge blocks graph.entry = true
+        · simp only [preds, ite_true] at h
+          obtain rfl := List.mem_singleton.mp h
+          rfl
+        · simp [preds] at h
+      · obtain ⟨⟨j, block⟩, mem, emitted⟩ := normalized_origin _ rebuilt b h
+        right
+        refine ⟨block, legacy_ordered_mem found _ (legacy_indexed_mem mem), ?_⟩
+        unfold Final.normalizeBlock at emitted
+        cases term : Final.normalizeTerm indices splits (offset + j) block.ending with
+        | error => simp [term, bind, Except.bind] at emitted
+        | ok _ =>
+          simp only [term, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at emitted
+          cases emitted
+          rfl
+      · left
+        obtain ⟨_, _, rfl⟩ := List.mem_map.mp h
+        rfl
+
+
+private theorem legacy_indexed_instructions (body : List (SSAOp lang)) (ready : BodyReady body) :
+    (indexed (body.filterMap BIR.legacyOp)).map (fun p => (p.1, p.2.instruction)) =
+      (indexed body).map (fun p => (p.1, legacyInstruction p.2)) := by
+  have h := congrArg indexed (legacy_all_instructions body ready)
+  simpa only [indexed, legacy_indexedFrom_map] using h
+
+private theorem legacy_regIds (norm : Final.NormGraph lang) (ready : NormReady norm) :
+    regIds (legacyNorm norm) = Final.regIds norm := by
+  simp only [regIds, Final.regIds, legacyNorm, indexed, legacy_indexedFrom_map, List.flatMap_map]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  rintro ⟨j, block⟩ hb
+  have good := ready block (legacy_indexed_mem hb)
+  change
+    ((indexed (legacyNormBlock block).params).map (fun (k, ⟨_, reg⟩) =>
+      (reg.id, if j == 0 then k else blockBase (legacyNorm norm) j + k))) ++
+    (indexed (legacyNormBlock block).body).flatMap (fun (i, op) =>
+      (instDefs op.instruction).map fun (r, off) =>
+        (r, blockBase (legacyNorm norm) j + instBase j (legacyNormBlock block) i + off)) =
+    ((indexed block.params).map (fun (k, ⟨_, reg⟩) =>
+      (reg.id, if j == 0 then k else Final.blockBase norm j + k))) ++
+    (indexed block.body).flatMap (fun (i, op) =>
+      (Final.instDefs op).map fun (r, off) =>
+        (r, Final.blockBase norm j + Final.instBase j block i + off))
+  simp only [legacy_blockBase norm ready, legacy_instBase j _ block good]
+  congr 1
+  · simp only [legacyNormBlock, indexed, legacy_indexedFrom_map, List.map_map]
+    rfl
+  · have instrs := legacy_indexed_instructions block.body good
+    calc
+      _ = ((indexed (block.body.filterMap BIR.legacyOp)).map (fun p => (p.1, p.2.instruction))).flatMap
+          (fun (i, op) => (instDefs op).map fun (r, off) =>
+            (r, Final.blockBase norm j + Final.instBase j block i + off)) := by
+          simp only [List.flatMap_map]
+          rfl
+      _ = _ := by
+        rw [instrs, List.flatMap_map]
+        apply congrArg List.flatten
+        apply List.map_congr_left
+        rintro ⟨i, op⟩ mem
+        have h := legacy_instDefs op (good op (legacy_indexed_mem mem))
+        simp only [h]
+
+private theorem legacy_emitRead {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
+    (norm : Final.NormGraph low) (ready : NormReady norm) {ty} (arg : SSARead _ low.literal ty) :
+    emitRead language (legacyNorm norm) (BIR.legacyRead arg) = Final.emitRead language norm arg := by
+  cases arg with
+  | literal => rfl
+  | value =>
+    simp only [emitRead, Final.emitRead, BIR.legacyRead, regId, Final.regId, legacy_regIds norm ready]
+
+
+private def OpClear (op : SSAOp lang) : Prop :=
+  match op with
+  | .located _ inst => inst.checks.all (·.disposition != .residual) = true
+  | .synthetic .. => True
+
+private theorem legacy_emitInst {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
+    (norm : Final.NormGraph low) (ready : NormReady norm) (base : Nat) (op : SSAOp low)
+    (storage : op.collapseStorageForms = []) (clear : OpClear op) :
+    emitInst language (legacyNorm norm) base (legacyInstruction op) = Final.emitInst language norm base op := by
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms storage
+  cases inst with
+  | @op opcode types ty dst f args checks addresses =>
+    have reg := regs ⟨_, dst⟩ List.mem_cons_self
+    cases dst with
+    | place => cases reg
+    | reg =>
+      change checks.all (·.disposition != .residual) = true at clear
+      simp only [legacyInstruction, BIR.legacyOp, BIR.legacyDest, bind, Option.bind, pure,
+        Option.map_some, Option.getD_some, emitInst, Final.emitInst, clear, Bool.not_true, Bool.or_false]
+      split
+      · rfl
+      · cases opcode with
+        | named => rfl
+        | read =>
+          cases args with
+          | nil => rfl
+          | cons a tail =>
+            cases tail <;> simp only [BIR.legacyArgs, legacy_emitRead norm ready]
+        | arithmetic machine =>
+          dsimp only
+          cases wrapOpOfMachineOp machine <;> try rfl
+          cases language.scalarType ty with
+          | none => rfl
+          | some value =>
+            cases value <;> try rfl
+            rename_i t
+            by_cases width : (!inWordProfile t) = true
+            · simp only [width, ite_true]
+            · simp only [width]
+              cases args with
+              | nil => rfl
+              | cons first rest =>
+                cases rest with
+                | nil => rfl
+                | cons second rest =>
+                  cases rest <;> simp only [BIR.legacyArgs, legacy_emitRead norm ready]
+  | addWithOverflow _ dst flag =>
+    have h₁ := regs ⟨_, dst⟩ List.mem_cons_self
+    have h₂ := regs ⟨_, flag⟩ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> try contradiction
+    simp only [legacyInstruction, BIR.legacyOp, BIR.legacyDest, bind, Option.bind, pure,
+      Option.map_some, Option.getD_some, emitInst, Final.emitInst, legacy_emitRead norm ready]
+  | destructure =>
+    simp only [legacyInstruction, BIR.legacyOp, bind, Option.bind]
+    split <;> rfl
+  | call _ dst =>
+    rcases dst with _ | ⟨ty, dst⟩
+    · rfl
+    · cases dst <;> rfl
+  | _ => rfl
+
+private theorem legacy_emitTerm {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
+    (norm : Final.NormGraph low) (ready : NormReady norm) (term : Final.NormTerm low) :
+    emitTerm language (legacyNorm norm) (legacyNormTerm term) = Final.emitTerm language norm term := by
+  cases term with
+  | ret value =>
+    rcases value with _ | ⟨ty, arg⟩
+    · rfl
+    · simp only [legacyNormTerm, Option.map_some, BIR.legacyOperand, emitTerm, Final.emitTerm,
+        legacy_emitRead norm ready]
+  | branch =>
+    simp only [legacyNormTerm, emitTerm, Final.emitTerm, legacy_emitRead norm ready]
+  | _ => rfl
+
+private def legacyPhiArg : Final.PhiEdgeArg lang → PhiEdgeArg lang
+  | .entryParam n => .entryParam n
+  | .reads args => .reads (args.map BIR.legacyOperand)
+
+private theorem legacy_edgesTo (target j : Nat) (term : Final.NormTerm lang) :
+    edgesTo target j (legacyNormTerm term) =
+      (Final.edgesTo target j term).map (fun (idx, arg) => (idx, legacyPhiArg arg)) := by
+  cases term <;> simp only [legacyNormTerm, edgesTo, Final.edgesTo, List.map_append]
+  all_goals repeat' first | rfl | split
+
+private theorem legacy_incoming_edges (norm : Final.NormGraph lang) (target : Nat) :
+    incomingEdges (legacyNorm norm) target =
+      (Final.incomingEdges norm target).map (fun (idx, arg) => (idx, legacyPhiArg arg)) := by
+  simp only [incomingEdges, Final.incomingEdges, legacyNorm, indexed, legacy_indexedFrom_map,
+    List.flatMap_map, List.map_flatMap]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  rintro ⟨idx, b⟩ _
+  exact legacy_edgesTo target idx b.term
+
+private theorem legacy_emitPhi {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
+    (norm : Final.NormGraph low) (ready : NormReady norm) (j k : Nat) :
+    emitPhi language (legacyNorm norm) j k = Final.emitPhi language norm j k := by
+  unfold emitPhi Final.emitPhi
+  rw [legacy_incoming_edges, legacy_blockBase norm ready, List.mapM_map]
+  congr 1
+  apply congrArg (fun f => (Final.incomingEdges norm j).mapM f)
+  funext edge
+  obtain ⟨idx, arg⟩ := edge
+  cases arg with
+  | entryParam => rfl
+  | reads args =>
+    simp only [Function.comp_def, legacyPhiArg, List.getElem?_map]
+    cases args[k]? with
+    | none => rfl
+    | some arg =>
+      cases arg
+      simp only [Option.map_some, BIR.legacyOperand, legacy_emitRead norm ready]
+
+
+private theorem mapM_agree {A B : Type} (f g : A → Except StageFailure B) (xs : List A)
+    (h : ∀ x ∈ xs, f x = g x) : xs.mapM f = xs.mapM g := by
+  induction xs with
+  | nil => rfl
+  | cons a xs ih =>
+    rw [List.mapM_cons, List.mapM_cons, h a List.mem_cons_self]
+    rw [ih (fun a mem => h a (List.mem_cons_of_mem _ mem))]
+
+private theorem legacy_emitBlock {language : CoreLanguage} {low : LoweringLanguage language.operands.Ty}
+    (norm : Final.NormGraph low) (ready : NormReady norm) (j : Nat) (b : Final.NormBlock low)
+    (good : BodyReady b.body) (clear : ∀ op ∈ b.body, OpClear op) :
+    emitBlock language (legacyNorm norm) (j, legacyNormBlock b) = Final.emitBlock language norm (j, b) := by
+  have phis :
+      (indexed (legacyNormBlock b).params).mapM (fun p => emitPhi language (legacyNorm norm) j p.1) =
+      (indexed b.params).mapM (fun p => Final.emitPhi language norm j p.1) := by
+    simp only [legacyNormBlock, indexed, legacy_indexedFrom_map, List.mapM_map]
+    simp only [Function.comp_def, legacy_emitPhi norm ready]
+  have insts :
+      (indexed (legacyNormBlock b).body).mapM (fun p =>
+        emitInst language (legacyNorm norm) (blockBase (legacyNorm norm) j + instBase j (legacyNormBlock b) p.1)
+          p.2.instruction) =
+      (indexed b.body).mapM (fun p => Final.emitInst language norm
+        (Final.blockBase norm j + Final.instBase j b p.1) p.2) := by
+    simp only [legacy_blockBase norm ready, legacy_instBase j _ b good]
+    let emitLegacy (p : Nat × LegacySSAInst low) :=
+      emitInst language (legacyNorm norm) (Final.blockBase norm j + Final.instBase j b p.1) p.2
+    calc
+      _ = ((indexed (b.body.filterMap BIR.legacyOp)).map (fun p => (p.1, p.2.instruction))).mapM emitLegacy := by
+        simp only [List.mapM_map]
+        rfl
+      _ = _ := by
+        rw [legacy_indexed_instructions _ good, List.mapM_map]
+        apply mapM_agree
+        intro p hp
+        have member := legacy_indexed_mem hp
+        exact legacy_emitInst norm ready _ _ (good _ member) (clear _ member)
+  unfold emitBlock Final.emitBlock
+  dsimp only
+  rw [phis, insts]
+  simp only [legacyNormBlock, legacy_emitTerm norm ready]
+
+/-- On the supported register fragment the final and legacy adapters produce the same LCB function.
+The projection keeps trap slots until emission, including their numeric indices. -/
+theorem adaptGraph_toLegacy (language : CoreLanguage) {low : LoweringLanguage language.operands.Ty}
+    (graph : BIRGraph low)
+    (storage : ∀ b ∈ graph.blocks.toList, ∀ op ∈ b.body, op.collapseStorageForms = [])
+    (clear : ∀ b ∈ graph.blocks.toList, ∀ op ∈ b.body, OpClear op) :
+    Final.adaptGraph language graph = adaptGraph language (BIR.toLegacyGraph graph) := by
+  unfold adaptGraph Final.adaptGraph
+  rw [legacy_normalize]
+  cases h : Final.normalizeGraph graph with
+  | error => rfl
+  | ok norm =>
+    have ready : NormReady norm := by
+      intro b hb op ho
+      rcases final_normalized_body_origin h b hb with empty | ⟨block, mem, equal⟩
+      · rw [empty] at ho
+        cases ho
+      · exact storage _ mem _ (equal ▸ ho)
+    have checks (b : Final.NormBlock low) (hb : b ∈ norm.blocks) : ∀ op ∈ b.body, OpClear op := by
+      intro op ho
+      rcases final_normalized_body_origin h b hb with empty | ⟨block, mem, equal⟩
+      · rw [empty] at ho
+        cases ho
+      · exact clear _ mem _ (equal ▸ ho)
+    have blocks :
+        (indexed (legacyNorm norm).blocks).mapM (emitBlock language (legacyNorm norm)) =
+          (indexed norm.blocks).mapM (Final.emitBlock language norm) := by
+      simp only [legacyNorm, indexed, legacy_indexedFrom_map, List.mapM_map]
+      apply mapM_agree
+      rintro ⟨j, b⟩ hb
+      exact legacy_emitBlock norm ready j b (ready b (legacy_indexed_mem hb)) (checks b (legacy_indexed_mem hb))
+    simp only [Except.map, bind, Except.bind]
+    rw [blocks, legacy_valueCount norm ready]
+    rfl
+
 end LegacyAdapter
 
 /-- Encode a final-carrier BIR after its trap, linking and feature checks. -/
@@ -1416,6 +1897,103 @@ private theorem mem_zipIdx_of_mem {α : Type} {xs : List α} {x : α} (h : x ∈
         obtain ⟨idx, hidx⟩ := ih (k + 1) htl
         exact ⟨idx, List.mem_cons_of_mem _ hidx⟩
   exact go 0 xs h
+
+
+private theorem lookup_legacy_functions {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} (bir : BIR lang profile) (fn : FnId) :
+    AList.lookup bir.toLegacy.functions fn =
+      (AList.lookup bir.functions fn).map (fun (locals, graph) => (locals, BIR.toLegacyGraph graph)) := by
+  simp only [BIR.toLegacy]
+  induction bir.functions with
+  | nil => rfl
+  | cons entry entries ih =>
+    obtain ⟨key, locals, graph⟩ := entry
+    by_cases h : key = fn <;> simp [AList.lookup, h, ih]
+
+private theorem legacy_additionalJobs {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) :
+    buildAdditionalJobs bir.toLegacy = additionalJobsFor bir.entry bir.functions := by
+  unfold buildAdditionalJobs additionalJobsFor BIR.toLegacy
+  dsimp only
+  rw [List.filter_map]
+  simp only [indexed, legacy_indexedFrom_map, List.map_map]
+  rfl
+
+private theorem adapter_checks_clear {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} (wf : bir.WF (language := language))
+    {fn locals graph} (present : (fn, locals, graph) ∈ bir.functions) :
+    ∀ block ∈ graph.blocks.toList, ∀ op ∈ block.body, OpClear op := by
+  let normalized : NormalizedCFG lang := ⟨graph.entry, graph.blocks.toList.map fun block =>
+    ⟨block.id, block.params, block.body, RegTerminator.ofBIR bir.sites.size block.ending,
+      block.boundaryOrigins⟩⟩
+  have hNormMem : (fn, locals, normalized) ∈ (RegisterIR.bir bir).normalize.functions :=
+    List.mem_map.mpr ⟨_, present, rfl⟩
+  have formed := (wf.1.2.2.2.2.2.2.2.2.2.2 _ hNormMem).2.2.2
+  obtain ⟨_, _, _, _, _, formed⟩ := formed
+  intro block hb op ho
+  have hb' : (⟨block.id, block.params, block.body, RegTerminator.ofBIR bir.sites.size block.ending,
+      block.boundaryOrigins⟩ : Block (Sigma (SSAValue _)) (SSAOp lang) (RegTerminator lang)) ∈ normalized.blocks :=
+    List.mem_map.mpr ⟨block, hb, rfl⟩
+  obtain ⟨i, hi⟩ := mem_zipIdx_of_mem ho
+  have good := ((formed _ hb').2.2.2.2 _ hi).1
+  cases op with
+  | synthetic => trivial
+  | located origin inst =>
+    unfold ssaOpLocalOk at good
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp good).1).1
+
+/-- Transfer successful final emission to the legacy encoder after agreement on its guards. -/
+theorem emitUnvalidated_toLegacy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {bir : BIR lang profile} {output : LCBInput profile}
+    (wf : bir.WF (language := language))
+    (legacySupported : legacyFirstUnsupported (language := language) bir.toLegacy = none)
+    (legacyLinking : bir.toLegacy.requiresLCBLinking = false)
+    (emitted : emitBIRUnvalidated (language := language) bir = .ok output) :
+    emitUnvalidated (language := language) bir.toLegacy = .ok output := by
+  unfold emitBIRUnvalidated at emitted
+  unfold emitUnvalidated
+  have slots : bir.toLegacy.sites = bir.sites := rfl
+  rw [slots]
+  cases backend : (profile.backend != .lcb)
+  · simp only [backend, Bool.false_eq_true, ↓reduceIte] at emitted ⊢
+    by_cases capacity : LCBInput.trapCapacity < bir.sites.size
+    · simp only [capacity, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at emitted
+      cases emitted
+    simp only [capacity, ↓reduceIte, legacyLinking, legacySupported, Bool.false_eq_true]
+    simp only [capacity, ↓reduceIte] at emitted
+    cases linking : bir.requiresLCBLinking
+    · simp only [linking, Bool.false_eq_true, ↓reduceIte] at emitted
+      cases supported : firstUnsupported (language := language) bir with
+      | some cause =>
+        simp only [supported, throw, throwThe, MonadExceptOf.throw] at emitted
+        cases emitted
+      | none =>
+        simp only [supported] at emitted
+        have diag : siteDiagnostics bir.toLegacy = bir.sites.toList.mapM (·.diagnosticLine bir.project) := rfl
+        rw [diag, show bir.toLegacy.entry = bir.entry from rfl, lookup_legacy_functions, legacy_additionalJobs]
+        cases diagnostic : bir.sites.toList.mapM (·.diagnosticLine bir.project) with
+        | none =>
+          simp only [diagnostic, throw, throwThe, MonadExceptOf.throw] at emitted
+          cases emitted
+        | some diagnostics =>
+          simp only [diagnostic] at emitted ⊢
+          cases lookup : AList.lookup bir.functions bir.entry with
+          | none =>
+            simp only [lookup, throw, throwThe, MonadExceptOf.throw] at emitted
+            cases emitted
+          | some pair =>
+            obtain ⟨locals, graph⟩ := pair
+            have fnMem := AList.lookup_mem lookup
+            have ready := firstUnsupported_collapseStorageReady supported
+            have adapt := adaptGraph_toLegacy language graph (ready _ fnMem) (adapter_checks_clear wf fnMem)
+            simp only [lookup] at emitted
+            simp only [Option.map_some]
+            rw [← adapt]
+            exact emitted
+    · simp only [linking, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at emitted
+      cases emitted
+  · simp only [backend, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at emitted
+    cases emitted
 
 private theorem getElem?_some_of_lt {α : Type} {xs : List α} {k : Nat} (h : k < xs.length) :
     ∃ x, xs[k]? = some x ∧ x ∈ xs :=
