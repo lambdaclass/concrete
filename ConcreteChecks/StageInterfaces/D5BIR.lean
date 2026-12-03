@@ -9,7 +9,7 @@ import ConcreteChecks.StageInterfaces.SSAFixtures
 Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slice0`,
 `sliceLoweringLanguage slice0`) exercising the production `Concrete.BIR.Build.buildBIR`
 pass through the registered `(registry passes).buildBIR` stage:
-1. universal validation and `Stage.Sound` across LLVM and LCB profiles (including `maxBIRSlots = 0`);
+1. universal validation and trust across LLVM and LCB profiles (including `maxBIRSlots = 0`);
 2. reachable whole-program witnesses:
    - straight-line `return 42` (`frameSlots = 0`, empty trap table, observes exit 42),
    - two-result `addWithOverflow` (`frameSlots = 2`, exact ceiling refusal at 1 and acceptance at 2,
@@ -25,7 +25,7 @@ pass through the registered `(registry passes).buildBIR` stage:
 
 namespace StageInterfaceControls.D5BIR
 
-/-! Commit 5 deletes the legacy registry fixtures and mutant harness when
+/-! Commit 5 deletes the legacy registry fixtures when
 the corresponding final-carrier controls take over. -/
 
 
@@ -98,14 +98,18 @@ private def prodPasses (profile : Profile) : Passes slice0 profile :=
 
 /-! ### 1. Universal registered validation and soundness on fixed `slice0` -/
 
-example : (registry (prodPasses (lcbProfile 0))).buildBIR.Validated :=
-  buildBIR_validated (prodPasses (lcbProfile 0)) rfl
+example : (buildEntry (language := s0Lang) (lang := s0Low) (profile := lcbProfile 0)).Validated :=
+  build_validated
 
-example : Stage.Sound (prodPasses (lcbProfile 2)) .buildBIR :=
-  buildBIR_sound (prodPasses (lcbProfile 2)) rfl
+example :
+    let edge := buildEntry (language := s0Lang) (lang := s0Low) (profile := lcbProfile 2)
+    edge.Validated ∧ edge.Trusted :=
+  ⟨build_validated, fun _ _ _ _ => trivial⟩
 
-example : Stage.Sound (prodPasses (llvmProfile 4)) .buildBIR :=
-  buildBIR_sound (prodPasses (llvmProfile 4)) rfl
+example :
+    let edge := buildEntry (language := s0Lang) (lang := s0Low) (profile := llvmProfile 4)
+    edge.Validated ∧ edge.Trusted :=
+  ⟨build_validated, fun _ _ _ _ => trivial⟩
 
 /-! ### Shared fixtures on `slice0` -/
 

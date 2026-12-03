@@ -14,9 +14,9 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
 `Concrete.Backend.ValidateEmit.emit` through the registered `(registry passes).emit` stage:
 
 1. **Universal registered validation and soundness on fixed `slice0`**:
-   - `(registry (prodPasses p)).emit.Validated` across LCB and LLVM profiles;
-   - unconditional `Stage.Sound (prodPasses p) .emit` on LCB (`.kind = .directProof`);
-   - conditional `Stage.Sound (prodPasses p) .emit` on LLVM under `P_print`
+   - final emitter stage validation across LCB and LLVM profiles;
+   - unconditional validation and trust on LCB (`.kind = .directProof`);
+   - conditional trust on LLVM under `P_print`
      (`.kind = .namedPremise "P_print"`).
 2. **Reachable whole-program witnesses**:
    - straight-line `return 42` on LCB (`EmitsLCB`, `validateJob`, observes exit 42 in both
@@ -42,7 +42,7 @@ Standalone controls on the fixed Slice 0 instance (`slice0`, `sliceLanguage slic
      - `.load` refused with `BackendPolicy.storageFormRule` (`StorageFormSupported@1`);
      - Case 4 `.invalidLCBJob` on a 9-parameter well-formed entry BIR where `emitUnvalidated`
        succeeds with `LCBEncoding` and `validateJobs` rejects `parameters > 8`.
-3. **Eleven rejected wrong-compiler mutants**, proving `¬ (registry mutant).emit.Validated`
+3. **Eleven rejected wrong-compiler mutants**, proving `¬ mutant.Validated` on the final stages
    (and refusal-cause rejection on fixed `slice0`) across both LCB and LLVM profiles.
 -/
 
@@ -119,31 +119,41 @@ private def prodPasses (profile : Profile) : Passes slice0 profile :=
 
 /-! ### 1. Universal registered validation and soundness on fixed `slice0` -/
 
-theorem d5_emit_validated_lcbLinux : (registry (prodPasses lcbLinux)).emit.Validated :=
-  emit_validated (prodPasses lcbLinux) rfl
+theorem d5_emit_validated_lcbLinux :
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  ValidateEmit.emitBIRLCB_validated
 
-theorem d5_emit_validated_lcbMac : (registry (prodPasses lcbMac)).emit.Validated :=
-  emit_validated (prodPasses lcbMac) rfl
+theorem d5_emit_validated_lcbMac :
+    (ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .aarch64Macos)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  ValidateEmit.emitBIRLCB_validated
 
-theorem d5_emit_validated_llvmLinux : (registry (prodPasses llvmLinux)).emit.Validated :=
-  emit_llvm_validated (prodPasses llvmLinux) rfl
+theorem d5_emit_validated_llvmLinux :
+    (EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .x86_64Linux)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  EmitLLVM.emitBIR_validated
 
-theorem d5_emit_validated_llvmMac : (registry (prodPasses llvmMac)).emit.Validated :=
-  emit_llvm_validated (prodPasses llvmMac) rfl
+theorem d5_emit_validated_llvmMac :
+    (EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .aarch64Macos)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)).Validated :=
+  EmitLLVM.emitBIR_validated
 
 theorem d5_emit_sound_lcbLinux :
-    (registry (prodPasses lcbLinux)).emit.kind = .directProof ∧
-    Stage.Sound (prodPasses lcbLinux) .emit :=
-  ⟨rfl, emit_sound_lcb (prodPasses lcbLinux) rfl rfl⟩
+    let edge := ValidateEmit.emitBIRLCBEntry (slice := slice0) (target := .x86_64Linux)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)
+    edge.kind = .directProof ∧ edge.Validated ∧ edge.Trusted :=
+  ⟨rfl, d5_emit_validated_lcbLinux, fun _ _ _ _ => trivial⟩
 
 theorem d5_emit_sound_llvmMac
-    (hPrint : ∀ (bir : LegacyBIR s0Low llvmMac) (output : LLVMInput llvmMac),
-      LegacyBIR.WF (language := s0Lang) bir →
-      EmitLLVM.emit (language := s0Lang) bir = .ok output →
-      P_print (language := s0Lang) bir output) :
-    (registry (prodPasses llvmMac)).emit.kind = .namedPremise "P_print" ∧
-    Stage.Sound (prodPasses llvmMac) .emit :=
-  ⟨rfl, emit_sound_llvm_of_print (prodPasses llvmMac) rfl hPrint⟩
+    (hPrint : ∀ (bir : BIR s0Low llvmMac) (output : LLVMInput llvmMac),
+      bir.WF (language := s0Lang) →
+      EmitLLVM.emitBIR (language := s0Lang) bir = .ok output →
+      bir.P_print (language := s0Lang) output) :
+    let edge := EmitLLVM.emitBIREntry (language := s0Lang) (lang := s0Low) (target := .aarch64Macos)
+      (maxSlots := 16) (maxStack := 4096) (maxWork := 1000000)
+    edge.kind = .namedPremise "P_print" ∧ edge.Validated ∧ edge.Trusted :=
+  ⟨rfl, d5_emit_validated_llvmMac, hPrint⟩
 
 /-! ### Shared Slice 0 BIR fixtures -/
 
@@ -1521,6 +1531,13 @@ private def finalWidth (p : Profile) : BIR lowering p :=
         (types := [lowering.intTy .u32, lowering.intTy .u32]) (ty := lowering.intTy .u32) (.reg ⟨0⟩) ()
         (.cons (.literal ⟨intLitBytes .u32 1⟩) (.cons (.literal ⟨intLitBytes .u32 2⟩) .nil)))],
       .ret (some ⟨byteTy, byteRead 0⟩), []⟩]⟩)], [], #[], [], []⟩
+
+/-- An unsupported width on the final LCB route produces no assembly. -/
+theorem finalLCB_width_refusal_has_no_assembly :
+    assembleBIRLCB (language := language) (finalWidth lcbLinux) =
+      .error (.inl (.unsupportedFeature lcbLinux
+        (.unsupportedWidth .u32 mainFn (.instruction ⟨0⟩ 0)))) :=
+  assembleBIRLCB_of_emit_error (by with_unfolding_all rfl)
 
 private theorem finalReturn_result :
     (BIR.Execution (language := language)).result (finalReturn lcbLinux 42)
