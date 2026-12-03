@@ -27,6 +27,7 @@ abbrev CarrierCache := Std.HashMap ((Nat × Expr) × List Name) (Bool × Bool)
 structure ScanCache where
   carrier : CarrierCache := {}
   closedCarrier : CarrierCache := {}
+  subterms : CarrierCache := {}
   semantic : Std.HashMap (Nat × Expr) Bool := {}
 
 abbrev ScanM := StateRefT ScanCache MetaM
@@ -178,6 +179,17 @@ partial def carrierCore (e : Expr) (seen : List Name := []) : ScanM (Bool × Boo
 -- numeric-valued function applied to Var). Walk its syntax without interpreting
 -- its string/list representation as a semantic spelling interface.
 partial def typeSubterms (e : Expr) (seen : List Name) : ScanM (Bool × Bool) := do
+  -- Dependent applications repeat indices across the term and its inferred
+  -- types. Share the syntax walk across these occurrences, including the
+  -- repeated syntax trees in generated splitter proofs. The captured local
+  -- context and constructor ancestors account for both sources of variation.
+  let key := (← contextualKey e, seen)
+  if let some found := (← get).subterms[key]? then return found
+  let found ← typeSubtermCore e seen
+  modify fun s => { s with subterms := s.subterms.insert key found }
+  return found
+
+partial def typeSubtermCore (e : Expr) (seen : List Name) : ScanM (Bool × Bool) := do
   if ← isType e then return ← carriers e seen
   match e with
   | .app f a => return combine (← typeSubterms f seen) (← typeSubterms a seen)
