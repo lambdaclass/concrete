@@ -579,7 +579,7 @@ theorem buildSSA_destructureAt {slice : Slice}
   | cons _ _ => exact (safe p (slice_destructure_stuck reached running found fetched (by simp))).elim
 
 /-- A live destination or a virtual definition requires no fresh byte reservation.
-Step 4 derives the live-root premise for materialized destinations from target placement. -/
+For materialized destinations, source lifetime checking and shared backing provide liveness. -/
 structure OverflowDestinationCapacity (target : Memory lang profile)
     (q : MemoryRegisters language profile) {ty : language.operands.Ty}
     (dest : MemoryPlace language.operands.Ty ty) : Prop where
@@ -633,6 +633,104 @@ theorem paramSpace_of_live_or_virtual {target : Memory lang profile} {q : Memory
   rw [empty q.live (fun _ member => member)]
   trivial
 
+/-- A read can only invalidate the root it consumes. -/
+theorem virtualLoad_afterRead {memory : Memory lang profile} {q after : MemoryRegisters language profile}
+    {ty readTy : language.operands.Ty} {root : PlaceId} {operand : MemoryRead _ lang.literal readTy} {v}
+    (separate : ∀ place, operand = .move place → place.logical.root ≠ root)
+    (read : memory.readValue q operand = some (v, after)) :
+    memory.loadValue after (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
+      memory.loadValue q (ty := ty) ⟨⟨root, []⟩, .virtual⟩ := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at read
+    obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp read
+    cases (Prod.mk.inj eq).2
+    rfl
+  | copy place =>
+    obtain rfl := (memory.copyRead_iff q place v after).mp read |>.2.2.2
+    rfl
+  | move place =>
+    have distinct := separate place rfl
+    simp only [Memory.readValue] at read
+    obtain ⟨owners, moved, rest⟩ := Option.bind_eq_some_iff.mp read
+    obtain ⟨value, loaded, finish⟩ := Option.bind_eq_some_iff.mp rest
+    split at finish
+    · cases Option.some.inj finish
+      have different : (place.logical.root == root) = false := beq_eq_false_iff_ne.mpr distinct
+      have init : Memory.initializedAt (profile := profile) {q with movedFields := (place.logical.root, place.logical.path) :: q.movedFields}
+          root [] = Memory.initializedAt q root [] := by
+        unfold Memory.initializedAt
+        change (q.initialized.contains root &&
+          !((place.logical.root == root && pathsOverlap [] place.logical.path) ||
+            q.movedFields.any (fun row => row.1 == root && pathsOverlap [] row.2))) = _
+        rw [different]
+        rfl
+      simp only [Memory.loadValue, init]
+      rfl
+    · cases Option.some.inj finish
+      simp only [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.validPlace,
+        AList.lookup_erase, ite_eq_right (Ne.symm distinct)]
+      simp only [List.contains_eq_mem, List.mem_erase_of_ne (Ne.symm distinct)]
+
+/-- Opening and saving a virtual whole-root destination leaves other
+virtual roots' backing intact. -/
+theorem virtualLoad_afterDefinition {memory : Memory lang profile} {q opened saved : MemoryRegisters language profile}
+    {ty writeTy : language.operands.Ty} {root written : PlaceId} {value}
+    (distinct : root ≠ written)
+    (virtual : memory.classAt q.frame written = some .virtual)
+    (beginning : if q.live.contains written then opened = q else memory.Begins q written opened)
+    (write : memory.Writes opened (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ writeTy) value saved) :
+    memory.loadValue saved (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
+      memory.loadValue q (ty := ty) ⟨⟨root, []⟩, .virtual⟩ := by
+  have openedLoad : memory.loadValue opened (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
+      memory.loadValue q (ty := ty) ⟨⟨root, []⟩, .virtual⟩ := by
+    split at beginning
+    · rw [beginning]
+    · rcases beginning.2 with ⟨_, rfl⟩ | ⟨cls, _⟩
+      · simp [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.validPlace, distinct] <;> rfl
+      · cases virtual.symm.trans cls
+  rw [← openedLoad]
+  have evaluated := write.2.2.1
+  simp only [Memory.writeValue] at evaluated
+  split at evaluated
+  · cases evaluated
+  · obtain ⟨owners, _, savedEq⟩ := Option.bind_eq_some_iff.mp evaluated
+    change some (storeVirtualRoot opened written writeTy value owners) = some saved at savedEq
+    cases Option.some.inj savedEq
+    simp only [storeVirtualRoot, Memory.markWritten, Memory.loadValue, Memory.loadBacking, Memory.validPlace,
+      Memory.initializedAt]
+    have initialized :
+        (if opened.initialized.contains written then opened.initialized else written :: opened.initialized).contains root =
+          opened.initialized.contains root := by
+      split <;> simp [distinct]
+    have fields : (opened.movedFields.filter fun (owner, moved) => owner != written || ![].isPrefixOf moved).any
+        (fun (owner, moved) => owner == root && pathsOverlap [] moved) =
+        opened.movedFields.any (fun (owner, moved) => owner == root && pathsOverlap [] moved) := by
+      rw [List.any_filter]
+      apply List.any_congr rfl
+      intro entry
+      obtain ⟨owner, path⟩ := entry
+      by_cases eq : owner = root <;> simp [eq, distinct]
+    rw [initialized, fields, AList.lookup_cons, ite_eq_right (Ne.symm distinct), AList.lookup_erase, ite_eq_right distinct]
+    rfl
+
+private theorem loadValue_class {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value}
+    (loaded : memory.loadValue q place = some value) :
+    memory.classAt q.frame place.logical.root = some place.storage := by
+  unfold Memory.loadValue at loaded
+  split at loaded
+  · unfold Memory.loadBacking at loaded
+    split at loaded
+    · cases loaded
+    · rename_i valid
+      have validPlace : memory.validPlace q place = true := by
+        cases h : memory.validPlace q place <;> simp_all
+      letI := language.typeDecidableEq
+      unfold Memory.validPlace at validPlace
+      exact (of_decide_eq_true validPlace).1
+  · cases loaded
+
 /-- A stored synthetic load executes its original physical read, leaves a
 readable backing value in the fresh register, and uses no byte allocation. -/
 theorem syntheticLoad_simulates {rv : RegView lang profile} {source : Memory lang profile}
@@ -645,7 +743,10 @@ theorem syntheticLoad_simulates {rv : RegView lang profile} {source : Memory lan
     (step : rv.opStep q next (decodeRegOp base (.synthetic site (.load mode dst place))) exhausting) :
     exhausting = false ∧ ∃ value pt,
       source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, pt) ∧
-      rv.metaView.loadValue next (BIR.register base dst) = some value := by
+      rv.metaView.loadValue next (BIR.register base dst) = some value ∧
+      ∀ {regTy : language.operands.Ty} (reg : SSAValue _ regTy) {old}, reg.id ≠ dst.id →
+        rv.metaView.loadValue q (BIR.register base reg) = some old →
+        rv.metaView.loadValue next (BIR.register base reg) = some old := by
   obtain ⟨value, readState, stored, read, write, rfl⟩ := step
   have sameFrame := (Memory.readValue_frame read).frame
   have capacity : rv.metaView.ParamSpaceFits [⟨ty, BIR.register base dst⟩] readState :=
@@ -657,10 +758,33 @@ theorem syntheticLoad_simulates {rv : RegView lang profile} {source : Memory lan
   | false =>
     obtain ⟨pt, sourceRead⟩ := backing.read metadata tracked read
     cases write with
-    | cons _ wrote tail =>
+    | cons began wrote tail =>
       cases tail
-      exact ⟨rfl, value, pt, sourceRead,
-        (loadValue_advance (m := rv.metaView) _ _).trans wrote.2.2.2.1⟩
+      refine ⟨rfl, value, pt, sourceRead,
+        (loadValue_advance (m := rv.metaView) _ _).trans wrote.2.2.2.1, ?_⟩
+      intro regTy reg old distinct previous
+      have apart : (BIR.register (language := language) base reg).logical.root ≠
+          (BIR.register (language := language) base dst).logical.root := by
+        intro eq
+        apply distinct
+        exact Nat.add_left_cancel (congrArg PlaceId.id eq)
+      have physical : rv.metaView.classAt q.frame place.root = some .materialized := by
+        cases mode with
+        | copy => exact loadValue_class ((Memory.copyRead_iff ..).mp read).2.2.1
+        | move => exact loadValue_class (moveValue read)
+      have preserved := virtualLoad_afterRead (ty := regTy) (fun moved movedEq => by
+        cases mode with
+        | copy => cases movedEq
+        | move =>
+          cases movedEq
+          intro same
+          have temporary := loadValue_class previous
+          change rv.metaView.classAt q.frame (BIR.register base reg).logical.root = some .virtual at temporary
+          rw [same] at physical
+          cases physical.symm.trans temporary) read
+      exact (loadValue_advance (m := rv.metaView) _ _).trans
+        ((virtualLoad_afterDefinition apart (sameFrame.symm ▸ registerClass) began wrote).trans
+          (preserved.trans previous))
 
 /-- Facts about the states around an existing two-destination instruction.
 The capacity facts concern each target definition after both reads. Authorization
