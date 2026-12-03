@@ -1,4 +1,5 @@
-import Concrete.Memory.SSARenamingSteps
+import Concrete.Memory.SSARenaming
+import Concrete.Memory.Execution
 
 namespace Concrete.Memory.SSARenaming
 
@@ -93,6 +94,28 @@ private theorem PlacementMetadata.ownerView {m s : Memory lang profile}
   unfold Memory.ownerView
   rw [h.mutable]
   rfl
+
+theorem PlacementMetadata.readValue {m s : Memory lang profile}
+    (h : PlacementMetadata m s) (q : MemoryRegisters language profile) (block pc)
+    {ty : language.operands.Ty} (read : MemoryRead _ lang.literal ty) :
+    (m.readValue q read).map (fun (v, next) => (v, atPoint next block pc)) =
+      s.readValue (atPoint q block pc) read := by
+  cases read with
+  | literal lit =>
+    rw [Memory.readLiteral_eq, Memory.readLiteral_eq, Option.map_map]
+    rfl
+  | copy place =>
+    simp only [Memory.readValue]
+    rw [h.ownerView q block pc, h.loadValue q block pc]
+    split
+    · rfl
+    · cases s.loadValue (atPoint q block pc) place <;> rfl
+  | move place =>
+    simp only [Memory.readValue]
+    rw [h.ownerView q block pc, h.loadValue q block pc]
+    cases Own.move (s.ownerView (atPoint q block pc) place.logical.root ty .owned).1
+        (s.ownerView (atPoint q block pc) place.logical.root ty .owned).2 <;>
+      cases s.loadValue (atPoint q block pc) place <;> first | rfl | split <;> rfl
 
 private theorem PlacementMetadata.authorizeWrite {m s : Memory lang profile}
     (h : PlacementMetadata m s) (q : (MemoryRegisters language profile)) (block pc)
@@ -220,7 +243,7 @@ private theorem PlacementMetadata.resident {m s : Memory lang profile} (h : Plac
   rw [h.layoutAt]
   rfl
 
-private theorem PlacementMetadata.checkpoint {m s : Memory lang profile} (h : PlacementMetadata m s)
+theorem PlacementMetadata.checkpoint {m s : Memory lang profile} (h : PlacementMetadata m s)
     (q : (MemoryRegisters language profile)) (block pc ceiling) :
     m.TransferCheckpoint q ceiling ↔ s.TransferCheckpoint (atPoint q block pc) ceiling := by
   unfold Memory.TransferCheckpoint

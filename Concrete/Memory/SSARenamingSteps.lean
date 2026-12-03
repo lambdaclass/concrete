@@ -1,5 +1,4 @@
-import Concrete.Memory.SSARenaming
-import Concrete.Memory.Execution
+import Concrete.Memory.SSARenamingRoots
 
 namespace Concrete.Memory.SSARenaming
 
@@ -48,6 +47,39 @@ theorem memoryEndOutcome {memory : Memory lang profile} {q n : (MemoryRegisters 
   apply (memoryOutcome found).trans
   rw [pc]
 
+/-- Agreement of the evaluated operands at the entry to one read. Literal
+evaluation has no state precondition. Nonliteral operands use either a
+renamed value or the register populated by a synthetic load. -/
+def OperandState (source target : Memory lang profile)
+    (base : Nat) (p q : MemoryRegisters language profile) {ty : language.operands.Ty}
+    (read : MemoryRead _ lang.literal ty)
+    (operand : SSARead _ lang.literal ty) : Prop :=
+  match read with
+  | .literal _ => True
+  | _ => (source.readValue (language := language) p read).map Prod.fst =
+      (target.readValue q (BIR.registerRead base operand)).map Prod.fst
+
+theorem ReadRenames.eval {source target : Memory lang profile}
+    {site base p q ty} {before after : Rho language.operands.Ty lang.literal} {prefixOps}
+    {read : MemoryRead _ lang.literal ty} {operand}
+    (rename : ReadRenames (language := language) site before read prefixOps operand after)
+    (state : OperandState source target base p q read operand)
+    {v qt} (evaluated : target.readValue (language := language) q
+      (BIR.registerRead base operand) = some (v, qt)) :
+    ∃ pt, source.readValue (language := language) p read = some (v, pt) := by
+  cases rename with
+  | literal =>
+    rw [BIR.registerRead, Memory.readLiteral_eq] at evaluated
+    obtain ⟨value, decoded, eq⟩ := Option.map_eq_some_iff.mp evaluated
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    exact ⟨p, by rw [Memory.readLiteral_eq, decoded]; rfl⟩
+  | virtualCopy _ | virtualMove _ | materializedCopy | materializedMove =>
+    unfold OperandState at state
+    rw [evaluated] at state
+    obtain ⟨⟨_, pt⟩, read, rfl⟩ := Option.map_eq_some_iff.mp state
+    exact ⟨pt, read⟩
+
+
 /-- A field binding may change its destination, but it preserves the field and its type. -/
 theorem BindingsRename.fields {before after : Rho language.operands.Ty lang.literal}
     {source target} (rename : BindingsRename before source target after) :
@@ -67,41 +99,172 @@ theorem BindingsRename.values {before after : Rho language.operands.Ty lang.lite
   | cons _ _ ih =>
     simp only [List.mapM_cons, ih]
 
-/-- Local backward simulation for destructure. Read alignment includes the
-ownership effect of consuming the aggregate. Placement alignment compares
-the entire batch, including rollback on allocation failure. -/
-theorem destructure_step {source target : Memory lang profile} {p q q' : (MemoryRegisters language profile)}
+/-- The value used to destructure is read using the aggregate's ownership mode. -/
+private def aggregateRead {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
+    MemoryRead _ lang.literal ty :=
+  if language.operands.isCopy ty then .copy place else .move place
+
+private def aggregatePlace {ty : language.operands.Ty} (base : Nat) :
+    SSAAggregate language.operands.Ty ty → MemoryPlace _ ty
+  | .register r => BIR.register base r
+  | .materialized place => ⟨place, .materialized⟩
+
+/-- Materialized aggregates refer to the same backing place. A register
+aggregate uses the value correspondence at its renamed virtual root. -/
+def AggregateState (source target : Memory lang profile)
+    (base : Nat) (p q : MemoryRegisters language profile)
+    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop)
+    {ty : language.operands.Ty} (src : MemoryPlace _ ty) (agg : SSAAggregate _ ty) : Prop :=
+  match agg with
+  | .materialized _ =>
+    PlacementMetadata target source ∧ p = atPoint q p.block p.instruction ∧
+      ∀ read, related (atPoint read p.block p.instruction) read
+  | .register _ =>
+    (source.readValue p (aggregateRead src)).map Prod.fst =
+      (target.readValue q (aggregateRead (aggregatePlace base agg))).map Prod.fst ∧
+    ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
+      target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qs) → related ps qs
+
+private theorem AggregateRenames.eval {source target : Memory lang profile} {base p q related ty src agg}
+    {before readEnv : Rho language.operands.Ty lang.literal}
+    (rename : AggregateRenames before (ty := ty) src agg readEnv)
+    (state : AggregateState source target base p q related src agg)
+    {v qt} (read : target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qt)) :
+    ∃ pt, source.readValue p (aggregateRead src) = some (v, pt) ∧ related pt qt := by
+  cases rename with
+  | materialized =>
+    simp only [aggregatePlace] at read
+    obtain ⟨metaEq, point, rel⟩ := state
+    refine ⟨atPoint qt p.block p.instruction, ?_, rel qt⟩
+    refine (congrArg (fun state => source.readValue state (aggregateRead _)) point).trans ?_
+    refine (metaEq.readValue q p.block p.instruction (aggregateRead _)).symm.trans ?_
+    rw [show target.readValue q (aggregateRead _) = some (v, qt) from read]
+    rfl
+  | virtual slot =>
+    obtain ⟨values, rel⟩ := state
+    rw [read] at values
+    obtain ⟨⟨_, pt⟩, sourceRead, rfl⟩ := Option.map_eq_some_iff.mp values
+    exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
+
+/-- The ordered field list induces an ordered parameter list with the same values. -/
+inductive ParameterRenames : Rho language.operands.Ty lang.literal →
+    List (Sigma (MemoryPlace language.operands.Ty)) → List (Sigma (SSADest language.operands.Ty)) →
+    Rho language.operands.Ty lang.literal → Prop where
+  | nil {rho : Rho language.operands.Ty lang.literal} : ParameterRenames rho [] [] rho
+  | cons {before middle after : Rho language.operands.Ty lang.literal} {ty}
+      {dst : MemoryPlace _ ty} {reg : SSADest _ ty} {source target} :
+      DestRenames before dst reg middle → ParameterRenames middle source target after →
+      ParameterRenames before (⟨ty, dst⟩ :: source) (⟨ty, reg⟩ :: target) after
+
+theorem BindingsRename.parameters {before after : Rho language.operands.Ty lang.literal}
+    {fields bindings} (rename : BindingsRename before fields bindings after) :
+    ParameterRenames before (fields.map Prod.snd) (bindings.map Prod.snd) after := by
+  induction rename with
+  | nil => exact .nil
+  | cons head _ ih => exact .cons head ih
+
+private def decodeParameter (base : Nat) (parameter : Sigma (SSADest language.operands.Ty)) :
+    Sigma (MemoryPlace language.operands.Ty) :=
+  ⟨parameter.1, decodeDest base parameter.2⟩
+
+/-- Placement correspondence at one parameter batch. The slot rule is applied
+at each prefix, while the capacity rules also account for rollback. -/
+structure ParameterState (source target : Memory lang profile) (base : Nat)
+    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop)
+    (src : List (Sigma (MemoryPlace language.operands.Ty)))
+    (dst : List (Sigma (SSADest language.operands.Ty))) : Prop where
+  slot : ∀ {ty} {a : MemoryPlace _ ty} {b : SSADest _ ty} {before after : Rho _ lang.literal},
+    DestRenames before a b after → ⟨ty, a⟩ ∈ src → ⟨ty, b⟩ ∈ dst →
+    ∀ p q opened saved v ceiling, related p q →
+      (if q.live.contains (decodeDest base b).logical.root then opened = q
+        else target.Begins q (decodeDest base b).logical.root opened ceiling) →
+      target.Writes opened (decodeDest base b) v saved ceiling →
+      ∃ pOpen pSaved, (if p.live.contains a.logical.root then pOpen = p
+        else source.Begins p a.logical.root pOpen ceiling) ∧
+        source.Writes pOpen a v pSaved ceiling ∧ related pSaved saved
+  space : ∀ {before after : Rho _ lang.literal} {as bs},
+    ParameterRenames before as bs after → (∀ a ∈ as, a ∈ src) → (∀ b ∈ bs, b ∈ dst) →
+    ∀ p q, related p q →
+      (source.ParamSpaceFits as p ↔ target.ParamSpaceFits (bs.map (decodeParameter base)) q)
+  ceiling : ∀ p q, related p q →
+    source.transferCeiling p (src.map fun a => a.2.logical.root) =
+      target.transferCeiling q (dst.map fun b => (decodeDest base b.2).logical.root)
+  checkpoint : ∀ p q ceiling, related p q → target.TransferCheckpoint q ceiling →
+    source.TransferCheckpoint p ceiling
+
+private theorem ParameterRenames.writeParams {source target : Memory lang profile}
+    {base related src dst before after}
+    (state : ParameterState source target base related src dst)
+    {as bs} (rename : ParameterRenames (language := language) (lang := lang) before as bs after)
+    (subA : ∀ a ∈ as, a ∈ src) (subB : ∀ b ∈ bs, b ∈ dst)
+    {values p q next mode ceiling} (rel : related p q)
+    (writes : target.WriteParams (bs.map (decodeParameter base)) values q next mode ceiling) :
+    ∃ stored, source.WriteParams as values p stored mode ceiling ∧ related stored next := by
+  induction rename generalizing values p q next mode ceiling with
+  | nil =>
+    cases writes
+    exact ⟨p, .nil _, rel⟩
+  | @cons before middle after ty a b as bs head tail ih =>
+    cases writes with
+    | cons openTarget write rest =>
+      obtain ⟨opened, saved, openSource, writeSource, relSaved⟩ :=
+        state.slot head (subA _ (.head _)) (subB _ (.head _)) _ _ _ _ _ _ rel openTarget write
+      obtain ⟨stored, tailWrites, relEnd⟩ :=
+        ih (fun a h => subA a (.tail _ h)) (fun b h => subB b (.tail _ h)) relSaved rest
+      exact ⟨stored, .cons openSource writeSource tailWrites, relEnd⟩
+    | exhausted unavailable =>
+      have capacity := state.space (.cons head tail) subA subB _ _ rel
+      exact ⟨p, .exhausted (fun fits => unavailable (capacity.mp fits)), rel⟩
+
+private theorem ParameterRenames.outcome {source target : Memory lang profile}
+    {base related before after src dst values p q next mode}
+    (rename : ParameterRenames (language := language) (lang := lang) before src dst after)
+    (state : ParameterState source target base related src dst) (rel : related p q)
+    (writes : target.ParamOutcome (dst.map (decodeParameter base)) values q next mode) :
+    ∃ stored, source.ParamOutcome src values p stored mode ∧ related stored next := by
+  cases mode
+  · exact rename.writeParams state (fun _ h => h) (fun _ h => h) rel writes
+  · obtain ⟨failed, ⟨checkpoint, validNext, valid⟩, cannotFit⟩ := writes
+    obtain ⟨stored, failed', rel'⟩ := rename.writeParams state (fun _ h => h) (fun _ h => h) rel failed
+    have equal := state.ceiling p q rel
+    have equal' : source.transferCeiling p (src.map fun a => a.2.logical.root) =
+        target.transferCeiling q ((dst.map (decodeParameter base)).map fun a => a.2.logical.root) := by
+      simpa only [List.map_map, Function.comp_def, decodeParameter] using equal
+    obtain ⟨validSource, writesSource, _⟩ := rename.writeParams state (fun _ h => h) (fun _ h => h) rel valid
+    refine ⟨stored, ⟨failed', ⟨?_, validSource, ?_⟩, ?_⟩, rel'⟩
+    · rw [equal']
+      exact state.checkpoint _ _ _ rel checkpoint
+    · rw [equal']
+      exact writesSource
+    · exact fun fit => cannotFit ((state.space rename (fun _ h => h) (fun _ h => h) _ _ rel).mp fit)
+
+/-- Local backward simulation for destructure, with the field values and
+the source write sequence derived in binding order. -/
+theorem destructure_step {source target : Memory lang profile} {p q q' : MemoryRegisters language profile}
     {ty : language.operands.Ty} {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
-    {fields bindings} {before readEnv after : Rho language.operands.Ty lang.literal}
-    {base : Nat} {exhausting : Bool} {related : (MemoryRegisters language profile) → (MemoryRegisters language profile) → Prop}
-    (_aggregate : AggregateRenames before src aggregate readEnv)
-    (destinations : BindingsRename readEnv fields bindings after)
+    {fn block idx origin fields bindings} {before after : Rho language.operands.Ty lang.literal}
+    {base : Nat} {exhausting : Bool} {related : MemoryRegisters language profile → MemoryRegisters language profile → Prop}
+    (rename : InstRenames source fn block idx before ⟨origin, .destructure src fields⟩
+      [.located origin (.destructure aggregate bindings)] [] after)
     (declarations : source.declarations = target.declarations)
-    (read : ∀ v qt, target.readValue q
-          (if language.operands.isCopy ty then .copy (match aggregate with
-            | .register r => BIR.register base r
-            | .materialized place => ⟨place, .materialized⟩)
-          else .move (match aggregate with
-            | .register r => BIR.register base r
-            | .materialized place => ⟨place, .materialized⟩)) = some (v, qt) →
-      ∃ pt, source.readValue p (if language.operands.isCopy ty then .copy src else .move src) =
-        some (v, pt) ∧ related pt qt)
-    (writes : ∀ values pt qt qs, related pt qt →
-      target.ParamOutcome (bindings.map fun b => ⟨b.2.1, decodeDest base b.2.2⟩)
-        values qt qs exhausting →
-      ∃ ps, source.ParamOutcome (fields.map Prod.snd) values pt ps exhausting ∧
-        related ps.advance qs.advance)
+    (readState : AggregateState source target base p q related src aggregate)
+    (writeState : ParameterState source target base related (fields.map Prod.snd) (bindings.map Prod.snd))
+    (advance : ∀ p q, related p q → related p.advance q.advance)
     (step : target.InstructionStepWith q q' false true
       (decodeInst base (.destructure aggregate bindings)) exhausting) :
     ∃ p', source.InstructionStep p p' false (.destructure src fields) exhausting ∧ related p' q' := by
-  obtain ⟨value, qt, values, qs, hread, hfields, hvalues, hwrites, rfl⟩ := step
-  obtain ⟨pt, hread', hrel⟩ := read value qt hread
-  obtain ⟨ps, hwrites', hrel'⟩ := writes values pt qt qs hrel (by simpa only [List.map_map, Function.comp_def] using hwrites)
-  refine ⟨ps.advance, ⟨value, pt, values, ps, hread', ?_, ?_, hwrites', rfl⟩, hrel'⟩
-  · rw [declarations, destinations.fields]
-    simpa only [List.map_map, Function.comp_def] using hfields
-  · rw [destinations.values]
-    simpa only [List.mapM_map, Function.comp_def] using hvalues
+  cases rename with
+  | destructure rename destinations =>
+    obtain ⟨value, qt, values, qs, hread, hfields, hvalues, hwrites, rfl⟩ := step
+    have read : target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (value, qt) := hread
+    obtain ⟨pt, hread', hrel⟩ := rename.eval readState read
+    obtain ⟨ps, hwrites', hrel'⟩ := destinations.parameters.outcome writeState hrel
+      (by simpa only [List.map_map, Function.comp_def, decodeParameter] using hwrites)
+    refine ⟨ps.advance, ⟨value, pt, values, ps, hread', ?_, ?_, hwrites', rfl⟩, advance _ _ hrel'⟩
+    · rw [declarations, destinations.fields]
+      simpa only [List.map_map, Function.comp_def] using hfields
+    · rw [destinations.values]
+      simpa only [List.mapM_map, Function.comp_def] using hvalues
 
 /-- Slice execution has no field projection, so a nonempty destructure
 cannot extract the values required by its instruction step. -/
@@ -117,34 +280,100 @@ theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
     change (none : Option (List EarlyValue)) = some fields at extracted
     cases extracted
 
-/-- Both destinations are written in sum-then-flag order. For an existing
-overflow instruction the source already owns both slots, so the backward
-placement obligation recovers the two source writes from the target batch. -/
-theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : (MemoryRegisters language profile)}
-    {t : IntTy} {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
+/-- An existing source destination either shares the target's backing storage
+or is a virtual root with permission to accept a value. -/
+def ExistingDestinationState (source target : Memory lang profile)
+    (p opened : MemoryRegisters language profile) {ty : language.operands.Ty}
+    (dst : MemoryPlace _ ty) (reg : SSADest _ ty) : Prop :=
+  match reg with
+  | .place _ => PlacementMetadata target source ∧
+      p = atPoint opened p.block p.instruction
+  | .reg _ => ∃ owners, VirtualRootReady source p (ty := ty) dst.logical.root owners
+
+private theorem DestRenames.writeExisting {source target : Memory lang profile}
+    {base p opened saved ty dst reg value} {before after : Rho language.operands.Ty lang.literal}
+    (rename : DestRenames before (ty := ty) dst reg after)
+    (state : ExistingDestinationState source target p opened dst reg)
+    (write : target.Writes opened (decodeDest base reg) value saved) :
+    ∃ result, source.Writes p dst value result := by
+  cases rename with
+  | materialized =>
+    obtain ⟨metaEq, point⟩ := state
+    refine ⟨atPoint saved p.block p.instruction, ?_⟩
+    exact point ▸ metaEq.writes write p.block p.instruction
+  | virtual =>
+    obtain ⟨owners, ready⟩ := state
+    exact ⟨_, ready.writes value⟩
+
+/-- Facts about the states around an existing two-destination instruction.
+The physical allocation check concerns the target definitions. Authorization
+on the source is checked separately for each existing destination. -/
+structure OverflowState (source target : Memory lang profile) (base : Nat)
+    (p q : MemoryRegisters language profile) (t : IntTy)
+    (dst : MemoryPlace _ (lang.intTy t)) (flag : MemoryPlace _ lang.bool)
+    (lhs rhs : MemoryRead _ lang.literal (lang.intTy t))
+    (dst' : SSADest _ (lang.intTy t)) (flag' : SSADest _ lang.bool)
+    (lhs' rhs' : SSARead _ lang.literal (lang.intTy t))
+    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop) : Prop where
+  disjoint : placesDisjoint dst.logical flag.logical
+  first : OperandState source target base p q lhs lhs'
+  second : ∀ v pt qt, source.readValue p lhs = some (v, pt) →
+    target.readValue q (BIR.registerRead base lhs') = some (v, qt) →
+    OperandState source target base pt qt rhs rhs'
+  space : ∀ lv pt qt rv ps qs, source.readValue p lhs = some (lv, pt) →
+    target.readValue q (BIR.registerRead base lhs') = some (lv, qt) →
+    source.readValue pt rhs = some (rv, ps) →
+    target.readValue qt (BIR.registerRead base rhs') = some (rv, qs) →
+    target.ParamSpaceFits [⟨_, decodeDest base dst'⟩, ⟨_, decodeDest base flag'⟩] qs
+  sumReady : ∀ lv pt rv ps qt qs, source.readValue p lhs = some (lv, pt) →
+    source.readValue pt rhs = some (rv, ps) →
+    (if qt.live.contains (decodeDest base dst').logical.root then qs = qt
+      else target.Begins qt (decodeDest base dst').logical.root qs) →
+    ExistingDestinationState source target ps qs dst dst'
+  flagReady : ∀ lv pt rv ps sum mid qt qs, source.readValue p lhs = some (lv, pt) →
+    source.readValue pt rhs = some (rv, ps) → source.Writes ps dst sum mid →
+    (if qt.live.contains (decodeDest base flag').logical.root then qs = qt
+      else target.Begins qt (decodeDest base flag').logical.root qs) →
+    ExistingDestinationState source target mid qs flag flag'
+  finish : ∀ ps sum mid overflow stored qs qm qf qn,
+    source.Writes ps dst sum mid → source.Writes mid flag overflow stored →
+    target.Writes qs (decodeDest base dst') sum qm →
+    target.Writes qf (decodeDest base flag') overflow qn → related stored.advance qn.advance
+
+/-- Both destinations are written in sum-then-flag order, as specified by the
+instruction renaming. The source's existing destinations need no allocation. -/
+theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : MemoryRegisters language profile}
+    {fn block idx origin ops before after} {t : IntTy}
+    {dst : MemoryPlace _ (lang.intTy t)} {flag : MemoryPlace _ lang.bool}
     {lhs rhs : MemoryRead _ lang.literal (lang.intTy t)} {dst' : SSADest _ (lang.intTy t)}
     {flag' : SSADest _ lang.bool} {lhs' rhs' : SSARead _ lang.literal (lang.intTy t)}
-    {base : Nat} {related : (MemoryRegisters language profile) → (MemoryRegisters language profile) → Prop}
-    (disjoint : placesDisjoint dst.logical flag.logical)
-    (readLeft : ∀ v qt, target.readValue q (BIR.registerRead base lhs') = some (v, qt) →
-      ∃ pt, source.readValue p lhs = some (v, pt) ∧ related pt qt)
-    (readRight : ∀ pt qt v qu, related pt qt →
-      target.readValue qt (BIR.registerRead base rhs') = some (v, qu) →
-      ∃ pu, source.readValue pt rhs = some (v, pu) ∧ related pu qu)
-    (writes : ∀ sum overflow pt qt qs, related pt qt →
-      target.ParamOutcome [⟨_, decodeDest base dst'⟩, ⟨_, decodeDest base flag'⟩]
-        [sum, overflow] qt qs false →
-      ∃ pm ps, source.Writes pt dst sum pm ∧ source.Writes pm flag overflow ps ∧
-        related ps.advance qs.advance)
+    {base mode related}
+    (rename : InstRenames source fn block idx before ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ops [] after)
+    (fetched : ops.getLast? = some (.located origin (.addWithOverflow t dst' flag' lhs' rhs')))
+    (state : OverflowState source target base p q t dst flag lhs rhs dst' flag' lhs' rhs' related)
     (step : target.InstructionStepWith q q' false true
-      (decodeInst base (.addWithOverflow t dst' flag' lhs' rhs'))) :
-    ∃ p', source.InstructionStep p p' false (.addWithOverflow t dst flag lhs rhs) ∧ related p' q' := by
-  obtain ⟨intTy, boolTy, _, l, qt, r, qu, x, y, qs, hl, hr, hx, hy, hw, rfl⟩ := step
-  obtain ⟨pt, hl', hrel⟩ := readLeft l qt hl
-  obtain ⟨pu, hr', hrel'⟩ := readRight pt qt r qu hrel hr
-  obtain ⟨pm, ps, hsum, hflag, next⟩ := writes _ _ pu qu qs hrel' hw
-  exact ⟨ps.advance, ⟨intTy, boolTy, disjoint, l, pt, r, pu, x, y, ps,
-    hl', hr', hx, hy, ⟨pm, hsum, hflag⟩, rfl⟩, next⟩
+      (decodeInst base (.addWithOverflow t dst' flag' lhs' rhs')) mode) :
+    mode = false ∧ ∃ p', source.InstructionStep p p' false (.addWithOverflow t dst flag lhs rhs) ∧ related p' q' := by
+  cases rename with
+  | addWithOverflow left right sumRenames flagRenames disjoint =>
+    simp only [List.getLast?_append, List.getLast?_singleton, Option.some_or, Option.some.injEq] at fetched
+    cases fetched
+    obtain ⟨intTy, boolTy, _, l, qt, r, qu, x, y, qs, hl, hr, hx, hy, hw, rfl⟩ := step
+    obtain ⟨pt, hl'⟩ := left.eval state.first hl
+    obtain ⟨pu, hr'⟩ := right.eval (state.second _ _ _ hl' hl) hr
+    cases mode with
+    | true => exact ((state.space _ _ _ _ _ _ hl' hl hr' hr).not_exhausted hw).elim
+    | false =>
+      change target.WriteParams [⟨_, decodeDest base _⟩, ⟨_, decodeDest base _⟩] [_ , _] qu qs false at hw
+      cases hw with
+      | cons beginSum writeSum tail =>
+        cases tail with
+        | cons beginFlag writeFlag done =>
+          cases done
+          obtain ⟨pm, hsum⟩ := sumRenames.writeExisting (state.sumReady _ _ _ _ _ _ hl' hr' beginSum) writeSum
+          obtain ⟨ps, hflag⟩ := flagRenames.writeExisting (state.flagReady _ _ _ _ _ _ _ _ hl' hr' hsum beginFlag) writeFlag
+          exact ⟨rfl, ps.advance, ⟨intTy, boolTy, state.disjoint, l, pt, r, pu, x, y, ps,
+            hl', hr', hx, hy, ⟨pm, hsum, hflag⟩, rfl⟩, state.finish _ _ _ _ _ _ _ _ _ hsum hflag writeSum writeFlag⟩
 
 /-- An instruction or edge that writes only virtual roots has no allocation
 choice. Each node supplies a successful write and its virtual class. -/

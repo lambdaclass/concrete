@@ -157,30 +157,50 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
     with_unfolding_all exact ⟨_, rfl, [], dOpen, [], dValue, [], Memory.operationStore dOpen false,
       dStored, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, dWrite, rfl⟩
   have splitAggregate : memSem.step destructureInput dBuilt dSplit := by
-    let related : State → State → Prop := Eq
+    let related : State → State → Prop := fun p q => atPoint q p.block p.instruction = p
+    have metadata : PlacementMetadata dView.metaView destructureInput := by
+      refine ⟨?_, rfl, rfl, rfl, rfl⟩
+      intro fn root
+      have types : AList.map Prod.fst dView.metaView.functions =
+          AList.map Prod.fst destructureInput.functions := by
+        with_unfolding_all rfl
+      unfold Memory.rootType
+      have lookup := (AList.lookup_map Prod.fst dView.metaView.functions fn).symm.trans
+        ((congrArg (fun table => AList.lookup table fn) types).trans
+          (AList.lookup_map Prod.fst destructureInput.functions fn))
+      have equal := congrArg (fun locals => locals.bind fun table => AList.lookup table root) lookup
+      exact (Option.bind_map ..).symm.trans (equal.trans (Option.bind_map ..))
+    have placement : ParameterState destructureInput dView.metaView 1 related [] [] := by
+      refine ⟨?_, ?_, fun _ _ _ => rfl, ?_⟩
+      · intro _ _ _ _ _ _ member
+        cases member
+      · intro _ _ as bs _ subA subB p q rel
+        have empty : ∀ {α : Type} (xs : List α), (∀ a ∈ xs, a ∈ ([] : List α)) → xs = [] := by
+          intro _ xs contained
+          cases xs with
+          | nil => rfl
+          | cons a rest => exact (List.not_mem_nil (contained a (.head _))).elim
+        rw [empty as subA, empty bs subB]
+        exact Iff.rfl
+      · intro p q ceiling rel checkpoint
+        change atPoint q p.block p.instruction = p at rel
+        exact rel ▸ (metadata.checkpoint q p.block p.instruction ceiling).mp checkpoint
     have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
         (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false :=
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
-    obtain ⟨p, simulated, same⟩ := destructure_step (source := destructureInput) (target := dView.metaView)
+    obtain ⟨p, simulated, _⟩ := destructure_step (source := destructureInput) (target := dView.metaView)
       (p := dBuilt) (q := dBuilt) (q' := dSplit) (src := emptyPlace)
       (base := 1) (exhausting := false) (related := related)
-      (before := emptyRho) (fields := []) (.materialized) .nil rfl
-      (fun v after read => by
-        have eq : (dValue, dMoved) = (v, after) := Option.some.inj read
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
-        exact ⟨_, rfl, rfl⟩)
-      (fun values read after stored same writes => by
-        change read = after at same
-        subst after
-        have empty : values = [] := by
-          change dView.metaView.WriteParams [] values read stored false at writes
-          cases writes
-          rfl
-        subst values
-        have eq := (Memory.ParamOutcome.empty writes).1
-        subst stored
-        exact ⟨read, .nil _, rfl⟩) tick
-    change p = dSplit at same
+      (before := emptyRho) (fields := []) (fn := mainFn) (block := ⟨0⟩) (idx := 2) (origin := origin)
+      (.destructure .materialized .nil) rfl ⟨metadata, rfl, fun _ => rfl⟩ placement
+      (fun _ _ rel => congrArg MemoryRegisters.advance rel) tick
+    have same : p = dSplit := by
+      obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated
+      change some (dValue, dMoved) = some (value, read) at readEq
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj readEq)
+      change some [] = some fields at extracted
+      cases Option.some.inj extracted
+      exact congrArg MemoryRegisters.advance (Memory.ParamOutcome.empty writes).1
     subst p
     apply Memory.execution_step_iff.mpr
     with_unfolding_all exact ⟨_, rfl, simulated⟩

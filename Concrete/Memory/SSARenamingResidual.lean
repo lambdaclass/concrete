@@ -1,4 +1,4 @@
-import Concrete.Memory.SSARenamingRoots
+import Concrete.Memory.SSARenamingSteps
 import ConcreteSpec.Proofs.Scalar
 
 namespace Concrete.Memory.SSARenaming
@@ -63,39 +63,6 @@ private theorem registerBlock {ssa : SSA lang profile} {q : MemoryRegisters lang
     change (graph.blocks.find? (·.id == q.block)).map _ = _
     rw [found]
     rfl
-
-/-- Agreement of the evaluated operands at the entry to one read. Literal
-evaluation has no state precondition. Nonliteral operands use either a
-renamed value or the register populated by a synthetic load. -/
-def OperandState (source target : Memory lang profile)
-    (base : Nat) (p q : MemoryRegisters language profile) {ty : language.operands.Ty}
-    (read : MemoryRead _ lang.literal ty)
-    (operand : SSARead _ lang.literal ty) : Prop :=
-  match read with
-  | .literal _ => True
-  | _ => (source.readValue (language := language) p read).map Prod.fst =
-      (target.readValue q (BIR.registerRead base operand)).map Prod.fst
-
-theorem ReadRenames.eval {source target : Memory lang profile}
-    {site base p q ty} {before after : Rho language.operands.Ty lang.literal} {prefixOps}
-    {read : MemoryRead _ lang.literal ty} {operand}
-    (rename : ReadRenames (language := language) site before read prefixOps operand after)
-    (state : OperandState source target base p q read operand)
-    {v qt} (evaluated : target.readValue (language := language) q
-      (BIR.registerRead base operand) = some (v, qt)) :
-    ∃ pt, source.readValue (language := language) p read = some (v, pt) := by
-  cases rename with
-  | literal =>
-    rw [BIR.registerRead, Memory.readLiteral_eq] at evaluated
-    obtain ⟨value, decoded, eq⟩ := Option.map_eq_some_iff.mp evaluated
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
-    exact ⟨p, by rw [Memory.readLiteral_eq, decoded]; rfl⟩
-  | virtualCopy _ | virtualMove _ | materializedCopy | materializedMove =>
-    unfold OperandState at state
-    rw [evaluated] at state
-    obtain ⟨⟨_, pt⟩, read, rfl⟩ := Option.map_eq_some_iff.mp state
-    exact ⟨pt, read⟩
-
 
 end Fetch
 

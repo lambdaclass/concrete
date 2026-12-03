@@ -255,6 +255,75 @@ theorem residualRefines : Refinement residualInput residualOutput :=
   closedFixture residualSource (by with_unfolding_all rfl) residualRun (by with_unfolding_all rfl) rfl
 
 
+private def explicitOverflowInput : Mem :=
+  { residualInput with
+    functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, .scalar .bool)],
+      ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .beginLifetime ⟨1⟩⟩,
+        ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩],
+        .ret (some ⟨u8, .copy (virtualByte 0)⟩), []⟩]⟩)] }
+
+private def overflowSource : State :=
+  (openVirtual (openVirtual (explicitOverflowInput.entryState (language := L)) 0) 1).advance.advance
+
+private def overflowRelated (p q : State) : Prop :=
+  explicitOverflowInput.loadValue p (overflowSlot 1) = rView.metaView.loadValue q (overflowSlot 1)
+
+private theorem loadAdvance {m : Mem} (q : State) {ty : EarlyTy} (place : MemoryPlace EarlyTy ty) :
+    m.loadValue (language := L) q.advance place = m.loadValue q place :=
+  (PlacementMetadata.loadValue (m := m) (s := m) ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+    q q.block (q.instruction + 1) place _).symm
+
+private theorem explicitOverflowState :
+    OverflowState explicitOverflowInput rView.metaView 0 overflowSource rHead .u8
+      (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)
+      (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) overflowRelated := by
+  refine ⟨.inl (by decide), trivial, fun _ _ _ _ _ => trivial, ?_, ?_, ?_, ?_⟩
+  · intro lv pt qt rv ps qs lhsSource lhsTarget rhsSource rhsTarget
+    change some (byte 1, rHead) = some (lv, qt) at lhsTarget
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhsTarget)
+    change some (byte 2, rHead) = some (rv, qs) at rhsTarget
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhsTarget)
+    trivial
+  · intro lv pt rv ps qt qs lhs rhs opened
+    change some (byte 1, overflowSource) = some (lv, pt) at lhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
+    change some (byte 2, overflowSource) = some (rv, ps) at rhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
+    exact bareRootReady rfl rfl rfl ⟨_, rfl⟩
+  · intro lv pt rv ps sum mid qt qs lhs rhs written opened
+    change some (byte 1, overflowSource) = some (lv, pt) at lhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
+    change some (byte 2, overflowSource) = some (rv, ps) at rhs
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
+    have computed : explicitOverflowInput.writeValue (language := L) overflowSource (virtualByte 0) sum =
+        some (setVirtual overflowSource 0 sum) := by with_unfolding_all rfl
+    cases Option.some.inj (computed.symm.trans written.2.2.1)
+    exact ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  · intro ps sum mid overflow stored qs qm qf qn first flag firstTarget flagTarget
+    unfold overflowRelated
+    exact (loadAdvance (m := explicitOverflowInput) stored (overflowSlot 1)).trans
+      (flag.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
+        (loadAdvance (m := rView.metaView) qn (overflowSlot 1)).symm))
+
+/-- A target add with two SSA results simulates an existing source instruction
+whose sum and overflow destinations were already live. -/
+theorem explicitOverflowTick :
+    ∃ p, explicitOverflowInput.StepOutcome (language := L) overflowSource p false ∧ overflowRelated p rGuard₁ := by
+  have step : rView.metaView.InstructionStepWith rHead rGuard₁ false true
+      (decodeInst 0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) := by
+    have fetched := (viewOutcome (rv := rView) (q := rHead) (n := rGuard₁) (mode := false)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mp ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩)
+    exact fetched
+  have rename : InstRenames (language := L) explicitOverflowInput mainFn ⟨0⟩ 2 emptyRho
+      ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩
+      [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))]
+      [] (updateRho (updateRho emptyRho ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩
+        (some ⟨.scalar .bool, .value ⟨1⟩⟩)) :=
+    .addWithOverflow .literal .literal .virtual .virtual (by change (0 : Nat) ≠ 1; decide)
+  obtain ⟨_, p, sourceStep, related⟩ := addWithOverflow_step rename rfl explicitOverflowState step
+  refine ⟨p, ?_, related⟩
+  with_unfolding_all exact ⟨_, rfl, sourceStep⟩
+
 private abbrev trapInput := residualInputWith 255 2
 private abbrev trapOutput := residualOutputWith 255 2
 private abbrev trapView := trapOutput.regView (language := L)
