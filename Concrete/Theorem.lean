@@ -10,95 +10,6 @@ open ConcreteSpec.StageInterface.SurfacePreparation (Purpose Scope)
 open LeanCompilerBackend.Verified
 open ConcreteSpec.Surface0 (Token Derives Lexes Program Expr Span Binding BinderLegal checkBody)
 
-/-- Independent, name-parametric elaboration of operands and operations. The relation
-records the origin of each introduced operation and permits any fresh binder IDs. -/
-inductive ElaboratesExpr (purpose : Purpose) (scope : Scope) :
-    Expr → Core.Atom → List Core.Stmt → List Elab.SourceSite → Prop where
-  | integer (n span) {suffix} : ConcreteSpec.Core.Slice0Rules.ExpectedTypeLiteral suffix →
-      ElaboratesExpr purpose scope (.integer n suffix span) (.lit n) [] []
-  | local {name span x} : scope.lookup name = some x →
-      ElaboratesExpr purpose scope (.local name span) (.var x) [] []
-  | add {lhs rhs site x a b left right ls rs} :
-      (match rhs with | .add .. => left ≠ [] | _ => True) →
-      ElaboratesExpr purpose scope lhs a left ls → ElaboratesExpr purpose scope rhs b right rs →
-      ElaboratesExpr purpose scope (.add lhs rhs site) (.var x)
-        (left ++ right ++ [⟨x, .add a b⟩]) (ls ++ rs ++ [⟨x, site⟩])
-  | addBindLeft {lhs r₁ r₂ rsite site xl x a b right rs} :
-      ElaboratesExpr purpose scope lhs a [] [] →
-      ElaboratesExpr purpose scope (.add r₁ r₂ rsite) b right rs →
-      ElaboratesExpr purpose scope (.add lhs (.add r₁ r₂ rsite) site) (.var x)
-        (⟨xl, .atom a⟩ :: right ++ [⟨x, .add (.var xl) b⟩]) (rs ++ [⟨x, site⟩])
-
-inductive ElaboratesBindings (purpose : Purpose) :
-    Scope → List Binding → Scope → List Core.Stmt → List Elab.SourceSite → Prop where
-  | nil (scope) : ElaboratesBindings purpose scope [] scope [] []
-  | atom {scope binding rest final x a body sites} :
-      BinderLegal (scope.map Prod.fst) binding.name →
-      ElaboratesExpr purpose scope binding.rhs a [] [] →
-      ElaboratesBindings purpose ((binding.name, x) :: scope) rest final body sites →
-      ElaboratesBindings purpose scope (binding :: rest) final (⟨x, .atom a⟩ :: body) sites
-  | operation {scope binding rest final x head tail hs ts} :
-      BinderLegal (scope.map Prod.fst) binding.name →
-      ElaboratesExpr purpose scope binding.rhs (.var x) head hs → head ≠ [] →
-      ElaboratesBindings purpose ((binding.name, x) :: scope) rest final tail ts →
-      ElaboratesBindings purpose scope (binding :: rest) final (head ++ tail) (hs ++ ts)
-
-theorem ElaboratesBindings.headLegal {purpose} {scope : Scope} {binding : Binding}
-    {rest final body sites} (h : ElaboratesBindings purpose scope (binding :: rest) final body sites) :
-    BinderLegal (scope.map Prod.fst) binding.name := by
-  cases h with
-  | atom legal _ _ => exact legal
-  | operation legal _ _ _ => exact legal
-
-/-- Exactly one origin per addition, in evaluation order, with globally fresh binders. -/
-def additionBinders (body : List Core.Stmt) : List ConcreteSpec.Var :=
-  body.filterMap fun stmt => match stmt.e with
-    | .atom _ => none
-    | .add .. => some stmt.x
-
-private theorem additionBinders_append (left right : List Core.Stmt) :
-    additionBinders (left ++ right) = additionBinders left ++ additionBinders right :=
-  List.filterMap_append
-
-def OriginWellFormed (core : Elab.Output) : Prop :=
-  (core.program.body.map (·.x)).Nodup ∧ core.sites.map (·.binding) = additionBinders core.program.body
-
-private theorem elaboratesExpr_origins {purpose} {scope : Scope} {expr : Expr} {ret : Core.Atom}
-    {body : List Core.Stmt} {sites : List Elab.SourceSite}
-    (h : ElaboratesExpr purpose scope expr ret body sites) :
-    sites.map (·.binding) = additionBinders body := by
-  induction h with
-  | integer | «local» => rfl
-  | add _ _ _ ih₁ ih₂ => simp [List.map_append, additionBinders_append, ih₁, ih₂]; rfl
-  | addBindLeft _ _ _ ih₂ => simp [additionBinders, List.map_append, ih₂]
-
-private theorem elaboratesBindings_origins {purpose} {scope final : Scope} {bindings : List Binding}
-    {body : List Core.Stmt} {sites : List Elab.SourceSite}
-    (h : ElaboratesBindings purpose scope bindings final body sites) :
-    sites.map (·.binding) = additionBinders body := by
-  induction h with
-  | nil => rfl
-  | atom _ _ _ ih => exact ih
-  | operation _ h _ _ ih =>
-    simp only [List.map_append, additionBinders_append]
-    rw [elaboratesExpr_origins h, ih]
-
-/-- Fresh IDs are checked across the whole elaboration, including temporary bindings. -/
-def Elaborates (purpose : Purpose) (ast : Program) (core : Elab.Output) : Prop :=
-  ast.name = "main" ∧ (core.program.body.map (·.x)).Nodup ∧
-  ∃ bindings expr scope body tail sites origins,
-    checkBody ast.body = .ok (bindings, expr) ∧
-    ElaboratesBindings purpose [] bindings scope body sites ∧
-    ElaboratesExpr purpose scope expr core.program.ret tail origins ∧
-    core.program.body = body ++ tail ∧ core.sites = sites ++ origins
-
-theorem Elaborates.originWellFormed {purpose} {ast : Program} {core : Elab.Output}
-    (h : Elaborates purpose ast core) : OriginWellFormed core := by
-  obtain ⟨_, fresh, _, _, _, _, _, _, _, _, bindings, expr, body, sites⟩ := h
-  refine ⟨fresh, ?_⟩
-  rw [body, sites, List.map_append, additionBinders_append]
-  rw [elaboratesBindings_origins bindings, elaboratesExpr_origins expr]
-
 /-- Conformance uses the same static checker as the registered Core entry. -/
 def ConformanceStatic (core : Elab.Output) : Prop :=
   (ConcreteSpec.checkProgramWith .runtime (Core.toCore core.program)).isOk = true
@@ -127,6 +38,106 @@ private def coreEvaluation (input : String × Elab.Output) (fuel : Nat) : Evalua
 
 def coreSemantics : Semantics (String × Elab.Output) :=
   evaluatorSemantics coreEvaluation
+
+/-- The unchecked Core observation looks up precisely the first source
+operator that traps, using the prepared addition's binding identity. -/
+theorem sourceTrap_coreObservation {ast : Program} {core : Elab.Output} {operator : Span}
+    (path : String) (prepared : Admission.prepareParsed .eligibility ast = .ok core)
+    (trapped : ConcreteSpec.Slice0Source.run ast =
+      .error (.trap .arithmeticOverflow operator)) :
+    ∃ id, coreSemantics.observes (path, core)
+      (trapObservation ⟨.arithmeticOverflow, ⟨id⟩, ⟨operator.start, operator.stop⟩,
+        ⟨path, operator.line, operator.column⟩⟩) := by
+  have ⟨fresh, origins⟩ := (Admission.prepareParsed_elaborates prepared).originWellFormed
+  obtain ⟨p, prep, rfl⟩ := Admission.prepareParsed_payload prepared
+  obtain ⟨index, binding, row, span, ⟨lhs, rhs, addition⟩, first, earlier⟩ :=
+    ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_firstTrap ast .eligibility prep trapped
+  let out := Elab.LocatedOutput.erase p
+  let program := Core.toCore out.program
+  have bodyRow : out.program.body[index]? = some binding.statement := by
+    change (p.bindings.map (·.statement))[index]? = _
+    rw [List.getElem?_map, row]
+    rfl
+  have bound : index < out.program.body.length := List.getElem?_eq_some_iff.mp bodyRow |>.1
+  let isTrap (i : Nat) : Bool := match Core.run program (i + 1) with
+    | .trap _ => true
+    | _ => false
+  have firstIndex : (List.range out.program.body.length).find? isTrap = some index := by
+    refine List.find?_eq_some_iff_getElem.mpr ⟨?_, index, by simpa only [List.length_range] using bound,
+      List.getElem_range _, ?_⟩
+    · change (match Core.run program (index + 1) with | .trap _ => true | _ => false) = true
+      rw [show Core.run program (index + 1) = _ from first]
+    · intro j hj
+      rw [List.getElem_range]
+      have notYet := earlier (j + 1) (Nat.succ_le_of_lt hj)
+      change (!(match Core.run program (j + 1) with | .trap _ => true | _ => false)) = true
+      rw [show Core.run program (j + 1) = _ from notYet]
+      rfl
+  let getSite (p : Elab.SourceSite × Nat) : Option (Nat × Span) :=
+    if p.1.binding == binding.statement.x then some (p.2, p.1.operator) else none
+  let site : Elab.SourceSite := ⟨binding.statement.x, binding.operationSpan⟩
+  have present : site ∈ out.sites := by
+    unfold out Elab.LocatedOutput.erase
+    exact List.mem_filterMap.mpr ⟨binding, List.mem_of_getElem? row, by simp [addition, site]⟩
+  have unique : (out.sites.map (·.binding)).Nodup := by
+    rw [origins]
+    unfold additionBinders
+    -- The addition binders form a sublist of all the fresh binders.
+    apply List.Nodup.sublist _ fresh
+    induction out.program.body with
+    | nil => exact .slnil
+    | cons b bs ih =>
+      cases h : b.e with
+      | atom => simpa only [List.filterMap_cons, h, List.map_cons] using List.Sublist.cons b.x ih
+      | add => simpa only [List.filterMap_cons, h, List.map_cons] using List.Sublist.cons_cons b.x ih
+  obtain ⟨id, siteIndex⟩ := List.mem_iff_getElem?.mp present
+  have atIndex : (site, id) ∈ out.sites.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr siteIndex
+  have found : ∃ found, out.sites.zipIdx.findSome? getSite = some found := by
+    cases h : out.sites.zipIdx.findSome? getSite with
+    | some found => exact ⟨found, rfl⟩
+    | none =>
+      have impossible := List.findSome?_eq_none_iff.mp h _ atIndex
+      simp [getSite, site] at impossible
+  obtain ⟨⟨j, located⟩, picked⟩ := found
+  obtain ⟨⟨candidate, k⟩, member, result⟩ := List.exists_of_findSome?_eq_some picked
+  have selects : candidate.binding = binding.statement.x ∧ k = j ∧ candidate.operator = located := by
+    simpa [getSite, beq_iff_eq, ite_eq_left_iff] using result
+  obtain ⟨binder, rfl, rfl⟩ := selects
+  have sameIndex : k = id := by
+    have atK := List.mk_mem_zipIdx_iff_getElem?.mp member
+    apply unique.eq_of_getElem?_eq (by simpa using (List.getElem?_eq_some_iff.mp atK).1)
+    simp only [List.getElem?_map, atK, siteIndex, Option.map_some, binder]
+    rfl
+  have sameSite : candidate = site :=
+    Option.some.inj ((List.mk_mem_zipIdx_iff_getElem?.mp member).symm.trans
+      (by simpa only [sameIndex] using siteIndex))
+  have steps : ∀ fuel ≤ index + 1,
+      Steps (coreSemantics.step (path, out)) (0 : Nat) fuel := by
+    intro fuel
+    induction fuel with
+    | zero => intro _; exact .nil _
+    | succ fuel ih =>
+      intro le
+      refine (ih (Nat.le_of_succ_le le)).append (.cons ⟨?_, rfl⟩ (.nil _))
+      change coreEvaluation (path, out) fuel = .running
+      unfold coreEvaluation coreEvaluationWith
+      dsimp only
+      have running : Core.run program fuel = .outOfFuel := earlier fuel (Nat.le_of_succ_le_succ le)
+      rw [running]
+  refine ⟨k, index + 1, ⟨(0 : Nat), rfl, steps _ (Nat.le_refl _)⟩, ?_⟩
+  change coreEvaluation (path, out) (index + 1) = .finished _
+  unfold coreEvaluation coreEvaluationWith
+  dsimp only
+  rw [show Core.run program (index + 1) = _ from first]
+  change (List.range out.program.body.length).find? (fun i =>
+    match Core.run (Core.toCore out.program) (i + 1) with
+    | .trap _ => true
+    | _ => false) = _ at firstIndex
+  change out.sites.zipIdx.findSome? (fun pair =>
+    if pair.1.binding == binding.statement.x then some (pair.2, pair.1.operator) else none) =
+      _ at picked
+  simp only [firstIndex, bodyRow, picked, sameSite, show site.operator = operator from span]
+  rfl
 
 /-- Admission evidence selects the residual operations. This fixes their runtime indices
 on the source side from exact Core alone, independently of the emitted table. -/
@@ -215,10 +226,18 @@ def ParserContract : EdgeContract
   correspondence := Derives
 
 def ElaborationContract (purpose : Purpose) : EdgeContract (Graph (Admission.prepareParsed purpose)) where
-  kind := .namedPremise "P_elab"
+  kind := .directProof
   inputInvariant := ParserContract.outputInvariant
   outputInvariant := OriginWellFormed
-  correspondence := Elaborates purpose
+  correspondence := fun ast out =>
+    Elaborates purpose ast out ∧
+      ConcreteSpec.Slice0Source.run ast =
+        ConcreteSpec.StageInterface.SurfacePreparation.runLocated out.located
+
+theorem ElaborationContract.sound (purpose : Purpose) : (ElaborationContract purpose).sound := by
+  intro ast out prepared _
+  have shape := Admission.prepareParsed_elaborates prepared
+  exact ⟨shape.originWellFormed, shape, Admission.prepareParsed_preservesLocated prepared⟩
 
 def AdmissionContract : EdgeContract (Graph Admission.check) where
   kind := .directProof
@@ -266,7 +285,6 @@ preservation. Evaluator adequacy also compares finite prefixes and arbitrary fue
 structure SharedSound {target : LCB.Target} (m : SharedModels target) : Prop where
   lexer : LexerContract.sound
   parser : ParserContract.sound
-  elaboration : ∀ purpose, (ElaborationContract purpose).sound
   admission : AdmissionContract.sound
   admittedMIR : (AdmittedMIRContract m).sound
   uncheckedMIR : (UncheckedMIRContract m).sound
@@ -302,7 +320,7 @@ structure SharedSound {target : LCB.Target} (m : SharedModels target) : Prop whe
 /-- Exact source-to-admitted-Core derivation recorded in the production output. -/
 def Frontend (input : Stages.Input) (out : Stages.Output) : Prop :=
   Lexes input.source out.tokens input.fileId ∧ Derives out.tokens out.ast ∧
-  Elaborates .admission out.ast out.core ∧
+  (ElaborationContract .admission).correspondence out.ast out.core ∧
   ∃ admitted, Admission.check out.core = .ok admitted ∧ admitted.core = out.core ∧
     admitted.tokens = out.evidence ∧ Core.Checked (Core.toCore out.core.program)
 
@@ -681,7 +699,7 @@ def UncheckedFrontend (input : Stages.Input) (core : Elab.Output) : Prop :=
     Admission.prepareParsed .eligibility ast = .ok core ∧
     Lexes input.source (Parse.surfaceTokens stream) input.fileId ∧
     Derives (Parse.surfaceTokens stream) ast ∧
-    Elaborates .eligibility ast core
+    (ElaborationContract .eligibility).correspondence ast core
 
 def UncheckedOrigins (input : Stages.Input) (core : Elab.Output) (bir : BIR.Program) : Prop :=
   ∃ mir, MIR.lowerUnchecked core = .ok mir ∧
@@ -1507,9 +1525,8 @@ private theorem lcbToInstant {i : LCBInput} {value : Source.Value}
 theorem answerFrontend : Frontend answerInput answerOutput := by
   with_unfolding_all
     refine ⟨Stages.compile_lexes answerCompiles, Stages.compile_parses answerCompiles, ?_, ?_⟩
-    · refine ⟨rfl, by decide, [], _, [], [], _, [], _, rfl, .nil [], ?_, rfl, rfl⟩
-      exact .add trivial (.integer (purpose := .admission) 20 _ (suffix := none) rfl)
-        (.integer (purpose := .admission) 22 _ (suffix := none) rfl)
+    · exact ((ElaborationContract.sound .admission) answerOutput.ast answerOutput.core rfl
+        ⟨_, Stages.compile_parses answerCompiles⟩).2
     · have admitted : ∃ a, Admission.check answerOutput.core = .ok a := ⟨_, rfl⟩
       obtain ⟨a, h⟩ := admitted
       obtain ⟨same, tokens⟩ := Admission.check_evidence h
