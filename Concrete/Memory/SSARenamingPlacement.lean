@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenaming
+import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.Execution
 
 namespace Concrete.Memory.SSARenaming
@@ -9,6 +10,303 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 
 def atPoint (q : (MemoryRegisters language profile)) (block : BlockId) (instruction : Nat) : (MemoryRegisters language profile) :=
   {q with block, instruction}
+
+private theorem registerClass_at {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph)) (root : PlaceId) :
+    (ssa.regView (language := language)).metaView.classAt fn root =
+      AList.lookup (AList.map (fun _ => StorageClass.materialized) locals ++
+        AList.map (fun _ => StorageClass.virtual) (registerDecls (graphBase locals graph) graph)) root := by
+  unfold Memory.classAt SSA.regView registerView
+  dsimp only
+  rw [List.map_map]
+  change ((AList.lookup (AList.map (fun (locals, graph) =>
+    AList.map (fun _ => StorageClass.materialized) locals ++
+      AList.map (fun _ => StorageClass.virtual) (registerDecls (graphBase locals graph) graph))
+    ssa.functions) fn).bind fun table => AList.lookup table root) = _
+  rw [AList.lookup_map, found]
+  rfl
+
+/-- A definition in a stored SSA function decodes to a virtual root.
+The register base places all such definitions beyond the physical locals. -/
+theorem registerClass_of_def {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) :
+    let base := graphBase locals graph
+    (ssa.regView (language := language)).metaView.classAt fn (BIR.register base reg).logical.root =
+      some .virtual := by
+  dsimp only
+  let base := graphBase locals graph
+  let root := (BIR.register base reg).logical.root
+  change (ssa.regView (language := language)).metaView.classAt fn root = some .virtual
+  rw [registerClass_at found, AList.lookup_append]
+  have noPhysical : AList.lookup (AList.map (fun _ => StorageClass.materialized) locals) root = none := by
+    rw [AList.lookup_map]
+    cases h : AList.lookup locals root with
+    | none => rfl
+    | some foundTy =>
+      have below := local_lt_graphBase (g := graph) (AList.lookup_mem h)
+      change base + reg.id < base at below
+      omega
+  rw [noPhysical]
+  change AList.lookup (AList.map (fun _ => StorageClass.virtual) (registerDecls base graph)) root = some .virtual
+  rw [AList.lookup_map]
+  have member : (root, ty) ∈ registerDecls base graph :=
+    List.mem_map_of_mem defined
+  obtain ⟨_, registerType⟩ := AList.lookup_isSome_of_mem member
+  rw [registerType]
+  rfl
+
+theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.classAt fn root = some .materialized := by
+  rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
+  rfl
+
+theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.rootType fn root = some ty := by
+  unfold Memory.rootType SSA.regView registerView
+  dsimp only
+  rw [List.map_map]
+  change ((AList.lookup (AList.map (fun (entry : LocalTypes _ × SSAGraph lang) =>
+    let (locals, graph) := entry
+    let base := graphBase locals graph
+    (locals ++ registerDecls base graph,
+      (⟨graph.entry, graph.blocks.map fun (block : SSABlock lang) =>
+        ⟨block.id, block.params.map (fun (p : Sigma (SSAValue language.operands.Ty)) => ⟨p.1, BIR.register (language := language) base p.2⟩),
+          [], lowerSSATerm base block.ending, block.boundaryOrigins⟩⟩ : MemoryGraph lang)))
+    ssa.functions) fn).bind fun (locals, _) => AList.lookup locals root) = _
+  rw [AList.lookup_map, found]
+  exact AList.lookup_append_some localType
+
+private theorem lookup_filter_key {Ty : Type} {locals : LocalTypes Ty} {root ty}
+    (keep : PlaceId → Bool) (kept : keep root = true) (found : AList.lookup locals root = some ty) :
+    AList.lookup (locals.filter fun p => keep p.1) root = some ty := by
+  induction locals with
+  | nil => cases found
+  | cons head tail ih =>
+    obtain ⟨key, value⟩ := head
+    by_cases same : key = root
+    · subst key
+      simpa [List.filter_cons, kept, AList.lookup] using found
+    · have later := ih (by simpa [AList.lookup, same] using found)
+      cases keyKept : keep key <;> simp [keyKept, AList.lookup, same, later]
+
+open ReferenceSSA in
+/-- A declaration classified as materialized keeps its root, type and
+storage class in the register view produced by a successful build. -/
+theorem buildSSA_materializedSlot {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) {fn root} {ty : EarlyTy}
+    (declared : memory.rootType (language := sliceLanguage slice) fn root = some ty)
+    (materialized : memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    let view := (ssa.regView (language := sliceLanguage slice)).metaView
+    view.rootType fn root = some ty ∧ view.classAt fn root = some .materialized := by
+  change ((AList.lookup memory.functions fn).bind (fun row => AList.lookup row.1 root)) = some ty at declared
+  cases source : AList.lookup memory.functions fn with
+  | none => rw [source] at declared; cases declared
+  | some row =>
+    obtain ⟨locals, graph⟩ := row
+    rw [source] at declared
+    change AList.lookup locals root = some ty at declared
+    obtain ⟨physical, stored, found, lowered⟩ := buildSSA_function_lookup built source
+    have physicalEq := (Register.lowerFunction_metadata lowered).2
+    change physical = physicalLocals memory.storage fn locals at physicalEq
+    have classified : AList.lookup ((AList.lookup memory.storage fn).getD []) root = some .materialized := by
+      unfold Memory.classAt at materialized
+      cases classes : AList.lookup memory.storage fn with
+      | none => simp [classes] at materialized
+      | some row => simpa [classes, Option.bind] using materialized
+    have preserved : AList.lookup physical root = some ty := by
+      rw [physicalEq]
+      exact lookup_filter_key (fun key => AList.lookup ((AList.lookup memory.storage fn).getD []) key ==
+        some .materialized) (by rw [classified]; rfl) declared
+    exact ⟨registerType_of_local found preserved, registerClass_of_local found preserved⟩
+
+private theorem mutableRegisterRows {scopeTy : Type} {fn : FnId} {root : PlaceId}
+    (table : AList FnId (List PlaceId)) (rows : List (FnId × LocalTypes scopeTy))
+    (physical : ∀ registers, (fn, registers) ∈ rows → root ∉ List.map Prod.fst registers) :
+    let extended := rows.foldl (fun table (key, registers) =>
+      if registers.isEmpty then table
+      else (key, List.map Prod.fst registers ++ (AList.lookup table key).getD []) :: AList.erase table key) table
+    ((AList.lookup extended fn).getD []).contains root = ((AList.lookup table fn).getD []).contains root := by
+  induction rows generalizing table with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨key, registers⟩ := row
+    dsimp only [List.foldl_cons]
+    rw [ih _ (fun registers member => physical registers (.tail _ member))]
+    split
+    · rfl
+    · by_cases same : key = fn
+      · subst key
+        have absent : (List.map Prod.fst registers).contains root = false := by
+          simpa using physical registers (.head _)
+        rw [AList.lookup_cons, ite_eq_left rfl]
+        change (List.map Prod.fst registers ++ ((AList.lookup table fn).getD [])).contains root = _
+        rw [List.contains_append, absent]
+        rfl
+      · simp [AList.lookup_cons, same, AList.lookup_erase, Ne.symm same]
+
+theorem registerMutable_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    (formed : (List.map Prod.fst ssa.functions).Nodup)
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    ((AList.lookup (ssa.regView (language := language)).metaView.mutableLocals fn).getD []).contains root =
+      ((AList.lookup ssa.mutableLocals fn).getD []).contains root := by
+  let rows := List.map (fun (key, locals, graph) =>
+    (key, registerDecls (graphBase locals graph) graph)) ssa.functions
+  have physical : ∀ registers, (fn, registers) ∈ rows → root ∉ List.map Prod.fst registers := by
+    intro registers member
+    obtain ⟨⟨key, rowLocals, rowGraph⟩, inSSA, eq⟩ := List.mem_map.mp member
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    have ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ((AList.lookup_of_mem formed inSSA).symm.trans found))
+    intro register
+    obtain ⟨entry, inRegs, expected⟩ := List.mem_map.mp register
+    obtain ⟨reg, _, rfl⟩ := List.mem_map.mp inRegs
+    have below := local_lt_graphBase (g := rowGraph) (AList.lookup_mem localType)
+    change root.id < graphBase rowLocals rowGraph at below
+    have idEq := congrArg PlaceId.id expected
+    change graphBase rowLocals rowGraph + reg.2.id = root.id at idEq
+    omega
+  have folded := mutableRegisterRows ssa.mutableLocals rows physical
+  unfold SSA.regView registerView
+  dsimp only
+  rw [List.foldl_map]
+  dsimp only
+  dsimp only [rows] at folded
+  rw [List.foldl_map] at folded
+  dsimp only at folded
+  with_unfolding_all exact folded
+
+private theorem filterMutable_classified {slice : Slice} (memory : ReferenceSSA.EarlyMem slice profile)
+    (fn : FnId) (root : PlaceId)
+    (materialized : memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    ((AList.lookup memory.materializedMutableLocals fn).getD []).contains root =
+      ((AList.lookup memory.mutableLocals fn).getD []).contains root := by
+  have classified : AList.lookup ((AList.lookup memory.storage fn).getD []) root = some .materialized := by
+    unfold Memory.classAt at materialized
+    cases classes : AList.lookup memory.storage fn with
+    | none => simp [classes] at materialized
+    | some row => simpa [classes, Option.bind] using materialized
+  unfold Memory.materializedMutableLocals
+  generalize tableEq : memory.mutableLocals = table
+  clear tableEq
+  induction table with
+  | nil => rfl
+  | cons head tail ih =>
+    obtain ⟨key, roots⟩ := head
+    by_cases same : key = fn
+    · subst key
+      simp only [List.map_cons, AList.lookup_cons, ite_true, Option.getD_some]
+      rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem, List.mem_filter]
+      simp [classified]
+    · rw [List.map_cons, AList.lookup_cons, AList.lookup_cons, ite_eq_right same, ite_eq_right same]
+      exact ih
+
+open ReferenceSSA in
+theorem buildSSA_materializedMutable {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) {fn root} {ty : EarlyTy}
+    (declared : memory.rootType (language := sliceLanguage slice) fn root = some ty)
+    (materialized : memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    let view := (ssa.regView (language := sliceLanguage slice)).metaView
+    ((AList.lookup view.mutableLocals fn).getD []).contains root =
+      ((AList.lookup memory.mutableLocals fn).getD []).contains root := by
+  change ((AList.lookup memory.functions fn).bind (fun row => AList.lookup row.1 root)) = some ty at declared
+  cases source : AList.lookup memory.functions fn with
+  | none => rw [source] at declared; cases declared
+  | some row =>
+    obtain ⟨locals, graph⟩ := row
+    rw [source] at declared
+    change AList.lookup locals root = some ty at declared
+    obtain ⟨physical, target, found, lowered⟩ := buildSSA_function_lookup built source
+    have physicalEq := (Register.lowerFunction_metadata lowered).2
+    change physical = physicalLocals memory.storage fn locals at physicalEq
+    have classified : AList.lookup ((AList.lookup memory.storage fn).getD []) root = some .materialized := by
+      unfold Memory.classAt at materialized
+      cases classes : AList.lookup memory.storage fn with
+      | none => simp [classes] at materialized
+      | some row => simpa [classes, Option.bind] using materialized
+    have preserved : AList.lookup physical root = some ty := by
+      rw [physicalEq]
+      exact lookup_filter_key (fun key => AList.lookup ((AList.lookup memory.storage fn).getD []) key ==
+        some .materialized) (by rw [classified]; rfl) declared
+    have equal := registerMutable_of_local found (buildSSA_wf built).1.formed.functionsNodup preserved
+    obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+    exact equal.trans (filterMutable_classified memory fn root materialized)
+
+open ReferenceSSA in
+theorem buildSSA_frameCompat {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) (fn : FnId) :
+    FrameCompat (language := sliceLanguage slice) memory ssa fn := by
+  refine ⟨fun _ _ declared materialized => (buildSSA_materializedSlot built declared materialized).1,
+    fun _ _ declared materialized => (buildSSA_materializedSlot built declared materialized).2, ?_,
+    fun _ _ declared materialized => buildSSA_materializedMutable built declared materialized⟩
+  intro root
+  obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+  rfl
+
+private theorem lookupIsSome_keys {κ α : Type} [DecidableEq κ] [BEq κ] [LawfulBEq κ]
+    (table : AList κ α) (key : κ) :
+    (AList.lookup table key).isSome = (List.map Prod.fst table).contains key := by
+  induction table with
+  | nil => rfl
+  | cons row rest ih =>
+    obtain ⟨head, value⟩ := row
+    by_cases same : head = key
+    · subst head
+      simp [AList.lookup]
+    · simp [AList.lookup, same, Ne.symm same, ih]
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- The body head of each source block, with the actual entry environment and
+segment lowering used by the producer. -/
+def ReferenceBlockHead {slice : Slice}
+    (source : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : EarlyMemBlock slice)
+    (witness : RenamingWitness EarlyTy (EarlyLowering slice).literal) : Prop :=
+  ∃ (locals : LocalTypes EarlyTy) (graph : EarlyMemGraph slice) (physical : LocalTypes EarlyTy)
+      (target : EarlySSAGraph slice) (plan : BlockPlan slice) (nr nb : Nat) (segment : LoweredSegment slice),
+    AList.lookup source.functions fn = some (locals, graph) ∧
+    witness.blockMap block.id = some block.id ∧ witness.entryRho block.id = plan.env ∧
+    AList.lookup ssa.functions fn = some (physical, target) ∧
+    lowerInsts ((AList.lookup source.storage fn).getD []) graph (computeBlockPlans graph).1
+      fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
+    target.blocks.find? (·.id == block.id) = some
+      ⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- Successful production gives a program witness whose block entries
+identify the heads and environments of the segments actually emitted. -/
+theorem buildSSA_programRenaming {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) :
+    Nonempty (ProgramRenaming (language := sliceLanguage slice) memory ssa (ReferenceBlockHead memory ssa)) := by
+  let witness (fn : FnId) : RenamingWitness EarlyTy (EarlyLowering slice).literal :=
+    ⟨some, fun block =>
+      match AList.lookup memory.functions fn with
+      | none => Env.empty
+      | some (_, graph) => ((lookupPlan (computeBlockPlans graph).1 block).map BlockPlan.env).getD Env.empty⟩
+  refine ⟨⟨witness, ?_, fun fn _ => buildSSA_frameCompat built fn, ?_, ?_⟩⟩
+  · obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · intro fn
+    change ((AList.lookup memory.functions fn).map Prod.snd).isSome = (AList.lookup ssa.functions fn).isSome
+    simp only [Option.isSome_map, lookupIsSome_keys, buildSSA_functionKeys built]
+  · intro fn graph found block member
+    change (AList.lookup memory.functions fn).map Prod.snd = some graph at found
+    obtain ⟨⟨locals, storedGraph⟩, lookup, same⟩ := Option.map_eq_some_iff.mp found
+    change storedGraph = graph at same
+    subst storedGraph
+    obtain ⟨physical, target, plan, nr, nb, segment, targetLookup, planFound, lowered, body⟩ :=
+      buildSSA_stored_head built lookup member
+    exact ⟨locals, graph, physical, target, plan, nr, nb, segment, lookup, rfl,
+      by simp [witness, lookup, planFound], targetLookup, lowered, body⟩
 
 /-- Placement and writes consult frame metadata but do not consult CFG bodies
 or the program counter. -/
@@ -21,6 +319,34 @@ structure PlacementMetadata (source target : Memory lang profile)
     ((AList.lookup source.mutableLocals fn).getD []).contains root =
       ((AList.lookup target.mutableLocals fn).getD []).contains root
   declarations : source.declarations = target.declarations
+
+theorem PlacementMetadata.restrict {m s : Memory lang profile} {large small : FnId → PlaceId → Prop}
+    (metadata : PlacementMetadata m s large) (included : ∀ fn root, small fn root → large fn root) :
+    PlacementMetadata m s small :=
+  ⟨fun fn root tracked => metadata.types fn root (included fn root tracked),
+    fun fn root tracked => metadata.classes fn root (included fn root tracked), metadata.layouts,
+    fun fn root tracked => metadata.mutable fn root (included fn root tracked), metadata.declarations⟩
+
+open ReferenceSSA in
+theorem buildSSA_placementMetadata {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) :
+    PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView memory
+      (fun fn root => ∃ ty, memory.rootType (language := sliceLanguage slice) fn root = some ty ∧
+        memory.classAt (language := sliceLanguage slice) fn root = some .materialized) := by
+  have frame := buildSSA_frameCompat built
+  have headers :
+      (ssa.regView (language := sliceLanguage slice)).metaView.layouts = memory.layouts ∧
+      (ssa.regView (language := sliceLanguage slice)).metaView.declarations = memory.declarations := by
+    obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+    exact ⟨rfl, rfl⟩
+  refine ⟨?_, ?_, headers.1, ?_, headers.2⟩
+  · rintro fn root ⟨ty, declared, materialized⟩
+    exact ((frame fn).types root ty declared materialized).trans declared.symm
+  · rintro fn root ⟨ty, declared, materialized⟩
+    exact ((frame fn).classes root ty declared materialized).trans materialized.symm
+  · rintro fn root ⟨ty, declared, materialized⟩
+    exact (frame fn).mutable root ty declared materialized
 
 variable {scope : FnId → PlaceId → Prop}
 
@@ -433,37 +759,57 @@ theorem PlacementMetadata.symm {m s : Memory lang profile} (h : PlacementMetadat
     fun fn root tracked => (h.classes fn root tracked).symm, h.layouts.symm,
     fun fn root tracked => (h.mutable fn root tracked).symm, h.declarations.symm⟩
 
+theorem beginsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {root ceiling}
+    (tick : m.Begins q root n ceiling) :
+    n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
+      n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
+  rcases tick.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 private theorem PlacementMetadata.freshLayoutsFrom {m s : Memory lang profile}
-    (h : PlacementMetadata m s (fun _ _ => True)) (fn : FnId) (live roots : List PlaceId) :
+    (h : PlacementMetadata m s scope) (fn : FnId) (live roots : List PlaceId)
+    (tracked : ∀ root ∈ roots, scope fn root) :
     m.freshLayoutsFrom fn live roots = s.freshLayoutsFrom fn live roots := by
   induction roots generalizing live with
   | nil => rfl
   | cons root rest ih =>
-    simp only [Memory.freshLayoutsFrom, h.classes _ _ trivial, h.layoutAt, ih]
+    have tail := fun live => ih live (fun root member => tracked root (.tail _ member))
+    simp only [Memory.freshLayoutsFrom, h.classes _ _ (tracked root (.head _)), h.layoutAt, tail]
 
-theorem PlacementMetadata.fits {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
-    (q : (MemoryRegisters language profile)) (block pc) (params : List (Sigma (MemoryPlace language.operands.Ty))) :
+theorem PlacementMetadata.fits {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    (q : (MemoryRegisters language profile)) (block pc) (params : List (Sigma (MemoryPlace language.operands.Ty)))
+    (tracked : ∀ p ∈ params, scope q.frame p.2.logical.root) :
     m.ParamSpaceFits params q ↔ s.ParamSpaceFits params (atPoint q block pc) := by
   unfold Memory.ParamSpaceFits Memory.freshLayouts
-  rw [h.freshLayoutsFrom]
+  rw [h.freshLayoutsFrom _ _ _ (fun root member => by
+    obtain ⟨param, inParams, eq⟩ := List.mem_map.mp member
+    exact eq ▸ tracked param inParams)]
   rfl
 
-theorem PlacementMetadata.writeParams {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
+theorem PlacementMetadata.writeParams {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     {params values} {q n : (MemoryRegisters language profile)} {mode ceiling} (tick : m.WriteParams params values q n mode ceiling)
-    (block pc) : s.WriteParams params values (atPoint q block pc) (atPoint n block pc) mode ceiling := by
+    (block pc) (tracked : ∀ p ∈ params, scope q.frame p.2.logical.root) :
+    s.WriteParams params values (atPoint q block pc) (atPoint n block pc) mode ceiling := by
   induction tick with
   | nil => exact .nil _
   | @cons ty p params value values start opened saved n mode ceiling beginTick writeTick _ ih =>
-    refine .cons ?_ (h.writes writeTick block pc trivial) ih
+    have trackHead := tracked ⟨ty, p⟩ (.head _)
+    have frameOpen : opened.frame = start.frame := by
+      split at beginTick
+      · cases beginTick
+        rfl
+      · exact (beginsPoint beginTick).2.2.1
+    have frameSaved := (writesPoint writeTick).2.2.1.trans frameOpen
+    refine .cons ?_ (h.writes writeTick block pc (frameOpen.symm ▸ trackHead))
+      (ih fun param member => frameSaved.symm ▸ tracked param (.tail _ member))
     change (if start.live.contains p.logical.root then atPoint opened block pc = atPoint start block pc
       else s.Begins (atPoint start block pc) p.logical.root (atPoint opened block pc) ceiling)
     by_cases live : start.live.contains p.logical.root = true
     · simp only [live, ite_true] at beginTick ⊢
       exact congrArg (fun q => atPoint q block pc) beginTick
     · simp only [live] at beginTick ⊢
-      exact h.begins beginTick block pc trivial
+      exact h.begins beginTick block pc trackHead
   | exhausted absent =>
-    exact .exhausted (fun fit => absent ((h.fits _ block pc _).mpr fit))
+    exact .exhausted (fun fit => absent ((h.fits _ block pc _ tracked).mpr fit))
 
 private theorem PlacementMetadata.resident {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) (range : Hybrid.Range) :
@@ -479,31 +825,31 @@ theorem PlacementMetadata.checkpoint {m s : Memory lang profile} (h : PlacementM
   simp only [h.resident q block pc]
   rfl
 
-private theorem PlacementMetadata.ceiling {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
-    (q : (MemoryRegisters language profile)) (block pc) (roots : List PlaceId) :
+private theorem PlacementMetadata.ceiling {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    (q : (MemoryRegisters language profile)) (block pc) (roots : List PlaceId)
+    (tracked : ∀ root ∈ roots, scope q.frame root) :
     m.transferCeiling q roots = s.transferCeiling (atPoint q block pc) roots := by
   unfold Memory.transferCeiling Memory.freshLayouts
-  rw [h.freshLayoutsFrom]
+  rw [h.freshLayoutsFrom _ _ _ tracked]
   rfl
 
-theorem PlacementMetadata.paramOutcome {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
+theorem PlacementMetadata.paramOutcome {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     {params values} {q n : (MemoryRegisters language profile)} {mode} (tick : m.ParamOutcome params values q n mode)
-    (block pc) : s.ParamOutcome params values (atPoint q block pc) (atPoint n block pc) mode := by
+    (block pc) (tracked : ∀ p ∈ params, scope q.frame p.2.logical.root) :
+    s.ParamOutcome params values (atPoint q block pc) (atPoint n block pc) mode := by
   cases mode
-  · exact h.writeParams tick block pc
+  · exact h.writeParams tick block pc tracked
   · obtain ⟨failed, ⟨fits, next, path⟩, unavailable⟩ := tick
-    refine ⟨h.writeParams failed block pc, ⟨?_, atPoint next block pc, ?_⟩,
-      fun existsSpace => unavailable ((h.fits _ block pc _).mpr existsSpace)⟩
-    · rw [← h.ceiling]
+    refine ⟨h.writeParams failed block pc tracked, ⟨?_, atPoint next block pc, ?_⟩,
+      fun existsSpace => unavailable ((h.fits _ block pc _ tracked).mpr existsSpace)⟩
+    · rw [← h.ceiling _ _ _ _ (fun root member => by
+        obtain ⟨param, inParams, eq⟩ := List.mem_map.mp member
+        exact eq ▸ tracked param inParams)]
       exact (h.checkpoint q block pc _).mp fits
-    · rw [← h.ceiling]
-      exact h.writeParams path block pc
-
-theorem beginsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {root ceiling}
-    (tick : m.Begins q root n ceiling) :
-    n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
-      n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
-  rcases tick.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · rw [← h.ceiling _ _ _ _ (fun root member => by
+        obtain ⟨param, inParams, eq⟩ := List.mem_map.mp member
+        exact eq ▸ tracked param inParams)]
+      exact h.writeParams path block pc tracked
 
 theorem writeParamsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {params values mode ceiling}
     (step : m.WriteParams params values q n mode ceiling) :
@@ -540,32 +886,39 @@ theorem atPoint_self (q : (MemoryRegisters language profile)) : atPoint q q.bloc
   rcases q with ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩
   rfl
 
-theorem PlacementMetadata.begins_same {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
-    {q n : (MemoryRegisters language profile)} {root ceiling} (step : m.Begins q root n ceiling) :
+theorem PlacementMetadata.begins_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    {q n : (MemoryRegisters language profile)} {root ceiling} (step : m.Begins q root n ceiling)
+    (tracked : scope q.frame root) :
     s.Begins q root n ceiling := by
   have ⟨blk, pc, _⟩ := beginsPoint step
-  have tick := h.begins step q.block q.instruction trivial
+  have tick := h.begins step q.block q.instruction tracked
   have same : atPoint n q.block q.instruction = n := by rw [← blk, ← pc, atPoint_self]
   simpa only [atPoint_self, same] using tick
 
-theorem PlacementMetadata.beginExhausted_same {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
-    {q : (MemoryRegisters language profile)} {root} (tick : m.BeginExhausted q root) : s.BeginExhausted q root := by
-  refine ⟨?_, fun ⟨next, normal⟩ => tick.unavailable ⟨next, h.symm.begins_same normal⟩⟩
+theorem PlacementMetadata.beginExhausted_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    {q : (MemoryRegisters language profile)} {root} (tick : m.BeginExhausted q root)
+    (tracked : scope q.frame root) : s.BeginExhausted q root := by
+  refine ⟨?_, fun ⟨next, normal⟩ => tick.unavailable ⟨next, h.symm.begins_same normal tracked⟩⟩
   obtain ⟨next, widened⟩ := tick.valid
   have bound : m.transferCeiling q [root] = s.transferCeiling q [root] := by
-    simpa only [atPoint_self] using h.ceiling q q.block q.instruction [root]
-  exact ⟨next, bound ▸ h.begins_same widened⟩
+    simpa only [atPoint_self] using h.ceiling q q.block q.instruction [root] (by
+      intro key member
+      cases List.mem_singleton.mp member
+      exact tracked)
+  exact ⟨next, bound ▸ h.begins_same widened tracked⟩
 
-theorem PlacementMetadata.canEnd {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
-    (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) :
+theorem PlacementMetadata.canEnd {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) (tracked : scope q.frame root) :
     m.canEnd q root = s.canEnd (atPoint q block pc) root := by
+  have load (ty : language.operands.Ty) (storage : StorageClass) :=
+    h.loadBacking q block pc (⟨⟨root, []⟩, storage⟩ : MemoryPlace _ ty) profile.memoryTarget.addressCeiling tracked
   unfold Memory.canEnd Memory.endOwnerView
-  simp only [h.types _ _ trivial, h.classes _ _ trivial, h.loadBacking q block pc _ _ trivial,
-    h.ownerView q block pc _ _ _ trivial, h.declarations]
+  simp only [h.types _ _ tracked, h.classes _ _ tracked, load,
+    h.ownerView q block pc _ _ _ tracked, h.declarations]
   rfl
 
-theorem PlacementMetadata.canEnd_same {m s : Memory lang profile} (h : PlacementMetadata m s (fun _ _ => True))
-    (q : (MemoryRegisters language profile)) (root : PlaceId) : m.canEnd q root = s.canEnd q root := by
-  simpa only [atPoint_self] using h.canEnd q q.block q.instruction root
+theorem PlacementMetadata.canEnd_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
+    (q : (MemoryRegisters language profile)) (root : PlaceId) (tracked : scope q.frame root) : m.canEnd q root = s.canEnd q root := by
+  simpa only [atPoint_self] using h.canEnd q q.block q.instruction root tracked
 
 end Concrete.Memory.SSARenaming

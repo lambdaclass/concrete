@@ -135,6 +135,54 @@ theorem lowerDest_renames {slice : Slice} {env : Env slice} {ty : EarlyTy}
       exact .virtual
     | cons _ _ => simp [lowerDest] at lowered
 
+private theorem lowerDest_fresh {slice : Slice} {env : Env slice} {ty : EarlyTy}
+    {dst : MemoryPlace _ ty} {fresh value after next}
+    (lowered : lowerDest env dst fresh = .ok (value, after, next)) :
+    fresh ≤ next ∧ ∀ reg, value = .reg reg → reg.id = fresh ∧ fresh < next := by
+  obtain ⟨⟨root, path⟩, storage⟩ := dst
+  cases storage with
+  | materialized =>
+    cases lowered
+    exact ⟨Nat.le_refl _, fun _ => nofun⟩
+  | virtual =>
+    cases path with
+    | nil =>
+      cases lowered
+      exact ⟨Nat.le_succ _, fun _ eq => ⟨congrArg SSAValue.id (SSADest.reg.inj eq).symm, Nat.lt_succ_self _⟩⟩
+    | cons _ _ => simp [lowerDest] at lowered
+
+private theorem lowerDest_place {slice : Slice} {env : Env slice} {ty : EarlyTy}
+    {dst : MemoryPlace _ ty} {place : Place _ ty} {fresh after next}
+    (lowered : lowerDest env dst fresh = .ok (.place place, after, next)) :
+    place = dst.logical := by
+  obtain ⟨⟨root, path⟩, storage⟩ := dst
+  cases storage with
+  | materialized => cases lowered; rfl
+  | virtual => cases path <;> simp [lowerDest] at lowered
+
+private theorem lowerDest_disjoint {slice : Slice} {before : Env slice} {ty flagTy : EarlyTy}
+    {dst : MemoryPlace _ ty} {flag : MemoryPlace _ flagTy}
+    {sum' : SSADest _ ty} {flag' : SSADest _ flagTy} {middle after fresh middleReg next}
+    (sourceDisjoint : placesDisjoint dst.logical flag.logical)
+    (sum : lowerDest before dst fresh = .ok (sum', middle, middleReg))
+    (overflow : lowerDest middle flag middleReg = .ok (flag', after, next)) :
+    sum'.Disjoint flag' := by
+  have sumFresh := lowerDest_fresh sum
+  have flagFresh := lowerDest_fresh overflow
+  cases sum' with
+  | place sumPlace =>
+    cases flag' with
+    | place flagPlace => exact lowerDest_place sum ▸ lowerDest_place overflow ▸ sourceDisjoint
+    | reg _ => trivial
+  | reg sumReg =>
+    cases flag' with
+    | place _ => trivial
+    | reg flagReg =>
+      intro id
+      have left := sumFresh.2 sumReg rfl
+      have right := flagFresh.2 flagReg rfl
+      omega
+
 theorem lowerDestructureBindings_renames {slice : Slice} {env : Env slice}
     {fields fresh bindings after next}
     (lowered : lowerDestructureBindings env fields fresh = .ok (bindings, after, next)) :
@@ -238,6 +286,103 @@ example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
       (updateRho rho root (some ⟨fieldTy, .value dest⟩)) :=
   .destructure .materialized (.cons .virtual .nil)
 
+open ReferenceSSA ReferenceSSA.Register in
+/-- A successful lowering retains a materialized lifetime marker before the
+rest of its segment. -/
+theorem lowerBeginLifetime_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes : AList PlaceId StorageClass} {graph plans fn block idx}
+    {env : Env slice} {origin} {root : PlaceId} {rest ending fresh blockFresh segment}
+    (classified : AList.lookup classes root = some .materialized)
+    (materialized : memory.classAt fn root = some .materialized)
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .beginLifetime root⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : List (SSAOp (EarlyLowering slice))),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .beginLifetime root⟩ ops [] env ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_8, classified] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  split at lowered
+  · cases lowered
+  · cases lowered
+    exact ⟨_, _, .beginMaterialized materialized, rfl⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- The stored prefix for an existing checked add includes its loads in
+operand order and keeps the assignment order of its two results. -/
+theorem lowerChecked_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {t : IntTy} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
+    {flag : MemoryPlace EarlyTy (EarlyLowering slice).bool}
+    {l r : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)}
+    (disjoint : placesDisjoint dst.logical flag.logical)
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .addWithOverflow t dst flag l r⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .addWithOverflow t dst flag l r⟩ ops [] after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_7] at lowered
+  cases left : lowerRead (.instOperand fn block idx 0) env l fresh with
+  | error rule => simp [left, bind, Except.bind] at lowered
+  | ok leftResult =>
+    obtain ⟨leftLoads, lhs, next⟩ := leftResult
+    cases right : lowerRead (.instOperand fn block idx 1) (env.afterRead l) r next with
+    | error rule => simp [left, right, bind, Except.bind] at lowered
+    | ok rightResult =>
+      obtain ⟨rightLoads, rhs, addReg⟩ := rightResult
+      simp only [left, right, bind, Except.bind] at lowered
+      cases sum : lowerDest ((env.afterRead l).afterRead r) dst addReg with
+      | error rule => rw [sum] at lowered; cases lowered
+      | ok result =>
+        obtain ⟨sum', middle, nextReg⟩ := result
+        rw [sum] at lowered
+        dsimp only at lowered
+        cases overflow : lowerDest middle flag nextReg with
+        | error rule => rw [overflow] at lowered; cases lowered
+        | ok result =>
+          obtain ⟨flag', after, finalReg⟩ := result
+          rw [overflow] at lowered
+          dsimp only at lowered
+          split at lowered
+          · cases lowered
+          · rename_i suffix found
+            cases lowered
+            exact ⟨_, suffix.body, after, .addWithOverflow (lowerRead_renames left) (lowerRead_renames right)
+              (lowerDest_renames sum) (lowerDest_renames overflow) (lowerDest_disjoint disjoint sum overflow),
+              by
+                let op : SSAOp (EarlyLowering slice) := .located origin (.addWithOverflow t sum' flag' lhs rhs)
+                change List.append (List.append leftLoads rightLoads) (op :: suffix.body) =
+                  List.append (List.append (List.append leftLoads rightLoads) [op]) suffix.body
+                exact (List.append_assoc (leftLoads ++ rightLoads) [op] suffix.body).symm⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- Inversion for the materialized aggregate case preserves the place and
+the ordered field bindings in the emitted destructure. -/
+theorem lowerMaterializedDestructure_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {ty : EarlyTy} {place : Place EarlyTy ty} {fields}
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .destructure ⟨place, .materialized⟩ fields⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .destructure ⟨place, .materialized⟩ fields⟩ ops [] after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_10] at lowered
+  have keep : (if (sliceLanguage slice).operands.isCopy ty then env
+      else env.afterRead (.move ⟨place, .materialized⟩)) = env := by
+    split <;> rfl
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  rw [keep] at lowered
+  cases bindings : lowerDestructureBindings env fields fresh with
+  | error rule => rw [bindings] at lowered; cases lowered
+  | ok result =>
+    obtain ⟨values, after, next⟩ := result
+    rw [bindings] at lowered
+    dsimp only at lowered
+    split at lowered
+    · cases lowered
+    · rename_i suffix _
+      cases lowered
+      exact ⟨_, suffix.body, after, .destructure .materialized (lowerDestructureBindings_renames bindings), rfl⟩
+
 def ResidualDestination (origin : Origin) {t : IntTy}
     (dst : MemoryPlace _ (lang.intTy t)) (next : SSABlock lang)
     (param : SSAValue _ (lang.intTy t)) (resume : Rho _ lang.literal) : Prop :=
@@ -324,6 +469,13 @@ theorem residualLoadInterval_append {slice : Slice}
   rw [← List.length_append, List.take_left]
   simp
 
+theorem ResidualLoadInterval.fetch {slice : Slice} {body loads : List (SSAOp (sliceLoweringLanguage slice))}
+    {addIdx i : Nat} (interval : ResidualLoadInterval body loads addIdx) (inside : i < loads.length) :
+    body[addIdx - loads.length + i]? = loads[i]? := by
+  have eq := congrArg (fun ops : List (SSAOp (sliceLoweringLanguage slice)) => ops[i]?) interval.2
+  rw [List.getElem?_drop, List.getElem?_take_of_lt (by have := interval.1; omega)] at eq
+  exact eq
+
 /-- A residual add ends a segment. Its success continuation is a separate
 segment, with its own entry renaming for the explicit carried arguments. -/
 structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
@@ -384,13 +536,15 @@ theorem SSA.baseOf_of_lookup {ssa : SSA lang profile} {fn locals graph}
     SSA.baseOf (language := language) ssa fn = graphBase locals graph := by
   simp [SSA.baseOf, found]
 
+/-- Register placement preserves declared materialized locals. The source
+storage table can also contain unused keys without a local declaration. -/
 structure FrameCompat (memory : Memory lang profile) (ssa : SSA lang profile) (fn : FnId) : Prop where
-  types : ∀ p, memory.classAt fn p = some .materialized →
-    (ssa.regView (language := language)).metaView.rootType fn p = memory.rootType fn p
-  classes : ∀ p, memory.classAt fn p = some .materialized →
+  types : ∀ p ty, memory.rootType fn p = some ty → memory.classAt fn p = some .materialized →
+    (ssa.regView (language := language)).metaView.rootType fn p = some ty
+  classes : ∀ p ty, memory.rootType fn p = some ty → memory.classAt fn p = some .materialized →
     (ssa.regView (language := language)).metaView.classAt fn p = some .materialized
   layouts : ∀ p, (ssa.regView (language := language)).metaView.layoutAt fn p = memory.layoutAt fn p
-  mutable : ∀ p, memory.classAt fn p = some .materialized →
+  mutable : ∀ p ty, memory.rootType fn p = some ty → memory.classAt fn p = some .materialized →
     ((AList.lookup (ssa.regView (language := language)).metaView.mutableLocals fn).getD []).contains p =
       ((AList.lookup memory.mutableLocals fn).getD []).contains p
 

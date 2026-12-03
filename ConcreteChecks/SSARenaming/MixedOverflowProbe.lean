@@ -132,8 +132,10 @@ private theorem mixedPremises :
     cases (Prod.mk.inj (Option.some.inj rightQ)).2
     change opened = q at begun
     subst opened
-    refine ⟨⟨?_, ?_, rfl, ?_, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-    all_goals rintro _ _ ⟨rfl, rfl⟩; with_unfolding_all rfl
+    refine ⟨(buildSSA_placementMetadata mixedOverflowBuilt).restrict ?_,
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+    rintro _ _ ⟨rfl, rfl⟩
+    with_unfolding_all exact ⟨u8, rfl, rfl⟩
   · intro lv pt qt rv ps qs sum mid opened saved flagOpen left _ right _ written _ _ _
     change some (byte 1, p) = some (lv, pt) at left
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj left)
@@ -191,7 +193,11 @@ theorem mixedOverflowTick :
   have rename : InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
       ⟨origin, sourceAdd⟩ [.located origin targetAdd] []
       (updateRho emptyRho ⟨10⟩ (some ⟨.scalar .bool, .value ⟨0⟩⟩)) :=
-    .addWithOverflow .literal .literal .materialized .virtual trivial
+    .addWithOverflow
+      (lowerRead_renames (fresh := 0) (read := literalByte 1) (env := emptyRho) rfl)
+      (lowerRead_renames (fresh := 0) (read := literalByte 2) (env := emptyRho) rfl)
+      (lowerDest_renames (fresh := 0) (dst := bytePlace 0) (env := emptyRho) (value := sumDest) rfl)
+      (lowerDest_renames (fresh := 0) (dst := flag) (env := emptyRho) (value := flagDest) rfl) trivial
   exact (addWithOverflow_step rename rfl mixedPremises step).2
 
 /-- A planted producer drops the materialized lifetime marker from the

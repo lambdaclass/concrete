@@ -175,7 +175,7 @@ private theorem firstState :
     ResidualAddEntry residualInput rView.metaView 0 mainFn ⟨0⟩ 1 emptyRho emptyRho rSource₁ rHead rGuard₁
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
-  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · intro l r _ _ _ _ shape _ _
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
@@ -184,17 +184,15 @@ private theorem firstState :
     change some ([byte 1, byte 2], rSource₁) = some ([byte x, byte y], pt) at eval
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
     exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
-  · intro l r shape values pt eval
+  · intro l r shape x y pt eval _
     cases shape
-    change some ([byte 1, byte 2], rSource₁) = some (values, pt) at eval
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    with_unfolding_all rfl
+    exact .nil
 
 private theorem secondState :
     ResidualAddEntry residualInput rView.metaView 0 mainFn ⟨0⟩ 3 continuationRho continuationRho rSource₃ rCont₁ rGuard₂
       ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       (.value ⟨2⟩) (.literal ⟨[3]⟩) ⟨3⟩ ⟨4⟩ := by
-  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · intro l r _ _ _ _ shape _ _
     cases shape
     exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
@@ -203,11 +201,15 @@ private theorem secondState :
     change some ([byte 3, byte 3], rSource₃) = some ([byte x, byte y], pt) at eval
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
     exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
-  · intro l r shape values pt eval
+  · intro l r shape x y pt eval _
     cases shape
-    change some ([byte 3, byte 3], rSource₃) = some (values, pt) at eval
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    with_unfolding_all rfl
+    change some ([byte 3, byte 3], rSource₃) = some ([byte x, byte y], pt) at eval
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
+    with_unfolding_all refine .cons ?_ (fun _ _ _ => .nil)
+    intro value read fetched
+    change some (byte 3, rGuard₂) = some (value, read) at fetched
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj fetched)
+    rfl
 
 private theorem checkedSourceFixed {m : Mem} {p stored next : State} {dst : MemoryPlace EarlyTy u8}
     {lhs rhs : MemoryRead EarlyTy low.literal u8} {x y sum : Int}
@@ -354,7 +356,7 @@ private theorem trapState :
     ResidualAddEntry trapInput trapView.metaView 0 mainFn ⟨0⟩ 2 (firstAddRho true) (firstAddRho true) trapSource trapHead trapGuard
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 255) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       (.literal ⟨[255]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
-  refine ⟨?_, ?_, rfl, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   · intro l r _ _ _ _ shape _ _
     cases shape
     exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
@@ -367,11 +369,9 @@ private theorem trapState :
     cases (CVal.int.inj (CoreValue.scalar.inj left)).2
     cases (CVal.int.inj (CoreValue.scalar.inj right)).2
     exact (noOverflow rfl).elim
-  · intro l r shape values pt eval
+  · intro l r shape x y pt eval _
     cases shape
-    change some ([byte 255, byte 2], trapSource) = some (values, pt) at eval
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    with_unfolding_all rfl
+    exact .nil
 
 /-- Overflow takes the true edge even when the initialized destination forbids writes. -/
 theorem residualTrueEdge :
@@ -387,7 +387,7 @@ theorem residualTrueEdge :
     with_unfolding_all
       apply (viewOutcome (rv := trapView) (q := trapHead) (n := trapGuard) (mode := false) rfl rfl).mpr
     apply (virtualAddTick (m := trapView.metaView) (lhs := literalByte 255) (rhs := literalByte 2) (q := trapHead) (n := trapGuard) (r := 0) (flag := 1)
-      (x := 255) (y := 2) (stored := trapStored) (.inl (by decide)) rfl rfl ?_ trivial).mpr ⟨rfl, rfl⟩
+      (x := 255) (y := 2) (stored := trapStored) (.inl (by decide)) rfl rfl ?_ (by with_unfolding_all trivial)).mpr ⟨rfl, rfl⟩
     exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
       (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
   have branch : trapView.StepOutcome trapGuard trapEnd false := by
@@ -406,5 +406,77 @@ theorem residualTrueEdge :
         trapSource = some ([byte 255, byte 2], trapSource) := rfl
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (computed.symm.trans read))
     cases absent
+
+private abbrev physicalTrapAdd := checkedAdd (bytePlace 0) (literalByte 255) (literalByte 2)
+
+private def physicalTrapInput : Mem :=
+  { trapInput with
+    functions := [(mainFn, [(⟨0⟩, u8)], ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, physicalTrapAdd⟩],
+        .ret (some ⟨u8, .copy (bytePlace 0)⟩), []⟩]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .materialized)])]
+    layouts := [(mainFn, [(⟨0⟩, .scalar 1 1)])] }
+
+private def physicalTrapOutput : Output :=
+  match edge.run physicalTrapInput with
+  | .ok output => output
+  | .error _ => trapOutput
+
+private abbrev physicalTrapView := physicalTrapOutput.regView (language := L)
+
+private def openPhysicalTrap (q : State) : State :=
+  let range : Hybrid.Range := ⟨⟨⟨0⟩, 1, some ⟨0⟩⟩, 1, 1⟩
+  { q with
+    live := [⟨0⟩]
+    materialized := [(⟨0⟩, range)]
+    bytes := ⟨[(⟨0⟩, ConcreteSpec.Core.Mem.candidate ⟨0⟩ 1 1 1)], 1⟩ }
+
+private abbrev physicalTrapStart := physicalTrapInput.entryState (language := L)
+private abbrev physicalTrapSource := (openPhysicalTrap physicalTrapStart).advance
+private def physicalTrapHead : State := {physicalTrapView.entryState with block := ⟨0⟩}
+private abbrev physicalTrapTarget := (openPhysicalTrap physicalTrapHead).advance
+private def physicalTrapStored : State := defineVirtual (defineVirtual physicalTrapTarget 1 (byte 1)) 2 (bool true)
+private abbrev physicalTrapGuard := physicalTrapStored.advance
+private def physicalTrapEnd : State := atPoint physicalTrapGuard ⟨1⟩ 0
+
+/-- The registered producer traps on overflow with a materialized destination.
+The true edge observes the trap while the destination remains uninitialized. -/
+theorem residualMaterializedTrueEdge :
+    edge.inputInvariant physicalTrapInput ∧ edge.run physicalTrapInput = .ok physicalTrapOutput ∧
+    Steps (memSem.step physicalTrapInput) physicalTrapStart physicalTrapSource ∧
+    Steps (ssaSem.step physicalTrapOutput) physicalTrapView.entryState physicalTrapEnd ∧
+    physicalTrapInput.instructionTrap physicalTrapSource physicalTrapAdd = some .overflow ∧
+    physicalTrapView.terminalObservation physicalTrapEnd =
+      physicalTrapInput.terminalObservation physicalTrapSource ∧
+    physicalTrapEnd.bytes = physicalTrapTarget.bytes ∧
+    ¬ (⟨0⟩ : PlaceId) ∈ physicalTrapEnd.initialized := by
+  refine ⟨?_, by with_unfolding_all rfl, ?_, ?_,
+    by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, by decide⟩
+  · letI := L.typeDecidableEq
+    exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
+  · refine .cons (Memory.execution_step_iff.mpr ?_) (.nil _)
+    with_unfolding_all exact ⟨_, rfl, _, ⟨by decide,
+      .inr ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩
+  · refine .cons (b := physicalTrapHead) (SSA.execution_step_iff.mpr ?_)
+      (.cons (b := physicalTrapTarget) (SSA.execution_step_iff.mpr ?_)
+        (.cons (b := physicalTrapGuard) (SSA.execution_step_iff.mpr ?_)
+          (.cons (SSA.execution_step_iff.mpr ?_) (.nil _))))
+    · with_unfolding_all exact ⟨_, _, rfl, rfl, rfl, _, _, _, rfl, rfl, rfl, .nil _⟩
+    · with_unfolding_all exact ⟨_, _, rfl, rfl, _, ⟨by decide,
+        .inr ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩
+    · with_unfolding_all refine ⟨_, _, rfl, rfl, ?_⟩
+      with_unfolding_all
+        change physicalTrapView.metaView.InstructionStepWith physicalTrapTarget physicalTrapGuard false true
+          (.addWithOverflow .u8 (virtualByte 1) (overflowSlot 2) (literalByte 255) (literalByte 2)) false
+      apply (virtualAddTick (m := physicalTrapView.metaView)
+        (lhs := literalByte 255) (rhs := literalByte 2)
+        (q := physicalTrapTarget) (n := physicalTrapGuard) (r := 1) (flag := 2)
+        (x := 255) (y := 2) (stored := physicalTrapStored)
+        (.inl (by decide)) rfl rfl ?_ (by with_unfolding_all trivial)).mpr ⟨rfl, rfl⟩
+      with_unfolding_all
+        exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+          (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+    · with_unfolding_all exact
+        ⟨_, _, rfl, rfl, rfl, bool true, _, true, rfl, rfl, [], _, _, rfl, rfl, rfl, .nil _⟩
 
 end ConcreteChecks.SSARenaming

@@ -57,6 +57,24 @@ theorem VirtualRootReady.writes {memory : Memory lang profile} {q : MemoryRegist
     change (AList.lookup ((root, value) :: AList.erase q.virtualValues root) root >>= some) = some value
     simp [AList.lookup_cons]
 
+theorem VirtualRootReady.ofWrites {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {root value ceiling}
+    (write : memory.Writes q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value next ceiling) :
+    ∃ owners, VirtualRootReady memory q (ty := ty) root owners ceiling := by
+  let dst : MemoryPlace _ ty := ⟨⟨root, []⟩, .virtual⟩
+  have ran := write.2.2.1
+  unfold Memory.writeValue at ran
+  dsimp only at ran
+  split at ran
+  · cases ran
+  · rename_i accepted
+    have checks : q.live.contains root = true ∧ memory.mayInitialize q dst ceiling = true := by
+      cases live : q.live.contains root <;> cases init : memory.mayInitialize q dst ceiling <;>
+        simp_all [dst]
+    cases auth : memory.authorizeWrite q dst ceiling with
+    | none => rw [auth] at ran; cases ran
+    | some owners => exact ⟨owners, write.1.1, checks.1, checks.2, auth, write.1.2⟩
+
 /-- The table update performed by any successful write to a virtual root. -/
 theorem virtualWriteTable {memory : Memory lang profile} {q next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {root value ceiling}
@@ -186,6 +204,26 @@ theorem mapVirtualLookup {α : Type} (entries : List α) (key : α → PlaceId)
     have notRoot := different first (.head _)
     rw [List.mapM_cons, List.mapM_cons, ih (fun entry member => different entry (.tail _ member))]
     simp only [AList.lookup_cons, AList.lookup_erase, ite_eq_right notRoot, ite_eq_right (Ne.symm notRoot)]
+
+/-- An observed load from a whole virtual root returns exactly the value
+in its virtual table. -/
+theorem virtualLoad_lookup {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {root value}
+    (loaded : memory.loadValue q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) = some value) :
+    AList.lookup q.virtualValues root = some value := by
+  unfold Memory.loadValue at loaded
+  split at loaded
+  · unfold Memory.loadBacking at loaded
+    dsimp only at loaded
+    split at loaded
+    · cases loaded
+    · split at loaded
+      · cases loaded
+      · change (AList.lookup q.virtualValues root >>= some) = some value at loaded
+        cases valueAt : AList.lookup q.virtualValues root with
+        | none => rw [valueAt] at loaded; cases loaded
+        | some found => rw [valueAt] at loaded; exact loaded
+  · cases loaded
 
 /-- A copy from a live and initialized virtual root reads its table entry. -/
 structure VirtualCopyReady (memory : Memory lang profile) (q : MemoryRegisters language profile)

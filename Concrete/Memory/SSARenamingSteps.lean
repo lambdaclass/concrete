@@ -48,7 +48,7 @@ theorem memoryEndOutcome {memory : Memory lang profile} {q n : (MemoryRegisters 
   apply (memoryOutcome found).trans
   rw [pc]
 
-private def operandValue (target : Memory lang profile) (base : Nat) (q : MemoryRegisters language profile)
+def operandValue (target : Memory lang profile) (base : Nat) (q : MemoryRegisters language profile)
     {ty : language.operands.Ty} : SSARead _ lang.literal ty → Option language.operands.Val
   | .literal value => language.literal ty value.encoding
   | .value value => target.loadValue q (BIR.register base value)
@@ -94,6 +94,32 @@ private theorem PlaceReadReady.read {m : Memory lang profile} {p : MemoryRegiste
     have same := Option.some.inj ((moveValue read).symm.trans loaded)
     exact ⟨next, same ▸ read⟩
 
+/-- Reads of one materialized place share backing and owner permission even
+when virtual locals differ. -/
+theorem MaterializedState.read {source target : Memory lang profile}
+    {p q qt : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : Place _ ty} {mode : ReadMode} {value} {scope}
+    (backing : MaterializedState q p place.root)
+    (metadata : PlacementMetadata target source scope)
+    (tracked : scope q.frame place.root)
+    (evaluated : target.readValue q (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, qt)) :
+    ∃ pt, source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, pt) := by
+  let mat : MemoryPlace _ ty := ⟨place, .materialized⟩
+  have load := backing.loadValue (place := place) metadata tracked profile.memoryTarget.addressCeiling
+  have owner := backing.ownerView metadata tracked ty .owned
+  cases mode with
+  | copy =>
+    obtain ⟨copy, access, loaded, _⟩ := (Memory.copyRead_iff ..).mp evaluated
+    exact ⟨p, (Memory.copyRead_iff source p mat value p).mpr
+      ⟨copy, owner ▸ access, load.symm.trans loaded, rfl⟩⟩
+  | move =>
+    change target.readValue q (.move mat) = _ at evaluated
+    have available := (Memory.moveRead_iff target q mat).mp (by rw [evaluated]; rfl)
+    exact PlaceReadReady.read (m := source) (p := p) (place := mat) (mode := .move)
+      (show (Own.move (source.ownerView p place.root ty .owned).1
+        (source.ownerView p place.root ty .owned).2).isSome = true from owner ▸ available.1)
+      (load.symm.trans (moveValue evaluated))
+
 private theorem operandValue_read {m : Memory lang profile} {base q next ty v}
     {arg : SSARead language.operands.Ty lang.literal ty}
     (read : m.readValue q (BIR.registerRead base arg) = some (v, next)) :
@@ -123,6 +149,23 @@ def OperandState (source target : Memory lang profile)
       source.loadValue p place = operandValue target base q operand
   | .move place => PlaceReadReady source p place .move ∧
       source.loadValue p place = operandValue target base q operand
+
+/-- A successful source read supplies the owner permission. The renaming
+environment only needs to account for the value at the target operand. -/
+theorem OperandState.of_readValue {source target : Memory lang profile}
+    {p q next : MemoryRegisters language profile} {base ty value}
+    {read : MemoryRead _ lang.literal ty} {operand : SSARead _ lang.literal ty}
+    (sourceRead : source.readValue p read = some (value, next))
+    (agreement : operandValue target base q operand = some value) :
+    OperandState source target base p q read operand := by
+  cases read with
+  | literal => trivial
+  | copy place =>
+    obtain ⟨copy, ready, loaded, _⟩ := (Memory.copyRead_iff ..).mp sourceRead
+    exact ⟨⟨copy, ready⟩, loaded.trans agreement.symm⟩
+  | move place =>
+    have ready := (Memory.moveRead_iff source p place).mp (by rw [sourceRead]; rfl)
+    exact ⟨ready.1, (moveValue sourceRead).trans agreement.symm⟩
 
 theorem ReadRenames.eval {source target : Memory lang profile}
     {site base p q ty} {before after : Rho language.operands.Ty lang.literal} {prefixOps}
@@ -197,26 +240,12 @@ private theorem AggregateRenames.eval {source target : Memory lang profile} {bas
     rename_i place
     simp only [aggregatePlace] at read
     obtain ⟨metaEq, backing, rel⟩ := state
-    let mat : MemoryPlace _ ty := ⟨place, .materialized⟩
-    have load := backing.loadValue (place := place) metaEq ⟨rfl, rfl⟩ profile.memoryTarget.addressCeiling
-    have owner := backing.ownerView metaEq ⟨rfl, rfl⟩ ty .owned
-    by_cases copy : language.operands.isCopy ty = true
-    · change target.readValue q (aggregateRead mat) = _ at read
-      simp only [aggregateRead, copy, ite_true] at read ⊢
-      obtain ⟨_, access, loaded, _⟩ := (Memory.copyRead_iff ..).mp read
-      have sourceRead := (Memory.copyRead_iff source p mat v p).mpr
-        ⟨copy, owner ▸ access, load.symm.trans loaded, rfl⟩
-      exact ⟨p, sourceRead, rel _ _ _ (by simpa [aggregateRead, aggregatePlace, copy, ReadMode.toMemoryRead] using sourceRead)
-        (by simpa [aggregateRead, aggregatePlace, copy, ReadMode.toMemoryRead] using read)⟩
-    · change target.readValue q (aggregateRead mat) = _ at read
-      simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at read ⊢
-      have available := (Memory.moveRead_iff target q mat).mp (by rw [read]; rfl)
-      obtain ⟨pt, sourceRead⟩ := PlaceReadReady.read (m := source) (p := p) (place := mat) (mode := .move)
-        (show (Own.move (source.ownerView p place.root ty .owned).1
-          (source.ownerView p place.root ty .owned).2).isSome = true from owner ▸ available.1)
-        (load.symm.trans (moveValue read))
-      exact ⟨pt, sourceRead, rel _ _ _ (by simpa [aggregateRead, aggregatePlace, copy, ReadMode.toMemoryRead] using sourceRead)
-        (by simpa [aggregateRead, aggregatePlace, copy, ReadMode.toMemoryRead] using read)⟩
+    let mode := if language.operands.isCopy ty then ReadMode.copy else .move
+    have same : mode.toMemoryRead (Literal := lang.literal) (⟨place, .materialized⟩ : MemoryPlace _ ty) =
+        aggregateRead (lang := lang) ⟨place, .materialized⟩ := by
+      by_cases copy : language.operands.isCopy ty = true <;> simp [mode, aggregateRead, copy, ReadMode.toMemoryRead]
+    obtain ⟨pt, evaluated⟩ := backing.read metaEq ⟨rfl, rfl⟩ (same.symm ▸ read)
+    exact ⟨pt, same ▸ evaluated, rel _ _ _ (same ▸ evaluated) read⟩
   | virtual slot =>
     obtain ⟨ready, rel⟩ := state
     have targetValue := operandValue_read (show target.readValue q (BIR.registerRead base (.value _)) =
@@ -471,6 +500,35 @@ theorem paramSpace_of_live_or_virtual {target : Memory lang profile} {q : Memory
   unfold Memory.ParamSpaceFits Memory.freshLayouts
   rw [empty q.live (fun _ member => member)]
   trivial
+
+/-- A stored synthetic load executes its original physical read, leaves a
+readable backing value in the fresh register, and uses no byte allocation. -/
+theorem syntheticLoad_simulates {rv : RegView lang profile} {source : Memory lang profile}
+    {p q next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : Place _ ty} {dst : SSAValue _ ty} {base site mode exhausting scope}
+    (metadata : PlacementMetadata rv.metaView source scope)
+    (tracked : scope q.frame place.root)
+    (backing : MaterializedState q p place.root)
+    (registerClass : rv.metaView.classAt q.frame (BIR.register base dst).logical.root = some .virtual)
+    (step : rv.opStep q next (decodeRegOp base (.synthetic site (.load mode dst place))) exhausting) :
+    exhausting = false ∧ ∃ value pt,
+      source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, pt) ∧
+      rv.metaView.loadValue next (BIR.register base dst) = some value := by
+  obtain ⟨value, readState, stored, read, write, rfl⟩ := step
+  have sameFrame := (Memory.readValue_frame read).frame
+  have capacity : rv.metaView.ParamSpaceFits [⟨ty, BIR.register base dst⟩] readState :=
+    paramSpace_of_live_or_virtual (fun parameter member => by
+      cases List.mem_singleton.mp member
+      exact .inr (sameFrame.symm ▸ registerClass))
+  cases exhausting with
+  | true => exact (capacity.not_exhausted write).elim
+  | false =>
+    obtain ⟨pt, sourceRead⟩ := backing.read metadata tracked read
+    cases write with
+    | cons _ wrote tail =>
+      cases tail
+      exact ⟨rfl, value, pt, sourceRead,
+        (loadValue_advance (m := rv.metaView) _ _).trans wrote.2.2.2.1⟩
 
 /-- Facts about the states around an existing two-destination instruction.
 The capacity facts concern each target definition after both reads. Authorization

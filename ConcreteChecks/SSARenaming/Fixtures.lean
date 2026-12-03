@@ -393,21 +393,13 @@ private def oneFunctionWitness {m : Mem} {s : Output}
     · simp [AList.lookup, h] at found
 
 private theorem destructureFrame : FrameCompat (language := L) destructureInput destructureOutput mainFn :=
-  ⟨fun _ _ => rfl, fun _ h => h, fun _ => rfl, fun _ _ => rfl⟩
+  buildSSA_frameCompat destructureBuilt.1 mainFn
 
 private theorem edgeFrame : FrameCompat (language := L) edgeInput edgeOutput mainFn :=
-  ⟨fun _ _ => rfl, fun _ h => h, fun _ => rfl, fun _ _ => rfl⟩
+  buildSSA_frameCompat edgeBuilt.1 mainFn
 
-private theorem residualFrame : FrameCompat (language := L) residualInput residualOutput mainFn := by
-  have noMaterialized : ∀ p, residualInput.classAt mainFn p ≠ some .materialized := by
-    intro p hc
-    change (if (⟨0⟩ : PlaceId) = p then some StorageClass.virtual else
-      if (⟨1⟩ : PlaceId) = p then some StorageClass.virtual else none) = some StorageClass.materialized at hc
-    split at hc
-    · cases hc
-    · split at hc <;> cases hc
-  exact ⟨fun p h => (noMaterialized p h).elim, fun p h => (noMaterialized p h).elim,
-    fun _ => rfl, fun p h => (noMaterialized p h).elim⟩
+private theorem residualFrame : FrameCompat (language := L) residualInput residualOutput mainFn :=
+  buildSSA_frameCompat residualBuilt.1 mainFn
 
 private def DestructureBody (fn : FnId) (m : MemoryBlock low)
     (w : RenamingWitness EarlyTy low.literal) : Prop :=

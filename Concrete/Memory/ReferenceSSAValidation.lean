@@ -3,7 +3,7 @@ import Concrete.Memory.ReferenceSSAResidualCoverage
 
 namespace Concrete.Memory.ReferenceSSA
 
-open Concrete.Interfaces ConcreteSpec.StageInterface
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 /-- The reference producer reports residual-check and validation failures. -/
 theorem buildSSA_ne_resource {slice : Slice} {profile : Profile} (memory : EarlyMem slice profile)
@@ -96,6 +96,75 @@ theorem buildSSA_functions {slice : Slice} {profile : Profile} {memory : EarlyMe
   obtain ⟨functions, lowered, rfl⟩ := buildSSA_lowered built
   exact lowerFunctions_pair lowered
 
+open Register in
+/-- A source block has a body head in the emitted function. Recover the
+exact input to segment lowering, including its entry environment and counters. -/
+theorem lowerBlocks_head {slice : Slice} {classes graph plans fn}
+    {blocks : List (EarlyMemBlock slice)} {fresh blockFresh stored finalReg finalBlock}
+    (lowered : lowerBlocks classes graph plans fn blocks fresh blockFresh = .ok (stored, finalReg, finalBlock))
+    {block : EarlyMemBlock slice} (member : block ∈ blocks) :
+    ∃ plan nr nb segment,
+      lookupPlan plans block.id = some plan ∧
+      lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
+      (⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ :
+        EarlySSABlock slice) ∈ stored := by
+  induction blocks generalizing fresh blockFresh stored finalReg finalBlock with
+  | nil => cases member
+  | cons head rest ih =>
+    rw [lowerBlocks.eq_2] at lowered
+    cases planFound : lookupPlan plans head.id with
+    | none => simp [planFound, throw] at lowered
+    | some plan =>
+      simp only [planFound, bind, Except.bind] at lowered
+      cases body : lowerInsts classes graph plans fn head.id 0 plan.env head.body head.ending fresh blockFresh with
+      | error rule => simp [body] at lowered
+      | ok segment =>
+        rw [body] at lowered
+        dsimp only at lowered
+        cases tail : lowerBlocks classes graph plans fn rest segment.nextReg segment.nextBlock with
+        | error rule => rw [tail] at lowered; cases lowered
+        | ok result =>
+          obtain ⟨restBlocks, nr, nb⟩ := result
+          rw [tail] at lowered
+          cases lowered
+          rcases List.mem_cons.mp member with rfl | inRest
+          · exact ⟨plan, fresh, blockFresh, segment, planFound, body, .head _⟩
+          · obtain ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered, inTail⟩ := ih tail inRest
+            exact ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered,
+              .tail _ (List.mem_append_right _ inTail)⟩
+
+open Register in
+theorem lowerFunction_head {slice : Slice} {storage fn locals graph}
+    {stored : FnId × LocalTypes EarlyTy × EarlySSAGraph slice}
+    (lowered : lowerFunction storage (fn, locals, graph) = .ok stored)
+    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList) :
+    let plans := (computeBlockPlans graph).1
+    let classes := (AList.lookup storage fn).getD []
+    ∃ plan nr nb segment,
+      lookupPlan plans block.id = some plan ∧
+      lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
+      (⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ :
+        EarlySSABlock slice) ∈ stored.2.2.blocks.toList := by
+  dsimp only
+  unfold lowerFunction at lowered
+  dsimp only at lowered
+  cases entry : graph.blocks.find? (·.id == graph.entry) with
+  | none => simp [entry, throw] at lowered
+  | some entryBlock =>
+    simp only [entry, bind, Except.bind] at lowered
+    cases body : lowerBlocks ((AList.lookup storage fn).getD []) graph (computeBlockPlans graph).1 fn
+        graph.blocks.toList (computeBlockPlans graph).2 (freshEdgeId graph 0).id with
+    | error rule => simp [body] at lowered
+    | ok result =>
+      obtain ⟨blocks, nr, nb⟩ := result
+      rw [body] at lowered
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · cases lowered
+        obtain ⟨plan, reg, next, segment, found, lowered, inBlocks⟩ := lowerBlocks_head body member
+        exact ⟨plan, reg, next, segment, found, lowered, .tail _ inBlocks⟩
+
 theorem buildSSA_blockIdsNodup {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa)
     {fn locals graph} (member : (fn, locals, graph) ∈ ssa.functions) :
@@ -109,6 +178,86 @@ theorem buildSSA_blockIdsNodup {slice : Slice} {profile : Profile} {memory : Ear
     intro block _
     rfl
   exact same ▸ row.2.2.1
+
+/-- Promotion keeps exactly the source function keys, in table order. -/
+theorem buildSSA_functionKeys {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    List.map Prod.fst ssa.functions = List.map Prod.fst memory.functions := by
+  obtain ⟨length, paired⟩ := buildSSA_functions built
+  generalize sourceEq : memory.functions = source at length paired ⊢
+  generalize targetEq : ssa.functions = target at length paired ⊢
+  clear sourceEq targetEq built
+  induction source generalizing target with
+  | nil =>
+    cases target with
+    | nil => rfl
+    | cons _ _ => simp at length
+  | cons head rest ih =>
+    cases target with
+    | nil => simp at length
+    | cons first more =>
+      have firstKey : first.1 = head.1 := (Register.lowerFunction_metadata (paired _ (.head _))).1
+      simp only [List.map_cons, firstKey,
+        ih more (Nat.succ.inj length) (fun p member => paired p (.tail _ member))]
+
+open Register in
+private theorem loweredFunction_lookup {slice : Slice} {storage}
+    {source : AList FnId (LocalTypes EarlyTy × EarlyMemGraph slice)}
+    {target : AList FnId (LocalTypes EarlyTy × EarlySSAGraph slice)}
+    (sameLength : source.length = target.length)
+    (paired : ∀ p ∈ source.zip target, lowerFunction storage p.1 = .ok p.2)
+    {fn locals graph} (found : AList.lookup source fn = some (locals, graph)) :
+    ∃ physical stored, AList.lookup target fn = some (physical, stored) ∧
+      lowerFunction storage (fn, locals, graph) = .ok (fn, physical, stored) := by
+  induction source generalizing target with
+  | nil => cases found
+  | cons head rest ih =>
+    cases target with
+    | nil => simp at sameLength
+    | cons first more =>
+      obtain ⟨srcFn, srcLocals, srcGraph⟩ := head
+      obtain ⟨dstFn, dstLocals, dstGraph⟩ := first
+      have lowerHead := paired _ (.head _)
+      have same := (lowerFunction_metadata lowerHead).1
+      change dstFn = srcFn at same
+      subst dstFn
+      by_cases key : srcFn = fn
+      · subst srcFn
+        have pairEq : (srcLocals, srcGraph) = (locals, graph) :=
+          Option.some.inj (by simpa [AList.lookup_cons] using found)
+        cases pairEq
+        exact ⟨dstLocals, dstGraph, (by simp [AList.lookup_cons]), lowerHead⟩
+      · obtain ⟨physical, stored, found, lowered⟩ := ih (by simpa using sameLength)
+          (fun p member => paired p (.tail _ member))
+          (by simpa only [AList.lookup_cons, ite_eq_right key] using found)
+        exact ⟨physical, stored, by simpa only [AList.lookup_cons, ite_eq_right key] using found, lowered⟩
+
+open Register in
+theorem buildSSA_function_lookup {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : EarlySSA slice profile} (built : buildSSA memory = .ok ssa)
+    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph)) :
+    ∃ physical stored, AList.lookup ssa.functions fn = some (physical, stored) ∧
+      lowerFunction memory.storage (fn, locals, graph) = .ok (fn, physical, stored) := by
+  obtain ⟨length, paired⟩ := buildSSA_functions built
+  exact loweredFunction_lookup length paired source
+
+open Register in
+theorem buildSSA_stored_head {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : EarlySSA slice profile} (built : buildSSA memory = .ok ssa)
+    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
+    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList) :
+    let classes := (AList.lookup memory.storage fn).getD []
+    let plans := (computeBlockPlans graph).1
+    ∃ physical stored plan nr nb segment,
+      AList.lookup ssa.functions fn = some (physical, stored) ∧
+      lookupPlan plans block.id = some plan ∧
+      lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
+      stored.blocks.find? (·.id == block.id) = some
+        ⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ := by
+  obtain ⟨physical, stored, found, lowered⟩ := buildSSA_function_lookup built source
+  obtain ⟨plan, nr, nb, segment, selected, emitted, inGraph⟩ := lowerFunction_head lowered member
+  have unique := buildSSA_blockIdsNodup built (AList.lookup_mem found)
+  exact ⟨physical, stored, plan, nr, nb, segment, found, selected, emitted, findBlock_of_mem unique inGraph⟩
 
 /-- A successful build has checked the original Memory body before promotion. -/
 theorem buildSSA_checkedLifetime {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
