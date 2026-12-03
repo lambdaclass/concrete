@@ -93,6 +93,37 @@ example :
   exact (production_validated p).2 input _ wf rfl
 
 
+private def helperFn : FnId := { mainFn with name := ⟨"helper"⟩ }
+
+private def helperOrigin : Origin := ⟨⟨1⟩, span1, ⟨.function helperFn, ⟨[]⟩⟩⟩
+
+private def multiFnSSA (p : Profile) : SSA lowering p :=
+  let entry : SSABlock lowering := ⟨⟨0⟩, [], [], .trap .abort orig0, []⟩
+  let helper : SSAGraph lowering := ⟨⟨0⟩, #[
+    ⟨⟨0⟩, [], [.located helperOrigin
+      (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 10) (byteRead 20))],
+      .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩,
+    ⟨⟨1⟩, [], [], .trap .overflow helperOrigin, []⟩,
+    ⟨⟨2⟩, [], [], .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩
+  ⟨tabProject, mainFn, [(mainFn, ⟨[], some byteTy⟩), (helperFn, ⟨[], some byteTy⟩)],
+    [(mainFn, [], ⟨⟨0⟩, #[entry]⟩), (helperFn, [], helper)], [], [], []⟩
+
+/-- The slot ceiling is per frame, while trap indices are allocated across the program. -/
+theorem cross_function_slots_and_trap_table :
+    let p1 := profile .lcb 1
+    let p2 := profile .lcb 2
+    (registry (productionPasses p1)).buildBIR.run (multiFnSSA p1) =
+      .error (.resource (frameSlotRefusal 2 1)) ∧
+    ∃ output, (registry (productionPasses p2)).buildBIR.run (multiFnSSA p2) = .ok output ∧
+      output.frameSlots = 2 ∧ output.sites = #[⟨.abort, orig0⟩, ⟨.overflow, helperOrigin⟩] ∧
+      (do let (_, entry) ← AList.lookup output.functions mainFn
+          let block ← entry.blocks[0]?
+          pure block.ending) = some (.trap ⟨0⟩) ∧
+      (do let (_, helper) ← AList.lookup output.functions helperFn
+          let block ← helper.blocks[1]?
+          pure block.ending) = some (.trap ⟨1⟩) := by
+  exact ⟨rfl, _, rfl, rfl, rfl, rfl, rfl⟩
+
 private def buildMutant {p : Profile} (run : SSA lowering p → Except StageFailure (BIR lowering p)) :
     Stage (SSA lowering p) StageFailure (BIR lowering p) :=
   (registry (passesWithBuildBIR p run)).buildBIR
