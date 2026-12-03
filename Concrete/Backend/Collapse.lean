@@ -14,25 +14,33 @@ private def located : MemoryViewOp lang → Option (LocatedOp (MemoryInst lang))
   | .located origin inst => some ⟨origin, inst⟩
   | .synthetic .. => none
 
-private def fillBlock (rv : RegView lang profile) (fn : FnId) (block : MemoryBlock lang) :
+/-- A body edit preserves the program's tables, block keys, parameters and terminators. -/
+private structure BodyEdit (lang : LoweringLanguage language.operands.Ty) (profile : Profile) where
+  source : Memory lang profile
+  body : FnId → MemoryBlock lang → List (LocatedOp (MemoryInst lang))
+
+private def fillBlock (edit : BodyEdit lang profile) (fn : FnId) (block : MemoryBlock lang) :
     MemoryBlock lang :=
-  { block with body := ((rv.bodyAt fn block.id).getD []).filterMap located }
+  { block with body := edit.body fn block }
 
-private def fillGraph (rv : RegView lang profile) (fn : FnId) (graph : MemoryGraph lang) :
+private theorem fillBlock_ending (edit : BodyEdit lang profile) (fn) (block) :
+    (fillBlock edit fn block).ending = block.ending := rfl
+
+private def fillGraph (edit : BodyEdit lang profile) (fn : FnId) (graph : MemoryGraph lang) :
     MemoryGraph lang :=
-  { graph with blocks := graph.blocks.map (fillBlock rv fn) }
+  { graph with blocks := graph.blocks.map (fillBlock edit fn) }
 
-def memory (rv : RegView lang profile) : Memory lang profile :=
-  { rv.metaView with functions := List.map (fun (fn, locals, graph) =>
-    (fn, locals, fillGraph rv fn graph)) rv.metaView.functions }
+private def editedMemory (edit : BodyEdit lang profile) : Memory lang profile :=
+  { edit.source with functions := List.map (fun (fn, locals, graph) =>
+    (fn, locals, fillGraph edit fn graph)) edit.source.functions }
 
-private theorem lookup_fill (rv : RegView lang profile) (fn : FnId) :
-    AList.lookup (memory rv).functions fn =
-      (AList.lookup rv.metaView.functions fn).map
-        (fun (locals, graph) => (locals, fillGraph rv fn graph)) := by
-  unfold memory
+private theorem lookup_fill (edit : BodyEdit lang profile) (fn : FnId) :
+    AList.lookup (editedMemory edit).functions fn =
+      (AList.lookup edit.source.functions fn).map
+        (fun (locals, graph) => (locals, fillGraph edit fn graph)) := by
+  unfold editedMemory
   dsimp only
-  induction rv.metaView.functions with
+  induction edit.source.functions with
   | nil => rfl
   | cons entry rest ih =>
     rcases entry with ⟨key, locals, graph⟩
@@ -41,97 +49,97 @@ private theorem lookup_fill (rv : RegView lang profile) (fn : FnId) :
       simp [AList.lookup]
     · simp [AList.lookup, h, ih]
 
-private theorem graphAt_fill (rv : RegView lang profile) (fn : FnId) :
-    (memory rv).graphAt fn = (rv.metaView.graphAt fn).map (fillGraph rv fn) := by
+private theorem graphAt_fill (edit : BodyEdit lang profile) (fn : FnId) :
+    (editedMemory edit).graphAt fn = (edit.source.graphAt fn).map (fillGraph edit fn) := by
   unfold Memory.graphAt
   rw [lookup_fill]
-  cases AList.lookup rv.metaView.functions fn <;> rfl
+  cases AList.lookup edit.source.functions fn <;> rfl
 
-private theorem find_fill (rv : RegView lang profile) (fn : FnId) (graph : MemoryGraph lang)
+private theorem find_fill (edit : BodyEdit lang profile) (fn : FnId) (graph : MemoryGraph lang)
     (id : BlockId) :
-    (fillGraph rv fn graph).blocks.find? (·.id == id) =
-      (graph.blocks.find? (·.id == id)).map (fillBlock rv fn) := by
+    (fillGraph edit fn graph).blocks.find? (·.id == id) =
+      (graph.blocks.find? (·.id == id)).map (fillBlock edit fn) := by
   rw [← Array.find?_toList, ← Array.find?_toList]
   simp [fillGraph, List.find?_map, Function.comp_def, fillBlock]
 
-private theorem blockAt_fill (rv : RegView lang profile) (q : MemoryRegisters language profile) :
-    (memory rv).blockAt q = (rv.metaView.blockAt q).map (fillBlock rv q.frame) := by
+private theorem blockAt_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile) :
+    (editedMemory edit).blockAt q = (edit.source.blockAt q).map (fillBlock edit q.frame) := by
   unfold Memory.blockAt
   rw [graphAt_fill]
-  cases rv.metaView.graphAt q.frame with
+  cases edit.source.graphAt q.frame with
   | none => rfl
-  | some graph => exact find_fill rv q.frame graph q.block
+  | some graph => exact find_fill edit q.frame graph q.block
 
-private theorem rootType_fill (rv : RegView lang profile) (fn : FnId) (place : PlaceId) :
-    (memory rv).rootType fn place = rv.metaView.rootType fn place := by
+private theorem rootType_fill (edit : BodyEdit lang profile) (fn : FnId) (place : PlaceId) :
+    (editedMemory edit).rootType fn place = edit.source.rootType fn place := by
   unfold Memory.rootType
   rw [lookup_fill]
-  cases AList.lookup rv.metaView.functions fn <;> rfl
+  cases AList.lookup edit.source.functions fn <;> rfl
 
-private theorem validPlace_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem validPlace_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     {ty} (place : MemoryPlace _ ty) :
-    (memory rv).validPlace q place = rv.metaView.validPlace q place := by
+    (editedMemory edit).validPlace q place = edit.source.validPlace q place := by
   unfold Memory.validPlace
   rw [rootType_fill]
   rfl
 
-private theorem loadBacking_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem loadBacking_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     {ty} (place : MemoryPlace _ ty) (ceiling : Nat) :
-    (memory rv).loadBacking q place ceiling = rv.metaView.loadBacking q place ceiling := by
+    (editedMemory edit).loadBacking q place ceiling = edit.source.loadBacking q place ceiling := by
   unfold Memory.loadBacking
   rw [validPlace_fill]
   rfl
 
-private theorem readValue_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem readValue_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     {ty} (read : MemoryRead _ lang.literal ty) :
-    (memory rv).readValue q read = rv.metaView.readValue q read := by
+    (editedMemory edit).readValue q read = edit.source.readValue q read := by
   cases read <;> simp only [Memory.readValue, Memory.loadValue, loadBacking_fill] <;> rfl
 
-private theorem readArgs_fill (rv : RegView lang profile)
+private theorem readArgs_fill (edit : BodyEdit lang profile)
     {types} (args : Args (MemoryRead _ lang.literal) types) (q : MemoryRegisters language profile) :
-    (memory rv).readArgs args q = rv.metaView.readArgs args q := by
+    (editedMemory edit).readArgs args q = edit.source.readArgs args q := by
   induction args generalizing q with
   | nil => rfl
   | cons _ _ ih => simp only [Memory.readArgs, readValue_fill, ih]
 
-private theorem readOperands_fill (rv : RegView lang profile)
+private theorem readOperands_fill (edit : BodyEdit lang profile)
     (args : List (Sigma (MemoryRead _ lang.literal))) (q : MemoryRegisters language profile) :
-    (memory rv).readOperands args q = rv.metaView.readOperands args q := by
+    (editedMemory edit).readOperands args q = edit.source.readOperands args q := by
   induction args generalizing q with
   | nil => rfl
   | cons operand rest ih =>
     cases operand
     simp only [Memory.readOperands, readValue_fill, ih]
 
-private theorem freshLayoutsFrom_fill (rv : RegView lang profile) (fn : FnId)
+private theorem freshLayoutsFrom_fill (edit : BodyEdit lang profile) (fn : FnId)
     (live roots : List PlaceId) :
-    (memory rv).freshLayoutsFrom fn live roots = rv.metaView.freshLayoutsFrom fn live roots := by
+    (editedMemory edit).freshLayoutsFrom fn live roots = edit.source.freshLayoutsFrom fn live roots := by
   induction roots generalizing live with
   | nil => rfl
   | cons root rest ih =>
     simp only [Memory.freshLayoutsFrom, ih]
     rfl
 
-private theorem writes_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem writes_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     {ty} (place : MemoryPlace _ ty) (value next ceiling) :
-    (memory rv).Writes q place value next ceiling ↔ rv.metaView.Writes q place value next ceiling := by
+    (editedMemory edit).Writes q place value next ceiling ↔ edit.source.Writes q place value next ceiling := by
   unfold Memory.Writes Memory.StoresValue
   delta Memory.loadValue Memory.writeValue Memory.mayInitialize Memory.authorizeWrite
     Memory.writeOwnerView Memory.discardRemainder
   simp only [validPlace_fill, loadBacking_fill]
   rfl
 
-private theorem paramSpaceFits_fill (rv : RegView lang profile)
+private theorem paramSpaceFits_fill (edit : BodyEdit lang profile)
     (params : List (Sigma (MemoryPlace language.operands.Ty)))
     (q : MemoryRegisters language profile) (ceiling : Nat) :
-    (memory rv).ParamSpaceFits params q ceiling ↔ rv.metaView.ParamSpaceFits params q ceiling := by
+    (editedMemory edit).ParamSpaceFits params q ceiling ↔ edit.source.ParamSpaceFits params q ceiling := by
   simp only [Memory.ParamSpaceFits, Memory.freshLayouts, freshLayoutsFrom_fill]
 
-private theorem writeParams_fill (rv : RegView lang profile)
+private theorem writeParams_fill (edit : BodyEdit lang profile)
     (params : List (Sigma (MemoryPlace language.operands.Ty))) (values : List language.operands.Val)
     (q next : MemoryRegisters language profile) (exhausting : Bool) (ceiling : Nat) :
-    (memory rv).WriteParams params values q next exhausting ceiling ↔
-      rv.metaView.WriteParams params values q next exhausting ceiling := by
+    (editedMemory edit).WriteParams params values q next exhausting ceiling ↔
+      edit.source.WriteParams params values q next exhausting ceiling := by
   constructor
   · intro h
     induction h with
@@ -144,36 +152,36 @@ private theorem writeParams_fill (rv : RegView lang profile)
     | cons begin write _ ih => exact .cons begin ((writes_fill ..).mpr write) ih
     | exhausted h => exact .exhausted (fun fits => h ((paramSpaceFits_fill ..).mp fits))
 
-private theorem paramOutcome_fill (rv : RegView lang profile)
+private theorem paramOutcome_fill (edit : BodyEdit lang profile)
     (params : List (Sigma (MemoryPlace language.operands.Ty))) (values : List language.operands.Val)
     (q next : MemoryRegisters language profile) (exhausting : Bool) :
-    (memory rv).ParamOutcome params values q next exhausting ↔
-      rv.metaView.ParamOutcome params values q next exhausting := by
-  have ceiling : (memory rv).transferCeiling q (params.map fun p => p.2.logical.root) =
-      rv.metaView.transferCeiling q (params.map fun p => p.2.logical.root) := by
+    (editedMemory edit).ParamOutcome params values q next exhausting ↔
+      edit.source.ParamOutcome params values q next exhausting := by
+  have ceiling : (editedMemory edit).transferCeiling q (params.map fun p => p.2.logical.root) =
+      edit.source.transferCeiling q (params.map fun p => p.2.logical.root) := by
     delta Memory.transferCeiling
     simp only [Memory.freshLayouts, freshLayoutsFrom_fill]
   delta Memory.ParamOutcome Memory.ParamsValid
   simp only [ceiling, paramSpaceFits_fill, writeParams_fill]
   rfl
 
-private theorem canEnd_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem canEnd_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     (place : PlaceId) :
-    (memory rv).canEnd q place = rv.metaView.canEnd q place := by
+    (editedMemory edit).canEnd q place = edit.source.canEnd q place := by
   unfold Memory.canEnd Memory.endOwnerView
   simp only [rootType_fill, loadBacking_fill]
   rfl
 
-private theorem ends_fill (rv : RegView lang profile) (q next : MemoryRegisters language profile)
+private theorem ends_fill (edit : BodyEdit lang profile) (q next : MemoryRegisters language profile)
     (place : PlaceId) :
-    (memory rv).Ends q place next ↔ rv.metaView.Ends q place next := by
+    (editedMemory edit).Ends q place next ↔ edit.source.Ends q place next := by
   unfold Memory.Ends
   rw [canEnd_fill]
   rfl
 
-private theorem endLocals_fill (rv : RegView lang profile) (places : List PlaceId)
+private theorem endLocals_fill (edit : BodyEdit lang profile) (places : List PlaceId)
     (q next : MemoryRegisters language profile) :
-    (memory rv).EndLocals places q next ↔ rv.metaView.EndLocals places q next := by
+    (editedMemory edit).EndLocals places q next ↔ edit.source.EndLocals places q next := by
   constructor
   · intro h
     induction h with
@@ -184,10 +192,10 @@ private theorem endLocals_fill (rv : RegView lang profile) (places : List PlaceI
     | nil => exact .nil _
     | cons endOne _ ih => exact .cons ((ends_fill ..).mpr endOne) ih
 
-private theorem transfer_fill (rv : RegView lang profile)
+private theorem transfer_fill (edit : BodyEdit lang profile)
     (edge : CFGEdge (Sigma (MemoryRead _ lang.literal)))
     (q next : MemoryRegisters language profile) (exhausting : Bool) :
-    (memory rv).Transfer edge q next exhausting ↔ rv.metaView.Transfer edge q next exhausting := by
+    (editedMemory edit).Transfer edge q next exhausting ↔ edit.source.Transfer edge q next exhausting := by
   delta Memory.Transfer
   simp only [readOperands_fill, blockAt_fill, paramOutcome_fill]
   constructor
@@ -195,14 +203,14 @@ private theorem transfer_fill (rv : RegView lang profile)
     obtain ⟨original, lookup, rfl⟩ := Option.map_eq_some_iff.mp found
     exact ⟨values, afterRead, original, read, lookup, typed, written⟩
   · rintro ⟨values, afterRead, block, read, found, typed, written⟩
-    exact ⟨values, afterRead, fillBlock rv q.frame block, read, by rw [found]; rfl, typed, written⟩
+    exact ⟨values, afterRead, fillBlock edit q.frame block, read, by rw [found]; rfl, typed, written⟩
 
-private theorem call_fill (rv : RegView lang profile) (callee : FnId)
+private theorem call_fill (edit : BodyEdit lang profile) (callee : FnId)
     (dst : Option (Sigma (MemoryPlace language.operands.Ty)))
     (args : List (Sigma (MemoryRead _ lang.literal)))
     (q next : MemoryRegisters language profile) (exhausting : Bool) :
-    (memory rv).Call callee dst args q next exhausting ↔
-      rv.metaView.Call callee dst args q next exhausting := by
+    (editedMemory edit).Call callee dst args q next exhausting ↔
+      edit.source.Call callee dst args q next exhausting := by
   delta Memory.Call
   simp only [readOperands_fill, graphAt_fill, paramOutcome_fill]
   constructor
@@ -212,48 +220,62 @@ private theorem call_fill (rv : RegView lang profile) (callee : FnId)
     obtain ⟨block, blockFound, rfl⟩ := Option.map_eq_some_iff.mp entryFound
     exact ⟨values, afterRead, original, block, read, lookup, blockFound, typed, written⟩
   · rintro ⟨values, afterRead, graph, entry, read, found, entryFound, typed, written⟩
-    refine ⟨values, afterRead, fillGraph rv callee graph, fillBlock rv callee entry, read, ?_, ?_,
+    refine ⟨values, afterRead, fillGraph edit callee graph, fillBlock edit callee entry, read, ?_, ?_,
       typed, written⟩
     · rw [found]; rfl
     · rw [find_fill]
-      show (graph.blocks.find? (·.id == graph.entry)).map (fillBlock rv callee) = _
+      show (graph.blocks.find? (·.id == graph.entry)).map (fillBlock edit callee) = _
       rw [entryFound]; rfl
 
-private theorem resolveAddress_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem resolveAddress_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     (logical : Bool) :
-    (memory rv).resolveAddress q logical = rv.metaView.resolveAddress q logical := by
+    (editedMemory edit).resolveAddress q logical = edit.source.resolveAddress q logical := by
   funext operand
   unfold Memory.resolveAddress
   dsimp only
   rw [validPlace_fill]
   rfl
 
-private theorem beginExhausted_fill (rv : RegView lang profile) (q : MemoryRegisters language profile)
+private theorem beginExhausted_fill (edit : BodyEdit lang profile) (q : MemoryRegisters language profile)
     (place : PlaceId) :
-    (memory rv).BeginExhausted q place ↔ rv.metaView.BeginExhausted q place := by
-  have valid : (memory rv).BeginValid q place ↔ rv.metaView.BeginValid q place := by
+    (editedMemory edit).BeginExhausted q place ↔ edit.source.BeginExhausted q place := by
+  have valid : (editedMemory edit).BeginValid q place ↔ edit.source.BeginValid q place := by
     delta Memory.BeginValid Memory.transferCeiling
     simp only [Memory.freshLayouts, freshLayoutsFrom_fill]
     rfl
   exact ⟨fun h => ⟨valid.mp h.valid, h.unavailable⟩, fun h => ⟨valid.mpr h.valid, h.unavailable⟩⟩
 
-private theorem instruction_fill (rv : RegView lang profile) (q next : MemoryRegisters language profile)
-    (inst : MemoryInst lang) (exhausting : Bool) :
-    (memory rv).InstructionStepWith q next false true inst exhausting ↔
-      rv.metaView.InstructionStepWith q next false true inst exhausting := by
+private theorem instruction_fill (edit : BodyEdit lang profile) (q next : MemoryRegisters language profile)
+    (inst : MemoryInst lang) (logical startDefinitions exhausting : Bool) :
+    (editedMemory edit).InstructionStepWith q next logical startDefinitions inst exhausting ↔
+      edit.source.InstructionStepWith q next logical startDefinitions inst exhausting := by
   cases inst <;>
     simp only [Memory.InstructionStepWith, Memory.instructionTrap, readValue_fill, readArgs_fill,
       readOperands_fill, paramOutcome_fill, writes_fill, ends_fill, call_fill, resolveAddress_fill,
       beginExhausted_fill] <;> rfl
 
-private theorem control_fill (rv : RegView lang profile) (q next : MemoryRegisters language profile)
+private theorem control_fill (edit : BodyEdit lang profile) (q next : MemoryRegisters language profile)
     (ending : MemoryTerm lang) (exhausting : Bool) :
-    (memory rv).ControlStep q next ending exhausting ↔
-      rv.metaView.ControlStep q next ending exhausting := by
+    (editedMemory edit).ControlStep q next ending exhausting ↔
+      edit.source.ControlStep q next ending exhausting := by
   cases ending <;> simp only [Memory.ControlStep, readValue_fill, transfer_fill]
   case ret =>
     delta Memory.Return
     simp only [readOperands_fill, endLocals_fill, paramOutcome_fill]
+
+
+private def collapseEdit (rv : RegView lang profile) : BodyEdit lang profile :=
+  ⟨rv.metaView, fun fn block => ((rv.bodyAt fn block.id).getD []).filterMap located⟩
+
+def memory (rv : RegView lang profile) : Memory lang profile :=
+  editedMemory (collapseEdit rv)
+
+private theorem collapseSource (rv : RegView lang profile) :
+    (collapseEdit rv).source = rv.metaView := rfl
+
+private theorem collapseBody (rv : RegView lang profile) (fn : FnId) (block : MemoryBlock lang) :
+    (fillBlock (collapseEdit rv) fn block).body =
+      ((rv.bodyAt fn block.id).getD []).filterMap located := rfl
 
 private theorem filterMap_located_getElem (body : List (MemoryViewOp lang))
     (h : ∀ op ∈ body, ∃ origin inst, op = .located origin inst) (pc : Nat) :
@@ -297,25 +319,25 @@ private theorem stepOutcome_iff (rv : RegView lang profile)
       (match body[q.instruction]? with
        | some op => rv.opStep q next op exhausting
        | none => q.instruction = body.length ∧ rv.metaView.ControlStep q next block.ending exhausting) ↔
-      (match (fillBlock rv q.frame block).body[q.instruction]? with
+      (match (fillBlock (collapseEdit rv) q.frame block).body[q.instruction]? with
        | some op => (memory rv).InstructionStepWith q next false true op.instruction exhausting
-       | none => q.instruction = (fillBlock rv q.frame block).body.length ∧
-         (memory rv).ControlStep q next (fillBlock rv q.frame block).ending exhausting) := by
-    simp only [fillBlock, id, found, Option.getD_some, filterMap_located_getElem _ allLocated,
+       | none => q.instruction = (fillBlock (collapseEdit rv) q.frame block).body.length ∧
+         (memory rv).ControlStep q next (fillBlock (collapseEdit rv) q.frame block).ending exhausting) := by
+    simp only [collapseBody, id, found, Option.getD_some, filterMap_located_getElem _ allLocated,
       filterMap_located_length _ allLocated]
     cases hOp : body[q.instruction]? with
-    | none => simp only [Option.bind_none, control_fill]
+    | none => simp only [Option.bind_none, memory, control_fill, collapseSource, fillBlock_ending]
     | some op =>
       obtain ⟨origin, inst, rfl⟩ := allLocated op (List.mem_of_getElem? hOp)
-      simp only [Option.bind_some, located, RegView.opStep, instruction_fill]
-  unfold RegView.StepOutcome Memory.StepOutcome
-  rw [blockAt_fill]
+      simp only [Option.bind_some, located, RegView.opStep, memory, instruction_fill, collapseSource]
+  unfold RegView.StepOutcome Memory.StepOutcome memory
+  rw [blockAt_fill, collapseSource]
   constructor
   · rintro ⟨body, block, bodyFound, blockFound, step⟩
     obtain ⟨body', bodyFound', allLocated⟩ := fetch q block blockFound
     have eq := Option.some.inj (bodyFound'.symm.trans bodyFound)
     subst body'
-    exact ⟨fillBlock rv q.frame block, by rw [blockFound]; rfl,
+    exact ⟨fillBlock (collapseEdit rv) q.frame block, by rw [blockFound]; rfl,
       (same _ _ bodyFound (blockAt_id blockFound) allLocated).mp step⟩
   · rintro ⟨filled, found, step⟩
     obtain ⟨block, blockFound, rfl⟩ := Option.map_eq_some_iff.mp found
@@ -418,8 +440,8 @@ theorem terminalObservation_eq {bir : BIR lang profile} (wf : bir.WF (language :
       (memory (bir.regView (language := language))).terminalObservation q := by
   let rv := bir.regView (language := language)
   change rv.terminalObservation q = (memory rv).terminalObservation q
-  unfold RegView.terminalObservation Memory.terminalObservation
-  rw [blockAt_fill]
+  unfold RegView.terminalObservation Memory.terminalObservation memory
+  rw [blockAt_fill, collapseSource]
   cases q.resourceExhausted
   · simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
     cases blockFound : rv.metaView.blockAt q with
@@ -428,11 +450,11 @@ theorem terminalObservation_eq {bir : BIR lang profile} (wf : bir.WF (language :
       obtain ⟨body, bodyFound, allLocated⟩ := fetch_located wf supported q block blockFound
       change rv.bodyAt q.frame q.block = some body at bodyFound
       have id := blockAt_id blockFound
-      simp only [bodyFound, Option.map_some, fillBlock, id, Option.getD_some,
+      simp only [bodyFound, Option.map_some, collapseBody, id, Option.getD_some,
         filterMap_located_getElem _ allLocated, filterMap_located_length _ allLocated]
       cases opFound : body[q.instruction]? with
       | none =>
-        simp only [Option.bind_none]
+        simp only [Option.bind_none, fillBlock_ending]
         cases block.ending with
         | ret value =>
           cases value with
@@ -440,17 +462,17 @@ theorem terminalObservation_eq {bir : BIR lang profile} (wf : bir.WF (language :
           | some pair =>
             cases pair
             have canEndSame (state : MemoryRegisters language profile) :
-                (memory rv).canEnd state = rv.metaView.canEnd state :=
-              funext (canEnd_fill rv state)
-            simp only [readValue_fill, canEndSame]
+                (editedMemory (collapseEdit rv)).canEnd state = rv.metaView.canEnd state :=
+              funext (canEnd_fill (collapseEdit rv) state)
+            simp only [readValue_fill, collapseSource, canEndSame]
             rfl
         | _ => rfl
       | some op =>
         obtain ⟨origin, inst, rfl⟩ := allLocated op (List.mem_of_getElem? opFound)
         simp only [Option.bind_some, located, RegView.opTrap]
-        have trapSame : (memory rv).instructionTrap q inst = rv.metaView.instructionTrap q inst := by
-          cases inst <;> simp only [Memory.instructionTrap, readArgs_fill, readOperands_fill]
-        rw [trapSame]
+        have trapSame : (editedMemory (collapseEdit rv)).instructionTrap q inst = rv.metaView.instructionTrap q inst := by
+          cases inst <;> simp only [Memory.instructionTrap, readArgs_fill, readOperands_fill, collapseSource]
+        simp only [trapSame]
         cases rv.metaView.instructionTrap q inst <;> rfl
   · rfl
 
@@ -462,14 +484,15 @@ theorem entryState_eq {bir : BIR lang profile} (wf : bir.WF (language := languag
       (memory (bir.regView (language := language))).entryState := by
   let rv := bir.regView (language := language)
   change rv.entryState = (memory rv).entryState
-  unfold RegView.entryState Memory.entryState
+  unfold RegView.entryState Memory.entryState memory
   have entry : (memory rv).entry = rv.metaView.entry := rfl
-  rw [entry, graphAt_fill]
+  change (editedMemory (collapseEdit rv)).entry = rv.metaView.entry at entry
+  rw [entry, graphAt_fill, collapseSource]
   cases graphFound : rv.metaView.graphAt rv.metaView.entry with
   | none => rfl
   | some graph =>
     simp only [Option.map_some, Option.getD_some, Option.bind_some, find_fill]
-    have graphEntry : (fillGraph rv rv.metaView.entry graph).entry = graph.entry := rfl
+    have graphEntry : (fillGraph (collapseEdit rv) rv.metaView.entry graph).entry = graph.entry := rfl
     rw [graphEntry]
     cases blockFound : graph.blocks.find? (·.id == graph.entry) with
     | none => rfl
@@ -481,8 +504,9 @@ theorem entryState_eq {bir : BIR lang profile} (wf : bir.WF (language := languag
       obtain ⟨body, bodyFound, allLocated⟩ := fetch_located wf supported q block fetch
       have id : block.id = graph.entry := blockAt_id fetch
       change rv.bodyAt rv.metaView.entry graph.entry = some body at bodyFound
-      simp only [Option.map_some, Option.getD_some, fillBlock, id, bodyFound,
+      simp only [Option.map_some, Option.getD_some, collapseBody, id, bodyFound,
         filterMap_located_length _ allLocated]
+      rfl
 
 private theorem trapOrigin_eq {bir : BIR lang profile} (wf : bir.WF (language := language))
     (supported : firstUnsupported (language := language) bir = none)
@@ -502,15 +526,15 @@ private theorem trapOrigin_eq {bir : BIR lang profile} (wf : bir.WF (language :=
     | none => match block.ending with
       | .trap _ origin => some origin
       | _ => none)
-  unfold RegView.trapOrigin
-  rw [blockAt_fill]
+  unfold RegView.trapOrigin memory
+  rw [blockAt_fill, collapseSource]
   cases blockFound : rv.metaView.blockAt q with
   | none => cases rv.bodyAt q.frame q.block <;> rfl
   | some block =>
     obtain ⟨body, bodyFound, allLocated⟩ := fetch_located wf supported q block blockFound
     change rv.bodyAt q.frame q.block = some body at bodyFound
     have id := blockAt_id blockFound
-    simp only [bind, Option.bind, bodyFound, Option.map_some, fillBlock, id, Option.getD_some,
+    simp only [bind, Option.bind, bodyFound, Option.map_some, collapseBody, id, Option.getD_some,
       filterMap_located_getElem _ allLocated]
     cases opFound : body[q.instruction]? with
     | none => rfl
