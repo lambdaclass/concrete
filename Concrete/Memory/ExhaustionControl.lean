@@ -1,5 +1,6 @@
 import Concrete.Memory.Refinement
 import Concrete.Memory.TransferProgress
+import Concrete.Validation.RegisterFormation
 import Concrete.Interfaces.Contracts
 
 namespace Concrete.Memory
@@ -549,21 +550,86 @@ theorem ssa_bir_entry0_no_exhaust :
   apply noSSA
   with_unfolding_all exact tick
 
-/-- Recursive SSA execution suspends `capacity` callers, each holding its live
-materialized byte and virtual return destination, then exhausts atomically at the
-next `beginLifetime` with no normal successor. -/
+private def registerRecursiveSSA : Interfaces.SSA Lowering ssaProfile :=
+  { project := mir.project, entry := mir.entry, signatures := mir.signatures
+    functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.located originalOp.origin (.beginLifetime ⟨0⟩),
+       .located originalOp.origin (.assign root.logical (.literal ⟨[42]⟩)),
+       .located originalOp.origin (.call mir.entry (some ⟨u8Ty, .reg ⟨0⟩⟩) [] [])],
+      .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩]⟩)]
+    layouts := recurSSA.layouts }
+
+private abbrev registerRecursiveExec := Interfaces.SSA.Execution
+  (language := Language) (lang := Lowering) (profile := ssaProfile)
+
+private theorem register_begin_at (n : Nat) (fits : n < capacity) :
+    registerRecursiveExec.step registerRecursiveSSA (ssaEntry n) (ssaAllocated n) := by
+  apply SSA.execution_step_iff.mpr
+  with_unfolding_all
+    refine ⟨_, _, rfl, rfl, {ssaAllocated n with instruction := 0}, ⟨nofun, Or.inr ?_⟩, rfl⟩
+    refine ⟨rfl, ⟨1, 1, .nil⟩, rfl, Or.inr ⟨by decide, ⟨0⟩, n+1, ⟨n⟩, _, ?_, rfl⟩⟩
+    unfold Mem.Memory.alloc
+    exact ite_eq_left (allocation_fits n _ (by change n < 2^64 - 2 at fits; change n + 2 < 2^64; omega))
+
+private theorem register_next_call (n : Nat) (fits : n < capacity)
+    (reached : registerRecursiveExec.finite registerRecursiveSSA (ssaEntry n)) :
+    registerRecursiveExec.finite registerRecursiveSSA (ssaEntry (n+1)) := by
+  have store : registerRecursiveExec.step registerRecursiveSSA (ssaAllocated n) (ssaBound n) := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, value, ssaAllocated n, _, rfl, ssa_writes_byte n, rfl⟩
+  have call : registerRecursiveExec.step registerRecursiveSSA (ssaBound n) (ssaEntry (n+1)) := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩
+  exact finite_next (finite_next (finite_next reached (register_begin_at n fits)) store) call
+
+private theorem register_reaches (n : Nat) (le : n ≤ capacity) :
+    registerRecursiveExec.finite registerRecursiveSSA (ssaEntry n) := by
+  induction n with
+  | zero => exact ⟨_, SSA.execution_initial_iff.mpr (by with_unfolding_all rfl), .nil _⟩
+  | succ n ih => exact register_next_call n (by omega) (ih (by omega))
+
+private theorem register_exhaust_unique {next : SSAState}
+    (tick : registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity) next) :
+    next = {ssaEntry capacity with resourceExhausted := true} := by
+  have raw := SSA.execution_step_iff.mp tick
+  unfold RegView.Step at raw
+  simp only [show (ssaEntry capacity).resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte] at raw
+  split at raw
+  · exact raw.1
+  · obtain ⟨body, _, fetched, _, instruction⟩ := raw
+    let original := ((registerRecursiveSSA.regView (language := Language)).bodyAt mir.entry ⟨0⟩).getD []
+    have same : some original = some body := by with_unfolding_all exact fetched
+    have bodyEq := (Option.some.inj same).symm
+    subst body
+    change (∃ started, ssaViewNorm.Begins (ssaEntry capacity) ⟨0⟩ started ∧
+      next = started.advance) at instruction
+    obtain ⟨started, began, _⟩ := instruction
+    exact (ssa_full.unavailable ⟨started, began⟩).elim
+
+
+/-- The final register view preserves every suspended caller and commits no
+partial allocation when recursive exhaustion reaches the next begin. -/
 theorem ssa_recursive_exhaustion :
-    recurSSA.WF (language := Language) ∧
-    ssaExec.finite recurSSA (ssaEntry capacity) ∧
+    registerRecursiveSSA.WF (language := Language) ∧
+    registerRecursiveExec.finite registerRecursiveSSA (ssaEntry capacity) ∧
     (ssaEntry capacity).callers.length = capacity ∧
-    ssaExec.step recurSSA (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧
-    ssaExec.result recurSSA {ssaEntry capacity with resourceExhausted := true} .resourceExhausted ∧
-    (∀ next, ssaExec.step recurSSA (ssaEntry capacity) next →
+    registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧
+    registerRecursiveExec.result registerRecursiveSSA {ssaEntry capacity with resourceExhausted := true} .resourceExhausted ∧
+    (∀ next, registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity) next →
       next = {ssaEntry capacity with resourceExhausted := true}) ∧
-    ssaExec.observes recurSSA .resourceExhausted :=
-  ⟨ssa_wf, ssa_reach capacity (Nat.le_refl _), ssaCallers_length capacity,
-   ssa_exhaust_step.1, ssa_exhaust_step.2, fun _ => ssa_exhaust_unique,
-   _, finite_next (ssa_reach capacity (Nat.le_refl _)) ssa_exhaust_step.1, ssa_exhaust_step.2⟩
+    registerRecursiveExec.observes registerRecursiveSSA .resourceExhausted := by
+  have reached := register_reaches capacity (Nat.le_refl _)
+  have tick : registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity)
+      {ssaEntry capacity with resourceExhausted := true} := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all
+      refine ⟨rfl, ssaEntry capacity, _, _, rfl, rfl, ?_⟩
+      exact ⟨ssa_full.valid, ssa_full.unavailable⟩
+  have result : registerRecursiveExec.result registerRecursiveSSA
+      {ssaEntry capacity with resourceExhausted := true} .resourceExhausted :=
+    SSA.execution_result_iff.mpr (by with_unfolding_all rfl)
+  exact ⟨(Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel), reached, ssaCallers_length capacity,
+    tick, result, fun _ => register_exhaust_unique, _, finite_next reached tick, result⟩
 
 /-- The exact same recursive suspended-caller exhaustion holds in `LegacyBIR.Execution`,
 witnessed through `LegacyBuildsBIR recurSSA recurBIR`. -/

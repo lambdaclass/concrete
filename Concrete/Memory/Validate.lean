@@ -307,6 +307,35 @@ def specializeMIR {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     functions := mir.functions.map fun (locals, graph) =>
       (locals, splitGraphForRoots (ambiguousRoots locals graph) graph) }
 
+/-- Specialization can duplicate or remove a block, but preserves the body of each
+retained copy. A property of all stored instructions survives specialization. -/
+theorem specializeMIR_instructions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    {mir : MIR lang profile} (pred : MIRInst lang → Prop)
+    (source : ∀ fn ∈ mir.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+      pred op.instruction) :
+    ∀ fn ∈ (specializeMIR mir).functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+      pred op.instruction := by
+  have single (root : PlaceId) (g : MIRGraph lang) (block : MIRBlock lang)
+      (hb : block ∈ (splitGraphForRoot root g).blocks.toList) :
+      ∃ old ∈ g.blocks.toList, block.body = old.body := by
+    simp only [splitGraphForRoot, List.toList_toArray, List.mem_flatMap, List.mem_map] at hb
+    obtain ⟨old, hOld, live, _, rfl⟩ := hb
+    exact ⟨old, hOld, rfl⟩
+  have many (roots : List PlaceId) (g : MIRGraph lang)
+      (all : ∀ block ∈ g.blocks.toList, ∀ op ∈ block.body, pred op.instruction) :
+      ∀ block ∈ (splitGraphForRoots roots g).blocks.toList, ∀ op ∈ block.body,
+        pred op.instruction := by
+    induction roots generalizing g with
+    | nil => exact all
+    | cons root rest ih =>
+      apply ih
+      intro block hb op hOp
+      obtain ⟨old, hOld, same⟩ := single root g block hb
+      exact all old hOld op (same ▸ hOp)
+  simp only [specializeMIR, AList.map, List.forall_mem_map]
+  rintro ⟨fn, locals, graph⟩ hf
+  exact many _ _ (source (fn, locals, graph) hf)
+
 /-! ### 3. Exact graph covering (`GraphCovering`, `MIRCovering`) -/
 
 private theorem toList_toArray {α : Type} (xs : List α) : xs.toArray.toList = xs := rfl
@@ -2834,37 +2863,6 @@ private theorem MIRCovering.logicalView_blockAt_eq {language : CoreLanguage}
       | false => exact ih
       | true => rfl
 
-/-- Local mirror of `Contracts.lean`'s private `entryStateFor` (definitionally equal under `with_unfolding_all`). -/
-private def entryStateOf {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (memory : Interfaces.Memory lang profile) (arity : Nat := 0) :
-    MemoryRegisters language profile :=
-  let graph := memory.graphAt memory.entry
-  let id := (graph.map CFG.entry).getD ⟨0⟩
-  let block := graph.bind (·.blocks.find? (·.id == id))
-  let pc := (block.map fun block =>
-    if block.params.length = arity then 0 else block.body.length + 1).getD 0
-  ⟨⟨memory.entry, id, pc, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
-
-/-- Local mirror of `Contracts.lean`'s private `hostedResultFor` (definitionally equal under `with_unfolding_all`). -/
-private def hostedResultOf {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (memory : Interfaces.Memory lang profile) (state : MemoryRegisters language profile) :
-    Option Concrete.Contracts.Observation := do
-  match ← memory.terminalObservation state with
-  | .returned status bytes => return .returned status bytes
-  | .trapped status kind _ bytes =>
-    let block ← memory.blockAt state
-    let origin ← match block.body[state.instruction]? with
-      | some op => some op.origin
-      | none => match block.ending with
-        | .trap _ origin => some origin
-        | _ => none
-    let site ← runtimeSite memory.project origin
-    return .trapped status kind site bytes
-  | .startupRefused status bytes => return .startupRefused status bytes
-  | .resourceExhausted => return .resourceExhausted
-
 /-- Local mirror of `Contracts.lean`'s private `MIR.instructionAt` (definitionally equal under `with_unfolding_all`). -/
 private def mirInstructionAt {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -2878,21 +2876,21 @@ private theorem mir_initial_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (mir : MIR lang profile) (s : MemoryRegisters language profile) :
     (Interfaces.MIR.Execution (language := language)).initial mir s ↔
-      s = entryStateOf (mir.logicalView (language := language)) := by
+      s = Interfaces.Memory.entryState (mir.logicalView (language := language)) := by
   with_unfolding_all exact Iff.rfl
 
 private theorem mir_result_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (mir : MIR lang profile) (s : MemoryRegisters language profile) (o : Concrete.Contracts.Observation) :
     (Interfaces.MIR.Execution (language := language)).result mir s o ↔
-      hostedResultOf (mir.logicalView (language := language)) s = some o := by
+      Interfaces.Memory.hostedResult (mir.logicalView (language := language)) s = some o := by
   with_unfolding_all exact Iff.rfl
 
 private theorem mir_step_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (mir : MIR lang profile) (s next : MemoryRegisters language profile) :
     (Interfaces.MIR.Execution (language := language)).step mir s next ↔
-      hostedResultOf (mir.logicalView (language := language)) s = none ∧
+      Interfaces.Memory.hostedResult (mir.logicalView (language := language)) s = none ∧
       mir.Step (language := language) s next ∧
       TracePrefix ((Interfaces.MIR.Execution (language := language)).trace mir s)
         ((Interfaces.MIR.Execution (language := language)).trace mir next) := by
@@ -2951,9 +2949,9 @@ private theorem MIRCovering.entryState_project {language : CoreLanguage}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst)
     (hWF1 : (src.logicalView (language := language)).ViewWF (language := language)) :
-    projectState proj (entryStateOf (dst.logicalView (language := language))) =
-      entryStateOf (src.logicalView (language := language)) ∧
-    ValidBlocks dst (entryStateOf (dst.logicalView (language := language))) := by
+    projectState proj (Interfaces.Memory.entryState (dst.logicalView (language := language))) =
+      Interfaces.Memory.entryState (src.logicalView (language := language)) ∧
+    ValidBlocks dst (Interfaces.Memory.entryState (dst.logicalView (language := language))) := by
   have hEntryIn : src.entry ∈ List.map Prod.fst src.functions := by
     have h1 := hWF1.entry_mem
     have hKeys : List.map Prod.fst (src.logicalView (language := language)).functions =
@@ -3012,7 +3010,7 @@ private theorem MIRCovering.entryState_project {language : CoreLanguage}
         (if (toLogicalBlock b1).params.length = 0 then 0 else (toLogicalBlock b1).body.length + 1) := by
       simp only [toLogicalBlock, hb1P, hb1Bd]; rfl
     constructor
-    · unfold entryStateOf
+    · unfold Interfaces.Memory.entryState
       simp only [hGraph1', hGraph2', Option.map_some, Option.getD_some, Option.bind_some,
         projectState, swapCtx, projectCallers, List.map_nil]
       dsimp only [toLogicalGraph] at hFindLog1 hFindLog2 ⊢
@@ -3020,8 +3018,8 @@ private theorem MIRCovering.entryState_project {language : CoreLanguage}
       simp only [Option.map_some, Option.getD_some]
       rw [hEntry1, hEntry2, h.entry, hGCov.entry, hPC]
     · refine ⟨⟨locals, g2, eb2, ?_, ?_⟩, fun _ hm => nomatch hm⟩
-      · unfold entryStateOf; dsimp only; rw [hEntry2, h.entry]; exact hLu2
-      · unfold entryStateOf; dsimp only; rw [hGraph2']; exact hFind2
+      · unfold Interfaces.Memory.entryState; dsimp only; rw [hEntry2, h.entry]; exact hLu2
+      · unfold Interfaces.Memory.entryState; dsimp only; rw [hGraph2']; exact hFind2
 
 private theorem MIRCovering.terminalObservation_eq {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -3103,9 +3101,9 @@ private theorem MIRCovering.hostedResult_eq {language : CoreLanguage}
     {proj : FnId → BlockId → BlockId} {src dst : MIR lang profile}
     (h : MIRCovering proj src dst) {s2 : MemoryRegisters language profile}
     (hvb : ValidBlocks dst s2) :
-    hostedResultOf (dst.logicalView (language := language)) s2 =
-      hostedResultOf (src.logicalView (language := language)) (projectState proj s2) := by
-  unfold hostedResultOf
+    Interfaces.Memory.hostedResult (dst.logicalView (language := language)) s2 =
+      Interfaces.Memory.hostedResult (src.logicalView (language := language)) (projectState proj s2) := by
+  unfold Interfaces.Memory.hostedResult
   rw [h.terminalObservation_eq hvb]
   cases (src.logicalView (language := language)).terminalObservation (projectState proj s2) with
   | none => rfl
@@ -3146,10 +3144,10 @@ private theorem MIRCovering.trace_eq {language : CoreLanguage}
   have hRes := h.hostedResult_eq hvb
   with_unfolding_all
     change s2.effects.map Concrete.Contracts.ProcessEvent.effect ++
-        ((hostedResultOf (dst.logicalView (language := language)) s2).map fun o =>
+        ((Interfaces.Memory.hostedResult (dst.logicalView (language := language)) s2).map fun o =>
           o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD [] =
       (projectState proj s2).effects.map Concrete.Contracts.ProcessEvent.effect ++
-        ((hostedResultOf (src.logicalView (language := language)) (projectState proj s2)).map fun o =>
+        ((Interfaces.Memory.hostedResult (src.logicalView (language := language)) (projectState proj s2)).map fun o =>
           o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD []
     rw [hRes]; rfl
 
@@ -4149,7 +4147,7 @@ private theorem MIRCovering.finite_project {language : CoreLanguage}
     | cons tick _ ih =>
       obtain ⟨tick1, hvb'⟩ := h.step_forward hva tick
       exact .cons tick1 (ih hvb')
-  exact ⟨projectState proj (entryStateOf (dst.logicalView (language := language))),
+  exact ⟨projectState proj (Interfaces.Memory.entryState (dst.logicalView (language := language))),
     (mir_initial_iff src _).mpr hStartEq, follow path hStartVB⟩
 
 private theorem MIRCovering.safe_preserved {language : CoreLanguage}

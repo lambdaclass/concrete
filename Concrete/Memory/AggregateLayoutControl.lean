@@ -1,3 +1,4 @@
+import Concrete.Validation.RegisterFormation
 import Concrete.Memory.Refinement
 import ConcreteSpec.Proofs.Memory
 
@@ -98,9 +99,16 @@ private def regGraph {T : Type} (jump ret : T) :
 
 private def regEdge : CFGEdge (Sigma (LegacySSARead _ lowering.literal)) :=
   ⟨⟨1⟩, [⟨aggregateTy, .literal ⟨[42]⟩⟩, ⟨u32, .literal ⟨[42,0,0,0]⟩⟩]⟩
-private def ssa (s : Scenario) (fixed : Bool) : LegacySSA lowering profile :=
+private def ssa (s : Scenario) (fixed : Bool) : SSA lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts := (memory s fixed).layouts
-   functions := [(mir.entry, locals, regGraph (.jump regEdge) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)))]}
+   functions := [(mir.entry, locals, ⟨⟨0⟩, #[
+     ⟨⟨0⟩, [], [.located origin (.beginLifetime backing),
+       .located origin (.assign backingPlace.logical (.literal ⟨[42]⟩))],
+       .jump ⟨⟨1⟩, []⟩, []⟩,
+     ⟨⟨1⟩, [], [.synthetic (.jumpEdge mir.entry ⟨0⟩ ⟨1⟩)
+       (.transfer [⟨aggregateTy, dst.logical⟩, ⟨u32, fieldDst.logical⟩]
+         [⟨aggregateTy, .literal ⟨[42]⟩⟩, ⟨u32, .literal ⟨[42,0,0,0]⟩⟩])],
+       .ret (some ⟨u8, .literal ⟨[42]⟩⟩), []⟩]⟩)]}
 private def bir (s : Scenario) (fixed : Bool) : LegacyBIR lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts := (memory s fixed).layouts, sites := #[]
    functions := [(mir.entry, locals, regGraph (.jump regEdge) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)))]}
@@ -116,7 +124,7 @@ theorem malformed_refused (s : Scenario) :
   have bad : ¬ (description s false).WellFormed profile.memoryTarget := by cases s <;> decide
   refine ⟨by cases s <;> with_unfolding_all rfl, ?_, ?_, ?_⟩
   · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
-  · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
+  · exact fun h => bad (geometry_required h.2.1.layoutsWF (.head _) (.head _))
   · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
 
 private def oneByte (align : Nat) : LegacyBIR lowering profile :=
@@ -171,12 +179,10 @@ theorem padded_virtualParamsWF (s : Scenario) :
 theorem padded_lowering (s : Scenario) :
     lowerGraph (language := language s true) source = .ok (memory s true) ∧
     (memory s true).HandoffWF (language := language s true) ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
-  have hSsaView : ((ssa s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
-    (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
   have hBirView : ((bir s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
     (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
   refine ⟨by cases s <;> with_unfolding_all rfl, handoff s,
-    ⟨(LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide), hSsaView⟩,
+    (Concrete.SSA.checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide),
     ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide),
       ?_, by cases s <;> decide,
       fun o ho => hBirView.origins_bind o (by cases s <;> with_unfolding_all exact ho),

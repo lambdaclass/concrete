@@ -10,7 +10,12 @@ namespace StageInterfaceControls
 private def abortMemory (kind : TrapKind) : Memory testLowering testProfile :=
   (abortMIR kind).logicalView (language := testLanguage)
 
-private def abortSSA (kind : TrapKind) : LegacySSA testLowering testProfile :=
+private def legacyAbortSSA (kind : TrapKind) : LegacySSA testLowering testProfile :=
+  let block : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
+  ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
+    [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
+
+private def abortSSA (kind : TrapKind) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
   ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
     [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
@@ -144,34 +149,50 @@ example :
 
 set_option maxRecDepth 4096 in
 example :
-    LegacyBuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .abort) ∧
-    ¬ LegacyBuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .divisionByZero) := by
+    BuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .abort) ∧
+    ¬ BuildsSSA (language := testLanguage) (abortMemory .abort) (abortSSA .divisionByZero) := by
   constructor
   · let block : MemoryBlock testLowering := ⟨⟨0⟩, [], [], .trap .abort testOrigin, []⟩
     have hMemFns : (abortMemory .abort).functions = [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)] := by
       with_unfolding_all rfl
-    have hres : LegacyResidualAddsMatch (abortMemory .abort) (abortSSA .abort) := by
-      constructor
-      · intro _ _ _ hFn ⟨mBlock, hMB, _, hMO, _⟩
-        rw [hMemFns] at hFn
-        cases List.mem_singleton.mp hFn
-        cases List.mem_singleton.mp hMB
-        cases hMO
-      · intro _ _ _ hFn sBlock hSB _ hSO
-        cases List.mem_singleton.mp hFn
-        cases List.mem_singleton.mp hSB
-        cases hSO
+    have hres : ResidualAddsMatch (language := testLanguage) (abortMemory .abort) (abortSSA .abort) := by
+      refine ⟨[], .nil, .nil, by simp, ?_, ?_, ?_⟩
+      · intro occ op found _
+        obtain ⟨locals, graph, b, idx, hf, hb, _, _, hi⟩ := found
+        rw [hMemFns] at hf
+        simp only [List.mem_singleton, Prod.mk.injEq] at hf
+        rcases hf with ⟨_, _, rfl⟩
+        cases List.mem_singleton.mp hb
+        simp [block] at hi
+      · intro occ origin t dst flag lhs rhs found
+        obtain ⟨locals, graph, b, idx, hf, hb, _, _, hi⟩ := found
+        simp only [abortSSA, List.mem_singleton, Prod.mk.injEq] at hf
+        rcases hf with ⟨_, _, rfl⟩
+        cases List.mem_singleton.mp hb
+        simp at hi
+      · intro occ origin inst ty found _
+        obtain ⟨locals, graph, b, idx, hf, hb, _, _, hi⟩ := found
+        simp only [abortSSA, List.mem_singleton, Prod.mk.injEq] at hf
+        rcases hf with ⟨_, _, rfl⟩
+        cases List.mem_singleton.mp hb
+        simp at hi
     refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩, hres, ?_⟩
     refine stationaryRefines _ _ _ _ storeInitial storeInitial
       (helperTrap .abort) (helperTrap .abort)
-      (fun _ => by with_unfolding_all rfl) (fun _ => by with_unfolding_all rfl) ?_ ?_ ?_ ?_ ?_
-    all_goals first
-      | (intro o; with_unfolding_all exact ⟨fun h => (Option.some.inj h).symm, fun h => congrArg some h.symm⟩)
-      | with_unfolding_all rfl
+      (fun _ => by with_unfolding_all rfl) (fun _ => by with_unfolding_all exact SSA.execution_initial_iff)
+      (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))
+      (SSA.execution_result_iff.mpr (by with_unfolding_all rfl))
+      (Memory.execution_result_iff.mpr (by with_unfolding_all rfl)) ?_
+      (trace_agree rfl (by with_unfolding_all rfl))
+    intro o
+    rw [SSA.execution_result_iff]
+    with_unfolding_all exact ⟨fun h => (Option.some.inj h).symm, fun h => congrArg some h.symm⟩
   · intro formed
     apply stationaryRejects memoryExecution ssaExecution ssaExecution.result storeInitial storeInitial
       (helperTrap .abort) (helperTrap .divisionByZero) (fun _ h => by with_unfolding_all exact h)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
+      (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))
+      (SSA.execution_initial_iff.mpr (by with_unfolding_all rfl))
+      (SSA.execution_result_iff.mpr (by with_unfolding_all rfl)) ?_
       formed.2.2.2.2.2.2
     intro observes
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
@@ -183,8 +204,8 @@ example :
 
 set_option maxRecDepth 4096 in
 example :
-    LegacyBuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
-    ¬ LegacyBuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
+    LegacyBuildsBIR (language := testLanguage) (legacyAbortSSA .abort) (abortBIR .abort) ∧
+    ¬ LegacyBuildsBIR (language := testLanguage) (legacyAbortSSA .abort) (abortBIR .divisionByZero) := by
   constructor
   · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩,
       LegacyBIR.refinesOfViewEq (by with_unfolding_all rfl)⟩

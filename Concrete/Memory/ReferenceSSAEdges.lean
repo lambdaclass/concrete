@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSALegacy
 import Concrete.Interfaces.Contracts
 
 /-! The reference builder implements edge parallel copies by promoting virtual

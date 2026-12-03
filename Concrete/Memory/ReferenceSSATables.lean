@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSALegacy
 import ConcreteSpec.Proofs.Basics
 import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.Formation

@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSALegacy
 import Concrete.Memory.Lowering
 import Concrete.Memory.Refinement
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface

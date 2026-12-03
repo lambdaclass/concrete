@@ -41,7 +41,7 @@ private def targetGraph : EarlySSAGraph slice0 := ⟨⟨9⟩,#[
 /-- The checked reference graph includes both split branch arms and the back-edge store. -/
 def targetProgram : EarlySSA slice0 profile :=
   candidate input [EntryReentry.output.functions[0],(helper,[(⟨0⟩,u8)],targetGraph)]
-theorem constructed : buildSSA input = .ok targetProgram := by with_unfolding_all rfl
+theorem constructed : buildLegacySSA input = .ok targetProgram := by with_unfolding_all rfl
 
 private abbrev byte (n : Nat) : EarlyValue := .scalar (.int .u8 n)
 private abbrev flag (b : Bool) : EarlyValue := .scalar (.bool b)

@@ -1,3 +1,4 @@
+import Concrete.Memory.ReferenceSSA
 import Concrete.Memory.Validate
 import Concrete.Memory.Controls
 import Concrete.SSA
@@ -557,6 +558,23 @@ theorem mutable_virtual_ssa_success (passes : Passes slice0 lcbProfile) :
     · intro x hx; with_unfolding_all exact hx
     · intro o ho; with_unfolding_all exact (Option.some.inj ho).symm
     · with_unfolding_all rfl
+
+private def promotedRegisterReturn : Interfaces.SSA s0Low lcbProfile :=
+  { project := base.project, entry := mainFn, signatures := base.signatures
+    functions := [(mainFn, [], ⟨⟨1⟩, #[
+      ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
+      ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig, orig]⟩]⟩)]
+    layouts := [(mainFn, [])], mutableLocals := [(mainFn, [])] }
+
+/-- The final producer removes the virtual mutable root, preserves the boundary origins,
+and retains the function's mutability row. -/
+theorem mutable_virtual_register_output :
+    Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) mutableMemory = .ok promotedRegisterReturn ∧
+    promotedRegisterReturn.WF (language := s0Lang) ∧
+    promotedRegisterReturn.mutableLocals = mutableMemory.materializedMutableLocals ∧
+    promotedRegisterReturn.origins = [orig, orig] := by
+  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+    by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 private def nullaryAddMemory : M :=
   let op : MIRInst s0Low := .op (opcode := .arithmetic (.plain .add)) p0 () .nil [⟨0, .overflow, .residual⟩] []

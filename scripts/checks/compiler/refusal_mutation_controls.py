@@ -506,51 +506,28 @@ def stage_success_cases():
 
 
 def build_ssa_reachability_cases():
-    """Recheck the structural theorem with its totality proof local to the observer."""
-    memory = Path("Concrete/Memory")
-    producer = memory / "ReferenceSSA.lean"
-    origins = memory / "ReferenceSSAOrigins.lean"
-    sound = (memory / "ReferenceSSASound.lean").read_text()
-    structural = (memory / "ReferenceSSAValidation.lean").read_text()
-    helper = sound.split("\ntheorem buildSSA_of_functionsFormed", 1)[1].split(
-        "\nend Concrete.Memory.ReferenceSSA", 1)[0].rstrip()
-    proof_start = "theorem buildSSA_structural"
-    proof = structural[structural.index(proof_start):].split("\n\n", 1)[0]
-    header, body = proof.split(":= by\n", 1)
-    local_proof = "have buildSSA_of_functionsFormed" + helper
-    imports = sorted({
-        line for line in (sound + structural).splitlines()
-        if line.startswith("import ") and line != "import Concrete.Memory.ReferenceSSASound"
-    })
-    observer = "\n".join(imports) + (
-        "\n\nnamespace Concrete.Memory.ReferenceSSA\n"
-        "\nopen ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces\n\n"
-    ) + header + ":= by\n" + "\n".join(
-        f"  {line}" for line in local_proof.splitlines()
-    ) + "\n" + body + "\n\nend Concrete.Memory.ReferenceSSA\n"
-    target = next(i for i, line in enumerate(observer.splitlines(), 1)
-                  if line.strip() == "simp only [run,bind,Except.bind]")
-    roots = [line.removeprefix("import ") for line in imports]
+    """The final producer must build an admitted program with a call and an entry backedge."""
+    producer = Path("Concrete/Memory/ReferenceSSA.lean")
+    roots = ["Concrete.Memory.ReferenceSSA", "ConcreteChecks.StageInterfaces.Memory.EntryReentrySource"]
     graph = module_graph(roots)
     source = producer.read_text()
     start = source.index(" := do\n", source.index("def buildSSA ")) + len(" := ")
-    end = source.index("\n\ntheorem buildSSA_registerFormation", start)
-    source = source[:start] + ".error (.validationFailed ⟨`Concrete.Interfaces.SSA.RegisterFormation, 1⟩ .program)" + source[end:]
-    source = source.replace("(memory : EarlyMem slice profile) : Except StageFailure (EarlySSA slice profile)",
-                            "(_memory : EarlyMem slice profile) : Except StageFailure (EarlySSA slice profile)")
+    end = source.index("\n\n#guard_msgs", start)
+    mutant = source[:start] + ".error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)" + source[end:]
+    mutant = mutant.replace("(memory : EarlyMem slice profile) : Except StageFailure",
+                            "(_memory : EarlyMem slice profile) : Except StageFailure")
+    observer = """import Concrete.Memory.ReferenceSSA
+import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 
-    def vacuous_success_proofs(text, count):
-        import re
-        result, changed = re.subn(r"(?m)^  unfold buildSSA at hOk\n(?:(?!\n\n)[\s\S])*",
-                                  "  cases hOk", text)
-        if changed != count:
-            raise HarnessError(f"expected {count} successful-build proof adaptations, got {changed}")
-        return result
+open Concrete.Memory.ReferenceSSA StageInterfaceControls.EntryReentry
 
-    mutant = Variant("always fail buildSSA validation", roots, {
-        producer: vacuous_success_proofs(source, 2),
-        origins: vacuous_success_proofs(origins.read_text(), 1),
-    }, graph)
+theorem entry_reentry_reachable :
+    (match buildSSA src with
+     | .ok _ => true
+     | .error _ => false) = true := by
+  with_unfolding_all rfl
+"""
+    target = next(i for i, line in enumerate(observer.splitlines(), 1) if line == "  with_unfolding_all rfl")
 
     def observe(variant):
         probe = variant.directory / "BuildSSAReachability.lean"
@@ -559,21 +536,21 @@ def build_ssa_reachability_cases():
 
     def judge(result, mutated):
         if not mutated and result.returncode == 0:
-            print("ok   buildSSA_structural: pristine proof compiles", flush=True)
+            print("ok   entry_reentry_reachable: pristine proof compiles", flush=True)
             return
         found = errors(result.stdout)
         if mutated and result.returncode == 1 and found and all(
-                line == target and error == "`simp` made no progress" for line, error in found):
-            print("ok   buildSSA_structural: rejects the always-failing builder", flush=True)
+                line == target and "rfl" in error for line, error in found):
+            print("ok   entry_reentry_reachable: rejects the always-failing builder", flush=True)
             return
-        raise HarnessError(f"buildSSA_structural: unexpected verdict\n{result.stdout}{result.stderr}")
+        raise HarnessError(f"entry_reentry_reachable: unexpected verdict\n{result.stdout}{result.stderr}")
 
     return [
         Case(Variant("buildSSA reachability pristine", roots, {}, graph), built(observe),
              lambda result: judge(result, False)),
-        Case(mutant, built(observe), lambda result: judge(result, True)),
+        Case(Variant("always fail buildSSA validation", roots, {producer: mutant}, graph), built(observe),
+             lambda result: judge(result, True)),
     ]
-
 
 def main():
     configure(MEASUREMENTS)

@@ -1,3 +1,4 @@
+import Concrete.Memory.ReferenceSSA
 import Concrete.Memory
 import ConcreteSpec.Proofs.Memory
 import ConcreteChecks.StageInterfaces.Core.Ownership
@@ -172,6 +173,28 @@ private def literalRegisters : MemoryRegisters earlyFixtureLanguage testProfile 
   {ownerFixtureStart with frame := earlyEntry}
 
 private def literalResult : Concrete.Contracts.Observation := .returned 42 ByteArray.empty
+
+private def literalRegisterSSA : SSA returnLowering testProfile :=
+  ⟨elaborationSource.project, earlyEntry, literalSignatures,
+    [(earlyEntry, [], ⟨⟨1⟩, #[
+      ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
+      ⟨⟨0⟩, [], [], .ret (some ⟨returnType, .literal ⟨[42]⟩⟩), [literalOrigin]⟩]⟩)], [], [], []⟩
+
+/-- The final-carrier producer returns the same literal and trace after crossing its
+separate entry block. The registry-based agreement fixture exercises the compatibility edge. -/
+theorem literal_register_agreement :
+    Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) literalMemory = .ok literalRegisterSSA ∧
+    (SSA.Execution (language := earlyFixtureLanguage)).observes literalRegisterSSA literalResult ∧
+    literalMemoryExecution.trace literalMemory literalRegisters =
+      (SSA.Execution (language := earlyFixtureLanguage)).trace literalRegisterSSA literalRegisters := by
+  let start : MemoryRegisters earlyFixtureLanguage testProfile := {literalRegisters with block := ⟨1⟩}
+  have tick : (SSA.Execution (language := earlyFixtureLanguage)).step literalRegisterSSA start literalRegisters := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨[], _, rfl, rfl, rfl, [], _, _, rfl, rfl, rfl, .nil _⟩
+  exact ⟨by with_unfolding_all rfl,
+    ⟨literalRegisters, ⟨start, SSA.execution_initial_iff.mpr (by with_unfolding_all rfl), .cons tick (.nil _)⟩,
+      SSA.execution_result_iff.mpr (by with_unfolding_all rfl)⟩,
+    trace_agree rfl (by with_unfolding_all rfl)⟩
 
 set_option maxRecDepth 4096 in
 private theorem literalCoreReaches :

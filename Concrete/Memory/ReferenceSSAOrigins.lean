@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSALegacy
 import Concrete.Interfaces.Contracts
 
 /-! Every origin in a reference SSA graph comes from the Memory input. Eliminated
@@ -1003,12 +1003,12 @@ private theorem lowerFunctions_origins {slice : Slice}
           · exact .inl (hFwd1 o hL)
           · exact .inr (hFwd2 o hR)
 
-/-- `buildSSA` preserves the exact set of origins unconditionally (`PreservesOrigins`). -/
+/-- `buildLegacySSA` preserves the exact set of origins unconditionally (`PreservesOrigins`). -/
 theorem buildSSA_preservesOrigins {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    (hOk : buildSSA memory = .ok ssa) :
+    (hOk : buildLegacySSA memory = .ok ssa) :
     PreservesOrigins memory.origins ssa.origins := by
-  unfold buildSSA at hOk
+  unfold buildLegacySSA at hOk
   cases hFns : lowerFunctions memory.storage memory.origins.head? memory.functions with
   | error e => simp [hFns, bind, Except.bind] at hOk
   | ok functions =>

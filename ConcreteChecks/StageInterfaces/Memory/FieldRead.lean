@@ -1,6 +1,6 @@
 import Concrete.Memory.Lifetimes
 import Concrete.Memory.ReferenceSSA
-import Concrete.SSA
+import Concrete.Validation.RegisterFormation
 import Concrete.Interfaces.Contracts
 
 namespace ConcreteChecks.FieldRead
@@ -52,130 +52,49 @@ private theorem admitted : mir.HandoffWF (language := language) := by
   · cases List.mem_singleton.mp tail
     exact ⟨.scalar 1 1, by rfl, by decide +kernel⟩
 
-/-- Storage erasure makes a projected operand impossible to promote. The classified
-program has a handoff and translates this occurrence into one load from the field. -/
+
+/-- Storage erasure makes the field operand impossible to promote. The classified
+program reads the field with a synthetic copy before its checked add. -/
 theorem residual_field_read :
     mir.HandoffWF (language := language) ∧ lowerGraph (language := language) mir = .ok memory ∧
     memory.HandoffWF (language := language) ∧
-    ReferenceSSA.lowerRead (slice := slice0) (some origin) LegacySSAEnv.empty (.copy ⟨byte, .materialized⟩) 1 =
-      .ok ([⟨origin, .load ⟨1⟩ byte⟩], .value ⟨1⟩, 2) ∧
-    ∀ ssa : Interfaces.LegacySSA low profile, ¬ LegacyBuildsSSAStructure (mir.logicalView (language := language)) ssa := by
+    ReferenceSSA.Register.lowerRead (slice := slice0) (.instOperand base.entry ⟨0⟩ 1 0)
+      ReferenceSSA.Register.Env.empty (.copy ⟨byte, .materialized⟩) 1 =
+      .ok ([.synthetic (.instOperand base.entry ⟨0⟩ 1 0) (.load .copy ⟨1⟩ byte)], .value ⟨1⟩, 2) ∧
+    ¬ (mir.logicalView (language := language)).PromotionWF (language := language) := by
   have ok : lowerGraph (language := language) mir = .ok memory := by with_unfolding_all rfl
   refine ⟨admitted, ok, (lowerGraph_handoff ok admitted.1 admitted.promotionWF).handoff, rfl, ?_⟩
-  intro ssa built
-  let view := mir.logicalView (language := language)
-  let graph := view.functions[0].2.2
-  let first := graph.blocks[0]'(by decide +kernel)
-  have matchAdds : LegacyResidualAddsMatch view ssa := built.2.2.2.2.2.1
-  have residual : (add .virtual).HasResidualAdd := ⟨check, .head _, rfl, rfl⟩
-  obtain ⟨t, d, lhs, rhs, _, _, _, _, _, _, env, loads, _, plain, _, _, img, _⟩ :=
-    matchAdds.guards_of_residualAdd (fn := base.entry) (mLocals := locals) (mGraph := graph)
-      (mBlock := first) (mOp := ⟨origin, add .virtual⟩) (.head _)
-      (by with_unfolding_all exact List.Mem.head _) (by with_unfolding_all exact List.Mem.head _) residual
-  cases t <;> cases plain
-  exact (List.cons_ne_nil field []) img.1
+  intro valid
+  have checked := (checkPromotion_iff _).mpr valid
+  have rejected : checkPromotion (language := language) (mir.logicalView (language := language)) = false :=
+    by with_unfolding_all rfl
+  rw [rejected] at checked
+  contradiction
 
-private abbrev loadByte : LocatedOp (LegacySSAInst low) := ⟨origin, .load ⟨0⟩ byte⟩
-private abbrev guarded : LocatedOp (LegacySSAInst low) :=
-  ⟨origin, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.literal ⟨[1]⟩)⟩
-private abbrev onSuccess : CFGEdge (Sigma (LegacySSARead EarlyTy low.literal)) := ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩]⟩
-private def entryStores : List (LocatedOp (LegacySSAInst low)) :=
-  [⟨origin, .beginLifetime root.root⟩, ⟨origin, .store root (.value ⟨4⟩)⟩]
-private def pro : LegacySSABlock low := ⟨⟨3⟩,[⟨record, ⟨4⟩⟩],entryStores,.jump ⟨⟨0⟩,[]⟩,[]⟩
-private def headBlock : LegacySSABlock low := ⟨⟨0⟩, [], [loadByte, guarded],
-  .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ onSuccess, [origin]⟩
-private def trapBlock : LegacySSABlock low := ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩
-private def cont : LegacySSABlock low := ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩
-private abbrev sg : LegacySSAGraph low := ⟨pro.id, #[pro,headBlock,trapBlock,cont]⟩
-private abbrev mg : MemoryGraph low := ⟨⟨0⟩, #[block]⟩
-private def afterGuard : LegacySSAEnv EarlyTy low := LegacySSAEnv.empty.set dst.root ⟨u8, .value ⟨3⟩⟩
-private def ssa : Interfaces.LegacySSA low profile := {
-  project := memory.project, entry := memory.entry, signatures := memory.signatures, declarations := memory.declarations
-  functions := [(base.entry, [(root.root, record)], sg)], layouts := memory.layouts}
+private def headBlock : SSABlock low := ⟨⟨0⟩, [],
+  [.synthetic (.instOperand base.entry ⟨0⟩ 1 0) (.load .copy ⟨0⟩ byte),
+   .located origin (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.value ⟨0⟩) (.literal ⟨[1]⟩))],
+  .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩]⟩, [origin]⟩
 
-private theorem lowers : sg.LowersFrom mg := by
-  refine ⟨id, fun _ => LegacySSAEnv.empty, fun _ => [(headBlock, guarded)], fun _ => [], ?_, ?_, ?_, ?_, by unfold LegacySSAGraph.EdgeCoverage; decide +kernel⟩
-  · exact ⟨block,.head _,rfl,pro,.head _,rfl,(by intro m hm; cases List.mem_singleton.mp hm; decide),
-      rfl,.consMaterialized rfl (.inr rfl) .nil,headBlock,.tail _ (.head _),rfl,rfl,
-      rfl,rfl,fun _ _ _ h => nomatch h⟩
-  · intro mb hm
-    obtain rfl := List.mem_singleton.mp hm
-    refine ⟨headBlock,.tail _ (.head _),rfl,⟨id,fun _ _ _ _ eq => eq,?_⟩,(fun _ _ _ h => nomatch h),?_⟩
-    · intro i ty p hp virtual
-      cases i with
-      | zero => cases Option.some.inj hp; cases virtual
-      | succ i => change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at hp; simp at hp
-    apply LegacySSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (.inl rfl)
-    have guard : sg.BlockGuardsAddWithOverflow headBlock .u8 origin ⟨1⟩ ⟨2⟩
-        (.value ⟨0⟩) (.literal ⟨[1]⟩) onSuccess cont ⟨3⟩ :=
-      ⟨by decide, rfl, ⟨⟨1⟩, []⟩, trapBlock, rfl, rfl, .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
-       .tail _ (.tail _ (.tail _ (.head _))), rfl, by decide, rfl, 0, rfl, rfl⟩
-    have transfer : LegacyEdgeTransfersEnv (LegacySSAEnv.empty.set dst.root ⟨u8, .value ⟨1⟩⟩) onSuccess cont afterGuard := by
-      refine ⟨rfl, rfl, fun place ty read h => ?_⟩
-      unfold afterGuard LegacySSAEnv.set LegacySSAEnv.empty at h
-      split at h
-      · rename_i eq; subst eq
-        cases Option.some.inj h
-        exact ⟨0, ⟨3⟩, .value ⟨1⟩, rfl, rfl, rfl, rfl⟩
-      · cases h
-    refine LegacySSAGraph.InstsLowerTrace.residualAdd (lang := low) (t := .u8) (mInst := add .materialized)
-      (env := LegacySSAEnv.empty) (envCont := afterGuard) (mDst := resultPlace)
-      (mLhs := .copy ⟨byte, .materialized⟩) (mRhs := .literal ⟨[1]⟩)
-      (opLoads := [loadByte]) (contStores := []) (restContBody := [])
-      (.mk ⟨check, .head _, rfl, rfl⟩) (.load rfl (.direct rfl .nil)) guard
-      ⟨rfl, rfl, transfer, rfl, rfl⟩ rfl ?_
-    exact .nil ⟨.value ⟨3⟩, .direct ⟨rfl, rfl⟩ .nil, rfl⟩
-  all_goals
-    intro b hb op ho
-    rcases List.mem_cons.mp hb with rfl | tail
-    · rcases List.mem_cons.mp ho with rfl | ho
-      · first | trivial | exact False.elim
-      · cases List.mem_singleton.mp ho; first | trivial | exact False.elim
-    rcases List.mem_cons.mp tail with rfl | tail
-    · change op ∈ [_, _] at ho
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-      rcases ho with rfl | rfl <;> first
-        | exact True.intro
-        | exact ⟨block, .head _, .head _⟩
-        | exact False.elim
-    · rcases List.mem_cons.mp tail with rfl | last
-      · cases ho
-      · obtain rfl := List.mem_singleton.mp last
-        cases ho
+private def prologue : SSABlock low := ⟨⟨3⟩, [⟨record, ⟨4⟩⟩],
+  [.synthetic (.entryPrologue base.entry) (.transfer [⟨record, root⟩] [⟨record, .value ⟨4⟩⟩])],
+  .jump ⟨⟨0⟩, []⟩, []⟩
 
-/-- The field load feeds the overflow guard, and its wrapped result reaches the return.
-The reference function builder produces this very graph. -/
+private def graph : SSAGraph low := ⟨prologue.id, #[
+  prologue, headBlock, ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩,
+  ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩]⟩
+
+private def ssa : Interfaces.SSA low profile :=
+  ReferenceSSA.Register.candidate memory [(base.entry, [(root.root, record)], graph)]
+
+/-- The physical field load occupies body slot zero, so the guard is accounted
+for at slot one. The prologue initializes the materialized parameter separately. -/
 theorem classified_field_has_structural_output :
-    ReferenceSSA.lowerFunction (slice := slice0) memory.storage (some origin) (base.entry, locals, mg) =
-      .ok (base.entry, [(root.root, record)], sg) ∧
-    ssa.WF (language := language) ∧ LegacyBuildsSSAStructure memory ssa ∧
-      ssa.mutableLocals = memory.materializedMutableLocals := by
-  have residual : mg.HasResidualAdd :=
-    ⟨block, .head _, ⟨origin, add .materialized⟩, .tail _ (.head _), check, .head _, rfl, rfl⟩
-  have origins : PreservesOrigins memory.origins ssa.origins := by
-    have hm : memory.origins = [origin, origin] := rfl
-    have hs : ssa.origins = [origin, origin, origin, origin, origin, origin] := rfl
-    simp [PreservesOrigins, hm, hs]
-  refine ⟨by with_unfolding_all rfl, (Concrete.SSA.legacyCheckHandoff_iff _).mp (by decide +kernel),
-    ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, origins, ⟨?_, ?_⟩, trivial⟩, rfl⟩
-  · intro fn ls g hf _
-    cases List.mem_singleton.mp hf
-    exact ⟨_, sg, .head _, lowers⟩
-  · intro fn ls g hf b hb op ho
-    cases List.mem_singleton.mp hf
-    rcases List.mem_cons.mp hb with rfl | tail
-    · rcases List.mem_cons.mp ho with rfl | ho
-      · first | trivial | exact False.elim
-      · cases List.mem_singleton.mp ho; first | trivial | exact False.elim
-    rcases List.mem_cons.mp tail with rfl | tail
-    · change op ∈ [_, _] at ho
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-      rcases ho with rfl | rfl <;> first
-        | exact True.intro
-        | exact ⟨by decide, locals, mg, .head _, .inl ⟨residual, lowers⟩⟩
-    · rcases List.mem_cons.mp tail with rfl | last
-      · cases ho
-      · obtain rfl := List.mem_singleton.mp last
-        cases ho
+    ReferenceSSA.Register.lowerFunction (slice := slice0) memory.storage
+      (base.entry, locals, ⟨⟨0⟩, #[block]⟩) = .ok (base.entry, [(root.root, record)], graph) ∧
+    ssa.WF (language := language) ∧ ReferenceSSA.Register.checkAdds memory ssa = true ∧
+    (⟨base.entry, ⟨0⟩, .instruction 1⟩, origin) ∈ ssa.occurrences := by
+  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+    by with_unfolding_all rfl, by decide +kernel⟩
 
 end ConcreteChecks.FieldRead

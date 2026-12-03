@@ -22,11 +22,12 @@ private def physicalFieldLoads : List (LocatedOp (LegacySSAInst testLowering)) :
   [LegacySSAInst.load (ty := ()) ⟨0⟩ ⟨storeRoot, [splitField]⟩,
     LegacySSAInst.load (ty := ()) ⟨1⟩ ⟨storeRoot, [secondSplitField]⟩].map (LocatedOp.mk testOrigin)
 
-private def physicalFieldSSA : LegacySSA testLowering testProfile :=
+private def physicalFieldSSA : SSA testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
-    [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [],
-      physicalFieldLoads, .ret none, []⟩]⟩)],
-    [(Exec.Demo.mainF, [(storeRoot, pairLayout)])], [], []⟩
+    [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [], [
+      .synthetic (.instOperand Exec.Demo.mainF ⟨0⟩ 0 0) (.load .move (ty := ()) ⟨0⟩ ⟨storeRoot, [splitField]⟩),
+      .synthetic (.instOperand Exec.Demo.mainF ⟨0⟩ 1 0) (.load .move (ty := ()) ⟨1⟩ ⟨storeRoot, [secondSplitField]⟩)],
+      .ret none, []⟩]⟩)], [(Exec.Demo.mainF, [(storeRoot, pairLayout)])], [], []⟩
 
 private def physicalFieldBIR : LegacyBIR testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
@@ -47,7 +48,7 @@ example :
       some (.scalar (.int .u8 25), {first with
         movedFields := (storeRoot, [secondSplitField]) :: first.movedFields}) ∧
     ∃ next,
-      (LegacySSA.Execution (language := physicalFieldLanguage)).step physicalFieldSSA physicalFields next ∧
+      (SSA.Execution (language := physicalFieldLanguage)).step physicalFieldSSA physicalFields next ∧
       (LegacyBIR.Execution (language := physicalFieldLanguage)).step physicalFieldBIR physicalFields next ∧
       next.movedFields = first.movedFields := by
   let memory := physicalFieldBIR.memoryView (language := physicalFieldLanguage)
@@ -68,9 +69,14 @@ example :
     · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
     · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
     · exact .nil _
-  with_unfolding_all
-    exact ⟨rfl, rfl, rfl, stored.advance,
-      ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩, ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩, rfl⟩
+  refine ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl,
+    stored.advance, SSA.execution_step_iff.mpr ?_, ?_, rfl⟩
+  · with_unfolding_all
+      refine ⟨_, _, rfl, rfl, .scalar (.int .u8 17), first, stored, rfl, ?_, rfl⟩
+      exact .cons (started := ready) ⟨nofun, .inl ⟨rfl, rfl⟩⟩
+        ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
+  · with_unfolding_all exact ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩
+
 
 private def splitRegisters : List (FieldId × Sigma (LegacySSAValue Unit)) :=
   [(splitField, ⟨(), ⟨0⟩⟩), (secondSplitField, ⟨(), ⟨1⟩⟩)]

@@ -401,6 +401,42 @@ private theorem placeFunction_shape {x y : FnId × LocalTypes Ty × MemoryGraph 
   subst y
   exact ⟨rfl, rfl, placeGraph_placed placed⟩
 
+/-- A stored Memory instruction is either an inserted lifetime begin or the classified
+logical image of an instruction stored in the MIR input. -/
+theorem lowerGraph_instruction_cases {mir : MIR lowering profile}
+    {memory : Interfaces.Memory lowering profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (pred : MemoryInst lowering → Prop)
+    (beginOk : ∀ root, pred (.beginLifetime root))
+    (sourceOk : ∀ (classes : PlaceId → StorageClass) fn, fn ∈ mir.functions →
+      ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+        pred (classifyInst (language := language) classes (MIR.logicalInstruction op.instruction))) :
+    ∀ fn ∈ memory.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+      pred op.instruction := by
+  unfold lowerGraph at ok
+  cases prepared : prepareGraph (language := language) mir with
+  | error err => simp [prepared, Except.mapError, bind, Except.bind] at ok
+  | ok graphs =>
+    cases placed : graphs.functions.mapM placeFunction with
+    | error err => simp [prepared, placed, Except.mapError, bind, Except.bind] at ok
+    | ok functions =>
+      simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
+      subst memory
+      rintro ⟨fn, locals, graph⟩ hf block hb
+      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+      obtain ⟨old, ho, link⟩ := placement.blocks.backward _ hb
+      apply link.body.forall pred beginOk
+      rw [(prepareGraph_promotionView prepared).1] at hs
+      simp only [MIR.promotionView, MIR.logicalView, AList.map, List.map_map, Function.comp_apply, List.mem_map] at hs
+      obtain ⟨⟨sourceFn, sourceLocals, sourceGraph⟩, hSource, eq⟩ := hs
+      cases eq
+      simp only [classifyGraph, Array.toList_map, List.map_map, Function.comp_apply, List.mem_map] at ho
+      obtain ⟨sourceBlock, hBlock, rfl⟩ := ho
+      simp only [Function.comp_apply, List.forall_mem_map]
+      intro op hOp
+      exact sourceOk _ _ hSource sourceBlock hBlock op hOp
+
 /-- Every inserted lifetime begin names the declared root whose definition it precedes.
 The other instruction facts, block parameters and terminator operands are preserved. -/
 theorem lowerGraph_instructionsFormed {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}

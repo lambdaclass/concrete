@@ -1,4 +1,5 @@
-import Concrete.Memory.ReferenceSSAValidation
+import Concrete.Memory.ReferenceSSA
+import Concrete.Validation.RegisterFormation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 import ConcreteChecks.StageInterfaces.EmptyJump
 
@@ -25,7 +26,7 @@ def output : EarlySSA slice0 profile :=
   candidate src [(base.entry,[],⟨⟨4⟩,(main ++ deadAdd 2 3 ret42).toArray⟩),
     (helper,[(⟨0⟩,uT)],⟨⟨5⟩,(fn ++ deadAdd 3 4 (.ret none)).toArray⟩)]
 
-theorem constructed : buildSSA src = .ok output := by with_unfolding_all rfl
+theorem constructed : buildLegacySSA src = .ok output := by with_unfolding_all rfl
 
 private abbrev view := output.memoryView (language := L)
 private def atPC (s : S) (bid pc : Nat) : S := {s with block := ⟨bid⟩, instruction := pc}
@@ -290,12 +291,48 @@ theorem reference_refines : BehaviorRefinement sem tgt sem.result tgt.result src
     simp only [emptySource,emptyTarget]
     exact fun _ => Iff.rfl
 
-/-- The same safe source whose every structural image failed at the previous seal now has
-a formed reference output satisfying the complete success relation. -/
-theorem reference_buildsSSA : output.WF (language := L) ∧ LegacyBuildsSSA (language := L) src output := by
-  obtain ⟨s,built,wf,structureOK,_⟩ := buildSSA_structural src admitted
-  cases Except.ok.inj (constructed.symm.trans built)
-  obtain ⟨project,entry,tables,layouts,origins,adds,_⟩ := structureOK
-  exact ⟨wf,project,entry,tables,layouts,origins,adds,reference_refines⟩
+private def registerOutput : Interfaces.SSA low profile :=
+  let jump n : ReferenceSSA.Register.EarlySSATerm slice0 := .jump ⟨⟨n⟩, []⟩
+  let result : ReferenceSSA.Register.EarlySSATerm slice0 := .ret (some ⟨u8, .literal ⟨[42]⟩⟩)
+  let dead (trap cont : Nat) ending : List (SSABlock low) :=
+    [⟨⟨1⟩, [], [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩)
+        (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))],
+      .branch (.value ⟨1⟩) ⟨⟨trap⟩, []⟩ ⟨⟨cont⟩, [⟨u8, .value ⟨0⟩⟩]⟩, [origin]⟩,
+      ⟨⟨trap⟩, [], [], .trap .overflow origin, []⟩,
+      ⟨⟨cont⟩, [⟨u8, ⟨2⟩⟩], [], ending, []⟩]
+  let main : List (SSABlock low) := [⟨⟨4⟩, [], [], jump 0, []⟩,
+    ⟨⟨0⟩, [], [.located origin (.call helper none [⟨uT, .literal uLit⟩] [])], result, []⟩]
+  let callee : List (SSABlock low) := [
+    ⟨⟨5⟩, [⟨uT, ⟨3⟩⟩], [.synthetic (.entryPrologue helper)
+      (.transfer [⟨uT, p.logical⟩] [⟨uT, .value ⟨3⟩⟩])], jump 0, []⟩,
+    ⟨⟨0⟩, [], [], jump 2, []⟩,
+    ⟨⟨2⟩, [], [.synthetic (.jumpEdge helper ⟨0⟩ ⟨0⟩)
+      (.transfer [⟨uT, p.logical⟩] [⟨uT, .literal uLit⟩])], jump 0, []⟩]
+  ReferenceSSA.Register.candidate src [(base.entry, [], ⟨⟨4⟩, (main ++ dead 2 3 result).toArray⟩),
+    (helper, [(⟨0⟩, uT)], ⟨⟨5⟩, (callee ++ dead 3 4 (.ret none)).toArray⟩)]
+
+/-- The real producer uses a distinct call entry and sends the source backedge to the
+body head. Both the prologue and the backedge transfer parameters as a group. -/
+theorem register_entry_reentry :
+    ReferenceSSA.buildSSA src = .ok registerOutput ∧ registerOutput.WF (language := L) := by
+  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel)⟩
+
+private def withCallCheck (check : OperationCheck) : EarlyMem slice0 profile :=
+  { src with functions := List.map (fun (fn, locals, graph) =>
+      let blocks := graph.blocks.map fun block =>
+        let body := block.body.map fun op =>
+          match op.instruction with
+          | .call callee dst args _ => {op with instruction := .call callee dst args [check]}
+          | _ => op
+        {block with body}
+      (fn, locals, {graph with blocks})) src.functions }
+
+
+/-- The call retains its check list. A residual check therefore reaches final formation
+and refuses the handoff instead of producing an unchecked call. -/
+theorem register_residual_call_refused :
+    ReferenceSSA.buildSSA (withCallCheck residual) =
+      .error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program) := by
+  with_unfolding_all rfl
 
 end StageInterfaceControls.EntryReentry

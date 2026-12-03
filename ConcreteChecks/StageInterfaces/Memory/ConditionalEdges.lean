@@ -1,6 +1,6 @@
 import Concrete.Memory.Execution
 import Concrete.Memory.Lowering
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSALegacy
 import ConcreteChecks.StageInterfaces.EmptyJump
 
 /-! Both programs return 42 on the taken arm. The other arm would load a
@@ -70,7 +70,7 @@ private theorem admitted (b : Bool) : (sourceProgram b).HandoffWF (language := L
   apply (Concrete.Memory.checkHandoff_iff (language := L) _).mp
   cases b <;> decide +kernel
 
-private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> rfl
+private theorem constructed (b : Bool) : buildLegacySSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> rfl
 
 private abbrev source := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
 private abbrev target := LegacySSA.Execution (lang := low) (language := L) (profile := profile)
@@ -330,7 +330,7 @@ private theorem targetSuffix : DetChain (target.step (referenceProgram true)) tT
 
 /-- The input is admitted and its exact reference output safely refines the return of 42. -/
 def ReferenceRefines (b : Bool) : Prop :=
-    (sourceProgram b).HandoffWF (language := L) ∧ buildSSA (sourceProgram b) = .ok (referenceProgram b) ∧
+    (sourceProgram b).HandoffWF (language := L) ∧ buildLegacySSA (sourceProgram b) = .ok (referenceProgram b) ∧
     source.observes (sourceProgram b) obs ∧ target.observes (referenceProgram b) obs ∧ ProgramSafe target (referenceProgram b) ∧
     BehaviorRefinement source target source.result target.result (sourceProgram b) (referenceProgram b)
 
