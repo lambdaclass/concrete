@@ -209,40 +209,34 @@ private def missingSumLifetime : Output :=
       .synthetic (.returnVal mainFn ⟨0⟩) (.load .copy (⟨1⟩ : SSAValue EarlyTy u8) (bytePlace 0).logical)],
       .ret (some ⟨u8, .value ⟨1⟩⟩), [origin]⟩]⟩)]
 
-theorem missingSumLifetime_breaksShape :
-    ¬ ∃ (before after : Rho EarlyTy low.literal) (ops : List (SSAOp low))
-        (boundary : List Origin) (tail : List (SSAOp low)),
-      InstRenames (language := L) input mainFn ⟨0⟩ 0 before
-        ⟨origin, .beginLifetime ⟨0⟩⟩ ops boundary after ∧
-      ((missingSumLifetime.functions[0]'(by decide)).2.2.blocks[1]'(by change 1 < 2; decide)).body = ops ++ tail := by
-  rintro ⟨before, after, ops, boundary, tail, rename, stored⟩
-  cases rename
-  change .located origin targetAdd :: _ = .located origin (.beginLifetime ⟨0⟩) :: tail at stored
-  cases (List.cons.inj stored).1
-
-/-- The planted output has no program witness of the kind produced by
-`buildSSA_programRenaming`. -/
-theorem missingSumLifetime_breaksProgramRenaming :
-    ¬ Nonempty (ProgramRenaming (language := L) input missingSumLifetime
-      (ReferenceBlockHead input missingSumLifetime)) := by
-  rintro ⟨witness⟩
-  let sourceGraph := (input.functions[0]'(by decide)).2.2
-  let sourceBlock := sourceGraph.blocks[0]'(by change 0 < 1; decide)
-  obtain ⟨locals, graph, physical, stored, plan, nr, nb, segment, sourceLookup, _, _, targetLookup,
-      lower, head⟩ := witness.renamingOf mainFn sourceGraph rfl sourceBlock (.head _)
-  have sourceExact : AList.lookup input.functions mainFn = some ([(⟨0⟩, u8), (⟨10⟩, .scalar .bool)], sourceGraph) := rfl
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (sourceLookup.symm.trans sourceExact))
-  let targetGraph := (missingSumLifetime.functions[0]'(by decide)).2.2
-  have targetExact : AList.lookup missingSumLifetime.functions mainFn = some ([(⟨0⟩, u8)], targetGraph) := rfl
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (targetLookup.symm.trans targetExact))
-  have actual : targetGraph.blocks.find? (·.id == sourceBlock.id) =
-      some (targetGraph.blocks[1]'(by change 1 < 2; decide)) := rfl
-  have body := congrArg Block.body (Option.some.inj (actual.symm.trans head))
-  have emitted := lowerBeginLifetime_renames (memory := input) (root := ⟨0⟩)
-    (classes := (AList.lookup input.storage mainFn).getD []) (fn := mainFn)
-    (by rfl) (by rfl) (by with_unfolding_all exact lower)
-  obtain ⟨ops, tail, rename, shape⟩ := emitted
-  exact missingSumLifetime_breaksShape ⟨plan.env, plan.env, ops, [], tail, rename, body.trans shape⟩
+/-- The planted output cannot derive the stored instruction correspondence:
+the materialized begin case requires a marker in the stored image. -/
+theorem missingSumLifetime_breaksRenaming :
+    ¬ StoredInstRenaming input missingSumLifetime mainFn ⟨0⟩ 0
+      ⟨origin, .beginLifetime ⟨0⟩⟩ := by
+  rintro ⟨locals, graph, stored, prelude, ops, tail, origins, before, after, lookup, found, body, rename⟩
+  let concreteGraph := (missingSumLifetime.functions[0]'(by decide)).2.2
+  have targetExact : AList.lookup missingSumLifetime.functions mainFn =
+      some ([(⟨0⟩, u8)], concreteGraph) := rfl
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (lookup.symm.trans targetExact))
+  cases rename with
+  | beginVirtual cls => cases (show some StorageClass.materialized = some StorageClass.virtual from cls)
+  | beginMaterialized _ =>
+    have member : stored ∈ concreteGraph.blocks.toList := by
+      simpa using Array.mem_of_find?_eq_some found
+    have marker : (show SSAOp low from .located origin (.beginLifetime ⟨0⟩)) ∈ stored.body := by
+      rw [body]
+      exact List.mem_append_left _ (List.mem_append_right _ (.head _))
+    have absent : ∀ b ∈ concreteGraph.blocks.toList,
+        (show SSAOp low from .located origin (.beginLifetime ⟨0⟩)) ∉ b.body := by
+      intro b hb
+      change b ∈ [concreteGraph.blocks[0], concreteGraph.blocks[1]] at hb
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl
+      · exact List.not_mem_nil
+      · change _ ∉ ([.located origin targetAdd, .synthetic (.returnVal mainFn ⟨0⟩) (.load (ty := u8) .copy ⟨1⟩ ⟨⟨0⟩, []⟩)] : List (SSAOp low))
+        simp [targetAdd]
+    exact absent stored member marker
 
 private def buildWithoutSumLifetime (memory : Mem) : Except StageFailure Output := do
   let built ← edge.run memory
@@ -253,20 +247,19 @@ private def buildWithoutSumLifetime (memory : Mem) : Except StageFailure Output 
         | _ => true}})) built.functions}
 
 /-- The faulty producer succeeds on the same program and emits the
-concrete output ruled out by the program renaming theorem. -/
+concrete output ruled out by the stored begin-lifetime derivation. -/
 theorem plantedProducer_breaksRenaming :
     buildWithoutSumLifetime input = .ok missingSumLifetime ∧
-    ¬ Nonempty (ProgramRenaming (language := L) input missingSumLifetime
-      (ReferenceBlockHead input missingSumLifetime)) :=
-  ⟨by with_unfolding_all rfl, missingSumLifetime_breaksProgramRenaming⟩
+    ¬ StoredInstRenaming input missingSumLifetime mainFn ⟨0⟩ 0
+      ⟨origin, .beginLifetime ⟨0⟩⟩ :=
+  ⟨by with_unfolding_all rfl, missingSumLifetime_breaksRenaming⟩
 
 #guard_msgs (drop info) in #print axioms mixedOverflowAdmitted
 #guard_msgs (drop info) in #print axioms mixedOverflowBuilt
 #guard_msgs (drop info) in #print axioms mixedOverflowNoWholeFrameMetadata
 #guard_msgs (drop info) in #print axioms mixedOverflowReachable
 #guard_msgs (drop info) in #print axioms mixedOverflowTick
-#guard_msgs (drop info) in #print axioms missingSumLifetime_breaksShape
-#guard_msgs (drop info) in #print axioms missingSumLifetime_breaksProgramRenaming
+#guard_msgs (drop info) in #print axioms missingSumLifetime_breaksRenaming
 #guard_msgs (drop info) in #print axioms plantedProducer_breaksRenaming
 
 end ConcreteChecks.SSARenaming

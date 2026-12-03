@@ -407,11 +407,11 @@ The image includes the instruction's synthetic loads, when present. -/
 def StoredInstRenaming {slice : Slice} (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (block : BlockId) (idx : Nat) (instruction : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop :=
   ∃ (locals : LocalTypes EarlyTy) (graph : EarlySSAGraph slice) (stored : EarlySSABlock slice)
-    (prelude ops tail : Body slice) (before after : Env slice),
+    (prelude ops tail : Body slice) (origins : List Origin) (before after : Env slice),
     AList.lookup ssa.functions fn = some (locals, graph) ∧
     graph.blocks.find? (·.id == stored.id) = some stored ∧
     stored.body = prelude ++ ops ++ tail ∧
-    InstRenames (language := sliceLanguage slice) memory fn block idx before instruction ops [] after
+    InstRenames (language := sliceLanguage slice) memory fn block idx before instruction ops origins after
 
 open ReferenceSSA ReferenceSSA.Register in
 private theorem buildSSA_storedInst {slice : Slice}
@@ -423,17 +423,37 @@ private theorem buildSSA_storedInst {slice : Slice}
     (invert : ∀ env rest nr nb segment,
       lowerInsts ((AList.lookup memory.storage fn).getD []) graph (computeBlockPlans graph).1
         fn block.id idx env (instruction :: rest) block.ending nr nb = .ok segment →
-      ∃ (ops tail : Body slice) (after : Env slice),
-        InstRenames (language := sliceLanguage slice) memory fn block.id idx env instruction ops [] after ∧
+      ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
+        InstRenames (language := sliceLanguage slice) memory fn block.id idx env instruction ops origins after ∧
         segment.body = ops ++ tail) :
     StoredInstRenaming memory ssa fn block.id idx instruction := by
   obtain ⟨inside, same⟩ := List.getElem?_eq_some_iff.mp fetched
   obtain ⟨physical, stored, image, before, nr, nb, segment, prelude, found, target, lowered, body, _, _⟩ :=
     buildSSA_stored_suffix built source member (Nat.le_of_lt inside)
   rw [List.drop_eq_getElem_cons inside, same] at lowered
-  obtain ⟨ops, tail, after, renamed, emitted⟩ := invert _ _ _ _ _ lowered
-  exact ⟨physical, stored, image, prelude, ops, tail, before, after, found, target,
+  obtain ⟨ops, tail, origins, after, renamed, emitted⟩ := invert _ _ _ _ _ lowered
+  exact ⟨physical, stored, image, prelude, ops, tail, origins, before, after, found, target,
     by rw [body, emitted, List.append_assoc], renamed⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem buildSSA_endRenaming {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa)
+    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
+    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList)
+    {idx origin root} (fetched : block.body[idx]? = some ⟨origin, .endLifetime root⟩) :
+    StoredInstRenaming memory ssa fn block.id idx ⟨origin, .endLifetime root⟩ :=
+  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => lowerEndLifetime_renames lowered)
+
+open ReferenceSSA ReferenceSSA.Register in
+theorem buildSSA_beginRenaming {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa)
+    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
+    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList)
+    {idx origin root} (fetched : block.body[idx]? = some ⟨origin, .beginLifetime root⟩) :
+    StoredInstRenaming memory ssa fn block.id idx ⟨origin, .beginLifetime root⟩ :=
+  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => lowerBeginLifetime_renames lowered)
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem buildSSA_destructureRenaming {slice : Slice}
@@ -444,7 +464,9 @@ theorem buildSSA_destructureRenaming {slice : Slice}
     {idx origin ty} {place : MemoryPlace EarlyTy ty} {fields}
     (fetched : block.body[idx]? = some ⟨origin, .destructure place fields⟩) :
     StoredInstRenaming memory ssa fn block.id idx ⟨origin, .destructure place fields⟩ :=
-  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => lowerDestructure_renames lowered)
+  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => by
+    obtain ⟨ops, tail, after, rename, body⟩ := lowerDestructure_renames lowered
+    exact ⟨ops, tail, [], after, rename, body⟩)
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem buildSSA_checkedRenaming {slice : Slice}
@@ -457,7 +479,9 @@ theorem buildSSA_checkedRenaming {slice : Slice}
     (fetched : block.body[idx]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
     (disjoint : placesDisjoint dst.logical flag.logical) :
     StoredInstRenaming memory ssa fn block.id idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ :=
-  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => lowerChecked_renames disjoint lowered)
+  buildSSA_storedInst built source member fetched (fun _ _ _ _ _ lowered => by
+    obtain ⟨ops, tail, after, rename, body⟩ := lowerChecked_renames disjoint lowered
+    exact ⟨ops, tail, [], after, rename, body⟩)
 
 /-- Placement and writes consult frame metadata but do not consult CFG bodies
 or the program counter. -/

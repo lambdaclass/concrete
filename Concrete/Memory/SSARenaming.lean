@@ -255,10 +255,16 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
       memory.classAt fn root = some .materialized →
       InstRenames memory fn block idx rho ⟨origin, .beginLifetime root⟩
         [.located origin (.beginLifetime root)] [] rho
+  | beginVirtual {rho : Rho language.operands.Ty lang.literal} {origin : Origin} {root : PlaceId} :
+      memory.classAt fn root = some .virtual →
+      InstRenames memory fn block idx rho ⟨origin, .beginLifetime root⟩ [] [origin] rho
+  | endVirtual {rho : Rho language.operands.Ty lang.literal} {origin : Origin} {root : PlaceId} :
+      memory.classAt fn root = some .virtual →
+      InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩ [] [origin] (updateRho rho root none)
   | endMaterialized {rho : Rho language.operands.Ty lang.literal} {origin : Origin} {root : PlaceId} :
       memory.classAt fn root = some .materialized →
       InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩
-        [.located origin (.endLifetime root)] [] rho
+        [.located origin (.endLifetime root)] [] (updateRho rho root none)
   | closedOp {rho : Rho language.operands.Ty lang.literal} {origin : Origin}
       {opcode : Operator} {ty : language.operands.Ty} {op : lang.operation opcode [] ty}
       {place : Place _ ty} :
@@ -287,24 +293,68 @@ example (memory : Memory lang profile) (fn : FnId) (block : BlockId) (idx : Nat)
   .destructure .materialized (.cons .virtual .nil)
 
 open ReferenceSSA ReferenceSSA.Register in
-/-- A successful lowering retains a materialized lifetime marker before the
-rest of its segment. -/
+/-- Invert successful lifetime lowering using the function's storage classification. -/
 theorem lowerBeginLifetime_renames {slice : Slice} {memory : EarlyMem slice profile}
-    {classes : AList PlaceId StorageClass} {graph plans fn block idx}
-    {env : Env slice} {origin} {root : PlaceId} {rest ending fresh blockFresh segment}
-    (classified : AList.lookup classes root = some .materialized)
-    (materialized : memory.classAt fn root = some .materialized)
-    (lowered : lowerInsts classes graph plans fn block idx env
+    {graph plans fn block idx} {env : Env slice} {origin} {root : PlaceId}
+    {rest ending fresh blockFresh segment}
+    (lowered : lowerInsts ((AList.lookup memory.storage fn).getD []) graph plans fn block idx env
       (⟨origin, .beginLifetime root⟩ :: rest) ending fresh blockFresh = .ok segment) :
-    ∃ (ops tail : List (SSAOp (EarlyLowering slice))),
+    ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
-        ⟨origin, .beginLifetime root⟩ ops [] env ∧ segment.body = ops ++ tail := by
-  rw [lowerInsts.eq_8, classified] at lowered
-  simp only [bind, Except.bind, pure, Except.pure] at lowered
-  split at lowered
-  · cases lowered
-  · cases lowered
-    exact ⟨_, _, .beginMaterialized materialized, rfl⟩
+        ⟨origin, .beginLifetime root⟩ ops origins after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_8] at lowered
+  cases row : AList.lookup memory.storage fn with
+  | none => simp [row, AList.lookup] at lowered
+  | some classes =>
+    simp only [row, Option.getD_some] at lowered
+    cases cls : AList.lookup classes root with
+    | none => simp [cls] at lowered
+    | some clsValue =>
+      have classified : memory.classAt fn root = some clsValue := by
+        simp [Memory.classAt, row, cls, bind, Option.bind]
+      rw [cls] at lowered
+      simp only [bind, Except.bind, pure, Except.pure] at lowered
+      split at lowered
+      · cases lowered
+      · cases clsValue with
+        | virtual =>
+          cases lowered
+          exact ⟨[], _, [origin], _, .beginVirtual classified, rfl⟩
+        | materialized =>
+          cases lowered
+          exact ⟨_, _, [], _, .beginMaterialized classified, rfl⟩
+
+open ReferenceSSA ReferenceSSA.Register in
+/-- Invert successful lifetime lowering using the function's storage classification. -/
+theorem lowerEndLifetime_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {graph plans fn block idx} {env : Env slice} {origin} {root : PlaceId}
+    {rest ending fresh blockFresh segment}
+    (lowered : lowerInsts ((AList.lookup memory.storage fn).getD []) graph plans fn block idx env
+      (⟨origin, .endLifetime root⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .endLifetime root⟩ ops origins after ∧ segment.body = ops ++ tail := by
+  rw [lowerInsts.eq_9] at lowered
+  cases row : AList.lookup memory.storage fn with
+  | none => simp [row, AList.lookup] at lowered
+  | some classes =>
+    simp only [row, Option.getD_some] at lowered
+    cases cls : AList.lookup classes root with
+    | none => simp [cls] at lowered
+    | some clsValue =>
+      have classified : memory.classAt fn root = some clsValue := by
+        simp [Memory.classAt, row, cls, bind, Option.bind]
+      rw [cls] at lowered
+      simp only [bind, Except.bind, pure, Except.pure] at lowered
+      split at lowered
+      · cases lowered
+      · cases clsValue with
+        | virtual =>
+          cases lowered
+          exact ⟨[], _, [origin], _, .endVirtual classified, rfl⟩
+        | materialized =>
+          cases lowered
+          exact ⟨_, _, [], _, .endMaterialized classified, rfl⟩
 
 open ReferenceSSA ReferenceSSA.Register in
 /-- The stored prefix for an existing checked add includes its loads in
