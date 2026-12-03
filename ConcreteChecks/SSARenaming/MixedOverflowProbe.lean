@@ -105,65 +105,6 @@ private abbrev targetAdd : SSAInst low :=
 private def mixedRelated (p q : State) : Prop :=
   input.loadValue p flag = target.loadValue q (decodeDest 1 flagDest)
 
-private theorem mixedPremises :
-    OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
-      sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) mixedRelated := by
-  refine ⟨.inl (by decide), trivial, fun _ _ _ _ _ => trivial, ?_, ?_, ?_, ?_⟩
-  · intro lv pt qt rv ps qs _ left _ right
-    change some (byte 1, q) = some (lv, qt) at left
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj left)
-    change some (byte 2, q) = some (rv, qs) at right
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj right)
-    have capacity := OverflowDestinationCapacity.ofMaterialized (target := target)
-      (place := (bytePlace 0).logical)
-      (buildSSA_checkedLifetime mixedOverflowBuilt) mixedReached.1 (by with_unfolding_all rfl)
-      (by with_unfolding_all rfl)
-      (by with_unfolding_all exact List.mem_cons_self)
-      mixedBacking
-    exact ⟨capacity, ⟨.inr rfl⟩⟩
-  · intro lv pt qt rv ps qs opened leftP leftQ rightP rightQ begun
-    change some (byte 1, p) = some (lv, pt) at leftP
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj leftP)
-    change some (byte 1, q) = some (byte 1, qt) at leftQ
-    cases (Prod.mk.inj (Option.some.inj leftQ)).2
-    change some (byte 2, p) = some (rv, ps) at rightP
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rightP)
-    change some (byte 2, q) = some (byte 2, qs) at rightQ
-    cases (Prod.mk.inj (Option.some.inj rightQ)).2
-    change opened = q at begun
-    subst opened
-    refine ⟨(buildSSA_placementMetadata mixedOverflowBuilt).restrict ?_,
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-    rintro _ _ ⟨rfl, rfl⟩
-    with_unfolding_all exact ⟨u8, rfl, rfl⟩
-  · intro lv pt qt rv ps qs sum mid opened saved flagOpen _ _ left _ right _ _ _ _ written _ _ _
-    change some (byte 1, p) = some (lv, pt) at left
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj left)
-    change some (byte 2, p) = some (rv, ps) at right
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj right)
-    have preserved : ∃ bytes, mid = {p with bytes, initialized := [⟨0⟩]} := by
-      have write := written.2.2.1
-      let range : Hybrid.Range := ⟨⟨⟨0⟩, 1, some ⟨0⟩⟩, 1, 1⟩
-      with_unfolding_all change (do
-        let runs ← Memory.byteRuns (language := L) profile.memoryTarget u8 sum
-        let bytes ← Memory.storeRuns profile.memoryTarget profile.memoryTarget.addressCeiling range runs p.bytes
-        some { p with bytes, initialized := [⟨0⟩] }) = some mid at write
-      cases encoding : Memory.byteRuns (language := L) profile.memoryTarget u8 sum with
-      | none => simp [encoding, bind, Option.bind] at write
-      | some runs =>
-        cases heap : Memory.storeRuns profile.memoryTarget profile.memoryTarget.addressCeiling range runs p.bytes with
-        | none => simp [encoding, heap, bind, Option.bind] at write
-        | some bytes =>
-          simp only [encoding, heap, bind, Option.bind, Option.some.injEq] at write
-          subst mid
-          exact ⟨bytes, rfl⟩
-    obtain ⟨bytes, rfl⟩ := preserved
-    with_unfolding_all exact ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
-  · intro ps sum mid overflow stored qs qm qf qn _ flagWrite _ flagTarget
-    exact (loadValue_advance (m := input) stored flag).trans
-      (flagWrite.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
-        (loadValue_advance (m := target) qn (decodeDest 1 flagDest)).symm))
-
 private def sumStored : State := (target.writeValue q (bytePlace 0) (byte 3)).getD q
 private abbrev targetFlag := decodeDest (language := L) 1 flagDest
 private def targetFlagOpen : State := {sumStored with live := ⟨1⟩ :: sumStored.live}
@@ -179,6 +120,53 @@ private theorem sumWrite : target.Writes q (bytePlace 0) (byte 3) sumStored := b
   · intro offset bytes member
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp member)
     with_unfolding_all exact ⟨by decide, by decide, rfl⟩
+
+private theorem mixedPoint : InstructionPoint input target 1 emptyRho p q := by
+  refine ⟨⟨rfl, buildSSA_placementMetadata mixedOverflowBuilt, ?_, ?_, ?_, .nil, .nil⟩, ?_⟩
+  · rintro root ⟨_, _, classified⟩
+    by_cases eq : root = ⟨0⟩
+    · subst root
+      exact mixedBacking
+    · by_cases flag : root = ⟨10⟩
+      · subst root
+        change some StorageClass.virtual = some StorageClass.materialized at classified
+        cases classified
+      · change AList.lookup [(⟨0⟩, StorageClass.materialized), (⟨10⟩, StorageClass.virtual)] root = some .materialized at classified
+        simp [AList.lookup, Ne.symm eq, Ne.symm flag] at classified
+  · intro root _
+    exact ⟨rfl, rfl, nofun⟩
+  · intro root _
+    exact ⟨rfl, rfl, nofun⟩
+  · intro _ _ _ impossible
+    cases impossible
+
+private theorem mixedSourceStep : ∃ final, input.InstructionStep p final false sourceAdd := by
+  obtain ⟨saved, sumWrite, _⟩ := mixedBacking.symm.writes mixedPoint.metadata
+    (show ∃ ty, input.rootType q.frame ⟨0⟩ = some ty ∧ input.classAt q.frame ⟨0⟩ = some .materialized
+      from ⟨u8, rfl, rfl⟩) sumWrite
+  let sumSource := (input.writeValue p (bytePlace 0) (byte 3)).getD p
+  have same : saved = sumSource := by
+    with_unfolding_all exact (congrArg (fun result => result.getD p) sumWrite.2.2.1).symm
+  subst saved
+  let final := (input.writeValue sumSource flag (.scalar (.bool false))).getD sumSource
+  have written : input.Writes sumSource flag (.scalar (.bool false)) final := by
+    exact ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩
+  exact ⟨final.advance, rfl, rfl, .inl (by decide), byte 1, p, byte 2, p, 1, 2, final,
+    rfl, rfl, rfl, rfl, ⟨sumSource, sumWrite, written⟩, rfl⟩
+
+private theorem mixedPremises :
+    OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
+      sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) mixedRelated := by
+  obtain ⟨_, step⟩ := mixedSourceStep
+  refine OverflowState.ofVirtualOperands (fn := mainFn) (block := ⟨0⟩) (idx := 2)
+    mixedPoint .literal .literal .materialized .virtual (fun _ eq => nomatch eq) ?_ step ?_
+  · intro reg eq
+    cases eq
+    rfl
+  · intro ps sum mid overflow stored qs qm qf qn _ flagWrite _ flagTarget
+    exact (loadValue_advance (m := input) stored flag).trans
+      (flagWrite.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
+        (loadValue_advance (m := target) qn (decodeDest 1 flagDest)).symm))
 
 /-- The registered mixed-storage output reaches the checked add, and the
 local simulation matches its materialized sum and virtual overflow flag. -/

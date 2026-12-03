@@ -613,38 +613,44 @@ theorem InstRenames.ResidualAdd.fetchLoads
   intro i inside
   rw [List.getElem?_map, interval.fetch inside, SSA.baseOf_of_lookup lookup]
 
-/-- Every synthetic operand load in the stored residual interval simulates
-the corresponding physical read. Its temporary is virtual by construction
-of the stored register definitions. -/
-theorem InstRenames.ResidualAdd.simulateLoad
+/-- The ordered synthetic loads immediately preceding a fetched instruction.
+This is shared by ordinary and residual lowering. -/
+structure StoredLoadPrefix {slice : Slice}
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
+    (fn : FnId) (block : BlockId) (addIdx : Nat)
+    (loads : List (SSAOp (sliceLoweringLanguage slice))) : Prop where
+  stored : ∃ locals graph image,
+    AList.lookup ssa.functions fn = some (locals, graph) ∧
+    graph.blocks.find? (·.id == block) = some image ∧
+    ResidualLoadInterval image.body loads addIdx
+
+theorem InstRenames.ResidualAdd.storedLoadPrefix
     {source : Memory (sliceLoweringLanguage slice) profile} {ssa : SSA (sliceLoweringLanguage slice) profile}
     {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
       t dst sum flag lhs rhs occurrence edge next param resume)
-    {p q after : SliceState slice profile} {ty : EarlyTy} {place : Place EarlyTy ty}
-    {reg : SSAValue EarlyTy ty} {site mode exhausting scope} {addIdx i : Nat}
-    (frame : q.frame = fn) (targetBlock : q.block = occurrence.block)
-    (addSlot : occurrence.slot = .instruction addIdx)
+    {addIdx} (addSlot : occurrence.slot = .instruction addIdx) :
+    StoredLoadPrefix ssa fn occurrence.block addIdx loads := by
+  obtain ⟨locals, graph, stored, actual, lookup, _, found, _, _, slot, _, _, _, _, _⟩ := rename.guard.stored
+  cases OccurrenceSlot.instruction.inj (slot.symm.trans addSlot)
+  exact ⟨⟨locals, graph, stored, lookup, found,
+    rename.loadInterval locals graph stored _ (rename.guard.function.symm ▸ lookup) found slot⟩⟩
+
+private theorem StoredLoadPrefix.loadStep
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block addIdx loads}
+    (prefixLoads : StoredLoadPrefix ssa fn block addIdx loads)
+    {q after : SliceState slice profile} {ty : EarlyTy} {place : Place EarlyTy ty}
+    {reg : SSAValue EarlyTy ty} {site mode exhausting} {i : Nat}
+    (frame : q.frame = fn) (targetBlock : q.block = block)
     (atLoad : q.instruction = addIdx - loads.length + i)
     (load : loads[i]? = some (.synthetic site (.load mode reg place)))
-    (metadata : PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView source scope)
-    (tracked : scope q.frame place.root)
-    (backing : MaterializedState q p place.root)
     (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q after exhausting) :
-    exhausting = false ∧ ∃ value read,
-      source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read) ∧
-      (ssa.regView (language := sliceLanguage slice)).metaView.loadValue after
-        (BIR.register (SSA.baseOf (language := sliceLanguage slice) ssa fn) reg) = some value ∧
-      ∀ {regTy : EarlyTy} (oldReg : SSAValue _ regTy) {old}, oldReg.id ≠ reg.id →
-        (ssa.regView (language := sliceLanguage slice)).metaView.loadValue q
-          (BIR.register (SSA.baseOf (language := sliceLanguage slice) ssa fn) oldReg) = some old →
-        (ssa.regView (language := sliceLanguage slice)).metaView.loadValue after
-          (BIR.register (SSA.baseOf (language := sliceLanguage slice) ssa fn) oldReg) = some old := by
-  obtain ⟨locals, graph, stored, actual, lookup, _, found, inGraph, _, slot, _, _, _, _, _⟩ :=
-    rename.guard.stored
-  cases Option.some.inj (congrArg (fun slot => match slot with | .instruction n => some n | _ => none)
-    (slot.symm.trans addSlot))
-  have interval := rename.loadInterval locals graph stored _ (rename.guard.function.symm ▸ lookup) found slot
+    let rv := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    rv.metaView.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = some .virtual ∧
+      rv.opStep q after (decodeRegOp base (.synthetic site (.load mode reg place))) exhausting := by
+  obtain ⟨locals, graph, stored, lookup, found, interval⟩ := prefixLoads.stored
+  have inGraph : stored ∈ graph.blocks.toList := by simpa using Array.mem_of_find?_eq_some found
   have inside : i < loads.length := (List.getElem?_eq_some_iff.mp load).choose
   have fetched := (interval.fetch inside).trans load
   have defInGraph : ⟨ty, reg⟩ ∈ graphDefs graph :=
@@ -654,67 +660,66 @@ theorem InstRenames.ResidualAdd.simulateLoad
   obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q) (frame.symm ▸ lookup) (targetBlock.symm ▸ found)
   have targetTick := (viewOutcome body header).mp tick
   rw [List.getElem?_map, atLoad, fetched] at targetTick
+  dsimp only
   rw [SSA.baseOf_of_lookup lookup]
-  exact syntheticLoad_simulates metadata tracked backing regClass targetTick
+  exact ⟨regClass, targetTick⟩
 
 private abbrev IndexedRead (slice : Slice) :=
   Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) × Option Nat
 
 /-- Ordered operand evaluation. A materialized operand takes the next
 stored load step while the other reads advance only the source state. -/
-inductive ResidualLoadRun
+inductive OperandLoadRun
     (source : Memory (sliceLoweringLanguage slice) profile)
     (ssa : SSA (sliceLoweringLanguage slice) profile)
-    (fn : FnId) (occurrence : Occurrence)
+    (fn : FnId) (block : BlockId)
     (loads : List (SSAOp (sliceLoweringLanguage slice))) (addIdx : Nat)
-    (scope : FnId → PlaceId → Prop) :
+    :
     Nat → List (IndexedRead slice) →
       SliceState slice profile → SliceState slice profile → SliceState slice profile → Prop where
-  | nil {p q} (frame : q.frame = fn) (block : q.block = occurrence.block) (pc : q.instruction = addIdx) :
-      ResidualLoadRun source ssa fn occurrence loads addIdx scope loads.length [] p q q
-  | skip {i p q read endState reads ty operand value}
+  | nil {p q} (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = addIdx) :
+      OperandLoadRun source ssa fn block loads addIdx loads.length [] p q q
+  | skip {i p q read endState reads ty operand value site rho after targetOperand}
+      (rename : ReadRenames (language := sliceLanguage slice) site rho (ty := ty) operand [] targetOperand after)
       (evaluated : source.readValue (language := sliceLanguage slice) p (ty := ty) operand = some (value, read))
-      (tail : ResidualLoadRun source ssa fn occurrence loads addIdx scope i reads read q endState) :
-      ResidualLoadRun source ssa fn occurrence loads addIdx scope i ((⟨ty, operand⟩, none) :: reads) p q endState
+      (tail : OperandLoadRun source ssa fn block loads addIdx i reads read q endState) :
+      OperandLoadRun source ssa fn block loads addIdx i ((⟨ty, operand⟩, none) :: reads) p q endState
   | cons {i p q intermediate endState reads exhausting site mode ty place reg}
-      (frame : q.frame = fn) (block : q.block = occurrence.block)
+      (frame : q.frame = fn) (atBlock : q.block = block)
       (pc : q.instruction = addIdx - loads.length + i)
       (load : loads[i]? = some (.synthetic site (.load (ty := ty) mode reg place)))
-      (tracked : scope q.frame place.root) (backing : MaterializedState q p place.root)
+      (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
+        source.classAt p.frame place.root = some .materialized)
       (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q intermediate exhausting)
       (tail : ∀ value read, source.readValue (language := sliceLanguage slice) p
           (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read) →
-        ResidualLoadRun source ssa fn occurrence loads addIdx scope (i + 1) reads read intermediate endState) :
-      ResidualLoadRun source ssa fn occurrence loads addIdx scope i
+        OperandLoadRun source ssa fn block loads addIdx (i + 1) reads read intermediate endState) :
+      OperandLoadRun source ssa fn block loads addIdx i
         ((⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩, some i) :: reads) p q endState
 
-private theorem InstRenames.ResidualAdd.loadDefinitionsDistinct
-    {source : Memory (sliceLoweringLanguage slice) profile}
+private theorem StoredLoadPrefix.loadDefinitionsDistinct
     {ssa : SSA (sliceLoweringLanguage slice) profile}
-    (built : ReferenceSSA.buildSSA source = .ok ssa)
-    {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
-    (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
-      t dst sum flag lhs rhs occurrence edge next param resume)
+    (wf : ssa.WF (language := sliceLanguage slice))
+    {fn block addIdx loads} (prefixLoads : StoredLoadPrefix ssa fn block addIdx loads)
     {i j : Nat} (ordered : i < j) {leftTy rightTy : EarlyTy}
     {left : SSAValue _ leftTy} {right : SSAValue _ rightTy}
     {leftSite rightSite leftMode rightMode leftPlace rightPlace}
     (first : loads[i]? = some (.synthetic leftSite (.load leftMode left leftPlace)))
     (second : loads[j]? = some (.synthetic rightSite (.load rightMode right rightPlace))) :
     left.id ≠ right.id := by
-  obtain ⟨locals, graph, stored, actual, lookup, member, found, inGraph, _, slot, _, _, _, _, _⟩ :=
-    rename.guard.stored
-  have interval := rename.loadInterval locals graph stored _ (rename.guard.function.symm ▸ lookup) found slot
-  have body : stored.body = stored.body.take (actual - loads.length) ++ loads ++ stored.body.drop actual := by
-    have take : (stored.body.take actual).take (actual - loads.length) =
-        stored.body.take (actual - loads.length) := by
+  obtain ⟨locals, graph, stored, lookup, found, interval⟩ := prefixLoads.stored
+  have inGraph : stored ∈ graph.blocks.toList := by simpa using Array.mem_of_find?_eq_some found
+  have body : stored.body = stored.body.take (addIdx - loads.length) ++ loads ++ stored.body.drop addIdx := by
+    have take : (stored.body.take addIdx).take (addIdx - loads.length) =
+        stored.body.take (addIdx - loads.length) := by
       rw [List.take_take, Nat.min_eq_left (Nat.sub_le ..)]
     calc
-      stored.body = stored.body.take actual ++ stored.body.drop actual := (List.take_append_drop ..).symm
-      _ = (((stored.body.take actual).take (actual - loads.length)) ++
-          ((stored.body.take actual).drop (actual - loads.length))) ++ stored.body.drop actual :=
-        congrArg (· ++ stored.body.drop actual) (List.take_append_drop ..).symm
+      stored.body = stored.body.take addIdx ++ stored.body.drop addIdx := (List.take_append_drop ..).symm
+      _ = (((stored.body.take addIdx).take (addIdx - loads.length)) ++
+          ((stored.body.take addIdx).drop (addIdx - loads.length))) ++ stored.body.drop addIdx :=
+        congrArg (· ++ stored.body.drop addIdx) (List.take_append_drop ..).symm
       _ = _ := by rw [take, interval.2]
-  have unique := (ReferenceSSA.buildSSA_wf built).1.formed.defsNodup _ member
+  have unique := wf.1.formed.defsNodup _ (AList.lookup_mem lookup)
   obtain ⟨prefixBlocks, suffixBlocks, split⟩ := List.append_of_mem inGraph
   simp only [graphDefs, split, List.flatMap_append, List.flatMap_cons, blockDefs, List.map_append,
     List.nodup_append] at unique
@@ -737,17 +742,14 @@ private theorem InstRenames.ResidualAdd.loadDefinitionsDistinct
 /-- A run preserves earlier temporary definitions and leaves each loaded
 operand readable at the add. The logical source reads are evaluated in
 their original order, including any reads without a synthetic load. -/
-theorem InstRenames.ResidualAdd.simulateLoadPrefix
+theorem StoredLoadPrefix.simulateLoadPrefix
     {source : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile}
-    (built : ReferenceSSA.buildSSA source = .ok ssa)
-    {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
-    (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
-      t dst sum flag lhs rhs occurrence edge next param resume)
-    {addIdx scope i reads p q final}
-    (slot : occurrence.slot = .instruction addIdx)
-    (metadata : PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView source scope)
-    (run : ResidualLoadRun source ssa fn occurrence loads addIdx scope i reads p q final) :
+    (wf : ssa.WF (language := sliceLanguage slice))
+    {fn block addIdx loads} (prefixLoads : StoredLoadPrefix ssa fn block addIdx loads)
+    {i reads p q final}
+    (initial : InstructionBacking source (ssa.regView (language := sliceLanguage slice)).metaView p q)
+    (run : OperandLoadRun source ssa fn block loads addIdx i reads p q final) :
     let machine := (ssa.regView (language := sliceLanguage slice)).metaView
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     (∀ j < i, ∀ {ty : EarlyTy} (reg : SSAValue _ ty) {site mode place value},
@@ -756,7 +758,8 @@ theorem InstRenames.ResidualAdd.simulateLoadPrefix
       machine.loadValue final (BIR.register base reg) = some value) ∧
     ∃ values read,
       source.readOperands (language := sliceLanguage slice) (reads.map Prod.fst) p = some (values, read) ∧
-      final.frame = fn ∧ final.block = occurrence.block ∧ final.instruction = addIdx ∧
+      final.frame = fn ∧ final.block = block ∧ final.instruction = addIdx ∧
+      InstructionBacking source machine read final ∧
       ∀ (row : IndexedRead slice) value, (row, value) ∈ reads.zip values →
         ∀ {j : Nat} {ty : EarlyTy} (reg : SSAValue _ ty) {site mode place},
           row.2 = some j → loads[j]? = some (.synthetic site (.load mode reg place)) →
@@ -764,10 +767,11 @@ theorem InstRenames.ResidualAdd.simulateLoadPrefix
   dsimp only
   induction run with
   | nil frame block pc =>
-    exact ⟨by intros; assumption, [], _, rfl, frame, block, pc, fun _ _ mem => nomatch mem⟩
-  | @skip i p q read endState reads ty operand value evaluated tail ih =>
-    obtain ⟨preserved, values, last, rest, frame, block, pc, loaded⟩ := ih
-    refine ⟨preserved, value :: values, last, ?_, frame, block, pc, ?_⟩
+    exact ⟨by intros; assumption, [], _, rfl, frame, block, pc, initial, fun _ _ mem => nomatch mem⟩
+  | @skip i p q read endState reads ty operand value site rho after targetOperand rename evaluated tail ih =>
+    obtain ⟨preserved, values, last, rest, frame, block, pc, finalBacking, loaded⟩ :=
+      ih (initial.afterVirtualRead rename evaluated)
+    refine ⟨preserved, value :: values, last, ?_, frame, block, pc, finalBacking, ?_⟩
     · change (do
         let (v, after) ← source.readValue p operand
         let (vs, done) ← source.readOperands (reads.map Prod.fst) after
@@ -783,14 +787,18 @@ theorem InstRenames.ResidualAdd.simulateLoadPrefix
       · cases eq
         cases position
       · exact loaded _ _ later _ position defined
-  | @cons i p q intermediate endState reads exhausting site mode ty place reg frame block pc load tracked backing tick tail ih =>
+  | @cons i p q intermediate endState reads exhausting site mode ty place reg frame block pc load tracked tick tail ih =>
+    obtain ⟨regClass, step⟩ := StoredLoadPrefix.loadStep prefixLoads frame block pc load tick
     obtain ⟨_, value, pt, evaluated, loaded, preserves⟩ :=
-      rename.simulateLoad frame block slot pc load metadata tracked backing tick
-    obtain ⟨preserved, values, finalRead, rest, finalFrame, finalBlock, finalPC, later⟩ := ih value pt evaluated
-    refine ⟨?_, value :: values, finalRead, ?_, finalFrame, finalBlock, finalPC, ?_⟩
+      syntheticLoad_simulates initial.metadata (initial.frame ▸ tracked) (initial.backing _ tracked).symm regClass step
+    obtain ⟨_, sourceValue, sourceRead, other, backing⟩ := initial.afterSyntheticLoad tracked regClass step
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans other))
+    obtain ⟨preserved, values, finalRead, rest, finalFrame, finalBlock, finalPC, finalBacking, later⟩ :=
+      ih value pt evaluated backing
+    refine ⟨?_, value :: values, finalRead, ?_, finalFrame, finalBlock, finalPC, finalBacking, ?_⟩
     · intro j earlier oldTy oldReg oldSite oldMode oldPlace old prior had
       exact preserved j (by omega) oldReg prior
-        (preserves oldReg (rename.loadDefinitionsDistinct built earlier prior load) had)
+        (preserves oldReg (prefixLoads.loadDefinitionsDistinct wf earlier prior load) had)
     · change (do
         let (v, after) ← source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩)
         let (vs, last) ← source.readOperands (reads.map Prod.fst) after
@@ -853,13 +861,13 @@ theorem ResidualAddEntry.ofOperandAgreement
     (built : ReferenceSSA.buildSSA source = .ok ssa)
     {loadStart : SliceState slice profile} {addIdx : Nat}
     (slot : occurrence.slot = .instruction addIdx)
+    (initial : InstructionBacking source (ssa.regView (language := sliceLanguage slice)).metaView p loadStart)
     (run : ∀ l r middle leftLoads rightLoads,
       inst.instruction.ResidualPlainAdd t dst l r →
       ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle →
       ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads →
       loads = leftLoads ++ rightLoads →
-      ResidualLoadRun source ssa fn occurrence loads addIdx
-        (fun fn root => ∃ ty, source.rootType fn root = some ty ∧ source.classAt fn root = some .materialized)
+      OperandLoadRun source ssa fn occurrence.block loads addIdx
         0 [(⟨_, l⟩, residualLoadIndex 0 leftLoads), (⟨_, r⟩, residualLoadIndex leftLoads.length rightLoads)] p loadStart q)
     (virtualLeft : ∀ l r, inst.instruction.ResidualPlainAdd t dst l r → VirtualRead l →
       ∀ lv pt, source.readValue p l = some (lv, pt) →
@@ -886,8 +894,8 @@ theorem ResidualAddEntry.ofOperandAgreement
   refine ⟨?_, ?_, carry⟩
   · intro l r middle leftLoads rightLoads split shape left right
     have trace := run l r middle leftLoads rightLoads shape left right split
-    obtain ⟨_, values, after, sourceReads, _, _, _, loaded⟩ :=
-      rename.simulateLoadPrefix built slot (buildSSA_placementMetadata built) trace
+    obtain ⟨_, values, after, sourceReads, _, _, _, _, loaded⟩ :=
+      (rename.storedLoadPrefix slot).simulateLoadPrefix (ReferenceSSA.buildSSA_wf built) initial trace
     change source.readOperands [⟨_, l⟩, ⟨_, r⟩] p = some (values, after) at sourceReads
     simp only [Memory.readOperands, bind, Option.bind] at sourceReads
     split at sourceReads

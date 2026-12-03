@@ -912,6 +912,53 @@ theorem MaterializedState.ownerView {root : PlaceId} (h : MaterializedState p q 
   unfold Memory.ownerView
   rw [metadata.mutable _ _ tracked, h.frame, h.addressIds, h.nextAddressId, h.ownership]
 
+/-- Synchronized reads of a materialized place preserve shared backing at
+all observed materialized roots, including the consumed root. -/
+theorem MaterializedState.afterSharedRead {source target : Memory lang profile}
+    {p q ps qs : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
+    {root : PlaceId} {value scope} {mode : ReadMode}
+    (readRoot : MaterializedState p q place.root) (other : MaterializedState p q root)
+    (metadata : PlacementMetadata source target scope) (tracked : scope p.frame place.root)
+    (uniqueSource : p.initialized.Nodup) (uniqueTarget : q.initialized.Nodup)
+    (left : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps))
+    (right : target.readValue q (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, qs)) :
+    MaterializedState ps qs root ∧ ps.initialized.Nodup ∧ qs.initialized.Nodup := by
+  cases mode with
+  | copy =>
+    obtain rfl := ((Memory.copyRead_iff ..).mp left).2.2.2
+    obtain rfl := ((Memory.copyRead_iff ..).mp right).2.2.2
+    exact ⟨other, uniqueSource, uniqueTarget⟩
+  | move =>
+    simp only [ReadMode.toMemoryRead, Memory.readValue] at left right
+    rw [readRoot.ownerView metadata tracked, readRoot.loadValue metadata tracked] at left
+    obtain ⟨owners, moved, lrest⟩ := Option.bind_eq_some_iff.mp left
+    obtain ⟨found, loaded, lend⟩ := Option.bind_eq_some_iff.mp lrest
+    rw [moved] at right
+    dsimp only [bind, Option.bind] at right
+    rw [loaded] at right
+    dsimp only [bind, Option.bind] at right
+    split at lend <;> rename_i path
+    · rw [ite_eq_left path] at right
+      cases (Prod.mk.inj (Option.some.inj lend)).2
+      cases (Prod.mk.inj (Option.some.inj right)).2
+      exact ⟨{other with moved := congrArg ((place.root, place.path) :: ·) other.moved},
+        uniqueSource, uniqueTarget⟩
+    · rw [ite_eq_right path] at right
+      cases (Prod.mk.inj (Option.some.inj lend)).2
+      cases (Prod.mk.inj (Option.some.inj right)).2
+      refine ⟨⟨other.frame, other.live, ?_, other.moved, other.materialized, ?_, other.bytes,
+        other.addressIds, other.nextAddressId, ?_⟩, uniqueSource.erase _, uniqueTarget.erase _⟩
+      · change (p.initialized.erase place.root).contains root = (q.initialized.erase place.root).contains root
+        by_cases eq : root = place.root
+        · subst root
+          simp [List.contains_eq_mem, uniqueSource.not_mem_erase, uniqueTarget.not_mem_erase]
+        · simpa only [List.contains_eq_mem, List.mem_erase_of_ne eq] using other.initialized
+      · change AList.erase p.zeroValues place.root = AList.erase q.zeroValues place.root
+        rw [other.zeroValues]
+      · change (match AList.lookup p.addressIds place.root with | none => p.ownership | some id => _) =
+          (match AList.lookup q.addressIds place.root with | none => q.ownership | some id => _)
+        rw [other.addressIds, other.ownership]
+
 private theorem MaterializedState.discardRemainder (h : MaterializedState p q place.root)
     (metadata : PlacementMetadata m s scope) (tracked : scope p.frame place.root) (copy : Bool) (ceiling : Nat) :
     m.discardRemainder p ⟨place, .materialized⟩ copy ceiling =
@@ -1219,5 +1266,79 @@ theorem PlacementMetadata.canEnd {m s : Memory lang profile} (h : PlacementMetad
 theorem PlacementMetadata.canEnd_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     (q : (MemoryRegisters language profile)) (root : PlaceId) (tracked : scope q.frame root) : m.canEnd q root = s.canEnd q root := by
   simpa only [atPoint_self] using h.canEnd q q.block q.instruction root tracked
+
+theorem MaterializedState.begins {source target : Memory lang profile}
+    {p q pNext : MemoryRegisters language profile} {root ceiling scope}
+    (backing : MaterializedState p q root)
+    (metadata : PlacementMetadata source target scope)
+    (tracked : scope p.frame root)
+    (step : source.Begins p root pNext ceiling) :
+    ∃ qNext, target.Begins q root qNext ceiling ∧ MaterializedState pNext qNext root := by
+  have fresh : root ∉ q.live := by
+    intro live
+    exact step.1 (List.contains_iff_mem.mp (backing.live.trans (List.contains_iff_mem.mpr live)))
+  have classEq := (metadata.classes _ _ tracked).trans (congrArg (fun fn => target.classAt fn root) backing.frame)
+  obtain ⟨_, ⟨storageClass, rfl⟩ | ⟨storageClass, layout, found, zero | positive⟩⟩ := step
+  · exact ⟨_, ⟨fresh, .inl ⟨classEq ▸ storageClass, rfl⟩⟩, {backing with live := by simp}⟩
+  · obtain ⟨size, rfl⟩ := zero
+    have targetLayout : target.layoutAt q.frame root = some layout := by
+      rw [← backing.frame, ← metadata.layoutAt p.frame root]
+      exact found
+    exact ⟨_, ⟨fresh, .inr ⟨classEq ▸ storageClass, layout, targetLayout, .inl ⟨size, rfl⟩⟩⟩,
+      {backing with live := by simp}⟩
+  · obtain ⟨size, space, base, block, bytes, allocated, rfl⟩ := positive
+    have targetLayout : target.layoutAt q.frame root = some layout := by
+      rw [← backing.frame, ← metadata.layoutAt p.frame root]
+      exact found
+    exact ⟨_, ⟨fresh, .inr ⟨classEq ▸ storageClass, layout, targetLayout,
+      .inr ⟨size, space, base, block, bytes, backing.bytes ▸ allocated, rfl⟩⟩⟩,
+      {backing with live := by simp, materialized := by simp [backing.materialized], bytes := rfl}⟩
+
+theorem MaterializedState.canEnd {source target : Memory lang profile}
+    {p q : MemoryRegisters language profile} {root scope}
+    (backing : MaterializedState p q root)
+    (metadata : PlacementMetadata source target scope)
+    (tracked : scope p.frame root)
+    (classified : source.classAt p.frame root = some .materialized) :
+    source.canEnd p root = target.canEnd q root := by
+  have targetClass : target.classAt q.frame root = some .materialized := by
+    rw [← backing.frame, ← metadata.classes _ _ tracked]
+    exact classified
+  unfold Memory.canEnd Memory.endOwnerView
+  rw [classified, targetClass]
+  have types : source.rootType p.frame root = target.rootType q.frame root := by
+    rw [← backing.frame, metadata.types _ _ tracked]
+  rw [types]
+  congr 1
+  apply congrArg (Option.map · (target.rootType q.frame root))
+  funext ty
+  have sameLoad := backing.loadBacking (place := (⟨root, []⟩ : Place _ ty))
+    metadata tracked profile.memoryTarget.addressCeiling
+  simp only [Option.any_some, backing.initialized, backing.moved, metadata.declarations,
+    sameLoad, backing.ownerView metadata tracked]
+
+theorem MaterializedState.ends {source target : Memory lang profile}
+    {p q pNext : MemoryRegisters language profile} {root scope}
+    (backing : MaterializedState p q root)
+    (metadata : PlacementMetadata source target scope)
+    (tracked : scope p.frame root)
+    (classified : source.classAt p.frame root = some .materialized)
+    (step : source.Ends p root pNext) :
+    ∃ qNext, target.Ends q root qNext := by
+  have live := List.contains_iff_mem.mp (backing.live.symm.trans (List.contains_iff_mem.mpr step.1.1))
+  have canEnd := (backing.canEnd metadata tracked classified) ▸ step.1.2
+  have targetClass : target.classAt q.frame root = some .materialized := by
+    rw [← backing.frame, ← metadata.classes _ _ tracked]
+    exact classified
+  rcases step.2 with ⟨virtual, _⟩ | ⟨_, zero | allocated⟩
+  · cases classified.symm.trans virtual
+  · obtain ⟨layout, found, empty, _⟩ := zero
+    have targetLayout : target.layoutAt q.frame root = some layout := by
+      rw [← backing.frame, ← metadata.layoutAt p.frame root]
+      exact found
+    exact ⟨_, ⟨⟨live, canEnd⟩, .inr ⟨targetClass, .inl ⟨layout, targetLayout, empty, rfl⟩⟩⟩⟩
+  · obtain ⟨range, block, bytes, found, provenance, freed, _⟩ := allocated
+    exact ⟨_, ⟨⟨live, canEnd⟩, .inr ⟨targetClass,
+      .inr ⟨range, block, bytes, backing.materialized ▸ found, provenance, backing.bytes ▸ freed, rfl⟩⟩⟩⟩
 
 end Concrete.Memory.SSARenaming
