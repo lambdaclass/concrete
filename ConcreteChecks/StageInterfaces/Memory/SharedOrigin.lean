@@ -140,7 +140,7 @@ theorem shared_origin_has_structural_output :
   exact ⟨(checkHandoff_iff _).mp (by decide +kernel),
     (Interfaces.Memory.checkInstructionsFormed_iff ..).mp (by decide +kernel),
     (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel),
-    (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+    (Concrete.SSA.legacyCheckHandoff_iff _).mp (by decide +kernel),
     ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, origins, matched, trivial⟩, rfl⟩
 
 end ConcreteChecks.SharedOrigin

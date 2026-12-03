@@ -531,6 +531,69 @@ theorem MIR.HandoffWF.declarationsWF {mir : MIR lang profile}
     DeclarationsWF mir.declarations :=
   h.1.declarationsWF
 
+def RegView.opBodyOk (rv : RegView lang profile) : MemoryViewOp lang → Bool
+  | .located _ inst =>
+    inst.opSignatureOk (language := language) rv.metaView.declarations profile.memoryTarget &&
+    match inst with
+    | .call fn dst args checks =>
+      letI := language.typeDecidableEq
+      checks.all (·.disposition != .residual) &&
+      match AList.lookup rv.metaView.signatures fn with
+      | none => false
+      | some sig => decide (args.map Sigma.fst = sig.parameters ∧ dst.map Sigma.fst = sig.result)
+    | .op _ _ _ checks _ => checks.all (·.disposition != .residual)
+    | _ => true
+  | .synthetic _ (.transfer dests args) =>
+    letI := language.typeDecidableEq
+    decide (args.map Sigma.fst = dests.map Sigma.fst)
+  | .synthetic _ (.load ..) => true
+
+def RegView.BodiesFormed (rv : RegView lang profile) : Prop :=
+  ∀ fn ∈ rv.bodies, ∀ block ∈ fn.2, ∀ op ∈ block.2,
+    rv.opBodyOk (language := language) op = true ∧
+    match op with
+    | .located origin _ => ∃ span, origin.lexical.Binds rv.metaView.project span
+    | .synthetic .. => True
+
+def RegView.BodyKeysMatch (rv : RegView lang profile) : Prop :=
+  List.map (fun (fn, blocks) => (fn, List.map Prod.fst blocks)) rv.bodies =
+    List.map (fun (fn, _, graph) => (fn, graph.blocks.toList.map Block.id)) rv.metaView.functions
+
+def RegView.ViewWF (rv : RegView lang profile) : Prop :=
+  rv.metaView.ViewWF (language := language) ∧ rv.BodiesFormed (language := language) ∧ rv.BodyKeysMatch
+
+def SSA.WF (ssa : SSA lang profile) : Prop :=
+  ssa.RegisterFormation (language := language) ∧ (ssa.regView (language := language)).ViewWF
+
+def BIR.WF (bir : BIR lang profile) : Prop :=
+  bir.RegisterFormation (language := language) ∧
+  bir.TrapSlotsWF ∧ bir.frameSlots ≤ profile.maxBIRSlots ∧
+  (∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span) ∧
+  (∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) ∧
+  (bir.regView (language := language)).ViewWF
+
+/-- The remaining collapse side condition on the decoded body. -/
+def RegView.ResidualFree (rv : RegView lang profile) : Prop :=
+  ∀ fn ∈ rv.bodies, ∀ block ∈ fn.2, ∀ origin inst, .located origin inst ∈ block.2 →
+    match inst with
+    | .op _ _ _ checks _ | .call _ _ _ checks => checks.all (·.disposition != .residual) = true
+    | _ => True
+
+theorem RegView.BodiesFormed.residualFree {rv : RegView lang profile}
+    (formed : rv.BodiesFormed (language := language)) : rv.ResidualFree := by
+  intro fn hf block hb origin inst hi
+  have ok := (formed fn hf block hb _ hi).1
+  cases inst with
+  | op => exact (Bool.and_eq_true_iff.mp ok).2
+  | call => exact (Bool.and_eq_true_iff.mp ok).1
+  | _ => trivial
+
+/-- A formed BIR accepted by the feature scan has a collapse-ready register view. -/
+theorem BIR.WF.collapseReady {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none) :
+    bir.CollapseStorageReady ∧ (bir.regView (language := language)).ResidualFree :=
+  ⟨firstUnsupported_collapseStorageReady supported, wf.2.2.2.2.2.2.1.residualFree⟩
+
 def LegacySSA.WF (ssa : LegacySSA lang profile) : Prop :=
   ssa.RegisterFormation (language := language) ∧
   (ssa.memoryView (language := language)).ViewWF (language := language)
@@ -1534,3 +1597,12 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.PromotionWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MutableLocalsWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSA.WF.eq_1
+
+/-! Equation owners for the final SSA and BIR API. -/
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opBodyOk.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.BodiesFormed.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.BodyKeysMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.ViewWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.ResidualFree.eq_1

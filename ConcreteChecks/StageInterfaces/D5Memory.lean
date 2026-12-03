@@ -526,7 +526,7 @@ theorem mutable_virtual_ssa_success (passes : Passes slice0 lcbProfile) :
   have lowered : lowerMemory mutableLocalMIR = .ok mutableMemory := by with_unfolding_all rfl
   refine ⟨lowered, by with_unfolding_all rfl, by with_unfolding_all rfl,
     (lowerMemory_handoff mutableLocalMIR_wf lowered).1, promotedReturn,
-    (Concrete.SSA.checkHandoff_iff _).mp (by with_unfolding_all rfl), ?_, by with_unfolding_all rfl⟩
+    (Concrete.SSA.legacyCheckHandoff_iff _).mp (by with_unfolding_all rfl), ?_, by with_unfolding_all rfl⟩
   have origins : mutableMemory.origins = [orig, orig] := by with_unfolding_all rfl
   have kept : promotedReturn.origins = [orig, orig] := by with_unfolding_all rfl
   refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by rw [origins, kept]; exact ⟨fun _ h => h, fun _ h => h⟩,

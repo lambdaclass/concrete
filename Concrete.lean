@@ -20,6 +20,7 @@ import Concrete.Elab
 import Concrete.Admission
 import Concrete.MIR
 import Concrete.Memory
+import Concrete.Memory.StepChoice
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes

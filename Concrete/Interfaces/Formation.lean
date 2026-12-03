@@ -1230,6 +1230,284 @@ def LegacyNormalizedRegProgram.Formed (language : CoreLanguage) {lang : Lowering
   ∀ fnEntry ∈ prog.functions,
     LegacyFunctionRegisterFormed language prog fnEntry.1 fnEntry.2.1 fnEntry.2.2
 
+/-- Closed sum identifying the two register-based CFG carriers (`SSA` and `BIR`). -/
+inductive RegisterIR {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) where
+  | ssa (ir : SSA lang profile)
+  | bir (ir : BIR lang profile)
+
+def BIRTerm.successors {Arg Cond : Type} : BIRTerm Arg Cond → List (CFGEdge Arg)
+  | .jump edge => [edge]
+  | .branch _ yes no => [yes, no]
+  | .ret _ | .trap _ => []
+
+/-- Unified terminator summary for `SSA` and `BIR` register CFGs. -/
+inductive RegTerminator {Ty : Type} (lang : LoweringLanguage Ty) where
+  | jump (next : CFGEdge (Sigma (SSARead Ty lang.literal)))
+  | branch (test : SSARead Ty lang.literal lang.bool)
+      (yes no : CFGEdge (Sigma (SSARead Ty lang.literal)))
+  | ret (value : Option (Sigma (SSARead Ty lang.literal)))
+  | trapOk
+  | invalid
+
+def RegTerminator.ofSSA {Ty : Type} {lang : LoweringLanguage Ty} :
+    Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool) →
+      RegTerminator lang
+  | .jump edge => .jump edge
+  | .branch test yes no => .branch test yes no
+  | .ret value => .ret value
+  | .trap _ _ => .trapOk
+  | .invalid => .invalid
+
+def RegTerminator.ofBIR {Ty : Type} {lang : LoweringLanguage Ty} (siteCount : Nat) :
+    BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool) →
+      RegTerminator lang
+  | .jump edge => .jump edge
+  | .branch test yes no => .branch test yes no
+  | .ret value => .ret value
+  | .trap slot => if slot.index < siteCount then .trapOk else .invalid
+
+def RegTerminator.successors {Ty : Type} {lang : LoweringLanguage Ty} :
+    RegTerminator lang → List (CFGEdge (Sigma (SSARead Ty lang.literal)))
+  | .jump edge => [edge]
+  | .branch _ yes no => [yes, no]
+  | .ret _ | .trapOk | .invalid => []
+
+def RegTerminator.reads {Ty : Type} {lang : LoweringLanguage Ty} :
+    RegTerminator lang → List (Sigma (SSARead Ty lang.literal))
+  | .jump edge => edge.arguments
+  | .branch test yes no => ⟨lang.bool, test⟩ :: (yes.arguments ++ no.arguments)
+  | .ret (some arg) => [arg]
+  | .ret none | .trapOk | .invalid => []
+
+def RegTerminator.regUses {Ty : Type} {lang : LoweringLanguage Ty} (term : RegTerminator lang) :
+    List (Nat × Ty) :=
+  term.reads.filterMap fun
+    | ⟨ty, .value v⟩ => some (v.id, ty)
+    | ⟨_, .literal _⟩ => none
+
+/-- List-backed normalized CFG used by `RegisterFormation` (avoids `Array.map` so
+kernel `decide` reduces directly on closed fixtures). -/
+structure NormalizedCFG {Ty : Type} (lang : LoweringLanguage Ty) where
+  entry : BlockId
+  blocks : List (Block (Sigma (SSAValue Ty)) (SSAOp lang) (RegTerminator lang))
+
+/-- Normalized register CFG view shared by `SSA` and `BIR`. -/
+structure NormalizedRegProgram {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) where
+  entry : FnId
+  signatures : AList FnId (FunctionSignature Ty)
+  functions : AList FnId (LocalTypes Ty × NormalizedCFG lang)
+  layouts : AList FnId (AList PlaceId Layout)
+  mutableLocals : AList FnId (List PlaceId)
+  declarations : Declarations
+
+def normalizeSSAGraph {Ty : Type} {lang : LoweringLanguage Ty} (graph : SSAGraph lang) :
+    NormalizedCFG lang :=
+  ⟨graph.entry, graph.blocks.toList.map fun b =>
+    ⟨b.id, b.params, b.body, RegTerminator.ofSSA b.ending, b.boundaryOrigins⟩⟩
+
+def RegisterIR.normalize {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+    RegisterIR lang profile → NormalizedRegProgram lang profile
+  | .ssa s =>
+    { entry := s.entry
+      signatures := s.signatures
+      functions := AList.map (fun (locals, graph) => (locals, normalizeSSAGraph graph)) s.functions
+      layouts := s.layouts
+      mutableLocals := s.mutableLocals
+      declarations := s.declarations }
+  | .bir b =>
+    { entry := b.entry
+      signatures := b.signatures
+      functions := List.map (fun (fn, locals, graph) =>
+        (fn, locals, ⟨graph.entry, graph.blocks.toList.map fun blk =>
+          ⟨blk.id, blk.params, blk.body, RegTerminator.ofBIR b.sites.size blk.ending, blk.boundaryOrigins⟩⟩)) b.functions
+      layouts := b.layouts
+      mutableLocals := b.mutableLocals
+      declarations := b.declarations }
+
+def Args.ssaReads {Ty : Type} {Lit : Ty → Type} :
+    {types : List Ty} → Args (SSARead Ty Lit) types → List (Sigma (SSARead Ty Lit))
+  | _, .nil => []
+  | _, .cons arg rest => ⟨_, arg⟩ :: rest.ssaReads
+
+/-- Register definitions in the same order used by the register view. -/
+def SSAOp.defs {Ty : Type} {lang : LoweringLanguage Ty} (op : SSAOp lang) : List (Nat × Ty) :=
+  (opDefs op).map fun d => (d.2.id, d.1)
+
+def SSAInst.reads {Ty : Type} {lang : LoweringLanguage Ty} :
+    SSAInst lang → List (Sigma (SSARead Ty lang.literal))
+  | .op _ _ args _ _ => args.ssaReads
+  | .addWithOverflow t _ _ lhs rhs => [⟨lang.intTy t, lhs⟩, ⟨lang.intTy t, rhs⟩]
+  | .assign (ty := ty) _ src => [⟨ty, src⟩]
+  | .call _ _ args _ => args
+  | .destructure .. | .beginLifetime _ | .endLifetime _ => []
+
+/-- All register uses `(id, ty)` occurring in one `SSAInst` (including register-backed
+`destructure` sources). -/
+def SSAInst.regUses {Ty : Type} {lang : LoweringLanguage Ty} (inst : SSAInst lang) :
+    List (Nat × Ty) :=
+  let fromReads := inst.reads.filterMap fun
+    | ⟨ty, .value v⟩ => some (v.id, ty)
+    | ⟨_, .literal _⟩ => none
+  match inst with
+  | .destructure (ty := ty) (.register v) _ => (v.id, ty) :: fromReads
+  | _ => fromReads
+
+
+def SSAOp.regUses {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → List (Nat × Ty)
+  | .located _ inst => inst.regUses
+  | .synthetic _ (.load ..) => []
+  | .synthetic _ (.transfer _ args) =>
+    args.filterMap fun
+      | ⟨ty, .value v⟩ => some (v.id, ty)
+      | ⟨_, .literal _⟩ => none
+
+def registerFunctionDefTable {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : NormalizedCFG lang) :
+    AList Nat (Ty × DefSite) :=
+  graph.blocks.flatMap fun blk =>
+    (blk.params.map fun p => (p.2.id, (p.1, ⟨blk.id, .param⟩))) ++
+    (blk.body.zipIdx.flatMap fun (op, idx) =>
+      op.defs.map fun (id, ty) => (id, (ty, ⟨blk.id, .inst idx⟩)))
+
+def pathsOverlap (left right : List FieldId) : Bool :=
+  left.isPrefixOf right || right.isPrefixOf left
+
+/-- Two logical places are disjoint when their roots differ or their paths do not overlap. -/
+def placesDisjoint {Ty : Type} {ty₁ ty₂ : Ty} (left : Place Ty ty₁) (right : Place Ty ty₂) : Prop :=
+  left.root ≠ right.root ∨ pathsOverlap left.path right.path = false
+
+instance {Ty : Type} {ty₁ ty₂ : Ty} (left : Place Ty ty₁) (right : Place Ty ty₂) :
+    Decidable (placesDisjoint left right) := by
+  unfold placesDisjoint
+  infer_instance
+
+def SSARead.formationOperand {Ty : Type} {ty : Ty} : SSARead Ty (Literal Ty) ty → OperandFact Ty
+  | .literal lit => .literal ty lit.encoding
+  | .value _ => .register
+
+def ssaReadLiteralOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (read : Sigma (SSARead language.operands.Ty lang.literal)) : Bool :=
+  read.2.formationOperand.check language []
+
+
+def SSADest.formationOperands {Ty : Type} {ty : Ty} : SSADest Ty ty → List (OperandFact Ty)
+  | .reg _ => []
+  | .place p => [.place p]
+
+def SSAInst.formationFacts {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → InstructionFacts Ty
+  | .op (opcode := code) (types := tys) (ty := ty) dst _ args _ addresses =>
+    ⟨dst.formationOperands ++ args.formationOperands SSARead.formationOperand, .op code tys ty addresses⟩
+  | .addWithOverflow t dst flag l r =>
+    ⟨[l.formationOperand, r.formationOperand] ++ dst.formationOperands ++ flag.formationOperands,
+      .overflow t (lang.intTy t) lang.bool⟩
+  | .assign dst src => ⟨[src.formationOperand, .place dst], .transfer⟩
+  | .beginLifetime root | .endLifetime root => ⟨[], .lifetime root⟩
+  | .destructure (ty := ty) src bindings =>
+    ⟨(match src with | .register _ => [] | .materialized p => [.place p]) ++
+      bindings.flatMap (fun b => b.2.2.formationOperands),
+      .destructure ty (bindings.map fun (field, dst) => (field, dst.1))⟩
+  | .call fn dst args _ =>
+    ⟨args.map (fun a => a.2.formationOperand) ++ dst.toList.flatMap (fun d => d.2.formationOperands),
+      .call fn (args.map Sigma.fst) (dst.map Sigma.fst)⟩
+
+def SSAInst.checks {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → List OperationCheck
+  | .op _ _ _ checks _ | .call _ _ _ checks => checks
+  | _ => []
+
+def ssaOpLocalOk (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    (decls : Declarations) (target : Target) (sigs : AList FnId (FunctionSignature language.operands.Ty))
+    (locals : LocalTypes language.operands.Ty) : SSAOp lang → Bool
+  | .located _ inst =>
+    inst.checks.all (·.disposition != .residual) &&
+      inst.formationFacts.check language decls target sigs locals &&
+      (match inst with
+       | .addWithOverflow _ (.place dst) (.place flag) .. => decide (placesDisjoint dst flag)
+       | _ => true)
+  | .synthetic _ (.load _ _ src) => placeValid language locals src
+  | .synthetic _ (.transfer dests args) =>
+    letI := language.typeDecidableEq
+    decide (args.map Sigma.fst = dests.map Sigma.fst) &&
+      dests.all (fun d => placeValid language locals d.2) && args.all (ssaReadLiteralOk language)
+
+def FunctionRegisterFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (prog : NormalizedRegProgram lang profile)
+    (fn : FnId) (locals : LocalTypes language.operands.Ty)
+    (graph : NormalizedCFG lang) :
+    Prop :=
+  let nodes := graph.blocks.map Block.id
+  let edges := graph.blocks.flatMap fun blk =>
+    blk.ending.successors.map fun edge => (blk.id, edge.target)
+  let defs := registerFunctionDefTable graph
+  (List.map Prod.fst locals).Nodup ∧
+  (∀ entry ∈ locals, typeValid language prog.declarations profile.memoryTarget entry.2 = true) ∧
+  nodes.Nodup ∧
+  (∃ sig, AList.lookup prog.signatures fn = some sig ∧
+    (∃ entryBlk ∈ graph.blocks, entryBlk.id = graph.entry ∧
+      entryBlk.params.map Sigma.fst = sig.parameters) ∧
+    (List.map Prod.fst defs).Nodup ∧
+    (∀ d ∈ defs, typeValid language prog.declarations profile.memoryTarget d.2.1 = true) ∧
+    ∀ blk ∈ graph.blocks,
+      (∀ edge ∈ blk.ending.successors,
+        ∃ tgt ∈ graph.blocks, tgt.id = edge.target ∧
+          edge.arguments.map Sigma.fst = tgt.params.map Sigma.fst) ∧
+      (match blk.ending with
+        | .ret operand => operand.map Sigma.fst = sig.result
+        | .invalid => False
+        | _ => True) ∧
+      (∀ r ∈ blk.ending.reads, ssaReadLiteralOk language r = true) ∧
+      (∀ use ∈ blk.ending.regUses,
+        ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
+          defSite.DominatesUse nodes edges graph.entry ⟨blk.id, .term⟩) ∧
+      ∀ pair ∈ blk.body.zipIdx,
+        ssaOpLocalOk language prog.declarations profile.memoryTarget prog.signatures locals pair.1 = true ∧
+        ∀ use ∈ pair.1.regUses,
+          ∃ defSite, AList.lookup defs use.1 = some (use.2, defSite) ∧
+            defSite.DominatesUse nodes edges graph.entry ⟨blk.id, .inst pair.2⟩)
+
+def NormalizedRegProgram.Formed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (prog : NormalizedRegProgram lang profile) : Prop :=
+  (List.map Prod.fst prog.functions).Nodup ∧
+  (List.map Prod.fst prog.signatures).Nodup ∧
+  (List.map Prod.fst prog.layouts).Nodup ∧
+  (List.map Prod.fst prog.mutableLocals).Nodup ∧
+  (List.map Prod.fst prog.declarations).Nodup ∧
+  (AList.lookup prog.functions prog.entry).isSome = true ∧
+  TablesFormed language prog.declarations profile.memoryTarget prog.signatures
+    (List.map Prod.fst prog.functions) (List.map Prod.fst prog.layouts) ∧
+  (∀ fnEntry ∈ prog.functions,
+    ∀ localEntry ∈ fnEntry.2.1,
+      ∃ fnLayouts layout,
+        AList.lookup prog.layouts fnEntry.1 = some fnLayouts ∧
+        AList.lookup fnLayouts localEntry.1 = some layout ∧
+        language.layout prog.declarations profile.memoryTarget localEntry.2 = some layout ∧
+        layout.WellFormed profile.memoryTarget = true) ∧
+  (∀ layEntry ∈ prog.layouts,
+    (List.map Prod.fst layEntry.2).Nodup ∧
+    ∃ locals graph,
+      AList.lookup prog.functions layEntry.1 = some (locals, graph) ∧
+      ∀ slot ∈ layEntry.2,
+        ∃ ty, AList.lookup locals slot.1 = some ty ∧
+          language.layout prog.declarations profile.memoryTarget ty = some slot.2 ∧
+          slot.2.WellFormed profile.memoryTarget = true) ∧
+  (∀ mutEntry ∈ prog.mutableLocals,
+    ∃ locals graph,
+      AList.lookup prog.functions mutEntry.1 = some (locals, graph) ∧
+      ∀ root ∈ mutEntry.2, (AList.lookup locals root).isSome = true) ∧
+  ∀ fnEntry ∈ prog.functions,
+    FunctionRegisterFormed language prog fnEntry.1 fnEntry.2.1 fnEntry.2.2
+
+def RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ir : RegisterIR lang profile) : Prop :=
+  ir.normalize.Formed language
+
+abbrev SSA.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (ssa : SSA lang profile) : Prop :=
+  Concrete.Interfaces.RegisterFormation (language := language) (.ssa ssa)
+
+abbrev BIR.RegisterFormation {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) : Prop :=
+  Concrete.Interfaces.RegisterFormation (language := language) (.bir bir)
+
 /-- Executable formation checker for one normalized register function CFG. -/
 def legacyCheckFunctionRegisterFormed (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (prog : LegacyNormalizedRegProgram lang profile)
@@ -1727,6 +2005,221 @@ private def typeWidthCause {profile : Profile} (language : CoreLanguage) (fn : F
   | _ => []
 
 /-- Blocks of a `LegacyBIRGraph` reachable from `graph.entry`. -/
+def BIR.reachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : BIRGraph lang) :
+    List BlockId :=
+  let nodes := graph.blocks.toList.map Block.id
+  let edges := graph.blocks.toList.flatMap fun blk =>
+    blk.ending.successors.map fun edge => (blk.id, edge.target)
+  reachGraph nodes edges none graph.entry
+
+/-- Functions of a `BIR` program reachable from `bir.entry` via calls inside reachable blocks. -/
+def BIR.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : List FnId :=
+  let fnNames := List.map Prod.fst bir.functions
+  let callEdges := bir.functions.flatMap fun (fn, _, graph) =>
+    let rBlocks := BIR.reachableBlocks graph
+    graph.blocks.toList.flatMap fun blk =>
+      if rBlocks.contains blk.id then
+        blk.body.filterMap fun op =>
+          match op with
+          | .located _ (.call callee _ _ _) => some (fn, callee)
+          | _ => none
+      else []
+  reachGraph fnNames callEdges none bir.entry
+
+/-- The storage classes of explicit SSA destinations, in instruction order. -/
+def SSADest.isRegister {Ty : Type} {ty : Ty} : SSADest Ty ty → Bool
+  | .reg _ => true
+  | .place _ => false
+
+def SSAInst.destinations {Ty : Type} {lang : LoweringLanguage Ty} :
+    SSAInst lang → List (Sigma (SSADest Ty))
+  | .op dst .. => [⟨_, dst⟩]
+  | .addWithOverflow _ dst flag .. => [⟨_, dst⟩, ⟨_, flag⟩]
+  | .destructure _ bindings => bindings.map Prod.snd
+  | .call _ dst .. => dst.toList
+  | _ => []
+
+/-- Storage forms excluded by register-view collapse. An empty transfer is still synthetic. -/
+def SSAOp.collapseStorageForms {Ty : Type} {lang : LoweringLanguage Ty} :
+    SSAOp lang → List BackendPolicy.StorageForm
+  | .synthetic _ (.transfer ..) => [.store]
+  | .synthetic _ (.load ..) => [.load]
+  | .located _ (.assign ..) => [.store]
+  | .located _ inst =>
+    inst.destinations.filterMap fun dst => if dst.2.isRegister then none else some .store
+
+theorem SSAOp.located_registers_of_collapseStorageForms {Ty : Type} {lang : LoweringLanguage Ty}
+    {op : SSAOp lang} (h : op.collapseStorageForms = []) :
+    ∃ origin inst, op = .located origin inst ∧ ∀ dst ∈ inst.destinations, dst.2.isRegister = true := by
+  cases op with
+  | synthetic _ inst => cases inst <;> simp [SSAOp.collapseStorageForms] at h
+  | located origin inst =>
+    refine ⟨origin, inst, rfl, ?_⟩
+    intro dst hd
+    cases hn : dst.2.isRegister with
+    | true => rfl
+    | false =>
+      have hm : BackendPolicy.StorageForm.store ∈
+          SSAOp.collapseStorageForms (RegOp.located origin inst : SSAOp lang) := by
+        cases inst <;> simp only [SSAOp.collapseStorageForms]
+        all_goals
+          first
+          | exact List.mem_cons_self
+          | exact List.mem_filterMap.mpr ⟨dst, hd, by simp [hn]⟩
+      simp [h] at hm
+
+def BIR.CollapseStorageReady {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : Prop :=
+  ∀ fn ∈ bir.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ op ∈ block.body,
+    op.collapseStorageForms = []
+
+/-- Candidate backend-feature occurrences of one `SSAInst` in fixed per-occurrence precedence:
+storage form, then call form, then operation, then integer widths (destination(s) then operands). -/
+private def instFeatureCandidates {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (bir : BIR lang profile) (fn : FnId) (entryReachable : Bool) (pos : FeaturePosition)
+    (op : SSAOp lang) : List (FeatureCause profile) :=
+  op.collapseStorageForms.map (fun form => .unsupportedStorage form fn pos) ++
+  match op with
+  | .located _ (.op (opcode := opcode) (types := types) (ty := ty) _ _ _ _ addresses) =>
+    let storage :=
+      if addresses.isEmpty then [.unsupportedStorage .registerOnly fn pos]
+      else [.unsupportedStorage .addressOperand fn pos]
+    let op := [.unsupportedOperation (Operator.policyOperation opcode) fn pos]
+    let widths :=
+      typeWidthCause language fn pos ty ++
+      types.flatMap (typeWidthCause language fn pos) ++
+      addresses.flatMap (fun p => typeWidthCause language fn pos p.1)
+    storage ++ op ++ widths
+  | .located _ (.addWithOverflow t _ _ _ _) =>
+    [.unsupportedOperation .addWithOverflow fn pos, .unsupportedWidth t fn pos]
+  | .synthetic _ (.transfer ..) => []
+  | .synthetic _ (.load _ (ty := ty) _ _) =>
+    typeWidthCause language fn pos ty
+  | .located _ (.assign (ty := ty) _ _) =>
+    typeWidthCause language fn pos ty
+  | .located _ (.beginLifetime _) =>
+    [.unsupportedStorage .beginLifetime fn pos]
+  | .located _ (.endLifetime _) =>
+    [.unsupportedStorage .endLifetime fn pos]
+  | .located _ (.destructure (ty := ty) src bindings) =>
+    let form := match src with
+      | .register _ => BackendPolicy.StorageForm.destructureRegister
+      | .materialized _ => .destructureMaterialized
+    .unsupportedStorage form fn pos ::
+      (typeWidthCause language fn pos ty ++
+        bindings.flatMap fun (_, ⟨fty, _⟩) => typeWidthCause language fn pos fty)
+  | .located _ (.call callee dst args _) =>
+    let form :=
+      if !entryReachable then BackendPolicy.CallForm.unreachableCall
+      else if (AList.lookup bir.functions callee).isSome then .reachableInternalCall
+      else .foreignCall
+    .unsupportedCall form (some callee) fn pos ::
+      ((dst.toList.flatMap fun d => typeWidthCause language fn pos d.1) ++
+        args.flatMap fun a => typeWidthCause language fn pos a.1)
+
+private def termFeatureCandidates {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (fn : FnId) (pos : FeaturePosition)
+    (ending : BIRTerm (Sigma (SSARead language.operands.Ty lang.literal))
+      (SSARead language.operands.Ty lang.literal lang.bool)) :
+    List (FeatureCause profile) :=
+  match ending with
+  | .jump edge => edge.arguments.flatMap fun a => typeWidthCause language fn pos a.1
+  | .branch _ yes no =>
+    (yes.arguments ++ no.arguments).flatMap fun a => typeWidthCause language fn pos a.1
+  | .ret (some arg) => typeWidthCause language fn pos arg.1
+  | .ret none | .trap _ => []
+
+/-- Every backend-feature candidate in `bir` in deterministic stored order:
+for each function in `bir.functions`: signature parameters, signature result, local declarations,
+and then for each block in `graph.blocks`: block parameters, body instructions (with fixed
+per-occurrence precedence storage → call → operation → integer widths), and terminator. -/
+def BIR.featureCandidates {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (bir : BIR lang profile) : List (FeatureCause profile) :=
+  let rFns := bir.reachableFunctions
+  bir.functions.flatMap fun (fn, locals, graph) =>
+    let fnReach := rFns.contains fn
+    let rBlocks := BIR.reachableBlocks graph
+    let sigCandidates := match AList.lookup bir.signatures fn with
+      | none => []
+      | some sig =>
+        (sig.parameters.zipIdx.flatMap fun (ty, idx) =>
+          typeWidthCause language fn (.signatureParam idx) ty) ++
+        (sig.result.toList.flatMap fun ty =>
+          typeWidthCause language fn .signatureResult ty)
+    let localCandidates := locals.flatMap fun (place, ty) =>
+      typeWidthCause language fn (.localDecl place) ty
+    let blockCandidates := graph.blocks.toList.flatMap fun blk =>
+      let entryReachable := fnReach && rBlocks.contains blk.id
+      let paramCands := blk.params.zipIdx.flatMap fun (p, idx) =>
+        typeWidthCause language fn (.blockParam blk.id idx) p.1
+      let bodyCands := blk.body.zipIdx.flatMap fun (op, idx) =>
+        instFeatureCandidates (language := language) bir fn entryReachable
+          (.instruction blk.id idx) op
+      let termCands := termFeatureCandidates (language := language) fn (.terminator blk.id) blk.ending
+      paramCands ++ bodyCands ++ termCands
+    sigCandidates ++ localCandidates ++ blockCandidates
+
+/-- Return the first unsupported backend feature in `bir` under `profile.policyProfile`,
+scanning functions and blocks in stored order with fixed per-occurrence precedence.
+Every returned cause is guaranteed to fail `BackendPolicy.supportsFeature profile.policyProfile`.
+
+Note: `{language : CoreLanguage}` matches `RegisterFormation`, `SSA.WF`, and `BIR.WF`; freeze
+unit F7 instantiates `language := sliceLanguage s` whenever `lang = sliceLoweringLanguage s`
+(on `At s profile .bir`). -/
+def firstUnsupported {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) : Option (FeatureCause profile) :=
+  (bir.featureCandidates (language := language)).find? fun cause =>
+    !BackendPolicy.supportsFeature profile.policyProfile cause.feature
+
+theorem firstUnsupported_collapseStorageReady {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir : BIR lang profile}
+    (ok : firstUnsupported (language := language) bir = none) : bir.CollapseStorageReady := by
+  intro fn hfn block hb op ho
+  cases hforms : op.collapseStorageForms with
+  | nil => rfl
+  | cons form forms =>
+    obtain ⟨⟨candidate, idx⟩, hidx, same⟩ := List.mem_map.mp
+      (show op ∈ (block.body.zipIdx).map Prod.fst by simpa using ho)
+    change candidate = op at same
+    subst candidate
+    let pos := FeaturePosition.instruction block.id idx
+    let cause : FeatureCause profile := .unsupportedStorage form fn.1 pos
+    have hc : cause ∈ bir.featureCandidates (language := language) := by
+      apply List.mem_flatMap.mpr
+      refine ⟨fn, hfn, ?_⟩
+      obtain ⟨fn, locals, graph⟩ := fn
+      apply List.mem_append_right
+      apply List.mem_flatMap.mpr
+      refine ⟨block, hb, ?_⟩
+      apply List.mem_append_left
+      apply List.mem_append_right
+      apply List.mem_flatMap.mpr
+      refine ⟨(_, idx), hidx, ?_⟩
+      apply List.mem_append_left
+      exact List.mem_map.mpr ⟨form, by simp [hforms], rfl⟩
+    have hf : form ∈ op.collapseStorageForms := by rw [hforms]; exact List.mem_cons_self
+    have excluded : form = .store ∨ form = .load := by
+      cases op with
+      | synthetic _ inst =>
+        cases inst <;> simp_all [SSAOp.collapseStorageForms]
+      | located _ inst =>
+        cases inst <;> simp only [SSAOp.collapseStorageForms] at hf
+        all_goals
+          first
+          | exact Or.inl (List.mem_singleton.mp hf)
+          | obtain ⟨dst, _, h⟩ := List.mem_filterMap.mp hf
+            split at h
+            · cases h
+            · exact Or.inl (Option.some.inj h).symm
+    have hbad : BackendPolicy.supportsFeature profile.policyProfile cause.feature = false := by
+      rcases excluded with rfl | rfl <;> rfl
+    have impossible := List.find?_eq_none.mp ok cause hc
+    simp [hbad] at impossible
+
 def LegacyBIR.reachableBlocks {Ty : Type} {lang : LoweringLanguage Ty} (graph : LegacyBIRGraph lang) :
     List BlockId :=
   let nodes := graph.blocks.toList.map Block.id
@@ -1934,7 +2427,7 @@ theorem legacyFirstUnsupported_is_earliest {language : CoreLanguage}
 /-! ## `LegacyAccountsFor`: intra-IR occurrence accounting with identity and composition laws -/
 
 private def cfgReachableBlocks {P I T : Type} (succs : T → List BlockId)
-    (graph : CFG P (LocatedOp I) T) : List BlockId :=
+    (graph : CFG P I T) : List BlockId :=
   let nodes := graph.blocks.toList.map Block.id
   let edges := graph.blocks.toList.flatMap fun blk =>
     (succs blk.ending).map fun tgt => (blk.id, tgt)
@@ -1942,14 +2435,14 @@ private def cfgReachableBlocks {P I T : Type} (succs : T → List BlockId)
 
 private def progReachableFunctions {Ty P I T : Type}
     (succs : T → List BlockId) (calleeOf : I → Option FnId)
-    (entry : FnId) (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T)) :
+    (entry : FnId) (functions : AList FnId (LocalTypes Ty × CFG P I T)) :
     List FnId :=
   let fnNames := List.map Prod.fst functions
   let callEdges := functions.flatMap fun (fn, _, graph) =>
     let rBlocks := cfgReachableBlocks succs graph
     graph.blocks.toList.flatMap fun blk =>
       if rBlocks.contains blk.id then
-        blk.body.filterMap fun op => (calleeOf op.instruction).map (fn, ·)
+        blk.body.filterMap fun op => (calleeOf op).map (fn, ·)
       else []
   reachGraph fnNames callEdges none entry
 
@@ -1986,10 +2479,10 @@ private def ssaCallee {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst l
 /-- Entry-reachable functions at any IR point (following only calls inside reachable blocks). -/
 def AtLang.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {point : IRPoint} → AtLang lang profile point → List FnId
-  | .mir, mir => progReachableFunctions mirSuccs mirCallee mir.entry mir.functions
-  | .memory, mem => progReachableFunctions memSuccs memCallee mem.entry mem.functions
-  | .ssa, ssa => progReachableFunctions ssaSuccs ssaCallee ssa.entry ssa.functions
-  | .bir, bir => progReachableFunctions birSuccs ssaCallee bir.entry bir.functions
+  | .mir, mir => progReachableFunctions mirSuccs (mirCallee ∘ LocatedOp.instruction) mir.entry mir.functions
+  | .memory, mem => progReachableFunctions memSuccs (memCallee ∘ LocatedOp.instruction) mem.entry mem.functions
+  | .ssa, ssa => progReachableFunctions ssaSuccs (ssaCallee ∘ LocatedOp.instruction) ssa.entry ssa.functions
+  | .bir, bir => progReachableFunctions birSuccs (ssaCallee ∘ LocatedOp.instruction) bir.entry bir.functions
 
 /-- Whether `block` is unreachable from `fn`'s entry block in `ir`. -/
 def AtLang.blockUnreachable {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
@@ -2061,7 +2554,7 @@ private def legacySsaInstPure {Ty : Type} {lang : LoweringLanguage Ty} : LegacyS
   | .load .. | .store .. | .beginLifetime _ | .endLifetime _ | .destructure .. | .call .. => false
 
 private def cfgOccurrencePure {Ty P I T : Type} (instPure : I → Bool)
-    (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T)) (occ : Occurrence) : Bool :=
+    (functions : AList FnId (LocalTypes Ty × CFG P I T)) (occ : Occurrence) : Bool :=
   match AList.lookup functions occ.fn with
   | none => false
   | some (_, graph) =>
@@ -2072,7 +2565,7 @@ private def cfgOccurrencePure {Ty P I T : Type} (instPure : I → Bool)
       | .instruction idx =>
         match blk.body[idx]? with
         | none => false
-        | some op => instPure op.instruction
+        | some op => instPure op
       | .boundary idx => decide (idx < blk.boundaryOrigins.length)
       | .trap => false
 
@@ -2080,10 +2573,10 @@ private def cfgOccurrencePure {Ty P I T : Type} (instPure : I → Bool)
 (never a `.trap`, `.call`, memory mutation, or lifetime op). -/
 def AtLang.occurrencePure {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {point : IRPoint} → AtLang lang profile point → Occurrence → Bool
-  | .mir, mir, occ => cfgOccurrencePure mirInstPure mir.functions occ
-  | .memory, mem, occ => cfgOccurrencePure memInstPure mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrencePure legacySsaInstPure ssa.functions occ
-  | .bir, bir, occ => cfgOccurrencePure legacySsaInstPure bir.functions occ
+  | .mir, mir, occ => cfgOccurrencePure (mirInstPure ∘ LocatedOp.instruction) mir.functions occ
+  | .memory, mem, occ => cfgOccurrencePure (memInstPure ∘ LocatedOp.instruction) mem.functions occ
+  | .ssa, ssa, occ => cfgOccurrencePure (legacySsaInstPure ∘ LocatedOp.instruction) ssa.functions occ
+  | .bir, bir, occ => cfgOccurrencePure (legacySsaInstPure ∘ LocatedOp.instruction) bir.functions occ
 
 private def readUsedPlaces {Ty : Type} {Lit : Ty → Type} {ty : Ty} : Read Ty Lit ty → List PlaceId
   | .literal _ => []
@@ -2200,7 +2693,7 @@ def AtLang.occurrenceUnused {Ty : Type} {lang : LoweringLanguage Ty} {profile : 
 
 private def cfgOccurrenceUsers {Ty P I T Id : Type} [DecidableEq Id]
     (instDefs : I → List Id) (instUses : I → List Id)
-    (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T)) (occ : Occurrence) :
+    (functions : AList FnId (LocalTypes Ty × CFG P I T)) (occ : Occurrence) :
     List Occurrence :=
   match AList.lookup functions occ.fn with
   | none => []
@@ -2213,10 +2706,10 @@ private def cfgOccurrenceUsers {Ty P I T Id : Type} [DecidableEq Id]
         match blk.body[idx]? with
         | none => []
         | some op =>
-          let defs := instDefs op.instruction
+          let defs := instDefs op
           graph.blocks.toList.flatMap fun b =>
             b.body.zipIdx.filterMap fun (instr, j) =>
-              let uses := instUses instr.instruction
+              let uses := instUses instr
               if defs.any fun id => uses.contains id then
                 some ⟨occ.fn, b.id, .instruction j⟩
               else none
@@ -2224,7 +2717,7 @@ private def cfgOccurrenceUsers {Ty P I T Id : Type} [DecidableEq Id]
 
 private def cfgOccurrenceTermUserBlocks {Ty P I T Id : Type} [DecidableEq Id]
     (instDefs : I → List Id) (termUses : T → List Id)
-    (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T)) (occ : Occurrence) :
+    (functions : AList FnId (LocalTypes Ty × CFG P I T)) (occ : Occurrence) :
     List BlockId :=
   match AList.lookup functions occ.fn with
   | none => []
@@ -2237,7 +2730,7 @@ private def cfgOccurrenceTermUserBlocks {Ty P I T Id : Type} [DecidableEq Id]
         match blk.body[idx]? with
         | none => []
         | some op =>
-          let defs := instDefs op.instruction
+          let defs := instDefs op
           graph.blocks.toList.filterMap fun b =>
             let uses := termUses b.ending
             if defs.any fun id => uses.contains id then
@@ -2251,19 +2744,19 @@ Boundary origins define no values and have no users; `.trap` and absent occurren
 by `AtLang.occurrencePure`. -/
 def AtLang.occurrenceUsers {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {point : IRPoint} → AtLang lang profile point → Occurrence → List Occurrence
-  | .mir, mir, occ => cfgOccurrenceUsers mirInstDefPlaces mirInstUsedPlaces mir.functions occ
-  | .memory, mem, occ => cfgOccurrenceUsers memInstDefPlaces memInstUsedPlaces mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrenceUsers ssaInstDefIds legacySsaInstUseIds ssa.functions occ
-  | .bir, bir, occ => cfgOccurrenceUsers ssaInstDefIds legacySsaInstUseIds bir.functions occ
+  | .mir, mir, occ => cfgOccurrenceUsers (mirInstDefPlaces ∘ LocatedOp.instruction) (mirInstUsedPlaces ∘ LocatedOp.instruction) mir.functions occ
+  | .memory, mem, occ => cfgOccurrenceUsers (memInstDefPlaces ∘ LocatedOp.instruction) (memInstUsedPlaces ∘ LocatedOp.instruction) mem.functions occ
+  | .ssa, ssa, occ => cfgOccurrenceUsers (ssaInstDefIds ∘ LocatedOp.instruction) (legacySsaInstUseIds ∘ LocatedOp.instruction) ssa.functions occ
+  | .bir, bir, occ => cfgOccurrenceUsers (ssaInstDefIds ∘ LocatedOp.instruction) (legacySsaInstUseIds ∘ LocatedOp.instruction) bir.functions occ
 
 /-- Blocks in `occ`'s enclosing function CFG whose terminator uses any value/place defined
 by `occ`. -/
 def AtLang.occurrenceTermUserBlocks {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
     {point : IRPoint} → AtLang lang profile point → Occurrence → List BlockId
-  | .mir, mir, occ => cfgOccurrenceTermUserBlocks mirInstDefPlaces mirTermUsedPlaces mir.functions occ
-  | .memory, mem, occ => cfgOccurrenceTermUserBlocks memInstDefPlaces memTermUsedPlaces mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrenceTermUserBlocks ssaInstDefIds ssaTermUseIds ssa.functions occ
-  | .bir, bir, occ => cfgOccurrenceTermUserBlocks ssaInstDefIds birTermUseIds bir.functions occ
+  | .mir, mir, occ => cfgOccurrenceTermUserBlocks (mirInstDefPlaces ∘ LocatedOp.instruction) mirTermUsedPlaces mir.functions occ
+  | .memory, mem, occ => cfgOccurrenceTermUserBlocks (memInstDefPlaces ∘ LocatedOp.instruction) memTermUsedPlaces mem.functions occ
+  | .ssa, ssa, occ => cfgOccurrenceTermUserBlocks (ssaInstDefIds ∘ LocatedOp.instruction) ssaTermUseIds ssa.functions occ
+  | .bir, bir, occ => cfgOccurrenceTermUserBlocks (ssaInstDefIds ∘ LocatedOp.instruction) birTermUseIds bir.functions occ
 
 /-- Look up the `Origin` attached to occurrence `occ` in `ir`. -/
 def AtLang.originOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} {point : IRPoint}
@@ -2284,7 +2777,7 @@ def Terminator.trapEntry {A C : Type} : Terminator A C → Option TrapEntry
   | _ => none
 
 private def cfgTrapEntries {Ty P I T : Type} (trapEntry : T → Option TrapEntry)
-    (functions : AList FnId (LocalTypes Ty × CFG P (LocatedOp I) T)) :
+    (functions : AList FnId (LocalTypes Ty × CFG P I T)) :
     AList Occurrence TrapEntry :=
   functions.flatMap fun (fn, _, graph) =>
     graph.blocks.toList.flatMap fun blk =>
@@ -3642,6 +4135,137 @@ theorem LegacyAccountsForLang.congr {Ty : Type} {lang : LoweringLanguage Ty} {pr
       fun o s hs => ht o s ((hmaps o s).mp hs),
       fun s r hl => EliminationJustified.mono hsub21 (he s r ((helim s).symm.trans hl))⟩
 
+/-- A located computation can justify dead-value elimination only when it writes
+virtual registers and has no residual trap. Synthetic operations have no such justification. -/
+def ssaInstPure {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Bool
+  | .located _ (.op (opcode := opcode) (.reg _) _ _ checks addresses) =>
+    addresses.isEmpty && checks.all (·.disposition != .residual) && Operator.isPure opcode
+  | .located _ (.addWithOverflow _ (.reg _) (.reg _) ..) => true
+  | _ => false
+
+def ssaInstUseIds {Ty : Type} {lang : LoweringLanguage Ty} (op : SSAOp lang) : List Nat :=
+  op.regUses.map Prod.fst
+
+private def regOpDefIds {Ty : Type} {lang : LoweringLanguage Ty} (op : SSAOp lang) : List Nat :=
+  op.defs.map Prod.fst
+
+private def regTermUseIds {Ty : Type} {lang : LoweringLanguage Ty} (term : RegTerminator lang) :
+    List Nat := term.regUses.map Prod.fst
+
+private def regCallee {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Option FnId
+  | .located _ (.call callee ..) => some callee
+  | _ => none
+
+private def regSSASuccs {Ty : Type} {lang : LoweringLanguage Ty}
+    (term : Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    List BlockId := term.successors.map CFGEdge.target
+
+private def regBIRSuccs {Ty : Type} {lang : LoweringLanguage Ty}
+    (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    List BlockId := term.successors.map CFGEdge.target
+
+def RegisterIR.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+    RegisterIR lang profile → List (Occurrence × Origin)
+  | .ssa input => input.occurrences
+  | .bir input => input.occurrences
+
+private def RegisterIR.reachableFunctions {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+    RegisterIR lang profile → List FnId
+  | .ssa input => progReachableFunctions regSSASuccs regCallee input.entry input.functions
+  | .bir input => input.reachableFunctions
+
+private def RegisterIR.blockUnreachable {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ir : RegisterIR lang profile) (fn : FnId) (block : BlockId) : Bool :=
+  match ir with
+  | .ssa input =>
+    match AList.lookup input.functions fn with
+    | none => true
+    | some (_, graph) => !(cfgReachableBlocks regSSASuccs graph).contains block
+  | .bir input =>
+    match AList.lookup input.functions fn with
+    | none => true
+    | some (_, graph) => !(BIR.reachableBlocks graph).contains block
+
+private def RegisterIR.occurrencePure {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+    RegisterIR lang profile → Occurrence → Bool
+  | .ssa input => cfgOccurrencePure ssaInstPure input.functions
+  | .bir input => cfgOccurrencePure ssaInstPure input.functions
+
+private def RegisterIR.occurrenceUsers {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+    RegisterIR lang profile → Occurrence → List Occurrence
+  | .ssa input => cfgOccurrenceUsers regOpDefIds ssaInstUseIds input.functions
+  | .bir input => cfgOccurrenceUsers regOpDefIds ssaInstUseIds input.functions
+
+private def RegisterIR.occurrenceTermUserBlocks {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile} :
+    RegisterIR lang profile → Occurrence → List BlockId
+  | .ssa input => cfgOccurrenceTermUserBlocks regOpDefIds (regTermUseIds ∘ RegTerminator.ofSSA) input.functions
+  | .bir input => cfgOccurrenceTermUserBlocks regOpDefIds
+      (regTermUseIds ∘ RegTerminator.ofBIR input.sites.size) input.functions
+
+private def RegisterIR.originOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ir : RegisterIR lang profile) (occ : Occurrence) : Option Origin :=
+  AList.lookup ir.occurrences occ
+
+private def RegisterIR.trapIdentityOf {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ir : RegisterIR lang profile) (occ : Occurrence) : Option TrapIdentity :=
+  match ir with
+  | .ssa input =>
+    (AList.lookup (cfgTrapEntries Terminator.trapEntry input.functions) occ).map
+      (TrapIdentity.ofEntry input.project)
+  | .bir input =>
+    (AList.lookup (cfgTrapEntries (fun
+      | .trap slot => input.sites[slot.index]?
+      | _ => none) input.functions) occ).map (TrapIdentity.ofEntry input.project)
+
+inductive RegisterIR.EliminationJustified {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ir : RegisterIR lang profile) (account : Account) :
+    Occurrence → EliminationReason → Prop where
+  | unreachableFunction {occ : Occurrence} :
+      occ.fn ∉ RegisterIR.reachableFunctions ir →
+      RegisterIR.EliminationJustified ir account occ .unreachableFunction
+  | unreachableBlock {occ : Occurrence} :
+      (occ.fn ∉ RegisterIR.reachableFunctions ir ∨
+        RegisterIR.blockUnreachable ir occ.fn occ.block = true) →
+      RegisterIR.EliminationJustified ir account occ .unreachableBlock
+  | deadValue {occ : Occurrence} :
+      RegisterIR.occurrencePure ir occ = true →
+      (∀ u ∈ RegisterIR.occurrenceUsers ir occ, account.Eliminated u) →
+      (∀ u ∈ RegisterIR.occurrenceUsers ir occ, ∀ reasonU,
+        AList.lookup account.eliminated u = some reasonU →
+        RegisterIR.EliminationJustified ir account u reasonU) →
+      (∀ blk ∈ RegisterIR.occurrenceTermUserBlocks ir occ,
+        occ.fn ∉ RegisterIR.reachableFunctions ir ∨
+          RegisterIR.blockUnreachable ir occ.fn blk = true) →
+      (∀ blk ∈ RegisterIR.occurrenceTermUserBlocks ir occ,
+        ∀ o ∈ (RegisterIR.occurrences ir).map Prod.fst,
+          o.fn = occ.fn → o.block = blk → account.Eliminated o) →
+      (∀ blk ∈ RegisterIR.occurrenceTermUserBlocks ir occ,
+        ∀ o ∈ (RegisterIR.occurrences ir).map Prod.fst,
+          o.fn = occ.fn → o.block = blk → ∀ reasonO,
+          AList.lookup account.eliminated o = some reasonO →
+          RegisterIR.EliminationJustified ir account o reasonO) →
+      RegisterIR.EliminationJustified ir account occ .deadValue
+
+def RegisterIR.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (a b : RegisterIR lang profile) (account : Account) : Prop :=
+  let occsA := (RegisterIR.occurrences a).map Prod.fst
+  let occsB := (RegisterIR.occurrences b).map Prod.fst
+  account.Valid occsA occsB ∧
+  (∀ out ∈ occsB, ∃ src, account.MapsTo out src ∧ RegisterIR.originOf b out = RegisterIR.originOf a src) ∧
+  (∀ out src, account.MapsTo out src →
+    (out.slot = .trap ↔ src.slot = .trap) ∧
+    (out.slot = .trap → RegisterIR.trapIdentityOf b out = RegisterIR.trapIdentityOf a src)) ∧
+  (∀ src reason, AList.lookup account.eliminated src = some reason →
+    RegisterIR.EliminationJustified a account src reason)
+
+abbrev SSA.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (a b : SSA lang profile) (account : Account) : Prop :=
+  RegisterIR.AccountsFor (.ssa a) (.ssa b) account
+
+abbrev BIR.AccountsFor {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (a b : BIR lang profile) (account : Account) : Prop :=
+  RegisterIR.AccountsFor (.bir a) (.bir b) account
+
 /-! ## Controls for `Account.mkChecked`, `LegacyRegisterFormation`, `legacyFirstUnsupported`, and `LegacyAccountsFor` -/
 
 section Controls
@@ -4225,3 +4849,44 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacyRegisterIR.normalize.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.addressOperands.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.addressOperands._sparseCasesOn_1.else_eq
+
+/-! Equation owners for the final SSA and BIR API. -/
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.normalize.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.normalize.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofSSA.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.ofBIR.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.successors.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.reads.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegTerminator.regUses.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.ssaReads.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.ssaReads.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.defs.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.reads.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.regUses.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.regUses.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerFunctionDefTable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.placesDisjoint.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSARead.formationOperand.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.formationOperands.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.formationFacts.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.checks.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaOpLocalOk.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.FunctionRegisterFormed.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.NormalizedRegProgram.Formed.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterFormation.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.collapseStorageForms.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.isRegister.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.destinations.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIRTerm.successors.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.reachableBlocks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.reachableFunctions.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.featureCandidates.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.firstUnsupported.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.CollapseStorageReady.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaInstPure.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ssaInstUseIds.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.occurrences.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegisterIR.AccountsFor.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.normalizeSSAGraph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.pathsOverlap.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.FunctionRegisterFormed._sparseCasesOn_1.else_eq

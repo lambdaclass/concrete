@@ -156,7 +156,7 @@ theorem classified_field_has_structural_output :
     have hm : memory.origins = [origin, origin] := rfl
     have hs : ssa.origins = [origin, origin, origin, origin, origin, origin] := rfl
     simp [PreservesOrigins, hm, hs]
-  refine ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+  refine ⟨by with_unfolding_all rfl, (Concrete.SSA.legacyCheckHandoff_iff _).mp (by decide +kernel),
     ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, origins, ⟨?_, ?_⟩, trivial⟩, rfl⟩
   · intro fn ls g hf _
     cases List.mem_singleton.mp hf

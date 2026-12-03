@@ -519,6 +519,177 @@ structure LegacyBIR {Ty : Type} (lang : LoweringLanguage Ty) (_profile : Profile
   mutableLocals : AList FnId (List PlaceId) := []
   declarations : Declarations := []
 
+structure SSAValue (Ty : Type) (_ty : Ty) where
+  id : Nat
+
+inductive SSARead (Ty : Type) (Literal : Ty → Type) : Ty → Type where
+  | value {ty : Ty} (value : SSAValue Ty ty) : SSARead Ty Literal ty
+  | literal {ty : Ty} (value : Literal ty) : SSARead Ty Literal ty
+
+/-- A destructure reads an entire aggregate, whether promoted or byte-backed. -/
+inductive SSAAggregate (Ty : Type) : Ty → Type where
+  | register {ty : Ty} (src : SSAValue Ty ty) : SSAAggregate Ty ty
+  | materialized {ty : Ty} (src : Place Ty ty) : SSAAggregate Ty ty
+
+/-- Explicit operand read mode carried by synthetic `load` instructions for exact 1-to-1
+mirroring of `MemoryRead` on materialized operands. -/
+inductive ReadMode where
+  | copy
+  | move
+  deriving DecidableEq, Repr
+
+def ReadMode.toMemoryRead {Ty : Type} {Literal : Ty → Type} {ty : Ty}
+    (mode : ReadMode) (place : MemoryPlace Ty ty) : MemoryRead Ty Literal ty :=
+  match mode with
+  | .copy => .copy place
+  | .move => .move place
+
+/-- Unified SSA instruction destination: virtual scalar register or materialized place. -/
+inductive SSADest (Ty : Type) : Ty → Type where
+  | reg {ty : Ty} (value : SSAValue Ty ty) : SSADest Ty ty
+  | place {ty : Ty} (place : Place Ty ty) : SSADest Ty ty
+
+/-- Structural provenance for compiler-synthesized register operations. -/
+inductive CFGSite where
+  | entryPrologue (fn : FnId)
+  | jumpEdge (fn : FnId) (source : BlockId) (target : BlockId)
+  | jumpArg (fn : FnId) (source : BlockId) (target : BlockId) (index : Nat)
+  | branchCond (fn : FnId) (source : BlockId)
+  | branchYes (fn : FnId) (source : BlockId) (target : BlockId)
+  | branchYesArg (fn : FnId) (source : BlockId) (target : BlockId) (index : Nat)
+  | branchNo (fn : FnId) (source : BlockId) (target : BlockId)
+  | branchNoArg (fn : FnId) (source : BlockId) (target : BlockId) (index : Nat)
+  | returnVal (fn : FnId) (source : BlockId)
+  | instOperand (fn : FnId) (source : BlockId) (instIndex : Nat) (operandIndex : Nat)
+  deriving DecidableEq, Repr
+
+/-- Compiler-synthesized register operations, excluded from `MemoryInst` by type.
+`transfer` destinations are restricted to materialized `Place`s by type (virtual parameters
+remain SSA block parameters). -/
+inductive SyntheticInst {Ty : Type} (lang : LoweringLanguage Ty) where
+  | transfer (dests : List (Sigma (Place Ty)))
+      (args : List (Sigma (SSARead Ty lang.literal)))
+  | load (mode : ReadMode) {ty : Ty} (dst : SSAValue Ty ty) (src : Place Ty ty)
+
+/-- Split-provenance register operation: lexical instructions carry `Origin`, while
+synthesized glue carries `CFGSite` and cannot forge an `Origin` or trap. -/
+inductive RegOp (Inst Synth : Type) where
+  | located (origin : Origin) (instruction : Inst)
+  | synthetic (site : CFGSite) (instruction : Synth)
+
+inductive SSAInst {Ty : Type} (lang : LoweringLanguage Ty) where
+  | op {opcode : Operator} {types : List Ty} {ty : Ty} (dst : SSADest Ty ty)
+      (op : lang.operation opcode types ty) (args : Args (SSARead Ty lang.literal) types)
+      (checks : List OperationCheck := []) (addresses : List (Sigma (Place Ty)) := [])
+  | addWithOverflow (t : IntTy) (dst : SSADest Ty (lang.intTy t))
+      (flag : SSADest Ty lang.bool)
+      (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
+  | destructure {ty : Ty} (src : SSAAggregate Ty ty)
+      (bindings : List (FieldId × Sigma (SSADest Ty)))
+  | assign {ty : Ty} (dst : Place Ty ty) (src : SSARead Ty lang.literal ty)
+  | beginLifetime (place : PlaceId)
+  | endLifetime (place : PlaceId)
+  | call (callee : FnId) (dst : Option (Sigma (SSADest Ty)))
+      (args : List (Sigma (SSARead Ty lang.literal))) (checks : List OperationCheck := [])
+
+abbrev SSAOp {Ty : Type} (lang : LoweringLanguage Ty) :=
+  RegOp (SSAInst lang) (SyntheticInst lang)
+
+abbrev SSAGraph {Ty : Type} (lang : LoweringLanguage Ty) :=
+  CFG (Sigma (SSAValue Ty)) (SSAOp lang)
+    (Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+
+structure SSA {Ty : Type} (lang : LoweringLanguage Ty) (_profile : Profile) where
+  project : Project
+  entry : FnId
+  signatures : AList FnId (FunctionSignature Ty)
+  functions : AList FnId (LocalTypes Ty × SSAGraph lang)
+  layouts : AList FnId (AList PlaceId Layout)
+  mutableLocals : AList FnId (List PlaceId) := []
+  declarations : Declarations := []
+
+inductive BIRTerm (Arg Cond : Type) where
+  | jump (next : CFGEdge Arg)
+  | branch (test : Cond) (yes no : CFGEdge Arg)
+  | ret (value : Option Arg)
+  | trap (entry : TrapIndex)
+
+abbrev BIRGraph {Ty : Type} (lang : LoweringLanguage Ty) :=
+  CFG (Sigma (SSAValue Ty)) (SSAOp lang)
+    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+
+structure BIR {Ty : Type} (lang : LoweringLanguage Ty) (_profile : Profile) where
+  project : Project
+  entry : FnId
+  signatures : AList FnId (FunctionSignature Ty)
+  functions : AList FnId (LocalTypes Ty × BIRGraph lang)
+  layouts : AList FnId (AList PlaceId Layout)
+  sites : TrapTable
+  mutableLocals : AList FnId (List PlaceId) := []
+  declarations : Declarations := []
+
+/-- The register a destination defines, if any. -/
+def destDefs {Ty : Type} : {ty : Ty} → SSADest Ty ty →
+    List (Sigma (SSAValue Ty))
+  | ty, .reg v => [⟨ty, v⟩]
+  | _, .place _ => []
+
+/-- The registers an op defines: the `.reg` destinations of located computations, overflow operations, destructures
+and calls, and the destination of a synthetic `load` (typed by the load). A synthetic `transfer`
+writes materialized places only and defines none. -/
+def opDefs {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → List (Sigma (SSAValue Ty))
+  | .located _ (.op dst ..) => destDefs dst
+  | .located _ (.addWithOverflow _ dst flag ..) => destDefs dst ++ destDefs flag
+  | .located _ (.destructure _ bindings) => bindings.flatMap fun b => destDefs b.2.2
+  | .located _ (.call _ (some d) ..) => destDefs d.2
+  | .located _ _ => []
+  | .synthetic _ (.load _ dst _) => [⟨_, dst⟩]
+  | .synthetic _ (.transfer ..) => []
+
+/-- The registers a block defines: its parameters, then its ops' destinations. -/
+def blockDefs {Ty T : Type} {lang : LoweringLanguage Ty} (b : Block (Sigma (SSAValue Ty)) (SSAOp lang) T) : List (Sigma (SSAValue Ty)) :=
+  b.params ++ b.body.flatMap opDefs
+
+/-- **The registers a function defines** (every lowered block, in block order). The register
+view declares exactly these (`registerDecls`), and formation checks their uniqueness on this same
+list (`RegisterFormation`). -/
+def graphDefs {Ty T : Type} {lang : LoweringLanguage Ty} (g : CFG (Sigma (SSAValue Ty)) (SSAOp lang) T) : List (Sigma (SSAValue Ty)) :=
+  g.blocks.toList.flatMap blockDefs
+
+/-- Only virtual destinations occupy register slots. -/
+def SSADest.slotCount {Ty : Type} {ty : Ty} : SSADest Ty ty → Nat
+  | .reg _ => 1
+  | .place _ => 0
+
+def SSAInst.slotCount {Ty : Type} {lang : LoweringLanguage Ty} : SSAInst lang → Nat
+  | .op dst .. => dst.slotCount
+  | .addWithOverflow _ dst flag .. => dst.slotCount + flag.slotCount
+  | .destructure _ bindings => bindings.foldl (fun count binding => count + binding.2.2.slotCount) 0
+  | .call _ (some dst) .. => dst.2.slotCount
+  | .assign .. | .beginLifetime .. | .endLifetime .. | .call _ none .. => 0
+
+def SSAOp.slotCount {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Nat
+  | .located _ inst => inst.slotCount
+  | .synthetic _ (.load ..) => 1
+  | .synthetic _ (.transfer ..) => 0
+
+/-- Use the largest function frame, including block parameters. -/
+private def registerFrameSlots {Ty T : Type} {lang : LoweringLanguage Ty}
+    (functions : AList FnId (LocalTypes Ty × CFG (Sigma (SSAValue Ty)) (SSAOp lang) T)) :
+    Nat :=
+  functions.foldl (fun largest (_, _, graph) =>
+    max largest (graph.blocks.foldl (fun slots block =>
+      block.body.foldl (fun count op => count + op.slotCount)
+        (slots + block.params.length)) 0)) 0
+
+def SSA.frameSlots {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ssa : SSA lang profile) : Nat :=
+  registerFrameSlots ssa.functions
+
+def BIR.frameSlots {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : Nat :=
+  registerFrameSlots bir.functions
+
 /-- Number of register slots defined by a single SSA/BIR instruction.
 Two-result `addWithOverflow` occupies two slots (wrapped result and overflow flag). -/
 def LegacySSAInst.slotCount {Ty : Type} {lang : LoweringLanguage Ty} : LegacySSAInst lang → Nat
@@ -630,6 +801,38 @@ def MIR.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
 def Memory.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (memory : Memory lang profile) : List (Occurrence × Origin) :=
   memory.functions.flatMap fun (fn, _, graph) => graph.legacyOccurrences fn Terminator.trapOrigin
+
+/-- Enumerate every origin-bearing occurrence in a single CFG block in deterministic stored order:
+its body instructions, its boundary origins, and (when present) its trap terminator. -/
+def Block.occurrences {P I S T : Type} (fn : FnId)
+    (block : Block P (RegOp I S) T) (trapOrigin : T → Option Origin) :
+    List (Occurrence × Origin) :=
+  (block.body.zipIdx.filterMap fun
+    | (.located origin _, idx) => some (⟨fn, block.id, .instruction idx⟩, origin)
+    | (.synthetic .., _) => none) ++
+  (block.boundaryOrigins.zipIdx.map fun (origin, idx) => (⟨fn, block.id, .boundary idx⟩, origin)) ++
+  match trapOrigin block.ending with
+  | some origin => [(⟨fn, block.id, .trap⟩, origin)]
+  | none => []
+
+/-- Enumerate every origin-bearing occurrence in a CFG in deterministic stored order:
+for each block, its body instructions, its boundary origins, and (when present) its
+trap terminator. -/
+def CFG.occurrences {P I S T : Type} (fn : FnId)
+    (graph : CFG P (RegOp I S) T) (trapOrigin : T → Option Origin) :
+    List (Occurrence × Origin) :=
+  graph.blocks.toList.flatMap fun block => block.occurrences fn trapOrigin
+
+def SSA.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ssa : SSA lang profile) : List (Occurrence × Origin) :=
+  ssa.functions.flatMap fun (fn, _, graph) => graph.occurrences fn Terminator.trapOrigin
+
+def BIR.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : List (Occurrence × Origin) :=
+  bir.functions.flatMap fun (fn, _, graph) =>
+    graph.occurrences fn fun
+      | .trap slot => (bir.sites[slot.index]?).map TrapEntry.origin
+      | _ => none
 
 def LegacySSA.occurrences {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ssa : LegacySSA lang profile) : List (Occurrence × Origin) :=
@@ -2214,3 +2417,21 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.sliceLoweringLanguage.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Account.MapsTo.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.LegacySSAInst.slotCount.eq_1
+
+/-! Equation owners for the final SSA and BIR API. -/
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ReadMode.toMemoryRead.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.slotCount.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.slotCount.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAInst.slotCount.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.slotCount.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerFrameSlots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.frameSlots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.frameSlots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Block.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.destDefs.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opDefs.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.blockDefs.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.graphDefs.eq_1

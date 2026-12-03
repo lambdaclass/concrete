@@ -481,6 +481,28 @@ def Memory.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (memory : Memory lang profile) : List Origin :=
   memory.functions.flatMap fun fn => fn.2.2.origins Terminator.origins
 
+def CFG.registerOrigins {P I S T : Type} (graph : CFG P (RegOp I S) T)
+    (termOrigins : T → List Origin) : List Origin :=
+  graph.blocks.toList.flatMap fun block =>
+    (block.body.filterMap fun
+      | .located origin _ => some origin
+      | .synthetic .. => none) ++ block.boundaryOrigins ++ termOrigins block.ending
+
+def SSA.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ssa : SSA lang profile) : List Origin :=
+  ssa.functions.flatMap fun fn => fn.2.2.registerOrigins Terminator.origins
+
+def BIR.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : List Origin :=
+  bir.functions.flatMap fun fn => fn.2.2.registerOrigins fun
+    | .trap slot => (bir.sites[slot.index]?.map TrapEntry.origin).toList
+    | _ => []
+
+def BIR.TrapSlotsWF {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (bir : BIR lang profile) : Prop :=
+  ∀ fn ∈ bir.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ slot,
+    block.ending = .trap slot → ∃ entry, bir.sites[slot.index]? = some entry
+
 def LegacySSA.origins {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ssa : LegacySSA lang profile) : List Origin :=
   ssa.functions.flatMap fun fn => fn.2.2.origins Terminator.origins
@@ -971,9 +993,6 @@ def rangeAt (memory : Memory lang profile)
 
 def zeroRoot (memory : Memory lang profile) (frame : FnId) (root : PlaceId) : Bool :=
   (memory.layoutAt frame root).any (fun layout => layout.size == 0)
-
-private def pathsOverlap (left right : List FieldId) : Bool :=
-  left.isPrefixOf right || right.isPrefixOf left
 
 def initializedAt (state : MemoryRegisters language profile) (root : PlaceId)
     (path : List FieldId) : Bool :=
@@ -1762,12 +1781,6 @@ theorem operationStore_addressed_nil_of_values {s : MemoryRegisters language pro
   · show List.filterMap _ c.caller.addressIds = []
     simp only [hcall c hc]; exact List.filterMap_eq_nil_iff.mpr fun _ _ => rfl
 
-/-- Two logical places are disjoint when they name distinct roots or non-overlapping field
-paths under the same root. For whole-root places (`path = []`), this reduces to `left.root ≠ right.root`. -/
-def placesDisjoint {Ty : Type} {ty₁ ty₂ : Ty}
-    (left : Place Ty ty₁) (right : Place Ty ty₂) : Prop :=
-  left.root ≠ right.root ∨ pathsOverlap left.path right.path = false
-
 def InstructionStepWith (memory : Memory lang profile)
     (state next : MemoryRegisters language profile) (logical startDefinitions : Bool) (instruction : MemoryInst lang)
     (exhausting : Bool := false) : Prop := match instruction with
@@ -2521,7 +2534,7 @@ theorem MIR.promotionView_virtualParamsWF_iff {language : CoreLanguage}
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-private def entryStateFor (memory : Memory lang profile) (arity : Nat := 0) :
+def Memory.entryState (memory : Memory lang profile) (arity : Nat := 0) :
     MemoryRegisters language profile :=
   let graph := memory.graphAt memory.entry
   let id := (graph.map CFG.entry).getD ⟨0⟩
@@ -2530,7 +2543,7 @@ private def entryStateFor (memory : Memory lang profile) (arity : Nat := 0) :
     if block.params.length = arity then 0 else block.body.length + 1).getD 0
   ⟨⟨memory.entry, id, pc, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
 
-private def hostedResultFor (memory : Memory lang profile) (state : MemoryRegisters language profile) :
+def Memory.hostedResult (memory : Memory lang profile) (state : MemoryRegisters language profile) :
     Option Concrete.Contracts.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
@@ -2743,11 +2756,11 @@ theorem CoreInput.noDivergesOfSilentPath {core : CoreInput language}
   exact S.terminal core (coreStateAt core q) result last (run (n + 1)) (hn ▸ steps n)
 
 def MIR.Execution : Semantics (MIR lang profile) language.operands.Event :=
-  graphExecution MIR.Step (fun mir => entryStateFor mir.logicalView)
-    (fun mir => hostedResultFor mir.logicalView)
+  graphExecution MIR.Step (fun mir => Memory.entryState mir.logicalView)
+    (fun mir => Memory.hostedResult mir.logicalView)
 
 def Memory.Execution : Semantics (Memory lang profile) language.operands.Event :=
-  graphExecution (fun memory state next => memory.Step state next) (fun memory => entryStateFor memory) hostedResultFor
+  graphExecution (fun memory state next => memory.Step state next) (fun memory => Memory.entryState memory) Memory.hostedResult
 
 /-- Ordinary hosted results carry the MIR matching obligation. A failed physical
 reservation has its own typed observation in Execution. -/
@@ -2758,7 +2771,7 @@ def Memory.MatchingResult (memory : Memory lang profile) (q : MemoryRegisters la
 theorem Memory.silent_step {memory : Memory lang profile} {q next : MemoryRegisters language profile}
     (ready : memory.terminalObservation q = none) (tick : memory.Step q next)
     (effects : next.effects = q.effects) : Memory.Execution.step memory q next := by
-  have absent : hostedResultFor memory q = none := by simp [hostedResultFor, ready]
+  have absent : Memory.hostedResult memory q = none := by simp [Memory.hostedResult, ready]
   refine ⟨absent, tick, ?_⟩
   change Concrete.Contracts.TracePrefix (traceFor _ _ memory q) (traceFor _ _ memory next)
   unfold traceFor
@@ -2768,8 +2781,8 @@ theorem Memory.silent_step {memory : Memory lang profile} {q next : MemoryRegist
 
 theorem Memory.exhausted_result (memory : Memory lang profile) {q : MemoryRegisters language profile}
     (h : q.resourceExhausted = true) : Memory.Execution.result memory q .resourceExhausted := by
-  change hostedResultFor memory q = _
-  simp [hostedResultFor, Memory.terminalObservation, h]
+  change Memory.hostedResult memory q = _
+  simp [Memory.hostedResult, Memory.terminalObservation, h]
 
 private def bindsOwner {O : Exec.Operands} (owner : ConcreteSpec.Var) : Exec.Stmt O → Bool
   | .bind var .. => var == owner
@@ -3000,6 +3013,832 @@ theorem Memory.InstructionsFormed.opSignaturesWF {memory : Memory lang profile}
     exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp localOk).2).1
   | _ => rfl
 
+namespace BIR
+
+def register (base : Nat) {ty : language.operands.Ty}
+    (value : SSAValue _ ty) : MemoryPlace _ ty :=
+  ⟨⟨⟨base + value.id⟩, []⟩, .virtual⟩
+
+def registerRead (base : Nat) {ty : language.operands.Ty} :
+    SSARead _ lang.literal ty → MemoryRead _ lang.literal ty
+  | .literal literal => .literal literal
+  | .value value =>
+    if language.operands.isCopy ty then .copy (register base value) else .move (register base value)
+
+def operand (base : Nat) (arg : Sigma (SSARead _ lang.literal)) :
+    Sigma (MemoryRead language.operands.Ty lang.literal) :=
+  ⟨arg.1, registerRead base arg.2⟩
+
+end BIR
+
+/-- Decoded synthetic operations in the register view.
+`transfer` targets only materialized `Place`s by type. -/
+inductive DecodedSynthetic {Ty : Type} (lang : LoweringLanguage Ty) where
+  | transfer (dests : List (Sigma (Place Ty)))
+      (args : List (Sigma (MemoryRead Ty lang.literal)))
+  | load (mode : ReadMode) {ty : Ty} (dst : MemoryPlace Ty ty) (src : MemoryPlace Ty ty)
+
+abbrev MemoryViewOp {Ty : Type} (lang : LoweringLanguage Ty) :=
+  RegOp (MemoryInst lang) (DecodedSynthetic lang)
+
+/-- Local wrapper pairing the decoded `Memory` metadata (locals, storage, layouts,
+mutableLocals, signatures, declarations — reusing the exact sealed `Memory` operations)
+with `MemoryViewOp` block bodies. -/
+structure RegView {Ty : Type} (lang : LoweringLanguage Ty) (profile : Profile) where
+  metaView : Memory lang profile
+  bodies : AList FnId (AList BlockId (List (MemoryViewOp lang)))
+
+/-! ## Decoding lowered ops -/
+
+/-- Decode lowered argument reads into register-view reads at `base`. -/
+def decodeArgs (base : Nat) :
+    {types : List language.operands.Ty} →
+    Args (SSARead language.operands.Ty lang.literal) types →
+    Args (MemoryRead language.operands.Ty lang.literal) types
+  | _, .nil => .nil
+  | _, .cons r rest => .cons (BIR.registerRead base r) (decodeArgs base rest)
+
+
+def decodeDest (base : Nat) {ty : language.operands.Ty} :
+    SSADest language.operands.Ty ty → MemoryPlace language.operands.Ty ty
+  | .reg v => BIR.register base v
+  | .place p => ⟨p, .materialized⟩
+
+def decodeInst (base : Nat) : SSAInst lang → MemoryInst lang
+  | .op dst f args checks addrs =>
+    .op (decodeDest base dst) f (decodeArgs base args) checks (addrs.map fun p => ⟨p.1, ⟨p.2, .materialized⟩⟩)
+  | .addWithOverflow t dst flag lhs rhs =>
+    .addWithOverflow t (decodeDest base dst) (decodeDest base flag)
+      (BIR.registerRead base lhs) (BIR.registerRead base rhs)
+  | .destructure src bindings =>
+    .destructure (match src with
+      | .register v => BIR.register base v
+      | .materialized p => ⟨p, .materialized⟩)
+      (bindings.map fun b => (b.1, ⟨b.2.1, decodeDest base b.2.2⟩))
+  | .assign dst src => .assign ⟨dst, .materialized⟩ (BIR.registerRead base src)
+  | .beginLifetime p => .beginLifetime p
+  | .endLifetime p => .endLifetime p
+  | .call callee dst args checks =>
+    .call callee (dst.map fun d => ⟨d.1, decodeDest base d.2⟩) (args.map (BIR.operand base)) checks
+
+/-- Decode one lowered op into the register view at `base`. -/
+def decodeRegOp (base : Nat) : SSAOp lang → MemoryViewOp lang
+  | .located o i => .located o (decodeInst base i)
+  | .synthetic site (.transfer dests args) =>
+    .synthetic site (.transfer dests (args.map (BIR.operand base)))
+  | .synthetic site (.load mode dst src) =>
+    .synthetic site (.load mode (BIR.register base dst) ⟨src, .materialized⟩)
+
+/-- The lowered body of block `b` of function `fn`. -/
+def RegView.bodyAt (rv : RegView lang profile) (fn : FnId) (b : BlockId) :
+    Option (List (MemoryViewOp lang)) :=
+  (AList.lookup rv.bodies fn).bind fun bs => AList.lookup bs b
+
+/-- The declaration of a register at `base`: its root in the register namespace and its type. -/
+def regDecl (base : Nat) (d : Sigma (SSAValue language.operands.Ty)) : PlaceId × language.operands.Ty :=
+  ((BIR.register base d.2).logical.root, d.1)
+
+/-- The register declarations of a function at `base`. -/
+def registerDecls (base : Nat) {T : Type} (g : CFG (Sigma (SSAValue language.operands.Ty)) (SSAOp lang) T) : LocalTypes language.operands.Ty :=
+  (graphDefs g).map (regDecl base)
+
+/-- One declaration per defined register (the length tie between the view's declarations and
+formation's definition list). -/
+theorem registerDecls_length (base : Nat) {T : Type} (g : CFG (Sigma (SSAValue language.operands.Ty)) (SSAOp lang) T) :
+    (registerDecls base g).length = (graphDefs g).length := List.length_map _
+
+/-! ## The register base -/
+
+/-- The largest element of a list of naturals (`0` when empty). -/
+def maxOf (l : List Nat) : Nat := l.foldr max 0
+
+theorem le_maxOf {l : List Nat} {x : Nat} (h : x ∈ l) : x ≤ maxOf l := by
+  induction l with
+  | nil => cases h
+  | cons a rest ih =>
+    rcases List.mem_cons.mp h with rfl | hr
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih hr) (Nat.le_max_right _ _)
+
+/-- The root a located `beginLifetime`/`endLifetime` names. -/
+def opLifetimeRoots : SSAOp lang → List PlaceId
+  | .located _ (.beginLifetime r) => [r]
+  | .located _ (.endLifetime r) => [r]
+  | _ => []
+
+/-- **The register base of a function**: above every declared local and every root a located
+lifetime op names (even an undeclared one), so registers and byte-backed roots occupy disjoint
+namespaces. -/
+def graphBase (locals : LocalTypes language.operands.Ty) {T : Type} (g : CFG (Sigma (SSAValue language.operands.Ty)) (SSAOp lang) T) : Nat :=
+  maxOf (List.map (fun e => e.1.id + 1) locals ++
+    (g.blocks.toList.flatMap fun b => b.body.flatMap opLifetimeRoots).map (·.id + 1))
+
+theorem local_lt_graphBase {T : Type} {locals : LocalTypes language.operands.Ty} {g : CFG (Sigma (SSAValue language.operands.Ty)) (SSAOp lang) T}
+    {e : PlaceId × language.operands.Ty} (h : e ∈ locals) : e.1.id < graphBase locals g :=
+  le_maxOf (List.mem_append_left _ (List.mem_map_of_mem h))
+
+/-! ## The construction -/
+
+/-- Lower an edge: arguments read registers at `base`. -/
+def lowerEdge (base : Nat) (e : CFGEdge (Sigma (SSARead language.operands.Ty lang.literal))) :
+    CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal)) :=
+  ⟨e.target, e.arguments.map (BIR.operand (lang := lang) base)⟩
+
+/-- Lower a terminator: every SSA read reads its register at `base`. -/
+private def lowerSSATerm (base : Nat) : Terminator (Sigma (SSARead language.operands.Ty lang.literal)) (SSARead language.operands.Ty lang.literal lang.bool) → MemoryTerm lang
+  | .jump e => .jump (lowerEdge base e)
+  | .branch test yes no =>
+    .branch (BIR.registerRead (lang := lang) base test) (lowerEdge base yes) (lowerEdge base no)
+  | .ret value => .ret (value.map (BIR.operand (lang := lang) base))
+  | .trap kind origin => .trap kind origin
+  | .invalid => .invalid
+
+/-- Only the decoded bodies carry instructions. Metadata blocks carry parameters,
+terminators and boundary origins. -/
+def registerView {T : Type}
+    (project : Project) (entry : FnId)
+    (signatures : AList FnId (FunctionSignature language.operands.Ty))
+    (functions : AList FnId (LocalTypes language.operands.Ty ×
+      CFG (Sigma (SSAValue language.operands.Ty)) (SSAOp lang) T))
+    (layouts : AList FnId (AList PlaceId Layout))
+    (mutableLocals : AList FnId (List PlaceId)) (declarations : Declarations)
+    (lowerTerm : Nat → T → MemoryTerm lang) : RegView lang profile :=
+  let entries := List.map (fun (fn, locals, graph) =>
+    let base := graphBase locals graph
+    (fn, locals, graph, base, registerDecls base graph)) functions
+  { metaView :=
+      { project, entry, signatures, layouts, declarations
+        functions := List.map (fun (fn, locals, graph, base, registers) =>
+          (fn, locals ++ registers, ⟨graph.entry, graph.blocks.map fun b =>
+            ⟨b.id, b.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
+              lowerTerm base b.ending, b.boundaryOrigins⟩⟩)) entries
+        storage := List.map (fun (fn, locals, _, _, registers) =>
+          (fn, List.map (fun l => (l.1, StorageClass.materialized)) locals ++ List.map (fun r => (r.1, StorageClass.virtual)) registers)) entries
+        mutableLocals := entries.foldl (fun table (fn, _, _, _, registers) =>
+          if registers.isEmpty then table
+          else (fn, List.map Prod.fst registers ++ (AList.lookup table fn).getD []) ::
+            AList.erase table fn) mutableLocals }
+    bodies := List.map (fun (fn, _, graph, base, _) =>
+      (fn, graph.blocks.toList.map fun b => (b.id, b.body.map (decodeRegOp base)))) entries }
+
+def SSA.regView (ssa : SSA lang profile) : RegView lang profile :=
+  registerView ssa.project ssa.entry ssa.signatures ssa.functions ssa.layouts
+    ssa.mutableLocals ssa.declarations lowerSSATerm
+
+def BIR.regView (bir : BIR lang profile) : RegView lang profile :=
+  registerView bir.project bir.entry bir.signatures bir.functions bir.layouts
+    bir.mutableLocals bir.declarations fun base term =>
+      match term with
+      | .jump e => .jump (lowerEdge base e)
+      | .branch test yes no => .branch (BIR.registerRead base test) (lowerEdge base yes) (lowerEdge base no)
+      | .ret value => .ret (value.map (BIR.operand base))
+      | .trap slot =>
+        match bir.sites[slot.index]? with
+        | some site => .trap site.kind site.origin
+        | none => .invalid
+
+/-- Dedicated step rule for `MemoryViewOp`: `.located` delegates directly to
+`Memory.InstructionStepWith` with `startDefinitions = true`, while `.synthetic` steps
+materialized-only `.transfer` and explicit-mode `.load` directly via `readOperands`/`readValue`
++ `ParamOutcome`. -/
+def RegView.opStep (rv : RegView lang profile)
+    (state next : MemoryRegisters language profile)
+    (op : MemoryViewOp lang) (exhausting : Bool := false) : Prop :=
+  match op with
+  | .located _ inst =>
+    rv.metaView.InstructionStepWith state next false true inst exhausting
+  | .synthetic _ (.transfer dests args) =>
+    let mDests : List (Sigma (MemoryPlace language.operands.Ty)) :=
+      dests.map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩
+    ∃ values afterRead stored,
+      rv.metaView.readOperands args state = some (values, afterRead) ∧
+      args.map Sigma.fst = dests.map Sigma.fst ∧
+      rv.metaView.ParamOutcome mDests values afterRead stored exhausting ∧
+      next = stored.advance
+  | .synthetic _ (.load mode dst src) =>
+    ∃ value afterRead stored,
+      rv.metaView.readValue state (mode.toMemoryRead src) = some (value, afterRead) ∧
+      rv.metaView.ParamOutcome [⟨_, dst⟩] [value] afterRead stored exhausting ∧
+      next = stored.advance
+
+/-- Only located operations can trap, at their source origin. -/
+def RegView.opTrap (rv : RegView lang profile)
+    (state : MemoryRegisters language profile) : MemoryViewOp lang → Option (TrapKind × Origin)
+  | .located origin inst => (rv.metaView.instructionTrap state inst).map (·, origin)
+  | .synthetic _ _ => none
+
+/-- Instruction fetch from `bodies`, terminators from the metadata's block. -/
+def RegView.StepOutcome (rv : RegView lang profile)
+    (s n : MemoryRegisters language profile) (exhausting : Bool) : Prop :=
+  ∃ body blk, rv.bodyAt s.frame s.block = some body ∧ rv.metaView.blockAt s = some blk ∧
+    match body[s.instruction]? with
+    | some op => rv.opStep s n op exhausting
+    | none => s.instruction = body.length ∧ rv.metaView.ControlStep s n blk.ending exhausting
+
+/-- **The program-level register-view step**, with `Memory.Step`'s exhaustion rule. -/
+def RegView.Step (rv : RegView lang profile) (s n : MemoryRegisters language profile) : Prop :=
+  if s.resourceExhausted then False else if n.resourceExhausted then
+    n = {s with resourceExhausted := true} ∧ ∃ p, rv.StepOutcome s p true
+  else rv.StepOutcome s n false
+
+/-! ## The initial state, read against `bodies`
+
+The metadata's blocks carry no body (`SSA.regView`): instructions are fetched only from
+`bodies`. So the register view's initial states and its hosted entry state are read against the
+lowered body, never against a metadata body length. -/
+
+/-- **The register view's initial states**: the metadata's `Memory.Initial` facts (entry function
+and entry block, no entry parameters, PC 0, an empty state) and the entry block's lowered body is
+present in `bodies`, so the first fetch reads it. -/
+def RegView.Initial (rv : RegView lang profile) (q : MemoryRegisters language profile) : Prop :=
+  rv.metaView.Initial q ∧ ∃ body, rv.bodyAt q.frame q.block = some body
+
+/-- **The register view's hosted entry state**: `Memory.entryState` shape, with the PC of a
+parameterized entry block read from `bodies`: PC 0 when the entry block has no parameters,
+otherwise one past the end of its lowered body, a stuck state
+(`RegView.entryState_initial_or_stuck`). -/
+def RegView.entryState (rv : RegView lang profile) : MemoryRegisters language profile :=
+  let graph := rv.metaView.graphAt rv.metaView.entry
+  let id := (graph.map CFG.entry).getD ⟨0⟩
+  let block := graph.bind (·.blocks.find? (·.id == id))
+  let pc := (block.map fun block =>
+    if block.params.length = 0 then 0
+    else ((rv.bodyAt rv.metaView.entry id).map List.length).getD 0 + 1).getD 0
+  ⟨⟨rv.metaView.entry, id, pc, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
+
+/-- **The register view's terminal observation**: `Memory.terminalObservation` with instructions
+fetched from `bodies` (as `RegView.StepOutcome` fetches them) and terminators, reads, ends and
+diagnostics from `metaView`. A synthetic op at the PC observes nothing: it never traps
+ and is never a terminator. -/
+def RegView.terminalObservation (rv : RegView lang profile)
+    (state : MemoryRegisters language profile) : Option Observation := do
+  if state.resourceExhausted then return .resourceExhausted
+  let body ← rv.bodyAt state.frame state.block
+  let block ← rv.metaView.blockAt state
+  if let some op := body[state.instruction]? then
+    let (kind, origin) ← rv.opTrap state op
+    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+    return .trapped status kind origin.lexical
+      (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
+  else if state.instruction != body.length then none else
+  match block.ending with
+  | .ret (some ⟨_, operand⟩) => do
+    if !state.callers.isEmpty || state.frame != rv.metaView.entry then none else
+    let (value, afterRead) ← rv.metaView.readValue state operand
+    if !(afterRead.live.all (rv.metaView.canEnd afterRead)) then none else
+    let .returned status ← language.hostedResult (.returned value) | none
+    return .returned status ByteArray.empty
+  | .trap kind origin => do
+    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+    return .trapped status kind origin.lexical
+      (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
+  | _ => none
+
+/-- **The trap origin of the register view**, read from the lowered body at
+the register view's PC: a located op carries its source origin, so the lowered call (at a PC
+shifted by its synthetic loads) reads the source call's origin. A synthetic op has none (it never
+traps). -/
+def RegView.trapOrigin (rv : RegView lang profile) (state : MemoryRegisters language profile) :
+    Option Origin := do
+  let body ← rv.bodyAt state.frame state.block
+  let block ← rv.metaView.blockAt state
+  match body[state.instruction]? with
+  | some (.located origin _) => some origin
+  | some (.synthetic _ _) => none
+  | none => match block.ending with
+    | .trap _ origin => some origin
+    | _ => none
+
+/-- The hosted result of a terminal observation, with the trap origin read only for a trap. -/
+private def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (origin : Option Origin) :
+    Option Concrete.Contracts.Observation := do
+  match ← obs with
+  | .returned status bytes => return .returned status bytes
+  | .trapped status kind _ bytes =>
+    let origin ← origin
+    let site ← runtimeSite project origin
+    return .trapped status kind site bytes
+  | .startupRefused status bytes => return .startupRefused status bytes
+  | .resourceExhausted => return .resourceExhausted
+
+/-- **The register view's hosted result**: `hostedOf` its terminal observation and its trap
+origin, read from the lowered body at its own PC. -/
+def RegView.hostedResult (rv : RegView lang profile) (q : MemoryRegisters language profile) :
+    Option Concrete.Contracts.Observation :=
+  hostedOf rv.metaView.project (rv.terminalObservation q) (rv.trapOrigin q)
+
+def registerExecution : Semantics (RegView lang profile) language.operands.Event :=
+  hostedExecution (·.effects) (·.Step) (·.entryState) (·.hostedResult)
+
+def SSA.Execution : Semantics (SSA lang profile) language.operands.Event :=
+  registerExecution.onInput SSA.regView
+
+def BIR.Execution : Semantics (BIR lang profile) language.operands.Event :=
+  registerExecution.onInput BIR.regView
+
+private theorem Memory.readValue_effects {memory : Memory lang profile} {q read : MemoryRegisters language profile}
+    {ty} {op : MemoryRead _ lang.literal ty} {v} (args : memory.readValue q op = some (v, read)) :
+    read.effects = q.effects := by
+  cases op with
+  | literal =>
+    simp only [readValue] at args
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp args
+    cases eq
+    rfl
+  | copy p =>
+    obtain rfl := ((memory.copyRead_iff q p v read).mp args).2.2.2
+    rfl
+  | move p =>
+    simp only [readValue] at args
+    generalize memory.ownerView q p.logical.root ty .owned = view at args
+    obtain ⟨owners, id⟩ := view
+    obtain ⟨_, _, body⟩ := Option.bind_eq_some_iff.mp args
+    obtain ⟨_, _, body⟩ := Option.bind_eq_some_iff.mp body
+    split at body <;> cases body <;> rfl
+
+private theorem Memory.writeValue_effects {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {p : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    {c : Nat} (h : memory.writeValue s p v c = some n) :
+    n.effects = s.effects := by
+  unfold Concrete.Interfaces.Memory.writeValue at h
+  dsimp only at h
+  split at h
+  · cases h
+  cases hA : memory.authorizeWrite s p c with
+  | none => rw [hA] at h; cases h
+  | some owners =>
+    rw [hA] at h
+    simp only [bind, Option.bind] at h
+    split at h
+    · split at h
+      · cases h
+      · cases h; rfl
+    · split at h
+      · split at h
+        · cases h
+        · cases h; rfl
+      · split at h
+        · cases h
+        · cases hb : byteRuns profile.memoryTarget ty v with
+          | none => simp only [hb] at h; cases h
+          | some runs =>
+            simp only [hb] at h
+            split at h
+            · cases h
+            · cases h; rfl
+
+private theorem readOperands_effects {memory : Memory lang profile}
+    {ops vs} {s s1 : MemoryRegisters language profile}
+    (h : memory.readOperands ops s = some (vs, s1)) : s1.effects = s.effects := by
+  induction ops generalizing s vs with
+  | nil => cases h; rfl
+  | cons op rest ih =>
+    obtain ⟨⟨_, after⟩, head, tail⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨_, final⟩, more, eq⟩ := Option.bind_eq_some_iff.mp tail
+    cases eq
+    exact (ih more).trans (Memory.readValue_effects head)
+
+private theorem Memory.Ends.effects {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {place} (h : memory.Ends q place next) : next.effects = q.effects := by
+  rcases h.2 with ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
+
+private theorem Memory.EndLocals.effects {memory : Memory lang profile} {places}
+    {q next : MemoryRegisters language profile} (h : memory.EndLocals places q next) :
+    next.effects = q.effects := by
+  induction h with
+  | nil => rfl
+  | cons step _ ih => exact ih.trans (Memory.Ends.effects step)
+
+private theorem Memory.Begins.effects {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {place : PlaceId} {ceiling : Nat} (h : memory.Begins s place n ceiling) : n.effects = s.effects := by
+  obtain ⟨-, hCase⟩ := h
+  rcases hCase with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
+
+private theorem Memory.WriteParams.effects {memory : Memory lang profile} {ceiling : Nat} :
+    ∀ {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+      {s n : MemoryRegisters language profile} {ex : Bool},
+      memory.WriteParams ps vs s n ex ceiling → n.effects = s.effects := by
+  intro ps vs s n ex h
+  induction h with
+  | nil => rfl
+  | @cons _ _ _ _ _ st started stored _ _ _ hBeg hW _ ih =>
+    have h1 : started.effects = st.effects := by
+      split at hBeg
+      · subst hBeg; rfl
+      · exact Memory.Begins.effects hBeg
+    exact ih.trans ((Memory.writeValue_effects hW.2.2.1).trans h1)
+  | exhausted => rfl
+
+private theorem Memory.ParamOutcome.effects {memory : Memory lang profile}
+    {ps : List (Sigma (MemoryPlace language.operands.Ty))} {vs : List language.operands.Val}
+    {s n : MemoryRegisters language profile} {ex : Bool} (h : memory.ParamOutcome ps vs s n ex) :
+    n.effects = s.effects := by
+  unfold Memory.ParamOutcome at h
+  split at h
+  · exact Memory.WriteParams.effects h.1
+  · exact Memory.WriteParams.effects h
+
+private theorem Memory.Transfer.effects {memory : Memory lang profile}
+    {e : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile} {ex : Bool} (h : memory.Transfer e s n ex) :
+    n.effects = s.effects := by
+  obtain ⟨vs, a, b, hr, -, -, hp⟩ := h
+  exact (Memory.ParamOutcome.effects hp).trans (readOperands_effects (s1 := a) hr :)
+
+/-- Reading arguments keeps the effects. -/
+theorem readArgs_effects {memory : Memory lang profile}
+    {types : List language.operands.Ty} {args : Args (MemoryRead language.operands.Ty lang.literal) types}
+    {s s' : MemoryRegisters language profile} {vs : List language.operands.Val}
+    (hR : memory.readArgs args s = some (vs, s')) : s'.effects = s.effects := by
+  induction args generalizing s vs with
+  | nil => cases hR; rfl
+  | cons rd rest ih =>
+    obtain ⟨⟨_, mid⟩, h1, h2⟩ := Option.bind_eq_some_iff.mp hR
+    obtain ⟨⟨_, fin⟩, h3, eq⟩ := Option.bind_eq_some_iff.mp h2
+    cases eq
+    exact (ih h3).trans (Memory.readValue_effects h1)
+
+/-- Preparing addresses keeps the effects. -/
+theorem prepareAddresses_effects (s : MemoryRegisters language profile)
+    (addrs : List (Sigma (MemoryPlace language.operands.Ty))) :
+    (Memory.prepareAddresses s addrs).effects = s.effects := by
+  unfold Memory.prepareAddresses
+  induction addrs generalizing s with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.foldl_cons]
+    refine (ih _).trans ?_
+    split <;> rfl
+
+/-- A destination write (a parameter outcome under `startDefinitions`, a plain write otherwise)
+keeps the effects. -/
+theorem dst_effects {memory : Memory lang profile} {sd : Bool}
+    {ty : language.operands.Ty} {dst : MemoryPlace language.operands.Ty ty} {v : language.operands.Val}
+    {s s' : MemoryRegisters language profile}
+    (hW : if (false || sd) = true then memory.ParamOutcome [⟨ty, dst⟩] [v] s s' false
+      else if false = true then False else memory.Writes s dst v s') : s'.effects = s.effects := by
+  cases sd with
+  | true => simp only [Bool.false_or, ↓reduceIte] at hW; exact Memory.ParamOutcome.effects hW
+  | false =>
+    simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hW
+    exact Memory.writeValue_effects hW.2.2.1
+
+theorem call_effects {memory : Memory lang profile} {callee : FnId}
+    {dst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    {args : List (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile} {ex : Bool}
+    (hC : memory.Call callee dst args s n ex) : n.effects = s.effects := by
+  obtain ⟨values, afterRead, graph, entry, hR, _, _, _, hP⟩ := hC
+  exact (Memory.ParamOutcome.effects hP).trans (readOperands_effects (s1 := afterRead) hR :)
+
+theorem return_effects {memory : Memory lang profile}
+    {operand : Option (Sigma (MemoryRead language.operands.Ty lang.literal))}
+    {s n : MemoryRegisters language profile} {ex : Bool}
+    (hRet : memory.Return operand s n ex) : n.effects = s.effects := by
+  obtain ⟨caller, rest, values, afterRead, ended, _, hR, hE, _, hP⟩ := hRet
+  exact (Memory.ParamOutcome.effects hP).trans (hE.effects.trans (readOperands_effects hR))
+
+/-- **A physical instruction step only appends effects** (`logical = false`, either
+`startDefinitions`): every instruction keeps them except an `.op`, which appends its operation's
+effects. -/
+theorem instStep_effects {memory : Memory lang profile} {sd : Bool}
+    {inst : MemoryInst lang} {s n : MemoryRegisters language profile}
+    (hS : memory.InstructionStepWith s n false sd inst false) : ∃ l, n.effects = s.effects ++ l := by
+  cases inst with
+  | bind dst src =>
+    obtain ⟨value, afterRead, stored, hR, hW, rfl⟩ := hS
+    exact ⟨[], by simp [MemoryRegisters.advance, dst_effects hW, Memory.readValue_effects hR]⟩
+  | assign dst src =>
+    simp only [Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
+    obtain ⟨value, afterRead, stored, hR, hW, rfl⟩ := hS
+    exact ⟨[], by simp [MemoryRegisters.advance, Memory.writeValue_effects hW.2.2.1,
+      Memory.readValue_effects hR]⟩
+  | op dst f args checks addrs =>
+    obtain ⟨values, afterReads, operands, result, effects, changed, stored, hA, _, _, _, _, hW, rfl⟩ := hS
+    refine ⟨effects, ?_⟩
+    have h1 : stored.effects = s.effects :=
+      (dst_effects hW).trans ((prepareAddresses_effects afterReads addrs).trans (readArgs_effects hA))
+    simp [h1]
+  | addWithOverflow t dst flag lhs rhs =>
+    obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, hL, hR, _, _, hW, rfl⟩ := hS
+    have h1 : afterReads.effects = s.effects := (Memory.readValue_effects hR).trans (Memory.readValue_effects hL)
+    refine ⟨[], ?_⟩
+    cases sd with
+    | true =>
+      simp only [Bool.false_or, ↓reduceIte] at hW
+      simp [MemoryRegisters.advance, Memory.ParamOutcome.effects hW, h1]
+    | false =>
+      simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hW
+      obtain ⟨mid, hw1, hw2⟩ := hW
+      simp [MemoryRegisters.advance, Memory.writeValue_effects hw2.2.2.1,
+        Memory.writeValue_effects hw1.2.2.1, h1]
+  | beginLifetime place =>
+    simp only [Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
+    obtain ⟨started, hB, rfl⟩ := hS
+    exact ⟨[], by simp [MemoryRegisters.advance, Memory.Begins.effects hB]⟩
+  | endLifetime place =>
+    simp only [Memory.InstructionStepWith, Bool.false_eq_true, ↓reduceIte] at hS
+    obtain ⟨ended, hE, rfl⟩ := hS
+    exact ⟨[], by simp [MemoryRegisters.advance, hE.effects]⟩
+  | destructure src bindings =>
+    obtain ⟨value, afterRead, fields, stored, hR, _, _, hP, rfl⟩ := hS
+    exact ⟨[], by simp [MemoryRegisters.advance, Memory.ParamOutcome.effects hP, Memory.readValue_effects hR]⟩
+  | call callee dst args checks => exact ⟨[], by simp [call_effects hS.2]⟩
+
+/-- **A control step keeps the effects.** -/
+theorem controlStep_effects {memory : Memory lang profile} {ending : MemoryTerm lang}
+    {s n : MemoryRegisters language profile} {ex : Bool}
+    (hS : memory.ControlStep s n ending ex) : n.effects = s.effects := by
+  cases ending with
+  | jump edge => exact Memory.Transfer.effects hS
+  | branch test yes no =>
+    obtain ⟨value, afterRead, flag, hR, _, hT⟩ := hS
+    exact (Memory.Transfer.effects hT).trans (Memory.readValue_effects hR)
+  | ret value => exact return_effects hS
+  | trap => exact hS.elim
+  | invalid => exact hS.elim
+
+/-- **A `Memory` step only appends effects**, for either `startDefinitions`. An exhausting step keeps
+them (it commits no partial effects). -/
+theorem Memory.step_effects {memory : Memory lang profile} {sd : Bool}
+    {q n : MemoryRegisters language profile} (hS : memory.Step q n sd) :
+    ∃ l, n.effects = q.effects ++ l := by
+  unfold Memory.Step at hS
+  split at hS
+  · exact hS.elim
+  · split at hS
+    · obtain ⟨rfl, -⟩ := hS
+      exact ⟨[], by simp⟩
+    · obtain ⟨block, _, hB⟩ := hS
+      split at hB
+      · exact instStep_effects hB
+      · exact ⟨[], by simp [controlStep_effects hB.2]⟩
+
+/-- **A register-view step only appends effects.** A located op is the metadata's instruction step;
+a synthetic load or transfer reads and writes parameters, which keep the effects. -/
+theorem RegView.step_effects {rv : RegView lang profile}
+    {q n : MemoryRegisters language profile} (hS : rv.Step q n) :
+    ∃ l, n.effects = q.effects ++ l := by
+  unfold RegView.Step at hS
+  split at hS
+  · exact hS.elim
+  · split at hS
+    · obtain ⟨rfl, -⟩ := hS
+      exact ⟨[], by simp⟩
+    · obtain ⟨body, blk, _, _, hB⟩ := hS
+      split at hB
+      · rename_i op _
+        cases op with
+        | located orig inst => exact instStep_effects hB
+        | synthetic site synth =>
+          cases synth with
+          | transfer dests args =>
+            obtain ⟨values, afterRead, stored, hR, _, hP, rfl⟩ := hB
+            exact ⟨[], by simp [MemoryRegisters.advance, Memory.ParamOutcome.effects hP, readOperands_effects hR]⟩
+          | load mode dst src =>
+            obtain ⟨value, afterRead, stored, hR, hP, rfl⟩ := hB
+            exact ⟨[], by simp [MemoryRegisters.advance, Memory.ParamOutcome.effects hP,
+              Memory.readValue_effects hR]⟩
+      · exact ⟨[], by simp [controlStep_effects hB.2]⟩
+
+/-- A successful instruction step has no instruction trap: an `.op` read its arguments and found
+no residual trap, and a `.call` checks it explicitly. -/
+theorem instructionTrap_none_of_step {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {logical sd ex : Bool} {inst : MemoryInst lang}
+    (h : memory.InstructionStepWith s n logical sd inst ex) : memory.instructionTrap s inst = none := by
+  cases inst with
+  | op _ _ _ _ _ =>
+    obtain ⟨values, afterReads, -, -, -, -, -, hRead, hTrap, -⟩ := h
+    simp only [Memory.instructionTrap, hRead, bind, Option.bind]
+    exact hTrap
+  | call callee dst args checks => exact h.1
+  | _ => rfl
+
+/-- A terminator that steps observes nothing: a jump or branch never observes, a return that steps
+has a caller (`Memory.Return`), so it is not a top-level return, and a trap or `.invalid` does not
+step. -/
+theorem controlStep_no_observation {memory : Memory lang profile} {s n : MemoryRegisters language profile}
+    {ending : MemoryTerm lang} {ex : Bool} (h : memory.ControlStep s n ending ex) :
+    s.callers ≠ [] ∨ (∀ v, ending ≠ .ret v) ∧ (∀ k o, ending ≠ .trap k o) := by
+  cases ending with
+  | ret v =>
+    obtain ⟨c, rest, -, -, -, hcs, -⟩ := h
+    exact Or.inl (by rw [hcs]; exact List.cons_ne_nil _ _)
+  | trap _ _ => exact h.elim
+  | invalid => exact h.elim
+  | jump _ => exact Or.inr ⟨fun _ h => (nomatch h), fun _ _ h => (nomatch h)⟩
+  | branch _ _ _ => exact Or.inr ⟨fun _ h => (nomatch h), fun _ _ h => (nomatch h)⟩
+
+/-- **A register-view step observes nothing.** An exhausted state does not step; a synthetic op
+never observes; a located instruction that steps has no instruction trap; a terminator that steps
+is a jump, a branch, or a return with a caller. -/
+theorem RegView.terminalObservation_none_of_step {rv : RegView lang profile}
+    {s n : MemoryRegisters language profile} (h : rv.Step s n) : rv.terminalObservation s = none := by
+  have key : ∀ {ex : Bool} {p : MemoryRegisters language profile}, s.resourceExhausted = false →
+      rv.StepOutcome s p ex → rv.terminalObservation s = none := by
+    intro ex p hEx ⟨body, blk, hBody, hBlk, hM⟩
+    unfold RegView.terminalObservation
+    simp only [hEx, hBody, hBlk, Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+    cases hOp : body[s.instruction]? with
+    | some op =>
+      rw [hOp] at hM
+      cases op with
+      | located o inst =>
+        simp only [RegView.opTrap, instructionTrap_none_of_step (show rv.metaView.InstructionStepWith s p false true inst ex from hM), Option.map_none]
+      | synthetic _ _ => rfl
+    | none =>
+      rw [hOp] at hM
+      obtain ⟨hLen, hCtl⟩ := hM
+      simp only [hLen, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      rcases controlStep_no_observation hCtl with hC | ⟨hR, hT⟩
+      · cases hE : blk.ending with
+        | ret v =>
+          cases v with
+          | none => rfl
+          | some x =>
+            have : s.callers.isEmpty = false := by
+              cases hcs : s.callers with
+              | nil => exact absurd hcs hC
+              | cons _ _ => rfl
+            simp [this]
+        | trap k o => rw [hE] at hCtl; exact hCtl.elim
+        | _ => rfl
+      · cases hE : blk.ending with
+        | ret v => exact absurd hE (hR v)
+        | trap k o => exact absurd hE (hT k o)
+        | _ => rfl
+  unfold RegView.Step at h
+  split at h
+  · exact h.elim
+  rename_i hEx
+  have hEx' : s.resourceExhausted = false := by simpa using hEx
+  split at h
+  · obtain ⟨-, p, hP⟩ := h
+    exact key hEx' hP
+  · exact key hEx' h
+
+/-- The register view's hosted result is `none` at a state that steps. -/
+theorem RegView.hostedResult_none_of_step {rv : RegView lang profile}
+    {s n : MemoryRegisters language profile} (h : rv.Step s n) : rv.hostedResult s = none := by
+  simp [RegView.hostedResult, hostedOf, RegView.terminalObservation_none_of_step h]
+
+/-- The register view's hosted result is `none` where it observes nothing. -/
+theorem RegView.hostedResult_none_of_observation {rv : RegView lang profile}
+    {s : MemoryRegisters language profile} (h : rv.terminalObservation s = none) :
+    rv.hostedResult s = none := by
+  simp [RegView.hostedResult, hostedOf, h]
+
+/-- **A `Memory` step observes nothing**, as for the register view
+(`RegView.terminalObservation_none_of_step`): an exhausted state does not step, an instruction
+that steps has no instruction trap, and a terminator that steps is a jump, a branch, or a return
+with a caller. -/
+theorem Memory.terminalObservation_none_of_step {memory : Memory lang profile}
+    {s n : MemoryRegisters language profile} (h : memory.Step s n) : memory.terminalObservation s = none := by
+  have key : ∀ {ex : Bool} {p : MemoryRegisters language profile}, s.resourceExhausted = false →
+      memory.StepOutcome s p ex → memory.terminalObservation s = none := by
+    intro ex p hEx ⟨blk, hBlk, hM⟩
+    unfold Memory.terminalObservation
+    simp only [hEx, hBlk, Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+    cases hOp : blk.body[s.instruction]? with
+    | some op =>
+      rw [hOp] at hM
+      simp only [instructionTrap_none_of_step hM]
+    | none =>
+      rw [hOp] at hM
+      obtain ⟨hLen, hCtl⟩ := hM
+      simp only [hLen, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      rcases controlStep_no_observation hCtl with hC | ⟨hR, hT⟩
+      · cases hE : blk.ending with
+        | ret v =>
+          cases v with
+          | none => rfl
+          | some x =>
+            have : s.callers.isEmpty = false := by
+              cases hcs : s.callers with
+              | nil => exact absurd hcs hC
+              | cons _ _ => rfl
+            simp [this]
+        | trap k o => rw [hE] at hCtl; exact hCtl.elim
+        | _ => rfl
+      · cases hE : blk.ending with
+        | ret v => exact absurd hE (hR v)
+        | trap k o => exact absurd hE (hT k o)
+        | _ => rfl
+  unfold Memory.Step at h
+  split at h
+  · exact h.elim
+  rename_i hEx
+  have hEx' : s.resourceExhausted = false := by simpa using hEx
+  split at h
+  · obtain ⟨-, p, hP⟩ := h
+    exact key hEx' hP
+  · exact key hEx' h
+
+theorem Memory.hostedResult_none_of_step {memory : Memory lang profile}
+    {s n : MemoryRegisters language profile} (h : memory.Step s n) : memory.hostedResult s = none := by
+  simp [Memory.hostedResult, Memory.terminalObservation_none_of_step h]
+
+private theorem hostedExecution_step_iff {A S E : Type} {effects : S → List E}
+    {step : A → S → S → Prop} {start : A → S}
+    {observe : A → S → Option Concrete.Contracts.Observation}
+    (hGrow : ∀ a s n, step a s n → ∃ l, effects n = effects s ++ l)
+    (hNone : ∀ a s n, step a s n → observe a s = none) {a : A} {s n : S} :
+    (hostedExecution effects step start observe).step a s n ↔ step a s n := by
+  refine ⟨fun h => h.2.1, fun h => ⟨hNone _ _ _ h, h, ?_⟩⟩
+  obtain ⟨l, hl⟩ := hGrow _ _ _ h
+  show Concrete.Contracts.TracePrefix (traceFor effects observe a s) (traceFor effects observe a n)
+  unfold traceFor
+  rw [hNone _ _ _ h, hl]
+  exact ⟨l.map ProcessEvent.effect ++ ((observe a n).map fun o =>
+    o.stderr.data.toList.map ProcessEvent.stderr).getD [], by simp⟩
+
+/-- **The lowered program's hosted step is the register view's step.** -/
+theorem SSA.execution_step_iff {ssa : SSA lang profile} {q q' : MemoryRegisters language profile} :
+    (SSA.Execution (language := language)).step ssa q q' ↔ ssa.regView.Step q q' := by
+  show (hostedExecution (fun s : MemoryRegisters language profile => s.effects) (fun rv s n => rv.Step s n)
+    (fun rv => rv.entryState) (fun rv q => rv.hostedResult q)).step ssa.regView q q' ↔ _
+  refine hostedExecution_step_iff ?_ ?_
+  · intro _ _ _ h; exact RegView.step_effects h
+  · intro _ _ _ h; exact RegView.hostedResult_none_of_step h
+
+/-- **`Memory`'s hosted step is its step**, through `memory_execution_eq` (the `show` is that pin's
+`rfl`; a `rw` with it cannot type its motive, as the state type depends on the semantics). -/
+theorem Memory.execution_step_iff {mem : Memory lang profile} {p n : MemoryRegisters language profile} :
+    (Memory.Execution (language := language)).step mem p n ↔ mem.Step p n := by
+  show (hostedExecution (fun s : MemoryRegisters language profile => s.effects)
+    (fun memory state next => memory.Step state next) (fun mem => Memory.entryState mem) Memory.hostedResult).step mem p n ↔ _
+  refine hostedExecution_step_iff ?_ ?_
+  · intro _ _ _ h; exact Memory.step_effects h
+  · intro _ _ _ h; exact Memory.hostedResult_none_of_step h
+
+theorem SSA.execution_result_iff {ssa : SSA lang profile} {q : MemoryRegisters language profile}
+    {o : Concrete.Contracts.Observation} :
+    (SSA.Execution (language := language)).result ssa q o ↔ ssa.regView.hostedResult q = some o :=
+  Iff.rfl
+
+/-- **`Memory`'s hosted result is the public mirror of its result** (through
+`memory_execution_eq`). -/
+theorem Memory.execution_result_iff {mem : Memory lang profile} {q : MemoryRegisters language profile}
+    {o : Concrete.Contracts.Observation} :
+    (Memory.Execution (language := language)).result mem q o ↔ Memory.hostedResult mem q = some o :=
+  Iff.rfl
+
+/-- **Traces agree** where the effects and the hosted results agree. -/
+theorem trace_agree {mem : Memory lang profile} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (hEff : q.effects = p.effects)
+    (hRes : ssa.regView.hostedResult q = Memory.hostedResult mem p) :
+    (Memory.Execution (language := language)).trace mem p =
+      (SSA.Execution (language := language)).trace ssa q := by
+  show traceFor (fun s : MemoryRegisters language profile => s.effects) Memory.hostedResult mem p =
+    traceFor (fun s : MemoryRegisters language profile => s.effects) (fun rv q => rv.hostedResult q)
+      ssa.regView q
+  simp only [traceFor, hEff, hRes]
+
+theorem Memory.execution_initial_iff {memory : Memory lang profile} {state : MemoryRegisters language profile} :
+    (Memory.Execution (language := language)).initial memory state ↔ state = memory.entryState :=
+  Iff.rfl
+
+theorem Memory.execution_trace_eq (memory : Memory lang profile) (state : MemoryRegisters language profile) :
+    (Memory.Execution (language := language)).trace memory state =
+      state.effects.map .effect ++
+      ((memory.hostedResult state).map fun result => result.stderr.data.toList.map .stderr).getD [] :=
+  rfl
+
+theorem SSA.execution_initial_iff {ssa : SSA lang profile} {state : MemoryRegisters language profile} :
+    (SSA.Execution (language := language)).initial ssa state ↔ state = (ssa.regView (language := language)).entryState :=
+  Iff.rfl
+
+theorem SSA.execution_trace_eq (ssa : SSA lang profile) (state : MemoryRegisters language profile) :
+    (SSA.Execution (language := language)).trace ssa state =
+      state.effects.map .effect ++
+      (((ssa.regView (language := language)).hostedResult state).map fun result => result.stderr.data.toList.map .stderr).getD [] :=
+  rfl
+
+theorem BIR.execution_initial_iff {bir : BIR lang profile} {state : MemoryRegisters language profile} :
+    (BIR.Execution (language := language)).initial bir state ↔ state = (bir.regView (language := language)).entryState :=
+  Iff.rfl
+
+theorem BIR.execution_trace_eq (bir : BIR lang profile) (state : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).trace bir state =
+      state.effects.map .effect ++
+      (((bir.regView (language := language)).hostedResult state).map fun result => result.stderr.data.toList.map .stderr).getD [] :=
+  rfl
+
+/-- **The lowered program's hosted step is the register view's step.** -/
+theorem BIR.execution_step_iff {bir : BIR lang profile} {q q' : MemoryRegisters language profile} :
+    (BIR.Execution (language := language)).step bir q q' ↔ bir.regView.Step q q' := by
+  show (hostedExecution (fun s : MemoryRegisters language profile => s.effects) (fun rv s n => rv.Step s n)
+    (fun rv => rv.entryState) (fun rv q => rv.hostedResult q)).step bir.regView q q' ↔ _
+  refine hostedExecution_step_iff ?_ ?_
+  · intro _ _ _ h; exact RegView.step_effects h
+  · intro _ _ _ h; exact RegView.hostedResult_none_of_step h
+
+theorem BIR.execution_result_iff {bir : BIR lang profile} {state : MemoryRegisters language profile}
+    {result : Concrete.Contracts.Observation} :
+    (BIR.Execution (language := language)).result bir state result ↔
+      bir.regView.hostedResult state = some result :=
+  Iff.rfl
+
 namespace LegacyBIR
 
 def register (base : Nat) {ty : language.operands.Ty}
@@ -3119,7 +3958,7 @@ def registerView {T : Type} (project : Project) (entry : FnId)
     ((fn, locals ++ registers, body),
       (fn, List.map (fun p => (p.1, StorageClass.materialized)) locals ++
         List.map (fun p => (p.1, StorageClass.virtual)) registers),
-      (fn, registers.map Prod.fst))) functions
+      (fn, List.map Prod.fst registers))) functions
   -- Register definitions recur on loop iterations. Their synthetic backing
   -- slots permit replacement of Copy values without granting source mutation.
   let mutableLocals := views.foldl (fun table (_, _, fn, registers) =>
@@ -3201,7 +4040,7 @@ def memoryView (bir : LegacyBIR lang profile) : Memory lang profile :=
   registerView bir.project bir.entry bir.signatures bir.functions bir.layouts bir.mutableLocals bir.declarations (terminator bir)
 
 def entryState (bir : LegacyBIR lang profile) : MemoryRegisters language profile :=
-  entryStateFor (bir.memoryView (language := language))
+  Memory.entryState (bir.memoryView (language := language))
 
 private def stepFor (memory : Memory lang profile) (state next : MemoryRegisters language profile) : Prop :=
   memory.Step state next (startDefinitions := true)
@@ -3211,10 +4050,10 @@ def step (bir : LegacyBIR lang profile) (state next : MemoryRegisters language p
 
 def hostedResult (bir : LegacyBIR lang profile) (state : MemoryRegisters language profile) :
     Option Concrete.Contracts.Observation :=
-  hostedResultFor (bir.memoryView (language := language)) state
+  Memory.hostedResult (bir.memoryView (language := language)) state
 
 private def registerExecution : Semantics (Memory lang profile) language.operands.Event :=
-  graphExecution stepFor (fun memory => entryStateFor memory) hostedResultFor
+  graphExecution stepFor (fun memory => Memory.entryState memory) Memory.hostedResult
 
 def Execution : Semantics (LegacyBIR lang profile) language.operands.Event :=
   registerExecution.onInput (memoryView (language := language))
@@ -5378,6 +6217,186 @@ def LegacyBIR.requiresLCBLinking (bir : LegacyBIR lang profile) : Bool :=
   | none => false
   | some (_, graph) => legacyReachableCall graph (2 * graph.blocks.size + 1) [graph.entry] []
 
+/-- Abbreviation for an SSA CFG block. -/
+abbrev SSABlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (SSAValue Ty)) (SSAOp lang)
+    (Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
+
+/-- A specific SSA block `block` guards an `addWithOverflow` of width `t` at `origin`
+producing distinct `(dst, flag)` from operands `(lhs, rhs)`, branching on `flag` to an
+empty `.trap .overflow origin` block on `true` and supplying the wrapped value `.value dst`
+along `no` to continuation block `contBlock` as parameter `contVal` on `false`. -/
+def SSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
+    (graph : SSAGraph lang) (block : SSABlock lang)
+    (t : IntTy) (origin : Origin)
+    (dst : SSAValue Ty (lang.intTy t)) (flag : SSAValue Ty lang.bool)
+    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
+    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
+    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
+  dst.id ≠ flag.id ∧
+  block.body.getLast? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
+  ∃ yes trapBlock,
+    block.ending = .branch (.value flag) yes no ∧
+    yes.arguments = [] ∧
+    trapBlock ∈ graph.blocks.toList ∧ trapBlock.id = yes.target ∧
+    trapBlock.params = [] ∧ trapBlock.body = [] ∧
+    trapBlock.ending = .trap .overflow origin ∧
+    contBlock ∈ graph.blocks.toList ∧ contBlock.id = no.target ∧
+    contBlock.id ≠ trapBlock.id ∧
+    no.arguments.map Sigma.fst = contBlock.params.map Sigma.fst ∧
+    ∃ idx : Nat,
+      no.arguments[idx]? = some (⟨lang.intTy t, .value dst⟩ : Sigma (SSARead Ty lang.literal)) ∧
+      contBlock.params[idx]? = some (⟨lang.intTy t, contVal⟩ : Sigma (SSAValue Ty))
+
+def BIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
+    (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+  ∀ fn ∈ ssa.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ kind origin,
+    block.ending = .trap kind origin →
+    ∃ after ∈ bir.functions, after.1 = fn.1 ∧
+      ∃ next ∈ after.2.2.blocks.toList, next.id = block.id ∧
+        ∃ slot, next.ending = .trap slot ∧
+          ∃ entry, bir.sites[slot.index]? = some entry ∧ entry.kind = kind ∧ entry.origin = origin
+
+def Memory.InstructionAt (memory : Memory lang profile) (occ : Occurrence)
+    (op : LocatedOp (MemoryInst lang)) : Prop :=
+  ∃ locals graph block idx,
+    (occ.fn, locals, graph) ∈ memory.functions ∧ block ∈ graph.blocks.toList ∧
+      block.id = occ.block ∧ occ.slot = .instruction idx ∧ block.body[idx]? = some op
+
+def SSA.InstructionAt (ssa : SSA lang profile) (occ : Occurrence)
+    (op : SSAOp lang) : Prop :=
+  ∃ locals graph block idx,
+    (occ.fn, locals, graph) ∈ ssa.functions ∧ block ∈ graph.blocks.toList ∧
+      block.id = occ.block ∧ occ.slot = .instruction idx ∧ block.body[idx]? = some op
+
+def MemoryInst.IsPlainAddAt (ty : language.operands.Ty) : MemoryInst lang → Prop
+  | .op (opcode := opcode) (ty := result) .. => opcode = .arithmetic (.plain .add) ∧ result = ty
+  | _ => False
+
+def SSAInst.IsPlainAddAt (ty : language.operands.Ty) : SSAInst lang → Prop
+  | .op (opcode := opcode) (ty := result) .. => opcode = .arithmetic (.plain .add) ∧ result = ty
+  | _ => False
+
+def SSADest.Disjoint {Ty : Type} {a b : Ty} : SSADest Ty a → SSADest Ty b → Prop
+  | .reg left, .reg right => left.id ≠ right.id
+  | .place left, .place right => placesDisjoint left right
+  | _, _ => True
+
+def SSA.GuardAt (ssa : SSA lang profile) (occ : Occurrence) (t : IntTy) (origin : Origin) : Prop :=
+  ∃ locals graph block idx dst flag lhs rhs no next param,
+    (occ.fn, locals, graph) ∈ ssa.functions ∧ block ∈ graph.blocks.toList ∧
+    block.id = occ.block ∧ occ.slot = .instruction idx ∧ idx + 1 = block.body.length ∧
+    block.body[idx]? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
+    graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no next param
+
+private def CheckedAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
+    (source target : Occurrence) : Prop :=
+  source.fn = target.fn ∧ ∃ origin t,
+    (∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t ∧
+      ssa.GuardAt target t origin) ∨
+    (∃ md mf ml mr dst flag lhs rhs,
+      memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩ ∧
+      ssa.InstructionAt target (.located origin (.addWithOverflow t dst flag lhs rhs)) ∧
+      dst.Disjoint flag)
+
+private def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
+    (source target : Occurrence) : Prop :=
+  source.fn = target.fn ∧ ∃ origin ty mInst sInst,
+    memory.InstructionAt source ⟨origin, mInst⟩ ∧
+    ssa.InstructionAt target (.located origin sInst) ∧
+    mInst.IsPlainAddAt ty ∧ ¬ mInst.HasResidualAdd ∧ sInst.IsPlainAddAt ty
+
+/-- A finite, injective correspondence accounts for residual guards, existing overflow
+instructions and remaining plain additions at their stored positions. -/
+def ResidualAddsMatch (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
+  ∃ pairs : List (Occurrence × Occurrence),
+    (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup ∧
+    (∀ pair ∈ pairs, CheckedAddPair memory ssa pair.1 pair.2 ∨ PlainAddPair memory ssa pair.1 pair.2) ∧
+    (∀ occ op, memory.InstructionAt occ op → op.instruction.HasResidualAdd →
+      ∃ dst, (occ, dst) ∈ pairs ∧ CheckedAddPair memory ssa occ dst) ∧
+    (∀ occ origin t dst flag lhs rhs,
+      ssa.InstructionAt occ (.located origin (.addWithOverflow t dst flag lhs rhs)) →
+      ∃ src, (src, occ) ∈ pairs ∧ CheckedAddPair memory ssa src occ) ∧
+    (∀ occ origin inst ty, ssa.InstructionAt occ (.located origin inst) → inst.IsPlainAddAt ty →
+      ∃ src, (src, occ) ∈ pairs ∧ PlainAddPair memory ssa src occ)
+
+/-- All obligations on the concrete SSA output. The final proposition is instantiated
+with behavioral refinement at registration and with True for structural realizability. -/
+def BuildsSSAWith (memory : Memory lang profile) (ssa : SSA lang profile) (post : Prop) : Prop :=
+  ssa.project = memory.project ∧ ssa.entry = memory.entry ∧ ssa.layouts = memory.layouts ∧
+  (ssa.signatures = memory.signatures ∧ ssa.declarations = memory.declarations) ∧
+  PreservesOrigins memory.origins ssa.origins ∧ ResidualAddsMatch memory ssa ∧ post
+
+def BuildsSSA (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
+  BuildsSSAWith memory ssa
+    (BehaviorRefinement (Memory.Execution (language := language)) (SSA.Execution (language := language))
+      (Memory.Execution (language := language)).result (SSA.Execution (language := language)).result memory ssa)
+
+theorem BuildsSSA.residualAddsMatch {memory : Memory lang profile} {ssa : SSA lang profile}
+    (built : BuildsSSA (language := language) memory ssa) :
+    ResidualAddsMatch memory ssa :=
+  built.2.2.2.2.2.1
+
+/-- BIR formation re-encodes the entry graph. Linked behavior is checked
+separately, so unreachable helper bodies can differ. -/
+def BIR.PreservesProgram (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+  BehaviorRefinement (SSA.Execution (language := language)) (BIR.Execution (language := language))
+    (SSA.Execution (language := language)).result (BIR.Execution (language := language)).result ssa bir
+
+def BIR.EntryMatches (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations ∧
+  (ssa.regView (language := language)).metaView.graphAt ssa.entry =
+    (bir.regView (language := language)).metaView.graphAt bir.entry ∧
+  AList.lookup (ssa.regView (language := language)).bodies ssa.entry =
+    AList.lookup (bir.regView (language := language)).bodies bir.entry
+
+theorem BIR.refinesOfViewEq {ssa : SSA lang profile} {bir : BIR lang profile}
+    (same : ssa.regView (language := language) = bir.regView (language := language)) :
+    BIR.PreservesProgram (language := language) ssa bir := by
+  let exec := registerExecution (language := language) (lang := lang) (profile := profile)
+  change BehaviorRefinement exec exec exec.result exec.result
+    (ssa.regView (language := language)) (bir.regView (language := language))
+  rw [same]
+  intro safe
+  exact ⟨fun state _ reached result => ⟨state, reached, result, rfl⟩,
+    fun run infinite => ⟨run, infinite, fun _ => Iff.rfl⟩, safe⟩
+
+def BuildsBIR (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
+  bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
+  bir.frameSlots ≤ profile.maxBIRSlots ∧ BIR.EntryMatches (language := language) ssa bir ∧
+  BIR.PreservesProgram (language := language) ssa bir
+
+theorem BuildsBIR.refines {ssa : SSA lang profile} {bir : BIR lang profile}
+    (built : BuildsBIR (language := language) ssa bir) :
+    BIR.PreservesProgram (language := language) ssa bir :=
+  built.2.2.2.2.2.2
+
+/-- Visit only CFG successors of the entry. Each distinct block is expanded at
+most once. Fuel covers the entry plus at most two queued edges per block. -/
+private def reachableCall (graph : BIRGraph lang) :
+    Nat → List BlockId → List BlockId → Bool
+  | 0, _, _ | _, [], _ => false
+  | fuel + 1, id :: pending, visited =>
+    if visited.contains id then reachableCall graph fuel pending visited
+    else
+      match graph.blocks.find? (·.id == id) with
+      | none => reachableCall graph fuel pending visited
+      | some block =>
+        let hasCall := block.body.any fun op =>
+          match op with
+          | .located _ (.call ..) => true
+          | _ => false
+        let successors := match block.ending with
+          | .jump edge => [edge.target]
+          | .branch _ yes no => [yes.target, no.target]
+          | .ret _ | .trap _ => []
+        hasCall || reachableCall graph fuel (successors ++ pending) (id :: visited)
+
+def BIR.requiresLCBLinking (bir : BIR lang profile) : Bool :=
+  match AList.lookup bir.functions bir.entry with
+  | none => false
+  | some (_, graph) => reachableCall graph (2 * graph.blocks.size + 1) [graph.entry] []
+
 def LCBEncoding (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : LegacyBIR lang profile) (output : LCBInput profile) : Prop :=
   ((Backend.LCBJob.lcbFunctionJob output.body :: List.map Prod.snd output.additionalJobs).map
@@ -5488,3 +6507,58 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Memory.classifyTerm.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Memory.storageClass.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIR.logicalInstruction.eq_1
+
+/-! Equation owners for the final SSA and BIR API. -/
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.entryState.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.hostedResult.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.register.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.registerRead.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.operand.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeArgs.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeDest.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeInst.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.decodeRegOp.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.bodyAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.regDecl.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerDecls.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.maxOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.graphBase.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.lowerEdge.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerView.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.origins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.TrapSlotsWF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.TrapsMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.regView.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.regView.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opStep.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opTrap.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.StepOutcome.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.Step.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.Initial.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.entryState.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.terminalObservation.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.trapOrigin.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.hostedResult.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.registerExecution.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.Execution.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.Execution.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.InstructionAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.InstructionAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.GuardAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAGraph.BlockGuardsAddWithOverflow.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSAWith.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSA.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.PreservesProgram.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.EntryMatches.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsBIR.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.requiresLCBLinking.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.registerOrigins.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.ControlStep.eq_5

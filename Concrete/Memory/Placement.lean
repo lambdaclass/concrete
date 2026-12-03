@@ -734,4 +734,12 @@ theorem paramsValid_iff_some_ceiling {memory : Memory lang profile} (wf : memory
     {ps vs q} : memory.ParamsValid (language := language) ps vs q ↔ ∃ c, memory.ParamsValid ps vs q c :=
   ⟨fun valid => ⟨_, valid⟩, fun ⟨_, valid⟩ => valid.at_bound wf⟩
 
+/-- **`ReservationsFit` at explicit placements.** The fresh layouts are reserved in order, each at
+the next `(space, base)` of `pls`, and `pls` is used up exactly. -/
+def ReservationsAt (target : Target) (ceiling : Nat) : List Layout → Mem.Memory → List (AddrSpace × Nat) → Prop
+  | [], _, pls => pls = []
+  | l :: ls, heap, pls => ∃ space base rest block reserved, pls = (space, base) :: rest ∧
+      heap.alloc target space base l.size l.align ceiling = .ok (block, reserved) ∧
+      ReservationsAt target ceiling ls reserved rest
+
 end Concrete.Interfaces.Memory
