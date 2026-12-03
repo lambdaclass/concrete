@@ -19,7 +19,7 @@ conflicts or failures on the WIP branch and requeue once it clears checks and
 review. Use `gh pr checks <PR-number>` for PR checks and
 `gh run list --workflow CI --event merge_group` for queue runs.
 
-To wait for a run, use `scripts/ci-wait.sh <run-id | SHA | branch>`, never `gh run watch`.
+To wait for a run, use `python3 -I scripts/ci-wait.py <run-id | SHA | branch>`, never `gh run watch`.
 It polls at most every 5 minutes, sleeps through a spent API rate limit, and prints one
 line with the run, SHA, conclusion and failed jobs; its exit status is 0 for success, 1 for
 failure and 3 when there is no verdict. Several `gh run watch` sessions, which poll every
