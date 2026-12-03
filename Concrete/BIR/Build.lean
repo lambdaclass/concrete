@@ -1477,6 +1477,7 @@ theorem buildBIR_memoryView_eq {language : CoreLanguage}
   rcases fn' with ⟨fnId', locals', graph'⟩
   obtain ⟨rfl, rfl, hGraphEntry, hBlks⟩ := hFn
   dsimp only at hGraphEntry hBlks ⊢
+  unfold LegacyBIR.registerBase
   rw [hBaseEq _ _ hBlks, hGraphEntry]
   refine Prod.ext
     (Prod.ext rfl (Prod.ext (congrArg (locals' ++ ·) ?hRegs) ?hBody))

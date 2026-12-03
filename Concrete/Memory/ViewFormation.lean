@@ -13,14 +13,6 @@ namespace LegacyBIR
 private abbrev RegisterGraph {Ty : Type} (lang : LoweringLanguage Ty) (T : Type) :=
   CFG (Sigma (LegacySSAValue Ty)) (LocatedOp (LegacySSAInst lang)) T
 
-/-- Reserve a disjoint namespace for synthetic register roots, including physical lifetime operands. -/
-private def registerBase {Ty T : Type} {low : LoweringLanguage Ty} (locals : LocalTypes Ty) (graph : RegisterGraph low T) : Nat :=
-  let declaredLimit := List.foldl (fun limit (root, _) => max limit (root.id + 1)) 0 locals
-  graph.blocks.foldl (fun limit block => block.body.foldl (fun limit op =>
-    match op.instruction with
-    | .beginLifetime root | .endLifetime root => max limit (root.id + 1)
-    | _ => limit) limit) declaredLimit
-
 private def registerLocals {T : Type} (base : Nat) (graph : RegisterGraph lang T) : LocalTypes language.operands.Ty :=
   graph.blocks.toList.flatMap fun block =>
     (block.params.map fun p => ((register base p.2).logical.root, p.1)) ++
@@ -209,24 +201,6 @@ private theorem viewExpansion (s : LegacySSA lang profile) :
   apply List.map_congr_left
   rintro ⟨fn, ls, g⟩ _
   dsimp only
-  have base_eq (f : Nat → LocatedOp (LegacySSAInst lang) → Nat) (l : Nat → PlaceId × language.operands.Ty → Nat)
-      (hf : ∀ n op, f n op = match op.instruction with
-        | .beginLifetime root | .endLifetime root => max n (root.id + 1)
-        | _ => n)
-      (hl : ∀ n x, l n x = max n (x.1.id + 1)) :
-      g.blocks.foldl (fun n b => b.body.foldl f n) (List.foldl l 0 ls) = LegacyBIR.registerBase ls g := by
-    unfold LegacyBIR.registerBase
-    congr 1
-    · funext n b
-      congr 1
-      funext n op
-      rw [hf]
-      cases op.instruction <;> rfl
-    · congr 1
-      funext n x
-      cases x
-      exact hl _ _
-  rw [base_eq _ _ (fun _ op => by cases op.instruction <;> rfl) (fun _ ⟨_, _⟩ => rfl)]
   with_unfolding_all rfl
 
 private abbrev norm (r : SRow lang) := (r.1, r.2.1, normalizedGraph r.2.2)
