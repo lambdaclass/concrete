@@ -45,7 +45,7 @@ final producer that refuses them, reported for now as a validation failure. Code
 
 > **Reject unsupported residual checks at the input to the registered SSA producer.** Use a dedicated `.invalidInput` rule and seal the narrow refusal clause at step 2. `Memory.HandoffWF` should continue to describe Memory well-formedness.
 
-Codex's verdict: `SEAL-CHANGE` (the dedicated rule). Claude's verdict: agree. The coordinator then put
+Codex's verdict: `SEAL-CHANGE` (the dedicated rule). Claude's verdict, stated in the question below: agree. The coordinator then put
 the question to the owner (verbatim from the chat, formatting removed):
 
 > How the "unsupported check" refusal is reported. Option 1 keeps it as "internal validation failed": safe, but it wrongly suggests a compiler bug, and no locked contract changes. Option 2 gives it its own "input has a check this stage can't handle" error, which adds one small clause to the locked contracts. Codex and I recommend option 2. It needs deciding before the contracts are re-locked.
@@ -184,7 +184,8 @@ Decided:
 1. **For Slices 0 and 1, a delegated decision needs Claude, Codex and agy to agree**, reaffirming
    item 7 of the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar). Agreement among
    fewer than all three models, such as several Claude instances, never decides. When any of the
-   three is unavailable, the decision waits or goes to the owner.
+   three is unavailable, the decision waits or goes to the owner
+   (revised 2026-12-03: [while agy is unavailable](#decided-2026-12-03-without-agy)).
 2. **Only a green version is frozen**, as a standing rule
    ([rule 11](../ROADMAP.md#rule-green-freeze-points)). A version is frozen only at a commit whose
    required CI ([required checks](../required-checks.txt), [landing gates](LANDING.md)) passed at
