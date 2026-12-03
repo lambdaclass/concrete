@@ -872,6 +872,172 @@ def adaptGraph (language : CoreLanguage) {lang : LoweringLanguage language.opera
 
 end Final
 
+
+section LegacyAdapter
+
+variable {Ty : Type} {lang : LoweringLanguage Ty}
+
+private theorem legacy_successor_targets
+    (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    (BIR.legacyTerm term).successors.map CFGEdge.target = term.successors.map CFGEdge.target := by
+  cases term <;> rfl
+
+private theorem legacy_reachable (graph : BIRGraph lang) :
+    LegacyBIR.reachableBlocks (BIR.toLegacyGraph graph) = BIR.reachableBlocks graph := by
+  simp only [LegacyBIR.reachableBlocks, BIR.reachableBlocks, BIR.toLegacyGraph, Array.toList_map,
+    List.map_map, List.flatMap_map]
+  congr 1
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  intro block _
+  simp only [BIR.toLegacyBlock]
+  have h := congrArg (List.map (block.id, ·)) (legacy_successor_targets block.ending)
+  simpa only [List.map_map, Function.comp_def] using h
+
+private theorem legacy_ordered (graph : BIRGraph lang) :
+    orderedReachableBlocks (BIR.toLegacyGraph graph) =
+      (Final.orderedReachableBlocks graph).map (List.map BIR.toLegacyBlock) := by
+  unfold orderedReachableBlocks Final.orderedReachableBlocks
+  rw [legacy_reachable]
+  simp only [BIR.toLegacyGraph, Array.toList_map, List.find?_map, Function.comp_def, BIR.toLegacyBlock]
+  rw [List.filter_map]
+  cases graph.blocks.toList.find? (·.id == graph.entry) <;> rfl
+
+private theorem legacy_incoming (blocks : List (Final.BIRBlock lang)) (target : BlockId) :
+    hasIncomingEdge (blocks.map BIR.toLegacyBlock) target = Final.hasIncomingEdge blocks target := by
+  simp only [hasIncomingEdge, Final.hasIncomingEdge, List.any_map, Function.comp_def]
+  congr 1
+  funext block
+  change ((BIR.legacyTerm block.ending).successors.any _) = _
+  cases block.ending <;> rfl
+
+private theorem legacy_target_params (blocks : List (Final.BIRBlock lang)) (target : BlockId) :
+    targetHasParams (blocks.map BIR.toLegacyBlock) target = Final.targetHasParams blocks target := by
+  simp only [targetHasParams, Final.targetHasParams, List.find?_map, Function.comp_def, BIR.toLegacyBlock]
+  cases blocks.find? (·.id == target) <;> simp [BIR.toLegacyBlock]
+
+private theorem legacy_indexedFrom_map {A B : Type} (f : A → B) (xs : List A) (n : Nat) :
+    Runtime.indexedFrom n (xs.map f) = (Runtime.indexedFrom n xs).map (fun x => (x.1, f x.2)) := by
+  induction xs generalizing n with
+  | nil => rfl
+  | cons x xs ih => simp only [List.map_cons, Runtime.indexedFrom, ih]
+
+private theorem legacy_indices (blocks : List (Final.BIRBlock lang)) (offset : Nat) :
+    blockIndexTable offset (blocks.map BIR.toLegacyBlock) = Final.blockIndexTable offset blocks := by
+  simp only [blockIndexTable, Final.blockIndexTable, indexed, legacy_indexedFrom_map, List.map_map]
+  rfl
+
+private def legacySplit (sp : Final.SplitEdge lang) : SplitEdge lang :=
+  ⟨sp.predIndex, sp.splitIndex, sp.targetId, sp.targetIndex, sp.arguments.map BIR.legacyOperand⟩
+
+private theorem legacy_splits (blocks : List (Final.BIRBlock lang)) (indices : AList BlockId Nat)
+    (offset : Nat) :
+    collectSplitEdges offset (blocks.map BIR.toLegacyBlock) indices =
+      (Final.collectSplitEdges offset blocks indices).map legacySplit := by
+  unfold collectSplitEdges Final.collectSplitEdges
+  simp only [indexed, legacy_indexedFrom_map, List.length_map]
+  generalize Runtime.indexedFrom 0 blocks = entries
+  generalize offset + blocks.length = next
+  suffices same : ∀ (xs : List (Nat × Final.BIRBlock lang)) n acc,
+      collectSplitEdges.go offset (blocks.map BIR.toLegacyBlock) indices
+        (xs.map fun x => (x.1, BIR.toLegacyBlock x.2)) n (acc.map legacySplit) =
+      (Final.collectSplitEdges.go offset blocks indices xs n acc).map legacySplit by
+    exact same entries next []
+  intro xs n acc
+  induction xs generalizing n acc with
+  | nil => simp [collectSplitEdges.go, Final.collectSplitEdges.go, List.map_reverse]
+  | cons x xs ih =>
+    obtain ⟨j, block⟩ := x
+    cases ending : block.ending <;>
+      simp only [List.map_cons, collectSplitEdges.go, Final.collectSplitEdges.go, BIR.toLegacyBlock,
+        ending, BIR.legacyTerm, legacy_target_params]
+    all_goals try solve | exact ih _ _
+    rename_i test yes no
+    by_cases h : (yes.target == no.target && Final.targetHasParams blocks yes.target) = true
+    · simp only [h, ite_true]
+      cases AList.lookup indices yes.target with
+      | none => exact ih n acc
+      | some target => exact ih (n + 1) (⟨offset + j, n, yes.target, target, no.arguments⟩ :: acc)
+    · simp only [h]
+      exact ih n acc
+
+private def legacyNormTerm : Final.NormTerm lang → NormTerm lang
+  | .ret value => .ret (value.map BIR.legacyOperand)
+  | .trap slot => .trap slot
+  | .jump target args => .jump target (args.map BIR.legacyOperand)
+  | .jumpEntryParams target count => .jumpEntryParams target count
+  | .branch test yes ya no na => .branch (BIR.legacyRead test) yes (ya.map BIR.legacyOperand)
+      no (na.map BIR.legacyOperand)
+
+private def legacyNormBlock (block : Final.NormBlock lang) : NormBlock lang :=
+  ⟨block.sourceId, block.params.map fun p => ⟨p.1, ⟨p.2.id⟩⟩,
+    block.body.filterMap BIR.legacyOp, legacyNormTerm block.term⟩
+
+private def legacyNorm (norm : Final.NormGraph lang) : NormGraph lang :=
+  ⟨norm.paramCount, norm.entryHasPreds, norm.blocks.map legacyNormBlock⟩
+
+private theorem legacy_normalize_term (indices : AList BlockId Nat) (splits : List (Final.SplitEdge lang))
+    (predIdx : Nat) (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    normalizeTerm indices (splits.map legacySplit) predIdx (BIR.legacyTerm term) =
+      (Final.normalizeTerm indices splits predIdx term).map legacyNormTerm := by
+  cases term with
+  | jump edge =>
+    simp only [BIR.legacyTerm, normalizeTerm, Final.normalizeTerm]
+    cases AList.lookup indices edge.target <;> rfl
+  | branch test yes no =>
+    simp only [BIR.legacyTerm, normalizeTerm, Final.normalizeTerm, List.find?_map, Function.comp_def,
+      legacySplit]
+    cases AList.lookup indices yes.target <;> cases AList.lookup indices no.target <;> try rfl
+    cases splits.find? (·.predIndex == predIdx) <;> rfl
+  | _ => rfl
+
+private theorem legacy_normalize_blocks (offset : Nat) (indices : AList BlockId Nat)
+    (splits : List (Final.SplitEdge lang)) (pairs : List (Nat × Final.BIRBlock lang)) :
+    (pairs.map fun (j, b) => (j, BIR.toLegacyBlock b)).mapM (normalizeBlock offset indices (splits.map legacySplit)) =
+      (pairs.mapM (Final.normalizeBlock offset indices splits)).map (List.map legacyNormBlock) := by
+  induction pairs with
+  | nil => rfl
+  | cons pair pairs ih =>
+    obtain ⟨j, b⟩ := pair
+    simp only [List.map_cons, List.mapM_cons, normalizeBlock, Final.normalizeBlock, BIR.toLegacyBlock,
+      legacy_normalize_term]
+    erw [ih]
+    cases Final.normalizeTerm indices splits (offset + j) b.ending <;> try rfl
+    cases pairs.mapM (Final.normalizeBlock offset indices splits) <;> rfl
+
+private theorem legacy_normalize (graph : BIRGraph lang) :
+    normalizeGraph (BIR.toLegacyGraph graph) = (Final.normalizeGraph graph).map legacyNorm := by
+  unfold normalizeGraph Final.normalizeGraph
+  rw [legacy_ordered]
+  cases Final.orderedReachableBlocks graph with
+  | none => rfl
+  | some blocks =>
+    simp only [Option.map_some, BIR.toLegacyGraph, legacy_incoming, legacy_indices, legacy_splits,
+      bind, Except.bind, indexed, legacy_indexedFrom_map, legacy_normalize_blocks]
+    let preds := Final.hasIncomingEdge blocks graph.entry
+    let offset := if preds then 1 else 0
+    let indices := Final.blockIndexTable offset blocks
+    let splits := Final.collectSplitEdges offset blocks indices
+    have hSplit :
+        List.map (fun sp : SplitEdge lang =>
+          (⟨none, [], [], .jump sp.targetIndex sp.arguments⟩ : NormBlock lang)) (splits.map legacySplit) =
+        (splits.map fun sp => (⟨none, [], [], .jump sp.targetIndex sp.arguments⟩ :
+          Final.NormBlock lang)).map legacyNormBlock := by
+      simp only [List.map_map]
+      rfl
+    cases (Runtime.indexedFrom 0 blocks).mapM (Final.normalizeBlock offset indices splits) with
+    | error err =>
+      rfl
+    | ok normalized =>
+      simp only [Except.map, pure, Except.pure, legacyNorm, List.map_append]
+      have same := hSplit
+      dsimp only [splits, indices, offset, preds] at same
+      rw [same]
+      cases blocks <;> simp only [List.map_cons, List.map_nil, BIR.toLegacyBlock, List.length_map] <;>
+        split <;> simp [*, legacyNormBlock, legacyNormTerm]
+
+end LegacyAdapter
+
 /-- Encode a final-carrier BIR after its trap, linking and feature checks. -/
 def emitBIRUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) :
