@@ -1,4 +1,5 @@
 import Concrete.Memory.ReferenceSSAAnalysis
+import Concrete.Memory.SSALifetimes
 import Concrete.Validation.RegisterFormation
 
 /-! The reference Memory-to-SSA producer uses typed destinations, synthetic operand
@@ -623,10 +624,23 @@ theorem preflightResidualChecks_refuses_iff {slice : Slice} {profile : Profile}
       memory.SSAResidualChecksSupported = false := by
   cases h : memory.SSAResidualChecksSupported <;> simp [preflightResidualChecks, h]
 
+def lifetimeRefusal : StageFailure :=
+  .validationFailed ⟨``SSALifetimes.check, 1⟩ .program
+
+def preflightLifetimes {slice : Slice} {profile : Profile}
+    (memory : EarlyMem slice profile) : Except StageFailure Unit :=
+  if SSALifetimes.check memory then .ok () else .error lifetimeRefusal
+
+theorem preflightLifetimes_refuses_iff {slice : Slice} {profile : Profile}
+    (memory : EarlyMem slice profile) :
+    preflightLifetimes memory = .error lifetimeRefusal ↔ SSALifetimes.check memory = false := by
+  cases verdict : SSALifetimes.check memory <;> simp [preflightLifetimes, verdict]
+
 /-- Construct SSA and validate formation and checked-add accounting. -/
 def buildSSA {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
   preflightResidualChecks memory
+  preflightLifetimes memory
   let functions ← (Register.lowerFunctions memory.storage memory.functions).mapError fun rule =>
     .validationFailed rule .program
   let ssa := Register.candidate memory functions

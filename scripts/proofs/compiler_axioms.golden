@@ -4259,6 +4259,7 @@ Concrete.Memory.ReferenceSSA.ResidualPlainAddView.other.sizeOf_spec	Quot.sound p
 Concrete.Memory.ReferenceSSA.ResidualPlainAddView.residual.congr_simp	Quot.sound propext
 Concrete.Memory.ReferenceSSA.ResidualPlainAddView.residual.sizeOf_spec	Quot.sound propext
 Concrete.Memory.ReferenceSSA.buildSSA.eq_1	Quot.sound propext
+Concrete.Memory.ReferenceSSA.buildSSA_checkedLifetime	Quot.sound propext
 Concrete.Memory.ReferenceSSA.buildSSA_wf	Quot.sound propext
 Concrete.Memory.ReferenceSSA.classifyResidualAdd._proof_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.classifyResidualAdd._proof_2	Quot.sound propext
@@ -4270,6 +4271,8 @@ Concrete.Memory.ReferenceSSA.hasResidualAddBool.eq_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.hasResidualAddBool.eq_2	Quot.sound propext
 Concrete.Memory.ReferenceSSA.hasResidualAddBool_eq_true_iff	Quot.sound propext
 Concrete.Memory.ReferenceSSA.hasResidualOverflow_eq_true_iff	Quot.sound propext
+Concrete.Memory.ReferenceSSA.preflightLifetimes.eq_1	Quot.sound propext
+Concrete.Memory.ReferenceSSA.preflightLifetimes_refuses_iff	Quot.sound propext
 Concrete.Memory.ReferenceSSA.preflightResidualChecks.eq_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.preflightResidualChecks_refuses_iff	Quot.sound propext
 Concrete.Memory.ReferenceSSA.virtualParamsOf.eq_1	
@@ -4297,6 +4300,7 @@ Concrete.Memory.ResidentHandles.provsNodup	Quot.sound propext
 Concrete.Memory.ResidentHandles.return_resume_transferCheckpoint	Quot.sound propext
 Concrete.Memory.ResidentHandles.rootRange	Quot.sound propext
 Concrete.Memory.ResidentHandles.transferCheckpoint	Quot.sound propext
+Concrete.Memory.SSALifetimes.check_execution_sound	Classical.choice Quot.sound propext
 Concrete.Memory.SliceValidVal._sparseCasesOn_1.else_eq	propext
 Concrete.Memory.SliceValidVal._sparseCasesOn_2.else_eq	propext
 Concrete.Memory.SliceValidVal._sparseCasesOn_6.else_eq	propext
@@ -8226,6 +8230,72 @@ _private.Concrete.Memory.Refinement.0.List.filterMap.match_1.eq_1
 _private.Concrete.Memory.Refinement.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Memory.Refinement.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.Refinement.0.Option.bind.match_1.eq_2	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.Path.brecOn	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.Path.enter	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.Path.transfer	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.StateShape.mk.inj	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.StateShape.mk.injEq	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.StateShape.mk.sizeOf_spec	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.activate	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.activeAt	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.addressPositionLive	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.argsShape	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.beginsShape	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.bodyLive.eq_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.bodyLive_succ	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.callEntryLive	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.callFact	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.check_path	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.check_sound	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.checkedAt	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.checkedDestinationLive	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.endsShape	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.fetchedEntryInitial	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.fetchedEntryInitial._proof_1_1	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.initialFact	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.localFact	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.localStep	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.lookupBlock	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.markedShape	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.nextArrivals.eq_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.operandsShape	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.operationShape	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.paramsControl	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.paramsLive	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.pathReached	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.positionAdvance	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.positionOfShape	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.readLive	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.readShape	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.returnFact	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.returnLive	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.shape.eq_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.stack.eq_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.stateFact_eq	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.stepFact	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.stepFetched	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.transferFact	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.transferLive	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit._proof_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.eq_1	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.eq_2	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.eq_def	propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.match_1.eq_1	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.match_1.eq_2	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.match_3.eq_1	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit.match_3.eq_2	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit_eq	Classical.choice Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit_eq._proof_1_1	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit_eq._proof_1_5	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.visit_eq._proof_1_7	Quot.sound propext
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.writesRoot.eq_1	
+_private.Concrete.Memory.SSALifetimes.0.Concrete.Memory.SSALifetimes.writesShape	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Memory.SSALifetimes.0.Option.bind.match_1.eq_1	
+_private.Concrete.Memory.SSALifetimes.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.StepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_1	propext
 _private.Concrete.Memory.StepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_2	propext
 _private.Concrete.Memory.StepChoice.0.Concrete.Interfaces.Memory.ControlStepChoice.match_1.eq_3	propext

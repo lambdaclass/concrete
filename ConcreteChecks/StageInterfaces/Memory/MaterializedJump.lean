@@ -88,5 +88,25 @@ theorem registered_bir_traps :
     ∃ status site bytes, newBIRExec.finite newBIR finalState ∧
       newBIRExec.result newBIR finalState (.trapped status .abort site bytes) := by
   with_unfolding_all exact final_traps
+
+/-- A jump parameter opens its materialized destination before an ordinary
+write to that root. This path exercises the lifetime check at the target. -/
+private def writesAfterJump : EarlyMem slice0 profile :=
+  let target := {targetBlock with body := [⟨origin, .assign p (.literal uLit)⟩]}
+  {input with functions := [(base.entry, [(⟨0⟩, u8)], ⟨⟨0⟩, #[headBlock, target]⟩)]}
+
+theorem materialized_jump_opens_for_write :
+    Memory.SSALifetimes.check writesAfterJump = true ∧
+      ((registry referencePasses).buildSSA.run writesAfterJump).isOk = true := by
+  with_unfolding_all exact ⟨rfl, rfl⟩
+
+/-- The registered BIR observes precisely the abort reached by the source jump. -/
+theorem registered_bir_matches_source_abort :
+    ∃ observation, sem.observes input observation ∧ newBIRExec.observes newBIR observation := by
+  obtain ⟨status, site, bytes, sourcePath, sourceResult⟩ := source_traps
+  obtain ⟨_, _, _, targetPath, _⟩ := registered_bir_traps
+  exact ⟨.trapped status .abort site bytes, ⟨sourceWritten, sourcePath, sourceResult⟩,
+    ⟨finalState, targetPath, by with_unfolding_all exact sourceResult⟩⟩
+
 end StageInterfaceControls.MaterializedJump
 

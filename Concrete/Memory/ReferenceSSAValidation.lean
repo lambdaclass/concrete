@@ -13,20 +13,35 @@ theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice
   cases pre : preflightResidualChecks memory with
   | error => simp [pre, bind, Except.bind] at built
   | ok ready =>
-    cases lowered : Register.lowerFunctions memory.storage memory.functions with
-    | error => simp [pre, lowered, Except.mapError, bind, Except.bind] at built
-    | ok functions =>
-      cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
-          (Register.candidate memory functions) with
-      | false =>
-        simp [pre, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
-      | true =>
-        cases adds : Register.checkAdds memory (Register.candidate memory functions) with
+    cases lifetimes : preflightLifetimes memory with
+    | error => simp [pre, lifetimes, bind, Except.bind] at built
+    | ok =>
+      cases lowered : Register.lowerFunctions memory.storage memory.functions with
+      | error => simp [pre, lifetimes, lowered, Except.mapError, bind, Except.bind] at built
+      | ok functions =>
+        cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
+            (Register.candidate memory functions) with
         | false =>
-          simp [pre, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
+          simp [pre, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
         | true =>
-          simp [pre, lowered, formed, adds, Except.mapError, bind, Except.bind, pure, Except.pure] at built
-          cases built
-          exact (Concrete.SSA.checkHandoff_iff _).mp formed
+          cases adds : Register.checkAdds memory (Register.candidate memory functions) with
+          | false =>
+            simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
+          | true =>
+            simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, pure, Except.pure] at built
+            cases built
+            exact (Concrete.SSA.checkHandoff_iff _).mp formed
+
+/-- A successful build has checked the original Memory body before promotion. -/
+theorem buildSSA_checkedLifetime {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    SSALifetimes.check memory = true := by
+  cases checked : SSALifetimes.check memory with
+  | true => rfl
+  | false =>
+    have refused := (preflightLifetimes_refuses_iff memory).mpr checked
+    cases residual : preflightResidualChecks memory with
+    | error => simp [buildSSA, residual, bind, Except.bind] at built
+    | ok => simp [buildSSA, residual, refused, bind, Except.bind] at built
 
 end Concrete.Memory.ReferenceSSA

@@ -29,8 +29,12 @@ private def add2 : MemoryInst low :=
   .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) vp0 ()
     (.cons (.copy vp1) (.cons (.copy vp1) .nil)) [residual] []
 
+private def body (firstChecks : List OperationCheck) : List (LocatedOp (MemoryInst low)) :=
+  [⟨origin, .beginLifetime p1.root⟩, ⟨origin, add1 firstChecks⟩,
+   ⟨origin, .beginLifetime p0.root⟩, ⟨origin, add2⟩]
+
 private def mBlock : MemoryBlock low :=
-  ⟨⟨0⟩, [], [⟨origin, add1⟩, ⟨origin, add2⟩], .ret (some ⟨u8, .copy vp0⟩), []⟩
+  ⟨⟨0⟩, [], body [], .ret (some ⟨u8, .copy vp0⟩), []⟩
 
 private def mLocals : LocalTypes EarlyTy := [(⟨0⟩, u8), (⟨1⟩, u8)]
 
@@ -47,7 +51,7 @@ private def graph : SSAGraph low :=
       .located origin (.op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) (ty := u8)
         (.reg ⟨0⟩) () (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil)) [] []),
       .located origin (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.value ⟨0⟩) (.value ⟨0⟩))],
-      .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩, ⟨u8, .value ⟨0⟩⟩]⟩, []⟩,
+      .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩, ⟨u8, .value ⟨0⟩⟩]⟩, [origin, origin]⟩,
     ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩,
     ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩, ⟨u8, ⟨4⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩]⟩
 
@@ -66,7 +70,7 @@ theorem shared_origin_has_structural_output :
 
 private def twoResidual : Interfaces.Memory low profile :=
   { memory with functions := [(mainFn, mLocals, ⟨⟨0⟩, #[{mBlock with
-    body := [⟨origin, add1 [residual]⟩, ⟨origin, add2⟩]}]⟩)] }
+    body := body [residual]}]⟩)] }
 
 private def bypassFirstGuard (output : Interfaces.SSA low profile) : Interfaces.SSA low profile :=
   { output with functions := List.map (fun (fn, locals, cfg) =>
