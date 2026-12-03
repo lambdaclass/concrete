@@ -417,6 +417,16 @@ def stage_success_cases():
         context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "))
 
 
+def residual_add_injectivity_cases():
+    return pinned_proof_case(
+        "residual add targets may be reused", Path("Concrete/Interfaces/Contracts.lean"),
+        "    (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup ∧",
+        "    (pairs.map Prod.fst).Nodup ∧ True ∧",
+        "Memory/SharedOrigin", "residual_adds_match_requires_distinct_guards",
+        "  have unique :", ("Type mismatch", "True", "Nodup"),
+    )
+
+
 def build_ssa_reachability_cases():
     """The final producer must build an admitted program with a call and an entry backedge."""
     producer = Path("Concrete/Memory/ReferenceSSA.lean")
@@ -468,7 +478,7 @@ theorem entry_reentry_reachable :
 def main():
     configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
-    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases()]
+    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *stage_failure_cases(), *stage_success_cases(), *residual_add_injectivity_cases(), *build_ssa_reachability_cases()]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")
