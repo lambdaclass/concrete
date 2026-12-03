@@ -122,4 +122,77 @@ theorem virtualParamLookup {memory : Memory lang profile} {q next : MemoryRegist
       rw [ite_eq_right (Ne.symm eq)]
       rfl
 
+theorem virtualParamValues {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {params values ceiling}
+    (writes : memory.WriteParams params values q next false ceiling)
+    (virtual : ∀ p ∈ params, p.2.storage = .virtual ∧ p.2.logical.path = [])
+    (distinct : (params.map fun p => p.2.logical.root).Nodup) :
+    (params.map fun p => p.2.logical.root).mapM (AList.lookup next.virtualValues) = some values := by
+  generalize modeEq : false = mode at writes
+  induction writes with
+  | nil => rfl
+  | exhausted => cases modeEq
+  | @cons ty place params value values start opened stored next mode ceiling beginning write rest ih =>
+    subst mode
+    have head := virtualParamLookup (.cons beginning write rest) virtual distinct place.logical.root
+    change AList.lookup next.virtualValues place.logical.root =
+      (AList.lookup ((place.logical.root, value) :: _) place.logical.root).or _ at head
+    rw [AList.lookup_cons, ite_eq_left rfl] at head
+    have tail := ih (fun p member => virtual p (.tail _ member)) (List.nodup_cons.mp distinct).2 rfl
+    simp only [List.map_cons, List.mapM_cons, head, tail]
+    rfl
+
+private theorem mapVirtualLookup {α : Type} (entries : List α) (key : α → PlaceId)
+    (table : AList PlaceId language.operands.Val) (root : PlaceId) (value : language.operands.Val)
+    (different : ∀ entry ∈ entries, key entry ≠ root) :
+    entries.mapM (fun entry => AList.lookup ((root, value) :: AList.erase table root) (key entry)) =
+      entries.mapM (fun entry => AList.lookup table (key entry)) := by
+  induction entries with
+  | nil => rfl
+  | cons first rest ih =>
+    have notRoot := different first (.head _)
+    rw [List.mapM_cons, List.mapM_cons, ih (fun entry member => different entry (.tail _ member))]
+    simp only [AList.lookup_cons, AList.lookup_erase, ite_eq_right notRoot, ite_eq_right (Ne.symm notRoot)]
+
+/-- Updating the result root preserves the complete carried vector. -/
+theorem storeVirtualRoot_carried {α : Type} (entries : List α) (key : α → PlaceId)
+    (q : MemoryRegisters language profile) (root : PlaceId) (ty : language.operands.Ty)
+    (value : language.operands.Val) (owners : Own.State)
+    (different : ∀ entry ∈ entries, key entry ≠ root) :
+    (root :: entries.map key).mapM (AList.lookup (storeVirtualRoot q root ty value owners).virtualValues) =
+      (entries.mapM (fun entry => AList.lookup q.virtualValues (key entry))).map (value :: ·) := by
+  rw [List.mapM_cons, List.mapM_map]
+  change (do
+    let fresh ← AList.lookup ((root, value) :: AList.erase q.virtualValues root) root
+    let carried ← entries.mapM (fun entry => AList.lookup ((root, value) :: AList.erase q.virtualValues root) (key entry))
+    some (fresh :: carried)) = _
+  rw [AList.lookup_cons, ite_eq_left rfl, mapVirtualLookup entries key _ _ _ different]
+  cases entries.mapM (fun entry => AList.lookup q.virtualValues (key entry)) <;> rfl
+
+/-- A copy from a live and initialized virtual root reads its table entry. -/
+structure VirtualCopyReady (memory : Memory lang profile) (q : MemoryRegisters language profile)
+    {ty : language.operands.Ty} (root : PlaceId) : Prop where
+  valid : memory.validPlace q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) = true
+  live : q.live.contains root = true
+  initialized : Memory.initializedAt q root [] = true
+  shared : let view := memory.ownerView q root ty .owned
+    Own.ownerAccess view.1 view.2 .shared = true
+
+theorem VirtualCopyReady.copyRead {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {root value}
+    (ready : VirtualCopyReady memory q (ty := ty) root)
+    (copy : language.operands.isCopy ty = true)
+    (lookup : AList.lookup q.virtualValues root = some value) :
+    memory.readValue q (.copy (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty)) = some (value, q) := by
+  apply (Memory.copyRead_iff ..).mpr
+  refine ⟨copy, ready.shared, ?_, rfl⟩
+  have valid := ready.valid
+  have live := ready.live
+  change (if Memory.initializedAt q root [] then _ else none) = _
+  rw [ite_eq_left ready.initialized]
+  simp only [Memory.loadBacking, valid, live, Bool.not_true, Bool.false_eq_true, ite_false]
+  change (AList.lookup q.virtualValues root >>= some) = _
+  rw [lookup]
+  rfl
+
 end Concrete.Memory.SSARenaming

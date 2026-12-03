@@ -1,4 +1,5 @@
 import Concrete.Interfaces.Pipeline
+import Concrete.Memory.ReferenceSSA
 
 /-! The instruction cases and witness fields used by the seal-fit fixtures,
 adapted from the IR1 spike at `6580b6917`. -/
@@ -77,12 +78,13 @@ structure ResidualGuard (ssa : SSA lang profile) (fn : FnId) (origin : Origin) (
     block ∈ graph.blocks.toList ∧ block.id = occ.block ∧
     occ.slot = .instruction idx ∧ idx + 1 = block.body.length ∧
     block.body[idx]? = some (.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) ∧
+    graph.blocks.find? (·.id == edge.target) = some next ∧
     graph.BlockGuardsAddWithOverflow block t origin sum flag lhs rhs edge next param
 
 theorem ResidualGuard.guardAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
     (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
     ssa.GuardAt occ t origin := by
-  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, last, found, paired⟩ :=
+  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, last, found, _, paired⟩ :=
     guard.stored
   exact ⟨locals, graph, block, idx, sum, flag, lhs, rhs, edge, next, param,
     guard.function.symm ▸ member, inGraph, id, slot, last, found, paired⟩
@@ -168,6 +170,11 @@ structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLowerin
   checks : memory.SSAResidualChecksSupported = true
   guard : ResidualGuard (language := sliceLanguage slice) ssa fn source.origin t sum flag lhs rhs target edge next param
   destination : ResidualDestination (language := sliceLanguage slice) source.origin dst next param resume
+  continuation :
+    let plan := ReferenceSSA.Register.continuationPlan
+      ((AList.lookup memory.storage fn).getD []) afterReads dst sum param.id
+    edge.arguments = plan.arguments ∧ next.params = plan.params ∧ resume = plan.env ∧
+      (next.params.map fun p => p.2.id).Nodup
 
 theorem InstRenames.ResidualAdd.checkedAddPair {slice : Slice} {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile}

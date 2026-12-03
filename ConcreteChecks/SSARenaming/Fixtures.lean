@@ -159,7 +159,7 @@ private def residualPairs : List (Occurrence × Occurrence) :=
 
 abbrev emptyRho : Rho EarlyTy low.literal := fun _ => none
 
-private abbrev continuationRho : Rho EarlyTy low.literal :=
+abbrev continuationRho : Rho EarlyTy low.literal :=
   updateRho emptyRho ⟨0⟩ (some (regRead 2))
 
 private abbrev finalRho : Rho EarlyTy low.literal :=
@@ -177,9 +177,9 @@ theorem firstRenamesWith (x y : UInt8) :
       ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[x]⟩) (.literal ⟨[y]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
   refine ⟨⟨_, _, _, 1, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
   refine ⟨[], residualGraphWith x y, (residualGraphWith x y).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
-    .tail _ (.head _), rfl, rfl, rfl, rfl, ?_⟩
+    .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith x y).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
     .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
@@ -192,9 +192,9 @@ theorem secondRenames :
       ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
       ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho := by
   refine ⟨⟨_, _, _, 3, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
   refine ⟨[], residualGraph, residualGraph.blocks[3], 0, rfl, .head _, rfl,
-    .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, ?_⟩
+    .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, rfl, ?_⟩
   exact ⟨by decide, rfl, ⟨⟨3⟩, []⟩, residualGraph.blocks[4], rfl, rfl,
     .tail _ (.tail _ (.tail _ (.tail _ (.head _)))), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))), rfl, by decide, rfl, 0, rfl, rfl⟩
@@ -470,7 +470,7 @@ theorem wrongGuardRefused (sum : SSAValue EarlyTy u8) (flag : SSAValue EarlyTy l
     change ReadRenames _ _ (.literal _) _ _ _ at right
     cases left
     cases right
-    obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _⟩ := rename.guard.stored
+    obtain ⟨locals, graph, block, idx, found, _, lookup, _, _, slot, _, inst, _, _⟩ := rename.guard.stored
     have pair : ([], residualGraph) = (locals, graph) := Option.some.inj found
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj pair
     have selected : firstNext = block := Option.some.inj lookup

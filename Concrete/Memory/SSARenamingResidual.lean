@@ -242,11 +242,11 @@ theorem ResidualGuard.fetchSteps
       AList.lookup ssa.functions fn = some (locals, graph) ∧
       trap ∈ graph.blocks.toList ∧ trap.id = yes.target ∧ trap.params = [] ∧ trap.body = [] ∧
       trap.ending = .trap .overflow origin ∧
-      next ∈ graph.blocks.toList ∧ next.id = edge.target ∧
+      graph.blocks.find? (·.id == edge.target) = some next ∧ next.id = edge.target ∧
       (∃ i : Nat, edge.arguments[i]? = some ⟨(sliceLoweringLanguage slice).intTy t, .value sum⟩ ∧
         next.params[i]? = some ⟨(sliceLoweringLanguage slice).intTy t, param⟩) ∧
       machine.ControlStep guard endState (lowerSSATerm base (.branch (.value flag) yes edge)) := by
-  obtain ⟨locals, graph, block, idx, lookup, _, found, _, _, slot, last, op, paired⟩ := witness.stored
+  obtain ⟨locals, graph, block, idx, lookup, _, found, _, _, slot, last, op, nextFound, paired⟩ := witness.stored
   have idxEq : q.instruction = idx := OccurrenceSlot.instruction.inj (points.slot.symm.trans slot)
   have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa fn = graphBase locals graph := by
     simp [SSA.baseOf, lookup]
@@ -256,7 +256,7 @@ theorem ResidualGuard.fetchSteps
   obtain ⟨bodyGuard, headerGuard⟩ := registerBlock (ssa := ssa) (q := guard)
     ((points.guardFrame.trans fnEq).symm ▸ lookup) ((points.guardBlock.trans points.block).symm ▸ found)
   obtain ⟨_, _, yes, trap, ending, _, trapMem, trapId, trapParams, trapBody, trapEnd,
-    nextMem, nextId, _, _, i, arg, bound⟩ := paired
+    _, nextId, _, _, i, arg, bound⟩ := paired
   have addStep := (viewOutcome body header).mp add
   rw [List.getElem?_map, idxEq, op] at addStep
   have branchStep := (viewOutcome bodyGuard headerGuard).mp branch
@@ -266,20 +266,60 @@ theorem ResidualGuard.fetchSteps
   dsimp only
   rw [baseEq]
   refine ⟨addStep, yes, trap, graph, locals, lookup, trapMem, trapId, trapParams, trapBody, trapEnd,
-    nextMem, nextId, ⟨i, arg, bound⟩, ?_⟩
+    nextFound, nextId, ⟨i, arg, bound⟩, ?_⟩
   have lowered := branchStep.2
   change (ssa.regView (language := sliceLanguage slice)).metaView.ControlStep guard endState (lowerSSATerm (graphBase locals graph) block.ending) at lowered
   rw [ending] at lowered
   exact lowered
+
+open ReferenceSSA.Register (carryBindings continuationPlan)
+
+abbrev residualCarries {memory : Memory (sliceLoweringLanguage slice) profile}
+    (fn : FnId) (before : SliceRho slice) (root : PlaceId) :=
+  carryBindings ((AList.lookup memory.storage fn).getD []) before (some root)
+
+/-- The wrapped result and the producer's carried locals agree with the
+continuation's register parameters, in transfer order. -/
+def ResidualContinuationValues (base : Nat) (roots : List PlaceId)
+    (next : SSABlock (sliceLoweringLanguage slice)) (p q : SliceState slice profile) : Prop :=
+  ∃ values, roots.mapM (AList.lookup p.virtualValues) = some values ∧
+    next.params.mapM (fun param => AList.lookup q.virtualValues ⟨base + param.2.id⟩) = some values
+
+private theorem skippedCarry {classes : AList PlaceId StorageClass} {before : SliceRho slice}
+    {root} {entry : PlaceId × Sigma (SSARead EarlyTy (sliceLoweringLanguage slice).literal)}
+    (inCarry : entry ∈ carryBindings classes before (some root)) : entry.1 ≠ root := by
+  obtain ⟨⟨key, cls⟩, _, computed⟩ := List.mem_filterMap.mp inCarry
+  change (if some root == some key then none else (before key).map (key, ·)) = some entry at computed
+  by_cases eq : key = root
+  · subst key
+    simp at computed
+  · cases h : before key with
+    | none => simp [h, Ne.symm eq] at computed
+    | some value =>
+      simp [h, Ne.symm eq] at computed
+      exact computed ▸ eq
+
+private theorem nodupRegisterRoots (base : Nat) {ids : List Nat} (nodup : ids.Nodup) :
+    (ids.map fun id => (⟨base + id⟩ : PlaceId)).Nodup := by
+  induction ids with
+  | nil => exact .nil
+  | cons id rest ih =>
+    obtain ⟨fresh, distinct⟩ := List.nodup_cons.mp nodup
+    refine List.nodup_cons.mpr ⟨?_, ih distinct⟩
+    rintro member
+    obtain ⟨other, inside, eq⟩ := List.mem_map.mp member
+    exact fresh (Nat.add_left_cancel (PlaceId.mk.inj eq) ▸ inside)
 
 /-- State facts at a residual add, after any synthetic operand loads.
 The virtual destination is an existing source root. Its authorization is
 independent of the value to be written. -/
 structure ResidualVirtualState
     (source target : Memory (sliceLoweringLanguage slice) profile) (base : Nat)
+    (fn : FnId) (afterReads : SliceRho slice)
     (p q guard : SliceState slice profile) (inst : MemoryInst (sliceLoweringLanguage slice))
     (t : IntTy) (dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
+    (sum : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (flag : SSAValue EarlyTy (sliceLoweringLanguage slice).bool) : Prop where
   root : dst.storage = .virtual ∧ dst.logical.path = []
   inputs : ∀ l r, inst.ResidualPlainAdd t dst l r →
@@ -297,6 +337,15 @@ structure ResidualVirtualState
     let view := target.ownerView (language := sliceLanguage slice) guard root ((sliceLoweringLanguage slice).bool) .owned
     Own.ownerAccess view.1 view.2 .shared = true
 
+  sumAccess : VirtualCopyReady (language := sliceLanguage slice) target guard
+    (ty := (sliceLoweringLanguage slice).intTy t) ⟨base + sum.id⟩
+  carry : ∀ l r, inst.ResidualPlainAdd t dst l r → ∀ values pt,
+    source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p = some (values, pt) →
+    let carried := residualCarries (memory := source) fn afterReads dst.logical.root
+    (target.readOperands (language := sliceLanguage slice)
+      (carried.map fun entry => BIR.operand base entry.2) guard).map Prod.fst =
+        carried.mapM fun entry => AList.lookup pt.virtualValues entry.1
+
 /-- Simulate the fetched overflow operation and its stored guard. The true
 edge witnesses the matching source trap. The false edge exposes the actual
 continuation transfer, including the full argument and parameter batch. -/
@@ -307,7 +356,7 @@ theorem InstRenames.ResidualAdd.virtual_step
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
       t dst sum flag lhs rhs occurrence edge next param resume)
     (state : ResidualVirtualState source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) p q guard inst.instruction t dst lhs rhs flag)
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) fn afterReads p q guard inst.instruction t dst lhs rhs sum flag)
     (points : GuardPoints q guard occurrence)
     (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome q guard false)
     (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard endState false) :
@@ -318,9 +367,12 @@ theorem InstRenames.ResidualAdd.virtual_step
         ssa.GuardAt (language := sliceLanguage slice) occurrence t inst.origin) ∨
     (∃ p', source.InstructionStep p p' false inst.instruction ∧
       resume dst.logical.root = some ⟨(sliceLoweringLanguage slice).intTy t, .value param⟩ ∧
-      machine.Transfer (lowerEdge base edge) guard endState) := by
+      machine.Transfer (lowerEdge base edge) guard endState ∧
+      ResidualContinuationValues base
+        (dst.logical.root :: (residualCarries (memory := source) fn afterReads dst.logical.root).map Prod.fst)
+        next p' endState) := by
   dsimp only
-  obtain ⟨addStep, yes, trap, graph, locals, _, _, _, _, _, _, _, _, _, branchStep⟩ :=
+  obtain ⟨addStep, yes, trap, graph, locals, lookup, _, _, _, _, _, nextFound, _, _, branchStep⟩ :=
     rename.guard.fetchSteps points add branch
   obtain ⟨_, _, _, lv, qt, rv, qu, x, y, stored, hl, hr, hx, hy, writes, advance⟩ := addStep
   change lv = .scalar (.int t x) at hx
@@ -334,6 +386,7 @@ theorem InstRenames.ResidualAdd.virtual_step
   have reads : source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], pu) := by
     simp [Memory.readArgs, leftRead, rightRead, bind, Option.bind]
+  have carried := state.carry l r shape _ _ reads
   obtain ⟨noAddresses, owners, ready⟩ := state.ready l r shape _ _ reads
   obtain ⟨storage, path⟩ := state.root
   have destination := rename.destination
@@ -341,10 +394,12 @@ theorem InstRenames.ResidualAdd.virtual_step
   rw [storage] at destination
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   let machine := (ssa.regView (language := sliceLanguage slice)).metaView
+  let sumPlace := BIR.register (language := sliceLanguage slice) base sum
   let flagPlace := BIR.register (language := sliceLanguage slice) base flag
+  let wrapped : EarlyValue := .scalar (.int t (wrapping t .add x y))
   let overflow := decide (checked t .add x y = .error .overflow)
-  change machine.WriteParams [⟨_, BIR.register base sum⟩, ⟨_, flagPlace⟩]
-    [.scalar (.int t (wrapping t .add x y)), .scalar (.bool overflow)] qu stored false at writes
+  change machine.WriteParams [⟨_, sumPlace⟩, ⟨_, flagPlace⟩]
+    [wrapped, .scalar (.bool overflow)] qu stored false at writes
   have flagStored : machine.loadValue stored flagPlace = some (.scalar (.bool overflow)) := by
     cases writes with
     | cons _ _ tail =>
@@ -383,10 +438,95 @@ theorem InstRenames.ResidualAdd.virtual_step
               cases path
               cases storage
               rfl
-        have write := ready.writes (.scalar (.int t (wrapping t .add x y)))
-        rw [← placeEq] at write
-        exact .inr ⟨_, residual_step reads rename.checks rename.sourceAt hasResidual fails noAddresses write,
-          destination.2, by simpa [overflow, fails] using transfer⟩
+        have noAlias : sumPlace.logical.root ≠ flagPlace.logical.root := by
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, distinct, _⟩ := rename.guard.stored
+          exact fun eq => distinct (Nat.add_left_cancel (PlaceId.mk.inj eq))
+        have resultAtGuard : AList.lookup guard.virtualValues sumPlace.logical.root = some wrapped := by
+          rw [advance, show stored.advance.virtualValues = stored.virtualValues from rfl]
+          rw [virtualParamLookup writes (by
+            intro p member
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+            rcases member with rfl | rfl <;> exact ⟨rfl, rfl⟩) (by simpa using noAlias)]
+          change (AList.lookup ((sumPlace.logical.root, wrapped) :: _) sumPlace.logical.root).or _ = _
+          change (if sumPlace.logical.root = sumPlace.logical.root then some wrapped else _).or _ = _
+          rw [ite_eq_left rfl]
+          rfl
+        have resultRead : machine.readValue guard (BIR.registerRead base (.value sum)) = some (wrapped, guard) :=
+          state.sumAccess.copyRead (by cases t <;> rfl) resultAtGuard
+        have falseTransfer : machine.Transfer (lowerEdge base edge) guard endState :=
+          by simpa [overflow, fails] using transfer
+        have returnedValues := falseTransfer
+        obtain ⟨values, after, header, eval, found, _, bound⟩ := returnedValues
+        have frame : (atPoint guard edge.target 0).frame = fn :=
+          points.guardFrame.trans (points.frame.trans rename.guard.function)
+        obtain ⟨_, headerFound⟩ := registerBlock (ssa := ssa) (q := atPoint guard edge.target 0)
+          (frame.symm ▸ lookup) nextFound
+        have headerEq := Option.some.inj (found.symm.trans headerFound)
+        subst header
+        have baseEq : graphBase locals graph = base := by
+          simp [base, SSA.baseOf, lookup]
+        rw [baseEq] at bound
+        obtain ⟨args, _, _, distinct⟩ := rename.continuation
+        let captures := residualCarries (memory := source) fn afterReads dst.logical.root
+        have expected : edge.arguments =
+            ⟨(sliceLoweringLanguage slice).intTy t, .value sum⟩ :: captures.map Prod.snd := by
+          simpa only [continuationPlan, storage, ite_true] using args
+        change machine.readOperands (edge.arguments.map (BIR.operand base)) guard = some (values, after) at eval
+        rw [expected] at eval
+        let decode := BIR.operand (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice) base
+        change machine.readOperands
+          (decode ⟨(sliceLoweringLanguage slice).intTy t, .value sum⟩ ::
+            (captures.map Prod.snd).map decode) guard = some (values, after) at eval
+        have decodedTail : (captures.map Prod.snd).map decode =
+            captures.map fun c => decode c.2 := List.map_map
+        rw [decodedTail] at eval
+        change (do
+          let (value, afterSum) ← machine.readValue guard (BIR.registerRead base (.value sum))
+          let (vs, q) ← machine.readOperands (captures.map fun c => BIR.operand base c.2) afterSum
+          some (value :: vs, q)) = some (values, after) at eval
+        rw [resultRead] at eval
+        change (do
+          let (vs, q) ← machine.readOperands (captures.map fun c => BIR.operand base c.2) guard
+          some (wrapped :: vs, q)) = some (values, after) at eval
+        cases ce : machine.readOperands (captures.map fun c => BIR.operand base c.2) guard with
+        | none =>
+          rw [ce] at eval
+          cases eval
+        | some pair =>
+          obtain ⟨carriedValues, lastRead⟩ := pair
+          rw [ce] at eval
+          have eq : (wrapped :: carriedValues, lastRead) = (values, after) := Option.some.inj eval
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+          change (machine.readOperands (captures.map fun c => BIR.operand base c.2) guard).map Prod.fst = _ at carried
+          rw [ce] at carried
+          change some carriedValues = captures.mapM (fun c => AList.lookup pu.virtualValues c.1) at carried
+          let ps := storeVirtualRoot pu dst.logical.root ((sliceLoweringLanguage slice).intTy t) wrapped owners
+          have sourceValues : (dst.logical.root :: captures.map Prod.fst).mapM
+              (AList.lookup ps.advance.virtualValues) = some (wrapped :: carriedValues) :=
+            (storeVirtualRoot_carried captures Prod.fst pu dst.logical.root ((sliceLoweringLanguage slice).intTy t) wrapped owners
+              (fun _ member => skippedCarry member)).trans (congrArg (Option.map (wrapped :: ·)) carried.symm)
+          let params : List (Sigma (MemoryPlace EarlyTy)) :=
+            next.params.map fun p => ⟨p.1, BIR.register (language := sliceLanguage slice) base p.2⟩
+          change machine.WriteParams params (wrapped :: carriedValues) _ endState false at bound
+          let regRoot := fun p : Sigma (SSAValue EarlyTy) => (⟨base + p.2.id⟩ : PlaceId)
+          have decodedRoots : (params.map fun p => p.2.logical.root) = next.params.map regRoot :=
+            List.map_map
+          have numberedRoots : (next.params.map fun p => p.2.id).map (fun id => (⟨base + id⟩ : PlaceId)) =
+              next.params.map regRoot := List.map_map
+          have distinctRoots : (params.map fun p => p.2.logical.root).Nodup :=
+            (numberedRoots.trans decodedRoots.symm) ▸ nodupRegisterRoots base distinct
+          have targetValues := virtualParamValues bound (by
+            intro p member
+            obtain ⟨reg, _, rfl⟩ := List.mem_map.mp member
+            exact ⟨rfl, rfl⟩) distinctRoots
+          have actualValues : next.params.mapM (AList.lookup endState.virtualValues ∘ regRoot) =
+              some (wrapped :: carriedValues) :=
+            List.mapM_map.symm.trans
+              ((congrArg (List.mapM (AList.lookup endState.virtualValues)) decodedRoots.symm).trans targetValues)
+          have write := ready.writes wrapped
+          rw [← placeEq] at write
+          exact .inr ⟨ps.advance, residual_step reads rename.checks rename.sourceAt hasResidual fails noAddresses write,
+            destination.2, falseTransfer, ⟨_, sourceValues, actualValues⟩⟩
 
 end Execute
 
