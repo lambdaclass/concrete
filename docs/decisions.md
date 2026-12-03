@@ -14,6 +14,18 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-03-unsupported-check-refusal"></a>
+## Decided 2026-12-03 — Unsupported residual checks at the SSA handoff
+
+The R-0743 step-2 cutover classifies unsupported residual checks on the
+Memory input as `.invalidInput` under `Memory.SSAResidualChecksSupported`
+revision 1. The registry permits this refusal when the predicate is false.
+The source Memory handoff retains its existing formation domain, and
+registered MIR-to-Memory lowering establishes support for the residual
+checks it emits. The unsealed lifetime check and candidate validation
+use the internal validation-failure arm.
+[SSA registration](../Concrete/Interfaces/Pipeline.lean) · [Coverage theorem](../Concrete/Memory/ReferenceSSAResidualCoverage.lean)
+
 <a id="decided-2026-12-02-internal-failure"></a>
 ## Decided 2026-12-02 — Validated compiler stages may fail internally
 
