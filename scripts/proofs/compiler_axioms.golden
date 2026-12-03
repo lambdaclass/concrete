@@ -4368,6 +4368,7 @@ Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.guard	Quot.sound propext
 Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.loadInterval	Quot.sound propext
 Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.operands	Quot.sound propext
 Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.simulateLoad	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.simulateLoadPrefix	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.sourceAt	Quot.sound propext
 Concrete.Memory.SSARenaming.InstRenames.ResidualAdd.step	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.Memory.SSARenaming.InstsRename.brecOn	Quot.sound propext
@@ -4447,6 +4448,7 @@ Concrete.Memory.SSARenaming.ResidualGuard.guardAt	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualGuard.stored	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualLoadInterval.fetch	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualLoadInterval.fetch._proof_1_1	Quot.sound propext
+Concrete.Memory.SSARenaming.ResidualLoadRun.brecOn	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualSourcePoint.fetch	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualSourcePoint.reached	Quot.sound propext
 Concrete.Memory.SSARenaming.ResidualSourcePoint.readArgs	Quot.sound propext
