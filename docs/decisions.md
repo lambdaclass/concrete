@@ -36,8 +36,9 @@ Owner's answer (2026-12-03), verbatim:
 > yes go with the fixed limit
 
 Decided, option 1: each proof checker runs under a fixed, deterministic work limit counted in
-steps, not time. A valid program that exceeds it ends as "incomplete" with exit code 2, like the
-other size limits, and is not rejected as wrong. Programs under the limit are unaffected.
+steps, not time. A valid program that exceeds it ends as "incomplete: limit reached" with exit
+code 2, like the other size limits; it is not rejected as wrong, and the limit can be raised.
+Programs under the limit are unaffected.
 
 <a id="decided-2026-12-02-internal-failure"></a>
 ## Decided 2026-12-02 — Validated compiler stages may fail internally
