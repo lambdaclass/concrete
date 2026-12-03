@@ -607,6 +607,7 @@ structure CoreLanguage where
   layout : LayoutOf operands.Ty
   scalarType : operands.Ty → Option Hybrid.Ty
   literal : (ty : operands.Ty) → List UInt8 → Option operands.Val
+  literalCopy : ∀ ty bytes v, literal ty bytes = some v → operands.isCopy ty = true
   typeDecidableEq : DecidableEq operands.Ty
   fieldType : operands.Ty → FieldId → Option operands.Ty
   activeFields : Declarations → operands.Ty → operands.Val → Option (List FieldId)
@@ -631,6 +632,12 @@ structure CoreLanguage where
   related live allocations. Aggregate instances relate their fields recursively. -/
   representsValue : Target → AList Hybrid.Place (Option Hybrid.Range) → operands.Ty →
     operands.Val → operands.Val → Prop := fun _ _ _ logical physical => logical = physical
+  /-- Operations preserve the bound on issued ownership identities. -/
+  preservesOwnIdsBounded :
+    ∀ env op inputs output values target addresses before result effects after,
+      operation env op inputs output values target addresses before result effects after →
+      Own.OwnIdsBounded before.ownership →
+      Own.OwnIdsBounded after.ownership
   checkTrap : Opcode → Nat → List operands.Val → Bool
   field : operands.Val → List FieldId → Option operands.Val
   replaceField : operands.Val → List FieldId → operands.Val → Option operands.Val
@@ -811,6 +818,11 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
         some (.scalar (.int intTy (ofBits intTy (Mem.leValue (bytes.map UInt8.toFin)))))
       else none
     | _ => none
+  literalCopy := by
+    intro ty bytes value h
+    cases ty with
+    | scalar _ => rfl
+    | nominal _ => contradiction
   typeDecidableEq := inferInstance
   fieldType := fun _ _ => none
   activeFields
@@ -824,6 +836,10 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
     intro _ _ _ _ _ _ _ before _ _ after hstep wf
     obtain ⟨_, _, _, rfl⟩ := hstep
     exact ⟨wf, Nat.le_refl _, fun _ block found live => ⟨block, found, live, rfl, rfl, rfl, rfl⟩⟩
+  preservesOwnIdsBounded := by
+    intro _ _ _ _ _ _ _ before _ _ after hstep hbound
+    obtain ⟨_, _, _, rfl⟩ := hstep
+    exact hbound
   checkTrap
     | .operator (.arithmetic (.plain .add)), 0, [.scalar (.int lt l), .scalar (.int rt r)] =>
       lt == rt && decide (checked lt .add l r = .error .overflow)
@@ -2340,3 +2356,56 @@ def AdmissionSound {language : CoreLanguage}
     (∀ refusal, check input = .error refusal → ∃ diagnostic, refusal = .refused diagnostic ∧ input.CheckerRefuses diagnostic)
 
 end ConcreteSpec.StageInterface
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionInput.CheckerRefuses.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.execution.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.failure.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.render.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.slice.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.checkStatic.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.machineProgram.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.emptyStore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Declarations.emptyLinear.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Declarations.emptyLinear._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.activeOperation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.initial.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.initial?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.ParseRefusal.registeredRule.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Payload.execution.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Slice.val.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.bound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.destination.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.expression.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.rhs.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.target.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightEnd.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.integrated.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.decls.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.endingOrigin.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.machineBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.owners.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightType.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Terminal.HasPayload.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.TokenStream.parserView.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.TokenValue.fixed.congr_simp
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.TokenValue.kind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyEntry.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyEval.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyEvaluate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyExpression.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyOperand.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyPermit.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyPermitRead.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyRead.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.slice0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_16.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_17.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceOne.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.stmtOperations.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_4.else_eq

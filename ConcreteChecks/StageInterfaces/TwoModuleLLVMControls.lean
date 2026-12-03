@@ -1,7 +1,7 @@
 import Concrete.Interfaces.Pipeline
-import Concrete.SealedEquations.Backend.LLVMIR
-import Concrete.SealedEquations.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Backend.LLVMIR
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
 import ConcreteSpec.CoreEquations
 
 /-!

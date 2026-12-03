@@ -20,3 +20,6 @@ def lcbFunctionJob (f : LeanCompilerBackend.Verified.Source.Function) :
               layout := LeanCompilerBackend.Verified.planFrame f } }
 
 end Concrete.Backend.LCBJob
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.Backend.LCBJob.lcbFunctionJob.eq_1

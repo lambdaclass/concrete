@@ -157,7 +157,8 @@ example (project : Project) :
   refine ⟨?_, ?_, rfl, rfl, ?_⟩
   · exact ⟨_, rfl, {zeroStarted with instruction := 0},
       ⟨by decide, Or.inr ⟨rfl, ⟨0, 1, .nil⟩, rfl, Or.inl ⟨rfl, rfl⟩⟩⟩, rfl⟩
-  · refine ⟨_, rfl, _, zeroStarted, {zeroBound with instruction := 1}, rfl, ?_, rfl⟩
+  · refine ⟨_, rfl, [], zeroStarted, [], .scalar .unit, [], _, {zeroBound with instruction := 1},
+      rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
     exact ⟨⟨rfl, nofun⟩, (fun _ => ⟨⟨0, 1, .nil⟩, rfl, by decide⟩), rfl, rfl,
       fun _ => Or.inl rfl⟩
   · exact ⟨_, rfl, {storeInitial with instruction := 2},
@@ -205,7 +206,8 @@ example (project : Project) (m : LoweringModels zeroLanguage testLowering testPr
   let next : MemoryRegisters zeroLanguage testProfile := {zeroBound with
     instruction := 1, zeroValues := [], virtualValues := [(storeRoot, .scalar .unit)]}
   have binding : (shadowMIR project).Step (language := zeroLanguage) storeInitial next := by
-    refine ⟨rfl, _, storeInitial, {next with instruction := 0}, rfl, ?_, rfl⟩
+    refine ⟨rfl, [], storeInitial, [], .scalar .unit, [], _, {next with instruction := 0},
+      rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
     let view := (shadowMIR project).logicalView (language := zeroLanguage)
     let place : MemoryPlace Unit () := ⟨⟨storeRoot, []⟩, .virtual⟩
     with_unfolding_all

@@ -2,13 +2,14 @@ import Concrete.Memory.Refinement
 import ConcreteSpec.Proofs.Hybrid
 import ConcreteSpec.Proofs.Memory
 import ConcreteSpec.Proofs.Scalar
-import Concrete.SealedEquations.Interfaces.Contracts
-import ConcreteSpec.SealedEquations.StageInterface
+import Concrete.Interfaces.Contracts
+import ConcreteSpec.StageInterface
 
 namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps Semantics TracePrefix)
+open Concrete.Interfaces.Memory (applyOperation_id discardRemainder_of_noMoved operationStore_addressed_nil)
 
 /-!
 # ISS-0119: Step simulation and `LocalCorrespondence` on `lowerGraph`
@@ -1013,7 +1014,7 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
   obtain ⟨physGraph, hdstMem, hpl⟩ := hplaced fn locals _ hprepMem
   have hdstLookup : AList.lookup memory.functions fn = some (locals, physGraph) :=
     AList.lookup_of_mem handoff.viewWF.1.1 hdstMem
-  obtain ⟨hlocNd, hsrcWF, hsrcSig⟩ := sourceWF.1.2.2.2.2.2.2 fn locals srcGraph hsrcMem
+  obtain ⟨hlocNd, hsrcWF, hsrcSig⟩ := sourceWF.tablesWF.2.2.2.2.2.2 fn locals srcGraph hsrcMem
   obtain ⟨_, hdstWF, hdstSig⟩ := handoff.viewWF.1.2.2.2.2.2.2 fn locals physGraph hdstMem
   have hstorLookup : AList.lookup memory.storage fn = some (fnClasses mir fn locals) := by
     apply AList.lookup_of_mem handoff.viewWF.1.2.2.1
@@ -1026,7 +1027,7 @@ private theorem fnCorresp_of_src {mir : MIR lang profile} {memory : Interfaces.M
       cases heq
       exact ⟨mg, hm⟩
     obtain ⟨mg, hmg⟩ := hmirMem
-    apply AList.lookup_of_mem sourceWF.1.2.2.1
+    apply AList.lookup_of_mem sourceWF.tablesWF.2.2.1
     simp only [Interfaces.MIR.logicalView, AList.map, List.mem_map]
     exact ⟨(fn, locals, mg), hmg, rfl⟩
   exact ⟨physGraph, hsrc, hdstLookup, hsrcMem, hdstMem, hlocNd, hsrcWF, hdstWF, hsrcSig, hdstSig,
@@ -1041,14 +1042,14 @@ private theorem fnCorresp_of_dst {mir : MIR lang profile} {memory : Interfaces.M
   have handoff := lowerGraph_formation ok sourceWF
   obtain ⟨prepared, hprep, _⟩ := handoff.placement
   obtain ⟨hfnKeys, _, _⟩ := lowerGraph_fn_keys ok hprep
-  obtain ⟨hprepKeys, _, _, _⟩ := prepareGraph_tables hprep sourceWF.1
+  obtain ⟨hprepKeys, _, _, _⟩ := prepareGraph_tables hprep sourceWF.tablesWF
   have hmem : fn ∈ List.map Prod.fst mir.logicalView.functions := by
     rw [← hprepKeys, ← hfnKeys]
     exact List.mem_map.mpr ⟨(fn, locals, physGraph), AList.lookup_mem hdst, rfl⟩
   obtain ⟨⟨fn', locals', srcGraph⟩, hsrcMem, hfeq⟩ := List.mem_map.mp hmem
   dsimp only at hfeq
   subst hfeq
-  have hsrcLookup := AList.lookup_of_mem sourceWF.1.1 hsrcMem
+  have hsrcLookup := AList.lookup_of_mem sourceWF.tablesWF.1 hsrcMem
   obtain ⟨physGraph', hfc⟩ := fnCorresp_of_src ok sourceWF hsrcLookup
   have heq := Option.some.inj (hdst.symm.trans hfc.dstLookup)
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
@@ -1247,11 +1248,11 @@ private theorem entry_no_params {mir : MIR lang profile} {memory : Interfaces.Me
       ∀ q, Dst.initial memory q →
         q = ⟨⟨mir.entry, physGraph.entry, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩ := by
   have handoff := lowerGraph_formation ok sourceWF
-  have hmem : mir.entry ∈ List.map Prod.fst mir.logicalView.functions := sourceWF.2.1
+  have hmem : mir.entry ∈ List.map Prod.fst mir.logicalView.functions := sourceWF.entry_mem
   obtain ⟨⟨fn', locals, srcGraph⟩, hsrcMem, hfeq⟩ := List.mem_map.mp hmem
   dsimp only at hfeq
   subst hfeq
-  have hsrcLu := AList.lookup_of_mem sourceWF.1.1 hsrcMem
+  have hsrcLu := AList.lookup_of_mem sourceWF.tablesWF.1 hsrcMem
   obtain ⟨physGraph, hfc⟩ := fnCorresp_of_src ok sourceWF hsrcLu
   obtain ⟨srcEntry, hseMem, hseId⟩ := hfc.srcWF.2.1
   have hseFind : srcGraph.blocks.find? (·.id == srcGraph.entry) = some srcEntry :=
@@ -1622,70 +1623,6 @@ private theorem mem_storeRuns_preserves {tgt : Target} {c : Nat} {rg : Hybrid.Ra
         obtain ⟨blk2, hblk2, hl2, hs2, hb2, hsz2, ha2⟩ := hmeta2 bid blk1 hblk1
         exact ⟨blk2, hblk2, hl2.trans hl1, hs2.trans hs1, hb2.trans hb1, hsz2.trans hsz1, ha2.trans ha1⟩
     · cases hfirst
-
-private theorem applyOperation_id {s : MemoryRegisters language profile} {logical : Bool}
-    (hact : s.addressIds = []) (hcall : ∀ c ∈ s.callers, c.caller.addressIds = []) :
-    Interfaces.Memory.applyOperation s logical (Interfaces.Memory.operationStore s logical) = s := by
-  have hupd : ∀ (f : MemoryFrame language.operands.Val) (vals : AList Hybrid.Place language.operands.Val),
-      f.addressIds = [] →
-      (if logical then {f with virtualValues := List.map (fun (root, value) =>
-        (root, ((AList.lookup f.addressIds root).bind (AList.lookup vals)).getD value)) f.virtualValues}
-      else {f with zeroValues := List.map (fun (root, value) =>
-        (root, ((AList.lookup f.addressIds root).bind (AList.lookup vals)).getD value)) f.zeroValues}) = f := by
-    intro f vals haddr
-    have hmap : ∀ (xs : AList PlaceId language.operands.Val),
-        List.map (fun (e : PlaceId × language.operands.Val) =>
-          (e.1, ((AList.lookup ([] : AList PlaceId Hybrid.Place) e.1).bind (AList.lookup vals)).getD e.2)) xs = xs := by
-      intro xs
-      induction xs with
-      | nil => rfl
-      | cons e rest ih => exact congrArg (e :: ·) ih
-    cases f with
-    | mk fr bl pc vv mat lv ini zv addr mf =>
-      dsimp only at haddr
-      subst haddr
-      cases logical <;> simp [hmap]
-  have hcallMap : ∀ (cs : List (MemoryContinuation language.operands.Ty language.operands.Val))
-      (vals : AList Hybrid.Place language.operands.Val),
-      (∀ c ∈ cs, c.caller.addressIds = []) →
-      cs.map (fun continuation =>
-        {continuation with caller :=
-          if logical then {continuation.caller with virtualValues := List.map (fun (root, value) =>
-            (root, ((AList.lookup continuation.caller.addressIds root).bind (AList.lookup vals)).getD value)) continuation.caller.virtualValues}
-          else {continuation.caller with zeroValues := List.map (fun (root, value) =>
-            (root, ((AList.lookup continuation.caller.addressIds root).bind (AList.lookup vals)).getD value)) continuation.caller.zeroValues}}) = cs := by
-    intro cs vals hcs
-    induction cs with
-    | nil => rfl
-    | cons c rest ih =>
-      have hc := hupd c.caller vals (hcs c (.head _))
-      have hrest := ih (fun x hx => hcs x (.tail _ hx))
-      simp only [List.map_cons, hrest]
-      congr 1
-      cases c; simp only [hc]
-  cases s with
-  | mk frame bytes callers effects ownership nextAddressId exhausted =>
-    let vals := (Interfaces.Memory.operationStore
-      (⟨frame, bytes, callers, effects, ownership, nextAddressId, exhausted⟩ : MemoryRegisters language profile)
-      logical).addressedValues
-    have h1 := hupd frame vals hact
-    have h2 := hcallMap callers vals hcall
-    with_unfolding_all
-      change MemoryState.mk
-        (if logical then {frame with virtualValues := List.map (fun (root, value) =>
-          (root, ((AList.lookup frame.addressIds root).bind (AList.lookup vals)).getD value)) frame.virtualValues}
-        else {frame with zeroValues := List.map (fun (root, value) =>
-          (root, ((AList.lookup frame.addressIds root).bind (AList.lookup vals)).getD value)) frame.zeroValues})
-        bytes
-        (callers.map fun continuation =>
-          {continuation with caller :=
-            if logical then {continuation.caller with virtualValues := List.map (fun (root, value) =>
-              (root, ((AList.lookup continuation.caller.addressIds root).bind (AList.lookup vals)).getD value)) continuation.caller.virtualValues}
-            else {continuation.caller with zeroValues := List.map (fun (root, value) =>
-              (root, ((AList.lookup continuation.caller.addressIds root).bind (AList.lookup vals)).getD value)) continuation.caller.zeroValues}})
-        effects ownership nextAddressId exhausted =
-        MemoryState.mk frame bytes callers effects ownership nextAddressId exhausted
-      rw [h1, h2]
 
 /-! ### Reachable source invariant (`SourceInv`) -/
 
@@ -2105,7 +2042,7 @@ private theorem sourceInv_step (hl : StepLanguage language profile ValidVal)
       subst haddEmpty
       have hprepId : Interfaces.Memory.prepareAddresses afterReads [] = afterReads := rfl
       rw [hprepId] at hstoreEq hwp
-      rw [← hstoreEq, applyOperation_id hsa.active.noAddr (fun c hc => (hsa.callers c hc).noAddr)] at hwp
+      rw [← hstoreEq, applyOperation_id (operationStore_addressed_nil hsa.active.noAddr (fun c hc => (hsa.callers c hc).noAddr))] at hwp
       obtain ⟨hss, hfs, hbs, his, _⟩ := sourceInv_writeParams hl hsa
         ⟨rfl, fun i a b ha hb => by cases i with | zero => cases ha; cases hb; exact hresVal | succ _ => cases ha⟩ hwp
       exact ⟨⟨⟨locals, srcGraph, hfs.trans hfa ▸ hfn, srcBlock, hbs.trans hba ▸ hblk,
@@ -3040,7 +2977,7 @@ private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
         subst haddEmpty
         have hprepId : Interfaces.Memory.prepareAddresses afterReads [] = afterReads := rfl
         rw [hprepId] at hstoreEq hw
-        rw [← hstoreEq, applyOperation_id hsa.active.noAddr (fun c hc => (hsa.callers c hc).noAddr)] at hw
+        rw [← hstoreEq, applyOperation_id (operationStore_addressed_nil hsa.active.noAddr (fun c hc => (hsa.callers c hc).noAddr))] at hw
         obtain ⟨hss, hfs, hbs, his, hls, _, hcs, _⟩ := targetStateWF_writes hl hsa hw
         have hdstLive : dst.logical.root ∈ q.live := by
           have hput := hw.2.2.1
@@ -3251,7 +3188,7 @@ private theorem targetInv_step (hl : StepLanguage language profile ValidVal)
             obtain ⟨_, hfnsEq⟩ := reclassGraph_eq_prepare hprep
             have hpm : (q.frame, locals, reclassGraph (fnClasses mir q.frame locals) srcGraph) ∈ prepared.functions := by
               rw [hfnsEq]; exact List.mem_map.mpr ⟨(q.frame, locals, srcGraph), hbc.fnC.srcMem, rfl⟩
-            exact (prepareGraph_tables hprep sourceWF.1).2.2.2 _ _ _ hpm |>.2.1
+            exact (prepareGraph_tables hprep sourceWF.tablesWF).2.2.2 _ _ _ hpm |>.2.1
           have hclsSrcFind : (reclassGraph (fnClasses mir q.frame locals) srcGraph).blocks.find?
               (·.id == (reclassBlock (fnCls mir q.frame locals) srcBlock).id) =
               some (reclassBlock (fnCls mir q.frame locals) srcBlock) :=
@@ -4357,15 +4294,6 @@ private theorem source_begins_representsCheckpoint {mir : MIR lang profile}
   · exact hqLive
   · exact hliveSub r hr'
 
-private theorem discardRemainder_of_noMoved {memory : Interfaces.Memory lang profile}
-    {st : MemoryRegisters language profile} {ty : language.operands.Ty}
-    (pl : MemoryPlace _ ty) (allow : Bool) (c : Nat) (h : st.movedFields = []) :
-    memory.discardRemainder st pl allow c = false := by
-  cases st with | mk frame bytes callers effects ownership nextAddressId exhausted =>
-  cases frame with | mk fr bl pc vv mat lv ini zv addr mf =>
-  dsimp only at h; subst h
-  with_unfolding_all rfl
-
 private theorem related_write_permits
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
@@ -4382,12 +4310,12 @@ private theorem related_write_permits
       mir.logicalView.authorizeWrite p srcPl := by
   have hdiscQ : memory.discardRemainder q (reclassPlace (fnCls mir q.frame locals) srcPl) true c = false ∧
       memory.discardRemainder q (reclassPlace (fnCls mir q.frame locals) srcPl) false c = false :=
-    ⟨discardRemainder_of_noMoved _ true c ht.active.noMoved,
-     discardRemainder_of_noMoved _ false c ht.active.noMoved⟩
+    ⟨discardRemainder_of_noMoved ht.active.noMoved,
+     discardRemainder_of_noMoved ht.active.noMoved⟩
   have hdiscP : mir.logicalView.discardRemainder p srcPl true = false ∧
       mir.logicalView.discardRemainder p srcPl false = false :=
-    ⟨discardRemainder_of_noMoved _ true _ hs.active.noMoved,
-     discardRemainder_of_noMoved _ false _ hs.active.noMoved⟩
+    ⟨discardRemainder_of_noMoved hs.active.noMoved,
+     discardRemainder_of_noMoved hs.active.noMoved⟩
   have hmayQ : memory.mayInitialize q (reclassPlace (fnCls mir q.frame locals) srcPl) c = true := by
     simp only [Interfaces.Memory.mayInitialize, reclassPlace, hpath, List.isEmpty_nil,
       Interfaces.Memory.initializedAt, ht.active.noMoved, List.any_nil, Bool.not_false, Bool.and_true]
@@ -5044,9 +4972,9 @@ private theorem writes_source_to_target_at_ceiling (hl : StepLanguage language p
     simp only [Interfaces.Memory.ownerView, hfn, hs.active.noAddr, hb.noAddr, hs.noNextAddr, hb.noNextAddr,
       hs.noOwn, hb.noOwn, hmut]
   have hdiscQ : memory.discardRemainder q physPl true c = false ∧ memory.discardRemainder q physPl false c = false :=
-    ⟨discardRemainder_of_noMoved _ true c hb.noMoved, discardRemainder_of_noMoved _ false c hb.noMoved⟩
+    ⟨discardRemainder_of_noMoved hb.noMoved, discardRemainder_of_noMoved hb.noMoved⟩
   have hdiscP : mir.logicalView.discardRemainder p srcPl true = false ∧ mir.logicalView.discardRemainder p srcPl false = false :=
-    ⟨discardRemainder_of_noMoved _ true _ hs.active.noMoved, discardRemainder_of_noMoved _ false _ hs.active.noMoved⟩
+    ⟨discardRemainder_of_noMoved hs.active.noMoved, discardRemainder_of_noMoved hs.active.noMoved⟩
   have hmayQ : memory.mayInitialize q physPl c = true := by
     simp only [Interfaces.Memory.mayInitialize, physPl, reclassPlace, hpath, List.isEmpty_nil,
       Interfaces.Memory.initializedAt, hb.noMoved, List.any_nil, Bool.not_false, Bool.and_true]
@@ -6600,7 +6528,7 @@ private theorem correspondence_advance (hl : StepLanguage language profile Valid
         have hprepQ : Interfaces.Memory.prepareAddresses afterQ [] = afterQ := rfl
         have hprepP : Interfaces.Memory.prepareAddresses afterP [] = afterP := rfl
         rw [hprepQ] at hstoreEq hwQ
-        rw [← hstoreEq, applyOperation_id htA.active.noAddr (fun c hc => (htA.callers c hc).noAddr)] at hwQ
+        rw [← hstoreEq, applyOperation_id (operationStore_addressed_nil htA.active.noAddr (fun c hc => (htA.callers c hc).noAddr))] at hwQ
         obtain ⟨_, hloc, _⟩ := validPlace_path_nil hl hwQ.1.1
         simp only [Interfaces.Memory.rootType, hfqA, hfc.dstLookup, reclassPlace, bind, Option.bind] at hloc
         have hqDstLive : dst.logical.root ∈ afterQ.live := by
@@ -6634,7 +6562,7 @@ private theorem correspondence_advance (hl : StepLanguage language profile Valid
           refine ⟨by simp [Interfaces.Memory.instructionTrap, hreadsP, hnoTrap],
             vals, afterP, [], res, [], Interfaces.Memory.operationStore afterP true, storedP,
             hreadsP, hnoTrap, rfl, hopP, rfl, ?_, rfl⟩
-          rw [hprepP, applyOperation_id hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr)]
+          rw [hprepP, applyOperation_id (operationStore_addressed_nil hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr))]
           exact .cons hbegP hwP (.nil _)
         have hfa' : FrameAligned memory ({storedP.advance with effects := storedP.effects ++ []} : MemoryRegisters language profile).toMemoryFrame
             ({storedQ.advance with effects := storedQ.effects ++ []} : MemoryRegisters language profile).toMemoryFrame := by
@@ -7445,7 +7373,7 @@ private theorem src_step_decidable (hl : StepLanguage language profile ValidVal)
               have hsA := (sourceInv_readArgs hl _ hs hreads).1
               have hprepP : Interfaces.Memory.prepareAddresses afterP [] = afterP := rfl
               have happId : Interfaces.Memory.applyOperation afterP true (Interfaces.Memory.operationStore afterP true) = afterP :=
-                applyOperation_id hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr)
+                applyOperation_id (operationStore_addressed_nil hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr))
               rcases hl.opDecidable mir.logicalView.declarations opcode _ _ vals profile.memoryTarget
                   (Interfaces.Memory.operationStore afterP true) with ⟨res, hop⟩ | hnoOp
               · rcases src_writeSingleParam_decidable hl hsA.active.noMoved dst hsrcVir.1 res with ⟨stored, hwp⟩ | hnoW
@@ -7849,7 +7777,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
               subst haddEmpty; subst haddrsNil; subst heffsNil
               have hprepP : Interfaces.Memory.prepareAddresses afterP [] = afterP := rfl
               rw [hprepP] at hstoreEq hwpP
-              rw [← hstoreEq, applyOperation_id hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr)] at hwpP
+              rw [← hstoreEq, applyOperation_id (operationStore_addressed_nil hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr))] at hwpP
               cases hwpP with
               | @cons _ _ _ _ _ _ pSt _ _ _ _ hbegP hwP hnil =>
                 cases hnil
@@ -7889,7 +7817,7 @@ private theorem correspondence_progress (hl : StepLanguage language profile Vali
                 refine ⟨vals, afterQ, [], res, [], Interfaces.Memory.operationStore afterQ false, storedQ,
                   hreadsQ, hnoTrap, rfl, hopQ, rfl, ?_, rfl⟩
                 change memory.Writes (Interfaces.Memory.applyOperation afterQ false (Interfaces.Memory.operationStore afterQ false)) _ res storedQ
-                rw [applyOperation_id htA.active.noAddr (fun c hc => (htA.callers c hc).noAddr)]
+                rw [applyOperation_id (operationStore_addressed_nil htA.active.noAddr (fun c hc => (htA.callers c hc).noAddr))]
                 exact hfqA ▸ hwQ
             | beginLifetime _ | addWithOverflow _ _ _ _ _ => rw [hkind] at hsrcVir; exact hsrcVir.elim
             | endLifetime root =>
@@ -8448,7 +8376,7 @@ private theorem computeSourceStep_of_step (hl : StepLanguage language profile Va
       have hsA := (sourceInv_readArgs hl _ hs hreadsP).1
       have hfpA : afterP.frame = p.frame := (sourceInv_readArgs hl _ hs hreadsP).2.2.1
       have happId : Interfaces.Memory.applyOperation afterP true (Interfaces.Memory.operationStore afterP true) = afterP :=
-        applyOperation_id hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr)
+        applyOperation_id (operationStore_addressed_nil hsA.active.noAddr (fun c hc => (hsA.callers c hc).noAddr))
       change mir.logicalView.ParamOutcome [⟨_, dst⟩] [res]
         (Interfaces.Memory.applyOperation afterP true chgP) storedP false at hwpP
       rw [← hchgEq, hprepP, happId] at hwpP
@@ -8852,7 +8780,7 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
         · exact ih (finite_next fin tick) _ hs r'
     exact follow path ⟨start, init, .nil _⟩ p ⟨p, atEntry, .nil _⟩ rel
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, sourceWF.1, ?_, ?_⟩
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.tablesWF, sourceWF.tablesWF, ?_, ?_⟩
   · intro safe
     refine ⟨?_, fun _ run => correspondence_divergence hl ok sourceWF safe run, ?_⟩
     · intro q o fin obs

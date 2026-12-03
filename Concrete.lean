@@ -28,7 +28,6 @@ import Concrete.Memory.Controls
 import Concrete.Memory.ExhaustionControl
 import Concrete.Memory.AddressCeilingControl
 import Concrete.Memory.AggregateLayoutControl
-import Concrete.Memory.StepOutcome
 import Concrete.Memory.TransferRollbackControl
 import Concrete.Memory.TransferControl
 import Concrete.SSA
@@ -48,8 +47,6 @@ import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 
 import Concrete.Memory.ReferenceSSAValidation
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Formation
 
 import Concrete.Validation.Trie
 import Concrete.Validation.Lockstep

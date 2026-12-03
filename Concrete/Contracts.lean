@@ -165,7 +165,7 @@ structure Simulates {A B E : Type} (s : Semantics A E) (t : Semantics B E) (a : 
     ∃ source, s.diverges a source ∧
       SameInfiniteTrace (fun i => s.trace a (source i)) (fun i => t.trace b (target i))
 
-private theorem Steps.append {S : Type} {step : S → S → Prop} {a b c : S}
+theorem Steps.append {S : Type} {step : S → S → Prop} {a b c : S}
     (left : Steps step a b) (right : Steps step b c) : Steps step a c := by
   induction left with
   | nil => exact right
@@ -367,3 +367,5 @@ def evaluatorSimulation {A B : Type} {left : A → Nat → Evaluation} {right : 
     exact fun _ => Iff.rfl
 
 end Concrete.Contracts
+#guard_msgs (drop info) in #print axioms Concrete.Contracts.Graph.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Contracts.TracePrefix.eq_1

@@ -2,8 +2,7 @@ import Concrete.MIR
 import Concrete.CFG
 import Concrete.Interfaces.Pipeline
 import ConcreteSpec.Proofs.Basics
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Pipeline
+import Concrete.Interfaces.Contracts
 
 namespace Concrete.Memory
 
@@ -277,17 +276,20 @@ theorem checkView_iff {language : CoreLanguage} [DecidableEq language.operands.T
   simp only [checkView, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     Concrete.CFG.check_iff, checkSignature_iff, Concrete.CFG.checkSpan_iff,
     checkDeclarations_iff, checkMutableLocals_iff, checkLayoutsMatch_iff, checkOpSignatures_iff,
-    checkTablesFormed_iff, Interfaces.Memory.TablesFormed,
-    Interfaces.Memory.ViewWF, Interfaces.Memory.LayoutsWF, Interfaces.Memory.TablesWF, Prod.forall]
+    checkTablesFormed_iff, Prod.forall]
   constructor
-  · rintro ⟨⟨⟨⟨⟨⟨⟨⟨keys, storage⟩, layouts⟩, graphs⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts⟩
+  · rintro ⟨⟨⟨⟨⟨⟨⟨⟨keys, storage⟩, layouts⟩, graphs⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts, layoutMatch, tablesFormed, opSignatures⟩
     exact ⟨⟨keys.1, keys.2.1, keys.2.2.1, keys.2.2.2, storage, layouts, fun fn locals graph h =>
       let ⟨⟨unique, cfg, _⟩, sig⟩ := graphs fn locals graph h
-      ⟨unique, cfg, sig⟩⟩, entry, origins, geometry, decls, muts⟩
-  · rintro ⟨⟨fns, sigs, classes, slots, storage, layouts, graphs⟩, entry, origins, geometry, decls, muts⟩
+      ⟨unique, cfg, sig⟩⟩, entry, origins,
+      fun ⟨_, _⟩ member ⟨_, _⟩ slot => geometry _ _ member _ _ slot,
+      decls, muts, layoutMatch, tablesFormed, opSignatures⟩
+  · rintro ⟨⟨fns, sigs, classes, slots, storage, layouts, graphs⟩, entry, origins, geometry, decls, muts, layoutMatch, tablesFormed, opSignatures⟩
     exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨fns, sigs, classes, slots⟩, storage⟩, layouts⟩, fun fn locals graph h =>
       let ⟨unique, cfg, sig⟩ := graphs fn locals graph h
-      ⟨⟨unique, cfg, valid sig⟩, sig⟩⟩, entry⟩, origins⟩, geometry⟩, decls⟩, muts⟩
+      ⟨⟨unique, cfg, valid sig⟩, sig⟩⟩, entry⟩, origins⟩,
+      fun fn table member root layout slot => geometry (fn, table) member (root, layout) slot⟩,
+      decls⟩, muts, layoutMatch, tablesFormed, opSignatures⟩
 
 /-- Check the obligations specific to the input to SSA promotion. -/
 def checkPromotion {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
@@ -311,7 +313,8 @@ theorem checkHandoff_iff {language : CoreLanguage} [DecidableEq language.operand
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     (memory : Interfaces.Memory lang profile) :
     checkHandoff (language := language) memory = true ↔ memory.HandoffWF (language := language) := by
-  simp only [checkHandoff, Interfaces.Memory.HandoffWF, Bool.and_eq_true, checkView_iff, checkPromotion_iff]
+  simp only [checkHandoff, Bool.and_eq_true, checkView_iff, checkPromotion_iff]
+  exact ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.toViewWF, h.promotion⟩⟩
 
 private theorem ownerAccess_without_conflict (owners : Own.State) (id : Hybrid.Place)
     (mode : Own.Mode) (loan : Own.Loan) (active : loan ∈ owners.loans)

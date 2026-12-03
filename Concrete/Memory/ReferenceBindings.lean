@@ -1,6 +1,6 @@
 import Concrete.Memory.ReferenceSSAEdges
 import Concrete.Memory.Lowering
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-! Typed incoming slots for the reference SSA builder. -/
 namespace Concrete.Memory.ReferenceSSA
@@ -12,9 +12,6 @@ variable {slice : Slice} {profile : Profile}
 /-- Every abstractly available typed root has a concrete SSA read image. -/
 def Covers (env : EarlySSAEnv slice) (facts : PlaceId → EarlyTy → Prop) : Prop :=
   ∀ r t, facts r t → ∃ v, env r = some ⟨t,v⟩
-
-def WholeVirtual (places : List (Sigma (MemoryPlace EarlyTy))) : Prop :=
-  ∀ p ∈ places, p.2.storage = .virtual → p.2.logical.path = []
 
 private theorem virtualParams_keys (ps : List (Sigma (MemoryPlace EarlyTy))) :
     List.map Prod.fst (virtualParamsOf ps) =
@@ -40,9 +37,8 @@ theorem incoming_fact_lookup {m : Interfaces.Memory (EarlyLowering slice) profil
     (h : (r,t) ∈ MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy id) :
     AList.lookup ls r = some t := by
   obtain ⟨b, hb, p, hp, vir, rfl⟩ := MemoryGraph.incomingBindings_source h
-  have property := wf.2.2.2.2 _ hf _ hb _ hp
-  exact virtualPlace_lookup ls p.logical (property.2.1 vir)
-    (promotionPlace_valid wf.2.1 hf hb hp)
+  exact virtualPlace_lookup ls p.logical (wf.promotion.2.2.2.1 _ hf _ hb _ hp vir)
+    (promotionPlace_valid wf.promotion.1 hf hb hp)
 
 private theorem typedKeys_nodup {facts : List (PlaceId × EarlyTy)} (ls : LocalTypes EarlyTy)
     (nd : facts.Nodup) (typed : ∀ f ∈ facts, AList.lookup ls f.1 = some f.2) :
@@ -71,7 +67,7 @@ theorem incomingSlots_keys {m : Interfaces.Memory (EarlyLowering slice) profile}
   let input := MemoryGraph.incomingBindings g (sliceLanguage slice).operands.isCopy b.id
   have pn : (List.map Prod.fst params).Nodup := by
     rw [show List.map Prod.fst params = _ from virtualParams_keys b.params]
-    exact (wf.2.2.1 _ hf _ hb).1
+    exact wf.promotion.2.1 _ hf _ hb
   have inNd := typedKeys_nodup ls (MemoryGraph.incomingBindings_nodup g _ b.id)
       (fun f h => incoming_fact_lookup wf hf h)
   change (List.map Prod.fst (params ++ input.filter (fun fact => !(params.any (·.1 == fact.1))))).Nodup
@@ -109,6 +105,30 @@ theorem after_params (ps : List (Sigma (MemoryPlace EarlyTy))) (incoming : Place
       by_cases same : pl.root = r
       · simp [virtualParamsOf, AList.lookup, same]
       · simpa [virtualParamsOf, AList.lookup, same, Ne.symm same] using ih
+
+/-- Distinct virtual destinations make the binding scan independent of parameter order. -/
+theorem after_params_permutation {ps qs : List (Sigma (MemoryPlace EarlyTy))}
+    (wf : VirtualParamDestinations ps) (permutation : ps.Perm qs)
+    (incoming : PlaceId → EarlyTy → Prop) (root : PlaceId) (ty : EarlyTy) :
+    BindingEvent.after incoming (ps.reverse.flatMap fun p => p.2.bindingWrites) root ty ↔
+      BindingEvent.after incoming (qs.reverse.flatMap fun p => p.2.bindingWrites) root ty := by
+  rw [after_params, after_params]
+  have perm : (virtualParamsOf ps).Perm (virtualParamsOf qs) :=
+    permutation.filterMap _
+  have psUnique : (List.map Prod.fst (virtualParamsOf ps)).Nodup :=
+    (virtualParams_keys ps).symm ▸ wf
+  have qsUnique := (perm.map Prod.fst).nodup psUnique
+  have lookupEq : AList.lookup (virtualParamsOf ps) root = AList.lookup (virtualParamsOf qs) root := by
+    cases source : AList.lookup (virtualParamsOf ps) root with
+    | some t => exact (AList.lookup_of_mem qsUnique (perm.mem_iff.mp (AList.lookup_mem source))).symm
+    | none =>
+      cases target : AList.lookup (virtualParamsOf qs) root with
+      | none => rfl
+      | some t =>
+        have found := AList.lookup_of_mem psUnique (perm.mem_iff.mpr (AList.lookup_mem target))
+        rw [source] at found
+        cases found
+  rw [lookupEq]
 
 /-- Binding the ordered SSA arguments installs exactly the virtual parameter writes. -/
 theorem bindParams_available {base : EarlySSAEnv slice} {incoming : PlaceId → EarlyTy → Prop}
@@ -163,7 +183,7 @@ theorem incomingSlots_iff {m : Interfaces.Memory (EarlyLowering slice) profile}
         (b.params.reverse.flatMap fun p => p.2.bindingWrites) r t := by
   rw [after_params]
   let params := virtualParamsOf b.params
-  have unique : (List.map Prod.fst params).Nodup := (virtualParams_keys _).symm ▸ (wf.2.2.1 _ hf _ hb).1
+  have unique : (List.map Prod.fst params).Nodup := (virtualParams_keys _).symm ▸ wf.promotion.2.1 _ hf _ hb
   unfold incomingSlots
   change (r,t) ∈ params ++ ((g.incomingBindings _ b.id).filter fun fact => !(params.any (·.1 == fact.1))) ↔ _
   rw [List.mem_append]

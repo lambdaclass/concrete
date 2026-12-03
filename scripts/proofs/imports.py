@@ -284,6 +284,46 @@ def harness_controls(temp):
     print('imports: harness controls pass (elaborates, error, fault, timeout)')
 
 
+def equation_owner_controls(temp, good, base_deps):
+    # Keep the separate-owner fixture out of the project import closure after reseal.
+    definer = 'ConcreteSpec.ImportEquationControl'
+    owner = 'ConcreteSpec.SealedEquations.ImportEquationControl'
+    sources = {
+        definer: 'def ConcreteSpec.ownerControlValue : Nat → Nat | 0 => 0 | n + 1 => n\n',
+        owner: f'import {definer}\n'
+               '#guard_msgs (drop info) in #print axioms ConcreteSpec.ownerControlValue.eq_1\n',
+    }
+    search = str(temp.parent) + ':' + run(['lake', 'env', 'printenv', 'LEAN_PATH']).strip()
+    for module, source in sources.items():
+        path = temp.parent.joinpath(*module.split('.')).with_suffix('.lean')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+        if not probe_elaborates(path, search, output=True):
+            raise SystemExit(f'equation-owner fixture did not elaborate: {module}')
+
+    MODULES.update(sources)
+    try:
+        owner_import = f'import {owner}\n{good}'
+        with_definer = f'import {definer}\n{owner_import}'
+        if not matches(with_definer, sorted(set(base_deps) | {definer})):
+            raise SystemExit('equation-owner import control rejected')
+        if matches(owner_import, base_deps):
+            raise SystemExit('an equation owner of an unused definer accepted')
+        header = f'import {owner}\nopen ConcreteSpec\nset_option linter.defProp false in\n'
+        owner_used = header + 'def ownerUse := @ownerControlValue.eq_1\n'
+        owner_unused = header + 'def ownerUse := @ownerControlValue\n'
+        if unneeded_owner_imports(owner_used, temp) or not matches(owner_used, dependencies(owner_used, temp)):
+            raise SystemExit('needed equation-owner import control rejected')
+        if unneeded_owner_imports(owner_unused, temp) != [owner]:
+            raise SystemExit('unneeded equation-owner import control accepted')
+        fixed = rewrite(owner_unused, dependencies(owner_unused, temp), [owner])
+        if (module_imports(fixed, MODULES)[0] != [definer] or
+                unneeded_owner_imports(fixed, temp) or not matches(fixed, dependencies(fixed, temp))):
+            raise SystemExit(f'unneeded equation-owner rewrite failed:\n{fixed}')
+    finally:
+        MODULES.difference_update(sources)
+
+
 def controls(temp):
     harness_controls(temp)
     declaring_owner_control(temp)
@@ -310,28 +350,8 @@ def controls(temp):
         raise SystemExit('unneeded realization-module import accepted')
     if not matches(rewrite(minimal, eq_deps), dependencies(rewrite(minimal, eq_deps), temp)):
         raise SystemExit('canonical equation imports rejected')
-    # An equation owner stands for its definer: importing it (instead of or beside the definer)
-    # is exact, importing it without using the definer is an extra import.
-    owner_import = 'import ConcreteSpec.SealedEquations.Spec.GrammarVocab\n' + good.replace(
-        'import ConcreteSpec.Spec.Basics -- keep me\n', 'import ConcreteSpec.Spec.Basics -- keep me\nimport ConcreteSpec.Spec.GrammarVocab\n')
-    if not matches(owner_import, sorted(set(dependencies(good, temp)) | {'ConcreteSpec.Spec.GrammarVocab'})):
-        raise SystemExit('equation-owner import control rejected')
-    if matches('import ConcreteSpec.SealedEquations.Spec.GrammarVocab\n' + good, dependencies(good, temp)):
-        raise SystemExit('an equation owner of an unused definer accepted')
-    # An equation-owner import is needed only if, without it, the module realizes a name the owner
-    # exports: a use of the realized lemma (needed), a use of the definition alone (unneeded).
-    owner = 'ConcreteSpec.SealedEquations.Spec.GrammarVocab'
-    owner_header = f'import {owner}\nopen ConcreteSpec\nset_option linter.defProp false in\n'
-    owner_used = owner_header + 'def ownerUse := @Surface0.Radix.basePrefix.eq_1\n'
-    owner_unused = owner_header + 'def ownerUse := @Surface0.Radix.basePrefix\n'
-    if unneeded_owner_imports(owner_used, temp) or not matches(owner_used, dependencies(owner_used, temp)):
-        raise SystemExit('needed equation-owner import control rejected')
-    if unneeded_owner_imports(owner_unused, temp) != [owner]:
-        raise SystemExit('unneeded equation-owner import control accepted')
-    fixed = rewrite(owner_unused, dependencies(owner_unused, temp), [owner])
-    if (module_imports(fixed, MODULES)[0] != ['ConcreteSpec.Spec.GrammarVocab'] or
-            unneeded_owner_imports(fixed, temp) or not matches(fixed, dependencies(fixed, temp))):
-        raise SystemExit(f'unneeded equation-owner rewrite failed:\n{fixed}')
+    with tempfile.TemporaryDirectory(prefix='sealed-equation-owner-') as directory:
+        equation_owner_controls(Path(directory) / 'Probe.lean', good, dependencies(good, temp))
     core_header = ('import ConcreteSpec.CoreEquations\nimport ConcreteSpec.Spec.Basics\n'
                    'open ConcreteSpec\ndef coreControl : Name := ⟨"core"⟩\n')
     core_used = core_header + 'set_option linter.defProp false in def coreUse := @List.any.eq_def\n'

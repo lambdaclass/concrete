@@ -1,5 +1,5 @@
 import Concrete.Memory.ReferenceSSA
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-! Every origin in a reference SSA graph comes from the Memory input. Eliminated
 virtual writes and lifetime operations retain their origins on block boundaries. -/

@@ -1,5 +1,5 @@
 import Concrete.Memory.ReferenceSSAContinuations
-import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.Interfaces.Formation
 
 /-! # Register allocation and use in the reference SSA construction -/
 

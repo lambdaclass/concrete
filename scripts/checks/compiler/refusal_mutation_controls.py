@@ -1,6 +1,5 @@
 """Qualify the pipeline audit, the independent unreachable-statement fixture and the backend
-policy revision controls against mutated specification and interface modules. Also qualify the
-shared validator's typed length-mismatch diagnostic.
+policy revision controls against mutated specification and interface modules.
 
 Run with `lake env python3 -B` after building the workspace, under the mutation-controls gate's
 time and memory bounds (scripts/checks/compiler/mutation_controls.sh). Each mutant rebuilds the mutated
@@ -311,6 +310,255 @@ def backend_policy_cases():
     return cases
 
 
+def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnostic,
+                      context=(), adapt=lambda source: source):
+    """Replay the named repository proof against a consistent variant library."""
+    roots = [changed.with_suffix("").as_posix().replace("/", ".")]
+    graph = module_graph(roots)
+    source = changed.read_text()
+    controls = (Path("ConcreteChecks/StageInterfaces") / f"{control}.lean").read_text()
+    anchor = f"\ntheorem {theorem}"
+    if controls.count(anchor) != 1:
+        raise HarnessError(f"{control}: expected exactly one theorem {theorem}")
+    proof = controls.split(anchor, 1)[1].split("\n\n", 1)[0]
+    lines = [
+        f"import {roots[0]}",
+        "",
+        "open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface",
+        "set_option warningAsError true",
+        *[line for line in controls.splitlines() if line.startswith(context)],
+    ]
+    lines += ["", f"theorem {theorem}{proof}"]
+    text = "\n".join(lines) + "\n"
+    sites = [number for number, line in enumerate(text.splitlines(), 1) if line.startswith(site)]
+    if len(sites) != 1:
+        raise HarnessError(f"{theorem}: expected exactly one proof site {site!r}")
+    target, = sites
+
+    def observe(variant):
+        probe = variant.directory / "StageContractProbe.lean"
+        probe.write_text(text)
+        return check(probe, variant.env)
+
+    def judge(result, expected):
+        if expected == 0:
+            if result.returncode != 0:
+                raise HarnessError(f"{label}: pristine proof failed\n{result.stdout}{result.stderr}")
+            print(f"ok   {label}: pristine proof compiles", flush=True)
+            return
+        found = errors(result.stdout)
+        if (result.returncode != 1 or len(found) != 1 or found[0][0] != target
+                or not found[0][1].startswith(diagnostic[0])
+                or not all(fragment in found[0][1] for fragment in diagnostic[1:])):
+            raise HarnessError(f"{label}: expected {diagnostic!r} at {theorem}:{target}\n"
+                               f"{result.stdout}{result.stderr}")
+        print(f"ok   {label}: {theorem} rejected at line {target}", flush=True)
+
+    if source.count(old) != 1:
+        raise HarnessError(f"{changed}: expected exactly one mutation site for {label}")
+    mutant = Variant(label, roots, {changed: adapt(source.replace(old, new))}, graph)
+    return [
+        Case(Variant(f"{label} pristine", roots, {}, graph), built(observe),
+             lambda result: judge(result, 0)),
+        Case(mutant, built(observe),
+             lambda result: judge(result, 1)),
+    ]
+
+
+def stage_failure_cases():
+    outcome = "  | .invalidInput _ | .validationFailed .. => .internal"
+    clause = "    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩"
+    return [
+        *pinned_proof_case(
+            "validation failure exit class", Path("Concrete/Interfaces/Carriers.lean"),
+            outcome, "  | .invalidInput _ => .internal\n  | .validationFailed .. => .refused",
+            "CarrierControls", "validationFailed_internal", "  rfl",
+            ("Tactic `rfl` failed", ".refused", ".internal")),
+        *pinned_proof_case(
+            "buildSSA excludes invalid input", PIPELINE, clause,
+            "    fun _ _ => True, fun _ _ => True⟩",
+            "Refusals", "buildSSA_invalidInput_excluded", "  change ∃ rejectedRule",
+            ("'change' tactic failed", "StageFailure.validationFailed", ".buildSSA.refusal")),
+    ]
+
+
+def restore_exact_account_proofs(source):
+    """Use the producer-dependent proof obligations with the reverted success field."""
+    fallback = """  refine ⟨IRPass.toStage_run_none pass h, hwf, ?_⟩
+  dsimp only [IRPass.toStage]
+  rw [h]
+  exact ⟨rfl, PassPostLang.identity hwf⟩"""
+    validated = """theorem IRPass.toStage_validated_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {k : IRPoint} (pass : IRPass lang profile k) :
+    (pass.toStage (language := language)).Validated ↔
+      ∀ input candidate account, AtLang.WF (language := language) input →
+        pass input = some (candidate, account) →
+        PassPostLang (language := language) input candidate account := by
+  constructor
+  · intro hval input candidate account hwf hpass
+    have hrun : Graph (pass.toStage (language := language)).run input candidate :=
+      IRPass.toStage_run_some pass hpass
+    have hok := (hval.1 input candidate hwf hrun).2
+    dsimp only [IRPass.toStage] at hok
+    rw [hpass] at hok
+    exact hok.2
+  · intro hall
+    constructor
+    · intro input output hwf ran
+      change pass.runOrIdentity input = .ok output at ran
+      unfold IRPass.runOrIdentity at ran
+      cases hpass : pass input with
+      | none =>
+        rw [hpass] at ran
+        cases Except.ok.inj ran
+        have hid := PassPostLang.identity (language := language) hwf
+        refine ⟨hwf, ?_⟩
+        dsimp only [IRPass.toStage]
+        rw [hpass]
+        exact ⟨rfl, hid⟩
+      | some pair =>
+        rcases pair with ⟨candidate, account⟩
+        rw [hpass] at ran
+        cases Except.ok.inj ran
+        have hpost := hall input output account hwf hpass
+        refine ⟨hpost.1, ?_⟩
+        dsimp only [IRPass.toStage]
+        rw [hpass]
+        exact ⟨rfl, hpost⟩
+    · intro input failure _ ran
+      change pass.runOrIdentity input = .error failure at ran
+      unfold IRPass.runOrIdentity at ran
+      cases hpass : pass input with
+      | none => rw [hpass] at ran; cases ran
+      | some pair => rw [hpass] at ran; cases ran"""
+    folded = """theorem foldPasses_validated_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {k : IRPoint} (passes : List (IRPass lang profile k)) :
+    (foldPasses (language := language) passes).Validated ↔
+      ∀ pass ∈ passes, (pass.toStage (language := language)).Validated := by
+  induction passes with
+  | nil => exact ⟨fun _ _ hm => (List.not_mem_nil hm).elim, fun _ => Pipeline.Validated.done⟩
+  | cons pass rest ih =>
+    constructor
+    · intro hval p hp
+      have ⟨hpass, hrest⟩ : (pass.toStage (language := language)).Validated ∧
+          (foldPasses (language := language) rest).Validated := by
+        cases rest with
+        | nil =>
+          cases hval with
+          | last hv => exact ⟨hv, .done⟩
+        | cons _ _ =>
+          cases hval with
+          | next hv _ htail => exact ⟨hv, htail⟩
+      rcases List.mem_cons.mp hp with rfl | htail
+      · exact hpass
+      · exact (ih.mp hrest) p htail
+    · intro hall
+      exact foldPasses_cons_validated (hall pass List.mem_cons_self)
+        (ih.mpr fun p hp => hall p (List.mem_cons_of_mem _ hp))"""
+    source = source.replace(
+        "  exact ⟨IRPass.toStage_run_none pass h, hwf, _, PassPostLang.identity hwf⟩", fallback,
+    )
+    start = source.index("theorem IRPass.toStage_validated_iff")
+    end = source.index("theorem IRPass.toStage_validated_of_exactAccount", start)
+    source = source[:start] + validated + "\n\n" + source[end:]
+    source = source.replace(
+        "(IRPass.toStage_validated_iff pass).mpr fun input candidate account wf ran =>\n"
+        "    ⟨account, exactAccount input candidate account wf ran⟩",
+        "(IRPass.toStage_validated_iff pass).mpr exactAccount",
+    )
+    start = source.index("theorem foldPasses_validated_iff")
+    end = source.index("theorem foldPasses_trusted", start)
+    source = source[:start] + folded + "\n\n" + source[end:]
+    return source.replace(
+        "((foldPasses_validated_iff passes).mpr fun pass mem => (IRPass.toStage_validated_iff pass).mp (hpasses pass mem))",
+        "((foldPasses_validated_iff passes).mpr hpasses)",
+    )
+
+
+def stage_success_cases():
+    return pinned_proof_case(
+        "pass success depends on candidates", PIPELINE,
+        "  success input output := ∃ account, PassPostLang (language := language) input output account",
+        "  success input output :=\n"
+        "    match pass input with\n"
+        "    | some (candidate, account) => output = candidate ∧ PassPostLang (language := language) input candidate account\n"
+        "    | none => output = input ∧ PassPostLang (language := language) input input (Account.identityFor input)",
+        "PassListControls", "stage_success_independent_of_returned_account", "  rfl",
+        ("Tactic `rfl` failed", "first", "second"),
+        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "),
+        adapt=restore_exact_account_proofs)
+
+
+def build_ssa_reachability_cases():
+    """Recheck the structural theorem with its totality proof local to the observer."""
+    memory = Path("Concrete/Memory")
+    producer = memory / "ReferenceSSA.lean"
+    origins = memory / "ReferenceSSAOrigins.lean"
+    sound = (memory / "ReferenceSSASound.lean").read_text()
+    structural = (memory / "ReferenceSSAValidation.lean").read_text()
+    helper = sound.split("\ntheorem buildSSA_of_functionsFormed", 1)[1].split(
+        "\nend Concrete.Memory.ReferenceSSA", 1)[0].rstrip()
+    proof_start = "theorem buildSSA_structural"
+    proof = structural[structural.index(proof_start):].split("\n\n", 1)[0]
+    header, body = proof.split(":= by\n", 1)
+    local_proof = "have buildSSA_of_functionsFormed" + helper
+    imports = sorted({
+        line for line in (sound + structural).splitlines()
+        if line.startswith("import ") and line != "import Concrete.Memory.ReferenceSSASound"
+    })
+    observer = "\n".join(imports) + (
+        "\n\nnamespace Concrete.Memory.ReferenceSSA\n"
+        "\nopen ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces\n\n"
+    ) + header + ":= by\n" + "\n".join(
+        f"  {line}" for line in local_proof.splitlines()
+    ) + "\n" + body + "\n\nend Concrete.Memory.ReferenceSSA\n"
+    target = next(i for i, line in enumerate(observer.splitlines(), 1)
+                  if line.strip() == "simp only [run,bind,Except.bind]")
+    roots = [line.removeprefix("import ") for line in imports]
+    graph = module_graph(roots)
+    source = producer.read_text()
+    start = source.index(" := do\n", source.index("def buildSSA ")) + len(" := ")
+    end = source.index("\n\ntheorem buildSSA_registerFormation", start)
+    source = source[:start] + ".error (.validationFailed ⟨``SSA.RegisterFormation, 1⟩ .program)" + source[end:]
+    source = source.replace("(memory : EarlyMem slice profile) : Except StageFailure (EarlySSA slice profile)",
+                            "(_memory : EarlyMem slice profile) : Except StageFailure (EarlySSA slice profile)")
+
+    def vacuous_success_proofs(text, count):
+        import re
+        result, changed = re.subn(r"(?m)^  unfold buildSSA at hOk\n(?:(?!\n\n)[\s\S])*",
+                                  "  cases hOk", text)
+        if changed != count:
+            raise HarnessError(f"expected {count} successful-build proof adaptations, got {changed}")
+        return result
+
+    mutant = Variant("always fail buildSSA validation", roots, {
+        producer: vacuous_success_proofs(source, 2),
+        origins: vacuous_success_proofs(origins.read_text(), 1),
+    }, graph)
+
+    def observe(variant):
+        probe = variant.directory / "BuildSSAReachability.lean"
+        probe.write_text(observer)
+        return check(probe, variant.env)
+
+    def judge(result, mutated):
+        if not mutated and result.returncode == 0:
+            print("ok   buildSSA_structural: pristine proof compiles", flush=True)
+            return
+        found = errors(result.stdout)
+        if mutated and result.returncode == 1 and found and all(
+                line == target and error == "`simp` made no progress" for line, error in found):
+            print("ok   buildSSA_structural: rejects the always-failing builder", flush=True)
+            return
+        raise HarnessError(f"buildSSA_structural: unexpected verdict\n{result.stdout}{result.stderr}")
+
+    return [
+        Case(Variant("buildSSA reachability pristine", roots, {}, graph), built(observe),
+             lambda result: judge(result, False)),
+        Case(mutant, built(observe), lambda result: judge(result, True)),
+    ]
+
+
 def validation_cases():
     control = Path("ConcreteChecks/Validation.lean")
     lockstep = Path("Concrete/Validation/Lockstep.lean")
@@ -350,7 +598,11 @@ def validation_cases():
 def main():
     configure(MEASUREMENTS)
     audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
-    cases = [*audit_cases(audits), *unreachable_cases(), *backend_policy_cases(), *validation_cases()]
+    cases = [
+        *audit_cases(audits), *unreachable_cases(), *backend_policy_cases(),
+        *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases(),
+        *validation_cases(),
+    ]
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")

@@ -1,7 +1,7 @@
 import Concrete.Memory.Validate
-import Concrete.SealedEquations.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Formation
 import ConcreteSpec.CoreEquations
 
 set_option maxRecDepth 65536

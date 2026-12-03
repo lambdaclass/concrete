@@ -1,7 +1,7 @@
 import Concrete.Memory
 import Concrete.BIR
 import Std.Data.HashMap.Lemmas
-import Concrete.SealedEquations.Interfaces.Pipeline
+import Concrete.Interfaces.Pipeline
 
 namespace Concrete.SSA
 open BIR

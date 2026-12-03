@@ -439,6 +439,12 @@ private theorem PlacedBlock.promotionPlaces {locals : LocalTypes Ty} {graph : Me
     MemoryBlock.promotionPlaces new = MemoryBlock.promotionPlaces old := by
   simp only [MemoryBlock.promotionPlaces, placed.params, placed.ending, placed.body.promotionPlaces]
 
+private theorem BodyPlacement.addressOperands {locals : LocalTypes Ty} {live : PlaceId → Option Bool}
+    {xs ys : List (LocatedOp (MemoryInst lang))} (placement : BodyPlacement locals live xs ys) :
+    ys.flatMap (fun op => op.instruction.addressOperands) =
+      xs.flatMap (fun op => op.instruction.addressOperands) := by
+  induction placement <;> simp_all [MemoryInst.addressOperands]
+
 /-- The only inserted instructions are lifetime markers, which carry no promoted places. -/
 theorem lowerGraph_promotionPlacesWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
@@ -452,15 +458,29 @@ theorem lowerGraph_promotionPlacesWF {mir : MIR lowering profile} {memory : Inte
     | ok functions =>
       simp only [prepared, placed, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
       subst memory
-      rintro ⟨fn, locals, graph⟩ hf block hb p hp
-      obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
-      obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
-      obtain ⟨old, ho, link⟩ := placement.blocks.backward _ hb
       obtain ⟨functionsEq, storageEq⟩ := prepareGraph_promotionView prepared
-      rw [functionsEq] at hs
-      rw [link.promotionPlaces] at hp
-      have decls : (mir.promotionView (language := language)).declarations = mir.declarations := rfl
-      simpa only [storageEq, decls] using formed _ hs _ ho p hp
+      have sourceBlock (fn locals graph) (hf : (fn, locals, graph) ∈ functions)
+          (block : MemoryBlock lowering) (hb : block ∈ graph.blocks.toList) :
+          ∃ srcGraph, (fn, locals, srcGraph) ∈ (mir.promotionView (language := language)).functions ∧
+            ∃ old ∈ srcGraph.blocks.toList, PlacedBlock locals srcGraph old block := by
+        obtain ⟨⟨_, _, srcGraph⟩, hs, rel⟩ := (traversal_mapM placeFunction placed).backward _ hf
+        obtain ⟨rfl, rfl, placement⟩ := placeFunction_shape rel
+        exact ⟨srcGraph, functionsEq ▸ hs, placement.blocks.backward _ hb⟩
+      refine ⟨?_, ?_, ?_⟩
+      · rintro ⟨fn, locals, graph⟩ hf block hb p hp
+        obtain ⟨srcGraph, hs, old, ho, link⟩ := sourceBlock fn locals graph hf block hb
+        exact formed.1 _ hs old ho p (link.promotionPlaces ▸ hp)
+      · rintro ⟨fn, locals, graph⟩ hf block hb op hop addr ha
+        obtain ⟨srcGraph, hs, old, ho, link⟩ := sourceBlock fn locals graph hf block hb
+        have member : addr ∈ block.body.flatMap (fun op => op.instruction.addressOperands) :=
+          List.mem_flatMap.mpr ⟨op, hop, ha⟩
+        rw [link.body.addressOperands] at member
+        obtain ⟨source, member, hAddr⟩ := List.mem_flatMap.mp member
+        exact formed.2.1 _ hs old ho source member addr hAddr
+      · rintro ⟨fn, locals, graph⟩ hf block hb p hp
+        obtain ⟨srcGraph, hs, old, ho, link⟩ := sourceBlock fn locals graph hf block hb
+        have decls : (mir.promotionView (language := language)).declarations = mir.declarations := rfl
+        simpa only [storageEq, decls] using formed.2.2 _ hs old ho p (link.promotionPlaces ▸ hp)
 
 /-- Lifetime placement preserves the physically classified parameter destinations. -/
 theorem lowerGraph_virtualParamsWF {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
@@ -560,8 +580,8 @@ theorem lowerGraph_formation {mir : MIR lowering profile} {memory : Interfaces.M
       have decls := walk.keys (fun e => (e.1, e.2.1)) (fun e => (e.1, e.2.1))
         fun _ _ h => Prod.ext (placeFunction_shape h).1 (placeFunction_shape h).2.1
       obtain ⟨layouts, layoutKeys, slots, geometry⟩ := prepareGraph_layouts (memory := memory)
-        prep rfl rfl decls.symm source.1
-      obtain ⟨keys, storageKeys, storage, valid⟩ := prepareGraph_tables prep source.1
+        prep rfl rfl decls.symm source.tablesWF
+      obtain ⟨keys, storageKeys, storage, valid⟩ := prepareGraph_tables prep source.tablesWF
       have retained fn locals graph (h : (fn, locals, graph) ∈ graphs.functions) :
           ∃ placed, (fn, locals, placed) ∈ memory.functions := by
         obtain ⟨⟨_, _, placed⟩, hm, rel⟩ := walk.forward _ h
@@ -572,10 +592,10 @@ theorem lowerGraph_formation {mir : MIR lowering profile} {memory : Interfaces.M
         have m : ∃ logical, (fn, locals, logical) ∈ mir.logicalView.functions :=
           ⟨_, List.mem_map_of_mem (f := fun (e : FnId × _ × MIRGraph lowering) => (e.1, _)) h⟩
         obtain ⟨_, hm⟩ := m
-        exact (source.1.2.2.2.2.2.2 _ _ _ hm).1
+        exact (source.tablesWF.2.2.2.2.2.2 _ _ _ hm).1
       have promoted := prepareGraph_promotion (memory := memory) prep rfl retained
         (show (List.map Prod.fst mir.functions).Nodup from by
-          simpa only [Interfaces.MIR.logicalView, AList.map, List.map_map, Function.comp_def] using source.1.1) sourceLocals
+          simpa only [Interfaces.MIR.logicalView, AList.map, List.map_map, Function.comp_def] using source.tablesWF.1) sourceLocals
       have origins (o : Origin) : o ∈ memory.origins ↔ o ∈ mir.logicalView.origins := by
         rw [← prepareGraph_origins prep]
         change o ∈ functions.flatMap _ ↔ _
@@ -600,7 +620,7 @@ theorem lowerGraph_formation {mir : MIR lowering profile} {memory : Interfaces.M
           List.map (fun e => (e.1, e.2.1)) (mir.logicalView (language := language)).functions :=
         decls.symm.trans prepDecls
       have hRetained : RetainsTypedRoots mir memory :=
-        RetainsTypedRoots.of_logicalView_inventories_eq invEq source.1
+        RetainsTypedRoots.of_logicalView_inventories_eq invEq source.tablesWF
       have hMut : MutableLocalsWF memory.functions memory.mutableLocals := by
         refine ⟨source.mutableLocalsWF.1, fun fn roots hmem => ?_⟩
         obtain ⟨locals, _, hlogFn, hroots⟩ := source.mutableLocalsWF.2 fn roots hmem
@@ -613,9 +633,9 @@ theorem lowerGraph_formation {mir : MIR lowering profile} {memory : Interfaces.M
       refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, layouts, promoted, hRetained, ?_, ?_⟩
       · rw [← logicalView_origins mir]
         exact ⟨fun o => (origins o).mp, fun o => (origins o).mpr⟩
-      · refine ⟨⟨fnKeys ▸ source.1.1, source.1.2.1, storageKeys ▸ source.1.1,
-            layoutKeys ▸ source.1.1, storage, slots, ?_⟩,
-          fnKeys ▸ source.2.1, fun o h => source.2.2.1 o ((origins o).mp h), geometry,
+      · refine ⟨⟨fnKeys ▸ source.tablesWF.1, source.tablesWF.2.1, storageKeys ▸ source.tablesWF.1,
+            layoutKeys ▸ source.tablesWF.1, storage, slots, ?_⟩,
+          fnKeys ▸ source.entry_mem, fun o h => source.origins_bind o ((origins o).mp h), geometry,
           source.declarationsWF, hMut, layouts, ?_, ?_⟩
         · intro fn locals graph hm
           obtain ⟨⟨oldFn, oldLocals, src⟩, hs, rel⟩ := walk.backward _ hm

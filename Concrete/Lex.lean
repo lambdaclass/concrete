@@ -1,7 +1,7 @@
 import Concrete.Interfaces.Carriers
 import Concrete.Refusal
 import ConcreteSpec.Proofs.Surface0
-import ConcreteSpec.SealedEquations.Spec.GrammarVocab
+import ConcreteSpec.Spec.GrammarVocab
 
 /-!
 # Settled lexer components

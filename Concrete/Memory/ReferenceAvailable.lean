@@ -18,11 +18,19 @@ structure Available (classes : AList PlaceId StorageClass) (env : EarlySSAEnv sl
   formed : SSAEnv.LiteralsFormed (language := sliceLanguage slice) env
 
 def Classified (classes : AList PlaceId StorageClass) (ps : List (Sigma (MemoryPlace EarlyTy))) : Prop :=
-  ∀ p ∈ ps, AList.lookup classes p.2.logical.root = some p.2.storage ∧
-    (p.2.storage = .virtual → p.2.logical.path = [])
+  (∀ p ∈ ps, AList.lookup classes p.2.logical.root = some p.2.storage) ∧ WholeVirtual ps
 
 theorem Classified.whole {classes ps} (h : Classified classes ps) : WholeVirtual ps :=
-  fun p hp => (h p hp).2
+  h.2
+
+theorem Classified.place {classes ps} (h : Classified classes ps) (p) (member : p ∈ ps) :
+    AList.lookup classes p.2.logical.root = some p.2.storage ∧
+      (p.2.storage = .virtual → p.2.logical.path = []) :=
+  ⟨h.1 p member, h.whole p member⟩
+
+theorem Classified.mono {classes ps qs} (h : Classified classes ps) (subset : qs ⊆ ps) :
+    Classified classes qs :=
+  ⟨fun p hp => h.1 p (subset hp), fun p hp => h.whole p (subset hp)⟩
 
 theorem Available.after_read {cs} {env : EarlySSAEnv slice} {facts} (av : Available cs env facts)
     {ty} (r : MemoryRead EarlyTy (EarlyLowering slice).literal ty) :
@@ -90,8 +98,8 @@ theorem lowerDestructureBindings_total {cs} {env : EarlySSAEnv slice} {facts} (a
   | nil => exact ⟨[],[],env,first,rfl,av⟩
   | cons d ds ih =>
     obtain ⟨field,ty,d⟩ := d
-    obtain ⟨stores1,mid,write,avail⟩ := lowerWrite_total av o d (.value ⟨first⟩) (ok _ (.head _)) rfl
-    obtain ⟨bs,stores2,final,nr,tail,done⟩ := ih avail (first+1) (fun p h => ok p (.tail _ h))
+    obtain ⟨stores1,mid,write,avail⟩ := lowerWrite_total av o d (.value ⟨first⟩) (ok.place _ (.head _)) rfl
+    obtain ⟨bs,stores2,final,nr,tail,done⟩ := ih avail (first+1) (ok.mono fun _ h => .tail _ h)
     refine ⟨(field,⟨ty,⟨first⟩⟩)::bs,stores1++stores2,final,nr,?_,?_⟩
     · simp [lowerDestructureBindings,write,tail,bind,Except.bind,pure,Except.pure]
     · simpa only [List.flatMap_cons,BindingEvent.after_append] using done
@@ -233,7 +241,7 @@ theorem lowerTerm_total {profile : Profile} {m : Interfaces.Memory (EarlyLowerin
     simp only [p,needed,plans] at ok
     simp only [lowerEdgeBlock,ok,bind,Except.bind,pure,Except.pure,Except.ok.injEq]; exact ⟨_,rfl⟩
   have paths : WholeVirtual b.ending.promotionPlaces :=
-    fun p h => (wf.2.2.2.2 _ hf b hb p (List.mem_append_right _ h)).2.1
+    fun p h => wf.promotion.2.2.2.1 _ hf b hb p (List.mem_append_right _ h)
   have sig := (wf.tablesWF.2.2.2.2.2.2 fn ls g hf).2.2
   cases eq : b.ending with
   | invalid =>

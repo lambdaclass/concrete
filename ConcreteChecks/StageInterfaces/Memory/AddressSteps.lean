@@ -1,6 +1,6 @@
 import Concrete.Memory.Execution
 import ConcreteChecks.StageInterfaces.Memory.Addresses
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 open Concrete
 open Concrete.Interfaces

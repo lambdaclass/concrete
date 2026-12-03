@@ -3,10 +3,9 @@ import Concrete.Interfaces.Pipeline
 import Concrete.Lex.StreamProofs
 import Concrete.IntegratedCore
 import Concrete.Parse
-import Concrete.SealedEquations.Interfaces.Carriers
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Formation
-import Concrete.SealedEquations.Interfaces.Pipeline
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Formation
 
 /-!
 # Slice 0 freeze controls (unit F9c): `passesAt` folds, `RoutePipeline` indexing, and `AccountsFor`
@@ -1664,7 +1663,7 @@ private theorem validatedBIRRenamePass_validated (srcB dstB : Nat)
         rw [hIn]; with_unfolding_all exact List.mem_cons_self
       exact hWF.2.2.2.1 orig0 hOrigMem
     rw [hIn]
-    exact birBlockP_passPost input.project srcB dstB hSpan hRegBIR
+    exact ⟨_, birBlockP_passPost input.project srcB dstB hSpan hRegBIR⟩
   · cases hpass
 
 /-- Control 2b: Nonidentity block renaming satisfies `PassPost` (with non-empty remapped
@@ -2009,7 +2008,8 @@ private theorem birSharedOriginTwoOps_wf : birSharedOriginTwoOps.WF (language :=
 
 /-- Control 3a: Swapped trap origins (both under position-wise accounting and under cross-mapped
 accounting) AND lost shared-origin occurrence (even though the `Origin` remains in `origins`) are
-ALL rejected by `AccountsFor`, `PassPost`, and `IRPass.toStage.Validated`. -/
+rejected by `AccountsFor` and `PassPost`. The trap swaps also fail `IRPass.toStage.Validated`,
+and the lost occurrence fails `IRPass.ExactAccount` for the returned account. -/
 theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
     let origBIR := birTwoTrapSites false
     let swappedBIR := birTwoTrapSites true
@@ -2034,13 +2034,13 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
     -- (so NO accounting witness can validate swapping trap sites):
     (∀ acc, ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir) origBIR swappedBIR acc) ∧
     ¬ (swapCrossPass.toStage (language := s0Core)).Validated ∧
-    -- 3. Lost shared-origin occurrence: `PreservesOrigins` holds, yet `AccountsFor`, `PassPost`, and `Validated` reject it!
+    -- 3. Lost shared-origin occurrence: `PreservesOrigins` holds, yet `AccountsFor`, `PassPost`, and `ExactAccount` reject its returned account.
     PreservesOrigins birSharedOriginTwoOps.origins birSharedOriginDropped.origins ∧
     ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc ∧
     ¬ PassPost (slice := slice0) (profile := llvmProfile) (k := .bir)
       birSharedOriginTwoOps birSharedOriginDropped lostAcc ∧
-    ¬ (lostPass.toStage (language := s0Core)).Validated := by
+    ¬ lostPass.ExactAccount (language := s0Core) := by
   intro origBIR swappedBIR posAcc crossAcc swapPosPass swapCrossPass lostAcc lostPass
   have hNoPos : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
       origBIR swappedBIR posAcc := by decide
@@ -2072,15 +2072,15 @@ theorem accountsFor_swapped_trap_origins_and_lost_shared_origin_rejected :
   refine ⟨hNoPos, fun h => hNoPos h.2.2.2.2.2.1, ?_, fun _ h => hNoRef h.2.2.2.2.2.2, ?_,
     hPresOrig, hNoLost, fun h => hNoLost h.2.2.2.2.2.1, ?_⟩
   · intro hVal
-    have hPost := (IRPass.toStage_validated_iff swapPosPass).mp hVal origBIR swappedBIR posAcc
-      birTwoTrapSites_wf rfl
-    exact hNoPos hPost.2.2.2.2.2.1
-  · intro hVal
-    have hPost := (IRPass.toStage_validated_iff swapCrossPass).mp hVal origBIR swappedBIR crossAcc
+    obtain ⟨_, hPost⟩ := (IRPass.toStage_validated_iff swapPosPass).mp hVal origBIR swappedBIR posAcc
       birTwoTrapSites_wf rfl
     exact hNoRef hPost.2.2.2.2.2.2
   · intro hVal
-    have hPost := (IRPass.toStage_validated_iff lostPass).mp hVal birSharedOriginTwoOps
+    obtain ⟨_, hPost⟩ := (IRPass.toStage_validated_iff swapCrossPass).mp hVal origBIR swappedBIR crossAcc
+      birTwoTrapSites_wf rfl
+    exact hNoRef hPost.2.2.2.2.2.2
+  · intro hVal
+    have hPost := hVal birSharedOriginTwoOps
       birSharedOriginDropped lostAcc birSharedOriginTwoOps_wf rfl
     exact hNoLost hPost.2.2.2.2.2.1
 
@@ -2524,8 +2524,186 @@ theorem helper_function_elimination_and_mutation_controls :
     ⟨birUncalledHelper_wf 99 (by decide), rfl, rfl, rfl, (fun _ _ h => nomatch h), by decide, hRefUncalledMut⟩,
     by decide, birCalledHelper_wf 99 (by decide), hNoRefCalledMut, fun h => hNoRefCalledMut h.2.2.2.2.2.2, ?_⟩
   intro hVal
-  have hPost := (IRPass.toStage_validated_iff mutCalledPass).mp hVal called1 called99
+  obtain ⟨_, hPost⟩ := (IRPass.toStage_validated_iff mutCalledPass).mp hVal called1 called99
     (Account.identityFor (point := .bir) called1) (birCalledHelper_wf 1 (by decide)) rfl
   exact hNoRefCalledMut hPost.2.2.2.2.2.2
+
+private theorem birSharedOriginDropped_wf : birSharedOriginDropped.WF (language := s0Core) := by
+  refine ⟨by decide, ?_, by decide, ?_, (fun _ h => nomatch h), ?_⟩
+  · intro fn hfn blk hblk slot htrap
+    rcases List.mem_singleton.mp hfn with rfl
+    rcases List.mem_singleton.mp hblk with rfl
+    cases htrap
+  · intro orig horig
+    have h : orig ∈ ([orig0] : List Origin) := by with_unfolding_all exact horig
+    rcases List.mem_singleton.mp h with rfl
+    exact span0_binds
+  letI := s0Core.typeDecidableEq
+  exact (Concrete.Memory.checkView_iff _).mp (by with_unfolding_all decide)
+
+private theorem shared_origin_drop_refines :
+    let exec := BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
+    BehaviorRefinement exec exec exec.result exec.result
+      birSharedOriginTwoOps birSharedOriginDropped := by
+  intro exec
+  let q0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
+  let q1 := mkRegState llvmProfile ctrlMain 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
+  let p2 := mkRegState llvmProfile ctrlMain 0 2 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
+    [(⟨1⟩, .scalar (.int .u8 7)), (⟨0⟩, .scalar (.int .u8 42))]
+  have qStep : exec.step birSharedOriginDropped q0 q1 := by
+    with_unfolding_all
+      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
+        _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
+    apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
+    · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+    · exact .nil _
+  have pStep0 : exec.step birSharedOriginTwoOps q0 q1 := by
+    with_unfolding_all
+      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
+        _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
+    apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
+    · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+    · exact .nil _
+  have pStep1 : exec.step birSharedOriginTwoOps q1 p2 := by
+    with_unfolding_all
+      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 7)], q1, [], .scalar (.int .u8 7), [],
+        _, {p2 with instruction := 1}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
+    apply Memory.WriteParams.cons (started := {q1 with live := [⟨1⟩, ⟨0⟩]})
+    · exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
+    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+    · exact .nil _
+  let droppedBlock : MemoryBlock s0Lang :=
+    ⟨⟨0⟩, [],
+      [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty)
+        ⟨⟨⟨0⟩, []⟩, .virtual⟩ () (.cons (.literal ⟨[42]⟩) .nil) [] []⟩],
+      .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩
+  have qUnique : ∀ next, exec.step birSharedOriginDropped q0 next → next = q1 := by
+    intro next ⟨_, hst, _⟩
+    change (birSharedOriginDropped.memoryView (language := s0Core)).Step q0 next true at hst
+    simp only [Memory.Step, q0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    cases hex : next.resourceExhausted with
+    | true =>
+      rw [ite_eq_left (by simp [hex])] at hst
+      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
+      have hb : blk = droppedBlock := by
+        with_unfolding_all exact Option.some.inj hblk.symm
+      subst blk
+      dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
+      obtain ⟨values, afterReads, operands, result, effects, changed, stored,
+        hReads, _, hOperands, hOp, _, hStore, _⟩ := hinst
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReads.symm)
+      cases Option.some.inj hOperands
+      obtain ⟨_, computed, rfl, rfl⟩ := hOp
+      with_unfolding_all
+        change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
+      cases computed
+      exfalso
+      apply hStore.2.2
+      with_unfolding_all
+        exact True.intro
+    | false =>
+      rw [ite_eq_right (by simp [hex])] at hst
+      obtain ⟨blk, hblk, hinst⟩ := hst
+      have hb : blk = droppedBlock := by
+        with_unfolding_all exact Option.some.inj hblk.symm
+      subst blk
+      dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
+      obtain ⟨values, afterReads, operands, result, effects, changed, stored,
+        hReads, _, hOperands, hOp, _, hStore, rfl⟩ := hinst
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hReads.symm)
+      cases Option.some.inj hOperands
+      obtain ⟨_, computed, rfl, rfl⟩ := hOp
+      with_unfolding_all
+        change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
+      cases computed
+      change birSharedOriginDropped.memoryView.WriteParams _ _ _ stored false at hStore
+      cases hStore with
+      | cons hBegin hWrite hRest =>
+        rcases hBegin.2 with ⟨_, rfl⟩ | ⟨hMat, _⟩
+        · have hStored : _ = {q1 with instruction := 0} := Option.some.inj hWrite.2.2.1.symm
+          rw [hStored] at hRest
+          cases hRest
+          with_unfolding_all rfl
+        · exact absurd hMat (by intro h; cases h)
+  have qInit : ∀ q, exec.initial birSharedOriginDropped q → q = q0 := by
+    intro q h
+    with_unfolding_all exact h
+  have qEnd : ∀ o, exec.result birSharedOriginDropped q1 o ↔ o = retObs 42 := by
+    intro o
+    change birSharedOriginDropped.hostedResult (language := s0Core) q1 = some o ↔ _
+    have result : birSharedOriginDropped.hostedResult (language := s0Core) q1 = some (retObs 42) :=
+      by with_unfolding_all rfl
+    rw [result]
+    exact ⟨fun h => (Option.some.inj h).symm, fun h => h ▸ rfl⟩
+  exact (DetChain.cons qStep qUnique (.nil q1)).refines
+    ⟨q0, by with_unfolding_all rfl, .cons pStep0 (.cons pStep1 (.nil _))⟩
+    (by with_unfolding_all rfl) qInit qEnd (by with_unfolding_all rfl)
+
+open Classical in
+/-- The shared-origin drop validates with a dead-value witness even when the pass returns
+an account that omits the eliminated occurrence. -/
+theorem shared_origin_drop_stage_verdict :
+    let lostAcc : Account :=
+      { mapped := [(⟨ctrlMain, ⟨0⟩, .instruction 0⟩, [⟨ctrlMain, ⟨0⟩, .instruction 0⟩])],
+        eliminated := [] }
+    let pass : IRPass s0Lang llvmProfile .bir := fun input =>
+      if input = birSharedOriginTwoOps then some (birSharedOriginDropped, lostAcc) else none
+    (pass.toStage (language := s0Core)).Validated ∧ ¬ pass.ExactAccount (language := s0Core) := by
+  intro lostAcc pass
+  have run : pass birSharedOriginTwoOps = some (birSharedOriginDropped, lostAcc) := by
+    change (if birSharedOriginTwoOps = birSharedOriginTwoOps then
+      some (birSharedOriginDropped, lostAcc) else none) = _
+    rw [ite_eq_left (Eq.refl birSharedOriginTwoOps)]
+  constructor
+  · apply (IRPass.toStage_validated_iff pass).mpr
+    intro input candidate account _ ran
+    change (if input = birSharedOriginTwoOps then some (birSharedOriginDropped, lostAcc) else none) =
+      some (candidate, account) at ran
+    split at ran
+    next h =>
+      subst input
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ran).symm
+      let witness : Account :=
+        { mapped := [(⟨ctrlMain, ⟨0⟩, .instruction 0⟩, [⟨ctrlMain, ⟨0⟩, .instruction 0⟩])],
+          eliminated := [(⟨ctrlMain, ⟨0⟩, .instruction 1⟩, .deadValue)] }
+      refine ⟨witness, birSharedOriginDropped_wf, rfl, rfl, rfl, (fun _ _ h => nomatch h),
+        ?_, shared_origin_drop_refines⟩
+      decide
+    next => cases ran
+  · intro exactAccount
+    have post := exactAccount birSharedOriginTwoOps birSharedOriginDropped lostAcc
+      birSharedOriginTwoOps_wf run
+    exact (by decide : ¬ AccountsFor (slice := slice0) (profile := llvmProfile) (point := .bir)
+      birSharedOriginTwoOps birSharedOriginDropped lostAcc) post.2.2.2.2.2.1
+
+private def requireOutput (value : Nat) : Stage Nat Unit Nat where
+  run _ := .ok value
+  kind := .directProof
+  inputInvariant _ := True
+  outputInvariant _ := True
+  success _ output := output = value
+  refusal _ _ := False
+
+private def requireInput (value : Nat) : Stage Nat Unit Nat where
+  run _ := .ok value
+  kind := .directProof
+  inputInvariant _ := True
+  outputInvariant _ := True
+  success input _ := input = value
+  refusal _ _ := False
+
+theorem certified_rejects_mismatched_middle :
+    ¬ (Pipeline.next (requireOutput 1) (.next (requireInput 2) .done)).Certified 0 2 := by
+  rintro ⟨_, ⟨_, rfl, _⟩, _, ⟨_, impossible, _⟩, _⟩
+  cases impossible
+
+theorem stage_success_independent_of_returned_account
+    (input output : BIR s0Lang llvmProfile) (first second : Account) :
+    (IRPass.toStage (language := s0Core) (fun _ => some (output, first) : IRPass s0Lang llvmProfile .bir)).success input output =
+    (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := by
+  unfold IRPass.toStage
+  rfl
 
 end StageInterfaceControls.PassListControls

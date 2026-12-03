@@ -2,7 +2,7 @@ import Concrete.Memory.StepSimulation
 import Concrete.Memory.BindingStarts
 import Concrete.Memory.Promotion
 import Concrete.Interfaces.Pipeline
-import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Interfaces.Contracts
 
 /-!
 # Production MIR-to-Memory lowering and universal stage validation
@@ -1612,7 +1612,7 @@ private theorem MIRCovering.logicalView_viewWF {language : CoreLanguage}
       rcases he : src.functions[i] with ⟨f1, l1, g1⟩
       rw [he] at hfEq hlEq; exact Prod.ext hfEq.symm (Prod.ext hlEq.symm rfl)
     constructor
-    · obtain ⟨hLocNd, _, hSigSrc⟩ := hWF.1.2.2.2.2.2.2 _ _ _ hMemSrcLog
+    · obtain ⟨hLocNd, _, hSigSrc⟩ := hWF.tablesWF.2.2.2.2.2.2 _ _ _ hMemSrcLog
       refine ⟨hLocNd, toLogicalGraph_wf.mpr hcov.dstWF, ?_⟩
       obtain ⟨sig, hSigLu, ⟨eb1, heb1, heb1Id, heb1Params⟩, hBlksSrc⟩ := hSigSrc
       obtain ⟨eb2, heb2, heb2Id⟩ := hcov.dstWF.2.1
@@ -1676,18 +1676,18 @@ private theorem MIRCovering.logicalView_viewWF {language : CoreLanguage}
       rw [h.declarations]
       exact hWF.opSignaturesWF _ hMemSrcLog _ srcBlock _ hop
   have tables : (dst.logicalView (language := language)).TablesWF :=
-    ⟨hFnKeys ▸ hWF.1.1, by change (List.map Prod.fst dst.signatures).Nodup; rw [h.signatures]; exact hWF.1.2.1,
-    hStorKeys ▸ hWF.1.2.2.1, hWF.1.2.2.2.1, hStorEq ▸ hWF.1.2.2.2.2.1, hWF.1.2.2.2.2.2.1, fun f ls g hf => (blockFacts f ls g hf).1⟩
+    ⟨hFnKeys ▸ hWF.tablesWF.1, by change (List.map Prod.fst dst.signatures).Nodup; rw [h.signatures]; exact hWF.tablesWF.2.1,
+    hStorKeys ▸ hWF.tablesWF.2.2.1, hWF.tablesWF.2.2.2.1, hStorEq ▸ hWF.tablesWF.2.2.2.2.1, hWF.tablesWF.2.2.2.2.2.1, fun f ls g hf => (blockFacts f ls g hf).1⟩
   refine ⟨tables,
-    by change dst.entry ∈ List.map Prod.fst (dst.logicalView (language := language)).functions; rw [h.entry, hFnKeys]; exact hWF.2.1,
-    ?_, hWF.2.2.2.1, by change DeclarationsWF dst.declarations; rw [h.declarations]; exact hWF.2.2.2.2.1, ?_, dst.logicalView_layoutsMatch tables, ?_,
+    by change dst.entry ∈ List.map Prod.fst (dst.logicalView (language := language)).functions; rw [h.entry, hFnKeys]; exact hWF.entry_mem,
+    ?_, hWF.layoutsWF, by change DeclarationsWF dst.declarations; rw [h.declarations]; exact hWF.declarationsWF, ?_, dst.logicalView_layoutsMatch tables, ?_,
     fun (f, ls, g) hf => (blockFacts f ls g hf).2⟩
   · intro o ho
     rw [logicalView_origins, h.origins_iff, ← logicalView_origins] at ho
     have hProj : (dst.logicalView (language := language)).project =
         (src.logicalView (language := language)).project := h.project
     rw [hProj]
-    exact hWF.2.2.1 o ho
+    exact hWF.origins_bind o ho
   · refine ⟨by change (List.map Prod.fst dst.mutableLocals).Nodup; rw [h.mutableLocals]; exact hWF.mutableLocalsWF.1, ?_⟩
     intro fn roots hm
     change (fn, roots) ∈ dst.mutableLocals at hm
@@ -2955,7 +2955,7 @@ private theorem MIRCovering.entryState_project {language : CoreLanguage}
       entryStateOf (src.logicalView (language := language)) ∧
     ValidBlocks dst (entryStateOf (dst.logicalView (language := language))) := by
   have hEntryIn : src.entry ∈ List.map Prod.fst src.functions := by
-    have h1 := hWF1.2.1
+    have h1 := hWF1.entry_mem
     have hKeys : List.map Prod.fst (src.logicalView (language := language)).functions =
         List.map Prod.fst src.functions := by
       have hc := congrArg (List.map Prod.fst) (MIR.logicalView_inventories_eq (language := language) src)
@@ -4310,7 +4310,7 @@ private theorem MIRCovering.compose_lowersMemory {slice : Slice} {profile : Prof
   refine ⟨hProj2.trans h.project, hEnt2.trans h.entry, ?_, hLay2,
     ⟨hSig2.trans h.signatures, hDecl2.trans h.declarations⟩,
     h.promotionSound_of_dst hProm2, h.retainsTypedRoots_of_dst hRet2, hLayWF2,
-    hTabWF2, hWF1.1, ?_, ?_⟩
+    hTabWF2, hWF1.tablesWF, ?_, ?_⟩
   · exact ⟨fun o ho => (h.origins_iff o).mp (hOrig2.1 o ho),
       fun o ho => hOrig2.2 o ((h.origins_iff o).mpr ho)⟩
   · intro hSafe1

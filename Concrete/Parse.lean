@@ -5,8 +5,8 @@ import Concrete.Frontend.Validate
 import Concrete.Lex
 import Concrete.Lex.StreamProofs
 import Concrete.Refusal
-import ConcreteSpec.SealedEquations.Spec.SliceGrammar
-import ConcreteSpec.SealedEquations.StageInterface
+import ConcreteSpec.Spec.SliceGrammar
+import ConcreteSpec.StageInterface
 
 /-! Driver parser cutover to the certified 78-production `sliceParser slice0`.
 

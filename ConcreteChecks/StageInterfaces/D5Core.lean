@@ -1,5 +1,5 @@
 import Concrete.IntegratedCore
-import ConcreteSpec.SealedEquations.StageInterface
+import ConcreteSpec.StageInterface
 
 /-!
 # D5 Core-to-MIR Witnesses, Universal Validation, and Wrong-Compiler Mutants

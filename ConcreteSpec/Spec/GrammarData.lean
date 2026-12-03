@@ -308,3 +308,13 @@ def renderGrammarForSlice (slice : Nat) : List (String × List String) :=
   (projection slice).map ProductionId.render
 
 end ConcreteSpec.GrammarData
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.AdmittedAt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.Authority.firstSlice.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.ProductionId.row.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.ProductionRow.firstSlice.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.erase.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.numberedGrammar.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.primitiveReturn.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.GrammarData.projection.eq_1

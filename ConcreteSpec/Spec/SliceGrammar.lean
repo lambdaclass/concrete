@@ -408,3 +408,23 @@ def decodeSurface1 : SyntaxTree → Option Surface1.SourceProgram
   | _ => none
 
 end ConcreteSpec.StageGrammar
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeAtom0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeAtom1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeBody0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeBody1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeDecls1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeExpr0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeExpr1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeProduct0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeStatement0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeStatement1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeSumTail0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeSumTail1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeSurface0.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.decodeSurface1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyMalformedRule.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyProductionFirstSlice.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyUnsupportedLiteralRule.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyUnsupportedProductionRule.eq_1

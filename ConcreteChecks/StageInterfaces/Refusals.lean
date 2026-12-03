@@ -1,7 +1,7 @@
 import ConcreteChecks.StageInterfaces.Backends
 import ConcreteChecks.StageInterfaces.LiteralPipeline
-import Concrete.SealedEquations.Interfaces.Contracts
-import Concrete.SealedEquations.Interfaces.Formation
+import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Formation
 
 open Concrete
 open Concrete.Interfaces
@@ -347,5 +347,20 @@ example (project : Project) :
       (List.mem_cons_of_mem _ (List.mem_singleton_self _)) invalidTrapBlock
       (List.mem_singleton_self _) ⟨0⟩ rfl
     cases found
+
+end StageInterfaceControls
+
+namespace StageInterfaceControls
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+theorem buildSSA_invalidInput_excluded {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (memory : Memory (sliceLoweringLanguage slice) profile)
+    (rule : RuleId) : ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
+  intro refuses
+  change ∃ rejectedRule site, StageFailure.invalidInput rule =
+    StageFailure.validationFailed rejectedRule site at refuses
+  obtain ⟨_, _, impossible⟩ := refuses
+  cases impossible
 
 end StageInterfaceControls
