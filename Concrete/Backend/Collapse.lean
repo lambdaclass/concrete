@@ -562,4 +562,158 @@ theorem hostedResult_eq {bir : BIR lang profile} (wf : bir.WF (language := langu
       · simp only [bind, Option.bind, atPC]
         rfl
 
+/-- Remove discharged checks while retaining the order of residual checks. -/
+private def eraseChecks : MemoryInst lang → MemoryInst lang
+  | .op dst op args checks addresses =>
+    .op dst op args (checks.filter (·.disposition == .residual)) addresses
+  | .call fn dst args checks => .call fn dst args (checks.filter (·.disposition == .residual))
+  | inst => inst
+
+private def eraseLocated (op : LocatedOp (MemoryInst lang)) : LocatedOp (MemoryInst lang) :=
+  { op with instruction := eraseChecks op.instruction }
+
+private def erasure (m : Memory lang profile) : BodyEdit lang profile :=
+  ⟨m, fun _ block => block.body.map eraseLocated⟩
+
+def eraseDischarged (m : Memory lang profile) : Memory lang profile :=
+  editedMemory (erasure m)
+
+private theorem firstTrap_filter (opcode : Opcode) (values : List language.operands.Val)
+    (checks : List OperationCheck) :
+    Memory.firstTrap (language := language) opcode values
+      (checks.filter (·.disposition == .residual)) = Memory.firstTrap opcode values checks := by
+  unfold Memory.firstTrap
+  congr 1
+  induction checks with
+  | nil => rfl
+  | cons check rest ih =>
+    cases h : check.disposition <;> simp [List.find?_cons, h, BEq.beq]
+
+private theorem instStep_erase (m : Memory lang profile) (q next : MemoryRegisters language profile)
+    (inst : MemoryInst lang) (logical startDefinitions exhausting : Bool) :
+    (eraseDischarged m).InstructionStepWith q next logical startDefinitions (eraseChecks inst) exhausting ↔
+      m.InstructionStepWith q next logical startDefinitions inst exhausting := by
+  rw [show eraseDischarged m = editedMemory (erasure m) from rfl, instruction_fill]
+  change m.InstructionStepWith q next logical startDefinitions (eraseChecks inst) exhausting ↔ _
+  cases inst <;> simp only [eraseChecks]
+  case op => simp only [Memory.InstructionStepWith, firstTrap_filter]
+  case call => simp only [Memory.InstructionStepWith, Memory.instructionTrap, bind, Option.bind, firstTrap_filter]
+
+
+private theorem erase_blockAt (m : Memory lang profile) (q : MemoryRegisters language profile) :
+    (eraseDischarged m).blockAt q = (m.blockAt q).map (fillBlock (erasure m) q.frame) :=
+  blockAt_fill (erasure m) q
+
+private theorem erase_body (m : Memory lang profile) (fn : FnId) (block : MemoryBlock lang) :
+    (fillBlock (erasure m) fn block).body = block.body.map eraseLocated := rfl
+
+private theorem erase_outcome_iff (m : Memory lang profile) (q next : MemoryRegisters language profile)
+    (exhausting startDefinitions : Bool) :
+    (eraseDischarged m).StepOutcome q next exhausting startDefinitions ↔
+      m.StepOutcome q next exhausting startDefinitions := by
+  have atBlock (block : MemoryBlock lang) :
+      (match (fillBlock (erasure m) q.frame block).body[q.instruction]? with
+      | some op => (eraseDischarged m).InstructionStepWith q next false startDefinitions op.instruction exhausting
+      | none => q.instruction = (fillBlock (erasure m) q.frame block).body.length ∧
+          (eraseDischarged m).ControlStep q next (fillBlock (erasure m) q.frame block).ending exhausting) ↔
+      (match block.body[q.instruction]? with
+      | some op => m.InstructionStepWith q next false startDefinitions op.instruction exhausting
+      | none => q.instruction = block.body.length ∧ m.ControlStep q next block.ending exhausting) := by
+    simp only [erase_body, List.getElem?_map, List.length_map, fillBlock_ending]
+    cases block.body[q.instruction]? with
+    | none =>
+      simp only [Option.map_none, eraseDischarged, control_fill]
+      rfl
+    | some op =>
+      exact instStep_erase m q next op.instruction false startDefinitions exhausting
+  unfold Memory.StepOutcome
+  rw [erase_blockAt]
+  constructor
+  · rintro ⟨_, found, stepped⟩
+    obtain ⟨block, original, rfl⟩ := Option.map_eq_some_iff.mp found
+    exact ⟨block, original, (atBlock block).mp stepped⟩
+  · rintro ⟨block, found, stepped⟩
+    exact ⟨_, by rw [found]; rfl, (atBlock block).mpr stepped⟩
+
+/-- Erasure preserves ordinary and exhausting steps at the same PC and state. -/
+theorem eraseDischarged_step_iff (m : Memory lang profile) (q next : MemoryRegisters language profile)
+    (startDefinitions : Bool) :
+    (eraseDischarged m).Step q next startDefinitions ↔ m.Step q next startDefinitions := by
+  simp only [Memory.Step, erase_outcome_iff]
+
+theorem eraseDischarged_entryState (m : Memory lang profile) (arity : Nat) :
+    (eraseDischarged m).entryState arity = m.entryState arity := by
+  unfold Memory.entryState eraseDischarged
+  have entry : (editedMemory (erasure m)).entry = m.entry := rfl
+  rw [entry, graphAt_fill]
+  change _ = _
+  have source : (erasure m).source.graphAt m.entry = m.graphAt m.entry := rfl
+  rw [source]
+  cases m.graphAt m.entry with
+  | none => rfl
+  | some graph =>
+    have graphEntry : (fillGraph (erasure m) m.entry graph).entry = graph.entry := rfl
+    simp only [Option.map_some, Option.getD_some, graphEntry, Option.bind_some, find_fill]
+    cases graph.blocks.find? (·.id == graph.entry) with
+    | none => rfl
+    | some block =>
+      simp only [Option.map_some, Option.getD_some, erase_body, List.length_map]
+      rfl
+
+private theorem terminal_erase (m : Memory lang profile) (q : MemoryRegisters language profile) :
+    (eraseDischarged m).terminalObservation q = m.terminalObservation q := by
+  unfold Memory.terminalObservation
+  rw [erase_blockAt]
+  cases q.resourceExhausted
+  · simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+    cases m.blockAt q with
+    | none => rfl
+    | some block =>
+      simp only [Option.map_some, erase_body, List.getElem?_map, List.length_map, fillBlock_ending]
+      cases block.body[q.instruction]? with
+      | none =>
+        cases block.ending with
+        | ret value =>
+          cases value with
+          | none => rfl
+          | some pair =>
+            cases pair
+            have canEndSame (state : MemoryRegisters language profile) :
+                (editedMemory (erasure m)).canEnd state = m.canEnd state :=
+              funext (canEnd_fill (erasure m) state)
+            simp only [eraseDischarged, readValue_fill, canEndSame]
+            rfl
+        | _ => rfl
+      | some op =>
+        have trapSame : (eraseDischarged m).instructionTrap q (eraseChecks op.instruction) =
+            m.instructionTrap q op.instruction := by
+          unfold eraseDischarged
+          cases op.instruction <;> simp only [eraseChecks, Memory.instructionTrap, readArgs_fill,
+            readOperands_fill, bind, Option.bind, firstTrap_filter] <;> rfl
+        simp only [Option.map_some]
+        change _ = _
+        simp only [eraseLocated, trapSame]
+        rfl
+  · rfl
+
+/-- Erasure retains trap diagnostics, returns and the resource exhaustion observation. -/
+theorem eraseDischarged_hostedResult (m : Memory lang profile) (q : MemoryRegisters language profile) :
+    (eraseDischarged m).hostedResult q = m.hostedResult q := by
+  unfold Memory.hostedResult
+  rw [terminal_erase, erase_blockAt]
+  cases Memory.terminalObservation m q with
+  | none => rfl
+  | some obs =>
+    cases obs <;> try rfl
+    cases m.blockAt q with
+    | none => rfl
+    | some block =>
+      simp only [bind, Option.bind, Option.map_some, erase_body, List.getElem?_map, fillBlock_ending]
+      cases block.body[q.instruction]? <;> rfl
+
+theorem eraseDischarged_trace (m : Memory lang profile) (q : MemoryRegisters language profile) :
+    (Memory.Execution (language := language)).trace (eraseDischarged m) q =
+      (Memory.Execution (language := language)).trace m q := by
+  simp only [Memory.execution_trace_eq, eraseDischarged_hostedResult]
+
 end Concrete.Backend.Collapse
