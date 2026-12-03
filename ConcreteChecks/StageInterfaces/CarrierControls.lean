@@ -207,7 +207,9 @@ theorem stageFailure_exhaustive (f : StageFailure) :
   | invalidLCBJob r => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨r, rfl⟩))))))
 
 theorem validationFailed_internal (rule : RuleId) (site : ValidationSite) :
-    (StageFailure.validationFailed rule site).outcome = .internal := rfl
+    (StageFailure.validationFailed rule site).outcome = .internal := by
+  unfold StageFailure.outcome
+  rfl
 
 /--
 error: Unknown constant `Concrete.Interfaces.StageFailure.checkerRefused`

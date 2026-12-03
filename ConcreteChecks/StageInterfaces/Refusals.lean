@@ -357,7 +357,10 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 theorem buildSSA_invalidInput_excluded {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (memory : Memory (sliceLoweringLanguage slice) profile)
     (rule : RuleId) : ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
-  rintro ⟨_, _, impossible⟩
+  intro refuses
+  change ∃ rejectedRule site, StageFailure.invalidInput rule =
+    StageFailure.validationFailed rejectedRule site at refuses
+  obtain ⟨_, _, impossible⟩ := refuses
   cases impossible
 
 end StageInterfaceControls

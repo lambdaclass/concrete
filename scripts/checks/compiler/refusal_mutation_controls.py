@@ -310,12 +310,30 @@ def backend_policy_cases():
     return cases
 
 
-def pinned_proof_case(label, changed, old, new, goal, adapt=lambda source: source):
-    """Check a small kernel proof with the pristine and the mutated definitions."""
+def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnostic,
+                      context=(), adapt=lambda source: source):
+    """Replay the named repository proof against a consistent variant library."""
     roots = [changed.with_suffix("").as_posix().replace("/", ".")]
     graph = module_graph(roots)
     source = changed.read_text()
-    text = f"import {roots[0]}\n\nopen Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface\n\n{goal}\n"
+    controls = (Path("ConcreteChecks/StageInterfaces") / f"{control}.lean").read_text()
+    anchor = f"\ntheorem {theorem}"
+    if controls.count(anchor) != 1:
+        raise HarnessError(f"{control}: expected exactly one theorem {theorem}")
+    proof = controls.split(anchor, 1)[1].split("\n\n", 1)[0]
+    lines = [
+        f"import {roots[0]}",
+        "",
+        "open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface",
+        "set_option warningAsError true",
+        *[line for line in controls.splitlines() if line.startswith(context)],
+    ]
+    lines += ["", f"theorem {theorem}{proof}"]
+    text = "\n".join(lines) + "\n"
+    sites = [number for number, line in enumerate(text.splitlines(), 1) if line.startswith(site)]
+    if len(sites) != 1:
+        raise HarnessError(f"{theorem}: expected exactly one proof site {site!r}")
+    target, = sites
 
     def observe(variant):
         probe = variant.directory / "StageContractProbe.lean"
@@ -329,9 +347,12 @@ def pinned_proof_case(label, changed, old, new, goal, adapt=lambda source: sourc
             print(f"ok   {label}: pristine proof compiles", flush=True)
             return
         found = errors(result.stdout)
-        if result.returncode != 1 or not found or any(line is None or line < 5 for line, _ in found):
-            raise HarnessError(f"{label}: expected rejection in the mutated proof\n{result.stdout}{result.stderr}")
-        print(f"ok   {label}: mutated proof rejected", flush=True)
+        if (result.returncode != 1 or len(found) != 1 or found[0][0] != target
+                or not found[0][1].startswith(diagnostic[0])
+                or not all(fragment in found[0][1] for fragment in diagnostic[1:])):
+            raise HarnessError(f"{label}: expected {diagnostic!r} at {theorem}:{target}\n"
+                               f"{result.stdout}{result.stderr}")
+        print(f"ok   {label}: {theorem} rejected at line {target}", flush=True)
 
     if source.count(old) != 1:
         raise HarnessError(f"{changed}: expected exactly one mutation site for {label}")
@@ -351,16 +372,13 @@ def stage_failure_cases():
         *pinned_proof_case(
             "validation failure exit class", Path("Concrete/Interfaces/Carriers.lean"),
             outcome, "  | .invalidInput _ => .internal\n  | .validationFailed .. => .refused",
-            """example (r : RuleId) (site : ValidationSite) :
-    (StageFailure.validationFailed r site).outcome = .internal := rfl"""),
+            "CarrierControls", "validationFailed_internal", "  rfl",
+            ("Tactic `rfl` failed", ".refused", ".internal")),
         *pinned_proof_case(
             "buildSSA excludes invalid input", PIPELINE, clause,
             "    fun _ _ => True, fun _ _ => True⟩",
-            """example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
-    (memory : Memory (sliceLoweringLanguage slice) profile) (rule : RuleId) :
-    ¬ (registry passes).buildSSA.refusal memory (.invalidInput rule) := by
-  rintro ⟨_, _, impossible⟩
-  cases impossible"""),
+            "Refusals", "buildSSA_invalidInput_excluded", "  change ∃ rejectedRule",
+            ("'change' tactic failed", "StageFailure.validationFailed", ".buildSSA.refusal")),
     ]
 
 
@@ -465,11 +483,10 @@ def stage_success_cases():
         "    match pass input with\n"
         "    | some (candidate, account) => output = candidate ∧ PassPostLang (language := language) input candidate account\n"
         "    | none => output = input ∧ PassPostLang (language := language) input input (Account.identityFor input)",
-        """example {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {point : IRPoint} (input output : AtLang lang profile point)
-    (first second : Account) :
-    (IRPass.toStage (language := language) (fun _ => some (output, first) : IRPass lang profile point)).success input output =
-    (IRPass.toStage (language := language) (fun _ => some (output, second) : IRPass lang profile point)).success input output := rfl""", adapt=restore_exact_account_proofs)
+        "PassListControls", "stage_success_independent_of_returned_account", "  rfl",
+        ("Tactic `rfl` failed", "first", "second"),
+        context=("private abbrev s0Core ", "private abbrev s0Lang ", "private def llvmProfile "),
+        adapt=restore_exact_account_proofs)
 
 
 def build_ssa_reachability_cases():
