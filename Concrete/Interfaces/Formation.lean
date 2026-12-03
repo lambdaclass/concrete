@@ -1538,9 +1538,11 @@ private def memInstPure {Ty : Type} {lang : LoweringLanguage Ty} : MemoryInst la
       memReadIsCopyOrLit lhs && memReadIsCopyOrLit rhs
   | .assign .. | .beginLifetime _ | .endLifetime _ | .destructure .. | .call .. => false
 
-private def ssaOpPure {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Bool
-  | .located _ (@SSAInst.op _ _ opcode _ _ (.reg _) _ _ checks addresses) =>
-    addresses.isEmpty && checks.all (fun check => check.disposition != .residual) && Operator.isPure opcode
+/-- A located computation can justify dead-value elimination only when it writes
+virtual registers and has no residual trap. Synthetic operations have no such justification. -/
+def ssaInstPure {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Bool
+  | .located _ (.op (opcode := opcode) (.reg _) _ _ checks addresses) =>
+    addresses.isEmpty && checks.all (·.disposition != .residual) && Operator.isPure opcode
   | .located _ (.addWithOverflow _ (.reg _) (.reg _) ..) => true
   | _ => false
 
@@ -1566,8 +1568,8 @@ def AtLang.occurrencePure {Ty : Type} {lang : LoweringLanguage Ty} {profile : Pr
     {point : IRPoint} → AtLang lang profile point → Occurrence → Bool
   | .mir, mir, occ => cfgOccurrencePure (mirInstPure ∘ LocatedOp.instruction) mir.functions occ
   | .memory, mem, occ => cfgOccurrencePure (memInstPure ∘ LocatedOp.instruction) mem.functions occ
-  | .ssa, ssa, occ => cfgOccurrencePure ssaOpPure ssa.functions occ
-  | .bir, bir, occ => cfgOccurrencePure ssaOpPure bir.functions occ
+  | .ssa, ssa, occ => cfgOccurrencePure ssaInstPure ssa.functions occ
+  | .bir, bir, occ => cfgOccurrencePure ssaInstPure bir.functions occ
 
 private def readUsedPlaces {Ty : Type} {Lit : Ty → Type} {ty : Ty} : Read Ty Lit ty → List PlaceId
   | .literal _ => []
@@ -3171,14 +3173,6 @@ theorem AccountsForLang.congr {Ty : Type} {lang : LoweringLanguage Ty} {profile 
       fun o h => let ⟨s, hs, eq⟩ := ho o h; ⟨s, (hmaps o s).mpr hs, eq⟩,
       fun o s hs => ht o s ((hmaps o s).mp hs),
       fun s r hl => EliminationJustified.mono hsub21 (he s r ((helim s).symm.trans hl))⟩
-
-/-- A located computation can justify dead-value elimination only when it writes
-virtual registers and has no residual trap. Synthetic operations have no such justification. -/
-def ssaInstPure {Ty : Type} {lang : LoweringLanguage Ty} : SSAOp lang → Bool
-  | .located _ (.op (opcode := opcode) (.reg _) _ _ checks addresses) =>
-    addresses.isEmpty && checks.all (·.disposition != .residual) && Operator.isPure opcode
-  | .located _ (.addWithOverflow _ (.reg _) (.reg _) ..) => true
-  | _ => false
 
 def ssaInstUseIds {Ty : Type} {lang : LoweringLanguage Ty} (op : SSAOp lang) : List Nat :=
   op.regUses.map Prod.fst
