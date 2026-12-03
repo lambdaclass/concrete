@@ -33,7 +33,7 @@ Fix (f) owns the lossless scanner. `Source` carries the admitted project, entry-
 
 ## Tokens → AST
 
-The registry selects the grammar, verification inputs, parser, language and elaborator from the slice through the closed six-selector family (`sliceGrammar`, `sliceVerifier`, `sliceProposal`, `sliceParser`, `sliceLanguage`, `elaborate`). The 78-production shared early grammar (`EarlyProposal`, `SliceGrammar`, `TableVerifier`, `VerifyMachine`, `StageGrammarCore`, `StageGrammar`) replaces the bootstrap table with a fixed word-machine verifier and kernel proofs of acceptance and exact row identity. The AST is indexed by the start symbol, and first-order actions construct the shared syntax tree from retained token payloads and coordinates. The verifier runs a closed word machine over proposal memory and certifies the exact dense prediction table used by the parser, with word-operation and memory budgets bounded by a fixed multiplier of grammar positions times the exact number of lookahead columns. The boundary validates file IDs, ranges and exact starting coordinates in one pass over project bytes and tokens (`ParserView.validateCoordinates` / `invalidLocation`), refusing coordinate-invalid streams with `.invalidStream` before grammar execution.
+The registry selects the grammar, verification inputs, parser, language and elaborator from the slice through the closed selector family (`sliceGrammar`, `sliceVerifierInputs`, `sliceParser`, `sliceLanguage`, `elaborate`). `sliceVerifierInputs` bundles the verifier, the proposal and the checked engine that `sliceParser` runs. The 78-production shared early grammar (`EarlyProposal`, `SliceGrammar`, `TableVerifier`, `VerifyMachine`, `StageGrammarCore`, `StageGrammar`) replaces the bootstrap table with a fixed word-machine verifier and kernel proofs of acceptance and exact row identity. The AST is indexed by the start symbol, and first-order actions construct the shared syntax tree from retained token payloads and coordinates. The verifier runs a closed word machine over proposal memory and certifies the exact dense prediction table used by the parser, with word-operation and memory budgets bounded by a fixed multiplier of grammar positions times the exact number of lookahead columns. The boundary validates file IDs, ranges and exact starting coordinates in one pass over project bytes and tokens (`ParserView.validateCoordinates` / `invalidLocation`), refusing coordinate-invalid streams with `.invalidStream` before grammar execution.
 
 The parser executes the frozen cursor machine with indexed lookups and first-order typed constructor actions, counting visits and action constructors on the same execution that returns the result and anchoring EOF diagnostics at `eofFileSpan`. A stage proof establishes completion within the linear token budget, including on refusal. `ParseCursor` tracks the whole-stream least admitting slice (`required`) separately from the write-once `firstUnsupportedHit` span and cause: malformed syntax, unexpected end and trailing tokens fail under `Parsed@1` ahead of slice eligibility, while a syntactically complete stream outside the active slice fails at `firstUnsupportedHit` under `AdmittedProduction@3` or `DecimalLiteral@1` (first violation in source order within the parser stage) while reporting the least slice admitting the full stream. Authoritative single-pass CST decoders (`decodeSurface0` / `Elab.surfaceProgram` and `decodeSurface1`) decode the start-symbol tree directly into located surface syntax, including `Surface0.Program.closeBrace`, retiring handwritten tables and secondary refusal parsers. Both compiler driver routes (`Concrete/Stages.lean` `compile` and `unchecked`) parse strictly through `Lex.lexStream` → `sliceParser slice0` → `Elab.surfaceProgram` (`Concrete/Parse.lean`), with `Parse.driver_registry_parse_parity` and `Parse.parseStream_derives` proving exact driver-to-registry agreement (including rule revision alignment in `Concrete/Refusal.lean`) and `Surface0.Derives` soundness. The registered output and elaborator input share `Parsed.ElaborationDomain`, and every successful handoff satisfies `AdmissionInput.Ready` in the issuing project.
 
@@ -136,124 +136,151 @@ Replace the erase-to-MIR `Memory.lower` and `Memory.run` proof path.
 
 ## Memory → SSA
 
-Fix (b) supplies the addressable/virtual partition and Fix (a) registers the validated SSA lowering. `SSA` has typed value IDs and parallel block arguments. Addressable places and layout remain explicit. SSA promotion records the eliminated virtual binding origins at control boundaries. `BuildsSSA` requires preservation of origins, layouts and observations against the
-exact Memory and SSA semantics. A linear projected load consumes that field in the shared interpreter for SSA and BIR. A destructure reads a whole materialized or promoted root, copying Copy aggregates
-and moving linear aggregates. It simultaneously defines the typed field registers and requires
-each active linear field to have a distinct binding. Split the SSA construction
-currently inside `SSA.lower` from its BIR output. The registered MIR, Memory and SSA handoffs require an entry in the function table and project-bound origins. Memory table validity excludes invalid terminators.
+`SSA` and `BIR` share one register instruction carrier,
+`SSAOp lang = RegOp (SSAInst lang) (SyntheticInst lang)`.
+Located operations carry an `Origin`. Typed destinations can define a register or
+write a materialized place. Synthetic loads carry a read mode, and synthetic
+transfers write materialized parameters as a group. Both graphs have typed
+block parameters. Their `RegView` uses a Memory metadata view with empty
+block bodies and a separate table of decoded register bodies. `SSA.Execution`
+and `BIR.Execution` run the same register semantics on that view. Register
+storage starts above the physical roots used by the function, and an
+exhausting step rolls back partial state changes.
+[Carriers](../../Concrete/Interfaces/Carriers.lean) · [Register semantics](../../Concrete/Interfaces/Contracts.lean)
 
-MIR, Memory, SSA and BIR carry mutable root declarations. The shared
-interpreter uses them, or the existing owner slot's checked descriptor when
-an identity already has a slot. The interpreter projects its selected field
-into the owner slot used for permission while retaining the original root
-for loan exclusion. Copy reads, consuming reads, writes and lifetime ends
-use the corresponding `Own` decisions. Storage initialization and field
-liveness distinguish a fully moved destination from a partially moved destination
-with surviving fields. Replacing a live remainder requires mutable owner access
-and proof that its remaining fields can be discarded. The SSA and BIR
-views also allow Copy replacement in their own synthetic register slots so
-loop iterations can define a register again.
+The reference producer gives each function a fresh call-entry prologue with
+the original Memory entry parameter types. It initializes materialized
+parameters in a grouped transfer and forwards virtual parameters in
+declaration order to the mapped entry head. Memory CFG edges targeting
+entry reach that head through their own edge blocks. Edge blocks evaluate
+their selected arguments, perform grouped materialized parameter writes
+that can start dead parameters or update live ones, and forward the
+resulting virtual values as block arguments.
+[Reference lowering](../../Concrete/Memory/ReferenceSSA.lean) · [Entry re-entry control](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean) · [Materialized jump control](../../ConcreteChecks/StageInterfaces/Memory/MaterializedJump.lean)
 
-**Freeze revision IR1.** Memory retains MIR’s mutable roots. SSA promotion filters each function’s mutable roots to materialized storage, preserving row and root order, and BIR copies that table. The shared handoff checks every operation against the register opcode signature using logical addresses, including in unreachable blocks, and requires materialized roots to have the layout prescribed by the language. Memory and register formation also share `TablesFormed`. It validates every parameter and result type in the signature table, requires a signature for every defined function, and requires a defined owner for every layout row. A signature-only declaration is legal, and an empty layout row on a defined function is legal. This admits promoted mutable scalars and rejects malformed operations and missing physical slots before SSA construction.
+`BuildsSSA` preserves the project, entry, layouts, signatures and
+declarations, and requires behavioral refinement on safe Memory inputs.
+`PreservesOrigins` requires membership in both directions between the
+source and target origin inventories. These include located operations,
+terminators and boundary origins. A source instruction lowered entirely
+to synthetic glue has its origin retained at a boundary. Occurrence
+enumeration skips synthetic operations and retains the actual body indices
+of located operations. The registry also requires the SSA mutable-root
+table to equal Memory's materialized mutable-root table.
+[SSA contract](../../Concrete/Interfaces/Contracts.lean) · [Occurrence enumeration](../../Concrete/Interfaces/Carriers.lean) · [Registry](../../Concrete/Interfaces/Pipeline.lean)
 
-MIR’s storage-erased `logicalView` satisfies `Memory.ViewWF` for execution. MIR also
-establishes `Materializable` and proves `Memory.PromotionWF` on `promotionView`, which
-classifies roots exactly as lowering does. The Memory handoff requires both `ViewWF` and
-`PromotionWF`. SSA and BIR require `ViewWF` on their decoded Memory views. A projected
-field read inside a residual addition exercises the distinction. Erasing storage leaves
-the virtual field read without a register image. Classifying the root as materialized
-lets the reference builder load that field and pass its value to the overflow guard.
-[Handoff definitions](../../Concrete/Interfaces/Pipeline.lean) · [Field-read control](../../ConcreteChecks/StageInterfaces/Memory/FieldRead.lean)
+`ResidualAddsMatch` (K7) uses a finite list of source and target occurrence
+pairs with duplicate-free projections. Each residual Memory plain add
+pairs with a same-function, same-width guard ending in a located
+`addWithOverflow` at the source origin. The guard defines distinct result
+and flag registers, branches on the flag to an empty overflow trap block
+at that origin, and passes the result to the continuation on the other
+edge. Two residual adds at one origin still need two guards. Every SSA
+`addWithOverflow` pairs with either a residual add through that guard
+shape or a Memory `addWithOverflow` of the same function, width and origin
+with disjoint target destinations. Each plain SSA add pairs with a
+non-residual Memory add of the same function, type and origin. Operand
+identity is part of the refinement obligation.
+[Checked-add contract](../../Concrete/Interfaces/Contracts.lean) · [Checked-add controls](../../ConcreteChecks/StageInterfaces/CheckedAddControls.lean)
 
-Promotion requires instruction formation, distinct whole-root virtual parameter
-destinations, definite binding in every stored block, and agreement between typed place
-uses and the storage table. The Core prefix invariant tracks binding types and moves
-through the ending on both production routes. Memory specialization starts at the entry
-and each disconnected source component, follows liveness along edges, and preserves
-block coverage, origins in both directions, and the binding certificate.
-[Core prefix proof](../../Concrete/Core/LowerMIR.lean) · [Memory validation](../../Concrete/Memory/Validate.lean)
+The shared declarative `RegisterFormation` checks function-wide register
+definition uniqueness, typed and dominating uses, layouts and place
+validity, including synthetic loads and transfers. Paired overflow
+destinations must be disjoint. Formation bans residual checks on located
+operations and calls (the residual-disposition conjunct of `ssaOpLocalOk`). `RegView.ViewWF` checks Memory metadata formation,
+the body keys, and body formation, including bound origins, operation
+and call signatures, and transfer argument types. `SSA.WF` requires both
+formation and view well-formedness. The executable formation checker
+and its correspondence theorem live in the unsealed validation module.
+[Formation](../../Concrete/Interfaces/Formation.lean) · [Handoff invariants](../../Concrete/Interfaces/Pipeline.lean) · [Executable checker](../../Concrete/Validation/RegisterFormation.lean)
 
-For every registered slice, profile, and Memory input satisfying the handoff,
-`buildSSA_structural` proves that the executable reference builder returns an SSA
-program with `SSA.WF`, every structural clause of `BuildsSSA`, and the exact
-`materializedMutableLocals` table. `buildSSA_structurallySatisfiable` exposes the
-existence result. The builder uses typed incoming bindings as block arguments and
-carries live virtual values across residual-add continuations. The contract accounts
-for each emitted checked addition in its source function, including when two operations
-share an origin. [Structural theorems](../../Concrete/Memory/ReferenceSSAValidation.lean)
+### SSA preflights and refusals
 
-The SSA-lowering clauses of the Memory → SSA contract are sealed as interim:
-`OperandLoads`, `AddOccurrences`, `EdgeBodyLowers`, `EdgeCaptures`,
-`SSAGraph.InstsLowerTrace`, `SSAGraph.EdgeCoverage`, `SSAGraph.EntryPrologue`, the
-`SSAGraph.LowersFrom` lemmas, `BuildsSSAStructure`, `BuildsSSAWith`, `SSA.viewTerm` and
-the SSA register-formation and register-view lemmas. They were reviewed for soundness
-only: no producer obligation is false, vacuous or weakened. Their shape is not ratified
-and stays open for the reconciliation with the reference lowering (L1) and the
-replacement of the sealed SSA type (L8).
+Step 2 seals the `buildSSA` resource refusal clause. It requires
+`Profile.maxSSAWork` revision 1, the profile limit and a measurement above
+that limit. The outcome is `.incomplete`, exit 2.
 
-The regular builder gives every function a fresh call-entry block. Its parameters have
-the Memory entry signature. It initializes the materialized parameters and forwards
-the virtual parameters in declaration order to the mapped entry head. All Memory
-edges targeting the entry jump to that head through their own edge blocks. The
-entry head follows the same instruction and environment rules as any other head.
-[Entry prologue and graph correspondence](../../Concrete/Interfaces/Contracts.lean)
+The unsealed counting fixture charges one step per stored function,
+block (including its terminator) and instruction. At the fixture's
+registered `buildSSA.run`, `registered_work_resource_iff` proves that
+the exact resource refusal occurs if and only if the count exceeds the
+profile limit. Its `measured` is limit + 1, the first excess attempt.
+The step-2 reference producer runs without a work budget. Production
+enforcement begins with the step-5 checker.
+[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Fixture equivalence](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Stage failure outcomes](../../Concrete/Interfaces/Carriers.lean)
 
-Under `TermLowers`, a branch predecessor evaluates only its test. Each source successor,
-including an unconditional jump or an arm with no preparation, enters its own fresh
-SSA edge block. Every predecessor root used by the edge block must occupy a capture slot. Each capture
-must be read by the edge or bound at the destination.
-It travels once, through the argument and local parameter at the same index. The regular
-builder computes incoming demands when it plans the blocks. The edge block evaluates
-its operands in order, performs the destination parameter stores, then jumps to the
-mapped Memory block. `LowersFrom`
-counts incoming edge occurrences across all stored blocks, including both arms of a
-branch with a common destination. Each fresh block has one arrival, counting the call as the prologue’s arrival.
-Predecessorless Memory blocks retain their original binding rule. Edge instructions
-are covered by the same origin checks as the rest of the graph. Programs with an empty
-origin inventory use the existing instruction-free construction, whose terminators
-evaluate only the selected transfer.
-[Lowering contract](../../Concrete/Interfaces/Contracts.lean) · [Origin proof](../../Concrete/Memory/ReferenceSSAOrigins.lean)
+The reference producer runs `Memory.SSAResidualChecksSupported` across
+all stored blocks. A residual check is supported only on a plain add with same-width integer
+operands and result, no address operands, and residual overflow checks
+with discriminator zero. Discharged checks are permitted. The registry
+admits the dedicated `.invalidInput ⟨Memory.SSAResidualChecksSupported, 1⟩`
+refusal exactly when the predicate is false. Registered MIR-to-Memory
+lowering establishes the predicate.
+[Refusal contract](../../Concrete/Interfaces/Pipeline.lean) · [Coverage theorem](../../Concrete/Memory/ReferenceSSAResidualCoverage.lean) · [Classification decision](../decisions.md#decided-2026-12-03-unsupported-check-refusal)
 
-Two executable controls branch past a load from a materialized slot whose lifetime
-has never begun. One also executes a guarded residual addition on the taken arm.
-For both inputs, the Memory program and the actual reference output return 42,
-and Lean proves target safety and full behavioral refinement. ISS-0120 remains
-open for general behavioral refinement and the production cutover coordinated by fix (a).
-[Conditional-edge controls](../../ConcreteChecks/StageInterfaces/Memory/ConditionalEdges.lean)
+The unsealed lifetime preflight then runs `SSALifetimes.check` on the
+Memory CFG before promotion erases virtual lifetime markers. It tracks
+root liveness at reachable arrivals, including parameter writes, and
+requires live destinations for ordinary writes, including both results
+of checked addition. Failure is `.validationFailed` with rule
+`SSALifetimes.check` revision 1 and site `.program`. Candidate formation
+and checked-add accounting failures also use `.validationFailed`.
+[Lifetime checker](../../Concrete/Memory/SSALifetimes.lean) · [Lifetime controls](../../ConcreteChecks/StageInterfaces/Memory/DeadVirtualWrite.lean) · [Reference producer](../../Concrete/Memory/ReferenceSSA.lean)
 
-A second control calls a helper that loops back to its materialized, mutable entry
-parameter. The actual reference output enters its prologue once, stores 7 on every
-back edge, and diverges silently. The control proves target safety and full behavioral
-refinement for every reachable allocation choice. An ordinary edge that encounters its
-destination parameter dead on its first visit and live on a later one still obstructs
-general behavioral refinement. The sealed `EdgeBodyLowers` requires `ParamStores`, which
-fixes the same instruction sequence for both visits, and the `buildSSA` registration
-admits no refusal. For a function with a residual addition and a dead-then-live
-destination parameter, `Stage.Validated` for `buildSSA` is therefore unprovable, though
-not unsound. Slice-language operations take no addresses and their only materialized
-roots have empty types of size zero, so no slice program reaches this case. The limit
-closes at landing step 2 with the grouped `ParamOutcome` transfer and a dead-then-live control.
-[Edge contract](../../Concrete/Interfaces/Contracts.lean) · [buildSSA registration](../../Concrete/Interfaces/Pipeline.lean)
-A terminating variant tests overflow of `p + 255`, re-enters with 0, and returns
-to main. Lean checks complete source and target executions returning 42.
-[Entry re-entry control](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean) · [Terminating variant](../../ConcreteChecks/StageInterfaces/Memory/EntryReentryTerminating.lean)
+### Step 2 amendments to plan v3
+
+The compatibility bridge was transitional and retired at cutover. The
+registry and the backend proofs now use the final carriers. The lowering
+correspondence belongs outside the seal, with K7 and origin preservation
+remaining at the interface. The exact-API seal-fit probe passed before
+the re-pin (throwaway branch `wip/slice0-step2-sealfit` at `dcf9c12c6`). Its follow-up accounted for the work-limit refusal in the
+probe proof.
+
+Cutover exposed four defects in the compatibility path.
+
+- A materialized jump parameter could arrive dead without being opened.
+  The grouped transfer now starts the lifetime and writes the parameter.
+  [Materialized jump control](../../ConcreteChecks/StageInterfaces/Memory/MaterializedJump.lean)
+- Residual call checks were accepted by the old producer. The residual
+  preflight refuses these calls before promotion.
+  [Residual call control](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean)
+- A plain add could turn a residual overflow check with a nonzero
+  discriminator into a discriminator-zero guard. The preflight requires
+  discriminator zero on every residual overflow check it expands.
+  [Residual predicate controls](../../ConcreteChecks/StageInterfaces/Memory/EntryReentry.lean)
+- Promotion could turn an ordinary write to a dead root into a successful
+  write. The lifetime preflight checks the source write for both virtual
+  and materialized roots.
+  [Lifetime checker](../../Concrete/Memory/SSALifetimes.lean) · [Dead-write control](../../ConcreteChecks/StageInterfaces/Memory/DeadVirtualWrite.lean)
+
+The final refusal classification adds the dedicated unsupported-check arm
+to the sealed contract. [Classification decision](../decisions.md#decided-2026-12-03-unsupported-check-refusal)
 
 ## SSA → BIR
 
-Fix (a) owns the validated handoff and profile slot check. BIR formation preserves the decoded entry graph and refines the linked execution from that entry. Both stages run the same interpreter on their decoded graphs. Unreachable helper bodies can differ. Fix (d) owns the trap table and its origin proof. `BIR` indexes traps through `TrapIndex`; `BuildsBIR` requires valid lookup, origin preservation, behavior refinement against the graph’s execution rules and the resolved profile's BIR slot ceiling. The count is the largest function's number of BIR definitions, including block parameters,
-destructure bindings and call destinations. The shared SSA/BIR interpreter reserves
-register storage above the physical place IDs declared or named by lifetime instructions in each
-function, preserving the
-identity passed to spec address operations. An unresolved trap slot has neither a
-successor nor a terminal result, including inside a callee. The resolved platform supplies the ISA, byte order and spec memory layout for either backend. Dominance-scoped validation can strengthen the invariant on the same graph before slice 3. Retire SSA's positional site creation and BIR's duplicate diagnostic identity and scalar vocabulary at cutover.
+`BIRGraph` uses the shared `SSAOp` body and its own `BIRTerm` terminator.
+A BIR trap terminator holds a `TrapIndex` into `BIR.sites`, whose entries
+supply the trap kind and origin when building `BIR.regView`. An unresolved
+trap index has neither a successor nor a terminal result. `BuildsBIR`
+requires trap-slot validity, correspondence to SSA traps, origin
+preservation, equality of the decoded entry graph, and refinement of
+linked execution. Unreachable helpers can differ subject to the handoff
+conditions. In addition to register and view formation, `BIR.WF` requires
+valid trap slots, project-bound origins and sites, and the profile's
+frame-slot ceiling. The slot count is the largest function's number of
+register definitions, including block parameters and synthetic loads.
+[Carriers](../../Concrete/Interfaces/Carriers.lean) · [BIR contract](../../Concrete/Interfaces/Contracts.lean) · [Handoff](../../Concrete/Interfaces/Pipeline.lean)
 
-The handoff preserves the exact project used to resolve source locations and
-produce runtime diagnostics, including sites in unreachable blocks. [Concrete/Interfaces/Formation.lean](../../Concrete/Interfaces/Formation.lean) pins the decidable `RegisterFormation` contract for SSA and BIR register CFGs, the deterministic stored-order backend feature scanner `firstUnsupported`, and the `AccountsFor` intra-IR occurrence-accounting relation, while [Concrete/Interfaces/Carriers.lean](../../Concrete/Interfaces/Carriers.lean) pins `runtimeSite` for runtime diagnostic projection. Both backend entries require a duplicate-free BIR function table, a present entry function, project-bound trap sites and well-formed tables in the decoded Memory view.
+The backend feature scan `firstUnsupported` excludes unsupported
+materialized destinations and synthetic storage operations. Together
+with `BIR.WF`, a clear scan supplies the conditions for collapsing the
+register view to the Memory model used in the emission proof.
+[Feature scan](../../Concrete/Interfaces/Formation.lean) · [Collapse proof](../../Concrete/Backend/Collapse.lean)
 
 ## BIR → LLVM
 
-Fix (a) registers the exact emitter and the named LLVM premise. `LLVMInput` carries a target triple, data layout, structured LLVM items and the exact trap table. `LLVMMetadataMatches` checks the target fields and trap table. The trusted-base entry
-`P_print` covers the meaning of the exact emitted LLVM module. The renderer serializes the checked header and the structured body into the actual toolchain bytes. The legacy printer inventory and inverse claim retire in the A11 cutover. Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
+Fix (a) registers the exact emitter and the named LLVM premise. `LLVMInput` is a two-module handoff: a structured `component` module, a structured `launcher` module and the exact trap table shared between them. `LLVMInput.bytesAt` renders each module's target datalayout and triple header from the resolved `Profile`, so a mismatched header is unrepresentable. `LLVMMetadataMatches` checks the backend, the trap table and the launcher correspondence (`LauncherMatches`). The trusted-base entry
+`P_print` states that, when the final `BIR` input is `ProgramSafe`, the behaviors of the exact rendered package bytes refine its execution; the premise covers the exact rendered bytes of both modules, the component and the launcher (`LLVMInput.packageBytes`). Full-image stack, toolchain and launch requirements stay in the theorem's native artifact boundary.
 
 ## BIR → LCB
 
@@ -261,7 +288,10 @@ Fix (a) registers the guarded adapter and profile preparation. `LCBInput`
 carries the hosted body, auxiliary jobs keyed by BIR function identity, runtime
 bytes and the exact trap table. The verified handoff validates the emitted
 jobs, checks symbol uniqueness, and runs the entry job in the pinned LCB
-semantics. A job-admission refusal identifies a validation error on the exact candidate produced by the emitter. The candidate must still satisfy the encoding contract. The runtime projection uses the emitted diagnostic table to
+semantics. `emitBIRLCB_refines` proves refinement against the final
+`BIR.Execution`. [Backend validation proofs](../../Concrete/Backend/ValidateEmit.lean)
+
+A job-admission refusal identifies a validation error on the exact candidate produced by the emitter. The candidate must still satisfy the encoding contract. The runtime projection uses the emitted diagnostic table to
 distinguish returning from trapping. The LCB return word reserves codes 0
 through 255 for normal exits. The LCB adapter refuses more than
 `2^32 - 256` trap entries before it invokes the emitter. This capacity
@@ -311,12 +341,6 @@ need calls across the job boundary receive a typed refusal before emission.
 
 The registry binds each proposition to the function it executes. Its stage invariants and refusal rules come from repository definitions. Registry construction selects the slice-indexed grammar, verification inputs, Core semantics and lowering language. `Stage.Sound` selects a registered edge. `Pipeline.endToEnd` composes the registered chain selected by the profile and checked or unchecked mode. It takes executable pass implementations and validation evidence for that chain. The compiler gate follows the definitions in the theorem statement and rejects a planted quantified model.
 
-On well-formed Memory handoffs, the registry's `buildSSA` contract permits only the
-internal error `StageFailure.validationFailed`. The error identifies the failed rule
-and a validation site covering the whole candidate, a function, or a position within
-a function. For every handoff in this domain, `buildSSA_structural` proves that the
-reference producer returns an SSA candidate satisfying the structural contract.
-
 The pre-BIR frame budget is measured on SSA register definitions, and emitter
 refusals must match the backend profile or the LCB linking guard.
 
@@ -333,7 +357,7 @@ The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
 | --- | --- |
-| `P_print` | Behaviors of the exact rendered LLVM module bytes under the fixed opaque `llvmBehaviors` interpretation refine the originating BIR program. |
+| `P_print` | If the originating BIR program is `ProgramSafe`, behaviors of the exact rendered bytes of both LLVM modules (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine it. |
 
 The revised D5 asks for a reachable whole-program witness and a rejected
 wrong-compiler mutant on each verified edge. Existing edge proofs count toward

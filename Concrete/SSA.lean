@@ -1,3 +1,4 @@
+import Concrete.Validation.RegisterFormation
 import Concrete.Memory
 import Concrete.BIR
 import Std.Data.HashMap.Lemmas
@@ -707,43 +708,5 @@ theorem lower_wf {path : String} {p : Memory.Program} {bir : BIR.Program}
 theorem lower_correct {path : String} {p : Memory.Program} {bir : BIR.Program}
     (h : lower path p = .ok bir) : Preserves p bir :=
   (lower_validated h).2
-
-end Concrete.SSA
-
-namespace Concrete.SSA
-
-open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-
-/-- Validate SSA at its frozen boundary using `RegisterFormation` and the shared Memory handoff check. -/
-def checkHandoff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ssa : Interfaces.SSA lang profile) : Bool :=
-  letI := language.typeDecidableEq
-  ssa.checkRegisterFormation (language := language) &&
-    Memory.checkView (language := language) (ssa.memoryView (language := language))
-
-theorem checkHandoff_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} (ssa : Interfaces.SSA lang profile) :
-    checkHandoff (language := language) ssa = true ↔ ssa.WF (language := language) := by
-  letI := language.typeDecidableEq
-  simp only [checkHandoff, Bool.and_eq_true, Interfaces.SSA.checkRegisterFormation_eq_true_iff,
-    Memory.checkView_iff (language := language) (ssa.memoryView (language := language)),
-    Interfaces.SSA.WF]
-
-private abbrev controlLanguage := sliceLoweringLanguage slice0
-private def controlProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
-
-private def loopControl (ending : Terminator
-    (Sigma (SSARead _ controlLanguage.literal)) (SSARead _ controlLanguage.literal controlLanguage.bool)) :
-    Interfaces.SSA controlLanguage controlProfile :=
-  let fn : FnId := ⟨⟨⟨⟨"control"⟩, ⟨⟨"0"⟩⟩⟩, [⟨"control"⟩], by decide⟩, ⟨"main"⟩⟩
-  let project := Project.singleton mainSourcePath (SourceText.ofBytes [])
-  ⟨project, fn, [(fn, ⟨[], none⟩)], [(fn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], ending, []⟩]⟩)], [], [], []⟩
-
-example : checkHandoff (language := sliceLanguage slice0) (loopControl (.jump ⟨⟨0⟩, []⟩)) = true :=
-  by with_unfolding_all rfl
-example : checkHandoff (language := sliceLanguage slice0) (loopControl .invalid) = false :=
-  by with_unfolding_all rfl
-example : checkHandoff (language := sliceLanguage slice0)
-    ({ loopControl (.jump ⟨⟨0⟩, []⟩) with functions := [] } : Interfaces.SSA controlLanguage controlProfile) = false := by with_unfolding_all rfl
 
 end Concrete.SSA

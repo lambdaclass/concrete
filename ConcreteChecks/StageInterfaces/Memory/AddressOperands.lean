@@ -22,8 +22,8 @@ private abbrev nonzeroAddressLanguage : CoreLanguage :=
 
 private def nonzeroAddressBIR (project : Project) : BIR testLowering testProfile :=
   let block := {birReturnBlock false with
-    body := [⟨testOrigin, .op (opcode := .named ⟨"address"⟩) (ty := ()) ⟨0⟩ () .nil
-      [⟨(), ⟨shadowRoot, []⟩⟩]⟩]}
+    body := [.located testOrigin (.op (opcode := .named ⟨"address"⟩) (ty := ()) (.reg ⟨0⟩) () .nil []
+      [⟨(), ⟨shadowRoot, []⟩⟩])]}
   {(birReturn project false) with
     functions := [(Exec.Demo.mainF, [(shadowRoot, ())], ⟨⟨0⟩, #[block]⟩)]
     layouts := [(Exec.Demo.mainF, [(shadowRoot, ⟨1, 1, .nil⟩)])]}
@@ -43,11 +43,6 @@ example (project : Project) :
     ∃ next, exec.step (nonzeroAddressBIR project) addressAtOne next ∧
       next.addressIds = [(shadowRoot, ⟨0⟩)] ∧
       next.virtualValues = [(⟨2⟩, .scalar (.int .u8 17))] := by
-  let addr : MemoryPlace Unit () := ⟨⟨shadowRoot, []⟩, .materialized⟩
-  let dst := fieldRegister 2
-  let block : MemoryBlock testLowering := ⟨⟨0⟩, [],
-    [⟨testOrigin, .op (opcode := .named ⟨"address"⟩) (ty := ()) dst () .nil [] [⟨(), addr⟩]⟩],
-    .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
   let ready : MemoryRegisters nonzeroAddressLanguage testProfile := {addressAtOne with
     addressIds := [(shadowRoot, ⟨0⟩)]
     nextAddressId := 1}
@@ -57,7 +52,7 @@ example (project : Project) :
     virtualValues := [(⟨2⟩, .scalar (.int .u8 17))]}
   let next : MemoryRegisters nonzeroAddressLanguage testProfile := {stored with instruction := 1}
   let address : OperationAddress Unit := ⟨(), shadowRoot, [], some (backingRange ⟨0⟩ 1), ⟨0⟩, .bytes⟩
-  refine ⟨next, ⟨by with_unfolding_all rfl, ⟨block, by with_unfolding_all rfl, ?_⟩,
+  refine ⟨next, ⟨by with_unfolding_all rfl, ⟨_, _, by with_unfolding_all rfl, by with_unfolding_all rfl, ?_⟩,
     [], by with_unfolding_all rfl⟩, rfl, rfl⟩
   refine ⟨[], addressAtOne, [address], .scalar (.int .u8 17), [], Memory.operationStore ready false,
     stored, rfl, rfl, by with_unfolding_all rfl, ⟨⟨address, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩
@@ -70,16 +65,16 @@ example (project : Project) :
 -- reserved for a later register definition.
 private def unknownLifetimeBIR (project : Project) : BIR testLowering testProfile :=
   let block := {birReturnBlock false with
-    body := [⟨testOrigin, .beginLifetime shadowRoot⟩,
-      ⟨testOrigin, .op (opcode := .named ⟨"unused"⟩) (ty := ()) ⟨0⟩ () .nil⟩]}
+    body := [.located testOrigin (.beginLifetime shadowRoot),
+      .located testOrigin (.op (opcode := .named ⟨"unused"⟩) (ty := ()) (.reg ⟨0⟩) () .nil [] [])]}
   {(birReturn project false) with
     functions := [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[block]⟩)]}
 
 example (project : Project) :
     let bir := unknownLifetimeBIR project
-    let view := bir.memoryView (language := testLanguage)
+    let view := (bir.regView (language := testLanguage)).metaView
     view.classAt (language := testLanguage) bir.entry shadowRoot = none ∧
-    ∀ next, ¬ view.Begins (language := testLanguage) (BIR.entryState bir) shadowRoot next := by
+    ∀ next, ¬ view.Begins (language := testLanguage) (RegView.entryState (language := testLanguage) bir.regView) shadowRoot next := by
   refine ⟨by with_unfolding_all rfl, ?_⟩
   intro next begins
   rcases begins.2 with virtual | materialized

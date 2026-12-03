@@ -64,7 +64,7 @@ abbrev Language : CoreLanguage := {sliceLanguage slice0 with
     if ty == suffixTyVal then if bytes.head? == some (.init 42 none) then some aggregateId else none
     else none}
 abbrev Lowering := sliceLoweringLanguage slice0
-abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
+abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩
 abbrev State := MemoryRegisters Language profile
 abbrev M := Interfaces.Memory Lowering profile
 abbrev exec := Interfaces.Memory.Execution (language := Language) (lang := Lowering) (profile := profile)

@@ -531,58 +531,69 @@ theorem MIR.HandoffWF.declarationsWF {mir : MIR lang profile}
     DeclarationsWF mir.declarations :=
   h.1.declarationsWF
 
+def RegView.opBodyOk (rv : RegView lang profile) : MemoryViewOp lang → Bool
+  | .located _ inst =>
+    inst.opSignatureOk (language := language) rv.metaView.declarations profile.memoryTarget &&
+    match inst with
+    | .call fn dst args checks =>
+      letI := language.typeDecidableEq
+      checks.all (·.disposition != .residual) &&
+      match AList.lookup rv.metaView.signatures fn with
+      | none => false
+      | some sig => decide (args.map Sigma.fst = sig.parameters ∧ dst.map Sigma.fst = sig.result)
+    | .op _ _ _ checks _ => checks.all (·.disposition != .residual)
+    | _ => true
+  | .synthetic _ (.transfer dests args) =>
+    letI := language.typeDecidableEq
+    decide (args.map Sigma.fst = dests.map Sigma.fst)
+  | .synthetic _ (.load ..) => true
+
+def RegView.BodiesFormed (rv : RegView lang profile) : Prop :=
+  ∀ fn ∈ rv.bodies, ∀ block ∈ fn.2, ∀ op ∈ block.2,
+    rv.opBodyOk (language := language) op = true ∧
+    match op with
+    | .located origin _ => ∃ span, origin.lexical.Binds rv.metaView.project span
+    | .synthetic .. => True
+
+def RegView.BodyKeysMatch (rv : RegView lang profile) : Prop :=
+  List.map (fun (fn, blocks) => (fn, List.map Prod.fst blocks)) rv.bodies =
+    List.map (fun (fn, _, graph) => (fn, graph.blocks.toList.map Block.id)) rv.metaView.functions
+
+def RegView.ViewWF (rv : RegView lang profile) : Prop :=
+  rv.metaView.ViewWF (language := language) ∧ rv.BodiesFormed (language := language) ∧ rv.BodyKeysMatch
+
 def SSA.WF (ssa : SSA lang profile) : Prop :=
-  ssa.RegisterFormation (language := language) ∧
-  (ssa.memoryView (language := language)).ViewWF (language := language)
-
-theorem SSA.WF.registerFormation {ssa : SSA lang profile}
-    (h : ssa.WF (language := language)) : ssa.RegisterFormation (language := language) :=
-  h.1
-
-theorem SSA.WF.memoryView {ssa : SSA lang profile}
-    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).ViewWF (language := language) :=
-  h.2
-
-theorem SSA.WF.layoutsWF {ssa : SSA lang profile}
-    (h : ssa.WF (language := language)) : (ssa.memoryView (language := language)).LayoutsWF :=
-  h.2.layoutsWF
+  ssa.RegisterFormation (language := language) ∧ (ssa.regView (language := language)).ViewWF
 
 def BIR.WF (bir : BIR lang profile) : Prop :=
   bir.RegisterFormation (language := language) ∧
   bir.TrapSlotsWF ∧ bir.frameSlots ≤ profile.maxBIRSlots ∧
   (∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span) ∧
   (∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) ∧
-  (bir.memoryView (language := language)).ViewWF (language := language)
+  (bir.regView (language := language)).ViewWF
 
-theorem BIR.WF.registerFormation {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : bir.RegisterFormation (language := language) :=
-  h.1
+/-- The remaining collapse side condition on the decoded body. -/
+def RegView.ResidualFree (rv : RegView lang profile) : Prop :=
+  ∀ fn ∈ rv.bodies, ∀ block ∈ fn.2, ∀ origin inst, .located origin inst ∈ block.2 →
+    match inst with
+    | .op _ _ _ checks _ | .call _ _ _ checks => checks.all (·.disposition != .residual) = true
+    | _ => True
 
-theorem BIR.WF.trapSlotsWF {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : bir.TrapSlotsWF :=
-  h.2.1
+theorem RegView.BodiesFormed.residualFree {rv : RegView lang profile}
+    (formed : rv.BodiesFormed (language := language)) : rv.ResidualFree := by
+  intro fn hf block hb origin inst hi
+  have ok := (formed fn hf block hb _ hi).1
+  cases inst with
+  | op => exact (Bool.and_eq_true_iff.mp ok).2
+  | call => exact (Bool.and_eq_true_iff.mp ok).1
+  | _ => trivial
 
-theorem BIR.WF.frameSlots_le {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : bir.frameSlots ≤ profile.maxBIRSlots :=
-  h.2.2.1
+/-- A formed BIR accepted by the feature scan has a collapse-ready register view. -/
+theorem BIR.WF.collapseReady {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none) :
+    bir.CollapseStorageReady ∧ (bir.regView (language := language)).ResidualFree :=
+  ⟨firstUnsupported_collapseStorageReady supported, wf.2.2.2.2.2.2.1.residualFree⟩
 
-theorem BIR.WF.origins_bind {bir : BIR lang profile}
-    (h : bir.WF (language := language)) :
-    ∀ origin ∈ bir.origins, ∃ span, origin.lexical.Binds bir.project span :=
-  h.2.2.2.1
-
-theorem BIR.WF.sites_bind {bir : BIR lang profile}
-    (h : bir.WF (language := language)) :
-    ∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span :=
-  h.2.2.2.2.1
-
-theorem BIR.WF.memoryView {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).ViewWF (language := language) :=
-  h.2.2.2.2.2
-
-theorem BIR.WF.layoutsWF {bir : BIR lang profile}
-    (h : bir.WF (language := language)) : (bir.memoryView (language := language)).LayoutsWF :=
-  h.2.2.2.2.2.layoutsWF
 
 /-! ### Intra-IR pass postconditions and list folding (`PassPost`, `foldPasses`) -/
 
@@ -944,17 +955,17 @@ def emitGuarded {language : CoreLanguage} {lang : LoweringLanguage language.oper
     {profile : Profile} →
     (BIR lang profile → Except StageFailure (BackendOutput profile)) →
     BIR lang profile → Except StageFailure (BackendOutput profile)
-  | ⟨.llvm, target, maxSlots, maxStack⟩, emitFn, bir =>
+  | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
     match firstUnsupported (language := language) bir with
-    | some cause => .error (.unsupportedFeature ⟨.llvm, target, maxSlots, maxStack⟩ cause)
+    | some cause => .error (.unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => emitFn bir
-  | ⟨.lcb, target, maxSlots, maxStack⟩, emitFn, bir =>
+  | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, emitFn, bir =>
     if LCBInput.trapCapacity < bir.sites.size then
       .error (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
     else if bir.requiresLCBLinking then
       .error .lcbLinkingUnavailable
     else match firstUnsupported (language := language) bir with
-    | some cause => .error (.unsupportedFeature ⟨.lcb, target, maxSlots, maxStack⟩ cause)
+    | some cause => .error (.unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause)
     | none => do
       let output ← emitFn bir
       output.validateJobs.mapError StageFailure.invalidLCBJob
@@ -974,23 +985,23 @@ def PassFunctions.emitEntry :
     {profile : Profile} →
     PassFunctions grammar language lang profile →
     Stage (BIR lang profile) StageFailure (BackendOutput profile)
-  | ⟨.llvm, target, maxSlots, maxStack⟩, passes =>
+  | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit
       kind := .namedPremise "P_print"
       inputInvariant := BIR.WF (language := language)
-      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack⟩, LLVMMetadataMatches bir output
+      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output
       success := fun bir output =>
         firstUnsupported (language := language) bir = none ∧
         LLVMMetadataMatches bir output
       refusal := fun bir failure =>
         ∃ cause, firstUnsupported (language := language) bir = some cause ∧
-          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack⟩ cause
+          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause
       trust := P_print (language := language) }
-  | ⟨.lcb, target, maxSlots, maxStack⟩, passes =>
+  | ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, passes =>
     { run := emitGuarded (language := language) passes.emit
       kind := .directProof
       inputInvariant := BIR.WF (language := language)
-      outputInvariant := fun output => ∃ bir : BIR lang ⟨.lcb, target, maxSlots, maxStack⟩, EmitsLCB language bir output
+      outputInvariant := fun output => ∃ bir : BIR lang ⟨.lcb, target, maxSlots, maxStack, maxWork⟩, EmitsLCB language bir output
       success := fun bir output =>
         firstUnsupported (language := language) bir = none ∧
         EmitsLCB language bir output
@@ -1003,7 +1014,7 @@ def PassFunctions.emitEntry :
         (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
           bir.requiresLCBLinking = false ∧
           ∃ cause, firstUnsupported (language := language) bir = some cause ∧
-            failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack⟩ cause) ∨
+            failure = .unsupportedFeature ⟨.lcb, target, maxSlots, maxStack, maxWork⟩ cause) ∨
         (¬ (LCBInput.trapCapacity < bir.sites.size) ∧
           bir.requiresLCBLinking = false ∧
           firstUnsupported (language := language) bir = none ∧
@@ -1016,18 +1027,38 @@ theorem PassFunctions.emitEntry_inputInvariant {profile : Profile}
     (passes : PassFunctions grammar language lang profile) (bir : BIR lang profile) :
     (passes.emitEntry).inputInvariant bir ↔ BIR.WF (language := language) bir := by
   cases profile with
-  | mk backend _ _ _ => cases backend <;> exact Iff.rfl
+  | mk backend _ _ _ _ => cases backend <;> exact Iff.rfl
 
 theorem PassFunctions.emitEntry_trusted_of_lcb {profile : Profile}
     (passes : PassFunctions grammar language lang profile) (hLCB : profile.backend = .lcb) :
     (passes.emitEntry).Trusted := by
   cases profile with
-  | mk backend target maxSlots maxStack =>
+  | mk backend target maxSlots maxStack maxWork =>
     cases backend
     · cases hLCB
     · intro _ _ _ _; trivial
 
 /-! ### Registry, private `RoutePipeline`, and end-to-end composition -/
+
+/-- The checked-add expansion handles every residual obligation in the stored CFG.
+Discharged check metadata is unconstrained. -/
+def Memory.SSAResidualChecksSupported {slice : Slice} {profile : Profile}
+    (memory : Memory (sliceLoweringLanguage slice) profile) : Bool :=
+  let discharged := fun (check : OperationCheck) => check.disposition != .residual
+  let supported : MemoryInst (sliceLoweringLanguage slice) → Bool
+    | .call _ _ _ checks => checks.all discharged
+    | .op (opcode := opcode) (types := inputs) (ty := output) _ _ _ checks addresses =>
+      checks.all discharged ||
+        (decide (opcode = .arithmetic (.plain .add)) && addresses.isEmpty &&
+          (match inputs, output with
+           | [.scalar (.int lhs), .scalar (.int rhs)], .scalar (.int result) =>
+             decide (lhs = result ∧ rhs = result)
+           | _, _ => false) &&
+          checks.all (fun check => discharged check || (check.trap == .overflow && check.discriminator == 0)))
+    | _ => true
+  memory.functions.all fun (_, _, graph) =>
+    graph.blocks.toList.all fun block =>
+      block.body.all fun op => supported op.instruction
 
 /-- Only pass implementations vary at the public boundary. Their semantic and
 grammar indices are selected by the repository. -/
@@ -1089,7 +1120,11 @@ def registry {slice : Slice} (passes : Passes slice profile) : Registry slice pr
   buildSSA := ⟨passes.buildSSA, .provedValidator, Memory.HandoffWF (language := sliceLanguage slice),
     SSA.WF (language := sliceLanguage slice), (fun memory ssa =>
       BuildsSSA (language := sliceLanguage slice) memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals),
-    fun _ r => ∃ rule site, r = .validationFailed rule site, fun _ _ => True⟩
+    fun memory r => (∃ b, r = .resource b ∧ b.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧
+                  b.limit = profile.maxSSAWork ∧ b.limit < b.measured)
+            ∨ (∃ rule site, r = .validationFailed rule site)
+            ∨ (r = .invalidInput ⟨``Memory.SSAResidualChecksSupported, 1⟩ ∧
+                memory.SSAResidualChecksSupported = false), fun _ _ => True⟩
   ssaPasses := foldPasses (language := sliceLanguage slice) (passes.passesAt .ssa)
   buildBIR := ⟨passes.buildBIR, .provedValidator, SSA.WF (language := sliceLanguage slice),
     BIR.WF (language := sliceLanguage slice), (fun ssa bir =>
@@ -1125,7 +1160,7 @@ def Stage.Sound {slice : Slice} (passes : Passes slice profile) : Edge → Prop
   | .emit => (registry passes).emit.Checks
 
 /-- Registered end-to-end pipeline statically indexed by slice, full compilation profile
-(backend, platform target, BIR slot budget, and image stack budget), and route
+(backend, platform target, BIR slot budget, image stack budget, and SSA work budget), and route
 (`.checked` vs `.unchecked`). Construction is private to `Concrete.Interfaces.Pipeline`,
 so callers can only obtain a `RoutePipeline` via `Registry.pipeline`. -/
 structure RoutePipeline (slice : Slice) (profile : Profile) (route : Route) where
@@ -1171,6 +1206,27 @@ private def Registry.loweringChain {slice : Slice} (r : Registry slice profile) 
   .next r.buildBIR <|
   pipelineAppend r.birPasses <|
   .next r.emit .done
+
+-- Exercise the actual lowering chain with both a work refusal and a later slot refusal.
+example {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (mir : MIR (sliceLoweringLanguage slice) profile)
+    (memory : Memory (sliceLoweringLanguage slice) profile)
+    (ssa : SSA (sliceLoweringLanguage slice) profile)
+    (overSlots : profile.maxBIRSlots < ssa.frameSlots) :
+    let work : ResourceRefusal :=
+      ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
+    let slots : ResourceRefusal :=
+      ⟨⟨``BIR.frameSlots, 1⟩, ssa.frameSlots, profile.maxBIRSlots⟩
+    let base := { passes with
+      passesAt := fun _ => []
+      lowerMemory := fun _ => .ok memory
+      buildSSA := fun _ => .ok ssa
+      buildBIR := fun _ => .error (.resource slots) }
+    let mock := { base with buildSSA := fun _ => .error (.resource work) }
+    (registry base).buildBIR.refusal ssa (.resource slots) ∧
+    (registry base).loweringChain.run mir = .error ⟨StageFailure, .resource slots⟩ ∧
+    (registry mock).loweringChain.run mir = .error ⟨StageFailure, .resource work⟩ := by
+  exact ⟨⟨rfl, rfl, rfl, overSlots⟩, rfl, rfl⟩
 
 private def Registry.chain {slice : Slice} (r : Registry slice profile) (route : Route) :
     Pipeline Source (BackendOutput profile) :=
@@ -1349,24 +1405,24 @@ example {profile} (passes : Passes ⟨⟨3, by decide⟩⟩ profile) : Registry 
   {registry passes with admission := passes.admissionEntry ⟨⟨3, by decide⟩⟩}
 
 -- `RoutePipeline` rejects cross-slice, cross-route, cross-backend, cross-slot-budget,
--- cross-stack-budget, and cross-platform substitutions at elaboration time.
+-- cross-stack-budget, cross-work-budget, and cross-platform substitutions at elaboration time.
 /--
 error: Type mismatch
   Registry.pipeline passes Route.checked
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline sliceOne
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1374,17 +1430,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
-    Route.unchecked
+      maxImageStackBytes := 4096, maxSSAWork := 1000001 }
+    Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000001⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1392,17 +1448,35 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
+    Route.checked
+but is expected to have type
+  RoutePipeline slice0
+    { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
+    Route.unchecked
+-/
+#guard_msgs (error, drop info) in
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked)
+
+/--
+error: Type mismatch
+  Registry.pipeline passes Route.checked
+has type
+  RoutePipeline slice0
+    { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1410,17 +1484,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 4,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1428,17 +1502,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 8192 }
+      maxImageStackBytes := 8192, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192, 1000000⟩ .checked)
 
 /--
 error: Type mismatch
@@ -1446,20 +1520,20 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := Backend.LCB.Target.aarch64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs (error, drop info) in
-#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) =>
-  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096⟩ .checked)
+#check fun (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) =>
+  (Registry.pipeline passes .checked : RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096, 1000000⟩ .checked)
 
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   Registry.pipeline passes .checked
 
 -- Empty and cons `foldPasses` + identity fallback control on declined candidates.
@@ -1492,4 +1566,13 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.DeclarationsWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.PromotionWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MutableLocalsWF.eq_1
+
+/-! Equation owners for the final SSA and BIR API. -/
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opBodyOk.eq_def
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.opBodyOk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.BodiesFormed.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.BodyKeysMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.ViewWF.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.WF.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RegView.ResidualFree.eq_1

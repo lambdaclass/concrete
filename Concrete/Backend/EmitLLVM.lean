@@ -40,28 +40,13 @@ open Concrete.Interfaces
 open Concrete.Backend.LLVM
 open Concrete.Backend.Runtime (indexed)
 
-/-- Abbreviation for a BIR CFG block. -/
-abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
-  Block (Sigma (SSAValue Ty)) (LocatedOp (SSAInst lang))
-    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
-
-/-- Abbreviation for a BIR CFG edge carrying typed SSA reads. -/
-abbrev BIREdge {Ty : Type} (lang : LoweringLanguage Ty) :=
-  CFGEdge (Sigma (SSARead Ty lang.literal))
-
-/-- Rule identifier cited when an off-domain (non-`BIR.WF`) input fails structural lowering. -/
-def invalidInputRule : RuleId := ⟨``BIR.WF, 1⟩
+/-- Rule identifier cited when an input outside `BIR.WF` fails structural lowering. -/
+def invalidInputRule : RuleId := ⟨`Concrete.Interfaces.BIR.WF, 1⟩
 
 /-- Rule identifier cited when `emit` is invoked directly on a non-LLVM profile. -/
 def wrongBackendRule : RuleId := ⟨``BackendPolicy.Backend.llvm, 1⟩
 
 /-! ## Diagnostics and launcher construction -/
-
-/-- Resolve every trap entry in `bir.sites` to its canonical newline-terminated
-diagnostic line in `bir.project`. -/
-def siteDiagnostics {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    (bir : BIR lang profile) : Option (List String) :=
-  bir.sites.toList.mapM fun entry => entry.diagnosticLine bir.project
 
 /-- Build the fixed standalone LLVM launcher module directly from the ordered trap
 diagnostic lines using the contract's single `Concrete.Interfaces.launcherItems` source. -/
@@ -94,6 +79,11 @@ def decodeLiteralArg (language : CoreLanguage) {ty : language.operands.Ty}
     | .scalar (.bool b) => .immediate (.natural (if b then 1 else 0))
     | .scalar (.char c) => .immediate (.natural c.val.toNat)
     | .scalar .unit | .other _ => .immediate (.natural 0)
+
+
+abbrev BIRBlock {Ty : Type} (lang : LoweringLanguage Ty) :=
+  Block (Sigma (SSAValue Ty)) (SSAOp lang)
+    (BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
 
 /-- Lower a typed `SSARead` to an LLVM `Argument`. -/
 def emitRead (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
@@ -217,10 +207,10 @@ def emitPhis (language : CoreLanguage) {lang : LoweringLanguage language.operand
 
 /-- Emit LLVM instructions for one `SSAInst`. -/
 def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
-    (inst : SSAInst lang) : Except StageFailure (List Item) :=
+    (inst : SSAOp lang) : Except StageFailure (List Item) :=
   match inst with
-  | @SSAInst.op _ _ opcode _ ty dst _ args addresses =>
-    if !addresses.isEmpty then
+  | .located _ (@SSAInst.op _ _ opcode _ ty (.reg dst) _ args checks addresses) =>
+    if !addresses.isEmpty || !(checks.all (·.disposition != .residual)) then
       .error (.invalidInput invalidInputRule)
     else match opcode with
       | .read =>
@@ -252,7 +242,7 @@ def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operand
             | .nil => .error (.invalidInput invalidInputRule)
           | _ => .error (.invalidInput invalidInputRule)
       | .named _ => .error (.invalidInput invalidInputRule)
-  | .addWithOverflow t dst flag lhs rhs => do
+  | .located _ (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs) => do
     let lhs' ← emitRead language lhs
     let rhs' ← emitRead language rhs
     let w := Width.ofCore t
@@ -261,7 +251,7 @@ def emitInst (language : CoreLanguage) {lang : LoweringLanguage language.operand
     return [.instruction (.call (some (.overflow dst.id)) pair (.overflow .add t) [(i, lhs'), (i, rhs')]),
             .instruction (.extract (.register dst.id) pair (.overflow dst.id) 0),
             .instruction (.extract (.register flag.id) pair (.overflow dst.id) 1)]
-  | .load .. | .store .. | .beginLifetime _ | .endLifetime _ | .destructure .. | .call .. =>
+  | _ =>
     .error (.invalidInput invalidInputRule)
 
 /-- Emit LLVM terminator items for block index `j`. -/
@@ -316,8 +306,8 @@ def emitTerm (language : CoreLanguage) {lang : LoweringLanguage language.operand
 def usedOverflowAddTypes {Ty : Type} {lang : LoweringLanguage Ty}
     (blocks : List (BIRBlock lang)) : List IntTy :=
   ((blocks.flatMap fun blk => blk.body.filterMap fun op =>
-    match op.instruction with
-    | .addWithOverflow t .. => some t
+    match op with
+    | .located _ (.addWithOverflow t ..) => some t
     | _ => none)).eraseDups
 
 /-- Emit deduplicated LLVM intrinsic declarations for `@llvm.{s,u}add.with.overflow.i{bits}`. -/
@@ -338,7 +328,7 @@ def emitComponentGraph (language : CoreLanguage) {lang : LoweringLanguage langua
   let edges := incomingEdges blocks splits
   let blockItems ← (indexed blocks).mapM fun (j, blk) => do
     let phis ← emitPhis language edges (j == 0) entryHasPreds blk
-    let insts ← blk.body.mapM fun op => emitInst language op.instruction
+    let insts ← blk.body.mapM fun op => emitInst language op
     let term ← emitTerm language indices splits j blk.ending
     return [Item.label (.block j)] ++ phis ++ insts.flatten ++ term
   let splitItems := splits.flatMap fun sp =>
@@ -349,11 +339,9 @@ def emitComponentGraph (language : CoreLanguage) {lang : LoweringLanguage langua
   return ⟨decls ++ [.blank, llvmBodyDefinition] ++
     entryTrampoline ++ blockItems.flatten ++ splitItems ++ [.endFunction]⟩
 
-/-- Production two-module LLVM emitter over frozen `BIR`.
-Enforces `profile.backend = .llvm` and `firstUnsupported` before emitting the
-component (`llvmBodyDefinition`, i.e. `@concrete_body`) and standalone launcher
-(`Concrete.Interfaces.launcherItems`) modules. -/
-def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+/-- Emit the component and launcher from a final-carrier BIR. The final policy scan
+owns feature classification before the component encoding kernel runs. -/
+def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (bir : BIR lang profile) :
     Except StageFailure (LLVMInput profile) := do
   if profile.backend != .llvm then
@@ -361,7 +349,7 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
   match firstUnsupported (language := language) bir with
   | some cause => throw (.unsupportedFeature profile cause)
   | none =>
-    let some diagnostics := siteDiagnostics bir
+    let some diagnostics := bir.sites.toList.mapM (·.diagnosticLine bir.project)
       | throw (.invalidInput invalidInputRule)
     let some (_, graph) := AList.lookup bir.functions bir.entry
       | throw (.invalidInput invalidInputRule)
@@ -494,35 +482,6 @@ private theorem getElem?_indexed_lt {α : Type} {xs : List α} {k : Nat} {x : α
   have h0 := (go 0 xs h).2
   simpa using h0
 
-/-- Every `BIR` whose trap entries all bind in `bir.project` resolves to exact diagnostic lines. -/
-theorem siteDiagnostics_of_sites_bind {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
-    {bir : BIR lang profile}
-    (hBind : ∀ site ∈ bir.sites.toList, ∃ span, site.origin.lexical.Binds bir.project span) :
-    ∃ diagnostics, siteDiagnostics bir = some diagnostics := by
-  apply list_mapM_option_some
-  intro entry hEntry
-  obtain ⟨span, hSpan⟩ := hBind entry hEntry
-  obtain ⟨file, _, hSite⟩ := runtimeSite_of_binds hSpan
-  exact ⟨renderTrapLine entry.kind ⟨entry.origin.operation, ⟨file.path.render.text, entry.origin.lexical.line, entry.origin.lexical.col⟩⟩,
-    by simp [TrapEntry.diagnosticLine, hSite]⟩
-
-/-- Every successful `EmitLLVM.emit` implies `firstUnsupported = none`. -/
-theorem emit_firstUnsupported_none {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {bir : BIR lang profile} {output : LLVMInput profile}
-    (h : emit (language := language) bir = .ok output) :
-    firstUnsupported (language := language) bir = none := by
-  unfold emit at h
-  cases hBack : (profile.backend != .llvm)
-  · simp only [hBack, Bool.false_eq_true, ↓reduceIte] at h
-    cases hSup : firstUnsupported (language := language) bir with
-    | some cause =>
-      simp only [hSup, throw, throwThe, MonadExceptOf.throw] at h
-      cases h
-    | none => rfl
-  · simp only [hBack, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
-    cases h
-
 private theorem filter_eq_nil_of_all_false {α : Type} {p : α → Bool} {xs : List α}
     (h : ∀ x ∈ xs, p x = false) : xs.filter p = [] := by
   induction xs with
@@ -574,6 +533,7 @@ private theorem isLLVMBodyHeader_false_of_global_none {item : Item}
     (h : llvmItemGlobal item = none) : isLLVMBodyHeader item = false := by
   simp [isLLVMBodyHeader, h]
 
+
 private theorem intrinsicDeclarations_globals {Ty : Type} {lang : LoweringLanguage Ty}
     (blocks : List (BIRBlock lang)) :
     ∀ item ∈ intrinsicDeclarations blocks,
@@ -618,83 +578,91 @@ private theorem emitPhis_no_global {language : CoreLanguage}
         rfl
 
 private theorem emitInst_no_global {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {inst : SSAInst lang} {items : List Item}
+    {lang : LoweringLanguage language.operands.Ty} {inst : SSAOp lang} {items : List Item}
     (h : emitInst language inst = .ok items) :
     ∀ item ∈ items, llvmItemGlobal item = none := by
-  unfold emitInst at h
   cases inst with
-  | op dst fop args addresses =>
-    rename_i opcode types ty
-    dsimp only at h
-    split at h
-    · cases h
-    · cases opcode with
-      | read =>
-        cases args with
-        | nil => cases h
-        | cons arg rest =>
-          cases rest with
-          | cons _ _ => cases h
-          | nil =>
-            dsimp only at h
-            cases hr : emitRead language arg with
-            | error e => simp only [hr, bind, Except.bind] at h; cases h
-            | ok arg' =>
-              simp only [hr, bind, Except.bind, pure, Except.pure] at h
-              cases hTy : llvmType language ty <;>
-                (rw [hTy] at h; cases Except.ok.inj h;
-                 intro item hm; cases List.mem_singleton.mp hm; rfl)
-      | arithmetic mOp =>
-        cases ha : arithmeticOfMachineOp mOp with
-        | none => simp only [ha] at h; cases h
-        | some arith =>
-          simp only [ha] at h
-          cases hsc : language.scalarType ty with
-          | none => simp only [hsc] at h; cases h
-          | some ct =>
-            simp only [hsc] at h
-            cases ct with
-            | bool | char | unit => cases h
-            | int t =>
-              cases args with
-              | nil => cases h
-              | cons lhs r1 =>
-                cases r1 with
-                | nil => cases h
-                | cons rhs r2 =>
-                  cases r2 with
-                  | cons _ _ => cases h
-                  | nil =>
-                    dsimp only at h
-                    cases hl : emitRead language lhs with
-                    | error e => simp only [hl, bind, Except.bind] at h; cases h
-                    | ok lhs' =>
-                      simp only [hl, bind, Except.bind] at h
-                      cases hr : emitRead language rhs with
-                      | error e => simp only [hr] at h; cases h
-                      | ok rhs' =>
-                        simp only [hr, pure, Except.pure, Except.ok.injEq] at h
-                        subst h
-                        intro item hm
-                        cases List.mem_singleton.mp hm
-                        rfl
-      | named _ => cases h
-  | addWithOverflow t dst flag lhs rhs =>
-    dsimp only at h
-    cases hl : emitRead language lhs with
-    | error e => simp only [hl, bind, Except.bind] at h; cases h
-    | ok lhs' =>
-      simp only [hl, bind, Except.bind] at h
-      cases hr : emitRead language rhs with
-      | error e => simp only [hr] at h; cases h
-      | ok rhs' =>
-        simp only [hr, pure, Except.pure, Except.ok.injEq] at h
-        subst h
-        intro item hm
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
-        rcases hm with rfl | rfl | rfl <;> rfl
-  | load _ _ | store _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ =>
-    cases h
+  | synthetic => cases h
+  | located origin inst =>
+    cases inst with
+    | op dst fop args checks addresses =>
+      rename_i opcode types ty
+      cases dst with
+      | place => cases h
+      | reg dst =>
+        unfold emitInst at h
+        dsimp only at h
+        split at h
+        · cases h
+        · cases opcode with
+          | read =>
+            cases args with
+            | nil => cases h
+            | cons arg rest =>
+              cases rest with
+              | cons _ _ => cases h
+              | nil =>
+                dsimp only at h
+                cases hr : emitRead language arg with
+                | error e => simp only [hr, bind, Except.bind] at h; cases h
+                | ok arg' =>
+                  simp only [hr, bind, Except.bind, pure, Except.pure] at h
+                  cases hTy : llvmType language ty <;>
+                    (rw [hTy] at h; cases Except.ok.inj h;
+                     intro item hm; cases List.mem_singleton.mp hm; rfl)
+          | arithmetic mOp =>
+            cases ha : arithmeticOfMachineOp mOp with
+            | none => simp only [ha] at h; cases h
+            | some arith =>
+              simp only [ha] at h
+              cases hsc : language.scalarType ty with
+              | none => simp only [hsc] at h; cases h
+              | some ct =>
+                simp only [hsc] at h
+                cases ct with
+                | bool | char | unit => cases h
+                | int t =>
+                  cases args with
+                  | nil => cases h
+                  | cons lhs r1 =>
+                    cases r1 with
+                    | nil => cases h
+                    | cons rhs r2 =>
+                      cases r2 with
+                      | cons _ _ => cases h
+                      | nil =>
+                        dsimp only at h
+                        cases hl : emitRead language lhs with
+                        | error e => simp only [hl, bind, Except.bind] at h; cases h
+                        | ok lhs' =>
+                          simp only [hl, bind, Except.bind] at h
+                          cases hr : emitRead language rhs with
+                          | error e => simp only [hr] at h; cases h
+                          | ok rhs' =>
+                            simp only [hr, pure, Except.pure, Except.ok.injEq] at h
+                            subst h
+                            intro item hm
+                            cases List.mem_singleton.mp hm
+                            rfl
+          | named _ => cases h
+    | addWithOverflow t dst flag lhs rhs =>
+      cases dst <;> cases flag <;> try cases h
+      unfold emitInst at h
+      dsimp only at h
+      cases hl : emitRead language lhs with
+      | error e => simp only [hl, bind, Except.bind] at h; cases h
+      | ok lhs' =>
+        simp only [hl, bind, Except.bind] at h
+        cases hr : emitRead language rhs with
+        | error e => simp only [hr] at h; cases h
+        | ok rhs' =>
+          simp only [hr, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          intro item hm
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+          rcases hm with rfl | rfl | rfl <;> rfl
+    | assign _ _ | beginLifetime _ | endLifetime _ | destructure _ _ | call _ _ _ _ =>
+      cases h
 
 private theorem emitTerm_no_global {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty}
@@ -887,13 +855,13 @@ theorem emitComponentGraph_ownsSymbols {language : CoreLanguage}
     (emitComponentGraph_symbolStructure h).2.1
     (emitComponentGraph_symbolStructure h).2.2
 
-/-- Every successful `EmitLLVM.emit` satisfies `LauncherMatches`. -/
-theorem emit_launcherMatches {language : CoreLanguage}
+/-- Launcher and symbol obligations for the final carrier. -/
+theorem emitBIR_launcherMatches {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} {output : LLVMInput profile}
-    (h : emit (language := language) bir = .ok output) :
+    (h : emitBIR (language := language) bir = .ok output) :
     LauncherMatches bir output := by
-  unfold emit at h
+  unfold emitBIR at h
   cases hBack : (profile.backend != .llvm)
   · simp only [hBack, Bool.false_eq_true, ↓reduceIte] at h
     cases hSup : firstUnsupported (language := language) bir with
@@ -902,7 +870,7 @@ theorem emit_launcherMatches {language : CoreLanguage}
       cases h
     | none =>
       simp only [hSup] at h
-      cases hDiag : siteDiagnostics bir with
+      cases hDiag : (bir.sites.toList.mapM (·.diagnosticLine bir.project)) with
       | none =>
         simp only [hDiag, throw, throwThe, MonadExceptOf.throw] at h
         cases h
@@ -928,13 +896,13 @@ theorem emit_launcherMatches {language : CoreLanguage}
     cases h
 
 /-- Every successful `EmitLLVM.emit` satisfies `LLVMMetadataMatches` (including `LauncherMatches`). -/
-theorem emit_metadataMatches {language : CoreLanguage}
+theorem emitBIR_metadataMatches {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} {output : LLVMInput profile}
-    (h : emit (language := language) bir = .ok output) :
+    (h : emitBIR (language := language) bir = .ok output) :
     LLVMMetadataMatches bir output := by
-  have hLaunch := emit_launcherMatches h
-  unfold emit at h
+  have hLaunch := emitBIR_launcherMatches h
+  unfold emitBIR at h
   cases hBack : (profile.backend != .llvm)
   · have hEq : profile.backend = .llvm := by
       cases hb : profile.backend
@@ -947,7 +915,7 @@ theorem emit_metadataMatches {language : CoreLanguage}
       cases h
     | none =>
       simp only [hSup] at h
-      cases hDiag : siteDiagnostics bir with
+      cases hDiag : (bir.sites.toList.mapM (·.diagnosticLine bir.project)) with
       | none =>
         simp only [hDiag, throw, throwThe, MonadExceptOf.throw] at h
         cases h
@@ -973,31 +941,69 @@ theorem emit_metadataMatches {language : CoreLanguage}
 
 /-- When `firstUnsupported` detects an unsupported feature on an LLVM profile, `EmitLLVM.emit`
 returns the exact `.unsupportedFeature profile cause` refusal. -/
-theorem emit_refusal_of_firstUnsupported {language : CoreLanguage}
+theorem emitBIR_refusal_of_firstUnsupported {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} {cause : FeatureCause profile}
     (hBackend : profile.backend = .llvm)
     (hSup : firstUnsupported (language := language) bir = some cause) :
-    emit (language := language) bir = .error (.unsupportedFeature profile cause) := by
-  unfold emit
+    emitBIR (language := language) bir = .error (.unsupportedFeature profile cause) := by
+  unfold emitBIR
   simp [hBackend, hSup, throw, throwThe, MonadExceptOf.throw]
 
-/-! ### Totality proof on `BIR.WF` + `firstUnsupported = none` -/
 
 private theorem decodeLiteralArg_some_of_ok {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {ty : language.operands.Ty}
-    {lit : Literal language.operands.Ty ty}
-    (hOk : readLiteralOk language (lang := lang) ⟨ty, .literal lit⟩ = true) :
+    {ty : language.operands.Ty} {lit : Literal language.operands.Ty ty}
+    (hOk : (language.literal ty lit.encoding).isSome = true) :
     ∃ arg, decodeLiteralArg language lit = some arg := by
-  change (language.literal ty lit.encoding).isSome = true at hOk
   cases hl : language.literal ty lit.encoding with
   | none => rw [hl] at hOk; cases hOk
   | some v => exact ⟨_, by unfold decodeLiteralArg; rw [hl]; rfl⟩
 
+theorem emitBIR_firstUnsupported_none {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} {output : LLVMInput profile}
+    (ok : emitBIR (language := language) bir = .ok output) :
+    firstUnsupported (language := language) bir = none := by
+  unfold emitBIR at ok
+  cases hBackend : (profile.backend != .llvm)
+  · simp only [hBackend, Bool.false_eq_true, ↓reduceIte] at ok
+    cases supported : firstUnsupported (language := language) bir with
+    | none => rfl
+    | some cause =>
+      simp only [supported, throw, throwThe, MonadExceptOf.throw] at ok
+      cases ok
+  · simp only [hBackend, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at ok
+    cases ok
+
+private def termReads {Ty : Type} {lang : LoweringLanguage Ty} (ending :
+    BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
+    List (Sigma (SSARead Ty lang.literal)) :=
+  (RegTerminator.ofBIR 0 ending).reads
+
+private theorem jumpSuccessors {Arg Cond : Type} (edge : CFGEdge Arg) :
+    (BIRTerm.jump (Cond := Cond) edge).successors = [edge] := rfl
+
+private theorem branchSuccessors {Arg Cond : Type} (test : Cond) (yes no : CFGEdge Arg) :
+    (BIRTerm.branch test yes no).successors = [yes, no] := rfl
+
+private theorem jumpReads {Ty : Type} {lang : LoweringLanguage Ty}
+    (edge : CFGEdge (Sigma (SSARead Ty lang.literal))) :
+    termReads (lang := lang) (.jump edge) = edge.arguments := rfl
+
+private theorem branchReads {Ty : Type} {lang : LoweringLanguage Ty}
+    (test : SSARead Ty lang.literal lang.bool) (yes no : CFGEdge (Sigma (SSARead Ty lang.literal))) :
+    termReads (lang := lang) (.branch test yes no) =
+      ⟨lang.bool, test⟩ :: (yes.arguments ++ no.arguments) := rfl
+
+private theorem retReads {Ty : Type} {lang : LoweringLanguage Ty}
+    (arg : Sigma (SSARead Ty lang.literal)) :
+    termReads (lang := lang) (.ret (some arg)) = [arg] := rfl
+
+
 private theorem emitRead_ok_of_literalOk {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {ty : language.operands.Ty}
     {read : SSARead language.operands.Ty lang.literal ty}
-    (hOk : readLiteralOk language ⟨ty, read⟩ = true) :
+    (hOk : ssaReadLiteralOk language ⟨ty, read⟩ = true) :
     ∃ arg, emitRead language read = .ok arg := by
   cases read with
   | value v => exact ⟨.local (.register v.id), rfl⟩
@@ -1014,7 +1020,7 @@ private theorem mem_reachableBlocks_entry {Ty : Type} {lang : LoweringLanguage T
   exact .refl (List.mem_map.mpr ⟨entryBlk, hMem, hId⟩) (by intro h; cases h)
 
 private theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty}
-    {graph : BIRGraph lang} {blk tgt : BIRBlock lang} {edge : BIREdge lang}
+    {graph : BIRGraph lang} {blk tgt : BIRBlock lang} {edge : CFGEdge (Sigma (SSARead Ty lang.literal))}
     (hReach : blk.id ∈ BIR.reachableBlocks graph)
     (hBlk : blk ∈ graph.blocks.toList) (hEdge : edge ∈ blk.ending.successors)
     (hTgt : tgt ∈ graph.blocks.toList) (hTgtId : tgt.id = edge.target) :
@@ -1023,14 +1029,6 @@ private theorem mem_reachableBlocks_succ {Ty : Type} {lang : LoweringLanguage Ty
   rw [mem_reachGraph_iff] at hReach ⊢
   refine .snoc hReach ?_ (List.mem_map.mpr ⟨tgt, hTgt, hTgtId⟩) (by intro h; cases h)
   exact List.mem_flatMap.mpr ⟨blk, hBlk, List.mem_map.mpr ⟨edge, hEdge, rfl⟩⟩
-
-private theorem mem_reachableFunctions_entry {Ty : Type} {lang : LoweringLanguage Ty}
-    {profile : Profile} {bir : BIR lang profile}
-    (hEntry : bir.entry ∈ List.map Prod.fst bir.functions) :
-    bir.entry ∈ bir.reachableFunctions := by
-  unfold BIR.reachableFunctions
-  rw [mem_reachGraph_iff]
-  exact .refl hEntry (by intro h; cases h)
 
 private theorem block_in_orderedReachable {Ty : Type} {lang : LoweringLanguage Ty}
     {graph : BIRGraph lang} {blocks : List (BIRBlock lang)}
@@ -1094,542 +1092,558 @@ private theorem orderedReachable_mem_subset {Ty : Type} {lang : LoweringLanguage
       simp only [Bool.and_eq_true, bne_iff_ne, List.contains_eq_mem, decide_eq_true_eq] at hf
       exact ⟨hf.1, hf.2.2⟩
 
+private theorem operandFacts_ok {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {types : List language.operands.Ty}
+    (args : Args (SSARead language.operands.Ty lang.literal) types)
+    (locals : LocalTypes language.operands.Ty)
+    (ok : (args.formationOperands SSARead.formationOperand).all
+      (OperandFact.check language locals) = true) :
+    ∀ r ∈ args.ssaReads, ssaReadLiteralOk language r = true := by
+  induction args with
+  | nil => intro _ h; cases h
+  | cons arg args ih =>
+    intro r hr
+    obtain ⟨headOk, restOk⟩ := Bool.and_eq_true_iff.mp ok
+    rcases List.mem_cons.mp hr with rfl | hRest
+    · cases arg <;> exact headOk
+    · exact ih restOk r hRest
+
 private theorem emitInst_ok_of_supported {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {bir : BIR lang profile} {fn : FnId} {locals : LocalTypes language.operands.Ty}
-    {graph : BIRGraph lang}
-    {blk : BIRBlock lang} {op : LocatedOp (SSAInst lang)} {idx : Nat}
-    (hFn : (fn, locals, graph) ∈ bir.functions)
-    (hEntryReach : fn ∈ bir.reachableFunctions)
-    (hBlk : blk ∈ graph.blocks.toList)
-    (hBlkReach : blk.id ∈ BIR.reachableBlocks graph)
+    {graph : BIRGraph lang} {blk : BIRBlock lang} {op : SSAOp lang} {idx : Nat}
+    (hFn : (fn, locals, graph) ∈ bir.functions) (hBlk : blk ∈ graph.blocks.toList)
+    (hReach : (bir.reachableFunctions.contains fn && (BIR.reachableBlocks graph).contains blk.id) = true)
     (hOp : (op, idx) ∈ blk.body.zipIdx)
-    (hLocal : instLocalOk language bir.declarations profile.memoryTarget bir.signatures locals op.instruction = true)
-    (hAllSup : ∀ cause ∈ bir.featureCandidates (language := language),
-      BackendPolicy.FeatureSupported profile.policyProfile cause.feature) :
-    ∃ items, emitInst language op.instruction = .ok items := by
-  rw [instLocalOk_eq] at hLocal
-  have hReads : ∀ r ∈ op.instruction.reads, readLiteralOk language r = true := by
-    have h := (Bool.and_eq_true_iff.mp hLocal).1
-    exact List.all_eq_true.mp h
-  have hBodyLocal := (Bool.and_eq_true_iff.mp hLocal).2
-  have hER : (bir.reachableFunctions.contains fn && (BIR.reachableBlocks graph).contains blk.id) = true := by
-    simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq]
-    exact ⟨hEntryReach, hBlkReach⟩
-  let wCand : language.operands.Ty → List (FeatureCause profile) := fun ty =>
-    match language.scalarType ty with
-    | some (.int intTy) => [.unsupportedWidth intTy fn (.instruction blk.id idx)]
-    | _ => []
-  have hInstIn : ∀ c : FeatureCause profile,
-      c ∈ ((match op.instruction with
-        | @SSAInst.op _ _ opcode types ty _ _ _ addresses =>
-          (if addresses.isEmpty then [.unsupportedStorage .registerOnly fn (.instruction blk.id idx)]
-           else [.unsupportedStorage .addressOperand fn (.instruction blk.id idx)]) ++
-          [.unsupportedOperation (Operator.policyOperation opcode) fn (.instruction blk.id idx)] ++
-          (wCand ty ++ types.flatMap wCand ++ addresses.flatMap (fun p => wCand p.1))
-        | .addWithOverflow t _ _ _ _ =>
-          [.unsupportedOperation .addWithOverflow fn (.instruction blk.id idx),
-           .unsupportedWidth t fn (.instruction blk.id idx)]
-        | .load (ty := ty) _ _ =>
-          .unsupportedStorage .load fn (.instruction blk.id idx) :: wCand ty
-        | .store (ty := ty) _ _ =>
-          .unsupportedStorage .store fn (.instruction blk.id idx) :: wCand ty
-        | .beginLifetime _ => [.unsupportedStorage .beginLifetime fn (.instruction blk.id idx)]
-        | .endLifetime _ => [.unsupportedStorage .endLifetime fn (.instruction blk.id idx)]
-        | .destructure (ty := ty) src bindings =>
-          let form := match src with
-            | .register _ => BackendPolicy.StorageForm.destructureRegister
-            | .materialized _ => .destructureMaterialized
-          .unsupportedStorage form fn (.instruction blk.id idx) ::
-            (wCand ty ++ bindings.flatMap (fun (_, ⟨fty, _⟩) => wCand fty))
-        | .call callee dst args =>
-          let form :=
-            if !(bir.reachableFunctions.contains fn && (BIR.reachableBlocks graph).contains blk.id) then
-              BackendPolicy.CallForm.unreachableCall
-            else if (AList.lookup bir.functions callee).isSome then .reachableInternalCall
-            else .foreignCall
-          .unsupportedCall form (some callee) fn (.instruction blk.id idx) ::
-            (dst.toList.flatMap (fun d => wCand d.1) ++ args.flatMap (fun a => wCand a.1))) :
-        List (FeatureCause profile)) →
-      BackendPolicy.FeatureSupported profile.policyProfile c.feature := by
-    intro c hc
-    apply hAllSup
-    unfold BIR.featureCandidates
-    refine List.mem_flatMap.mpr ⟨(fn, locals, graph), hFn, ?_⟩
-    apply List.mem_append_right
-    refine List.mem_flatMap.mpr ⟨blk, hBlk, ?_⟩
-    apply List.mem_append_left
-    apply List.mem_append_right
-    exact List.mem_flatMap.mpr ⟨(op, idx), hOp, hc⟩
-  cases hInst : op.instruction with
-  | op dst fop args addresses =>
+    (hLocal : ssaOpLocalOk language bir.declarations profile.memoryTarget bir.signatures locals op = true)
+    (hSup : firstUnsupported (language := language) bir = none) :
+    ∃ items, emitInst language op = .ok items := by
+  have storage := firstUnsupported_collapseStorageReady hSup _ hFn _ hBlk _
+    (by simpa using (List.mem_map.mpr ⟨(op, idx), hOp, rfl⟩ : op ∈ blk.body.zipIdx.map Prod.fst))
+  obtain ⟨origin, inst, rfl, regs⟩ := SSAOp.located_registers_of_collapseStorageForms storage
+  let pos := FeaturePosition.instruction blk.id idx
+  have supported : ∀ (cause : FeatureCause profile), cause ∈ (match inst with
+    | .op (opcode := code) _ _ _ _ addresses =>
+      (if addresses.isEmpty then [FeatureCause.unsupportedStorage .registerOnly fn pos]
+       else [FeatureCause.unsupportedStorage .addressOperand fn pos]) ++
+      [FeatureCause.unsupportedOperation (Operator.policyOperation code) fn pos]
+    | .beginLifetime _ => [FeatureCause.unsupportedStorage .beginLifetime fn pos]
+    | .endLifetime _ => [FeatureCause.unsupportedStorage .endLifetime fn pos]
+    | .destructure src _ =>
+      [FeatureCause.unsupportedStorage (match src with
+        | .register _ => .destructureRegister
+        | .materialized _ => .destructureMaterialized) fn pos]
+    | .call callee _ _ _ =>
+      [FeatureCause.unsupportedCall (if (AList.lookup bir.functions callee).isSome then
+        .reachableInternalCall else .foreignCall) (some callee) fn pos]
+    | _ => []) → BackendPolicy.FeatureSupported profile.policyProfile cause.feature := by
+    intro cause hc
+    have mem : cause ∈ bir.featureCandidates (language := language) := by
+      unfold BIR.featureCandidates
+      refine List.mem_flatMap.mpr ⟨(fn, locals, graph), hFn, ?_⟩
+      apply List.mem_append_right
+      refine List.mem_flatMap.mpr ⟨blk, hBlk, ?_⟩
+      apply List.mem_append_left
+      apply List.mem_append_right
+      refine List.mem_flatMap.mpr ⟨((.located origin inst), idx), hOp, ?_⟩
+      apply List.mem_append_right
+      cases inst with
+      | op => exact List.mem_append_left _ hc
+      | destructure src _ => cases src <;> exact List.mem_cons.mpr (.inl (List.mem_singleton.mp hc))
+      | call callee _ _ _ =>
+        dsimp only
+        rw [hReach]
+        exact List.mem_cons.mpr (.inl (List.mem_singleton.mp hc))
+      | beginLifetime _ | endLifetime _ => exact hc
+      | addWithOverflow _ _ _ _ _ | assign _ _ => cases hc
+    have good := List.find?_eq_none.mp hSup cause mem
+    exact (BackendPolicy.supportsFeature_eq_true_iff _ _).mp (by simpa using good)
+  cases inst with
+  | op dst fop args checks addresses =>
     rename_i opcode types ty
-    rw [hInst] at hReads hBodyLocal hInstIn
-    have hSig := (Bool.and_eq_true_iff.mp hBodyLocal).1
-    have hOpSup := hInstIn (.unsupportedOperation (Operator.policyOperation opcode) fn (.instruction blk.id idx))
-      (by simp)
-    have hAddrEmpty : addresses.isEmpty = true := by
-      cases hAe : addresses.isEmpty
-      · have hBad := hInstIn (.unsupportedStorage .addressOperand fn (.instruction blk.id idx))
-          (by simp [hAe])
-        cases hBad
-      · rfl
-    cases opcode with
-    | read =>
-      simp only [opcodeSignatureOk, Bool.and_eq_true] at hSig
-      cases types with
-      | nil => simp [hAddrEmpty] at hSig
-      | cons t0 rest =>
-        cases rest with
-        | nil =>
-          cases args with
-          | cons arg restArgs =>
-            cases restArgs with
-            | nil =>
-              obtain ⟨arg', hArg⟩ := emitRead_ok_of_literalOk (hReads ⟨t0, arg⟩ List.mem_cons_self)
-              unfold emitInst
-              simp only [hAddrEmpty, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hArg,
-                bind, Except.bind, pure, Except.pure]
-              cases llvmType language ty <;> exact ⟨_, rfl⟩
-        | cons _ _ => simp [hAddrEmpty] at hSig
-    | arithmetic mOp =>
-      have hArith : ∃ arith, arithmeticOfMachineOp mOp = some arith := by
-        cases mOp with
-        | plain ao =>
-          cases ao with
-          | add => exact ⟨.add, rfl⟩
-          | sub => exact ⟨.sub, rfl⟩
-          | mul => exact ⟨.mul, rfl⟩
-          | div | rem | shl | shr =>
-            cases hOpSup
-        | wrapping wo =>
-          cases wo with
-          | add => exact ⟨.add, rfl⟩
-          | sub => exact ⟨.sub, rfl⟩
-          | mul => exact ⟨.mul, rfl⟩
-        | saturating _ =>
-          cases hOpSup
-      obtain ⟨arith, hArithEq⟩ := hArith
-      simp only [opcodeSignatureOk, Bool.and_eq_true] at hSig
-      cases types with
-      | nil => simp [hAddrEmpty] at hSig
-      | cons t0 rest =>
-        cases rest with
+    cases dst with
+    | place => cases regs _ List.mem_cons_self
+    | reg dst =>
+      have checksClear : checks.all (·.disposition != .residual) = true := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hLocal).1).1
+      have facts := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hLocal).1).2
+      have hReads := operandFacts_ok args locals (Bool.and_eq_true_iff.mp facts).1
+      have hSig := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp facts).2).1
+      have operationSupported := supported (.unsupportedOperation (Operator.policyOperation opcode) fn pos) (by simp)
+      have addressSupported (h : addresses.isEmpty = false) :=
+        supported (.unsupportedStorage .addressOperand fn pos) (by simp [h])
+      have hOpSup := operationSupported
+      have hAddrEmpty : addresses.isEmpty = true := by
+        cases hAe : addresses.isEmpty
+        · have hBad := addressSupported hAe
+          cases hBad
+        · rfl
+      cases opcode with
+      | read =>
+        simp only [opcodeSignatureOk, Bool.and_eq_true] at hSig
+        cases types with
         | nil => simp [hAddrEmpty] at hSig
-        | cons t1 rest2 =>
-          cases rest2 with
+        | cons t0 rest =>
+          cases rest with
           | nil =>
-            have hIsInt : isIntType language ty = true := by
-              simp [hAddrEmpty] at hSig
-              exact hSig.2.1.1
-            cases hSc : language.scalarType ty with
-            | none => simp [isIntType, hSc] at hIsInt
-            | some ct =>
-              cases ct with
-              | int t =>
-                cases args with
-                | cons lhs r1 =>
-                  cases r1 with
-                  | cons rhs r2 =>
-                    cases r2 with
-                    | nil =>
-                      obtain ⟨lhs', hLhs⟩ := emitRead_ok_of_literalOk (hReads ⟨t0, lhs⟩ List.mem_cons_self)
-                      obtain ⟨rhs', hRhs⟩ := emitRead_ok_of_literalOk
-                        (hReads ⟨t1, rhs⟩ (List.mem_cons_of_mem _ List.mem_cons_self))
-                      unfold emitInst
-                      simp only [hAddrEmpty, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-                        hArithEq, hSc, hLhs, hRhs, bind, Except.bind, pure, Except.pure]
-                      exact ⟨_, rfl⟩
-              | bool | char | unit => simp [isIntType, hSc] at hIsInt
+            cases args with
+            | cons arg restArgs =>
+              cases restArgs with
+              | nil =>
+                obtain ⟨arg', hArg⟩ := emitRead_ok_of_literalOk (hReads ⟨t0, arg⟩ List.mem_cons_self)
+                unfold emitInst
+                simp only [hAddrEmpty, checksClear, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte, hArg,
+                  bind, Except.bind, pure, Except.pure]
+                cases llvmType language ty <;> exact ⟨_, rfl⟩
           | cons _ _ => simp [hAddrEmpty] at hSig
-    | named _ =>
-      cases hOpSup
+      | arithmetic mOp =>
+        have hArith : ∃ arith, arithmeticOfMachineOp mOp = some arith := by
+          cases mOp with
+          | plain ao =>
+            cases ao with
+            | add => exact ⟨.add, rfl⟩
+            | sub => exact ⟨.sub, rfl⟩
+            | mul => exact ⟨.mul, rfl⟩
+            | div | rem | shl | shr =>
+              cases hOpSup
+          | wrapping wo =>
+            cases wo with
+            | add => exact ⟨.add, rfl⟩
+            | sub => exact ⟨.sub, rfl⟩
+            | mul => exact ⟨.mul, rfl⟩
+          | saturating _ =>
+            cases hOpSup
+        obtain ⟨arith, hArithEq⟩ := hArith
+        simp only [opcodeSignatureOk, Bool.and_eq_true] at hSig
+        cases types with
+        | nil => simp [hAddrEmpty] at hSig
+        | cons t0 rest =>
+          cases rest with
+          | nil => simp [hAddrEmpty] at hSig
+          | cons t1 rest2 =>
+            cases rest2 with
+            | nil =>
+              have hIsInt : isIntType language ty = true := by
+                simp [hAddrEmpty] at hSig
+                exact hSig.2.1.1
+              cases hSc : language.scalarType ty with
+              | none => simp [isIntType, hSc] at hIsInt
+              | some ct =>
+                cases ct with
+                | int t =>
+                  cases args with
+                  | cons lhs r1 =>
+                    cases r1 with
+                    | cons rhs r2 =>
+                      cases r2 with
+                      | nil =>
+                        obtain ⟨lhs', hLhs⟩ := emitRead_ok_of_literalOk (hReads ⟨t0, lhs⟩ List.mem_cons_self)
+                        obtain ⟨rhs', hRhs⟩ := emitRead_ok_of_literalOk
+                          (hReads ⟨t1, rhs⟩ (List.mem_cons_of_mem _ List.mem_cons_self))
+                        unfold emitInst
+                        simp only [hAddrEmpty, checksClear, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte,
+                          hArithEq, hSc, hLhs, hRhs, bind, Except.bind, pure, Except.pure]
+                        exact ⟨_, rfl⟩
+                | bool | char | unit => simp [isIntType, hSc] at hIsInt
+            | cons _ _ => simp [hAddrEmpty] at hSig
+      | named _ =>
+        cases hOpSup
   | addWithOverflow t dst flag lhs rhs =>
-    rw [hInst] at hReads
-    obtain ⟨lhs', hLhs⟩ := emitRead_ok_of_literalOk (hReads ⟨lang.intTy t, lhs⟩ List.mem_cons_self)
-    obtain ⟨rhs', hRhs⟩ := emitRead_ok_of_literalOk
-      (hReads ⟨lang.intTy t, rhs⟩ (List.mem_cons_of_mem _ List.mem_cons_self))
+    have hd := regs _ List.mem_cons_self
+    have hf := regs _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    cases dst <;> cases flag <;> try cases hd <;> try cases hf
+    have facts := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hLocal).1).2
+    have reads := (Bool.and_eq_true_iff.mp facts).1
+    have lhsOk := (Bool.and_eq_true_iff.mp reads).1
+    have rhsOk := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp reads).2).1
+    obtain ⟨left, hl⟩ := emitRead_ok_of_literalOk (language := language) (lang := lang) (read := lhs) (by cases lhs <;> exact lhsOk)
+    obtain ⟨right, hr⟩ := emitRead_ok_of_literalOk (language := language) (lang := lang) (read := rhs) (by cases rhs <;> exact rhsOk)
     unfold emitInst
-    simp only [hLhs, hRhs, bind, Except.bind, pure, Except.pure]
+    simp only [hl, hr, bind, Except.bind, pure, Except.pure]
     exact ⟨_, rfl⟩
-  | load _ _ =>
-    rw [hInst] at hInstIn
-    exact absurd (hInstIn (.unsupportedStorage .load fn (.instruction blk.id idx)) List.mem_cons_self)
-      (by intro h; cases h)
-  | store _ _ =>
-    rw [hInst] at hInstIn
-    exact absurd (hInstIn (.unsupportedStorage .store fn (.instruction blk.id idx)) List.mem_cons_self)
-      (by intro h; cases h)
-  | beginLifetime _ =>
-    rw [hInst] at hInstIn
-    exact absurd (hInstIn (.unsupportedStorage .beginLifetime fn (.instruction blk.id idx)) List.mem_cons_self)
-      (by intro h; cases h)
-  | endLifetime _ =>
-    rw [hInst] at hInstIn
-    exact absurd (hInstIn (.unsupportedStorage .endLifetime fn (.instruction blk.id idx)) List.mem_cons_self)
-      (by intro h; cases h)
+  | assign _ _ => cases storage
+  | beginLifetime _ => cases supported (.unsupportedStorage .beginLifetime fn pos) List.mem_cons_self
+  | endLifetime _ => cases supported (.unsupportedStorage .endLifetime fn pos) List.mem_cons_self
   | destructure src _ =>
-    rw [hInst] at hInstIn
     cases src with
-    | register _ =>
-      exact absurd (hInstIn (.unsupportedStorage .destructureRegister fn (.instruction blk.id idx)) List.mem_cons_self)
-        (by intro h; cases h)
-    | materialized _ =>
-      exact absurd (hInstIn (.unsupportedStorage .destructureMaterialized fn (.instruction blk.id idx)) List.mem_cons_self)
-        (by intro h; cases h)
-  | call callee _ _ =>
-    rw [hInst] at hInstIn
-    cases hCal : (AList.lookup bir.functions callee).isSome with
-    | true =>
-      have hBad := hInstIn (.unsupportedCall .reachableInternalCall (some callee) fn (.instruction blk.id idx)) (by
-        dsimp only
-        rw [hER, hCal]
-        exact List.mem_cons_self)
-      cases hBad
-    | false =>
-      have hBad := hInstIn (.unsupportedCall .foreignCall (some callee) fn (.instruction blk.id idx)) (by
-        dsimp only
-        rw [hER, hCal]
-        exact List.mem_cons_self)
-      cases hBad
+    | register _ => cases supported (.unsupportedStorage .destructureRegister fn pos) List.mem_cons_self
+    | materialized _ => cases supported (.unsupportedStorage .destructureMaterialized fn pos) List.mem_cons_self
+  | call callee _ _ _ =>
+    cases hc : (AList.lookup bir.functions callee).isSome
+    · cases supported (.unsupportedCall .foreignCall (some callee) fn pos) (by simp [hc])
+    · cases supported (.unsupportedCall .reachableInternalCall (some callee) fn pos) (by simp [hc])
 
 /-- Universal totality theorem for `EmitLLVM.emit`: every well-formed `BIR` targeting an LLVM
 profile with `firstUnsupported = none` succeeds and satisfies `LLVMMetadataMatches` (including
 `LauncherMatches`). -/
-theorem emit_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem emitBIR_ok_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : BIR lang profile}
     (hBackend : profile.backend = .llvm)
     (hWF : BIR.WF (language := language) bir)
     (hSup : firstUnsupported (language := language) bir = none) :
-    ∃ output, emit (language := language) bir = .ok output ∧
+    ∃ output, emitBIR (language := language) bir = .ok output ∧
       LLVMMetadataMatches bir output := by
-  obtain ⟨diagnostics, hDiag⟩ := siteDiagnostics_of_sites_bind hWF.sites_bind
-  have hEntryMem := hWF.registerFormation.entry_mem
-  have hEntryLook : ∃ entryVal, AList.lookup bir.functions bir.entry = some entryVal := by
-    obtain ⟨⟨fn, locals, graph⟩, hMem, hEq⟩ := List.mem_map.mp hEntryMem
-    dsimp only at hEq
-    subst hEq
-    exact alist_lookup_isSome_of_mem hMem
-  obtain ⟨⟨locals, graph⟩, hFnLook⟩ := hEntryLook
-  have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem_local hFnLook
-  have hNormMem : (bir.entry, locals, (⟨graph.entry, graph.blocks.toList.map fun b =>
-      ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩ :
-      NormalizedCFG lang)) ∈ (RegisterIR.bir bir).normalize.functions := by
-    unfold RegisterIR.normalize
-    exact List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
-  have hFnFormed := hWF.registerFormation.2.2.2.2.2.2.2.2.2.2 _ hNormMem
-  have hNodesNodup : (graph.blocks.toList.map Block.id).Nodup := by
-    have hnd := hFnFormed.2.2.1
-    rw [List.map_map] at hnd
-    exact hnd
-  obtain ⟨sig, _, ⟨normEntry, hNormEntryMem, hNormEntryId, _⟩, _, _, hNormBlks⟩ := hFnFormed.2.2.2
-  obtain ⟨entryBlk, hEntryBlkMem, hEntryBlkEq⟩ := List.mem_map.mp hNormEntryMem
-  have hEntryId : entryBlk.id = graph.entry := by
-    have h1 := congrArg Block.id hEntryBlkEq
-    exact h1.trans hNormEntryId
-  obtain ⟨foundEntry, hFindEntry, _, _⟩ :=
-    find?_some_of_mem (p := (·.id == graph.entry)) ⟨entryBlk, hEntryBlkMem, beq_iff_eq.mpr hEntryId⟩
-  let blocks := foundEntry :: (graph.blocks.toList.filter fun blk =>
-    blk.id != graph.entry && (BIR.reachableBlocks graph).contains blk.id)
-  have hOrd : orderedReachableBlocks graph = some blocks := by
-    simp [orderedReachableBlocks, hFindEntry, blocks]
-  have hBlkSpec : ∀ blk ∈ graph.blocks.toList,
-      (∀ edge ∈ blk.ending.successors,
-        ∃ tgt ∈ graph.blocks.toList, tgt.id = edge.target ∧
-          edge.arguments.map Sigma.fst = tgt.params.map Sigma.fst) ∧
-      (∀ r ∈ blk.ending.regReads, readLiteralOk language r = true) ∧
-      (∀ pair ∈ blk.body.zipIdx,
-        instLocalOk language bir.declarations profile.memoryTarget bir.signatures locals pair.1.instruction = true) := by
-    intro blk hBlk
-    have hnb : (⟨blk.id, blk.params, blk.body, RegTerminator.ofBIR bir.sites.size blk.ending,
-        blk.boundaryOrigins⟩ : Block _ _ (RegTerminator lang)) ∈
-        graph.blocks.toList.map (fun b =>
-          ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩) :=
-      List.mem_map.mpr ⟨blk, hBlk, rfl⟩
-    obtain ⟨hSucc, _, hTermReads, _, hBody⟩ := hNormBlks _ hnb
-    refine ⟨?_, ?_, ?_⟩
-    · intro edge hEdge
-      have hEdgeNorm : edge ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).successors := by
-        cases hEnd : blk.ending with
-        | jump e => rw [hEnd] at hEdge; exact hEdge
-        | branch _ y n => rw [hEnd] at hEdge; exact hEdge
-        | ret _ => rw [hEnd] at hEdge; cases hEdge
-        | trap _ => rw [hEnd] at hEdge; cases hEdge
-      obtain ⟨ntgt, hntgt, hntgtId, hntgtArgs⟩ := hSucc edge hEdgeNorm
-      obtain ⟨tgt, hTgtMem, hTgtEq⟩ := List.mem_map.mp hntgt
-      refine ⟨tgt, hTgtMem, ?_, ?_⟩
-      · exact (congrArg Block.id hTgtEq).trans hntgtId
-      · exact hntgtArgs.trans (congrArg (List.map Sigma.fst) (congrArg Block.params hTgtEq).symm)
-    · intro r hr
-      have hrNorm : r ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).reads := by
-        cases hEnd : blk.ending with
-        | jump e => rw [hEnd] at hr; exact hr
-        | branch _ y n => rw [hEnd] at hr; exact hr
-        | ret v => cases v <;> (rw [hEnd] at hr; exact hr)
-        | trap _ => rw [hEnd] at hr; cases hr
-      exact hTermReads r hrNorm
-    · intro pair hPair
-      exact (hBody pair hPair).1
-  have hAllSup := (firstUnsupported_none_iff (language := language) bir).mp hSup
-  have hEntryReach := mem_reachableFunctions_entry hEntryMem
-  let indices := blockIndexTable blocks
-  let entryHasPreds := hasIncomingEdge blocks graph.entry
-  let splits := collectSplitEdges blocks indices
-  let edges := incomingEdges blocks splits
-  have hIndexOfMem : ∀ blk ∈ blocks, ∃ idx, AList.lookup indices blk.id = some idx := by
-    intro blk hBlk
-    obtain ⟨n, hn⟩ := mem_indexed_exists hBlk
-    exact alist_lookup_isSome_of_mem (List.mem_map.mpr ⟨(n, blk), hn, rfl⟩)
-  have hSuccIndex : ∀ blk ∈ blocks, ∀ edge ∈ blk.ending.successors,
-      ∃ idx, AList.lookup indices edge.target = some idx := by
-    intro blk hBlk edge hEdge
-    obtain ⟨hBlkGraph, hBlkReach⟩ := orderedReachable_mem_subset hOrd hBlk
-    obtain ⟨tgt, hTgtGraph, hTgtId, _⟩ := (hBlkSpec blk hBlkGraph).1 edge hEdge
-    have hTgtReach := mem_reachableBlocks_succ hBlkReach hBlkGraph hEdge hTgtGraph hTgtId
-    have hTgtMem := block_in_orderedReachable hOrd hNodesNodup hTgtGraph (hTgtId.symm ▸ hTgtReach)
-    rw [← hTgtId]
-    exact hIndexOfMem tgt hTgtMem
-  have hSplitEdgeOrigin : ∀ sp ∈ splits,
-      ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
-        edge.target = sp.targetId ∧ edge.arguments = sp.arguments := by
-    have go : ∀ (xs : List (Nat × BIRBlock lang)) (nextIdx : Nat) (revAcc : List (SplitEdge lang)),
-        (∀ x ∈ xs, x.2 ∈ blocks) →
-        (∀ sp ∈ revAcc, ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
-          edge.target = sp.targetId ∧ edge.arguments = sp.arguments) →
-        ∀ sp ∈ collectSplitEdges.go blocks indices xs nextIdx revAcc,
-          ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
-            edge.target = sp.targetId ∧ edge.arguments = sp.arguments := by
-      intro xs
-      induction xs with
-      | nil =>
-        intro nextIdx revAcc _ hAcc sp hsp
-        exact hAcc sp (List.mem_reverse.mp hsp)
-      | cons pair rest ih =>
-        intro nextIdx revAcc hXs hAcc sp hsp
-        rcases pair with ⟨j, blk⟩
-        have hBlkMem : blk ∈ blocks := hXs (j, blk) List.mem_cons_self
-        have hRestMem : ∀ x ∈ rest, x.2 ∈ blocks := fun x hx => hXs x (List.mem_cons_of_mem _ hx)
-        unfold collectSplitEdges.go at hsp
-        cases hEnd : blk.ending with
-        | jump _ | ret _ | trap _ =>
-          rw [hEnd] at hsp
-          exact ih nextIdx revAcc hRestMem hAcc sp hsp
-        | branch test yes no =>
-          rw [hEnd] at hsp
-          dsimp only at hsp
-          split at hsp
-          · rename_i hCond
-            have hTgtEq : yes.target = no.target := eq_of_beq (Bool.and_eq_true_iff.mp hCond).1
-            cases hLk : AList.lookup indices yes.target with
-            | none =>
-              rw [hLk] at hsp
-              exact ih nextIdx revAcc hRestMem hAcc sp hsp
-            | some tgtIdx =>
-              rw [hLk] at hsp
-              apply ih (nextIdx + 1) _ hRestMem _ sp hsp
-              intro sp' hsp'
-              cases hsp' with
-              | head =>
-                refine ⟨blk, hBlkMem, no, ?_, hTgtEq.symm, rfl⟩
-                simp [hEnd, BIRTerm.successors]
-              | tail _ htl => exact hAcc sp' htl
-          · exact ih nextIdx revAcc hRestMem hAcc sp hsp
-    exact go (indexed blocks) blocks.length [] (fun _ hx => mem_indexed_left hx) (fun _ hm => nomatch hm)
-  have hEdgeOrigin : ∀ e ∈ edges,
-      ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
-        edge.target = e.1 ∧ edge.arguments = e.2.2 := by
-    intro e he
-    rcases List.mem_append.mp he with hDir | hSp
-    · obtain ⟨⟨j, blk⟩, hIdx, hIn⟩ := List.mem_flatMap.mp hDir
-      have hBlkMem : blk ∈ blocks := mem_indexed_left hIdx
-      dsimp only at hIn
-      cases hEnd : blk.ending with
-      | jump edge =>
-        rw [hEnd] at hIn
-        cases List.mem_singleton.mp hIn
-        exact ⟨blk, hBlkMem, edge, by simp [hEnd, BIRTerm.successors], rfl, rfl⟩
-      | branch test yes no =>
-        rw [hEnd] at hIn
+  obtain ⟨diagnostics, hDiag⟩ := list_mapM_option_some (f := fun site : TrapEntry => site.diagnosticLine bir.project)
+    (fun site hs => by
+      obtain ⟨span, hSpan⟩ := hWF.2.2.2.2.1 site hs
+      obtain ⟨file, _, hSite⟩ := runtimeSite_of_binds hSpan
+      exact ⟨renderTrapLine site.kind ⟨site.origin.operation, ⟨file.path.render.text, site.origin.lexical.line, site.origin.lexical.col⟩⟩,
+        by simp [TrapEntry.diagnosticLine, hSite]⟩)
+  have hEntry : (AList.lookup bir.functions bir.entry).isSome = true := by
+    have h := hWF.1.2.2.2.2.2.1
+    change (AList.lookup (RegisterIR.bir bir).normalize.functions bir.entry).isSome = true at h
+    cases hLookup : AList.lookup (RegisterIR.bir bir).normalize.functions bir.entry with
+    | none => rw [hLookup] at h; cases h
+    | some value =>
+      have member := alist_lookup_mem_local hLookup
+      simp only [RegisterIR.normalize] at member
+      obtain ⟨entry, hm, eq⟩ := List.mem_map.mp member
+      have same : entry.1 = bir.entry := congrArg Prod.fst eq
+      obtain ⟨fn, value⟩ := entry
+      change fn = bir.entry at same
+      subst fn
+      obtain ⟨result, hr⟩ := alist_lookup_isSome_of_mem hm
+      simp [hr]
+  cases hFnLook : AList.lookup bir.functions bir.entry with
+  | none => simp [hFnLook] at hEntry
+  | some result =>
+    obtain ⟨locals, graph⟩ := result
+    have hFnMem : (bir.entry, locals, graph) ∈ bir.functions := alist_lookup_mem_local hFnLook
+    have hNormMem : (bir.entry, locals, (⟨graph.entry, graph.blocks.toList.map fun b =>
+        ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩⟩ :
+        NormalizedCFG lang)) ∈ (RegisterIR.bir bir).normalize.functions := by
+      unfold RegisterIR.normalize
+      exact List.mem_map.mpr ⟨(bir.entry, locals, graph), hFnMem, rfl⟩
+    have hFnFormed := hWF.1.2.2.2.2.2.2.2.2.2.2 _ hNormMem
+    have hNodesNodup : (graph.blocks.toList.map Block.id).Nodup := by
+      have hnd := hFnFormed.2.2.1
+      rw [List.map_map] at hnd
+      exact hnd
+    obtain ⟨sig, _, ⟨normEntry, hNormEntryMem, hNormEntryId, _⟩, _, _, hNormBlks⟩ := hFnFormed.2.2.2
+    obtain ⟨entryBlk, hEntryBlkMem, hEntryBlkEq⟩ := List.mem_map.mp hNormEntryMem
+    have hEntryId : entryBlk.id = graph.entry := by
+      have h1 := congrArg Block.id hEntryBlkEq
+      exact h1.trans hNormEntryId
+    obtain ⟨foundEntry, hFindEntry, _, _⟩ :=
+      find?_some_of_mem (p := (·.id == graph.entry)) ⟨entryBlk, hEntryBlkMem, beq_iff_eq.mpr hEntryId⟩
+    let blocks := foundEntry :: (graph.blocks.toList.filter fun blk =>
+      blk.id != graph.entry && (BIR.reachableBlocks graph).contains blk.id)
+    have hOrd : orderedReachableBlocks graph = some blocks := by
+      simp [orderedReachableBlocks, hFindEntry, blocks]
+    have hBlkSpec : ∀ blk ∈ graph.blocks.toList,
+        (∀ edge ∈ blk.ending.successors,
+          ∃ tgt ∈ graph.blocks.toList, tgt.id = edge.target ∧
+            edge.arguments.map Sigma.fst = tgt.params.map Sigma.fst) ∧
+        (∀ r ∈ termReads blk.ending, ssaReadLiteralOk language r = true) ∧
+        (∀ pair ∈ blk.body.zipIdx,
+          ssaOpLocalOk language bir.declarations profile.memoryTarget bir.signatures locals pair.1 = true) := by
+      intro blk hBlk
+      have hnb : (⟨blk.id, blk.params, blk.body, RegTerminator.ofBIR bir.sites.size blk.ending,
+          blk.boundaryOrigins⟩ : Block _ _ (RegTerminator lang)) ∈
+          graph.blocks.toList.map (fun b =>
+            ⟨b.id, b.params, b.body, RegTerminator.ofBIR bir.sites.size b.ending, b.boundaryOrigins⟩) :=
+        List.mem_map.mpr ⟨blk, hBlk, rfl⟩
+      obtain ⟨hSucc, _, hTermReads, _, hBody⟩ := hNormBlks _ hnb
+      refine ⟨?_, ?_, ?_⟩
+      · intro edge hEdge
+        have hEdgeNorm : edge ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).successors := by
+          cases hEnd : blk.ending with
+          | jump e => rw [hEnd] at hEdge; exact hEdge
+          | branch _ y n => rw [hEnd] at hEdge; exact hEdge
+          | ret _ => rw [hEnd] at hEdge; cases hEdge
+          | trap _ => rw [hEnd] at hEdge; cases hEdge
+        obtain ⟨ntgt, hntgt, hntgtId, hntgtArgs⟩ := hSucc edge hEdgeNorm
+        obtain ⟨tgt, hTgtMem, hTgtEq⟩ := List.mem_map.mp hntgt
+        refine ⟨tgt, hTgtMem, ?_, ?_⟩
+        · exact (congrArg Block.id hTgtEq).trans hntgtId
+        · exact hntgtArgs.trans (congrArg (List.map Sigma.fst) (congrArg Block.params hTgtEq).symm)
+      · intro r hr
+        have hrNorm : r ∈ (RegTerminator.ofBIR bir.sites.size blk.ending).reads := by
+          cases hEnd : blk.ending with
+          | jump e => rw [hEnd] at hr; exact hr
+          | branch _ y n => rw [hEnd] at hr; exact hr
+          | ret v => cases v <;> (rw [hEnd] at hr; exact hr)
+          | trap _ => rw [hEnd] at hr; cases hr
+        exact hTermReads r hrNorm
+      · intro pair hPair
+        exact (hBody pair hPair).1
+    have hEntryReach : (bir.reachableFunctions.contains bir.entry) = true := by
+      unfold BIR.reachableFunctions
+      rw [List.contains_eq_mem, decide_eq_true_eq, mem_reachGraph_iff]
+      exact .refl (List.mem_map.mpr ⟨_, hFnMem, rfl⟩) (by intro h; cases h)
+    let indices := blockIndexTable blocks
+    let entryHasPreds := hasIncomingEdge blocks graph.entry
+    let splits := collectSplitEdges blocks indices
+    let edges := incomingEdges blocks splits
+    have hIndexOfMem : ∀ blk ∈ blocks, ∃ idx, AList.lookup indices blk.id = some idx := by
+      intro blk hBlk
+      obtain ⟨n, hn⟩ := mem_indexed_exists hBlk
+      exact alist_lookup_isSome_of_mem (List.mem_map.mpr ⟨(n, blk), hn, rfl⟩)
+    have hSuccIndex : ∀ blk ∈ blocks, ∀ edge ∈ blk.ending.successors,
+        ∃ idx, AList.lookup indices edge.target = some idx := by
+      intro blk hBlk edge hEdge
+      obtain ⟨hBlkGraph, hBlkReach⟩ := orderedReachable_mem_subset hOrd hBlk
+      obtain ⟨tgt, hTgtGraph, hTgtId, _⟩ := (hBlkSpec blk hBlkGraph).1 edge hEdge
+      have hTgtReach := mem_reachableBlocks_succ hBlkReach hBlkGraph hEdge hTgtGraph hTgtId
+      have hTgtMem := block_in_orderedReachable hOrd hNodesNodup hTgtGraph (hTgtId.symm ▸ hTgtReach)
+      rw [← hTgtId]
+      exact hIndexOfMem tgt hTgtMem
+    have hSplitEdgeOrigin : ∀ sp ∈ splits,
+        ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
+          edge.target = sp.targetId ∧ edge.arguments = sp.arguments := by
+      have go : ∀ (xs : List (Nat × BIRBlock lang)) (nextIdx : Nat) (revAcc : List (SplitEdge lang)),
+          (∀ x ∈ xs, x.2 ∈ blocks) →
+          (∀ sp ∈ revAcc, ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
+            edge.target = sp.targetId ∧ edge.arguments = sp.arguments) →
+          ∀ sp ∈ collectSplitEdges.go blocks indices xs nextIdx revAcc,
+            ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
+              edge.target = sp.targetId ∧ edge.arguments = sp.arguments := by
+        intro xs
+        induction xs with
+        | nil =>
+          intro nextIdx revAcc _ hAcc sp hsp
+          exact hAcc sp (List.mem_reverse.mp hsp)
+        | cons pair rest ih =>
+          intro nextIdx revAcc hXs hAcc sp hsp
+          rcases pair with ⟨j, blk⟩
+          have hBlkMem : blk ∈ blocks := hXs (j, blk) List.mem_cons_self
+          have hRestMem : ∀ x ∈ rest, x.2 ∈ blocks := fun x hx => hXs x (List.mem_cons_of_mem _ hx)
+          unfold collectSplitEdges.go at hsp
+          cases hEnd : blk.ending with
+          | jump _ | ret _ | trap _ =>
+            rw [hEnd] at hsp
+            exact ih nextIdx revAcc hRestMem hAcc sp hsp
+          | branch test yes no =>
+            rw [hEnd] at hsp
+            dsimp only at hsp
+            split at hsp
+            · rename_i hCond
+              have hTgtEq : yes.target = no.target := eq_of_beq (Bool.and_eq_true_iff.mp hCond).1
+              cases hLk : AList.lookup indices yes.target with
+              | none =>
+                rw [hLk] at hsp
+                exact ih nextIdx revAcc hRestMem hAcc sp hsp
+              | some tgtIdx =>
+                rw [hLk] at hsp
+                apply ih (nextIdx + 1) _ hRestMem _ sp hsp
+                intro sp' hsp'
+                cases hsp' with
+                | head =>
+                  refine ⟨blk, hBlkMem, no, ?_, hTgtEq.symm, rfl⟩
+                  simp [hEnd, branchSuccessors]
+                | tail _ htl => exact hAcc sp' htl
+            · exact ih nextIdx revAcc hRestMem hAcc sp hsp
+      exact go (indexed blocks) blocks.length [] (fun _ hx => mem_indexed_left hx) (fun _ hm => nomatch hm)
+    have hEdgeOrigin : ∀ e ∈ edges,
+        ∃ blk ∈ blocks, ∃ edge ∈ blk.ending.successors,
+          edge.target = e.1 ∧ edge.arguments = e.2.2 := by
+      intro e he
+      rcases List.mem_append.mp he with hDir | hSp
+      · obtain ⟨⟨j, blk⟩, hIdx, hIn⟩ := List.mem_flatMap.mp hDir
+        have hBlkMem : blk ∈ blocks := mem_indexed_left hIdx
         dsimp only at hIn
-        split at hIn
-        · cases List.mem_singleton.mp hIn
-          exact ⟨blk, hBlkMem, yes, by simp [hEnd, BIRTerm.successors], rfl, rfl⟩
-        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hIn
-          rcases hIn with hEq | hEq
-          · cases hEq; exact ⟨blk, hBlkMem, yes, by simp [hEnd, BIRTerm.successors], rfl, rfl⟩
-          · cases hEq; exact ⟨blk, hBlkMem, no, by simp [hEnd, BIRTerm.successors], rfl, rfl⟩
-      | ret _ => rw [hEnd] at hIn; cases hIn
-      | trap _ => rw [hEnd] at hIn; cases hIn
-    · obtain ⟨sp, hSpMem, rfl⟩ := List.mem_map.mp hSp
-      exact hSplitEdgeOrigin sp hSpMem
-  have hBlockItemsOk : ∃ items,
-      (indexed blocks).mapM (fun (x : Nat × BIRBlock lang) => do
-        let phis ← emitPhis language edges (x.1 == 0) entryHasPreds x.2
-        let insts ← x.2.body.mapM fun (op : LocatedOp (SSAInst lang)) => emitInst language op.instruction
-        let term ← emitTerm language indices splits x.1 x.2.ending
-        return [Item.label (.block x.1)] ++ phis ++ insts.flatten ++ term) = .ok items := by
-    apply list_mapM_except_ok
-    intro pair hPair
-    rcases pair with ⟨j, blk⟩
-    have hBlkMem : blk ∈ blocks := mem_indexed_left hPair
-    obtain ⟨hBlkGraph, hBlkReach⟩ := orderedReachable_mem_subset hOrd hBlkMem
-    have hPhisOk : ∃ phis, emitPhis language edges (j == 0) entryHasPreds blk = .ok phis := by
-      unfold emitPhis
-      by_cases hEmpty : blk.params.isEmpty = true
-      · simp [hEmpty, pure, Except.pure]
-      · simp only [hEmpty, Bool.false_eq_true, ↓reduceIte]
-        by_cases hEnt : ((j == 0) && !entryHasPreds) = true
-        · simp [hEnt, pure, Except.pure]
-        · simp only [hEnt, Bool.false_eq_true, ↓reduceIte]
-          apply list_mapM_except_ok
-          intro pPair hPPair
-          rcases pPair with ⟨k, ⟨pty, reg⟩⟩
-          have hkLt : k < blk.params.length := getElem?_indexed_lt hPPair
-          have hArmsOk : ∃ predArms,
-              (edges.filter fun e => e.1 == blk.id).mapM (fun (_, predLabel, args) => do
-                match args[k]? with
-                | some ⟨_, read⟩ =>
-                  let arg ← emitRead language read
-                  return (arg, predLabel)
-                | none => throw (StageFailure.invalidInput invalidInputRule)) = .ok predArms := by
-            apply list_mapM_except_ok
-            intro eEntry hEEntry
-            rcases eEntry with ⟨tgtId, predLabel, args⟩
-            have hf := List.mem_filter.mp hEEntry
-            have hTgtEq : tgtId = blk.id := eq_of_beq hf.2
-            obtain ⟨srcBlk, hSrcMem, edge, hEdge, hEdgeTgt, hEdgeArgs⟩ := hEdgeOrigin _ hf.1
-            dsimp only at hEdgeTgt hEdgeArgs
-            obtain ⟨hSrcGraph, _⟩ := orderedReachable_mem_subset hOrd hSrcMem
-            obtain ⟨tgtBlk, hTgtGraph, hTgtId, hArgTypes⟩ := (hBlkSpec srcBlk hSrcGraph).1 edge hEdge
-            have hSameTgt : tgtBlk = blk := by
-              have hIdEq : tgtBlk.id = blk.id := hTgtId.trans (hEdgeTgt.trans hTgtEq)
-              have go : ∀ (xs : List (BIRBlock lang)), (xs.map Block.id).Nodup →
-                  tgtBlk ∈ xs → blk ∈ xs → tgtBlk.id = blk.id → tgtBlk = blk := by
-                intro xs hnd h1 h2 hid
-                induction xs with
-                | nil => cases h1
-                | cons a rest ih =>
-                  rw [List.map_cons, List.nodup_cons] at hnd
-                  cases h1 with
-                  | head =>
-                    cases h2 with
-                    | head => rfl
-                    | tail _ h2t => exact absurd (hid ▸ List.mem_map.mpr ⟨blk, h2t, rfl⟩) hnd.1
-                  | tail _ h1t =>
-                    cases h2 with
-                    | head => exact absurd (hid.symm ▸ List.mem_map.mpr ⟨tgtBlk, h1t, rfl⟩) hnd.1
-                    | tail _ h2t => exact ih hnd.2 h1t h2t
-              exact go graph.blocks.toList hNodesNodup hTgtGraph hBlkGraph hIdEq
-            subst hSameTgt
-            have hLenEq : args.length = tgtBlk.params.length := by
-              rw [← hEdgeArgs]
-              have h := congrArg List.length hArgTypes
-              simpa only [List.length_map] using h
-            obtain ⟨⟨rty, read⟩, hGet, hReadMem⟩ := getElem?_some_of_lt (hLenEq.symm ▸ hkLt)
-            have hInReads : (⟨rty, read⟩ : Sigma (SSARead language.operands.Ty lang.literal)) ∈
-                srcBlk.ending.regReads := by
-              cases hSrcEnd : srcBlk.ending with
-              | jump e' =>
-                rw [hSrcEnd] at hEdge
-                cases List.mem_singleton.mp hEdge
-                simpa [BIRTerm.regReads, hEdgeArgs] using hReadMem
-              | branch _ y n =>
-                rw [hSrcEnd] at hEdge
-                simp only [BIRTerm.successors, List.mem_cons, List.not_mem_nil, or_false] at hEdge
-                rcases hEdge with hEq | hEq
-                · cases hEq
-                  apply List.mem_cons_of_mem
-                  exact List.mem_append_left _ (hEdgeArgs ▸ hReadMem)
-                · cases hEq
-                  apply List.mem_cons_of_mem
-                  exact List.mem_append_right _ (hEdgeArgs ▸ hReadMem)
-              | ret _ => rw [hSrcEnd] at hEdge; cases hEdge
-              | trap _ => rw [hSrcEnd] at hEdge; cases hEdge
-            obtain ⟨arg, hArg⟩ := emitRead_ok_of_literalOk ((hBlkSpec srcBlk hSrcGraph).2.1 _ hInReads)
-            exact ⟨(arg, predLabel), by simp [hGet, hArg, bind, Except.bind, pure, Except.pure]⟩
-          obtain ⟨predArms, hPredArms⟩ := hArmsOk
-          dsimp only
-          rw [hPredArms]
-          exact ⟨_, rfl⟩
-    have hInstsOk : ∃ insts, (blk.body.mapM fun op => emitInst language op.instruction) = .ok insts := by
+        cases hEnd : blk.ending with
+        | jump edge =>
+          rw [hEnd] at hIn
+          cases List.mem_singleton.mp hIn
+          exact ⟨blk, hBlkMem, edge, by simp [hEnd, jumpSuccessors], rfl, rfl⟩
+        | branch test yes no =>
+          rw [hEnd] at hIn
+          dsimp only at hIn
+          split at hIn
+          · cases List.mem_singleton.mp hIn
+            exact ⟨blk, hBlkMem, yes, by simp [hEnd, branchSuccessors], rfl, rfl⟩
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hIn
+            rcases hIn with hEq | hEq
+            · cases hEq; exact ⟨blk, hBlkMem, yes, by simp [hEnd, branchSuccessors], rfl, rfl⟩
+            · cases hEq; exact ⟨blk, hBlkMem, no, by simp [hEnd, branchSuccessors], rfl, rfl⟩
+        | ret _ => rw [hEnd] at hIn; cases hIn
+        | trap _ => rw [hEnd] at hIn; cases hIn
+      · obtain ⟨sp, hSpMem, rfl⟩ := List.mem_map.mp hSp
+        exact hSplitEdgeOrigin sp hSpMem
+    have hBlockItemsOk : ∃ items,
+        (indexed blocks).mapM (fun (x : Nat × BIRBlock lang) => do
+          let phis ← emitPhis language edges (x.1 == 0) entryHasPreds x.2
+          let insts ← x.2.body.mapM fun op => emitInst language op
+          let term ← emitTerm language indices splits x.1 x.2.ending
+          return [Item.label (.block x.1)] ++ phis ++ insts.flatten ++ term) = .ok items := by
       apply list_mapM_except_ok
-      intro op hOpMem
-      obtain ⟨idx, hIdx⟩ := mem_zipIdx_of_mem hOpMem
-      exact emitInst_ok_of_supported hFnMem hEntryReach hBlkGraph hBlkReach hIdx
-        ((hBlkSpec blk hBlkGraph).2.2 (op, idx) hIdx) hAllSup
-    have hTermOk : ∃ term, emitTerm language indices splits j blk.ending = .ok term := by
-      have hTermReads := (hBlkSpec blk hBlkGraph).2.1
-      cases hEnd : blk.ending with
-      | ret ov =>
-        cases ov with
-        | none => exact ⟨_, rfl⟩
-        | some pair =>
-          rcases pair with ⟨rty, arg⟩
-          have hLitOk : readLiteralOk language ⟨rty, arg⟩ = true :=
-            hTermReads ⟨rty, arg⟩ (by simp [hEnd, BIRTerm.regReads])
-          obtain ⟨arg', hArg⟩ := emitRead_ok_of_literalOk hLitOk
+      intro pair hPair
+      rcases pair with ⟨j, blk⟩
+      have hBlkMem : blk ∈ blocks := mem_indexed_left hPair
+      obtain ⟨hBlkGraph, hBlkReach⟩ := orderedReachable_mem_subset hOrd hBlkMem
+      have hPhisOk : ∃ phis, emitPhis language edges (j == 0) entryHasPreds blk = .ok phis := by
+        unfold emitPhis
+        by_cases hEmpty : blk.params.isEmpty = true
+        · simp [hEmpty, pure, Except.pure]
+        · simp only [hEmpty, Bool.false_eq_true, ↓reduceIte]
+          by_cases hEnt : ((j == 0) && !entryHasPreds) = true
+          · simp [hEnt, pure, Except.pure]
+          · simp only [hEnt, Bool.false_eq_true, ↓reduceIte]
+            apply list_mapM_except_ok
+            intro pPair hPPair
+            rcases pPair with ⟨k, ⟨pty, reg⟩⟩
+            have hkLt : k < blk.params.length := getElem?_indexed_lt hPPair
+            have hArmsOk : ∃ predArms,
+                (edges.filter fun e => e.1 == blk.id).mapM (fun (_, predLabel, args) => do
+                  match args[k]? with
+                  | some ⟨_, read⟩ =>
+                    let arg ← emitRead language read
+                    return (arg, predLabel)
+                  | none => throw (StageFailure.invalidInput invalidInputRule)) = .ok predArms := by
+              apply list_mapM_except_ok
+              intro eEntry hEEntry
+              rcases eEntry with ⟨tgtId, predLabel, args⟩
+              have hf := List.mem_filter.mp hEEntry
+              have hTgtEq : tgtId = blk.id := eq_of_beq hf.2
+              obtain ⟨srcBlk, hSrcMem, edge, hEdge, hEdgeTgt, hEdgeArgs⟩ := hEdgeOrigin _ hf.1
+              dsimp only at hEdgeTgt hEdgeArgs
+              obtain ⟨hSrcGraph, _⟩ := orderedReachable_mem_subset hOrd hSrcMem
+              obtain ⟨tgtBlk, hTgtGraph, hTgtId, hArgTypes⟩ := (hBlkSpec srcBlk hSrcGraph).1 edge hEdge
+              have hSameTgt : tgtBlk = blk := by
+                have hIdEq : tgtBlk.id = blk.id := hTgtId.trans (hEdgeTgt.trans hTgtEq)
+                have go : ∀ (xs : List (BIRBlock lang)), (xs.map Block.id).Nodup →
+                    tgtBlk ∈ xs → blk ∈ xs → tgtBlk.id = blk.id → tgtBlk = blk := by
+                  intro xs hnd h1 h2 hid
+                  induction xs with
+                  | nil => cases h1
+                  | cons a rest ih =>
+                    rw [List.map_cons, List.nodup_cons] at hnd
+                    cases h1 with
+                    | head =>
+                      cases h2 with
+                      | head => rfl
+                      | tail _ h2t => exact absurd (hid ▸ List.mem_map.mpr ⟨blk, h2t, rfl⟩) hnd.1
+                    | tail _ h1t =>
+                      cases h2 with
+                      | head => exact absurd (hid.symm ▸ List.mem_map.mpr ⟨tgtBlk, h1t, rfl⟩) hnd.1
+                      | tail _ h2t => exact ih hnd.2 h1t h2t
+                exact go graph.blocks.toList hNodesNodup hTgtGraph hBlkGraph hIdEq
+              subst hSameTgt
+              have hLenEq : args.length = tgtBlk.params.length := by
+                rw [← hEdgeArgs]
+                have h := congrArg List.length hArgTypes
+                simpa only [List.length_map] using h
+              obtain ⟨⟨rty, read⟩, hGet, hReadMem⟩ := getElem?_some_of_lt (hLenEq.symm ▸ hkLt)
+              have hInReads : (⟨rty, read⟩ : Sigma (SSARead language.operands.Ty lang.literal)) ∈
+                  termReads srcBlk.ending := by
+                cases hSrcEnd : srcBlk.ending with
+                | jump e' =>
+                  rw [hSrcEnd] at hEdge
+                  cases List.mem_singleton.mp hEdge
+                  simpa [jumpReads, hEdgeArgs] using hReadMem
+                | branch _ y n =>
+                  rw [hSrcEnd] at hEdge
+                  simp only [branchSuccessors, List.mem_cons, List.not_mem_nil, or_false] at hEdge
+                  rcases hEdge with hEq | hEq
+                  · cases hEq
+                    apply List.mem_cons_of_mem
+                    exact List.mem_append_left _ (hEdgeArgs ▸ hReadMem)
+                  · cases hEq
+                    apply List.mem_cons_of_mem
+                    exact List.mem_append_right _ (hEdgeArgs ▸ hReadMem)
+                | ret _ => rw [hSrcEnd] at hEdge; cases hEdge
+                | trap _ => rw [hSrcEnd] at hEdge; cases hEdge
+              obtain ⟨arg, hArg⟩ := emitRead_ok_of_literalOk ((hBlkSpec srcBlk hSrcGraph).2.1 _ hInReads)
+              exact ⟨(arg, predLabel), by simp [hGet, hArg, bind, Except.bind, pure, Except.pure]⟩
+            obtain ⟨predArms, hPredArms⟩ := hArmsOk
+            dsimp only
+            rw [hPredArms]
+            exact ⟨_, rfl⟩
+      have hInstsOk : ∃ insts, (blk.body.mapM (emitInst language)) = .ok insts := by
+        apply list_mapM_except_ok
+        intro op hOpMem
+        obtain ⟨idx, hIdx⟩ := mem_zipIdx_of_mem hOpMem
+        exact emitInst_ok_of_supported hFnMem hBlkGraph
+          (Bool.and_eq_true_iff.mpr ⟨hEntryReach, by simpa only [List.contains_eq_mem, decide_eq_true_eq] using hBlkReach⟩) hIdx
+          ((hBlkSpec blk hBlkGraph).2.2 (op, idx) hIdx) hSup
+      have hTermOk : ∃ term, emitTerm language indices splits j blk.ending = .ok term := by
+        have hTermReads := (hBlkSpec blk hBlkGraph).2.1
+        cases hEnd : blk.ending with
+        | ret ov =>
+          cases ov with
+          | none => exact ⟨_, rfl⟩
+          | some pair =>
+            rcases pair with ⟨rty, arg⟩
+            have hLitOk : ssaReadLiteralOk language ⟨rty, arg⟩ = true :=
+              hTermReads ⟨rty, arg⟩ (by simp [hEnd, retReads])
+            obtain ⟨arg', hArg⟩ := emitRead_ok_of_literalOk hLitOk
+            unfold emitTerm
+            simp only [hArg, bind, Except.bind, pure, Except.pure]
+            cases llvmType language rty with
+            | integer w => cases w <;> exact ⟨_, rfl⟩
+            | flag | ptr | void | overflowPair _ => exact ⟨_, rfl⟩
+        | trap slot => exact ⟨_, rfl⟩
+        | jump edge =>
+          obtain ⟨tgtIdx, hTgt⟩ := hSuccIndex blk hBlkMem edge (by simp [hEnd, jumpSuccessors])
           unfold emitTerm
-          simp only [hArg, bind, Except.bind, pure, Except.pure]
-          cases llvmType language rty with
-          | integer w => cases w <;> exact ⟨_, rfl⟩
-          | flag | ptr | void | overflowPair _ => exact ⟨_, rfl⟩
-      | trap slot => exact ⟨_, rfl⟩
-      | jump edge =>
-        obtain ⟨tgtIdx, hTgt⟩ := hSuccIndex blk hBlkMem edge (by simp [hEnd, BIRTerm.successors])
-        unfold emitTerm
-        simp only [hTgt]
-        exact ⟨_, rfl⟩
-      | branch test yes no =>
-        obtain ⟨yesIdx, hYes⟩ := hSuccIndex blk hBlkMem yes (by simp [hEnd, BIRTerm.successors])
-        obtain ⟨noIdx, hNo⟩ := hSuccIndex blk hBlkMem no (by simp [hEnd, BIRTerm.successors])
-        have hTestOk : readLiteralOk language ⟨lang.bool, test⟩ = true :=
-          hTermReads ⟨lang.bool, test⟩ (by simp [hEnd, BIRTerm.regReads])
-        cases test with
-        | value v =>
-          unfold emitTerm
-          simp only [hYes, hNo, pure, Except.pure]
+          simp only [hTgt]
           exact ⟨_, rfl⟩
-        | literal lit =>
-          obtain ⟨arg', hArg⟩ := decodeLiteralArg_some_of_ok hTestOk
-          unfold emitTerm
-          simp only [hYes, hNo, hArg, pure, Except.pure]
-          exact ⟨_, rfl⟩
-    obtain ⟨phis, hPhis⟩ := hPhisOk
-    obtain ⟨insts, hInsts⟩ := hInstsOk
-    obtain ⟨term, hTerm⟩ := hTermOk
-    dsimp only
-    rw [hPhis, hInsts, hTerm]
-    exact ⟨_, rfl⟩
-  obtain ⟨blockItems, hBlockItems⟩ := hBlockItemsOk
-  have hCompOk : ∃ component, emitComponentGraph language graph = .ok component := by
-    unfold emitComponentGraph
-    simp only [hOrd]
-    rw [hBlockItems]
-    exact ⟨_, rfl⟩
-  obtain ⟨component, hComp⟩ := hCompOk
-  have hEmitOk : emit (language := language) bir = .ok ⟨component, launcherModule diagnostics, bir.sites⟩ := by
-    unfold emit
-    simp [hBackend, hSup, hDiag, hFnLook, hComp, bind, Except.bind, pure, Except.pure]
-  exact ⟨⟨component, launcherModule diagnostics, bir.sites⟩, hEmitOk, emit_metadataMatches hEmitOk⟩
+        | branch test yes no =>
+          obtain ⟨yesIdx, hYes⟩ := hSuccIndex blk hBlkMem yes (by simp [hEnd, branchSuccessors])
+          obtain ⟨noIdx, hNo⟩ := hSuccIndex blk hBlkMem no (by simp [hEnd, branchSuccessors])
+          have hTestOk : ssaReadLiteralOk language ⟨lang.bool, test⟩ = true :=
+            hTermReads ⟨lang.bool, test⟩ (by simp [hEnd, branchReads])
+          cases test with
+          | value v =>
+            unfold emitTerm
+            simp only [hYes, hNo, pure, Except.pure]
+            exact ⟨_, rfl⟩
+          | literal lit =>
+            obtain ⟨arg', hArg⟩ := decodeLiteralArg_some_of_ok hTestOk
+            unfold emitTerm
+            simp only [hYes, hNo, hArg, pure, Except.pure]
+            exact ⟨_, rfl⟩
+      obtain ⟨phis, hPhis⟩ := hPhisOk
+      obtain ⟨insts, hInsts⟩ := hInstsOk
+      obtain ⟨term, hTerm⟩ := hTermOk
+      dsimp only
+      rw [hPhis, hInsts, hTerm]
+      exact ⟨_, rfl⟩
+    obtain ⟨blockItems, hBlockItems⟩ := hBlockItemsOk
+    have hCompOk : ∃ component, emitComponentGraph language graph = .ok component := by
+      unfold emitComponentGraph
+      simp only [hOrd]
+      rw [hBlockItems]
+      exact ⟨_, rfl⟩
+    obtain ⟨component, hComp⟩ := hCompOk
+    have hEmitOk : emitBIR (language := language) bir = .ok ⟨component, launcherModule diagnostics, bir.sites⟩ := by
+      unfold emitBIR
+      simp [hBackend, hSup, hDiag, hFnLook, hComp, bind, Except.bind, pure, Except.pure]
+    exact ⟨⟨component, launcherModule diagnostics, bir.sites⟩, hEmitOk, emitBIR_metadataMatches hEmitOk⟩
 
 /-- On any well-formed LLVM `BIR`, `EmitLLVM.emit` can fail only via `firstUnsupported`. -/
-theorem emit_error_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem emitBIR_error_of_wf {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {bir : BIR lang profile} {failure : StageFailure}
     (hBackend : profile.backend = .llvm)
     (hWF : BIR.WF (language := language) bir)
-    (hErr : emit (language := language) bir = .error failure) :
+    (hErr : emitBIR (language := language) bir = .error failure) :
     ∃ cause, firstUnsupported (language := language) bir = some cause ∧
       failure = .unsupportedFeature profile cause := by
   cases hSup : firstUnsupported (language := language) bir with
   | some cause =>
-    have hRef := emit_refusal_of_firstUnsupported hBackend hSup
+    have hRef := emitBIR_refusal_of_firstUnsupported hBackend hSup
     rw [hRef] at hErr
     cases Except.error.inj hErr
     exact ⟨cause, rfl, rfl⟩
   | none =>
-    obtain ⟨output, hOk, _⟩ := emit_ok_of_wf hBackend hWF hSup
+    obtain ⟨output, hOk, _⟩ := emitBIR_ok_of_wf hBackend hWF hSup
     rw [hOk] at hErr
     cases hErr
+
+/-- Trusted interpretation of the emitted package on the final BIR execution. -/
+def _root_.Concrete.Interfaces.BIR.P_print {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
+  let source := BIR.Execution (language := language)
+  ProgramSafe source bir →
+    ∀ behavior : Behavior language.operands.Event, llvmBehaviors output.packageBytes behavior →
+      match behavior with
+      | .terminates result trace =>
+        ∃ p, source.finite bir p ∧ source.result bir p result ∧ source.trace bir p = trace
+      | .diverges trace =>
+        ∃ run, source.diverges bir run ∧
+          Concrete.Contracts.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
+      | .wrong => False
 
 /-! ## Focused kernel-checked controls -/
 
@@ -1653,14 +1667,14 @@ private def ctrlProject : Project :=
 private def ctrlOrigin : Origin :=
   ⟨⟨0⟩, ⟨⟨0⟩, 29, 30, 1, 30⟩, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 
-private def ctrlProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096⟩
-private def ctrlMacProfile : Profile := ⟨.llvm, .aarch64Macos, 8, 4096⟩
+private def ctrlProfile : Profile := ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩
+private def ctrlMacProfile : Profile := ⟨.llvm, .aarch64Macos, 8, 4096, 1000000⟩
 
 private def addOvfBIR (p : Profile) (lhs rhs : UInt8) : BIR cLow p :=
   let b0 : BIRBlock cLow :=
     { id := ⟨0⟩
       params := []
-      body := [⟨ctrlOrigin, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[lhs]⟩) (.literal ⟨[rhs]⟩)⟩]
+      body := [.located ctrlOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[lhs]⟩) (.literal ⟨[rhs]⟩))]
       ending := .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨cU8, .value ⟨0⟩⟩]⟩
       boundaryOrigins := [] }
   let b1 : BIRBlock cLow :=
@@ -1681,7 +1695,7 @@ private def addOvfBIR (p : Profile) (lhs rhs : UInt8) : BIR cLow p :=
 -- component's `llvmBodyDefinition`) + exact profile-derived headers.
 example :
     ∃ out,
-      emit (language := cLang) (addOvfBIR ctrlProfile 20 22) = .ok out ∧
+      emitBIR (language := cLang) (addOvfBIR ctrlProfile 20 22) = .ok out ∧
       LLVMMetadataMatches (addOvfBIR ctrlProfile 20 22) out ∧
       out.component.items.contains
         (Item.declare (.overflowPair .u8) (.overflow .add .u8) [.integer .u8, .integer .u8]) = true ∧
@@ -1696,7 +1710,7 @@ example :
       out.launcher.items = launcherItems
         ["concrete: trap: overflow at src/main.con:1:30 (site 0)\n"] := by
   refine ⟨_, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  exact emit_metadataMatches (language := cLang) (bir := addOvfBIR ctrlProfile 20 22) rfl
+  exact emitBIR_metadataMatches (language := cLang) (bir := addOvfBIR ctrlProfile 20 22) rfl
 
 -- Negative control: omitting the leading `declare i32 @concrete_body()` (passing bare
 -- `Backend.Runtime.llvmDiagnostics`) violates `LauncherMatches`.
@@ -1783,8 +1797,8 @@ example :
     let b0 : BIRBlock cLow :=
       { id := ⟨0⟩
         params := []
-        body := [⟨ctrlOrigin, .addWithOverflow .u32 ⟨0⟩ ⟨1⟩
-          (.literal ⟨[1, 0, 0, 0]⟩) (.literal ⟨[2, 0, 0, 0]⟩)⟩]
+        body := [.located ctrlOrigin (.addWithOverflow .u32 (.reg ⟨0⟩) (.reg ⟨1⟩)
+          (.literal ⟨[1, 0, 0, 0]⟩) (.literal ⟨[2, 0, 0, 0]⟩))]
         ending := .ret (some ⟨cU32, .value ⟨0⟩⟩)
         boundaryOrigins := [] }
     let mkBir (p : Profile) : BIR cLow p :=
@@ -1792,8 +1806,8 @@ example :
         functions := [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], layouts := [], sites := #[],
         mutableLocals := [], declarations := [] }
     ∃ outL outM,
-      emit (language := cLang) (mkBir ctrlProfile) = .ok outL ∧
-      emit (language := cLang) (mkBir ctrlMacProfile) = .ok outM ∧
+      emitBIR (language := cLang) (mkBir ctrlProfile) = .ok outL ∧
+      emitBIR (language := cLang) (mkBir ctrlMacProfile) = .ok outM ∧
       outL.component.items.contains
         (Item.declare (.overflowPair .u32) (.overflow .add .u32) [.integer .u32, .integer .u32]) = true ∧
       outL.bytesAt .launcher ≠ outM.bytesAt .launcher := by
@@ -1812,7 +1826,7 @@ example :
         functions := [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], layouts := [], sites := #[],
         mutableLocals := [], declarations := [] }
     ∃ out,
-      emit (language := cLang) bir = .ok out ∧
+      emitBIR (language := cLang) bir = .ok out ∧
       out.component.items.contains (Item.label .entry) = true ∧
       out.component.items.contains (Item.terminator (.branch (.block 0))) = true := by
   exact ⟨_, rfl, rfl, rfl⟩
@@ -1825,14 +1839,14 @@ example :
         boundaryOrigins := [] }
     let bDead : BIRBlock cLow :=
       { id := ⟨1⟩, params := [],
-        body := [⟨ctrlOrigin, .call ctrlMain (some ⟨cU8, ⟨0⟩⟩) []⟩],
+        body := [.located ctrlOrigin (.call ctrlMain (some ⟨cU8, .reg ⟨0⟩⟩) [] [])],
         ending := .ret (some ⟨cU8, .value ⟨0⟩⟩), boundaryOrigins := [] }
     let bir : BIR cLow ctrlProfile :=
       { project := ctrlProject, entry := ctrlMain, signatures := [(ctrlMain, ⟨[], some cU8⟩)],
         functions := [(ctrlMain, [], ⟨⟨0⟩, #[b0, bDead]⟩)], layouts := [], sites := #[],
         mutableLocals := [], declarations := [] }
     ∃ out,
-      emit (language := cLang) bir = .ok out ∧
+      emitBIR (language := cLang) bir = .ok out ∧
       out.component.items.contains (Item.label (.block 1)) = false := by
   exact ⟨_, rfl, rfl⟩
 
@@ -1841,22 +1855,24 @@ example :
 example :
     let b0 : BIRBlock cLow :=
       { id := ⟨0⟩, params := [],
-        body := [⟨ctrlOrigin, .load (ty := cU8) ⟨0⟩ ⟨⟨0⟩, []⟩⟩],
+        body := [.synthetic (.instOperand ctrlMain ⟨0⟩ 0 0) (.load .copy (ty := cU8) ⟨0⟩ ⟨⟨0⟩, []⟩)],
         ending := .ret (some ⟨cU8, .value ⟨0⟩⟩), boundaryOrigins := [] }
     let bir : BIR cLow ctrlProfile :=
       { project := ctrlProject, entry := ctrlMain, signatures := [(ctrlMain, ⟨[], some cU8⟩)],
         functions := [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], layouts := [], sites := #[],
         mutableLocals := [], declarations := [] }
-    emit (language := cLang) bir =
+    emitBIR (language := cLang) bir =
       .error (.unsupportedFeature ctrlProfile (.unsupportedStorage .load ctrlMain (.instruction ⟨0⟩ 0))) := by
   rfl
 
--- Negative control: calling `EmitLLVM.emit` on an LCB profile fails closed.
+-- Negative control: calling `EmitLLVM.emitBIR` on an LCB profile fails closed.
 example :
-    let lcbProf : Profile := ⟨.lcb, .x86_64Linux, 8, 4096⟩
-    emit (language := cLang) (addOvfBIR lcbProf 20 22) = .error (.unsupportedProfile wrongBackendRule) := by
+    let lcbProf : Profile := ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩
+    emitBIR (language := cLang) (addOvfBIR lcbProf 20 22) = .error (.unsupportedProfile wrongBackendRule) := by
   rfl
 
 end Controls
 
 end Concrete.Backend.EmitLLVM
+
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitBIR.eq_1

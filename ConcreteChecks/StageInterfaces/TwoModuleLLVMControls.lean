@@ -1,3 +1,5 @@
+import Concrete.Backend.EmitLLVM
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LLVMIR
 import Concrete.Interfaces.Carriers
@@ -29,7 +31,7 @@ Standalone freeze controls written directly against the frozen interface modules
    `LauncherMatches` and `LLVMMetadataMatches`, plus `LauncherMatches.launcher_unique`;
 7. Component byte sensitivity (`return 0` vs `return 42`): both satisfy `LLVMMetadataMatches`, share
    identical `.launcher` bytes, produce distinct `.component` and `packageBytes`, and are bound by
-   `P_print` / `llvmBehaviors`;
+   `BIR.P_print` / `llvmBehaviors`;
 8. Launcher byte sensitivity (changed diagnostic line with identical `.component`): identical
    `.component` bytes, distinct `.launcher` bytes and `packageBytes`;
 9. Wrong backend kind (`.lcb`) rejected by `LLVMMetadataMatches`;
@@ -73,10 +75,10 @@ private def origSite7 : Origin := origAt 7 1 30
 private def origLine2 : Origin := origAt 0 2 30
 private def origCol31 : Origin := origAt 0 1 31
 
-private def llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩
-private def llvmAarch64Linux : Profile := ⟨.llvm, .aarch64Linux, 64, 4096⟩
-private def llvmMac : Profile := ⟨.llvm, .aarch64Macos, 64, 4096⟩
-private def lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 64, 4096⟩
+private def llvmLinux : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
+private def llvmAarch64Linux : Profile := ⟨.llvm, .aarch64Linux, 64, 4096, 1000000⟩
+private def llvmMac : Profile := ⟨.llvm, .aarch64Macos, 64, 4096, 1000000⟩
+private def lcbLinux : Profile := ⟨.lcb, .x86_64Linux, 64, 4096, 1000000⟩
 
 /-- Minimal BIR parameterized by project, profile, and trap table. -/
 private def mkBIR (profile : Profile) (proj : Project) (sites : TrapTable) :
@@ -530,12 +532,12 @@ theorem swapped_roles_and_stale_launcher_rejected :
     fun other hOther => LauncherMatches.launcher_unique hOther hMatch0⟩
 
 /-! ## Control 7 & 8: Component byte sensitivity (`return 0` vs `return 42`), launcher byte
-sensitivity (changed diagnostic line), and `P_print` binding -/
+sensitivity (changed diagnostic line), and `BIR.P_print` binding -/
 
 /-- Changing `@concrete_body` from `return 0` to `return 42` preserves `LLVMMetadataMatches` and
 `.launcher` bytes while changing `.component` bytes and `packageBytes`; changing a diagnostic line
 with identical `.component` preserves `.component` bytes while changing `.launcher` bytes and
-`packageBytes`. `P_print` binds the exact `packageBytes` pair. -/
+`packageBytes`. `BIR.P_print` binds the exact `packageBytes` pair. -/
 theorem component_and_launcher_byte_sensitivity :
     let bir0 := mkBIR llvmLinux projMain #[⟨.overflow, orig0⟩]
     let birLine2 := mkBIR llvmLinux projMain #[⟨.overflow, origLine2⟩]
@@ -557,8 +559,8 @@ theorem component_and_launcher_byte_sensitivity :
     in42.bytesAt .launcher ≠ inLine2.bytesAt .launcher ∧
     in42.packageBytes.launcher ≠ inLine2.packageBytes.launcher ∧
     in42.packageBytes ≠ inLine2.packageBytes ∧
-    -- `P_print` binds `packageBytes` on `.llvm`:
-    (P_print (language := s0Core) bir0 in42 →
+    -- `BIR.P_print` binds `packageBytes` on `.llvm`:
+    (BIR.P_print (language := s0Core) bir0 in42 →
       ProgramSafe (BIR.Execution (language := s0Core)) bir0 →
       ¬ llvmBehaviors (E := s0Core.operands.Event) in42.packageBytes .wrong) := by
   intro bir0 birLine2 in0 in42 inLine2
@@ -785,5 +787,12 @@ theorem symbol_ownership_and_body_exclusivity_controls :
     hConstBodyExtra, fun h => hConstBodyExtra h.launcherMatches,
     ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals (intro h; have hc := h.component_body_header_eq; cases hc)
+
+example :
+    let low := StageInterfaceControls.SSAFixtures.lowering
+    let final : BIR low llvmLinux :=
+      StageInterfaceControls.SSAFixtures.birReturning llvmLinux ⟨0⟩ 42
+    (Concrete.Backend.EmitLLVM.emitBIR (language := sliceLanguage slice0) final).toOption.map
+      (fun out => out.launcher) = some (launchOfLines []) := by with_unfolding_all rfl
 
 end StageInterfaceControls.TwoModuleLLVMControls

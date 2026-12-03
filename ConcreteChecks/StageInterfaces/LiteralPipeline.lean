@@ -38,7 +38,7 @@ private def memoryLiteral (memory : Memory returnLowering testProfile) :
 
 private def ssaLiteral (ssa : SSA returnLowering testProfile) :
     Except StageFailure (List UInt8 × List Origin) :=
-  memoryLiteral (ssa.memoryView (language := earlyFixtureLanguage))
+  memoryLiteral ((ssa.regView (language := earlyFixtureLanguage)).metaView)
 
 def literalReturnPasses : Passes slice0 testProfile :=
   { returnPasses fixtureElaborate with
@@ -57,7 +57,7 @@ def literalReturnPasses : Passes slice0 testProfile :=
         singleBlockGraph (.ret (some ⟨returnType, .literal ⟨bytes⟩⟩)) origins
       return ⟨ssa.project, ssa.entry, ssa.signatures, [(ssa.entry, [], graph)], ssa.layouts, #[], [], ssa.declarations⟩
     emit := fun bir => do
-      let (bytes, _) ← memoryLiteral (bir.memoryView (language := earlyFixtureLanguage))
+      let (bytes, _) ← memoryLiteral ((bir.regView (language := earlyFixtureLanguage)).metaView)
       match bytes with
       | [status] => return lcbReturnJob (BitVec.ofNat 32 status.toNat)
       | _ => throw (.invalidInput rule) }

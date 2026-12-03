@@ -342,16 +342,6 @@ theorem Step.startDefinitions_of_false {memory : Memory lang profile}
   · obtain ⟨eq, s, raw⟩ := h
     exact ⟨eq, s, raw.startDefinitions_of_false⟩
 
-theorem ssa_step_of_memory {ssa : SSA lang profile} {q next : MemoryRegisters language profile}
-    (h : Memory.Execution.step (ssa.memoryView (language := language)) q next) :
-    SSA.Execution.step ssa q next :=
-  ⟨h.1, h.2.1.startDefinitions_of_false, h.2.2⟩
-
-theorem bir_step_of_memory {bir : BIR lang profile} {q next : MemoryRegisters language profile}
-    (h : Memory.Execution.step (bir.memoryView (language := language)) q next) :
-    BIR.Execution.step bir q next :=
-  ⟨h.1, h.2.1.startDefinitions_of_false, h.2.2⟩
-
 /-- Exhaustion at the parameter checkpoint characterizes unlimited validity
 together with the absence of a physical placement. -/
 theorem ParamOutcome.exhausted_iff {memory : Memory lang profile} (wf : memory.LayoutsWF)

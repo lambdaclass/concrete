@@ -1,6 +1,6 @@
 import Concrete.Memory.Execution
 import Concrete.Memory.Lowering
-import Concrete.Memory.ReferenceSSA
+import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 import ConcreteChecks.StageInterfaces.EmptyJump
 
 /-! Both programs return 42 on the taken arm. The other arm would load a
@@ -8,10 +8,10 @@ materialized slot whose lifetime has never begun. In the second program a
 residual addition in the taken block also requires the full lowering trace. -/
 namespace StageInterfaceControls.ConditionalEdges
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Memory.ReferenceSSA
+open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 set_option maxRecDepth 6000
 
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev low := EarlyLowering slice0
 private abbrev L := sliceLanguage slice0
 private abbrev base := bindReturnControl slice0
@@ -50,13 +50,13 @@ private abbrev jump (id : Nat) : EarlySSATerm slice0 := .jump ⟨⟨id⟩,[]⟩
 
 def referenceProgram (withAdd : Bool) : EarlySSA slice0 profile :=
   let first : EarlySSABlock slice0 := ⟨⟨0⟩,[],
-    [⟨origin,.addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
+    [.located origin (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.literal ⟨[255]⟩) (.literal ⟨[1]⟩))],
     .branch (.value ⟨2⟩) ⟨⟨3⟩,[]⟩ ⟨⟨4⟩,[]⟩,[origin,origin]⟩
   let yesBlock : EarlySSABlock slice0 := ⟨⟨3⟩,[],[],jump 1,[]⟩
-  let noBlock : EarlySSABlock slice0 := ⟨⟨4⟩,[],[⟨origin,.load ⟨3⟩ mat.logical⟩],
+  let noBlock : EarlySSABlock slice0 := ⟨⟨4⟩,[],[.synthetic (.branchNoArg base.entry ⟨0⟩ ⟨2⟩ 0) (.load .copy ⟨3⟩ mat.logical)],
     .jump ⟨⟨2⟩,[⟨u8,.value ⟨3⟩⟩]⟩,[]⟩
   let success : List (EarlySSABlock slice0) := if withAdd then
-    [⟨⟨1⟩,[],[⟨origin,.addWithOverflow .u8 ⟨4⟩ ⟨5⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
+    [⟨⟨1⟩,[],[.located origin (.addWithOverflow .u8 (.reg ⟨4⟩) (.reg ⟨5⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))],
        .branch (.value ⟨5⟩) ⟨⟨5⟩,[]⟩ ⟨⟨6⟩,[⟨u8,.value ⟨4⟩⟩]⟩,[origin]⟩,
      ⟨⟨5⟩,[],[],.trap .overflow origin,[]⟩, ⟨⟨6⟩,[⟨u8,⟨6⟩⟩],[],retByte 42,[]⟩]
     else [⟨⟨1⟩,[],[],retByte 42,[]⟩]
@@ -70,12 +70,13 @@ private theorem admitted (b : Bool) : (sourceProgram b).HandoffWF (language := L
   apply (Concrete.Memory.checkHandoff_iff (language := L) _).mp
   cases b <;> decide +kernel
 
-private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> rfl
+private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> with_unfolding_all rfl
 
 private abbrev source := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
 private abbrev target := SSA.Execution (lang := low) (language := L) (profile := profile)
 private abbrev S := MemoryRegisters L profile
-private abbrev view (b : Bool) := (referenceProgram b).memoryView (language := L)
+private abbrev rv (b : Bool) := (referenceProgram b).regView (language := L)
+private abbrev view (b : Bool) := (rv b).metaView
 private abbrev obs := Concrete.Contracts.Observation.returned 42 ByteArray.empty
 private abbrev M := EarlyMem slice0 profile
 private def initial : S := ⟨⟨base.entry,⟨0⟩,0,[],[],[],[],[],[],[]⟩,Mem.Memory.empty,[],[],{},0,false⟩
@@ -221,33 +222,51 @@ private theorem exactBranch {m : M} {s q : S} {t y n v}
   cases Option.some.inj (show some v = some flag from test)
   exact edge.unique tr
 
-private theorem atInst {m : M} {s q : S} {block op}
-    (found : m.blockAt (language := L) s = some block)
-    (pc : block.body[s.instruction]? = some op)
-    (h : Exact (fun next ex => m.InstructionStepWith (language := L) s next false true op.instruction ex) q) :
-    Exact (fun next ex => m.StepOutcome (language := L) s next ex true) q :=
-  ⟨⟨block,found,by rw [pc]; exact h.step⟩,fun tick => h.unique (tick.instructionAtWith found pc)⟩
+private theorem atInst {v : RegView low profile} {s q : S} {block ops origin inst}
+    (found : v.metaView.blockAt (language := L) s = some block)
+    (body : v.bodyAt (language := L) s.frame s.block = some ops)
+    (pc : ops[s.instruction]? = some (.located origin inst))
+    (h : Exact (fun next ex => v.metaView.InstructionStepWith (language := L)
+      s next false true inst ex) q) :
+    Exact (fun next ex => v.StepOutcome (language := L) s next ex) q := by
+  refine ⟨⟨ops, block, body, found, by rw [pc]; exact h.step⟩, ?_⟩
+  rintro _ _ ⟨actualOps, _, actualBody, _, step⟩
+  cases Option.some.inj (body.symm.trans actualBody)
+  rw [pc] at step
+  exact h.unique step
 
-private theorem atEnd {m : M} {s q : S} {block}
-    (found : m.blockAt (language := L) s = some block) (pc : s.instruction = block.body.length)
-    (h : Exact (fun next ex => m.ControlStep (language := L) s next block.ending ex) q) :
-    Exact (fun next ex => m.StepOutcome (language := L) s next ex true) q := by
-  have ended : block.body[s.instruction]? = none := List.getElem?_eq_none (by omega)
-  exact ⟨⟨block,found,by rw [ended]; exact ⟨pc,h.step⟩⟩,fun tick => h.unique (tick.terminatorAt found ended)⟩
+private theorem atEnd {v : RegView low profile} {s q : S} {block ops}
+    (found : v.metaView.blockAt (language := L) s = some block)
+    (body : v.bodyAt (language := L) s.frame s.block = some ops)
+    (pc : s.instruction = ops.length)
+    (h : Exact (fun next ex => v.metaView.ControlStep (language := L) s next block.ending ex) q) :
+    Exact (fun next ex => v.StepOutcome (language := L) s next ex) q := by
+  have ended : ops[s.instruction]? = none := List.getElem?_eq_none (by omega)
+  refine ⟨⟨ops, block, body, found, by rw [ended]; exact ⟨pc, h.step⟩⟩, ?_⟩
+  rintro _ _ ⟨actualOps, actualBlock, actualBody, actualFound, step⟩
+  cases Option.some.inj (body.symm.trans actualBody)
+  cases Option.some.inj (found.symm.trans actualFound)
+  rw [ended] at step
+  exact h.unique step.2
 
 private theorem exactHosted {b : Bool} {s q : S}
-    (h : Exact (fun next ex => (view b).StepOutcome (language := L) s next ex true) q)
+    (h : Exact (fun next ex => (rv b).StepOutcome (language := L) s next ex) q)
     (running : s.resourceExhausted = false) (normal : q.resourceExhausted = false)
     (ready : ∀ o, ¬ target.result (referenceProgram b) s o)
     (trace : target.trace (referenceProgram b) s = target.trace (referenceProgram b) q) :
     target.step (referenceProgram b) s q ∧ ∀ other, target.step (referenceProgram b) s other → other = q := by
   refine ⟨⟨?_,?_,[],by rw [List.append_nil]; with_unfolding_all exact trace⟩,?_⟩
   · apply Option.eq_none_iff_forall_ne_some.mpr ready
-  · change (view b).Step (language := L) s q true
-    simpa only [Interfaces.Memory.Step,running,normal,Bool.false_eq_true,↓reduceIte] using h.step
+  · change (rv b).Step (language := L) s q
+    simpa only [RegView.Step,running,normal,Bool.false_eq_true,↓reduceIte] using h.step
   · intro other tick
-    have raw : (view b).Step (language := L) s other true := tick.2.1
-    exact (h.unique (raw.normal fun _ bad => Bool.noConfusion (h.unique bad).2)).1
+    have raw := SSA.execution_step_iff.mp tick
+    unfold RegView.Step at raw
+    simp only [running, Bool.false_eq_true, ↓reduceIte] at raw
+    split at raw
+    · obtain ⟨_, _, out⟩ := raw
+      exact Bool.noConfusion (h.unique out).2
+    · exact (h.unique raw).1
 
 private def fetched (b : Bool) (s : S) := ((view b).blockAt (language := L) s).getD entry
 
@@ -268,38 +287,38 @@ private theorem targetPrefix (b : Bool) :
   have pro : target.step (referenceProgram b) (callEntry b) initial ∧
       ∀ q, target.step (referenceProgram b) (callEntry b) q → q = initial := by
     apply emptyJump (s := callEntry b) (id := ⟨0⟩)
-      (src := fetched b (callEntry b)) (dst := fetched b initial)
+      (src := fetched b (callEntry b)) (dst := fetched b initial) (ops := [])
     all_goals cases b <;> first | with_unfolding_all rfl | with_unfolding_all exact fun _ h => nomatch h
-  have first : Exact (fun next ex => (view b).StepOutcome (language := L) initial next ex true) tBranch := by
+  have first : Exact (fun next ex => (rv b).StepOutcome (language := L) initial next ex) tBranch := by
     cases b with
     | false => with_unfolding_all
-      apply atInst (m := view false) (s := initial) (block := fetched false initial) (op := addOp 2 3 255 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atInst (v := rv false) (s := initial) (block := fetched false initial) (origin := origin) (inst := (addOp 2 3 255 1).instruction) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactAdd (x := 255) (y := 1) (by decide) rfl rfl
       placeRegisters
     | true => with_unfolding_all
-      apply atInst (m := view true) (s := initial) (block := fetched true initial) (op := addOp 2 3 255 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atInst (v := rv true) (s := initial) (block := fetched true initial) (origin := origin) (inst := (addOp 2 3 255 1).instruction) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactAdd (x := 255) (y := 1) (by decide) rfl rfl
       placeRegisters
-  have choice : Exact (fun next ex => (view b).StepOutcome (language := L) tBranch next ex true) tEdge := by
+  have choice : Exact (fun next ex => (rv b).StepOutcome (language := L) tBranch next ex) tEdge := by
     cases b with
     | false => with_unfolding_all
-      apply atEnd (m := view false) (s := tBranch) (block := fetched false tBranch) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atEnd (v := rv false) (s := tBranch) (block := fetched false tBranch) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactBranch (v := true) rfl
       apply exactTransfer (values := []) (block := fetched false tEdge) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       placeRegisters
     | true => with_unfolding_all
-      apply atEnd (m := view true) (s := tBranch) (block := fetched true tBranch) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atEnd (v := rv true) (s := tBranch) (block := fetched true tBranch) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactBranch (v := true) rfl
       apply exactTransfer (values := []) (block := fetched true tEdge) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       placeRegisters
-  have jump : Exact (fun next ex => (view b).StepOutcome (language := L) tEdge next ex true) tTaken := by
+  have jump : Exact (fun next ex => (rv b).StepOutcome (language := L) tEdge next ex) tTaken := by
     cases b with
     | false => with_unfolding_all
-      apply atEnd (m := view false) (s := tEdge) (block := fetched false tEdge) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atEnd (v := rv false) (s := tEdge) (block := fetched false tEdge) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactTransfer (values := []) (block := fetched false tTaken) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       placeRegisters
     | true => with_unfolding_all
-      apply atEnd (m := view true) (s := tEdge) (block := fetched true tEdge) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atEnd (v := rv true) (s := tEdge) (block := fetched true tEdge) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactTransfer (values := []) (block := fetched true tTaken) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       placeRegisters
   have firstTick := exactHosted (b := b) first rfl rfl (by cases b <;> with_unfolding_all exact fun _ h => nomatch h)
@@ -311,14 +330,14 @@ private theorem targetPrefix (b : Bool) :
   exact .cons pro.1 pro.2 (.cons firstTick.1 firstTick.2 (.cons secondTick.1 secondTick.2 (.cons thirdTick.1 thirdTick.2 (.nil _))))
 
 private theorem targetSuffix : DetChain (target.step (referenceProgram true)) tTaken tReturn := by
-  have checkedStep : Exact (fun next ex => (view true).StepOutcome (language := L) tTaken next ex true) tGuard := by
+  have checkedStep : Exact (fun next ex => (rv true).StepOutcome (language := L) tTaken next ex) tGuard := by
     with_unfolding_all
-      apply atInst (m := view true) (s := tTaken) (block := fetched true tTaken) (op := addOp 5 6 1 2) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atInst (v := rv true) (s := tTaken) (block := fetched true tTaken) (origin := origin) (inst := (addOp 5 6 1 2).instruction) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactAdd (x := 1) (y := 2) (by decide) rfl rfl
       placeRegisters
-  have continuation : Exact (fun next ex => (view true).StepOutcome (language := L) tGuard next ex true) tReturn := by
+  have continuation : Exact (fun next ex => (rv true).StepOutcome (language := L) tGuard next ex) tReturn := by
     with_unfolding_all
-      apply atEnd (m := view true) (s := tGuard) (block := fetched true tGuard) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      apply atEnd (v := rv true) (s := tGuard) (block := fetched true tGuard) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       apply exactBranch (v := false) rfl
       apply exactTransfer (values := [byte 3]) (block := fetched true tReturn) (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       placeRegisters
@@ -369,52 +388,36 @@ private def memory : EarlyMemGraph slice0 := (sourceProgram true).functions[0].2
 private def output : EarlySSAGraph slice0 := (referenceProgram true).functions[0].2.2
 private def shared : EarlySSAGraph slice0 := {output with blocks := output.blocks.map mergeArms}
 
-/-- Redirecting the untaken arm into the taken arm's preparation both shares
-block 3 and orphans block 4. Each occurrence count independently rejects it. -/
-theorem shared_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
-  intro coverage
-  have counts := List.perm_iff_count.mp coverage (⟨3⟩ : BlockId)
-  revert counts
-  decide +kernel
+private def branchTargets (graph : EarlySSAGraph slice0) : List BlockId :=
+  (graph.blocks.find? (·.id == ⟨0⟩)).toList.flatMap fun block =>
+    block.ending.successors.map CFGEdge.target
 
-theorem orphan_edge_rejected : ¬ SSAGraph.EdgeCoverage memory shared id := by
-  intro coverage
-  have counts := List.perm_iff_count.mp coverage (⟨4⟩ : BlockId)
-  revert counts
+/-- The producer preserves distinct edge preparation blocks for the two branch arms. -/
+theorem distinct_edge_preparations :
+    (branchTargets output).count ⟨3⟩ = 1 ∧ (branchTargets output).count ⟨4⟩ = 1 ∧
+      (branchTargets shared).count ⟨3⟩ = 2 ∧ (branchTargets shared).count ⟨4⟩ = 0 := by
   decide +kernel
 
 -- Repeated explicit reads of one virtual root capture it once.
 private abbrev arg : Sigma (MemoryRead EarlyTy low.literal) := ⟨u8,.copy sum⟩
 
 theorem repeated_root_captured_once :
-    let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
+    let env : Env slice0 := Env.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
     let plan := edgePlan (edgeInputs (computeBlockPlans memory).1 ⟨⟨1⟩,[arg,arg]⟩) env 10
     plan.arguments = [⟨u8,.value ⟨9⟩⟩] ∧ plan.params = [⟨u8,⟨10⟩⟩] := ⟨rfl,rfl⟩
 
-/-- A predecessor value in scope at both ends still needs a transfer slot. -/
+/-- A root omitted from the capture list cannot be read from the new environment. -/
 theorem uncaptured_read_rejected :
-    let env : EarlySSAEnv slice0 := SSAEnv.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
-    let b : EarlySSABlock slice0 := ⟨⟨1⟩,[],[],retByte 42,[]⟩
-    ¬ EdgeTransfersEnv env ⟨b.id,[]⟩ b env := by
-  intro env b transfer
-  obtain ⟨i,v,rd,_,slot,_⟩ := transfer.2.2 sum.logical.root u8 (.value ⟨9⟩) (by rfl)
-  change ([] : List (Sigma (SSAValue EarlyTy)))[i]? = _ at slot
-  simp at slot
+    let env : Env slice0 := Env.empty.set sum.logical.root ⟨u8,.value ⟨9⟩⟩
+    let plan := edgePlan [] env 10
+    lookupTyped plan.env sum.logical.root u8 = none := rfl
 
-/-- Two roots may name the same predecessor read. One incoming slot cannot bind both roots locally. -/
-theorem aliased_capture_rejected :
-    let bind (v : SSAValue EarlyTy u8) : EarlySSAEnv slice0 :=
-      (SSAEnv.empty.set ⟨2⟩ ⟨u8,.value v⟩).set ⟨3⟩ ⟨u8,.value v⟩
-    let b : EarlySSABlock slice0 := ⟨⟨1⟩,[⟨u8,⟨10⟩⟩],[],retByte 42,[]⟩
-    ¬ EdgeCaptures (bind ⟨9⟩) (bind ⟨10⟩) (bind ⟨10⟩) ⟨⟨1⟩,[]⟩ ⟨b.id,[⟨u8,.value ⟨9⟩⟩]⟩ b := by
-  intro bind b h
-  obtain ⟨captured,_,args,all,_⟩ := h
-  have len : captured.length = 1 := by simpa using congrArg List.length args
-  obtain ⟨item,rfl⟩ := List.length_eq_one_iff.mp len
-  have left := all ⟨2⟩ (by decide)
-  have right := all ⟨3⟩ (by decide)
-  have eq := (List.mem_singleton.mp left).trans (List.mem_singleton.mp right).symm
-  exact (by decide : (⟨2⟩ : PlaceId) ≠ ⟨3⟩) eq
+/-- Two roots that share a predecessor read still receive separate local definitions. -/
+theorem aliased_roots_get_separate_captures :
+    let env : Env slice0 := (Env.empty.set ⟨2⟩ ⟨u8,.value ⟨9⟩⟩).set ⟨3⟩ ⟨u8,.value ⟨9⟩⟩
+    let plan := edgePlan [⟨2⟩, ⟨3⟩] env 10
+    lookupTyped plan.env ⟨2⟩ u8 = some (.value ⟨10⟩) ∧
+      lookupTyped plan.env ⟨3⟩ u8 = some (.value ⟨11⟩) := ⟨rfl, rfl⟩
 
 end SplitBlockChecks
 

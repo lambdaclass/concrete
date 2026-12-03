@@ -150,28 +150,44 @@ example :
   · let block : MemoryBlock testLowering := ⟨⟨0⟩, [], [], .trap .abort testOrigin, []⟩
     have hMemFns : (abortMemory .abort).functions = [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)] := by
       with_unfolding_all rfl
-    have hres : ResidualAddsMatch (abortMemory .abort) (abortSSA .abort) := by
-      constructor
-      · intro _ _ _ hFn ⟨mBlock, hMB, _, hMO, _⟩
-        rw [hMemFns] at hFn
-        cases List.mem_singleton.mp hFn
-        cases List.mem_singleton.mp hMB
-        cases hMO
-      · intro _ _ _ hFn sBlock hSB _ hSO
-        cases List.mem_singleton.mp hFn
-        cases List.mem_singleton.mp hSB
-        cases hSO
+    have hres : ResidualAddsMatch (language := testLanguage) (abortMemory .abort) (abortSSA .abort) := by
+      refine ⟨[], .nil, .nil, by simp, ?_, ?_, ?_⟩
+      · intro occ op found _
+        obtain ⟨locals, graph, b, idx, hf, hb, _, _, hi⟩ := found
+        rw [hMemFns] at hf
+        simp only [List.mem_singleton, Prod.mk.injEq] at hf
+        rcases hf with ⟨_, _, rfl⟩
+        cases List.mem_singleton.mp hb
+        simp [block] at hi
+      · intro occ origin t dst flag lhs rhs found
+        obtain ⟨locals, graph, b, idx, hf, hb, _, _, hi⟩ := found
+        simp only [abortSSA, List.mem_singleton, Prod.mk.injEq] at hf
+        rcases hf with ⟨_, _, rfl⟩
+        cases List.mem_singleton.mp hb
+        simp at hi
+      · intro occ origin inst ty found _
+        obtain ⟨locals, graph, b, idx, hf, hb, _, _, hi⟩ := found
+        simp only [abortSSA, List.mem_singleton, Prod.mk.injEq] at hf
+        rcases hf with ⟨_, _, rfl⟩
+        cases List.mem_singleton.mp hb
+        simp at hi
     refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩, hres, ?_⟩
     refine stationaryRefines _ _ _ _ storeInitial storeInitial
       (helperTrap .abort) (helperTrap .abort)
-      (fun _ => by with_unfolding_all rfl) (fun _ => by with_unfolding_all rfl) ?_ ?_ ?_ ?_ ?_
-    all_goals first
-      | (intro o; with_unfolding_all exact ⟨fun h => (Option.some.inj h).symm, fun h => congrArg some h.symm⟩)
-      | with_unfolding_all rfl
+      (fun _ => by with_unfolding_all rfl) (fun _ => by with_unfolding_all exact SSA.execution_initial_iff)
+      (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))
+      (SSA.execution_result_iff.mpr (by with_unfolding_all rfl))
+      (Memory.execution_result_iff.mpr (by with_unfolding_all rfl)) ?_
+      (trace_agree rfl (by with_unfolding_all rfl))
+    intro o
+    rw [SSA.execution_result_iff]
+    with_unfolding_all exact ⟨fun h => (Option.some.inj h).symm, fun h => congrArg some h.symm⟩
   · intro formed
     apply stationaryRejects memoryExecution ssaExecution ssaExecution.result storeInitial storeInitial
       (helperTrap .abort) (helperTrap .divisionByZero) (fun _ h => by with_unfolding_all exact h)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
+      (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))
+      (SSA.execution_initial_iff.mpr (by with_unfolding_all rfl))
+      (SSA.execution_result_iff.mpr (by with_unfolding_all rfl)) ?_
       formed.2.2.2.2.2.2
     intro observes
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
@@ -186,7 +202,7 @@ example :
     BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
     ¬ BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
   constructor
-  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩,
+  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all exact ⟨rfl,rfl⟩⟩,
       BIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
@@ -209,7 +225,7 @@ example :
       let entry ← graph.blocks[0]?
       match entry.ending with
       | Terminator.trap kind _ => some kind
-      | _ => none) formed.2.2.2.2.2.1.2.2
+      | _ => none) formed.2.2.2.2.2.1.2.2.1
     have wrong : some TrapKind.abort = some TrapKind.divisionByZero := by with_unfolding_all exact same
     cases wrong
 
@@ -233,11 +249,15 @@ example :
       cases BIRTerm.trap.inj trapped
       exact ⟨⟨.abort, testOrigin⟩, rfl⟩
   · intro emitted
-    apply stationaryRejects birExecution (LCBInput.Execution Nat tabProject) (LCBInput.Execution Nat tabProject).result
-      (BIR.entryState (language := testLanguage) (abortBIR .abort)) (some ⟨0, 0, #[]⟩)
-      (helperTrap .abort) (.returned 0 ByteArray.empty) (fun _ h => h)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
-      emitted.2.2.2.2.2.2.1
+    let altered : LCBInput testProfile := {abortJob .abort with body := (lcbReturnJob 0).body}
+    let exec := BIR.Execution (language := testLanguage) (lang := testLowering) (profile := testProfile)
+    let lc := LCBInput.Execution (profile := testProfile) Nat tabProject
+    let atEntry := RegView.entryState (language := testLanguage) (abortBIR .abort).regView
+    have contradicts := stationaryRejects (a := abortBIR .abort) (b := altered) exec lc lc.result
+      atEntry (some ⟨0, 0, #[]⟩) (helperTrap .abort) (.returned 0 ByteArray.empty)
+      (fun _ h => BIR.execution_initial_iff.mp h) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    apply contradicts _ emitted.2.2.2.2.2.2.1
     intro observed
     have wrong : some (helperTrap .abort) = some (.returned 0 ByteArray.empty) := by
       with_unfolding_all exact observed

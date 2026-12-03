@@ -13,12 +13,14 @@ import Concrete.Backend.ValidateEmit
 import Concrete.Premises
 import Concrete.Lex
 import Concrete.Refusal
+import Concrete.Profile
 import Concrete.Parse
 import Concrete.Core
 import Concrete.Elab
 import Concrete.Admission
 import Concrete.MIR
 import Concrete.Memory
+import Concrete.Memory.StepChoice
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes
@@ -36,6 +38,7 @@ import Concrete.Theorem
 import Concrete.Certificate
 
 import Concrete.Interfaces.Carriers
+import Concrete.SealedEquations.Interfaces.Carriers
 import Concrete.Interfaces.Formation
 import Concrete.Interfaces.Contracts
 import Concrete.Interfaces.Pipeline
@@ -47,6 +50,7 @@ import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 
 import Concrete.Memory.ReferenceSSAValidation
+import Concrete.Memory.ReferenceSSAOrigins
 
 import Concrete.Validation.Trie
 import Concrete.Validation.Lockstep

@@ -1,5 +1,7 @@
+import Concrete.BIR.Build
 import Concrete.Memory.Refinement
 import Concrete.Memory.TransferProgress
+import Concrete.Validation.RegisterFormation
 import Concrete.Interfaces.Contracts
 
 namespace Concrete.Memory
@@ -11,7 +13,7 @@ namespace RecursiveControl
 private abbrev mir := bindReturnControl slice0
 private abbrev Language := sliceLanguage slice0
 private abbrev Lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 -- A one-byte nominal cell gives every recursive activation physical storage.
 private def cellId : DeclId := ⟨mir.entry.module, ⟨"Cell"⟩⟩
 private abbrev cellTy : EarlyTy := .nominal cellId
@@ -316,34 +318,9 @@ private def root : MemoryPlace _ u8Ty := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 private def slot : MemoryPlace _ u8Ty := ⟨root.logical, .materialized⟩
 private def value : Language.operands.Val := .scalar (.int .u8 42)
 
-private abbrev ssaProfile : Profile := ⟨.lcb, .x86_64Linux, 1, 4096⟩
+private abbrev ssaProfile : Profile := ⟨.lcb, .x86_64Linux, 1, 4096, 1000000⟩
 private abbrev SSAState := MemoryRegisters Language ssaProfile
-private abbrev ssaExec := Interfaces.SSA.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
-private abbrev birExec := Interfaces.BIR.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
-
-private def regRet : SSAValue Language.operands.Ty u8Ty := ⟨0⟩
 private def regDest : MemoryPlace Language.operands.Ty u8Ty := ⟨⟨⟨1⟩, []⟩, .virtual⟩
-
-private def regBlock {Term : Type} (ending : Term) :
-    Block (Sigma (SSAValue Language.operands.Ty)) (LocatedOp (SSAInst Lowering)) Term :=
-  ⟨⟨0⟩, [],
-    [⟨originalOp.origin, .beginLifetime ⟨0⟩⟩,
-     ⟨originalOp.origin, .store root.logical (.literal ⟨[42]⟩)⟩,
-     ⟨originalOp.origin, .call mir.entry (some ⟨u8Ty, regRet⟩) []⟩],
-    ending, []⟩
-
-private def recurSSA : SSA Lowering ssaProfile :=
-  { project := mir.project, entry := mir.entry, signatures := mir.signatures
-    functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[regBlock (.ret (some ⟨u8Ty, .value regRet⟩))]⟩)]
-    layouts := [(mir.entry, [(⟨0⟩, ⟨1, 1, .nil⟩)])] }
-
-private def recurBIR : BIR Lowering ssaProfile :=
-  { project := mir.project, entry := mir.entry, signatures := mir.signatures
-    functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[regBlock (.ret (some ⟨u8Ty, .value regRet⟩))]⟩)]
-    layouts := [(mir.entry, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
-    sites := #[] }
-
-private abbrev ssaView := recurSSA.memoryView (language := Language)
 
 private def ssaViewNorm : Interfaces.Memory Lowering ssaProfile :=
   { project := mir.project, entry := mir.entry, signatures := mir.signatures
@@ -356,12 +333,6 @@ private def ssaViewNorm : Interfaces.Memory Lowering ssaProfile :=
     layouts := [(mir.entry, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
     storage := [(mir.entry, [(⟨0⟩, .materialized), (⟨1⟩, .virtual)])]
     mutableLocals := [(mir.entry, [⟨1⟩])] }
-
-private theorem ssaView_eq : ssaView = ssaViewNorm := by with_unfolding_all rfl
-private theorem birView_eq : recurBIR.memoryView (language := Language) = ssaViewNorm := by with_unfolding_all rfl
-private theorem ssa_bir_view_eq :
-    recurSSA.memoryView (language := Language) = recurBIR.memoryView (language := Language) :=
-  ssaView_eq.trans birView_eq.symm
 
 private def ssaStart : SSAState :=
   ⟨⟨mir.entry, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, .empty, [], [], {}, 0, false⟩
@@ -382,44 +353,6 @@ private def ssaAllocated (n : Nat) : SSAState :=
                    bytes := ⟨(⟨n⟩, candidate n) :: blocks n, n+1⟩}
 private def ssaBound (n : Nat) : SSAState :=
   {ssaEntry n with toMemoryFrame := boundFrame n, bytes := ⟨blocks (n+1), n+1⟩}
-
-private theorem ssa_wf : recurSSA.WF (language := Language) := by
-  letI := Language.typeDecidableEq
-  exact ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
-    (checkView_iff _).mp (by with_unfolding_all decide)⟩
-
-private theorem bir_wf : recurBIR.WF (language := Language) := by
-  refine ⟨(BIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
-    ?_, by with_unfolding_all decide,
-    fun o ho => ssa_wf.memoryView.origins_bind o (by with_unfolding_all exact ho),
-    fun _ h => (List.not_mem_nil h).elim, ?_⟩
-  · intro fn member block present _ _
-    cases List.mem_singleton.mp member
-    change block ∈ [_] at present
-    cases List.mem_singleton.mp present
-    contradiction
-  · rw [← ssa_bir_view_eq]
-    exact ssa_wf.memoryView
-
-private theorem ssa_builds_bir : BuildsBIR (language := Language) recurSSA recurBIR := by
-  refine ⟨rfl, bir_wf.trapSlotsWF, ?_, ⟨fun _ h => h, fun _ h => h⟩, by with_unfolding_all decide,
-    ⟨rfl, rfl, by rw [ssa_bir_view_eq]; rfl⟩, Interfaces.BIR.refinesOfViewEq ssa_bir_view_eq⟩
-  intro fn member block present _ _ trap
-  cases List.mem_singleton.mp member
-  change block ∈ [_] at present
-  cases List.mem_singleton.mp present
-  contradiction
-
-private theorem ssa_begin_at (n : Nat) (h : n < capacity) :
-    ssaExec.step recurSSA (ssaEntry n) (ssaAllocated n) := by
-  have step : (Interfaces.Memory.Execution (language := Language)).step ssaViewNorm (ssaEntry n) (ssaAllocated n) := by
-    with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, {ssaAllocated n with instruction := 0}, ⟨nofun, Or.inr ?_⟩, rfl⟩, [], rfl⟩
-      refine ⟨rfl, ⟨1, 1, .nil⟩, rfl, Or.inr ⟨by decide, ⟨0⟩, n+1, ⟨n⟩, _, ?_, rfl⟩⟩
-      unfold Mem.Memory.alloc
-      exact ite_eq_left (allocation_fits n _ (by change n < 2^64 - 2 at h; change n + 2 < 2^64; omega))
-  exact Interfaces.Memory.ssa_step_of_memory
-    (Eq.subst (motive := fun m => (Interfaces.Memory.Execution (language := Language)).step m _ _) ssaView_eq.symm step)
 
 private theorem ssa_writes_byte (n : Nat) :
     ssaViewNorm.Writes (ssaAllocated n) slot value {ssaBound n with instruction := 1} := by
@@ -452,20 +385,6 @@ private theorem ssa_writes_byte (n : Nat) :
       cases List.mem_singleton.mp member
       exact ⟨Nat.le_refl 1, fun byte hb => by cases List.mem_singleton.mp hb; decide, loaded⟩
 
-private theorem ssa_next_call (n : Nat) (h : n < capacity) (reached : ssaExec.finite recurSSA (ssaEntry n)) :
-    ssaExec.finite recurSSA (ssaEntry (n+1)) := by
-  have storeMem : (Interfaces.Memory.Execution (language := Language)).step ssaViewNorm (ssaAllocated n) (ssaBound n) := by
-    with_unfolding_all exact ⟨rfl, ⟨_, rfl, value, ssaAllocated n, _, rfl, ssa_writes_byte n, rfl⟩, [], rfl⟩
-  have callMem : (Interfaces.Memory.Execution (language := Language)).step ssaViewNorm (ssaBound n) (ssaEntry (n+1)) := by
-    with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
-  have store : ssaExec.step recurSSA (ssaAllocated n) (ssaBound n) :=
-    Interfaces.Memory.ssa_step_of_memory
-      (Eq.subst (motive := fun m => (Interfaces.Memory.Execution (language := Language)).step m _ _) ssaView_eq.symm storeMem)
-  have call : ssaExec.step recurSSA (ssaBound n) (ssaEntry (n+1)) :=
-    Interfaces.Memory.ssa_step_of_memory
-      (Eq.subst (motive := fun m => (Interfaces.Memory.Execution (language := Language)).step m _ _) ssaView_eq.symm callMem)
-  exact finite_next (finite_next (finite_next reached (ssa_begin_at n h)) store) call
-
 private theorem ssa_full : ssaViewNorm.BeginExhausted (ssaEntry capacity) ⟨0⟩ := by
   constructor
   · with_unfolding_all
@@ -494,82 +413,99 @@ private theorem ssa_full : ssaViewNorm.BeginExhausted (ssaEntry capacity) ⟨0�
         exact collides ⟨rfl, Nat.zero_lt_one, Nat.zero_lt_one, Nat.lt_succ_self _, Nat.lt_succ_self _⟩
       · contradiction
 
-private theorem ssa_reach (n : Nat) (le : n ≤ capacity) : ssaExec.finite recurSSA (ssaEntry n) := by
+private def registerRecursiveSSA : Interfaces.SSA Lowering ssaProfile :=
+  { project := mir.project, entry := mir.entry, signatures := mir.signatures
+    functions := [(mir.entry, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.located originalOp.origin (.beginLifetime ⟨0⟩),
+       .located originalOp.origin (.assign root.logical (.literal ⟨[42]⟩)),
+       .located originalOp.origin (.call mir.entry (some ⟨u8Ty, .reg ⟨0⟩⟩) [] [])],
+      .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩]⟩)]
+    layouts := ssaViewNorm.layouts }
+
+private abbrev registerRecursiveExec := Interfaces.SSA.Execution
+  (language := Language) (lang := Lowering) (profile := ssaProfile)
+
+private theorem register_begin_at (n : Nat) (fits : n < capacity) :
+    registerRecursiveExec.step registerRecursiveSSA (ssaEntry n) (ssaAllocated n) := by
+  apply SSA.execution_step_iff.mpr
+  with_unfolding_all
+    refine ⟨_, _, rfl, rfl, {ssaAllocated n with instruction := 0}, ⟨nofun, Or.inr ?_⟩, rfl⟩
+    refine ⟨rfl, ⟨1, 1, .nil⟩, rfl, Or.inr ⟨by decide, ⟨0⟩, n+1, ⟨n⟩, _, ?_, rfl⟩⟩
+    unfold Mem.Memory.alloc
+    exact ite_eq_left (allocation_fits n _ (by change n < 2^64 - 2 at fits; change n + 2 < 2^64; omega))
+
+private theorem register_next_call (n : Nat) (fits : n < capacity)
+    (reached : registerRecursiveExec.finite registerRecursiveSSA (ssaEntry n)) :
+    registerRecursiveExec.finite registerRecursiveSSA (ssaEntry (n+1)) := by
+  have store : registerRecursiveExec.step registerRecursiveSSA (ssaAllocated n) (ssaBound n) := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, value, ssaAllocated n, _, rfl, ssa_writes_byte n, rfl⟩
+  have call : registerRecursiveExec.step registerRecursiveSSA (ssaBound n) (ssaEntry (n+1)) := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩
+  exact finite_next (finite_next (finite_next reached (register_begin_at n fits)) store) call
+
+private theorem register_reaches (n : Nat) (le : n ≤ capacity) :
+    registerRecursiveExec.finite registerRecursiveSSA (ssaEntry n) := by
   induction n with
-  | zero => exact ⟨_, by with_unfolding_all rfl, .nil _⟩
-  | succ n ih => exact ssa_next_call n (by omega) (ih (by omega))
+  | zero => exact ⟨_, SSA.execution_initial_iff.mpr (by with_unfolding_all rfl), .nil _⟩
+  | succ n ih => exact register_next_call n (by omega) (ih (by omega))
 
-private theorem ssa_exhaust_step :
-    ssaExec.step recurSSA (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧
-    ssaExec.result recurSSA {ssaEntry capacity with resourceExhausted := true} .resourceExhausted := by
-  let first := (ssaViewNorm.functions[0]).2.2.blocks[0]'(by with_unfolding_all decide)
-  have progress := begin_progress (memory := ssaViewNorm) (q := ssaEntry capacity) (block := first)
-    (root := ⟨0⟩) rfl (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
-    ssa_full.valid
-  rcases progress with ⟨s, began, _⟩ | ⟨stop, outcome⟩
-  · exact (ssa_full.unavailable ⟨s, began⟩).elim
-  · rw [← ssaView_eq] at stop outcome
-    exact ⟨Interfaces.Memory.ssa_step_of_memory stop, outcome⟩
-
-private theorem ssa_exhaust_unique {next : SSAState}
-    (tick : ssaExec.step recurSSA (ssaEntry capacity) next) :
+private theorem register_exhaust_unique {next : SSAState}
+    (tick : registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity) next) :
     next = {ssaEntry capacity with resourceExhausted := true} := by
-  have raw : ssaViewNorm.Step (ssaEntry capacity) next true := ssaView_eq ▸ tick.2.1
-  unfold Interfaces.Memory.Step at raw
-  simp only [show (ssaEntry capacity).resourceExhausted = false from rfl, Bool.false_eq_true, ite_false] at raw
+  have raw := SSA.execution_step_iff.mp tick
+  unfold RegView.Step at raw
+  simp only [show (ssaEntry capacity).resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte] at raw
   split at raw
   · exact raw.1
-  · let first := (ssaViewNorm.functions[0]).2.2.blocks[0]'(by with_unfolding_all decide)
-    have atBegin := raw.instructionAtWith (block := first) (by with_unfolding_all rfl) rfl
-    obtain ⟨started, began, _⟩ := atBegin
+  · obtain ⟨body, _, fetched, _, instruction⟩ := raw
+    let original := ((registerRecursiveSSA.regView (language := Language)).bodyAt mir.entry ⟨0⟩).getD []
+    have same : some original = some body := by with_unfolding_all exact fetched
+    have bodyEq := (Option.some.inj same).symm
+    subst body
+    change (∃ started, ssaViewNorm.Begins (ssaEntry capacity) ⟨0⟩ started ∧
+      next = started.advance) at instruction
+    obtain ⟨started, began, _⟩ := instruction
     exact (ssa_full.unavailable ⟨started, began⟩).elim
 
-/-- Boundary control: when address space is still available (`n = 0`), SSA and BIR
-cannot exhaust at the initial `beginLifetime`. -/
-theorem ssa_bir_entry0_no_exhaust :
-    ¬ ssaExec.step recurSSA (ssaEntry 0) {ssaEntry 0 with resourceExhausted := true} ∧
-    ¬ birExec.step recurBIR (ssaEntry 0) {ssaEntry 0 with resourceExhausted := true} := by
-  have noSSA : ¬ ssaExec.step recurSSA (ssaEntry 0) {ssaEntry 0 with resourceExhausted := true} := by
-    intro tick
-    have raw : ssaViewNorm.Step (ssaEntry 0) {ssaEntry 0 with resourceExhausted := true} true :=
-      ssaView_eq ▸ tick.2.1
-    simp only [Interfaces.Memory.Step, show (ssaEntry 0).resourceExhausted = false from rfl,
-      Bool.false_eq_true, ite_false, ite_true] at raw
-    obtain ⟨_, partialState, out⟩ := raw
-    let first := (ssaViewNorm.functions[0]).2.2.blocks[0]'(by with_unfolding_all decide)
-    have failed : ssaViewNorm.BeginExhausted (ssaEntry 0) ⟨0⟩ :=
-      out.instructionAtWith (block := first) (by with_unfolding_all rfl) rfl
-    apply failed.unavailable
-    refine ⟨{ssaAllocated 0 with instruction := 0}, nofun, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩,
-      by with_unfolding_all rfl, Or.inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, ?_, rfl⟩⟩⟩
-    unfold Mem.Memory.alloc
-    exact ite_eq_left (allocation_fits 0 _ (by decide))
-  refine ⟨noSSA, ?_⟩
-  intro tick
-  apply noSSA
-  with_unfolding_all exact tick
 
-/-- Recursive SSA execution suspends `capacity` callers, each holding its live
-materialized byte and virtual return destination, then exhausts atomically at the
-next `beginLifetime` with no normal successor. -/
+/-- The final register view preserves every suspended caller and commits no
+partial allocation when recursive exhaustion reaches the next begin. -/
 theorem ssa_recursive_exhaustion :
-    recurSSA.WF (language := Language) ∧
-    ssaExec.finite recurSSA (ssaEntry capacity) ∧
+    registerRecursiveSSA.WF (language := Language) ∧
+    registerRecursiveExec.finite registerRecursiveSSA (ssaEntry capacity) ∧
     (ssaEntry capacity).callers.length = capacity ∧
-    ssaExec.step recurSSA (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧
-    ssaExec.result recurSSA {ssaEntry capacity with resourceExhausted := true} .resourceExhausted ∧
-    (∀ next, ssaExec.step recurSSA (ssaEntry capacity) next →
+    registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧
+    registerRecursiveExec.result registerRecursiveSSA {ssaEntry capacity with resourceExhausted := true} .resourceExhausted ∧
+    (∀ next, registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity) next →
       next = {ssaEntry capacity with resourceExhausted := true}) ∧
-    ssaExec.observes recurSSA .resourceExhausted :=
-  ⟨ssa_wf, ssa_reach capacity (Nat.le_refl _), ssaCallers_length capacity,
-   ssa_exhaust_step.1, ssa_exhaust_step.2, fun _ => ssa_exhaust_unique,
-   _, finite_next (ssa_reach capacity (Nat.le_refl _)) ssa_exhaust_step.1, ssa_exhaust_step.2⟩
+    registerRecursiveExec.observes registerRecursiveSSA .resourceExhausted := by
+  have reached := register_reaches capacity (Nat.le_refl _)
+  have tick : registerRecursiveExec.step registerRecursiveSSA (ssaEntry capacity)
+      {ssaEntry capacity with resourceExhausted := true} := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all
+      refine ⟨rfl, ssaEntry capacity, _, _, rfl, rfl, ?_⟩
+      exact ⟨ssa_full.valid, ssa_full.unavailable⟩
+  have result : registerRecursiveExec.result registerRecursiveSSA
+      {ssaEntry capacity with resourceExhausted := true} .resourceExhausted :=
+    SSA.execution_result_iff.mpr (by with_unfolding_all rfl)
+  exact ⟨(Concrete.SSA.checkHandoff_iff _).mp (by with_unfolding_all decide), reached, ssaCallers_length capacity,
+    tick, result, fun _ => register_exhaust_unique, _, finite_next reached tick, result⟩
 
-/-- The exact same recursive suspended-caller exhaustion holds in `BIR.Execution`,
-witnessed through `BuildsBIR recurSSA recurBIR`. -/
+private def recurBIR : BIR Lowering ssaProfile :=
+  (Concrete.BIR.Build.build registerRecursiveSSA).toOption.get (by decide +kernel)
+
+private theorem recurBIR_built : Concrete.BIR.Build.build registerRecursiveSSA = .ok recurBIR := by
+  with_unfolding_all rfl
+
+private abbrev birExec := BIR.Execution (language := Language) (lang := Lowering) (profile := ssaProfile)
+
+/-- Both register stages reach exhaustion without committing a partial allocation. -/
 theorem bir_recursive_exhaustion :
     recurBIR.WF (language := Language) ∧
-    BuildsBIR (language := Language) recurSSA recurBIR ∧
+    BuildsBIR (language := Language) registerRecursiveSSA recurBIR ∧
     birExec.finite recurBIR (ssaEntry capacity) ∧
     (ssaEntry capacity).callers.length = capacity ∧
     birExec.step recurBIR (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} ∧
@@ -577,16 +513,35 @@ theorem bir_recursive_exhaustion :
     (∀ next, birExec.step recurBIR (ssaEntry capacity) next →
       next = {ssaEntry capacity with resourceExhausted := true}) ∧
     birExec.observes recurBIR .resourceExhausted := by
-  have birReach : birExec.finite recurBIR (ssaEntry capacity) := by
-    with_unfolding_all exact ssa_reach capacity (Nat.le_refl _)
-  have birStep : birExec.step recurBIR (ssaEntry capacity) {ssaEntry capacity with resourceExhausted := true} := by
-    with_unfolding_all exact ssa_exhaust_step.1
-  have birRes : birExec.result recurBIR {ssaEntry capacity with resourceExhausted := true} .resourceExhausted := by
-    with_unfolding_all exact ssa_exhaust_step.2
-  refine ⟨bir_wf, ssa_builds_bir, birReach, ssaCallers_length capacity, birStep, birRes, ?_,
-    _, finite_next birReach birStep, birRes⟩
-  intro next tick
-  exact ssa_exhaust_unique (by with_unfolding_all exact tick)
+  obtain ⟨wf, behavior⟩ := ssa_recursive_exhaustion
+  obtain ⟨targetWF, contract, _⟩ := Concrete.BIR.Build.build_success wf recurBIR_built
+  refine ⟨targetWF, contract, ?_⟩
+  with_unfolding_all exact behavior
+
+/-- With address space still available, the initial begin cannot exhaust in either stage. -/
+theorem ssa_bir_entry0_no_exhaust :
+    ¬ registerRecursiveExec.step registerRecursiveSSA (ssaEntry 0) {ssaEntry 0 with resourceExhausted := true} ∧
+    ¬ birExec.step recurBIR (ssaEntry 0) {ssaEntry 0 with resourceExhausted := true} := by
+  have noSSA : ¬ registerRecursiveExec.step registerRecursiveSSA (ssaEntry 0)
+      {ssaEntry 0 with resourceExhausted := true} := by
+    intro tick
+    have raw := SSA.execution_step_iff.mp tick
+    unfold RegView.Step at raw
+    simp only [show (ssaEntry 0).resourceExhausted = false from rfl, Bool.false_eq_true, ite_false, ite_true] at raw
+    obtain ⟨_, partialState, body, block, fetched, _, out⟩ := raw
+    let original := ((registerRecursiveSSA.regView (language := Language)).bodyAt mir.entry ⟨0⟩).getD []
+    have got : some original = some body := by with_unfolding_all exact fetched
+    have same := (Option.some.inj got).symm
+    subst body
+    have failed : (registerRecursiveSSA.regView (language := Language)).metaView.BeginExhausted
+        (ssaEntry 0) ⟨0⟩ := by
+      with_unfolding_all exact out
+    apply failed.unavailable
+    refine ⟨{ssaAllocated 0 with instruction := 0}, nofun, Or.inr ⟨by with_unfolding_all rfl, ⟨1, 1, .nil⟩,
+      by with_unfolding_all rfl, Or.inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, ?_, rfl⟩⟩⟩
+    unfold Mem.Memory.alloc
+    exact ite_eq_left (allocation_fits 0 _ (by decide))
+  exact ⟨noSSA, by with_unfolding_all exact noSSA⟩
 
 end RecursiveControl
 
@@ -603,7 +558,7 @@ namespace TransferProgressControls
 private abbrev baseLang := sliceLanguage slice0
 local instance : DecidableEq baseLang.operands.Ty := baseLang.typeDecidableEq
 private abbrev lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩
 private abbrev mir := bindReturnControl slice0
 private abbrev origin := mir.functions[0].2.2.blocks[0].body[0].origin
 private abbrev calleeFn : FnId := ⟨mir.entry.module, ⟨"callee"⟩⟩

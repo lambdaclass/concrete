@@ -1,4 +1,6 @@
+import Concrete.Validation.RegisterFormation
 import Concrete.Memory
+import Concrete.Backend.ValidateEmit
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.Refinement
 
@@ -93,22 +95,23 @@ example (project : Project) (m : LoweringModels testLanguage testLowering testPr
 end
 
 private theorem birReturnResult (project : Project) (alternate : Bool) :
-    birExecution.result (birReturn project alternate) (BIR.entryState (birReturn project alternate))
+    finalBirExecution.result (finalBirReturn project alternate) ((finalBirReturn project alternate).regView (language := testLanguage)).entryState
       (.returned (if alternate then 42 else 0) ByteArray.empty) := by
   cases alternate <;> with_unfolding_all rfl
 
-private theorem birReturnReachable (project : Project) (alternate : Bool) (state : birExecution.State)
-    (finite : birExecution.finite (birReturn project alternate) state) :
-    state = BIR.entryState (birReturn project alternate) := by
+private theorem birReturnReachable (project : Project) (alternate : Bool) (state : finalBirExecution.State)
+    (finite : finalBirExecution.finite (finalBirReturn project alternate) state) :
+    state = ((finalBirReturn project alternate).regView (language := testLanguage)).entryState := by
   obtain ⟨start, initial, steps⟩ := finite
-  change start = BIR.entryState (birReturn project alternate) at initial
+  have atEntry := (BIR.execution_initial_iff (language := testLanguage)
+    (bir := finalBirReturn project alternate) (state := start)).mp initial
   subst start
   cases steps with
   | nil => rfl
-  | cons step _ => exact (birExecution.terminal _ _ _ (birReturnResult project alternate) _ step).elim
+  | cons step _ => exact (finalBirExecution.terminal _ _ _ (birReturnResult project alternate) _ step).elim
 
 private theorem mismatchLCB (project : Project) (alternate : Bool) :
-    ¬ EmitsLCB testLanguage (birReturn project alternate)
+    ¬ EmitsLCB testLanguage (finalBirReturn project alternate)
       (lcbReturnJob (if alternate then 0 else 42)) := by
   intro emits
   let execution := LCBInput.Execution (profile := testProfile) Nat project
@@ -116,7 +119,7 @@ private theorem mismatchLCB (project : Project) (alternate : Bool) :
       (.returned (if alternate then 0 else 42) ByteArray.empty) := by
     cases alternate <;> with_unfolding_all exact ⟨_, ⟨_, rfl, .nil _⟩, rfl⟩
   obtain ⟨q, finite, result⟩ := actual
-  have safe : ProgramSafe birExecution (birReturn project alternate) := by
+  have safe : ProgramSafe finalBirExecution (finalBirReturn project alternate) := by
     intro state stuck
     have equal := birReturnReachable project alternate state stuck.1
     subst state
@@ -124,7 +127,7 @@ private theorem mismatchLCB (project : Project) (alternate : Bool) :
   obtain ⟨p, reachable, wrong, _⟩ := (emits.2.2.2.2.2.2.1 safe).1 q _ finite result
   rw [birReturnReachable project alternate p reachable] at wrong
   have correct := birReturnResult project alternate
-  change BIR.hostedResult _ _ = some _ at wrong correct
+  rw [BIR.execution_result_iff] at wrong correct
   have status := congrArg (fun o : Concrete.Contracts.Observation =>
     match o with | .returned code _ => code | _ => 255)
     (Option.some.inj (correct.symm.trans wrong))
@@ -134,19 +137,19 @@ private theorem mismatchLCB (project : Project) (alternate : Bool) :
 
 -- Independently substitute the emitted job and the source graph.
 example (project : Project) :
-    (¬ EmitsLCB testLanguage (birReturn project false) (lcbReturnJob 42)) ∧
-    (¬ EmitsLCB testLanguage (birReturn project true) (lcbReturnJob 0)) :=
+    (¬ EmitsLCB testLanguage (finalBirReturn project false) (lcbReturnJob 42)) ∧
+    (¬ EmitsLCB testLanguage (finalBirReturn project true) (lcbReturnJob 0)) :=
   ⟨mismatchLCB project false, mismatchLCB project true⟩
 
 set_option maxHeartbeats 1000000 in
 example (project : Project) :
-    EmitsLCB testLanguage (birReturn project false) (lcbReturnJob 0) := by
+    EmitsLCB testLanguage (finalBirReturn project false) (lcbReturnJob 0) := by
   refine ⟨rfl, by with_unfolding_all rfl, nofun, by simp [lcbReturnJob], rfl,
-    ⟨[], rfl, rfl⟩, ?_, by simp [birReturn], by simp [lcbReturnJob], fun _ => Iff.rfl, by with_unfolding_all rfl, ?_⟩
+    ⟨[], rfl, rfl⟩, ?_, by simp [finalBirReturn], by simp [lcbReturnJob], fun _ => Iff.rfl, by with_unfolding_all rfl, ?_⟩
   case refine_2 =>
     intro fn member block included slot trap
     cases List.mem_singleton.mp member
-    have eq : block = birReturnBlock false := List.mem_singleton.mp included
+    have eq : block = finalBirReturnBlock false := List.mem_singleton.mp included
     subst block
     cases trap
   let execution := LCBInput.Execution (profile := testProfile) Nat project
@@ -183,12 +186,14 @@ example (project : Project) :
     subst q
     exact stuck.2.2 _ result
 
+/-! Table and LLVM registry controls. -/
+
 theorem birReturnTables (project : Project) (profile : Profile) :
     let original := birReturn project false
     let input : BIR testLowering profile :=
       ⟨project, original.entry, [(Exec.Demo.mainF, ⟨[], some ()⟩)],
         original.functions, original.layouts, original.sites, [], []⟩
-    (input.memoryView (language := testLanguage)).TablesWF := by
+    ((input.regView (language := testLanguage)).metaView).TablesWF := by
   with_unfolding_all
     refine ⟨(by exact .cons nofun .nil), (by exact .cons nofun .nil), (by exact .cons nofun .nil), .nil, ?_, nofun, ?_⟩
     · intro fn classes member
@@ -230,7 +235,7 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
         (.terminates (.returned 42 ByteArray.empty) ([] : List (Concrete.Contracts.ProcessEvent Nat))) →
         ¬ (stages 42).emit.Checks) := by
   intro stages original input expected
-  let start := BIR.entryState (language := testLanguage) input
+  let start := RegView.entryState (language := testLanguage) input.regView
   have hOwn42 : ComponentOwnsSymbols (llvmReturn 42).component.items (launcherItems []) :=
     ComponentOwnsSymbols.of_component_globals []
       (fun _ hg => List.mem_singleton.mp hg)
@@ -241,19 +246,25 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
     with_unfolding_all exact ⟨start, ⟨start, rfl, .nil _⟩, rfl, rfl⟩
   intro observed sound
   have eligible : (stages 42).emit.inputInvariant input := by
-    refine ⟨?_, ?_, (by decide : 0 ≤ 2), by with_unfolding_all exact nofun, nofun,
-      ⟨birReturnTables project macLLVM, List.mem_singleton_self _,
-        by with_unfolding_all exact nofun, nofun,
-        ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-        (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-        (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-        (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩⟩
-    · exact (BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
-        (by with_unfolding_all rfl)
+    refine ⟨(BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
+        (by with_unfolding_all rfl), ?_, (by decide : 0 ≤ 2),
+      by with_unfolding_all exact nofun, nofun, ?_⟩
     · intro fn member block included slot trap
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
       cases trap
+    · refine ⟨?_, ?_, by with_unfolding_all rfl⟩
+      · exact ⟨birReturnTables project macLLVM, List.mem_singleton_self _,
+          by with_unfolding_all exact nofun, nofun,
+          ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
+          (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+          (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
+          (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
+      · intro fn hf block hb op ho
+        with_unfolding_all
+          cases List.mem_singleton.mp hf
+          cases List.mem_singleton.mp hb
+          cases ho
   have trusted := sound.2 input (llvmReturn 42) eligible rfl
   let exec := BIR.Execution (language := testLanguage) (lang := testLowering) (profile := macLLVM)
   let zero : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
@@ -269,8 +280,8 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
 def trapEntry : TrapEntry := ⟨.divisionByZero, testOrigin⟩
 
 private def trapBIR : BIR testLowering testProfile :=
-  {(birReturn tabProject false) with
-    functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[{birReturnBlock false with ending := .trap ⟨0⟩}]⟩)]
+  {(finalBirReturn tabProject false) with
+    functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[{finalBirReturnBlock false with ending := .trap ⟨0⟩}]⟩)]
     sites := #[trapEntry]}
 
 private def trapJob : LCBInput testProfile :=
@@ -287,8 +298,8 @@ private def trapResult : Concrete.Contracts.Observation :=
 -- A trapping entry is a valid terminal observation for the exact hosted job.
 set_option maxRecDepth 2048 in
 private theorem trapRefines :
-    BehaviorRefinement birExecution (LCBInput.Execution Nat tabProject)
-      birExecution.result (LCBInput.Execution (profile := testProfile) Nat tabProject).result trapBIR trapJob := by
+    BehaviorRefinement finalBirExecution (LCBInput.Execution Nat tabProject)
+      finalBirExecution.result (LCBInput.Execution (profile := testProfile) Nat tabProject).result trapBIR trapJob := by
   refine stationaryRefines _ _ _ _ _ _ trapResult trapResult
     (fun _ => Iff.rfl) (fun _ => Iff.rfl) ?_ ?_ ?_ ?_ ?_
   all_goals first
@@ -299,7 +310,7 @@ private theorem trapRefines :
 example : EmitsLCB testLanguage trapBIR trapJob := by
   refine ⟨rfl, by with_unfolding_all rfl, nofun, by simp [trapJob, lcbReturnJob], rfl,
     ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩, trapRefines,
-    by simp [trapBIR, birReturn], by simp [trapJob, lcbReturnJob], fun _ => Iff.rfl,
+    by simp [trapBIR, finalBirReturn], by simp [trapJob, lcbReturnJob], fun _ => Iff.rfl,
     by with_unfolding_all rfl, ?_⟩
   intro fn member block included slot trapped
   cases List.mem_singleton.mp member
@@ -316,9 +327,9 @@ example :
       ¬ EmitsLCB testLanguage trapBIR output := by
   refine ⟨by with_unfolding_all rfl, ?_⟩
   intro emitted
-  apply stationaryRejects birExecution (LCBInput.Execution Nat tabProject) (LCBInput.Execution Nat tabProject).result
-    (BIR.entryState (language := testLanguage) trapBIR) (some ⟨0, 0, #[]⟩)
-    trapResult (.returned 134 ByteArray.empty) (fun _ h => h) ?_ ?_ ?_ ?_ emitted.2.2.2.2.2.2.1
+  apply stationaryRejects finalBirExecution (LCBInput.Execution Nat tabProject) (LCBInput.Execution Nat tabProject).result
+    ((trapBIR.regView (language := testLanguage)).entryState) (some ⟨0, 0, #[]⟩)
+    trapResult (.returned 134 ByteArray.empty) (fun _ h => (BIR.execution_initial_iff (language := testLanguage)).mp h) ?_ ?_ ?_ ?_ emitted.2.2.2.2.2.2.1
   · with_unfolding_all rfl
   · with_unfolding_all rfl
   · with_unfolding_all rfl
@@ -342,10 +353,10 @@ private abbrev choiceLanguage : CoreLanguage :=
       exact bound}
 
 private def choiceBIR (project : Project) : BIR testLowering testProfile :=
-  let block := {birReturnBlock false with
-    body := [⟨testOrigin, .op (opcode := .named ⟨"choose"⟩) (ty := ()) ⟨0⟩ () .nil⟩]
+  let block := {finalBirReturnBlock false with
+    body := [.located testOrigin (.op (opcode := .named ⟨"choose"⟩) (ty := ()) (.reg ⟨0⟩) () .nil [] [])]
     ending := .ret (some ⟨(), .value ⟨0⟩⟩)}
-  {(birReturn project false) with functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)]}
+  {(finalBirReturn project false) with functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)]}
 
 private abbrev choiceExecution := BIR.Execution (language := choiceLanguage)
   (lang := testLowering) (profile := testProfile)
@@ -356,15 +367,16 @@ private theorem choiceReturns (project : Project) (alternate : Bool) :
       choiceExecution.result (choiceBIR project) state (.returned (if alternate then 1 else 0) ByteArray.empty) ∧
       choiceExecution.trace (choiceBIR project) state = [] := by
   let bir := choiceBIR project
-  let start := BIR.entryState (language := choiceLanguage) bir
+  let start : MemoryRegisters choiceLanguage testProfile := (bir.regView (language := choiceLanguage)).entryState
   let value : CoreValue Unit := .scalar (.int .u8 (if alternate then 1 else 0))
   let live : MemoryRegisters choiceLanguage testProfile := {start with live := [⟨0⟩]}
   let stored : MemoryRegisters choiceLanguage testProfile :=
     {live with initialized := [⟨0⟩], virtualValues := [(⟨0⟩, value)]}
   have step : choiceExecution.step bir start stored.advance := by
+    apply BIR.execution_step_iff.mpr
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [], start, [], value, [], Memory.operationStore start false,
-        stored, rfl, rfl, rfl, ⟨?_, rfl, rfl⟩, rfl, ?_, rfl⟩, [], ?_⟩
+      refine ⟨_, _, rfl, rfl, ⟨ [], start, [], value, [], Memory.operationStore start false,
+        stored, rfl, rfl, rfl, ⟨?_, rfl, rfl⟩, rfl, ?_, rfl⟩⟩
     · cases alternate
       · exact Or.inl rfl
       · exact Or.inr rfl
@@ -372,7 +384,6 @@ private theorem choiceReturns (project : Project) (alternate : Bool) :
       · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
       · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
-    · cases alternate <;> with_unfolding_all rfl
   refine ⟨_, ⟨start, rfl, .cons step (.nil _)⟩, ?_, ?_⟩
   all_goals cases alternate <;> with_unfolding_all rfl
 
@@ -454,8 +465,8 @@ example (project : Project) :
       | exact Or.inr (by with_unfolding_all rfl)
       | with_unfolding_all rfl
   · intro fn member block included slot trap
-    have member : fn ∈ [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[birReturnBlock false]⟩),
-        (callee, [], ⟨⟨0⟩, #[birReturnBlock true]⟩)] := member
+    have member : fn ∈ [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[finalBirReturnBlock false]⟩),
+        (callee, [], ⟨⟨0⟩, #[finalBirReturnBlock true]⟩)] := member
     simp only [List.mem_cons, List.not_mem_nil, or_false] at member
     rcases member with rfl | rfl
     all_goals
@@ -465,10 +476,18 @@ example (project : Project) :
 -- A hosted invocation that is missing an entry argument cannot return via
 -- an unused block parameter.
 example (project : Project) :
-    let block := {birReturnBlock false with params := [⟨(), ⟨0⟩⟩]}
-    let bir : BIR testLowering testProfile := {(birReturn project false) with
+    let block := {finalBirReturnBlock false with params := [⟨(), ⟨0⟩⟩]}
+    let bir : BIR testLowering testProfile := {(finalBirReturn project false) with
       functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)]}
-    BIR.hostedResult (language := testLanguage) bir (BIR.entryState bir) = none := by
+    RegView.hostedResult (language := testLanguage) bir.regView (RegView.entryState (language := testLanguage) bir.regView) = none := by
+  with_unfolding_all rfl
+
+example (project : Project) :
+    let bir := finalBirReturn project true
+    (BIR.Execution (language := testLanguage)).result bir bir.regView.entryState
+      (.returned 42 ByteArray.empty) := by
+  intro bir
+  apply BIR.execution_result_iff.mpr
   with_unfolding_all rfl
 
 end StageInterfaceControls

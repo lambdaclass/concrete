@@ -1,3 +1,4 @@
+import Concrete.Memory.ReferenceSSA
 import Concrete.Memory.Validate
 import Concrete.Memory.Controls
 import Concrete.SSA
@@ -47,8 +48,8 @@ private abbrev s0Low : LoweringLanguage s0Lang.operands.Ty := sliceLoweringLangu
 private abbrev u8Ty : s0Lang.operands.Ty := .scalar (.int .u8)
 private abbrev boolTy : s0Lang.operands.Ty := .scalar (.bool)
 
-private def lcbProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
-private def llvmProfile : Profile := ⟨.llvm, .aarch64Macos, 4, 4096⟩
+private def lcbProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
+private def llvmProfile : Profile := ⟨.llvm, .aarch64Macos, 4, 4096, 1000000⟩
 
 private abbrev State := MemoryRegisters s0Lang lcbProfile
 private abbrev M := Interfaces.Memory s0Low lcbProfile
@@ -224,9 +225,10 @@ theorem copied_signature_formation_agrees :
     ¬ (ssa missingTy).RegisterFormation (language := s0Lang) ∧
     (ssa u8Ty).RegisterFormation (language := s0Lang) := by
   intro ssa
-  refine ⟨invalid_unused_signature_rejected, fun formed => ?_,
+  refine ⟨invalid_unused_signature_rejected, ?_,
     (SSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide)⟩
-  have h := (checkHandoffTables_iff _).mpr formed.memoryView_tablesFormed
+  intro formed
+  have h := (SSA.checkRegisterFormation_eq_true_iff _).mpr formed
   exact Bool.noConfusion (show false = true by with_unfolding_all exact h)
 
 /-! ### 2. Reachable whole-program witnesses through `(registry (prodPasses p)).lowerMemory` -/
@@ -508,55 +510,22 @@ private def mutableMemory : M :=
     storage := [(mainFn, [(⟨0⟩, .virtual)])], layouts := [(mainFn, [])]
     mutableLocals := [(mainFn, [⟨0⟩])] }
 
-private def promotedReturn : Interfaces.SSA s0Low lcbProfile :=
+private def promotedRegisterReturn : Interfaces.SSA s0Low lcbProfile :=
   { project := base.project, entry := mainFn, signatures := base.signatures
-    functions := [(mainFn, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩),
-      [orig, orig]⟩]⟩)]
+    functions := [(mainFn, [], ⟨⟨1⟩, #[
+      ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
+      ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig, orig]⟩]⟩)]
     layouts := [(mainFn, [])], mutableLocals := [(mainFn, [])] }
 
-/-- P3's mutable, virtual byte promotes to a literal return. The function row
-survives projection and the exact registered success includes behavior refinement. -/
-theorem mutable_virtual_ssa_success (passes : Passes slice0 lcbProfile) :
-    lowerMemory mutableLocalMIR = .ok mutableMemory ∧
-    mutableMemory.mutableLocals = [(mainFn, [⟨0⟩])] ∧
-    mutableMemory.storage = [(mainFn, [(⟨0⟩, .virtual)])] ∧
-    (registry passes).buildSSA.inputInvariant mutableMemory ∧
-    ∃ ssa, (registry passes).buildSSA.outputInvariant ssa ∧
-      (registry passes).buildSSA.success mutableMemory ssa := by
-  have lowered : lowerMemory mutableLocalMIR = .ok mutableMemory := by with_unfolding_all rfl
-  refine ⟨lowered, by with_unfolding_all rfl, by with_unfolding_all rfl,
-    (lowerMemory_handoff mutableLocalMIR_wf lowered).1, promotedReturn,
-    (Concrete.SSA.checkHandoff_iff _).mp (by with_unfolding_all rfl), ?_, by with_unfolding_all rfl⟩
-  have origins : mutableMemory.origins = [orig, orig] := by with_unfolding_all rfl
-  have kept : promotedReturn.origins = [orig, orig] := by with_unfolding_all rfl
-  refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by rw [origins, kept]; exact ⟨fun _ h => h, fun _ h => h⟩,
-    ?_, ?_⟩
-  · constructor
-    · intro fn ls g hf ⟨b, hb, op, hop, marked⟩
-      cases List.mem_singleton.mp hf
-      cases List.mem_singleton.mp hb
-      rcases List.mem_cons.mp hop with rfl | tail
-      · exact marked.elim
-      · cases List.mem_singleton.mp tail
-        exact marked.elim
-    · intro fn ls g hf b hb op hop
-      cases List.mem_singleton.mp hf
-      cases List.mem_singleton.mp hb
-      cases hop
-  · let opened : State := {startState with live := [⟨0⟩]}
-    let finished : State := {opened with instruction := 2, initialized := [⟨0⟩], virtualValues := [(⟨0⟩, val42)]}
-    have reach : Dst.finite mutableMemory finished := by
-      refine ⟨startState, by with_unfolding_all rfl, .cons (b := opened.advance) ?_ (.cons ?_ (.nil _))⟩
-      · with_unfolding_all exact ⟨rfl, ⟨_, rfl, opened, ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩, rfl⟩, [], rfl⟩
-      · with_unfolding_all exact ⟨rfl, ⟨_, rfl, val42, opened.advance, _, rfl,
-          ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩, rfl⟩, [], rfl⟩
-    apply refinesToTerminal Dst (Interfaces.SSA.Execution (language := s0Lang)) finished startState
-      (.returned 42 ByteArray.empty) reach
-    · with_unfolding_all rfl
-    · with_unfolding_all rfl
-    · intro x hx; with_unfolding_all exact hx
-    · intro o ho; with_unfolding_all exact (Option.some.inj ho).symm
-    · with_unfolding_all rfl
+/-- The final producer removes the virtual mutable root, preserves the boundary origins,
+and retains the function's mutability row. -/
+theorem mutable_virtual_register_output :
+    Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) mutableMemory = .ok promotedRegisterReturn ∧
+    promotedRegisterReturn.WF (language := s0Lang) ∧
+    promotedRegisterReturn.mutableLocals = mutableMemory.materializedMutableLocals ∧
+    promotedRegisterReturn.origins = [orig, orig] := by
+  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+    by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 private def nullaryAddMemory : M :=
   let op : MIRInst s0Low := .op (opcode := .arithmetic (.plain .add)) p0 () .nil [⟨0, .overflow, .residual⟩] []

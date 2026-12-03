@@ -1,5 +1,5 @@
 import Concrete.Memory.Lowering
-import Concrete.Memory.Promotion
+import Concrete.Memory.ReferenceSSA
 
 /-! Formation and definite-binding controls for Memory-to-SSA promotion. -/
 namespace ConcreteChecks.PromotionFormation
@@ -7,7 +7,7 @@ open Concrete Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec
 
 private abbrev language := sliceLanguage slice0
 private abbrev low := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev u8 : EarlyTy := .scalar (.int .u8)
 private abbrev base : MIR low profile := bindReturnControl slice0
 private abbrev p0 : MemoryPlace EarlyTy u8 := ⟨⟨⟨0⟩, []⟩, .virtual⟩
@@ -55,8 +55,8 @@ theorem literal_destructure_rejected :
       p0 () (.cons (bytes [20]) (.cons (bytes [22]) .nil)) [⟨0, .overflow, .residual⟩] []
     let m := program [block 0 [.bind p1 (bytes [42]), .destructure p1 [], add] (ret (.copy p0))]
     m.DefinitelyBound (language := language) ∧ ¬ m.InstructionsFormed language ∧
-      instLocalOk language [] profile.memoryTarget [] []
-        (SSAInst.destructure (lang := low) (ty := u8) (.register ⟨0⟩) []) = false := by
+      (SSAInst.destructure (lang := low) (ty := u8) (.register ⟨0⟩) []).formationFacts.check
+        language [] profile.memoryTarget [] [] = false := by
   exact ⟨(Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel),
     illFormed _ (by decide +kernel), by decide +kernel⟩
 
@@ -66,8 +66,8 @@ private def badPlace : Place EarlyTy u8 :=
 /-- A field projection on a declared scalar root fails on each side of promotion. -/
 theorem invalid_place_rejected_by_both :
     ¬ (program [block 0 [] (ret (.copy ⟨badPlace, .materialized⟩))]).InstructionsFormed language ∧
-    instLocalOk language [] profile.memoryTarget [] [(⟨0⟩, u8)]
-      (SSAInst.load (lang := low) ⟨1⟩ badPlace) = false := by
+    ssaOpLocalOk (lang := low) language [] profile.memoryTarget [] [(⟨0⟩, u8)]
+      (.synthetic (.returnVal base.entry ⟨0⟩) (.load .copy ⟨1⟩ badPlace)) = false := by
   exact ⟨illFormed _ (by with_unfolding_all decide), by with_unfolding_all decide⟩
 
 private def diamond (right : List (MemoryInst low)) : Interfaces.Memory low profile :=
@@ -164,35 +164,20 @@ theorem undeclared_orphan_register_rejected :
   rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.promotion.2.2.2] at bad
   contradiction
 
-private abbrev load (n : Nat) : LocatedOp (SSAInst low) := ⟨origin, .load ⟨n⟩ physical.logical⟩
+open ReferenceSSA.Register
 
-/-- Two uses of the same physical place require two matching results, in operand order. -/
+private abbrev site (n : Nat) : CFGSite := .instOperand base.entry ⟨0⟩ 0 n
+
+/-- Two uses of a physical place preserve evaluation order and read mode. -/
 theorem repeated_physical_operand_loads :
-    let operands : List (Sigma (MemoryRead EarlyTy low.literal)) :=
-      [⟨u8, .copy physical⟩, ⟨u8, .move physical⟩]
-    let images : List (Sigma (SSARead EarlyTy low.literal)) := [⟨u8, .value ⟨5⟩⟩, ⟨u8, .value ⟨6⟩⟩]
-    OperandLoads SSAEnv.empty operands images [load 5, load 6] ∧
-    ¬ OperandLoads SSAEnv.empty operands images [load 6, load 5] ∧
-    ¬ OperandLoads SSAEnv.empty operands images [load 5] := by
-  dsimp only
-  refine ⟨.load rfl (.load rfl .nil), ?_, ?_⟩
-  · intro h
-    cases h with
-    | direct img _ => obtain ⟨_, _, _, mem, _⟩ := img; cases mem
-  · intro h
-    cases h with
-    | direct img _ => obtain ⟨_, _, _, mem, _⟩ := img; cases mem
-    | load _ tail =>
-      cases tail with
-      | direct img _ => obtain ⟨_, _, _, mem, _⟩ := img; cases mem
+    lowerOperands (slice := slice0) site Env.empty [⟨u8, .copy physical⟩, ⟨u8, .move physical⟩] 5 0 =
+      .ok ([.synthetic (site 0) (.load .copy (ty := u8) ⟨5⟩ physical.logical),
+          .synthetic (site 1) (.load .move (ty := u8) ⟨6⟩ physical.logical)],
+        [⟨u8, .value ⟨5⟩⟩, ⟨u8, .value ⟨6⟩⟩], Env.empty, 7) := rfl
 
-/-- A literal return cannot introduce a load, even when the extra place is declared. -/
-theorem literal_return_rejects_stray_load (mg : MemoryGraph low) (sg : SSAGraph low) :
-    ¬ TermLowers mg sg id (fun _ => SSAEnv.empty) SSAEnv.empty [load 5]
-      (ret (bytes [42])) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)) := by
-  rintro ⟨_, loads, _⟩
-  cases loads with
-  | direct _ tail => cases tail
-  | load src _ => cases src
+/-- A literal return introduces no load or register allocation. -/
+theorem literal_return_has_no_load :
+    lowerRead (slice := slice0) (.returnVal base.entry ⟨0⟩) Env.empty (bytes [42]) 5 =
+      .ok ([], .literal ⟨[42]⟩, 5) := rfl
 
 end ConcreteChecks.PromotionFormation

@@ -9,7 +9,7 @@ open Concrete.Contracts (Steps Semantics)
 
 private abbrev Language := sliceLanguage slice0
 private abbrev Lowering := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev State := MemoryRegisters Language profile
 private abbrev M := Interfaces.Memory Lowering profile
 private abbrev Src := Interfaces.MIR.Execution (language := Language) (lang := Lowering) (profile := profile)

@@ -1,4 +1,5 @@
 import Concrete.Memory.ReferenceSSA
+import Concrete.Validation.RegisterFormation
 import Concrete.Memory.Lowering
 
 namespace StageInterfaceControls.OriginlessSSA
@@ -7,7 +8,7 @@ open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 private abbrev L := sliceLanguage slice0
 private abbrev lang := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev ty : EarlyTy := .scalar (.int .u8)
 private def slot : MemoryPlace EarlyTy ty := ⟨⟨⟨0⟩, []⟩, .materialized⟩
 
@@ -26,10 +27,13 @@ private def value (i : Nat) : Sigma (SSAValue EarlyTy) := ⟨ty, ⟨i⟩⟩
 private def useValue (i : Nat) : Sigma (SSARead EarlyTy lang.literal) := ⟨ty, .value ⟨i⟩⟩
 private def expected : SSA lang profile :=
   { project := memory.project, entry := memory.entry, signatures := memory.signatures, layouts := memory.layouts
-    functions := [(memory.entry, [(⟨0⟩, ty)], ⟨⟨0⟩, #[
-      ⟨⟨0⟩, [value 0], [], .jump ⟨⟨8⟩, [useValue 0]⟩, []⟩,
-      ⟨⟨8⟩, [value 1], [], .jump ⟨⟨9⟩, [useValue 1]⟩, []⟩,
-      ⟨⟨9⟩, [value 2], [], .ret (some (useValue 2)), []⟩]⟩)] }
+    functions := [(memory.entry, [(⟨0⟩, ty)], ⟨⟨10⟩, #[
+      ⟨⟨10⟩, [value 1], [.synthetic (.entryPrologue memory.entry)
+        (.transfer [⟨ty, slot.logical⟩] [useValue 1])], .jump ⟨⟨7⟩, []⟩, []⟩,
+      ⟨⟨7⟩, [], [], .jump ⟨⟨9⟩, []⟩, []⟩,
+      ⟨⟨9⟩, [], [], .jump ⟨⟨8⟩, []⟩, []⟩,
+      ⟨⟨8⟩, [], [.synthetic (.returnVal memory.entry ⟨8⟩) (.load .copy ⟨0⟩ slot.logical)],
+        .ret (some (useValue 0)), []⟩]⟩)] }
 
 theorem forwards_materialized_argument :
     memory.HandoffWF (language := L) ∧ memory.origins = [] ∧
@@ -37,7 +41,6 @@ theorem forwards_materialized_argument :
     expected.WF (language := L) ∧ expected.origins = [] := by
   letI := L.typeDecidableEq
   exact ⟨(Concrete.Memory.checkHandoff_iff _).mp (by decide +kernel), rfl, by with_unfolding_all rfl,
-    ⟨(SSA.checkRegisterFormation_eq_true_iff _).mp (by decide +kernel),
-      (Concrete.Memory.checkView_iff _).mp (by decide +kernel)⟩, rfl⟩
+    (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel), rfl⟩
 
 end StageInterfaceControls.OriginlessSSA

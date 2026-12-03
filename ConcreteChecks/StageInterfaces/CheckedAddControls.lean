@@ -1,7 +1,12 @@
+import ConcreteChecks.StageInterfaces.BackendFixtures
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import ConcreteChecks.StageInterfaces.EmptyJump
+import Concrete.Memory.ReferenceSSA
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LCBJob
+import Concrete.Backend.ValidateEmit
+import Concrete.BIR.Build
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.CoreEquations
@@ -71,8 +76,8 @@ private def span1 : FileSpan := ⟨⟨0⟩, 33, 34, 1, 34⟩
 private def orig0 : Origin := ⟨⟨0⟩, span0, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 private def orig1 : Origin := ⟨⟨1⟩, span1, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 
-private def lcbProfile (slots : Nat := 64) : Profile := ⟨.lcb, .x86_64Linux, slots, 4096⟩
-private def llvmProfile (slots : Nat := 64) : Profile := ⟨.llvm, .x86_64Linux, slots, 4096⟩
+private def lcbProfile (slots : Nat := 64) : Profile := ⟨.lcb, .x86_64Linux, slots, 4096, 1000000⟩
+private def llvmProfile (slots : Nat := 64) : Profile := ⟨.llvm, .x86_64Linux, slots, 4096, 1000000⟩
 
 private def trapLine0 : String :=
   s!"concrete: trap: overflow at {mainSourcePath.render.text}:1:30 (site 0)\n"
@@ -150,7 +155,7 @@ private def memAdd (profile : Profile) (a b : UInt8) : Memory s0Lang profile :=
 
 private def ssaAddB0 (a b : UInt8) : SSABlock s0Lang :=
   ⟨⟨0⟩, [],
-    [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
+    [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[a]⟩) (.literal ⟨[b]⟩))],
     .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
 
 private def ssaAddB1 (trapOrig : Origin := orig0) : SSABlock s0Lang :=
@@ -172,7 +177,7 @@ private def birAdd (profile : Profile) (a b : UInt8) (sites : TrapTable := #[⟨
     BIR s0Lang profile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
+      [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[a]⟩) (.literal ⟨[b]⟩))],
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
   let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
   let b2 : Block _ _ _ := ⟨⟨2⟩, [⟨u8Ty, ⟨2⟩⟩], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
@@ -192,8 +197,8 @@ private theorem entryJump (profile : Profile) (a b : UInt8) :
     let pro := mkRegState profile 3 0 [] [] []
     let head := mkRegState profile 0 0 [] [] []
     step pro head ∧ ∀ q, step pro q → q = head := by
-  apply emptyJump (s := mkRegState profile 3 0 [] [] []) (id := ⟨0⟩)
-    (src := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩) (dst := ssaAddB0View a b)
+  apply emptyJump (ops := []) (s := mkRegState profile 3 0 [] [] []) (id := ⟨0⟩)
+    (src := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩) (dst := {ssaAddB0View a b with body := []})
   all_goals first | with_unfolding_all rfl | with_unfolding_all exact fun _ h => nomatch h
 
 private theorem ssaAdd_20_22_step0 (profile : Profile) :
@@ -207,7 +212,7 @@ private theorem ssaAdd_20_22_step0 (profile : Profile) :
   let mid0 := mkRegState profile 0 0 [⟨0⟩] [] []
   let mid1 := mkRegState profile 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
   let mid2 := mkRegState profile 0 0 [⟨1⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
-  have hStep : (ssa.memoryView (language := s0Core)).InstructionStepWith s0 s1 false true
+  have hStep : (ssa.regView (language := s0Core)).metaView.InstructionStepWith s0 s1 false true
       (.addWithOverflow .u8 ⟨⟨⟨0⟩, []⟩, .virtual⟩ ⟨⟨⟨1⟩, []⟩, .virtual⟩
         (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)) false := by
     refine ⟨rfl, rfl, Or.inl (by decide),
@@ -225,25 +230,22 @@ private theorem ssaAdd_20_22_step0 (profile : Profile) :
       · exact .nil _
   constructor
   · refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-    exact ⟨ssaAddB0View 20 22, by with_unfolding_all rfl, hStep⟩
+    exact (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr hStep
   · intro next ⟨_, hst, _⟩
-    change (ssa.memoryView (language := s0Core)).Step s0 next true at hst
-    simp only [Memory.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (ssa.regView (language := s0Core)).Step s0 next at hst
+    simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = ssaAddB0View 20 22 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       exact absurd hinst (Memory.addWithOverflow_virtual_cannot_exhaust
         (by with_unfolding_all rfl) (by with_unfolding_all rfl))
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = ssaAddB0View 20 22 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hinst := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, _, _, lv, a1, rv, a2, x, y, stored, hl, hr, hlv, hrv, hwp, rfl⟩ := hinst
       have hlEq : (lv, a1) = (.scalar (.int .u8 20), s0) := by with_unfolding_all exact Option.some.inj hl.symm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj hlEq
@@ -283,7 +285,7 @@ private theorem ssaAdd_255_1_step0 (profile : Profile) :
   let mid0 := mkRegState profile 0 0 [⟨0⟩] [] []
   let mid1 := mkRegState profile 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
   let mid2 := mkRegState profile 0 0 [⟨1⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
-  have hStep : (ssa.memoryView (language := s0Core)).InstructionStepWith s0 s1 false true
+  have hStep : (ssa.regView (language := s0Core)).metaView.InstructionStepWith s0 s1 false true
       (.addWithOverflow .u8 ⟨⟨⟨0⟩, []⟩, .virtual⟩ ⟨⟨⟨1⟩, []⟩, .virtual⟩
         (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)) false := by
     refine ⟨rfl, rfl, Or.inl (by decide),
@@ -301,25 +303,22 @@ private theorem ssaAdd_255_1_step0 (profile : Profile) :
       · exact .nil _
   constructor
   · refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-    exact ⟨ssaAddB0View 255 1, by with_unfolding_all rfl, hStep⟩
+    exact (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr hStep
   · intro next ⟨_, hst, _⟩
-    change (ssa.memoryView (language := s0Core)).Step s0 next true at hst
-    simp only [Memory.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (ssa.regView (language := s0Core)).Step s0 next at hst
+    simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       exact absurd hinst (Memory.addWithOverflow_virtual_cannot_exhaust
         (by with_unfolding_all rfl) (by with_unfolding_all rfl))
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hinst := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, _, _, lv, a1, rv, a2, x, y, stored, hl, hr, hlv, hrv, hwp, rfl⟩ := hinst
       have hlEq : (lv, a1) = (.scalar (.int .u8 255), s0) := by with_unfolding_all exact Option.some.inj hl.symm
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj hlEq
@@ -364,28 +363,28 @@ private theorem ssaAdd_20_22_chain (profile : Profile) :
   obtain ⟨h01, h01u⟩ := ssaAdd_20_22_step0 profile
   have h12 : (SSA.Execution (language := s0Core)).step ssa s1 s2 := by
     refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-    refine ⟨ssaAddB0View 20 22, by with_unfolding_all rfl, rfl,
+    refine (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ⟨rfl,
       .scalar (.bool false), s1, false, by with_unfolding_all rfl, rfl,
       [.scalar (.int .u8 42)], s1, b2View, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
-    apply Memory.WriteParams.cons
-      (started := mkRegState profile 2 0 [⟨2⟩, ⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
+    with_unfolding_all
+      apply Memory.WriteParams.cons
+        (started := mkRegState profile 2 0 [⟨2⟩, ⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
         [(⟨1⟩, .scalar (.bool false)), (⟨0⟩, .scalar (.int .u8 42))])
-      (stored := s2)
+        (stored := s2)
     · exact ⟨by simp [s1, mkRegState], Or.inl ⟨rfl, rfl⟩⟩
     · exact ⟨⟨by with_unfolding_all rfl, nofun⟩, nofun,
         by with_unfolding_all rfl, by with_unfolding_all rfl, nofun⟩
     · exact .nil _
   have h12u : ∀ next, (SSA.Execution (language := s0Core)).step ssa s1 next → next = s2 := by
     intro next ⟨_, hst, _⟩
-    change (ssa.memoryView (language := s0Core)).Step s1 next true at hst
-    simp only [Memory.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (ssa.regView (language := s0Core)).Step s1 next at hst
+    simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 20 22 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
       have hrdEq : (val, ar) = (.scalar (.bool false), s1) := by
         with_unfolding_all exact Option.some.inj hrd.symm
@@ -400,10 +399,8 @@ private theorem ssaAdd_20_22_chain (profile : Profile) :
       exact (hpo.2.2 (by with_unfolding_all exact trivial)).elim
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 20 22 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hrest := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
       have hrdEq : (val, ar) = (.scalar (.bool false), s1) := by
         with_unfolding_all exact Option.some.inj hrd.symm
@@ -443,20 +440,19 @@ private theorem ssaAdd_255_1_chain (profile : Profile) :
   obtain ⟨h01, h01u⟩ := ssaAdd_255_1_step0 profile
   have h12 : (SSA.Execution (language := s0Core)).step ssa s1 s2 := by
     refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-    exact ⟨ssaAddB0View 255 1, by with_unfolding_all rfl, rfl,
-      .scalar (.bool true), s1, true, by with_unfolding_all rfl, rfl,
-      [], s1, b1View, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, .nil _⟩
+    with_unfolding_all
+      exact (locatedOutcomeAt (rv := ssa.regView (language := s0Core)) (s := s1) (ssaAddB0View 255 1) rfl rfl).mpr
+        ⟨rfl, .scalar (.bool true), s1, true, rfl, rfl, [], s1, b1View, rfl, rfl, rfl, .nil _⟩
   have h12u : ∀ next, (SSA.Execution (language := s0Core)).step ssa s1 next → next = s2 := by
     intro next ⟨_, hst, _⟩
-    change (ssa.memoryView (language := s0Core)).Step s1 next true at hst
-    simp only [Memory.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (ssa.regView (language := s0Core)).Step s1 next at hst
+    simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
       have hrdEq : (val, ar) = (.scalar (.bool true), s1) := by
         with_unfolding_all exact Option.some.inj hrd.symm
@@ -471,10 +467,8 @@ private theorem ssaAdd_255_1_chain (profile : Profile) :
       exact (hpo.2.2 (by with_unfolding_all exact trivial)).elim
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hrest := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
       have hrdEq : (val, ar) = (.scalar (.bool true), s1) := by
         with_unfolding_all exact Option.some.inj hrd.symm
@@ -607,82 +601,75 @@ private theorem memAdd_255_1_chain (profile : Profile) :
 
 private theorem residualAddsMatch_memAdd_ssaAdd (profile : Profile) (a b : UInt8) :
     ResidualAddsMatch (memAdd profile a b) (ssaAdd profile a b) := by
-  let mGraph : MemoryGraph s0Lang := ⟨⟨0⟩, #[memAddBlock a b]⟩
-  let sGraph : SSAGraph s0Lang := ⟨ssaAddEntry.id, #[ssaAddB0 a b, ssaAddB1, ssaAddB2, ssaAddEntry]⟩
-  let b0 := ssaAddB0 a b
-  let b1 := ssaAddB1
-  let b2 := ssaAddB2
-  have hLowers : sGraph.LowersFrom mGraph := by
-    refine ⟨id, fun _ => SSAEnv.empty,
-      fun _ => [(b0, ⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩)],
-      fun _ => [], ?_, ?_, ?_, ?_, by
-        change ([⟨3⟩,⟨0⟩,⟨1⟩,⟨2⟩,⟨0⟩] : List BlockId).Perm [⟨0⟩,⟨0⟩,⟨1⟩,⟨2⟩,⟨3⟩]
-        decide⟩
-    · exact ⟨memAddBlock a b,.head _,rfl,ssaAddEntry,.tail _ (.tail _ (.tail _ (.head _))),rfl,
-        (by intro m hm; cases List.mem_singleton.mp hm; exact (by decide : (⟨3⟩ : BlockId) ≠ ⟨0⟩)),rfl,.nil,b0,.head _,rfl,rfl,
-        rfl,rfl,fun _ _ _ h => nomatch h⟩
-    · intro mb hmb
-      rcases List.mem_singleton.mp hmb with rfl
-      refine ⟨b0,.head _,rfl,⟨id,fun _ _ _ _ eq => eq,?_⟩,(fun _ _ _ h => nomatch h),?_⟩
-      · intro i _ _ h; change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at h; simp at h
-      apply SSAGraph.InstsLowerTrace.beginLifetime (sPrefix := []) (Or.inl rfl)
-      have hGuard : sGraph.BlockGuardsAddWithOverflow b0 .u8 orig0 ⟨0⟩ ⟨1⟩
-          (.literal ⟨[a]⟩) (.literal ⟨[b]⟩) ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩ b2 ⟨2⟩ :=
-        ⟨by decide, rfl, ⟨⟨1⟩, []⟩, b1, rfl, rfl,
-          List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl, rfl, rfl,
-          List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self), rfl, by decide,
-          rfl, 0, rfl, rfl⟩
-      have hEdge : EdgeTransfersEnv (SSAEnv.empty.set ⟨0⟩ ⟨u8Ty, .value ⟨0⟩⟩)
-          ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩ b2 (SSAEnv.empty.set ⟨0⟩ ⟨u8Ty, .value ⟨2⟩⟩) := by
-        refine ⟨rfl, rfl, fun root ty targetRead hlook => ?_⟩
-        unfold SSAEnv.set SSAEnv.empty at hlook
-        split at hlook
-        · rename_i heq; subst heq
-          cases Option.some.inj hlook
-          exact ⟨0, ⟨2⟩, .value ⟨0⟩, rfl, rfl, rfl, by simp [SSAEnv.set]⟩
-        · cases hlook
-      refine SSAGraph.InstsLowerTrace.residualAdd
-        (mDst := memPlace0) (mLhs := .literal ⟨[a]⟩) (mRhs := .literal ⟨[b]⟩)
-        (opLoads := []) (contStores := []) (restContBody := [])
-        (.mk ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩)
-        (.direct rfl (.direct rfl .nil)) hGuard ⟨rfl, rfl, hEdge, by simp [SSAEnv.set, memPlace0], rfl⟩ rfl ?_
-      exact .nil ⟨.value ⟨2⟩, .direct ⟨rfl, by simp [SSAEnv.set, memPlace0]⟩ .nil, rfl⟩
-    · intro sb hsb sop hsop
-      rcases List.mem_cons.mp hsb with rfl | hrest
-      · rcases List.mem_singleton.mp hsop with rfl
-        exact ⟨memAddBlock a b, List.mem_cons_self, List.mem_cons_self⟩
-      · rcases List.mem_cons.mp hrest with rfl | hrest2
-        · cases hsop
-        · rcases List.mem_cons.mp hrest2 with rfl | last
-          · cases hsop
-          · cases List.mem_singleton.mp last; cases hsop
-    · intro sb hsb sop hsop plain
-      rcases List.mem_cons.mp hsb with rfl | hrest
-      · rcases List.mem_singleton.mp hsop with rfl; cases plain
-      · rcases List.mem_cons.mp hrest with rfl | hrest2
-        · cases hsop
-        · rcases List.mem_cons.mp hrest2 with rfl | last
-          · cases hsop
-          · cases List.mem_singleton.mp last; cases hsop
-  refine ⟨?_, ?_⟩
-  · intro fn ml mg hfn _
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨rfl, hrest⟩
-    rcases Prod.mk.inj hrest with ⟨rfl, rfl⟩
-    exact ⟨[], sGraph, List.mem_cons_self, hLowers⟩
-  · intro fn sl sg hfn sb hsb sop hsop
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨rfl, hrest⟩
-    rcases Prod.mk.inj hrest with ⟨rfl, rfl⟩
-    rcases List.mem_cons.mp hsb with rfl | hrest
-    · rcases List.mem_singleton.mp hsop with rfl
-      refine ⟨by decide, [(⟨0⟩, u8Ty)], mGraph, List.mem_cons_self,
-        Or.inl ⟨⟨memAddBlock a b, List.mem_cons_self, _,
-          List.mem_cons_of_mem _ List.mem_cons_self,
-          ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩⟩, hLowers⟩⟩
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hsop
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases hsop
-        · cases List.mem_singleton.mp last; cases hsop
+  let src : Occurrence := ⟨ctrlMain, ⟨0⟩, .instruction 1⟩
+  let dst : Occurrence := ⟨ctrlMain, ⟨0⟩, .instruction 0⟩
+  let mg : MemoryGraph s0Lang := ⟨⟨0⟩, #[memAddBlock a b]⟩
+  let sg : SSAGraph s0Lang := ⟨ssaAddEntry.id, #[ssaAddB0 a b, ssaAddB1, ssaAddB2, ssaAddEntry]⟩
+  have pair : CheckedAddPair (memAdd profile a b) (ssaAdd profile a b) src dst := by
+    refine ⟨rfl, orig0, .u8, Or.inl ⟨.op (opcode := .arithmetic (.plain .add))
+      (types := [u8Ty, u8Ty]) (ty := u8Ty) memPlace0 ()
+      (.cons (.literal ⟨[a]⟩) (.cons (.literal ⟨[b]⟩) .nil)) [⟨0, .overflow, .residual⟩] [],
+      ?_, ?_, ?_⟩⟩
+    · exact ⟨_, mg, memAddBlock a b, 1, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
+    · exact ⟨memPlace0, .literal ⟨[a]⟩, .literal ⟨[b]⟩, .mk ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩⟩
+    · exact ⟨[], sg, ssaAddB0 a b, 0, ⟨0⟩, ⟨1⟩, .literal ⟨[a]⟩, .literal ⟨[b]⟩,
+        ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, ssaAddB2, ⟨2⟩, List.mem_cons_self, List.mem_cons_self,
+        rfl, rfl, rfl, rfl, by decide, rfl, ⟨⟨1⟩, []⟩, ssaAddB1, rfl, rfl,
+        List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl, rfl, rfl,
+        List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self), rfl, by decide, rfl, 0, rfl, rfl⟩
+  refine ⟨[(src, dst)], by simp, by simp, ?_, ?_, ?_, ?_⟩
+  · intro p hp
+    cases List.mem_singleton.mp hp
+    exact .inl pair
+  · intro occ op atOp residual
+    obtain ⟨ls, g, block, idx, fn, inGraph, id, slot, fetched⟩ := atOp
+    obtain ⟨fnEq, localsEq, graphEq⟩ := mem_singleton_triple fn
+    subst ls
+    subst g
+    cases List.mem_singleton.mp inGraph
+    have bound : idx < 2 := List.getElem?_eq_some_iff.mp fetched |>.1
+    have which : idx = 0 ∨ idx = 1 := by omega
+    rcases which with rfl | rfl
+    · cases Option.some.inj fetched
+      cases residual
+    · have same : occ = src := by cases occ; simp_all [src, dst, memAddBlock]
+      subst occ
+      exact ⟨dst, List.mem_cons_self, pair⟩
+  · intro occ origin t d f l r atOp
+    obtain ⟨ls, g, block, idx, fn, inGraph, id, slot, fetched⟩ := atOp
+    obtain ⟨fnEq, localsEq, graphEq⟩ := mem_singleton_triple fn
+    subst ls
+    subst g
+    change block ∈ [ssaAddB0 a b, ssaAddB1, ssaAddB2, ssaAddEntry] at inGraph
+    rcases List.mem_cons.mp inGraph with rfl | rest
+    rotate_left
+    · rcases List.mem_cons.mp rest with rfl | rest
+      · cases idx <;> cases fetched
+      · rcases List.mem_cons.mp rest with rfl | rest
+        · cases idx <;> cases fetched
+        · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
+    · have : idx = 0 := by
+        cases idx <;> first | rfl | cases fetched
+      subst idx
+      have same : occ = dst := by cases occ; simp_all [src, dst, ssaAddB0]
+      subst occ
+      exact ⟨src, List.mem_cons_self, pair⟩
+  · intro occ origin inst ty atOp plain
+    obtain ⟨ls, g, block, idx, fn, inGraph, _, _, fetched⟩ := atOp
+    obtain ⟨_, rfl, rfl⟩ := mem_singleton_triple fn
+    change block ∈ [ssaAddB0 a b, ssaAddB1, ssaAddB2, ssaAddEntry] at inGraph
+    rcases List.mem_cons.mp inGraph with rfl | rest
+    rotate_left
+    · rcases List.mem_cons.mp rest with rfl | rest
+      · cases idx <;> cases fetched
+      · rcases List.mem_cons.mp rest with rfl | rest
+        · cases idx <;> cases fetched
+        · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
+    · cases idx with
+      | zero =>
+        cases Option.some.inj fetched
+        cases plain
+      | succ => cases fetched
 
 private theorem preservesOrigins_memAdd_ssaAdd (profile : Profile) (a b : UInt8) :
     PreservesOrigins (memAdd profile a b).origins (ssaAdd profile a b).origins := by
@@ -693,36 +680,17 @@ private theorem preservesOrigins_memAdd_ssaAdd (profile : Profile) (a b : UInt8)
 
 private theorem buildsBIR_ssaAdd_birAdd (profile : Profile) (hSlots : 3 ≤ profile.maxBIRSlots) (a b : UInt8) :
     BuildsBIR (language := s0Core) (ssaAdd profile a b) (birAdd profile a b) := by
-  have hView : (ssaAdd profile a b).memoryView (language := s0Core) =
-      (birAdd profile a b).memoryView (language := s0Core) := by
-    with_unfolding_all rfl
-  refine ⟨rfl, ?_, ?_, ⟨fun _ h => h, fun _ h => h⟩, hSlots,
-    ⟨rfl, rfl, congrArg (fun m => m.graphAt ctrlMain) hView⟩,
-    BIR.refinesOfViewEq hView⟩
-  · intro fn hfn blk hblk slot htrap
-    rcases List.mem_singleton.mp hfn with rfl
-    rcases List.mem_cons.mp hblk with rfl | hrest
-    · cases htrap
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases BIRTerm.trap.inj htrap; exact ⟨⟨.overflow, orig0⟩, rfl⟩
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases htrap
-        · cases List.mem_singleton.mp last; cases htrap
-  · intro fn hfn blk hblk kind orig htrap
-    rcases List.mem_singleton.mp hfn with rfl
-    rcases List.mem_cons.mp hblk with rfl | hrest
-    · cases htrap
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · rcases Terminator.trap.inj htrap with ⟨rfl, rfl⟩
-        exact ⟨_, List.mem_cons_self, rfl, _, List.mem_cons_of_mem _ List.mem_cons_self, rfl,
-          ⟨0⟩, rfl, ⟨.overflow, orig0⟩, rfl, rfl, rfl⟩
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases htrap
-        · cases List.mem_singleton.mp last; cases htrap
+  apply Concrete.BIR.Build.build_buildsBIR
+  unfold Concrete.BIR.Build.build
+  have within : (ssaAdd profile a b).frameSlots ≤ profile.maxBIRSlots := hSlots
+  split
+  · rename_i over
+    exact (Nat.not_lt_of_ge within over).elim
+  · with_unfolding_all rfl
 
 private theorem bir_observes_of_ssa_view {profile : Profile} {ssa : SSA s0Lang profile}
     {bir : BIR s0Lang profile} {obs : Concrete.Contracts.Observation}
-    (hView : ssa.memoryView (language := s0Core) = bir.memoryView (language := s0Core))
+    (hView : ssa.regView (language := s0Core) = bir.regView (language := s0Core))
     (h : (SSA.Execution (language := s0Core)).observes ssa obs) :
     (BIR.Execution (language := s0Core)).observes bir obs := by
   have hStep : ∀ {a b},
@@ -761,8 +729,8 @@ theorem checkedAdd_20_22_returns_42 :
   obtain ⟨body, hsEnd⟩ := ssaAdd_20_22_chain p
   obtain ⟨go, only⟩ := entryJump p 20 22
   have hsC := DetChain.cons go only body
-  have hView : (ssaAdd p 20 22).memoryView (language := s0Core) =
-      (birAdd p 20 22).memoryView (language := s0Core) := by with_unfolding_all rfl
+  have hView : (ssaAdd p 20 22).regView (language := s0Core) =
+      (birAdd p 20 22).regView (language := s0Core) := by with_unfolding_all rfl
   have hmObs : (Memory.Execution (language := s0Core)).observes (memAdd p 20 22) (retObs 42) :=
     (hmC.observes_iff (by with_unfolding_all rfl) (fun _ h => h) hmEnd (retObs 42)).mpr rfl
   have hsObs : (SSA.Execution (language := s0Core)).observes (ssaAdd p 20 22) (retObs 42) :=
@@ -795,8 +763,8 @@ theorem checkedAdd_255_1_traps_134_exact_stderr :
   obtain ⟨body, hsEnd⟩ := ssaAdd_255_1_chain p
   obtain ⟨go, only⟩ := entryJump p 255 1
   have hsC := DetChain.cons go only body
-  have hView : (ssaAdd p 255 1).memoryView (language := s0Core) =
-      (birAdd p 255 1).memoryView (language := s0Core) := by with_unfolding_all rfl
+  have hView : (ssaAdd p 255 1).regView (language := s0Core) =
+      (birAdd p 255 1).regView (language := s0Core) := by with_unfolding_all rfl
   have hmObs := (hmC.observes_iff (by with_unfolding_all rfl) (fun _ h => h) hmEnd trapObs0).mpr rfl
   have hsObs := (hsC.observes_iff (by with_unfolding_all rfl) (fun _ h => by with_unfolding_all exact h) hsEnd trapObs0).mpr rfl
   have hbObs : (BIR.Execution (language := s0Core)).observes (birAdd p 255 1) trapObs0 :=
@@ -817,12 +785,12 @@ theorem checkedAdd_255_1_traps_134_exact_stderr :
 private def birTwoSite (profile : Profile) (a b c : UInt8) : BIR s0Lang profile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
+      [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[a]⟩) (.literal ⟨[b]⟩))],
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
   let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
   let b2 : Block _ _ _ :=
     ⟨⟨2⟩, [⟨u8Ty, ⟨2⟩⟩],
-      [⟨orig1, .addWithOverflow .u8 ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[c]⟩)⟩],
+      [.located orig1 (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩) (.value ⟨2⟩) (.literal ⟨[c]⟩))],
       .branch (.value ⟨4⟩) ⟨⟨3⟩, []⟩ ⟨⟨4⟩, [⟨u8Ty, .value ⟨3⟩⟩]⟩, []⟩
   let b3 : Block _ _ _ := ⟨⟨3⟩, [], [], .trap ⟨1⟩, []⟩
   let b4 : Block _ _ _ := ⟨⟨4⟩, [⟨u8Ty, ⟨5⟩⟩], [], .ret (some ⟨u8Ty, .value ⟨5⟩⟩), []⟩
@@ -862,7 +830,7 @@ private theorem birTwoSite_first_chain :
   let mid1 := mkRegState p 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
   let mid2 := mkRegState p 0 0 [⟨1⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
   have step01 : (BIR.Execution (language := s0Core)).step firstTraps s0 s1 := by
-    refine ⟨by with_unfolding_all rfl, ⟨ssaAddB0View 255 1, by with_unfolding_all rfl, ?_⟩,
+    refine ⟨by with_unfolding_all rfl, ((locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ?_),
       ⟨_, by with_unfolding_all rfl⟩⟩
     refine ⟨rfl, rfl, Or.inl (by decide),
       .scalar (.int .u8 255), s0, .scalar (.int .u8 1), s0, 255, 1,
@@ -876,21 +844,20 @@ private theorem birTwoSite_first_chain :
       · exact .nil _
   have step01u : ∀ next, (BIR.Execution (language := s0Core)).step firstTraps s0 next → next = s1 := by
     intro next ⟨_, hst, _⟩
-    change (firstTraps.memoryView (language := s0Core)).Step s0 next true at hst
-    simp only [Memory.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (firstTraps.regView (language := s0Core)).Step s0 next at hst
+    simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       exact absurd hinst (Memory.addWithOverflow_virtual_cannot_exhaust
         (by with_unfolding_all rfl) (by with_unfolding_all rfl))
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hinst := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, _, _, lv, a1, rv, a2, x, y, stored, hl, hr, hlv, hrv, hwp, rfl⟩ := hinst
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hl.symm : (lv, a1) = (.scalar (.int .u8 255), s0))
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hr.symm : (rv, a2) = (.scalar (.int .u8 1), s0))
@@ -915,22 +882,21 @@ private theorem birTwoSite_first_chain :
               cases hwp3; rfl
             · exact absurd hMat (by with_unfolding_all intro h; cases h)
         · exact absurd hMat (by with_unfolding_all intro h; cases h)
-  have step12 : (BIR.Execution (language := s0Core)).step firstTraps s1 s2 :=
-    ⟨by with_unfolding_all rfl,
-      ⟨ssaAddB0View 255 1, by with_unfolding_all rfl, rfl, .scalar (.bool true), s1, true,
+  have step12 : (BIR.Execution (language := s0Core)).step firstTraps s1 s2 := by
+    refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
+    with_unfolding_all exact (locatedOutcomeAt (rv := firstTraps.regView (language := s0Core)) (s := s1) (ssaAddB0View 255 1) rfl rfl).mpr ⟨rfl, .scalar (.bool true), s1, true,
         by with_unfolding_all rfl, rfl, [], s1, twoSiteB1View,
-        by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, .nil _⟩,
-      ⟨_, by with_unfolding_all rfl⟩⟩
+        by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, .nil _⟩
   have step12u : ∀ next, (BIR.Execution (language := s0Core)).step firstTraps s1 next → next = s2 := by
     intro next ⟨_, hst, _⟩
-    change (firstTraps.memoryView (language := s0Core)).Step s1 next true at hst
-    simp only [Memory.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (firstTraps.regView (language := s0Core)).Step s1 next at hst
+    simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool true), s1))
       have hfl : fl = true := by cases htst; rfl
@@ -940,9 +906,8 @@ private theorem birTwoSite_first_chain :
       subst htgtEq; exact (hpo.2.2 (by with_unfolding_all exact trivial)).elim
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 255 1 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hrest := (locatedOutcomeAt (ssaAddB0View 255 1) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool true), s1))
       have hfl : fl = true := by cases htst; rfl
@@ -968,7 +933,7 @@ private theorem birTwoSite_prefix_step0 (c : UInt8) :
   let mid1 := mkRegState p 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
   let mid2 := mkRegState p 0 0 [⟨1⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
   have step01 : (BIR.Execution (language := s0Core)).step prog s0 s1 := by
-    refine ⟨by with_unfolding_all rfl, ⟨ssaAddB0View 20 22, by with_unfolding_all rfl, ?_⟩,
+    refine ⟨by with_unfolding_all rfl, ((locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ?_),
       ⟨_, by with_unfolding_all rfl⟩⟩
     refine ⟨rfl, rfl, Or.inl (by decide),
       .scalar (.int .u8 20), s0, .scalar (.int .u8 22), s0, 20, 22,
@@ -981,21 +946,20 @@ private theorem birTwoSite_prefix_step0 (c : UInt8) :
       · exact ⟨⟨by with_unfolding_all rfl, nofun⟩, nofun, by with_unfolding_all rfl, by with_unfolding_all rfl, nofun⟩
       · exact .nil _
   refine ⟨step01, fun next ⟨_, hst, _⟩ => ?_⟩
-  change (prog.memoryView (language := s0Core)).Step s0 next true at hst
-  simp only [Memory.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+  change (prog.regView (language := s0Core)).Step s0 next at hst
+  simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
   cases hne : next.resourceExhausted with
   | true =>
     rw [ite_eq_left (by simp [hne])] at hst
-    obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-    have hblkEq : blk = ssaAddB0View 20 22 := by with_unfolding_all exact Option.some.inj hblk.symm
-    subst hblkEq
+    obtain ⟨_, _, outcome⟩ := hst
+    have hinst := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)).mp outcome
     exact absurd hinst (Memory.addWithOverflow_virtual_cannot_exhaust
       (by with_unfolding_all rfl) (by with_unfolding_all rfl))
   | false =>
     rw [ite_eq_right (by simp [hne])] at hst
-    obtain ⟨blk, hblk, hinst⟩ := hst
-    have hblkEq : blk = ssaAddB0View 20 22 := by with_unfolding_all exact Option.some.inj hblk.symm
-    subst hblkEq
+    have hinst := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)).mp hst
     obtain ⟨_, _, _, lv, a1, rv, a2, x, y, stored, hl, hr, hlv, hrv, hwp, rfl⟩ := hinst
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hl.symm : (lv, a1) = (.scalar (.int .u8 20), s0))
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hr.symm : (rv, a2) = (.scalar (.int .u8 22), s0))
@@ -1034,56 +998,46 @@ private theorem birTwoSite_prefix_chain (c : UInt8) :
   obtain ⟨step01, step01u⟩ := birTwoSite_prefix_step0 c
   have step12 : (BIR.Execution (language := s0Core)).step prog s1 s2 := by
     refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-    refine ⟨ssaAddB0View 20 22, by with_unfolding_all rfl, rfl,
+    refine (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ⟨rfl,
       .scalar (.bool false), s1, false, by with_unfolding_all rfl, rfl,
-      [.scalar (.int .u8 42)], s1, twoSiteB2View c,
+      [.scalar (.int .u8 42)], s1, {twoSiteB2View c with body := []},
       by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
-    apply Memory.WriteParams.cons
-      (started := mkRegState p 2 0 [⟨2⟩, ⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
+    with_unfolding_all
+      apply Memory.WriteParams.cons
+        (started := mkRegState p 2 0 [⟨2⟩, ⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
         [(⟨1⟩, .scalar (.bool false)), (⟨0⟩, .scalar (.int .u8 42))])
-      (stored := s2)
+        (stored := s2)
     · exact ⟨by simp [s1, mkRegState], Or.inl ⟨rfl, rfl⟩⟩
     · exact ⟨⟨by with_unfolding_all rfl, nofun⟩, nofun, by with_unfolding_all rfl, by with_unfolding_all rfl, nofun⟩
     · exact .nil _
-  have hView : prog.memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain,
-          [(⟨0⟩, u8Ty), (⟨1⟩, boolTy), (⟨2⟩, u8Ty), (⟨3⟩, u8Ty), (⟨4⟩, boolTy), (⟨5⟩, u8Ty)],
-          ⟨⟨0⟩, #[ssaAddB0View 20 22, twoSiteB1View, twoSiteB2View c, twoSiteB3View, twoSiteB4View]⟩)],
-        [],
-        [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual), (⟨2⟩, .virtual),
-          (⟨3⟩, .virtual), (⟨4⟩, .virtual), (⟨5⟩, .virtual)])],
-        [(ctrlMain, [⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩])], []⟩ := by
-    with_unfolding_all rfl
   have step12u : ∀ next, (BIR.Execution (language := s0Core)).step prog s1 next → next = s2 := by
     intro next ⟨_, hst, _⟩
-    change (prog.memoryView (language := s0Core)).Step s1 next true at hst
-    rw [hView] at hst
-    simp only [Memory.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (prog.regView (language := s0Core)).Step s1 next at hst
+
+    simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 20 22 := Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool false), s1))
       have hfl : fl = false := by cases htst; rfl
       subst hfl
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar2) = ([.scalar (.int .u8 42)], s1))
-      have htgtEq : tgt = twoSiteB2View c := Option.some.inj hba.symm
+      have htgtEq : tgt = {twoSiteB2View c with body := []} := by with_unfolding_all exact Option.some.inj hba.symm
       subst htgtEq; exact (hpo.2.2 trivial).elim
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = ssaAddB0View 20 22 := Option.some.inj hblk.symm
-      subst hblkEq
+      have hrest := (locatedOutcomeAt (ssaAddB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool false), s1))
       have hfl : fl = false := by cases htst; rfl
       subst hfl
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar2) = ([.scalar (.int .u8 42)], s1))
-      have htgtEq : tgt = twoSiteB2View c := Option.some.inj hba.symm
+      have htgtEq : tgt = {twoSiteB2View c with body := []} := by with_unfolding_all exact Option.some.inj hba.symm
       subst htgtEq
       cases hwp with
       | cons hbeg hw hnil =>
@@ -1115,7 +1069,7 @@ private theorem birTwoSite_second_chain :
   let mid2 := mkRegState p 2 0 [⟨4⟩, ⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨0⟩] [⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨0⟩]
     ((⟨3⟩, .scalar (.int .u8 36)) :: base)
   have step23 : (BIR.Execution (language := s0Core)).step secondTraps s2 s3 := by
-    refine ⟨by with_unfolding_all rfl, ⟨twoSiteB2View 250, by with_unfolding_all rfl, ?_⟩,
+    refine ⟨by with_unfolding_all rfl, ((locatedOutcomeAt (twoSiteB2View 250) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ?_),
       ⟨_, by with_unfolding_all rfl⟩⟩
     refine ⟨rfl, rfl, Or.inl (by decide),
       .scalar (.int .u8 42), s2, .scalar (.int .u8 250), s2, 42, 250,
@@ -1129,21 +1083,20 @@ private theorem birTwoSite_second_chain :
       · exact .nil _
   have step23u : ∀ next, (BIR.Execution (language := s0Core)).step secondTraps s2 next → next = s3 := by
     intro next ⟨_, hst, _⟩
-    change (secondTraps.memoryView (language := s0Core)).Step s2 next true at hst
-    simp only [Memory.Step, s2, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (secondTraps.regView (language := s0Core)).Step s2 next at hst
+    simp only [RegView.Step, s2, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = twoSiteB2View 250 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt (twoSiteB2View 250) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       exact absurd hinst (Memory.addWithOverflow_virtual_cannot_exhaust
         (by with_unfolding_all rfl) (by with_unfolding_all rfl))
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = twoSiteB2View 250 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hinst := (locatedOutcomeAt (twoSiteB2View 250) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, _, _, lv, a1, rv, a2, x, y, stored, hl, hr, hlv, hrv, hwp, rfl⟩ := hinst
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hl.symm : (lv, a1) = (.scalar (.int .u8 42), s2))
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hr.symm : (rv, a2) = (.scalar (.int .u8 250), s2))
@@ -1168,22 +1121,21 @@ private theorem birTwoSite_second_chain :
               cases hwp3; rfl
             · exact absurd hMat (by with_unfolding_all intro h; cases h)
         · exact absurd hMat (by with_unfolding_all intro h; cases h)
-  have step34 : (BIR.Execution (language := s0Core)).step secondTraps s3 s4 :=
-    ⟨by with_unfolding_all rfl,
-      ⟨twoSiteB2View 250, by with_unfolding_all rfl, rfl, .scalar (.bool true), s3, true,
+  have step34 : (BIR.Execution (language := s0Core)).step secondTraps s3 s4 := by
+    refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
+    with_unfolding_all exact (locatedOutcomeAt (rv := secondTraps.regView (language := s0Core)) (s := s3) (twoSiteB2View 250) rfl rfl).mpr ⟨rfl, .scalar (.bool true), s3, true,
         by with_unfolding_all rfl, rfl, [], s3, twoSiteB3View,
-        by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, .nil _⟩,
-      ⟨_, by with_unfolding_all rfl⟩⟩
+        by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, .nil _⟩
   have step34u : ∀ next, (BIR.Execution (language := s0Core)).step secondTraps s3 next → next = s4 := by
     intro next ⟨_, hst, _⟩
-    change (secondTraps.memoryView (language := s0Core)).Step s3 next true at hst
-    simp only [Memory.Step, s3, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (secondTraps.regView (language := s0Core)).Step s3 next at hst
+    simp only [RegView.Step, s3, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = twoSiteB2View 250 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (twoSiteB2View 250) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool true), s3))
       have hfl : fl = true := by cases htst; rfl
@@ -1193,9 +1145,8 @@ private theorem birTwoSite_second_chain :
       subst htgtEq; exact (hpo.2.2 (by with_unfolding_all exact trivial)).elim
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = twoSiteB2View 250 := by with_unfolding_all exact Option.some.inj hblk.symm
-      subst hblkEq
+      have hrest := (locatedOutcomeAt (twoSiteB2View 250) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by with_unfolding_all exact Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool true), s3))
       have hfl : fl = true := by cases htst; rfl
@@ -1251,7 +1202,7 @@ theorem two_site_checked_add_first_and_second_overflow :
     let s4 := mkRegState p 4 0 [⟨5⟩, ⟨4⟩, ⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨0⟩] [⟨5⟩, ⟨4⟩, ⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨0⟩]
       ((⟨5⟩, .scalar (.int .u8 43)) :: (⟨4⟩, .scalar (.bool false)) :: (⟨3⟩, .scalar (.int .u8 43)) :: base)
     have step23 : (BIR.Execution (language := s0Core)).step bothFit s2 s3 := by
-      refine ⟨by with_unfolding_all rfl, ⟨twoSiteB2View 1, by with_unfolding_all rfl, ?_⟩,
+      refine ⟨by with_unfolding_all rfl, ((locatedOutcomeAt (twoSiteB2View 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ?_),
         ⟨_, by with_unfolding_all rfl⟩⟩
       refine ⟨rfl, rfl, Or.inl (by decide),
         .scalar (.int .u8 42), s2, .scalar (.int .u8 1), s2, 42, 1,
@@ -1271,7 +1222,7 @@ theorem two_site_checked_add_first_and_second_overflow :
         · exact .nil _
     have step34 : (BIR.Execution (language := s0Core)).step bothFit s3 s4 := by
       refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-      refine ⟨twoSiteB2View 1, by with_unfolding_all rfl, rfl, .scalar (.bool false), s3, false,
+      refine (locatedOutcomeAt (twoSiteB2View 1) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ⟨rfl, .scalar (.bool false), s3, false,
         by with_unfolding_all rfl, rfl, [.scalar (.int .u8 43)], s3, twoSiteB4View,
         by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
       apply Memory.WriteParams.cons
@@ -1299,7 +1250,7 @@ theorem two_site_checked_add_first_and_second_overflow :
 -- Positive baseline: well-typed `addWithOverflow` block using `flgV` as branch condition and
 -- `dstV` as `u8Ty` continuation argument elaborates cleanly.
 example (dstV : SSAValue EarlyTy u8Ty) (flgV : SSAValue EarlyTy boolTy) : SSABlock s0Lang :=
-  ⟨⟨0⟩, [], [⟨orig0, .addWithOverflow .u8 dstV flgV (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+  ⟨⟨0⟩, [], [.located orig0 (.addWithOverflow .u8 (.reg dstV) (.reg flgV) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
     .branch (.value flgV) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value dstV⟩]⟩, []⟩
 
 -- 2c(i): Bool overflow flag cannot be returned where a `u8Ty` value is expected.
@@ -1330,7 +1281,7 @@ in the application
 -/
 #guard_msgs in
 example (dstV : SSAValue EarlyTy u8Ty) (flgV : SSAValue EarlyTy boolTy) : SSABlock s0Lang :=
-  ⟨⟨0⟩, [], [⟨orig0, .addWithOverflow .u8 dstV flgV (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+  ⟨⟨0⟩, [], [.located orig0 (.addWithOverflow .u8 (.reg dstV) (.reg flgV) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
     .branch (.value flgV) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value flgV⟩]⟩, []⟩
 
 -- 2c(iii): Integer sum `dst` (`u8Ty`) cannot be used as the `.branch` condition (`s0Lang.bool`).
@@ -1346,7 +1297,7 @@ in the application
 -/
 #guard_msgs in
 example (dstV : SSAValue EarlyTy u8Ty) (flgV : SSAValue EarlyTy boolTy) : SSABlock s0Lang :=
-  ⟨⟨0⟩, [], [⟨orig0, .addWithOverflow .u8 dstV flgV (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+  ⟨⟨0⟩, [], [.located orig0 (.addWithOverflow .u8 (.reg dstV) (.reg flgV) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
     .branch (.value dstV) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value dstV⟩]⟩, []⟩
 
 -- 2c(iv): `addWithOverflow`'s `dst` slot rejects a `boolTy` SSA register.
@@ -1358,11 +1309,11 @@ has type
 but is expected to have type
   SSAValue EarlyTy (s0Lang.intTy IntTy.u8)
 in the application
-  SSAInst.addWithOverflow IntTy.u8 badDst
+  SSADest.reg badDst
 -/
 #guard_msgs in
 example (badDst : SSAValue EarlyTy boolTy) (flgV : SSAValue EarlyTy boolTy) : SSAInst s0Lang :=
-  .addWithOverflow .u8 badDst flgV (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)
+  .addWithOverflow .u8 (.reg badDst) (.reg flgV) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)
 
 -- 2c(v): `addWithOverflow`'s `flag` slot rejects a `u8Ty` SSA register.
 /--
@@ -1373,11 +1324,11 @@ has type
 but is expected to have type
   SSAValue EarlyTy s0Lang.bool
 in the application
-  SSAInst.addWithOverflow IntTy.u8 dstV badFlag
+  SSADest.reg badFlag
 -/
 #guard_msgs in
 example (dstV : SSAValue EarlyTy u8Ty) (badFlag : SSAValue EarlyTy u8Ty) : SSAInst s0Lang :=
-  .addWithOverflow .u8 dstV badFlag (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)
+  .addWithOverflow .u8 (.reg dstV) (.reg badFlag) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)
 
 /-- Mutant 2a (constant flag), 2b (inverted flag), 2c (wrong continuation value),
 2d (aliased `dst`/`flag`), 2e (wrapped-on-overflow + unguarded plain add), and
@@ -1389,8 +1340,8 @@ theorem checkedAdd_mutants_rejected :
     let constFalseSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩,
-           ⟨orig0, .addWithOverflow .u8 ⟨3⟩ ⟨4⟩ (.literal ⟨[0]⟩) (.literal ⟨[0]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)),
+           .located orig0 (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩) (.literal ⟨[0]⟩) (.literal ⟨[0]⟩))],
           .branch (.value ⟨4⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
@@ -1398,8 +1349,8 @@ theorem checkedAdd_mutants_rejected :
     let constTrueSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩,
-           ⟨orig0, .addWithOverflow .u8 ⟨3⟩ ⟨4⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)),
+           .located orig0 (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩) (.literal ⟨[255]⟩) (.literal ⟨[1]⟩))],
           .branch (.value ⟨4⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
@@ -1407,7 +1358,7 @@ theorem checkedAdd_mutants_rejected :
     let invertedSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
           .branch (.value ⟨1⟩) ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩ ⟨⟨1⟩, []⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
@@ -1415,7 +1366,7 @@ theorem checkedAdd_mutants_rejected :
     let wrongContSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
           .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8Ty, .literal ⟨[0]⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB1, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
@@ -1423,7 +1374,7 @@ theorem checkedAdd_mutants_rejected :
     let aliasedSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨0⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨0⟩) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
           .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddEntry]⟩)], [], [], []⟩
@@ -1431,7 +1382,7 @@ theorem checkedAdd_mutants_rejected :
     let wrappedJumpSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[255]⟩) (.literal ⟨[1]⟩))],
           .jump ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddB2, ssaAddEntry]⟩)], [], [], []⟩
@@ -1439,8 +1390,7 @@ theorem checkedAdd_mutants_rejected :
     let unguardedPlainSSA : SSA s0Lang p :=
       let b0 : SSABlock s0Lang :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
-            ⟨0⟩ () (.cons (.literal ⟨[20]⟩) (.cons (.literal ⟨[22]⟩) .nil))⟩],
+          [.located orig0 (.op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty) (.reg ⟨0⟩) () (.cons (.literal ⟨[20]⟩) (.cons (.literal ⟨[22]⟩) .nil)) [] [])],
           .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddEntry]⟩)], [], [], []⟩
@@ -1451,188 +1401,30 @@ theorem checkedAdd_mutants_rejected :
     let substOrigBIR := birAdd p 255 1 #[⟨.overflow, orig1⟩]
     -- Assertions:
     constFalseSSA.RegisterFormation (language := s0Core) ∧
-    ¬ ResidualAddsMatch (memAdd p 255 1) constFalseSSA ∧
-    ¬ BuildsSSA (language := s0Core) (memAdd p 255 1) constFalseSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 255 1) constFalseSSA ∧
     constTrueSSA.RegisterFormation (language := s0Core) ∧
-    ¬ ResidualAddsMatch (memAdd p 20 22) constTrueSSA ∧
-    ¬ BuildsSSA (language := s0Core) (memAdd p 20 22) constTrueSSA ∧
-    ¬ ResidualAddsMatch (memAdd p 20 22) invertedSSA ∧
-    ¬ BuildsSSA (language := s0Core) (memAdd p 20 22) invertedSSA ∧
-    ¬ ResidualAddsMatch (memAdd p 20 22) wrongContSSA ∧
-    ¬ BuildsSSA (language := s0Core) (memAdd p 20 22) wrongContSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) constTrueSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) invertedSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) wrongContSSA ∧
     ¬ aliasedSSA.RegisterFormation (language := s0Core) ∧
-    ¬ (aliasedSSA.memoryView (language := s0Core)).TablesWF ∧
-    ¬ ResidualAddsMatch (memAdd p 20 22) aliasedSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) aliasedSSA ∧
     wrappedJumpSSA.RegisterFormation (language := s0Core) ∧
-    ¬ ResidualAddsMatch (memAdd p 255 1) wrappedJumpSSA ∧
-    ¬ BuildsSSA (language := s0Core) (memAdd p 255 1) wrappedJumpSSA ∧
-    ¬ ResidualAddsMatch (memAdd p 20 22) unguardedPlainSSA ∧
-    ¬ ResidualAddsMatch (memAdd p 255 1) substOrigSSA ∧
-    ¬ BuildsSSA (language := s0Core) (memAdd p 255 1) substOrigSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 255 1) wrappedJumpSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) unguardedPlainSSA ∧
+    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 255 1) substOrigSSA ∧
     ¬ BuildsBIR (language := s0Core) (ssaAdd p 255 1) substOrigBIR := by
   intro p constFalseSSA constTrueSSA invertedSSA wrongContSSA aliasedSSA wrappedJumpSSA
     unguardedPlainSSA substOrigSSA substOrigBIR
-  -- Helper: extract `BlockGuardsAddWithOverflow` from `ResidualAddsMatch` on `memAdd`.
-  have extractGuard (a b : UInt8) (ssa : SSA s0Lang p) (hMatch : ResidualAddsMatch (memAdd p a b) ssa) :
-      ∃ sLocals sGraph sLhs sRhs no contBlock contVal envHere opLoads,
-        (ctrlMain, sLocals, sGraph) ∈ ssa.functions ∧
-        ReadImage envHere opLoads (.literal ⟨[a]⟩) sLhs ∧
-        ReadImage envHere opLoads (.literal ⟨[b]⟩) sRhs ∧
-        sGraph.GuardsAddWithOverflow .u8 orig0 sLhs sRhs no contBlock contVal := by
-    let addInst : MemoryInst s0Lang :=
-      .op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
-        memPlace0 () (.cons (.literal ⟨[a]⟩) (.cons (.literal ⟨[b]⟩) .nil))
-        [⟨0, .overflow, .residual⟩] []
-    have hRes : addInst.HasResidualAdd :=
-      ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩
-    obtain ⟨t, _, _, _, sl, sg, slhs, srhs, no, cb, cv, eh, ol, hPlain, hfn, _, hl, hr, hG, _⟩ :=
-      hMatch.guards_of_residualAdd (fn := ctrlMain) (mLocals := [(⟨0⟩, u8Ty)])
-        (mGraph := ⟨⟨0⟩, #[memAddBlock a b]⟩) (mOp := ⟨orig0, addInst⟩)
-        List.mem_cons_self List.mem_cons_self
-        (List.mem_cons_of_mem _ List.mem_cons_self) hRes
-    cases hPlain
-    exact ⟨sl, sg, slhs, srhs, no, cb, cv, eh, ol, hfn, hl, hr, hG⟩
-  -- 2a(i): `constFalseSSA` last instruction has operands `0, 0`, not `255, 1`.
-  have hNoConstFalse : ¬ ResidualAddsMatch (memAdd p 255 1) constFalseSSA := by
-    intro hM
-    obtain ⟨_, sg, slhs, srhs, _, _, _, _, _, hfn, hl, _, gb, hgb, dst, flg, _, hLast, _⟩ :=
-      extractGuard 255 1 constFalseSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    have hlEq : slhs = .literal ⟨[255]⟩ := hl
-    subst hlEq
-    rcases List.mem_cons.mp hgb with rfl | hrest
-    · cases hLast
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hLast
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases hLast
-        · cases List.mem_singleton.mp last; cases hLast
-  -- 2a(ii): `constTrueSSA` last instruction has operands `255, 1`, not `20, 22`.
-  have hNoConstTrue : ¬ ResidualAddsMatch (memAdd p 20 22) constTrueSSA := by
-    intro hM
-    obtain ⟨_, sg, slhs, srhs, _, _, _, _, _, hfn, hl, _, gb, hgb, dst, flg, _, hLast, _⟩ :=
-      extractGuard 20 22 constTrueSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    have hlEq : slhs = .literal ⟨[20]⟩ := hl
-    subst hlEq
-    rcases List.mem_cons.mp hgb with rfl | hrest
-    · cases hLast
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hLast
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases hLast
-        · cases List.mem_singleton.mp last; cases hLast
-  -- 2b: `invertedSSA` has `yes.arguments = [⟨u8Ty, .value ⟨0⟩⟩] ≠ []`.
-  have hNoInverted : ¬ ResidualAddsMatch (memAdd p 20 22) invertedSSA := by
-    intro hM
-    obtain ⟨_, sg, _, _, _, _, _, _, _, hfn, _, _, gb, hgb, _, _, _, hLast, yes, _, hBr, hYesArgs, _⟩ :=
-      extractGuard 20 22 invertedSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    rcases List.mem_cons.mp hgb with rfl | hrest
-    · cases hBr; cases hYesArgs
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hLast
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases hLast
-        · cases List.mem_singleton.mp last; cases hLast
-  -- 2c: `wrongContSSA` passes `.literal ⟨[0]⟩` instead of `.value dst` on `no`.
-  have hNoWrongCont : ¬ ResidualAddsMatch (memAdd p 20 22) wrongContSSA := by
-    intro hM
-    obtain ⟨_, sg, _, _, no, cb, cv, _, _, hfn, _, _, gb, hgb, _, _, _, hLast, _, _, hBr,
-      _, _, _, _, _, _, _, _, _, _, idx, hArg, _⟩ :=
-      extractGuard 20 22 wrongContSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    rcases List.mem_cons.mp hgb with rfl | hrest
-    · cases hBr
-      cases idx with
-      | zero => cases hArg
-      | succ k => cases hArg
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hLast
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases hLast
-        · cases List.mem_singleton.mp last; cases hLast
-  -- 2d: `aliasedSSA` fails `TablesWF` and `ResidualAddsMatch`.
-  have hNoAliasedTables : ¬ (aliasedSSA.memoryView (language := s0Core)).TablesWF :=
-    SSA.memoryView_addWithOverflow_aliased_not_tablesWF List.mem_cons_self List.mem_cons_self
-      List.mem_cons_self rfl
-  have hNoAliasedRes : ¬ ResidualAddsMatch (memAdd p 20 22) aliasedSSA := by
-    intro hM
-    have hNe := hM.addWithOverflow_distinct List.mem_cons_self List.mem_cons_self List.mem_cons_self
-    exact hNe rfl
-  -- 2e(i): `wrappedJumpSSA` has `.jump` instead of `.branch`.
-  have hNoWrappedJump : ¬ ResidualAddsMatch (memAdd p 255 1) wrappedJumpSSA := by
-    intro hM
-    obtain ⟨_, sg, _, _, _, _, _, _, _, hfn, _, _, gb, hgb, _, _, _, hLast, _, _, hBr, _⟩ :=
-      extractGuard 255 1 wrappedJumpSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    rcases List.mem_cons.mp hgb with rfl | hrest
-    · cases hBr
-    · rcases List.mem_cons.mp hrest with rfl | last
-      · cases hLast
-      · cases List.mem_singleton.mp last; cases hLast
-  -- 2e(ii): `unguardedPlainSSA` leaves plain `.add` at `orig0`.
-  have hNoUnguarded : ¬ ResidualAddsMatch (memAdd p 20 22) unguardedPlainSSA := by
-    intro hM
-    obtain ⟨_, sg, _, _, _, _, _, _, _, hfn, _, _, gb, hgb, _, _, _, hLast, _⟩ :=
-      extractGuard 20 22 unguardedPlainSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    rcases List.mem_cons.mp hgb with rfl | last
-    · cases hLast
-    · cases List.mem_singleton.mp last; cases hLast
-  -- 2f: `substOrigSSA` has `.trap .overflow orig1` instead of `orig0`, and `substOrigBIR` has `orig1` in `sites[0]`.
-  have hNoSubstOrigSSA : ¬ ResidualAddsMatch (memAdd p 255 1) substOrigSSA := by
-    intro hM
-    obtain ⟨_, sg, _, _, _, _, _, _, _, hfn, _, _, gb, hgb, _, _, _, hLast, yes, tb, hBr,
-      _, htbMem, htbId, _, _, htbEnd, _⟩ :=
-      extractGuard 255 1 substOrigSSA hM
-    rcases Prod.mk.inj (List.mem_singleton.mp hfn) with ⟨_, hEq⟩
-    rcases Prod.mk.inj hEq with ⟨_, rfl⟩
-    rcases List.mem_cons.mp hgb with rfl | hrest
-    · cases hBr
-      rcases List.mem_cons.mp htbMem with rfl | ht1
-      · cases htbId
-      · rcases List.mem_cons.mp ht1 with rfl | ht2
-        · cases htbEnd
-        · rcases List.mem_cons.mp ht2 with rfl | last
-          · cases htbId
-          · cases List.mem_singleton.mp last; cases htbId
-    · rcases List.mem_cons.mp hrest with rfl | hrest2
-      · cases hLast
-      · rcases List.mem_cons.mp hrest2 with rfl | last
-        · cases hLast
-        · cases List.mem_singleton.mp last; cases hLast
-  have hNoSubstOrigBIR : ¬ BuildsBIR (language := s0Core) (ssaAdd p 255 1) substOrigBIR := by
-    intro hB
-    obtain ⟨_, hFnMem, hFnEq, _, hBlkMem, hBlkEq, slot, hEnd, entry, hEntry, _, hOrigEq⟩ :=
-      hB.2.2.1 (ctrlMain, [], ⟨ssaAddEntry.id, #[ssaAddB0 255 1, ssaAddB1, ssaAddB2, ssaAddEntry]⟩) List.mem_cons_self
-        ssaAddB1 (List.mem_cons_of_mem _ List.mem_cons_self) .overflow orig0 rfl
-    rcases List.mem_singleton.mp hFnMem with rfl
-    rcases List.mem_cons.mp hBlkMem with rfl | hb1
-    · cases hBlkEq
-    · rcases List.mem_cons.mp hb1 with rfl | hb2
-      · cases BIRTerm.trap.inj hEnd
-        cases Option.some.inj hEntry
-        exact (by decide : orig1 ≠ orig0) hOrigEq
-      · rcases List.mem_cons.mp hb2 with rfl | last
-        · cases hBlkEq
-        · cases List.mem_singleton.mp last; cases hBlkEq
-  exact ⟨by decide, hNoConstFalse, fun h => hNoConstFalse h.residualAddsMatch,
-    by decide, hNoConstTrue, fun h => hNoConstTrue h.residualAddsMatch,
-    hNoInverted, fun h => hNoInverted h.residualAddsMatch,
-    hNoWrongCont, fun h => hNoWrongCont h.residualAddsMatch,
-    by decide, hNoAliasedTables, hNoAliasedRes,
-    by decide, hNoWrappedJump, fun h => hNoWrappedJump h.residualAddsMatch,
-    hNoUnguarded, hNoSubstOrigSSA, fun h => hNoSubstOrigSSA h.residualAddsMatch,
-    hNoSubstOrigBIR⟩
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  intro built
+  have same := congrArg (Option.map fun graph : MemoryGraph s0Lang =>
+    graph.blocks.toList.map (fun block => block.ending.origins)) built.2.2.2.2.2.1.2.2.1
+  have wrong : some [[], [orig0], [], []] = some [[], [orig1], [], []] := by
+    with_unfolding_all exact same
+  exact (by decide : orig0 ≠ orig1) (by simpa using wrong)
 
-/-- Aliased `MemoryInst.addWithOverflow` (`dst` and `flag` at the same root) is stuck at `InstructionStepWith`. -/
 theorem memory_addWithOverflow_aliased_stuck (profile : Profile)
     (mem : Memory s0Lang profile) (st next : MemoryRegisters s0Core profile)
     (logical startDefs exhausting : Bool) :
@@ -1643,131 +1435,53 @@ theorem memory_addWithOverflow_aliased_stuck (profile : Profile)
 
 /-! ## Section 3: Frame-slot budget (2-slot passes, 1-slot fails) and `RegisterFormation` -/
 
-private def ssaSingleAdd (profile : Profile) : SSA s0Lang profile :=
-  let b0 : SSABlock s0Lang :=
-    ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
-      .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], [], []⟩
-
 private def birSingleAdd (profile : Profile) : BIR s0Lang profile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
+      [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20]⟩) (.literal ⟨[22]⟩))],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
 
-/-- Minimal dummy `Passes` bundle whose `buildBIR` refuses when `maxBIRSlots < ssa.frameSlots`. -/
-private def mkBudgetPasses (profile : Profile) : Passes slice0 profile where
-  lex _ := .error (.missingFile ⟨0⟩)
-  elaborate _ := .error (.unsupportedSlice slice0)
-  checkCore _ := .error (.fragment (.sliceMismatch slice0 slice0))
-  lowerCore _ := .error .lcbLinkingUnavailable
-  lowerUnchecked _ := .error .lcbLinkingUnavailable
-  lowerMemory _ := .error .lcbLinkingUnavailable
-  buildSSA _ := .error .lcbLinkingUnavailable
-  buildBIR ssa :=
-    if profile.maxBIRSlots < ssa.frameSlots then
-      .error (.resource ⟨⟨``BIR.frameSlots, 1⟩, ssa.frameSlots, profile.maxBIRSlots⟩)
-    else .error .lcbLinkingUnavailable
-  emit _ := .error .lcbLinkingUnavailable
 
-private theorem birSingleAdd_WF (p : Profile)
-    (hReg : (birSingleAdd p).RegisterFormation (language := s0Core))
-    (hSlots : 2 ≤ p.maxBIRSlots) :
-    (birSingleAdd p).WF (language := s0Core) := by
-  have hView : (birSingleAdd p).memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [(⟨0⟩, u8Ty), (⟨1⟩, boolTy)],
-          ⟨⟨0⟩, #[⟨⟨0⟩, [],
-            [⟨orig0, .addWithOverflow .u8 ⟨⟨⟨0⟩, []⟩, .virtual⟩ ⟨⟨⟨1⟩, []⟩, .virtual⟩
-              (.literal ⟨[20]⟩) (.literal ⟨[22]⟩)⟩],
-            .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩]⟩)],
-        [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
-        [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩ := by
-    with_unfolding_all rfl
-  have hMemWF : ((birSingleAdd p).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
-    rw [hView]
-    have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
-    have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
-    have hNodupB0 : ([⟨0⟩] : List BlockId).Nodup := by decide
-    refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
-    · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
-      · intro fn cls hmem
-        obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-        exact hNodup01
-      · intro fn ls gr hmem
-        obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple hmem
-        refine ⟨hNodup01, ⟨hNodupB0, ⟨_, List.mem_cons_self, rfl⟩, ?_⟩,
-          ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_cons_self, rfl, rfl⟩, ?_⟩⟩
-        · intro blk hblk edge hedge
-          rcases List.mem_singleton.mp hblk with rfl; cases hedge
-        · intro blk hblk
-          rcases List.mem_singleton.mp hblk with rfl
-          exact ⟨rfl, fun op hop => by rcases List.mem_singleton.mp hop with rfl; trivial⟩
-    · intro orig horig
-      have horig' : orig ∈ ([orig0] : List Origin) := by with_unfolding_all exact horig
-      rcases List.mem_singleton.mp horig' with rfl
-      exact span0_binds
-    · refine ⟨hNodup1, fun fn roots hmem => ?_⟩
-      obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-      refine ⟨_, _, List.mem_cons_self, fun root hroot => ?_⟩
-      rcases List.mem_cons.mp hroot with rfl | hrest
-      · exact ⟨u8Ty, List.mem_cons_self⟩
-      · rcases List.mem_singleton.mp hrest with rfl
-        exact ⟨boolTy, List.mem_cons_of_mem _ List.mem_cons_self⟩
-  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hMemWF⟩
-  · intro fn hfn blk hblk slot htrap
-    rcases List.mem_singleton.mp hfn with rfl
-    rcases List.mem_singleton.mp hblk with rfl
-    cases htrap
-  · intro orig horig
-    have horig' : orig ∈ ([orig0] : List Origin) := by with_unfolding_all exact horig
-    rcases List.mem_singleton.mp horig' with rfl
-    exact span0_binds
+open StageInterfaceControls.SSAFixtures in
+private def finalSingleAddSSA (p : Profile) : SSA lowering p :=
+  ssa p ⟨⟨0⟩, #[⟨⟨0⟩, [],
+    [.located addOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 20) (byteRead 22))],
+    .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩
 
-/-- Control 3a: A single `addWithOverflow` charges exactly 2 frame slots:
-`maxBIRSlots = 2` passes `BIR.WF` and `BuildsBIR`, while `maxBIRSlots = 1` fails both and
-satisfies `(registry passes).buildBIR.refusal` with the exact `.resource` refusal. -/
+open StageInterfaceControls.SSAFixtures in
+private def finalSingleAddBIR (p : Profile) : BIR lowering p :=
+  bir p ⟨⟨0⟩, #[⟨⟨0⟩, [],
+    [.located addOrigin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (byteRead 20) (byteRead 22))],
+    .ret (some ⟨byteTy, .value ⟨0⟩⟩), []⟩]⟩
+
+/-- A two-result addition uses exactly two slots in the final build stage. -/
 theorem checkedAdd_slot_budget_2_passes_1_fails :
     let p2 := lcbProfile 2
     let p1 := lcbProfile 1
-    let ssa2 := ssaSingleAdd p2
-    let bir2 := birSingleAdd p2
-    let ssa1 := ssaSingleAdd p1
-    let bir1 := birSingleAdd p1
+    let ssa2 := finalSingleAddSSA p2
+    let bir2 := finalSingleAddBIR p2
+    let ssa1 := finalSingleAddSSA p1
+    let bir1 := finalSingleAddBIR p1
     ssa2.frameSlots = 2 ∧
     bir2.frameSlots = 2 ∧
     bir2.WF (language := s0Core) ∧
     BuildsBIR (language := s0Core) ssa2 bir2 ∧
     ¬ bir1.WF (language := s0Core) ∧
     ¬ BuildsBIR (language := s0Core) ssa1 bir1 ∧
-    (registry (mkBudgetPasses p1)).buildBIR.run ssa1 =
-      .error (.resource ⟨⟨``BIR.frameSlots, 1⟩, 2, 1⟩) ∧
-    (registry (mkBudgetPasses p1)).buildBIR.refusal ssa1
-      (.resource ⟨⟨``BIR.frameSlots, 1⟩, 2, 1⟩) := by
+    (Concrete.BIR.Build.buildEntry (language := s0Core)).run ssa1 =
+      .error (.resource (Concrete.BIR.Build.frameSlotRefusal 2 1)) ∧
+    (Concrete.BIR.Build.buildEntry (language := s0Core)).refusal ssa1
+      (.resource (Concrete.BIR.Build.frameSlotRefusal 2 1)) := by
   intro p2 p1 ssa2 bir2 ssa1 bir1
-  have hView2 : ssa2.memoryView (language := s0Core) = bir2.memoryView (language := s0Core) := by
-    with_unfolding_all rfl
-  have hBir2WF : bir2.WF (language := s0Core) := birSingleAdd_WF p2 (by decide) (by decide)
-  have hBuilds2 : BuildsBIR (language := s0Core) ssa2 bir2 := by
-    refine ⟨rfl, hBir2WF.trapSlotsWF, ?_, ⟨fun _ h => h, fun _ h => h⟩, by decide,
-      ⟨rfl, rfl, congrArg (fun m => m.graphAt ctrlMain) hView2⟩,
-      BIR.refinesOfViewEq hView2⟩
-    intro fn hfn blk hblk k o htrap
-    rcases List.mem_singleton.mp hfn with rfl
-    rcases List.mem_singleton.mp hblk with rfl
-    cases htrap
-  exact ⟨rfl, rfl, hBir2WF, hBuilds2,
-    fun h => (by decide : ¬ 2 ≤ 1) h.frameSlots_le,
+  have wf2 := (Concrete.SSA.checkHandoff_iff (language := s0Core) ssa2).mp (by with_unfolding_all rfl)
+  have wf1 := (Concrete.SSA.checkHandoff_iff (language := s0Core) ssa1).mp (by with_unfolding_all rfl)
+  have success := (Concrete.BIR.Build.build_validated (language := s0Core)).1 ssa2 bir2 wf2 rfl
+  exact ⟨rfl, rfl, success.1, success.2.1,
+    fun h => (by decide : ¬ 2 ≤ 1) h.2.2.1,
     fun h => (by decide : ¬ 2 ≤ 1) h.2.2.2.2.1,
-    rfl, ⟨rfl, rfl, rfl, by decide⟩⟩
+    rfl, (Concrete.BIR.Build.build_validated (language := s0Core)).2 ssa1 _ wf1 rfl⟩
 
 /-- Control 3b: `RegisterFormation` positive controls (`u8`/`u32` checked-add, zero-slot self-loop
 with `maxBIRSlots = 0`, parameterized loop) and negative controls (sibling-block non-dominance,
@@ -1780,7 +1494,7 @@ theorem registerFormation_controls :
     let goodU32 : BIR s0Lang p :=
       let b0 : Block _ _ _ :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u32 ⟨0⟩ ⟨1⟩ (.literal ⟨[20, 0, 0, 0]⟩) (.literal ⟨[22, 0, 0, 0]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u32 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20, 0, 0, 0]⟩) (.literal ⟨[22, 0, 0, 0]⟩))],
           .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
       let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩
       let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u32Ty, .value ⟨0⟩⟩), []⟩
@@ -1793,7 +1507,7 @@ theorem registerFormation_controls :
       let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .jump ⟨⟨1⟩, [⟨u8Ty, .literal ⟨[1]⟩⟩]⟩, []⟩
       let b1 : Block _ _ _ :=
         ⟨⟨1⟩, [⟨u8Ty, ⟨0⟩⟩],
-          [⟨orig0, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.literal ⟨[1]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.value ⟨0⟩) (.literal ⟨[1]⟩))],
           .branch (.value ⟨2⟩) ⟨⟨1⟩, [⟨u8Ty, .value ⟨1⟩⟩]⟩ ⟨⟨2⟩, []⟩, []⟩
       let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[0]⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
@@ -1801,11 +1515,11 @@ theorem registerFormation_controls :
     let siblingNonDom : BIR s0Lang p :=
       let b0 : Block _ _ _ :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[1]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[1]⟩))],
           .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
       let b1 : Block _ _ _ :=
         ⟨⟨1⟩, [],
-          [⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨2⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
+          [.located orig1 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨2⟩) () (.cons (.literal ⟨[7]⟩) .nil) [] [])],
           .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
       let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
@@ -1813,11 +1527,11 @@ theorem registerFormation_controls :
     let diamondNonDom : BIR s0Lang p :=
       let b0 : Block _ _ _ :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[1]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[1]⟩))],
           .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
       let b1 : Block _ _ _ :=
         ⟨⟨1⟩, [],
-          [⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨2⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
+          [.located orig1 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨2⟩) () (.cons (.literal ⟨[7]⟩) .nil) [] [])],
           .jump ⟨⟨3⟩, []⟩, []⟩
       let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .jump ⟨⟨3⟩, []⟩, []⟩
       let b3 : Block _ _ _ := ⟨⟨3⟩, [], [], .ret (some ⟨u8Ty, .value ⟨2⟩⟩), []⟩
@@ -1827,8 +1541,8 @@ theorem registerFormation_controls :
       let b0 : SSABlock s0Lang := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
       let dead : SSABlock s0Lang :=
         ⟨⟨1⟩, [],
-          [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨1⟩ () (.cons (.value ⟨0⟩) .nil)⟩,
-           ⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[1]⟩) .nil)⟩],
+          [.located orig0 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨1⟩) () (.cons (.value ⟨0⟩) .nil) [] []),
+           .located orig1 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨0⟩) () (.cons (.literal ⟨[1]⟩) .nil) [] [])],
           .ret (some ⟨u8Ty, .value ⟨1⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[b0, dead]⟩)], [], [], []⟩
@@ -1840,7 +1554,7 @@ theorem registerFormation_controls :
     let badLitU32 : BIR s0Lang p :=
       let b0 : Block _ _ _ :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .addWithOverflow .u32 ⟨0⟩ ⟨1⟩ (.literal ⟨[20]⟩) (.literal ⟨[22, 0, 0, 0]⟩)⟩],
+          [.located orig0 (.addWithOverflow .u32 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20]⟩) (.literal ⟨[22, 0, 0, 0]⟩))],
           .ret (some ⟨u32Ty, .value ⟨0⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u32Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
@@ -1859,12 +1573,12 @@ theorem registerFormation_controls :
     ¬ badTrapSlot.RegisterFormation (language := s0Core) := by
   intro p p0 goodU8 goodU32 zeroLoop paramLoop siblingNonDom diamondNonDom
     deadUseBeforeDef deadInvalid badLitU32 badTrapSlot
-  have hZeroView : (zeroLoop.memoryView (language := s0Core)) =
+  have hZeroView : (zeroLoop.regView (language := s0Core)).metaView =
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩)],
         [], [(ctrlMain, [])], [], []⟩ := by
     with_unfolding_all rfl
-  have hZeroMemWF : (zeroLoop.memoryView (language := s0Core)).ViewWF (language := s0Core) := by
+  have hZeroMemWF : (zeroLoop.regView (language := s0Core)).metaView.ViewWF (language := s0Core) := by
     rw [hZeroView]
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     refine ⟨?_, List.mem_cons_self, (fun _ h => nomatch h), (fun _ h => nomatch h),
@@ -1888,7 +1602,7 @@ theorem registerFormation_controls :
       rcases List.mem_singleton.mp hblk with rfl
       exact ⟨trivial, fun _ h => nomatch h⟩
   have hZeroWF : zeroLoop.WF (language := s0Core) := by
-    refine ⟨by decide, ?_, by decide, ?_, (fun _ h => nomatch h), hZeroMemWF⟩
+    refine ⟨by decide, ?_, by decide, ?_, (fun _ h => nomatch h), ⟨hZeroMemWF, ?_, by with_unfolding_all rfl⟩⟩
     · intro fn hfn blk hblk slot htrap
       rcases List.mem_singleton.mp hfn with rfl
       rcases List.mem_singleton.mp hblk with rfl
@@ -1896,6 +1610,11 @@ theorem registerFormation_controls :
     · intro orig h
       have h' : orig ∈ ([] : List Origin) := by with_unfolding_all exact h
       cases h'
+    · intro fn hf block hb op ho
+      with_unfolding_all
+        cases List.mem_singleton.mp hf
+        cases List.mem_singleton.mp hb
+        cases ho
   exact ⟨by decide, by decide, rfl, by decide, hZeroWF, by decide,
     by decide, by decide, by decide, by decide, by decide, by decide⟩
 
@@ -1905,7 +1624,7 @@ and LLVM-success / LCB-resource contrast -/
 private def birU32 (profile : Profile) : BIR s0Lang profile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u32 ⟨0⟩ ⟨1⟩ (.literal ⟨[20, 0, 0, 0]⟩) (.literal ⟨[22, 0, 0, 0]⟩)⟩],
+      [.located orig0 (.addWithOverflow .u32 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[20, 0, 0, 0]⟩) (.literal ⟨[22, 0, 0, 0]⟩))],
       .ret (some ⟨u32Ty, .value ⟨0⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u32Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
@@ -1913,7 +1632,7 @@ private def birU32 (profile : Profile) : BIR s0Lang profile :=
 private def birBodyU32InU8 (profile : Profile) : BIR s0Lang profile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u32 ⟨0⟩ ⟨1⟩ (.literal ⟨[1, 0, 0, 0]⟩) (.literal ⟨[2, 0, 0, 0]⟩)⟩],
+      [.located orig0 (.addWithOverflow .u32 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1, 0, 0, 0]⟩) (.literal ⟨[2, 0, 0, 0]⟩))],
       .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
@@ -1921,7 +1640,7 @@ private def birBodyU32InU8 (profile : Profile) : BIR s0Lang profile :=
 private def birUnreachCall (profile : Profile) : BIR s0Lang profile :=
   let b0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
   let dead : Block _ _ _ :=
-    ⟨⟨1⟩, [], [⟨orig1, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
+    ⟨⟨1⟩, [], [.located orig1 (.call ctrlHelper (some ⟨u8Ty, .reg ⟨0⟩⟩) [] [])],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   let h0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[1]⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
@@ -1929,7 +1648,7 @@ private def birUnreachCall (profile : Profile) : BIR s0Lang profile :=
 
 private def birReachCall (profile : Profile) : BIR s0Lang profile :=
   let b0 : Block _ _ _ :=
-    ⟨⟨0⟩, [], [⟨orig1, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
+    ⟨⟨0⟩, [], [.located orig1 (.call ctrlHelper (some ⟨u8Ty, .reg ⟨0⟩⟩) [] [])],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   let h0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[1]⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
@@ -1968,8 +1687,6 @@ theorem firstUnsupported_and_emitGuarded_controls :
       some (.unsupportedWidth .u32 ctrlMain .signatureResult) ∧
     firstUnsupported (language := s0Core) bodyU32LCB =
       some (.unsupportedWidth .u32 ctrlMain (.instruction ⟨0⟩ 0)) ∧
-    (firstUnsupportedRule (language := s0Core) u32LCB).map Subtype.val =
-      some ⟨`ConcreteSpec.Core.BackendPolicy.IntWidthSupported, 1⟩ ∧
     (validateRule ⟨`ConcreteSpec.Core.BackendPolicy.IntWidthSupported, 2⟩).isNone = true ∧
     -- `emitGuarded` enforces `firstUnsupported` on `u32` LCB while allowing `u32` LLVM:
     (emitGuarded (language := s0Core) (profile := lcb) (fun _ => .ok (dummyLCBOut lcb)) u32LCB).isOk = false ∧
@@ -1989,46 +1706,54 @@ theorem firstUnsupported_and_emitGuarded_controls :
       | _ => false) = true := by
   decide
 
-/-- Control 4c: An always-refusing emitter fails `emitEntry.Validated` on BOTH `.llvm` and `.lcb`
-on supported `u8` BIR (`birSingleAdd`), and `emitEntry.refusal` rejects wrong rule IDs and wrong
-revisions on `u32` LCB. -/
+
+open StageInterfaceControls.SSAFixtures in
+private def finalWidthRefusalBIR (p : Profile) : BIR lowering p :=
+  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some (lowering.intTy .u32)⟩)],
+    [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [],
+      .ret (some ⟨lowering.intTy .u32, .literal ⟨[42, 0, 0, 0]⟩⟩), []⟩]⟩)], [], #[], [], []⟩
+
+/-- The final contracts reject spurious refusals and mismatched feature causes. -/
 theorem always_refusing_emitter_and_wrong_rule_rejected :
     let lcb := lcbProfile
     let llvm := llvmProfile
-    let badPassesLCB : Passes slice0 lcb :=
-      { mkBudgetPasses lcb with emit := fun _ => .error (.unsupportedProfile ⟨`bogus, 99⟩) }
-    let badPassesLLVM : Passes slice0 llvm :=
-      { mkBudgetPasses llvm with emit := fun _ => .error (.unsupportedProfile ⟨`bogus, 99⟩) }
-    ¬ (registry badPassesLCB).emit.Validated ∧
-    ¬ (registry badPassesLLVM).emit.Validated ∧
-    ¬ (registry badPassesLCB).emit.refusal (birU32 lcb)
-        (.unsupportedProfile ⟨BackendPolicy.intWidthRule.name, 2⟩) ∧
-    ¬ (registry badPassesLCB).emit.refusal (birU32 lcb)
-        (.unsupportedFeature lcb (.unsupportedOperation .addWithOverflow ctrlMain .signatureResult)) := by
-  intro lcb llvm badPassesLCB badPassesLLVM
+    let refuse := StageFailure.unsupportedProfile ⟨`bogus, 99⟩
+    let badLCB := (registry (StageInterfaceControls.backendControlPassesWithEmit lcb fun _ => .error refuse)).emit
+    let badLLVM := (registry (StageInterfaceControls.backendControlPassesWithEmit llvm fun _ => .error refuse)).emit
+    ¬ badLCB.Validated ∧ ¬ badLLVM.Validated ∧
+    ¬ badLCB.refusal (finalWidthRefusalBIR lcb) (.unsupportedProfile ⟨BackendPolicy.intWidthRule.name, 2⟩) ∧
+    ¬ badLCB.refusal (finalWidthRefusalBIR lcb)
+      (.unsupportedFeature lcb (.unsupportedOperation .addWithOverflow ctrlMain .signatureResult)) := by
+  intro lcb llvm refuse badLCB badLLVM
+  have wf (p : Profile) (formed : (finalSingleAddSSA p).WF (language := s0Core))
+      (ok : Concrete.BIR.Build.build (finalSingleAddSSA p) = .ok (finalSingleAddBIR p)) :
+      (finalSingleAddBIR p).WF (language := s0Core) :=
+    Concrete.BIR.Build.build_wf_register ok formed
   refine ⟨?_, ?_, ?_, ?_⟩
-  · intro hVal
-    have hRef := hVal.2 (birSingleAdd lcb) (.unsupportedProfile ⟨`bogus, 99⟩)
-      (birSingleAdd_WF lcb (by decide) (by decide)) (by with_unfolding_all rfl)
-    rcases hRef with ⟨_, hEq⟩ | ⟨_, _, hEq⟩ | ⟨_, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, _, hEq⟩ <;> cases hEq
-  · intro hVal
-    have hRef := hVal.2 (birSingleAdd llvm) (.unsupportedProfile ⟨`bogus, 99⟩)
-      (birSingleAdd_WF llvm (by decide) (by decide)) (by with_unfolding_all rfl)
-    obtain ⟨_, _, hEq⟩ := hRef
-    cases hEq
-  · intro hRef
-    rcases hRef with ⟨_, hEq⟩ | ⟨_, _, hEq⟩ | ⟨_, _, _, _, hEq⟩ | ⟨_, _, _, _, _, _, _, _, hEq⟩ <;> cases hEq
-  · intro hRef
-    rcases hRef with ⟨_, hEq⟩ | ⟨_, _, hEq⟩ | ⟨_, _, cause, hFU, hEq⟩ | ⟨_, _, _, _, _, _, _, _, hEq⟩
-    · cases hEq
-    · cases hEq
-    · have hActual : firstUnsupported (language := s0Core) (birU32 lcb) =
-          some (.unsupportedWidth .u32 ctrlMain .signatureResult) := by decide
-      change firstUnsupported (language := s0Core) (birU32 lcb) = some cause at hFU
-      rw [hActual] at hFU
-      cases Option.some.inj hFU
-      cases hEq
-    · cases hEq
+  · intro valid
+    have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA lcb)).mp
+      (by with_unfolding_all rfl)
+    have refusal := valid.2 (finalSingleAddBIR lcb) _ (wf lcb formed rfl) rfl
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> dsimp only [refuse] at eq <;> cases eq
+  · intro valid
+    have formed := (Concrete.SSA.checkHandoff_iff (language := s0Core) (finalSingleAddSSA llvm)).mp
+      (by with_unfolding_all rfl)
+    obtain ⟨_, _, eq⟩ := valid.2 (finalSingleAddBIR llvm) _ (wf llvm formed rfl) rfl
+    dsimp only [refuse] at eq
+    cases eq
+  · intro refusal
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩ <;> cases eq
+  · intro refusal
+    rcases refusal with ⟨_, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, cause, scan, eq⟩ | ⟨_, _, _, _, _, _, _, _, eq⟩
+    · cases eq
+    · cases eq
+    · have actual : firstUnsupported (language := s0Core) (finalWidthRefusalBIR lcb) =
+          some (.unsupportedWidth .u32 ctrlMain .signatureResult) := rfl
+      have found : firstUnsupported (language := s0Core) (finalWidthRefusalBIR lcb) = some cause := scan
+      rw [actual] at found
+      cases Option.some.inj found
+      cases eq
+    · cases eq
 
 /-- Control 4d: Missing helper job fails `LCBEncoding` and `EmitsLCB`, while supplying the helper's
 keyed `FunctionJob` with a distinct symbol passes `EmitsLCB`. -/
@@ -2086,30 +1811,62 @@ theorem missing_helper_job_rejected_and_present_accepted :
         rcases List.mem_singleton.mp hblk with rfl; cases htrap
   exact ⟨hMissing, fun h => hMissing h.2.2.2, hEmits⟩
 
-/-- Control 4e (LLVM-success / LCB-resource fixture): for ANY supported BIR (`firstUnsupported = none`)
-whose trap table exceeds `LCBInput.trapCapacity`, `emitGuarded` on `.lcb` unconditionally refuses with
-`.resource (LCBInput.trapCapacityRefusal bir.sites.size)` (satisfying `emitEntry.refusal`), while on
-`.llvm` `emitGuarded` does not hit the LCB word-capacity bound and succeeds via `emitFn`. -/
+
+/-- LCB rejects an oversized trap table before encoding. The LLVM stage accepts a formed,
+supported input without applying the LCB word capacity. -/
 theorem llvm_success_vs_lcb_trapCapacity_resource
-    (birLCB : BIR s0Lang (lcbProfile)) (birLLVM : BIR s0Lang (llvmProfile))
+    (birLCB : BIR s0Lang lcbProfile) (birLLVM : BIR s0Lang llvmProfile)
     (hOverLCB : LCBInput.trapCapacity < birLCB.sites.size)
-    (hSupLLVM : firstUnsupported (language := s0Core) birLLVM = none)
-    (outLLVM : LLVMInput (llvmProfile))
-    (emitLCB : BIR s0Lang (lcbProfile) → Except StageFailure (LCBInput (lcbProfile))) :
-    let passesLCB : Passes slice0 (lcbProfile) := { mkBudgetPasses (lcbProfile) with emit := emitLCB }
-    let passesLLVM : Passes slice0 (llvmProfile) := { mkBudgetPasses (llvmProfile) with emit := fun _ => .ok outLLVM }
-    (registry passesLCB).emit.run birLCB =
-      .error (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
-    (registry passesLCB).emit.refusal birLCB
-      (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
-    (registry passesLLVM).emit.run birLLVM = .ok outLLVM := by
-  intro passesLCB passesLLVM
+    (wf : birLLVM.WF (language := s0Core))
+    (supported : firstUnsupported (language := s0Core) birLLVM = none) :
+    let lcbEntry : Stage (BIR s0Lang lcbProfile) StageFailure (LCBInput lcbProfile) :=
+      (registry (StageInterfaceControls.backendControlPasses _)).emit
+    let llvmEntry : Stage (BIR s0Lang llvmProfile) StageFailure (LLVMInput llvmProfile) :=
+      (registry (StageInterfaceControls.backendControlPasses _)).emit
+    lcbEntry.run birLCB = .error (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
+    lcbEntry.refusal birLCB (.resource (LCBInput.trapCapacityRefusal birLCB.sites.size)) ∧
+    ∃ out, llvmEntry.run birLLVM = .ok out := by
+  intro lcbEntry llvmEntry
   refine ⟨?_, Or.inl ⟨hOverLCB, rfl⟩, ?_⟩
-  · dsimp only [registry, PassFunctions.emitEntry, lcbProfile, emitGuarded]
-    exact ite_eq_left hOverLCB
-  · have hEq : firstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
-        (profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩) birLLVM = none := hSupLLVM
-    dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
-    rw [hEq]; rfl
+  · change emitGuarded (language := s0Core) (Concrete.Backend.ValidateEmit.emit (language := s0Core)) birLCB = _
+    refine (Concrete.Backend.ValidateEmit.emitGuarded_emit_lcb (language := s0Core) birLCB).trans ?_
+    unfold Concrete.Backend.EmitLCB.emitBIR Concrete.Backend.EmitLCB.emitBIRUnvalidated
+    simp only [lcbProfile, bne_self_eq_false, Bool.false_eq_true, hOverLCB,
+      ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+    rfl
+  · obtain ⟨out, emitted, _⟩ := Concrete.Backend.EmitLLVM.emitBIR_ok_of_wf rfl wf supported
+    refine ⟨out, ?_⟩
+    change emitGuarded (language := s0Core) (Concrete.Backend.ValidateEmit.emit (language := s0Core)) birLLVM = _
+    exact (Concrete.Backend.ValidateEmit.emitGuarded_emit_llvm (language := s0Core) birLLVM).trans emitted
+
+section FinalCarrier
+
+open StageInterfaceControls.SSAFixtures
+
+private def finalGuard (body : List (SSAOp lowering)) : SSABlock lowering :=
+  { guardedAdd 20 22 with body }
+
+private def finalGuardGraph (guard : SSABlock lowering) : SSAGraph lowering :=
+  ⟨addEntry.id, #[guard, ⟨⟨1⟩, [], [], .trap .overflow addOrigin, []⟩, addContinuation, addEntry]⟩
+
+example :
+    let guard := guardedAdd 20 22
+    (finalGuardGraph guard).BlockGuardsAddWithOverflow guard .u8 addOrigin ⟨0⟩ ⟨1⟩
+      (byteRead 20) (byteRead 22) ⟨⟨2⟩, [⟨byteTy, .value ⟨0⟩⟩]⟩ addContinuation ⟨2⟩ := by
+  intro guard
+  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, ⟨⟨1⟩, [], [], .trap .overflow addOrigin, []⟩, rfl, rfl,
+    by simp [finalGuardGraph], rfl,
+    rfl, rfl, rfl, by simp [finalGuardGraph], rfl, by decide, rfl, 0, rfl, rfl⟩
+
+example :
+    let guard := finalGuard ((guardedAdd 20 22).body ++
+      [.synthetic (.entryPrologue main) (.transfer [] [])])
+    ¬ (finalGuardGraph guard).BlockGuardsAddWithOverflow guard .u8 addOrigin ⟨0⟩ ⟨1⟩
+      (byteRead 20) (byteRead 22) ⟨⟨2⟩, [⟨byteTy, .value ⟨0⟩⟩]⟩ addContinuation ⟨2⟩ := by
+  intro guard h
+  have last := h.2.1
+  cases last
+
+end FinalCarrier
 
 end StageInterfaceControls.CheckedAddControls

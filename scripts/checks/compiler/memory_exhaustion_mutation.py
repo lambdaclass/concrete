@@ -56,6 +56,7 @@ from mutant_build import (HarnessError, Measurement, Variant, build_variants, co
 # (mutant_build.configure: the largest is the declared peak, the most threads the thread cap).
 MEASUREMENTS = [
     Measurement(1266, 1, "x86-64 Linux, CI run 46934101647"),
+    Measurement(1308, 1, "x86-64 Linux, R-0743 window 4a, 2026-12-03"),
 ]
 
 CONTROL = Path("Concrete/Memory/TransferRollbackControl.lean")
@@ -447,6 +448,101 @@ theorem virtual_address_admitted (project : Project) (origin : Origin) (profile 
     raise HarnessError(f"{variant.label}: unexpected address verdict\n{result.stdout}{result.stderr}")
 
 
+def adapt_hosted_step_proofs(source, view, shape):
+    """The mutants still preserve effects and leave the source observation unchanged."""
+    effects_head = f"theorem {view}.step_effects "
+    absent_head = f"theorem {view}.terminalObservation_none_of_step "
+    equality = "⟨⟨_, _⟩, eq⟩" if shape == "swapped" else "⟨_, _, eq⟩"
+    witness = "⟨⟨p, hP⟩, -⟩" if shape == "swapped" else "⟨p, hP, -⟩"
+    start = source.index(effects_head)
+    end = source.index("\n\n", start)
+    effects = replace_once(source[start:end],
+                           "    · obtain ⟨rfl, -⟩ := hS\n      exact ⟨[], by simp⟩",
+                           f"    · obtain {equality} := hS\n      exact ⟨[], by rw [eq]; simp⟩")
+    source = source[:start] + effects + source[end:]
+    start = source.index(absent_head)
+    end = source.index("\n\n", start)
+    absent = replace_once(source[start:end], "⟨-, p, hP⟩", witness)
+    return source[:start] + absent + source[end:]
+
+
+REG_VIEW_STEP = (
+    "    n = {s with resourceExhausted := true} ∧ ∃ p, rv.StepOutcome s p true"
+)
+REG_VIEW_COMMITS = (
+    "    ∃ p, rv.StepOutcome s p true ∧ n = {s with resourceExhausted := true, bytes := p.bytes}"
+)
+REG_VIEW_CONTROL = Path("Concrete/Memory/RegViewTransferRollbackControl.lean")
+REG_VIEW_NAMESPACE = "Concrete.Memory.RegViewTransferRollbackControl"
+REG_VIEW_PROBE = """
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.TransferRollbackControl
+
+theorem probe_committed_register_bytes :
+    ¬ ∀ next, groupedView.Step (language := Language) (openByte 2) next →
+      next.resourceExhausted = true → next = {openByte 2 with resourceExhausted := true} := by
+  intro rollback
+  obtain ⟨abandoned, run, differs⟩ := grouped_exhausting_write
+  let kept : State := {openByte 2 with resourceExhausted := true, bytes := abandoned.bytes}
+  have step : groupedView.Step (language := Language) (openByte 2) kept := by
+    with_unfolding_all exact ⟨abandoned, run, rfl⟩
+  exact differs (congrArg (·.bytes) (rollback kept step rfl))
+
+#print axioms grouped_transfer_rollback
+#print axioms probe_committed_register_bytes
+"""
+SYNTHETIC_TRAP = "  | .synthetic _ _ => none"
+
+
+def register_view_variants(source):
+    graph = module_graph([REG_VIEW_CONTROL])
+    failure = replace_once(source, REG_VIEW_STEP, REG_VIEW_COMMITS)
+    failure = adapt_hosted_step_proofs(failure, "RegView", "bytes")
+    start = source.index("def RegView.opTrap ")
+    end = source.index("\n\n", start)
+    trap = replace_once(source[start:end], SYNTHETIC_TRAP,
+                        "  | .synthetic _ _ => rv.metaView.origins.head?.map (fun origin => (.overflow, origin))")
+    trap = source[:start] + trap + source[end:]
+    roots = [REG_VIEW_CONTROL]
+    return [
+        Variant("register transfer rollback control", roots, {}, graph),
+        Variant("RegView.Step commits abandoned bytes", roots, {CONTRACTS: failure}, graph,
+                skip=["Concrete.Memory.RegViewTransferRollbackControl"]),
+        Variant("RegView.opTrap observes synthetic glue", roots, {CONTRACTS: trap}, graph),
+    ]
+
+
+def register_view_verdict(variant):
+    if variant.label == "RegView.opTrap observes synthetic glue":
+        failure = variant.failure
+        if failure is None or failure.module != CONTRACTS_MODULE:
+            raise HarnessError(f"{variant.label}: Contracts did not reject the mutation")
+        mutated = variant.changes[CONTRACTS]
+        start = next(i for i, line in enumerate(mutated.splitlines(), 1)
+                     if line.startswith("theorem RegView.terminalObservation_none_of_step"))
+        end = next(i for i, line in enumerate(mutated.splitlines(), 1)
+                   if line.startswith("theorem RegView.hostedResult_none_of_step"))
+        found = failure.errors()
+        if found and all(line is not None and start <= line < end for line, _ in found):
+            return "killed", "the observation proof rejects a trap result from synthetic glue"
+        raise HarnessError(f"{variant.label}: unexpected build failure {found}")
+
+    variant.require_built()
+    probe = variant.directory / "RegViewRollback.lean"
+    text = REG_VIEW_CONTROL.read_text() + f"\nnamespace {REG_VIEW_NAMESPACE}\n" + REG_VIEW_PROBE + f"\nend {REG_VIEW_NAMESPACE}\n"
+    probe.write_text(text)
+    result = run_lean(["--json", probe], variant.env, observer_options(REG_VIEW_CONTROL))
+    failing, tainted = failing_declarations(text, result.stdout)
+    if result.returncode != 1:
+        raise HarnessError(f"{variant.label}: unexpected Lean result (exit {result.returncode})")
+    if variant.label == "register transfer rollback control":
+        if set(failing) == {"probe_committed_register_bytes"} and "grouped_transfer_rollback" not in tainted:
+            return "ok", "the rollback pin compiles and the refutation fails"
+    elif set(failing) == {"grouped_transfer_rollback"} and "probe_committed_register_bytes" not in tainted:
+        return "killed", "the rollback pin fails and the kernel proves that bytes can be committed"
+    raise HarnessError(f"{variant.label}: unexpected observer failures {first_lines(failing)}, tainted {tainted}")
+
+
 def main():
     configure(MEASUREMENTS)
     source = CONTRACTS.read_text(encoding="utf-8")
@@ -467,7 +563,11 @@ def main():
                   flush=True)
             labels.append((label, "anchor-missing"))
             continue
-        variant = Variant(label, [CONTROL], {CONTRACTS: source.replace(old, new)}, graph)
+        patched = source.replace(old, new)
+        if old == STEP_CLAUSE:
+            shape = "swapped" if "bytes :=" not in new else "bytes"
+            patched = adapt_hosted_step_proofs(patched, "Memory", shape)
+        variant = Variant(label, [CONTROL], {CONTRACTS: patched}, graph)
         verdicts[label] = (no_failure_verdict if target is None else
                            lambda v, target=target, probe=probe: mutant_verdict(v, target, probe))
         variants.append(variant)
@@ -483,6 +583,10 @@ def main():
         "address operand clause control": "ok",
         "address materialization omitted": "killed",
     })
+    for variant in register_view_variants(source):
+        variants.append(variant)
+        verdicts[variant.label] = register_view_verdict
+        expected[variant.label] = "ok" if variant.label == "register transfer rollback control" else "killed"
     results = build_variants(variants, lambda variant: verdicts[variant.label](variant))
     for variant, (verdict, detail) in zip(variants, results):
         print(f"verdict\t{variant.label}\t{verdict}\t{detail} ({variant.summary()})", flush=True)
@@ -492,7 +596,7 @@ def main():
              if verdict != expected[label]]
     if wrong:
         raise SystemExit("unexpected verdicts: " + "; ".join(wrong))
-    print(f"ok   every memory-exhaustion mutant is killed ({len(MUTANTS) + 3}); "
+    print(f"ok   every memory-exhaustion mutant is killed ({len(MUTANTS) + 5}); "
           f"the controls are {', '.join(verdict for *_, verdict in CONTROLS)}", flush=True)
 
 

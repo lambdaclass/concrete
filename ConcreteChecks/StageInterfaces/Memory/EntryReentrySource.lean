@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Memory.Lowering
 import Concrete.Memory.Refinement
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
@@ -8,7 +8,7 @@ set_option maxHeartbeats 4000000
 namespace StageInterfaceControls.EntryReentry
 
 /-- A call enters a helper whose only reachable edge writes 7 back to its own materialized entry parameter. -/
-abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 abbrev low := EarlyLowering slice0
 abbrev L := sliceLanguage slice0
 abbrev base := bindReturnControl slice0
@@ -39,13 +39,17 @@ def src : EarlyMem slice0 profile := {
   layouts := [(base.entry, []), (helper, [(⟨0⟩, ⟨1, 1, .nil⟩)])]
   mutableLocals := [(helper, [⟨0⟩])]}
 
+def workFixture (limit : Nat) : EarlyMem slice0 { profile with maxSSAWork := limit } :=
+  { project := src.project, entry := src.entry, declarations := src.declarations
+    signatures := src.signatures, functions := src.functions, storage := src.storage
+    layouts := src.layouts, mutableLocals := src.mutableLocals }
+
 theorem admitted : src.HandoffWF (language := L) := by
   letI := L.typeDecidableEq
   exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
 
 abbrev S := MemoryRegisters L profile
 abbrev sem := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
-abbrev tgt := Interfaces.SSA.Execution (lang := low) (language := L) (profile := profile)
 abbrev seven : EarlyValue := .scalar (.int .u8 7)
 def s0 : S := ⟨⟨base.entry,⟨0⟩,0,[],[],[],[],[],[],[]⟩,Mem.Memory.empty,[],[],{},0,false⟩
 def arrived : S := {s0 with frame := helper, callers := [⟨s0.advance.toMemoryFrame, none⟩]}

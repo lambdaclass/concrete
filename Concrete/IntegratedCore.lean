@@ -191,8 +191,8 @@ theorem lowerUnchecked_sound {slice : Slice} {profile : Profile} (passes : Passe
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs (error, drop info) in
-#check fun (p : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) =>
-  (RoutePipeline.mk p : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked)
+#check fun (p : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) =>
+  (RoutePipeline.mk p : RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked)
 
 section LCB
 

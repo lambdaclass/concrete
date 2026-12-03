@@ -1,3 +1,6 @@
+import Concrete.SealedEquations.Interfaces.Carriers
+import ConcreteChecks.StageInterfaces.EmptyJump
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
 import Concrete.Lex.StreamProofs
@@ -76,7 +79,7 @@ private def orig0 : Origin := ⟨⟨0⟩, span0, ⟨.function ctrlMain, ⟨[]⟩
 private def orig1 : Origin := ⟨⟨1⟩, span1, ⟨.function ctrlMain, ⟨[]⟩⟩⟩
 private def origHelper : Origin := ⟨⟨2⟩, span1, ⟨.function ctrlHelper, ⟨[]⟩⟩⟩
 
-private def llvmProfile : Profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩
+private def llvmProfile : Profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩
 
 private def trapLine0 : String :=
   s!"concrete: trap: overflow at {mainSourcePath.render.text}:1:19 (site 0)\n"
@@ -237,48 +240,48 @@ private def mkRegState (profile : Profile) (fn : FnId) (blk : Nat) (pc : Nat)
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   RoutePipeline.mk _pLCB
 
 /--
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   RoutePipeline.mk _pLCB
 
 /--
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked :=
+example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   RoutePipeline.mk _pLLVM
 
 /--
 error: Unknown constant `Concrete.Interfaces.RoutePipeline.mk`
 -/
 #guard_msgs in
-example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   RoutePipeline.mk _pLLVM
 
 /--
 error: Invalid `⟨...⟩` notation: Constructor for `Concrete.Interfaces.RoutePipeline` is marked as private
 -/
 #guard_msgs in
-example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (_pLCB : Pipeline Source (BackendOutput ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   ⟨_pLCB⟩
 
 /--
 error: Invalid `⟨...⟩` notation: Constructor for `Concrete.Interfaces.RoutePipeline` is marked as private
 -/
 #guard_msgs in
-example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096⟩)) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (_pLLVM : Pipeline Source (BackendOutput ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩)) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   ⟨_pLLVM⟩
 
 /--
@@ -291,16 +294,16 @@ error: Unknown constant `Concrete.Interfaces.Registry.mk`
 error: Invalid `⟨...⟩` notation: Constructor for `Concrete.Interfaces.Registry` is marked as private
 -/
 #guard_msgs in
-example : Registry slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ :=
+example : Registry slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ :=
   ⟨⟩
 
 -- Positive baseline controls: matching indices elaborate via `Registry.pipeline`.
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   Registry.pipeline passes .checked
 
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   Registry.pipeline passes .unchecked
 
 -- Cross-index rejections on `.checked` (`slice`, `route`, `backend`, `maxBIRSlots`,
@@ -311,18 +314,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline sliceOne
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline sliceOne ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -331,18 +334,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -351,18 +354,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -371,18 +374,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 4,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 4, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 4, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -391,18 +394,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 8192 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 8192,
+      maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 8192, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -411,18 +414,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := LCB.Target.aarch64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .aarch64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -431,18 +434,18 @@ error: Type mismatch
   rp
 has type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.checked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.lcb, backendTarget := LCB.Target.aarch64Macos, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .aarch64Macos, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .aarch64Macos, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .checked
   rp
 
@@ -454,17 +457,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline sliceOne
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline sliceOne ⟨.llvm, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline sliceOne ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -474,17 +477,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.checked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩ .checked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩ .checked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -494,17 +497,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
-    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+    { backend := BackendKind.lcb, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8, maxImageStackBytes := 4096,
+      maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.lcb, .x86_64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -514,17 +517,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 4,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 4, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 4, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -534,17 +537,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 8192 }
+      maxImageStackBytes := 8192, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 8192⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .x86_64Linux, 8, 8192, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -554,17 +557,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.aarch64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .aarch64Linux, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .aarch64Linux, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -574,17 +577,17 @@ error: Type mismatch
 has type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.x86_64Linux, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 but is expected to have type
   RoutePipeline slice0
     { backend := BackendKind.llvm, backendTarget := LCB.Target.aarch64Macos, maxBIRSlots := 8,
-      maxImageStackBytes := 4096 }
+      maxImageStackBytes := 4096, maxSSAWork := 1000000 }
     Route.unchecked
 -/
 #guard_msgs in
-example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096⟩) :
-    RoutePipeline slice0 ⟨.llvm, .aarch64Macos, 8, 4096⟩ .unchecked :=
+example (passes : Passes slice0 ⟨.llvm, .x86_64Linux, 8, 4096, 1000000⟩) :
+    RoutePipeline slice0 ⟨.llvm, .aarch64Macos, 8, 4096, 1000000⟩ .unchecked :=
   let rp := Registry.pipeline passes .unchecked
   rp
 
@@ -665,22 +668,20 @@ private theorem renameAccount_singleton (f : Nat → Nat) (b : Nat) :
 private theorem renameMIRPass_mirBlock (f : Nat → Nat) (b : Nat) :
     renameMIRPass f (mirBlock b) = some (mirBlock (f b), renameBoundaryAcc b (f b)) := by
   simp [renameMIRPass, mirBlock, renameCFG, renameTerm, AtLang.occurrences, MIR.occurrences,
-    CFG.occurrences, Block.occurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
+    CFG.locatedOccurrences, Block.locatedOccurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
 
 private theorem renameMemoryPass_memBlock (f : Nat → Nat) (b : Nat) :
     renameMemoryPass f (memBlock b) = some (memBlock (f b), renameBoundaryAcc b (f b)) := by
   simp [renameMemoryPass, memBlock, renameCFG, renameTerm, AtLang.occurrences, Memory.occurrences,
-    CFG.occurrences, Block.occurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
+    CFG.locatedOccurrences, Block.locatedOccurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
 
 private theorem renameSSAPass_ssaBlock (f : Nat → Nat) (b : Nat) :
     renameSSAPass f (ssaBlock b) = some (ssaBlock (f b), renameBoundaryAcc b (f b)) := by
-  simp [renameSSAPass, ssaBlock, renameCFG, renameTerm, AtLang.occurrences, SSA.occurrences,
-    CFG.occurrences, Block.occurrences, Terminator.trapOrigin, renameAccount_singleton]; rfl
+  with_unfolding_all rfl
 
 private theorem renameBIRPass_birBlock (f : Nat → Nat) (b : Nat) :
     renameBIRPass f (birBlock b) = some (birBlock (f b), renameBoundaryAcc b (f b)) := by
-  simp [renameBIRPass, birBlock, renameCFG, renameBIRTerm, AtLang.occurrences, BIR.occurrences,
-    CFG.occurrences, Block.occurrences, renameAccount_singleton]; rfl
+  with_unfolding_all rfl
 
 private def entryBlockId {L P I T : Type} (entry : FnId) (fns : AList FnId (L × CFG P I T)) : Nat :=
   match AList.lookup fns entry with
@@ -751,7 +752,7 @@ private theorem emit_birBlock
     (hSup : firstUnsupported (language := s0Core) (birBlock b) = none) :
     (registry (mkTestPasses passesAt)).emit.run (birBlock b) = .ok (llvmTagOut b) := by
   have hEq : firstUnsupported (language := sliceLanguage slice0) (lang := sliceLoweringLanguage slice0)
-      (profile := ⟨.llvm, .x86_64Linux, 64, 4096⟩) (birBlock b) = none := hSup
+      (profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩) (birBlock b) = none := hSup
   dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
   rw [hEq]
   simp only [mkTestPasses, entryBlockId, birBlock, AList.lookup]
@@ -1090,22 +1091,33 @@ private theorem mirBlock_wf (b : Nat) : (mirBlock b).HandoffWF (language := s0Co
   obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple hfn
   cases hloc
 
+private theorem singletonEmptyBodies {rv : RegView s0Lang llvmProfile} {b : Nat}
+    (body : rv.bodies = [(ctrlMain, [(⟨b⟩, [])])]) :
+    rv.BodiesFormed (language := s0Core) := by
+  intro fn hf block hb op ho
+  rw [body] at hf
+  cases List.mem_singleton.mp hf
+  cases List.mem_singleton.mp hb
+  cases ho
+
 private theorem ssaBlock_wf (b : Nat)
     (hReg : (ssaBlock b).RegisterFormation (language := s0Core)) :
     (ssaBlock b).WF (language := s0Core) := by
-  have hView : (ssaBlock b).memoryView (language := s0Core) = memBlock b := by
+  have hView : ((ssaBlock b).regView (language := s0Core)).metaView = memBlock b := by
     with_unfolding_all rfl
-  exact ⟨hReg, hView ▸ (memBlock_handoffWF b).1⟩
+  exact ⟨hReg, hView ▸ (memBlock_handoffWF b).1,
+    singletonEmptyBodies (by with_unfolding_all rfl), by with_unfolding_all rfl⟩
 
 private theorem birBlock_wf (b : Nat)
     (hReg : (birBlock b).RegisterFormation (language := s0Core)) :
     (birBlock b).WF (language := s0Core) := by
-  have hView : (birBlock b).memoryView (language := s0Core) = memBlock b := by
+  have hView : ((birBlock b).regView (language := s0Core)).metaView = memBlock b := by
     with_unfolding_all rfl
   have hSlots : (birBlock b).frameSlots ≤ llvmProfile.maxBIRSlots := by
     have h0 : (birBlock b).frameSlots = 0 := by with_unfolding_all rfl
     rw [h0]; decide
-  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hView ▸ (memBlock_handoffWF b).1⟩
+  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h),
+    ⟨hView ▸ (memBlock_handoffWF b).1, singletonEmptyBodies (by with_unfolding_all rfl), by with_unfolding_all rfl⟩⟩
   · intro fn hfn blk hblk slot htrap
     rcases List.mem_singleton.mp hfn with rfl
     rcases List.mem_singleton.mp hblk with rfl
@@ -1176,6 +1188,37 @@ private theorem memBlock_refines (b1 b2 : Nat) :
     (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
     ((memBlock_trace b1).trans (memBlock_trace b2).symm)
 
+private theorem emptyRegisterResult (proj : Project) (b : Nat) :
+    (BIR.Execution (language := s0Core)).result {birBlock b with project := proj}
+      (mkRegState llvmProfile ctrlMain b 0 [] [] []) (retObs 42) := by
+  let input : BIR s0Lang llvmProfile := {birBlock b with project := proj}
+  let view := input.regView (language := s0Core)
+  let state := mkRegState llvmProfile ctrlMain b 0 [] [] []
+  have block : view.metaView.blockAt (language := s0Core) state =
+      some ⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩ := by
+    with_unfolding_all change ({memBlock b with project := proj} : Memory s0Lang llvmProfile).blockAt state = _
+    simp [Memory.blockAt, Memory.graphAt, memBlock, state, mkRegState, AList.lookup, Array.find?]
+  have body : view.bodyAt (language := s0Core) state.frame state.block = some [] := by
+    simp [view, input, birBlock, state, mkRegState, BIR.regView, registerView, RegView.bodyAt, AList.lookup]
+  apply BIR.execution_result_iff.mpr
+  change hostedOf proj (view.terminalObservation (language := s0Core) state) _ = _
+  have terminal : view.terminalObservation (language := s0Core) state =
+      some (.returned 42 ByteArray.empty) := by
+    unfold RegView.terminalObservation
+    simp only [show state.resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte]
+    rw [body, block]
+    with_unfolding_all rfl
+  rw [terminal]
+  rfl
+
+private theorem emptyRegisterInitial (proj : Project) (b : Nat) :
+    (BIR.Execution (language := s0Core)).initial {birBlock b with project := proj}
+      (mkRegState llvmProfile ctrlMain b 0 [] [] []) := by
+  apply BIR.execution_initial_iff.mpr
+  simp [BIR.regView, RegView.entryState, registerView, birBlock, Memory.graphAt,
+    AList.lookup, Array.find?, mkRegState]
+  rfl
+
 private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     (hRegSSA : (ssaBlock b2).RegisterFormation (language := s0Core))
     (hRegBIR : (birBlock b2).RegisterFormation (language := s0Core)) :
@@ -1202,7 +1245,7 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [AtLang.originOf, AtLang.occurrences, MIR.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [AtLang.originOf, AtLang.occurrences, MIR.occurrences, CFG.locatedOccurrences, Block.locatedOccurrences,
           mirBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
@@ -1224,7 +1267,7 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     · intro out hout; rcases List.mem_singleton.mp hout with rfl
       exact ⟨⟨ctrlMain, ⟨b1⟩, .boundary 0⟩,
         by simp [Account.MapsTo, Account.sourcesOf, renameBoundaryAcc, AList.lookup],
-        by simp [AtLang.originOf, AtLang.occurrences, Memory.occurrences, CFG.occurrences, Block.occurrences,
+        by simp [AtLang.originOf, AtLang.occurrences, Memory.occurrences, CFG.locatedOccurrences, Block.locatedOccurrences,
           memBlock, AList.lookup]⟩
     · intro out src hmap
       obtain ⟨srcs, hmem, hsrc⟩ := ((renameBoundaryAcc b1 b2).mapsTo_iff_mem_mapped out src).mp hmap
@@ -1276,8 +1319,6 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
       rcases List.mem_singleton.mp hsrc with rfl
       exact ⟨by simp, fun h => nomatch h⟩
   have hMirView (b : Nat) : (mirBlock b).logicalView (language := s0Core) = memBlock b := by with_unfolding_all rfl
-  have hSsaView (b : Nat) : (ssaBlock b).memoryView (language := s0Core) = memBlock b := by with_unfolding_all rfl
-  have hBirView (b : Nat) : (birBlock b).memoryView (language := s0Core) = memBlock b := by with_unfolding_all rfl
   have hRefMIR : BehaviorRefinement (MIR.Execution (language := s0Core)) (MIR.Execution (language := s0Core))
       (MIR.Execution (language := s0Core)).result (MIR.Execution (language := s0Core)).result
       (mirBlock b1) (mirBlock b2) := by
@@ -1311,18 +1352,24 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
     let p0 := mkRegState llvmProfile ctrlMain b1 0 [] [] []
     let q0 := mkRegState llvmProfile ctrlMain b2 0 [] [] []
     have hpRes : (SSA.Execution (language := s0Core)).result (ssaBlock b1) p0 (retObs 42) := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_hostedResult b1
+      with_unfolding_all exact emptyRegisterResult ctrlProj b1
     have hqRes : (SSA.Execution (language := s0Core)).result (ssaBlock b2) q0 (retObs 42) := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_hostedResult b2
+      with_unfolding_all exact emptyRegisterResult ctrlProj b2
     have htr : (SSA.Execution (language := s0Core)).trace (ssaBlock b1) p0 =
         (SSA.Execution (language := s0Core)).trace (ssaBlock b2) q0 := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView, hSsaView]
-      exact (memBlock_trace b1).trans (memBlock_trace b2).symm
+      have left := SSA.execution_result_iff.mp hpRes
+      have right := SSA.execution_result_iff.mp hqRes
+      with_unfolding_all
+        change [] ++ (((ssaBlock b1).regView.hostedResult (language := s0Core) p0).map _).getD [] =
+          [] ++ (((ssaBlock b2).regView.hostedResult (language := s0Core) q0).map _).getD []
+      with_unfolding_all rw [left, right]
     have hpInit : (SSA.Execution (language := s0Core)).initial (ssaBlock b1) p0 := by
-      unfold SSA.Execution Semantics.onInput; dsimp only; rw [hSsaView]; exact memBlock_initial b1
+      with_unfolding_all exact emptyRegisterInitial ctrlProj b1
     have hqInit : ∀ s, (SSA.Execution (language := s0Core)).initial (ssaBlock b2) s → s = q0 := by
-      intro s hs; unfold SSA.Execution Semantics.onInput at hs; dsimp only at hs
-      rw [hSsaView] at hs; exact (memBlock_entryState b2 s).mp hs
+      intro state initial
+      exact (SSA.execution_initial_iff.mp initial).trans
+        (SSA.execution_initial_iff.mp (by with_unfolding_all exact emptyRegisterInitial ctrlProj b2 :
+          (SSA.Execution (language := s0Core)).initial (ssaBlock b2) q0)).symm
     exact (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
       (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
       htr
@@ -1331,19 +1378,23 @@ private theorem passPost_renameBlock_all_four (b1 b2 : Nat)
       (birBlock b1) (birBlock b2) := by
     let p0 := mkRegState llvmProfile ctrlMain b1 0 [] [] []
     let q0 := mkRegState llvmProfile ctrlMain b2 0 [] [] []
-    have hpRes : (BIR.Execution (language := s0Core)).result (birBlock b1) p0 (retObs 42) := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_hostedResult b1
-    have hqRes : (BIR.Execution (language := s0Core)).result (birBlock b2) q0 (retObs 42) := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_hostedResult b2
+    have hpRes : (BIR.Execution (language := s0Core)).result (birBlock b1) p0 (retObs 42) :=
+      emptyRegisterResult ctrlProj b1
+    have hqRes : (BIR.Execution (language := s0Core)).result (birBlock b2) q0 (retObs 42) :=
+      emptyRegisterResult ctrlProj b2
+    have hpInit := emptyRegisterInitial ctrlProj b1
+    have hqInitProof := emptyRegisterInitial ctrlProj b2
+    have hqInit : ∀ s, (BIR.Execution (language := s0Core)).initial (birBlock b2) s → s = q0 := by
+      intro state initial
+      exact (BIR.execution_initial_iff.mp initial).trans (BIR.execution_initial_iff.mp hqInitProof).symm
     have htr : (BIR.Execution (language := s0Core)).trace (birBlock b1) p0 =
         (BIR.Execution (language := s0Core)).trace (birBlock b2) q0 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView, hBirView]
-      exact (memBlock_trace b1).trans (memBlock_trace b2).symm
-    have hpInit : (BIR.Execution (language := s0Core)).initial (birBlock b1) p0 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hBirView]; exact memBlock_initial b1
-    have hqInit : ∀ s, (BIR.Execution (language := s0Core)).initial (birBlock b2) s → s = q0 := by
-      intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs
-      rw [hBirView] at hs; exact (memBlock_entryState b2 s).mp hs
+      have left := BIR.execution_result_iff.mp hpRes
+      have right := BIR.execution_result_iff.mp hqRes
+      with_unfolding_all
+        change [] ++ ((birBlock b1).regView.hostedResult p0 |>.map _).getD [] =
+          [] ++ ((birBlock b2).regView.hostedResult q0 |>.map _).getD []
+      with_unfolding_all rw [left, right]
     exact (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
       (fun o => ⟨fun h => (Option.some.inj (hqRes.symm.trans h)).symm, fun h => h ▸ hqRes⟩)
       htr
@@ -1423,14 +1474,14 @@ private theorem isRet42Term_eq
   | trap _ => cases h
 
 private def isRet42Block (srcB : Nat) (blk : Block (Sigma (SSAValue s0Core.operands.Ty))
-    (LocatedOp (SSAInst s0Lang))
+    (SSAOp s0Lang)
     (BIRTerm (Sigma (SSARead s0Core.operands.Ty s0Lang.literal)) (SSARead s0Core.operands.Ty s0Lang.literal boolTy))) : Bool :=
   match blk.params, blk.body, blk.boundaryOrigins with
   | [], [], o :: [] => decide (blk.id.id = srcB ∧ o = orig0) && isRet42Term blk.ending
   | _, _, _ => false
 
 private theorem isRet42Block_eq {srcB : Nat} {blk : Block (Sigma (SSAValue s0Core.operands.Ty))
-    (LocatedOp (SSAInst s0Lang))
+    (SSAOp s0Lang)
     (BIRTerm (Sigma (SSARead s0Core.operands.Ty s0Lang.literal)) (SSARead s0Core.operands.Ty s0Lang.literal boolTy))}
     (h : isRet42Block srcB blk = true) :
     blk = ⟨⟨srcB⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩ := by
@@ -1520,10 +1571,8 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
       (renameBoundaryAcc b1 b2) := by
   let inB : BIR s0Lang llvmProfile := { birBlock b1 with project := proj }
   let outB : BIR s0Lang llvmProfile := { birBlock b2 with project := proj }
-  let inM : Memory s0Lang llvmProfile := { memBlock b1 with project := proj }
-  let outM : Memory s0Lang llvmProfile := { memBlock b2 with project := proj }
-  have hInView : inB.memoryView (language := s0Core) = inM := by with_unfolding_all rfl
-  have hOutView : outB.memoryView (language := s0Core) = outM := by with_unfolding_all rfl
+  let outM : Memory s0Lang llvmProfile := {memBlock b2 with project := proj}
+  have hOutView : (outB.regView (language := s0Core)).metaView = outM := by with_unfolding_all rfl
   have hOutMemWF : outM.ViewWF (language := s0Core) := by
     have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
     have hNodupB : ([⟨b2⟩] : List BlockId).Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
@@ -1550,7 +1599,8 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
     have hSlots : outB.frameSlots ≤ llvmProfile.maxBIRSlots := by
       have h0 : outB.frameSlots = 0 := by with_unfolding_all rfl
       rw [h0]; decide
-    refine ⟨hRegBIR, ?_, hSlots, ?_, (fun _ h => nomatch h), hOutView ▸ hOutMemWF⟩
+    refine ⟨hRegBIR, ?_, hSlots, ?_, (fun _ h => nomatch h),
+      ⟨hOutView ▸ hOutMemWF, singletonEmptyBodies (by with_unfolding_all rfl), by with_unfolding_all rfl⟩⟩
     · intro fn hfn blk hblk slot htrap
       rcases List.mem_singleton.mp hfn with rfl
       rcases List.mem_singleton.mp hblk with rfl
@@ -1581,53 +1631,27 @@ private theorem birBlockP_passPost (proj : Project) (b1 b2 : Nat)
       obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
       rcases List.mem_singleton.mp hsrc with rfl
       exact ⟨by simp, fun h => nomatch h⟩
-  have hTerm (b : Nat) :
-      ({ memBlock b with project := proj } : Memory s0Lang llvmProfile).terminalObservation
-        (mkRegState llvmProfile ctrlMain b 0 [] [] []) = some (.returned 42 ByteArray.empty) := by
-    have hBlk : ({ memBlock b with project := proj } : Memory s0Lang llvmProfile).blockAt
-        (mkRegState llvmProfile ctrlMain b 0 [] [] []) =
-        some ⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩ := by
-      simp [Memory.blockAt, Memory.graphAt, memBlock, mkRegState, AList.lookup, Array.find?]
-    simp only [Memory.terminalObservation]
-    rw [hBlk]; with_unfolding_all rfl
-  have hEntry (b : Nat) : ∀ s, (Memory.Execution (language := s0Core)).initial
-      ({ memBlock b with project := proj } : Memory s0Lang llvmProfile) s ↔
-      s = mkRegState llvmProfile ctrlMain b 0 [] [] [] := by
-    intro s
-    have hFind : (Array.find? (fun blk : MemoryBlock s0Lang => blk.id == ⟨b⟩)
-        #[⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]) =
-        some ⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩ := by
-      simp [Array.find?]
-    with_unfolding_all
-      change (s = ⟨⟨ctrlMain, ⟨b⟩,
-        ((Array.find? (fun blk : MemoryBlock s0Lang => blk.id == ⟨b⟩)
-            #[⟨⟨b⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]).map
-          fun blk => if blk.params.length = 0 then 0 else blk.body.length + 1).getD 0,
-        [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩) ↔ _
-    rw [hFind]; rfl
   let p0 := mkRegState llvmProfile ctrlMain b1 0 [] [] []
   let q0 := mkRegState llvmProfile ctrlMain b2 0 [] [] []
-  have hpRes : (BIR.Execution (language := s0Core)).result inB p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hInView]
-    with_unfolding_all change Option.bind (inM.terminalObservation p0) _ = some (retObs 42)
-    rw [hTerm b1]; rfl
-  have hqRes : (BIR.Execution (language := s0Core)).result outB q0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hOutView]
-    with_unfolding_all change Option.bind (outM.terminalObservation q0) _ = some (retObs 42)
-    rw [hTerm b2]; rfl
+  have hpRes := emptyRegisterResult proj b1
+  have hqRes := emptyRegisterResult proj b2
+  have hpInit := emptyRegisterInitial proj b1
   have hpTr : (BIR.Execution (language := s0Core)).trace inB p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hInView]
-    with_unfolding_all change [] ++ ((Option.bind (inM.terminalObservation p0) _).map _).getD [] = []
-    rw [hTerm b1]; rfl
+    have result := BIR.execution_result_iff.mp hpRes
+    with_unfolding_all
+      change [] ++ (inB.regView.hostedResult (language := s0Core) p0 |>.map _).getD [] = []
+    with_unfolding_all rw [result]
+    rfl
   have hqTr : (BIR.Execution (language := s0Core)).trace outB q0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hOutView]
-    with_unfolding_all change [] ++ ((Option.bind (outM.terminalObservation q0) _).map _).getD [] = []
-    rw [hTerm b2]; rfl
-  have hpInit : (BIR.Execution (language := s0Core)).initial inB p0 := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hInView]; exact (hEntry b1 p0).mpr rfl
+    have result := BIR.execution_result_iff.mp hqRes
+    with_unfolding_all
+      change [] ++ (outB.regView.hostedResult (language := s0Core) q0 |>.map _).getD [] = []
+    with_unfolding_all rw [result]
+    rfl
   have hqInit : ∀ s, (BIR.Execution (language := s0Core)).initial outB s → s = q0 := by
-    intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hOutView] at hs
-    exact (hEntry b2 s).mp hs
+    intro state initial
+    exact (BIR.execution_initial_iff.mp initial).trans
+      (BIR.execution_initial_iff.mp (emptyRegisterInitial proj b2)).symm
   have hRef : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
       (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result inB outB :=
     (DetChain.nil q0).refines ⟨p0, hpInit, .nil p0⟩ hpRes hqInit
@@ -1716,7 +1740,7 @@ theorem nonidentity_block_renaming_passPost_and_validated :
 private def birTwoTrapSites (swap : Bool) : BIR s0Lang llvmProfile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .addWithOverflow .u8 ⟨0⟩ ⟨1⟩ (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
+      [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[255]⟩) (.literal ⟨[1]⟩))],
       .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
   let b1 : Block _ _ _ := ⟨⟨1⟩, [], [], .trap (if swap then ⟨1⟩ else ⟨0⟩), []⟩
   let b2 : Block _ _ _ := ⟨⟨2⟩, [], [], .trap (if swap then ⟨0⟩ else ⟨1⟩), []⟩
@@ -1730,18 +1754,6 @@ private def birTwoTrapB0View : MemoryBlock s0Lang :=
       (.literal ⟨[255]⟩) (.literal ⟨[1]⟩)⟩],
     .branch (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
 
-private def birTwoTrapView (swap : Bool) : Memory s0Lang llvmProfile :=
-  let b1V : MemoryBlock s0Lang := ⟨⟨1⟩, [], [], .trap .overflow (if swap then orig1 else orig0), []⟩
-  let b2V : MemoryBlock s0Lang := ⟨⟨2⟩, [], [], .trap .overflow (if swap then orig0 else orig1), []⟩
-  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [(⟨0⟩, u8Ty), (⟨1⟩, boolTy)], ⟨⟨0⟩, #[birTwoTrapB0View, b1V, b2V]⟩)],
-    [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
-    [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩
-
-private theorem birTwoTrap_view_eq (swap : Bool) :
-    (birTwoTrapSites swap).memoryView (language := s0Core) = birTwoTrapView swap := by
-  cases swap <;> with_unfolding_all rfl
-
 private theorem birTwoTrap_step0 (swap : Bool) :
     let bir := birTwoTrapSites swap
     let s0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
@@ -1753,11 +1765,10 @@ private theorem birTwoTrap_step0 (swap : Bool) :
   let mid0 := mkRegState llvmProfile ctrlMain 0 0 [⟨0⟩] [] []
   let mid1 := mkRegState llvmProfile ctrlMain 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
   let mid2 := mkRegState llvmProfile ctrlMain 0 0 [⟨1⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 0))]
-  have hView := birTwoTrap_view_eq swap
   constructor
-  · unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
+  ·
     refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-    refine ⟨birTwoTrapB0View, rfl, rfl, rfl, Or.inl (by decide),
+    refine (locatedOutcomeAt birTwoTrapB0View (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr ⟨ rfl, rfl, Or.inl (by decide),
       .scalar (.int .u8 255), s0, .scalar (.int .u8 1), s0, 255, 1,
       { s1 with instruction := 0 }, rfl, rfl, rfl, rfl, ?_, rfl⟩
     apply Memory.WriteParams.cons (started := mid0) (stored := mid1)
@@ -1768,21 +1779,20 @@ private theorem birTwoTrap_step0 (swap : Bool) :
       · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
       · exact .nil _
   · intro next ⟨_, hst, _⟩
-    change (bir.memoryView (language := s0Core)).Step s0 next true at hst
-    rw [hView] at hst
-    simp only [Memory.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (bir.regView (language := s0Core)).Step s0 next at hst
+
+    simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = birTwoTrapB0View := Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt (birTwoTrapB0View) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       exact absurd hinst (Memory.addWithOverflow_virtual_cannot_exhaust rfl rfl)
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hinst⟩ := hst
-      have hblkEq : blk = birTwoTrapB0View := Option.some.inj hblk.symm
-      subst hblkEq
+      have hinst := (locatedOutcomeAt (birTwoTrapB0View) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, _, _, lv, a1, rv, a2, x, y, stored, hl, hr, hlv, hrv, hwp, rfl⟩ := hinst
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hl.symm : (lv, a1) = (.scalar (.int .u8 255), s0))
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hr.symm : (rv, a2) = (.scalar (.int .u8 1), s0))
@@ -1818,99 +1828,52 @@ private theorem birTwoTrap_chain (swap : Bool) :
   let s1 := mkRegState llvmProfile ctrlMain 0 1 [⟨1⟩, ⟨0⟩] [⟨1⟩, ⟨0⟩]
     [(⟨1⟩, .scalar (.bool true)), (⟨0⟩, .scalar (.int .u8 0))]
   let b1V : MemoryBlock s0Lang := ⟨⟨1⟩, [], [], .trap .overflow (if swap then orig1 else orig0), []⟩
-  have hView := birTwoTrap_view_eq swap
   obtain ⟨step01, step01u⟩ := birTwoTrap_step0 swap
   have step12 : (BIR.Execution (language := s0Core)).step bir s1 s2 := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
-    cases swap <;>
+    cases swap <;> with_unfolding_all
       exact ⟨by with_unfolding_all rfl,
-        ⟨birTwoTrapB0View, rfl, rfl, .scalar (.bool true), s1, true, rfl, rfl,
-          [], s1, b1V, rfl, rfl, rfl, .nil _⟩,
+        ((locatedOutcomeAt birTwoTrapB0View (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr
+          ⟨rfl, .scalar (.bool true), s1, true, rfl, rfl, [], s1, b1V, rfl, rfl, rfl, .nil _⟩),
         ⟨_, by with_unfolding_all rfl⟩⟩
   have step12u : ∀ next, (BIR.Execution (language := s0Core)).step bir s1 next → next = s2 := by
     intro next ⟨_, hst, _⟩
-    change (bir.memoryView (language := s0Core)).Step s1 next true at hst
-    rw [hView] at hst
-    simp only [Memory.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (bir.regView (language := s0Core)).Step s1 next at hst
+
+    simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hne : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hne])] at hst
-      obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = birTwoTrapB0View := Option.some.inj hblk.symm
-      subst hblkEq
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (birTwoTrapB0View) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool true), s1))
       have hfl : fl = true := by cases htst; rfl
       subst hfl
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar2) = ([], s1))
-      have htgtEq : tgt = b1V := Option.some.inj hba.symm
+      have htgtEq : tgt = b1V := by cases swap <;> with_unfolding_all exact Option.some.inj hba.symm
       subst htgtEq; exact (hpo.2.2 trivial).elim
     | false =>
       rw [ite_eq_right (by simp [hne])] at hst
-      obtain ⟨blk, hblk, hrest⟩ := hst
-      have hblkEq : blk = birTwoTrapB0View := Option.some.inj hblk.symm
-      subst hblkEq
+      have hrest := (locatedOutcomeAt (birTwoTrapB0View) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       obtain ⟨_, val, ar, fl, hrd, htst, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hrd.symm : (val, ar) = (.scalar (.bool true), s1))
       have hfl : fl = true := by cases htst; rfl
       subst hfl
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar2) = ([], s1))
-      have htgtEq : tgt = b1V := Option.some.inj hba.symm
+      have htgtEq : tgt = b1V := by cases swap <;> with_unfolding_all exact Option.some.inj hba.symm
       subst htgtEq
       exact writeParams_nil_eq hwp
   refine ⟨.cons step01 step01u (.cons step12 step12u (.nil s2)), fun o => ?_⟩
   have hr : (BIR.Execution (language := s0Core)).result bir s2 (if swap then trapObs1 else trapObs0) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
     cases swap <;> with_unfolding_all rfl
   exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩
 
 private theorem birTwoTrapSites_wf : (birTwoTrapSites false).WF (language := s0Core) := by
-  have hView := birTwoTrap_view_eq false
-  have hMemWF : ((birTwoTrapSites false).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
-    rw [hView]
-    have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
-    have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
-    have hNodupB : ([⟨0⟩, ⟨1⟩, ⟨2⟩] : List BlockId).Nodup := by decide
-    refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
-    · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
-      · intro fn cls hmem; obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem; exact hNodup01
-      · intro fn ls gr hmem
-        obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple hmem
-        refine ⟨hNodup01, ⟨hNodupB, ⟨_, List.mem_cons_self, rfl⟩, ?_⟩,
-          ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_cons_self, rfl, rfl⟩, ?_⟩⟩
-        · intro blk hblk edge hedge
-          rcases List.mem_cons.mp hblk with rfl | hb1
-          · rcases List.mem_cons.mp hedge with rfl | he2
-            · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl⟩
-            · rcases List.mem_singleton.mp he2 with rfl
-              exact ⟨_, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self), rfl, rfl⟩
-          · rcases List.mem_cons.mp hb1 with rfl | hb2
-            · cases hedge
-            · rcases List.mem_singleton.mp hb2 with rfl; cases hedge
-        · intro blk hblk
-          rcases List.mem_cons.mp hblk with rfl | hb1
-          · exact ⟨trivial, fun op hop => by rcases List.mem_singleton.mp hop with rfl; trivial⟩
-          · rcases List.mem_cons.mp hb1 with rfl | hb2
-            · exact ⟨trivial, fun _ h => nomatch h⟩
-            · rcases List.mem_singleton.mp hb2 with rfl; exact ⟨trivial, fun _ h => nomatch h⟩
-    · intro orig horig
-      have horig' : orig ∈ ([orig0, orig0, orig1] : List Origin) := by with_unfolding_all exact horig
-      rcases List.mem_cons.mp horig' with rfl | h1
-      · exact span0_binds
-      · rcases List.mem_cons.mp h1 with rfl | h2
-        · exact span0_binds
-        · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
-    · refine ⟨hNodup1, fun fn roots hmem => ?_⟩
-      obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-      refine ⟨_, _, List.mem_cons_self, fun root hroot => ?_⟩
-      rcases List.mem_cons.mp hroot with rfl | hrest
-      · exact ⟨u8Ty, List.mem_cons_self⟩
-      · rcases List.mem_singleton.mp hrest with rfl; exact ⟨boolTy, List.mem_cons_of_mem _ List.mem_cons_self⟩
-  refine ⟨by decide, ?_, by decide, ?_, ?_, hMemWF⟩
+  letI := s0Core.typeDecidableEq
+  have metaWF : ((birTwoTrapSites false).regView (language := s0Core)).metaView.ViewWF := (Concrete.Memory.checkView_iff (language := s0Core) ((birTwoTrapSites false).regView (language := s0Core)).metaView).mp (by decide +kernel)
+  refine ⟨by decide, ?_, by decide, ?_, ?_, ⟨metaWF, ?_, by with_unfolding_all rfl⟩⟩
   · intro fn hfn blk hblk slot htrap
     rcases List.mem_singleton.mp hfn with rfl
     rcases List.mem_cons.mp hblk with rfl | hb1
@@ -1931,11 +1894,22 @@ private theorem birTwoTrapSites_wf : (birTwoTrapSites false).WF (language := s0C
     · exact span0_binds
     · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
 
+  · intro fn hf block hb op ho
+    with_unfolding_all
+      cases List.mem_singleton.mp hf
+      rcases List.mem_cons.mp hb with rfl | rest
+      · cases List.mem_singleton.mp ho
+        exact ⟨rfl, span0_binds⟩
+      · rcases List.mem_cons.mp rest with rfl | rest
+        · cases ho
+        · cases List.mem_singleton.mp rest
+          cases ho
+
 private def birSharedOriginTwoOps : BIR s0Lang llvmProfile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[42]⟩) .nil)⟩,
-       ⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨1⟩ () (.cons (.literal ⟨[7]⟩) .nil)⟩],
+      [.located orig0 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨0⟩) () (.cons (.literal ⟨[42]⟩) .nil) [] []),
+       .located orig0 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨1⟩) () (.cons (.literal ⟨[7]⟩) .nil) [] [])],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
@@ -1943,59 +1917,15 @@ private def birSharedOriginTwoOps : BIR s0Lang llvmProfile :=
 private def birSharedOriginDropped : BIR s0Lang llvmProfile :=
   let b0 : Block _ _ _ :=
     ⟨⟨0⟩, [],
-      [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.literal ⟨[42]⟩) .nil)⟩],
+      [.located orig0 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨0⟩) () (.cons (.literal ⟨[42]⟩) .nil) [] [])],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
     [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
 
 private theorem birSharedOriginTwoOps_wf : birSharedOriginTwoOps.WF (language := s0Core) := by
-  have hView : birSharedOriginTwoOps.memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [(⟨0⟩, u8Ty), (⟨1⟩, u8Ty)],
-          ⟨⟨0⟩, #[⟨⟨0⟩, [],
-            [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty)
-              ⟨⟨⟨0⟩, []⟩, .virtual⟩ () (.cons (.literal ⟨[42]⟩) .nil) [] []⟩,
-             ⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty)
-              ⟨⟨⟨1⟩, []⟩, .virtual⟩ () (.cons (.literal ⟨[7]⟩) .nil) [] []⟩],
-            .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩]⟩)],
-        [], [(ctrlMain, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])],
-        [(ctrlMain, [⟨0⟩, ⟨1⟩])], []⟩ := by
-    with_unfolding_all rfl
-  have hMemWF : (birSharedOriginTwoOps.memoryView (language := s0Core)).ViewWF (language := s0Core) := by
-    rw [hView]
-    have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
-    have hNodup01 : ([⟨0⟩, ⟨1⟩] : List PlaceId).Nodup := by decide
-    have hNodupB : ([⟨0⟩] : List BlockId).Nodup := by decide
-    refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
-    · refine ⟨hNodup1, hNodup1, hNodup1, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
-      · intro fn cls hmem; obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem; exact hNodup01
-      · intro fn ls gr hmem
-        obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple hmem
-        refine ⟨hNodup01, ⟨hNodupB, ⟨_, List.mem_cons_self, rfl⟩,
-          fun blk hblk _ hedge => by rcases List.mem_singleton.mp hblk with rfl; cases hedge⟩,
-          ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_cons_self, rfl, rfl⟩,
-            fun blk hblk => by
-              rcases List.mem_singleton.mp hblk with rfl
-              exact ⟨rfl, fun op hop => by
-                rcases List.mem_cons.mp hop with rfl | h2
-                · trivial
-                · rcases List.mem_singleton.mp h2 with rfl; trivial⟩⟩⟩
-    · intro orig horig
-      have horig' : orig ∈ ([orig0, orig0] : List Origin) := by with_unfolding_all exact horig
-      rcases List.mem_cons.mp horig' with rfl | h2
-      · exact span0_binds
-      · rcases List.mem_singleton.mp h2 with rfl; exact span0_binds
-    · refine ⟨hNodup1, fun fn roots hmem => ?_⟩
-      obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-      refine ⟨_, _, List.mem_cons_self, fun root hroot => ?_⟩
-      rcases List.mem_cons.mp hroot with rfl | h2
-      · exact ⟨u8Ty, List.mem_cons_self⟩
-      · rcases List.mem_singleton.mp h2 with rfl; exact ⟨u8Ty, List.mem_cons_of_mem _ List.mem_cons_self⟩
-  refine ⟨by decide, ?_, by decide, ?_, (fun _ h => nomatch h), hMemWF⟩
+  letI := s0Core.typeDecidableEq
+  have metaWF : (birSharedOriginTwoOps.regView (language := s0Core)).metaView.ViewWF := (Concrete.Memory.checkView_iff (language := s0Core) (birSharedOriginTwoOps.regView (language := s0Core)).metaView).mp (by decide +kernel)
+  refine ⟨by decide, ?_, by decide, ?_, (fun _ h => nomatch h), ⟨metaWF, ?_, by with_unfolding_all rfl⟩⟩
   · intro fn hfn blk hblk slot htrap
     rcases List.mem_singleton.mp hfn with rfl
     rcases List.mem_singleton.mp hblk with rfl
@@ -2005,6 +1935,15 @@ private theorem birSharedOriginTwoOps_wf : birSharedOriginTwoOps.WF (language :=
     rcases List.mem_cons.mp horig' with rfl | h2
     · exact span0_binds
     · rcases List.mem_singleton.mp h2 with rfl; exact span0_binds
+
+  · intro fn hf block hb op ho
+    with_unfolding_all
+      cases List.mem_singleton.mp hf
+      cases List.mem_singleton.mp hb
+      rcases List.mem_cons.mp ho with rfl | rest
+      · exact ⟨rfl, span0_binds⟩
+      · cases List.mem_singleton.mp rest
+        exact ⟨rfl, span0_binds⟩
 
 /-- Control 3a: Swapped trap origins (both under position-wise accounting and under cross-mapped
 accounting) AND lost shared-origin occurrence (even though the `Origin` remains in `origins`) are
@@ -2106,8 +2045,8 @@ theorem accountsFor_false_elimination_reasons_rejected :
     let cycleBIR : BIR s0Lang llvmProfile :=
       let b0 : Block _ _ _ :=
         ⟨⟨0⟩, [],
-          [⟨orig0, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨0⟩ () (.cons (.value ⟨1⟩) .nil)⟩,
-           ⟨orig1, .op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) ⟨1⟩ () (.cons (.value ⟨0⟩) .nil)⟩],
+          [.located orig0 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨0⟩) () (.cons (.value ⟨1⟩) .nil) [] []),
+           .located orig1 (.op (opcode := .read) (types := [u8Ty]) (ty := u8Ty) (.reg ⟨1⟩) () (.cons (.value ⟨0⟩) .nil) [] [])],
           .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), []⟩
       ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
         [(ctrlMain, [], ⟨⟨0⟩, #[b0]⟩)], [], #[], [], []⟩
@@ -2161,7 +2100,7 @@ private def birUncalledHelper (helperVal : UInt8) : BIR s0Lang llvmProfile :=
 
 private def birCalledHelper (helperVal : UInt8) : BIR s0Lang llvmProfile :=
   let m0 : Block _ _ _ :=
-    ⟨⟨0⟩, [], [⟨orig0, .call ctrlHelper (some ⟨u8Ty, ⟨0⟩⟩) []⟩],
+    ⟨⟨0⟩, [], [.located orig0 (.call ctrlHelper (some ⟨u8Ty, .reg ⟨0⟩⟩) [] [])],
       .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
   let h0 : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[helperVal]⟩⟩), [origHelper]⟩
   ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
@@ -2170,48 +2109,14 @@ private def birCalledHelper (helperVal : UInt8) : BIR s0Lang llvmProfile :=
 private theorem birUncalledHelper_wf (v : UInt8)
     (hReg : (birUncalledHelper v).RegisterFormation (language := s0Core)) :
     (birUncalledHelper v).WF (language := s0Core) := by
-  have hView : (birUncalledHelper v).memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩),
-         (ctrlHelper, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[v]⟩⟩), [origHelper]⟩]⟩)],
-        [], [(ctrlMain, []), (ctrlHelper, [])], [], []⟩ := by
-    with_unfolding_all rfl
-  have hMemWF : ((birUncalledHelper v).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
-    rw [hView]
-    have hNodup2 : [ctrlMain, ctrlHelper].Nodup := by decide
-    have hNodupB : ([⟨0⟩] : List BlockId).Nodup := by decide
-    refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩,
-      ⟨List.nodup_nil, (fun _ _ h => nomatch h)⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
-    · refine ⟨hNodup2, hNodup2, hNodup2, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
-      · intro fn cls hmem
-        rcases List.mem_cons.mp hmem with h1 | h2
-        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1; exact List.nodup_nil
-        · obtain ⟨rfl, rfl⟩ := mem_singleton_pair h2; exact List.nodup_nil
-      · intro fn ls gr hmem
-        rcases List.mem_cons.mp hmem with h1 | h2
-        · obtain ⟨rfl, h1'⟩ := Prod.mk.inj h1; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1'
-          refine ⟨List.nodup_nil, ⟨hNodupB, ⟨_, List.mem_cons_self, rfl⟩,
-            fun blk hblk _ hedge => by rcases List.mem_singleton.mp hblk with rfl; cases hedge⟩,
-            ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_cons_self, rfl, rfl⟩,
-              fun blk hblk => by rcases List.mem_singleton.mp hblk with rfl; exact ⟨rfl, fun _ h => nomatch h⟩⟩⟩
-        · obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple h2
-          refine ⟨List.nodup_nil, ⟨hNodupB, ⟨_, List.mem_cons_self, rfl⟩,
-            fun blk hblk _ hedge => by rcases List.mem_singleton.mp hblk with rfl; cases hedge⟩,
-            ⟨⟨[], some u8Ty⟩, by simp [AList.lookup, show ctrlMain ≠ ctrlHelper from by decide], ⟨_, List.mem_cons_self, rfl, rfl⟩,
-              fun blk hblk => by rcases List.mem_singleton.mp hblk with rfl; exact ⟨rfl, fun _ h => nomatch h⟩⟩⟩
-    · intro orig horig
-      have horig' : orig ∈ ([orig0, origHelper] : List Origin) := by with_unfolding_all exact horig
-      rcases List.mem_cons.mp horig' with rfl | h2
-      · exact span0_binds
-      · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
+  letI := s0Core.typeDecidableEq
+  have hMemWF : (birUncalledHelper v).regView.metaView.ViewWF (language := s0Core) :=
+    (Concrete.Memory.checkView_iff (language := s0Core) ((birUncalledHelper v).regView (language := s0Core)).metaView).mp
+      (by with_unfolding_all rfl)
   have hSlots : (birUncalledHelper v).frameSlots ≤ llvmProfile.maxBIRSlots := by
     have h0 : (birUncalledHelper v).frameSlots = 0 := by with_unfolding_all rfl
     rw [h0]; decide
-  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hMemWF⟩
+  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), ⟨hMemWF, ?_, by with_unfolding_all rfl⟩⟩
   · intro fn hfn blk hblk slot htrap
     rcases List.mem_cons.mp hfn with rfl | h2
     · rcases List.mem_singleton.mp hblk with rfl; cases htrap
@@ -2223,64 +2128,26 @@ private theorem birUncalledHelper_wf (v : UInt8)
     · exact span0_binds
     · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
 
+  · intro fn hf block hb op ho
+    with_unfolding_all
+      rcases List.mem_cons.mp hf with rfl | hf
+      · cases List.mem_singleton.mp hb
+        cases ho
+      · cases List.mem_singleton.mp hf
+        cases List.mem_singleton.mp hb
+        cases ho
+
 private theorem birCalledHelper_wf (v : UInt8)
     (hReg : (birCalledHelper v).RegisterFormation (language := s0Core)) :
     (birCalledHelper v).WF (language := s0Core) := by
-  have hView : (birCalledHelper v).memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [(⟨0⟩, u8Ty)],
-          ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨orig0, .call ctrlHelper (some ⟨u8Ty, ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩) [] []⟩],
-            .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩]⟩),
-         (ctrlHelper, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[v]⟩⟩), [origHelper]⟩]⟩)],
-        [], [(ctrlMain, [(⟨0⟩, .virtual)]), (ctrlHelper, [])],
-        [(ctrlMain, [⟨0⟩])], []⟩ := by
-    with_unfolding_all rfl
-  have hMemWF : ((birCalledHelper v).memoryView (language := s0Core)).ViewWF (language := s0Core) := by
-    rw [hView]
-    have hNodup2 : [ctrlMain, ctrlHelper].Nodup := by decide
-    have hNodup1 : [ctrlMain].Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil, List.nodup_nil⟩
-    have hNodup0 : ([⟨0⟩] : List PlaceId).Nodup := by decide
-    have hNodupB : ([⟨0⟩] : List BlockId).Nodup := by decide
-    refine ⟨?_, List.mem_cons_self, ?_, (fun _ h => nomatch h),
-      ⟨List.nodup_nil, ⟨List.nodup_nil, (fun _ h => nomatch h)⟩, (fun _ _ h => nomatch h)⟩, ?_,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
-      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
-    · refine ⟨hNodup2, hNodup2, hNodup2, List.nodup_nil, ?_, (fun _ _ h => nomatch h), ?_⟩
-      · intro fn cls hmem
-        rcases List.mem_cons.mp hmem with h1 | h2
-        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1; exact hNodup0
-        · obtain ⟨rfl, rfl⟩ := mem_singleton_pair h2; exact List.nodup_nil
-      · intro fn ls gr hmem
-        rcases List.mem_cons.mp hmem with h1 | h2
-        · obtain ⟨rfl, h1'⟩ := Prod.mk.inj h1; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1'
-          refine ⟨hNodup0, ⟨hNodupB, ⟨_, List.mem_cons_self, rfl⟩,
-            fun blk hblk _ hedge => by rcases List.mem_singleton.mp hblk with rfl; cases hedge⟩,
-            ⟨⟨[], some u8Ty⟩, rfl, ⟨_, List.mem_cons_self, rfl, rfl⟩,
-              fun blk hblk => by
-                rcases List.mem_singleton.mp hblk with rfl
-                refine ⟨rfl, fun op hop => ?_⟩
-                rcases List.mem_singleton.mp hop with rfl
-                exact ⟨⟨[], some u8Ty⟩, by simp [AList.lookup, show ctrlMain ≠ ctrlHelper from by decide], rfl, rfl⟩⟩⟩
-        · obtain ⟨rfl, rfl, rfl⟩ := mem_singleton_triple h2
-          refine ⟨List.nodup_nil, ⟨hNodupB, ⟨_, List.mem_cons_self, rfl⟩,
-            fun blk hblk _ hedge => by rcases List.mem_singleton.mp hblk with rfl; cases hedge⟩,
-            ⟨⟨[], some u8Ty⟩, by simp [AList.lookup, show ctrlMain ≠ ctrlHelper from by decide], ⟨_, List.mem_cons_self, rfl, rfl⟩,
-              fun blk hblk => by rcases List.mem_singleton.mp hblk with rfl; exact ⟨rfl, fun _ h => nomatch h⟩⟩⟩
-    · intro orig horig
-      have horig' : orig ∈ ([orig0, origHelper] : List Origin) := by with_unfolding_all exact horig
-      rcases List.mem_cons.mp horig' with rfl | h2
-      · exact span0_binds
-      · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
-    · refine ⟨hNodup1, fun fn roots hmem => ?_⟩
-      obtain ⟨rfl, rfl⟩ := mem_singleton_pair hmem
-      refine ⟨_, _, List.mem_cons_self, fun root hroot => ?_⟩
-      rcases List.mem_singleton.mp hroot with rfl
-      exact ⟨u8Ty, List.mem_cons_self⟩
+  letI := s0Core.typeDecidableEq
+  have hMemWF : (birCalledHelper v).regView.metaView.ViewWF (language := s0Core) :=
+    (Concrete.Memory.checkView_iff (language := s0Core) ((birCalledHelper v).regView (language := s0Core)).metaView).mp
+      (by with_unfolding_all rfl)
   have hSlots : (birCalledHelper v).frameSlots ≤ llvmProfile.maxBIRSlots := by
     have h1 : (birCalledHelper v).frameSlots = 1 := by with_unfolding_all rfl
     rw [h1]; decide
-  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), hMemWF⟩
+  refine ⟨hReg, ?_, hSlots, ?_, (fun _ h => nomatch h), ⟨hMemWF, ?_, by with_unfolding_all rfl⟩⟩
   · intro fn hfn blk hblk slot htrap
     rcases List.mem_cons.mp hfn with rfl | h2
     · rcases List.mem_singleton.mp hblk with rfl; cases htrap
@@ -2291,6 +2158,16 @@ private theorem birCalledHelper_wf (v : UInt8)
     rcases List.mem_cons.mp horig' with rfl | h2
     · exact span0_binds
     · rcases List.mem_singleton.mp h2 with rfl; exact span1_binds
+
+  · intro fn hf block hb op ho
+    with_unfolding_all
+      rcases List.mem_cons.mp hf with rfl | hf
+      · cases List.mem_singleton.mp hb
+        cases List.mem_singleton.mp ho
+        exact ⟨rfl, span0_binds⟩
+      · cases List.mem_singleton.mp hf
+        cases List.mem_singleton.mp hb
+        cases ho
 
 private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
     let bir := birCalledHelper v
@@ -2311,66 +2188,52 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
   let s1 := mkRegState llvmProfile ctrlHelper 0 0 [] [] [] [callerFrame]
   let retVal : s0Core.operands.Val := CoreValue.scalar (CVal.int IntTy.u8 (v.toNat : Int))
   let retO := retObs v
-  have hMainNeHelper : ctrlMain ≠ ctrlHelper := by decide
   rcases hv with rfl | rfl <;> (
-    have hView : bir.memoryView (language := s0Core) =
-        ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-          [(ctrlMain, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[m0V]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0V]⟩)],
-          [], [(ctrlMain, [(⟨0⟩, .virtual)]), (ctrlHelper, [])],
-          [(ctrlMain, [⟨0⟩])], []⟩ := by
-      with_unfolding_all rfl
     have hInit : (BIR.Execution (language := s0Core)).initial bir s0 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]; with_unfolding_all rfl
+      with_unfolding_all rfl
     have hInitU : ∀ s, (BIR.Execution (language := s0Core)).initial bir s → s = s0 := by
-      intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hView] at hs
+      intro s hs
       with_unfolding_all exact hs
     have step01 : (BIR.Execution (language := s0Core)).step bir s0 s1 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
       refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-      exact ⟨m0V, rfl, rfl, [], s0, ⟨⟨0⟩, #[h0V]⟩, h0V, rfl,
-        by simp [Memory.graphAt, AList.lookup, hMainNeHelper], rfl, rfl, .nil _⟩
+      refine (locatedOutcomeAt m0V (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr
+        ⟨rfl, [], s0, ⟨⟨0⟩, #[h0V]⟩, h0V, rfl,
+        by with_unfolding_all rfl, rfl, rfl, .nil _⟩
     have step01u : ∀ next, (BIR.Execution (language := s0Core)).step bir s0 next → next = s1 := by
       intro next ⟨_, hst, _⟩
-      change (bir.memoryView (language := s0Core)).Step s0 next true at hst
-      rw [hView] at hst
-      simp only [Memory.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+      change (bir.regView (language := s0Core)).Step s0 next at hst
+
+      simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
       cases hne : next.resourceExhausted with
       | true =>
         rw [ite_eq_left (by simp [hne])] at hst
-        obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-        have hblkEq : blk = m0V := Option.some.inj hblk.symm
-        subst hblkEq
+        obtain ⟨_, _, outcome⟩ := hst
+        have hrest := (locatedOutcomeAt (m0V) (by with_unfolding_all rfl)
+          (by with_unfolding_all rfl)).mp outcome
         obtain ⟨_, vs, ar, gr, ent, hro, hga, hbe, _, hpo⟩ := hrest
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar) = ([], s0))
         have hgrEq : gr = ⟨⟨0⟩, #[h0V]⟩ :=
-          Option.some.inj (by simpa [Memory.graphAt, AList.lookup, hMainNeHelper] using hga.symm)
+          by with_unfolding_all exact Option.some.inj hga.symm
         subst hgrEq
         have hentEq : ent = h0V := Option.some.inj hbe.symm
         subst hentEq
         exact (hpo.2.2 trivial).elim
       | false =>
         rw [ite_eq_right (by simp [hne])] at hst
-        obtain ⟨blk, hblk, hrest⟩ := hst
-        have hblkEq : blk = m0V := Option.some.inj hblk.symm
-        subst hblkEq
+        have hrest := (locatedOutcomeAt (m0V) (by with_unfolding_all rfl)
+          (by with_unfolding_all rfl)).mp hst
         obtain ⟨_, vs, ar, gr, ent, hro, hga, hbe, _, hwp⟩ := hrest
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar) = ([], s0))
         have hgrEq : gr = ⟨⟨0⟩, #[h0V]⟩ :=
-          Option.some.inj (by simpa [Memory.graphAt, AList.lookup, hMainNeHelper] using hga.symm)
+          by with_unfolding_all exact Option.some.inj hga.symm
         subst hgrEq
         have hentEq : ent = h0V := Option.some.inj hbe.symm
         subst hentEq
         exact writeParams_nil_eq hwp
     have step12 : (BIR.Execution (language := s0Core)).step bir s1 s2 := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]
       refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
-      have hH0 : (⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-          [(ctrlMain, [(⟨0⟩, u8Ty)], ⟨⟨0⟩, #[m0V]⟩), (ctrlHelper, [], ⟨⟨0⟩, #[h0V]⟩)],
-          [], [(ctrlMain, [(⟨0⟩, .virtual)]), (ctrlHelper, [])],
-          [(ctrlMain, [⟨0⟩])], []⟩ : Memory s0Lang llvmProfile).blockAt s1 = some h0V := by
-        simp only [Memory.blockAt, Memory.graphAt, s1, mkRegState, AList.lookup, hMainNeHelper, ↓reduceIte]
-        rfl
-      refine ⟨h0V, hH0, rfl, callerFrame, [], [retVal], s1, s1, rfl, rfl, .nil _, rfl, ?_⟩
+      refine (locatedOutcomeAt h0V (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr
+        ⟨rfl, callerFrame, [], [retVal], s1, s1, rfl, rfl, .nil _, rfl, ?_⟩
       apply Memory.WriteParams.cons
         (started := mkRegState llvmProfile ctrlMain 0 1 [⟨0⟩] [] [])
         (stored := s2)
@@ -2379,17 +2242,14 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
       · exact .nil _
     have step12u : ∀ next, (BIR.Execution (language := s0Core)).step bir s1 next → next = s2 := by
       intro next ⟨_, hst, _⟩
-      change (bir.memoryView (language := s0Core)).Step s1 next true at hst
-      rw [hView] at hst
-      simp only [Memory.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+      change (bir.regView (language := s0Core)).Step s1 next at hst
+
+      simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
       cases hne : next.resourceExhausted with
       | true =>
         rw [ite_eq_left (by simp [hne])] at hst
-        obtain ⟨_, _, blk, hblk, hrest⟩ := hst
-        have hblkEq : blk = h0V := by
-          simp only [Memory.blockAt, Memory.graphAt, AList.lookup, hMainNeHelper, ↓reduceIte] at hblk
-          exact Option.some.inj hblk.symm
-        subst hblkEq
+        obtain ⟨_, _, outcome⟩ := hst
+        have hrest := (locatedOutcomeAt h0V (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mp outcome
         obtain ⟨_, c, rest, vs, ar, ended, hcal, hro, hend, _, hpo⟩ := hrest
         obtain ⟨rfl, rfl⟩ := List.cons.inj hcal
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar) = ([retVal], s1))
@@ -2397,11 +2257,7 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
         exact (hpo.2.2 trivial).elim
       | false =>
         rw [ite_eq_right (by simp [hne])] at hst
-        obtain ⟨blk, hblk, hrest⟩ := hst
-        have hblkEq : blk = h0V := by
-          simp only [Memory.blockAt, Memory.graphAt, AList.lookup, hMainNeHelper, ↓reduceIte] at hblk
-          exact Option.some.inj hblk.symm
-        subst hblkEq
+        have hrest := (locatedOutcomeAt h0V (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mp hst
         obtain ⟨_, c, rest, vs, ar, ended, hcal, hro, hend, _, hwp⟩ := hrest
         obtain ⟨rfl, rfl⟩ := List.cons.inj hcal
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hro.symm : (vs, ar) = ([retVal], s1))
@@ -2416,7 +2272,7 @@ private theorem birCalledHelper_chain (v : UInt8) (hv : v = 1 ∨ v = 99) :
           · exact absurd hMat (by intro h; cases h)
     refine ⟨hInit, hInitU, .cons step01 step01u (.cons step12 step12u (.nil s2)), fun o => ?_⟩
     have hr : (BIR.Execution (language := s0Core)).result bir s2 retO := by
-      unfold BIR.Execution Semantics.onInput; dsimp only; rw [hView]; with_unfolding_all rfl
+      with_unfolding_all rfl
     exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩)
 
 /-- Control 4: Uncalled vs called helper function elimination and mutation:
@@ -2467,25 +2323,19 @@ theorem helper_function_elimination_and_mutation_controls :
     ¬ (mutCalledPass.toStage (language := s0Core)).Validated := by
   intro uncalled1 uncalled99 mainOnly elimUncalledAcc called1 called99 elimCalledAcc mutCalledPass
   let p0 := mkRegState llvmProfile ctrlMain 0 0 [] [] []
-  have hUncView (v : UInt8) : (birUncalledHelper v).memoryView (language := s0Core) =
-      ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩), (ctrlHelper, ⟨[], some u8Ty⟩)],
-        [(ctrlMain, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩), [orig0]⟩]⟩),
-         (ctrlHelper, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨u8Ty, .literal ⟨[v]⟩⟩), [origHelper]⟩]⟩)],
-        [], [(ctrlMain, []), (ctrlHelper, [])], [], []⟩ := by with_unfolding_all rfl
-  have hMainView : mainOnly.memoryView (language := s0Core) = memBlock 0 := by with_unfolding_all rfl
   have hpRes1 : (BIR.Execution (language := s0Core)).result uncalled1 p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
+    with_unfolding_all rfl
   have hpInit1 : (BIR.Execution (language := s0Core)).initial uncalled1 p0 := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
+    with_unfolding_all rfl
   have hpTr1 : (BIR.Execution (language := s0Core)).trace uncalled1 p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 1]; with_unfolding_all rfl
+    with_unfolding_all rfl
   have hqResMain : (BIR.Execution (language := s0Core)).result mainOnly p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hMainView]; exact memBlock_hostedResult 0
+    with_unfolding_all rfl
   have hqInitMain : ∀ s, (BIR.Execution (language := s0Core)).initial mainOnly s → s = p0 := by
-    intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hMainView] at hs
-    exact (memBlock_entryState 0 s).mp hs
+    intro s hs
+    with_unfolding_all exact hs
   have hqTrMain : (BIR.Execution (language := s0Core)).trace mainOnly p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hMainView]; exact memBlock_trace 0
+    with_unfolding_all rfl
   have hRefUncalledToMain : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
       (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
       uncalled1 mainOnly :=
@@ -2493,12 +2343,12 @@ theorem helper_function_elimination_and_mutation_controls :
       (fun o => ⟨fun h => (Option.some.inj (hqResMain.symm.trans h)).symm, fun h => h ▸ hqResMain⟩)
       (hpTr1.trans hqTrMain.symm)
   have hqRes99 : (BIR.Execution (language := s0Core)).result uncalled99 p0 (retObs 42) := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 99]; with_unfolding_all rfl
+    with_unfolding_all rfl
   have hqInit99 : ∀ s, (BIR.Execution (language := s0Core)).initial uncalled99 s → s = p0 := by
-    intro s hs; unfold BIR.Execution Semantics.onInput at hs; dsimp only at hs; rw [hUncView 99] at hs
+    intro s hs
     with_unfolding_all exact hs
   have hqTr99 : (BIR.Execution (language := s0Core)).trace uncalled99 p0 = [] := by
-    unfold BIR.Execution Semantics.onInput; dsimp only; rw [hUncView 99]; with_unfolding_all rfl
+    with_unfolding_all rfl
   have hRefUncalledMut : BehaviorRefinement (BIR.Execution (language := s0Core)) (BIR.Execution (language := s0Core))
       (BIR.Execution (language := s0Core)).result (BIR.Execution (language := s0Core)).result
       uncalled1 uncalled99 :=
@@ -2539,7 +2389,15 @@ private theorem birSharedOriginDropped_wf : birSharedOriginDropped.WF (language 
     rcases List.mem_singleton.mp h with rfl
     exact span0_binds
   letI := s0Core.typeDecidableEq
-  exact (Concrete.Memory.checkView_iff _).mp (by with_unfolding_all decide)
+  refine ⟨(Concrete.Memory.checkView_iff (language := s0Core)
+    (birSharedOriginDropped.regView (language := s0Core)).metaView).mp (by decide +kernel),
+    ?_, by with_unfolding_all rfl⟩
+  intro fn hf block hb op ho
+  with_unfolding_all
+    cases List.mem_singleton.mp hf
+    cases List.mem_singleton.mp hb
+    cases List.mem_singleton.mp ho
+    exact ⟨rfl, span0_binds⟩
 
 private theorem shared_origin_drop_refines :
     let exec := BIR.Execution (language := s0Core) (lang := s0Lang) (profile := llvmProfile)
@@ -2552,7 +2410,7 @@ private theorem shared_origin_drop_refines :
     [(⟨1⟩, .scalar (.int .u8 7)), (⟨0⟩, .scalar (.int .u8 42))]
   have qStep : exec.step birSharedOriginDropped q0 q1 := by
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
+      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
         _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
     apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
     · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
@@ -2560,7 +2418,7 @@ private theorem shared_origin_drop_refines :
     · exact .nil _
   have pStep0 : exec.step birSharedOriginTwoOps q0 q1 := by
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
+      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 42)], q0, [], .scalar (.int .u8 42), [],
         _, {q1 with instruction := 0}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
     apply Memory.WriteParams.cons (started := {q0 with live := [⟨0⟩]})
     · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
@@ -2568,7 +2426,7 @@ private theorem shared_origin_drop_refines :
     · exact .nil _
   have pStep1 : exec.step birSharedOriginTwoOps q1 p2 := by
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 7)], q1, [], .scalar (.int .u8 7), [],
+      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 7)], q1, [], .scalar (.int .u8 7), [],
         _, {p2 with instruction := 1}, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
     apply Memory.WriteParams.cons (started := {q1 with live := [⟨1⟩, ⟨0⟩]})
     · exact ⟨by decide, Or.inl ⟨rfl, rfl⟩⟩
@@ -2581,15 +2439,14 @@ private theorem shared_origin_drop_refines :
       .ret (some ⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩), []⟩
   have qUnique : ∀ next, exec.step birSharedOriginDropped q0 next → next = q1 := by
     intro next ⟨_, hst, _⟩
-    change (birSharedOriginDropped.memoryView (language := s0Core)).Step q0 next true at hst
-    simp only [Memory.Step, q0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    change (birSharedOriginDropped.regView (language := s0Core)).Step q0 next at hst
+    simp only [RegView.Step, q0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
     cases hex : next.resourceExhausted with
     | true =>
       rw [ite_eq_left (by simp [hex])] at hst
-      obtain ⟨_, _, blk, hblk, hinst⟩ := hst
-      have hb : blk = droppedBlock := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst blk
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt droppedBlock (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
       dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
       obtain ⟨values, afterReads, operands, result, effects, changed, stored,
         hReads, _, hOperands, hOp, _, hStore, _⟩ := hinst
@@ -2605,10 +2462,8 @@ private theorem shared_origin_drop_refines :
         exact True.intro
     | false =>
       rw [ite_eq_right (by simp [hex])] at hst
-      obtain ⟨blk, hblk, hinst⟩ := hst
-      have hb : blk = droppedBlock := by
-        with_unfolding_all exact Option.some.inj hblk.symm
-      subst blk
+      have hinst := (locatedOutcomeAt droppedBlock (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
       dsimp only [droppedBlock, List.getElem?_cons_zero] at hinst
       obtain ⟨values, afterReads, operands, result, effects, changed, stored,
         hReads, _, hOperands, hOp, _, hStore, rfl⟩ := hinst
@@ -2618,7 +2473,7 @@ private theorem shared_origin_drop_refines :
       with_unfolding_all
         change Res.ok (.scalar (.int .u8 42)) = Res.ok result at computed
       cases computed
-      change birSharedOriginDropped.memoryView.WriteParams _ _ _ stored false at hStore
+      change (birSharedOriginDropped.regView (language := s0Core)).metaView.WriteParams _ _ _ stored false at hStore
       cases hStore with
       | cons hBegin hWrite hRest =>
         rcases hBegin.2 with ⟨_, rfl⟩ | ⟨hMat, _⟩
@@ -2632,8 +2487,8 @@ private theorem shared_origin_drop_refines :
     with_unfolding_all exact h
   have qEnd : ∀ o, exec.result birSharedOriginDropped q1 o ↔ o = retObs 42 := by
     intro o
-    change birSharedOriginDropped.hostedResult (language := s0Core) q1 = some o ↔ _
-    have result : birSharedOriginDropped.hostedResult (language := s0Core) q1 = some (retObs 42) :=
+    change (birSharedOriginDropped.regView (language := s0Core)).hostedResult (language := s0Core) q1 = some o ↔ _
+    have result : (birSharedOriginDropped.regView (language := s0Core)).hostedResult (language := s0Core) q1 = some (retObs 42) :=
       by with_unfolding_all rfl
     rw [result]
     exact ⟨fun h => (Option.some.inj h).symm, fun h => h ▸ rfl⟩
@@ -2705,5 +2560,50 @@ theorem stage_success_independent_of_returned_account
     (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := by
   unfold IRPass.toStage
   rfl
+
+section FinalCarrier
+
+open StageInterfaceControls.SSAFixtures
+
+/-- A declined pass preserves its input for the next pass in the configured order. -/
+theorem final_pass_fold_runs_in_order :
+    let p := profile .lcb
+    let input := birReturning p ⟨0⟩ 7
+    let intermediate := birReturning p ⟨1⟩ 19
+    let output := birReturning p ⟨0⟩ 42
+    let account : Account := { mapped := [], eliminated := [] }
+    let prepare : IRPass lowering p .bir := fun _ => some (intermediate, account)
+    let decline : IRPass lowering p .bir := fun _ => none
+    let finish : IRPass lowering p .bir := fun candidate =>
+      match candidate.functions with
+      | [(_, _, graph)] => if graph.entry = ⟨1⟩ then some (output, account) else none
+      | _ => none
+    (foldPasses (language := sliceLanguage slice0) [prepare, decline, finish]).run input =
+      .ok output := by
+  rfl
+
+/-- A transfer uses the register even though it has no source occurrence of its own. -/
+theorem transfer_prevents_dead_value_elimination :
+    let p := profile .lcb
+    let dst : Place EarlyTy byteTy := ⟨⟨0⟩, []⟩
+    let transfer : SSAOp lowering :=
+      .synthetic (.entryPrologue main) (.transfer [⟨byteTy, dst⟩] [⟨byteTy, .value ⟨0⟩⟩])
+    let ending := BIRTerm.ret (some (⟨byteTy, byteRead 42⟩ : Sigma (SSARead EarlyTy lowering.literal)))
+    let input := bir p ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.located addOrigin (.op (opcode := .read) (ty := byteTy) (.reg ⟨0⟩) () (.cons (byteRead 7) .nil) []),
+        transfer], ending, []⟩]⟩
+    let output := bir p ⟨⟨0⟩, #[⟨⟨0⟩, [], [transfer], ending, []⟩]⟩
+    let source : Occurrence := ⟨main, ⟨0⟩, .instruction 0⟩
+    let account : Account := { mapped := [], eliminated := [(source, .deadValue)] }
+    ¬ BIR.AccountsFor input output account := by
+  intro p dst transfer ending input output source account h
+  have justified := h.2.2.2 source .deadValue rfl
+  cases justified with
+  | deadValue _ users _ _ _ _ =>
+    have eliminated := users ⟨main, ⟨0⟩, .instruction 1⟩ (by decide +kernel)
+    obtain ⟨reason, found⟩ := eliminated
+    cases found
+
+end FinalCarrier
 
 end StageInterfaceControls.PassListControls

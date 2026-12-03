@@ -1,5 +1,6 @@
 import Concrete.Memory.Lowering
-import Concrete.SSA
+import Concrete.Memory.ReferenceSSA
+import Concrete.Validation.RegisterFormation
 import Concrete.Interfaces.Contracts
 
 /-! A plain add and a residual add sharing an origin each have their own SSA image. -/
@@ -8,7 +9,7 @@ open Concrete Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec
 
 private abbrev language := sliceLanguage slice0
 private abbrev low := sliceLoweringLanguage slice0
-private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096⟩
+private abbrev profile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, 1000000⟩
 private abbrev u8 : EarlyTy := .scalar (.int .u8)
 private abbrev base : MIR low profile := bindReturnControl slice0
 private abbrev mainFn := base.entry
@@ -20,16 +21,20 @@ private abbrev residual : OperationCheck := ⟨0, .overflow, .residual⟩
 private abbrev vp0 : MemoryPlace EarlyTy u8 := ⟨p0, .virtual⟩
 private abbrev vp1 : MemoryPlace EarlyTy u8 := ⟨p1, .virtual⟩
 
-private def add1 : MemoryInst low :=
+private def add1 (checks : List OperationCheck := []) : MemoryInst low :=
   .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) vp1 ()
-    (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil)) [] []
+    (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil)) checks []
 
 private def add2 : MemoryInst low :=
   .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) vp0 ()
     (.cons (.copy vp1) (.cons (.copy vp1) .nil)) [residual] []
 
+private def body (firstChecks : List OperationCheck) : List (LocatedOp (MemoryInst low)) :=
+  [⟨origin, .beginLifetime p1.root⟩, ⟨origin, add1 firstChecks⟩,
+   ⟨origin, .beginLifetime p0.root⟩, ⟨origin, add2⟩]
+
 private def mBlock : MemoryBlock low :=
-  ⟨⟨0⟩, [], [⟨origin, add1⟩, ⟨origin, add2⟩], .ret (some ⟨u8, .copy vp0⟩), []⟩
+  ⟨⟨0⟩, [], body [], .ret (some ⟨u8, .copy vp0⟩), []⟩
 
 private def mLocals : LocalTypes EarlyTy := [(⟨0⟩, u8), (⟨1⟩, u8)]
 
@@ -38,109 +43,154 @@ private def memory : Interfaces.Memory low profile :=
     functions := [(mainFn, mLocals, ⟨⟨0⟩, #[mBlock]⟩)]
     storage := [(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])], layouts := [(mainFn, [])] }
 
-private abbrev mg : MemoryGraph low := ⟨⟨0⟩, #[mBlock]⟩
-private def plainOp : LocatedOp (SSAInst low) :=
-  ⟨origin, .op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) (ty := u8) ⟨0⟩ ()
-    (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil)) []⟩
-private def checkedOp : LocatedOp (SSAInst low) :=
-  ⟨origin, .addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.value ⟨0⟩)⟩
-private def successEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) :=
-  ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩]⟩
-private def headBlock : SSABlock low := ⟨⟨0⟩, [], [plainOp, checkedOp],
-  .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ successEdge, []⟩
-private def trapBlock : SSABlock low := ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩
-private def cont : SSABlock low :=
-  ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩
-private def pro : SSABlock low := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩
-private abbrev sg : SSAGraph low := ⟨pro.id, #[headBlock, trapBlock, cont, pro]⟩
+
+private def graph : SSAGraph low :=
+  ⟨⟨3⟩, #[
+    ⟨⟨3⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
+    ⟨⟨0⟩, [], [
+      .located origin (.op (opcode := .arithmetic (.plain .add)) (types := [u8, u8]) (ty := u8)
+        (.reg ⟨0⟩) () (.cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil)) [] []),
+      .located origin (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.value ⟨0⟩) (.value ⟨0⟩))],
+      .branch (.value ⟨2⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩, ⟨u8, .value ⟨0⟩⟩]⟩, [origin, origin]⟩,
+    ⟨⟨1⟩, [], [], .trap .overflow origin, []⟩,
+    ⟨⟨2⟩, [⟨u8, ⟨3⟩⟩, ⟨u8, ⟨4⟩⟩], [], .ret (some ⟨u8, .value ⟨3⟩⟩), []⟩]⟩
+
 private def ssa : Interfaces.SSA low profile :=
-  {project := memory.project, entry := mainFn, signatures := memory.signatures,
-   functions := [(mainFn, [], sg)], layouts := memory.layouts}
+  ReferenceSSA.Register.candidate memory [(mainFn, [], graph)]
 
-private def contEnv : SSAEnv EarlyTy low := SSAEnv.empty.set ⟨0⟩ ⟨u8, .value ⟨3⟩⟩
-private def firstEnv : SSAEnv EarlyTy low := SSAEnv.empty.set ⟨1⟩ ⟨u8, .value ⟨0⟩⟩
-
-private theorem lowers : sg.LowersFrom mg := by
-  refine ⟨id, fun _ => SSAEnv.empty, fun _ => [(headBlock, checkedOp)],
-    fun _ => [(headBlock, plainOp)], ?_, ?_, ?_, ?_, by unfold SSAGraph.EdgeCoverage; decide +kernel⟩
-  · exact ⟨mBlock,.head _,rfl,pro,.tail _ (.tail _ (.tail _ (.head _))),rfl,
-      (by intro m hm; cases List.mem_singleton.mp hm; decide),rfl,.nil,headBlock,.head _,rfl,rfl,
-      rfl,rfl,fun _ _ _ h => nomatch h⟩
-  · intro mb hm
-    obtain rfl := List.mem_singleton.mp hm
-    refine ⟨headBlock,.head _,rfl,⟨id,fun _ _ _ _ eq => eq,?_⟩,(fun _ _ _ h => nomatch h),?_⟩
-    · intro i _ _ h; change ([] : List (Sigma (MemoryPlace EarlyTy)))[i]? = _ at h; simp at h
-    refine SSAGraph.InstsLowerTrace.op (lang := low) (opcode := .arithmetic (.plain .add))
-      (mOrigin := origin) (mDst := vp1) (op := ())
-      (mArgs := .cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil))
-      (env := SSAEnv.empty) (checks := []) (addresses := []) (opLoads := []) (stores := []) (sRest := [checkedOp])
-      (env' := firstEnv) (sDst := ⟨0⟩)
-      (sArgs := .cons (.literal ⟨[1]⟩) (.cons (.literal ⟨[2]⟩) .nil))
-      (fun ⟨_, member, _⟩ => nomatch member) (.direct rfl (.direct rfl .nil)) ⟨rfl, rfl, rfl⟩ ?_
-    have guard : sg.BlockGuardsAddWithOverflow headBlock .u8 origin ⟨1⟩ ⟨2⟩
-        (.value ⟨0⟩) (.value ⟨0⟩) successEdge cont ⟨3⟩ :=
-      ⟨by decide, rfl, ⟨⟨1⟩, []⟩, trapBlock, rfl, rfl, .tail _ (.head _), rfl, rfl,
-       rfl, rfl, .tail _ (.tail _ (.head _)), rfl, by decide, rfl, 0, rfl, rfl⟩
-    have transfer : EdgeTransfersEnv (firstEnv.set ⟨0⟩ ⟨u8, .value ⟨1⟩⟩) successEdge cont contEnv := by
-      refine ⟨rfl, rfl, fun root ty targetRead lookup => ?_⟩
-      unfold contEnv SSAEnv.set SSAEnv.empty at lookup
-      split at lookup
-      · rename_i hr; subst hr
-        cases Option.some.inj lookup
-        exact ⟨0, ⟨3⟩, .value ⟨1⟩, rfl, rfl, rfl, rfl⟩
-      · cases lookup
-    refine SSAGraph.InstsLowerTrace.residualAdd (lang := low) (t := .u8) (mInst := add2)
-      (env := firstEnv) (envCont := contEnv)
-      (mDst := vp0) (mLhs := .copy vp1) (mRhs := .copy vp1)
-      (opLoads := []) (contStores := []) (restContBody := [])
-      (.mk ⟨residual, .head _, rfl, rfl⟩) (.direct ⟨rfl, rfl⟩ (.direct ⟨rfl, rfl⟩ .nil)) guard
-      ⟨rfl, rfl, transfer, rfl, rfl⟩ rfl ?_
-    exact .nil ⟨.value ⟨3⟩, .direct ⟨rfl, rfl⟩ .nil, rfl⟩
-  all_goals
-    intro block hb op ho
-    rcases List.mem_cons.mp hb with rfl | tail
-    · rcases List.mem_cons.mp ho with rfl | tail
-      · first | exact True.intro | exact fun _ => ⟨mBlock, .head _, .head _⟩
-      · obtain rfl := List.mem_singleton.mp tail
-        first | exact ⟨mBlock, .head _, .head _⟩ | exact False.elim
-    · rcases List.mem_cons.mp tail with rfl | last
-      · cases ho
-      · rcases List.mem_cons.mp last with rfl | last
-        · cases ho
-        · cases List.mem_singleton.mp last; cases ho
-
-private theorem matched : ResidualAddsMatch memory ssa := by
-  constructor
-  · rintro fn ls g hf _
-    cases List.mem_singleton.mp hf
-    exact ⟨[], sg, .head _, lowers⟩
-  · rintro fn ls g hf block hb op ho
-    cases List.mem_singleton.mp hf
-    rcases List.mem_cons.mp hb with rfl | tail
-    · rcases List.mem_cons.mp ho with rfl | last
-      · trivial
-      · obtain rfl := List.mem_singleton.mp last
-        exact ⟨by decide, mLocals, mg, .head _, .inl ⟨⟨mBlock, .head _, _, .tail _ (.head _),
-          ⟨residual, .head _, rfl, rfl⟩⟩, lowers⟩⟩
-    · rcases List.mem_cons.mp tail with rfl | last
-      · cases ho
-      · rcases List.mem_cons.mp last with rfl | last
-        · cases ho
-        · cases List.mem_singleton.mp last; cases ho
-
+/-- The residual guard and the plain add occupy distinct positions even when their
+source origins are identical. -/
 theorem shared_origin_has_structural_output :
-    memory.HandoffWF (language := language) ∧ memory.InstructionsFormed language ∧
-    memory.DefinitelyBound (language := language) ∧ ssa.WF (language := language) ∧
-    BuildsSSAStructure memory ssa ∧ ssa.mutableLocals = memory.materializedMutableLocals := by
-  letI := language.typeDecidableEq
-  have origins : PreservesOrigins memory.origins ssa.origins := by
-    have hm : memory.origins = [origin, origin] := rfl
-    have hs : ssa.origins = [origin, origin, origin] := rfl
-    simp [PreservesOrigins, hm, hs]
-  exact ⟨(checkHandoff_iff _).mp (by decide +kernel),
-    (Interfaces.Memory.checkInstructionsFormed_iff ..).mp (by decide +kernel),
-    (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel),
-    (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
-    ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, origins, matched, trivial⟩, rfl⟩
+    ReferenceSSA.buildSSA memory = .ok ssa ∧ ssa.WF (language := language) ∧
+    ReferenceSSA.Register.checkAdds memory ssa = true ∧
+    (⟨mainFn, ⟨0⟩, .instruction 0⟩, origin) ∈ ssa.occurrences ∧
+    (⟨mainFn, ⟨0⟩, .instruction 1⟩, origin) ∈ ssa.occurrences := by
+  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+    by with_unfolding_all rfl, by decide +kernel, by decide +kernel⟩
+
+private def twoResidual : Interfaces.Memory low profile :=
+  { memory with functions := [(mainFn, mLocals, ⟨⟨0⟩, #[{mBlock with
+    body := body [residual]}]⟩)] }
+
+private def bypassFirstGuard (output : Interfaces.SSA low profile) : Interfaces.SSA low profile :=
+  { output with functions := List.map (fun (fn, locals, cfg) =>
+      let blocks := cfg.blocks.map fun block =>
+        if block.id == ⟨0⟩ then
+          match block.ending with
+          | .branch _ _ no => {block with ending := .jump no}
+          | _ => block
+        else block
+      (fn, locals, {cfg with blocks})) output.functions }
+
+/-- Two checked instructions remain in the output, but only one still guards its
+residual source. The one guard cannot satisfy both same-origin occurrences. -/
+theorem one_guard_cannot_cover_two_adds :
+    (match ReferenceSSA.buildSSA twoResidual with
+    | .ok output => ReferenceSSA.Register.checkAdds twoResidual output &&
+        !ReferenceSSA.Register.checkAdds twoResidual (bypassFirstGuard output)
+    | .error _ => false) = true := by
+  with_unfolding_all rfl
+
+/-- Two distinct residual source positions with the same sole candidate cannot
+satisfy the injective correspondence. -/
+theorem residual_adds_match_requires_distinct_guards
+    {core : CoreLanguage} {lang : LoweringLanguage core.operands.Ty} {p : Profile}
+    {memory : Concrete.Interfaces.Memory lang p} {ssa : Concrete.Interfaces.SSA lang p}
+    {first second guard : Occurrence} {op₁ op₂ : LocatedOp (MemoryInst lang)}
+    (distinct : first ≠ second)
+    (at₁ : memory.InstructionAt first op₁) (at₂ : memory.InstructionAt second op₂)
+    (residual₁ : op₁.instruction.HasResidualAdd) (residual₂ : op₂.instruction.HasResidualAdd)
+    (only₁ : ∀ dst, CheckedAddPair memory ssa first dst → dst = guard)
+    (only₂ : ∀ dst, CheckedAddPair memory ssa second dst → dst = guard) :
+    ¬ ResidualAddsMatch (language := core) memory ssa := by
+  rintro ⟨pairs, sourceUnique, targetUnique, sound, covered, checked, plain⟩
+  obtain ⟨dest₁, member₁, pair₁⟩ := covered first op₁ at₁ residual₁
+  obtain ⟨dest₂, member₂, pair₂⟩ := covered second op₂ at₂ residual₂
+  rw [only₁ _ pair₁] at member₁
+  rw [only₂ _ pair₂] at member₂
+  clear pair₁ pair₂
+  have unique : (pairs.map Prod.snd).Nodup := targetUnique
+  clear sourceUnique targetUnique sound covered checked plain
+  induction pairs with
+  | nil => cases member₁
+  | cons head tail ih =>
+    obtain ⟨absent, rest⟩ := List.nodup_cons.mp unique
+    rcases List.mem_cons.mp member₁ with rfl | inTail₁
+    · rcases List.mem_cons.mp member₂ with same | inTail₂
+      · exact distinct (congrArg Prod.fst same.symm)
+      · exact absent (List.mem_map.mpr ⟨_, inTail₂, rfl⟩)
+    · rcases List.mem_cons.mp member₂ with rfl | inTail₂
+      · exact absent (List.mem_map.mpr ⟨_, inTail₁, rfl⟩)
+      · exact ih inTail₁ inTail₂ rest
+
+private def soleGuardBlock : SSABlock low :=
+  { (graph.blocks[1]'(by decide)) with body := (graph.blocks[1]'(by decide)).body.drop 1 }
+
+private def soleGuardGraph : SSAGraph low :=
+  { graph with blocks := #[soleGuardBlock, (graph.blocks[2]'(by decide)), (graph.blocks[3]'(by decide))] }
+
+private def soleGuardSSA : Interfaces.SSA low profile :=
+  ReferenceSSA.Register.candidate twoResidual [(mainFn, [], soleGuardGraph)]
+
+private def residualBlock : MemoryBlock low := { mBlock with body := body [residual] }
+
+private def sourceAt (index : Nat) : Occurrence := ⟨mainFn, ⟨0⟩, .instruction index⟩
+
+private theorem soleGuardTarget {src dst : Occurrence}
+    (paired : CheckedAddPair twoResidual soleGuardSSA src dst) :
+    dst = sourceAt 0 := by
+  obtain ⟨_, _, _, guard | existing⟩ := paired
+  · obtain ⟨_, _, _, guarded⟩ := guard
+    obtain ⟨locals, g, block, idx, _, _, _, _, _, _, _, stored, inGraph, id, slot, _, fetched, _⟩ := guarded
+    have fn : dst.fn = mainFn := by
+      have eq := List.mem_singleton.mp stored
+      exact congrArg Prod.fst eq
+    have graphEq : g = soleGuardGraph := congrArg (fun row => row.2.2) (List.mem_singleton.mp stored)
+    subst g
+    change block ∈ [soleGuardBlock, (graph.blocks[2]'(by decide)), (graph.blocks[3]'(by decide))] at inGraph
+    rcases List.mem_cons.mp inGraph with rfl | other
+    · have index : idx = 0 := by cases idx <;> first | rfl | cases fetched
+      cases dst
+      simp_all [sourceAt, soleGuardBlock, graph]
+    · rcases List.mem_cons.mp other with rfl | last
+      · cases idx <;> cases fetched
+      · cases List.mem_singleton.mp last
+        cases idx <;> cases fetched
+  · obtain ⟨_, _, _, _, _, _, _, _, atOp, _, _⟩ := existing
+    obtain ⟨_, g, block, idx, stored, inGraph, _, _, fetched⟩ := atOp
+    have graphEq : g = (⟨⟨0⟩, #[residualBlock]⟩ : MemoryGraph low) :=
+      congrArg (fun row => row.2.2) (List.mem_singleton.mp stored)
+    subst g
+    cases List.mem_singleton.mp inGraph
+    have bound : idx < 4 := (List.getElem?_eq_some_iff.mp fetched).1
+    have which : idx = 0 ∨ idx = 1 ∨ idx = 2 ∨ idx = 3 := by omega
+    rcases which with rfl | rfl | rfl | rfl <;> cases fetched
+
+private theorem soleGuardExists : soleGuardSSA.GuardAt (sourceAt 0) .u8 origin := by
+  let trap := graph.blocks[2]'(by decide)
+  let cont := graph.blocks[3]'(by decide)
+  refine ⟨[], soleGuardGraph, soleGuardBlock, 0, ⟨1⟩, ⟨2⟩, .value ⟨0⟩, .value ⟨0⟩,
+    ⟨⟨2⟩, [⟨u8, .value ⟨1⟩⟩, ⟨u8, .value ⟨0⟩⟩]⟩, cont, ⟨3⟩,
+    List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl, rfl,
+    by decide, rfl, ⟨⟨1⟩, []⟩, trap, rfl, rfl,
+    List.mem_cons_of_mem _ List.mem_cons_self, rfl, rfl, rfl, rfl,
+    List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self),
+    rfl, by decide, rfl, 0, rfl, rfl⟩
+
+theorem one_guard_rejected_by_residual_adds_match :
+    CheckedAddPair twoResidual soleGuardSSA (sourceAt 1) (sourceAt 0) ∧
+    CheckedAddPair twoResidual soleGuardSSA (sourceAt 3) (sourceAt 0) ∧
+    ¬ ResidualAddsMatch twoResidual soleGuardSSA := by
+  have first : twoResidual.InstructionAt (sourceAt 1) ⟨origin, add1 [residual]⟩ :=
+    ⟨_, _, residualBlock, 1, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
+  have second : twoResidual.InstructionAt (sourceAt 3) ⟨origin, add2⟩ :=
+    ⟨_, _, residualBlock, 3, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
+  have check : ∃ c ∈ [residual], c.disposition = .residual ∧ c.trap = .overflow :=
+    ⟨residual, List.mem_cons_self, rfl, rfl⟩
+  refine ⟨⟨rfl, origin, .u8, .inl ⟨add1 [residual], first, ⟨vp1, _, _, .mk check⟩, soleGuardExists⟩⟩,
+    ⟨rfl, origin, .u8, .inl ⟨add2, second, ⟨vp0, _, _, .mk check⟩, soleGuardExists⟩⟩, ?_⟩
+  exact residual_adds_match_requires_distinct_guards (core := language) (by decide) first second
+    ⟨residual, List.mem_cons_self, rfl, rfl⟩ ⟨residual, List.mem_cons_self, rfl, rfl⟩
+    (fun _ => soleGuardTarget) (fun _ => soleGuardTarget)
 
 end ConcreteChecks.SharedOrigin

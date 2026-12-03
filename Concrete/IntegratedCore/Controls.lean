@@ -158,7 +158,7 @@ example :
     elaborate slice0 ⟨{source with slice := slice1}, .inl (.node .body [])⟩ =
       .error (.sliceMismatch slice0 sliceOne) := rfl
 
-private def profile : Profile := ⟨.lcb, .x86_64Linux, 3, 4096⟩
+private def profile : Profile := ⟨.lcb, .x86_64Linux, 3, 4096, 1000000⟩
 
 -- Keep the real elaborator and checker, and the shared static traversal.
 private def fragmentPasses (slice : Slice) : Passes slice profile where

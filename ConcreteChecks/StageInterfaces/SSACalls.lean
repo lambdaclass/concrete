@@ -8,11 +8,22 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 namespace StageInterfaceControls
 
 private def callingSSA (kind : TrapKind) : SSA testLowering testProfile :=
-  let entry : Block _ _ _ := ⟨⟨0⟩, [], [⟨testOrigin, .call callee none []⟩],
+  let entry : Block _ _ _ := ⟨⟨0⟩, [], [.located testOrigin (.call callee none [])],
     .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
   let helper : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
   ⟨tabProject, Exec.Demo.mainF, [(callee, ⟨[], none⟩)],
     [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[entry]⟩), (callee, [], ⟨⟨0⟩, #[helper]⟩)], [], [], []⟩
+
+private def callerBlock : MemoryBlock testLowering :=
+  ⟨⟨0⟩, [], [⟨testOrigin, .call callee none []⟩], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
+
+private def memoryHelper (kind : TrapKind) : MemoryBlock testLowering :=
+  ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
+
+private def callingMemory (kind : TrapKind) : Memory testLowering testProfile :=
+  ⟨tabProject, Exec.Demo.mainF, [(callee, ⟨[], none⟩)],
+    [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[callerBlock]⟩), (callee, [], ⟨⟨0⟩, #[memoryHelper kind]⟩)],
+    [], [(Exec.Demo.mainF, []), (callee, [])], [], []⟩
 
 abbrev memoryExecution := Memory.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
@@ -28,45 +39,109 @@ def helperTrap (kind : TrapKind) : Concrete.Contracts.Observation :=
     (trapDiagnostic tabProject kind testSite span)
 
 private theorem callAtEntry (kind : TrapKind) :
-    memoryExecution.step ((callingSSA kind).memoryView (language := testLanguage)) storeInitial helperState := by
+    memoryExecution.step (callingMemory kind) storeInitial helperState := by
   with_unfolding_all
     exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, _, rfl⟩
 
-private theorem callOutcomeUnique {startDefinitions : Bool} (kind : TrapKind) (q : memoryExecution.State) (mode : Bool)
-    (raw : ((callingSSA kind).memoryView (language := testLanguage)).StepOutcome storeInitial q mode startDefinitions) :
+private theorem callUnique (kind : TrapKind) (memory : Memory testLowering testProfile)
+    (calleeGraph : memory.graphAt (language := testLanguage) callee = some ⟨⟨0⟩, #[memoryHelper kind]⟩)
+    (q : memoryExecution.State) (mode : Bool)
+    (call : memory.Call (language := testLanguage) callee none [] storeInitial q mode) :
     q = helperState ∧ mode = false := by
-  obtain ⟨block, found, call⟩ := raw
-  let entry : MemoryBlock testLowering := ⟨⟨0⟩, [], [⟨testOrigin, .call callee none []⟩],
-    .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
-  have fetched : some entry = some block := by with_unfolding_all exact found
-  have sameBlock := Option.some.inj fetched
-  subst block
-  change _ ∧ ((callingSSA kind).memoryView (language := testLanguage)).Call callee none [] storeInitial q mode at call
-  obtain ⟨values, afterRead, graph, calleeEntry, read, graphFound, blockFound, _, params⟩ := call.2
+  obtain ⟨values, afterRead, graph, calleeEntry, read, graphFound, blockFound, _, params⟩ := call
   have read' : some ([], storeInitial) = some (values, afterRead) := read
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj read')
-  let helper : MemoryBlock testLowering := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
-  have graphFound' : some ⟨⟨0⟩, #[helper]⟩ = some graph := by with_unfolding_all exact graphFound
-  have sameGraph := Option.some.inj graphFound'
-  subst graph
-  have found' : some helper = some calleeEntry := by with_unfolding_all exact blockFound
-  have sameEntry := Option.some.inj found'
-  subst calleeEntry
+  rw [calleeGraph] at graphFound
+  cases Option.some.inj graphFound
+  have found : some (memoryHelper kind) = some calleeEntry := by with_unfolding_all exact blockFound
+  cases Option.some.inj found
   with_unfolding_all exact Memory.ParamOutcome.empty params
 
+private theorem callOutcomeUnique {startDefinitions : Bool} (kind : TrapKind) (q : memoryExecution.State)
+    (mode : Bool) (raw : (callingMemory kind).StepOutcome storeInitial q mode startDefinitions) :
+    q = helperState ∧ mode = false := by
+  obtain ⟨block, found, call⟩ := raw
+  have fetched : some callerBlock = some block := by with_unfolding_all exact found
+  cases Option.some.inj fetched
+  change _ ∧ (callingMemory kind).Call callee none [] storeInitial q mode at call
+  exact callUnique kind _ (by with_unfolding_all rfl) q mode call.2
+
 private theorem callAtEntryUnique {startDefinitions : Bool} (kind : TrapKind) (q : memoryExecution.State)
-    (tick : ((callingSSA kind).memoryView (language := testLanguage)).Step storeInitial q startDefinitions) :
+    (tick : (callingMemory kind).Step storeInitial q startDefinitions) :
     q = helperState := by
   exact (callOutcomeUnique kind _ _ (Memory.Step.normal tick fun _ h => Bool.noConfusion (callOutcomeUnique kind _ _ h).2)).1
+
+private theorem regCallAtEntry (kind : TrapKind) :
+    ssaExecution.step (callingSSA kind) storeInitial helperState := by
+  apply SSA.execution_step_iff.mpr
+  with_unfolding_all exact ⟨_, _, rfl, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩
+
+private theorem regCallAtEntryUnique (kind : TrapKind) (q : ssaExecution.State)
+    (tick : ssaExecution.step (callingSSA kind) storeInitial q) : q = helperState := by
+  have step := SSA.execution_step_iff.mp tick
+  have outcome {p : memoryExecution.State} {mode : Bool}
+      (raw : ((callingSSA kind).regView (language := testLanguage)).StepOutcome storeInitial p mode) :
+      p = helperState ∧ mode = false := by
+    obtain ⟨body, blk, bodyAt, blockAt, run⟩ := raw
+    have sameBody : some [.located testOrigin (.call callee none [])] = some body := by
+      with_unfolding_all exact bodyAt
+    have sameBlock : some {callerBlock with body := []} = some blk := by with_unfolding_all exact blockAt
+    cases Option.some.inj sameBody
+    cases Option.some.inj sameBlock
+    change _ ∧ ((callingSSA kind).regView (language := testLanguage)).metaView.Call
+      callee none [] storeInitial p mode at run
+    exact callUnique kind _ (by with_unfolding_all rfl) p mode run.2
+  unfold RegView.Step at step
+  have live : storeInitial.resourceExhausted = false := rfl
+  simp only [live, Bool.false_eq_true, ↓reduceIte] at step
+  split at step
+  · obtain ⟨_, _, run⟩ := step
+    exact Bool.noConfusion (outcome run).2
+  · exact (outcome step).1
+
+private theorem callingAddsMatch (kind : TrapKind) :
+    ResidualAddsMatch (language := testLanguage) (callingMemory kind) (callingSSA kind) := by
+  refine ⟨[], .nil, .nil, ?_, ?_, ?_, ?_⟩
+  · simp
+  · intro occ op atOp res
+    obtain ⟨locals, graph, block, idx, hf, hb, _, _, found⟩ := atOp
+    simp only [callingMemory, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hf
+    rcases hf with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+    · cases List.mem_singleton.mp hb
+      cases idx with
+      | zero => cases Option.some.inj found; cases res
+      | succ n => simp [callerBlock] at found
+    · cases List.mem_singleton.mp hb
+      simp [memoryHelper] at found
+  · intro occ origin t dst flag lhs rhs atOp
+    obtain ⟨locals, graph, block, idx, hf, hb, _, _, found⟩ := atOp
+    simp only [callingSSA, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hf
+    rcases hf with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+    · cases List.mem_singleton.mp hb
+      cases idx with
+      | zero => cases found
+      | succ n => simp at found
+    · cases List.mem_singleton.mp hb
+      simp at found
+  · intro occ origin inst ty atOp plain
+    obtain ⟨locals, graph, block, idx, hf, hb, _, _, found⟩ := atOp
+    simp only [callingSSA, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hf
+    rcases hf with ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩
+    · cases List.mem_singleton.mp hb
+      cases idx with
+      | zero => cases Option.some.inj found; cases plain
+      | succ n => simp at found
+    · cases List.mem_singleton.mp hb
+      simp at found
 
 -- The mutation changes only the reached helper's trap. All metadata is retained.
 set_option maxRecDepth 4096 in
 example :
-    let source := (callingSSA .divisionByZero).memoryView (language := testLanguage)
+    let source := callingMemory .divisionByZero
     ¬ BuildsSSA (language := testLanguage) source (callingSSA .abort) := by
   dsimp only
   intro lowered
-  let source := (callingSSA .divisionByZero).memoryView (language := testLanguage)
+  let source := callingMemory .divisionByZero
   have terminal : memoryExecution.result source helperState (helperTrap .divisionByZero) := by
     with_unfolding_all rfl
   have limits : ∀ q, memoryExecution.finite source q → q = storeInitial ∨ q = helperState := by
@@ -85,13 +160,11 @@ example :
     rcases limits q stuck.1 with rfl | rfl
     · exact stuck.2.1 helperState (callAtEntry .divisionByZero)
     · exact stuck.2.2 _ terminal
-  have targetTick : ssaExecution.step (callingSSA .abort) storeInitial helperState := by
-    with_unfolding_all
-      exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, _, rfl⟩
-  have targetResult : ssaExecution.result (callingSSA .abort) helperState (helperTrap .abort) := by
-    with_unfolding_all rfl
+  have targetTick := regCallAtEntry .abort
+  have targetResult : ssaExecution.result (callingSSA .abort) helperState (helperTrap .abort) :=
+    SSA.execution_result_iff.mpr (by with_unfolding_all rfl)
   obtain ⟨q, reached, result, _⟩ := (lowered.2.2.2.2.2.2 safe).1 helperState (helperTrap .abort)
-    ⟨storeInitial, by with_unfolding_all rfl, .cons targetTick (.nil _)⟩ targetResult
+    ⟨storeInitial, SSA.execution_initial_iff.mpr (by with_unfolding_all rfl), .cons targetTick (.nil _)⟩ targetResult
   rcases limits q reached with rfl | rfl
   · have absent : (none : Option Concrete.Contracts.Observation) = some (helperTrap .abort) := by
       with_unfolding_all exact result
@@ -107,46 +180,20 @@ example :
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1400000 in
 example :
-    let ssa := callingSSA .divisionByZero
-    BuildsSSA (language := testLanguage) (ssa.memoryView (language := testLanguage)) ssa := by
+    BuildsSSA (language := testLanguage) (callingMemory .divisionByZero) (callingSSA .divisionByZero) := by
   let ssa := callingSSA .divisionByZero
-  let memory := ssa.memoryView (language := testLanguage)
+  let memory := callingMemory .divisionByZero
   let outcome := helperTrap .divisionByZero
-  have hres : ResidualAddsMatch memory ssa := by
-    constructor
-    · intro fn mLocals mGraph hFn ⟨mBlock, hMB, mOp, hMO, hRes⟩
-      have hMem : (fn, mLocals, mGraph) ∈
-          [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨testOrigin, .call callee none []⟩],
-              .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩]⟩),
-           (callee, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .trap .divisionByZero testOrigin, []⟩]⟩)] := by
-        with_unfolding_all exact hFn
-      rcases List.mem_cons.mp hMem with h1 | h2
-      · cases h1
-        cases List.mem_singleton.mp hMB
-        cases List.mem_singleton.mp hMO
-        cases hRes
-      · cases List.mem_singleton.mp h2
-        cases List.mem_singleton.mp hMB
-        cases hMO
-    · intro fn sLocals sGraph hFn sBlock hSB sOp hSO
-      simp only [ssa, callingSSA, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hFn
-      rcases hFn with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
-      · cases List.mem_singleton.mp hSB
-        cases List.mem_singleton.mp hSO
-        trivial
-      · cases List.mem_singleton.mp hSB
-        cases hSO
-  refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩, hres, ?_⟩
-  have targetTick : ssaExecution.step ssa storeInitial helperState := by
-    with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, _, rfl⟩
-  have targetOnly (q : ssaExecution.State) (tick : ssaExecution.step ssa storeInitial q) :
-      q = helperState := by
-    exact callAtEntryUnique (startDefinitions := true) .divisionByZero q tick.2.1
-  have terminal : ssaExecution.result ssa helperState outcome := by with_unfolding_all rfl
+  refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, by with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩,
+    callingAddsMatch .divisionByZero, ?_⟩
+  have targetTick := regCallAtEntry .divisionByZero
+  have targetOnly (q : ssaExecution.State) (tick : ssaExecution.step ssa storeInitial q) : q = helperState :=
+    regCallAtEntryUnique .divisionByZero q tick
+  have terminal : ssaExecution.result ssa helperState outcome := SSA.execution_result_iff.mpr (by with_unfolding_all rfl)
   have reachable (q : ssaExecution.State) (finite : ssaExecution.finite ssa q) :
       q = storeInitial ∨ q = helperState := by
     obtain ⟨start, initial, path⟩ := finite
-    have equal : start = storeInitial := by with_unfolding_all exact initial
+    have equal : start = storeInitial := by with_unfolding_all exact SSA.execution_initial_iff.mp initial
     rw [equal] at path
     cases path with
     | nil => exact .inl rfl
@@ -157,17 +204,17 @@ example :
       | cons step _ => exact (ssaExecution.terminal _ _ _ terminal _ step).elim
   refine finiteProgressRefines memoryExecution ssaExecution memory ssa outcome helperState
     ⟨storeInitial, by with_unfolding_all rfl, .cons (callAtEntry .divisionByZero) (.nil _)⟩
-    (by with_unfolding_all rfl) ?_ ?_ (fun q => if q.frame == callee then 0 else 1) ?_
+    (Memory.execution_result_iff.mpr (by with_unfolding_all rfl)) ?_ ?_ (fun q => if q.frame == callee then 0 else 1) ?_
   · intro q finite
     rcases reachable q finite with rfl | rfl
     · exact .inl ⟨_, targetTick⟩
     · exact .inr terminal
   · intro q o finite result
     rcases reachable q finite with rfl | rfl
-    · have absent : none = some o := by with_unfolding_all exact result
+    · have absent : none = some o := by with_unfolding_all exact SSA.execution_result_iff.mp result
       cases absent
-    · have same : some outcome = some o := by with_unfolding_all exact result
-      exact ⟨(Option.some.inj same).symm, by with_unfolding_all rfl⟩
+    · have same : some outcome = some o := by with_unfolding_all exact SSA.execution_result_iff.mp result
+      exact ⟨(Option.some.inj same).symm, trace_agree rfl (by with_unfolding_all rfl)⟩
   · intro q q' finite step
     rcases reachable q finite with rfl | rfl
     · obtain rfl := targetOnly q' step
