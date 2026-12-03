@@ -248,8 +248,7 @@ theorem ResidualGuard.fetchSteps
       machine.ControlStep guard endState (lowerSSATerm base (.branch (.value flag) yes edge)) := by
   obtain ⟨locals, graph, block, idx, lookup, _, found, _, _, slot, last, op, nextFound, paired⟩ := witness.stored
   have idxEq : q.instruction = idx := OccurrenceSlot.instruction.inj (points.slot.symm.trans slot)
-  have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa fn = graphBase locals graph := by
-    simp [SSA.baseOf, lookup]
+  have baseEq := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
   have fnEq : q.frame = fn := points.frame.trans witness.function
   obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q)
     (fnEq.symm ▸ lookup) (points.block.symm ▸ found)
@@ -520,8 +519,8 @@ theorem InstRenames.ResidualAdd.step
           (frame.symm ▸ lookup) nextFound
         have headerEq := Option.some.inj (found.symm.trans headerFound)
         subst header
-        have baseEq : graphBase locals graph = base := by
-          simp [base, SSA.baseOf, lookup]
+        have baseEq : graphBase locals graph = base :=
+          (SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm
         rw [baseEq] at bound
         obtain ⟨args, _, _, distinct⟩ := rename.continuation
         let captures := residualCarries (memory := source) fn afterReads dst

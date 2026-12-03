@@ -458,10 +458,10 @@ theorem wrongGuardDestination (next : SSABlock low) (param : SSAValue EarlyTy u8
 the destination obligation, but the fetched operands belong to the other add. -/
 theorem wrongGuardRefused (sum : SSAValue EarlyTy u8) (flag : SSAValue EarlyTy low.bool)
     (lhs rhs : SSARead EarlyTy low.literal u8) (edge : CFGEdge (Sigma (SSARead EarlyTy low.literal)))
-    (next : SSABlock low) (param : SSAValue EarlyTy u8) :
+    (next : SSABlock low) (param : SSAValue EarlyTy u8) (resume : Rho EarlyTy low.literal) :
     ¬ InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      sum flag lhs rhs (atInst 2 0) edge next param (mutantResume param) := by
+      sum flag lhs rhs (atInst 2 0) edge next param resume := by
   intro rename
   obtain ⟨l, r, _, _, _, source, left, right, _⟩ := rename.operands
   cases source with

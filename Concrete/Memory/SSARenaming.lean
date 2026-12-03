@@ -207,6 +207,11 @@ structure RenamingWitness (Ty : Type) (Literal : Ty → Type) where
 def SSA.baseOf (ssa : SSA lang profile) (fn : FnId) : Nat :=
   ((AList.lookup ssa.functions fn).map fun (locals, graph) => graphBase locals graph).getD 0
 
+theorem SSA.baseOf_of_lookup {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph)) :
+    SSA.baseOf (language := language) ssa fn = graphBase locals graph := by
+  simp [SSA.baseOf, found]
+
 structure FrameCompat (memory : Memory lang profile) (ssa : SSA lang profile) (fn : FnId) : Prop where
   types : ∀ p, memory.classAt fn p = some .materialized →
     (ssa.regView (language := language)).metaView.rootType fn p = memory.rootType fn p
