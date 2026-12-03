@@ -5331,6 +5331,11 @@ ConcreteSpec.Slice0Source.Fault.stuck.sizeOf_spec
 ConcreteSpec.Slice0Source.Fault.trap.inj	
 ConcreteSpec.Slice0Source.Fault.trap.injEq	propext
 ConcreteSpec.Slice0Source.Fault.trap.sizeOf_spec	
+ConcreteSpec.Slice0Source.add._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_2.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq	propext
+ConcreteSpec.Slice0Source.add.eq_1	propext
 ConcreteSpec.Slice0Source.evalBody.eq_1	propext
 ConcreteSpec.Slice0Source.evalBody.eq_2	propext
 ConcreteSpec.Slice0Source.evalBody.eq_3	propext
@@ -6939,6 +6944,8 @@ ConcreteSpec.Surface0.Utf8.three_iff	Classical.choice Quot.sound propext
 ConcreteSpec.Surface0.Utf8.three_iff._proof_1_1	Classical.choice Quot.sound propext
 ConcreteSpec.Surface0.Utf8.two_iff	propext	+1 simp auxiliaries
 ConcreteSpec.Surface0.advance_decoding	Classical.choice Quot.sound propext
+ConcreteSpec.Surface0.checkBody.eq_1	
+ConcreteSpec.Surface0.checkLocatedBody.eq_1	
 ConcreteSpec.Surface0.commentBody_unique	propext
 ConcreteSpec.Surface0.decodes_exists_iff_utf8	Quot.sound propext
 ConcreteSpec.Surface0.decodes_head_inv	Classical.choice Quot.sound propext

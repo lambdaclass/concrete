@@ -56,3 +56,8 @@ end ConcreteSpec.Slice0Source
 -- Own the equation lemmas used by the source-to-Core simulation.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.evalExpr.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.evalBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq

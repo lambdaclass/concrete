@@ -4941,11 +4941,6 @@ Concrete.instDecidableEqRefusal.decEq._proof_91
 Concrete.instDecidableEqRefusal.decEq._proof_92	
 Concrete.instDecidableEqRefusal.decEq._proof_93	
 Concrete.instDecidableEqRefusal.decEq._proof_94	
-ConcreteSpec.Slice0Source.add._sparseCasesOn_1.else_eq	propext
-ConcreteSpec.Slice0Source.add._sparseCasesOn_2.else_eq	propext
-ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq	propext
-ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq	propext
-ConcreteSpec.Slice0Source.add.eq_1	propext
 ConcreteSpec.StageInterface.AdmissionInput.prepare_preservesSourceExecution	Classical.choice Quot.sound propext
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_elaborates	Classical.choice Quot.sound propext
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_firstTrap	Classical.choice Quot.sound propext
@@ -4954,8 +4949,6 @@ ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesExecutio
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated	Classical.choice Quot.sound propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated_outcome	Quot.sound propext
-ConcreteSpec.Surface0.checkBody.eq_1	
-ConcreteSpec.Surface0.checkLocatedBody.eq_1	
 List.forM.eq_def	
 Std.Legacy.Range.mk.congr_simp	
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.inj	

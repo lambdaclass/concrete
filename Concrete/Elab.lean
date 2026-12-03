@@ -31,3 +31,8 @@ def eval (ast : Program) : ConcreteSpec.Outcome :=
   | .ok _ => ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run ast)
 
 end Concrete.Elab
+
+-- Realize these equations in the defining module for their proof consumers.
+#guard_msgs (drop info) in #print axioms Concrete.Elab.Output.program.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Elab.LocatedOutput.erase.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Elab.eval.eq_1
