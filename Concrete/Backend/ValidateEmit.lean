@@ -193,6 +193,52 @@ private theorem legacyExecution_trace_eq {language : CoreLanguage}
         ((bir.hostedResult state).map fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD [] :=
   Memory.execution_trace_eq bir.memoryView state
 
+
+/-- The final and legacy proof carriers admit the same initial state, steps, results and traces
+on the supported register fragment. This relates finite, infinite and stuck runs on the same states. -/
+theorem execution_matches_legacy {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none) :
+    let final := BIR.Execution (language := language)
+    let legacy := LegacyBIR.Execution (language := language)
+    (∀ q : MemoryRegisters language profile, final.initial bir q ↔ legacy.initial bir.toLegacy q) ∧
+    (∀ q next : MemoryRegisters language profile, final.step bir q next ↔ legacy.step bir.toLegacy q next) ∧
+    (∀ (q : MemoryRegisters language profile) o, final.result bir q o ↔ legacy.result bir.toLegacy q o) ∧
+    (∀ q : MemoryRegisters language profile, final.trace bir q = legacy.trace bir.toLegacy q) := by
+  let m := Collapse.memory (bir.regView (language := language))
+  have memoryEq : Collapse.eraseDischarged m = bir.toLegacy.memoryView :=
+    Collapse.eraseDischarged_collapse_eq_legacy wf supported
+  have host (q : MemoryRegisters language profile) :
+      (bir.regView (language := language)).hostedResult q = bir.toLegacy.hostedResult q := by
+    change _ = Memory.hostedResult bir.toLegacy.memoryView q
+    rw [← memoryEq, Collapse.eraseDischarged_hostedResult, Collapse.hostedResult_eq wf supported]
+  have trace (q : MemoryRegisters language profile) :
+      (BIR.Execution (language := language)).trace bir q =
+        (LegacyBIR.Execution (language := language)).trace bir.toLegacy q := by
+    rw [BIR.execution_trace_eq, legacyExecution_trace_eq, host]
+  refine ⟨?_, ?_, ?_, trace⟩
+  · intro q
+    rw [execution_initial_iff_collapsed wf supported]
+    change q = m.entryState ↔ q = Memory.entryState bir.toLegacy.memoryView
+    rw [← memoryEq, Collapse.eraseDischarged_entryState]
+  · intro q next
+    have ticks : (bir.regView (language := language)).Step q next ↔ bir.toLegacy.step q next := by
+      rw [Collapse.step_iff wf supported]
+      change m.Step q next true ↔ Memory.Step bir.toLegacy.memoryView q next true
+      rw [← memoryEq, Collapse.eraseDischarged_step_iff]
+    change
+      ((bir.regView (language := language)).hostedResult q = none ∧ bir.regView.Step q next ∧
+        TracePrefix ((BIR.Execution (language := language)).trace bir q)
+          ((BIR.Execution (language := language)).trace bir next)) ↔
+      (bir.toLegacy.hostedResult q = none ∧ bir.toLegacy.step q next ∧
+        TracePrefix ((LegacyBIR.Execution (language := language)).trace bir.toLegacy q)
+          ((LegacyBIR.Execution (language := language)).trace bir.toLegacy next))
+    rw [host, ticks, trace, trace]
+  · intro q o
+    rw [BIR.execution_result_iff, host]
+    rfl
+
 /-! ## 2. Value encoding, constructive range lemmas, and transparent semantic mirrors -/
 
 /-- Encode an `EarlyValue` (`(sliceLanguage slice).operands.Val`) as a 32-bit LCB `Source.Value`,
@@ -492,7 +538,7 @@ private theorem birMemoryView_eq {language : CoreLanguage}
     congr 1
     · funext n blk; congr 1; funext n op; rw [hf]; cases op.instruction <;> rfl
     · congr 1; funext n x; rcases x with ⟨r, _⟩; exact hg n (r, _)
-  conv => rhs; rw [hBaseRw _ _ (fun _ op => by cases op.instruction <;> rfl) (fun _ ⟨_, _⟩ => rfl)]
+  conv => rhs; unfold LegacyBIR.registerBase; rw [hBaseRw _ _ (fun _ op => by cases op.instruction <;> rfl) (fun _ ⟨_, _⟩ => rfl)]
   have mkEntry_congr : ∀ {r₁ r₂ : LocalTypes language.operands.Ty} {g₁ g₂ : MemoryGraph lang},
       r₁ = r₂ → g₁ = g₂ →
       ((fn, locals ++ r₁, g₁),
