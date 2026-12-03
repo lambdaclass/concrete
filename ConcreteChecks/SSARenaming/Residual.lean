@@ -288,7 +288,7 @@ private theorem explicitOverflowState :
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhsTarget)
     change some (byte 2, rHead) = some (rv, qs) at rhsTarget
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhsTarget)
-    trivial
+    exact ⟨⟨.inr rfl⟩, ⟨.inr rfl⟩⟩
   · intro lv pt rv ps qt qs lhs rhs opened
     change some (byte 1, overflowSource) = some (lv, pt) at lhs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)

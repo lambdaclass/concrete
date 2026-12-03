@@ -4,6 +4,7 @@ import ConcreteSpec.Proofs.Scalar
 
 -- Step 4 obligations
 -- Derive ResidualAddEntry by simulating the stored synthetic loads in order.
+-- Derive OverflowDestinationCapacity for materialized destinations from target placement.
 
 namespace Concrete.Memory.SSARenaming
 
@@ -102,23 +103,6 @@ private theorem registerClass {ssa : SSA lang profile} {fn locals graph}
       change localDecl.1.id + 1 ≤ base at bound
       omega
 
-private theorem virtualParamSpace {machine : Memory lang profile} {q : MemoryRegisters language profile}
-    {params : List (Sigma (MemoryPlace language.operands.Ty))}
-    (virtuals : ∀ p ∈ params, machine.classAt q.frame p.2.logical.root = some .virtual) :
-    machine.ParamSpaceFits params q := by
-  have empty : ∀ live, machine.freshLayoutsFrom q.frame live
-      (params.map fun p => p.2.logical.root) = [] := by
-    induction params with
-    | nil => intro; rfl
-    | cons p ps ih =>
-      intro live
-      have cls := virtuals p (.head _)
-      have tail := ih (fun p mem => virtuals p (.tail _ mem))
-      simp [Memory.freshLayoutsFrom, cls, tail]
-  unfold Memory.ParamSpaceFits Memory.freshLayouts
-  rw [empty]
-  trivial
-
 private theorem registerTransfer_normal {ssa : SSA lang profile} {locals graph next}
     {q endState : MemoryRegisters language profile} {edge : CFGEdge (Sigma (SSARead _ lang.literal))}
     {mode : Bool}
@@ -133,7 +117,7 @@ private theorem registerTransfer_normal {ssa : SSA lang profile} {locals graph n
     obtain ⟨_, expected⟩ := registerBlock (ssa := ssa) (q := {q with block := edge.target}) lookup found
     cases Option.some.inj (actual.symm.trans expected)
     apply False.elim
-    refine (virtualParamSpace (fun p member => ?_)).not_exhausted writes
+    refine (paramSpace_of_live_or_virtual (fun p member => .inr ?_)).not_exhausted writes
     obtain ⟨reg, mem, rfl⟩ := List.mem_map.mp member
     rw [show after.frame = q.frame from (Memory.readOperands_frame reads).frame]
     exact registerClass lookup reg (List.mem_flatMap.mpr

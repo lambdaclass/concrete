@@ -397,8 +397,36 @@ theorem slice_destructure_stuck {slice : Slice} {profile : Profile}
     have result := Memory.execution_result_iff.mp observed
     simp [Memory.hostedResult, absent] at result
 
+/-- A live destination or a virtual definition requires no fresh byte reservation.
+Step 4 derives the live-root premise for materialized destinations from target placement. -/
+structure OverflowDestinationCapacity (target : Memory lang profile)
+    (q : MemoryRegisters language profile) {ty : language.operands.Ty}
+    (dest : MemoryPlace language.operands.Ty ty) : Prop where
+  available : dest.logical.root ∈ q.live ∨ target.classAt q.frame dest.logical.root = some .virtual
+
+theorem paramSpace_of_live_or_virtual {target : Memory lang profile} {q : MemoryRegisters language profile}
+    {params : List (Sigma (MemoryPlace language.operands.Ty))}
+    (available : ∀ p ∈ params,
+      p.2.logical.root ∈ q.live ∨ target.classAt q.frame p.2.logical.root = some .virtual) :
+    target.ParamSpaceFits params q := by
+  have empty : ∀ live, (∀ root ∈ q.live, root ∈ live) →
+      target.freshLayoutsFrom q.frame live (params.map fun p => p.2.logical.root) = [] := by
+    induction params with
+    | nil => intros; rfl
+    | cons p ps ih =>
+      intro live includes
+      have tail := ih (fun p mem => available p (.tail _ mem))
+      rcases available p (.head _) with member | virtual
+      · simp [Memory.freshLayoutsFrom, includes _ member, tail live includes]
+      · have extended : ∀ root ∈ q.live, root ∈ p.2.logical.root :: live :=
+          fun root member => .tail _ (includes root member)
+        simp [Memory.freshLayoutsFrom, virtual, tail live includes, tail _ extended]
+  unfold Memory.ParamSpaceFits Memory.freshLayouts
+  rw [empty q.live (fun _ member => member)]
+  trivial
+
 /-- Facts about the states around an existing two-destination instruction.
-The physical allocation check concerns the target definitions. Authorization
+The capacity facts concern each target definition after both reads. Authorization
 on the source is checked separately for each existing destination. -/
 structure OverflowState (source target : Memory lang profile) (base : Nat)
     (p q : MemoryRegisters language profile) (t : IntTy)
@@ -412,11 +440,12 @@ structure OverflowState (source target : Memory lang profile) (base : Nat)
   second : ∀ v pt qt, source.readValue p lhs = some (v, pt) →
     target.readValue q (BIR.registerRead base lhs') = some (v, qt) →
     OperandState source target base pt qt rhs rhs'
-  space : ∀ lv pt qt rv ps qs, source.readValue p lhs = some (lv, pt) →
+  capacity : ∀ lv pt qt rv ps qs, source.readValue p lhs = some (lv, pt) →
     target.readValue q (BIR.registerRead base lhs') = some (lv, qt) →
     source.readValue pt rhs = some (rv, ps) →
     target.readValue qt (BIR.registerRead base rhs') = some (rv, qs) →
-    target.ParamSpaceFits [⟨_, decodeDest base dst'⟩, ⟨_, decodeDest base flag'⟩] qs
+    OverflowDestinationCapacity target qs (decodeDest base dst') ∧
+    OverflowDestinationCapacity target qs (decodeDest base flag')
   sumReady : ∀ lv pt rv ps qt qs, source.readValue p lhs = some (lv, pt) →
     source.readValue pt rhs = some (rv, ps) →
     (if qt.live.contains (decodeDest base dst').logical.root then qs = qt
@@ -454,7 +483,15 @@ theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : Mem
     obtain ⟨pt, hl'⟩ := left.eval state.first hl
     obtain ⟨pu, hr'⟩ := right.eval (state.second _ _ _ hl' hl) hr
     cases mode with
-    | true => exact ((state.space _ _ _ _ _ _ hl' hl hr' hr).not_exhausted hw).elim
+    | true =>
+      obtain ⟨sumCapacity, flagCapacity⟩ := state.capacity _ _ _ _ _ _ hl' hl hr' hr
+      have fits : target.ParamSpaceFits [⟨_, decodeDest base dst'⟩, ⟨_, decodeDest base flag'⟩] qu :=
+        paramSpace_of_live_or_virtual fun p member => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+          rcases member with rfl | rfl
+          · exact sumCapacity.available
+          · exact flagCapacity.available
+      exact (fits.not_exhausted hw).elim
     | false =>
       change target.WriteParams [⟨_, decodeDest base _⟩, ⟨_, decodeDest base _⟩] [_ , _] qu qs false at hw
       cases hw with
