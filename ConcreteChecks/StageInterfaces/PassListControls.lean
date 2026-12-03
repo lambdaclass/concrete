@@ -2701,15 +2701,32 @@ theorem certified_rejects_mismatched_middle :
   cases impossible
 
 theorem stage_success_independent_of_returned_account
-    (input output : LegacyBIR s0Lang llvmProfile) (first second : Account) :
-    (IRPass.toStage (language := s0Core) (fun _ => some (output, first) : IRPass s0Lang llvmProfile .bir)).success input output =
-    (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := by
-  unfold IRPass.toStage
+    (input output : BIR s0Lang llvmProfile) (first second : Account) :
+    (BIR.Pass.toStage (language := s0Core) (fun _ => some (output, first) : BIR.Pass s0Lang llvmProfile)).success input output =
+    (BIR.Pass.toStage (language := s0Core) (fun _ => some (output, second) : BIR.Pass s0Lang llvmProfile)).success input output := by
+  unfold BIR.Pass.toStage
   rfl
 
 section FinalCarrier
 
 open StageInterfaceControls.SSAFixtures
+
+/-- A declined pass preserves its input for the next pass in the configured order. -/
+theorem final_pass_fold_runs_in_order :
+    let p := profile .lcb
+    let input := birReturning p ⟨0⟩ 7
+    let intermediate := birReturning p ⟨1⟩ 19
+    let output := birReturning p ⟨0⟩ 42
+    let account : Account := { mapped := [], eliminated := [] }
+    let prepare : BIR.Pass lowering p := fun _ => some (intermediate, account)
+    let decline : BIR.Pass lowering p := fun _ => none
+    let finish : BIR.Pass lowering p := fun candidate =>
+      match candidate.functions with
+      | [(_, _, graph)] => if graph.entry = ⟨1⟩ then some (output, account) else none
+      | _ => none
+    (BIR.Pass.fold (language := sliceLanguage slice0) [prepare, decline, finish]).run input =
+      .ok output := by
+  rfl
 
 /-- A transfer uses the register even though it has no source occurrence of its own. -/
 theorem transfer_prevents_dead_value_elimination :
