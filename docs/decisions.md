@@ -29,8 +29,8 @@ Owner's answer (2026-12-03), verbatim:
 
 > continue without agy, use yourself to do everything and codex
 
-Decided: until the owner says agy is back, a Slice 0–1 delegated decision needs Claude and Codex to
-agree, and Claude replaces agy as the second reviewer. Item 1 of the December 2 rule otherwise stands.
+Decided: while agy is unavailable, Claude and Codex do everything agy did, reviews and delegated
+decisions included; a Slice 0–1 delegated decision then needs Claude and Codex to agree.
 
 <a id="decided-2026-12-03-unsupported-check-refusal"></a>
 ## Decided 2026-12-03 — An unsupported check is refused as bad input
@@ -40,12 +40,13 @@ Source: delegated to Claude and Codex ([rule while agy is unavailable](#decided-
 
 Context: during slice 0 step 2 the old SSA producer was found to drop or misread residual checks
 it cannot expand (a check on a call or another non-add operation, or an overflow check with a
-discriminator the trap semantics never fires). The step-2 branch adds a preflight that refuses them,
-reported today as a validation failure. Codex's ruling on the classification opened, verbatim:
+discriminator the trap semantics never fires). `wip/slice0-step2` now has a preflight in the
+final producer that refuses them, reported for now as a validation failure. Codex's ruling on the classification opened, verbatim:
 
 > **Reject unsupported residual checks at the input to the registered SSA producer.** Use a dedicated `.invalidInput` rule and seal the narrow refusal clause at step 2. `Memory.HandoffWF` should continue to describe Memory well-formedness.
 
-The coordinator (Claude) agreed and asked the owner (verbatim from the chat, formatting removed):
+Codex's verdict: `SEAL-CHANGE` (the dedicated rule). Claude's verdict: agree. The coordinator then put
+the question to the owner (verbatim from the chat, formatting removed):
 
 > How the "unsupported check" refusal is reported. Option 1 keeps it as "internal validation failed": safe, but it wrongly suggests a compiler bug, and no locked contract changes. Option 2 gives it its own "input has a check this stage can't handle" error, which adds one small clause to the locked contracts. Codex and I recommend option 2. It needs deciding before the contracts are re-locked.
 
