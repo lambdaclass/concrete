@@ -3,8 +3,11 @@ import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
 -- Step 4 obligations
--- Derive ResidualAddEntry by simulating the stored synthetic loads in order.
--- Derive OverflowDestinationCapacity for materialized destinations from target placement.
+-- Recover stored guard block-id uniqueness from buildSSA_blockIdsNodup.
+-- Fetch and simulate each synthetic operand load in its stored interval.
+-- Derive ResidualAddEntry from operand agreement and source safety.
+-- Derive materialized OverflowDestinationCapacity from checked source lifetimes and shared placement.
+-- Connect these local results at every reached instruction to the producer's program witness.
 
 namespace Concrete.Memory.SSARenaming
 

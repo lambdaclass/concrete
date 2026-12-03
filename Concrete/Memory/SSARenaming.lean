@@ -383,6 +383,50 @@ theorem lowerMaterializedDestructure_renames {slice : Slice} {memory : EarlyMem 
       cases lowered
       exact ⟨_, suffix.body, after, .destructure .materialized (lowerDestructureBindings_renames bindings), rfl⟩
 
+open ReferenceSSA ReferenceSSA.Register in
+theorem lowerDestructure_renames {slice : Slice} {memory : EarlyMem slice profile}
+    {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
+    {ty : EarlyTy} {place : MemoryPlace EarlyTy ty} {fields}
+    (lowered : lowerInsts classes graph plans fn block idx env
+      (⟨origin, .destructure place fields⟩ :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ (ops tail : Body slice) (after : Env slice),
+      InstRenames (language := sliceLanguage slice) memory fn block idx env
+        ⟨origin, .destructure place fields⟩ ops [] after ∧ segment.body = ops ++ tail := by
+  obtain ⟨⟨root, path⟩, storage⟩ := place
+  cases storage with
+  | materialized => exact lowerMaterializedDestructure_renames lowered
+  | virtual =>
+    rw [lowerInsts.eq_10] at lowered
+    have exception : (throw invalidMemoryRule : Except RuleId (SSAAggregate EarlyTy ty)) = .error invalidMemoryRule := rfl
+    cases path with
+    | cons _ _ =>
+      simp only [List.isEmpty_cons, Bool.not_false, ite_true, exception, bind, Except.bind] at lowered
+      cases lowered
+    | nil =>
+      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false] at lowered
+      cases typed : lookupTyped env root ty with
+      | none =>
+        simp only [typed, exception, bind, Except.bind] at lowered
+        cases lowered
+      | some read =>
+        cases read with
+        | literal lit =>
+          simp only [typed, exception, bind, Except.bind] at lowered
+          cases lowered
+        | value reg =>
+          simp only [typed, bind, Except.bind, pure, Except.pure] at lowered
+          split at lowered
+          · cases lowered
+          · rename_i bindingsResult bindings
+            obtain ⟨renamed, after, nr⟩ := bindingsResult
+            dsimp only at lowered
+            split at lowered
+            · cases lowered
+            · rename_i suffix _
+              cases lowered
+              exact ⟨_, suffix.body, after, .destructure (.virtual (lookupTyped_sound typed))
+                (lowerDestructureBindings_renames bindings), rfl⟩
+
 def ResidualDestination (origin : Origin) {t : IntTy}
     (dst : MemoryPlace _ (lang.intTy t)) (next : SSABlock lang)
     (param : SSAValue _ (lang.intTy t)) (resume : Rho _ lang.literal) : Prop :=
@@ -390,6 +434,8 @@ def ResidualDestination (origin : Origin) {t : IntTy}
   | .virtual => dst.logical.path = [] ∧ resume dst.logical.root = some ⟨lang.intTy t, .value param⟩
   | .materialized =>
     next.body.head? = some (.located origin (.assign dst.logical (.value param)))
+
+#guard_msgs (drop info) in #print axioms ResidualDestination.eq_1
 
 /-- The source reads determine their SSA operands and ordered synthetic loads. -/
 def ResidualAddOperands {slice : Slice} (fn : FnId) (block : BlockId) (idx : Nat)
@@ -402,6 +448,20 @@ def ResidualAddOperands {slice : Slice} (fn : FnId) (block : BlockId) (idx : Nat
     ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle ∧
     ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads ∧
     loads = leftLoads ++ rightLoads
+
+open ReferenceSSA ReferenceSSA.Register in
+def ResidualSegmentShape {slice : Slice}
+    (classes : AList PlaceId StorageClass) (origin : Origin) (afterReads : Env slice)
+    {t : IntTy} (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
+    (sum : SSAValue _ ((EarlyLowering slice).intTy t)) (flag : SSAValue _ (EarlyLowering slice).bool)
+    (blockFresh : Nat) (segment : LoweredSegment slice) : Prop :=
+  let first := sum.id + 2
+  let plan := continuationPlan classes afterReads dst sum first
+  flag.id = sum.id + 1 ∧
+  segment.ending = .branch (.value flag) ⟨⟨blockFresh⟩, []⟩ ⟨⟨blockFresh + 1⟩, plan.arguments⟩ ∧
+  (⟨⟨blockFresh⟩, [], [], .trap .overflow origin, []⟩ : EarlySSABlock slice) ∈ segment.extraBlocks ∧
+  ∃ next ∈ segment.extraBlocks, next.id = ⟨blockFresh + 1⟩ ∧ next.params = plan.params ∧
+    ResidualDestination (language := sliceLanguage slice) origin dst next ⟨first⟩ plan.env
 
 open ReferenceSSA ReferenceSSA.Register in
 /-- Inverting a residual segment recovers the load derivations in emission
@@ -422,7 +482,8 @@ theorem lowerResidual_renames {slice : Slice} {classes graph plans fn block idx}
         (flag : SSAValue _ (EarlyLowering slice).bool),
       ResidualAddOperands (slice := slice) fn block idx env ((env.afterRead l).afterRead r)
         (.op dst op (.cons l (.cons r .nil)) checks addresses) loads t dst lhs rhs ∧
-      segment.body = loads ++ [.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)] := by
+      segment.body = loads ++ [.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)] ∧
+      ResidualSegmentShape classes origin ((env.afterRead l).afterRead r) dst sum flag blockFresh segment := by
   rw [lowerInsts.eq_3 classes graph plans fn block idx env ending fresh blockFresh origin rest t dst l r op checks addresses hasResidual classified] at lowered
   cases left : lowerRead (.instOperand fn block idx 0) env l fresh with
   | error rule => simp [left, bind, Except.bind] at lowered
@@ -439,10 +500,29 @@ theorem lowerResidual_renames {slice : Slice} {classes graph plans fn block idx}
           (leftLoads ++ rightLoads) t dst lhs rhs :=
         ⟨l, r, env.afterRead l, leftLoads, rightLoads, .mk hasResidual,
           lowerRead_renames left, lowerRead_renames right, rfl⟩
-      refine ⟨leftLoads ++ rightLoads, lhs, rhs, sum, ⟨addReg + 1⟩, operands, ?_⟩
-      cases storage : dst.storage <;> simp only [storage, pure, Except.pure] at lowered
+      refine ⟨leftLoads ++ rightLoads, lhs, rhs, sum, ⟨addReg + 1⟩, operands, ?_, ?_⟩
       all_goals
-        (repeat' split at lowered) <;> cases lowered <;> rfl
+        cases storage : dst.storage <;> simp only [storage, pure, Except.pure] at lowered
+        · split at lowered
+          · have exception : (throw invalidMemoryRule : Except RuleId (Body slice)) = .error invalidMemoryRule := rfl
+            rw [exception] at lowered
+            cases lowered
+          · rename_i valid
+            have whole : dst.logical.path = [] := by simpa using valid
+            split at lowered
+            · cases lowered
+            · cases lowered
+              first
+              | rfl
+              | exact ⟨rfl, rfl, .head _, _, .tail _ (.head _), rfl, rfl, by
+                  simp [ResidualDestination, storage, whole, continuationPlan, Env.set] <;> rfl⟩
+        · split at lowered
+          · cases lowered
+          · cases lowered
+            first
+            | rfl
+            | exact ⟨rfl, rfl, .head _, _, .tail _ (.head _), rfl, rfl, by
+                simp [ResidualDestination, storage] <;> rfl⟩
 
 def ResidualAddContinuation {slice : Slice} (memory : Memory (sliceLoweringLanguage slice) profile)
     (fn : FnId) (afterReads : Rho EarlyTy (sliceLoweringLanguage slice).literal) {t : IntTy}

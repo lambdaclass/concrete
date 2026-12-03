@@ -96,6 +96,88 @@ theorem buildSSA_functions {slice : Slice} {profile : Profile} {memory : EarlyMe
   obtain ⟨functions, lowered, rfl⟩ := buildSSA_lowered built
   exact lowerFunctions_pair lowered
 
+namespace Register
+
+/-- The next lowering segment either stays in the same target block or
+starts an emitted continuation. Its auxiliary blocks remain in the graph. -/
+def LoweredSegment.ContainsSegment {slice : Slice} (outer inner : LoweredSegment slice) : Prop :=
+  ((∃ before, outer.body = before ++ inner.body ∧ outer.ending = inner.ending) ∨
+    ∃ stored ∈ outer.extraBlocks, ∃ before,
+      stored.body = before ++ inner.body ∧ stored.ending = inner.ending) ∧
+  ∀ block ∈ inner.extraBlocks, block ∈ outer.extraBlocks
+
+theorem LoweredSegment.ContainsSegment.trans {slice : Slice}
+    {outer middle inner : LoweredSegment slice}
+    (first : outer.ContainsSegment middle) (second : middle.ContainsSegment inner) :
+    outer.ContainsSegment inner := by
+  refine ⟨?_, fun block member => first.2 block (second.2 block member)⟩
+  rcases second.1 with ⟨pre, body, ending⟩ | ⟨block, member, pre, body, ending⟩
+  · rcases first.1 with ⟨earlier, defined, term⟩ | ⟨block, member, earlier, defined, term⟩
+    · exact .inl ⟨earlier ++ pre, by rw [defined, body, List.append_assoc], term.trans ending⟩
+    · exact .inr ⟨block, member, earlier ++ pre, by rw [defined, body, List.append_assoc], term.trans ending⟩
+  · exact .inr ⟨block, first.2 block member, pre, body, ending⟩
+
+private theorem suffix_self {α : Type} (body : List α) :
+    ∃ before, body = before ++ body :=
+  ⟨[], rfl⟩
+
+private theorem suffix_cons {α : Type} {inner outer : List α} {op : α}
+    (suffix : ∃ before, outer = before ++ inner) :
+    ∃ before, op :: outer = before ++ inner := by
+  obtain ⟨before, rfl⟩ := suffix
+  exact ⟨op :: before, rfl⟩
+
+private theorem suffix_append {α : Type} {inner outer prelude : List α}
+    (suffix : ∃ before, outer = before ++ inner) :
+    ∃ before, prelude ++ outer = before ++ inner := by
+  obtain ⟨before, rfl⟩ := suffix
+  exact ⟨prelude ++ before, (List.append_assoc ..).symm⟩
+
+private theorem suffix_with {α : Type} {inner outer : List α} {P : Prop}
+    (suffix : ∃ before, outer = before ++ inner) (other : P) :
+    ∃ before, outer = before ++ inner ∧ P := by
+  obtain ⟨before, eq⟩ := suffix
+  exact ⟨before, eq, other⟩
+
+theorem lowerInsts_tail {slice : Slice} {classes graph plans fn block idx} {env : Env slice}
+    {op rest ending fresh blockFresh segment}
+    (lowered : lowerInsts classes graph plans fn block idx env (op :: rest) ending fresh blockFresh = .ok segment) :
+    ∃ after nr nb tail,
+      lowerInsts classes graph plans fn block (idx + 1) after rest ending nr nb = .ok tail ∧
+      segment.ContainsSegment tail := by
+  obtain ⟨origin, inst⟩ := op
+  rw [lowerInsts.eq_def] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  (repeat' split at lowered) <;> cases lowered
+  all_goals
+    refine ⟨_, _, _, _, by assumption, ?_⟩
+    refine ⟨?_, ?_⟩
+    · first
+      | exact .inl (suffix_with (by solve_by_elim only [suffix_self, suffix_cons, suffix_append]) rfl)
+      | exact .inr ⟨_, .tail _ (.head _),
+          suffix_with (by solve_by_elim only [suffix_self, suffix_cons, suffix_append]) rfl⟩
+    · intro block member
+      first | exact member | exact .tail _ (.tail _ member)
+
+theorem lowerInsts_drop {slice : Slice} {classes graph plans fn block idx} {env : Env slice}
+    {body ending fresh blockFresh segment} {offset : Nat} (inside : offset ≤ body.length)
+    (lowered : lowerInsts classes graph plans fn block idx env body ending fresh blockFresh = .ok segment) :
+    ∃ after nr nb tail,
+      lowerInsts classes graph plans fn block (idx + offset) after (body.drop offset) ending nr nb = .ok tail ∧
+      segment.ContainsSegment tail := by
+  induction offset generalizing idx env body fresh blockFresh segment with
+  | zero => exact ⟨env, fresh, blockFresh, segment, lowered, .inl ⟨[], rfl, rfl⟩, fun _ member => member⟩
+  | succ offset ih =>
+    cases body with
+    | nil => simp at inside
+    | cons op rest =>
+      obtain ⟨env', nr', nb', first, lowerTail, includes⟩ := lowerInsts_tail lowered
+      obtain ⟨after, nr, nb, tail, lowered, retained⟩ := ih (by simpa using inside) lowerTail
+      refine ⟨after, nr, nb, tail, ?_, includes.trans retained⟩
+      simpa only [List.drop_succ_cons, show idx + (offset + 1) = idx + 1 + offset by omega] using lowered
+
+end Register
+
 open Register in
 /-- A source block has a body head in the emitted function. Recover the
 exact input to segment lowering, including its entry environment and counters. -/
@@ -107,7 +189,7 @@ theorem lowerBlocks_head {slice : Slice} {classes graph plans fn}
       lookupPlan plans block.id = some plan ∧
       lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
       (⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ :
-        EarlySSABlock slice) ∈ stored := by
+        EarlySSABlock slice) ∈ stored ∧ ∀ extra ∈ segment.extraBlocks, extra ∈ stored := by
   induction blocks generalizing fresh blockFresh stored finalReg finalBlock with
   | nil => cases member
   | cons head rest ih =>
@@ -128,10 +210,12 @@ theorem lowerBlocks_head {slice : Slice} {classes graph plans fn}
           rw [tail] at lowered
           cases lowered
           rcases List.mem_cons.mp member with rfl | inRest
-          · exact ⟨plan, fresh, blockFresh, segment, planFound, body, .head _⟩
-          · obtain ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered, inTail⟩ := ih tail inRest
+          · exact ⟨plan, fresh, blockFresh, segment, planFound, body, .head _,
+              fun extra member => .tail _ (List.mem_append_left _ member)⟩
+          · obtain ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered, inTail, extras⟩ := ih tail inRest
             exact ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered,
-              .tail _ (List.mem_append_right _ inTail)⟩
+              .tail _ (List.mem_append_right _ inTail),
+              fun extra member => .tail _ (List.mem_append_right _ (extras extra member))⟩
 
 open Register in
 theorem lowerFunction_head {slice : Slice} {storage fn locals graph}
@@ -144,7 +228,8 @@ theorem lowerFunction_head {slice : Slice} {storage fn locals graph}
       lookupPlan plans block.id = some plan ∧
       lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
       (⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ :
-        EarlySSABlock slice) ∈ stored.2.2.blocks.toList := by
+        EarlySSABlock slice) ∈ stored.2.2.blocks.toList ∧
+      ∀ extra ∈ segment.extraBlocks, extra ∈ stored.2.2.blocks.toList := by
   dsimp only
   unfold lowerFunction at lowered
   dsimp only at lowered
@@ -162,8 +247,9 @@ theorem lowerFunction_head {slice : Slice} {storage fn locals graph}
       split at lowered
       · cases lowered
       · cases lowered
-        obtain ⟨plan, reg, next, segment, found, lowered, inBlocks⟩ := lowerBlocks_head body member
-        exact ⟨plan, reg, next, segment, found, lowered, .tail _ inBlocks⟩
+        obtain ⟨plan, reg, next, segment, found, lowered, inBlocks, extras⟩ := lowerBlocks_head body member
+        exact ⟨plan, reg, next, segment, found, lowered, .tail _ inBlocks,
+          fun extra member => .tail _ (extras extra member)⟩
 
 theorem buildSSA_blockIdsNodup {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa)
@@ -253,11 +339,51 @@ theorem buildSSA_stored_head {slice : Slice} {profile : Profile} {memory : Early
       lookupPlan plans block.id = some plan ∧
       lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
       stored.blocks.find? (·.id == block.id) = some
-        ⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ := by
+        ⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ ∧
+      ∀ extra ∈ segment.extraBlocks, extra ∈ stored.blocks.toList := by
   obtain ⟨physical, stored, found, lowered⟩ := buildSSA_function_lookup built source
-  obtain ⟨plan, nr, nb, segment, selected, emitted, inGraph⟩ := lowerFunction_head lowered member
+  obtain ⟨plan, nr, nb, segment, selected, emitted, inGraph, extras⟩ := lowerFunction_head lowered member
   have unique := buildSSA_blockIdsNodup built (AList.lookup_mem found)
-  exact ⟨physical, stored, plan, nr, nb, segment, found, selected, emitted, findBlock_of_mem unique inGraph⟩
+  exact ⟨physical, stored, plan, nr, nb, segment, found, selected, emitted, findBlock_of_mem unique inGraph, extras⟩
+
+open Register in
+/-- Find the lowering for any instruction suffix, including a suffix resumed
+in a residual continuation. The suffix occupies the end of a stored block
+and has that block's terminator. -/
+theorem buildSSA_stored_suffix {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : EarlySSA slice profile} (built : buildSSA memory = .ok ssa)
+    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
+    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList)
+    {offset : Nat} (inside : offset ≤ block.body.length) :
+    ∃ (physical : LocalTypes EarlyTy) (stored : EarlySSAGraph slice)
+        (block' : EarlySSABlock slice) (env : Env slice) (nr nb : Nat)
+        (segment : LoweredSegment slice) (prelude : Body slice),
+      AList.lookup ssa.functions fn = some (physical, stored) ∧
+      stored.blocks.find? (·.id == block'.id) = some block' ∧
+      lowerInsts ((AList.lookup memory.storage fn).getD []) graph (computeBlockPlans graph).1
+        fn block.id offset env (block.body.drop offset) block.ending nr nb = .ok segment ∧
+      block'.body = prelude ++ segment.body ∧ block'.ending = segment.ending ∧
+      ∀ extra ∈ segment.extraBlocks, extra ∈ stored.blocks.toList := by
+  obtain ⟨physical, stored, plan, nr, nb, headSegment, found, _, lowered, head, extras⟩ :=
+    buildSSA_stored_head built source member
+  obtain ⟨env, nr, nb, segment, tail, included⟩ := lowerInsts_drop inside lowered
+  simp only [Nat.zero_add] at tail
+  have valid := buildSSA_blockIdsNodup built (AList.lookup_mem found)
+  have aux := fun extra member => extras extra (included.2 extra member)
+  rcases included.1 with ⟨prelude, body, ending⟩ | ⟨continuation, inExtras, prelude, body, ending⟩
+  · exact ⟨_, _, ⟨block.id, plan.params, headSegment.body, headSegment.ending,
+      block.boundaryOrigins ++ headSegment.boundaryOrigins⟩, env, nr, nb, segment, prelude, found, head, tail,
+      body, ending, aux⟩
+  · exact ⟨_, _, continuation, env, nr, nb, segment, prelude, found,
+      findBlock_of_mem valid (extras continuation inExtras), tail, body, ending, aux⟩
+
+theorem buildSSA_checkedResidual {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    memory.SSAResidualChecksSupported = true := by
+  cases verdict : memory.SSAResidualChecksSupported
+  · have refused := (preflightResidualChecks_refuses_iff memory).mpr verdict
+    simp [buildSSA, refused, bind, Except.bind] at built
+  · rfl
 
 /-- A successful build has checked the original Memory body before promotion. -/
 theorem buildSSA_checkedLifetime {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}

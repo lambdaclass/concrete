@@ -136,7 +136,7 @@ private theorem mixedPremises :
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
     rintro _ _ ⟨rfl, rfl⟩
     with_unfolding_all exact ⟨u8, rfl, rfl⟩
-  · intro lv pt qt rv ps qs sum mid opened saved flagOpen left _ right _ written _ _ _
+  · intro lv pt qt rv ps qs sum mid opened saved flagOpen _ _ left _ right _ _ _ _ written _ _ _
     change some (byte 1, p) = some (lv, pt) at left
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj left)
     change some (byte 2, p) = some (rv, ps) at right
@@ -220,11 +220,36 @@ theorem missingSumLifetime_breaksShape :
   change .located origin targetAdd :: _ = .located origin (.beginLifetime ⟨0⟩) :: tail at stored
   cases (List.cons.inj stored).1
 
+/-- The planted output has no program witness of the kind produced by
+`buildSSA_programRenaming`. -/
+theorem missingSumLifetime_breaksProgramRenaming :
+    ¬ Nonempty (ProgramRenaming (language := L) input missingSumLifetime
+      (ReferenceBlockHead input missingSumLifetime)) := by
+  rintro ⟨witness⟩
+  let sourceGraph := (input.functions[0]'(by decide)).2.2
+  let sourceBlock := sourceGraph.blocks[0]'(by change 0 < 1; decide)
+  obtain ⟨locals, graph, physical, stored, plan, nr, nb, segment, sourceLookup, _, _, targetLookup,
+      lower, head⟩ := witness.renamingOf mainFn sourceGraph rfl sourceBlock (.head _)
+  have sourceExact : AList.lookup input.functions mainFn = some ([(⟨0⟩, u8), (⟨10⟩, .scalar .bool)], sourceGraph) := rfl
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (sourceLookup.symm.trans sourceExact))
+  let targetGraph := (missingSumLifetime.functions[0]'(by decide)).2.2
+  have targetExact : AList.lookup missingSumLifetime.functions mainFn = some ([(⟨0⟩, u8)], targetGraph) := rfl
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (targetLookup.symm.trans targetExact))
+  have actual : targetGraph.blocks.find? (·.id == sourceBlock.id) =
+      some (targetGraph.blocks[1]'(by change 1 < 2; decide)) := rfl
+  have body := congrArg Block.body (Option.some.inj (actual.symm.trans head))
+  have emitted := lowerBeginLifetime_renames (memory := input) (root := ⟨0⟩)
+    (classes := (AList.lookup input.storage mainFn).getD []) (fn := mainFn)
+    (by rfl) (by rfl) (by with_unfolding_all exact lower)
+  obtain ⟨ops, tail, rename, shape⟩ := emitted
+  exact missingSumLifetime_breaksShape ⟨plan.env, plan.env, ops, [], tail, rename, body.trans shape⟩
+
 #guard_msgs (drop info) in #print axioms mixedOverflowAdmitted
 #guard_msgs (drop info) in #print axioms mixedOverflowBuilt
 #guard_msgs (drop info) in #print axioms mixedOverflowNoWholeFrameMetadata
 #guard_msgs (drop info) in #print axioms mixedOverflowReachable
 #guard_msgs (drop info) in #print axioms mixedOverflowTick
 #guard_msgs (drop info) in #print axioms missingSumLifetime_breaksShape
+#guard_msgs (drop info) in #print axioms missingSumLifetime_breaksProgramRenaming
 
 end ConcreteChecks.SSARenaming

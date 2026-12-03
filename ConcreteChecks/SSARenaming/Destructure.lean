@@ -160,32 +160,14 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
     let related : State → State → Prop := fun p q => atPoint q p.block p.instruction = p
     have metadata : PlacementMetadata dView.metaView destructureInput
         (fun fn root => fn = dBuilt.frame ∧ root = emptyPlace.logical.root) := by
-      refine ⟨?_, fun _ _ _ => rfl, rfl, fun _ _ _ => rfl, rfl⟩
-      intro fn root _
-      have types : AList.map Prod.fst dView.metaView.functions =
-          AList.map Prod.fst destructureInput.functions := by
-        with_unfolding_all rfl
-      unfold Memory.rootType
-      have lookup := (AList.lookup_map Prod.fst dView.metaView.functions fn).symm.trans
-        ((congrArg (fun table => AList.lookup table fn) types).trans
-          (AList.lookup_map Prod.fst destructureInput.functions fn))
-      have equal := congrArg (fun locals => locals.bind fun table => AList.lookup table root) lookup
-      exact (Option.bind_map ..).symm.trans (equal.trans (Option.bind_map ..))
+      apply (buildSSA_placementMetadata destructureBuilt.1).restrict
+      rintro _ _ ⟨rfl, rfl⟩
+      with_unfolding_all exact ⟨emptyTy, rfl, rfl⟩
     have placement : ParameterState destructureInput dView.metaView 1 related [] [] := by
-      refine ⟨?_, ?_, fun _ _ _ => rfl, ?_⟩
-      · intro _ _ _ _ _ _ member
-        cases member
-      · intro _ _ as bs _ subA subB p q rel
-        have empty : ∀ {α : Type} (xs : List α), (∀ a ∈ xs, a ∈ ([] : List α)) → xs = [] := by
-          intro _ xs contained
-          cases xs with
-          | nil => rfl
-          | cons a rest => exact (List.not_mem_nil (contained a (.head _))).elim
-        rw [empty as subA, empty bs subB]
-        exact Iff.rfl
-      · intro p q ceiling rel checkpoint
-        change atPoint q p.block p.instruction = p at rel
-        exact rel ▸ (metadata.checkpoint q p.block p.instruction ceiling).mp checkpoint
+      apply ParameterState.empty (fun _ _ _ => rfl)
+      intro p q ceiling rel checkpoint
+      change atPoint q p.block p.instruction = p at rel
+      exact rel ▸ (metadata.checkpoint q p.block p.instruction ceiling).mp checkpoint
     have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
         (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false :=
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩

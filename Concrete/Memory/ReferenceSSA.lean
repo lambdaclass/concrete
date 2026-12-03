@@ -614,6 +614,7 @@ def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profi
 #guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_1
 #guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_2
 #guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_def
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_def
 #guard_msgs (drop info) in #print axioms lowerInsts.eq_3
 #guard_msgs (drop info) in #print axioms lowerInsts.eq_7
 #guard_msgs (drop info) in #print axioms lowerInsts.eq_8

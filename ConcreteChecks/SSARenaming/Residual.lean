@@ -297,7 +297,7 @@ private theorem explicitOverflowState :
     change some (byte 2, overflowSource) = some (rv, ps) at rhs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
     exact bareRootReady rfl rfl rfl ⟨_, rfl⟩
-  · intro lv pt qt rv ps qs sum mid opened saved flagOpen lhs _ rhs _ written _ _ _
+  · intro lv pt qt rv ps qs sum mid opened saved flagOpen _ _ lhs _ rhs _ _ _ _ written _ _ _
     change some (byte 1, overflowSource) = some (lv, pt) at lhs
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
     change some (byte 2, overflowSource) = some (rv, ps) at rhs

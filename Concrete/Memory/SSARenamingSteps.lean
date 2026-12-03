@@ -291,6 +291,44 @@ def ExistingDestinationState (source target : Memory lang profile)
       MaterializedState opened p place.root
   | .reg _ => ∃ owners, VirtualRootReady source p (ty := ty) dst.logical.root owners ceiling
 
+def DestinationBacking (p q : MemoryRegisters language profile) {ty : language.operands.Ty}
+    (dest : SSADest _ ty) : Prop :=
+  match dest with
+  | .place place => MaterializedState q p place.root
+  | .reg _ => True
+
+/-- A source write supplies readiness for a promoted root. For a shared
+place it identifies the materialized declaration to which the producer's
+placement theorem applies. -/
+theorem DestRenames.existingState_of_sourceWrite {source target : Memory lang profile}
+    (metadata : PlacementMetadata target source (fun fn root =>
+      ∃ ty, source.rootType fn root = some ty ∧ source.classAt fn root = some .materialized))
+    {p q next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {reg : SSADest _ ty}
+    {before after : Rho _ lang.literal} {value ceiling}
+    (rename : DestRenames (language := language) before dst reg after)
+    (write : source.Writes p dst value next ceiling)
+    (backing : DestinationBacking p q reg) :
+    ExistingDestinationState source target p q dst reg ceiling := by
+  cases rename with
+  | materialized =>
+    rename_i place
+    refine ⟨metadata.restrict ?_, backing⟩
+    rintro fn root ⟨rfl, rfl⟩
+    letI := language.typeDecidableEq
+    have valid := write.1.1
+    unfold Memory.validPlace at valid
+    have ⟨classified, typed⟩ := of_decide_eq_true valid
+    change source.classAt p.frame place.root = some .materialized at classified
+    have declared : ∃ rootTy, source.rootType p.frame place.root = some rootTy := by
+      cases h : source.rootType p.frame place.root with
+      | none => rw [h] at typed; cases typed
+      | some rootTy => exact ⟨rootTy, rfl⟩
+    obtain ⟨rootTy, slot⟩ := declared
+    have same := (show MaterializedState q p place.root from backing).frame
+    exact ⟨rootTy, same.symm ▸ slot, same.symm ▸ classified⟩
+  | virtual => exact VirtualRootReady.ofWrites write
+
 private theorem DestRenames.writeExisting {source target : Memory lang profile}
     {base p opened saved ty dst reg value ceiling} {before after : Rho language.operands.Ty lang.literal}
     (rename : DestRenames before (ty := ty) dst reg after)
@@ -331,6 +369,23 @@ structure ParameterState (source target : Memory lang profile) (base : Nat)
       target.transferCeiling q (dst.map fun b => (decodeDest base b.2).logical.root)
   checkpoint : ∀ p q ceiling, related p q → target.TransferCheckpoint q ceiling →
     source.TransferCheckpoint p ceiling
+
+theorem ParameterState.empty {source target : Memory lang profile} {base related}
+    (ceiling : ∀ p q, related p q → source.transferCeiling p [] = target.transferCeiling q [])
+    (checkpoint : ∀ p q limit, related p q → target.TransferCheckpoint q limit →
+      source.TransferCheckpoint p limit) :
+    ParameterState source target base related [] [] := by
+  refine ⟨?_, ?_, ceiling, checkpoint⟩
+  · intro _ _ _ _ _ _ member
+    cases member
+  · intro _ _ as bs _ subA subB p q _
+    have empty : ∀ {α : Type} (xs : List α), (∀ a ∈ xs, a ∈ ([] : List α)) → xs = [] := by
+      intro _ xs contained
+      cases xs with
+      | nil => rfl
+      | cons a rest => exact (List.not_mem_nil (contained a (.head _))).elim
+    rw [empty as subA, empty bs subB]
+    exact Iff.rfl
 
 private theorem ParameterRenames.writeParams {source target : Memory lang profile}
     {base related src dst before after}
@@ -446,6 +501,83 @@ theorem slice_destructure_stuck {slice : Slice} {profile : Profile}
     have result := Memory.execution_result_iff.mp observed
     simp [Memory.hostedResult, absent] at result
 
+/-- At a safe source checked add, both existing destinations have a
+successful source write. The checked add itself has no terminal trap or
+allocation choice. -/
+theorem addWithOverflow_steppable_of_safe {memory : Memory lang profile}
+    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {origin}
+    {t : IntTy} {dst flag lhs rhs}
+    (safe : ProgramSafe (Memory.Execution (language := language)) memory)
+    (reached : (Memory.Execution (language := language)).finite memory p)
+    (running : p.resourceExhausted = false)
+    (found : memory.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
+    ∃ next, memory.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
+  have absent : memory.terminalObservation p = none := by
+    unfold Memory.terminalObservation
+    rw [running]
+    simp only [Bool.false_eq_true, ite_false, found, bind, Option.bind, fetched, Memory.instructionTrap]
+  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
+    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
+    · exact existsStep
+    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
+      intro obs result
+      have impossible := Memory.execution_result_iff.mp result
+      simp [Memory.hostedResult, absent] at impossible
+  obtain ⟨next, step⟩ := progresses
+  obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
+  have executed := outcome.instructionAt found fetched
+  cases mode
+  · exact ⟨_, executed⟩
+  · exact (Memory.addWithOverflow_cannot_exhaust executed).elim
+
+theorem sourceBlockStored {memory : Memory lang profile} {p : MemoryRegisters language profile}
+    {block : MemoryBlock lang} (found : memory.blockAt p = some block) :
+    ∃ locals graph, AList.lookup memory.functions p.frame = some (locals, graph) ∧
+      block ∈ graph.blocks.toList ∧ block.id = p.block := by
+  unfold Memory.blockAt Memory.graphAt at found
+  cases row : AList.lookup memory.functions p.frame with
+  | none => simp [row, bind, Option.bind] at found
+  | some entry =>
+    obtain ⟨locals, graph⟩ := entry
+    simp only [row, Option.map_some, bind, Option.bind] at found
+    exact ⟨locals, graph, rfl, by simpa using Array.mem_of_find?_eq_some found,
+      eq_of_beq (Array.find?_some (p := fun b : MemoryBlock lang => b.id == p.block) found)⟩
+
+open ReferenceSSA in
+theorem buildSSA_checkedAt {slice : Slice}
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA source = .ok ssa) {p : MemoryRegisters (sliceLanguage slice) profile}
+    {block : EarlyMemBlock slice} {origin t dst flag lhs rhs}
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (running : p.resourceExhausted = false)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
+    StoredInstRenaming source ssa p.frame p.block p.instruction ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∧
+      ∃ next, source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
+  obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
+  obtain ⟨next, ticks⟩ := addWithOverflow_steppable_of_safe safe reached running found fetched
+  exact ⟨id ▸ buildSSA_checkedRenaming built lookup inGraph fetched ticks.2.2.1, next, ticks⟩
+
+open ReferenceSSA in
+theorem buildSSA_destructureAt {slice : Slice}
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA source = .ok ssa) {p : MemoryRegisters (sliceLanguage slice) profile}
+    {block : EarlyMemBlock slice} {origin ty} {place : MemoryPlace EarlyTy ty} {fields}
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (running : p.resourceExhausted = false)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .destructure place fields⟩) :
+    fields = [] ∧
+      StoredInstRenaming source ssa p.frame p.block p.instruction ⟨origin, .destructure place fields⟩ := by
+  obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
+  refine ⟨?_, id ▸ buildSSA_destructureRenaming built lookup inGraph fetched⟩
+  cases fields with
+  | nil => rfl
+  | cons _ _ => exact (safe p (slice_destructure_stuck reached running found fetched (by simp))).elim
+
 /-- A live destination or a virtual definition requires no fresh byte reservation.
 Step 4 derives the live-root premise for materialized destinations from target placement. -/
 structure OverflowDestinationCapacity (target : Memory lang profile)
@@ -558,11 +690,14 @@ structure OverflowState (source target : Memory lang profile) (base : Nat)
     (if qs.live.contains (decodeDest base dst').logical.root then opened = qs
       else target.Begins qs (decodeDest base dst').logical.root opened) →
     ExistingDestinationState source target ps opened dst dst'
-  flagReady : ∀ lv pt qt rv ps qs sum mid opened saved flagOpen,
+  flagReady : ∀ lv pt qt rv ps qs sum mid opened saved flagOpen, ∀ (x y : Int),
     source.readValue p lhs = some (lv, pt) →
     target.readValue q (BIR.registerRead base lhs') = some (lv, qt) →
     source.readValue pt rhs = some (rv, ps) →
     target.readValue qt (BIR.registerRead base rhs') = some (rv, qs) →
+    (language.valueShape ▸ lv) = CoreValue.scalar (.int t x) →
+    (language.valueShape ▸ rv) = CoreValue.scalar (.int t y) →
+    sum = (language.valueShape.symm ▸ CoreValue.scalar (.int t (wrapping t .add x y))) →
     source.Writes ps dst sum mid →
     (if qs.live.contains (decodeDest base dst').logical.root then opened = qs
       else target.Begins qs (decodeDest base dst').logical.root opened) →
@@ -574,6 +709,75 @@ structure OverflowState (source target : Memory lang profile) (base : Nat)
     source.Writes ps dst sum mid → source.Writes mid flag overflow stored →
     target.Writes qs (decodeDest base dst') sum qm →
     target.Writes qf (decodeDest base flag') overflow qn → related stored.advance qn.advance
+
+/-- Build the checked-add premises from operand correspondence and the
+shared placement relation at each actual destination write. Source write
+permission is taken from the safe source step. -/
+theorem OverflowState.ofSourceStep {source target : Memory lang profile}
+    {p q next : MemoryRegisters language profile} {base t dst flag lhs rhs dst' flag' lhs' rhs' related}
+    {before afterSum afterFlag : Rho _ lang.literal}
+    (sumRename : DestRenames (language := language) before dst dst' afterSum)
+    (flagRename : DestRenames (language := language) afterSum flag flag' afterFlag)
+    (metadata : PlacementMetadata target source (fun fn root =>
+      ∃ ty, source.rootType fn root = some ty ∧ source.classAt fn root = some .materialized))
+    (sourceStep : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs))
+    (first : ∀ value read, source.readValue p lhs = some (value, read) →
+      operandValue target base q lhs' = some value)
+    (second : ∀ lv pt qt rv ps, source.readValue p lhs = some (lv, pt) →
+      target.readValue q (BIR.registerRead base lhs') = some (lv, qt) →
+      source.readValue pt rhs = some (rv, ps) → operandValue target base qt rhs' = some rv)
+    (sumCapacity : OverflowDestinationCapacity target q (decodeDest base dst'))
+    (flagCapacity : OverflowDestinationCapacity target q (decodeDest base flag'))
+    (sumBacking : ∀ lv pt qt rv ps qs opened, source.readValue p lhs = some (lv, pt) →
+      target.readValue q (BIR.registerRead base lhs') = some (lv, qt) →
+      source.readValue pt rhs = some (rv, ps) →
+      target.readValue qt (BIR.registerRead base rhs') = some (rv, qs) →
+      (if qs.live.contains (decodeDest base dst').logical.root then opened = qs
+        else target.Begins qs (decodeDest base dst').logical.root opened) →
+      DestinationBacking ps opened dst')
+    (flagBacking : ∀ lv pt qt rv ps qs sum mid opened saved flagOpen,
+      source.readValue p lhs = some (lv, pt) →
+      target.readValue q (BIR.registerRead base lhs') = some (lv, qt) →
+      source.readValue pt rhs = some (rv, ps) →
+      target.readValue qt (BIR.registerRead base rhs') = some (rv, qs) →
+      source.Writes ps dst sum mid →
+      (if qs.live.contains (decodeDest base dst').logical.root then opened = qs
+        else target.Begins qs (decodeDest base dst').logical.root opened) →
+      target.Writes opened (decodeDest base dst') sum saved →
+      (if saved.live.contains (decodeDest base flag').logical.root then flagOpen = saved
+        else target.Begins saved (decodeDest base flag').logical.root flagOpen) →
+      DestinationBacking mid flagOpen flag')
+    (finish : ∀ ps sum mid overflow stored qs qm qf qn,
+      source.Writes ps dst sum mid → source.Writes mid flag overflow stored →
+      target.Writes qs (decodeDest base dst') sum qm →
+      target.Writes qf (decodeDest base flag') overflow qn → related stored.advance qn.advance) :
+    OverflowState source target base p q t dst flag lhs rhs dst' flag' lhs' rhs' related := by
+  obtain ⟨_, _, disjoint, l, pt, r, ps, x, y, stored, hl, hr, hx, hy, ⟨mid, sumWrite, flagWrite⟩, _⟩ :=
+    sourceStep
+  refine ⟨disjoint, OperandState.of_readValue hl (first l pt hl), ?_, ?_, ?_, ?_, finish⟩
+  · intro value read targetRead left other
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hl.symm.trans left))
+    exact OperandState.of_readValue hr (second _ _ _ _ _ hl other hr)
+  · intro lv pt qt rv ps qs _ left _ right
+    exact ⟨(sumCapacity.afterRead left).afterRead right, (flagCapacity.afterRead left).afterRead right⟩
+  · intro lv lp lq rv rp rq opened left leftTarget right rightTarget begin
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hl.symm.trans left))
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hr.symm.trans right))
+    exact sumRename.existingState_of_sourceWrite metadata sumWrite
+      (sumBacking _ _ _ _ _ _ _ left leftTarget right rightTarget begin)
+  · intro lv lp lq rv rp rq sum saved opened targetSaved flagOpen a b left lt right rt leftVal rightVal computed
+      sourceWrite begin targetWrite beginFlag
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hl.symm.trans left))
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hr.symm.trans right))
+    have aEq := (CVal.int.inj (CoreValue.scalar.inj (hx.symm.trans leftVal))).2
+    have bEq := (CVal.int.inj (CoreValue.scalar.inj (hy.symm.trans rightVal))).2
+    subst a
+    subst b
+    subst sum
+    have same : saved = mid := Option.some.inj (sourceWrite.2.2.1.symm.trans sumWrite.2.2.1)
+    subst saved
+    exact flagRename.existingState_of_sourceWrite metadata flagWrite
+      (flagBacking _ _ _ _ _ _ _ _ _ _ _ left lt right rt sourceWrite begin targetWrite beginFlag)
 
 /-- Both destinations are written in sum-then-flag order, as specified by the
 instruction renaming. The source's existing destinations need no allocation. -/
@@ -614,7 +818,7 @@ theorem addWithOverflow_step {source target : Memory lang profile} {p q q' : Mem
         | cons beginFlag writeFlag done =>
           cases done
           obtain ⟨pm, hsum⟩ := sumRenames.writeExisting (state.sumReady _ _ _ _ _ _ _ hl' hl hr' hr beginSum) writeSum
-          obtain ⟨ps, hflag⟩ := flagRenames.writeExisting (state.flagReady _ _ _ _ _ _ _ _ _ _ _ hl' hl hr' hr hsum beginSum writeSum beginFlag) writeFlag
+          obtain ⟨ps, hflag⟩ := flagRenames.writeExisting (state.flagReady _ _ _ _ _ _ _ _ _ _ _ x y hl' hl hr' hr hx hy rfl hsum beginSum writeSum beginFlag) writeFlag
           exact ⟨rfl, ps.advance, ⟨intTy, boolTy, state.disjoint, l, pt, r, pu, x, y, ps,
             hl', hr', hx, hy, ⟨pm, hsum, hflag⟩, rfl⟩, state.finish _ _ _ _ _ _ _ _ _ hsum hflag writeSum writeFlag⟩
 
