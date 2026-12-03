@@ -6,6 +6,6 @@
   plain file or directory under the build products, a Lean or Lake override and a Lake cache are
   refused before any check runs (`scripts/proofs/shared_build.sh`, controls in
   `scripts/checks/shared_build.sh`). The workflow check refuses a reader that does not
-  wait for Lean build, restores it conditionally or with a soft-fail, or downloads without the
+  wait for Lean build alone, restores it conditionally or with a soft-fail, or downloads without the
   archive-name guard (`scripts/checks/lib/workflow_checks.py`). Which checks run, and where, is otherwise unchanged: the
   external re-check still runs on every candidate.

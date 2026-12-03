@@ -152,6 +152,9 @@ def check_build_wiring(workflow, proof_build_action):
         needs = [needs] if isinstance(needs, str) else needs
         if BUILD_JOB not in needs:
             problems.append(f"{WORKFLOW}: {job_id} restores the Lean build but does not need {BUILD_JOB}")
+        elif needs != [BUILD_JOB]:
+            # Each reader reports on its own: a failure in another job must not skip it.
+            problems.append(f"{WORKFLOW}: {job_id} must need only {BUILD_JOB}, not {', '.join(needs)}")
         if "continue-on-error" in job or "if" in job:
             problems.append(f"{WORKFLOW}: {job_id} reads the Lean build and must not be skippable or soft-fail")
         for step in restores:
@@ -1421,6 +1424,8 @@ def check_workflows(names):
                    lambda job, step: job.pop("needs"))
     reader_control("a reader needing another job", f"does not need {BUILD_JOB}",
                    lambda job, step: job.update(needs=["root-checks"]), job="spec")
+    reader_control("a proof job moved back under Spec build", f"must need only {BUILD_JOB}",
+                   lambda job, step: job.update(needs=[BUILD_JOB, "spec"]))
     reader_control("a soft-failing restore step", "without a soft-fail",
                    lambda job, step: step.update({"continue-on-error": "true"}))
     reader_control("a conditional restore step", "without a soft-fail",
