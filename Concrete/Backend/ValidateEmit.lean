@@ -1,3 +1,4 @@
+import Concrete.SealedEquations.Interfaces.Pipeline
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB

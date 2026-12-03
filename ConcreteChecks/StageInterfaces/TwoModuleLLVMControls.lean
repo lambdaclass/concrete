@@ -11,11 +11,11 @@ import ConcreteSpec.CoreEquations
 
 Standalone freeze controls written directly against the frozen interface modules
 (`Concrete.Interfaces.*`, `Concrete.Backend.LLVMIR`, `Concrete.Backend.Runtime`), exercising:
-1. Two trap-table slots for one operation (`bir.sites` sharing `orig0`), verifying `BIR.LauncherMatches`,
-   `BIR.LLVMMetadataMatches`, both `@.site0`/`@.site1` constants, and switch dispatch cases `0` and `1`;
-2. Nonzero site ID (`site 7`), verifying `runtimeSite`, `TrapEntry.diagnosticLine`, `BIR.LauncherMatches`,
+1. Two trap-table slots for one operation (`bir.sites` sharing `orig0`), verifying `LauncherMatches`,
+   `LLVMMetadataMatches`, both `@.site0`/`@.site1` constants, and switch dispatch cases `0` and `1`;
+2. Nonzero site ID (`site 7`), verifying `runtimeSite`, `TrapEntry.diagnosticLine`, `LauncherMatches`,
    and rendered `.launcher` byte distinction from `site 0`;
-3. Changed source coordinates (line, column, and file path), verifying `BIR.LauncherMatches` rejects
+3. Changed source coordinates (line, column, and file path), verifying `LauncherMatches` rejects
    mismatched launchers and `.launcher` bytes change on each coordinate change;
 4. Target triple and datalayout enforcement on BOTH `.component` and `.launcher`:
    - direct structure-eta, `Item`-exhaustiveness, and exact-header-prefix theorems showing
@@ -25,16 +25,16 @@ Standalone freeze controls written directly against the frozen interface modules
      target-header strings as `Item` and cross-profile `LLVMInput` coercions;
    - `x86_64Linux`, `aarch64Linux`, and `aarch64Macos` embed their exact headers and yield pairwise
      distinct bytes on BOTH `.component` and `.launcher`;
-5. Swapped roles (`⟨out.launcher, out.component, out.sites⟩`) rejected by `BIR.LauncherMatches` and
-   `BIR.LLVMMetadataMatches`;
+5. Swapped roles (`⟨out.launcher, out.component, out.sites⟩`) rejected by `LauncherMatches` and
+   `LLVMMetadataMatches`;
 6. Stale launcher diagnostics (updated `output.sites` paired with old `output.launcher`) rejected by
-   `BIR.LauncherMatches` and `BIR.LLVMMetadataMatches`, plus `BIR.LauncherMatches.launcher_unique`;
-7. Component byte sensitivity (`return 0` vs `return 42`): both satisfy `BIR.LLVMMetadataMatches`, share
+   `LauncherMatches` and `LLVMMetadataMatches`, plus `LauncherMatches.launcher_unique`;
+7. Component byte sensitivity (`return 0` vs `return 42`): both satisfy `LLVMMetadataMatches`, share
    identical `.launcher` bytes, produce distinct `.component` and `packageBytes`, and are bound by
    `BIR.P_print` / `llvmBehaviors`;
 8. Launcher byte sensitivity (changed diagnostic line with identical `.component`): identical
    `.component` bytes, distinct `.launcher` bytes and `packageBytes`;
-9. Wrong backend kind (`.lcb`) rejected by `BIR.LLVMMetadataMatches`;
+9. Wrong backend kind (`.lcb`) rejected by `LLVMMetadataMatches`;
 10. Two-result checked-add LLVM component rendering (`@llvm.uadd.with.overflow.i8` + `extractvalue`);
 11. Symbol-ownership split (`ComponentOwnsSymbols`) and `.body` exclusivity: negative controls
     rejecting components that define any launcher-owned symbol (`.main`, `.writeAll`, `.bad`,
@@ -219,30 +219,30 @@ private theorem first_site_launcher_bytes_ne {p : Profile}
 /-! ## Control 1: Two trap-table slots for one operation -/
 
 /-- One operation origin (`orig0`) occupying two distinct trap-table slots (`0` and `1`):
-`BIR.LauncherMatches` and `BIR.LLVMMetadataMatches` accept the two-slot table, the launcher leads with
+`LauncherMatches` and `LLVMMetadataMatches` accept the two-slot table, the launcher leads with
 `llvmBodyDeclaration`, the component has `llvmBodyDefinition` as its unique body header, both
 `@.site0` and `@.site1` globals and switch cases `0`/`1` are emitted, and dropping either slot
-fails `BIR.LauncherMatches`. -/
+fails `LauncherMatches`. -/
 theorem two_slots_for_one_op :
     let sitesTwo : TrapTable := #[⟨.overflow, orig0⟩, ⟨.overflow, orig0⟩]
     let bir := mkBIR llvmLinux projMain sitesTwo
     let out : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [line0, line0], sitesTwo⟩
     let oneSlotLauncher : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [line0], sitesTwo⟩
-    BIR.LauncherMatches bir out ∧
-    BIR.LLVMMetadataMatches bir out ∧
+    LauncherMatches bir out ∧
+    LLVMMetadataMatches bir out ∧
     out.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
     out.launcher.items.head? = some llvmBodyDeclaration ∧
     out.launcher.items.contains (.constant (.site 0) line0.toUTF8) = true ∧
     out.launcher.items.contains (.constant (.site 1) line0.toUTF8) = true ∧
     out.launcher.items.contains (.terminator (.switch .u32 .i .bad
       [(Immediate.natural 0, Label.trapSite 0), (Immediate.natural 1, Label.trapSite 1)])) = true ∧
-    ¬ BIR.LauncherMatches bir oneSlotLauncher ∧
-    ¬ BIR.LLVMMetadataMatches bir oneSlotLauncher := by
+    ¬ LauncherMatches bir oneSlotLauncher ∧
+    ¬ LLVMMetadataMatches bir oneSlotLauncher := by
   intro sitesTwo bir out oneSlotLauncher
   have hMap : bir.sites.toList.mapM (fun entry => entry.diagnosticLine bir.project) =
       some [line0, line0] := by
     decide
-  have hMatch : BIR.LauncherMatches bir out :=
+  have hMatch : LauncherMatches bir out :=
     ⟨[line0, line0], hMap, rfl, rfl, compReturn_ownsSymbols 42 [line0, line0]⟩
   refine ⟨hMatch, ⟨rfl, rfl, hMatch⟩, rfl, rfl,
     by decide, by decide, by decide, ?_, ?_⟩
@@ -254,7 +254,7 @@ theorem two_slots_for_one_op :
 /-! ## Control 2: Nonzero site ID (`site 7`) -/
 
 /-- A trap at nonzero site ID `7` resolves through `runtimeSite` and `TrapEntry.diagnosticLine`
-to `(site 7)`, satisfies `BIR.LLVMMetadataMatches`, rejects a `(site 0)` launcher, and produces
+to `(site 7)`, satisfies `LLVMMetadataMatches`, rejects a `(site 0)` launcher, and produces
 distinct rendered `.launcher` bytes from site `0`. -/
 theorem nonzero_site_diagnostic_and_bytes :
     let bir0 := mkBIR llvmLinux projMain #[⟨.overflow, orig0⟩]
@@ -264,9 +264,9 @@ theorem nonzero_site_diagnostic_and_bytes :
     let stale0For7 : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [line0], bir7.sites⟩
     runtimeSite projMain origSite7 = some ⟨⟨7⟩, ⟨mainSourcePath.render.text, 1, 30⟩⟩ ∧
     (TrapEntry.mk .overflow origSite7).diagnosticLine projMain = some lineSite7 ∧
-    BIR.LLVMMetadataMatches bir7 out7 ∧
-    ¬ BIR.LauncherMatches bir7 stale0For7 ∧
-    ¬ BIR.LLVMMetadataMatches bir7 stale0For7 ∧
+    LLVMMetadataMatches bir7 out7 ∧
+    ¬ LauncherMatches bir7 stale0For7 ∧
+    ¬ LLVMMetadataMatches bir7 stale0For7 ∧
     out7.bytesAt .launcher ≠ out0.bytesAt .launcher := by
   intro bir0 bir7 out0 out7 stale0For7
   have hMap7 : bir7.sites.toList.mapM (fun entry => entry.diagnosticLine bir7.project) =
@@ -291,7 +291,7 @@ theorem nonzero_site_diagnostic_and_bytes :
 /-! ## Control 3: Changed coordinates (line, column, and file path) -/
 
 /-- Changing the trap origin's line, column, or project file path invalidates the previous launcher
-under `BIR.LauncherMatches` / `BIR.LLVMMetadataMatches` and changes `bytesAt .launcher`. -/
+under `LauncherMatches` / `LLVMMetadataMatches` and changes `bytesAt .launcher`. -/
 theorem changed_coordinates_invalidate_launcher :
     let birBase := mkBIR llvmLinux projMain #[⟨.overflow, orig0⟩]
     let birLine2 := mkBIR llvmLinux projMain #[⟨.overflow, origLine2⟩]
@@ -301,12 +301,12 @@ theorem changed_coordinates_invalidate_launcher :
     let outLine2 : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [lineRow2], birLine2.sites⟩
     let outCol31 : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [lineCol31], birCol31.sites⟩
     let outAltPath : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [lineAltPath], birAltPath.sites⟩
-    BIR.LLVMMetadataMatches birLine2 outLine2 ∧
-    BIR.LLVMMetadataMatches birCol31 outCol31 ∧
-    BIR.LLVMMetadataMatches birAltPath outAltPath ∧
-    ¬ BIR.LauncherMatches birLine2 { outBase with sites := birLine2.sites } ∧
-    ¬ BIR.LauncherMatches birCol31 { outBase with sites := birCol31.sites } ∧
-    ¬ BIR.LauncherMatches birAltPath { outBase with sites := birAltPath.sites } ∧
+    LLVMMetadataMatches birLine2 outLine2 ∧
+    LLVMMetadataMatches birCol31 outCol31 ∧
+    LLVMMetadataMatches birAltPath outAltPath ∧
+    ¬ LauncherMatches birLine2 { outBase with sites := birLine2.sites } ∧
+    ¬ LauncherMatches birCol31 { outBase with sites := birCol31.sites } ∧
+    ¬ LauncherMatches birAltPath { outBase with sites := birAltPath.sites } ∧
     outLine2.bytesAt .launcher ≠ outBase.bytesAt .launcher ∧
     outCol31.bytesAt .launcher ≠ outBase.bytesAt .launcher ∧
     outAltPath.bytesAt .launcher ≠ outBase.bytesAt .launcher := by
@@ -487,10 +487,10 @@ theorem target_headers_distinct_on_both_roles :
 
 /-! ## Control 5 & 6: Swapped roles, stale launcher diagnostics, bare diagnostics, and launcher uniqueness -/
 
-/-- Swapping `.component` and `.launcher` modules fails both `BIR.LauncherMatches` and
-`BIR.LLVMMetadataMatches`; pairing updated `sites` with a stale launcher also fails both; omitting the
+/-- Swapping `.component` and `.launcher` modules fails both `LauncherMatches` and
+`LLVMMetadataMatches`; pairing updated `sites` with a stale launcher also fails both; omitting the
 leading `llvmBodyDeclaration` (bare `llvmDiagnostics`) fails both; wrong backend kind (`.lcb`)
-fails `BIR.LLVMMetadataMatches`; and `BIR.LauncherMatches.launcher_unique` pins `.launcher` uniquely for
+fails `LLVMMetadataMatches`; and `LauncherMatches.launcher_unique` pins `.launcher` uniquely for
 a given `BIR`. -/
 theorem swapped_roles_and_stale_launcher_rejected :
     let bir0 := mkBIR llvmLinux projMain #[⟨.overflow, orig0⟩]
@@ -503,22 +503,22 @@ theorem swapped_roles_and_stale_launcher_rejected :
     let bareDiagLauncher : LLVMInput llvmLinux := ⟨compReturn 42, ⟨llvmDiagnostics [line0]⟩, bir0.sites⟩
     let lcbOut : LLVMInput lcbLinux := ⟨compReturn 42, launchOfLines [line0], bir0.sites⟩
     let birLCB := mkBIR lcbLinux projMain #[⟨.overflow, orig0⟩]
-    BIR.LLVMMetadataMatches bir0 out0 ∧
-    ¬ BIR.LauncherMatches bir0 swapped ∧
-    ¬ BIR.LLVMMetadataMatches bir0 swapped ∧
-    ¬ BIR.LauncherMatches bir0 staleEmptyLauncher ∧
-    ¬ BIR.LLVMMetadataMatches bir0 staleEmptyLauncher ∧
-    ¬ BIR.LauncherMatches birEmpty staleSitesOnEmpty ∧
-    ¬ BIR.LauncherMatches bir0 bareDiagLauncher ∧
-    ¬ BIR.LLVMMetadataMatches bir0 bareDiagLauncher ∧
-    ¬ BIR.LLVMMetadataMatches birLCB lcbOut ∧
-    (∀ other : LLVMInput llvmLinux, BIR.LauncherMatches bir0 other → other.launcher = out0.launcher) := by
+    LLVMMetadataMatches bir0 out0 ∧
+    ¬ LauncherMatches bir0 swapped ∧
+    ¬ LLVMMetadataMatches bir0 swapped ∧
+    ¬ LauncherMatches bir0 staleEmptyLauncher ∧
+    ¬ LLVMMetadataMatches bir0 staleEmptyLauncher ∧
+    ¬ LauncherMatches birEmpty staleSitesOnEmpty ∧
+    ¬ LauncherMatches bir0 bareDiagLauncher ∧
+    ¬ LLVMMetadataMatches bir0 bareDiagLauncher ∧
+    ¬ LLVMMetadataMatches birLCB lcbOut ∧
+    (∀ other : LLVMInput llvmLinux, LauncherMatches bir0 other → other.launcher = out0.launcher) := by
   intro bir0 birEmpty out0 outEmpty swapped staleEmptyLauncher staleSitesOnEmpty bareDiagLauncher lcbOut birLCB
   have hMap0 : bir0.sites.toList.mapM (fun entry => entry.diagnosticLine bir0.project) =
       some [line0] := by decide
   have hMapE : birEmpty.sites.toList.mapM (fun entry => entry.diagnosticLine birEmpty.project) =
       some [] := by decide
-  have hMatch0 : BIR.LauncherMatches bir0 out0 :=
+  have hMatch0 : LauncherMatches bir0 out0 :=
     ⟨[line0], hMap0, rfl, rfl, compReturn_ownsSymbols 42 [line0]⟩
   refine ⟨⟨rfl, rfl, hMatch0⟩,
     fun h => items_ne_of_length_ne (by decide) (h.launcher_items_eq hMap0),
@@ -529,12 +529,12 @@ theorem swapped_roles_and_stale_launcher_rejected :
     fun h => items_ne_of_length_ne (by decide) (h.launcher_items_eq hMap0),
     fun h => items_ne_of_length_ne (by decide) (h.launcherMatches.launcher_items_eq hMap0),
     fun h => BackendKind.noConfusion h.1,
-    fun other hOther => BIR.LauncherMatches.launcher_unique hOther hMatch0⟩
+    fun other hOther => LauncherMatches.launcher_unique hOther hMatch0⟩
 
 /-! ## Control 7 & 8: Component byte sensitivity (`return 0` vs `return 42`), launcher byte
 sensitivity (changed diagnostic line), and `BIR.P_print` binding -/
 
-/-- Changing `@concrete_body` from `return 0` to `return 42` preserves `BIR.LLVMMetadataMatches` and
+/-- Changing `@concrete_body` from `return 0` to `return 42` preserves `LLVMMetadataMatches` and
 `.launcher` bytes while changing `.component` bytes and `packageBytes`; changing a diagnostic line
 with identical `.component` preserves `.component` bytes while changing `.launcher` bytes and
 `packageBytes`. `BIR.P_print` binds the exact `packageBytes` pair. -/
@@ -545,15 +545,15 @@ theorem component_and_launcher_byte_sensitivity :
     let in42 : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [line0], bir0.sites⟩
     let inLine2 : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [lineRow2], birLine2.sites⟩
     -- Component sensitivity (`return 0` vs `return 42`):
-    BIR.LLVMMetadataMatches bir0 in0 ∧
-    BIR.LLVMMetadataMatches bir0 in42 ∧
+    LLVMMetadataMatches bir0 in0 ∧
+    LLVMMetadataMatches bir0 in42 ∧
     in0.bytesAt .launcher = in42.bytesAt .launcher ∧
     in0.packageBytes.launcher = in42.packageBytes.launcher ∧
     in0.bytesAt .component ≠ in42.bytesAt .component ∧
     in0.packageBytes.component ≠ in42.packageBytes.component ∧
     in0.packageBytes ≠ in42.packageBytes ∧
     -- Launcher sensitivity (line 1 vs line 2, identical component):
-    BIR.LLVMMetadataMatches birLine2 inLine2 ∧
+    LLVMMetadataMatches birLine2 inLine2 ∧
     in42.bytesAt .component = inLine2.bytesAt .component ∧
     in42.packageBytes.component = inLine2.packageBytes.component ∧
     in42.bytesAt .launcher ≠ inLine2.bytesAt .launcher ∧
@@ -614,14 +614,14 @@ private theorem compCheckedAddU8_ownsSymbols (diagnostics : List String) :
     · exact Or.inl rfl
 
 /-- Two-result checked-add LLVM IR component renders `@llvm.uadd.with.overflow.i8` and
-`extractvalue {i8, i1}` cleanly, satisfies `BIR.LLVMMetadataMatches` paired with the matching launcher,
+`extractvalue {i8, i1}` cleanly, satisfies `LLVMMetadataMatches` paired with the matching launcher,
 and differs at `.component` bytes from an unguarded `return 42` component. -/
 theorem checked_add_llvm_component_rendering :
     let bir0 := mkBIR llvmLinux projMain #[⟨.overflow, orig0⟩]
     let inChecked : LLVMInput llvmLinux := ⟨compCheckedAddU8, launchOfLines [line0], bir0.sites⟩
     let inPlain : LLVMInput llvmLinux := ⟨compReturn 42, launchOfLines [line0], bir0.sites⟩
     let rendered := render compCheckedAddU8.items
-    BIR.LLVMMetadataMatches bir0 inChecked ∧
+    LLVMMetadataMatches bir0 inChecked ∧
     rendered =
       "declare {i8, i1} @llvm.uadd.with.overflow.i8(i8, i8)\n\n" ++
       "define i32 @concrete_body() {\n" ++
@@ -698,7 +698,7 @@ theorem checked_add_llvm_component_rendering :
 /-- Negative controls for every launcher-owned symbol class (`.main`, `.writeAll`, `.bad`,
 `.site 0`, `.write`, `.exit`, `.abort`) plus `.constant .body` (both standalone and alongside
 `llvmBodyDefinition`), internal/wrong-signature/declared/missing/duplicate `.body`: every case is
-rejected by both `BIR.LauncherMatches` and `BIR.LLVMMetadataMatches` even when paired with exact
+rejected by both `LauncherMatches` and `LLVMMetadataMatches` even when paired with exact
 `launcherItems`. -/
 theorem symbol_ownership_and_body_exclusivity_controls :
     let bir0 := mkBIR llvmLinux projMain #[⟨.overflow, orig0⟩]
@@ -707,74 +707,74 @@ theorem symbol_ownership_and_body_exclusivity_controls :
     let withBody (extra : List Item) : LLVMInput llvmLinux :=
       mkOut ((compReturn 42).items ++ extra)
     -- Launcher-owned symbol classes:
-    ¬ BIR.LauncherMatches bir0 (withBody [.define false (.integer .u32) .main [], .endFunction]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.define false (.integer .u32) .main [], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.define true .void .writeAll [(.ptr, .p), (.integer .u64, .n)], .endFunction]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.define true .void .writeAll [(.ptr, .p), (.integer .u64, .n)], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.constant .bad ⟨#[0]⟩]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.constant .bad ⟨#[0]⟩]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.constant (.site 0) ⟨#[0]⟩]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.constant (.site 0) ⟨#[0]⟩]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.define false (.integer .u64) .write
+    ¬ LauncherMatches bir0 (withBody [.define false (.integer .u32) .main [], .endFunction]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.define false (.integer .u32) .main [], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (withBody [.define true .void .writeAll [(.ptr, .p), (.integer .u64, .n)], .endFunction]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.define true .void .writeAll [(.ptr, .p), (.integer .u64, .n)], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (withBody [.constant .bad ⟨#[0]⟩]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.constant .bad ⟨#[0]⟩]) ∧
+    ¬ LauncherMatches bir0 (withBody [.constant (.site 0) ⟨#[0]⟩]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.constant (.site 0) ⟨#[0]⟩]) ∧
+    ¬ LauncherMatches bir0 (withBody [.define false (.integer .u64) .write
       [(.integer .u32, .p), (.ptr, .pp), (.integer .u64, .n)], .endFunction]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.define false (.integer .u64) .write
+    ¬ LLVMMetadataMatches bir0 (withBody [.define false (.integer .u64) .write
       [(.integer .u32, .p), (.ptr, .pp), (.integer .u64, .n)], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.define false .void .exit [(.integer .u32, .p)], .endFunction]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.define false .void .exit [(.integer .u32, .p)], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.define false .void .abort [], .endFunction]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.define false .void .abort [], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (withBody [.define false .void .exit [(.integer .u32, .p)], .endFunction]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.define false .void .exit [(.integer .u32, .p)], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (withBody [.define false .void .abort [], .endFunction]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.define false .void .abort [], .endFunction]) ∧
     -- `.constant .body` (standalone and alongside `llvmBodyDefinition`):
-    ¬ BIR.LauncherMatches bir0 (mkOut [.constant .body ⟨#[0]⟩]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (mkOut [.constant .body ⟨#[0]⟩]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [.constant .body ⟨#[0]⟩]) ∧
-    ¬ BIR.LLVMMetadataMatches bir0 (withBody [.constant .body ⟨#[0]⟩]) ∧
+    ¬ LauncherMatches bir0 (mkOut [.constant .body ⟨#[0]⟩]) ∧
+    ¬ LLVMMetadataMatches bir0 (mkOut [.constant .body ⟨#[0]⟩]) ∧
+    ¬ LauncherMatches bir0 (withBody [.constant .body ⟨#[0]⟩]) ∧
+    ¬ LLVMMetadataMatches bir0 (withBody [.constant .body ⟨#[0]⟩]) ∧
     -- Invalid `.body` headers (missing, internal, wrong return type, wrong params, declare, duplicate):
-    ¬ BIR.LauncherMatches bir0 (mkOut []) ∧
-    ¬ BIR.LauncherMatches bir0 (mkOut [.define true (.integer .u32) .body [], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (mkOut [.define false (.integer .u8) .body [], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (mkOut [.define false (.integer .u32) .body [(.integer .u32, .p)], .endFunction]) ∧
-    ¬ BIR.LauncherMatches bir0 (mkOut [.declare (.integer .u32) .body []]) ∧
-    ¬ BIR.LauncherMatches bir0 (withBody [llvmBodyDefinition, .endFunction]) := by
+    ¬ LauncherMatches bir0 (mkOut []) ∧
+    ¬ LauncherMatches bir0 (mkOut [.define true (.integer .u32) .body [], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (mkOut [.define false (.integer .u8) .body [], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (mkOut [.define false (.integer .u32) .body [(.integer .u32, .p)], .endFunction]) ∧
+    ¬ LauncherMatches bir0 (mkOut [.declare (.integer .u32) .body []]) ∧
+    ¬ LauncherMatches bir0 (withBody [llvmBodyDefinition, .endFunction]) := by
   intro bir0 mkOut withBody
   have rejectLauncherSym : ∀ (extra : List Item) (item : Item) (g : Global),
       item ∈ extra →
       llvmItemGlobal item = some g →
       g ∈ llvmModuleGlobals (launcherItems [line0]) →
       g ≠ llvmBodyGlobal →
-      ¬ BIR.LauncherMatches bir0 (withBody extra) := by
+      ¬ LauncherMatches bir0 (withBody extra) := by
     intro extra item g hIn hGlob hInLaunch hNe hMatch
     have hCompGlob : g ∈ llvmModuleGlobals (withBody extra).component.items :=
       List.mem_filterMap.mpr ⟨item, List.mem_append_right _ hIn, hGlob⟩
     exact hNe (hMatch.shared_global_eq_body g hCompGlob hInLaunch)
-  have hMain : ¬ BIR.LauncherMatches bir0 (withBody [.define false (.integer .u32) .main [], .endFunction]) :=
+  have hMain : ¬ LauncherMatches bir0 (withBody [.define false (.integer .u32) .main [], .endFunction]) :=
     rejectLauncherSym _ (.define false (.integer .u32) .main []) .main List.mem_cons_self rfl
       (by rw [llvmModuleGlobals_launcherItems]; simp) (by intro h; cases h)
-  have hWriteAll : ¬ BIR.LauncherMatches bir0
+  have hWriteAll : ¬ LauncherMatches bir0
       (withBody [.define true .void .writeAll [(.ptr, .p), (.integer .u64, .n)], .endFunction]) :=
     rejectLauncherSym _ (.define true .void .writeAll [(.ptr, .p), (.integer .u64, .n)]) .writeAll
       List.mem_cons_self rfl (by rw [llvmModuleGlobals_launcherItems]; simp) (by intro h; cases h)
-  have hBad : ¬ BIR.LauncherMatches bir0 (withBody [.constant .bad ⟨#[0]⟩]) :=
+  have hBad : ¬ LauncherMatches bir0 (withBody [.constant .bad ⟨#[0]⟩]) :=
     rejectLauncherSym _ (.constant .bad ⟨#[0]⟩) .bad List.mem_cons_self rfl
       (by rw [llvmModuleGlobals_launcherItems]; simp) (by intro h; cases h)
-  have hSite0 : ¬ BIR.LauncherMatches bir0 (withBody [.constant (.site 0) ⟨#[0]⟩]) :=
+  have hSite0 : ¬ LauncherMatches bir0 (withBody [.constant (.site 0) ⟨#[0]⟩]) :=
     rejectLauncherSym _ (.constant (.site 0) ⟨#[0]⟩) (.site 0) List.mem_cons_self rfl
       (by rw [llvmModuleGlobals_launcherItems]; simp [indexed, indexedFrom])
       (by intro h; cases h)
-  have hWrite : ¬ BIR.LauncherMatches bir0 (withBody [.define false (.integer .u64) .write
+  have hWrite : ¬ LauncherMatches bir0 (withBody [.define false (.integer .u64) .write
       [(.integer .u32, .p), (.ptr, .pp), (.integer .u64, .n)], .endFunction]) :=
     rejectLauncherSym _ (.define false (.integer .u64) .write
       [(.integer .u32, .p), (.ptr, .pp), (.integer .u64, .n)]) .write
       List.mem_cons_self rfl (by rw [llvmModuleGlobals_launcherItems]; simp) (by intro h; cases h)
-  have hExit : ¬ BIR.LauncherMatches bir0
+  have hExit : ¬ LauncherMatches bir0
       (withBody [.define false .void .exit [(.integer .u32, .p)], .endFunction]) :=
     rejectLauncherSym _ (.define false .void .exit [(.integer .u32, .p)]) .exit
       List.mem_cons_self rfl (by rw [llvmModuleGlobals_launcherItems]; simp) (by intro h; cases h)
-  have hAbort : ¬ BIR.LauncherMatches bir0 (withBody [.define false .void .abort [], .endFunction]) :=
+  have hAbort : ¬ LauncherMatches bir0 (withBody [.define false .void .abort [], .endFunction]) :=
     rejectLauncherSym _ (.define false .void .abort []) .abort
       List.mem_cons_self rfl (by rw [llvmModuleGlobals_launcherItems]; simp) (by intro h; cases h)
-  have hConstBodyAlone : ¬ BIR.LauncherMatches bir0 (mkOut [.constant .body ⟨#[0]⟩]) := fun h =>
+  have hConstBodyAlone : ¬ LauncherMatches bir0 (mkOut [.constant .body ⟨#[0]⟩]) := fun h =>
     h.no_component_constant_body ⟨#[0]⟩ List.mem_cons_self
-  have hConstBodyExtra : ¬ BIR.LauncherMatches bir0 (withBody [.constant .body ⟨#[0]⟩]) := fun h =>
+  have hConstBodyExtra : ¬ LauncherMatches bir0 (withBody [.constant .body ⟨#[0]⟩]) := fun h =>
     h.no_component_constant_body ⟨#[0]⟩ (List.mem_append_right _ List.mem_cons_self)
   refine ⟨hMain, fun h => hMain h.launcherMatches,
     hWriteAll, fun h => hWriteAll h.launcherMatches,

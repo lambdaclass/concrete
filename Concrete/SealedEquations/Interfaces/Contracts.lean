@@ -20,3 +20,7 @@ import Concrete.Interfaces.Contracts
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.opLifetimeRoots.eq_3
+
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins._sparseCasesOn_1.else_eq

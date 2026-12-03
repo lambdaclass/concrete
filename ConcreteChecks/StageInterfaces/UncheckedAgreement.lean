@@ -1,3 +1,4 @@
+import Concrete.BIR.Build
 import Concrete.Memory.ReferenceSSA
 import Concrete.Memory
 import ConcreteSpec.Proofs.Memory
@@ -362,17 +363,22 @@ set_option maxRecDepth 4096 in
 private theorem literalSSAContract : BuildsSSA (language := earlyFixtureLanguage) literalMemory literalSSA := by
   have hres : ResidualAddsMatch literalMemory literalSSA := by
     refine ⟨[], .nil, .nil, nofun, ?_, ?_, ?_⟩
-    · intro occ op atOp _
-      obtain ⟨_, _, fn, _, lookup⟩ := atOp
+    · rintro ⟨name, block, slot⟩ op atOp _
+      obtain ⟨_, _, _, idx, fn, within, _, _, lookup⟩ := atOp
       rw [literalMemory_functions] at fn
       cases List.mem_singleton.mp fn
-      cases lookup
-    · intro occ origin t dst flag lhs rhs atOp
-      obtain ⟨_, _, _, _, lookup⟩ := atOp
-      cases lookup
-    · intro occ origin inst ty atOp _
-      obtain ⟨_, _, _, _, lookup⟩ := atOp
-      cases lookup
+      cases List.mem_singleton.mp within
+      cases idx <;> cases lookup
+    · rintro ⟨name, block, slot⟩ origin t dst flag lhs rhs atOp
+      obtain ⟨_, _, _, idx, fn, within, _, _, lookup⟩ := atOp
+      cases List.mem_singleton.mp fn
+      cases List.mem_singleton.mp within
+      cases idx <;> cases lookup
+    · rintro ⟨name, block, slot⟩ origin inst ty atOp _
+      obtain ⟨_, _, _, idx, fn, within, _, _, lookup⟩ := atOp
+      cases List.mem_singleton.mp fn
+      cases List.mem_singleton.mp within
+      cases idx <;> cases lookup
   with_unfolding_all
     refine ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, ⟨fun _ h => h, fun _ h => h⟩, hres, ?_⟩
     exact refinesToTerminal literalMemoryExecution literalSSAExecution literalRegisters literalRegisters literalResult
@@ -381,16 +387,7 @@ private theorem literalSSAContract : BuildsSSA (language := earlyFixtureLanguage
 
 set_option maxRecDepth 4096 in
 private theorem literalBIRContract : BuildsBIR (language := earlyFixtureLanguage) literalSSA literalBIR := by
-  with_unfolding_all
-    refine ⟨rfl, ?_, ?_, ⟨fun _ h => h, fun _ h => h⟩, by decide, ⟨rfl, rfl, rfl, rfl⟩, BIR.refinesOfRegViewEq rfl⟩
-    · intro fn present block inside slot trap
-      cases List.mem_singleton.mp present
-      cases List.mem_singleton.mp inside
-      cases trap
-    · intro fn present block inside kind site trap
-      cases List.mem_singleton.mp present
-      cases List.mem_singleton.mp inside
-      cases trap
+  exact Concrete.BIR.Build.build_buildsBIR (by with_unfolding_all rfl)
 
 set_option maxRecDepth 4096 in
 private theorem literalLCBContract : EmitsLCB earlyFixtureLanguage literalBIR (lcbReturnJob 42) := by
@@ -415,13 +412,9 @@ example (route : Route) :
   have elaborates : (registry literalReturnPasses).elaborator.success parsedReturn pendingReturn :=
     ⟨returnProgram, rfl, rfl⟩
   have ssaWF : SSA.WF (language := earlyFixtureLanguage) literalSSA :=
-    ⟨(SSA.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalSSA).mp (by decide),
-      ⟨by with_unfolding_all exact literalHandoff.1, by with_unfolding_all decide, rfl⟩⟩
+    (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel)
   have birWF : BIR.WF (language := earlyFixtureLanguage) literalBIR :=
-    ⟨(BIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) literalBIR).mp (by decide),
-      literalBIRContract.2.1, by decide,
-      by with_unfolding_all exact literalHandoff.origins_bind, nofun,
-      ⟨by with_unfolding_all exact literalHandoff.1, by with_unfolding_all decide, rfl⟩⟩
+    Concrete.BIR.Build.build_wf_register (by with_unfolding_all rfl) ssaWF
   have ready : Source.WF elaborationSource ∧ elaborationSource.slice = slice0 := ⟨parsedReturnDomain.1, rfl⟩
   have front := returnLexerContract
   have parse := returnParserContract

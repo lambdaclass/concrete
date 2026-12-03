@@ -1,28 +1,32 @@
-import Concrete.Memory.ReferenceInsts
-import Concrete.Memory.ReferenceSSAOrigins
 import Concrete.Memory.ReferenceSSARegisterTotal
 import Concrete.Memory.ReferenceSSAResidualCoverage
 
 namespace Concrete.Memory.ReferenceSSA
 
-open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
+open Concrete.Interfaces ConcreteSpec.StageInterface
 
-/-- The compatibility registry still uses the legacy producer until the final carrier cutover. -/
-theorem buildSSA_refusal_of_handoffWF {slice : Slice} {profile : Profile}
-    (p : Passes slice profile) (reference : p.buildSSA = ReferenceSSA.buildLegacySSA)
-    {m : EarlyMem slice profile}
-    (wf : m.HandoffWF (language := sliceLanguage slice))
-    {r : StageFailure} (failed : (registry p).buildSSA.run m = .error r) :
-    (registry p).buildSSA.refusal m r := by
-  obtain ⟨functions, ran⟩ := lowerFunctions_total wf (regularBodiesTotal wf) m.origins.head?
-  change p.buildSSA m = .error r at failed
-  rw [reference] at failed
-  unfold buildLegacySSA at failed
-  simp only [bind, Except.bind] at failed
-  with_unfolding_all rw [ran] at failed
-  simp only [pure, Except.pure, throw] at failed
-  split at failed
-  · contradiction
-  · exact .inr ⟨_, _, (Except.error.inj failed).symm⟩
+/-- Every result of the reference producer has passed final-carrier handoff validation. -/
+theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    ssa.WF (language := EarlyLang slice) := by
+  unfold buildSSA at built
+  cases pre : preflightResidualChecks memory with
+  | error => simp [pre, bind, Except.bind] at built
+  | ok ready =>
+    cases lowered : Register.lowerFunctions memory.storage memory.functions with
+    | error => simp [pre, lowered, Except.mapError, bind, Except.bind] at built
+    | ok functions =>
+      cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
+          (Register.candidate memory functions) with
+      | false =>
+        simp [pre, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
+      | true =>
+        cases adds : Register.checkAdds memory (Register.candidate memory functions) with
+        | false =>
+          simp [pre, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
+        | true =>
+          simp [pre, lowered, formed, adds, Except.mapError, bind, Except.bind, pure, Except.pure] at built
+          cases built
+          exact (Concrete.SSA.checkHandoff_iff _).mp formed
 
 end Concrete.Memory.ReferenceSSA

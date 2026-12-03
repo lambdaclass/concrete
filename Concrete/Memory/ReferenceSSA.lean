@@ -17,6 +17,23 @@ def Env.set {slice : Slice} (env : Env slice) (root : PlaceId)
     (read : Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) : Env slice :=
   fun key => if key = root then some read else env key
 
+def Env.erase {slice : Slice} (env : Env slice) (root : PlaceId) : Env slice :=
+  fun key => if key = root then none else env key
+
+/-- Track ownership of virtual roots independently of their underlying SSA register. -/
+def Env.afterRead {slice : Slice} (env : Env slice) {ty : EarlyTy}
+    (read : MemoryRead EarlyTy (EarlyLowering slice).literal ty) : Env slice :=
+  match read with
+  | .move place => if place.storage = .virtual then env.erase place.logical.root else env
+  | _ => env
+
+@[simp] theorem Env.erase_self {slice : Slice} (env : Env slice) (root : PlaceId) :
+    env.erase root root = none := by simp [Env.erase]
+
+theorem Env.erase_other {slice : Slice} (env : Env slice) {root key : PlaceId}
+    (different : key ≠ root) : env.erase root key = env key := by
+  simp [Env.erase, different]
+
 abbrev EarlySSA (slice : Slice) (profile : Profile) := SSA (EarlyLowering slice) profile
 abbrev EarlySSABlock (slice : Slice) := SSABlock (EarlyLowering slice)
 abbrev EarlySSAGraph (slice : Slice) := SSAGraph (EarlyLowering slice)
@@ -101,26 +118,26 @@ def lowerRead {slice : Slice} (site : CFGSite) (env : Env slice)
   | .copy place => lowerPlace .copy place
   | .move place => lowerPlace .move place
 
-def lowerArgs {slice : Slice} (site : Nat → CFGSite) (env : Env slice) :
-    {types : List EarlyTy} → Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types →
+def lowerArgs {slice : Slice} (site : Nat → CFGSite) :
+    Env slice → {types : List EarlyTy} → Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types →
     Nat → Nat → Except RuleId (Body slice ×
-      Args (SSARead EarlyTy (EarlyLowering slice).literal) types × Nat)
-  | _, .nil, nextReg, _ => .ok ([], .nil, nextReg)
-  | _, .cons arg rest, nextReg, index => do
+      Args (SSARead EarlyTy (EarlyLowering slice).literal) types × Env slice × Nat)
+  | env, _, .nil, nextReg, _ => .ok ([], .nil, env, nextReg)
+  | env, _, .cons arg rest, nextReg, index => do
     let (loads, value, next) ← lowerRead (site index) env arg nextReg
-    let (tail, values, final) ← lowerArgs site env rest next (index + 1)
-    return (loads ++ tail, .cons value values, final)
+    let (tail, values, after, final) ← lowerArgs site (env.afterRead arg) rest next (index + 1)
+    return (loads ++ tail, .cons value values, after, final)
 
 abbrev TypedRead (slice : Slice) := Sigma (SSARead EarlyTy (EarlyLowering slice).literal)
 
-def lowerOperands {slice : Slice} (site : Nat → CFGSite) (env : Env slice) :
-    List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)) → Nat → Nat →
-    Except RuleId (Body slice × List (TypedRead slice) × Nat)
-  | [], nextReg, _ => .ok ([], [], nextReg)
-  | ⟨ty, arg⟩ :: rest, nextReg, index => do
+def lowerOperands {slice : Slice} (site : Nat → CFGSite) :
+    Env slice → List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)) → Nat → Nat →
+    Except RuleId (Body slice × List (TypedRead slice) × Env slice × Nat)
+  | env, [], nextReg, _ => .ok ([], [], env, nextReg)
+  | env, ⟨ty, arg⟩ :: rest, nextReg, index => do
     let (loads, value, next) ← lowerRead (site index) env arg nextReg
-    let (tail, values, final) ← lowerOperands site env rest next (index + 1)
-    return (loads ++ tail, ⟨ty, value⟩ :: values, final)
+    let (tail, values, after, final) ← lowerOperands site (env.afterRead arg) rest next (index + 1)
+    return (loads ++ tail, ⟨ty, value⟩ :: values, after, final)
 
 /-- A located instruction writes directly to its destination. Only virtual destinations
 allocate a register and update the renaming environment. -/
@@ -191,8 +208,8 @@ def lowerEdge {slice : Slice} (mGraph : EarlyMemGraph slice) (plans : List (Bloc
     | throw invalidMemoryRule
   let some targetPlan := lookupPlan plans mEdge.target
     | throw invalidMemoryRule
-  let (opLoads, sArgReads, nextReg₁) ← lowerOperands argSite env mEdge.arguments nextReg 0
-  let (envAfter, dests, values) ← lowerParams env mTarget.params sArgReads
+  let (opLoads, sArgReads, afterReads, nextReg₁) ← lowerOperands argSite env mEdge.arguments nextReg 0
+  let (envAfter, dests, values) ← lowerParams afterReads mTarget.params sArgReads
   let sEdgeArgs ← gatherSlotArgs envAfter targetPlan.virtSlots
   return (opLoads ++ transferOps site dests values, ⟨mEdge.target, sEdgeArgs⟩, nextReg₁)
 
@@ -219,6 +236,20 @@ def carryBindings {slice : Slice} (classes : AList PlaceId StorageClass) (env : 
     (skip : Option PlaceId) : List (PlaceId × Sigma (SSARead EarlyTy (EarlyLowering slice).literal)) :=
   classes.filterMap fun (root, _) =>
     if skip == some root then none else (env root).map (root, ·)
+
+theorem carryBindings_lookup {slice : Slice} {classes : AList PlaceId StorageClass}
+    {env : Env slice} {skip : Option PlaceId} {root : PlaceId} {read : TypedRead slice}
+    (member : (root, read) ∈ carryBindings classes env skip) : env root = some read := by
+  obtain ⟨⟨key, storage⟩, _, selected⟩ := List.mem_filterMap.mp member
+  change (if skip == some key then none else (env key).map (key, ·)) = some (root, read) at selected
+  split at selected
+  · contradiction
+  · cases found : env key with
+    | none => simp [found] at selected
+    | some value =>
+      simp only [found, Option.map_some, Option.some.injEq, Prod.mk.injEq] at selected
+      obtain ⟨rfl, rfl⟩ := selected
+      exact found
 
 def continuationPlan {slice : Slice} (classes : AList PlaceId StorageClass) (env : Env slice)
     {ty : EarlyTy} (dst : MemoryPlace EarlyTy ty) (wrapped : SSAValue EarlyTy ty) (first : Nat) :
@@ -290,9 +321,10 @@ def lowerTerm {slice : Slice}
     return ⟨[], .jump e.incoming, [], [e.block], e.nextReg, e.block.id.id + 1⟩
   | .branch t y n => do
     let (ops, test, next) ← lowerRead (.branchCond fn source) env t nr
-    let yes ← lowerEdgeBlock g plans (.branchYes fn source y.target) (.branchYesArg fn source y.target) env y next nb
+    let afterTest := env.afterRead t
+    let yes ← lowerEdgeBlock g plans (.branchYes fn source y.target) (.branchYesArg fn source y.target) afterTest y next nb
     let no ← lowerEdgeBlock g plans (.branchNo fn source n.target) (.branchNoArg fn source n.target)
-      env n yes.nextReg (yes.block.id.id + 1)
+      afterTest n yes.nextReg (yes.block.id.id + 1)
     return ⟨ops, .branch test yes.incoming no.incoming, [], [yes.block, no.block],
       no.nextReg, no.block.id.id + 1⟩
 
@@ -313,14 +345,15 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
         unless addresses.isEmpty && checks.all (fun c => c.disposition != .residual || c.trap == .overflow) do
           throw malformedResidualAddRule
         let (lhsLoads, sLhs, nr1) ← lowerRead (operandSite 0) env mLhs nextReg
-        let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) env mRhs nr1
+        let afterLhs := env.afterRead mLhs
+        let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1
         let opLoads := lhsLoads ++ rhsLoads
         let sDst : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2⟩
         let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩
         let contVal : SSAValue EarlyTy (.scalar (.int t)) := ⟨nr2 + 2⟩
         let trapId : BlockId := ⟨nextBlock⟩
         let contId : BlockId := ⟨nextBlock + 1⟩
-        let cont := continuationPlan classes env mDst sDst (nr2 + 2)
+        let cont := continuationPlan classes (afterLhs.afterRead mRhs) mDst sDst (nr2 + 2)
         let contStores ←
           match mDst.storage with
           | .virtual =>
@@ -344,19 +377,20 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
       match mInst with
       | .bind mDst mSrc | .assign mDst mSrc => do
         let (loads, value, nr1) ← lowerRead (operandSite 0) env mSrc nextReg
+        let afterRead := env.afterRead mSrc
         let (ops, env') ←
           match mDst.storage with
-          | .materialized => pure ([.located mOrigin (.assign mDst.logical value)], env)
+          | .materialized => pure ([.located mOrigin (.assign mDst.logical value)], afterRead)
           | .virtual =>
-            if mDst.logical.path.isEmpty then pure ([], env.set mDst.logical.root ⟨_, value⟩)
+            if mDst.logical.path.isEmpty then pure ([], afterRead.set mDst.logical.root ⟨_, value⟩)
             else throw invalidMemoryRule
         let seg ← lowerInsts classes mGraph plans fn source (instIndex + 1) env' mPost mEnding nr1 nextBlock
         let dropped := if ops.isEmpty then [mOrigin] else []
         return ⟨loads ++ ops ++ seg.body, seg.ending, dropped ++ seg.boundaryOrigins,
           seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
       | .op mDst op mArgs checks addresses => do
-        let (loads, args, nr1) ← lowerArgs operandSite env mArgs nextReg 0
-        let (dst, env', nr2) ← lowerDest env mDst nr1
+        let (loads, args, afterReads, nr1) ← lowerArgs operandSite env mArgs nextReg 0
+        let (dst, env', nr2) ← lowerDest afterReads mDst nr1
         let seg ← lowerInsts classes mGraph plans fn source (instIndex + 1) env' mPost mEnding nr2 nextBlock
         let op : SSAOp (EarlyLowering slice) :=
           .located mOrigin (.op dst op args checks (addresses.map fun p => ⟨p.1, p.2.logical⟩))
@@ -364,8 +398,9 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
           seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
       | .addWithOverflow t mDst mFlag mLhs mRhs => do
         let (lhsLoads, lhs, nr1) ← lowerRead (operandSite 0) env mLhs nextReg
-        let (rhsLoads, rhs, nr2) ← lowerRead (operandSite 1) env mRhs nr1
-        let (dst, envMid, nr3) ← lowerDest env mDst nr2
+        let afterLhs := env.afterRead mLhs
+        let (rhsLoads, rhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1
+        let (dst, envMid, nr3) ← lowerDest (afterLhs.afterRead mRhs) mDst nr2
         let (flag, env', nr4) ← lowerDest envMid mFlag nr3
         let seg ← lowerInsts classes mGraph plans fn source (instIndex + 1) env' mPost mEnding nr4 nextBlock
         let addOp : SSAOp (EarlyLowering slice) :=
@@ -386,7 +421,7 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
       | .endLifetime place => do
         let some cls := AList.lookup classes place
           | throw invalidMemoryRule
-        let env' : Env slice := fun p => if p = place then none else env p
+        let env' := env.erase place
         let seg ← lowerInsts classes mGraph plans fn source (instIndex + 1) env' mPost mEnding nextReg nextBlock
         match cls with
         | .virtual =>
@@ -406,20 +441,21 @@ def lowerInsts {slice : Slice} (classes : AList PlaceId StorageClass)
               | some (.value v) => pure (.register v)
               | _ => throw invalidMemoryRule
           | .materialized => pure (.materialized mSrc.logical)
+        let afterRead := if (sliceLanguage slice).operands.isCopy ty then env else env.afterRead (.move mSrc)
         let (sBindings, env', nr1) ←
-          lowerDestructureBindings env mBindings nextReg
+          lowerDestructureBindings afterRead mBindings nextReg
         let seg ← lowerInsts classes mGraph plans fn source (instIndex + 1) env' mPost mEnding nr1 nextBlock
         let destrOp : SSAOp (EarlyLowering slice) :=
           .located mOrigin (.destructure sAgg sBindings)
         return ⟨destrOp :: seg.body, seg.ending, seg.boundaryOrigins,
           seg.extraBlocks, seg.nextReg, seg.nextBlock⟩
       | .call callee mDst mArgs checks => do
-        let (loads, args, nr1) ← lowerOperands operandSite env mArgs nextReg 0
+        let (loads, args, afterReads, nr1) ← lowerOperands operandSite env mArgs nextReg 0
         let (dst, env', nr2) ←
           match mDst with
-          | none => pure (none, env, nr1)
+          | none => pure (none, afterReads, nr1)
           | some ⟨ty, place⟩ =>
-            let (dst, updated, next) ← lowerDest env place nr1
+            let (dst, updated, next) ← lowerDest afterReads place nr1
             pure (some ⟨ty, dst⟩, updated, next)
         let seg ← lowerInsts classes mGraph plans fn source (instIndex + 1) env' mPost mEnding nr2 nextBlock
         let callOp : SSAOp (EarlyLowering slice) := .located mOrigin (.call callee dst args checks)

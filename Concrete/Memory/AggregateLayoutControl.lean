@@ -1,3 +1,4 @@
+import Concrete.BIR.Build
 import Concrete.Validation.RegisterFormation
 import Concrete.Memory.Refinement
 import ConcreteSpec.Proofs.Memory
@@ -91,14 +92,6 @@ private def source : MIR lowering profile := {mir with
       .jump ⟨⟨1⟩, [⟨aggregateTy, .literal ⟨[42]⟩⟩, ⟨u32, .literal ⟨[42,0,0,0]⟩⟩]⟩, []⟩,
     ⟨⟨1⟩, [⟨aggregateTy, dst.logical⟩, ⟨u32, fieldDst.logical⟩], [], .ret (some ⟨u8, .literal ⟨[42]⟩⟩), []⟩]⟩)]}
 
-private def regGraph {T : Type} (jump ret : T) :
-    CFG (Sigma (LegacySSAValue baseLang.operands.Ty)) (LocatedOp (LegacySSAInst lowering)) T :=
-  ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime backing⟩, ⟨origin, .store backingPlace.logical (.literal ⟨[42]⟩)⟩], jump, []⟩,
-    ⟨⟨1⟩, [⟨aggregateTy, ⟨0⟩⟩, ⟨u32, ⟨1⟩⟩], [⟨origin, .beginLifetime dst.logical.root⟩,
-      ⟨origin, .store dst.logical (.value ⟨0⟩)⟩, ⟨origin, .store fieldDst.logical (.value ⟨1⟩)⟩], ret, []⟩]⟩
-
-private def regEdge : CFGEdge (Sigma (LegacySSARead _ lowering.literal)) :=
-  ⟨⟨1⟩, [⟨aggregateTy, .literal ⟨[42]⟩⟩, ⟨u32, .literal ⟨[42,0,0,0]⟩⟩]⟩
 private def ssa (s : Scenario) (fixed : Bool) : SSA lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts := (memory s fixed).layouts
    functions := [(mir.entry, locals, ⟨⟨0⟩, #[
@@ -109,9 +102,12 @@ private def ssa (s : Scenario) (fixed : Bool) : SSA lowering profile :=
        (.transfer [⟨aggregateTy, dst.logical⟩, ⟨u32, fieldDst.logical⟩]
          [⟨aggregateTy, .literal ⟨[42]⟩⟩, ⟨u32, .literal ⟨[42,0,0,0]⟩⟩])],
        .ret (some ⟨u8, .literal ⟨[42]⟩⟩), []⟩]⟩)]}
-private def bir (s : Scenario) (fixed : Bool) : LegacyBIR lowering profile :=
-  {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts := (memory s fixed).layouts, sites := #[]
-   functions := [(mir.entry, locals, regGraph (.jump regEdge) (.ret (some ⟨u8, .literal ⟨[42]⟩⟩)))]}
+private theorem birExists (s : Scenario) (fixed : Bool) :
+    (Concrete.BIR.Build.build (ssa s fixed)).toOption.isSome = true := by
+  cases s <;> cases fixed <;> decide +kernel
+
+private def bir (s : Scenario) (fixed : Bool) : BIR lowering profile :=
+  (Concrete.BIR.Build.build (ssa s fixed)).toOption.get (birExists s fixed)
 
 private theorem geometry_required {m : Interfaces.Memory lowering profile} (h : m.LayoutsWF)
     {table slot} (t : table ∈ m.layouts) (r : slot ∈ table.2) : slot.2.WellFormed profile.memoryTarget :=
@@ -125,18 +121,21 @@ theorem malformed_refused (s : Scenario) :
   refine ⟨by cases s <;> with_unfolding_all rfl, ?_, ?_, ?_⟩
   · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
   · exact fun h => bad (geometry_required h.2.1.layoutsWF (.head _) (.head _))
-  · exact fun h => bad (geometry_required h.layoutsWF (.head _) (.head _))
+  · intro h
+    have viewWF : (BIR.regView (language := language s false) (bir s false)).ViewWF
+        (language := language s false) := h.2.2.2.2.2
+    exact bad (geometry_required viewWF.1.layoutsWF (.head _) (.head _))
 
-private def oneByte (align : Nat) : LegacyBIR lowering profile :=
+private def oneByte (align : Nat) : BIR lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, sites := #[]
    layouts := [(mir.entry, [(⟨0⟩, .scalar 1 align)])]
    functions := [(mir.entry, [(⟨0⟩, u8)], ⟨⟨0⟩, #[
-     ⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩], .ret (some ⟨u8, .literal ⟨[42]⟩⟩), []⟩]⟩)]}
+     ⟨⟨0⟩, [], [.located origin (.beginLifetime ⟨0⟩)], .ret (some ⟨u8, .literal ⟨[42]⟩⟩), []⟩]⟩)]}
 
 theorem bir_u8_refused : ¬ (oneByte C).WF (language := baseLang) := by
   intro h
   exact (by decide : ¬ (Layout.scalar 1 C).WellFormed profile.memoryTarget)
-    (geometry_required h.layoutsWF (.head _) (.head _))
+    (geometry_required (show (BIR.regView (language := baseLang) (oneByte C)).ViewWF from h.2.2.2.2.2).1.layoutsWF (.head _) (.head _))
 
 private abbrev State := MemoryRegisters baseLang profile
 private abbrev exec (s : Scenario) := Interfaces.Memory.Execution (language := language s true) (lang := lowering) (profile := profile)
@@ -179,20 +178,12 @@ theorem padded_virtualParamsWF (s : Scenario) :
 theorem padded_lowering (s : Scenario) :
     lowerGraph (language := language s true) source = .ok (memory s true) ∧
     (memory s true).HandoffWF (language := language s true) ∧ (ssa s true).WF (language := language s true) ∧ (bir s true).WF (language := language s true) := by
-  have hBirView : ((bir s true).memoryView (language := language s true)).ViewWF (language := language s true) :=
-    (checkView_iff _).mp (by cases s <;> with_unfolding_all decide)
-  refine ⟨by cases s <;> with_unfolding_all rfl, handoff s,
-    (Concrete.SSA.checkHandoff_iff _).mp (by cases s <;> with_unfolding_all decide),
-    ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp (by cases s <;> with_unfolding_all decide),
-      ?_, by cases s <;> decide,
-      fun o ho => hBirView.origins_bind o (by cases s <;> with_unfolding_all exact ho),
-      nofun, hBirView⟩⟩
-  intro fn member block present slot trap
-  cases List.mem_singleton.mp member
-  rcases List.mem_cons.mp present with rfl | tail
-  · contradiction
-  · cases List.mem_singleton.mp tail
-    contradiction
+  have registerWF : (ssa s true).WF (language := language s true) :=
+    (Concrete.SSA.checkHandoff_iff _).mp (by cases s <;> decide +kernel)
+  have built : Concrete.BIR.Build.build (ssa s true) = .ok (bir s true) := by
+    cases s <;> with_unfolding_all rfl
+  exact ⟨by cases s <;> with_unfolding_all rfl, handoff s, registerWF,
+    Concrete.BIR.Build.build_wf_register built registerWF⟩
 
 -- This witness deliberately lies beyond the computed bound (C + 12).
 private abbrev farBase := C + 16

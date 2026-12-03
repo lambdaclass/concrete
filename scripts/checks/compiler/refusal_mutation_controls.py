@@ -41,26 +41,26 @@ LLVM_EMIT = (
     "  | ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, passes =>\n"
     "    { run := emitGuarded (language := language) passes.emit\n"
     "      kind := .namedPremise \"P_print\"\n"
-    "      inputInvariant := LegacyBIR.WF (language := language)\n"
-    "      outputInvariant := fun output => ∃ bir : LegacyBIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output\n"
+    "      inputInvariant := BIR.WF (language := language)\n"
+    "      outputInvariant := fun output => ∃ bir : BIR lang ⟨.llvm, target, maxSlots, maxStack, maxWork⟩, LLVMMetadataMatches bir output\n"
     "      success := fun bir output =>\n"
-    "        legacyFirstUnsupported (language := language) bir = none ∧\n"
+    "        firstUnsupported (language := language) bir = none ∧\n"
     "        LLVMMetadataMatches bir output\n"
     "      refusal := fun bir failure =>\n"
-    "        ∃ cause, legacyFirstUnsupported (language := language) bir = some cause ∧\n"
+    "        ∃ cause, firstUnsupported (language := language) bir = some cause ∧\n"
     "          failure = .unsupportedFeature ⟨.llvm, target, maxSlots, maxStack, maxWork⟩ cause\n"
     "      trust := P_print (language := language) }"
 )
-PRINT = "  let source := LegacyBIR.Execution (language := language)"
-PPRINT_DECL = "def P_print (bir : LegacyBIR lang profile) (output : LLVMInput profile) : Prop :="
+PRINT = "  let source := BIR.Execution (language := language)"
+PPRINT_DECL = "def P_print (bir : BIR lang profile) (output : LLVMInput profile) : Prop :="
 PPRINT_INLINE_EXAMPLE = (
     "-- Two-module LLVM `P_print` binds `output.packageBytes` (both `.component` and `.launcher`).\n"
-    "example {profile : Profile} (bir : LegacyBIR (sliceLoweringLanguage slice0) profile)\n"
+    "example {profile : Profile} (bir : BIR (sliceLoweringLanguage slice0) profile)\n"
     "    (out : LLVMInput profile) :\n"
     "    out.packageBytes.component = out.bytesAt .component ∧\n"
     "    out.packageBytes.launcher = out.bytesAt .launcher ∧\n"
     "    (P_print (language := sliceLanguage slice0) bir out →\n"
-    "      ProgramSafe (LegacyBIR.Execution (language := sliceLanguage slice0)) bir →\n"
+    "      ProgramSafe (BIR.Execution (language := sliceLanguage slice0)) bir →\n"
     "      ¬ llvmBehaviors (E := (sliceLanguage slice0).operands.Event) out.packageBytes .wrong) :=\n"
     "  ⟨rfl, rfl, fun hp hsafe hwrong => hp hsafe .wrong hwrong⟩"
 )
@@ -417,11 +417,12 @@ def build_ssa_reachability_cases():
     roots = ["Concrete.Memory.ReferenceSSA", "ConcreteChecks.StageInterfaces.Memory.EntryReentrySource"]
     graph = module_graph(roots)
     source = producer.read_text()
-    start = source.index(" := do\n", source.index("def buildSSA ")) + len(" := ")
+    definition = source.index("def buildSSA ")
+    start = source.index(" := do\n", definition) + len(" := ")
     end = source.index("\n\n#guard_msgs", start)
-    mutant = source[:start] + ".error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)" + source[end:]
-    mutant = mutant.replace("(memory : EarlyMem slice profile) : Except StageFailure",
-                            "(_memory : EarlyMem slice profile) : Except StageFailure")
+    header = source[definition:start].replace("(memory :", "(_memory :", 1)
+    mutant = (source[:definition] + header
+              + ".error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)" + source[end:])
     observer = """import Concrete.Memory.ReferenceSSA
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 

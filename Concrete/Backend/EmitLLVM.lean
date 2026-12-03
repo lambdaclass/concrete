@@ -1901,3 +1901,5 @@ example :
 end Controls
 
 end Concrete.Backend.EmitLLVM
+
+#guard_msgs (drop info) in #print axioms Concrete.Backend.EmitLLVM.emitBIR.eq_1

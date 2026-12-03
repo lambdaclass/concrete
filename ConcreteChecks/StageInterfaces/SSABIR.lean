@@ -1,3 +1,4 @@
+import Concrete.BIR.Build
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.Memory.Fields
 import ConcreteChecks.StageInterfaces.Refinement
@@ -18,10 +19,6 @@ private def physicalFields : MemoryRegisters physicalFieldLanguage testProfile :
     materialized := [(storeRoot, {storeRange with extent := 2})]
     bytes := ⟨[(⟨0⟩, {storeBlock with size := 2, bytes := [.init 17 none, .init 25 none]})], 1⟩}
 
-private def physicalFieldLoads : List (LocatedOp (LegacySSAInst testLowering)) :=
-  [LegacySSAInst.load (ty := ()) ⟨0⟩ ⟨storeRoot, [splitField]⟩,
-    LegacySSAInst.load (ty := ()) ⟨1⟩ ⟨storeRoot, [secondSplitField]⟩].map (LocatedOp.mk testOrigin)
-
 private def physicalFieldSSA : SSA testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [], [
@@ -29,16 +26,14 @@ private def physicalFieldSSA : SSA testLowering testProfile :=
       .synthetic (.instOperand Exec.Demo.mainF ⟨0⟩ 1 0) (.load .move (ty := ()) ⟨1⟩ ⟨storeRoot, [secondSplitField]⟩)],
       .ret none, []⟩]⟩)], [(Exec.Demo.mainF, [(storeRoot, pairLayout)])], [], []⟩
 
-private def physicalFieldBIR : LegacyBIR testLowering testProfile :=
-  ⟨tabProject, Exec.Demo.mainF, [],
-    [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [], physicalFieldLoads, .ret none, []⟩]⟩)],
-    physicalFieldSSA.layouts, #[], [], []⟩
+private def physicalFieldBIR : BIR testLowering testProfile :=
+  (Concrete.BIR.Build.build physicalFieldSSA).toOption.get (by decide +kernel)
 
 -- Both register stages consume a projected linear load through the shared
 -- byte interpreter. The sibling remains readable from its separate range.
 set_option maxRecDepth 4096 in
 example :
-    let memory := physicalFieldBIR.memoryView (language := physicalFieldLanguage)
+    let memory := physicalFieldBIR.regView (language := physicalFieldLanguage) |>.metaView
     let first : MemoryRegisters physicalFieldLanguage testProfile :=
       {physicalFields with movedFields := [(storeRoot, [splitField])]}
     memory.readValue physicalFields (.move (ty := ()) ⟨⟨storeRoot, [splitField]⟩, .materialized⟩) =
@@ -49,9 +44,9 @@ example :
         movedFields := (storeRoot, [secondSplitField]) :: first.movedFields}) ∧
     ∃ next,
       (SSA.Execution (language := physicalFieldLanguage)).step physicalFieldSSA physicalFields next ∧
-      (LegacyBIR.Execution (language := physicalFieldLanguage)).step physicalFieldBIR physicalFields next ∧
+      (BIR.Execution (language := physicalFieldLanguage)).step physicalFieldBIR physicalFields next ∧
       next.movedFields = first.movedFields := by
-  let memory := physicalFieldBIR.memoryView (language := physicalFieldLanguage)
+  let memory := physicalFieldBIR.regView (language := physicalFieldLanguage) |>.metaView
   let first : MemoryRegisters physicalFieldLanguage testProfile :=
     {physicalFields with movedFields := [(storeRoot, [splitField])]}
   let place : MemoryPlace Unit () := ⟨⟨⟨storeRoot.id + 1⟩, []⟩, .virtual⟩
@@ -61,38 +56,34 @@ example :
     {ready with
       initialized := place.logical.root :: first.initialized
       virtualValues := [(place.logical.root, .scalar (.int .u8 17))]}
-  have tick : memory.InstructionStepWith physicalFields stored.advance false true
-      (.bind place (.move ⟨⟨storeRoot, [splitField]⟩, .materialized⟩)) := by
-    with_unfolding_all
-      refine ⟨.scalar (.int .u8 17), first, stored, rfl, ?_, rfl⟩
-    apply Memory.WriteParams.cons (started := ready)
-    · exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
-    · exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
-    · exact .nil _
   refine ⟨by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl,
     stored.advance, SSA.execution_step_iff.mpr ?_, ?_, rfl⟩
   · with_unfolding_all
       refine ⟨_, _, rfl, rfl, .scalar (.int .u8 17), first, stored, rfl, ?_, rfl⟩
       exact .cons (started := ready) ⟨nofun, .inl ⟨rfl, rfl⟩⟩
         ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
-  · with_unfolding_all exact ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩
+  · apply BIR.execution_step_iff.mpr
+    with_unfolding_all
+      refine ⟨_, _, rfl, rfl, .scalar (.int .u8 17), first, stored, rfl, ?_, rfl⟩
+      exact .cons (started := ready) ⟨nofun, .inl ⟨rfl, rfl⟩⟩
+        ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)
 
 
-private def splitRegisters : List (FieldId × Sigma (LegacySSAValue Unit)) :=
-  [(splitField, ⟨(), ⟨0⟩⟩), (secondSplitField, ⟨(), ⟨1⟩⟩)]
+private def splitRegisters : List (FieldId × Sigma (SSADest Unit)) :=
+  [(splitField, ⟨(), .reg ⟨0⟩⟩), (secondSplitField, ⟨(), .reg ⟨1⟩⟩)]
 
-private def splitSSA (project : Project) (dropSecond : Bool := false) : LegacySSA testLowering testProfile :=
+private def splitSSA (project : Project) (dropSecond : Bool := false) : SSA testLowering testProfile :=
   ⟨project, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [],
-      [⟨testOrigin, .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
-        (if dropSecond then splitRegisters.take 1 else splitRegisters)⟩], .ret none, []⟩]⟩)],
+      [.located testOrigin (.destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
+        (if dropSecond then splitRegisters.take 1 else splitRegisters))], .ret none, []⟩]⟩)],
     [(Exec.Demo.mainF, [(storeRoot, ⟨1, 1, .nil⟩)])], [], []⟩
 
-private def splitBIR (project : Project) : LegacyBIR testLowering testProfile :=
+private def splitBIR (project : Project) : BIR testLowering testProfile :=
   ⟨project, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[⟨⟨0⟩, [],
-      [⟨testOrigin, .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
-        splitRegisters⟩], .ret none, []⟩]⟩)],
+      [.located testOrigin (.destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
+        splitRegisters)], .ret none, []⟩]⟩)],
     [(Exec.Demo.mainF, [(storeRoot, ⟨1, 1, .nil⟩)])], #[], [], []⟩
 
 def splitBefore : MemoryRegisters twoFieldLanguage testProfile :=
@@ -133,8 +124,8 @@ set_option maxRecDepth 3072 in
 set_option maxHeartbeats 1000000 in
 example (project : Project) :
     (splitMemory project).Step (language := twoFieldLanguage) splitBefore splitAfter ∧
-    (LegacySSA.Execution (language := twoFieldLanguage)).step (splitSSA project) splitBefore splitAfter ∧
-    (LegacyBIR.Execution (language := twoFieldLanguage)).step (splitBIR project) splitBefore splitAfter ∧
+    (SSA.Execution (language := twoFieldLanguage)).step (splitSSA project) splitBefore splitAfter ∧
+    (BIR.Execution (language := twoFieldLanguage)).step (splitBIR project) splitBefore splitAfter ∧
     (splitMemory project).readValue (language := twoFieldLanguage) splitAfter (.move storePlace) = none ∧
     (splitMemory project).readValue (language := twoFieldLanguage) splitAfter (.move (fieldRegister 1)) =
       some (.scalar (.int .u8 17), {splitAfter with
@@ -162,13 +153,22 @@ example (project : Project) :
     [⟨testOrigin, .destructure storePlace
       [(splitField, ⟨(), fieldRegister 1⟩), (secondSplitField, ⟨(), fieldRegister 2⟩)]⟩], .ret none, []⟩
   refine ⟨⟨block, by with_unfolding_all rfl, by with_unfolding_all exact tick⟩, ?_, ?_, ?_, ?_⟩
-  · exact ⟨by with_unfolding_all rfl, ⟨block, by with_unfolding_all rfl, by with_unfolding_all exact tick⟩,
-      [], by with_unfolding_all rfl⟩
-  · exact ⟨by with_unfolding_all rfl, ⟨block, by with_unfolding_all rfl, by with_unfolding_all exact tick⟩,
-      [], by with_unfolding_all rfl⟩
+  · apply SSA.execution_step_iff.mpr
+    with_unfolding_all
+      refine ⟨_, _, rfl, rfl, .other (), {splitBefore with initialized := []},
+        [.scalar (.int .u8 17), .scalar (.int .u8 25)], {splitAfter with instruction := 0},
+        rfl, splitShape, rfl, ?_, rfl⟩
+      exact .cons ⟨nofun, .inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+        (.cons ⟨nofun, .inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _))
+  · apply BIR.execution_step_iff.mpr
+    with_unfolding_all
+      refine ⟨_, _, rfl, rfl, .other (), {splitBefore with initialized := []},
+        [.scalar (.int .u8 17), .scalar (.int .u8 25)], {splitAfter with instruction := 0},
+        rfl, splitShape, rfl, ?_, rfl⟩
+      exact .cons ⟨nofun, .inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+        (.cons ⟨nofun, .inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _))
   · with_unfolding_all rfl
   · with_unfolding_all rfl
-
 
 private abbrev copySplitLanguage : CoreLanguage :=
   {twoFieldLanguage with
@@ -177,16 +177,16 @@ private abbrev copySplitLanguage : CoreLanguage :=
     safety := fun _ => []}
 
 private def copySplitGraph {T : Type} (ending : T) :
-    CFG (Sigma (LegacySSAValue Unit)) (LocatedOp (LegacySSAInst testLowering)) T :=
+    CFG (Sigma (SSAValue Unit)) (SSAOp testLowering) T :=
   ⟨⟨0⟩, #[⟨⟨0⟩, [⟨(), ⟨0⟩⟩],
-    [⟨testOrigin, .destructure (.register (ty := ()) ⟨0⟩)
-      [(splitField, ⟨(), ⟨1⟩⟩), (secondSplitField, ⟨(), ⟨2⟩⟩)]⟩], ending, []⟩]⟩
+    [.located testOrigin (.destructure (.register (ty := ()) ⟨0⟩)
+      [(splitField, ⟨(), .reg ⟨1⟩⟩), (secondSplitField, ⟨(), .reg ⟨2⟩⟩)])], ending, []⟩]⟩
 
-private def copySplitSSA : LegacySSA testLowering testProfile :=
+private def copySplitSSA : SSA testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [], copySplitGraph (.ret none))], [], [], []⟩
 
-private def copySplitBIR : LegacyBIR testLowering testProfile :=
+private def copySplitBIR : BIR testLowering testProfile :=
   ⟨tabProject, Exec.Demo.mainF, [],
     [(Exec.Demo.mainF, [], copySplitGraph (.ret none))], [], #[], [], []⟩
 
@@ -207,8 +207,8 @@ example :
         initialized := [storeRoot]
         virtualValues := [(storeRoot, .other ())]}
     ∃ next, copySplitMIR.Step before next ∧ memory.Step before next ∧
-      (LegacySSA.Execution (language := copySplitLanguage)).step copySplitSSA before next ∧
-      (LegacyBIR.Execution (language := copySplitLanguage)).step copySplitBIR before next ∧
+      (SSA.Execution (language := copySplitLanguage)).step copySplitSSA before next ∧
+      (BIR.Execution (language := copySplitLanguage)).step copySplitBIR before next ∧
       memory.readValue next (.copy (fieldRegister 0)) = some (.other (), next) ∧
       memory.readValue next (.copy (fieldRegister 1)) = some (.scalar (.int .u8 17), next) ∧
       memory.readValue next (.copy (fieldRegister 2)) = some (.scalar (.int .u8 25), next) := by
@@ -238,9 +238,16 @@ example :
         · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
         · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
         · exact .nil _
-  with_unfolding_all
-    exact ⟨stored.advance, ⟨rfl, tick⟩, ⟨_, rfl, tick⟩, ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩,
-      ⟨rfl, ⟨_, rfl, tick⟩, [], rfl⟩, rfl, rfl, rfl⟩
+  refine ⟨stored.advance, ⟨rfl, tick⟩, ?_, ?_, ?_, rfl, rfl, rfl⟩
+  · with_unfolding_all exact ⟨_, rfl, tick⟩
+  all_goals
+    with_unfolding_all
+      refine ⟨rfl, ⟨_, _, rfl, rfl, .other (), before,
+        [.scalar (.int .u8 17), .scalar (.int .u8 25)], stored, rfl, ?_, rfl, ?_, rfl⟩, [], rfl⟩
+      · exact ⟨splitShape.1, splitShape.2.choose, splitShape.2.choose_spec.1,
+          splitShape.2.choose_spec.2.1, fun _ _ _ => ⟨(), rfl, rfl⟩⟩
+      · exact .cons ⟨nofun, .inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+          (.cons ⟨nofun, .inl ⟨rfl, rfl⟩⟩ ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _))
 
 -- Each field register is consumed by its first move, even though the original
 -- backing bytes remain allocated until the source root's lifetime ends.
@@ -259,21 +266,32 @@ example (project : Project) :
 -- A consuming split cannot omit a linear field.
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    ∀ next, ¬ (LegacySSA.Execution (language := twoFieldLanguage)).step
+    ∀ next, ¬ (SSA.Execution (language := twoFieldLanguage)).step
       (splitSSA project true) splitBefore next := by
   intro next execution
-  obtain ⟨_, _, block, fetch, tick⟩ := Memory.Step.exists_outcome execution.2.1
-  let expected : MemoryBlock testLowering := ⟨⟨0⟩, [],
-    [⟨testOrigin, .destructure storePlace [(splitField, ⟨(), fieldRegister 1⟩)]⟩], .ret none, []⟩
-  have exactBlock : some expected = some block := by with_unfolding_all exact fetch
-  obtain rfl := Option.some.inj exactBlock
-  obtain ⟨_, _, _, _, _, shape, _, _, _⟩ := tick
-  obtain ⟨_, fields, active, _, omitted⟩ := shape
-  have same : some [splitField, secondSplitField] = some fields := active
-  cases same
-  obtain ⟨_, _, copy⟩ := omitted secondSplitField
-    (List.mem_cons_of_mem _ (List.mem_cons_self ..)) (by decide)
-  exact Bool.noConfusion copy
+  have raw := SSA.execution_step_iff.mp execution
+  unfold RegView.Step at raw
+  simp only [show splitBefore.resourceExhausted = false from rfl, Bool.false_eq_true, ↓reduceIte] at raw
+  have noOutcome {q ex} (out : (splitSSA project true).regView.StepOutcome
+      (language := twoFieldLanguage) splitBefore q ex) : False := by
+    obtain ⟨body, _, fetch, _, tick⟩ := out
+    let expected := RegView.bodyAt (language := twoFieldLanguage) (splitSSA project true).regView Exec.Demo.mainF ⟨0⟩
+    have exactBody : expected = some body := fetch
+    have eq : expected = some (expected.getD []) := by with_unfolding_all rfl
+    have same := Option.some.inj (eq.symm.trans exactBody)
+    subst body
+    obtain ⟨_, _, _, _, _, shape, _, _, _⟩ := tick
+    obtain ⟨_, fields, active, _, omitted⟩ := shape
+    have same : some [splitField, secondSplitField] = some fields := active
+    cases same
+    obtain ⟨_, _, copy⟩ := omitted secondSplitField
+      (List.mem_cons_of_mem _ (List.mem_cons_self ..)) (by decide)
+    exact Bool.noConfusion copy
+
+  split at raw
+  · obtain ⟨_, _, out⟩ := raw
+    exact noOutcome out
+  · exact noOutcome raw
 
 private def fullSplitProfile : Profile := {testProfile with maxBIRSlots := 4}
 
@@ -282,30 +300,30 @@ private def fullSplitState (state : MemoryRegisters twoFieldLanguage testProfile
   ⟨state.toMemoryFrame, state.bytes, state.callers, state.effects, state.ownership,
     state.nextAddressId, state.resourceExhausted⟩
 
-private def fullSplitBody (dropSecond : Bool := false) : List (LocatedOp (LegacySSAInst testLowering)) :=
-  let split : LegacySSAInst testLowering := .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
+private def fullSplitBody (dropSecond : Bool := false) : List (SSAOp testLowering) :=
+  let split : SSAInst testLowering := .destructure (.materialized (ty := ()) ⟨storeRoot, []⟩)
     (if dropSecond then splitRegisters.take 1 else splitRegisters)
-  let sum : LegacySSAInst testLowering := .op (opcode := .named ⟨"sumFields"⟩) (types := [(), ()]) (ty := ()) ⟨2⟩ ()
-    (.cons (.value ⟨0⟩) (.cons (.value ⟨1⟩) .nil))
-  [.beginLifetime storeRoot, .op (opcode := .named ⟨"constructEmpty"⟩) (ty := ()) ⟨3⟩ () .nil,
-    .store (ty := ()) ⟨storeRoot, []⟩ (.value ⟨3⟩), split,
-    .endLifetime storeRoot, sum].map (LocatedOp.mk testOrigin)
+  let sum : SSAInst testLowering := .op (opcode := .named ⟨"sumFields"⟩) (types := [(), ()]) (ty := ()) (.reg ⟨2⟩) ()
+    (.cons (.value ⟨0⟩) (.cons (.value ⟨1⟩) .nil)) [] []
+  [.beginLifetime storeRoot, .op (opcode := .named ⟨"constructEmpty"⟩) (ty := ()) (.reg ⟨3⟩) () .nil [] [],
+    .assign (ty := ()) ⟨storeRoot, []⟩ (.value ⟨3⟩), split,
+    .endLifetime storeRoot, sum].map (RegOp.located testOrigin)
 
-private def fullSplitReturn : Option (Sigma (LegacySSARead Unit testLowering.literal)) :=
+private def fullSplitReturn : Option (Sigma (SSARead Unit testLowering.literal)) :=
   some ⟨(), .value ⟨2⟩⟩
 
-private def fullSplitBIR (project : Project) (dropSecond : Bool := false) : LegacyBIR testLowering fullSplitProfile :=
+private def fullSplitBIR (project : Project) (dropSecond : Bool := false) : BIR testLowering fullSplitProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], fullSplitBody dropSecond, .ret fullSplitReturn, []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[block]⟩)],
     (splitBIR project).layouts, #[], [], []⟩
 
-private def fullSplitSSA (project : Project) : LegacySSA testLowering fullSplitProfile :=
+private def fullSplitSSA (project : Project) : SSA testLowering fullSplitProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], fullSplitBody, .ret fullSplitReturn, []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [(storeRoot, ())], ⟨⟨0⟩, #[block]⟩)],
     (splitSSA project).layouts, [], []⟩
 
 private def fullSplitMemory (project : Project) : Memory testLowering fullSplitProfile :=
-  let memory := (fullSplitBIR project).memoryView (language := twoFieldLanguage)
+  let memory := (fullSplitBIR project).regView (language := twoFieldLanguage) |>.metaView
   let body : List (MemoryInst testLowering) :=
     [.beginLifetime storeRoot, .op (opcode := .named ⟨"constructEmpty"⟩) storePlace () .nil,
       .destructure storePlace [(splitField, ⟨(), fieldRegister 1⟩),
@@ -325,15 +343,15 @@ private def fullSplitMemory (project : Project) : Memory testLowering fullSplitP
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1600000 in
 private theorem fullSplitReturns (project : Project) :
-    (LegacyBIR.Execution (language := twoFieldLanguage)).observes (fullSplitBIR project)
+    (BIR.Execution (language := twoFieldLanguage)).observes (fullSplitBIR project)
       (.returned 42 ByteArray.empty) ∧
     (∃ start finish : MemoryRegisters twoFieldLanguage fullSplitProfile,
       (fullSplitMemory project).Initial start ∧
       Concrete.Contracts.Steps (fullSplitMemory project).Step start finish ∧
       (fullSplitMemory project).terminalObservation finish = some (.returned 42 ByteArray.empty)) := by
   let bir := fullSplitBIR project
-  let exec := LegacyBIR.Execution (language := twoFieldLanguage) (lang := testLowering) (profile := fullSplitProfile)
-  let start := LegacyBIR.entryState (language := twoFieldLanguage) bir
+  let exec := BIR.Execution (language := twoFieldLanguage) (lang := testLowering) (profile := fullSplitProfile)
+  let start := RegView.entryState (language := twoFieldLanguage) bir.regView
   let allocated : MemoryRegisters twoFieldLanguage fullSplitProfile := fullSplitState (backingBefore ⟨0⟩ 1)
   let bound : MemoryRegisters twoFieldLanguage fullSplitProfile := fullSplitState (backingAfter ⟨0⟩ 1)
   let split : MemoryRegisters twoFieldLanguage fullSplitProfile := {fullSplitState splitAfter with instruction := 3}
@@ -352,7 +370,7 @@ private theorem fullSplitReturns (project : Project) :
       virtualValues := [(⟨3⟩, .scalar (.int .u8 42))]}
   have allocate : exec.step bir start allocated := by
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, {allocated with instruction := 0},
+      refine ⟨rfl, ⟨_, _, rfl, rfl, {allocated with instruction := 0},
         ⟨nofun, Or.inr ⟨rfl, ⟨1, 1, .nil⟩, rfl, Or.inr ?_⟩⟩, rfl⟩, [], rfl⟩
       exact ⟨by decide, ⟨0⟩, 1, ⟨0⟩, allocated.bytes, rfl, rfl⟩
   -- The register program first constructs into register 3. Storing it moves
@@ -373,7 +391,7 @@ private theorem fullSplitReturns (project : Project) :
     {finished with instruction := 6, live := [⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨4⟩]}
   have construct : exec.step bir allocated temp := by
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [], allocated, [], .other (), [], _, {temp with instruction := 1},
+      refine ⟨rfl, ⟨_, _, rfl, rfl, [], allocated, [], .other (), [], _, {temp with instruction := 1},
         rfl, rfl, rfl, ⟨.inl ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
     apply Memory.WriteParams.cons (started := {allocated with live := temp.live})
     · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
@@ -381,7 +399,7 @@ private theorem fullSplitReturns (project : Project) :
     · exact .nil _
   have bind : exec.step bir temp birBound := by
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, .other (), {temp with initialized := [], virtualValues := []}, {birBound with instruction := 2}, rfl, ?_, rfl⟩, [], rfl⟩
+      refine ⟨rfl, ⟨_, _, rfl, rfl, .other (), {temp with initialized := [], virtualValues := []}, {birBound with instruction := 2}, rfl, ?_, rfl⟩, [], rfl⟩
       refine ⟨⟨rfl, nofun⟩, fun _ => ⟨⟨1, 1, .nil⟩, rfl, ⟨nofun, nofun⟩⟩, rfl, rfl, ?_⟩
       intro _
       refine Or.inr ⟨backingRange ⟨0⟩ 1, [(0, [.init 42 none])], rfl, rfl,
@@ -396,7 +414,7 @@ private theorem fullSplitReturns (project : Project) :
       initialized := [⟨1⟩]
       virtualValues := [(⟨1⟩, .scalar (.int .u8 17))]}
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, .other (), afterRead,
+      refine ⟨rfl, ⟨_, _, rfl, rfl, .other (), afterRead,
         [.scalar (.int .u8 17), .scalar (.int .u8 25)], {birSplit with instruction := 3},
         rfl, splitShape, rfl, ?_, rfl⟩, [], rfl⟩
     apply Memory.WriteParams.cons (started := {afterRead with live := [⟨1⟩, ⟨4⟩, storeRoot]}) (stored := first)
@@ -408,7 +426,7 @@ private theorem fullSplitReturns (project : Project) :
       · exact .nil _
   have release : exec.step bir birSplit birReleased := by
     with_unfolding_all
-      exact ⟨rfl, ⟨_, rfl, {birReleased with instruction := 4},
+      exact ⟨rfl, ⟨_, _, rfl, rfl, {birReleased with instruction := 4},
         ⟨⟨by decide, rfl⟩,
           Or.inr ⟨rfl, Or.inr ⟨backingRange ⟨0⟩ 1, ⟨0⟩, freed, rfl, rfl, rfl, rfl⟩⟩⟩,
         rfl⟩, [], rfl⟩
@@ -417,7 +435,7 @@ private theorem fullSplitReturns (project : Project) :
       {birReleased with initialized := [], virtualValues := []}
     let stored : MemoryRegisters twoFieldLanguage fullSplitProfile := {birFinished with instruction := 5}
     with_unfolding_all
-      refine ⟨rfl, ⟨_, rfl, [.scalar (.int .u8 17), .scalar (.int .u8 25)], read,
+      refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 17), .scalar (.int .u8 25)], read,
         [], .scalar (.int .u8 42), [], Memory.operationStore read false, stored,
         rfl, rfl, rfl, ⟨.inr ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
     apply Memory.WriteParams.cons (started := {read with live := [⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨4⟩]})
@@ -435,11 +453,11 @@ private theorem fullSplitReturns (project : Project) :
       with_unfolding_all
         exact ⟨rfl, rfl, ⟨_, rfl, rfl⟩, ⟨_, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     have memoryAllocate : memory.Step start allocated := by
-      obtain ⟨_, ⟨block, found, tick⟩, _⟩ := allocate
-      have found' : some (((bir.memoryView (language := twoFieldLanguage)).blockAt start).getD splitBlock) =
-          some block := by with_unfolding_all exact found
-      have equal := Option.some.inj found'
-      subst block
+      obtain ⟨_, ⟨ops, _, fetched, _, tick⟩, _⟩ := allocate
+      let expected := (RegView.bodyAt (language := twoFieldLanguage) bir.regView Exec.Demo.mainF ⟨0⟩).getD []
+      have same : some expected = some ops := by with_unfolding_all exact fetched
+      have eq := (Option.some.inj same).symm
+      subst ops
       exact ⟨_, by with_unfolding_all rfl, by with_unfolding_all exact tick⟩
     have memoryBind : memory.Step allocated bound := by
       with_unfolding_all
@@ -493,40 +511,30 @@ private theorem fullSplitReturns (project : Project) :
 
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    (LegacySSA.Execution (language := twoFieldLanguage)).observes (fullSplitSSA project)
+    (SSA.Execution (language := twoFieldLanguage)).observes (fullSplitSSA project)
       (.returned 42 ByteArray.empty) := by
   with_unfolding_all exact (fullSplitReturns project).1
 
 -- The reachable aggregate witness also satisfies the function-preservation
 -- check. Removing either binding changes the decoded program.
 example (project : Project) :
-    LegacyBuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) := by
-  refine ⟨rfl, ?_, ?_, ?_, by change 4 ≤ 4; decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩,
-    LegacyBIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
-  · intro fn member block included slot trap
-    cases List.mem_singleton.mp member
-    cases List.mem_singleton.mp included
-    cases trap
-  · intro fn member block included kind origin trap
-    cases List.mem_singleton.mp member
-    cases List.mem_singleton.mp included
-    cases trap
-  · with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩
+    BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) := by
+  exact Concrete.BIR.Build.build_buildsBIR (by with_unfolding_all rfl)
 
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    ¬ LegacyBuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project true) := by
+    ¬ BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project true) := by
   intro builds
-  have bindings := congrArg (fun program => do
-    let graph ← program
-    let block ← graph.blocks[0]?
-    let operation ← block.body[3]?
-    let .destructure _ fields := operation.instruction | none
-    pure fields.length) builds.2.2.2.2.2.1.2.2
-  have wrong : some 2 = some 1 := by with_unfolding_all exact bindings
+  have bindings := congrArg (fun (bodies : Option (AList BlockId (List (MemoryViewOp testLowering)))) => do
+    let blocks ← bodies
+    let body ← blocks.lookup ⟨0⟩
+    pure (body[3]?.map fun op => match (op : MemoryViewOp testLowering) with
+      | .located _ (.destructure _ fields) => fields.length
+      | _ => 0)) (builds.2.2.2.2.2.1.2.2.2)
+  have wrong : some (some 2) = some (some 1) := by with_unfolding_all exact bindings
   cases wrong
 
-private def returnSSA (project : Project) : LegacySSA testLowering testProfile :=
+private def returnSSA (project : Project) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
 
@@ -537,10 +545,10 @@ example (original forged : Project) (different : forged ≠ original) :
     let ssa := returnSSA original
     let bir := birReturn forged false
     (bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
-      bir.frameSlots ≤ testProfile.maxBIRSlots ∧ LegacyBIR.EntryMatches (language := testLanguage) ssa bir ∧
-      LegacyBIR.PreservesProgram (language := testLanguage) ssa bir) ∧
-    ¬ LegacyBuildsBIR (language := testLanguage) ssa bir := by
-  refine ⟨⟨?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl, by with_unfolding_all rfl⟩, ?_⟩, ?_⟩
+      bir.frameSlots ≤ testProfile.maxBIRSlots ∧ BIR.EntryMatches (language := testLanguage) ssa bir ∧
+      BIR.PreservesProgram (language := testLanguage) ssa bir) ∧
+    ¬ BuildsBIR (language := testLanguage) ssa bir := by
+  refine ⟨⟨?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl, by with_unfolding_all exact ⟨rfl, rfl⟩⟩, ?_⟩, ?_⟩
   · intro fn member block included index trap
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp included

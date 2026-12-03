@@ -1,6 +1,6 @@
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Memory.ReferenceSSA
+open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 /-! The helper branches on overflow of `p + 255`. At 7 it re-enters with 0.
 At 0 the add yields 255 without overflow, the helper returns, and main returns 42. -/
 
@@ -27,21 +27,22 @@ theorem admitted : input.HandoffWF (language := L) := by
   exact (checkHandoff_iff (language := L) _).mp (by decide +kernel)
 private abbrev j (n : Nat) : EarlySSATerm slice0 := .jump ⟨⟨n⟩,[]⟩
 private def targetGraph : EarlySSAGraph slice0 := ⟨⟨9⟩,#[
-  ⟨⟨9⟩,[⟨u8,⟨6⟩⟩],[⟨origin,.beginLifetime ⟨0⟩⟩,⟨origin,.store p.logical (.value ⟨6⟩)⟩],j 0,[]⟩,
-  ⟨⟨0⟩,[],[⟨origin,.load ⟨0⟩ p.logical⟩,
-    ⟨origin,.addWithOverflow .u8 ⟨1⟩ ⟨2⟩ (.value ⟨0⟩) (.literal ⟨[255]⟩)⟩],
+  ⟨⟨9⟩,[⟨u8,⟨6⟩⟩],[.synthetic (.entryPrologue helper) (.transfer [⟨u8,p.logical⟩] [⟨u8,.value ⟨6⟩⟩])],j 0,[]⟩,
+  ⟨⟨0⟩,[],[.synthetic (.instOperand helper ⟨0⟩ 2 0) (.load .copy ⟨0⟩ p.logical),
+    .located origin (.addWithOverflow .u8 (.reg ⟨1⟩) (.reg ⟨2⟩) (.value ⟨0⟩) (.literal ⟨[255]⟩))],
     .branch (.value ⟨2⟩) ⟨⟨4⟩,[]⟩ ⟨⟨5⟩,[]⟩,[origin,origin]⟩,
   ⟨⟨4⟩,[],[],j 2,[]⟩,⟨⟨5⟩,[],[],j 3,[]⟩,
-  ⟨⟨1⟩,[],[⟨origin,.addWithOverflow .u8 ⟨3⟩ ⟨4⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)⟩],
+  ⟨⟨1⟩,[],[.located origin (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))],
     .branch (.value ⟨4⟩) ⟨⟨6⟩,[]⟩ ⟨⟨7⟩,[⟨u8,.value ⟨3⟩⟩]⟩,[origin]⟩,
   ⟨⟨6⟩,[],[],.trap .overflow origin,[]⟩,⟨⟨7⟩,[⟨u8,⟨5⟩⟩],[],.ret none,[]⟩,
-  ⟨⟨2⟩,[],[],j 8,[origin,origin]⟩,⟨⟨8⟩,[],[⟨origin,.store p.logical (.literal ⟨[0]⟩)⟩],j 0,[]⟩,
+  ⟨⟨2⟩,[],[],j 8,[origin,origin]⟩,⟨⟨8⟩,[],[.synthetic (.jumpEdge helper ⟨2⟩ ⟨0⟩) (.transfer [⟨u8,p.logical⟩] [⟨u8,.literal ⟨[0]⟩⟩])],j 0,[]⟩,
   ⟨⟨3⟩,[],[],.ret none,[]⟩]⟩
 
 /-- The checked reference graph includes both split branch arms and the back-edge store. -/
 def targetProgram : EarlySSA slice0 profile :=
-  candidate input [EntryReentry.output.functions[0],(helper,[(⟨0⟩,u8)],targetGraph)]
-theorem constructed : buildLegacySSA input = .ok targetProgram := by with_unfolding_all rfl
+  let main := ((registry referencePasses).buildSSA.run src).toOption.get (by decide +kernel)
+  candidate input (main.functions.take 1 ++ [(helper,[(⟨0⟩,u8)],targetGraph)])
+theorem constructed : (registry referencePasses).buildSSA.run input = .ok targetProgram := by with_unfolding_all rfl
 
 private abbrev byte (n : Nat) : EarlyValue := .scalar (.int .u8 n)
 private abbrev flag (b : Bool) : EarlyValue := .scalar (.bool b)
@@ -77,10 +78,12 @@ private def mFlagReopened := (opens mSumReopened 3).advance
 private def mExitBranch := (setReg (setReg mFlagReopened 2 (byte 255)) 3 (flag false)).advance
 private def mReturn := loc mExitBranch 3 0
 
-private abbrev view := targetProgram.memoryView (language := L)
+private abbrev rv := targetProgram.regView (language := L)
+private abbrev view := rv.metaView
+private abbrev tgt := Interfaces.SSA.Execution (language := L) (lang := low) (profile := profile)
 private def sEntry := loc s0 4 0
 private def sCallee := reg (loc arrived 9 0) 7 seven
-private def sReserved := (reserve sCallee).advance
+private def sReserved := reserve sCallee
 private def sInitialized := (setByte sReserved 7).advance
 private def sHead := loc sInitialized 0 0
 private def sLoaded := (reg sHead 1 seven).advance
@@ -192,85 +195,87 @@ theorem source_returns_42 : sem.observes input result42 := by
     .cons sourceReopenFlag <| .cons sourceAddSecond <| .cons sourceTakeExit <|
     .cons sourceReturn <| .nil _
 
+local macro "fetchRegister" s:term:max : tactic => `(tactic| with_unfolding_all
+  refine ⟨rfl, ⟨(rv.bodyAt (language := L) ($s).frame ($s).block).getD [],
+    (view.blockAt (language := L) $s).getD h0, rfl, rfl, ?_⟩, [], rfl⟩)
+
 private theorem targetEnter : tgt.step targetProgram sEntry s0 := by
-  fetch view sEntry
+  fetchRegister sEntry
   jumpNil view s0
 
 private theorem targetCall : tgt.step targetProgram s0 sCallee := by
-  fetch view s0
+  fetchRegister s0
   with_unfolding_all refine ⟨rfl,[seven],s0,_,_,rfl,rfl,rfl,rfl,.cons (started := opens (loc arrived 9 0) 7) (stored := sCallee) ?_ ?_ (.nil _)⟩
   · startsV
   · writesV
 
-private theorem targetReserve : tgt.step targetProgram sCallee sReserved := by
-  fetch view sCallee
-  with_unfolding_all refine ⟨_,?_,rfl⟩
-  startsP
-
-private theorem targetInitialize : tgt.step targetProgram sReserved sInitialized := by
-  fetch view sReserved
-  with_unfolding_all refine ⟨_,_,_,rfl,?_,rfl⟩
-  writesP
+private theorem targetInitialize : tgt.step targetProgram sCallee sInitialized := by
+  fetchRegister sCallee
+  with_unfolding_all
+    refine ⟨[seven], sCallee, _, rfl, rfl, .cons (started := sReserved) ?_ ?_ (.nil _), rfl⟩
+  · startsP
+  · writesP
 
 private theorem targetJumpToHead : tgt.step targetProgram sInitialized sHead := by
-  fetch view sInitialized
+  fetchRegister sInitialized
   jumpNil view sHead
 
 private theorem targetLoad : tgt.step targetProgram sHead sLoaded := by
-  fetch view sHead
+  fetchRegister sHead
   with_unfolding_all refine ⟨_,_,_,rfl,.cons (started := opens sHead 1) ?_ ?_ (.nil _),rfl⟩
   · startsV
   · writesV
 
 private theorem targetAddFirst : tgt.step targetProgram sLoaded sBranch := by
-  fetch view sLoaded
+  fetchRegister sLoaded
   overflowPair
   with_unfolding_all refine .cons (started := opens sLoaded 2) (stored := reg sLoaded 2 (byte 6)) ?_ ?_ (.cons (started := opens (reg sLoaded 2 (byte 6)) 3) ?_ ?_ (.nil _))
   all_goals first | rfl | startsV | writesV
 
 private theorem targetTakeBack : tgt.step targetProgram sBranch sTaken := by
-  fetch view sBranch
+  fetchRegister sBranch
   branchNil view sTaken
 
 private theorem targetEnterBack : tgt.step targetProgram sTaken sBack := by
-  fetch view sTaken
+  fetchRegister sTaken
   jumpNil view sBack
 
 private theorem targetJumpToStore : tgt.step targetProgram sBack sStore := by
-  fetch view sBack
+  fetchRegister sBack
   jumpNil view sStore
 
 private theorem targetOverwrite : tgt.step targetProgram sStore sJump := by
-  fetch view sStore
-  with_unfolding_all refine ⟨_,_,_,rfl,?_,rfl⟩
+  fetchRegister sStore
+  with_unfolding_all
+    refine ⟨[byte 0], sStore, _, rfl, rfl, .cons rfl ?_ (.nil _), rfl⟩
   writesP
 
 private theorem targetReenter : tgt.step targetProgram sJump sReentered := by
-  fetch view sJump
+  fetchRegister sJump
   jumpNil view sReentered
 
 private theorem targetReload : tgt.step targetProgram sReentered sReloaded := by
-  fetch view sReentered
+  fetchRegister sReentered
   with_unfolding_all refine ⟨_,_,_,rfl,.cons (started := sReentered) ?_ ?_ (.nil _),rfl⟩
   · rfl
   · writesV
 
 private theorem targetAddSecond : tgt.step targetProgram sReloaded sExitBranch := by
-  fetch view sReloaded
+  fetchRegister sReloaded
   overflowPair
   with_unfolding_all refine .cons (started := sReloaded) (stored := reg sReloaded 2 (byte 255)) ?_ ?_ (.cons (started := reg sReloaded 2 (byte 255)) ?_ ?_ (.nil _))
   all_goals first | rfl | startsV | writesV
 
 private theorem targetTakeExit : tgt.step targetProgram sExitBranch sExitEdge := by
-  fetch view sExitBranch
+  fetchRegister sExitBranch
   branchNil view sExitEdge
 
 private theorem targetEnterReturn : tgt.step targetProgram sExitEdge sReturn := by
-  fetch view sExitEdge
+  fetchRegister sExitEdge
   jumpNil view sReturn
 
 private theorem targetReturn : tgt.step targetProgram sReturn finish := by
-  fetch view sReturn
+  fetchRegister sReturn
   with_unfolding_all refine ⟨rfl,_,_,[],_,{loc arrived 3 0 with bytes := finish.bytes},rfl,rfl,?_,rfl,.nil _⟩
   repeat' (apply Interfaces.Memory.EndLocals.cons; first | endsV | endsP)
   exact .nil _
@@ -278,7 +283,7 @@ private theorem targetReturn : tgt.step targetProgram sReturn finish := by
 /-- The actual builder output follows its taken edge, re-enters once and returns 42. -/
 theorem target_returns_42 : tgt.observes targetProgram result42 := by
   refine ⟨finish,⟨sEntry,by with_unfolding_all rfl,?_⟩,by with_unfolding_all rfl⟩
-  exact .cons targetEnter <| .cons targetCall <| .cons targetReserve <|
+  exact .cons targetEnter <| .cons targetCall <|
     .cons targetInitialize <| .cons targetJumpToHead <| .cons targetLoad <|
     .cons targetAddFirst <| .cons targetTakeBack <| .cons targetEnterBack <|
     .cons targetJumpToStore <| .cons targetOverwrite <| .cons targetReenter <|

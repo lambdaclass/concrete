@@ -1,3 +1,6 @@
+import Concrete.SealedEquations.Interfaces.Contracts
+import Concrete.Validation.RegisterFormation
+import Concrete.BIR.Build
 import ConcreteChecks.StageInterfaces.Backends
 import ConcreteChecks.StageInterfaces.LiteralPipeline
 import Concrete.Interfaces.Contracts
@@ -9,12 +12,12 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 
 namespace StageInterfaceControls
 
-private def invalidTrapBlock : Block (Sigma (LegacySSAValue Unit)) (LocatedOp (LegacySSAInst testLowering))
-    (LegacyBIRTerm (Sigma (LegacySSARead Unit testLowering.literal)) (LegacySSARead Unit testLowering.literal ())) :=
+private def invalidTrapBlock : Block (Sigma (SSAValue Unit)) (SSAOp testLowering)
+    (BIRTerm (Sigma (SSARead Unit testLowering.literal)) (SSARead Unit testLowering.literal ())) :=
   ⟨⟨0⟩, [], [], .trap ⟨0⟩, []⟩
 
-private def invalidTrapCallee (project : Project) : LegacyBIR testLowering testProfile :=
-  let entry := {birReturnBlock false with body := [⟨testOrigin, .call callee none []⟩]}
+private def invalidTrapCallee (project : Project) : BIR testLowering testProfile :=
+  let entry := {birReturnBlock false with body := [.located testOrigin (.call callee none [] [])]}
   {(birReturn project false) with
     functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[entry]⟩), (callee, [], ⟨⟨0⟩, #[invalidTrapBlock]⟩)]
     signatures := [(callee, ⟨[], none⟩)]}
@@ -31,11 +34,11 @@ example (m : LoweringModels testLanguage testLowering testProfile) (parser : Par
 example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) :
     let callBlock := {birReturnBlock false with
       id := ⟨1⟩
-      body := [⟨testOrigin, .call callee none []⟩]}
+      body := [.located testOrigin (.call callee none [] [])]}
     let entry (linked : Bool) :=
       if linked then {birReturnBlock false with ending := .jump ⟨⟨1⟩, []⟩}
       else birReturnBlock false
-    let input (linked : Bool) : LegacyBIR testLowering testProfile :=
+    let input (linked : Bool) : BIR testLowering testProfile :=
       {bundledBIR tabProject with
         functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[callBlock, entry linked]⟩),
           (callee, [], ⟨⟨0⟩, #[birReturnBlock true]⟩)]}
@@ -50,7 +53,7 @@ example (m : LoweringModels testLanguage testLowering testProfile) (parser : Par
     (r m parser [] hsteps).emit.Trusted := fun _ _ _ _ => trivial
 
 private theorem oversizedLCBRefused (passes : Passes slice0 testProfile)
-    (bir : LegacyBIR returnLowering testProfile) (over : LCBInput.trapCapacity < bir.sites.size) :
+    (bir : BIR returnLowering testProfile) (over : LCBInput.trapCapacity < bir.sites.size) :
     let edge := (registry passes).emit
     let failure := StageFailure.resource (LCBInput.trapCapacityRefusal bir.sites.size)
     edge.run bir = .error failure ∧ edge.refusal bir failure := by
@@ -61,14 +64,14 @@ private theorem oversizedLCBRefused (passes : Passes slice0 testProfile)
   simp [over]
 
 private def singletonTrapBIR (sites : TrapTable) (slot : TrapIndex) :
-    LegacyBIR returnLowering testProfile :=
+    BIR returnLowering testProfile :=
   ⟨tabProject, earlyEntry, [(earlyEntry, ⟨[], none⟩)],
     [(earlyEntry, [], singleBlockGraph (.trap slot) [])], [], sites, [], []⟩
 
 private theorem singletonTrapWF (sites : TrapTable) (slot : TrapIndex)
     (resolves : ∃ entry, sites[slot.index]? = some entry)
     (locations : ∀ site ∈ sites.toList, ∃ span, site.origin.lexical.Binds tabProject span) :
-    LegacyBIR.WF (language := earlyFixtureLanguage) (singletonTrapBIR sites slot) := by
+    BIR.WF (language := earlyFixtureLanguage) (singletonTrapBIR sites slot) := by
   obtain ⟨entry, found⟩ := resolves
   have hlt : slot.index < sites.size := by
     cases Nat.lt_or_ge slot.index sites.size with
@@ -79,30 +82,31 @@ private theorem singletonTrapWF (sites : TrapTable) (slot : TrapIndex)
     obtain ⟨hlt', rfl⟩ := found
     exact Array.getElem_mem_toList hlt'
   have hreg : (singletonTrapBIR sites slot).RegisterFormation (language := earlyFixtureLanguage) := by
-    have hnorm : (LegacyRegisterIR.bir (singletonTrapBIR sites slot)).normalize =
+    have hnorm : (RegisterIR.bir (singletonTrapBIR sites slot)).normalize =
         { entry := earlyEntry
           signatures := [(earlyEntry, ⟨[], none⟩)]
           functions := [(earlyEntry, [], ⟨⟨0⟩, [⟨⟨0⟩, [], [], .trapOk, []⟩]⟩)]
           layouts := []
           mutableLocals := []
           declarations := [] } := by
-      simp [LegacyRegisterIR.normalize, singletonTrapBIR, singleBlockGraph, LegacyRegTerminator.ofBIR, hlt]
-    exact (LegacyBIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) _).mp (by
-      unfold LegacyBIR.checkRegisterFormation legacyCheckRegisterFormation
+      simp [RegisterIR.normalize, singletonTrapBIR, singleBlockGraph, RegTerminator.ofBIR, hlt]
+    exact (BIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) _).mp (by
+      unfold BIR.checkRegisterFormation checkRegisterFormation
       rw [hnorm]
       decide)
   have horig : ∀ origin ∈ (singletonTrapBIR sites slot).origins,
       ∃ span, origin.lexical.Binds tabProject span := by
     intro origin ho
-    simp only [LegacyBIR.origins, singletonTrapBIR, singleBlockGraph, CFG.origins, found,
-      Option.map_some, Option.toList_some, List.flatMap_cons, List.flatMap_nil,
-      List.map_nil, List.nil_append, List.append_nil, List.mem_singleton] at ho
-    subst ho
+    have origins : (singletonTrapBIR sites slot).origins = [entry.origin] := by
+      unfold BIR.origins singletonTrapBIR singleBlockGraph CFG.registerOrigins
+      simp [found]
+    rw [origins] at ho
+    cases List.mem_singleton.mp ho
     exact locations entry hmem
-  have hmemOrig : ∀ origin ∈ ((singletonTrapBIR sites slot).memoryView (language := earlyFixtureLanguage)).origins,
+  have hmemOrig : ∀ origin ∈ (((singletonTrapBIR sites slot).regView (language := earlyFixtureLanguage)).metaView).origins,
       ∃ span, origin.lexical.Binds tabProject span := by
     intro origin ho
-    have hblocks : ((singletonTrapBIR sites slot).memoryView (language := earlyFixtureLanguage)).functions =
+    have hblocks : (((singletonTrapBIR sites slot).regView (language := earlyFixtureLanguage)).metaView).functions =
         [(earlyEntry, [], ⟨⟨0⟩, #[⟨⟨0⟩, [], [],
           match sites[slot.index]? with
           | some site => (Terminator.trap site.kind site.origin : MemoryTerm returnLowering)
@@ -114,14 +118,14 @@ private theorem singletonTrapWF (sites : TrapTable) (slot : TrapIndex)
     subst ho
     exact locations entry hmem
   refine ⟨hreg, ?_, Nat.zero_le _, horig, locations,
-    ?_, List.mem_singleton_self _, hmemOrig, nofun,
+    ⟨⟨?_, List.mem_singleton_self _, hmemOrig, nofun,
     ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), LegacyBIR.RegisterFormation.memoryView_tablesFormed hreg,
-      LegacyBIR.RegisterFormation.memoryView_opSignatures hreg⟩
+      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
+      (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩, ?_, by with_unfolding_all rfl⟩⟩
   · intro fn member block inside index trapped
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp inside
-    cases LegacyBIRTerm.trap.inj trapped
+    cases BIRTerm.trap.inj trapped
     exact ⟨entry, found⟩
   · with_unfolding_all
       refine ⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩
@@ -155,6 +159,12 @@ private theorem singletonTrapWF (sites : TrapTable) (slot : TrapIndex)
             trivial
           · exact fun _ h => nomatch h
 
+  · intro fn hf block hb op ho
+    with_unfolding_all
+      cases List.mem_singleton.mp hf
+      cases List.mem_singleton.mp hb
+      cases ho
+
 -- Prove the table facts for a symbolic length so the kernel never constructs
 -- the oversized array.
 private def syntheticTrapSites (n : Nat) : TrapTable :=
@@ -164,7 +174,7 @@ private theorem syntheticTrapSize (n : Nat) : (syntheticTrapSites n).size = n + 
   simp [syntheticTrapSites]
 
 private theorem syntheticTrapWF (n : Nat) :
-    LegacyBIR.WF (language := earlyFixtureLanguage) (singletonTrapBIR (syntheticTrapSites n) ⟨n⟩) := by
+    BIR.WF (language := earlyFixtureLanguage) (singletonTrapBIR (syntheticTrapSites n) ⟨n⟩) := by
   apply singletonTrapWF
   · change ∃ entry, (syntheticTrapSites n)[n]? = some entry
     exact ⟨⟨.abort, testOrigin⟩, by
@@ -203,70 +213,28 @@ example : OversizedTrapGate LCBInput.trapCapacity := oversizedTrapGate _ rfl
 -- A zero-slot self-loop remains a real graph and needs no result slot.
 set_option maxRecDepth 4096 in
 example :
-    let ssa : LegacySSA returnLowering testProfile :=
+    let ssa : SSA returnLowering testProfile :=
       ⟨tabProject, earlyEntry, [(earlyEntry, ⟨[], none⟩)],
         [(earlyEntry, [], singleBlockGraph (.jump ⟨⟨0⟩, []⟩) [])], [], [], []⟩
-    let bir : LegacyBIR returnLowering testProfile :=
+    let bir : BIR returnLowering testProfile :=
       ⟨tabProject, ssa.entry, ssa.signatures,
         [(earlyEntry, [], singleBlockGraph (.jump ⟨⟨0⟩, []⟩) [])], [], #[], [], []⟩
     let edge := (registry {literalReturnPasses with buildBIR := fun _ => .ok bir}).buildBIR
     ssa.frameSlots = 0 ∧ edge.inputInvariant ssa ∧ edge.outputInvariant bir ∧
       edge.run ssa = .ok bir ∧ edge.success ssa bir := by
   intro ssa bir edge
-  have tables : (ssa.memoryView (language := earlyFixtureLanguage)).TablesWF := by
-    with_unfolding_all
-      refine ⟨.cons nofun .nil, .cons nofun .nil, .cons nofun .nil, .nil, ?_, nofun, ?_⟩
-      · intro fn classes present
-        cases List.mem_singleton.mp present
-        exact .nil
-      · intro fn locals graph present
-        cases List.mem_singleton.mp present
-        refine ⟨.nil, ⟨.cons nofun .nil, ⟨_, List.mem_singleton_self _, rfl⟩, ?_⟩,
-          ⟨_, rfl, ⟨_, List.mem_singleton_self _, rfl, rfl⟩, ?_⟩⟩
-        · intro block inside edge target
-          cases List.mem_singleton.mp inside
-          cases List.mem_singleton.mp target
-          exact ⟨_, List.mem_singleton_self _, rfl, rfl⟩
-        · intro block inside
-          cases List.mem_singleton.mp inside
-          exact ⟨trivial, fun _ h => nomatch h⟩
-  have noTrap : bir.TrapSlotsWF := by
-    intro fn present block inside site trap
-    cases List.mem_singleton.mp present
-    cases List.mem_singleton.mp inside
-    cases trap
-  have ssaReg : ssa.RegisterFormation (language := earlyFixtureLanguage) :=
-    (LegacySSA.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) ssa).mp (by decide)
-  have birReg : bir.RegisterFormation (language := earlyFixtureLanguage) :=
-    (LegacyBIR.checkRegisterFormation_eq_true_iff (language := earlyFixtureLanguage) bir).mp (by decide)
-  refine ⟨rfl,
-    ⟨ssaReg, tables, List.mem_singleton_self _,
-      (fun _ h => by with_unfolding_all exact nomatch h), nofun,
-      ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), LegacySSA.RegisterFormation.memoryView_tablesFormed ssaReg,
-      LegacySSA.RegisterFormation.memoryView_opSignatures ssaReg⟩,
-    ⟨birReg, noTrap, by decide,
-      (fun _ h => by with_unfolding_all exact nomatch h), nofun,
-      (by with_unfolding_all exact tables), List.mem_singleton_self _,
-      (fun _ h => by with_unfolding_all exact nomatch h),
-      nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), LegacyBIR.RegisterFormation.memoryView_tablesFormed birReg,
-      LegacyBIR.RegisterFormation.memoryView_opSignatures birReg⟩,
-    rfl,
-    ⟨rfl, noTrap, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩, ?_⟩, rfl⟩
-  · intro fn present block inside kind site trap
-    cases List.mem_singleton.mp present
-    cases List.mem_singleton.mp inside
-    cases trap
-  · with_unfolding_all exact ⟨nofun, nofun⟩
-  · exact LegacyBIR.refinesOfViewEq (by with_unfolding_all rfl)
+  have ssaWF : ssa.WF (language := earlyFixtureLanguage) :=
+    (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel)
+  have built : Concrete.BIR.Build.build ssa = .ok bir := by with_unfolding_all rfl
+  obtain ⟨wf, contract, mutability⟩ := Concrete.BIR.Build.build_success ssaWF built
+  exact ⟨rfl, ssaWF, wf, rfl, contract, mutability⟩
 
 -- A signature missing from an otherwise eligible return graph is rejected
 -- by the decoded Memory tables at both backend entries.
 example :
-    ¬ LegacyBIR.WF (language := testLanguage) (birReturn tabProject false) := by
+    ¬ BIR.WF (language := testLanguage) (birReturn tabProject false) := by
   intro wf
-  have checked := wf.2.2.2.2.2.1
+  have checked := wf.2.2.2.2.2.1.1
   obtain ⟨_, _, signature⟩ := checked.2.2.2.2.2.2 _ _ _ (List.mem_singleton_self _)
   obtain ⟨_, found, _⟩ := signature
   cases found
@@ -274,16 +242,17 @@ example :
 -- Missing and duplicate entries cannot enter the backend stage.
 example :
     let input := birReturn tabProject false
-    (¬ LegacyBIR.WF (language := testLanguage) ({input with functions := []} : LegacyBIR testLowering testProfile)) ∧
-    (¬ LegacyBIR.WF (language := testLanguage) ({input with functions := input.functions ++ input.functions} : LegacyBIR testLowering testProfile)) := by
+    (¬ BIR.WF (language := testLanguage) ({input with functions := []} : BIR testLowering testProfile)) ∧
+    (¬ BIR.WF (language := testLanguage) ({input with functions := input.functions ++ input.functions} : BIR testLowering testProfile)) := by
   refine ⟨fun h => ?_, fun h => ?_⟩
-  · exact List.not_mem_nil h.registerFormation.entry_mem
-  · simpa [birReturn] using h.registerFormation.functions_nodup
+  · cases h.1.2.2.2.2.2.1
+  · have dup : [Exec.Demo.mainF, Exec.Demo.mainF].Nodup := h.1.1
+    exact (List.nodup_cons.mp dup).1 (List.mem_cons_self ..)
 
 example :
     let input := birReturn tabProject false
     let unbound := {testOrigin with lexical := {testOrigin.lexical with file := ⟨99⟩}}
-    ¬ LegacyBIR.WF (language := testLanguage) ({input with sites := #[⟨.abort, unbound⟩]} : LegacyBIR testLowering testProfile) := by
+    ¬ BIR.WF (language := testLanguage) ({input with sites := #[⟨.abort, unbound⟩]} : BIR testLowering testProfile) := by
   dsimp only
   intro invalid
   obtain ⟨_, _, found, _⟩ := invalid.2.2.2.2.1 _ (List.mem_singleton_self _)
@@ -295,18 +264,27 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) :
       {testPasses (profile := testProfile) [] with emit := fun _ => .error .lcbLinkingUnavailable} hsteps
     ¬ stages.emit.Validated := by
   intro stages valid
-  let input : LegacyBIR testLowering testProfile := {birReturn tabProject false with signatures := [(Exec.Demo.mainF, ⟨[], some ()⟩)]}
+  let input : BIR testLowering testProfile := {birReturn tabProject false with signatures := [(Exec.Demo.mainF, ⟨[], some ()⟩)]}
   have eligible : stages.emit.inputInvariant input := by
-    refine ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp (by with_unfolding_all rfl),
-      ?_, (by decide : 0 ≤ 3), by with_unfolding_all exact nofun, nofun,
-      ⟨birReturnTables tabProject testProfile, List.mem_singleton_self _,
-        by with_unfolding_all exact nofun, nofun, ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
-      (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl), LegacyBIR.RegisterFormation.memoryView_tablesFormed ((LegacyBIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp (by with_unfolding_all rfl)),
-      LegacyBIR.RegisterFormation.memoryView_opSignatures ((LegacyBIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp (by with_unfolding_all rfl))⟩⟩
-    intro fn member block included slot trap
-    cases List.mem_singleton.mp member
-    cases List.mem_singleton.mp included
-    cases trap
+    refine ⟨(BIR.checkRegisterFormation_eq_true_iff (language := testLanguage) input).mp
+        (by with_unfolding_all rfl), ?_, (by decide : 0 ≤ 3),
+      by with_unfolding_all exact nofun, nofun, ?_⟩
+    · intro fn member block included slot trap
+      cases List.mem_singleton.mp member
+      cases List.mem_singleton.mp included
+      cases trap
+    · refine ⟨?_, ?_, by with_unfolding_all rfl⟩
+      · exact ⟨birReturnTables tabProject testProfile, List.mem_singleton_self _,
+          by with_unfolding_all exact nofun, nofun,
+          ⟨.nil, ⟨.nil, nofun⟩, nofun⟩, ⟨.nil, nofun⟩,
+          (Concrete.Memory.checkLayoutsMatch_iff _ _).mp (by with_unfolding_all rfl),
+          (Concrete.Memory.checkHandoffTables_iff _).mp (by with_unfolding_all rfl),
+          (Concrete.Memory.checkOpSignatures_iff _).mp (by with_unfolding_all rfl)⟩
+      · intro fn hf block hb op ho
+        with_unfolding_all
+          cases List.mem_singleton.mp hf
+          cases List.mem_singleton.mp hb
+          cases ho
   have href := valid.2 input .lcbLinkingUnavailable eligible rfl
   rcases href with ⟨_, h⟩ | ⟨_, h, _⟩ | ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, h⟩
   · cases h
@@ -316,15 +294,15 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) :
   · cases h
 
 private def atInvalidTrap (project : Project) : MemoryRegisters testLanguage testProfile :=
-  {(LegacyBIR.entryState (invalidTrapCallee project)) with
+  {(RegView.entryState (language := testLanguage) (invalidTrapCallee project).regView) with
     frame := callee
-    callers := [⟨((LegacyBIR.entryState (invalidTrapCallee project)).advance).toMemoryFrame, none⟩]}
+    callers := [⟨((RegView.entryState (language := testLanguage) (invalidTrapCallee project).regView).advance).toMemoryFrame, none⟩]}
 
 -- The void callee reaches the malformed terminator and can neither return to
 -- its caller nor manufacture a terminal observation. The job edge refuses it.
 set_option maxHeartbeats 1000000 in
 example (project : Project) :
-    birExecution.step (invalidTrapCallee project) (LegacyBIR.entryState (invalidTrapCallee project))
+    birExecution.step (invalidTrapCallee project) (RegView.entryState (language := testLanguage) (invalidTrapCallee project).regView)
       (atInvalidTrap project) ∧
     (∀ q, ¬ birExecution.step (invalidTrapCallee project) (atInvalidTrap project) q) ∧
     (∀ o, ¬ birExecution.result (invalidTrapCallee project) (atInvalidTrap project) o) ∧
@@ -332,12 +310,24 @@ example (project : Project) :
   let physical : MemoryBlock testLowering := ⟨⟨0⟩, [], [], .invalid, []⟩
   refine ⟨?_, ?_, ?_, ?_⟩
   · with_unfolding_all
-      exact ⟨rfl, ⟨_, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
+      exact ⟨rfl, ⟨_, _, rfl, rfl, rfl, [], _, _, _, rfl, rfl, rfl, rfl, .nil _⟩, [], rfl⟩
   · intro q execution
-    obtain ⟨_, _, block, fetched, tick⟩ := Memory.Step.exists_outcome execution.2.1
-    have eq : some physical = some block := by with_unfolding_all exact fetched
-    obtain rfl := Option.some.inj eq
-    exact tick.2
+    have raw := BIR.execution_step_iff.mp execution
+    have noOutcome {n ex} (out : (invalidTrapCallee project).regView.StepOutcome
+        (language := testLanguage) (atInvalidTrap project) n ex) : False := by
+      obtain ⟨body, block, bodyFetched, fetched, tick⟩ := out
+      have eq : some physical = some block := by with_unfolding_all exact fetched
+      have empty : some [] = some body := by with_unfolding_all exact bodyFetched
+      cases Option.some.inj eq
+      cases Option.some.inj empty
+      exact tick.2
+    unfold RegView.Step at raw
+    simp only [show (atInvalidTrap project).resourceExhausted = false from rfl,
+      Bool.false_eq_true, ↓reduceIte] at raw
+    split at raw
+    · obtain ⟨_, _, out⟩ := raw
+      exact noOutcome out
+    · exact noOutcome raw
   · intro observed result
     have impossible : none = some observed := by with_unfolding_all exact result
     cases impossible

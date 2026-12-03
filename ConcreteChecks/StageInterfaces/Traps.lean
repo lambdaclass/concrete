@@ -10,17 +10,12 @@ namespace StageInterfaceControls
 private def abortMemory (kind : TrapKind) : Memory testLowering testProfile :=
   (abortMIR kind).logicalView (language := testLanguage)
 
-private def legacyAbortSSA (kind : TrapKind) : LegacySSA testLowering testProfile :=
-  let block : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
-  ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
-    [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
-
 private def abortSSA (kind : TrapKind) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .trap kind testOrigin, []⟩
   ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
     [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
 
-private def abortBIR (kind : TrapKind) : LegacyBIR testLowering testProfile :=
+private def abortBIR (kind : TrapKind) : BIR testLowering testProfile :=
   let block := {birReturnBlock false with ending := .trap ⟨0⟩}
   ⟨tabProject, Exec.Demo.mainF, (abortMIR kind).signatures,
     [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], #[⟨kind, testOrigin⟩], [], []⟩
@@ -204,15 +199,15 @@ example :
 
 set_option maxRecDepth 4096 in
 example :
-    LegacyBuildsBIR (language := testLanguage) (legacyAbortSSA .abort) (abortBIR .abort) ∧
-    ¬ LegacyBuildsBIR (language := testLanguage) (legacyAbortSSA .abort) (abortBIR .divisionByZero) := by
+    BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
+    ¬ BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
   constructor
-  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all rfl⟩,
-      LegacyBIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
+  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all exact ⟨rfl,rfl⟩⟩,
+      BIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
-      cases LegacyBIRTerm.trap.inj trapped
+      cases BIRTerm.trap.inj trapped
       exact ⟨⟨.abort, testOrigin⟩, rfl⟩
     · intro fn member block included kind origin trapped
       cases List.mem_singleton.mp member
@@ -230,7 +225,7 @@ example :
       let entry ← graph.blocks[0]?
       match entry.ending with
       | Terminator.trap kind _ => some kind
-      | _ => none) formed.2.2.2.2.2.1.2.2
+      | _ => none) formed.2.2.2.2.2.1.2.2.1
     have wrong : some TrapKind.abort = some TrapKind.divisionByZero := by with_unfolding_all exact same
     cases wrong
 
@@ -251,14 +246,18 @@ example :
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
       cases List.mem_singleton.mp included
-      cases LegacyBIRTerm.trap.inj trapped
+      cases BIRTerm.trap.inj trapped
       exact ⟨⟨.abort, testOrigin⟩, rfl⟩
   · intro emitted
-    apply stationaryRejects birExecution (LCBInput.Execution Nat tabProject) (LCBInput.Execution Nat tabProject).result
-      (LegacyBIR.entryState (language := testLanguage) (abortBIR .abort)) (some ⟨0, 0, #[]⟩)
-      (helperTrap .abort) (.returned 0 ByteArray.empty) (fun _ h => h)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
-      emitted.2.2.2.2.2.2.1
+    let altered : LCBInput testProfile := {abortJob .abort with body := (lcbReturnJob 0).body}
+    let exec := BIR.Execution (language := testLanguage) (lang := testLowering) (profile := testProfile)
+    let lc := LCBInput.Execution (profile := testProfile) Nat tabProject
+    let atEntry := RegView.entryState (language := testLanguage) (abortBIR .abort).regView
+    have contradicts := stationaryRejects (a := abortBIR .abort) (b := altered) exec lc lc.result
+      atEntry (some ⟨0, 0, #[]⟩) (helperTrap .abort) (.returned 0 ByteArray.empty)
+      (fun _ h => BIR.execution_initial_iff.mp h) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    apply contradicts _ emitted.2.2.2.2.2.2.1
     intro observed
     have wrong : some (helperTrap .abort) = some (.returned 0 ByteArray.empty) := by
       with_unfolding_all exact observed

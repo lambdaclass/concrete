@@ -99,30 +99,30 @@ def overflowBIR (target : Backend.LCB.Target) : BIR sLow (llvmProfile target) :=
 example :
     ∃ out,
       EmitLLVM.emitBIR (language := sLang) (return42BIR .x86_64Linux) = .ok out ∧
-      BIR.LLVMMetadataMatches (return42BIR .x86_64Linux) out ∧
+      LLVMMetadataMatches (return42BIR .x86_64Linux) out ∧
       out.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
       out.launcher.items = launcherItems [] := by
-  refine ⟨_, rfl, ?_, rfl, rfl⟩
-  exact EmitLLVM.emitBIR_metadataMatches (language := sLang) (bir := return42BIR .x86_64Linux) rfl
+  refine ⟨_, by with_unfolding_all rfl, ?_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+  exact EmitLLVM.emitBIR_metadataMatches (language := sLang) (bir := return42BIR .x86_64Linux) (by with_unfolding_all rfl)
 
 example :
     ∃ out,
       EmitLLVM.emitBIR (language := sLang) (overflowBIR .x86_64Linux) = .ok out ∧
-      BIR.LLVMMetadataMatches (overflowBIR .x86_64Linux) out ∧
+      LLVMMetadataMatches (overflowBIR .x86_64Linux) out ∧
       out.component.items.filter isLLVMBodyHeader = [llvmBodyDefinition] ∧
       out.launcher.items = launcherItems [expectedTrapLine] := by
-  refine ⟨_, rfl, ?_, rfl, rfl⟩
-  exact EmitLLVM.emitBIR_metadataMatches (language := sLang) (bir := overflowBIR .x86_64Linux) rfl
+  refine ⟨_, by with_unfolding_all rfl, ?_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
+  exact EmitLLVM.emitBIR_metadataMatches (language := sLang) (bir := overflowBIR .x86_64Linux) (by with_unfolding_all rfl)
 
 -- Kernel-checked negative control: bare `Backend.Runtime.llvmDiagnostics` (missing the
 -- body declaration) violates `LauncherMatches`.
 example :
-    ¬ BIR.LauncherMatches (overflowBIR .x86_64Linux)
+    ¬ LauncherMatches (overflowBIR .x86_64Linux)
       ⟨⟨[llvmBodyDefinition, .endFunction]⟩,
        ⟨Backend.Runtime.llvmDiagnostics [expectedTrapLine]⟩,
        (overflowBIR .x86_64Linux).sites⟩ := by
   intro hMatch
-  have hEq := hMatch.launcher_items_eq (diagnostics := [expectedTrapLine]) rfl
+  have hEq := hMatch.launcher_items_eq (diagnostics := [expectedTrapLine]) (by with_unfolding_all rfl)
   cases hEq
 
 private def hasSubstr (haystack needle : String) : Bool :=

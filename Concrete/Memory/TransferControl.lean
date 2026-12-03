@@ -1,3 +1,4 @@
+import Concrete.BIR.Build
 import Concrete.Memory.Refinement
 import Concrete.Memory.TransferRollbackControl
 import Concrete.Memory.RegViewTransferRollbackControl
@@ -51,59 +52,8 @@ theorem fitting_transfer :
     obtain ⟨_, partialState, raw⟩ := tick
     exact Interfaces.Memory.ParamSpaceFits.not_exhausted joint_space (jump_outcome false rfl raw)
 
--- The register interpreters reach the same fragmented allocator through two
--- explicit begins and a store. Only the terminator encoding differs.
-private def registerGraph {Term : Type} (ret : Term) :
-    CFG (Sigma (LegacySSAValue Language.operands.Ty)) (LocatedOp (LegacySSAInst Lowering)) Term :=
-  ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime backing⟩, ⟨origin, .beginLifetime byte.logical.root⟩,
-    ⟨origin, .store byte.logical (.literal ⟨[42]⟩)⟩, ⟨origin, .beginLifetime word.logical.root⟩], ret, []⟩]⟩
-
-private def ssa : LegacySSA Lowering profile :=
-  {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts
-   functions := [(mir.entry, locals, registerGraph (.ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩)))]}
-
-private def bir : LegacyBIR Lowering profile :=
-  {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts, sites := #[]
-   functions := [(mir.entry, locals, registerGraph (.ret (some ⟨u8Ty, .literal ⟨[42]⟩⟩)))]}
-
 private def atBegin : State := {writtenByte 2 with block := ⟨0⟩, instruction := 3}
 private def halted : State := {atBegin with resourceExhausted := true}
-private abbrev ssaExec := Interfaces.LegacySSA.Execution (language := Language) (lang := Lowering) (profile := profile)
-private abbrev birExec := Interfaces.LegacyBIR.Execution (language := Language) (lang := Lowering) (profile := profile)
-
-private theorem legacy_ssa_exhaustion : ssa.WF (language := Language) ∧ ssaExec.finite ssa atBegin ∧
-    ssaExec.step ssa atBegin halted ∧ ssaExec.result ssa halted .resourceExhausted := by
-  refine ⟨?_, ?_, ?_, by with_unfolding_all rfl⟩
-  · letI := Language.typeDecidableEq
-    exact ⟨(LegacySSA.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
-      (checkView_iff _).mp (by with_unfolding_all decide)⟩
-  · refine ⟨start, by with_unfolding_all rfl,
-      .cons (b := jumping) ?_ (.cons (b := forced) ?_ (.cons ?_ (.nil _)))⟩
-    · with_unfolding_all exact ⟨rfl, ⟨_, rfl, _, ⟨nofun, .inr ⟨rfl, _, rfl, .inr
-        ⟨by decide, ⟨0⟩, 4, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
-    · with_unfolding_all exact ⟨rfl, ⟨_, rfl, _, ⟨by decide, .inr ⟨rfl, _, rfl, .inr
-        ⟨by decide, ⟨0⟩, 2, ⟨1⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
-    · with_unfolding_all
-        refine ⟨rfl, ⟨_, rfl, byteValue, forced, {atBegin with instruction := 2}, rfl, ?_, rfl⟩, [], rfl⟩
-        obtain ⟨valid, layout, _, stored⟩ := write_byte 2 (.inr rfl)
-        exact ⟨valid, layout, rfl, stored⟩
-  · with_unfolding_all
-      refine ⟨rfl, ⟨rfl, atBegin, _, rfl, ?_⟩, [], rfl⟩
-      exact fragmented (by decide) rfl rfl rfl
-
-theorem bir_exhaustion : bir.WF (language := Language) ∧ birExec.finite bir atBegin ∧
-    birExec.step bir atBegin halted ∧ birExec.result bir halted .resourceExhausted := by
-  refine ⟨?_, ?_⟩
-  · refine ⟨(LegacyBIR.checkRegisterFormation_eq_true_iff _).mp (by with_unfolding_all decide),
-      ?_, by with_unfolding_all decide,
-      fun o ho => legacy_ssa_exhaustion.1.memoryView.origins_bind o (by with_unfolding_all exact ho),
-      fun _ h => (List.not_mem_nil h).elim, by with_unfolding_all exact legacy_ssa_exhaustion.1.memoryView⟩
-    rintro _ member block present _ _
-    cases List.mem_singleton.mp member
-    change block ∈ [_] at present
-    cases List.mem_singleton.mp present
-    contradiction
-  · with_unfolding_all exact legacy_ssa_exhaustion.2
 
 private def registerSSA : Interfaces.SSA Lowering profile :=
   {project := mir.project, entry := mir.entry, signatures := mir.signatures, layouts
@@ -136,6 +86,23 @@ theorem ssa_exhaustion : registerSSA.WF (language := Language) ∧ registerExec.
     with_unfolding_all
       refine ⟨rfl, atBegin, _, _, rfl, rfl, ?_⟩
       exact fragmented (by decide) rfl rfl rfl
+
+private def bir : BIR Lowering profile :=
+  (Concrete.BIR.Build.build registerSSA).toOption.get (by decide +kernel)
+
+private abbrev birExec := BIR.Execution (language := Language) (lang := Lowering) (profile := profile)
+
+theorem bir_exhaustion : bir.WF (language := Language) ∧ birExec.finite bir atBegin ∧
+    birExec.step bir atBegin halted ∧ birExec.result bir halted .resourceExhausted := by
+  have built : Concrete.BIR.Build.build registerSSA = .ok bir := by with_unfolding_all rfl
+  obtain ⟨wf, reached, step, result⟩ := ssa_exhaustion
+  have views := Concrete.BIR.Build.build_regView_eq (language := Language) built
+  refine ⟨Concrete.BIR.Build.build_wf_register built wf, ?_⟩
+  change (registerExecution (language := Language)).finite (bir.regView (language := Language)) atBegin ∧
+    (registerExecution (language := Language)).step (bir.regView (language := Language)) atBegin halted ∧
+    (registerExecution (language := Language)).result (bir.regView (language := Language)) halted .resourceExhausted
+  rw [← views]
+  exact ⟨reached, step, result⟩
 
 namespace TrailingParam
 
