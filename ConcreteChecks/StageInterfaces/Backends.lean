@@ -471,4 +471,12 @@ example (project : Project) :
     LegacyBIR.hostedResult (language := testLanguage) bir (LegacyBIR.entryState bir) = none := by
   with_unfolding_all rfl
 
+example (project : Project) :
+    let bir := finalBirReturn project true
+    (BIR.Execution (language := testLanguage)).result bir bir.regView.entryState
+      (.returned 42 ByteArray.empty) := by
+  intro bir
+  apply BIR.execution_result_iff.mpr
+  with_unfolding_all rfl
+
 end StageInterfaceControls

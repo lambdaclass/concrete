@@ -1,3 +1,4 @@
+import Concrete.Backend.Collapse
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCBWordLemmas
@@ -517,6 +518,40 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
     {profile : Profile} (bir : LegacyBIR lang profile) :
     Except StageFailure (LCBInput profile) := do
   let output ← emitUnvalidated (language := language) bir
+  (validateJobs output).mapError StageFailure.invalidLCBJob
+  return output
+
+/-- Encode a final-carrier BIR after its trap, linking and feature checks. -/
+def emitBIRUnvalidated {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) :
+    Except StageFailure (LCBInput profile) := do
+  if profile.backend != .lcb then
+    throw (.unsupportedProfile wrongBackendRule)
+  if LCBInput.trapCapacity < bir.sites.size then
+    throw (.resource (LCBInput.trapCapacityRefusal bir.sites.size))
+  if bir.requiresLCBLinking then
+    throw .lcbLinkingUnavailable
+  match firstUnsupported (language := language) bir with
+  | some cause => throw (.unsupportedFeature profile cause)
+  | none =>
+    let some diagnostics := bir.sites.toList.mapM (·.diagnosticLine bir.project)
+      | throw (.invalidInput invalidInputRule)
+    let some (_, graph) := AList.lookup bir.functions bir.entry
+      | throw (.invalidInput invalidInputRule)
+    let some graph := Collapse.encodingGraph graph
+      | throw (.invalidInput invalidInputRule)
+    let body ← adaptGraph language graph
+    let helpers := bir.functions.filter fun entry => entry.1 != bir.entry
+    return { body
+             additionalJobs := (indexed helpers).map fun (idx, (fn, _, _)) => (fn, helperJob idx)
+             sites := bir.sites
+             runtimeInput := runtimeBytes diagnostics }
+
+/-- Run the backend's job validator on the final carrier's emitted jobs. -/
+def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) :
+    Except StageFailure (LCBInput profile) := do
+  let output ← emitBIRUnvalidated (language := language) bir
   (validateJobs output).mapError StageFailure.invalidLCBJob
   return output
 

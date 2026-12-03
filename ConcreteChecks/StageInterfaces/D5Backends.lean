@@ -1,3 +1,4 @@
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
 import Concrete.Backend.ValidateEmit
 import Concrete.Interfaces.Contracts
@@ -1721,5 +1722,27 @@ theorem d5_mutant_11_llvm_spurious_u32_refusal :
   obtain ⟨cause, hSup, _⟩ := hVal.2 bir _ (widthArithBIR_wf .u32 llvmLinux (by decide) (by decide)) hRun
   have hNone : legacyFirstUnsupported (language := s0Lang) bir = none := rfl
   rw [hNone] at hSup; cases hSup
+
+section FinalCarrier
+
+open StageInterfaceControls.SSAFixtures
+
+example :
+    let bir := birAdd (profile .lcb) 20 22
+    (Concrete.Backend.ValidateEmit.emitBIR (language := language) bir).toOption.isSome = true := by decide +kernel
+
+example :
+    let bir := birAdd (profile .llvm) 255 1
+    (Concrete.Backend.ValidateEmit.emitBIR (language := language) bir).toOption.isSome = true := by with_unfolding_all rfl
+
+example :
+    let p := profile .llvm
+    let graph : BIRGraph lowering := ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.synthetic (.entryPrologue main) (.transfer [] [])],
+      .ret (some ⟨byteTy, byteRead 42⟩), []⟩]⟩
+    Concrete.Backend.ValidateEmit.emitBIR (language := language) (bir p graph) =
+      .error (.unsupportedFeature p (.unsupportedStorage .store main (.instruction ⟨0⟩ 0))) := rfl
+
+end FinalCarrier
 
 end StageInterfaceControls.D5Backends

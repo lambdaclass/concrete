@@ -1,5 +1,6 @@
 import Concrete.Memory
 import Concrete.BIR.Build
+import ConcreteChecks.StageInterfaces.SSAFixtures
 
 /-!
 # D5 BIR formation witnesses, ceiling/loop controls, and wrong-compiler mutants
@@ -1298,5 +1299,26 @@ example :
   intro p mutant hVal
   have hWF := returnSSA_wf 42 p (by decide)
   exact hVal.2 (returnSSA 42 p) (.invalidInput dummyRule) hWF rfl
+
+section FinalCarrier
+
+open StageInterfaceControls.SSAFixtures
+
+example :
+    let p := profile .lcb 3
+    build (ssaAdd p 20 22) =
+      .ok (birAdd p 20 22) := rfl
+
+example :
+    let p := profile .lcb 2
+    build (ssaAdd p 20 22) =
+      .error (.resource (frameSlotRefusal 3 2)) := rfl
+
+example :
+    let p := profile .llvm 0
+    build (ssaReturning p ⟨17⟩ 42) =
+      .ok (birReturning p ⟨17⟩ 42) := rfl
+
+end FinalCarrier
 
 end StageInterfaceControls.D5BIR

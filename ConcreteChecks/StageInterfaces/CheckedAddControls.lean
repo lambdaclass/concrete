@@ -1,3 +1,4 @@
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import ConcreteChecks.StageInterfaces.EmptyJump
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
@@ -2111,5 +2112,35 @@ theorem llvm_success_vs_lcb_trapCapacity_resource
         (profile := ⟨.llvm, .x86_64Linux, 64, 4096, 1000000⟩) birLLVM = none := hSupLLVM
     dsimp only [registry, PassFunctions.emitEntry, llvmProfile, emitGuarded]
     rw [hEq]; rfl
+
+section FinalCarrier
+
+open StageInterfaceControls.SSAFixtures
+
+private def finalGuard (body : List (SSAOp lowering)) : SSABlock lowering :=
+  { guardedAdd 20 22 with body }
+
+private def finalGuardGraph (guard : SSABlock lowering) : SSAGraph lowering :=
+  ⟨addEntry.id, #[guard, ⟨⟨1⟩, [], [], .trap .overflow addOrigin, []⟩, addContinuation, addEntry]⟩
+
+example :
+    let guard := guardedAdd 20 22
+    (finalGuardGraph guard).BlockGuardsAddWithOverflow guard .u8 addOrigin ⟨0⟩ ⟨1⟩
+      (byteRead 20) (byteRead 22) ⟨⟨2⟩, [⟨byteTy, .value ⟨0⟩⟩]⟩ addContinuation ⟨2⟩ := by
+  intro guard
+  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, ⟨⟨1⟩, [], [], .trap .overflow addOrigin, []⟩, rfl, rfl,
+    by simp [finalGuardGraph], rfl,
+    rfl, rfl, rfl, by simp [finalGuardGraph], rfl, by decide, rfl, 0, rfl, rfl⟩
+
+example :
+    let guard := finalGuard ((guardedAdd 20 22).body ++
+      [.synthetic (.entryPrologue main) (.transfer [] [])])
+    ¬ (finalGuardGraph guard).BlockGuardsAddWithOverflow guard .u8 addOrigin ⟨0⟩ ⟨1⟩
+      (byteRead 20) (byteRead 22) ⟨⟨2⟩, [⟨byteTy, .value ⟨0⟩⟩]⟩ addContinuation ⟨2⟩ := by
+  intro guard h
+  have last := h.2.1
+  cases last
+
+end FinalCarrier
 
 end StageInterfaceControls.CheckedAddControls

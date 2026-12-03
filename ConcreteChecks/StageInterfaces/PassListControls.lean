@@ -1,3 +1,4 @@
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
 import Concrete.Lex.StreamProofs
@@ -2705,5 +2706,33 @@ theorem stage_success_independent_of_returned_account
     (IRPass.toStage (language := s0Core) (fun _ => some (output, second) : IRPass s0Lang llvmProfile .bir)).success input output := by
   unfold IRPass.toStage
   rfl
+
+section FinalCarrier
+
+open StageInterfaceControls.SSAFixtures
+
+/-- A transfer uses the register even though it has no source occurrence of its own. -/
+theorem transfer_prevents_dead_value_elimination :
+    let p := profile .lcb
+    let dst : Place EarlyTy byteTy := ⟨⟨0⟩, []⟩
+    let transfer : SSAOp lowering :=
+      .synthetic (.entryPrologue main) (.transfer [⟨byteTy, dst⟩] [⟨byteTy, .value ⟨0⟩⟩])
+    let ending := BIRTerm.ret (some (⟨byteTy, byteRead 42⟩ : Sigma (SSARead EarlyTy lowering.literal)))
+    let input := bir p ⟨⟨0⟩, #[⟨⟨0⟩, [],
+      [.located addOrigin (.op (opcode := .read) (ty := byteTy) (.reg ⟨0⟩) () (.cons (byteRead 7) .nil) []),
+        transfer], ending, []⟩]⟩
+    let output := bir p ⟨⟨0⟩, #[⟨⟨0⟩, [], [transfer], ending, []⟩]⟩
+    let source : Occurrence := ⟨main, ⟨0⟩, .instruction 0⟩
+    let account : Account := { mapped := [], eliminated := [(source, .deadValue)] }
+    ¬ BIR.AccountsFor input output account := by
+  intro p dst transfer ending input output source account h
+  have justified := h.2.2.2 source .deadValue rfl
+  cases justified with
+  | deadValue _ users _ _ _ _ =>
+    have eliminated := users ⟨main, ⟨0⟩, .instruction 1⟩ (by decide +kernel)
+    obtain ⟨reason, found⟩ := eliminated
+    cases found
+
+end FinalCarrier
 
 end StageInterfaceControls.PassListControls

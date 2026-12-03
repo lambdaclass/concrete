@@ -1,3 +1,4 @@
+import Concrete.Backend.Collapse
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
@@ -364,6 +365,25 @@ def emit {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
     let some diagnostics := siteDiagnostics bir
       | throw (.invalidInput invalidInputRule)
     let some (_, graph) := AList.lookup bir.functions bir.entry
+      | throw (.invalidInput invalidInputRule)
+    let component ← emitComponentGraph language graph
+    return ⟨component, launcherModule diagnostics, bir.sites⟩
+
+/-- Emit the component and launcher from a final-carrier BIR. The final policy scan
+owns feature classification before the component encoding kernel runs. -/
+def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (bir : BIR lang profile) :
+    Except StageFailure (LLVMInput profile) := do
+  if profile.backend != .llvm then
+    throw (.unsupportedProfile wrongBackendRule)
+  match firstUnsupported (language := language) bir with
+  | some cause => throw (.unsupportedFeature profile cause)
+  | none =>
+    let some diagnostics := bir.sites.toList.mapM (·.diagnosticLine bir.project)
+      | throw (.invalidInput invalidInputRule)
+    let some (_, graph) := AList.lookup bir.functions bir.entry
+      | throw (.invalidInput invalidInputRule)
+    let some graph := Collapse.encodingGraph graph
       | throw (.invalidInput invalidInputRule)
     let component ← emitComponentGraph language graph
     return ⟨component, launcherModule diagnostics, bir.sites⟩

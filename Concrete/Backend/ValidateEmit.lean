@@ -1,6 +1,7 @@
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.EmitLLVM
 import Concrete.Backend.EmitLCB
+import Concrete.Backend.Collapse
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Contracts
@@ -90,6 +91,32 @@ theorem emitGuarded_emit_lcb {language : CoreLanguage}
     emitGuarded (language := language) (emit (language := language)) bir =
       EmitLCB.emit (language := language) bir :=
   (EmitLCB.emit_eq_emitGuarded (language := language) bir).symm
+
+/-- Select the validated backend entry point on the final BIR carrier. -/
+def emitBIR {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} :
+    {profile : Profile} →
+    BIR lang profile → Except StageFailure (BackendOutput profile)
+  | ⟨.llvm, _, _, _, _⟩, bir => EmitLLVM.emitBIR (language := language) bir
+  | ⟨.lcb, _, _, _, _⟩, bir => EmitLCB.emitBIR (language := language) bir
+
+/-- The emitter simulation can use the Memory step relation after the final BIR
+has passed formation and the backend feature scan. -/
+theorem execution_step_iff_collapsed {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {bir : BIR lang profile} (wf : bir.WF (language := language))
+    (supported : firstUnsupported (language := language) bir = none)
+    (state next : MemoryRegisters language profile) :
+    (BIR.Execution (language := language)).step bir state next ↔
+      (Collapse.memory (bir.regView (language := language))).Step state next true :=
+  BIR.execution_step_iff.trans (Collapse.step_iff wf supported state next)
+
+private theorem legacyExecution_trace_eq {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (bir : LegacyBIR lang profile) (state : MemoryRegisters language profile) :
+    (LegacyBIR.Execution (language := language)).trace bir state =
+      state.effects.map ProcessEvent.effect ++
+        ((bir.hostedResult state).map fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD [] :=
+  Memory.execution_trace_eq bir.memoryView state
 
 /-! ## 2. Value encoding, constructive range lemmas, and transparent semantic mirrors -/
 
@@ -2304,14 +2331,11 @@ private theorem execEarlyOp_sound {slice : Slice} {env : Declarations}
                                           · simp only [hc, ↓reduceIte] at h'; cases h'
   exact aux op types ty values result h
 
-/-- Computable single-step interpreter for entry-only virtual BIR states. Both sound
-(`execBIRStep_sound`) and complete on reachable LCB states, enabling a 100% constructive
-`BehaviorRefinement` proof with zero `Classical.choice`. -/
-private def execBIRStep {slice : Slice} {profile : Profile}
-    (bir : LegacyBIR (sliceLoweringLanguage slice) profile)
+/-- Computable single-step interpreter for the register-only Memory view used by LCB. -/
+private def execMemoryStep {slice : Slice} {profile : Profile}
+    (mem : Memory (sliceLoweringLanguage slice) profile)
     (state : MemoryRegisters (sliceLanguage slice) profile) :
     Option (MemoryRegisters (sliceLanguage slice) profile) :=
-  let mem := birMemoryView (language := sliceLanguage slice) bir
   if state.resourceExhausted || (birHostedResult mem state).isSome then none
   else
     match mem.blockAt state with
@@ -2321,7 +2345,7 @@ private def execBIRStep {slice : Slice} {profile : Profile}
       | some op =>
         match op.instruction with
         | @MemoryInst.op _ _ opcode types ty dst _ args checks addresses =>
-          if !(checks.isEmpty && addresses.isEmpty) then none
+          if !(checks.all (·.disposition != .residual) && addresses.isEmpty) then none
           else
             match mem.readArgs args state with
             | none => none
@@ -2385,6 +2409,19 @@ private def execBIRStep {slice : Slice} {profile : Profile}
                   if !(decide (edge.arguments.map Sigma.fst = tgtBlk.params.map Sigma.fst)) then none
                   else execWriteParams mem tgtBlk.params values {afterArgs with block := edge.target, instruction := 0}
         | _ => none
+
+private def execBIRStep {slice : Slice} {profile : Profile}
+    (bir : LegacyBIR (sliceLoweringLanguage slice) profile)
+    (state : MemoryRegisters (sliceLanguage slice) profile) :
+    Option (MemoryRegisters (sliceLanguage slice) profile) :=
+  execMemoryStep (birMemoryView (language := sliceLanguage slice) bir) state
+
+/-- Compute the next register-only state using the final BIR's collapsed view. -/
+def execCollapsedStep {slice : Slice} {profile : Profile}
+    (bir : BIR (sliceLoweringLanguage slice) profile)
+    (state : MemoryRegisters (sliceLanguage slice) profile) :
+    Option (MemoryRegisters (sliceLanguage slice) profile) :=
+  execMemoryStep (Collapse.memory (bir.regView (language := sliceLanguage slice))) state
 
 /-! ## 6. Frame purity, value-update helpers, and BIR-to-LCB simulation -/
 
@@ -2898,40 +2935,36 @@ private theorem readOperands_preserves_pure_base {language : CoreLanguage}
         obtain ⟨hC1, hZ1, hE1⟩ := ih hZ0 h1
         exact ⟨hC1.trans hC0, hZ1, hE1.trans hE0⟩
 
-private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
-    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
+private theorem firstTrap_none_of_nonResidual {language : CoreLanguage} {opcode : Opcode}
+    {values : List language.operands.Val} {checks : List OperationCheck}
+    (ready : checks.all (·.disposition != .residual) = true) :
+    Memory.firstTrap (language := language) opcode values checks = none := by
+  induction checks with
+  | nil => rfl
+  | cons check rest ih =>
+    obtain ⟨headReady, tailReady⟩ := Bool.and_eq_true_iff.mp ready
+    have headNotResidual : (check.disposition == .residual) = false := by
+      simpa only [bne, Bool.not_eq_true'] using headReady
+    simpa only [Memory.firstTrap, List.find?_cons, headNotResidual, Bool.false_and,
+      Bool.false_eq_true, ↓reduceIte] using ih tailReady
+
+private theorem execMemoryStep_sound {slice : Slice} {profile : Profile}
+    {mem : Memory (sliceLoweringLanguage slice) profile}
     {state next : MemoryRegisters (sliceLanguage slice) profile}
-    (hPure : FramePure bir state)
-    (hExec : execBIRStep bir state = some next) :
-    (LegacyBIR.Execution (language := sliceLanguage slice)).step bir state next := by
+    (exhausted : state.resourceExhausted = false) (zeroValues : state.zeroValues = [])
+    (callers : state.callers = []) (hExec : execMemoryStep mem state = some next) :
+    mem.Step state next true := by
   let sLang := sliceLanguage slice
-  let mem := birMemoryView (language := sLang) bir
-  unfold execBIRStep at hExec
+  unfold execMemoryStep at hExec
   dsimp only [bind, Option.bind] at hExec
-  change (if state.resourceExhausted || (birHostedResult mem state).isSome then none else _) = some next at hExec
-  rw [hPure.exhausted] at hExec
+  rw [exhausted] at hExec
   simp only [Bool.false_or] at hExec
   cases hRes : birHostedResult mem state with
   | some _ => simp [hRes] at hExec
   | none =>
     simp only [hRes, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hExec
-    have hHostedNone : LegacyBIR.hostedResult (language := sLang) bir state = none := by
-      rw [birHostedResult_eq]; exact hRes
-    have hTracePref : Concrete.Contracts.TracePrefix
-        ((LegacyBIR.Execution (language := sLang)).trace bir state)
-        ((LegacyBIR.Execution (language := sLang)).trace bir next) := by
-      have hTrNil : (LegacyBIR.Execution (language := sLang)).trace bir state = [] := by
-        change (state.effects.map ProcessEvent.effect ++
-          ((LegacyBIR.hostedResult (language := sLang) bir state).map
-            fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = []
-        rw [hPure.effects, hHostedNone]; rfl
-      rw [hTrNil]
-      exact ⟨_, rfl⟩
-    refine ⟨hHostedNone, ?_, hTracePref⟩
-    rw [← birMemoryView_eq bir]
-    change mem.Step state next true
     unfold Memory.Step
-    rw [hPure.exhausted]
+    rw [exhausted]
     simp only [Bool.false_eq_true, ↓reduceIte]
     cases hBlk : mem.blockAt state with
     | none => rw [hBlk] at hExec; cases hExec
@@ -2945,45 +2978,42 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
           rw [hInst] at hExec; cases hExec
         | @op opcode types ty dst _ args checks addresses =>
           rw [hInst] at hExec; dsimp only at hExec
-          cases hCA : (checks.isEmpty && addresses.isEmpty) with
+          cases hCA : (checks.all (·.disposition != .residual) && addresses.isEmpty) with
           | false => simp [hCA] at hExec
           | true =>
             simp only [hCA, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hExec
-            have hChecksNil : checks = [] := by
-              cases hc : checks with
-              | nil => rfl
-              | cons _ _ => simp [hc] at hCA
+            have hChecks := (Bool.and_eq_true_iff.mp hCA).1
             have hAddrsNil : addresses = [] := by
               cases ha : addresses with
               | nil => rfl
               | cons _ _ => simp [ha] at hCA
-            subst hChecksNil; subst hAddrsNil
-            cases hRA : (birMemoryView (language := sLang) bir).readArgs args state with
+            subst hAddrsNil
+            cases hRA : mem.readArgs args state with
             | none => rw [hRA] at hExec; cases hExec
             | some pr =>
               rcases pr with ⟨values, afterReads⟩
               rw [hRA] at hExec; dsimp only at hExec
-              cases hEO : execEarlyOp (birMemoryView (language := sLang) bir).declarations opcode types ty values with
+              cases hEO : execEarlyOp mem.declarations opcode types ty values with
               | none => rw [hEO] at hExec; cases hExec
               | some result =>
                 rw [hEO] at hExec; dsimp only at hExec
-                cases hWP : execWriteParams (birMemoryView (language := sLang) bir) [⟨ty, dst⟩] [result] afterReads with
+                cases hWP : execWriteParams mem [⟨ty, dst⟩] [result] afterReads with
                 | none => rw [hWP] at hExec; cases hExec
                 | some stored =>
                   rw [hWP] at hExec
                   cases Option.some.inj hExec
-                  obtain ⟨hC, hZ, hE⟩ := readArgs_preserves_pure_base hPure.zeroValues hRA
+                  obtain ⟨hC, hZ, hE⟩ := readArgs_preserves_pure_base zeroValues hRA
                   obtain ⟨hWPOk, hExhS⟩ := writeParams_of_execWriteParams hWP
                   have hNextExh : stored.advance.resourceExhausted = false := by
                     change stored.resourceExhausted = false
-                    rw [hExhS, hE, hPure.exhausted]
+                    rw [hExhS, hE, exhausted]
                   simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                   refine ⟨block, hBlk, ?_⟩
                   rw [hBody]; dsimp only; rw [hInst]
                   refine ⟨values, afterReads, [], result, [], Memory.operationStore (Memory.prepareAddresses afterReads []) false,
-                    stored, hRA, rfl, rfl, execEarlyOp_sound hEO, rfl, ?_, ?_⟩
+                    stored, hRA, firstTrap_none_of_nonResidual hChecks, rfl, execEarlyOp_sound hEO, rfl, ?_, ?_⟩
                   · simp only [Bool.false_or, ↓reduceIte]
-                    rw [applyOperation_pure_callers_zero (hC.trans hPure.callers) hZ]
+                    rw [applyOperation_pure_callers_zero (hC.trans callers) hZ]
                     exact hWPOk
                   · simp [MemoryRegisters.advance]
         | addWithOverflow t dst flag lhs rhs =>
@@ -2994,12 +3024,12 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
             simp only [hDisj, Bool.false_eq_true, ↓reduceIte] at hExec
             have hRootNe : dst.logical.root ≠ flag.logical.root := by
               intro hEq; rw [hEq, beq_self_eq_true] at hDisj; cases hDisj
-            cases hR0 : (birMemoryView (language := sLang) bir).readValue state lhs with
+            cases hR0 : mem.readValue state lhs with
             | none => rw [hR0] at hExec; cases hExec
             | some pr0 =>
               rcases pr0 with ⟨lv, afterLhs⟩
               rw [hR0] at hExec; dsimp only at hExec
-              cases hR1 : (birMemoryView (language := sLang) bir).readValue afterLhs rhs with
+              cases hR1 : mem.readValue afterLhs rhs with
               | none => rw [hR1] at hExec; cases hExec
               | some pr1 =>
                 rcases pr1 with ⟨rv, afterReads⟩
@@ -3024,7 +3054,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                           have ht1Eq : t1 = t := eq_of_beq ht1
                           have ht2Eq : t2 = t := eq_of_beq ht2
                           cases ht1Eq; cases ht2Eq
-                          cases hWP : execWriteParams (birMemoryView (language := sLang) bir) [⟨_, dst⟩, ⟨_, flag⟩]
+                          cases hWP : execWriteParams mem [⟨_, dst⟩, ⟨_, flag⟩]
                               [CoreValue.scalar (.int t (wrapping t .add x y)),
                                CoreValue.scalar (.bool (decide (checked t .add x y = .error .overflow)))]
                               afterReads with
@@ -3032,12 +3062,12 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                           | some stored =>
                             rw [hWP] at hExec
                             cases Option.some.inj hExec
-                            obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base hPure.zeroValues hR0
+                            obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base zeroValues hR0
                             obtain ⟨_, _, hE1⟩ := readValue_preserves_pure_base hZ0 hR1
                             obtain ⟨hWPOk, hExhS⟩ := writeParams_of_execWriteParams hWP
                             have hNextExh : stored.advance.resourceExhausted = false := by
                               change stored.resourceExhausted = false
-                              rw [hExhS, hE1, hE0, hPure.exhausted]
+                              rw [hExhS, hE1, hE0, exhausted]
                             simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                             refine ⟨block, hBlk, ?_⟩
                             rw [hBody]; dsimp only; rw [hInst]
@@ -3059,7 +3089,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
           | ret _ | trap _ _ | invalid => rw [hEnd] at hExec; cases hExec
           | jump edge =>
             rw [hEnd] at hExec; dsimp only at hExec
-            cases hRO : (birMemoryView (language := sLang) bir).readOperands edge.arguments state with
+            cases hRO : mem.readOperands edge.arguments state with
             | none => rw [hRO] at hExec; cases hExec
             | some pr =>
               rcases pr with ⟨values, afterRead⟩
@@ -3070,10 +3100,10 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                 letI := sLang.typeDecidableEq
                 by_cases hTyEq : edge.arguments.map Sigma.fst = tgtBlk.params.map Sigma.fst
                 · simp only [hTyEq, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hExec
-                  obtain ⟨_, _, hE0⟩ := readOperands_preserves_pure_base hPure.zeroValues hRO
+                  obtain ⟨_, _, hE0⟩ := readOperands_preserves_pure_base zeroValues hRO
                   obtain ⟨hWPOk, hExhN⟩ := writeParams_of_execWriteParams hExec
                   have hNextExh : next.resourceExhausted = false := by
-                    rw [hExhN]; exact hE0.trans hPure.exhausted
+                    rw [hExhN]; exact hE0.trans exhausted
                   simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                   refine ⟨block, hBlk, ?_⟩
                   rw [hBody]; dsimp only; rw [hEnd]
@@ -3081,7 +3111,7 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
                 · simp only [hTyEq, decide_false, Bool.not_false, ↓reduceIte] at hExec; cases hExec
           | branch test yes no =>
             rw [hEnd] at hExec; dsimp only at hExec
-            cases hRT : (birMemoryView (language := sliceLanguage slice) bir).readValue state test with
+            cases hRT : mem.readValue state test with
             | none => rw [hRT] at hExec; cases hExec
             | some pr0 =>
               rcases pr0 with ⟨val, afterRead⟩
@@ -3090,29 +3120,71 @@ private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
               | none => rw [hTest] at hExec; cases hExec
               | some flag =>
                 rw [hTest] at hExec; dsimp only at hExec
-                cases hRO : (birMemoryView (language := sliceLanguage slice) bir).readOperands (if flag then yes else no).arguments afterRead with
+                cases hRO : mem.readOperands (if flag then yes else no).arguments afterRead with
                 | none => rw [hRO] at hExec; cases hExec
                 | some pr1 =>
                   rcases pr1 with ⟨values, afterArgs⟩
                   rw [hRO] at hExec; dsimp only at hExec
-                  cases hTgt : (birMemoryView (language := sliceLanguage slice) bir).blockAt {afterRead with block := (if flag then yes else no).target} with
+                  cases hTgt : mem.blockAt {afterRead with block := (if flag then yes else no).target} with
                   | none => rw [hTgt] at hExec; cases hExec
                   | some tgtBlk =>
                     rw [hTgt] at hExec; dsimp only at hExec
                     letI := sLang.typeDecidableEq
                     by_cases hTyEq : (if flag then yes else no).arguments.map Sigma.fst = tgtBlk.params.map Sigma.fst
                     · simp only [hTyEq, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hExec
-                      obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base hPure.zeroValues hRT
+                      obtain ⟨_, hZ0, hE0⟩ := readValue_preserves_pure_base zeroValues hRT
                       obtain ⟨_, _, hE1⟩ := readOperands_preserves_pure_base hZ0 hRO
                       obtain ⟨hWPOk, hExhN⟩ := writeParams_of_execWriteParams hExec
                       have hNextExh : next.resourceExhausted = false := by
-                        rw [hExhN]; exact hE1.trans (hE0.trans hPure.exhausted)
+                        rw [hExhN]; exact hE1.trans (hE0.trans exhausted)
                       simp only [hNextExh, Bool.false_eq_true, ↓reduceIte]
                       refine ⟨block, hBlk, ?_⟩
                       rw [hBody]; dsimp only; rw [hEnd]
                       exact ⟨hPcEq, val, afterRead, flag, hRT, hTest,
                         values, afterArgs, tgtBlk, hRO, hTgt, hTyEq, hWPOk⟩
                     · simp only [hTyEq, decide_false, Bool.not_false, ↓reduceIte] at hExec; cases hExec
+
+/-- The LCB interpreter's computed step is sound for final-carrier execution. -/
+theorem execCollapsedStep_sound {slice : Slice} {profile : Profile}
+    {bir : BIR (sliceLoweringLanguage slice) profile}
+    (wf : bir.WF (language := sliceLanguage slice))
+    (supported : firstUnsupported (language := sliceLanguage slice) bir = none)
+    {state next : MemoryRegisters (sliceLanguage slice) profile}
+    (exhausted : state.resourceExhausted = false) (zeroValues : state.zeroValues = [])
+    (callers : state.callers = []) (hExec : execCollapsedStep bir state = some next) :
+    (BIR.Execution (language := sliceLanguage slice)).step bir state next :=
+  (execution_step_iff_collapsed wf supported state next).mpr
+    (execMemoryStep_sound exhausted zeroValues callers hExec)
+
+private theorem execBIRStep_sound {slice : Slice} {profile : Profile}
+    {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
+    {state next : MemoryRegisters (sliceLanguage slice) profile}
+    (hPure : FramePure bir state)
+    (hExec : execBIRStep bir state = some next) :
+    (LegacyBIR.Execution (language := sliceLanguage slice)).step bir state next := by
+  let sLang := sliceLanguage slice
+  let mem := birMemoryView (language := sLang) bir
+  have hStep : mem.Step state next true :=
+    execMemoryStep_sound hPure.exhausted hPure.zeroValues hPure.callers hExec
+  unfold execBIRStep execMemoryStep at hExec
+  dsimp only [bind, Option.bind] at hExec
+  change (if state.resourceExhausted || (birHostedResult mem state).isSome then none else _) = some next at hExec
+  rw [hPure.exhausted] at hExec
+  simp only [Bool.false_or] at hExec
+  cases hRes : birHostedResult mem state with
+  | some _ => simp [hRes] at hExec
+  | none =>
+    have hHostedNone : LegacyBIR.hostedResult (language := sLang) bir state = none := by
+      rw [birHostedResult_eq]; exact hRes
+    have hTrNil : (LegacyBIR.Execution (language := sLang)).trace bir state = [] := by
+      rw [legacyExecution_trace_eq, hPure.effects, hHostedNone]
+      rfl
+    have hTracePref : Concrete.Contracts.TracePrefix
+        ((LegacyBIR.Execution (language := sLang)).trace bir state)
+        ((LegacyBIR.Execution (language := sLang)).trace bir next) := by
+      rw [hTrNil]
+      exact ⟨_, rfl⟩
+    exact ⟨hHostedNone, birMemoryView_eq bir ▸ hStep, hTracePref⟩
 
 private theorem bir_step_preserves_pure_and_reach {slice : Slice} {profile : Profile}
     {bir : LegacyBIR (sliceLoweringLanguage slice) profile}
@@ -4750,9 +4822,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                   rw [u8_wordBits_toNat hNRng] at hLt ⊢
                   simp only [hLt, ↓reduceIte]
                 refine ⟨word n, hStepRet, hRt, ?_⟩
-                change (p.effects.map ProcessEvent.effect ++
-                  ((LegacyBIR.hostedResult (language := sLang) bir p).map
-                    fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = _
+                rw [legacyExecution_trace_eq]
                 rw [lcbExecution_trace_eq]
                 have hHosted : LegacyBIR.hostedResult (language := sLang) bir p =
                     some (.returned (UInt8.ofNat n.toNat) ByteArray.empty) := by
@@ -4812,9 +4882,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
               (trapDiagnostic bir.project entry.kind entry.origin.operation entry.origin.lexical)) := by
           rw [hDiagEq]; exact hRt
         refine ⟨trapWord slot.index, hStepRet, hRtObs, ?_⟩
-        change (p.effects.map ProcessEvent.effect ++
-          ((LegacyBIR.hostedResult (language := sLang) bir p).map
-            fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = _
+        rw [legacyExecution_trace_eq]
         rw [lcbExecution_trace_eq]
         have hHosted : LegacyBIR.hostedResult (language := sLang) bir p =
             some (.trapped 134 entry.kind resolved
@@ -4904,7 +4972,7 @@ private theorem sim_step_read {slice : Slice} {profile : Profile}
     have hP'Eq : p' = stored.advance := by
       subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
     have hDet : execBIRStep bir p = some p' := by
-      unfold execBIRStep; dsimp only
+      unfold execBIRStep execMemoryStep; dsimp only
       simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
         Bool.false_eq_true, ↓reduceIte]
       rw [hBlkAt]; dsimp only
@@ -5078,7 +5146,7 @@ private theorem sim_step_arith {slice : Slice} {profile : Profile}
       have hP'Eq : p' = stored.advance := by
         subst hEffNil; rw [hNextEq, List.append_nil]; cases stored; rfl
       have hDet : execBIRStep bir p = some p' := by
-        unfold execBIRStep; dsimp only
+        unfold execBIRStep execMemoryStep; dsimp only
         simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
           Bool.false_eq_true, ↓reduceIte]
         rw [hBlkAt]; dsimp only
@@ -5223,7 +5291,7 @@ private theorem sim_step_addWithOverflow {slice : Slice} {profile : Profile}
     intro hEq
     exact hNe (Nat.add_left_cancel (PlaceId.mk.inj hEq))
   have hDet : execBIRStep bir p = some p' := by
-    unfold execBIRStep; dsimp only
+    unfold execBIRStep execMemoryStep; dsimp only
     simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
       Bool.false_eq_true, ↓reduceIte]
     rw [hBlkAt]; dsimp only
@@ -5747,7 +5815,7 @@ private theorem sim_step_jump {slice : Slice} {profile : Profile}
   dsimp only [emitTerm] at hEmitTerm
   cases Except.ok.inj hEmitTerm
   have hDet : execBIRStep bir p = some p' := by
-    unfold execBIRStep; dsimp only
+    unfold execBIRStep execMemoryStep; dsimp only
     simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
       Bool.false_eq_true, ↓reduceIte]
     rw [hBlkAt]; dsimp only
@@ -5860,7 +5928,7 @@ private theorem sim_step_branch {slice : Slice} {profile : Profile}
   obtain ⟨tgtRk, hTgtGet⟩ := List.mem_iff_getElem?.mp hTgtInBlks
   obtain ⟨tgtNb, tgtLb, hTgtNorm, hTgtBody, hTgtEmit, hTgtSrc, hTgtP, hTgtB, hTgtNT⟩ := ctx.realAt hTgtGet
   have hDet : execBIRStep bir p = some p' := by
-    unfold execBIRStep; dsimp only
+    unfold execBIRStep execMemoryStep; dsimp only
     simp only [hSim.pure.exhausted, hResNone, Option.isSome_none, Bool.or_self,
       Bool.false_eq_true, ↓reduceIte]
     rw [hBlkAt]; dsimp only
@@ -6484,8 +6552,7 @@ theorem emitLCB_refines {slice : Slice} {profile : Profile}
       intro i
       obtain ⟨⟨_, _, _, hSimI⟩, hStepI, _⟩ := hBirDivChain i
       have hNone : bir.hostedResult (birRun i) = none := hStepI.1
-      change ((birRun i).effects.map ProcessEvent.effect ++
-        ((bir.hostedResult (birRun i)).map fun o => o.stderr.data.toList.map ProcessEvent.stderr).getD []) = []
+      rw [legacyExecution_trace_eq]
       rw [hSimI.pure.effects, hNone]; rfl
     have hLcbTrEmpty : ∀ j,
         (LCBInput.Execution (sliceLanguage slice).operands.Event bir.project).trace output (qRun j) = [] := by

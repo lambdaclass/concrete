@@ -26,4 +26,12 @@ def birReturn (project : Project) (alternate : Bool) : LegacyBIR testLowering te
 abbrev birExecution := LegacyBIR.Execution (language := testLanguage)
   (lang := testLowering) (profile := testProfile)
 
+def finalBirReturn (project : Project) (alternate : Bool) : BIR testLowering testProfile :=
+  let literal : UInt8 := if alternate then 42 else 0
+  let block : Block (Sigma (SSAValue Unit)) (SSAOp testLowering)
+      (BIRTerm (Sigma (SSARead Unit testLowering.literal)) (SSARead Unit testLowering.literal ())) :=
+    ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[literal]⟩⟩), []⟩
+  ⟨project, Exec.Demo.mainF, [(Exec.Demo.mainF, ⟨[], some ()⟩)],
+    [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], #[], [], []⟩
+
 end StageInterfaceControls

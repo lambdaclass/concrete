@@ -1,3 +1,5 @@
+import Concrete.Backend.EmitLLVM
+import ConcreteChecks.StageInterfaces.SSAFixtures
 import Concrete.Interfaces.Pipeline
 import Concrete.Backend.LLVMIR
 import Concrete.Interfaces.Carriers
@@ -785,5 +787,12 @@ theorem symbol_ownership_and_body_exclusivity_controls :
     hConstBodyExtra, fun h => hConstBodyExtra h.launcherMatches,
     ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals (intro h; have hc := h.component_body_header_eq; cases hc)
+
+example :
+    let low := StageInterfaceControls.SSAFixtures.lowering
+    let final : BIR low llvmLinux :=
+      StageInterfaceControls.SSAFixtures.birReturning llvmLinux ⟨0⟩ 42
+    (Concrete.Backend.EmitLLVM.emitBIR (language := sliceLanguage slice0) final).toOption.map
+      (fun out => out.launcher) = some (launchOfLines []) := by with_unfolding_all rfl
 
 end StageInterfaceControls.TwoModuleLLVMControls
