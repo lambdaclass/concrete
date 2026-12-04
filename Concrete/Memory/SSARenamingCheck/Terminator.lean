@@ -33,17 +33,16 @@ private def checkParams (site : Occurrence) (env : CheckEnv slice) :
     match storageEq : storage with
     | .virtual =>
       let whole ← require ⟨``ParamsRename, 2⟩ site (place.path = [])
-      chargeRows site tail.after.bindings
-      let after := tail.after.insert place.root ⟨ty, value⟩
-      return ⟨after, tail.dests, tail.values, by
+      let after ← tail.after.insertMetered site place.root ⟨ty, value⟩
+      return ⟨after.val, tail.dests, tail.values, by
         have ht := same.down
         subst actual
         cases storageEq
         obtain ⟨root, path⟩ := place
         have hp : path = [] := whole.down
         subst path
-        change ParamsRename env.rho _ _ (tail.after.insert root ⟨ty, value⟩).rho _ _
-        rw [CheckEnv.rho_insert]
+        change ParamsRename env.rho _ _ after.val.rho _ _
+        rw [after.property, CheckEnv.rho_insert]
         exact .virtual tail.renamed⟩
     | .materialized =>
       return ⟨tail.after, ⟨ty, place⟩ :: tail.dests, ⟨ty, value⟩ :: tail.values, by
@@ -119,12 +118,12 @@ private def checkHead (site : Occurrence) (graph : EarlySSAGraph slice)
   let mapped ← require ⟨``CheckWitness.toRenamingWitness, 1⟩ site (row.val.1 = edge.target)
   let types ← checkListEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site (slots.map Prod.snd) (head.val.params.map Sigma.fst)
   let supplied ← checkSlots site env slots edge.arguments
-  CheckEnv.chargeSlotBindings site slots
-  let equal ← row.val.2.checkEqual site (CheckEnv.ofSlots slots head.val.params)
+  let bindings ← CheckEnv.ofSlotsMetered site slots head.val.params
+  let equal ← row.val.2.checkEqual site bindings.val
   return ⟨head.val, head.property, by
     simp [CheckWitness.toRenamingWitness, row.property, mapped.down],
     types.down, supplied.down, by
-      simpa [CheckWitness.toRenamingWitness, row.property, CheckEnv.rho_ofSlots] using equal.down⟩
+      simpa [CheckWitness.toRenamingWitness, row.property, bindings.property, CheckEnv.rho_ofSlots] using equal.down⟩
 
 private abbrev SourceEdge (slice : Slice) := CFGEdge (Sigma (SourceRead slice))
 
@@ -157,8 +156,8 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (gra
     let glueSlots ← captureSlots site env roots
     let types ← checkListEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site (glueSlots.map Prod.snd) (glue.val.params.map Sigma.fst)
     let incoming ← checkSlots site env glueSlots target.arguments
-    CheckEnv.chargeSlotBindings site glueSlots
-    let carried := CheckEnv.ofSlots glueSlots glue.val.params
+    let bindings ← CheckEnv.ofSlotsMetered site glueSlots glue.val.params
+    let carried := bindings.val
     let args ← checkOperands memory site argSite source.arguments 0 carried glue.val.body
     let bound ← checkParams site args.envAfter sourceTarget.val.params args.values
     let transfer ← checkTransfer site edgeSite bound.dests bound.values args.remaining
@@ -169,7 +168,7 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (gra
       args.loads, args.values, args.envAfter.rho, bound.after.rho, bound.dests, bound.values,
       glueSlots, headSlots.val, sourceAt, sourceTarget.property, glue.property,
       head.found, head.mapped, boundary.down, ending, types.down, head.types, incoming.down,
-      CheckEnv.rho_ofSlots .., args.static, args.renamed, bound.renamed,
+      (congrArg CheckEnv.rho bindings.property).trans (CheckEnv.rho_ofSlots ..), args.static, args.renamed, bound.renamed,
       args.consumed.trans (congrArg (List.append args.loads) transfer.down), head.supplied,
       uniqueGlue.down, uniqueHead.down, head.entry⟩⟩⟩
   | _ => reject ⟨``EdgeRenames, 1⟩ site

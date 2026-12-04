@@ -48,23 +48,6 @@ private theorem Cursor.offset_eq_prelude {ssa : EarlySSA slice profile} {fn grap
     (cursor : Cursor ssa fn graph) : cursor.offset = cursor.prelude.length := by
   simp [Cursor.prelude, cursor.offsetEq]
 
-private def paramKeys (ps : List (Sigma (SSAValue EarlyTy))) : List (EarlyTy × Nat) :=
-  ps.map fun p => (p.1, p.2.id)
-
-private theorem paramKeys_injective {left right : List (Sigma (SSAValue EarlyTy))}
-    (same : paramKeys left = paramKeys right) : left = right := by
-  induction left generalizing right with
-  | nil => cases right <;> simp_all [paramKeys]
-  | cons p ps ih =>
-    cases right with
-    | nil => simp [paramKeys] at same
-    | cons q qs =>
-      obtain ⟨pt, ⟨pi⟩⟩ := p
-      obtain ⟨qt, ⟨qi⟩⟩ := q
-      have aligned := List.cons.inj same
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj aligned.1
-      exact congrArg (⟨pt, ⟨pi⟩⟩ :: ·) (ih aligned.2)
-
 private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) (origin : Origin)
     (edge : CFGEdge (TypedRead slice)) (seen : List BlockId) :
     CheckM { trap : EarlySSABlock slice //
@@ -75,8 +58,7 @@ private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) 
   -- Each guard is proved from its own fetched branch and trap shape.
   -- The seen list separately enforces the producer's one-trap-per-guard allocation,
   -- including two guards with the same lexical origin.
-  chargeRows trapSite seen
-  let fresh ← require ⟨``ResidualGuard, 1⟩ trapSite (edge.target ∉ seen)
+  let fresh ← requireAbsent ⟨``ResidualGuard, 1⟩ trapSite edge.target seen
   let trap ← blockAt trapSite graph edge.target
   let args ← require ⟨``ResidualGuard, 1⟩ trapSite edge.arguments.isEmpty
   let params ← require ⟨``ResidualGuard, 1⟩ trapSite trap.val.params.isEmpty
@@ -105,6 +87,20 @@ private structure Continuation (memory : EarlyMem slice profile) (fn : FnId)
   dest : ResidualDestination (language := sliceLanguage slice) origin dst next param env.rho
   rename : ResidualAddContinuation memory fn after.rho dst sum param edge next env.rho
 
+private def carryMetered (site : Occurrence) (classes : AList PlaceId StorageClass)
+    (env : CheckEnv slice) (skip : Option PlaceId) :
+    CheckM { result : List (PlaceId × TypedRead slice) //
+      result = carryBindings classes env.rho skip } :=
+  meteredFilterMapWith site (fun (root, _) =>
+      if skip == some root then none else (env.rho root).map (root, ·))
+    (fun (root, _) => do
+      if same : (skip == some root) = true then
+        return ⟨none, by simp [same]⟩
+      else
+        let read ← meteredLookup site root env.bindings
+        return ⟨read.val.map (root, ·), by simp [same, CheckEnv.rho, CheckEnv.lookup, read.property]⟩)
+    classes
+
 private def checkContinuation (memory : EarlyMem slice profile) (site : Occurrence)
     (origin : Origin) {t : IntTy} (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
     (checked : PlaceChecked memory site.fn dst)
@@ -121,25 +117,49 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
       let table ← meteredLookup site site.fn memory.storage
       let classes := table.val.getD []
       have classesEq := congrArg (fun rows => rows.getD []) table.property
-      for _ in classes do
-        tick site
-        chargeRows site after.bindings
       let skip := if dst.storage = .virtual then some dst.logical.root else none
-      let carried := carryBindings classes after.rho skip
-      let slots := carried.map fun (root, value) => (root, value.1)
-      let plan := continuationPlan classes after.rho dst sum param.id
-      let args ← require ⟨``ResidualAddContinuation, 1⟩ site (edge.arguments = plan.arguments)
-      let ps ← require ⟨``ResidualAddContinuation, 1⟩ site (paramKeys next.params = paramKeys plan.params)
-      let unique ← checkDistinct ⟨``ResidualAddContinuation, 1⟩ site
-        (next.params.map fun (p : Sigma (SSAValue EarlyTy)) => p.2.id)
-      CheckEnv.chargeSlotBindings site slots
-      let base := CheckEnv.ofSlots slots rest
-      have paramsEqual := paramKeys_injective ps.down
+      let carried ← carryMetered site classes after skip
+      let slotsResult ← meteredMap site (fun (root, value) => (root, value.1))
+        (fun _ => pure ⟨_, rfl⟩) carried.val
+      let slots := slotsResult.val
+      let types ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) slots
+      chargeRows site types.val
+      let fresh := (allocFreshParams types.val (param.id + 1)).1
+      let expected : List (Sigma (SSAValue EarlyTy)) := ⟨_, ⟨param.id⟩⟩ :: fresh
+      let arguments ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) carried.val
+      let rule : RuleId := ⟨``ResidualAddContinuation, 1⟩
+      let args ← requireListEqual rule site (fun a b => require rule site (a = b))
+        edge.arguments (⟨_, .value sum⟩ :: arguments.val)
+      let ps ← requireListEqual rule site (fun a b => do
+        let same ← require rule site ((a.1, a.2.id) = (b.1, b.2.id))
+        return ⟨by
+          obtain ⟨aTy, ⟨aId⟩⟩ := a
+          obtain ⟨bTy, ⟨bId⟩⟩ := b
+          have eq := same.down
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+          rfl⟩) next.params expected
+      let ids ← meteredMap site (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id)
+        (fun _ => pure ⟨_, rfl⟩) next.params
+      let unique ← checkDistinct rule site ids.val
+      have argumentEq : edge.arguments = (continuationPlan classes after.rho dst sum param.id).arguments := by
+        rw [args.down, arguments.property, carried.property]
+        rfl
+      have paramsEqual : next.params = (continuationPlan classes after.rho dst sum param.id).params := by
+        rw [ps.down]
+        simp only [expected, fresh, types.property, slots, slotsResult.property, carried.property]
+        rfl
+      have slotsEq : slots = (carryBindings classes after.rho skip).map (fun (root, value) => (root, value.1)) :=
+        slotsResult.property.trans (congrArg (List.map _) carried.property)
+      have distinct : (next.params.map fun p => p.2.id).Nodup := ids.property ▸ unique.down
+      let boundSlots ← CheckEnv.ofSlotsMetered site slots rest
+      let base := boundSlots.val
       have restEq : rest = (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 := by
         have all := params.symm.trans paramsEqual
+        rw [slotsEq]
         exact (List.cons.inj all).2
       have baseEq : base.rho = envFromSlots slots (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 :=
-        (CheckEnv.rho_ofSlots slots rest).trans (congrArg (envFromSlots slots) restEq)
+        (congrArg CheckEnv.rho boundSlots.property).trans
+          ((CheckEnv.rho_ofSlots slots rest).trans (congrArg (envFromSlots slots) restEq))
       match storage : dst.storage with
       | .virtual =>
         let inserted ← base.insertMetered site dst.logical.root ⟨_, .value param⟩
@@ -155,7 +175,7 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
               rw [show env = _ from inserted.property]
               rw [CheckEnv.rho_insert]
               simp [updateRho]⟩,
-          ⟨by rw [← classesEq]; exact args.down, by rw [← classesEq]; exact paramsEqual, by
+          ⟨by rw [← classesEq]; exact argumentEq, by rw [← classesEq]; exact paramsEqual, by
             rw [← classesEq]
             change env.rho = (continuationPlan classes after.rho dst sum param.id).env
             rw [show env = _ from inserted.property, CheckEnv.rho_insert, baseEq]
@@ -163,8 +183,8 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
             have eta : (⟨param.id⟩ : SSAValue EarlyTy ((EarlyLowering slice).intTy t)) = param := by
               cases param
               rfl
-            simp only [slots, carried, skip, storage, ↓reduceIte, eta]
-            rfl, unique.down⟩⟩
+            simp only [slotsEq, skip, storage, ↓reduceIte, eta]
+            rfl, distinct⟩⟩
       | .materialized =>
         let store ← checkAssign site origin dst.logical (.value param) next.body
         return ⟨param, base, [.located origin (.assign dst.logical (.value param))], store.val,
@@ -174,12 +194,12 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
               | .materialized => next.body.head? = some (.located origin (.assign dst.logical (.value param))))
             rw [storage, store.property]
             rfl,
-          ⟨by rw [← classesEq]; exact args.down, by rw [← classesEq]; exact paramsEqual, by
+          ⟨by rw [← classesEq]; exact argumentEq, by rw [← classesEq]; exact paramsEqual, by
             rw [← classesEq]
             change base.rho = (continuationPlan classes after.rho dst sum param.id).env
             rw [baseEq]
             unfold continuationPlan
-            simp only [slots, carried, skip, storage, reduceCtorEq, ↓reduceIte], unique.down⟩⟩
+            simp only [slotsEq, skip, storage, reduceCtorEq, ↓reduceIte], distinct⟩⟩
     else reject ⟨``ResidualAddContinuation, 1⟩ site
 
 private theorem Continuation.edgeTypes
@@ -318,8 +338,7 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
     let fresh ← checkFresh site cursor.env cursor.defined ops
     let params := List.map (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id) guard.next.params
     for id in params do
-      let used ← meteredContains site fresh.val id
-      let _ ← require ⟨``ResidualAddContinuation, 1⟩ site (used.val = false)
+      let _ ← requireAbsent ⟨``ResidualAddContinuation, 1⟩ site id fresh.val
     chargeRows site guard.cont.leading
     let next : Cursor ssa fn graph :=
       ⟨guard.next, guard.found, guard.cont.leading.reverse, guard.cont.leading.length,

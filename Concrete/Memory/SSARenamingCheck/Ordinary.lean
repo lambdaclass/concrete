@@ -22,18 +22,24 @@ private theorem lookup_registerIds {env : CheckEnv slice} {root ty} {reg : SSAVa
 def checkFresh (site : Occurrence) (env : CheckEnv slice) (defined : List Nat) (ops : Body slice) :
     CheckM { ids : List Nat // ids = ops.flatMap (fun op => (opDefs op).map fun dst => dst.2.id) ++ defined ∧
       Env.AvoidsDefs env.rho ops } := do
-  let new := ops.flatMap fun op => (opDefs op).map fun dst => dst.2.id
-  let used := registerIds env
-  let _ ← checkDistinct ⟨``Env.AvoidsDefs, 1⟩ site new
-  for _ in new do
-    chargeRows site used
-    chargeRows site defined
-  let fresh ← requireAll (p := fun id => id ∉ used ∧ id ∉ defined) ⟨``Env.AvoidsDefs, 1⟩ site new
-  return ⟨new ++ defined, rfl, by
+  let rule : RuleId := ⟨``Env.AvoidsDefs, 1⟩
+  let new ← meteredFlatMap site (fun op => (opDefs op).map fun dst => dst.2.id)
+    (fun op => meteredMap site (fun dst => dst.2.id) (fun _ => pure ⟨_, rfl⟩) (opDefs op)) ops
+  let used ← meteredFilterMap site (fun entry => readRegister entry.2) env.bindings
+  let _ ← checkDistinct rule site new.val
+  let fresh ← requireEach site (fun id => do
+    let notUsed ← requireAbsent rule site id used.val
+    let notDefined ← requireAbsent rule site id defined
+    pure (⟨⟨notUsed.down, notDefined.down⟩⟩ : PLift (id ∉ used.val ∧ id ∉ defined))) new.val
+  chargeRows site new.val
+  return ⟨new.val ++ defined, congrArg (· ++ defined) new.property, by
     intro root ty reg bound op member dst definedHere eq
-    have occurrence : dst.2.id ∈ new :=
-      List.mem_flatMap.mpr ⟨op, member, List.mem_map_of_mem (f := fun d => d.2.id) definedHere⟩
-    exact (fresh.down _ occurrence).1 (eq ▸ lookup_registerIds bound)⟩
+    have occurrence : dst.2.id ∈ new.val := by
+      rw [new.property]
+      exact List.mem_flatMap.mpr ⟨op, member, List.mem_map_of_mem (f := fun d => d.2.id) definedHere⟩
+    apply (fresh.down _ occurrence).1
+    rw [used.property]
+    exact eq ▸ lookup_registerIds bound⟩
 
 structure OrdinaryCheck (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
     (env : CheckEnv slice) (inst : LocatedOp (MemoryInst (EarlyLowering slice)))

@@ -161,6 +161,8 @@ private def reachUsing [DecidableEq α] (site : Occurrence) (nodes : List α)
     (edges : List (α × α)) (entry : α)
     (table : { rows : AList α (List α) // rows = nodes.map fun n => (n, successors edges n) }) :
     CheckM { result : List α // result = reachGraph nodes edges none entry } := do
+  chargeRows site nodes
+  chargeRows site edges
   let result ← flood site nodes edges entry table.val table.property
     (nodes.length * (edges.length + 1) + 1) nodes [entry] [] (Nat.le_refl _)
     (fun _ h => .inl h) (fun _ h => h) (by simp)
@@ -340,10 +342,11 @@ private def collectFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage T
     (site : Occurrence) (graph : MemoryGraph lang) (isCopy : Ty → Bool) :
     CheckM { facts : List (PlaceId × Ty) // facts = readFacts graph isCopy } := do
   let events := graph.blocks.toList.flatMap fun b => observedEvents b isCopy
-  chargeRows site events
-  meteredDedup site (events.filterMap fun
+  let reads ← meteredFilterMap site (fun
     | .read root ty => some (root, ty)
-    | _ => none)
+    | _ => none) events
+  let facts ← meteredDedup site reads.val
+  return ⟨facts.val, by rw [facts.property, reads.property]; rfl⟩
 
 /-- One ordered table of binding closures for the entire function. Each edge
 uses its projection, which agrees with the sealed incoming-binding specification. -/
@@ -388,7 +391,8 @@ def IncomingAnalysis.atBlock {graph : EarlyMemGraph slice} (analysis : IncomingA
       facts = graph.incomingBindings (sliceLanguage slice).operands.isCopy id } := do
   let live ← meteredFilter site (fun row => row.2.contains (bindingBlock id))
     (fun row => meteredContains site row.2 (bindingBlock id)) analysis.rows
-  return ⟨live.val.map Prod.fst, by rw [live.property]; exact analysis.bindings_eq id⟩
+  let slots ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) live.val
+  return ⟨slots.val, by rw [slots.property, live.property]; exact analysis.bindings_eq id⟩
 
 def checkIncomingSlots (site : Occurrence) (params : List (Sigma (MemoryPlace EarlyTy)))
     (live : List Fact) : CheckM { slots : List Fact // slots = mergeIncomingSlots (virtualParamsOf params) live } := do
@@ -398,6 +402,7 @@ def checkIncomingSlots (site : Occurrence) (params : List (Sigma (MemoryPlace Ea
     (fun fact => do
       let shadowed ← meteredAny site (·.1 == fact.1) (fun _ => pure ⟨_, rfl⟩) virtual
       return ⟨!shadowed.val, by rw [shadowed.property]⟩) live
+  chargeRows site virtual
   return ⟨virtual ++ inherited.val, by rw [inherited.property]; rfl⟩
 
 end Concrete.Memory.SSARenamingCheck

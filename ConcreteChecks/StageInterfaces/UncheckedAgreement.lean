@@ -181,6 +181,7 @@ private def literalRegisterSSA : SSA returnLowering testProfile :=
       ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
       ⟨⟨0⟩, [], [], .ret (some ⟨returnType, .literal ⟨[42]⟩⟩), [literalOrigin]⟩]⟩)], [], [], []⟩
 
+set_option maxRecDepth 4096 in
 /-- The final-carrier producer returns the same literal and trace after crossing its
 separate entry block. The registry-based agreement fixture exercises the compatibility edge. -/
 theorem literal_register_agreement :

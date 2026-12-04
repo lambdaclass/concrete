@@ -18,7 +18,7 @@ BOUNDED_PARENT="$work"
 source scripts/checks/lib/bounded.sh
 export LEAN_NUM_THREADS=4
 
-bounded_run 180 -- lake build +Concrete.Memory.ReferenceSSA +Concrete.Memory.Lowering +Concrete.Profile
+bounded_run 180 -- lake build +Concrete.Memory.ReferenceSSA +Concrete.Memory.Lowering +Concrete.Profile +ConcreteChecks.SSARenaming.Fixtures
 printf '%s\n' 'family,functions,diamonds_or_chain_blocks,live_root_width,checker_steps,compiled_ns,checker_ns,kernel_ns'
 sample() {
   local family=$1
@@ -34,4 +34,14 @@ for n in "$base" "$((8 * base))"; do
   sample functions "$n" 2 4
   sample cfg 1 "$n" 1
   sample live-in 1 2 "$n"
+done
+if ! "$kernel"; then
+  sample cfg 1 64 1
+  sample live-in 1 22 4
+fi
+for fixture in destructure residual edge entry-reentry; do
+  cp scripts/proofs/ssa_cert_bench.lean "$work/Bench.lean"
+  printf '\n#eval Concrete.Validation.SSACertBench.benchRegistered "%s" %s\n' \
+    "$fixture" "$kernel" >>"$work/Bench.lean"
+  bounded_run 90 -- lake env lean -DwarningAsError=true -DautoImplicit=false "$work/Bench.lean"
 done

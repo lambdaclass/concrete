@@ -16,10 +16,10 @@ private def registeredWork (limit : Nat) :=
   (registry passes).buildSSA.run (workFixture limit)
 
 theorem work_fixture_succeeds_under_budget :
-    (registeredWork 687).isOk = true := by with_unfolding_all rfl
+    (registeredWork 740).isOk = true := by with_unfolding_all rfl
 
 theorem work_fixture_reports_first_excess_attempt :
-    registeredWork 686 =
-      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 687, 686⟩) := by with_unfolding_all rfl
+    registeredWork 739 =
+      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 740, 739⟩) := by with_unfolding_all rfl
 
 end StageInterfaceControls.WorkLimit

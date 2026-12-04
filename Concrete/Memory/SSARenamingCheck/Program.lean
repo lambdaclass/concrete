@@ -124,46 +124,6 @@ private def chargeStaticRows {P I T : Type}
       for _ in block.body do tick site
       for _ in block.boundaryOrigins do tick site
 
-private def chargeStaticSearches (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (site : Occurrence) : CheckM Unit := do
-  let sourceOrigins := memory.origins
-  let targetOrigins := ssa.origins
-  for origin in targetOrigins do
-    tick site
-    let _ ← meteredContains site sourceOrigins origin
-  for origin in sourceOrigins do
-    tick site
-    let _ ← meteredContains site targetOrigins origin
-  let keys : List FnId := List.map Prod.fst memory.functions ++ List.map Prod.fst ssa.functions
-  for fn in keys do
-    chargeLookup site fn memory.functions
-    chargeLookup site fn ssa.functions
-  for (fn, locals, _) in memory.functions do
-    -- Frame compatibility constructs the register view and searches its metadata.
-    chargeStaticRows ssa.functions
-    chargeLookup site fn memory.functions
-    chargeLookup site fn memory.storage
-    chargeLookup site fn ssa.functions
-    chargeLookup site fn memory.mutableLocals
-    chargeLookup site fn ssa.mutableLocals
-    let storage := (AList.lookup memory.storage fn).getD []
-    let target := AList.lookup ssa.functions fn
-    let defs := target.map (fun (_, graph) => graphDefs graph) |>.getD []
-    for _ in locals do
-      tick site
-      chargeRows site locals
-      chargeRows site storage
-      chargeRows site defs
-      chargeRows site ((target.map Prod.fst).getD [])
-      chargeRows site ((AList.lookup memory.mutableLocals fn).getD [])
-      chargeRows site ((AList.lookup ssa.mutableLocals fn).getD [])
-  for (fn, roots) in memory.mutableLocals do
-    chargeLookup site fn memory.storage
-    let classes := (AList.lookup memory.storage fn).getD []
-    for root in roots do
-      tick site
-      chargeLookup site root classes
-
 private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness) :
     CheckM (CheckedRenaming memory ssa witness) := do
@@ -171,19 +131,39 @@ private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice
   chargeStaticRows memory.functions
   chargeStaticRows ssa.functions
   let supported ← checkSegmentSupport memory site
-  let functions := List.map Prod.fst memory.functions
-  let _ ← checkDistinct ⟨``Memory.functions, 1⟩ site functions
-  let checked ← checkFunctions memory ssa witness provide supported functions
-  chargeStaticSearches memory ssa site
+  let functions ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) memory.functions
+  let _ ← checkDistinct ⟨``Memory.functions, 1⟩ site functions.val
+  let targetKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) ssa.functions
+  let targetUnique ← checkDistinct ⟨``Memory.functions, 1⟩ site targetKeys.val
+  let checked ← checkFunctions memory ssa witness provide supported functions.val
   let header ← SSAStaticCheck.checkHeaderMetered memory ssa site
-  let body ← require ⟨``SSAStaticCheck.checkStatic, 1⟩ site (SSAStaticCheck.checkStaticBody memory ssa = true)
+  let origins ← SSAStaticCheck.checkOriginsMetered memory ssa site
+  let defined ← SSAStaticCheck.checkDefinedMetered memory ssa site
+  let frames ← requireEach (p := fun row => FrameCompat (language := sliceLanguage slice) memory ssa row.1)
+    site (fun (fn, locals, graph) => do
+      let frameSite : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
+      let found ← requireSome ⟨``Memory.functions, 1⟩ frameSite (← meteredLookup frameSite fn memory.functions)
+      -- The per-row evidence is indexed by the visible function at this key.
+      SSAStaticCheck.checkFrameMetered memory ssa frameSite found.property header.down
+        (targetKeys.property ▸ targetUnique.down)) memory.functions
+  let mutable ← SSAStaticCheck.checkMutableMetered memory ssa site
   let adds ← SSAStaticCheck.checkAddsMetered memory ssa site
-  let facts := SSAStaticCheck.checkStatic_sound (Bool.and_eq_true_iff.mpr ⟨header.down, body.down⟩) adds.down
+  have compat : ∀ fn, (memory.graphAt fn).isSome →
+      FrameCompat (language := sliceLanguage slice) memory ssa fn := by
+    intro fn present
+    cases got : AList.lookup memory.functions fn with
+    | none =>
+      have absent : memory.graphAt fn = none := congrArg (Option.map Prod.snd) got
+      simp [absent] at present
+    | some row => exact frames.down _ (AList.lookup_mem got)
+  let facts : SSAStaticCheck.StaticFacts memory ssa :=
+    ⟨(SSAStaticCheck.checkHeader_iff memory ssa).mp header.down, origins.down, defined.down,
+      compat, mutable.down, adds.down⟩
   return ⟨facts, ⟨fun fn => (witness fn).toRenamingWitness, facts.header, facts.compat, facts.defined,
     fun fn graph found =>
       let member := functionMember (memory := memory) (congrArg Option.isSome found)
-      (checked.down fn member).blocks graph found⟩,
-    fun _ => rfl, fun fn present => (checked.down fn (functionMember present)).entry present⟩
+      (checked.down fn (functions.property.symm ▸ member)).blocks graph found⟩,
+    fun _ => rfl, fun fn present => (checked.down fn (functions.property.symm ▸ functionMember present)).entry present⟩
 
 theorem CheckedRenaming.instruction {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
     {witness} (checked : CheckedRenaming memory ssa witness) {fn graph block idx inst}
@@ -230,13 +210,14 @@ def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slic
   (checkProgram memory ssa (producerWitness memory) (fun fn graph found analysis => do
     let site : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
     let plans ← checkPlans site analysis graph.blocks.toList 0
-    -- ofSlots inserts each entry into a finite list, scanning at most the remaining slots.
-    for plan in plans.val.1 do
-      tick site
-      CheckEnv.chargeSlotBindings site plan.virtSlots
-    return ⟨CheckWitness.ofPlans plans.val.1, by
-      rw [plans.property, producerWitness, found]
-      simp [buildWitness, computeBlockPlans_eq]⟩)).run profile.maxSSAWork
+    let rows ← meteredMap site
+      (fun plan => (plan.blockId, plan.blockId, CheckEnv.ofSlots plan.virtSlots plan.params))
+      (fun plan => do
+        let env ← CheckEnv.ofSlotsMetered site plan.virtSlots plan.params
+        return ⟨(plan.blockId, plan.blockId, env.val), by rw [env.property]⟩) plans.val.1
+    return ⟨⟨rows.val⟩, by
+      rw [rows.property, plans.property, producerWitness, found]
+      simp [buildWitness, computeBlockPlans_eq, CheckWitness.ofPlans]⟩)).run profile.maxSSAWork
 
 def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : StageFailure :=
   if failure.rule = ⟨``Validation.Checker.tick, 1⟩ then

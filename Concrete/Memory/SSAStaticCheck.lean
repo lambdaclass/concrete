@@ -21,6 +21,46 @@ structure FrameCompat (memory : Memory lang profile) (ssa : SSA lang profile) (f
     ((AList.lookup (ssa.regView (language := language)).metaView.mutableLocals fn).getD []).contains p =
       ((AList.lookup memory.mutableLocals fn).getD []).contains p
 
+theorem registerClass_at {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph)) (root : PlaceId) :
+    (ssa.regView (language := language)).metaView.classAt fn root =
+      AList.lookup (AList.map (fun _ => StorageClass.materialized) locals ++
+        AList.map (fun _ => StorageClass.virtual) (registerDecls (graphBase locals graph) graph)) root := by
+  unfold Memory.classAt SSA.regView registerView
+  dsimp only
+  rw [List.map_map]
+  change ((AList.lookup (AList.map (fun (locals, graph) =>
+    AList.map (fun _ => StorageClass.materialized) locals ++
+      AList.map (fun _ => StorageClass.virtual) (registerDecls (graphBase locals graph) graph))
+    ssa.functions) fn).bind fun table => AList.lookup table root) = _
+  rw [AList.lookup_map, found]
+  rfl
+
+theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.classAt fn root = some .materialized := by
+  rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
+  rfl
+
+theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.rootType fn root = some ty := by
+  unfold Memory.rootType SSA.regView registerView
+  dsimp only
+  rw [List.map_map]
+  change ((AList.lookup (AList.map (fun (entry : LocalTypes _ × SSAGraph lang) =>
+    let (locals, graph) := entry
+    let base := graphBase locals graph
+    (locals ++ registerDecls base graph,
+      (⟨graph.entry, graph.blocks.map fun (block : SSABlock lang) =>
+        ⟨block.id, block.params.map (fun (p : Sigma (SSAValue language.operands.Ty)) => ⟨p.1, BIR.register (language := language) base p.2⟩),
+          [], lowerSSATerm base block.ending, block.boundaryOrigins⟩⟩ : MemoryGraph lang)))
+    ssa.functions) fn).bind fun (locals, _) => AList.lookup locals root) = _
+  rw [AList.lookup_map, found]
+  exact AList.lookup_append_some localType
+
 end Concrete.Memory.SSARenaming
 
 namespace Concrete.Memory.SSAStaticCheck
@@ -329,93 +369,43 @@ private theorem eligible_sound {m : Mem slice profile} {s : Reg slice profile}
       ⟨sameFn, _, _, Or.inl ⟨op.instruction, atOp, valid, guarded⟩⟩
     exact ⟨fun _ => pair, pair⟩
 
-/-- Select and remove the first eligible row in stored order. -/
-private def takeMatch (eligible : B → Bool) : List B → Option (B × List B)
-  | [] => none
-  | b :: bs =>
-    if eligible b then some (b, bs)
-    else (takeMatch eligible bs).map fun (found, rest) => (found, b :: rest)
-
-private theorem takeMatch_spec {eligible : B → Bool} {rows rest : List B} {chosen : B}
-    (picked : takeMatch eligible rows = some (chosen, rest)) :
-    eligible chosen = true ∧ rows.Perm (chosen :: rest) := by
-  induction rows generalizing rest with
-  | nil => simp [takeMatch] at picked
-  | cons b rows ih =>
-    by_cases accepts : eligible b = true
-    · simp [takeMatch, accepts] at picked
-      obtain ⟨rfl, rfl⟩ := picked
-      exact ⟨accepts, .refl _⟩
-    · cases next : takeMatch eligible rows with
-      | none => simp [takeMatch, accepts, next] at picked
-      | some hit =>
-        obtain ⟨found, remaining⟩ := hit
-        simp [takeMatch, accepts, next] at picked
-        obtain ⟨rfl, rfl⟩ := picked
-        obtain ⟨ok, perm⟩ := ih next
-        exact ⟨ok, (perm.cons b).trans (.swap _ _ _)⟩
-
-private def matchAll (eligible : A → B → Bool) :
-    List A → List B → Option (List (A × B))
-  | [], [] => some []
-  | [], _ :: _ => none
-  | a :: as, bs => do
-    let (b, rest) ← takeMatch (eligible a) bs
-    return (a, b) :: (← matchAll eligible as rest)
-
-private def takeMatchMetered {B : Type} (site : Occurrence) (eligible : B → Bool) :
-    (rows : List B) → CheckM { hit : Option (B × List B) // hit = takeMatch eligible rows }
-  | [] => pure ⟨none, rfl⟩
+private def takeMatchWith {M : Type → Type} [Monad M] {B : Type}
+    (visit : M Unit) (eligible : B → Bool) :
+    (rows : List B) → M (Option { hit : B × List B //
+      eligible hit.1 = true ∧ rows.Perm (hit.1 :: hit.2) })
+  | [] => pure none
   | row :: rest => do
-    tick site
+    visit
     if h : eligible row = true then
-      return ⟨some (row, rest), by simp [takeMatch, h]⟩
+      return some ⟨(row, rest), h, .refl _⟩
     else
-      let tail ← takeMatchMetered site eligible rest
-      return ⟨tail.val.map (fun (found, remaining) => (found, row :: remaining)), by
-        simp [takeMatch, h, tail.property]⟩
+      let tail ← takeMatchWith visit eligible rest
+      return tail.map fun ⟨(chosen, remaining), valid, perm⟩ =>
+        ⟨(chosen, row :: remaining), valid, (perm.cons row).trans (.swap _ _ _)⟩
 
-private def matchAllMetered {A B : Type} (site : Occurrence) (eligible : A → B → Bool) :
-    (sources : List A) → (targets : List B) →
-    CheckM { pairs : Option (List (A × B)) // pairs = matchAll eligible sources targets }
-  | [], [] => pure ⟨some [], rfl⟩
-  | [], _ :: _ => pure ⟨none, rfl⟩
+private abbrev Matching {A B : Type} (eligible : A → B → Bool)
+    (sources : List A) (targets : List B) :=
+  { pairs : List (A × B) // pairs.map Prod.fst = sources ∧
+    targets.Perm (pairs.map Prod.snd) ∧ ∀ pair ∈ pairs, eligible pair.1 pair.2 = true }
+
+private def matchAllWith {M : Type → Type} [Monad M] {A B : Type}
+    (visit : M Unit) (eligible : A → B → Bool) :
+    (sources : List A) → (targets : List B) → M (Option (Matching eligible sources targets))
+  | [], [] => pure (some ⟨[], by simp⟩)
+  | [], _ :: _ => pure none
   | src :: sources, targets => do
-    tick site
-    let selected ← takeMatchMetered site (eligible src) targets
-    match hit : selected.val with
-    | none => return ⟨none, by simp [matchAll, ← selected.property, hit]⟩
-    | some (dst, remaining) =>
-      let tail ← matchAllMetered site eligible sources remaining
-      return ⟨tail.val.bind (fun rest => some ((src, dst) :: rest)), by
-        simp [matchAll, ← selected.property, hit, ← tail.property]⟩
-
-private theorem matchAll_spec {eligible : A → B → Bool} {sources : List A} {targets : List B}
-    {pairs : List (A × B)} (matched : matchAll eligible sources targets = some pairs) :
-    pairs.map Prod.fst = sources ∧ targets.Perm (pairs.map Prod.snd) ∧
-      ∀ pair ∈ pairs, eligible pair.1 pair.2 = true := by
-  induction sources generalizing targets pairs with
-  | nil =>
-    cases targets <;> simp [matchAll] at matched
-    subst pairs
-    simp
-  | cons a as ih =>
-    cases hit : takeMatch (eligible a) targets with
-    | none => simp [matchAll, hit] at matched
-    | some hitPair =>
-      obtain ⟨b, rest⟩ := hitPair
-      cases tail : matchAll eligible as rest with
-      | none => simp [matchAll, hit, tail] at matched
-      | some remaining =>
-        simp [matchAll, hit, tail] at matched
-        subst pairs
-        obtain ⟨accepted, perm⟩ := takeMatch_spec hit
-        obtain ⟨sourcesEq, targetsPerm, all⟩ := ih tail
-        refine ⟨by simp [sourcesEq], perm.trans (targetsPerm.cons b), ?_⟩
-        intro pair member
-        rcases List.mem_cons.mp member with rfl | member
-        · exact accepted
-        · exact all _ member
+    visit
+    let selected ← takeMatchWith visit (eligible src) targets
+    match selected with
+    | none => pure none
+    | some ⟨(dst, remaining), accepted, perm⟩ =>
+      let tail ← matchAllWith visit eligible sources remaining
+      return tail.map fun ⟨pairs, sourceEq, targetPerm, valid⟩ =>
+        ⟨(src, dst) :: pairs, by simp [sourceEq], perm.trans (targetPerm.cons dst), by
+          intro pair member
+          rcases List.mem_cons.mp member with rfl | later
+          · exact accepted
+          · exact valid pair later⟩
 
 private def reserveResidualFirst {m : Mem slice profile} (sources : List (SourceEntry m)) :
     List (SourceEntry m) :=
@@ -439,8 +429,8 @@ def addPairs (m : Mem slice profile) (s : Reg slice profile) :
     Option (List (Occurrence × Occurrence)) := do
   let sources ← (instructionRows m.functions).attach.filterMapM sourceEntry
   let targets ← (instructionRows s.functions).attach.filterMapM targetEntry
-  let paired ← matchAll eligible (reserveResidualFirst sources) targets
-  let pairs := locatePairs paired
+  let paired ← Id.run (matchAllWith (pure ()) eligible (reserveResidualFirst sources) targets)
+  let pairs := locatePairs paired.val
   if (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup then some pairs else none
 
 def checkAdds (m : Mem slice profile) (s : Reg slice profile) : Bool :=
@@ -462,47 +452,6 @@ private def chargeSourceEntry (row : SourceRow slice) : CheckM Unit := do
   if let .op _ _ _ checks addresses := row.op.instruction then
     chargeRows row.occ checks
     chargeRows row.occ addresses
-
-/-- Check add pairing with the same stored-order matching rule as addPairs.
-Every candidate examined by the matcher spends a unit. -/
-def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
-    CheckM (PLift (checkAdds m s = true)) := do
-  let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
-  let sourceRows := instructionRows m.functions
-  let targetRows := instructionRows s.functions
-  for row in sourceRows do
-    tick row.occ
-    chargeSourceEntry row
-  for row in targetRows do
-    tick row.occ
-    chargeTargetEntry row
-  match hs : sourceRows.attach.filterMapM sourceEntry with
-  | none => reject rule site
-  | some sources =>
-    match ht : targetRows.attach.filterMapM targetEntry with
-    | none => reject rule site
-    | some targets =>
-      chargeRows site sources
-      let paired ← matchAllMetered site eligible (reserveResidualFirst sources) targets
-      match hp : paired.val with
-      | none => reject rule site
-      | some rows =>
-        let pairs := locatePairs rows
-        chargeRows site pairs
-        let left ← checkDistinct rule site (pairs.map Prod.fst)
-        let right ← checkDistinct rule site (pairs.map Prod.snd)
-        return ⟨by
-          have matched := paired.property.symm.trans hp
-          unfold checkAdds addPairs
-          change (do
-            let src ← sourceRows.attach.filterMapM sourceEntry
-            let dst ← targetRows.attach.filterMapM targetEntry
-            let matched ← matchAll eligible (reserveResidualFirst src) dst
-            let located := locatePairs matched
-            if (located.map Prod.fst).Nodup ∧ (located.map Prod.snd).Nodup
-              then some located else none).isSome = true
-          simp [hs, ht, matched, show (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup
-            from ⟨left.down, right.down⟩, ← show pairs = locatePairs rows from rfl]⟩
 
 private theorem row_of_instructionAt {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
     {occ : Occurrence} {op : I}
@@ -555,8 +504,73 @@ private theorem targetEntry_plain {s : Reg slice profile} (row : TargetRow slice
     subst_vars
     exact ⟨_, rfl, rfl, rfl⟩
 
-/-- Every returned certificate is injective and valid, and covers all residual
-source adds and all located target adds. This is soundness of acceptance. -/
+private theorem matching_sound {m : Mem slice profile} {s : Reg slice profile}
+    {sources : List (SourceEntry m)} {targets : List (TargetEntry s)}
+    (hs : (instructionRows m.functions).attach.filterMapM sourceEntry = some sources)
+    (ht : (instructionRows s.functions).attach.filterMapM targetEntry = some targets)
+    {paired : List (SourceEntry m × TargetEntry s)}
+    (fitting : paired.map Prod.fst = reserveResidualFirst sources ∧
+      targets.Perm (paired.map Prod.snd) ∧ ∀ pair ∈ paired, eligible pair.1 pair.2 = true)
+    (unique : ((locatePairs paired).map Prod.fst).Nodup ∧ ((locatePairs paired).map Prod.snd).Nodup) :
+    ResidualAddsMatch (language := sliceLanguage slice) m s := by
+  obtain ⟨sourceValid, sourceMembers⟩ := filterMapM_spec hs
+  obtain ⟨targetValid, targetMembers⟩ := filterMapM_spec ht
+  obtain ⟨sourceProjection, targetProjection, valid⟩ := fitting
+  have targetHit (entry : TargetEntry s) (member : entry ∈ targets) :
+      ∃ src, (src, entry) ∈ paired ∧ Paired src entry := by
+    have projected := targetProjection.mem_iff.mp member
+    obtain ⟨⟨src, dst⟩, inside, rfl⟩ := List.mem_map.mp projected
+    exact ⟨src, inside, eligible_sound (valid _ inside)⟩
+  have locate (src : SourceEntry m) (dst : TargetEntry s) (inside : (src, dst) ∈ paired) :
+      (src.occ, dst.occ) ∈ locatePairs paired := List.mem_map_of_mem inside
+  refine ⟨_, unique.1, unique.2, ?_, ?_, ?_, ?_⟩
+  · intro pair member
+    obtain ⟨⟨src, dst⟩, inside, rfl⟩ := List.mem_map.mp member
+    have related := (eligible_sound (valid _ inside)).2
+    cases dst with
+    | mk occ origin kind evidence guard =>
+      cases kind
+      · exact .inr related
+      · exact .inl related
+  · intro occ op atOp residual
+    obtain ⟨row, same, opEq⟩ := row_of_instructionAt atOp
+    obtain ⟨result, acceptedRow⟩ := sourceValid row (List.mem_attach _ _)
+    obtain ⟨entry, rfl, entryOcc, priority⟩ :=
+      sourceEntry_covers acceptedRow (opEq ▸ residual)
+    have member := (sourceMembers entry).mpr ⟨row, List.mem_attach _ _, acceptedRow⟩
+    have projected : entry ∈ paired.map Prod.fst := sourceProjection ▸ mem_reserveResidualFirst member
+    obtain ⟨⟨src, dst⟩, inside, rfl⟩ := List.mem_map.mp projected
+    have related := (eligible_sound (valid _ inside)).1 priority
+    have eq : src.occ = occ := entryOcc.trans same
+    exact ⟨dst.occ, eq ▸ locate src dst inside, eq ▸ related⟩
+  · intro occ origin t dst flag lhs rhs atOp
+    obtain ⟨row, same, opEq⟩ := row_of_instructionAt atOp
+    obtain ⟨result, acceptedRow⟩ := targetValid row (List.mem_attach _ _)
+    have facts := mem_instructionRows.mp row.property
+    have fetched := facts.2.2.trans (congrArg some opEq)
+    have atEntry : targetEntryAt row.val facts.1 facts.2.1 _ fetched = some result := by
+      simpa only [targetEntry, ← opEq] using acceptedRow
+    obtain ⟨entry, rfl, entryOcc, kind⟩ := targetEntry_checked _ _ _ fetched atEntry
+    obtain ⟨src, inside, related⟩ := targetHit entry
+      ((targetMembers entry).mpr ⟨row, List.mem_attach _ _, acceptedRow⟩)
+    have proof := related.2
+    rw [kind] at proof
+    exact ⟨_, entryOcc.trans same ▸ locate src entry inside, entryOcc.trans same ▸ proof⟩
+  · intro occ origin inst ty atOp plain
+    obtain ⟨row, same, opEq⟩ := row_of_instructionAt atOp
+    obtain ⟨result, acceptedRow⟩ := targetValid row (List.mem_attach _ _)
+    have facts := mem_instructionRows.mp row.property
+    have fetched := facts.2.2.trans (congrArg some opEq)
+    have atEntry : targetEntryAt row.val facts.1 facts.2.1 _ fetched = some result := by
+      simpa only [targetEntry, ← opEq] using acceptedRow
+    obtain ⟨entry, rfl, entryOcc, kind⟩ := targetEntry_plain _ _ _ plain fetched atEntry
+    obtain ⟨src, inside, related⟩ := targetHit entry
+      ((targetMembers entry).mpr ⟨row, List.mem_attach _ _, acceptedRow⟩)
+    have proof := related.2
+    rw [kind] at proof
+    exact ⟨_, entryOcc.trans same ▸ locate src entry inside, entryOcc.trans same ▸ proof⟩
+
+/-- Every returned certificate is injective, valid, and covers the required adds. -/
 theorem addPairs_sound {m : Mem slice profile} {s : Reg slice profile}
     {pairs : List (Occurrence × Occurrence)} (accepted : addPairs m s = some pairs) :
     ResidualAddsMatch (language := sliceLanguage slice) m s := by
@@ -567,77 +581,50 @@ theorem addPairs_sound {m : Mem slice profile} {s : Reg slice profile}
     cases ht : (instructionRows s.functions).attach.filterMapM targetEntry with
     | none => simp [hs, ht] at accepted
     | some targets =>
-      cases hm : matchAll eligible (reserveResidualFirst sources) targets with
+      cases hm : Id.run (matchAllWith (pure ()) eligible (reserveResidualFirst sources) targets) with
       | none => simp [hs, ht, hm] at accepted
       | some paired =>
         simp only [hs, ht, Option.bind_some, bind] at accepted
         rw [hm] at accepted
         simp only [Option.bind_some] at accepted
         split at accepted
-        next unique =>
-          cases accepted
-          obtain ⟨sourceValid, sourceMembers⟩ := filterMapM_spec hs
-          obtain ⟨targetValid, targetMembers⟩ := filterMapM_spec ht
-          obtain ⟨sourceProjection, targetProjection, valid⟩ := matchAll_spec hm
-          have targetHit (entry : TargetEntry s) (member : entry ∈ targets) :
-              ∃ src, (src, entry) ∈ paired ∧ Paired src entry := by
-            have projected := targetProjection.mem_iff.mp member
-            obtain ⟨⟨src, dst⟩, inside, rfl⟩ := List.mem_map.mp projected
-            exact ⟨src, inside, eligible_sound (valid _ inside)⟩
-          have locate (src : SourceEntry m) (dst : TargetEntry s) (inside : (src, dst) ∈ paired) :
-              (src.occ, dst.occ) ∈ locatePairs paired := List.mem_map_of_mem inside
-          refine ⟨_, unique.1, unique.2, ?_, ?_, ?_, ?_⟩
-          · intro pair member
-            obtain ⟨⟨src, dst⟩, inside, rfl⟩ := List.mem_map.mp member
-            have related := (eligible_sound (valid _ inside)).2
-            cases dst with
-            | mk occ origin kind evidence guard =>
-              cases kind
-              · exact .inr related
-              · exact .inl related
-          · intro occ op atOp residual
-            obtain ⟨row, same, opEq⟩ := row_of_instructionAt atOp
-            obtain ⟨result, acceptedRow⟩ := sourceValid row (List.mem_attach _ _)
-            obtain ⟨entry, rfl, entryOcc, priority⟩ :=
-              sourceEntry_covers acceptedRow (opEq ▸ residual)
-            have member := (sourceMembers entry).mpr ⟨row, List.mem_attach _ _, acceptedRow⟩
-            have projected : entry ∈ paired.map Prod.fst := sourceProjection ▸ mem_reserveResidualFirst member
-            obtain ⟨⟨src, dst⟩, inside, rfl⟩ := List.mem_map.mp projected
-            have related := (eligible_sound (valid _ inside)).1 priority
-            have eq : src.occ = occ := entryOcc.trans same
-            exact ⟨dst.occ, eq ▸ locate src dst inside, eq ▸ related⟩
-          · intro occ origin t dst flag lhs rhs atOp
-            obtain ⟨row, same, opEq⟩ := row_of_instructionAt atOp
-            obtain ⟨result, acceptedRow⟩ := targetValid row (List.mem_attach _ _)
-            have facts := mem_instructionRows.mp row.property
-            have fetched := facts.2.2.trans (congrArg some opEq)
-            have atEntry : targetEntryAt row.val facts.1 facts.2.1 _ fetched = some result := by
-              simpa only [targetEntry, ← opEq] using acceptedRow
-            obtain ⟨entry, rfl, entryOcc, kind⟩ := targetEntry_checked _ _ _ fetched atEntry
-            obtain ⟨src, inside, related⟩ := targetHit entry
-              ((targetMembers entry).mpr ⟨row, List.mem_attach _ _, acceptedRow⟩)
-            have proof := related.2
-            rw [kind] at proof
-            exact ⟨_, entryOcc.trans same ▸ locate src entry inside, entryOcc.trans same ▸ proof⟩
-          · intro occ origin inst ty atOp plain
-            obtain ⟨row, same, opEq⟩ := row_of_instructionAt atOp
-            obtain ⟨result, acceptedRow⟩ := targetValid row (List.mem_attach _ _)
-            have facts := mem_instructionRows.mp row.property
-            have fetched := facts.2.2.trans (congrArg some opEq)
-            have atEntry : targetEntryAt row.val facts.1 facts.2.1 _ fetched = some result := by
-              simpa only [targetEntry, ← opEq] using acceptedRow
-            obtain ⟨entry, rfl, entryOcc, kind⟩ := targetEntry_plain _ _ _ plain fetched atEntry
-            obtain ⟨src, inside, related⟩ := targetHit entry
-              ((targetMembers entry).mpr ⟨row, List.mem_attach _ _, acceptedRow⟩)
-            have proof := related.2
-            rw [kind] at proof
-            exact ⟨_, entryOcc.trans same ▸ locate src entry inside, entryOcc.trans same ▸ proof⟩
+        next unique => exact matching_sound hs ht paired.property unique
         next => contradiction
 
 theorem checkAdds_sound {m : Mem slice profile} {s : Reg slice profile}
     (checked : checkAdds m s = true) : ResidualAddsMatch (language := sliceLanguage slice) m s := by
   obtain ⟨_, certificate⟩ := Option.isSome_iff_exists.mp checked
   exact addPairs_sound certificate
+
+/-- Check add pairing with the same stored-order matching rule as addPairs.
+Every candidate examined by the matcher spends a unit. -/
+def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (ResidualAddsMatch (language := sliceLanguage slice) m s)) := do
+  let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
+  let sourceRows := instructionRows m.functions
+  let targetRows := instructionRows s.functions
+  for row in sourceRows do
+    tick row.occ
+    chargeSourceEntry row
+  for row in targetRows do
+    tick row.occ
+    chargeTargetEntry row
+  match hs : sourceRows.attach.filterMapM sourceEntry with
+  | none => reject rule site
+  | some sources =>
+    match ht : targetRows.attach.filterMapM targetEntry with
+    | none => reject rule site
+    | some targets =>
+      chargeRows site sources
+      let paired ← matchAllWith (tick site) eligible (reserveResidualFirst sources) targets
+      match paired with
+      | none => reject rule site
+      | some rows =>
+        let pairs := locatePairs rows.val
+        chargeRows site pairs
+        let left ← checkDistinct rule site (pairs.map Prod.fst)
+        let right ← checkDistinct rule site (pairs.map Prod.snd)
+        return ⟨matching_sound hs ht rows.property ⟨left.down, right.down⟩⟩
 
 def checkOrigins (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   s.origins.all (fun origin => decide (origin ∈ m.origins)) &&
@@ -646,6 +633,18 @@ def checkOrigins (m : Mem slice profile) (s : Reg slice profile) : Bool :=
 theorem checkOrigins_iff (m : Mem slice profile) (s : Reg slice profile) :
     checkOrigins m s = true ↔ PreservesOrigins m.origins s.origins := by
   simp [checkOrigins, PreservesOrigins]
+
+def checkOriginsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (PreservesOrigins m.origins s.origins)) := do
+  let source := m.origins
+  let target := s.origins
+  let checkMember (rows : List Origin) (origin : Origin) : CheckM (PLift (origin ∈ rows)) := do
+    let hit ← meteredContains site rows origin
+    let ok ← require ⟨``checkOrigins, 1⟩ site (hit.val = true)
+    pure (⟨List.contains_iff_mem.mp (hit.property.symm.trans ok.down)⟩ : PLift (origin ∈ rows))
+  let fromTarget ← requireEach site (checkMember source) target
+  let fromSource ← requireEach site (checkMember target) source
+  return ⟨⟨fromTarget.down, fromSource.down⟩⟩
 
 private theorem project_entries_injective {a b : Project} (h : a.entries = b.entries) : a = b := by
   cases a
@@ -764,6 +763,40 @@ theorem checkDefined_iff (m : Mem slice profile) (s : Reg slice profile) :
         exact (member (List.mem_append_right _ (List.mem_map_of_mem (AList.lookup_mem found)))).elim
     simp [Memory.graphAt, absentM, absentS]
 
+def checkDefinedMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (∀ fn, (m.graphAt fn).isSome = (AList.lookup s.functions fn).isSome)) := do
+  let sourceKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) m.functions
+  let targetKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) s.functions
+  chargeRows site sourceKeys.val
+  let checked ← requireEach (p := fun fn => (m.graphAt fn).isSome = (AList.lookup s.functions fn).isSome)
+    site (fun fn => do
+      let source ← meteredLookup site fn m.functions
+      let target ← meteredLookup site fn s.functions
+      let same ← require ⟨``checkDefined, 1⟩ site (source.val.isSome = target.val.isSome)
+      return ⟨by simp [Memory.graphAt, ← source.property, ← target.property, same.down]⟩)
+    (sourceKeys.val ++ targetKeys.val)
+  return ⟨(checkDefined_iff m s).mp (by
+    unfold checkDefined
+    rw [← sourceKeys.property, ← targetKeys.property]
+    exact List.all_eq_true.mpr (fun fn member => beq_iff_eq.mpr (checked.down fn member)))⟩
+
+def checkMutableMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (s.mutableLocals = m.materializedMutableLocals)) := do
+  let filtered ← meteredMap (α := FnId × List PlaceId) (β := FnId × List PlaceId) site (fun (fn, roots) =>
+    (fn, roots.filter fun root => AList.lookup ((AList.lookup m.storage fn).getD []) root == some .materialized))
+    (fun (fn, roots) => do
+      let classes ← meteredLookup site fn m.storage
+      let kept ← meteredFilter site (fun root => AList.lookup (classes.val.getD []) root == some .materialized)
+        (fun root => do
+          let classAt ← meteredLookup site root (classes.val.getD [])
+          return ⟨classAt.val == some .materialized, by rw [classAt.property]⟩) roots
+      return ⟨(fn, kept.val), by rw [kept.property, classes.property]⟩) m.mutableLocals
+  let matched ← equalTable site (requireRowEqual (equalValue site) (equalTable site (equalValue site)))
+    s.mutableLocals filtered.val
+  return ⟨by
+    rw [matched.down, filtered.property]
+    rfl⟩
+
 def checkFrameCompat (m : Mem slice profile) (s : Reg slice profile) (fn : FnId) : Bool :=
   letI := (sliceLanguage slice).typeDecidableEq
   let view := (s.regView (language := sliceLanguage slice)).metaView
@@ -799,6 +832,116 @@ theorem checkFrameCompat_sound {m : Mem slice profile} {s : Reg slice profile} {
   unfold Memory.layoutAt
   change (AList.lookup s.layouts fn >>= fun table => AList.lookup table p) = _
   rw [(checkHeader_iff m s).mp header |>.2.2.1]
+
+private theorem lookup_fold_registers (fn : FnId) (root : PlaceId) :
+    ∀ (rows : AList FnId (List PlaceId)) (table : AList FnId (List PlaceId)),
+      (∀ regs, (fn, regs) ∈ rows → root ∉ regs) →
+      ((AList.lookup (rows.foldl (fun acc (key, regs) =>
+        if regs.isEmpty then acc
+        else (key, regs ++ (AList.lookup acc key).getD []) :: AList.erase acc key) table) fn).getD []).contains root =
+      ((AList.lookup table fn).getD []).contains root
+  | [], _, _ => rfl
+  | (key, regs) :: rows, table, disjoint => by
+    simp only [List.foldl_cons]
+    rw [lookup_fold_registers fn root rows _ (fun rs h => disjoint rs (List.mem_cons_of_mem _ h))]
+    cases regs with
+    | nil => rfl
+    | cons reg regs =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, AList.lookup]
+      by_cases same : key = fn
+      · subst key
+        rw [ite_eq_left rfl]
+        exact Bool.eq_iff_iff.mpr (by
+          simp only [List.contains_iff_mem, Option.getD_some, List.mem_append]
+          exact or_iff_right (disjoint _ List.mem_cons_self))
+      · simp [same, Ne.symm same, AList.lookup_erase]
+
+private theorem mutable_of_local {s : Reg slice profile} {fn locals graph root ty}
+    (unique : (List.map Prod.fst s.functions).Nodup)
+    (found : AList.lookup s.functions fn = some (locals, graph))
+    (localType : AList.lookup locals root = some ty) :
+    ((AList.lookup (s.regView (language := sliceLanguage slice)).metaView.mutableLocals fn).getD []).contains root =
+      ((AList.lookup s.mutableLocals fn).getD []).contains root := by
+  let rows : AList FnId (List PlaceId) := List.map (fun (key, ls, g) =>
+    (key, List.map Prod.fst (registerDecls (graphBase ls g) g))) s.functions
+  have disjoint : ∀ regs, (fn, regs) ∈ rows → root ∉ regs := by
+    intro regs member
+    obtain ⟨⟨key, ls, g⟩, row, eq⟩ := List.mem_map.mp member
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ((AList.lookup_of_mem unique row).symm.trans found))
+    intro hit
+    obtain ⟨_, register, rootEq⟩ := List.mem_map.mp hit
+    obtain ⟨⟨_, value⟩, _, rfl⟩ := List.mem_map.mp register
+    have below := local_lt_graphBase (g := g) (AList.lookup_mem localType)
+    change root.id < graphBase ls g at below
+    have ids := congrArg PlaceId.id rootEq
+    change graphBase ls g + value.id = root.id at ids
+    omega
+  have membership := lookup_fold_registers fn root rows s.mutableLocals disjoint
+  simpa only [rows, List.foldl_map, SSA.regView, registerView, List.isEmpty_map] using membership
+
+private def checkFrameRows (m : Mem slice profile) (site : Occurrence)
+    (locals physical : LocalTypes EarlyTy) (classes : AList PlaceId StorageClass)
+    (sourceMutable targetMutable : List PlaceId) :
+    (rows : LocalTypes EarlyTy) → CheckM (PLift (∀ root ty, (root, ty) ∈ rows →
+      AList.lookup locals root = some ty → AList.lookup classes root = some .materialized →
+      AList.lookup physical root = some ty ∧ targetMutable.contains root = sourceMutable.contains root))
+  | [] => pure ⟨fun _ _ h => nomatch h⟩
+  | (root, ty) :: rest => do
+    let rule : RuleId := ⟨``checkFrameCompat, 1⟩
+    let declared ← meteredLookup site root locals
+    let classified ← meteredLookup site root classes
+    let head : PLift (AList.lookup locals root = some ty →
+        AList.lookup classes root = some .materialized →
+        AList.lookup physical root = some ty ∧ targetMutable.contains root = sourceMutable.contains root) ←
+      if h : declared.val = some ty ∧ classified.val = some .materialized then do
+        let stored ← meteredLookup site root physical
+        let typed ← require rule site (stored.val = some ty)
+        let source ← meteredContains site sourceMutable root
+        let target ← meteredContains site targetMutable root
+        let writable ← require rule site (target.val = source.val)
+        pure (⟨fun _ _ => ⟨stored.property.symm.trans typed.down,
+          target.property.symm.trans (writable.down.trans source.property)⟩⟩ :
+          PLift (_ → _ → _))
+      else pure ⟨fun d c => (h ⟨declared.property.trans d, classified.property.trans c⟩).elim⟩
+    let tail ← checkFrameRows m site locals physical classes sourceMutable targetMutable rest
+    return ⟨fun key t member d c => by
+      rcases List.mem_cons.mp member with same | later
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
+        exact head.down d c
+      · exact tail.down key t later d c⟩
+
+def checkFrameMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
+    {locals graph} (found : AList.lookup m.functions site.fn = some (locals, graph))
+    (header : checkHeader m s = true) (unique : (List.map Prod.fst s.functions).Nodup) :
+    CheckM (PLift (FrameCompat (language := sliceLanguage slice) m s site.fn)) := do
+  let target ← requireSome ⟨``checkFrameCompat, 1⟩ site (← meteredLookup site site.fn s.functions)
+  let classes ← meteredLookup site site.fn m.storage
+  let sourceMutable ← meteredLookup site site.fn m.mutableLocals
+  let targetMutable ← meteredLookup site site.fn s.mutableLocals
+  let checked ← checkFrameRows m site locals target.val.1 (classes.val.getD [])
+    (sourceMutable.val.getD []) (targetMutable.val.getD []) locals
+  have facts root ty (declared : m.rootType site.fn root = some ty)
+      (classified : m.classAt site.fn root = some .materialized) :
+      AList.lookup target.val.1 root = some ty ∧
+        (targetMutable.val.getD []).contains root = (sourceMutable.val.getD []).contains root := by
+    have localType : AList.lookup locals root = some ty := by simpa [Memory.rootType, found] using declared
+    apply checked.down root ty (AList.lookup_mem localType) localType
+    rw [classes.property]
+    unfold Memory.classAt at classified
+    cases h : AList.lookup m.storage site.fn with
+    | none => simp [h] at classified
+    | some table => simpa [h] using classified
+  return ⟨⟨fun root ty d c => SSARenaming.registerType_of_local target.property (facts root ty d c).1,
+    fun root ty d c => SSARenaming.registerClass_of_local target.property (facts root ty d c).1,
+    fun _ => by
+      unfold Memory.layoutAt
+      change (AList.lookup s.layouts site.fn >>= _) = _
+      rw [(checkHeader_iff m s).mp header |>.2.2.1],
+    fun root ty d c => by
+      rw [mutable_of_local unique target.property (facts root ty d c).1]
+      rw [← targetMutable.property, ← sourceMutable.property]
+      exact (facts root ty d c).2⟩⟩
 
 def checkStaticBody (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   checkOrigins m s && checkDefined m s &&

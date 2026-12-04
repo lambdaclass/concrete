@@ -144,9 +144,15 @@ def ofSlots : List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → 
   | (root, _) :: slots, ⟨ty, reg⟩ :: params => (ofSlots slots params).insert root ⟨ty, .value reg⟩
   | _, _ => empty
 
-/-- Bound the list scans performed by insertion while constructing a slot environment. -/
-def chargeSlotBindings (site : Occurrence) (slots : List (PlaceId × EarlyTy)) : CheckM Unit := do
-  for _ in slots do chargeRows site slots
+def ofSlotsMetered (site : Occurrence) :
+    (slots : List (PlaceId × EarlyTy)) → (params : List (Sigma (SSAValue EarlyTy))) →
+    CheckM { result : CheckEnv slice // result = ofSlots slots params }
+  | (root, _) :: slots, ⟨ty, reg⟩ :: params => do
+    let tail ← ofSlotsMetered site slots params
+    let inserted ← tail.val.insertMetered site root ⟨ty, .value reg⟩
+    return ⟨inserted.val, by rw [inserted.property, tail.property]; rfl⟩
+  | [], _ => pure ⟨empty, rfl⟩
+  | _ :: _, [] => pure ⟨empty, rfl⟩
 
 theorem rho_ofSlots (slots : List (PlaceId × EarlyTy)) (params : List (Sigma (SSAValue EarlyTy))) :
     (ofSlots (slice := slice) slots params).rho = envFromSlots slots params := by
@@ -194,21 +200,26 @@ private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv sl
     (keys : List PlaceId) → CheckM (PLift (∀ key ∈ keys, left.lookup key = right.lookup key))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | key :: rest => do
-    chargeRows site left.bindings
-    chargeRows site right.bindings
-    let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (left.lookup key = right.lookup key)
+    let lhs ← meteredLookup site key left.bindings
+    let rhs ← meteredLookup site key right.bindings
+    let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (lhs.val = rhs.val)
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by
       rcases List.mem_cons.mp member with rfl | inTail
-      · exact equal.down
+      · exact lhs.property.symm.trans (equal.down.trans rhs.property)
       · exact tail.down root inTail⟩
 
 /-- Compare visible bindings regardless of representation order. Charge both
 lookups and the comparison for each key, including missing bindings. -/
 def CheckEnv.checkEqual (site : Occurrence) (left right : CheckEnv slice) :
     CheckM (PLift (left.rho = right.rho)) := do
-  let checked ← left.checkBindings site right (left.comparisonKeys right)
-  return ⟨rho_eq_of_comparison checked.down⟩
+  let lhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) left.bindings
+  let rhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) right.bindings
+  chargeRows site lhs.val
+  let checked ← left.checkBindings site right (lhs.val ++ rhs.val)
+  return ⟨rho_eq_of_comparison (fun key member => checked.down key (by
+    rw [lhs.property, rhs.property]
+    exact member))⟩
 
 /-- The target cursor is local to its stored block. The definition inventory
 is carried across splits, while the resume environment is bound to the

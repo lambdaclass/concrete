@@ -26,17 +26,22 @@ def require (rule : RuleId) (site : Occurrence) (p : Prop) [Decidable p] :
   tick site
   if h : p then pure ⟨h⟩ else reject rule site
 
-def requireAll {α : Type} {p : α → Prop} (rule : RuleId) (site : Occurrence)
-    [∀ a, Decidable (p a)] :
+def requireEach {p : α → Prop} (site : Occurrence)
+    (check : (a : α) → CheckM (PLift (p a))) :
     (values : List α) → CheckM (PLift (∀ a ∈ values, p a))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | a :: rest => do
-    let first ← require rule site (p a)
-    let tail ← requireAll rule site rest
+    tick site
+    let first ← check a
+    let tail ← requireEach site check rest
     return ⟨fun value member => by
       rcases List.mem_cons.mp member with rfl | inTail
       · exact first.down
       · exact tail.down value inTail⟩
+
+def requireAll {p : α → Prop} (rule : RuleId) (site : Occurrence)
+    [∀ a, Decidable (p a)] (rows : List α) : CheckM (PLift (∀ a ∈ rows, p a)) :=
+  requireEach site (fun a => require rule site (p a)) rows
 
 /-- Reserve one unit per row before an opaque linear traversal. -/
 def chargeRows (site : Occurrence) (rows : List α) : CheckM Unit := do
@@ -76,12 +81,6 @@ def meteredErase {κ : Type} [DecidableEq κ] (site : Occurrence) (key : κ) :
       return ⟨tail.val, by simp [AList.erase, h, tail.property]⟩
     else
       return ⟨(candidate, value) :: tail.val, by simp [AList.erase, h, tail.property]⟩
-
-/-- Reserve the work of a short-circuiting search before a dependent lookup. -/
-def chargeLookup {κ : Type} [DecidableEq κ] (site : Occurrence) (key : κ) (rows : AList κ α) : CheckM Unit := do
-  for (candidate, _) in rows do
-    tick site
-    if candidate = key then return
 
 private def findArrayFrom (site : Occurrence) (accepts : α → Bool) (rows : Array α)
     (index : Nat) :
@@ -189,6 +188,40 @@ def meteredMap (site : Occurrence) (f : α → β)
     let head ← visit a
     let tail ← meteredMap site f visit rest
     return ⟨head.val :: tail.val, by simp [head.property, tail.property]⟩
+
+def meteredFilterMapWith (site : Occurrence) (f : α → Option β)
+    (visit : (a : α) → CheckM { result : Option β // result = f a }) :
+    (rows : List α) → CheckM { result : List β // result = rows.filterMap f }
+  | [] => pure ⟨[], rfl⟩
+  | row :: rest => do
+    tick site
+    let head ← visit row
+    let tail ← meteredFilterMapWith site f visit rest
+    match h : head.val with
+    | none => return ⟨tail.val, by simp [← head.property, h, tail.property]⟩
+    | some value => return ⟨value :: tail.val, by simp [← head.property, h, tail.property]⟩
+
+def meteredFilterMap (site : Occurrence) (f : α → Option β) (rows : List α) :
+    CheckM { result : List β // result = rows.filterMap f } :=
+  meteredFilterMapWith site f (fun a => pure ⟨f a, rfl⟩) rows
+
+def meteredFlatMap (site : Occurrence) (f : α → List β)
+    (visit : (a : α) → CheckM { result : List β // result = f a }) :
+    (rows : List α) → CheckM { result : List β // result = rows.flatMap f }
+  | [] => pure ⟨[], rfl⟩
+  | a :: rest => do
+    tick site
+    let head ← visit a
+    chargeRows site head.val
+    let tail ← meteredFlatMap site f visit rest
+    return ⟨head.val ++ tail.val, by simp [head.property, tail.property]⟩
+
+def requireAbsent [DecidableEq α] (rule : RuleId) (site : Occurrence)
+    (key : α) (rows : List α) : CheckM (PLift (key ∉ rows)) := do
+  let present ← meteredContains site rows key
+  let absent ← require rule site (present.val = false)
+  return ⟨fun member => Bool.noConfusion (absent.down.symm.trans
+    (present.property.trans (List.contains_iff_mem.mpr member)))⟩
 
 private def meteredDedupLoop [BEq α] (site : Occurrence) :
     (rows seen : List α) → CheckM { result : List α //
