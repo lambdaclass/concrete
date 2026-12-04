@@ -268,10 +268,12 @@ theorem residualVirtualBind :
     let ssa := residualOutputWith 255 2 true
     let view := ssa.regView (language := sliceLanguage slice0)
     let base := SSA.baseOf (language := sliceLanguage slice0) ssa mainFn
-    ∃ before after, ∀ p q next,
-      InstructionPoint memory view.metaView base before p q →
+    ∃ before after targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      StackedInstructionPoint memory ssa before p q →
       memory.InstructionStep p next false (.bind (virtualByte 0) (literalByte 7)) false →
-      next.instruction = p.instruction + 1 ∧ InstructionPoint memory view.metaView base after next q := by
+      ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
+        InstructionPoint memory view.metaView base after next targetNext := by
   let memory := residualInputWith 255 2 true
   let ssa := residualOutputWith 255 2 true
   let graph := (memory.functions[0]'(by decide)).2.2
@@ -281,11 +283,7 @@ theorem residualVirtualBind :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    have transfer := StoredInstRenaming.virtualLiteralTransfer (slice := slice0)
-      (source := memory) (ssa := ssa) (bind := true) (ty := u8) (root := ⟨0⟩) (literal := ⟨[7]⟩)
-      stored
-    obtain ⟨before, after, _, _, _, simulated⟩ := transfer
-    exact ⟨before, after, simulated⟩
+    exact StoredInstRenaming.virtualTransfer (bind := true) stored (buildSSA_wf initializedResidualBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

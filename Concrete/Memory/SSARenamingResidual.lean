@@ -17,8 +17,8 @@ import ConcreteSpec.Proofs.Scalar
 -- refinement theorem discharges their registered fixture obligations.
 -- entryPrologueStep establishes the hosted initial InstructionPoint.
 -- Establish InstructionPoint at callee entry and preserve it across every
--- instruction, edge, call and return. StoredInstRenaming.virtualLiteralTransfer
--- handles the virtual literal bind and assign cases. Use the checked `EntryRenames memory ssa fn witness`
+-- instruction, edge, call and return. StoredInstRenaming.virtualTransfer
+-- handles virtual bind and assign. Use the checked `EntryRenames memory ssa fn witness`
 -- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
 -- at segment exit. Its `EdgeRenames.route` supplies the stored glue block, both slot
 -- transfers, and the retained successor's entry environment for the edge simulation.
@@ -1728,45 +1728,6 @@ theorem StoredInstRenaming.transferParts {slice : Slice}
     · intro op singleton
       subst ops
       exact StoredLoadPrefix.ofBody lookup found body
-
-/-- A stored virtual literal transfer has an empty target interval.
-The source step updates the checked environment at that same target cursor. -/
-theorem StoredInstRenaming.virtualLiteralTransfer {slice : Slice}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin bind ty root} {literal : (sliceLoweringLanguage slice).literal ty}
-    (stored : StoredInstRenaming source ssa fn block idx
-      ⟨origin, transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
-        (.literal literal)⟩) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before after targetBlock start,
-      (∃ body, view.bodyAt fn targetBlock = some body ∧ start ≤ body.length) ∧
-      ∀ p q next : SliceState slice profile,
-        InstructionPoint source view.metaView base before p q →
-        source.InstructionStep p next false
-          (transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) (.literal literal)) false →
-        next.instruction = p.instruction + 1 ∧ InstructionPoint source view.metaView base after next q := by
-  obtain ⟨locals, graph, image, prelude, ops, tail, origins, before, after,
-    lookup, found, body, rename, _⟩ := stored
-  cases bind <;> cases rename
-  all_goals
-    rename_i afterRead loads produced operand readRename _ destinationRename
-    cases readRename
-    cases destinationRename
-    let view := ssa.regView (language := sliceLanguage slice)
-    let q : SliceState slice profile := {view.entryState with frame := fn, block := image.id}
-    have fetched := (registerBlock (ssa := ssa) (q := q) lookup found).1
-    refine ⟨before, updateRho before root (some ⟨ty, .literal literal⟩),
-      image.id, prelude.length, ⟨_, fetched, ?_⟩, ?_⟩
-    · have bare : image.body = prelude ++ tail :=
-        body.trans (congrArg (· ++ tail) (List.append_nil prelude))
-      rw [List.length_map]
-      calc
-        prelude.length ≤ prelude.length + tail.length := Nat.le_add_right _ _
-        _ = image.body.length := List.length_append.symm.trans (congrArg List.length bare.symm)
-    · intro p q next point step
-      exact (point.virtualTransferWithoutLoad (site := .instOperand fn block idx 0)
-        (origin := origin) .literal .virtual step).2
 
 theorem StoredLoadPrefix.atLoad
     {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block idx loads op} {i : Nat}
