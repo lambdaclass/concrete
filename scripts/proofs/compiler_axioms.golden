@@ -4785,19 +4785,6 @@ Concrete.Memory.SSARenamingCheck.SegmentExit.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.SegmentExit.mk.sizeOf_spec	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.SegmentRenames.brecOn	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.SlotsRead.brecOn	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_1.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_2.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_3.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_4.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_5.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_6.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames._sparseCasesOn_7.else_eq	propext
-Concrete.Memory.SSARenamingCheck.TermRenames.eq_1	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.TermRenames.eq_2	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.TermRenames.eq_3	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.TermRenames.eq_4	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.TermRenames.eq_5	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.TermRenames.eq_6	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.Terminal.checkEntry._proof_1	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.Terminal.checkedBlock_of_segment_and_term	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.checkAdd._proof_1	
@@ -9348,12 +9335,6 @@ _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.calle
 _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.callerAddresses	propext
 _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.emptyOperandsRename	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.restoredCallerPoint	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenamingCheck.TermRenames.match_1.eq_1	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenamingCheck.TermRenames.match_1.eq_2	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenamingCheck.TermRenames.match_1.eq_3	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenamingCheck.TermRenames.match_1.eq_4	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenamingCheck.TermRenames.match_1.eq_5	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenamingCheck.TermRenames.match_1.eq_6	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Destructure.0.Concrete.Memory.SSARenaming.decodePhysicalDestructure	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Destructure.0.Concrete.Memory.SSARenaming.physicalBindings	propext
 _private.Concrete.Memory.SSARenamingSim.Destructure.0.Concrete.Memory.SSARenaming.physicalDestructureOps	Quot.sound propext
