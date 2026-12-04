@@ -177,11 +177,13 @@ private theorem residualBacking {p q : State}
     (targetDetached : ∀ root, VirtualRootDetached q root)
     (sourceUnique : p.initialized.Nodup) (targetUnique : q.initialized.Nodup)
     (unaddressed : p.addressIds = [] ∧ ∀ caller ∈ p.callers, caller.caller.addressIds = [])
-    (ranges : p.materialized = q.materialized) (bytes : p.bytes = q.bytes) :
+    (ranges : p.materialized = q.materialized) (bytes : p.bytes = q.bytes)
+    (sourceLive : p.live.Nodup) (targetLive : q.live.Nodup) (unallocated : p.materialized = []) :
     InstructionBacking residualInput rView.metaView p q := by
   refine ⟨sourceFrame.trans targetFrame.symm, buildSSA_placementMetadata residualBuilt.1,
     ?_, fun root _ => sourceDetached root, fun root _ => targetDetached root,
-    sourceUnique, targetUnique, unaddressed, ranges, bytes⟩
+    sourceUnique, targetUnique, unaddressed, ranges, bytes, sourceLive, targetLive,
+    fun root _ => by rw [unallocated]; rfl⟩
   rintro root ⟨_, _, classified⟩
   rw [sourceFrame] at classified
   change (if ⟨0⟩ = root then some StorageClass.virtual else
@@ -192,11 +194,11 @@ private theorem residualBacking {p q : State}
 
 private theorem firstPoint : InstructionPoint residualInput rView.metaView 0 emptyRho rSource₁ rHead :=
   ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
-    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl, nofun⟩
+    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl (by decide) (by decide) rfl, nofun⟩
 
 private theorem secondPoint : InstructionPoint residualInput rView.metaView 0 continuationRho rSource₃ rCont₁ := by
   refine ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
-    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl, ?_⟩
+    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl (by decide) (by decide) rfl, ?_⟩
   intro root ty operand binding
   change (if root = ⟨0⟩ then some (⟨u8, .value ⟨2⟩⟩ : Sigma (SSARead EarlyTy low.literal))
     else none) = _ at binding
@@ -684,7 +686,7 @@ private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 
     with_unfolding_all exact checkedLoads
 
 private theorem loadedBacking : InstructionBacking loadedTrapInput loadedTrapView.metaView loadedSource loadedSource := by
-  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩
+  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_⟩
   · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · intro root cls
     change AList.lookup [(⟨0⟩, StorageClass.materialized), (⟨1⟩, StorageClass.materialized)] root =
@@ -693,6 +695,11 @@ private theorem loadedBacking : InstructionBacking loadedTrapInput loadedTrapVie
       simp [AList.lookup, first, second] at cls
   · intro root _
     exact ⟨rfl, rfl, nofun⟩
+  · intro root cls
+    change AList.lookup [(⟨0⟩, StorageClass.materialized), (⟨1⟩, StorageClass.materialized)] root =
+      some StorageClass.virtual at cls
+    by_cases first : (⟨0⟩ : PlaceId) = root <;> by_cases second : (⟨1⟩ : PlaceId) = root <;>
+      simp [AList.lookup, first, second] at cls
 
 private theorem firstLoaded : loadedTrapView.StepOutcome loadedSource loadedOnce false := by
   with_unfolding_all apply (viewOutcome (rv := loadedTrapView) (q := loadedSource) rfl rfl).mpr
@@ -825,12 +832,23 @@ private theorem mixedLoadPrefix_reached : ssaSem.finite mixedLoadedOutput loaded
 
 private theorem mixedLoadedPoint : InstructionPoint mixedLoadedInput mixedLoadedView.metaView
     (SSA.baseOf (language := L) mixedLoadedOutput mainFn) mixedLoadedEnv mixedSourceRead mixedLoadStart := by
-  refine ⟨⟨rfl, buildSSA_placementMetadata mixedLoadedBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩, ?_⟩
+  refine ⟨⟨rfl, buildSSA_placementMetadata mixedLoadedBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_⟩, ?_⟩
   · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · intro _ _
     exact ⟨rfl, rfl, nofun⟩
   · intro _ _
     exact ⟨rfl, rfl, nofun⟩
+  · intro root classified
+    have first : (⟨0⟩ : PlaceId) ≠ root := by
+      intro eq
+      subst root
+      cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
+    have second : (⟨1⟩ : PlaceId) ≠ root := by
+      intro eq
+      subst root
+      cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
+    change AList.lookup [(⟨1⟩, _), (⟨0⟩, _)] root = none
+    simp [AList.lookup, first, second]
   · intro root ty operand slot
     by_cases h₃ : root = ⟨3⟩
     · subst root

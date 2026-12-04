@@ -123,7 +123,7 @@ private theorem sumWrite : target.Writes q (bytePlace 0) (byte 3) sumStored := b
     with_unfolding_all exact ⟨by decide, by decide, rfl⟩
 
 private theorem mixedPoint : InstructionPoint input target 1 emptyRho p q := by
-  refine ⟨⟨rfl, buildSSA_placementMetadata mixedOverflowBuilt, ?_, ?_, ?_, .nil, .nil, ⟨rfl, nofun⟩, rfl, rfl⟩, ?_⟩
+  refine ⟨⟨rfl, buildSSA_placementMetadata mixedOverflowBuilt, ?_, ?_, ?_, .nil, .nil, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_⟩, ?_⟩
   · rintro root ⟨_, _, classified⟩
     by_cases eq : root = ⟨0⟩
     · subst root
@@ -138,6 +138,11 @@ private theorem mixedPoint : InstructionPoint input target 1 emptyRho p q := by
     exact ⟨rfl, rfl, nofun⟩
   · intro root _
     exact ⟨rfl, rfl, nofun⟩
+  · intro root classified
+    by_cases same : root = ⟨0⟩
+    · subst root
+      cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
+    · simp [show p.materialized = [(⟨0⟩, _)] from rfl, AList.lookup_cons, AList.lookup, Ne.symm same]
   · intro _ _ _ impossible
     cases impossible
 

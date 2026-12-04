@@ -965,7 +965,7 @@ structure VirtualRootDetached (q : MemoryRegisters language profile) (root : Pla
   address : AList.lookup q.addressIds root = none
   fields : ∀ row ∈ q.movedFields, row.1 ≠ root
 
-private theorem erase_of_lookup_none {α : Type} (table : AList PlaceId α) (root : PlaceId)
+theorem erase_of_lookup_none {α : Type} (table : AList PlaceId α) (root : PlaceId)
     (absent : AList.lookup table root = none) : AList.erase table root = table := by
   induction table with
   | nil => rfl
@@ -1249,6 +1249,10 @@ structure InstructionBacking (source target : Memory lang profile)
   sourceUnaddressed : p.addressIds = [] ∧ ∀ c ∈ p.callers, c.caller.addressIds = []
   sharedRanges : p.materialized = q.materialized
   sharedBytes : p.bytes = q.bytes
+  sourceLiveUnique : p.live.Nodup
+  targetLiveUnique : q.live.Nodup
+  sourceVirtualUnallocated : ∀ root, source.classAt p.frame root = some .virtual →
+    AList.lookup p.materialized root = none
 
 theorem InstructionBacking.noAddressesAfterArgs {source target : Memory lang profile}
     {p q read : MemoryRegisters language profile} {types : List language.operands.Ty}
@@ -1332,7 +1336,9 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
     read_preserves_initialized_unique point.sourceUnique evaluated, point.targetUnique,
     read_preserves_unaddressed point.sourceUnaddressed evaluated,
     (Memory.readValue_frame evaluated).materialized.trans point.sharedRanges,
-    (read_preserves_bytes evaluated).trans point.sharedBytes⟩
+    (read_preserves_bytes evaluated).trans point.sharedBytes,
+    (Concrete.Memory.readValue_live source p next read evaluated).symm ▸ point.sourceLiveUnique,
+    point.targetLiveUnique, ?_⟩
   · intro root tracked
     rw [frame] at tracked
     exact virtualRead_preservesBacking rename evaluated point.sourceDetached tracked.choose_spec.2
@@ -1356,6 +1362,10 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
       change AList.lookup (AList.erase p.zeroValues _) root = none
       rw [erase_of_lookup_none _ _ moved.zero]
       exact original.zero
+
+  · intro root cls
+    rw [(Memory.readValue_frame evaluated).materialized]
+    exact point.sourceVirtualUnallocated root (frame ▸ cls)
 
 /-- Reading a decoded target operand does not change materialized
 backing. A whole-register move leaves other roots and shared ownership intact. -/
@@ -1381,7 +1391,8 @@ theorem InstructionBacking.afterTargetOperand {source target : Memory lang profi
         point.sourceUnique, read_preserves_initialized_unique point.targetUnique evaluated,
         point.sourceUnaddressed,
         point.sharedRanges.trans (Memory.readValue_frame evaluated).materialized.symm,
-        point.sharedBytes.trans (read_preserves_bytes evaluated).symm⟩
+        point.sharedBytes.trans (read_preserves_bytes evaluated).symm, point.sourceLiveUnique,
+        (Concrete.Memory.readValue_live target q next _ evaluated).symm ▸ point.targetLiveUnique, point.sourceVirtualUnallocated⟩
       · intro root tracked
         have targetTracked : ∃ rootTy, source.rootType q.frame root = some rootTy ∧
             source.classAt q.frame root = some .materialized := point.frame ▸ tracked
@@ -1548,7 +1559,7 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
     have placed := shared place.root (sourceFrame.symm ▸ tracked)
     refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, shared, ?_, ?_,
       read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
-      read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes⟩
+      read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes, ?_, ?_, ?_⟩
     · intro root classified
       rw [sourceFrame] at classified
       exact read_preserves_detached (point.sourceDetached root classified) (fun moved movedEq => by
@@ -1578,6 +1589,19 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
     · change stored.initialized.Nodup
       exact write_preserves_initialized_unique
         (openedInit.symm ▸ read_preserves_initialized_unique point.targetUnique evaluated) wrote
+    · exact (Concrete.Memory.readValue_live source p sourceRead _ sourceValue).symm ▸ point.sourceLiveUnique
+    · change stored.live.Nodup
+      rw [(memoryWrite_live_initialized wrote).1]
+      have readUnique : read.live.Nodup :=
+        (Concrete.Memory.readValue_live rv.metaView q read _ evaluated).symm ▸ point.targetLiveUnique
+      split at began
+      · rwa [began]
+      · rcases began.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
+        · exact List.nodup_cons.mpr ⟨began.1, readUnique⟩
+        · cases regClass.symm.trans classified
+    · intro root cls
+      rw [(Memory.readValue_frame sourceValue).materialized]
+      exact point.sourceVirtualUnallocated root (sourceFrame ▸ cls)
 
 
 /-- The target load and the corresponding physical source read preserve
@@ -1680,7 +1704,9 @@ theorem InstructionPoint.afterMaterializedRead {source target : Memory lang prof
       rw [same] at materialized
       cases virtual.symm.trans materialized
   refine ⟨qs, targetRead, ⟨⟨shared.frame, point.metadata, ?_, ?_, ?_, sourceUnique, targetUnique,
-    read_preserves_unaddressed point.sourceUnaddressed read, shared.materialized, shared.bytes⟩, ?_⟩⟩
+    read_preserves_unaddressed point.sourceUnaddressed read, shared.materialized, shared.bytes,
+    (Concrete.Memory.readValue_live source p ps _ read).symm ▸ point.sourceLiveUnique,
+    (Concrete.Memory.readValue_live target q qs _ targetRead).symm ▸ point.targetLiveUnique, ?_⟩, ?_⟩⟩
   · intro root declared
     rw [sourceFrame.frame] at declared
     exact (preserved root (point.backing root declared)).1
@@ -1690,6 +1716,9 @@ theorem InstructionPoint.afterMaterializedRead {source target : Memory lang prof
   · intro root cls
     rw [targetFrame.frame] at cls
     exact detached targetRead targetClassified cls (point.targetDetached root cls)
+  · intro root cls
+    rw [sourceFrame.materialized]
+    exact point.sourceVirtualUnallocated root (sourceFrame.frame ▸ cls)
   · intro root ty operand slot
     rw [virtualLoad_afterMaterializedRead classified read, point.virtual root ty operand slot]
     cases operand with
@@ -1788,12 +1817,16 @@ theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang pro
     exact step.1 (List.contains_iff_mem.mp ((point.backing root tracked).live.trans
       (List.contains_iff_mem.mpr member)))
   have preserve (leftBytes rightBytes : Mem.Memory) (left right : AList PlaceId Hybrid.Range)
-      (ranges : left = right) (heaps : leftBytes = rightBytes) :
+      (ranges : left = right) (heaps : leftBytes = rightBytes)
+      (unallocated : ∀ other, source.classAt p.frame other = some .virtual →
+        AList.lookup left other = none) :
       InstructionPoint source target base rho
         {p with live := root :: p.live, bytes := leftBytes, materialized := left}
         {q with live := root :: q.live, bytes := rightBytes, materialized := right} := by
     refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
-      point.sourceUnaddressed, ranges, heaps⟩, ?_⟩
+      point.sourceUnaddressed, ranges, heaps,
+      List.nodup_cons.mpr ⟨step.1, point.sourceLiveUnique⟩,
+      List.nodup_cons.mpr ⟨fresh, point.targetLiveUnique⟩, unallocated⟩, ?_⟩
     · intro other declared
       have old := point.backing other declared
       exact ⟨old.frame, by simp only [List.contains_cons, old.live], old.initialized, old.moved, ranges,
@@ -1829,11 +1862,18 @@ theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang pro
   · cases sourceClass.symm.trans virtual
   · obtain ⟨size, rfl⟩ := empty
     exact ⟨_, ⟨fresh, .inr ⟨targetClass, layout, targetLayout found, .inl ⟨size, rfl⟩⟩⟩,
-      preserve p.bytes q.bytes p.materialized q.materialized point.sharedRanges point.sharedBytes⟩
+      preserve p.bytes q.bytes p.materialized q.materialized point.sharedRanges point.sharedBytes point.sourceVirtualUnallocated⟩
   · obtain ⟨size, space, start, block, bytes, alloc, rfl⟩ := allocated
     exact ⟨_, ⟨fresh, .inr ⟨targetClass, layout, targetLayout found,
       .inr ⟨size, space, start, block, bytes, point.sharedBytes ▸ alloc, rfl⟩⟩⟩,
-      preserve bytes bytes _ _ (congrArg (_ :: ·) point.sharedRanges) rfl⟩
+      preserve bytes bytes _ _ (congrArg (_ :: ·) point.sharedRanges) rfl (by
+        intro other cls
+        have distinct : root ≠ other := by
+          intro eq
+          subst other
+          cases sourceClass.symm.trans cls
+        simpa only [AList.lookup_cons, ite_eq_right distinct] using
+          point.sourceVirtualUnallocated other cls)⟩
 
 /-- Replay an infeasible materialized reservation with the same widened
 ceiling and rule out an ordinary target reservation by reflecting it. -/
@@ -2016,7 +2056,7 @@ theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profil
     cases Option.some.inj equation
     refine ⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,
       write_preserves_initialized_unique point.sourceUnique write, point.targetUnique,
-      point.sourceUnaddressed, point.sharedRanges, point.sharedBytes⟩
+      point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated⟩
     · intro tracked trackedClass
       have apart : tracked ≠ root := by
         intro eq
@@ -2113,7 +2153,9 @@ theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang pro
   refine ⟨targetSaved, targetWrite, ⟨⟨updated.frame, point.metadata, ?_, ?_, ?_,
     write_preserves_initialized_unique point.sourceUnique write,
     write_preserves_initialized_unique point.targetUnique targetWrite, ?_,
-    updated.materialized, updated.bytes⟩, ?_⟩⟩
+    updated.materialized, updated.bytes,
+    (memoryWrite_live_initialized write).1.symm ▸ point.sourceLiveUnique,
+    (memoryWrite_live_initialized targetWrite).1.symm ▸ point.targetLiveUnique, ?_⟩, ?_⟩⟩
   · intro root declared
     rw [leftFrame] at declared
     exact MaterializedState.afterSharedWrite original (point.backing root declared)
@@ -2126,6 +2168,9 @@ theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang pro
     exact preserveDetached targetWrite cls (point.targetDetached root cls)
   · obtain ⟨_, _, _, eq, _⟩ := materializedWrite_shape write
     simpa [eq, Memory.markWritten] using point.sourceUnaddressed
+  · intro root cls
+    obtain ⟨_, _, _, eq, _⟩ := materializedWrite_shape write
+    exact eq ▸ point.sourceVirtualUnallocated root (leftFrame ▸ cls)
   · intro root readTy operand slot
     rw [virtualLoad_afterMaterializedWrite write, point.virtual root readTy operand slot]
     cases operand with
@@ -2136,9 +2181,9 @@ theorem InstructionPoint.advanceSource {source target : Memory lang profile}
     {base p q rho} (point : InstructionPoint source target base rho p q) :
     InstructionPoint source target base rho p.advance q := by
   rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes⟩, virtual⟩
+    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated⟩, virtual⟩
   refine ⟨⟨frame, metadata, ?_, ?_, targetDetached, sourceUnique, targetUnique,
-    sourceUnaddressed, sharedRanges, sharedBytes⟩, ?_⟩
+    sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated⟩, ?_⟩
   · intro root tracked
     rcases backing root tracked with ⟨frame, live, initialized, moved, ranges,
       values, bytes, addresses, nextId, ownership⟩
@@ -2154,7 +2199,7 @@ theorem InstructionPoint.advanceTarget {source target : Memory lang profile}
     InstructionPoint source target base rho p q.advance := by
   refine ⟨⟨point.frame, point.metadata, ?_, point.sourceDetached, ?_,
     point.sourceUnique, point.targetUnique, point.sourceUnaddressed,
-    point.sharedRanges, point.sharedBytes⟩, ?_⟩
+    point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated⟩, ?_⟩
   · intro root tracked
     rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
       values, bytes, addresses, nextId, ownership⟩

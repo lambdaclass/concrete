@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Destructure
 import ConcreteChecks.SSARenaming.Destructure
 import ConcreteChecks.SSARenaming.Residual
@@ -80,6 +81,27 @@ theorem destructureMaterializedEmpty :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored => exact stored.materializedEmptyDestructure
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+theorem destructureMaterializedEnd :
+    let view := destructureOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
+    ∃ before targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint destructureInput view.metaView registerBase before p q →
+      destructureInput.InstructionStep p next false (.endLifetime ⟨0⟩) false →
+      ∃ qNext, view.StepOutcome q qNext false ∧
+        InstructionPoint destructureInput view.metaView registerBase
+          (updateRho before ⟨0⟩ none) next qNext := by
+  let graph := (destructureInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
+    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, .endLifetime ⟨0⟩⟩)
+    rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored => exact stored.materializedEndStep evidence.1 rfl
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
