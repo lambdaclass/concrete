@@ -119,9 +119,15 @@ theorem registeredImmediateVoidReturn :
       cases h : head.ending with
       | ret value =>
         cases value with
-        | none => simpa only [h, TermRenames] using term
-        | some _ => simp only [h, TermRenames] at term
-      | jump _ | branch _ _ _ | trap _ _ | invalid => simp only [h, TermRenames] at term
+        | none =>
+          rw [h] at term
+          exact term
+        | some _ =>
+          rw [h] at term
+          exact False.elim term
+      | jump _ | branch _ _ _ | trap _ _ | invalid =>
+        rw [h] at term
+        exact False.elim term
     have mapped : some head.id = (checked.program.witnessOf helper).blockMap sourceBlock.id :=
       eq_of_beq (Array.find?_some (p := fun b : SSABlock low =>
         some b.id == (checked.program.witnessOf helper).blockMap sourceBlock.id) headFound)
