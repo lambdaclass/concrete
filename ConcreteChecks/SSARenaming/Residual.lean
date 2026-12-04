@@ -176,11 +176,12 @@ private theorem residualBacking {p q : State}
     (sourceDetached : ∀ root, VirtualRootDetached p root)
     (targetDetached : ∀ root, VirtualRootDetached q root)
     (sourceUnique : p.initialized.Nodup) (targetUnique : q.initialized.Nodup)
-    (unaddressed : p.addressIds = [] ∧ ∀ caller ∈ p.callers, caller.caller.addressIds = []) :
+    (unaddressed : p.addressIds = [] ∧ ∀ caller ∈ p.callers, caller.caller.addressIds = [])
+    (ranges : p.materialized = q.materialized) (bytes : p.bytes = q.bytes) :
     InstructionBacking residualInput rView.metaView p q := by
   refine ⟨sourceFrame.trans targetFrame.symm, buildSSA_placementMetadata residualBuilt.1,
     ?_, fun root _ => sourceDetached root, fun root _ => targetDetached root,
-    sourceUnique, targetUnique, unaddressed⟩
+    sourceUnique, targetUnique, unaddressed, ranges, bytes⟩
   rintro root ⟨_, _, classified⟩
   rw [sourceFrame] at classified
   change (if ⟨0⟩ = root then some StorageClass.virtual else
@@ -191,11 +192,11 @@ private theorem residualBacking {p q : State}
 
 private theorem firstPoint : InstructionPoint residualInput rView.metaView 0 emptyRho rSource₁ rHead :=
   ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
-    (by decide) (by decide) ⟨rfl, nofun⟩, nofun⟩
+    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl, nofun⟩
 
 private theorem secondPoint : InstructionPoint residualInput rView.metaView 0 continuationRho rSource₃ rCont₁ := by
   refine ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
-    (by decide) (by decide) ⟨rfl, nofun⟩, ?_⟩
+    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl, ?_⟩
   intro root ty operand binding
   change (if root = ⟨0⟩ then some (⟨u8, .value ⟨2⟩⟩ : Sigma (SSARead EarlyTy low.literal))
     else none) = _ at binding
@@ -567,7 +568,7 @@ private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 
     with_unfolding_all exact ⟨⟨[(⟨0⟩, u8), (⟨1⟩, u8)], graph, body, rfl, rfl, ⟨by decide, rfl⟩, rfl⟩⟩
 
 private theorem loadedBacking : InstructionBacking loadedTrapInput loadedTrapView.metaView loadedSource loadedSource := by
-  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩⟩
+  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩
   · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · intro root cls
     change AList.lookup [(⟨0⟩, StorageClass.materialized), (⟨1⟩, StorageClass.materialized)] root =
@@ -618,5 +619,212 @@ theorem residualTwoLoadedOperands :
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluated)
   with_unfolding_all exact ⟨retained _ _ (.head _) ⟨0⟩ rfl rfl,
     retained _ _ (.tail _ (.head _)) ⟨1⟩ rfl rfl, pc⟩
+
+private abbrev mixedBinding : MemoryInst low :=
+  .addWithOverflow .u8 (virtualByte 2) (overflowSlot 3) (literalByte 128) (literalByte 2)
+
+private abbrev mixedLoadedAdd : MemoryInst low :=
+  checkedAdd (bytePlace 0) (.copy (bytePlace 1)) (.copy (virtualByte 2))
+
+private def mixedLoadedInput : Mem :=
+  {loadedTrapInput with
+    functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8), (⟨2⟩, u8), (⟨3⟩, .scalar .bool)], ⟨⟨0⟩, #[
+      ⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .beginLifetime ⟨1⟩⟩,
+        ⟨origin, .bind (bytePlace 1) (literalByte 130)⟩, ⟨origin, .beginLifetime ⟨2⟩⟩,
+        ⟨origin, .beginLifetime ⟨3⟩⟩, ⟨origin, mixedBinding⟩, ⟨origin, mixedLoadedAdd⟩],
+        .ret (some ⟨u8, .copy (bytePlace 0)⟩), []⟩]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized), (⟨2⟩, .virtual), (⟨3⟩, .virtual)])]}
+
+private def mixedLoadedOutput : Output := (edge.run mixedLoadedInput).toOption.getD trapOutput
+
+private theorem mixedLoadedBuilt : edge.run mixedLoadedInput = .ok mixedLoadedOutput :=
+  by with_unfolding_all rfl
+
+private abbrev mixedLoadedView := mixedLoadedOutput.regView (language := L)
+private abbrev mixedLoadedGraph : MemoryGraph low := (mixedLoadedInput.functions[0]'(by decide)).2.2
+private abbrev mixedLoadedBlock : MemoryBlock low := mixedLoadedGraph.blocks[0]
+private abbrev mixedTargetGraph : SSAGraph low :=
+  (mixedLoadedOutput.functions[0]'(by with_unfolding_all decide)).2.2
+private abbrev mixedTargetBlock : SSABlock low := mixedTargetGraph.blocks[1]'(by with_unfolding_all decide)
+
+private abbrev mixedLoadedEnv : Register.Env slice0 :=
+  Register.Env.set (Register.Env.set (slice := slice0) emptyRho ⟨2⟩ ⟨u8, .value ⟨0⟩⟩) ⟨3⟩ ⟨.scalar .bool, .value ⟨1⟩⟩
+
+private def mixedTargetBound : State := defineVirtual (defineVirtual loadedSource 2 (byte 130)) 3 (bool false)
+private def mixedLoadStart : State := mixedTargetBound.advance
+private def mixedSourceRead : State := {mixedTargetBound with instruction := 6}
+private def mixedAtAdd : State := (defineVirtual mixedLoadStart 4 (byte 130)).advance
+
+private theorem mixedBindingTick : mixedLoadedView.StepOutcome loadedSource mixedLoadStart false := by
+  with_unfolding_all
+    apply (viewOutcome (rv := mixedLoadedView) (q := loadedSource) (n := mixedLoadStart) (mode := false) rfl rfl).mpr
+    apply (virtualAddTick (m := mixedLoadedView.metaView)
+      (q := loadedSource) (n := mixedLoadStart) (x := 128) (y := 2) (r := 2) (flag := 3)
+      (lhs := literalByte 128) (rhs := literalByte 2) (stored := mixedTargetBound)
+      (.inl (by decide)) rfl rfl ?_ (by trivial)).mpr ⟨rfl, rfl⟩
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+private theorem mixedLoadTick : mixedLoadedView.StepOutcome mixedLoadStart mixedAtAdd false := by
+  with_unfolding_all apply (viewOutcome (rv := mixedLoadedView) (q := mixedLoadStart) rfl rfl).mpr
+  have writes : mixedLoadedView.metaView.WriteParams [⟨u8, virtualByte 4⟩] [byte 130]
+      mixedLoadStart (defineVirtual mixedLoadStart 4 (byte 130)) false :=
+    .cons (by with_unfolding_all exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩)
+      (by with_unfolding_all exact virtualWrite rfl rfl rfl rfl) (.nil _)
+  with_unfolding_all exact ⟨byte 130, mixedLoadStart, defineVirtual mixedLoadStart 4 (byte 130), rfl, writes, rfl⟩
+
+private theorem mixedLoadPrefix_reached : ssaSem.finite mixedLoadedOutput loadedSource := by
+  let entry := mixedLoadedView.entryState
+  let head := atPoint entry ⟨0⟩ 0
+  let sumOpen := (openPhysicalTrap head).advance
+  let bothOpen : State := { loadedSource with
+    instruction := 2
+    initialized := []
+    zeroValues := []
+    bytes := ⟨(⟨1⟩, ConcreteSpec.Core.Mem.candidate ⟨0⟩ 2 1 1) :: sumOpen.bytes.blocks, 2⟩ }
+  have prologue : ssaSem.step mixedLoadedOutput entry head := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, rfl, [], _, _, rfl, rfl, rfl, .nil _⟩
+  have beginSum : ssaSem.step mixedLoadedOutput head sumOpen := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, _, ⟨by decide, .inr
+      ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩
+  have beginOperand : ssaSem.step mixedLoadedOutput sumOpen bothOpen := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all exact ⟨_, _, rfl, rfl, _, ⟨by decide, .inr
+      ⟨rfl, _, rfl, .inr ⟨by decide, ⟨0⟩, 2, ⟨1⟩, _, rfl, rfl⟩⟩⟩, rfl⟩
+  have initializeOperand : ssaSem.step mixedLoadedOutput bothOpen loadedSource := by
+    apply SSA.execution_step_iff.mpr
+    with_unfolding_all refine ⟨_, _, rfl, rfl, byte 130, bothOpen, {loadedSource with instruction := 2}, rfl, ?_, rfl⟩
+    with_unfolding_all refine ⟨⟨rfl, fun _ => rfl⟩, fun _ => ⟨.scalar 1 1, rfl, by decide⟩, rfl, rfl, ?_⟩
+    intro _
+    refine .inr ⟨_, [(0, [.init 130 none])], rfl, rfl, ?_, ?_⟩
+    · intro _
+      exact ⟨0, [.init 130 none], .head _, by decide⟩
+    · intro offset bytes member
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp member)
+      with_unfolding_all exact ⟨by decide, by decide, rfl⟩
+  exact ⟨_, SSA.execution_initial_iff.mpr rfl,
+    .cons prologue (.cons beginSum (.cons beginOperand (.cons initializeOperand (.nil _))))⟩
+
+private theorem mixedLoadedPoint : InstructionPoint mixedLoadedInput mixedLoadedView.metaView
+    (SSA.baseOf (language := L) mixedLoadedOutput mainFn) mixedLoadedEnv mixedSourceRead mixedLoadStart := by
+  refine ⟨⟨rfl, buildSSA_placementMetadata mixedLoadedBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩, ?_⟩
+  · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · intro _ _
+    exact ⟨rfl, rfl, nofun⟩
+  · intro _ _
+    exact ⟨rfl, rfl, nofun⟩
+  · intro root ty operand slot
+    by_cases h₃ : root = ⟨3⟩
+    · subst root
+      change some (⟨.scalar .bool, .value ⟨1⟩⟩ : Sigma (SSARead EarlyTy low.literal)) = _ at slot
+      cases slot
+      with_unfolding_all rfl
+    · by_cases h₂ : root = ⟨2⟩
+      · subst root
+        change some (⟨u8, .value ⟨0⟩⟩ : Sigma (SSARead EarlyTy low.literal)) = _ at slot
+        cases slot
+        with_unfolding_all rfl
+      · change (if root = ⟨3⟩ then _ else if root = ⟨2⟩ then _ else none) = _ at slot
+        simp [h₃, h₂] at slot
+
+private theorem mixedLoadedRenaming :
+    ∃ loads lhs rhs sum flag occurrence edge next param resume,
+      InstRenames.ResidualAdd mixedLoadedInput mixedLoadedOutput mainFn ⟨0⟩ 6 mixedLoadedEnv mixedLoadedEnv
+        ⟨origin, mixedLoadedAdd⟩ loads .u8 (bytePlace 0) sum flag lhs rhs occurrence edge next param resume ∧
+      occurrence = ⟨mainFn, ⟨0⟩, .instruction (4 + loads.length)⟩ := by
+  let lead := mixedTargetBlock.body.take 4
+  let extras := mixedTargetGraph.blocks.toList.drop 2
+  let segment : Register.LoweredSegment slice0 :=
+    ⟨mixedTargetBlock.body.drop 4, mixedTargetBlock.ending, [], extras, 9, 3⟩
+  have lowered : Register.lowerInsts ((AList.lookup mixedLoadedInput.storage mainFn).getD [])
+      mixedLoadedGraph (Register.computeBlockPlans mixedLoadedGraph).1 mainFn ⟨0⟩ 6
+      mixedLoadedEnv (mixedLoadedBlock.body.drop 6) mixedLoadedBlock.ending 2 1 = .ok segment :=
+    by with_unfolding_all rfl
+  have bounded : Register.Env.Below (slice := slice0) mixedLoadedEnv 2 := by
+    intro root ty reg binding
+    change (if root = ⟨3⟩ then some (⟨.scalar .bool, .value ⟨1⟩⟩ : Sigma (SSARead EarlyTy low.literal))
+      else if root = ⟨2⟩ then some ⟨u8, .value ⟨0⟩⟩ else none) = _ at binding
+    split at binding
+    · cases binding
+      decide
+    · split at binding
+      · cases binding
+        decide
+      · cases binding
+  with_unfolding_all
+    obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩ :=
+      buildSSA_residualRenamingAt mixedLoadedBuilt
+        (graph := mixedLoadedGraph) (block := mixedLoadedBlock) (offset := 6)
+        (guard := mixedTargetBlock) (prelude := lead) (t := .u8)
+        rfl (.head _) rfl ⟨_, .head _, rfl, rfl⟩ lowered bounded rfl rfl rfl rfl
+        (fun _ member => List.mem_of_mem_drop member)
+    exact ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩
+
+/-- The registered producer places a materialized load between a virtual
+register definition and the checked add. At the add the right operand still
+reads the original register, and the executed load supplies the left value. -/
+theorem residualLoadedWithLiveVirtual :
+    edge.run mixedLoadedInput = .ok mixedLoadedOutput ∧ mixedLoadedOutput.WF (language := L) ∧
+    ssaSem.finite mixedLoadedOutput mixedAtAdd ∧
+    mixedAtAdd.instruction = 5 ∧
+    mixedLoadedView.metaView.loadValue mixedAtAdd (virtualByte 4) = some (byte 130) ∧
+    mixedLoadedView.metaView.loadValue mixedAtAdd (virtualByte 2) = some (byte 130) := by
+  obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩ :=
+    mixedLoadedRenaming
+  obtain ⟨l, r, middle, leftLoads, rightLoads, shape, left, right, split⟩ := rename.operands
+  cases shape
+  obtain ⟨temp, leftOps, leftReg, env⟩ := left.materializedCopyLoad
+  have rightOps := right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+  have rightReg := right.virtualCopyOperand
+  subst middle
+  have bound : mixedLoadedEnv ⟨2⟩ = some ⟨u8, .value ⟨0⟩⟩ := rfl
+  cases Option.some.inj (bound.symm.trans rightReg)
+  subst lhs
+  subst leftLoads
+  subst rightLoads
+  subst loads
+  subst occurrence
+  have run : OperandLoadRun mixedLoadedInput mixedLoadedOutput mainFn ⟨0⟩
+      [.synthetic (.instOperand mainFn ⟨0⟩ 6 0) (.load .copy temp (bytePlace 1).logical)] 5
+      0 [(⟨u8, .copy (bytePlace 1)⟩, some 0), (⟨u8, .copy (virtualByte 2)⟩, none)]
+      mixedSourceRead mixedLoadStart mixedAtAdd := by
+    refine .cons rfl rfl rfl
+      (show ([.synthetic (.instOperand mainFn ⟨0⟩ 6 0)
+        (.load .copy temp (bytePlace 1).logical)] : List (SSAOp low))[0]? =
+          some (.synthetic (.instOperand mainFn ⟨0⟩ 6 0) (.load .copy temp (bytePlace 1).logical)) from rfl)
+      ⟨u8, rfl, rfl⟩ mixedLoadTick ?_
+    intro value read evaluated
+    change some (byte 130, mixedSourceRead) = some (value, read) at evaluated
+    cases (Prod.mk.inj (Option.some.inj evaluated)).2
+    exact .skip right rfl (.nil rfl rfl rfl)
+  have lhsRead : mixedLoadedInput.readValue (language := L) mixedSourceRead
+      (.copy (bytePlace 1)) = some (byte 130, mixedSourceRead) := rfl
+  have rhsRead : mixedLoadedInput.readValue (language := L) mixedSourceRead
+      (.copy (virtualByte 2)) = some (byte 130, mixedSourceRead) := rfl
+  have replay := (rename.storedLoadPrefix (by rfl)).twoOperands (buildSSA_wf mixedLoadedBuilt)
+    left right rfl mixedLoadedPoint rename.fresh run lhsRead rhsRead
+  have prefixLoads := rename.storedLoadPrefix (by rfl)
+  obtain ⟨locals, graph, image, lookup, found, interval, _⟩ := prefixLoads.stored
+  have same := Option.some.inj (lookup.symm.trans (show AList.lookup mixedLoadedOutput.functions mainFn =
+    some ([(⟨0⟩, u8), (⟨1⟩, u8)], mixedTargetGraph) from by with_unfolding_all rfl))
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
+  cases Option.some.inj (found.symm.trans (show mixedTargetGraph.blocks.find? (·.id == ⟨0⟩) =
+    some mixedTargetBlock from by with_unfolding_all rfl))
+  have loadList : ([.synthetic (.instOperand mainFn ⟨0⟩ 6 0)
+      (.load .copy (⟨2⟩ : SSAValue EarlyTy u8) (bytePlace 1).logical)] : List (SSAOp low)) =
+      [.synthetic (.instOperand mainFn ⟨0⟩ 6 0) (.load .copy temp (bytePlace 1).logical)] :=
+    by with_unfolding_all exact interval.2
+  have loadEq := (List.cons.inj loadList).1
+  cases loadEq
+  have bindStep : ssaSem.step mixedLoadedOutput loadedSource mixedLoadStart :=
+    SSA.execution_step_iff.mpr (by with_unfolding_all exact mixedBindingTick)
+  have loadStep : ssaSem.step mixedLoadedOutput mixedLoadStart mixedAtAdd :=
+    SSA.execution_step_iff.mpr (by with_unfolding_all exact mixedLoadTick)
+  have reached := Concrete.Memory.finite_next (Concrete.Memory.finite_next mixedLoadPrefix_reached bindStep) loadStep
+  with_unfolding_all exact ⟨mixedLoadedBuilt, buildSSA_wf mixedLoadedBuilt, reached, rfl, replay.1, replay.2.1⟩
+
+#guard_msgs (drop info) in #print axioms residualLoadedWithLiveVirtual
 
 end ConcreteChecks.SSARenaming

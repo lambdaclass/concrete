@@ -1164,6 +1164,22 @@ private theorem read_preserves_unaddressed {memory : Memory lang profile}
 
 /-- Agreement on the materialized part of a point, also used at the
 intermediate states of a synthetic operand-load prefix. -/
+private theorem read_preserves_bytes {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty value} {op : MemoryRead _ lang.literal ty}
+    (evaluated : memory.readValue q op = some (value, read)) : read.bytes = q.bytes := by
+  cases op with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp evaluated
+    cases (Prod.mk.inj same).2
+    rfl
+  | copy place => exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ rfl
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, same⟩ := Option.bind_eq_some_iff.mp rest
+    split at same <;> cases (Prod.mk.inj (Option.some.inj same)).2 <;> rfl
+
 structure InstructionBacking (source target : Memory lang profile)
     (p q : MemoryRegisters language profile) : Prop where
   frame : p.frame = q.frame
@@ -1176,6 +1192,8 @@ structure InstructionBacking (source target : Memory lang profile)
   sourceUnique : p.initialized.Nodup
   targetUnique : q.initialized.Nodup
   sourceUnaddressed : p.addressIds = [] ∧ ∀ c ∈ p.callers, c.caller.addressIds = []
+  sharedRanges : p.materialized = q.materialized
+  sharedBytes : p.bytes = q.bytes
 
 theorem InstructionBacking.noAddressesAfterArgs {source target : Memory lang profile}
     {p q read : MemoryRegisters language profile} {types : List language.operands.Ty}
@@ -1257,7 +1275,9 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
   have frame := (Memory.readValue_frame evaluated).frame
   refine ⟨frame.trans point.frame, point.metadata, ?_, ?_, point.targetDetached,
     read_preserves_initialized_unique point.sourceUnique evaluated, point.targetUnique,
-    read_preserves_unaddressed point.sourceUnaddressed evaluated⟩
+    read_preserves_unaddressed point.sourceUnaddressed evaluated,
+    (Memory.readValue_frame evaluated).materialized.trans point.sharedRanges,
+    (read_preserves_bytes evaluated).trans point.sharedBytes⟩
   · intro root tracked
     rw [frame] at tracked
     exact virtualRead_preservesBacking rename evaluated point.sourceDetached tracked.choose_spec.2
@@ -1281,6 +1301,59 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
       change AList.lookup (AList.erase p.zeroValues _) root = none
       rw [erase_of_lookup_none _ _ moved.zero]
       exact original.zero
+
+/-- Reading a decoded target operand does not change materialized
+backing. A whole-register move leaves other roots and shared ownership intact. -/
+theorem InstructionBacking.afterTargetOperand {source target : Memory lang profile}
+    {p q next : MemoryRegisters language profile} {base ty value}
+    {operand : SSARead _ lang.literal ty}
+    (point : InstructionBacking source target p q)
+    (evaluated : target.readValue q (BIR.registerRead base operand) = some (value, next)) :
+    InstructionBacking source target p next := by
+  cases operand with
+  | literal lit =>
+    change target.readValue q (.literal lit) = some (value, next) at evaluated
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj eq).2 ▸ point
+  | value reg =>
+    unfold BIR.registerRead at evaluated
+    split at evaluated
+    · exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ point
+    · have frame := (Memory.readValue_frame evaluated).frame
+      have classified := loadValue_class (moveValue evaluated)
+      refine ⟨point.frame.trans frame.symm, point.metadata, ?_, point.sourceDetached, ?_,
+        point.sourceUnique, read_preserves_initialized_unique point.targetUnique evaluated,
+        point.sourceUnaddressed,
+        point.sharedRanges.trans (Memory.readValue_frame evaluated).materialized.symm,
+        point.sharedBytes.trans (read_preserves_bytes evaluated).symm⟩
+      · intro root tracked
+        have targetTracked : ∃ rootTy, source.rootType q.frame root = some rootTy ∧
+            source.classAt q.frame root = some .materialized := point.frame ▸ tracked
+        have physical := (point.metadata.classes _ _ targetTracked).trans targetTracked.choose_spec.2
+        exact (materializedBacking_afterVirtualMove (point.backing _ tracked).symm
+          (point.targetDetached _ classified) (fun same => by
+            rw [same] at physical
+            cases classified.symm.trans physical) evaluated).symm
+      · intro root virtual
+        exact read_preserves_detached (point.targetDetached root (frame ▸ virtual))
+          (fun place same => by cases same; exact .inl rfl) evaluated
+
+theorem InstructionBacking.afterTargetOperands {source target : Memory lang profile}
+    {p q next : MemoryRegisters language profile} {base values}
+    {operands : List (Sigma (SSARead _ lang.literal))}
+    (point : InstructionBacking source target p q)
+    (evaluated : target.readOperands (operands.map (BIR.operand base)) q = some (values, next)) :
+    InstructionBacking source target p next := by
+  induction operands generalizing q values with
+  | nil =>
+    cases evaluated
+    exact point
+  | cons operand tail ih =>
+    obtain ⟨⟨value, after⟩, read, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨⟨values, finish⟩, evaluated, same⟩ := Option.bind_eq_some_iff.mp rest
+    cases (Prod.mk.inj (Option.some.inj same)).2
+    exact ih (point.afterTargetOperand read) evaluated
 
 /-- Advancing only the logical source read changes virtual bindings
 exactly as prescribed by the read renaming. -/
@@ -1388,10 +1461,10 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
     have storedFrame := (writesPoint wrote).2.2.1.trans (openedFrame.trans targetFrame)
     have targetPhysical : rv.metaView.classAt q.frame place.root = some .materialized :=
       (point.metadata.classes _ _ trackedTarget).trans trackedTarget.choose_spec.2
-    refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, ?_, ?_, ?_,
-      read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
-      read_preserves_unaddressed point.sourceUnaddressed sourceValue⟩
-    · intro root sourceTracked
+    have shared (root : PlaceId) (sourceTracked : ∃ rootTy,
+        source.rootType sourceRead.frame root = some rootTy ∧
+        source.classAt sourceRead.frame root = some .materialized) :
+        MaterializedState sourceRead stored.advance root := by
       rw [sourceFrame] at sourceTracked
       obtain ⟨rootBacking, _, _⟩ := physical.afterSharedRead (point.backing _ sourceTracked)
         point.metadata.symm tracked point.sourceUnique point.targetUnique sourceValue evaluated
@@ -1417,6 +1490,10 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
       have saved := (MaterializedState.afterVirtualWrite backed different (openedDetach _ tempDetached) wrote).symm
       exact ⟨saved.frame, saved.live, saved.initialized, saved.moved, saved.materialized, saved.zeroValues,
         saved.bytes, saved.addressIds, saved.nextAddressId, saved.ownership⟩
+    have placed := shared place.root (sourceFrame.symm ▸ tracked)
+    refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, shared, ?_, ?_,
+      read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
+      read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes⟩
     · intro root classified
       rw [sourceFrame] at classified
       exact read_preserves_detached (point.sourceDetached root classified) (fun moved movedEq => by
@@ -1578,46 +1655,48 @@ theorem InstructionPoint.aggregateState {source target : Memory lang profile}
     · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at evaluated ⊢
       exact point.virtualOperandState (site := site) (.virtualMove slot) rfl evaluated
 
-/-- Empty destructure transfers no parameters. The aggregate read preserves
-the shared ranges and heap used to reflect the transfer checkpoint. -/
+/-- An empty destructure, whether its aggregate is materialized or
+virtual, transfers no destinations. The read preserves the shared
+allocation and therefore supplies the checkpoint at the empty batch. -/
 theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
-    {base p q q' ty origin fn block idx exhausting}
-    {place : Place language.operands.Ty ty} {rho : Rho language.operands.Ty lang.literal}
+    {base p q q' ty origin fn block idx exhausting value sourceRead}
+    {src : MemoryPlace language.operands.Ty ty} {aggregate : SSAAggregate _ ty}
+    {rho before after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
-    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
-      source.classAt p.frame place.root = some .materialized)
-    {before : Rho language.operands.Ty lang.literal}
-    (rename : InstRenames source fn block idx before
-      ⟨origin, .destructure ⟨place, .materialized⟩ []⟩
-      [.located origin (.destructure (.materialized place) [])] [] before)
+    (sameEntry : src.storage = .virtual → rho = before)
+    (tracked : src.storage = .materialized →
+      (∃ rootTy, source.rootType p.frame src.logical.root = some rootTy) ∧
+      source.classAt p.frame src.logical.root = some .materialized)
+    (evaluated : source.readValue p (aggregateRead src) = some (value, sourceRead))
+    (rename : InstRenames source fn block idx before ⟨origin, .destructure src []⟩
+      [.located origin (.destructure aggregate [])] [] after)
     (step : target.InstructionStepWith q q' false true
-      (decodeInst base (.destructure (.materialized place) [])) exhausting) :
-    ∃ p', source.InstructionStep p p' false (.destructure ⟨place, .materialized⟩ []) exhausting ∧
-      MaterializedState p' q' place.root := by
-  have backing := point.backing place.root tracked
-  have targetTracked := point.frame ▸ tracked
-  have aggregate : AggregateState source target base p q
-      (fun ps qs => MaterializedState ps qs place.root) ⟨place, .materialized⟩
-      (.materialized place) := by
-    refine ⟨point.metadata.restrict ?_, backing.symm, ?_⟩
-    · rintro _ _ ⟨rfl, rfl⟩
-      exact targetTracked
-    · intro value ps qs left right
-      by_cases copy : language.operands.isCopy ty = true
-      · simp only [aggregateRead, copy, ite_true] at left right
-        exact (backing.afterSharedRead backing point.metadata.symm tracked
-          point.sourceUnique point.targetUnique (mode := .copy) left right).1
-      · simp only [aggregateRead, Bool.eq_false_iff.mpr copy, Bool.false_eq_true, ite_false] at left right
-        exact (backing.afterSharedRead backing point.metadata.symm tracked
-          point.sourceUnique point.targetUnique (mode := .move) left right).1
-  have parameters : ParameterState source target base
-      (fun ps qs => MaterializedState ps qs place.root) [] [] :=
+      (decodeInst base (.destructure aggregate [])) exhausting) :
+    ∃ p', source.InstructionStep p p' false (.destructure src []) exhausting ∧
+      (p'.frame = q'.frame ∧ p'.materialized = q'.materialized ∧ p'.bytes = q'.bytes) := by
+  let related := fun (ps qs : MemoryRegisters language profile) =>
+    ps.frame = qs.frame ∧ ps.materialized = qs.materialized ∧ ps.bytes = qs.bytes
+  have parameters : ParameterState source target base related [] [] :=
     ParameterState.empty (fun _ _ _ => rfl) fun _ _ _ shared checkpoint =>
-      (point.metadata.sharedCheckpoint shared.frame.symm shared.materialized.symm shared.bytes.symm).mp checkpoint
-  exact destructure_step rename point.metadata.declarations.symm aggregate parameters
-    (fun _ _ shared => ⟨shared.frame, shared.live, shared.initialized, shared.moved,
-      shared.materialized, shared.zeroValues, shared.bytes, shared.addressIds,
-      shared.nextAddressId, shared.ownership⟩) step
+      (point.metadata.sharedCheckpoint shared.1.symm shared.2.1.symm shared.2.2.symm).mp checkpoint
+  cases rename with
+  | destructure read fields =>
+    have keep : ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
+        target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (v, qs) → related ps qs := by
+      intro v ps qs left right
+      have sourceFrame := Memory.readValue_frame left
+      have targetFrame := Memory.readValue_frame right
+      exact ⟨sourceFrame.frame.trans (point.frame.trans targetFrame.frame.symm),
+        sourceFrame.materialized.trans (point.sharedRanges.trans targetFrame.materialized.symm),
+        (read_preserves_bytes left).trans (point.sharedBytes.trans (read_preserves_bytes right).symm)⟩
+    have state : AggregateState source target base p q related src aggregate := by
+      cases read with
+      | materialized => exact point.aggregateState (.instOperand fn block idx 0) .materialized tracked evaluated keep
+      | virtual binding =>
+        cases sameEntry rfl
+        exact point.aggregateState (.instOperand fn block idx 0) (.virtual binding) tracked evaluated keep
+    exact destructure_step (fn := fn) (block := block) (idx := idx) (origin := origin) (.destructure read fields) point.metadata.declarations.symm state parameters
+      (fun _ _ shared => shared) step
 
 /-- A dropped binding or a stored assignment uses the same read
 correspondence. When an assignment is stored, the write uses the backing
@@ -1685,6 +1764,51 @@ private theorem write_live {memory : Memory lang profile} {p next : MemoryRegist
     rw [live] at contradiction
     cases contradiction
 
+
+/-- A virtual bind or assignment changes the name in the source
+environment and uses the already prepared target operand as its value. -/
+theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
+    {base p q saved ty root value}
+    {rho : Rho language.operands.Ty lang.literal} {operand : SSARead _ lang.literal ty}
+    (environment : VirtualEnvironment source target base rho p q)
+    (agreement : operandValue target base q operand = some value)
+    (written : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    VirtualEnvironment source target base (updateRho rho root (some ⟨ty, operand⟩)) saved q := by
+  intro other argTy arg bound
+  by_cases equal : other = root
+  · subst other
+    simp only [updateRho, ite_true, Option.some.injEq] at bound
+    cases bound
+    exact written.2.2.2.1.trans agreement.symm
+  · have original : rho other = some ⟨argTy, arg⟩ := by
+      simpa [updateRho, equal] using bound
+    exact (virtualLoad_afterDefinition equal (write_class written)
+      (q := p) (opened := p) (by rw [write_live written]; rfl) written).trans
+      (environment _ _ _ original)
+
+/-- An elided bind or assignment can still contain a physical load. Its
+definition supplies the new binding and preserves earlier register names. -/
+theorem InstructionPoint.virtualTransferWithLoad {rv : RegView lang profile} {source : Memory lang profile}
+    {base p q loaded sourceRead saved ty site mode value exhausting root}
+    {rho : Rho language.operands.Ty lang.literal}
+    {src : Place language.operands.Ty ty} {temp : SSAValue _ ty}
+    (point : InstructionPoint source rv.metaView base rho p q)
+    (tracked : ∃ rootTy, source.rootType p.frame src.root = some rootTy ∧
+      source.classAt p.frame src.root = some .materialized)
+    (registerClass : rv.metaView.classAt q.frame (BIR.register base temp).logical.root = some .virtual)
+    (distinct : ∀ root regTy (reg : SSAValue _ regTy),
+      rho root = some ⟨regTy, .value reg⟩ → reg.id ≠ temp.id)
+    (tick : rv.opStep q loaded (decodeRegOp base (.synthetic site (.load mode temp src))) exhausting)
+    (evaluated : source.readValue p (mode.toMemoryRead ⟨src, .materialized⟩) = some (value, sourceRead))
+    (written : source.Writes sourceRead (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    exhausting = false ∧
+      OperandState source rv.metaView base p loaded (mode.toMemoryRead ⟨src, .materialized⟩) (.value temp) ∧
+      VirtualEnvironment source rv.metaView base (updateRho rho root (some ⟨ty, .value temp⟩)) saved loaded := by
+  obtain ⟨normal, _, _, found, operand, _⟩ := syntheticLoad_simulates
+    point.metadata (point.frame ▸ tracked) (point.backing _ tracked).symm registerClass tick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (found.symm.trans evaluated))
+  have readPoint := point.afterSyntheticLoad tracked registerClass tick evaluated distinct
+  exact ⟨normal, OperandState.of_readValue evaluated operand, readPoint.virtual.afterTransfer operand written⟩
 
 theorem InstructionBacking.afterFirstWriteBacking {source target : Memory lang profile}
     {base p q opened mid saved flagOpen}

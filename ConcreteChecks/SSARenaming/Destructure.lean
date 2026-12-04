@@ -162,7 +162,7 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
     have point : InstructionPoint destructureInput dView.metaView 1 emptyRho dBuilt dBuilt := by
       refine ⟨⟨rfl, buildSSA_placementMetadata destructureBuilt.1, ?_, ?_, ?_,
-        by decide, by decide, ⟨rfl, nofun⟩⟩, nofun⟩
+        by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩, nofun⟩
       · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       · intro root classified
         by_cases same : root = ⟨0⟩
@@ -188,8 +188,11 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation, _⟩ := stored
       exact ⟨_, derivation.emptyMaterializedDestructure⟩
     obtain ⟨_, structural⟩ := structural
-    obtain ⟨p, simulated, _⟩ := point.destructureEmpty
-      ⟨emptyTy, rfl, rfl⟩ structural tick
+    obtain ⟨p, simulated, _⟩ := point.destructureEmpty (by
+      intro impossible
+      change StorageClass.materialized = .virtual at impossible
+      cases impossible)
+      (fun _ => ⟨⟨emptyTy, rfl⟩, rfl⟩) (show _ = some (dValue, dMoved) from rfl) structural tick
     have same : p = dSplit := by
       obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated
       change some (dValue, dMoved) = some (value, read) at readEq

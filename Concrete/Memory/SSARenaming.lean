@@ -79,6 +79,20 @@ theorem ReadRenames.literalEnvironment {site : CFGSite} {ty : language.operands.
   cases rename
   rfl
 
+theorem ReadRenames.materializedCopyLoad {site : CFGSite} {ty : language.operands.Ty}
+    {rho after : Rho _ lang.literal} {place : Place _ ty} {ops operand}
+    (rename : ReadRenames (language := language) site rho (.copy ⟨place, .materialized⟩) ops operand after) :
+    ∃ reg, ops = [.synthetic site (.load .copy reg place)] ∧ operand = .value reg ∧ after = rho := by
+  cases rename
+  exact ⟨_, rfl, rfl, rfl⟩
+
+theorem ReadRenames.virtualCopyOperand {site : CFGSite} {ty : language.operands.Ty}
+    {rho after : Rho _ lang.literal} {root : PlaceId} {ops operand}
+    (rename : ReadRenames (language := language) site rho (.copy ⟨⟨root, []⟩, .virtual⟩) ops operand after) :
+    rho root = some ⟨ty, operand⟩ := by
+  cases rename with
+  | virtualCopy bound => exact bound
+
 theorem ReadRenames.loads_eq_nil {site : CFGSite} {ty : language.operands.Ty}
     {before after : Rho _ lang.literal} {read : MemoryRead _ lang.literal ty} {ops operand}
     (rename : ReadRenames (language := language) site before read ops operand after)
@@ -127,6 +141,21 @@ inductive OperandsRename (site : Nat → CFGSite) :
       ReadRenames (site i) before read loads operand middle →
       OperandsRename site (i + 1) middle reads tail operands after →
       OperandsRename site i before (⟨ty, read⟩ :: reads) (loads ++ tail) (⟨ty, operand⟩ :: operands) after
+
+/-- The list view of the dependent argument sequence retains its types. -/
+def typedArgs {Ty : Type} {Read : Ty → Type} {types : List Ty} :
+    Args Read types → List (Sigma Read)
+  | .nil => []
+  | .cons head tail => ⟨_, head⟩ :: typedArgs tail
+
+theorem ArgsRename.operands {site : Nat → CFGSite} {types : List language.operands.Ty}
+    {src : Args (MemoryRead _ lang.literal) types} {dst : Args (SSARead _ lang.literal) types}
+    {index before after loads}
+    (rename : ArgsRename (language := language) site index before src loads dst after) :
+    OperandsRename (language := language) site index before (typedArgs src) loads (typedArgs dst) after := by
+  induction rename with
+  | nil => exact .nil
+  | cons first _ ih => exact .cons first ih
 
 inductive CallDestRenames : Rho language.operands.Ty lang.literal →
     Option (Sigma (MemoryPlace language.operands.Ty)) → Option (Sigma (SSADest language.operands.Ty)) →
@@ -239,6 +268,21 @@ def SharedDestinationsDisjoint {Ty : Type} {ty flagTy : Ty}
   match sum, flag with
   | .place sum, .place flag => placesDisjoint sum flag
   | _, _ => True
+
+private theorem lowerDest_avoids {slice : Slice} {env reference : Env slice} {ty : EarlyTy}
+    {dst : MemoryPlace _ ty} {fresh value after next}
+    (lowered : lowerDest env dst fresh = .ok (value, after, next))
+    (bounded : reference.Below fresh)
+    {root argTy} {reg : SSAValue EarlyTy argTy}
+    (binding : reference root = some ⟨argTy, .value reg⟩)
+    {defined} (member : defined ∈ destDefs value) : reg.id ≠ defined.2.id := by
+  cases value with
+  | place => cases member
+  | reg value =>
+    cases List.mem_singleton.mp member
+    change reg.id ≠ value.id
+    rw [((lowerDest_fresh lowered).2 value rfl).1]
+    exact Nat.ne_of_lt (bounded root argTy reg binding)
 
 private theorem lowerDest_disjoint {slice : Slice} {before : Env slice} {ty flagTy : EarlyTy}
     {dst : MemoryPlace _ ty} {flag : MemoryPlace _ flagTy}
@@ -465,11 +509,12 @@ theorem lowerOperation_renames {slice : Slice} {memory : EarlyMem slice profile}
     {opcode types ty} {dst : MemoryPlace EarlyTy ty} {op : (EarlyLowering slice).operation opcode types ty}
     {args checks addresses} {inactive}
     (classified : classifyResidualAdd (.op dst op args checks addresses) = .other inactive)
+    (bounded : env.Below fresh)
     (lowered : lowerInsts classes graph plans fn block idx env
       (⟨origin, .op dst op args checks addresses⟩ :: rest) ending fresh blockFresh = .ok segment) :
     ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
-        ⟨origin, .op dst op args checks addresses⟩ ops origins after ∧ segment.body = ops ++ tail := by
+        ⟨origin, .op dst op args checks addresses⟩ ops origins after ∧ segment.body = ops ++ tail ∧ env.AvoidsDefs ops := by
   rw [lowerInsts.eq_6 classes graph plans fn block idx env ending fresh blockFresh origin rest
     opcode types ty dst op args checks addresses inactive classified] at lowered
   simp only [bind, Except.bind, pure, Except.pure] at lowered
@@ -486,18 +531,25 @@ theorem lowerOperation_renames {slice : Slice} {memory : EarlyMem slice profile}
       split at lowered
       · cases lowered
       · cases lowered
-        exact ⟨_, _, [], _, .operation inactive (lowerArgs_renames read) (lowerDest_renames dest),
-          (List.append_assoc loads [_] _).symm⟩
+        refine ⟨_, _, [], _, .operation inactive (lowerArgs_renames read) (lowerDest_renames dest),
+          (List.append_assoc loads [_] _).symm, ?_⟩
+        let operation : SSAOp (EarlyLowering slice) := .located origin
+          (.op dest' op operands checks (addresses.map fun p => ⟨p.1, p.2.logical⟩))
+        refine (lowerArgs_avoidsDefs read bounded).append (right := [operation]) ?_
+        intro root ty reg binding emitted member defined definition
+        cases List.mem_singleton.mp member
+        exact lowerDest_avoids dest (bounded.mono (lowerArgs_mono read)) binding definition
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem lowerCall_renames {slice : Slice} {memory : EarlyMem slice profile}
     {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
     {callee dst args checks}
+    (bounded : env.Below fresh)
     (lowered : lowerInsts classes graph plans fn block idx env
       (⟨origin, .call callee dst args checks⟩ :: rest) ending fresh blockFresh = .ok segment) :
     ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
-        ⟨origin, .call callee dst args checks⟩ ops origins after ∧ segment.body = ops ++ tail := by
+        ⟨origin, .call callee dst args checks⟩ ops origins after ∧ segment.body = ops ++ tail ∧ env.AvoidsDefs ops := by
   rw [lowerInsts.eq_11] at lowered
   simp only [bind, Except.bind, pure, Except.pure] at lowered
   split at lowered
@@ -511,7 +563,13 @@ theorem lowerCall_renames {slice : Slice} {memory : EarlyMem slice profile}
       split at lowered
       · cases lowered
       · cases lowered
-        exact ⟨_, _, [], _, .call (lowerOperands_renames read) .none, (List.append_assoc loads [_] _).symm⟩
+        refine ⟨_, _, [], _, .call (lowerOperands_renames read) .none,
+          (List.append_assoc loads [_] _).symm, ?_⟩
+        refine (lowerOperands_avoidsDefs read bounded).append
+          (right := [.located origin (.call callee none operands checks)]) ?_
+        intro root ty reg binding emitted member defined definition
+        cases List.mem_singleton.mp member
+        cases definition
     | some dst =>
       obtain ⟨ty, place⟩ := dst
       dsimp only at lowered
@@ -523,18 +581,24 @@ theorem lowerCall_renames {slice : Slice} {memory : EarlyMem slice profile}
         split at lowered
         · cases lowered
         · cases lowered
-          exact ⟨_, _, [], _, .call (lowerOperands_renames read) (.some (lowerDest_renames dest)),
-            (List.append_assoc loads [_] _).symm⟩
+          refine ⟨_, _, [], _, .call (lowerOperands_renames read) (.some (lowerDest_renames dest)),
+            (List.append_assoc loads [_] _).symm, ?_⟩
+          refine (lowerOperands_avoidsDefs read bounded).append
+            (right := [.located origin (.call callee (some ⟨ty, dest'⟩) operands checks)]) ?_
+          intro root ty reg binding emitted member defined definition
+          cases List.mem_singleton.mp member
+          exact lowerDest_avoids dest (bounded.mono (lowerOperands_mono read)) binding definition
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem lowerBind_renames {slice : Slice} {memory : EarlyMem slice profile}
     {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
     {ty} {dst : MemoryPlace EarlyTy ty} {read}
+    (bounded : env.Below fresh)
     (lowered : lowerInsts classes graph plans fn block idx env
       (⟨origin, .bind dst read⟩ :: rest) ending fresh blockFresh = .ok segment) :
     ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
-        ⟨origin, .bind dst read⟩ ops origins after ∧ segment.body = ops ++ tail := by
+        ⟨origin, .bind dst read⟩ ops origins after ∧ segment.body = ops ++ tail ∧ env.AvoidsDefs ops := by
   rw [lowerInsts.eq_4] at lowered
   simp only [bind, Except.bind, pure, Except.pure] at lowered
   split at lowered
@@ -548,7 +612,12 @@ theorem lowerBind_renames {slice : Slice} {memory : EarlyMem slice profile}
       split at lowered
       · cases lowered
       · cases lowered
-        exact ⟨_, _, [], _, .bind (lowerRead_renames readOk) .materialized, rfl⟩
+        refine ⟨_, _, [], _, .bind (lowerRead_renames readOk) .materialized, rfl, ?_⟩
+        refine (lowerRead_avoidsDefs readOk bounded).append
+          (right := [.located origin (.assign ⟨root, path⟩ operand)]) ?_
+        intro _ _ _ _ emitted member _ defined
+        cases List.mem_singleton.mp member
+        cases defined
     | virtual =>
       cases path with
       | cons _ _ => cases lowered
@@ -557,17 +626,19 @@ theorem lowerBind_renames {slice : Slice} {memory : EarlyMem slice profile}
         split at lowered
         · cases lowered
         · cases lowered
-          exact ⟨_, _, [origin], _, .bind (lowerRead_renames readOk) .virtual, rfl⟩
+          exact ⟨_, _, [origin], _, .bind (lowerRead_renames readOk) .virtual, rfl,
+            (lowerRead_avoidsDefs readOk bounded).append (right := []) (by intro _ _ _ _ _ absent; cases absent)⟩
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem lowerAssign_renames {slice : Slice} {memory : EarlyMem slice profile}
     {classes graph plans fn block idx} {env : Env slice} {origin rest ending fresh blockFresh segment}
     {ty} {dst : MemoryPlace EarlyTy ty} {read}
+    (bounded : env.Below fresh)
     (lowered : lowerInsts classes graph plans fn block idx env
       (⟨origin, .assign dst read⟩ :: rest) ending fresh blockFresh = .ok segment) :
     ∃ (ops tail : Body slice) (origins : List Origin) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
-        ⟨origin, .assign dst read⟩ ops origins after ∧ segment.body = ops ++ tail := by
+        ⟨origin, .assign dst read⟩ ops origins after ∧ segment.body = ops ++ tail ∧ env.AvoidsDefs ops := by
   rw [lowerInsts.eq_5] at lowered
   simp only [bind, Except.bind, pure, Except.pure] at lowered
   split at lowered
@@ -581,7 +652,12 @@ theorem lowerAssign_renames {slice : Slice} {memory : EarlyMem slice profile}
       split at lowered
       · cases lowered
       · cases lowered
-        exact ⟨_, _, [], _, .assign (lowerRead_renames readOk) .materialized, rfl⟩
+        refine ⟨_, _, [], _, .assign (lowerRead_renames readOk) .materialized, rfl, ?_⟩
+        refine (lowerRead_avoidsDefs readOk bounded).append
+          (right := [.located origin (.assign ⟨root, path⟩ operand)]) ?_
+        intro _ _ _ _ emitted member _ defined
+        cases List.mem_singleton.mp member
+        cases defined
     | virtual =>
       cases path with
       | cons _ _ => cases lowered
@@ -590,7 +666,8 @@ theorem lowerAssign_renames {slice : Slice} {memory : EarlyMem slice profile}
         split at lowered
         · cases lowered
         · cases lowered
-          exact ⟨_, _, [origin], _, .assign (lowerRead_renames readOk) .virtual, rfl⟩
+          exact ⟨_, _, [origin], _, .assign (lowerRead_renames readOk) .virtual, rfl,
+            (lowerRead_avoidsDefs readOk bounded).append (right := []) (by intro _ _ _ _ _ absent; cases absent)⟩
 
 open ReferenceSSA ReferenceSSA.Register in
 /-- Invert successful lifetime lowering using the function's storage classification. -/
