@@ -14,6 +14,26 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-04-merge-rule"></a>
+## Decided 2026-12-04 — Proof steps merge when their theorems are true; derivable premises go to the next step's list
+
+Status: decided
+Source: owner
+
+Context: asked how to make development faster, the coordinator reported that slice 0's step-4
+review rounds had blocked on premises a lemma takes from its caller although they are derivable,
+which is stricter than the [2026-11-22 blocking rule](#decided-2026-11-22-roadmap-reordering),
+and proposed merging once the theorems are true with each deferred premise stated exactly on the
+next step's obligation list.
+
+Owner's answer (2026-12-04), verbatim:
+
+> yes do 3
+
+Decided: a proof step merges when its theorems are true and the build and checks pass; a derivable
+premise left to callers is non-blocking if it is stated exactly on the next step's obligation list.
+A vague, open-ended or possibly undischargeable premise still blocks.
+
 <a id="decided-2026-12-03-without-agy"></a>
 ## Decided 2026-12-03 — Slices 0–1: while agy is unavailable, Claude and Codex decide
 
