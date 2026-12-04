@@ -5325,6 +5325,32 @@ ConcreteSpec.Slice0.slice0_exits	Quot.sound propext
 ConcreteSpec.Slice0.slice0_never_traps	Quot.sound propext
 ConcreteSpec.Slice0.toCore.eq_1	
 ConcreteSpec.Slice0.toCore_injective	Quot.sound propext
+ConcreteSpec.Slice0Source.Fault.stuck.inj	
+ConcreteSpec.Slice0Source.Fault.stuck.injEq	propext
+ConcreteSpec.Slice0Source.Fault.stuck.sizeOf_spec	
+ConcreteSpec.Slice0Source.Fault.trap.inj	
+ConcreteSpec.Slice0Source.Fault.trap.injEq	propext
+ConcreteSpec.Slice0Source.Fault.trap.sizeOf_spec	
+ConcreteSpec.Slice0Source.add._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_2.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq	propext
+ConcreteSpec.Slice0Source.add.eq_1	propext
+ConcreteSpec.Slice0Source.evalBody.eq_1	propext
+ConcreteSpec.Slice0Source.evalBody.eq_2	propext
+ConcreteSpec.Slice0Source.evalBody.eq_3	propext
+ConcreteSpec.Slice0Source.evalBody.eq_def	propext
+ConcreteSpec.Slice0Source.evalExpr.eq_1	propext
+ConcreteSpec.Slice0Source.evalExpr.eq_2	propext
+ConcreteSpec.Slice0Source.evalExpr.eq_3	propext
+ConcreteSpec.Slice0Source.evalExpr.eq_def	propext
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_1	
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_2	
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_3	
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_4	
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_5	
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_6	
+ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_7	
 ConcreteSpec.Slot.moved.sizeOf_spec	
 ConcreteSpec.Slot.val.inj	
 ConcreteSpec.Slot.val.injEq	propext
@@ -6918,6 +6944,8 @@ ConcreteSpec.Surface0.Utf8.three_iff	Classical.choice Quot.sound propext
 ConcreteSpec.Surface0.Utf8.three_iff._proof_1_1	Classical.choice Quot.sound propext
 ConcreteSpec.Surface0.Utf8.two_iff	propext	+1 simp auxiliaries
 ConcreteSpec.Surface0.advance_decoding	Classical.choice Quot.sound propext
+ConcreteSpec.Surface0.checkBody.eq_1	
+ConcreteSpec.Surface0.checkLocatedBody.eq_1	
 ConcreteSpec.Surface0.commentBody_unique	propext
 ConcreteSpec.Surface0.decodes_exists_iff_utf8	Quot.sound propext
 ConcreteSpec.Surface0.decodes_head_inv	Classical.choice Quot.sound propext
@@ -10009,6 +10037,14 @@ _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.Layout.
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.Layout.byteSize.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.query.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.query.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalBody.match_1.eq_1	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalBody.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalBody.match_1.eq_3	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalExpr.match_1.eq_1	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalExpr.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalExpr.match_3.eq_1	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalExpr.match_3.eq_2	
+_private.ConcreteSpec.Spec.Slice0SourceSemantics.0.ConcreteSpec.Slice0Source.evalExpr.match_3.eq_3	
 _private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Atom.toCore.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice0Syntax.0.ConcreteSpec.Slice0.Expr.toCore.match_1.eq_1	

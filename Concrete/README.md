@@ -108,7 +108,7 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 |---|---|
 | Lexer | Successful lexing implies the lexical judgment (`Lex.lex_correct`). |
 | Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). `P_parse` is retired. |
-| Elaboration | The scalar frontend premise record (`FrontendPremises`) retains `P_elab` (preservation of evaluation by elaboration). |
+| Elaboration | `Admission.prepareParsed_preservesExecution` proves preservation of evaluation by elaboration for both modes. The source proof also identifies the first trapping operator. |
 | Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. Successful compilation preserves the Core outcome through Memory (`Stages.compile_core_correct`). |
 | SSA | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
@@ -203,7 +203,7 @@ The root inventory (`scripts/checks/root_inventory.txt`) lists each new root ent
   `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`).
   Later slices extend the shared surface grammar and must pass the same LL(1) check.
 - **`Derives : List Token → Surface0.Program → Prop`** binds token payloads as well as token kinds.
-- **Elaboration.** `ConcreteSpec/Spec/Surface0.lean` defines `Lexes`, `Derives` and `checkBody`. The declarative `Elaborates` relation lives in `Concrete/Theorem.lean`. Preservation of evaluation by elaboration is the open premise `P_elab`.
+- **Elaboration.** `ConcreteSpec/Spec/Surface0.lean` defines `Lexes`, `Derives` and `checkBody`. `Concrete/SourcePreparationProof.lean` proves the declarative `Elaborates` relation and execution preservation. `Slice0Source.run` defines source execution and `prepareSurface0_preservesExecution` proves it agrees with prepared Core.
 - **Refusals.** The driver distinguishes syntax errors, decided forms outside the supported grammar, and checker refusals. The manifest exercises each class.
 
 ## Behaviours: the fuel-free semantic interface
@@ -212,15 +212,9 @@ Scalar Core, MIR and Memory are compared on outcomes. BIR's `behaviour` distingu
 
 ## Premises and target profile
 
-The live definitions in `Concrete/Premises.lean` are `FrontendPremises` (`elaborate`; `P_parse` is retired and proved directly by `FrontendPremises.parse_discharged`) and, under `Concrete.Native`, `BackendModel`, `LLVMPremises`, `World` and `Premises`. The original Slice 0 design sketch below uses earlier names. The current theorems are `Native.lcb_emit_correct` and `Native.observed_behaviour`.
+The live definitions in `Concrete/Premises.lean` are `FrontendPremises.parse_discharged` and, under `Concrete.Native`, `BackendModel`, `LLVMPremises`, `World` and `Premises`. The original Slice 0 design sketch below uses earlier names. The current theorems are `Native.lcb_emit_correct` and `Native.observed_behaviour`.
 
 ```lean
-/-- Claims about fixed frontend implementations, used only by the universal theorem.
-    The certificate checks parsing and elaboration for each compilation (below). -/
-structure FrontendPremises : Prop where
-  /-- P_parse (implementation), until the generic table-parser theorem lands. -/
-  parse : ∀ eof toks ast, Parse.parse eof toks = .ok ast → Surface0.Derives toks ast
-
 /-- The target profile: the pinned triple, the toolchain store paths, the stack budget, and
     `maxSlots`, the largest BIR frame the profile vouches for under that budget. `compile` refuses
     a program whose frame exceeds `maxSlots` ("unsupported: exceeds the profile's frame bound").
@@ -303,7 +297,6 @@ The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS. The 
 
 | Premise | Trust class | Retired by |
 |---|---|---|
-| P_elab | implementation | ANF and resolution preservation |
 | P_print | implementation | an LLVM-IR semantics; not planned for slice 0 |
 | P_toolchain[llvm] | toolchain | not planned |
 | P_toolchain[lcb] | toolchain | LCB's own proofs (C01–C03 and beyond) |
@@ -485,7 +478,6 @@ def lowerContract (f : Core.Program × Tokens → Except Refusal MIR.Program) : 
 
 inductive Evidence (C : Prop) where
   | proof (h : C)
-  | frontend (h : FrontendPremises → C)                      -- P_parse, P_elab
   | native {ι} (B : ι → Backend) (C' : ι → Prop) (hC : C = ∀ i, C' i)
       (h : ∀ i N T, NativePremises (B i) N T → C' i)  -- the stage's OWN backend family
 
@@ -618,7 +610,7 @@ R-0575 would expose these reports per file or function through a facts subcomman
 6. **Unchecked differential.** The conformance gate compares the manifest trap observations, including stderr, with both backends on x86-64 Linux and AArch64 macOS.
 7. **Certificates.** General acceptance and refusal certificate emission is a roadmap obligation.
 8. **Reproducibility.** CI compares the emitted fixture artifacts from independent builds and compares the manifests from two Linux runners. See [Reproducible builds](#reproducible-builds-owner-2026-11-07).
-9. **Trusted base.** `FrontendPremises` and `Native.Premises` are Lean structures in `Concrete/Premises.lean`. The gate prints `Premises.report`, including the prose premise registry, theorem axioms and their types. It compares the report and toolchain pins with `tests/golden/slice0_trusted_base.txt` and the README's open-premise table with `Premises.tableRow`.
+9. **Trusted base.** `Concrete/Premises.lean` defines `Native.Premises` and inventories the remaining assumptions. The gate prints `Premises.report`, including the prose premise registry, theorem axioms and their types. It compares the report and toolchain pins with `tests/golden/slice0_trusted_base.txt` and the README's open-premise table with `Premises.tableRow`.
 10. **Sanitizers** (owner, 2026-11-07; UBSan dropped by the owner, 2026-11-08; implemented in `scripts/checks/compiler/slice0_artifacts.sh`): each paired executable fixture also runs built with LLVM ASan in CI, and must give the same observation with no sanitizer report. ASan instruments only functions marked `sanitize_address`, which clang's C front end adds and the printed IR lacks, so the sanitizer build adds it to every definition (the native helper's sanitizer mode); a control body with an out-of-bounds load must be reported. There is no UBSan leg: UBSan's checks are inserted by clang's C front end, so on LLVM IR input it checks nothing. No C is compiled in slice 0, and the LLVM-level undefined behaviour of the printed IR (poison, `unreachable`) stays P_print's.
 11. **Binary size** (owner, 2026-11-07; implemented, same script): the size of each paired fixture's executable (bytes and text size, pinned `llvm-size`), per backend and target, is recorded per run in `sizes.tsv`, uploaded with the job. Report-only: it never fails a run. **Compile time** (owner, 2026-11-08; same script, report-only): each example's emit step (the Lean emitter, Lean start-up included) and native step (clang and LCB's command line) in wall-clock milliseconds, next to its budget (the step's time bound), in `compile_times.tsv`.
 12. **Stack bound** (owner, 2026-11-07; implemented in the same script and `lib/stack_bound.py`; the `aarch64-macos` run check with LLDB, 2026-11-08): a stack bound for the analyzed Concrete code in each paired fixture's linked executables, checked against a run on the two CI targets. The analysis follows every path of the Concrete-owned code, instruction by instruction from an explicit set of modelled instructions, (`main`, `concrete_rt_write_all`, `concrete_body`) over the disassembly's control-flow graph, tracking the stack and frame pointers' depth below `main`'s entry and every byte addressed relative to them (so the red zone), refusing an access deeper than the target's red zone below the stack pointer (128 bytes on x86-64 System V and on Apple arm64, none under AAPCS64 on Linux: deeper bytes may be overwritten by a signal handler), and fails closed on anything it does not model (an instruction outside the set, another stack-pointer write, frame- or link-register writeback, an indirect branch or call, a stack pointer copied out, an indexed stack address, a stack read of bytes the function has not itself written on every path since its last call (so no stale saved frame pointer is ever loaded), a saved slot read other than by the modelled restore, two depths meeting, recursion, a call to a function neither owned nor a PLT/stub). The external calls (`write`, `_exit`, `abort`) are listed with the depth at their entry; their own use, and that `_exit` and `abort` do not return, are the libc premise. On x86-64 Linux the run check single-steps the owned code under the pinned gdb and requires the measured depth to be within the bound, for a complete run only (stopped first at `main`, back at each external call's return address, no signal, the expected exit status). The measured depth is the lowest of the stack pointer and every stack byte a stepped instruction addresses (`lib/stack_access.py` evaluates each memory operand), so a red-zone access is counted, and one deeper than the red zone is an error. A control links a `main` that stores at the red zone's edge without moving the stack pointer and requires bound 128 and measured 128 (on AArch64 it first allocates and frees a 144-byte frame with a pre-indexed store, judged against the new stack pointer, so 144); with a 120-byte red zone the same run gives no measurement. On Mach-O each stub entry's imported symbol comes from the indirect symbol table (the Mach-O indirect-symbol view of `llvm-objdump`), since the disassembly names only the `__stubs` section. On `aarch64-macos` the run check is the same, under Apple's LLDB (`/usr/bin/lldb`, `lib/stack_measure_lldb.py`; an external call's return address is the link register); LLDB is not pinned (Apple's signed debugserver is the only one allowed to attach), so its version is printed in the gate log. `stack.tsv` records bound, measurement and externals.
@@ -671,7 +663,6 @@ These follow-ups record the earlier design. The roadmap governs staging.
 
 - **Retire premises:**
   - parser soundness (P_parse), using the enforced `CheckedGrammar` and `CheckedTable`;
-  - ANF and resolution preservation (P_elab);
   - a proof of the decoding entry against a libc model (P_rt).
 - **P_toolchain[lcb].** Production LCB toolchain correctness remains a named premise on all three hosts recognized by the native helper.
 - **Encoded result.** It works while LCB's verified profile has no calls, memory or traps. When it gains them, revisit the encoding: an external trap call, or a multi-function encoding.

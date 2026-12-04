@@ -22,8 +22,9 @@ and checks and runs it as `toCore q`.
 
 What slice 0 leaves out of slice 1: structs and destructuring, `bool`, the integer types other than
 `u8`, `move` (every slice-0 value is Copy), and `let _`. Grouping and nested expressions such as
-`a + b + c` are surface forms that elaboration turns into A-normal form; elaboration is an open
-obligation (README).
+`a + b + c` are surface forms that elaboration turns into A-normal form.
+`Spec/Slice0SourceSemantics.lean` gives their execution rules, and
+`prepareSurface0_preservesExecution` proves preservation by elaboration.
 
 Every slice-0 value is statically known (Q6.2): a literal is known, and a local is bound to a known
 literal or a known sum. So a checked `+` that could overflow is a known violation, refused (Q6.1),

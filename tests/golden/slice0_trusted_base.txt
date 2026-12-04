@@ -1,4 +1,3 @@
-premise P_elab [implementation] retired-by: ANF and resolution preservation :: successful elaboration preserves the source AST evaluator's outcome in Core
 premise P_print [implementation] retired-by: an LLVM-IR semantics; not planned for slice 0 :: the printed LLVM text of a WF BIR means at most the BIR behaviour, encoded
 premise P_toolchain[llvm] [toolchain] retired-by: not planned :: every result the linked LLVM body produces is one its text means
 premise P_toolchain[lcb] [toolchain] retired-by: LCB's own proofs (C01–C03 and beyond) :: every result the linked LCB body produces is one its function means (LCB's named trust boundaries)
@@ -22,6 +21,11 @@ theorem Concrete.Parse.parseStream_parity axioms: propext, Quot.sound
 theorem Concrete.Parse.parseStreamWithRefusal_ne_error_none axioms: propext, Quot.sound
 theorem Concrete.Parse.parseStream_exhaustive axioms: propext, Quot.sound
 theorem Concrete.FrontendPremises.parse_discharged axioms: propext, Quot.sound
+theorem Concrete.Admission.prepareParsed_preservesExecution axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.ImageTheorem.ElaborationContract.sound axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.ImageTheorem.sourceTrap_coreObservation axioms: propext, Classical.choice, Quot.sound
+theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated axioms: propext, Classical.choice, Quot.sound
+theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_firstTrap axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.Parse.driver_registry_parse_parity axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.Parse.parseForDriver_derives axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.Lex.lex_correct axioms: propext, Classical.choice, Quot.sound
