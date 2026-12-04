@@ -29,6 +29,45 @@ theorem buildSSA_resource {slice : Slice} {profile : Profile} {memory : EarlyMem
     · simp [preflightResidualChecks, policy, preflightLifetimes, live, lifetimeRefusal, bind, Except.bind] at refused
   · simp [preflightResidualChecks, policy, residualCheckRefusal, bind, Except.bind] at refused
 
+/-- The lowerer determines the payload of any accepted producer run. This lets
+a closed acceptance check use the Boolean verdict while payload observations
+reduce only the lowerer. -/
+theorem buildSSA_eq_candidate {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {functions}
+    (lowered : Register.lowerFunctions memory.storage memory.functions = .ok functions)
+    (accepted : (buildSSA memory).isOk = true) :
+    buildSSA memory = .ok (Register.candidate memory functions) := by
+  unfold buildSSA at accepted ⊢
+  cases policy : preflightResidualChecks memory with
+  | error => simp [policy, bind, Except.bind, Except.isOk, Except.toBool] at accepted
+  | ok =>
+    cases lifetimes : preflightLifetimes memory with
+    | error => simp [policy, lifetimes, bind, Except.bind, Except.isOk, Except.toBool] at accepted
+    | ok =>
+      let candidate := Register.candidate memory functions
+      cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice) candidate with
+      | false =>
+        simp [candidate] at formed
+        simp [policy, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw,
+          Except.isOk, Except.toBool] at accepted
+      | true =>
+        cases checked : checkProducerRenaming memory candidate with
+        | error =>
+          simp [candidate] at formed checked
+          simp [policy, lifetimes, lowered, formed, checked, Except.mapError, bind, Except.bind,
+            Except.isOk, Except.toBool] at accepted
+        | ok result =>
+          simp [candidate] at formed checked
+          simp [lowered, formed, checked, Except.mapError, bind, Except.bind,
+            pure, Except.pure]
+
+theorem except_eq_ok_get {ε α : Type} (run : Except ε α)
+    (accepted : run.toOption.isSome = true) :
+    run = .ok (run.toOption.get accepted) := by
+  cases run with
+  | error => cases accepted
+  | ok => rfl
+
 /-- Successful production carries the result of the program renaming checker. -/
 private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :

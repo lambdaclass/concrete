@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.SSARenamingSteps
 import Concrete.Memory.ReferenceSSAValidation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
@@ -120,20 +121,33 @@ def edgeOutput : Output :=
 private theorem registered {m : Mem} {s : Output} (run : edge.run m = .ok s) :
     s.WF (language := L) := buildSSA_wf run
 
+private theorem registeredCandidate {m : Mem} {functions} {expected : Output}
+    (lowered : Register.lowerFunctions m.storage m.functions = .ok functions)
+    (candidate : Register.candidate m functions = expected)
+    (accepted : (edge.run m).isOk = true) :
+    edge.run m = .ok expected :=
+  candidate ▸ buildSSA_eq_candidate lowered accepted
+
 theorem destructureBuilt :
     edge.run destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput := by
-  refine ⟨?_, registered (m := destructureInput) ?_⟩ <;> with_unfolding_all rfl
+  have built := registeredCandidate (m := destructureInput) (expected := destructureOutput)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  exact ⟨built, registered built⟩
 
 theorem residualBuilt :
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput := by
-  refine ⟨?_, registered (m := residualInput) ?_⟩ <;> with_unfolding_all rfl
+  have built := registeredCandidate (m := residualInput) (expected := residualOutput)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  exact ⟨built, registered built⟩
 
 theorem edgeBuilt :
     edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
-  refine ⟨?_, registered (m := edgeInput) ?_⟩ <;> with_unfolding_all rfl
+  have built := registeredCandidate (m := edgeInput) (expected := edgeOutput)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  exact ⟨built, registered built⟩
 
 private def checkedEdgeOutput : Output :=
-  (edge.run edgeInput).toOption.get (by rw [edgeBuilt.1]; rfl)
+  edgeOutput
 
 private def boundaryOrigin : Origin :=
   { origin with operation := ⟨origin.operation.id + 1⟩ }
@@ -145,8 +159,16 @@ private def boundaryInput : Mem :=
     (locals, {graph with blocks})) edgeInput.functions
   {edgeInput with functions}
 
+private def boundaryLowered := Register.lowerFunctions boundaryInput.storage boundaryInput.functions
+
+private theorem boundaryLoweredOk : boundaryLowered.toOption.isSome = true := by decide +kernel
+
 private def checkedBoundaryOutput : Output :=
-  (edge.run boundaryInput).toOption.get (by decide +kernel)
+  Register.candidate boundaryInput (boundaryLowered.toOption.get boundaryLoweredOk)
+
+theorem boundaryBuilt : edge.run boundaryInput = .ok checkedBoundaryOutput :=
+  buildSSA_eq_candidate (memory := boundaryInput)
+    (except_eq_ok_get boundaryLowered boundaryLoweredOk) (by decide +kernel)
 
 private def withoutOrigin (output : Output) : Output :=
   let functions := AList.map (fun (locals, graph) =>
@@ -388,7 +410,7 @@ theorem initializedTrapRenaming :
   let targetGraph := residualGraphWith 255 2 true
   let guard := targetGraph.blocks[1]'(by decide)
   have built : edge.run (residualInputWith 255 2 true) = .ok (residualOutputWith 255 2 true) :=
-    by with_unfolding_all rfl
+    registeredCandidate (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
   obtain ⟨checked⟩ := buildSSA_renaming built
   have renamed := checked.program.renamingOf mainFn sourceGraph rfl source (.head _)
   rw [checked.witnessEq] at renamed
@@ -461,8 +483,8 @@ private abbrev wrongNext : SSABlock low := (residualGraphWith 4 2).blocks[3]
 private abbrev wrongSource : LocatedOp (MemoryInst low) :=
   ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
 
-theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput := by
-  with_unfolding_all rfl
+theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput :=
+  registeredCandidate (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
 
 open Concrete.Memory.SSARenamingCheck in
 theorem wrongGuardCheckerRefusal :
