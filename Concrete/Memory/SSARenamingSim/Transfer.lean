@@ -84,7 +84,7 @@ theorem StoredInstRenaming.transfer {slice : Slice} {profile : Profile}
     rw [evaluated]
     rfl
   have startPC : q.instruction = start + loads.length - loads.length := by omega
-  obtain ⟨final, steps, _, run⟩ := interval.runOperands formed renamed frame atBlock
+  obtain ⟨final, steps, _, run, _⟩ := interval.runOperands formed renamed frame atBlock
     startPC point fresh
     (by intro arg member; cases List.mem_singleton.mp member; exact checked) coverage reads
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalPC, _⟩ :=

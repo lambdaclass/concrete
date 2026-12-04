@@ -271,6 +271,49 @@ theorem registerParam_of_available {target : Memory lang profile}
     exact save opened rfl rfl ⟨detached.zero, detached.address, detached.fields⟩ bounded
       (by simp [opened]) (by rw [ite_eq_right openAlready]; exact begun)
 
+theorem readValue_initialized_subset {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty value} {read : MemoryRead _ lang.literal ty}
+    (evaluated : memory.readValue p read = some (value, next)) :
+    ∀ root ∈ next.initialized, root ∈ p.initialized := by
+  cases read with
+  | literal value =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, equation⟩ := Option.map_eq_some_iff.mp evaluated
+    cases (Prod.mk.inj equation).2
+    exact fun _ h => h
+  | copy place =>
+    cases (Memory.copyRead_iff ..).mp evaluated |>.2.2.2
+    exact fun _ h => h
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, pending⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, finish⟩ := Option.bind_eq_some_iff.mp pending
+    split at finish
+    · cases (Prod.mk.inj (Option.some.inj finish)).2
+      exact fun _ h => h
+    · cases (Prod.mk.inj (Option.some.inj finish)).2
+      exact fun _ h => List.mem_of_mem_erase h
+
+theorem StoredLoadPrefix.definitionReady {slice : Slice} {profile : Profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op ty} {reg : SSAValue EarlyTy ty}
+    (stored : StoredLoadPrefix ssa fn block idx loads op)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (defined : ⟨ty, reg⟩ ∈ opDefs op) :
+    let root := (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg).logical.root
+    let target := (ssa.regView (language := sliceLanguage slice)).metaView
+    target.rootType fn root = some ty ∧ target.classAt fn root = some .virtual ∧
+      ((AList.lookup target.mutableLocals fn).getD []).contains root = true := by
+  obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
+  have defs : ⟨ty, reg⟩ ∈ graphDefs graph :=
+    List.mem_flatMap.mpr ⟨image, by simpa using Array.mem_of_find?_eq_some found,
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, List.mem_of_getElem? fetched, defined⟩)⟩
+  have unique := formed.1.formed.defsNodup _ (AList.lookup_mem lookup)
+  dsimp only
+  rw [SSA.baseOf_of_lookup lookup]
+  exact ⟨registerType_of_def lookup unique defs, registerClass_of_def lookup defs, registerMutable_of_def lookup defs⟩
+
 theorem StoredLoadPrefix.stepLoad {slice : Slice}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx site p q ps value ty rho mode} {place : Place EarlyTy ty} {reg : SSAValue EarlyTy ty}
@@ -290,41 +333,17 @@ theorem StoredLoadPrefix.stepLoad {slice : Slice}
       ∀ r ∈ next.initialized,
         r = (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg).logical.root ∨
         r ∈ q.initialized := by
-  obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
-  have defs : ⟨ty, reg⟩ ∈ graphDefs graph :=
-    List.mem_flatMap.mpr ⟨image, by simpa using Array.mem_of_find?_eq_some found,
-      List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, List.mem_of_getElem? fetched, .head _⟩)⟩
-  have unique := formed.1.formed.defsNodup _ (AList.lookup_mem lookup)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   let target := (ssa.regView (language := sliceLanguage slice)).metaView
   let root := (BIR.register (language := sliceLanguage slice) base reg).logical.root
-  have baseEq : base = graphBase locals graph := SSA.baseOf_of_lookup lookup
-  have cls : target.classAt q.frame root = some .virtual := by
-    change target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = _
-    rw [frame, baseEq]
-    exact registerClass_of_def lookup defs
-  have declared : target.rootType q.frame root = some ty := by
-    change target.rootType q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = _
-    rw [frame, baseEq]
-    exact registerType_of_def lookup unique defs
-  have mutable : ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true := by
-    change ((AList.lookup target.mutableLocals q.frame).getD []).contains (BIR.register (language := sliceLanguage slice) base reg).logical.root = _
-    rw [frame, baseEq]
-    exact registerMutable_of_def lookup defs
+  have defined : ⟨ty, reg⟩ ∈ opDefs (lang := sliceLoweringLanguage slice) (.synthetic site (.load mode reg place)) := .head _
+  obtain ⟨declared, cls, mutable⟩ := stored.definitionReady formed defined
+  have cls : target.classAt q.frame root = some .virtual := frame.symm ▸ cls
+  have declared : target.rootType q.frame root = some ty := frame.symm ▸ declared
+  have mutable : ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true := frame.symm ▸ mutable
   obtain ⟨readTarget, evaluated, related⟩ := point.afterMaterializedRead (mode := mode) read
   have control := Memory.readValue_frame evaluated
-  have initialized : ∀ r ∈ readTarget.initialized, r ∈ q.initialized := by
-    cases mode with
-    | copy =>
-      cases ((Memory.copyRead_iff ..).mp evaluated).2.2.2
-      exact fun _ h => h
-    | move =>
-      simp only [ReadMode.toMemoryRead, Memory.readValue] at evaluated
-      obtain ⟨_, _, remaining⟩ := Option.bind_eq_some_iff.mp evaluated
-      obtain ⟨_, _, finish⟩ := Option.bind_eq_some_iff.mp remaining
-      split at finish <;> cases (Prod.mk.inj (Option.some.inj finish)).2
-      · exact fun _ h => h
-      · exact fun _ h => List.mem_of_mem_erase h
+  have initialized := readValue_initialized_subset evaluated
   have cls' := control.frame.symm ▸ cls
   obtain ⟨saved, writes⟩ := registerParam_of_available (control.frame.symm ▸ declared) cls'
     (control.frame.symm ▸ mutable) (related.targetDetached root cls') related.targetOwnershipBounded

@@ -110,8 +110,53 @@ theorem destructureConstructEmpty :
     (graph := graph) (block := block) (idx := 1) (inst := ⟨origin, inst⟩) rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact stored.materializedCopyOperation evidence.1 (buildSSA_wf destructureBuilt.1)
-      (fun _ member => nomatch member)
+    exact stored.operation evidence.1 (buildSSA_wf destructureBuilt.1)
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+private abbrev virtualEmpty : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+private abbrev virtualUnit : MemoryPlace EarlyTy (.scalar .unit) := ⟨⟨⟨1⟩, []⟩, .virtual⟩
+
+private abbrev consumeEmptyOperation : MemoryInst low :=
+  .op (opcode := .named ⟨"destructureEmpty"⟩) virtualUnit ()
+    (.cons (.move virtualEmpty) .nil) [] []
+
+private def consumeEmptyInput : Mem :=
+  let body : List (LocatedOp (MemoryInst low)) :=
+    [⟨origin, .beginLifetime ⟨0⟩⟩,
+     ⟨origin, .op (opcode := .named ⟨"constructEmpty"⟩) virtualEmpty () .nil [] []⟩,
+     ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, consumeEmptyOperation⟩,
+     ⟨origin, .endLifetime ⟨1⟩⟩, ⟨origin, .endLifetime ⟨0⟩⟩]
+  { destructureInput with
+    functions := [(mainFn, [(⟨0⟩, emptyTy), (⟨1⟩, .scalar .unit)],
+      ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]
+    layouts := [(mainFn, [])]
+    storage := [(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual)])] }
+
+private def consumeEmptyOutput : Output := (edge.run consumeEmptyInput).toOption.getD destructureOutput
+
+private theorem consumeEmptyBuilt : edge.run consumeEmptyInput = .ok consumeEmptyOutput := by
+  with_unfolding_all rfl
+
+/-- The registered producer consumes a non-Copy register and defines a
+virtual result using the ordinary operation rule. -/
+theorem registeredLinearOperation :
+    let view := consumeEmptyOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) consumeEmptyOutput mainFn
+    ∃ before after targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      StackedInstructionPoint consumeEmptyInput consumeEmptyOutput before p q →
+      consumeEmptyInput.InstructionStep p next false consumeEmptyOperation false →
+      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+        view.StepOutcome final qNext false ∧
+        InstructionPoint consumeEmptyInput view.metaView registerBase after next qNext := by
+  let graph := (consumeEmptyInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction consumeEmptyBuilt (fn := mainFn)
+    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, consumeEmptyOperation⟩) rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored => exact stored.operation evidence.1 (buildSSA_wf consumeEmptyBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -227,12 +272,7 @@ theorem registeredCopyOperation :
     (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, copyOperation⟩) rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact stored.materializedCopyOperation evidence.1 (buildSSA_wf copyOperationBuilt) (by
-      intro ty member
-      rcases List.mem_cons.mp member with rfl | tail
-      · rfl
-      · rcases List.mem_singleton.mp tail with rfl
-        rfl)
+    exact stored.operation evidence.1 (buildSSA_wf copyOperationBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     obtain ⟨_, member, _⟩ := impossible.hasResidualAdd

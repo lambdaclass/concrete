@@ -5,49 +5,72 @@ namespace Concrete.Memory.SSARenaming
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps)
 
-private theorem physicalDestination {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {before after : Rho language.operands.Ty lang.literal} {ty} {place : Place _ ty} {dest}
-    (rename : DestRenames before ⟨place, .materialized⟩ dest after) : dest = .place place := by
-  cases rename
-  rfl
+private theorem DestRenames.resultShape {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {before after : Rho language.operands.Ty lang.literal} {ty} {dst : MemoryPlace _ ty} {dest}
+    (rename : DestRenames before dst dest after) :
+    (∃ place, dst = ⟨place, .materialized⟩ ∧ dest = .place place ∧ after = before) ∨
+    (∃ root reg, dst = ⟨⟨root, []⟩, .virtual⟩ ∧ dest = .reg reg ∧
+      after = updateRho before root (some ⟨ty, .value reg⟩)) := by
+  cases rename with
+  | materialized => exact .inl ⟨_, rfl, rfl, rfl⟩
+  | virtual => exact .inr ⟨_, _, rfl, rfl, rfl⟩
 
-private theorem typedArgs_typeIn {Ty : Type} {Read : Ty → Type} {types}
-    (args : Args Read types) : ∀ arg ∈ typedArgs args, arg.1 ∈ types := by
-  induction args with
-  | nil => intro _ member; cases member
-  | cons arg rest ih =>
-    intro operand member
-    rcases List.mem_cons.mp member with rfl | tail
-    · exact .head _
-    · exact .tail _ (ih operand tail)
+private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op}
+    (stored : StoredLoadPrefix ssa fn block idx loads op) :
+    StoredLoadInterval ssa fn block (idx + 1) (loads ++ [op]) := by
+  obtain ⟨locals, graph, image, lookup, found, interval, fetched⟩ := stored.stored
+  obtain ⟨inside, foundOp⟩ := List.getElem?_eq_some_iff.mp fetched
+  refine ⟨locals, graph, image, lookup, found, ?_⟩
+  obtain ⟨bounded, layout⟩ := interval
+  refine ⟨by simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add]; omega, ?_⟩
+  rw [List.take_succ_eq_append_getElem inside, foundOp]
+  have offset : idx + 1 - (loads ++ [op]).length = idx - loads.length := by
+    simp
+  rw [offset, List.drop_append_of_le_length, layout]
+  rw [List.length_take, Nat.min_eq_left (by omega)]
+  exact Nat.sub_le ..
 
-/-- An operation on Copy operands runs its complete checked load prefix
-and writes its result through the physical destination. -/
-theorem StoredInstRenaming.materializedCopyOperation {slice : Slice} {profile : Profile}
+theorem readOperands_initialized_subset {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {reads : List (Sigma (MemoryRead _ lang.literal))} {values}
+    (evaluated : memory.readOperands reads p = some (values, next)) :
+    ∀ root ∈ next.initialized, root ∈ p.initialized := by
+  induction reads generalizing p values with
+  | nil =>
+    cases evaluated
+    exact fun _ h => h
+  | cons head tail ih =>
+    obtain ⟨⟨_, mid⟩, first, pending⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨⟨_, done⟩, rest, finish⟩ := Option.bind_eq_some_iff.mp pending
+    cases (Prod.mk.inj (Option.some.inj finish)).2
+    exact fun root mem => readValue_initialized_subset first root (ih rest root mem)
+
+/-- A checked operation consumes its decoded operands and writes the result
+through its materialized destination or a definition of the renamed register. -/
+theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin opcode types ty checks addresses} {dst : Place EarlyTy ty}
+    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
     {op : (sliceLoweringLanguage slice).operation opcode types ty}
     (stored : StoredInstRenaming source ssa fn block idx
-      ⟨origin, .op ⟨dst, .materialized⟩ op args checks addresses⟩)
-    (checked : SSARenamingCheck.InstructionChecked source fn (.op ⟨dst, .materialized⟩ op args checks addresses))
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (copies : ∀ ty ∈ types, (sliceLanguage slice).operands.isCopy ty = true) :
+      ⟨origin, .op dst op args checks addresses⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
+    (formed : ssa.WF (language := sliceLanguage slice)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before after targetBlock start,
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         StackedInstructionPoint source ssa before p q →
-        source.InstructionStep p next false (.op ⟨dst, .materialized⟩ op args checks addresses) false →
+        source.InstructionStep p next false (.op dst op args checks addresses) false →
         ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
           view.StepOutcome final targetNext false ∧
           InstructionPoint source view.metaView base after next targetNext := by
-  obtain ⟨before, afterReads, _, loads, operands, dest, targetBlock, atIndex, rename, destination, atOp, fresh⟩ :=
+  obtain ⟨before, afterReads, after, loads, operands, dest, targetBlock, atIndex, rename, destination, atOp, fresh⟩ :=
     stored.operationParts
-  have destinationEq := physicalDestination destination
-  subst dest
-  refine ⟨before, afterReads, targetBlock, atIndex - loads.length, ?_⟩
+  refine ⟨before, after, targetBlock, atIndex - loads.length, ?_⟩
   intro p q next frame atBlock pc stacked step
   have callerFrame := stacked.active.frame.trans frame
   have point := stacked.active
@@ -63,45 +86,82 @@ theorem StoredInstRenaming.materializedCopyOperation {slice : Slice} {profile : 
   let target := view.metaView
   have reads : source.readOperands (typedArgs args) p = some (values, ps) :=
     (readArgs_eq_readOperands args p).symm.trans evaluated
-  obtain ⟨final, steps, _, run⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc point fresh
+  obtain ⟨final, steps, _, run, initializes⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc point fresh
     checked.2.1 coverage reads
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ :=
     atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
-  obtain ⟨preparedValues, preparedSource, evaluatedSource, agreement, prepared⟩ :=
-    atOp.interval.prepareOperands formed rename.operands point fresh run
+  obtain ⟨preparedValues, preparedSource, targetRead, evaluatedSource, replayed, prepared⟩ :=
+    atOp.interval.consumeOperands formed rename.operands point stacked.names fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans evaluatedSource))
-  have evaluatedTarget := readCopyOperands_of_values prepared.targetUnaddressed.1 prepared.targetOwnershipBounded
-    (fun arg member => copies arg.1 (typedArgs_typeIn operands arg member)) agreement
-  have argsRead : target.readArgs (decodeArgs base operands) final = some (values, final) :=
+  have argsRead : target.readArgs (decodeArgs base operands) final = some (values, targetRead) :=
     (readArgs_eq_readOperands (decodeArgs base operands) final).trans
-      ((typedArgs_decode base operands).symm ▸ evaluatedTarget)
+      ((typedArgs_decode base operands).symm ▸ replayed)
   have sourceStore := point.toInstructionBacking.noAddressesAfterArgs evaluated
-  have targetStore := Memory.operationStore_addressed_nil
-    (logical := false) prepared.targetUnaddressed.1 prepared.targetUnaddressed.2
   change source.Writes (Memory.applyOperation ps false (Memory.operationStore ps false)) _ result pSaved at sourceWrite
   rw [Memory.applyOperation_id sourceStore] at sourceWrite
-  have tracked := write_tracked sourceWrite
-  have destLive := (prepared.backing dst.root tracked).live.symm.trans (write_live sourceWrite)
+  have targetStore := Memory.operationStore_addressed_nil
+    (logical := false) prepared.targetUnaddressed.1 prepared.targetUnaddressed.2
+  have readFrame : targetRead.frame = fn := (Memory.readOperands_frame replayed).frame.trans finalFrame
+  obtain ⟨targetSaved, writes, resultPoint⟩ : ∃ targetSaved,
+      target.WriteParams [⟨ty, decodeDest base dest⟩] [result] targetRead targetSaved false ∧
+      InstructionPoint source target base after pSaved targetSaved := by
+    rcases destination.resultShape with ⟨place, dstEq, destEq, envEq⟩ | ⟨root, reg, dstEq, destEq, envEq⟩
+    · subst dst dest after
+      have tracked := write_tracked sourceWrite
+      have live := (prepared.backing place.root tracked).live.symm.trans (write_live sourceWrite)
+      obtain ⟨saved, write, related⟩ := prepared.afterMaterializedWrite sourceWrite
+      refine ⟨saved, .cons ?_ write (.nil _), related⟩
+      change (if targetRead.live.contains place.root then targetRead = targetRead
+        else target.Begins targetRead place.root targetRead)
+      rw [ite_eq_left live]
+    · subst dst dest after
+      let place := BIR.register (language := sliceLanguage slice) base reg
+      have defined : ⟨ty, reg⟩ ∈ opDefs (.located origin (.op (.reg reg) op operands checks [])) := by
+        simp [opDefs, destDefs]
+      obtain ⟨declared, virtual, mutable⟩ := atOp.definitionReady formed defined
+      have targetClass : target.classAt targetRead.frame place.logical.root = some .virtual :=
+        readFrame.symm ▸ virtual
+      have available : targetRead.initialized.contains place.logical.root = true →
+          (sliceLanguage slice).operands.isCopy ty = true := by
+        intro present
+        have inFinal := readOperands_initialized_subset replayed _ (List.contains_iff_mem.mp present)
+        rcases initializes _ inFinal with old | ⟨defOp, member, other, otherDef, same⟩
+        · exact coverage.available fresh (List.mem_append_right _ (.head _)) defined
+            (frame.symm ▸ declared) (List.contains_iff_mem.mpr old)
+        · have distinct := atOp.throughOperation.loadDefinitionsNodup formed
+          rw [List.flatMap_append, List.nodup_append] at distinct
+          have oldId : other.2.id ∈ loads.flatMap (fun op => (opDefs op).map fun reg => reg.2.id) :=
+            List.mem_flatMap.mpr ⟨defOp, member, List.mem_map_of_mem otherDef⟩
+          have newId : reg.id ∈ ([.located origin (.op (.reg reg) op operands checks [])] :
+              List (SSAOp (sliceLoweringLanguage slice))).flatMap (fun op => (opDefs op).map fun reg => reg.2.id) :=
+            List.mem_flatMap.mpr ⟨_, .head _, List.mem_map_of_mem defined⟩
+          have eq : reg.id = other.2.id := Nat.add_left_cancel same
+          exact (distinct.2.2 _ oldId _ newId eq.symm).elim
+      obtain ⟨saved, write⟩ := registerParam_of_available (readFrame.symm ▸ declared) targetClass
+        (readFrame.symm ▸ mutable) (prepared.targetDetached _ targetClass) prepared.targetOwnershipBounded available
+      refine ⟨saved, write, prepared.afterVirtualResult sourceWrite targetClass write ?_⟩
+      intro name argTy other slot
+      exact fresh name argTy other (rename.operands.lookupBefore slot) _
+        (List.mem_append_right _ (.head _)) ⟨_, reg⟩ defined
   have targetCompute : (sliceLanguage slice).operation target.declarations opcode types ty values profile.memoryTarget []
-      (Memory.operationStore final false) result [] (Memory.operationStore final false) :=
+      (Memory.operationStore targetRead false) result [] (Memory.operationStore targetRead false) :=
     ⟨rfl, prepared.metadata.declarations ▸ computed, rfl, rfl⟩
-  obtain ⟨targetSaved, targetWrite, resultPoint⟩ := prepared.afterMaterializedWrite sourceWrite
   have advanceEffects (state : MemoryRegisters (sliceLanguage slice) profile) :
       {state.advance with effects := state.effects ++ []} = state.advance := by
     cases state
     simp [MemoryRegisters.advance]
   refine ⟨final, targetSaved.advance, steps, (atOp.atOperation finalFrame finalBlock finalIndex).mpr ?_,
     (advanceEffects pSaved).symm ▸ resultPoint.advanceSource.advanceTarget⟩
-  refine ⟨values, final, [], result, [], Memory.operationStore final false, targetSaved,
+  refine ⟨values, targetRead, [], result, [], Memory.operationStore targetRead false, targetSaved,
     argsRead, normal, rfl, targetCompute, rfl, ?_, (advanceEffects targetSaved).symm⟩
-  change target.WriteParams [⟨ty, ⟨dst, .materialized⟩⟩] [result]
-    (Memory.applyOperation final false (Memory.operationStore final false)) targetSaved false
+  change target.WriteParams [⟨ty, decodeDest base dest⟩] [result]
+    (Memory.applyOperation targetRead false (Memory.operationStore targetRead false)) targetSaved false
   rw [Memory.applyOperation_id targetStore]
-  exact .cons (by rw [ite_eq_left destLive]) targetWrite (.nil _)
+  exact writes
 
-/-- A trapping Copy operation executes the checked load prefix and
+/-- A trapping operation executes the checked load prefix and
 observes the source trap at the corresponding located operation. -/
-theorem StoredInstRenaming.copyOperationTrap {slice : Slice} {profile : Profile}
+theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
@@ -109,8 +169,7 @@ theorem StoredInstRenaming.copyOperationTrap {slice : Slice} {profile : Profile}
     (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op args checks addresses⟩)
     (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
     (formed : ssa.WF (language := sliceLanguage slice))
-    (static : SSAStaticCheck.StaticFacts source ssa)
-    (copies : ∀ ty ∈ types, (sliceLanguage slice).operands.isCopy ty = true) :
+    (static : SSAStaticCheck.StaticFacts source ssa) :
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ before targetBlock start,
       ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
@@ -138,17 +197,15 @@ theorem StoredInstRenaming.copyOperationTrap {slice : Slice} {profile : Profile}
   obtain ⟨⟨values, ps⟩, sourceRead, first⟩ := Option.bind_eq_some_iff.mp trapped
   have evaluation : source.readOperands (typedArgs args) p = some (values, ps) :=
     (readArgs_eq_readOperands args p).symm.trans sourceRead
-  obtain ⟨final, steps, running, run⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc
+  obtain ⟨final, steps, running, run, _⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc
     point fresh checked.2.1 coverage evaluation
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ := atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
-  obtain ⟨preparedValues, preparedSource, evaluated, agreement, prepared⟩ :=
-    atOp.interval.prepareOperands formed rename.operands point fresh run
+  obtain ⟨preparedValues, preparedSource, targetState, evaluated, replayed, _⟩ :=
+    atOp.interval.consumeOperands formed rename.operands point stacked.names fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluation.symm.trans evaluated))
-  have copied := readCopyOperands_of_values prepared.targetUnaddressed.1 prepared.targetOwnershipBounded
-    (fun arg member => copies arg.1 (typedArgs_typeIn operands arg member)) agreement
-  have targetRead : view.metaView.readArgs (decodeArgs base operands) final = some (values, final) :=
+  have targetRead : view.metaView.readArgs (decodeArgs base operands) final = some (values, targetState) :=
     (readArgs_eq_readOperands (decodeArgs base operands) final).trans
-      ((typedArgs_decode base operands).symm ▸ copied)
+      ((typedArgs_decode base operands).symm ▸ replayed)
   let located : SSAOp (sliceLoweringLanguage slice) := .located origin
     (.op dest op operands checks (addresses.map fun p => ⟨p.1, p.2.logical⟩))
   have targetTrap : view.opTrap final (decodeRegOp base located) = some (kind, origin) := by
