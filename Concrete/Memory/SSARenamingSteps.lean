@@ -1644,6 +1644,58 @@ theorem read_tracked {memory : Memory lang profile} {p next : MemoryRegisters la
   | copy => exact loadValue_tracked ((Memory.copyRead_iff ..).mp read).2.2.1
   | move => exact loadValue_tracked (moveValue read)
 
+/-- Replay a physical operand read, carrying the ownership update and the
+shared backing at the two post-read states. -/
+theorem InstructionPoint.afterMaterializedRead {source target : Memory lang profile}
+    {base rho p q ps} {ty : language.operands.Ty} {place : Place _ ty} {value} {mode : ReadMode}
+    (point : InstructionPoint source target base rho p q)
+    (read : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps)) :
+    ∃ qs, target.readValue q (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, qs) ∧
+      InstructionPoint source target base rho ps qs := by
+  have tracked := read_tracked read
+  have physical := point.backing _ tracked
+  obtain ⟨qs, targetRead⟩ := physical.read point.metadata.symm tracked read
+  have sourceFrame := Memory.readValue_frame read
+  have targetFrame := Memory.readValue_frame targetRead
+  have classified := tracked.choose_spec.2
+  have targetClassified : target.classAt q.frame place.root = some .materialized := by
+    rw [← point.frame, point.metadata.classes _ _ tracked]
+    exact classified
+  have preserved (root) (old : MaterializedState p q root) :=
+    physical.afterSharedRead old point.metadata.symm tracked point.sourceUnique point.targetUnique read targetRead
+  have ⟨shared, sourceUnique, targetUnique⟩ := preserved _ physical
+  have detached {memory : Memory lang profile} {state next : MemoryRegisters language profile}
+      (tick : memory.readValue state (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, next))
+      (materialized : memory.classAt state.frame place.root = some .materialized)
+      {root} (virtual : memory.classAt state.frame root = some .virtual)
+      (old : VirtualRootDetached state root) : VirtualRootDetached next root := by
+    apply read_preserves_detached old _ tick
+    intro moved eq
+    cases mode with
+    | copy => cases eq
+    | move =>
+      cases eq
+      right
+      intro same
+      rw [same] at materialized
+      cases virtual.symm.trans materialized
+  refine ⟨qs, targetRead, ⟨⟨shared.frame, point.metadata, ?_, ?_, ?_, sourceUnique, targetUnique,
+    read_preserves_unaddressed point.sourceUnaddressed read, shared.materialized, shared.bytes⟩, ?_⟩⟩
+  · intro root declared
+    rw [sourceFrame.frame] at declared
+    exact (preserved root (point.backing root declared)).1
+  · intro root cls
+    rw [sourceFrame.frame] at cls
+    exact detached read classified cls (point.sourceDetached root cls)
+  · intro root cls
+    rw [targetFrame.frame] at cls
+    exact detached targetRead targetClassified cls (point.targetDetached root cls)
+  · intro root ty operand slot
+    rw [virtualLoad_afterMaterializedRead classified read, point.virtual root ty operand slot]
+    cases operand with
+    | literal => rfl
+    | value reg => exact (virtualLoad_afterMaterializedRead targetClassified targetRead).symm
+
 /-- Physical source binds and assignments both read before writing an existing destination. -/
 def transferInstruction {ty : language.operands.Ty} (bind : Bool) (dst : MemoryPlace _ ty)
     (read : MemoryRead _ lang.literal ty) : MemoryInst lang :=

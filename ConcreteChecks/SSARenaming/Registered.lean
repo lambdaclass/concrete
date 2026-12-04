@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.Destructure
 import ConcreteChecks.SSARenaming.Destructure
 import ConcreteChecks.SSARenaming.Residual
 import ConcreteChecks.SSARenaming.Edge
@@ -57,6 +58,28 @@ theorem destructureMaterializedBegin :
     obtain ⟨before, targetBlock, start, simulate⟩ := stored.materializedBeginStep evidence.1 rfl
     exact ⟨before, targetBlock, start, fun p q next frame block pc point =>
       (simulate p q frame block pc point).1 next⟩
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+/-- Exercise the forward empty-destructure simulation at the fetched
+instruction of the registered compiler output. -/
+theorem destructureMaterializedEmpty :
+    let view := destructureOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
+    ∃ before targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint destructureInput view.metaView registerBase before p q →
+      destructureInput.InstructionStep p next false (.destructure emptyPlace []) false →
+      ∃ qNext, view.StepOutcome q qNext false ∧
+        InstructionPoint destructureInput view.metaView registerBase before next qNext := by
+  let graph := (destructureInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
+    (graph := graph) (block := block) (idx := 2) (inst := ⟨origin, .destructure emptyPlace []⟩)
+    rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored => exact stored.materializedEmptyDestructure
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

@@ -1591,7 +1591,7 @@ theorem StoredLoadPrefix.twoOperands
       rw [split, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, emitted]
       rfl)
 
-private theorem StoredLoadPrefix.ofBody {slice : Slice}
+theorem StoredLoadPrefix.ofBody {slice : Slice}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {fn locals graph image prelude loads op tail}
     (lookup : AList.lookup ssa.functions fn = some (locals, graph))
     (found : graph.blocks.find? (·.id == image.id) = some image)
