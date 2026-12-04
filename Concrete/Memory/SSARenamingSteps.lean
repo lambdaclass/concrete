@@ -1565,6 +1565,34 @@ private theorem write_declared {memory : Memory lang profile} {p next : MemoryRe
   | none => rw [defined] at typed; cases typed
   | some rootTy => exact ⟨rootTy, rfl⟩
 
+private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    memory.classAt p.frame dst.logical.root = some dst.storage := by
+  letI := language.typeDecidableEq
+  exact (of_decide_eq_true write.1.1).1
+
+theorem write_tracked {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    ∃ rootTy, memory.rootType p.frame dst.logical.root = some rootTy ∧
+      memory.classAt p.frame dst.logical.root = some dst.storage := by
+  obtain ⟨rootTy, declared⟩ := write_declared write
+  exact ⟨rootTy, declared, write_class write⟩
+
+/-- Physical source binds and assignments both read before writing an existing destination. -/
+def transferInstruction {ty : language.operands.Ty} (bind : Bool) (dst : MemoryPlace _ ty)
+    (read : MemoryRead _ lang.literal ty) : MemoryInst lang :=
+  if bind then .bind dst read else .assign dst read
+
+theorem transfer_read_write {source : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {read : MemoryRead _ lang.literal ty} {bind : Bool}
+    (step : source.InstructionStep p next false (transferInstruction bind dst read) false) :
+    ∃ value afterRead stored, source.readValue p read = some (value, afterRead) ∧
+      source.Writes afterRead dst value stored ∧ next = stored.advance := by
+  cases bind <;> exact step
+
 /-- The physical destination is tracked by its declaration and classification. -/
 theorem InstructionBacking.materializedDestination {source target : Memory lang profile}
     {p q : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
@@ -1679,33 +1707,25 @@ theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
 correspondence. When an assignment is stored, the write uses the backing
 at the source state after that read. -/
 theorem InstructionPoint.transferWithoutLoad {source target : Memory lang profile}
-    {base p q sourceRead ty site origin read val dst ops origins value}
+    {base p q ty site origin read val dst ops origins bind}
     {rho afterRead after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
     (readRename : ReadRenames (language := language) site rho (ty := ty) read [] val afterRead)
     (destRename : TransferDestRenames afterRead origin dst val ops origins after)
-    (evaluated : source.readValue p read = some (value, sourceRead))
-    (tracked : dst.storage = .materialized →
-      ∃ rootTy, source.rootType p.frame dst.logical.root = some rootTy ∧
-        source.classAt p.frame dst.logical.root = some .materialized) :
-    OperandState source target base p q read val ∧
-    match dst.storage with
-    | .virtual => True
-    | .materialized => ExistingDestinationState source target sourceRead q dst (.place dst.logical) := by
-  refine ⟨point.virtualOperandState readRename rfl evaluated, ?_⟩
+    (progress : ∃ next, source.InstructionStep p next false (transferInstruction bind dst read) false) :
+    ∃ value sourceRead, source.readValue p read = some (value, sourceRead) ∧
+      OperandState source target base p q read val ∧
+      match dst.storage with
+      | .virtual => True
+      | .materialized => ExistingDestinationState source target sourceRead q dst (.place dst.logical) := by
+  obtain ⟨next, step⟩ := progress
+  obtain ⟨value, sourceRead, _, evaluated, written, _⟩ := transfer_read_write step
+  refine ⟨value, sourceRead, evaluated, point.virtualOperandState readRename rfl evaluated, ?_⟩
   cases destRename with
   | virtual => trivial
   | materialized =>
-    have frame := (Memory.readValue_frame evaluated).frame
     exact (point.afterVirtualRead readRename evaluated).toInstructionBacking.materializedDestination
-      (frame.symm ▸ tracked rfl)
-
-private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (write : memory.Writes p dst value next) :
-    memory.classAt p.frame dst.logical.root = some dst.storage := by
-  letI := language.typeDecidableEq
-  exact (of_decide_eq_true write.1.1).1
+      (write_tracked written)
 
 private theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
