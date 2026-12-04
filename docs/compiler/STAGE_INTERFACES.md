@@ -255,9 +255,9 @@ The controls plant a direct list traversal, a traversal reached through a
 wrapper in another module, and structural list equality.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
-The default is 4,500,000 steps, 2.00 times the largest measured budget use
-of 2,249,920 steps. The registered entry re-entry fixture accepts at 4,382
-steps and reports the first excess attempt when limited to 4,381.
+The default is 3,620,000 steps, 2.00 times the largest measured budget use
+of 1,806,962 steps. The registered entry re-entry fixture accepts at 4,374
+steps and reports the first excess attempt when limited to 4,373.
 Function-local operands reuse the resolved local and storage tables.
 Larger function tables and sets of unique keys use a binary path index with
 one charged step per visited bit. At most eight entries use the bounded
@@ -270,18 +270,18 @@ validation of the emitted SSA.
 
 | Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 functions | 180,911 | 114.8 | 76.1 |
-| Functions, two diamonds and four live roots each | 32 functions | 2,249,920 | 1,050.2 | 928.2 |
-| One CFG, chain | 4 blocks | 2,346 | 5.9 | 1.2 |
-| One CFG, chain | 32 blocks | 23,800 | 52.8 | 27.3 |
-| One CFG, chain | 64 blocks | 77,624 | 463.0 | 63.1 |
-| One function, two diamonds | 4 live roots | 35,409 | 40.6 | 24.2 |
-| One function, two diamonds | 32 live roots | 924,235 | 341.1 | 238.5 |
-| One function, 22 diamonds and four live roots | 68 blocks | 693,412 | 703.6 | 343.4 |
-| Registered destructure | fixture | 1,706 | 5.3 | 0.6 |
-| Registered residual adds | fixture | 2,404 | 6.5 | 1.3 |
-| Registered reconciled edge | fixture | 1,235 | 6.2 | 0.8 |
-| Registered entry re-entry | fixture | 4,382 | 6.8 | 1.6 |
+| Functions, two diamonds and four live roots each | 4 functions | 125,585 | 88.6 | 69.3 |
+| Functions, two diamonds and four live roots each | 32 functions | 1,806,962 | 975.4 | 829.9 |
+| One CFG, chain | 4 blocks | 2,342 | 7.4 | 1.4 |
+| One CFG, chain | 32 blocks | 23,796 | 77.8 | 28.7 |
+| One CFG, chain | 64 blocks | 77,620 | 405.7 | 56.2 |
+| One function, two diamonds | 4 live roots | 21,615 | 31.9 | 18.3 |
+| One function, two diamonds | 32 live roots | 209,209 | 322.1 | 219.4 |
+| One function, 22 diamonds and four live roots | 68 blocks | 532,978 | 805.7 | 430.5 |
+| Registered destructure | fixture | 1,702 | 5.2 | 0.5 |
+| Registered residual adds | fixture | 2,398 | 8.5 | 1.9 |
+| Registered reconciled edge | fixture | 1,237 | 4.6 | 0.5 |
+| Registered entry re-entry | fixture | 4,374 | 7.3 | 1.5 |
 
 The chain adds empty jump blocks to a graph with one virtual live-in. The
 68-block fixture reads the four live roots in each diamond and carries them
@@ -294,9 +294,10 @@ uniqueness comparisons, 520,448 from membership comparisons, 353,600 from
 checked-add matching, and 58,366 from other equality checks. Repeated
 function-table visits and pairwise occurrence comparisons grew faster than
 the function count. Caching locals and storage lowered the total to
-3,631,657 before key indexing lowered it to the current figure. The
-68-block case used 334,931, 886,471 and 693,412 steps at the same three
-revisions. Origin membership, checked-add candidate matching and repeated
+3,631,657 before key indexing lowered it to 2,249,920. Comparing each
+unique origin once reduced it to the current figure. The
+68-block case used 334,931, 886,471 and 532,978 steps at the same three
+revisions. Checked-add candidate matching and repeated
 CFG scans still depend on the sizes of the lists they search.
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)

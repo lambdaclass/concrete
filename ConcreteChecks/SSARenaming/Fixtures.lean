@@ -152,12 +152,14 @@ private def checkedEdgeOutput : Output :=
 private def boundaryOrigin : Origin :=
   { origin with operation := ⟨origin.operation.id + 1⟩ }
 
-private def boundaryInput : Mem :=
+private def withBoundaryOrigins (origins : List Origin) : Mem :=
   let functions := AList.map (fun (locals, graph) =>
     let blocks := graph.blocks.map fun block =>
-      if block.id = ⟨0⟩ then {block with boundaryOrigins := [boundaryOrigin]} else block
+      if block.id = ⟨0⟩ then {block with boundaryOrigins := origins} else block
     (locals, {graph with blocks})) edgeInput.functions
   {edgeInput with functions}
+
+private def boundaryInput : Mem := withBoundaryOrigins [boundaryOrigin]
 
 private def boundaryLowered := Register.lowerFunctions boundaryInput.storage boundaryInput.functions
 
@@ -176,6 +178,29 @@ private def withoutOrigin (output : Output) : Output :=
       if block.id = ⟨0⟩ then {block with boundaryOrigins := block.boundaryOrigins.drop 1} else block
     (locals, {graph with blocks})) output.functions
   {output with functions}
+
+private def indexedOriginsInput : Mem :=
+  withBoundaryOrigins ((List.range 9).map fun index =>
+    { boundaryOrigin with operation := ⟨boundaryOrigin.operation.id + index⟩ })
+
+private def indexedOriginsSite : Occurrence := ⟨mainFn, ⟨0⟩, .boundary 0⟩
+
+private def indexedOriginsVerdict (mutate : Output → Output) :
+    Option (Except Concrete.Memory.SSARenamingCheck.CheckFailure Unit) :=
+  match edge.run indexedOriginsInput with
+  | .error _ => none
+  | .ok output =>
+    let checked := Concrete.Memory.SSAStaticCheck.checkOriginsMetered indexedOriginsInput
+      (mutate output) indexedOriginsSite
+    some ((checked.run profile.maxSSAWork).map (fun _ => ()))
+
+/-- Exercise the large origin index through the registered output, then
+remove one origin and query the same preservation check. -/
+theorem indexedOriginControls :
+    indexedOriginsVerdict id = some (.ok ()) ∧
+    indexedOriginsVerdict withoutOrigin =
+      some (.error ⟨⟨``Concrete.Memory.SSAStaticCheck.checkOrigins, 1⟩, indexedOriginsSite⟩) :=
+  ⟨by kernel_rfl, by kernel_rfl⟩
 
 private def withRetypedLocal (output : Output) : Output :=
   let functions := AList.map (fun (locals, graph) =>

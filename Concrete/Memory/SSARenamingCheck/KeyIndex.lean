@@ -202,6 +202,126 @@ instance : DistinctKey Occurrence where
     return ⟨fn.val, by rw [fn.property, block.property, slot.property]; rfl⟩
 
 
+
+/-- A prefix code both identifies its value and preserves the appended suffix.
+Composing these codes avoids equating distinct identifiers with a shared prefix. -/
+private structure PathCodec (α : Type) where
+  prepend : α → List Bool → List Bool
+  injective : ∀ {a b xs ys}, prepend a xs = prepend b ys → a = b ∧ xs = ys
+  prependM : (site : Occurrence) → (a : α) → (tail : List Bool) →
+    CheckM { encoded // encoded = prepend a tail }
+
+private def PathCodec.project {α β : Type} (codec : PathCodec β) (project : α → β)
+    (injective : ∀ {a b}, project a = project b → a = b) : PathCodec α where
+  prepend a := codec.prepend (project a)
+  injective eq :=
+    let ⟨value, tail⟩ := codec.injective eq
+    ⟨injective value, tail⟩
+  prependM site a := codec.prependM site (project a)
+
+private def PathCodec.pair {α β : Type} (first : PathCodec α) (second : PathCodec β) :
+    PathCodec (α × β) where
+  prepend pair tail := first.prepend pair.1 (second.prepend pair.2 tail)
+  injective eq :=
+    let ⟨left, rest⟩ := first.injective eq
+    let ⟨right, tail⟩ := second.injective rest
+    ⟨Prod.ext left right, tail⟩
+  prependM site pair tail := do
+    let right ← second.prependM site pair.2 tail
+    let left ← first.prependM site pair.1 right.val
+    return ⟨left.val, by rw [left.property, right.property]⟩
+
+private def PathCodec.sum {α β : Type} (left : PathCodec α) (right : PathCodec β) :
+    PathCodec (Sum α β) where
+  prepend
+    | .inl a, tail => false :: left.prepend a tail
+    | .inr b, tail => true :: right.prepend b tail
+  injective := by
+    intro a b xs ys h
+    cases a <;> cases b
+    · obtain ⟨same, tail⟩ := left.injective (List.cons.inj h).2
+      exact ⟨congrArg Sum.inl same, tail⟩
+    · exact Bool.noConfusion (List.cons.inj h).1
+    · exact Bool.noConfusion (List.cons.inj h).1
+    · obtain ⟨same, tail⟩ := right.injective (List.cons.inj h).2
+      exact ⟨congrArg Sum.inr same, tail⟩
+  prependM site
+    | .inl a, tail => do
+      tick site
+      let rest ← left.prependM site a tail
+      return ⟨false :: rest.val, by rw [rest.property]⟩
+    | .inr b, tail => do
+      tick site
+      let rest ← right.prependM site b tail
+      return ⟨true :: rest.val, by rw [rest.property]⟩
+
+private def PathCodec.list {α : Type} (codec : PathCodec α) : PathCodec (List α) :=
+  ⟨listKey codec.prepend, listKey_inj codec.injective,
+    fun site => listKeyM site codec.prepend (codec.prependM site)⟩
+
+@[instance_reducible] private def PathCodec.complete {α : Type} (codec : PathCodec α) : DistinctKey α :=
+  ⟨fun a => codec.prepend a [], fun eq => (codec.injective eq).1,
+    fun site a => codec.prependM site a []⟩
+
+private def natCodec : PathCodec Nat := ⟨natKey, natKey_inj, natKeyM⟩
+private def nameCodec : PathCodec ConcreteSpec.Name := ⟨textKey, textKey_inj, textKeyM⟩
+private def fnCodec : PathCodec FnId := ⟨fnKey, fnKey_inj, fnKeyM⟩
+
+private def spanCodec : PathCodec FileSpan :=
+  (natCodec.pair (natCodec.pair (natCodec.pair (natCodec.pair natCodec)))).project
+    (fun span => (span.file.index, span.startOffset, span.endOffset, span.line, span.col)) (by
+      intro a b eq
+      obtain ⟨⟨fileA⟩, startA, stopA, lineA, colA⟩ := a
+      obtain ⟨⟨fileB⟩, startB, stopB, lineB, colB⟩ := b
+      simp_all)
+
+private def segmentNameCode : SegmentName → Sum ConcreteSpec.Name (Sum ConcreteSpec.Name Nat)
+  | .named name => .inl name
+  | .pinned label => .inr (.inl label)
+  | .ordinal index => .inr (.inr index)
+
+private def segmentCodec : PathCodec KeySegment :=
+  (natCodec.pair ((nameCodec.sum (nameCodec.sum natCodec)).project segmentNameCode (by
+    intro a b eq
+    cases a <;> cases b <;> simp_all [segmentNameCode]))).project
+    (fun segment => (segment.kind.ctorIdx, segment.name)) (by
+      intro a b eq
+      obtain ⟨kindA, nameA⟩ := a
+      obtain ⟨kindB, nameB⟩ := b
+      have names : nameA = nameB := (Prod.mk.inj eq).2
+      subst nameB
+      have kinds : kindA.ctorIdx = kindB.ctorIdx := (Prod.mk.inj eq).1
+      cases kindA <;> cases kindB <;> first | rfl | contradiction)
+
+private def ownerCode : StableOwner → Sum FnId (Sum FnId FnId)
+  | .function fn => .inl fn
+  | .declaration decl => .inr (.inl ⟨decl.module, decl.name⟩)
+  | .constant const => .inr (.inr ⟨const.module, const.name⟩)
+
+private def ownerCodec : PathCodec StableOwner :=
+  (fnCodec.sum (fnCodec.sum fnCodec)).project ownerCode (by
+    intro a b eq
+    cases a <;> cases b <;> simp_all [ownerCode]
+    · rename_i a b
+      cases a
+      cases b
+      simp_all
+    · rename_i a b
+      cases a
+      cases b
+      simp_all)
+
+private def originCodec : PathCodec Origin :=
+  (natCodec.pair (spanCodec.pair (ownerCodec.pair segmentCodec.list))).project
+    (fun origin => (origin.operation.id, origin.lexical, origin.evidenceKey.owner,
+      origin.evidenceKey.relative.path)) (by
+      intro a b eq
+      obtain ⟨⟨siteA⟩, spanA, ownerA, ⟨pathA⟩⟩ := a
+      obtain ⟨⟨siteB⟩, spanB, ownerB, ⟨pathB⟩⟩ := b
+      simp_all)
+
+instance : DistinctKey Origin := originCodec.complete
+
 /-- Binary paths give a deterministic index whose work depends on key size.
 A branch examines one key bit, even when many rows have the same prefix. -/
 inductive KeyTrie (α : Type) where
@@ -380,5 +500,149 @@ def checkDistinctIndexed {α : Type} [DecidableEq α] [DistinctKey α] [Equality
     let rows ← mapRows site (fun key => (key, ())) keys
     let checked ← TrieIndex.buildWith site (some rule) rows.val
     return ⟨by simpa [rows.property, List.map_map, Function.comp_def] using checked.property rfl⟩
+
+
+private inductive KeyMembers (α : Type) where
+  | small (keys : List α) (slots : Nat) (bound : keys.length + slots = 8)
+  | paths (table : KeyTrie Unit) (keys : List α)
+
+private def KeyMembers.Has {α : Type} [DistinctKey α] (set : KeyMembers α) (key : α) : Prop :=
+  match set with
+  | .small keys _ _ => key ∈ keys
+  | .paths table _ => table.lookup (DistinctKey.path key) = some ()
+
+private def KeyMembers.keys {α : Type} : KeyMembers α → List α
+  | .small keys _ _ | .paths _ keys => keys
+
+structure KeySet {α : Type} [DistinctKey α] (rows : List α) where
+  stored : KeyMembers α
+  members : ∀ key, stored.Has key ↔ key ∈ rows
+  listed : ∀ key, key ∈ stored.keys ↔ key ∈ rows
+  unique : stored.keys.Nodup
+
+def KeySet.keys {α : Type} [DistinctKey α] {rows : List α} (set : KeySet rows) : List α :=
+  set.stored.keys
+
+theorem KeySet.mem_keys {α : Type} [DistinctKey α] {rows : List α}
+    (set : KeySet rows) (key : α) : key ∈ set.keys ↔ key ∈ rows := set.listed key
+
+private def KeySet.insert {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+    [DistinctKey α] [EqualityWork α] (site : Occurrence) {rows : List α}
+    (set : KeySet rows) (key : α) : CheckM (KeySet (key :: rows)) :=
+  match saved : set.stored with
+  | .small keys slots bound => do
+    let hit ← meteredContains site keys key
+    have spec (query : α) : query ∈ keys ↔ query ∈ rows := by
+      simpa only [saved, KeyMembers.Has] using set.members query
+    have keysUnique : keys.Nodup := by
+      simpa only [saved, KeyMembers.keys] using set.unique
+    if found : hit.val = true then
+      have member : key ∈ rows := (spec key).mp
+        (List.contains_iff_mem.mp (hit.property.symm.trans found))
+      have kept (query : α) : query ∈ keys ↔ query ∈ key :: rows := by
+        rw [spec]
+        exact ⟨List.mem_cons_of_mem _, fun inside =>
+          (List.mem_cons.mp inside).elim (fun same => same.symm ▸ member) id⟩
+      return ⟨.small keys slots bound, kept, kept, keysUnique⟩
+    else
+      have absent : key ∉ keys := fun member =>
+        found (hit.property.trans (List.contains_iff_mem.mpr member))
+      have unique : (key :: keys).Nodup := List.nodup_cons.mpr ⟨absent, keysUnique⟩
+      match left : slots with
+      | n + 1 =>
+        have fits : (key :: keys).length + n = 8 := by simp [left] at bound ⊢; omega
+        have added (query : α) : query ∈ key :: keys ↔ query ∈ key :: rows := by
+          simp only [List.mem_cons, spec]
+        return ⟨.small (key :: keys) n fits, added, added, unique⟩
+      | 0 =>
+        let entries ← mapRows site (fun k => (k, ())) (key :: keys)
+        let table ← TrieIndex.buildWith site none entries.val
+        return ⟨.paths table.val.trie (key :: keys), fun query => by
+          change table.val.trie.lookup (DistinctKey.path query) = some () ↔ query ∈ key :: rows
+          rw [table.val.lookup_eq, entries.property]
+          constructor
+          · intro found
+            obtain ⟨stored, inside, same⟩ := List.mem_map.mp (AList.lookup_mem found)
+            have keyEq := (Prod.mk.inj same).1
+            subst stored
+            simpa only [List.mem_cons, spec] using inside
+          · intro inside
+            have entry : (query, ()) ∈ (key :: keys).map (fun k => (k, ())) := by
+              apply List.mem_map_of_mem
+              simpa only [List.mem_cons, spec] using inside
+            obtain ⟨⟨⟩, found⟩ := AList.lookup_isSome_of_mem entry
+            exact found,
+          fun query => by
+            change query ∈ key :: keys ↔ query ∈ key :: rows
+            simp only [List.mem_cons, spec], unique⟩
+  | .paths trie keys => do
+    let path ← DistinctKey.pathM site key
+    let inserted ← trie.put site () path.val
+    let all := if inserted.old.isSome then keys else key :: keys
+    have listed (query : α) : query ∈ all ↔ query ∈ key :: rows := by
+      have old : query ∈ keys ↔ query ∈ rows := by
+        simpa only [saved, KeyMembers.keys] using set.listed query
+      cases previous : inserted.old with
+      | none => simp [all, previous, old]
+      | some mark =>
+        cases mark
+        have found := set.members key
+        rw [saved, KeyMembers.Has, ← path.property, ← inserted.old_eq, previous] at found
+        simp only [all, previous, Option.isSome_some, ite_true, old]
+        exact ⟨List.mem_cons_of_mem _, fun inside =>
+          (List.mem_cons.mp inside).elim
+            (fun same => same.symm ▸ found.mp rfl) id⟩
+    have keysUnique : keys.Nodup := by
+      simpa only [saved, KeyMembers.keys] using set.unique
+    have unique : all.Nodup := by
+      cases previous : inserted.old with
+      | none =>
+        have absent : key ∉ keys := by
+          intro member
+          have listedKey := set.listed key
+          rw [saved, KeyMembers.keys] at listedKey
+          have known := (set.members key).mpr (listedKey.mp member)
+          rw [saved, KeyMembers.Has, ← path.property, ← inserted.old_eq, previous] at known
+          contradiction
+        simpa [all, previous] using List.nodup_cons.mpr ⟨absent, keysUnique⟩
+      | some _ => simpa [all, previous] using keysUnique
+    return ⟨.paths inserted.result all, fun query => by
+      have spec := set.members query
+      rw [saved, KeyMembers.Has] at spec
+      change inserted.result.lookup (DistinctKey.path query) = some () ↔ query ∈ key :: rows
+      rw [inserted.lookup_eq, path.property]
+      by_cases eq : key = query
+      · simp [eq]
+      · have different : DistinctKey.path key ≠ DistinctKey.path query :=
+          fun same => eq (DistinctKey.path_injective same)
+        simp [different, spec, Ne.symm eq], listed, unique⟩
+
+def KeySet.build {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+    [DistinctKey α] [EqualityWork α] (site : Occurrence) :
+    (rows : List α) → CheckM (KeySet rows)
+  | [] => pure ⟨.small [] 8 rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, .nil⟩
+  | key :: rest => do
+    tick site
+    let tail ← KeySet.build site rest
+    tail.insert site key
+
+def KeySet.requireMember {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+    [DistinctKey α] [EqualityWork α] (site : Occurrence) (rule : RuleId)
+    {rows : List α} (set : KeySet rows) (key : α) : CheckM (PLift (key ∈ rows)) :=
+  match saved : set.stored with
+  | .small keys _ _ => do
+    let hit ← meteredContains site keys key
+    let accepted ← require rule site (hit.val = true)
+    return ⟨(set.members key).mp (by
+      rw [saved, KeyMembers.Has]
+      exact List.contains_iff_mem.mp (hit.property.symm.trans accepted.down))⟩
+  | .paths trie _ => do
+    let path ← DistinctKey.pathM site key
+    let hit ← trie.find site path.val
+    let accepted ← require rule site hit.val.isSome
+    return ⟨(set.members key).mp (by
+      rw [saved, KeyMembers.Has, ← path.property, ← hit.property]
+      obtain ⟨⟨⟩, found⟩ := Option.isSome_iff_exists.mp accepted.down
+      exact found)⟩
 
 end Concrete.Memory.SSARenamingCheck

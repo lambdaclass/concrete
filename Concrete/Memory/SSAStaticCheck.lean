@@ -753,12 +753,11 @@ def checkOriginsMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
   let target ← originRows site s.functions (fun
     | .located origin _ => some origin
     | .synthetic .. => none) Terminator.origins
-  let checkMember (rows : List Origin) (origin : Origin) : CheckM (PLift (origin ∈ rows)) := do
-    let hit ← meteredContains site rows origin
-    let ok ← require ⟨``checkOrigins, 1⟩ site (hit.val = true)
-    pure (⟨List.contains_iff_mem.mp (hit.property.symm.trans ok.down)⟩ : PLift (origin ∈ rows))
-  let fromTarget ← requireEach site (checkMember source.val) target.val
-  let fromSource ← requireEach site (checkMember target.val) source.val
+  let sourceIndex ← KeySet.build site source.val
+  let targetIndex ← KeySet.build site target.val
+  let rule : RuleId := ⟨``checkOrigins, 1⟩
+  let fromTarget ← requireEach site (sourceIndex.requireMember site rule) targetIndex.keys
+  let fromSource ← requireEach site (targetIndex.requireMember site rule) sourceIndex.keys
   return ⟨by
     have sourceEq : source.val = m.origins := by
       rw [source.property]
@@ -775,7 +774,9 @@ def checkOriginsMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
       apply congrArg (fun f => List.filterMap f block.body)
       funext op
       cases op <;> rfl
-    exact sourceEq ▸ targetEq ▸ ⟨fromTarget.down, fromSource.down⟩⟩
+    exact sourceEq ▸ targetEq ▸
+      ⟨fun origin h => fromTarget.down origin ((targetIndex.mem_keys origin).mpr h),
+        fun origin h => fromSource.down origin ((sourceIndex.mem_keys origin).mpr h)⟩⟩
 
 private theorem project_entries_injective {a b : Project} (h : a.entries = b.entries) : a = b := by
   cases a

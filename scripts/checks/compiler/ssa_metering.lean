@@ -14,6 +14,7 @@ audit checks using their Lean declaration names. -/
 private def denied (name : Name) : Bool :=
   let name := privateToUserName name
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
+  name == `Concrete.Memory.SSARenamingCheck.PathCodec.prepend ||
   collections.any fun ns =>
     [`find?, `findSome?, `lookup, `filter, `filterMap, `filterMapM, `map, `mapM, `flatMap,
      `foldl, `foldr, `foldlM, `foldrM, `any, `all, `elem, `contains, `erase, `eraseAll,
@@ -40,6 +41,7 @@ private def specificationArgument (name : Name) (binder : Name) : Bool :=
     (name == ns ++ `matchAllWith && binder == `eligible) ||
     (name == ns ++ `WorkPlan.findWith && binder == `accepts) ||
     (name == ns ++ `DistinctKey.mk && binder == `path) ||
+    (privateToUserName name == ns ++ `PathCodec.mk && binder == `prepend) ||
     (privateToUserName name == ns ++ `listKeyM && binder == `encode) ||
     ([ `meteredMap, `meteredFilter, `meteredFilterMapWith, `meteredFilterMapOption,
        `meteredFlatMap, `meteredAll, `meteredAny, `requireEach].any (fun op => name == ns ++ op) &&
@@ -61,7 +63,7 @@ private def metersEquality (env : Environment) (name : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
   inWork env name ||
     ([`KeyIndex.build, `KeyIndex.buildUnique, `KeyIndex.find, `TrieIndex.buildWith,
-      `checkDistinctIndexed].any fun op => privateToUserName name == ns ++ op)
+      `checkDistinctIndexed, `KeySet.build, `KeySet.insert, `KeySet.requireMember].any fun op => privateToUserName name == ns ++ op)
 
 private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Name) := do
   if (← isProof term) || (← isType term) then return seen
@@ -86,7 +88,7 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
           names ← scan arg names
         return names
     let env ← getEnv
-    if !inWork env callee && (env.getProjectionFnInfo? callee).isSome then
+    if !denied callee && !inWork env callee && (env.getProjectionFnInfo? callee).isSome then
       let reduced ← withTransparency .default (whnf term)
       if reduced != term then return ← scan reduced seen
     let mut names ← scan fn seen
