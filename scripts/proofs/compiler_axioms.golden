@@ -5106,6 +5106,8 @@ Concrete.Memory.run_trace_mono	propext
 Concrete.Memory.sliceLanguage_stepLanguage	Quot.sound propext
 Concrete.Memory.slice_lowerGraph_correspondence	Quot.sound propext
 Concrete.Memory.slice_lowerGraph_lowersMemory	Quot.sound propext
+Concrete.Memory.slice_promotionSound_virtual_copy	Quot.sound propext
+Concrete.Memory.slice_promotionView_virtual_copy	Quot.sound propext	+1 simp auxiliaries
 Concrete.Memory.storageClass.eq_1	Quot.sound propext
 Concrete.Memory.storageClass_virtual_iff	Quot.sound propext
 Concrete.Memory.stutterRank.eq_1	Quot.sound propext
@@ -8698,6 +8700,7 @@ _private.Concrete.Memory.Lowering.0.Concrete.Memory.rootLayouts.match_3.eq_2
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.rootLayouts_match	Quot.sound propext	+5 simp auxiliaries
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.slice1._proof_1	
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.slice_place_lookup	Quot.sound propext
+_private.Concrete.Memory.Lowering.0.Concrete.Memory.slice_scalar_copy	Quot.sound propext
 _private.Concrete.Memory.Lowering.0.Concrete.Memory.term_places_valid	Quot.sound propext	+4 simp auxiliaries
 _private.Concrete.Memory.Lowering.0.Except.map.match_1.eq_1	
 _private.Concrete.Memory.Lowering.0.Except.map.match_1.eq_2	

@@ -9,6 +9,43 @@ namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
+private theorem slice_scalar_copy {slice : Slice} {ty : EarlyTy}
+    (scalar : ((sliceLanguage slice).scalarType ty).isSome) :
+    (sliceLanguage slice).operands.isCopy ty = true := by
+  cases ty with
+  | scalar => rfl
+  | nominal => cases scalar
+
+/-- Each virtual root in the early MIR promotion inventory has a declared Copy type. -/
+theorem slice_promotionView_virtual_copy {slice : Slice} {profile : Profile}
+    (mir : MIR (sliceLoweringLanguage slice) profile) {fn : FnId} {classes} {root : PlaceId}
+    (table : (fn, classes) ∈ (mir.promotionView (language := sliceLanguage slice)).storage)
+    (virtual : (root, .virtual) ∈ classes) :
+    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals ∧
+      (sliceLanguage slice).operands.isCopy ty = true := by
+  simp only [MIR.promotionView, MIR.logicalView, AList.map, List.map_map, List.mem_map] at table
+  obtain ⟨⟨sourceFn, locals, graph⟩, member, same⟩ := table
+  simp only [Function.comp_apply, Prod.mk.injEq] at same
+  obtain ⟨rfl, rfl⟩ := same
+  obtain ⟨⟨place, ty⟩, declared, same⟩ := List.mem_map.mp virtual
+  simp only [Prod.mk.injEq] at same
+  obtain ⟨rfl, classified⟩ := same
+  exact ⟨locals, graph, ty, member, declared,
+    slice_scalar_copy ((storageClass_virtual_iff mir _ _ ty).mp classified).1⟩
+
+/-- The same Copy restriction holds for the Memory inventory certified by the producer. -/
+theorem slice_promotionSound_virtual_copy {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (promotion : PromotionSound (language := sliceLanguage slice) mir memory)
+    {fn : FnId} {classes} {root : PlaceId} (table : (fn, classes) ∈ memory.storage)
+    (virtual : (root, .virtual) ∈ classes) :
+    ∃ locals graph ty, (fn, locals, graph) ∈ memory.functions ∧ (root, ty) ∈ locals ∧
+      (sliceLanguage slice).operands.isCopy ty = true := by
+  obtain ⟨ty, _, _, locals, graph, _, _, member, declared, scalar, _⟩ :=
+    promotion.2 fn classes root table virtual
+  exact ⟨locals, graph, ty, member, declared, slice_scalar_copy scalar⟩
+
 section
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
