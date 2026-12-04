@@ -12,18 +12,27 @@ import ConcreteSpec.Proofs.Scalar
 -- `source.readValue (language := sliceLanguage slice) p
 --   (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read)`
 -- at the operand's source state p by decomposing the instruction's operand
--- evaluation. Apply read_tracked to supply the constructor's exact premise
+-- evaluation. The segment check supplies the materialized source place fact
+-- through ReadChecked and PlaceChecked in InstructionEvidence:
 -- `∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
 --   source.classAt p.frame place.root = some .materialized`.
+-- Use it for OperandLoadRun.cons, transporting the function index along
+-- InstructionPoint.frame. InstructionChecked supplies the root declaration
+-- and storage class for InstructionPoint.begins and InstructionPoint.ends.
+-- It also supplies call destination classification and
+-- `∃ signature, AList.lookup source.signatures callee = some signature ∧
+--   signature.result = some dst.1` when a result is retained.
 -- At return, use the saved caller destination correspondence from the call
 -- to relate `Memory.ParamOutcome caller.destination.toList values restored next exhausting`
 -- on the two restored caller states and reestablish InstructionPoint there,
 -- including an empty destination list when the result is discarded.
--- For each stored segment, recover an InstsRename chain from its entry
--- environment to its terminator or the next residual split. Advance the
--- target index by the emitted instruction count and thread the output
--- environment. Resume a residual split with rename.resume after the leading
--- materialized assignment, when present.
+-- Consume CheckedSegment.stored for SegmentRenames and InstructionEvidence.
+-- The ordinary cases carry StoredInstRenaming and its freshness; use
+-- transferParts, checkedParts, operationParts and callParts to obtain
+-- StoredLoadPrefix at the checked target indices. The split case carries
+-- InstRenames.ResidualAdd and supplies its StoredLoadPrefix via storedLoadPrefix.
+-- Resume at the checked continuation after its leading materialized assignment,
+-- when present, and use the segment's ending cursor to start the terminator.
 -- Compose these simulations into whole-program refinement and derive the
 -- general source-trap observation lemma.
 
