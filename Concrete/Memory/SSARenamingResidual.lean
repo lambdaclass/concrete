@@ -9,8 +9,9 @@ import ConcreteSpec.Proofs.Scalar
 -- the progress premise `∃ next, source.InstructionStep p next false inst false`
 -- for bind, assign and ordinary operations when a local lemma needs it.
 -- At return, use the saved caller destination correspondence from the call
--- to relate the return parameter write at the restored caller states and
--- reestablish InstructionPoint there, including the discarded-result case.
+-- to relate `Memory.ParamOutcome caller.destination.toList values restored next exhausting`
+-- on the two restored caller states and reestablish InstructionPoint there,
+-- including an empty destination list when the result is discarded.
 -- For each stored segment, recover an InstsRename chain from its entry
 -- environment to its terminator or the next residual split. Advance the
 -- target index by the emitted instruction count and thread the output
@@ -1401,18 +1402,32 @@ theorem StoredInstRenaming.transferParts {slice : Slice}
       subst ops
       exact StoredLoadPrefix.ofBody lookup found body
 
+private theorem StoredLoadPrefix.atLoad
+    {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block idx loads op} {i : Nat}
+    (stored : StoredLoadPrefix ssa fn block idx loads op)
+    {load : SSAOp (sliceLoweringLanguage slice)} (position : loads[i]? = some load) :
+    StoredLoadPrefix ssa fn block (idx - loads.length + i) [] load := by
+  obtain ⟨locals, graph, image, lookup, found, interval, _⟩ := stored.stored
+  have inside := (List.getElem?_eq_some_iff.mp position).1
+  refine ⟨⟨locals, graph, image, lookup, found, ⟨Nat.zero_le _, ?_⟩,
+    (interval.fetch inside).trans position⟩⟩
+  apply List.drop_eq_nil_iff.mpr
+  simp only [List.length_take]
+  exact Nat.min_le_left _ _
+
 /-- A physical load prepares the saved operand and preserves the backing
 of the validated materialized destination. -/
 theorem InstructionPoint.transferWithLoad
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx p q loaded ty site mode exhausting ops}
+    {fn block idx p q loaded ty site mode exhausting origin}
     {rho : ReferenceSSA.Register.Env slice}
     {src dst : Place EarlyTy ty} {temp : SSAValue EarlyTy ty}
     (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) rho p q)
-    (storedLoad : StoredLoadPrefix ssa fn block idx [] (.synthetic site (.load mode temp src)))
+    (stored : StoredLoadPrefix ssa fn block idx [.synthetic site (.load mode temp src)]
+      (.located origin (.assign dst (.value temp))))
     (fresh : ReferenceSSA.Register.Env.AvoidsDefs rho
-      ([.synthetic site (.load mode temp src)] ++ ops))
+      ([.synthetic site (.load mode temp src)] ++ [.located origin (.assign dst (.value temp))]))
     (frame : q.frame = fn)
     (tracked : ∃ rootTy, source.rootType p.frame src.root = some rootTy ∧
       source.classAt p.frame src.root = some .materialized)
@@ -1430,7 +1445,7 @@ theorem InstructionPoint.transferWithLoad
   have registerClass : (ssa.regView (language := sliceLanguage slice)).metaView.classAt q.frame
       (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) temp).logical.root = some .virtual := by
     rw [frame]
-    exact storedLoad.registerClass (by simp [opDefs])
+    exact (stored.atLoad (i := 0) rfl).registerClass (by simp [opDefs])
   obtain ⟨normal, value, read, evaluated, agreement, _⟩ := syntheticLoad_simulates
     point.metadata (point.frame ▸ tracked) (point.backing _ tracked).symm registerClass tick
   have after := point.afterSyntheticLoad tracked registerClass tick evaluated

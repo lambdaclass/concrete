@@ -423,6 +423,7 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
       InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩
         [.located origin (.endLifetime root)] [] (updateRho rho root none)
 
+/-- Empty materialized destructuring leaves every entry environment intact. -/
 theorem InstRenames.emptyMaterializedDestructure
     {memory : Memory lang profile} {fn block idx origin ty} {place : Place _ ty}
     {before after entry : Rho language.operands.Ty lang.literal} {ops origins}
