@@ -10,25 +10,28 @@ variable {slice : Slice} {profile : Profile}
 private abbrev Read (slice : Slice) := SSARead EarlyTy (EarlyLowering slice).literal
 private abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
 
+def rootTypeMetered (memory : EarlyMem slice profile) (site : Occurrence) (root : PlaceId) :
+    CheckM { result // result = memory.rootType site.fn root } :=
+  meteredLookupIn site site.fn root memory.functions Prod.fst
+
+def classAtMetered (memory : EarlyMem slice profile) (site : Occurrence) (root : PlaceId) :
+    CheckM { result // result = memory.classAt site.fn root } :=
+  meteredLookupIn site site.fn root memory.storage id
+
 def checkPlace (memory : EarlyMem slice profile) (site : Occurrence) {ty : EarlyTy}
     (place : MemoryPlace EarlyTy ty) : CheckM (PLift (PlaceChecked memory site.fn place)) := do
   letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
   tick site
-  chargeLookup site site.fn memory.functions
-  if let some (locals, _) := AList.lookup memory.functions site.fn then
-    chargeLookup site place.logical.root locals
-  match typed : memory.rootType site.fn place.logical.root with
+  let root ← rootTypeMetered memory site place.logical.root
+  match typed : root.val with
   | none => reject ⟨``Memory.rootType, 1⟩ site
   | some rootTy =>
     let declared : EarlyTy := rootTy
-    chargeLookup site site.fn memory.storage
-    if let some classes := AList.lookup memory.storage site.fn then
-      chargeLookup site place.logical.root classes
-    let classified ← require ⟨``Memory.classAt, 1⟩ site
-      (memory.classAt site.fn place.logical.root = some place.storage)
+    let storage ← classAtMetered memory site place.logical.root
+    let classified ← require ⟨``Memory.classAt, 1⟩ site (storage.val = some place.storage)
     let whole ← require ⟨``PlaceChecked, 1⟩ site (place.logical.path ≠ [] ∨ declared = ty)
     let virtual ← require ⟨``PlaceChecked, 1⟩ site (place.storage ≠ .virtual ∨ place.logical.path = [])
-    return ⟨⟨rootTy, typed, classified.down, fun h => whole.down.resolve_left (fun ne => ne h),
+    return ⟨⟨rootTy, root.property.symm.trans typed, storage.property.symm.trans classified.down, fun h => whole.down.resolve_left (fun ne => ne h),
       fun h => virtual.down.resolve_left (fun ne => ne h)⟩⟩
 
 instance {ty : EarlyTy} : DecidableEq (Place EarlyTy ty) := fun a b =>
@@ -87,19 +90,20 @@ private def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
         · exact .materializedMove⟩
   | .virtual =>
     tick site
-    chargeRows site env.bindings
-    match found : env.lookupTyped place.logical.root ty with
+    let read ← env.lookupTypedMetered site place.logical.root ty
+    match found : read.val with
     | none => reject ⟨``ReadRenames, 1⟩ site
     | some value =>
-      let after := if mode = .copy then env else env.erase place.logical.root
-      return ⟨value, after, [], body, rfl, by cases mode <;> exact checked.down, by
-        have binding := CheckEnv.lookupTyped_sound found
+      let after ← env.eraseWhenMetered site place.logical.root (decide (mode ≠ .copy))
+      return ⟨value, after.val, [], body, rfl, by cases mode <;> exact checked.down, by
+        have binding := CheckEnv.lookupTyped_sound (read.property.symm.trans found)
         obtain ⟨logical, storage⟩ := place
         cases h
         obtain ⟨root, path⟩ := logical
         have empty := checked.down.choose_spec.2.2.2 rfl
         change path = [] at empty
         cases empty
+        rw [after.property]
         cases mode
         · exact .virtualCopy binding
         · change ReadRenames (language := sliceLanguage slice) operandSite env.rho
@@ -186,11 +190,12 @@ def checkDest (memory : EarlyMem slice profile) (site : Occurrence) (env : Check
     return ⟨env, checked.down, by rw [← same.down]; exact .materialized⟩
   | ⟨⟨root, path⟩, .virtual⟩, .reg reg => do
     let checked ← checkPlace memory site (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
-    return ⟨env.insert root ⟨ty, .value reg⟩, checked.down, by
+    let after ← env.insertMetered site root ⟨ty, .value reg⟩
+    return ⟨after.val, checked.down, by
       have empty := checked.down.choose_spec.2.2.2 rfl
       change path = [] at empty
       cases empty
-      rw [CheckEnv.rho_insert]
+      rw [after.property, CheckEnv.rho_insert]
       exact .virtual⟩
   | _, _ => reject ⟨``DestRenames, 1⟩ site
 

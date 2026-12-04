@@ -76,17 +76,21 @@ private def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence) 
     CheckM (OrdinaryCheck memory site idx env
       ⟨origin, if beginning then .beginLifetime root else .endLifetime root⟩ body origins) := do
   tick site
-  let declared ← match h : memory.rootType site.fn root with
+  let rootTy ← rootTypeMetered memory site root
+  let declared ← match h : rootTy.val with
     | none => reject ⟨``Memory.rootType, 1⟩ site
-    | some ty => pure (⟨⟨ty, h⟩⟩ : PLift (∃ ty, memory.rootType site.fn root = some ty))
-  let after := if beginning then env else env.erase root
+    | some ty => pure (⟨⟨ty, rootTy.property.symm.trans h⟩⟩ : PLift (∃ ty, memory.rootType site.fn root = some ty))
+  let after ← env.eraseWhenMetered site root (!beginning)
   tick site
-  match storage : memory.classAt site.fn root with
+  let classification ← classAtMetered memory site root
+  match found : classification.val with
   | none => reject ⟨``Memory.classAt, 1⟩ site
   | some .virtual =>
+    have storage := classification.property.symm.trans found
     let tail ← popOrigin site origin origins
-    return ⟨after, [], body, [origin], tail.val, rfl, tail.property, by
+    return ⟨after.val, [], body, [origin], tail.val, rfl, tail.property, by
       cases beginning <;> exact ⟨declared.down, .inr storage⟩, by
+      rw [after.property]
       cases beginning
       · change InstRenames (language := sliceLanguage slice) memory site.fn site.block idx env.rho
           ⟨origin, .endLifetime root⟩ [] [origin] (env.erase root).rho
@@ -94,14 +98,16 @@ private def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence) 
         exact .endVirtual storage
       · exact .beginVirtual storage⟩
   | some .materialized =>
+    have storage := classification.property.symm.trans found
     tick site
     match fetched : body with
     | .located actual instruction :: tail =>
       let sameOrigin ← require ⟨``InstRenames, 1⟩ site (actual = origin)
       let sameInst ← checkLifetimeInst site root beginning instruction
-      return ⟨after, [.located origin (if beginning then .beginLifetime root else .endLifetime root)],
+      return ⟨after.val, [.located origin (if beginning then .beginLifetime root else .endLifetime root)],
         tail, [], origins, by rw [fetched, sameOrigin.down, sameInst.down]; rfl, rfl, by
           cases beginning <;> exact ⟨declared.down, .inl storage⟩, by
+          rw [after.property]
           cases beginning
           · change InstRenames (language := sliceLanguage slice) memory site.fn site.block idx env.rho
               ⟨origin, .endLifetime root⟩ [.located origin (.endLifetime root)] [] (env.erase root).rho
@@ -151,8 +157,9 @@ private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence) 
         · exact .bind input.renamed .materialized⟩
   | .virtual =>
     let tail ← popOrigin site origin origins
-    return ⟨input.envAfter.insert dst.logical.root ⟨ty, input.value⟩, input.loads ++ [],
-      input.remaining, [origin], tail.val, by rw [List.append_nil, ← input.consumed], tail.property,
+    let after ← input.envAfter.insertMetered site dst.logical.root ⟨ty, input.value⟩
+    return ⟨after.val, input.loads,
+      input.remaining, [origin], tail.val, by rw [← input.consumed], tail.property,
       by cases bind <;> exact ⟨checked.down, input.static⟩, by
         have empty := checked.down.choose_spec.2.2.2 h
         obtain ⟨logical, storage⟩ := dst
@@ -160,7 +167,8 @@ private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence) 
         obtain ⟨root, path⟩ := logical
         change path = [] at empty
         cases empty
-        rw [CheckEnv.rho_insert]
+        rw [after.property, CheckEnv.rho_insert]
+        rw [← List.append_nil input.loads]
         cases bind
         · exact .assign input.renamed .virtual
         · exact .bind input.renamed .virtual⟩
@@ -182,14 +190,15 @@ private def checkCallDest (memory : EarlyMem slice profile) (site : Occurrence) 
   | none, none => pure ⟨before, (fun _ h => nomatch h), trivial, .none⟩
   | some ⟨ty, target⟩, some ⟨actualTy, result⟩ => do
     tick site
-    match found : AList.lookup memory.signatures callee with
+    let signatureAt ← meteredLookup site callee memory.signatures
+    match found : signatureAt.val with
     | none => reject ⟨``CallResultChecked, 1⟩ site
     | some signature =>
       let same ← require ⟨``CallResultChecked, 1⟩ site (signature.result = some ty)
       if eq : actualTy = ty then
         let checked ← checkDest memory site before target (eq ▸ result)
         return ⟨checked.envAfter, (fun _ h => Option.some.inj h ▸ checked.static),
-          ⟨signature, found, same.down⟩, by subst actualTy; exact .some checked.renamed⟩
+          ⟨signature, signatureAt.property.symm.trans found, same.down⟩, by subst actualTy; exact .some checked.renamed⟩
       else reject ⟨``CallDestRenames, 1⟩ site
   | _, _ => reject ⟨``CallDestRenames, 1⟩ site
 
@@ -355,20 +364,21 @@ private def checkAggregate (memory : EarlyMem slice profile) (site : Occurrence)
     return ⟨env, checked.down, by rw [← same.down]; exact .materialized⟩
   | ⟨⟨root, path⟩, .virtual⟩, .register reg => do
     let checked ← checkPlace memory site (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
-    let bound ← require ⟨``AggregateRenames, 1⟩ site (env.lookup root = some ⟨ty, .value reg⟩)
-    let after := if (sliceLanguage slice).operands.isCopy ty then env else env.erase root
-    return ⟨after, checked.down, by
+    let binding ← meteredLookup site root env.bindings
+    let bound ← require ⟨``AggregateRenames, 1⟩ site (binding.val = some ⟨ty, .value reg⟩)
+    let after ← env.eraseWhenMetered site root (!(sliceLanguage slice).operands.isCopy ty)
+    return ⟨after.val, checked.down, by
       have empty := checked.down.choose_spec.2.2.2 rfl
       change path = [] at empty
       cases empty
-      have eq : after.rho =
+      have eq : after.val.rho =
           if (sliceLanguage slice).operands.isCopy ty then env.rho else updateRho env.rho root none := by
-        unfold after
-        split
-        · rfl
+        rw [after.property]
+        cases (sliceLanguage slice).operands.isCopy ty
         · exact CheckEnv.rho_erase env root
+        · rfl
       rw [eq]
-      exact .virtual bound.down⟩
+      exact .virtual (binding.property.symm.trans bound.down)⟩
   | _, _ => reject ⟨``AggregateRenames, 1⟩ site
 
 private structure CheckedBindings (memory : EarlyMem slice profile) (site : Occurrence)

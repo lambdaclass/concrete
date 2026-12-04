@@ -75,6 +75,33 @@ def lookupTyped (env : CheckEnv slice) (root : PlaceId) (ty : EarlyTy) :
     Option (SSARead EarlyTy (Lang slice).literal ty) :=
   ReferenceSSA.Register.lookupTyped env.rho root ty
 
+def eraseMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId) :
+    CheckM { result : CheckEnv slice // result = env.erase root } := do
+  let rows ← meteredErase site root env.bindings
+  return ⟨⟨rows.val⟩, congrArg CheckEnv.mk rows.property⟩
+
+def insertMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (value : TypedRead slice) : CheckM { result : CheckEnv slice // result = env.insert root value } := do
+  tick site
+  let rows ← meteredErase site root env.bindings
+  return ⟨⟨(root, value) :: rows.val⟩, congrArg (fun tail => CheckEnv.mk (slice := slice) ((root, value) :: tail)) rows.property⟩
+
+def eraseWhenMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (erase : Bool) : CheckM { result : CheckEnv slice // result = if erase then env.erase root else env } := do
+  if h : erase then
+    let result ← env.eraseMetered site root
+    return ⟨result.val, by simpa [h] using result.property⟩
+  else return ⟨env, by simp [h]⟩
+
+def lookupTypedMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (ty : EarlyTy) : CheckM { result // result = env.lookupTyped root ty } := do
+  let row ← meteredLookup site root env.bindings
+  let read := fun (value : Option (TypedRead slice)) =>
+    match value with
+    | some ⟨actual, operand⟩ => if h : actual = ty then some (h ▸ operand) else none
+    | none => none
+  return ⟨read row.val, congrArg read row.property⟩
+
 theorem lookupTyped_sound {env : CheckEnv slice} {root ty value}
     (found : env.lookupTyped root ty = some value) : env.rho root = some ⟨ty, value⟩ := by
   unfold lookupTyped ReferenceSSA.Register.lookupTyped at found

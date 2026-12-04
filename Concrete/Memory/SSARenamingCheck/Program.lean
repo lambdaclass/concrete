@@ -56,14 +56,16 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
     (fn : FnId) : CheckM (PLift (FunctionRenaming memory ssa fn (witness fn))) := do
   let site : Occurrence := ⟨fn, ⟨0⟩, .boundary 0⟩
   tick site
-  chargeLookup site fn memory.functions
-  match sourceAt : AList.lookup memory.functions fn with
+  let source ← meteredLookup site fn memory.functions
+  match sourceFound : source.val with
   | none => reject ⟨``SegmentRenames, 1⟩ site
   | some (locals, graph) =>
-    chargeLookup site fn ssa.functions
-    match targetAt : AList.lookup ssa.functions fn with
+    have sourceAt := source.property.symm.trans sourceFound
+    let destination ← meteredLookup site fn ssa.functions
+    match targetFound : destination.val with
     | none => reject ⟨``SegmentRenames, 1⟩ site
     | some (physical, target) =>
+      have targetAt := destination.property.symm.trans targetFound
       let sourceUnique ← checkDistinctBlocks site graph.blocks
       let targetUnique ← checkDistinctBlocks site target.blocks
       let analysis ← checkIncoming site graph

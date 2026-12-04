@@ -42,16 +42,75 @@ def requireAll {α : Type} {p : α → Prop} (rule : RuleId) (site : Occurrence)
 def chargeRows (site : Occurrence) (rows : List α) : CheckM Unit := do
   for _ in rows do tick site
 
+/-- Search the table once, retaining the specification equation as erased evidence. -/
+def meteredLookup {κ : Type} [DecidableEq κ] (site : Occurrence) (key : κ) :
+    (rows : AList κ α) → CheckM { result : Option α // result = AList.lookup rows key }
+  | [] => pure ⟨none, rfl⟩
+  | (candidate, value) :: rest => do
+    tick site
+    if h : candidate = key then
+      return ⟨some value, by simp [AList.lookup, h]⟩
+    else
+      let tail ← meteredLookup site key rest
+      return ⟨tail.val, by simp [AList.lookup, h, tail.property]⟩
+
+def meteredLookupIn {κ ι γ : Type} [DecidableEq κ] [DecidableEq ι]
+    (site : Occurrence) (outer : κ) (inner : ι) (rows : AList κ γ)
+    (select : γ → AList ι α) :
+    CheckM { result : Option α //
+      result = (AList.lookup rows outer).bind fun row => AList.lookup (select row) inner } := do
+  let row ← meteredLookup site outer rows
+  match found : row.val with
+  | none => return ⟨none, by rw [← row.property, found]; rfl⟩
+  | some value =>
+    let entry ← meteredLookup site inner (select value)
+    return ⟨entry.val, by rw [← row.property, found]; exact entry.property⟩
+
+def meteredErase {κ : Type} [DecidableEq κ] (site : Occurrence) (key : κ) :
+    (rows : AList κ α) → CheckM { result : AList κ α // result = AList.erase rows key }
+  | [] => pure ⟨[], rfl⟩
+  | (candidate, value) :: rest => do
+    tick site
+    let tail ← meteredErase site key rest
+    if h : candidate = key then
+      return ⟨tail.val, by simp [AList.erase, h, tail.property]⟩
+    else
+      return ⟨(candidate, value) :: tail.val, by simp [AList.erase, h, tail.property]⟩
+
 /-- Reserve the work of a short-circuiting search before a dependent lookup. -/
 def chargeLookup {κ : Type} [DecidableEq κ] (site : Occurrence) (key : κ) (rows : AList κ α) : CheckM Unit := do
   for (candidate, _) in rows do
     tick site
     if candidate = key then return
 
-def chargeFind (site : Occurrence) (accepts : α → Bool) (rows : Array α) : CheckM Unit := do
-  for row in rows do
+private def findArrayFrom (site : Occurrence) (accepts : α → Bool) (rows : Array α)
+    (index : Nat) :
+    CheckM { result : Option α // result = (rows.toList.drop index).find? accepts } := do
+  if h : index < rows.size then
     tick site
-    if accepts row then return
+    have split : rows.toList.drop index = rows[index] :: rows.toList.drop (index + 1) :=
+      List.drop_eq_getElem_cons h
+    if found : accepts rows[index] then
+      return ⟨some rows[index], by simp [split, found]⟩
+    else
+      let tail ← findArrayFrom site accepts rows (index + 1)
+      return ⟨tail.val, by simp [split, found, tail.property]⟩
+  else
+    return ⟨none, by rw [List.drop_eq_nil_iff.mpr (Nat.le_of_not_gt h)]; rfl⟩
+termination_by rows.size - index
+
+def meteredArrayFind (site : Occurrence) (accepts : α → Bool) (rows : Array α) :
+    CheckM { result : Option α // result = rows.find? accepts } := do
+  let result ← findArrayFrom site accepts rows 0
+  return ⟨result.val, by simpa only [List.drop_zero, Array.find?_toList] using result.property⟩
+
+def requireSome (rule : RuleId) (site : Occurrence) {expected : Option α}
+    (observed : { result : Option α // result = expected }) :
+    CheckM { result : α // expected = some result } := do
+  tick site
+  match found : observed.val with
+  | none => reject rule site
+  | some value => return ⟨value, observed.property.symm.trans found⟩
 
 /-- Check each pair of keys at most once. -/
 def checkDistinct {α : Type} [DecidableEq α] (rule : RuleId) (site : Occurrence) :
