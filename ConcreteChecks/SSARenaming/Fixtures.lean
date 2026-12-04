@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.SSARenamingSteps
 import Concrete.Memory.ReferenceSSAValidation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
@@ -122,18 +123,18 @@ private theorem registered {m : Mem} {s : Output} (run : edge.run m = .ok s) :
 
 theorem destructureBuilt :
     edge.run destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput := by
-  refine ⟨?_, registered (m := destructureInput) ?_⟩ <;> with_unfolding_all rfl
+  refine ⟨?_, registered (m := destructureInput) ?_⟩ <;> kernel_rfl
 
 theorem residualBuilt :
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput := by
-  refine ⟨?_, registered (m := residualInput) ?_⟩ <;> with_unfolding_all rfl
+  refine ⟨?_, registered (m := residualInput) ?_⟩ <;> kernel_rfl
 
 theorem edgeBuilt :
     edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
-  refine ⟨?_, registered (m := edgeInput) ?_⟩ <;> with_unfolding_all rfl
+  refine ⟨?_, registered (m := edgeInput) ?_⟩ <;> kernel_rfl
 
 private def checkedEdgeOutput : Output :=
-  (edge.run edgeInput).toOption.get (by rw [edgeBuilt.1]; rfl)
+  edgeOutput
 
 private def boundaryOrigin : Origin :=
   { origin with operation := ⟨origin.operation.id + 1⟩ }
@@ -462,7 +463,7 @@ private abbrev wrongSource : LocatedOp (MemoryInst low) :=
   ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
 
 theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 open Concrete.Memory.SSARenamingCheck in
 theorem wrongGuardCheckerRefusal :

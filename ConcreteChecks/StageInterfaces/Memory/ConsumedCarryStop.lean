@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 import Concrete.Memory.Execution
 
@@ -292,7 +293,9 @@ theorem sourceSafe : ProgramSafe src input := by
 
 
 set_option maxHeartbeats 1000000 in
-def ssa := (route.buildSSA.run input).toOption.get (by decide +kernel)
+def lowered := (Register.lowerFunctions input.storage input.functions).toOption.get (by decide +kernel)
+def candidate := Register.candidate input lowered
+def ssa := candidate
 set_option maxHeartbeats 1000000 in
 def bir := (route.buildBIR.run ssa).toOption.get (by decide +kernel)
 abbrev actualView := bir.regView (language := L)
@@ -305,7 +308,7 @@ theorem okGet {ε α : Type} (r : Except ε α) (h : r.toOption.isSome = true) :
 set_option maxHeartbeats 1000000 in
 theorem registeredAccepts :
     route.buildSSA.run input = .ok ssa ∧ route.buildBIR.run ssa = .ok bir :=
-  ⟨okGet _ _, okGet _ _⟩
+  ⟨by kernel_rfl, okGet _ _⟩
 
 def t0 : S := {start with block := ⟨3⟩}
 def t1 : S := start
@@ -344,13 +347,7 @@ def metadata : Interfaces.Memory low P :=
    mutableLocals := [(input.entry, List.map Prod.fst regs)]}
 def view : RegView low P := ⟨metadata, [(input.entry, [(⟨3⟩, []), (⟨0⟩, branchOps), (⟨1⟩, []), (⟨2⟩, [])])]⟩
 
-set_option maxHeartbeats 1000000 in
-def lowered := (Register.lowerFunctions input.storage input.functions).toOption.get (by decide +kernel)
-def candidate := Register.candidate input lowered
-
-set_option maxHeartbeats 1000000 in
-theorem candidateOk : buildSSA input = .ok candidate := by
-  with_unfolding_all rfl
+theorem candidateOk : buildSSA input = .ok candidate := registeredAccepts.1
 
 set_option maxHeartbeats 2000000 in
 theorem viewEq : actualView = view := by
