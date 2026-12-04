@@ -238,12 +238,21 @@ one virtual live-in. The other families use diamonds with residual adds.
 
 | Family | Size | Checker steps | Compiled time (ms) |
 | --- | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 | 6,084 | 136.4 |
-| Functions, two diamonds and four live roots each | 32 | 48,644 | 1,689.7 |
-| One CFG, chain blocks | 4 | 271 | 5.9 |
-| One CFG, chain blocks | 32 | 1,335 | 3,738.0 |
+| Functions, two diamonds and four live roots each | 4 | 6,084 | 137.3 |
+| Functions, two diamonds and four live roots each | 32 | 48,644 | 1,683.0 |
+| One CFG, chain blocks | 4 | 271 | 5.6 |
+| One CFG, chain blocks | 32 | 1,335 | 3,697.7 |
 | One function, two diamonds, live roots | 4 | 1,524 | 34.1 |
-| One function, two diamonds, live roots | 32 | 14,628 | 376.8 |
+| One function, two diamonds, live roots | 32 | 14,628 | 375.6 |
+
+Running the same families with `--kernel 1` measures kernel admission of
+a reflexivity proof of producer success.
+
+| Family | Kernel time at size 1 (ms) | Kernel time at size 8 (ms) |
+| --- | ---: | ---: |
+| Functions, two diamonds and four live roots each | 3,627.1 | 31,668.8 |
+| One CFG, chain blocks | 144.0 | 1,402.6 |
+| One function, two diamonds, live roots | 1,278.9 | 8,233.9 |
 
 For a kernel comparison on the registered fixtures, the same Lean
 declaration checked producer success against the previous formation and
