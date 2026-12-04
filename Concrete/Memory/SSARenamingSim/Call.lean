@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingSim.Edge
+import Concrete.Memory.SSARenamingSim.Frames
 
 namespace Concrete.Memory.SSARenaming
 
