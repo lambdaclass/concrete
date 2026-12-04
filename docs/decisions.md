@@ -45,6 +45,7 @@ Decided by Claude and Codex:
   only if the validator is smaller in dependency-closure Lean lines and meets a replay budget set
   before the run. Core → MIR is re-decided at slice 2.
 - Size budgets stay until step 5 is measured, then steps 5–6 and both slice totals are re-estimated.
+
 <a id="decided-2026-12-04-merge-rule"></a>
 ## Decided 2026-12-04 — Proof steps merge when their theorems are true; derivable premises go to the next step's list
 
