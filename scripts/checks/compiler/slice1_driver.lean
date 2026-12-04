@@ -6,6 +6,7 @@ import ConcreteSpec.Spec.Examples
 import ConcreteSpec.Spec.Rules
 import ConcreteSpecEvidence.ExecExamples
 import ConcreteSpecEvidence.Rules
+import ConcreteSpecEvidence.Slice1Source
 
 open ConcreteSpec.Core (PremiseId)
 open ConcreteSpec.Project
@@ -245,9 +246,198 @@ open ConcreteSpec.Core.Exec in
   | .error (.read _) => pure ()
   | _ => expect "non-file project entry refused" false
 
+namespace Slice1Corpus
+open ConcreteSpec
+open ConcreteSpec.Core (RuleId)
+open ConcreteSpec.StageInterface (sliceOne)
+open ConcreteSpec.StageGrammar
+open ConcreteSpecEvidence.Slice1Source
+
+private structure ParsedSource (input : Concrete.Stages.Input) where
+  tokens : List ConcreteSpec.Surface0.Token
+  ast : Surface1.SourceProgram
+  lexed : ConcreteSpec.Surface0.Lexes input.source tokens
+  derives : Surface1.Derives tokens ast
+
+private def parse (input : Concrete.Stages.Input) : Option (ParsedSource input) := do
+  let source := { input.stageSource with slice := sliceOne }
+  if zero : input.fileId = ⟨0⟩ then
+    match hlex : Concrete.Lex.lexStream source with
+    | .error _ => none
+    | .ok stream =>
+      let parser := sliceParser sliceOne
+      let registered := Concrete.Interfaces.parserEntry parser (sliceParser_nonExhausted sliceOne)
+      match hparse : registered.run stream with
+      | .ok parsed =>
+        match ht : parsed.tree with
+        | .inl tree =>
+          match hd : decodeSurface1 tree with
+          | some ast =>
+            let tokens := Concrete.Parse.surfaceTokens stream
+            have loaded : source.project.fileAt source.entryFile = some input.file := input.loaded
+            have scanned : Concrete.Lex.lex input.source input.fileId = .ok tokens := by
+              with_unfolding_all exact Concrete.Parse.lexStream_surfaceTokens_eq loaded hlex
+            have lexed : ConcreteSpec.Surface0.Lexes input.source tokens := by
+              rw [zero] at scanned
+              exact Concrete.Lex.lex_correct scanned
+            have derives : Surface1.Derives tokens ast := by
+              have success := (Concrete.Interfaces.parserEntry_run_eq_ok_iff parser
+                (sliceParser_nonExhausted sliceOne) stream parsed).mp hparse
+              obtain ⟨_, steps, grammar, _, _, _⟩ :=
+                parserEngine_ok_sound parser stream.parserView parsed success
+              have hs : stream.parserView.source.slice = sliceOne :=
+                congrArg (·.slice) (Concrete.Parse.lexStream_source_eq hlex)
+              rw [hs] at grammar
+              obtain ⟨_, _, treeEq, decodeEq, derives⟩ := earlyGrammar_slice1_decode_some grammar
+              rw [ht] at treeEq
+              cases Sum.inl.inj treeEq
+              rw [hd] at decodeEq
+              cases Option.some.inj decodeEq
+              exact derives
+            some ⟨tokens, ast, lexed, derives⟩
+          | none => none
+        | .inr empty => nomatch empty
+      | .error _ => none
+  else none
+
+private theorem admitted {input : Concrete.Stages.Input} (parsed : ParsedSource input)
+    (out : Surface1.Elaborated) (lowered : Surface1.elaborate parsed.ast = some out)
+    (checked : ConcreteSpec.check out.core = true) :
+    Surface1.Admitted input.source out :=
+  ⟨⟨parsed.tokens, parsed.ast, parsed.lexed, parsed.derives, lowered⟩,
+    (ConcreteSpec.check_iff _).mp checked⟩
+
+private inductive Expected where
+  | exit (code : Nat)
+  | abort (line column : Nat) (site : Nat)
+  | unknownStruct (name : String) (line column : Nat)
+  | moved (position binding line column : Nat)
+  | overflow (position line column : Nat) (orderControl : Bool := false)
+
+private def cases : List (String × Expected) :=
+  [("zero", .exit 0), ("ordinary-134", .exit 134), ("maximum", .exit 255),
+   ("addition", .exit 42), ("nested-addition", .exit 10), ("copy-reuse", .exit 42),
+   ("wildcard-copy", .exit 0), ("fresh-destructure", .exit 1), ("consume", .exit 2),
+   ("move-chain", .exit 42), ("two-structs", .exit 3), ("abort", .abort 2 3 0),
+   ("consume-abort", .abort 5 3 0), ("add-abort", .abort 3 3 1),
+   ("overflow", .overflow 0 2 14), ("bound-overflow", .overflow 0 2 19),
+   ("right-overflow", .overflow 1 2 25), ("first-overflow", .overflow 0 2 15 true),
+   ("use-after-move", .moved 2 0 5 7),
+   ("unknown-destructure", .unknownStruct "S" 2 7),
+   ("unknown-destructure-after-bind", .unknownStruct "T" 3 7)]
+
+private def atLocation (input : Concrete.Stages.Input) (span : ConcreteSpec.Surface0.Span)
+    (line column width : Nat) : Bool :=
+  if h : span.start ≤ input.file.length then
+    let pos := input.file.positionAt span.start h
+    span.fileId == input.fileId && span.line == line && span.column == column &&
+      span.stop == span.start + width && span.stop ≤ input.file.length &&
+      pos.line == line && pos.column == column
+  else false
+
+private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
+  let some swapped := swapFirstOperands out | throw (IO.userError "missing arithmetic temporaries")
+  let lhs :: rhs :: _ := out.origins | throw (IO.userError "missing arithmetic origins")
+  expect "order control original agrees at first operator" (locatedOverflowAgrees source out)
+  expect "order control still overflows, at the right operator"
+    (decide (coreOutcome swapped = .trap .arithmeticOverflow ∧ firstOverflow swapped = some rhs ∧ lhs ≠ rhs))
+  expect "swapped order refused by the located comparison" (!locatedOverflowAgrees source swapped)
+
+private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
+  let some skipped := dropFirstConsumption out | throw (IO.userError "missing consuming destructure")
+  expect "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
+  expect "omitting move consumption lets Core reach return" (decide (skipped = .exit 0))
+  expect "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
+
+private def checkCoreRefusal (input : Concrete.Stages.Input) (out : Surface1.Elaborated)
+    (position : Nat) (reason : ConcreteSpec.Admission.Reason) (rule : RuleId)
+    (line column : Nat) : IO Unit := do
+  let some cause@(.core _ _ _ refusal) := Reference.slice1OperationRefusal out
+    | throw (IO.userError "expected located Core admission refusal")
+  expect "Core refusal kind and position" (decide (refusal = .atPosition position reason))
+  expect "Core refusal rule and revision" (decide (cause.rule = rule))
+  expect "Core refusal primary location" (atLocation input cause.primary.surface line column 1)
+  expect "planted wrong primary location refused" (!atLocation input cause.primary.surface line (column + 1) 1)
+
+private def checkLowered (path : String) (expected : Expected) (input : Concrete.Stages.Input)
+    (parsed : ParsedSource input) (out : Surface1.Elaborated)
+    (lowered : Surface1.elaborateChecked parsed.ast = .ok out) : IO Unit := do
+  let source := Slice1Source.run parsed.ast
+  expect "source agrees with Core execution" (agrees source out)
+  match expected with
+  | .overflow position line column orderControl =>
+    checkCoreRefusal input out position .additionOverflowUnproven
+      ⟨``ConcreteSpec.ProgramPermitted, 1⟩ line column
+    expect "unchecked overflow agrees at its operator" (locatedOverflowAgrees source out)
+    if orderControl then checkOrderControl source out
+  | .moved position binding line column =>
+    checkCoreRefusal input out position (.movedBinding ⟨binding⟩)
+      ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ line column
+    expect "source observes the consumed slot" (decide (source = .failed (.stuck .movedRead)))
+    checkMoveControl source out
+  | .exit _ | .abort .. =>
+    if hc : ConcreteSpec.check out.core = true then
+      have helab : Surface1.elaborate parsed.ast = some out :=
+        congrArg Except.toOption lowered
+      have _admission := admitted parsed out helab hc
+      pure ()
+    else throw (IO.userError "expected admission")
+    let some component := Reference.Component.ofChecked out.core
+      | throw (IO.userError "reference launcher refused admission")
+    let launcher : Reference.Launcher := ⟨component⟩
+    let observed := launcher.run (out.core.body.length + 1)
+    expect "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
+    match expected with
+    | .exit code =>
+      expect "normal exit observation" (decide (observed.observation = some (.exited code)))
+    | .abort line column id =>
+      let .aborted span := source | throw (IO.userError "expected source abort")
+      expect "explicit abort observation" (decide (observed.observation = some (.aborted ⟨id⟩)))
+      expect "abort call location" (atLocation input span line column 5)
+      let some result := Surface1.processResult input.file.path out observed.outcome
+        | throw (IO.userError "reference abort result has no site")
+      expect "abort process result"
+        (result.status == 134 && result.stdout.isEmpty &&
+          result.stderr.data ==
+            s!"concrete: trap: abort at {path}:{line}:{column} (site {id})\n".toUTF8.data)
+    | _ => unreachable!
+  | .unknownStruct .. => unreachable!
+
+private def checkFile (name : String) (expected : Expected) : IO Unit := do
+  let path := s!"tests/slice1/{name}.con"
+  let bytes ← IO.FS.readBinFile path
+  let .ok input := Concrete.Stages.Input.load path bytes
+    | throw (IO.userError "source could not be loaded")
+  let some parsed := parse input | throw (IO.userError "registered front end refused source")
+  let lowering := Surface1.elaborateChecked parsed.ast
+  if let .unknownStruct tag line column := expected then
+    let .error refusal@(.unknownDestructuredStruct actual span) := lowering
+      | throw (IO.userError "expected unknown destructured struct")
+    expect "unknown-struct refusal kind and subject" (actual == tag)
+    expect "unknown-struct refusal rule and revision"
+      (decide (refusal.ruleId = some ⟨``Surface1.StructDeclared, 1⟩))
+    expect "unknown-struct refusal primary location" (atLocation input span line column tag.length)
+    return
+  match hl : Surface1.elaborateChecked parsed.ast with
+  | .error _ => throw (IO.userError "reference elaboration refused source")
+  | .ok out => checkLowered path expected input parsed out hl
+
+def run : IO Unit := do
+  let files ← (System.FilePath.mk "tests/slice1").readDir
+  let actual := files.toList.map (·.fileName)
+  let expected := cases.map (fun (name, _) => name ++ ".con")
+  expect "exact Slice 1 fixture inventory" (actual.mergeSort == expected.mergeSort)
+  for (name, outcome) in cases do
+    try checkFile name outcome
+    catch err => throw (IO.userError s!"tests/slice1/{name}.con: {err}")
+  IO.println s!"checked {cases.length} Slice 1 source fixtures"
+
+end Slice1Corpus
+
 def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "expected a scratch directory")
   let dir := System.FilePath.mk dir
+  Slice1Corpus.run
   let some good := Launcher.prepareLLVM Concrete.BIR.Examples.answerDischarged
     | throw (IO.userError "answer BIR refused")
   let some trapping := Launcher.prepareLLVM Concrete.BIR.Examples.overflow

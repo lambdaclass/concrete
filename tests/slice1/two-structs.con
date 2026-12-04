@@ -1,0 +1,9 @@
+struct S {}
+struct T {}
+fn main() -> u8 {
+  let t: S = S {};
+  let u: T = T {};
+  let S {} = move t;
+  let T {} = move u;
+  return 3;
+}

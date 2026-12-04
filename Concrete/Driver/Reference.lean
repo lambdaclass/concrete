@@ -2,6 +2,7 @@ import ConcreteSpec.Spec.Authority
 import ConcreteSpec.Spec.Exec
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Observation
+import ConcreteSpec.StageInterface
 
 /-! Reference-side driver for the grant-free component. No compiler stage supplies its expected
 outcomes. Q8.4–Q8.5 and R-0586. -/
@@ -17,6 +18,20 @@ structure Component where
 
 def Component.ofChecked (program : Program) : Option Component :=
   if h : check program = true then some ⟨program, h⟩ else none
+
+/-- Source-origin diagnostic for an operation rejected by Slice 1 admission.
+Only reasons with a complete primary and related-location record can be rendered. -/
+def slice1OperationRefusal (out : Surface1.Elaborated) : Option StageInterface.RefusalCause := do
+  let .error refusal := checkProgram out.core | none
+  let .atPosition position reason := refusal | none
+  match reason with
+  | .additionOverflowUnproven | .movedBinding _ =>
+    let span ← out.origins[position]?
+    let context := match out.core.ending with
+      | .ret _ => StageInterface.CoreContext.returning
+      | .abort _ => .aborting
+    return .core context (StageInterface.surfaceFileSpan span) [] refusal
+  | _ => none
 
 structure Launcher where
   component : Component

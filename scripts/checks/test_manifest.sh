@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The one test manifest is valid and owns every test file under tests/ (except its own manifest and
-# tests/golden/). Policy: tests/ contains only regular directories and regular files; symlinks
+# tests/golden/ and the Slice 1 reference corpus owned by slice1_driver.lean). Policy: tests/ contains only regular directories and regular files; symlinks
 # (target or dangling) and other non-regular entries are refused, and filesystem discovery errors
 # fail closed instead of comparing a partial inventory. The shared reader checks every row; this
 # check also compares the con: inventory in both directions. Controls plant malformed rows,
@@ -41,7 +41,7 @@ if "${reader[@]}" rows "$MANIFEST" >"$TMP/rows"; then
     no "tests/ must be a regular directory next to the manifest's parent"
   elif ! find tests ! -type d ! -type f >"$TMP/nonregular-raw" 2>"$TMP/find.err"; then
     no "cannot scan tests/ for non-regular entries: $(tr '\n' ' ' <"$TMP/find.err")"
-  elif ! find tests -type f ! -path tests/manifest.tsv ! -path 'tests/golden/*' >"$TMP/files-raw" 2>"$TMP/find.err"; then
+  elif ! find tests -type f ! -path tests/manifest.tsv ! -path 'tests/golden/*' ! -path 'tests/slice1/*.con' >"$TMP/files-raw" 2>"$TMP/find.err"; then
     no "cannot scan tests/ for test files: $(tr '\n' ' ' <"$TMP/find.err")"
   else
     LC_ALL=C sort "$TMP/nonregular-raw" >"$TMP/nonregular"
@@ -49,7 +49,7 @@ if "${reader[@]}" rows "$MANIFEST" >"$TMP/rows"; then
     comm -23 "$TMP/files" "$TMP/listed" >"$TMP/unlisted"
     comm -13 "$TMP/files" "$TMP/listed" >"$TMP/not-on-disk"
     if [ ! -s "$TMP/nonregular" ] && [ ! -s "$TMP/unlisted" ] && [ ! -s "$TMP/not-on-disk" ]; then
-      ok "every test file has exactly one con: row"
+      ok "every compiler manifest fixture has exactly one con: row"
     else
       while IFS= read -r entry; do
         if [ -L "$entry" ] && [ ! -e "$entry" ]; then
