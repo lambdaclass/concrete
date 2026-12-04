@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingCheck.KeyIndex
 import Concrete.Memory.SSARenamingCheck.Work
 import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Interfaces.Pipeline
@@ -708,8 +709,8 @@ def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occ
         (fun _ => pure ⟨_, rfl⟩) rows.val
       let sourceKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) pairs.val
       let into ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) pairs.val
-      let left ← checkDistinct rule site sourceKeys.val
-      let right ← checkDistinct rule site into.val
+      let left ← checkDistinctIndexed rule site sourceKeys.val
+      let right ← checkDistinctIndexed rule site into.val
       return ⟨matching_sound (by simpa only [sources.property, sourceAttached.property, transportAttach sourceRows.property] using hs)
         (by simpa only [targets.property, targetAttached.property, transportAttach targetRows.property] using ht)
         ⟨rows.property.1.trans orderEq, rows.property.2⟩
@@ -890,15 +891,16 @@ theorem checkDefined_iff (m : Mem slice profile) (s : Reg slice profile) :
         exact (member (List.mem_append_right _ (List.mem_map_of_mem (AList.lookup_mem found)))).elim
     simp [Memory.graphAt, absentM, absentS]
 
-def checkDefinedMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+def checkDefinedMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
+    (sourceIndex : KeyIndex m.functions) (targetIndex : KeyIndex s.functions) :
     CheckM (PLift (∀ fn, (m.graphAt fn).isSome = (AList.lookup s.functions fn).isSome)) := do
   let sourceKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) m.functions
   let targetKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) s.functions
   let keys ← meteredAppend site targetKeys.val sourceKeys.val
   let checked ← requireEach (p := fun fn => (m.graphAt fn).isSome = (AList.lookup s.functions fn).isSome)
     site (fun fn => do
-      let source ← meteredLookup site fn m.functions
-      let target ← meteredLookup site fn s.functions
+      let source ← sourceIndex.find site fn
+      let target ← targetIndex.find site fn
       let same ← require ⟨``checkDefined, 1⟩ site (source.val.isSome = target.val.isSome)
       return ⟨by simp [Memory.graphAt, ← source.property, ← target.property, same.down]⟩)
     keys.val
@@ -907,12 +909,13 @@ def checkDefinedMetered (m : Mem slice profile) (s : Reg slice profile) (site : 
     rw [← sourceKeys.property, ← targetKeys.property, ← keys.property]
     exact List.all_eq_true.mpr (fun fn member => beq_iff_eq.mpr (checked.down fn member)))⟩
 
-def checkMutableMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+def checkMutableMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
+    (storageIndex : KeyIndex m.storage) :
     CheckM (PLift (s.mutableLocals = m.materializedMutableLocals)) := do
   let filtered ← meteredMap (α := FnId × List PlaceId) (β := FnId × List PlaceId) site (fun (fn, roots) =>
     (fn, roots.filter fun root => AList.lookup ((AList.lookup m.storage fn).getD []) root == some .materialized))
     (fun (fn, roots) => do
-      let classes ← meteredLookup site fn m.storage
+      let classes ← storageIndex.find site fn
       let kept ← meteredFilter site (fun root => AList.lookup (classes.val.getD []) root == some .materialized)
         (fun root => do
           let classAt ← meteredLookup site root (classes.val.getD [])
@@ -1042,12 +1045,14 @@ private def checkFrameRows (m : Mem slice profile) (site : Occurrence)
 
 def checkFrameMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence)
     {locals graph} (found : AList.lookup m.functions site.fn = some (locals, graph))
-    (header : checkHeader m s = true) (unique : (List.map Prod.fst s.functions).Nodup) :
+    (header : checkHeader m s = true) (unique : (List.map Prod.fst s.functions).Nodup)
+    (targetIndex : KeyIndex s.functions) (storageIndex : KeyIndex m.storage)
+    (sourceMutability : KeyIndex m.mutableLocals) (targetMutability : KeyIndex s.mutableLocals) :
     CheckM (PLift (FrameCompat (language := sliceLanguage slice) m s site.fn)) := do
-  let target ← requireSome ⟨``checkFrameCompat, 1⟩ site (← meteredLookup site site.fn s.functions)
-  let classes ← meteredLookup site site.fn m.storage
-  let sourceMutable ← meteredLookup site site.fn m.mutableLocals
-  let targetMutable ← meteredLookup site site.fn s.mutableLocals
+  let target ← requireSome ⟨``checkFrameCompat, 1⟩ site (← targetIndex.find site site.fn)
+  let classes ← storageIndex.find site site.fn
+  let sourceMutable ← sourceMutability.find site site.fn
+  let targetMutable ← targetMutability.find site site.fn
   let checked ← checkFrameRows m site locals target.val.1 (classes.val.getD [])
     (sourceMutable.val.getD []) (targetMutable.val.getD []) locals
   have facts root ty (declared : m.rootType site.fn root = some ty)

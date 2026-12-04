@@ -142,7 +142,7 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
         rfl⟩) next.params expected
     let ids ← meteredMap site (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id)
       (fun _ => pure ⟨_, rfl⟩) next.params
-    let unique ← checkDistinct rule site ids.val
+    let unique ← checkDistinctIndexed rule site ids.val
     have argumentEq : edge.arguments = (continuationPlan classes after.rho dst sum param.id).arguments := by
       rw [args.down, arguments.property, carried.property]
       rfl

@@ -38,7 +38,7 @@ private def checkDistinctBlocks {P I T : Type} (site : Occurrence) (blocks : Arr
     CheckM (PLift ((blocks.toList.map Block.id).Nodup)) := do
   let rows ← meteredArrayRows site blocks
   let ids ← mapRows site Block.id rows.val
-  let distinct ← checkDistinct ⟨``SegmentRenames, 1⟩ site ids.val
+  let distinct ← checkDistinctIndexed ⟨``SegmentRenames, 1⟩ site ids.val
   return ⟨rows.property ▸ ids.property ▸ distinct.down⟩
 
 private structure FunctionRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
@@ -52,21 +52,27 @@ private abbrev WitnessProvider (memory : EarlyMem slice profile) (witness : FnId
     memory.graphAt fn = some graph → IncomingAnalysis graph →
       CheckM { result : CheckWitness slice // result = witness fn }
 
+private structure ProgramTables (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile) where
+  source : KeyIndex memory.functions
+  target : KeyIndex ssa.functions
+  storage : KeyIndex memory.storage
+
 private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (indexes : ProgramTables memory ssa)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
     (supported : PLift (memory.SSAResidualChecksSupported = true))
     (fn : FnId) : CheckM (PLift (FunctionRenaming memory ssa fn (witness fn))) := do
   let site : Occurrence := ⟨fn, ⟨0⟩, .boundary 0⟩
   tick site
-  let source ← meteredLookup site fn memory.functions
+  let source ← indexes.source.find site fn
   match sourceFound : source.val with
   | none => reject ⟨``SegmentRenames, 1⟩ site
   | some (locals, graph) =>
     have sourceAt := source.property.symm.trans sourceFound
-    let classes ← meteredLookup site fn memory.storage
+    let classes ← indexes.storage.find site fn
     let tables : FunctionTables memory fn :=
       ⟨locals, classes.val, congrArg (Option.map Prod.fst) sourceAt, classes.property.symm⟩
-    let destination ← meteredLookup site fn ssa.functions
+    let destination ← indexes.target.find site fn
     match targetFound : destination.val with
     | none => reject ⟨``SegmentRenames, 1⟩ site
     | some (physical, target) =>
@@ -88,13 +94,14 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
         exact witnessEq ▸ sourceRows.property ▸ blocks.down⟩⟩
 
 private def checkFunctions (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (indexes : ProgramTables memory ssa)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
     (supported : PLift (memory.SSAResidualChecksSupported = true)) :
     (fns : List FnId) → CheckM (PLift (∀ fn ∈ fns, FunctionRenaming memory ssa fn (witness fn)))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | fn :: rest => do
-    let here ← checkFunction memory ssa witness provide supported fn
-    let tail ← checkFunctions memory ssa witness provide supported rest
+    let here ← checkFunction memory ssa indexes witness provide supported fn
+    let tail ← checkFunctions memory ssa indexes witness provide supported rest
     return ⟨fun key member => by
       rcases List.mem_cons.mp member with rfl | member
       · exact here.down
@@ -122,21 +129,24 @@ private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice
   let site : Occurrence := ⟨memory.entry, ⟨0⟩, .boundary 0⟩
   let supported ← checkSegmentSupport memory site
   let functions ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) memory.functions
-  let _ ← checkDistinct ⟨``Memory.functions, 1⟩ site functions.val
-  let targetKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) ssa.functions
-  let targetUnique ← checkDistinct ⟨``Memory.functions, 1⟩ site targetKeys.val
-  let checked ← checkFunctions memory ssa witness provide supported functions.val
+  let sourceIndex ← KeyIndex.buildUnique site ⟨``Memory.functions, 1⟩ memory.functions
+  let targetIndex ← KeyIndex.buildUnique site ⟨``Memory.functions, 1⟩ ssa.functions
+  let storageIndex ← KeyIndex.build site memory.storage
+  let indexes : ProgramTables memory ssa := ⟨sourceIndex.val, targetIndex.val, storageIndex⟩
+  let checked ← checkFunctions memory ssa indexes witness provide supported functions.val
   let header ← SSAStaticCheck.checkHeaderMetered memory ssa site
   let origins ← SSAStaticCheck.checkOriginsMetered memory ssa site
-  let defined ← SSAStaticCheck.checkDefinedMetered memory ssa site
+  let defined ← SSAStaticCheck.checkDefinedMetered memory ssa site indexes.source indexes.target
+  let sourceMutable ← KeyIndex.build site memory.mutableLocals
+  let targetMutable ← KeyIndex.build site ssa.mutableLocals
   let frames ← requireEach (p := fun row => FrameCompat (language := sliceLanguage slice) memory ssa row.1)
     site (fun (fn, locals, graph) => do
       let frameSite : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
-      let found ← requireSome ⟨``Memory.functions, 1⟩ frameSite (← meteredLookup frameSite fn memory.functions)
+      let found ← requireSome ⟨``Memory.functions, 1⟩ frameSite (← indexes.source.find frameSite fn)
       -- The per-row evidence is indexed by the visible function at this key.
       SSAStaticCheck.checkFrameMetered memory ssa frameSite found.property header.down
-        (targetKeys.property ▸ targetUnique.down)) memory.functions
-  let mutable ← SSAStaticCheck.checkMutableMetered memory ssa site
+        targetIndex.property indexes.target indexes.storage sourceMutable targetMutable) memory.functions
+  let mutable ← SSAStaticCheck.checkMutableMetered memory ssa site indexes.storage
   let adds ← SSAStaticCheck.checkAddsMetered memory ssa site
   have compat : ∀ fn, (memory.graphAt fn).isSome →
       FrameCompat (language := sliceLanguage slice) memory ssa fn := by

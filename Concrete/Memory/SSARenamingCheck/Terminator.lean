@@ -159,9 +159,9 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence)
     let transfer ← checkTransfer site edgeSite bound.dests bound.values args.remaining
     let head ← checkHead site graph witness source.target outgoing headSlots.val bound.after
     let uniqueGlueIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) glue.val.params
-    let uniqueGlue ← checkDistinct ⟨``EdgeRenames, 2⟩ site uniqueGlueIds.val
+    let uniqueGlue ← checkDistinctIndexed ⟨``EdgeRenames, 2⟩ site uniqueGlueIds.val
     let uniqueHeadIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.block.params
-    let uniqueHead ← checkDistinct ⟨``EdgeRenames, 3⟩ site uniqueHeadIds.val
+    let uniqueHead ← checkDistinctIndexed ⟨``EdgeRenames, 3⟩ site uniqueHeadIds.val
     return ⟨⟨⟨sourceGraph, sourceTarget.val, glue.val, head.block, outgoing, carried.rho,
       args.loads, args.values, args.envAfter.rho, bound.after.rho, bound.dests, bound.values,
       glueSlots, headSlots.val, sourceAt, sourceTarget.property, glue.property,
@@ -309,9 +309,9 @@ def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
   let prologue ← requireSome rule site (← meteredArrayFind site (·.id == dst.val.2.entry) dst.val.2.blocks)
   let places ← checkPlaces memory site tables entry.val.params
   let roots ← mapRows site (fun slot : Sigma (MemoryPlace EarlyTy) => slot.2.logical.root) entry.val.params
-  let distinct ← checkDistinct ⟨``EntryRenames, 1⟩ site roots.val
+  let distinct ← checkDistinctIndexed ⟨``EntryRenames, 1⟩ site roots.val
   let uniqueIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) prologue.val.params
-  let unique ← checkDistinct ⟨``EntryRenames, 3⟩ site uniqueIds.val
+  let unique ← checkDistinctIndexed ⟨``EntryRenames, 3⟩ site uniqueIds.val
   let boundary ← requireEmpty ⟨``EntryRenames, 2⟩ site prologue.val.boundaryOrigins
   let reads ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => (⟨p.1, .value p.2⟩ : TypedRead slice))
     prologue.val.params
@@ -324,7 +324,7 @@ def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     let slots ← checkIncomingSlots site entry.val.params incoming.val
     let head ← checkHead site dst.val.2 witness sourceGraph.entry edge slots.val bound.after
     let uniqueHeadIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.block.params
-    let uniqueHead ← checkDistinct ⟨``EntryRenames, 4⟩ site uniqueHeadIds.val
+    let uniqueHead ← checkDistinctIndexed ⟨``EntryRenames, 4⟩ site uniqueHeadIds.val
     return ⟨⟨dst.val.1, sourceGraph, dst.val.2, entry.val, prologue.val, head.block, edge,
       bound.after.rho, bound.dests, bound.values, slots.val, sourceAt, by
         simpa only [Prod.eta] using dst.property,

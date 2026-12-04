@@ -13,6 +13,7 @@ private def collections : List Name := [`List, `Array, `ConcreteSpec.Core.AList]
 audit checks using their Lean declaration names. -/
 private def denied (name : Name) : Bool :=
   let name := privateToUserName name
+  name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
   collections.any fun ns =>
     [`find?, `findSome?, `lookup, `filter, `filterMap, `filterMapM, `map, `mapM, `flatMap,
      `foldl, `foldr, `foldlM, `foldrM, `any, `all, `elem, `contains, `erase, `eraseAll,
@@ -38,6 +39,8 @@ private def specificationArgument (name : Name) (binder : Name) : Bool :=
     (name == `Concrete.Memory.SSARenaming.ProgramRenaming.mk && binder == `witnessOf) ||
     (name == ns ++ `matchAllWith && binder == `eligible) ||
     (name == ns ++ `WorkPlan.findWith && binder == `accepts) ||
+    (name == ns ++ `DistinctKey.mk && binder == `path) ||
+    (privateToUserName name == ns ++ `listKeyM && binder == `encode) ||
     ([ `meteredMap, `meteredFilter, `meteredFilterMapWith, `meteredFilterMapOption,
        `meteredFlatMap, `meteredAll, `meteredAny, `requireEach].any (fun op => name == ns ++ op) &&
       (binder == `f || binder == `p))
@@ -54,13 +57,21 @@ private def workModule := `Concrete.Memory.SSARenamingCheck.Work
 private def inWork (env : Environment) (name : Name) : Bool :=
   (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?) == some workModule
 
+private def metersEquality (env : Environment) (name : Name) : Bool :=
+  let ns := `Concrete.Memory.SSARenamingCheck
+  inWork env name ||
+    ([`KeyIndex.build, `KeyIndex.buildUnique, `KeyIndex.find, `TrieIndex.buildWith,
+      `checkDistinctIndexed].any fun op => privateToUserName name == ns ++ op)
+
 private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Name) := do
   if (← isProof term) || (← isType term) then return seen
   match term with
   | .lam name type body info =>
     withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen
-  | .letE _ _ value body _ =>
-    scan (body.instantiate1 value) seen
+  | .letE name type value body nondep =>
+    withLetDecl name type value (fun arg => scan (body.instantiate1 arg) seen) nondep
+  | .fvar id =>
+    if let some value := (← id.getDecl).value? then scan value seen else return seen
   | .mdata _ body => scan body seen
   | .proj _ _ body =>
     let reduced ← withTransparency .default (whnf term)
@@ -88,7 +99,7 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
       -- A Work equality operation charges the decision procedure with its
       -- EqualityWork dictionary, which is still scanned.
       unless index < constructorParameters || specificationArgument callee binder ||
-          (inWork env callee &&
+          (metersEquality env callee &&
             (domain.isAppOf `DecidableEq || domain.isAppOf `BEq)) do
         names ← scan arg names
       type := body.instantiate1 arg

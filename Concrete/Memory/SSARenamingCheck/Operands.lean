@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingCheck.KeyIndex
 import Concrete.Memory.SSARenamingCheck.Interface
 
 namespace Concrete.Memory.SSARenamingCheck

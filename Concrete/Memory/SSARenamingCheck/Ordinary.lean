@@ -29,7 +29,7 @@ def checkFresh (site : Occurrence) (env : CheckEnv slice) (defined : List Nat) (
       let ids ← mapRows site (fun dst => dst.2.id) defs.val
       return ⟨ids.val, by rw [ids.property, defs.property]⟩) ops
   let used ← meteredFilterMap site (fun entry => readRegister entry.2) env.bindings
-  let _ ← checkDistinct rule site new.val
+  let _ ← checkDistinctIndexed rule site new.val
   let fresh ← requireEach site (fun id => do
     let notUsed ← requireAbsent rule site id used.val
     let notDefined ← requireAbsent rule site id defined

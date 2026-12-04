@@ -54,6 +54,11 @@ def chargeCount (site : Occurrence) (count : Nat) : CheckM Unit :=
     if count ≤ remaining then .ok ((), remaining - count)
     else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
 
+def meteredNameChars (site : Occurrence) (name : ConcreteSpec.Name) :
+    CheckM { chars // chars = name.text.toList } := do
+  chargeCount site name.text.utf8ByteSize
+  return ⟨name.text.toList, rfl⟩
+
 instance [EqualityWork α] : EqualityWork (List α) where
   charge site rows := do
     for row in rows do
@@ -211,18 +216,6 @@ def meteredLookup {κ : Type} [DecidableEq κ] [EqualityWork κ] (site : Occurre
       let tail ← meteredLookup site key rest
       return ⟨tail.val, by simp [AList.lookup, h, tail.property]⟩
 
-def meteredLookupIn {κ ι γ : Type} [DecidableEq κ] [EqualityWork κ] [DecidableEq ι] [EqualityWork ι]
-    (site : Occurrence) (outer : κ) (inner : ι) (rows : AList κ γ)
-    (select : γ → AList ι α) :
-    CheckM { result : Option α //
-      result = (AList.lookup rows outer).bind fun row => AList.lookup (select row) inner } := do
-  let row ← meteredLookup site outer rows
-  match found : row.val with
-  | none => return ⟨none, by rw [← row.property, found]; rfl⟩
-  | some value =>
-    let entry ← meteredLookup site inner (select value)
-    return ⟨entry.val, by rw [← row.property, found]; exact entry.property⟩
-
 def meteredErase {κ : Type} [DecidableEq κ] [EqualityWork κ] (site : Occurrence) (key : κ) :
     (rows : AList κ α) → CheckM { result : AList κ α // result = AList.erase rows key }
   | [] => pure ⟨[], rfl⟩
@@ -280,7 +273,7 @@ def requireSome (rule : RuleId) (site : Occurrence) {expected : Option α}
   | some value => return ⟨value, observed.property.symm.trans found⟩
 
 /-- Check each pair of keys at most once. -/
-def checkDistinct {α : Type} [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence) :
+def checkDistinctSmall {α : Type} [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence) :
     (keys : List α) → CheckM (PLift keys.Nodup)
   | [] => pure ⟨List.nodup_nil⟩
   | key :: keys => do
@@ -288,7 +281,7 @@ def checkDistinct {α : Type} [DecidableEq α] [EqualityWork α] (rule : RuleId)
       match ← meteredEq site key other with
       | .isTrue _ => reject rule site
       | .isFalse different => return ⟨different⟩) keys
-    let distinct ← checkDistinct rule site keys
+    let distinct ← checkDistinctSmall rule site keys
     return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
 
 def requireListEqual (rule : RuleId) (site : Occurrence)
