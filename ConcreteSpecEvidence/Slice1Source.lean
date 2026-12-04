@@ -1,5 +1,11 @@
-import ConcreteSpec.Spec.Slice1SourceSemantics
 import ConcreteSpec.Proofs.Surface1
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1SourceSemantics
+import ConcreteSpec.Spec.Slice1Syntax
+import ConcreteSpec.Spec.Surface0
+import ConcreteSpec.Surface1
 
 namespace ConcreteSpecEvidence.Slice1Source
 open ConcreteSpec
