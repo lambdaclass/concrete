@@ -281,29 +281,29 @@ The worklist uses one adjacency table per graph and projects its visited set
 in specification node order. The 68-block fixture reads the live roots in
 each diamond and carries them across its edges.
 
-Before structural equality metering, `--kernel 1` measured kernel admission of
-a reflexivity proof of producer success, timed from immediately before
-declaration admission. The smallest chain had two blocks.
+The `--kernel 1` cases measure kernel admission of a reflexivity proof of
+producer success, starting immediately before declaration admission. The
+smallest chain has two blocks.
 
 | Family | Kernel time at smallest size (ms) | Kernel time at size 8 (ms) |
 | --- | ---: | ---: |
-| Functions, two diamonds and four live roots each | 5,776.1 | 48,595.8 |
-| One CFG, chain blocks | 218.3 | 1,000.2 |
-| One function, two diamonds, live roots | 2,277.4 | 12,327.0 |
+| Functions, two diamonds and four live roots each | 16,963.5 | Incomplete at 130 s |
+| One CFG, chain blocks | 440.5 | 3,133.3 |
+| One function, two diamonds, live roots | 18,374.4 | 76,390.5 |
 
 Before the add-shape metering change, the 64-block chain certificate took 47,280.8 ms in the kernel. Kernel timing
 for the 68-block, four-live-root case was incomplete after 120- and 240-second
 attempts. The compiled checker accepted that case in the table above.
 
 The registered runs below use the fixture inputs and the registry’s SSA entry
-point. The prior kernel measurements predate structural equality metering.
+point. Kernel time measures admission of the closed producer-success certificate.
 
-| Registered fixture | Checker steps | Compiled time (ms) | Checker time (ms) | Prior kernel time (ms) |
+| Registered fixture | Checker steps | Compiled time (ms) | Checker time (ms) | Kernel time (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Destructure | 1,986 | 3.8 | 0.6 | 133.1 |
-| Residual adds | 2,833 | 6.6 | 2.2 | 259.3 |
-| Reconciled edge | 1,264 | 4.2 | 0.9 | 136.8 |
-| Entry re-entry | 4,908 | 9.0 | 3.5 | 437.3 |
+| Destructure | 1,986 | 3.8 | 0.6 | 269.3 |
+| Residual adds | 2,833 | 6.6 | 2.2 | 454.5 |
+| Reconciled edge | 1,264 | 4.2 | 0.9 | 356.0 |
+| Entry re-entry | 4,908 | 9.0 | 3.5 | 1,250.8 |
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 
