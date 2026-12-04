@@ -343,6 +343,17 @@ def checkTerminator (memory : EarlyMem slice profile) (fn : FnId) (source : Bloc
   checkEnding memory site source graph witness exit.env (exit.target.body.drop exit.offset)
     ending exit.target.ending
 
+private theorem segmentEndBody
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn source index}
+    {env insts stored prelude suffix origins after target consumed remaining}
+    (segment : SegmentRenames memory ssa fn source index env insts stored prelude suffix origins
+      after target consumed remaining) (body : stored.body = prelude ++ suffix) :
+    target.body = consumed ++ remaining := by
+  induction segment with
+  | done => exact body
+  | ordinary _ _ _ ih => exact ih (body.trans (List.append_assoc ..).symm)
+  | residual _ _ whole _ ih => exact ih whole
+
 /-- The segment evidence determines the exact body suffix checked by the
 terminator pass, even when the segment ends in a residual continuation. -/
 theorem checkedBlock_of_segment_and_term
@@ -353,10 +364,11 @@ theorem checkedBlock_of_segment_and_term
       graph.blocks.find? (fun b => some b.id == witness.toRenamingWitness.blockMap source.id) = some head)
     (segment : SegmentRenames memory ssa fn source.id 0 (witness.toRenamingWitness.entryRho source.id)
       source.body head [] head.body head.boundaryOrigins exit.env.rho exit.target consumed suffix)
-    (body : exit.target.body = consumed ++ suffix) (offset : consumed.length = exit.offset)
+    (offset : consumed.length = exit.offset)
     (ending : TermRenames memory fn source.id graph witness.toRenamingWitness
       exit.env.rho (exit.target.body.drop exit.offset) source.ending exit.target.ending) :
     CheckedBlockRenames memory ssa fn source witness.toRenamingWitness := by
+  have body := segmentEndBody segment (by simp)
   simp only [body, ← offset, List.drop_left] at ending
   exact ⟨locals, graph, head, exit.env.rho, exit.target, consumed, suffix, stored, segment, ending⟩
 
