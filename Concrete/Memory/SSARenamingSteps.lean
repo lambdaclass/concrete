@@ -712,11 +712,11 @@ theorem operandValue_beforeRegisterRead {memory : Memory lang profile}
 /-- Opening and saving a virtual whole-root destination leaves other
 virtual roots' backing intact. -/
 theorem virtualLoad_afterDefinition {memory : Memory lang profile} {q opened saved : MemoryRegisters language profile}
-    {ty writeTy : language.operands.Ty} {root written : PlaceId} {value}
+    {ty writeTy : language.operands.Ty} {root written : PlaceId} {value ceiling}
     (distinct : root ≠ written)
     (virtual : memory.classAt q.frame written = some .virtual)
-    (beginning : if q.live.contains written then opened = q else memory.Begins q written opened)
-    (write : memory.Writes opened (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ writeTy) value saved) :
+    (beginning : if q.live.contains written then opened = q else memory.Begins q written opened ceiling)
+    (write : memory.Writes opened (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ writeTy) value saved ceiling) :
     memory.loadValue saved (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
       memory.loadValue q (ty := ty) ⟨⟨root, []⟩, .virtual⟩ := by
   have openedLoad : memory.loadValue opened (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
@@ -750,6 +750,37 @@ theorem virtualLoad_afterDefinition {memory : Memory lang profile} {q opened sav
       by_cases eq : owner = root <;> simp [eq, distinct]
     rw [initialized, fields, AList.lookup_cons, ite_eq_right (Ne.symm distinct), AList.lookup_erase, ite_eq_right distinct]
     rfl
+
+/-- A batch of register definitions preserves any whole virtual root
+outside its destinations. -/
+theorem virtualLoad_afterVirtualParams {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {root : PlaceId} {params values mode ceiling}
+    (writes : memory.WriteParams params values q next mode ceiling)
+    (virtual : ∀ dst ∈ params, dst.2 = ⟨⟨dst.2.logical.root, []⟩, .virtual⟩ ∧
+      memory.classAt q.frame dst.2.logical.root = some .virtual)
+    (distinct : ∀ dst ∈ params, root ≠ dst.2.logical.root) :
+    memory.loadValue next (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
+      memory.loadValue q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) := by
+  induction writes with
+  | nil => rfl
+  | @cons writeTy dst params v vs start opened saved final mode ceiling began wrote tail ih =>
+    obtain ⟨shape, classified⟩ := virtual ⟨writeTy, dst⟩ (.head _)
+    have openFrame : opened.frame = start.frame := by
+      split at began
+      · rw [began]
+      · rcases began.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · rfl
+        · cases classified.symm.trans physical
+    have savedFrame := (writesPoint wrote).2.2.1.trans openFrame
+    rw [ih (fun dst member => ⟨(virtual dst (.tail _ member)).1,
+      savedFrame.symm ▸ (virtual dst (.tail _ member)).2⟩)
+      (fun dst member => distinct dst (.tail _ member))]
+    exact virtualLoad_afterDefinition (distinct ⟨writeTy, dst⟩ (.head _)) classified began
+      (show memory.Writes opened ⟨⟨dst.logical.root, []⟩, .virtual⟩ v saved ceiling from by
+        rw [← shape]
+        exact wrote)
+  | exhausted => rfl
 
 private theorem loadValue_class {memory : Memory lang profile} {q : MemoryRegisters language profile}
     {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value}
@@ -822,6 +853,55 @@ theorem syntheticLoad_simulates {rv : RegView lang profile} {source : Memory lan
       exact (loadValue_advance (m := rv.metaView) _ _).trans
         ((virtualLoad_afterDefinition apart (sameFrame.symm ▸ registerClass) began wrote).trans
           (preserved.trans previous))
+
+/-- A physical read preserves virtual backing, including the absence
+of a value at a virtual place. -/
+theorem virtualLoad_afterMaterializedRead {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {root : PlaceId}
+    {ty readTy : language.operands.Ty} {place : Place _ readTy} {mode : ReadMode} {value}
+    (physical : memory.classAt q.frame place.root = some .materialized)
+    (evaluated : memory.readValue q (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, next)) :
+    memory.loadValue next (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) =
+      memory.loadValue q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) := by
+  by_cases equal : place.root = root
+  · subst root
+    have unavailable (state : MemoryRegisters language profile) (frame : state.frame = q.frame) :
+        memory.loadValue state (⟨⟨place.root, []⟩, .virtual⟩ : MemoryPlace _ ty) = none := by
+      cases loaded : memory.loadValue state (⟨⟨place.root, []⟩, .virtual⟩ : MemoryPlace _ ty) with
+      | none => rfl
+      | some v =>
+        have classified := loadValue_class loaded
+        change memory.classAt state.frame place.root = some .virtual at classified
+        rw [frame, physical] at classified
+        cases classified
+    rw [unavailable _ (Memory.readValue_frame evaluated).frame, unavailable _ rfl]
+  · exact virtualLoad_afterRead (fun moved same => by
+      cases mode with
+      | copy => cases same
+      | move => cases same; exact equal) evaluated
+
+/-- Decoding a synthetic load preserves the backing of every other
+register, whether or not that register currently holds a value. -/
+theorem syntheticLoad_preserves_register {rv : RegView lang profile}
+    {q next : MemoryRegisters language profile} {ty oldTy : language.operands.Ty}
+    {place : Place _ ty} {dst : SSAValue _ ty} {old : SSAValue _ oldTy} {base site mode}
+    (physical : rv.metaView.classAt q.frame place.root = some .materialized)
+    (registerClass : rv.metaView.classAt q.frame (BIR.register base dst).logical.root = some .virtual)
+    (distinct : old.id ≠ dst.id)
+    (step : rv.opStep q next (decodeRegOp base (.synthetic site (.load mode dst place))) false) :
+    rv.metaView.loadValue next (BIR.register base old) =
+      rv.metaView.loadValue q (BIR.register base old) := by
+  obtain ⟨value, read, stored, evaluated, writes, rfl⟩ := step
+  cases writes with
+  | cons began wrote tail =>
+    cases tail
+    have apart : (BIR.register (language := language) base old).logical.root ≠
+        (BIR.register (language := language) base dst).logical.root := by
+      intro eq
+      exact distinct (Nat.add_left_cancel (congrArg PlaceId.id eq))
+    exact (loadValue_advance (m := rv.metaView) _ _).trans
+      ((virtualLoad_afterDefinition apart ((Memory.readValue_frame evaluated).frame.symm ▸ registerClass)
+        began wrote).trans (virtualLoad_afterMaterializedRead physical evaluated))
 
 /-- The byte-backed and addressed tables contain no entries for a virtual
 whole root. A virtual root also has no partially moved fields. -/
@@ -1202,20 +1282,22 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
       rw [erase_of_lookup_none _ _ moved.zero]
       exact original.zero
 
-theorem InstructionPoint.afterVirtualRead {source target : Memory lang profile}
-    {base p q site ty read operand rho after v next}
-    (point : InstructionPoint source target base rho p q)
-    (rename : ReadRenames (language := language) site rho (ty := ty) read [] operand after)
+/-- Advancing only the logical source read changes virtual bindings
+exactly as prescribed by the read renaming. -/
+theorem VirtualEnvironment.afterRead {source target : Memory lang profile}
+    {base p q site ty read ops operand rho after v next}
+    (values : VirtualEnvironment source target base rho p q)
+    (rename : ReadRenames (language := language) site rho (ty := ty) read ops operand after)
     (evaluated : source.readValue p read = some (v, next)) :
-    InstructionPoint source target base after next q := by
-  refine ⟨point.toInstructionBacking.afterVirtualRead rename evaluated, ?_⟩
+    VirtualEnvironment source target base after next q := by
   intro root readTy arg slot
   cases rename with
   | literal =>
     rw [Memory.readLiteral_eq] at evaluated
     obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp evaluated
-    exact (Prod.mk.inj eq).2 ▸ point.virtual _ _ _ slot
-  | virtualCopy _ => exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ point.virtual _ _ _ slot
+    exact (Prod.mk.inj eq).2 ▸ values _ _ _ slot
+  | virtualCopy _ | materializedCopy =>
+    exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ values _ _ _ slot
   | virtualMove bound =>
     rename_i moved
     have distinct : root ≠ moved := by
@@ -1224,7 +1306,18 @@ theorem InstructionPoint.afterVirtualRead {source target : Memory lang profile}
     have original : rho root = some ⟨readTy, arg⟩ := by simpa [updateRho, distinct] using slot
     have preserved := virtualLoad_afterRead (ty := readTy) (root := root)
       (fun _ movedEq => by cases movedEq; exact distinct.symm) evaluated
-    exact preserved.trans (point.virtual _ _ _ original)
+    exact preserved.trans (values _ _ _ original)
+  | materializedMove =>
+    exact (virtualLoad_afterMaterializedRead (mode := .move)
+      (loadValue_class (moveValue evaluated)) evaluated).trans (values _ _ _ slot)
+
+theorem InstructionPoint.afterVirtualRead {source target : Memory lang profile}
+    {base p q site ty read operand rho after v next}
+    (point : InstructionPoint source target base rho p q)
+    (rename : ReadRenames (language := language) site rho (ty := ty) read [] operand after)
+    (evaluated : source.readValue p read = some (v, next)) :
+    InstructionPoint source target base after next q :=
+  ⟨point.toInstructionBacking.afterVirtualRead rename evaluated, point.virtual.afterRead rename evaluated⟩
 
 theorem InstructionPoint.physicalLoad {rv : RegView lang profile} {source : Memory lang profile}
     {p q next : MemoryRegisters language profile} {ty : language.operands.Ty}
@@ -1354,6 +1447,36 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
       exact write_preserves_initialized_unique
         (openedInit.symm ▸ read_preserves_initialized_unique point.targetUnique evaluated) wrote
 
+
+/-- The target load and the corresponding physical source read preserve
+bindings whose registers are distinct from the load's destination. -/
+theorem InstructionPoint.afterSyntheticLoad {rv : RegView lang profile} {source : Memory lang profile}
+    {p q next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : Place _ ty} {dst : SSAValue _ ty} {base site mode exhausting value read}
+    {rho : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source rv.metaView base rho p q)
+    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
+      source.classAt p.frame place.root = some .materialized)
+    (registerClass : rv.metaView.classAt q.frame (BIR.register base dst).logical.root = some .virtual)
+    (step : rv.opStep q next (decodeRegOp base (.synthetic site (.load mode dst place))) exhausting)
+    (evaluated : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read))
+    (distinct : ∀ root regTy (reg : SSAValue _ regTy), rho root = some ⟨regTy, .value reg⟩ → reg.id ≠ dst.id) :
+    InstructionPoint source rv.metaView base rho read next := by
+  obtain ⟨rfl, _, _, other, backing⟩ :=
+    point.toInstructionBacking.afterSyntheticLoad tracked registerClass step
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (other.symm.trans evaluated))
+  have targetTracked : ∃ rootTy, source.rootType q.frame place.root = some rootTy ∧
+      source.classAt q.frame place.root = some .materialized := point.frame ▸ tracked
+  have physical : rv.metaView.classAt q.frame place.root = some .materialized :=
+    (point.metadata.classes _ _ targetTracked).trans targetTracked.choose_spec.2
+  refine ⟨backing, ?_⟩
+  intro root argTy arg slot
+  rw [virtualLoad_afterMaterializedRead tracked.choose_spec.2 evaluated]
+  rw [point.virtual _ _ _ slot]
+  cases arg with
+  | literal => rfl
+  | value reg =>
+    exact (syntheticLoad_preserves_register physical registerClass (distinct _ _ reg slot) step).symm
 
 private theorem write_declared {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}

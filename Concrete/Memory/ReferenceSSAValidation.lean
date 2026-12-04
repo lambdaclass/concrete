@@ -139,42 +139,557 @@ private theorem suffix_with {α : Type} {inner outer : List α} {P : Prop}
   obtain ⟨before, eq⟩ := suffix
   exact ⟨before, eq, other⟩
 
+/-- All registers named by the environment have already been allocated. -/
+def Env.Below {slice : Slice} (env : Env slice) (next : Nat) : Prop :=
+  ∀ root ty (reg : SSAValue EarlyTy ty), env root = some ⟨ty, .value reg⟩ → reg.id < next
+
+theorem Env.Below.mono {slice : Slice} {env : Env slice} {n m}
+    (h : env.Below n) (le : n ≤ m) : env.Below m :=
+  fun root ty reg found => Nat.lt_of_lt_of_le (h root ty reg found) le
+
+private theorem Env.Below.erase {slice : Slice} {env : Env slice} {n}
+    (h : env.Below n) (root : PlaceId) : (env.erase root).Below n := by
+  intro key ty reg found
+  unfold Env.erase at found
+  split at found
+  · cases found
+  · exact h key ty reg found
+
+private theorem Env.Below.afterRead {slice : Slice} {env : Env slice} {n ty}
+    (h : env.Below n) (read : MemoryRead EarlyTy (EarlyLowering slice).literal ty) :
+    (env.afterRead read).Below n := by
+  cases read with
+  | literal | copy => exact h
+  | move place =>
+    by_cases virtual : place.storage = .virtual
+    · simpa [Env.afterRead, virtual] using h.erase place.logical.root
+    · simpa [Env.afterRead, virtual] using h
+
+private def OperandBelow {slice : Slice} {ty : EarlyTy}
+    (value : SSARead EarlyTy (EarlyLowering slice).literal ty) (n : Nat) : Prop :=
+  ∀ reg, value = .value reg → reg.id < n
+
+private theorem Env.Below.set {slice : Slice} {env : Env slice} {n ty}
+    (h : env.Below n) (root : PlaceId) {value : SSARead EarlyTy (EarlyLowering slice).literal ty}
+    (below : OperandBelow value n) : (env.set root ⟨ty, value⟩).Below n := by
+  intro key argTy reg found
+  unfold Env.set at found
+  split at found
+  · cases found
+    exact below reg rfl
+  · exact h key argTy reg found
+
+private theorem lookupTyped_below {slice : Slice} {env : Env slice} {n root ty value}
+    (h : env.Below n) (found : lookupTyped env root ty = some value) : OperandBelow value n := by
+  intro reg eq
+  subst value
+  unfold lookupTyped at found
+  cases entry : env root with
+  | none => simp [entry] at found
+  | some binding =>
+    obtain ⟨actual, value⟩ := binding
+    simp only [entry] at found
+    split at found
+    · rename_i same
+      subst actual
+      cases found
+      exact h root ty reg entry
+    · cases found
+
+private theorem lowerRead_bounds {slice : Slice} {env : Env slice} {site fresh ty loads value next}
+    {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    (lowered : lowerRead site env read fresh = .ok (loads, value, next)) :
+    fresh ≤ next ∧ (env.Below fresh → OperandBelow value next) ∧
+      ∀ loadTy (temp : SSAValue EarlyTy loadTy) loadSite mode place,
+        (.synthetic loadSite (.load mode temp place) : SSAOp (EarlyLowering slice)) ∈ loads → fresh ≤ temp.id := by
+  cases read with
+  | literal =>
+    cases lowered
+    refine ⟨Nat.le_refl _, ?_, fun _ _ _ _ _ mem => nomatch mem⟩
+    intro _ _ eq
+    cases eq
+  | copy place | move place =>
+    obtain ⟨⟨root, path⟩, storage⟩ := place
+    cases storage with
+    | materialized =>
+      cases lowered
+      refine ⟨Nat.le_succ _, ?_, ?_⟩
+      · intro _ _ eq
+        cases eq
+        exact Nat.lt_succ_self _
+      · intro loadTy temp site mode place member
+        have eq := List.mem_singleton.mp member
+        cases eq
+        exact Nat.le_refl _
+    | virtual =>
+      cases path with
+      | cons => simp [lowerRead] at lowered
+      | nil =>
+        cases found : lookupTyped env root ty with
+        | none => simp [lowerRead, found] at lowered
+        | some operand =>
+          simp [lowerRead, found] at lowered
+          obtain ⟨rfl, rfl, rfl⟩ := lowered
+          exact ⟨Nat.le_refl _, fun h => lookupTyped_below h found, fun _ _ _ _ _ mem => nomatch mem⟩
+
+/-- Register definitions in an emitted interval do not overwrite
+registers already named by the input environment. -/
+def Env.AvoidsDefs {slice : Slice} (env : Env slice) (ops : Body slice) : Prop :=
+  ∀ root ty (reg : SSAValue EarlyTy ty), env root = some ⟨ty, .value reg⟩ →
+    ∀ op ∈ ops, ∀ dst ∈ opDefs op, reg.id ≠ dst.2.id
+
+theorem Env.AvoidsDefs.append {slice : Slice} {env : Env slice} {left right : Body slice}
+    (h₁ : env.AvoidsDefs left) (h₂ : env.AvoidsDefs right) : env.AvoidsDefs (left ++ right) := by
+  intro root ty reg binding op member dst defined
+  rcases List.mem_append.mp member with leftMem | rightMem
+  · exact h₁ root ty reg binding op leftMem dst defined
+  · exact h₂ root ty reg binding op rightMem dst defined
+
+theorem lowerRead_avoidsDefs {slice : Slice} {env reference : Env slice}
+    {site fresh ty loads value next}
+    {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    (lowered : lowerRead site env read fresh = .ok (loads, value, next))
+    (bounded : reference.Below fresh) : reference.AvoidsDefs loads := by
+  intro root bindingTy reg binding op member dst defined
+  cases read with
+  | literal => cases lowered; cases member
+  | copy place | move place =>
+    obtain ⟨⟨src, path⟩, storage⟩ := place
+    cases storage with
+    | materialized =>
+      cases lowered
+      cases List.mem_singleton.mp member
+      cases List.mem_singleton.mp defined
+      exact Nat.ne_of_lt (bounded root bindingTy reg binding)
+    | virtual =>
+      cases path with
+      | cons => simp [lowerRead] at lowered
+      | nil =>
+        cases found : lookupTyped env src ty with
+        | none => simp [lowerRead, found] at lowered
+        | some operand =>
+          simp [lowerRead, found] at lowered
+          obtain ⟨rfl, rfl, rfl⟩ := lowered
+          cases member
+
+private theorem lowerRead_afterRead_below {slice : Slice} {env : Env slice} {site fresh ty loads value next}
+    {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    (lowered : lowerRead site env read fresh = .ok (loads, value, next))
+    (h : env.Below fresh) : (env.afterRead read).Below next :=
+  (h.afterRead read).mono (lowerRead_bounds lowered).1
+
+private theorem lowerDest_below {slice : Slice} {env : Env slice} {fresh ty dest after next}
+    {place : MemoryPlace EarlyTy ty}
+    (lowered : lowerDest env place fresh = .ok (dest, after, next)) :
+    fresh ≤ next ∧ (env.Below fresh → after.Below next) := by
+  obtain ⟨⟨root, path⟩, storage⟩ := place
+  cases storage with
+  | materialized => cases lowered; exact ⟨Nat.le_refl _, id⟩
+  | virtual =>
+    cases path with
+    | cons => simp [lowerDest] at lowered
+    | nil =>
+      cases lowered
+      exact ⟨Nat.le_succ _, fun h => (h.mono (Nat.le_succ _)).set _ fun _ eq => by
+        cases eq
+        exact Nat.lt_succ_self _⟩
+
+private theorem lowerArgs_bounds {slice : Slice} {site index} {env : Env slice}
+    {types : List EarlyTy} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {fresh loads operands after final}
+    (lowered : lowerArgs site env reads fresh index = .ok (loads, operands, after, final))
+    : fresh ≤ final ∧ (env.Below fresh → after.Below final) ∧
+      (∀ reference : Env slice, reference.Below fresh → reference.AvoidsDefs loads) := by
+  induction reads generalizing index env fresh loads after final with
+  | nil => cases lowered; exact ⟨Nat.le_refl _, id, fun _ _ _ _ _ _ _ member => nomatch member⟩
+  | cons read reads ih =>
+    simp only [lowerArgs, bind, Except.bind, pure, Except.pure] at lowered
+    split at lowered
+    · cases lowered
+    · rename_i firstResult first
+      obtain ⟨prefixLoads, operand, next⟩ := firstResult
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · rename_i restResult rest
+        obtain ⟨tail, renamed, finish, counter⟩ := restResult
+        cases lowered
+        obtain ⟨ordered, preserve, avoids⟩ := ih rest
+        exact ⟨Nat.le_trans (lowerRead_bounds first).1 ordered,
+          fun h => preserve (lowerRead_afterRead_below first h),
+          fun reference bounded => (lowerRead_avoidsDefs first bounded).append
+            (avoids reference (bounded.mono (lowerRead_bounds first).1))⟩
+
+private theorem lowerArgs_below {slice : Slice} {site index} {env : Env slice}
+    {types : List EarlyTy} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {fresh loads operands after final}
+    (lowered : lowerArgs site env reads fresh index = .ok (loads, operands, after, final))
+    (bounded : env.Below fresh) : after.Below final :=
+  (lowerArgs_bounds lowered).2.1 bounded
+
+theorem lowerArgs_mono {slice : Slice} {site index} {env : Env slice}
+    {types : List EarlyTy} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {fresh loads operands after final}
+    (lowered : lowerArgs site env reads fresh index = .ok (loads, operands, after, final))
+    : fresh ≤ final := (lowerArgs_bounds lowered).1
+
+theorem lowerArgs_avoidsDefs {slice : Slice} {site index} {env : Env slice}
+    {types : List EarlyTy} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {fresh loads operands after final}
+    (lowered : lowerArgs site env reads fresh index = .ok (loads, operands, after, final))
+    {reference : Env slice} (bounded : reference.Below fresh) : reference.AvoidsDefs loads :=
+  (lowerArgs_bounds lowered).2.2 reference bounded
+
+private theorem lowerOperands_bounds {slice : Slice} {site index} {env : Env slice}
+    {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {fresh loads operands after final}
+    (lowered : lowerOperands site env reads fresh index = .ok (loads, operands, after, final))
+    : fresh ≤ final ∧ (env.Below fresh → after.Below final) ∧
+      (∀ reference : Env slice, reference.Below fresh → reference.AvoidsDefs loads) := by
+  induction reads generalizing index env fresh loads after final operands with
+  | nil => cases lowered; exact ⟨Nat.le_refl _, id, fun _ _ _ _ _ _ _ member => nomatch member⟩
+  | cons read reads ih =>
+    obtain ⟨ty, read⟩ := read
+    simp only [lowerOperands, bind, Except.bind, pure, Except.pure] at lowered
+    split at lowered
+    · cases lowered
+    · rename_i firstResult first
+      obtain ⟨prefixLoads, operand, next⟩ := firstResult
+      dsimp only at lowered
+      split at lowered
+      · cases lowered
+      · rename_i restResult rest
+        obtain ⟨tail, renamed, finish, counter⟩ := restResult
+        cases lowered
+        obtain ⟨ordered, preserve, avoids⟩ := ih rest
+        exact ⟨Nat.le_trans (lowerRead_bounds first).1 ordered,
+          fun h => preserve (lowerRead_afterRead_below first h),
+          fun reference bounded => (lowerRead_avoidsDefs first bounded).append
+            (avoids reference (bounded.mono (lowerRead_bounds first).1))⟩
+
+private theorem lowerOperands_below {slice : Slice} {site index} {env : Env slice}
+    {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {fresh loads operands after final}
+    (lowered : lowerOperands site env reads fresh index = .ok (loads, operands, after, final))
+    (bounded : env.Below fresh) : after.Below final :=
+  (lowerOperands_bounds lowered).2.1 bounded
+
+theorem lowerOperands_mono {slice : Slice} {site index} {env : Env slice}
+    {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {fresh loads operands after final}
+    (lowered : lowerOperands site env reads fresh index = .ok (loads, operands, after, final))
+    : fresh ≤ final := (lowerOperands_bounds lowered).1
+
+theorem lowerOperands_avoidsDefs {slice : Slice} {site index} {env : Env slice}
+    {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {fresh loads operands after final}
+    (lowered : lowerOperands site env reads fresh index = .ok (loads, operands, after, final))
+    {reference : Env slice} (bounded : reference.Below fresh) : reference.AvoidsDefs loads :=
+  (lowerOperands_bounds lowered).2.2 reference bounded
+
+private theorem lowerDestructureBindings_bounds {slice : Slice} {env : Env slice}
+    {fields fresh bindings after next}
+    (lowered : lowerDestructureBindings env fields fresh = .ok (bindings, after, next))
+    : fresh ≤ next ∧ (env.Below fresh → after.Below next) := by
+  induction fields generalizing env fresh bindings after next with
+  | nil => cases lowered; exact ⟨Nat.le_refl _, id⟩
+  | cons field fields ih =>
+    obtain ⟨name, ty, dst⟩ := field
+    cases head : lowerDest env dst fresh with
+    | error rule => simp [lowerDestructureBindings, head, bind, Except.bind] at lowered
+    | ok dest =>
+      obtain ⟨value, middle, headNext⟩ := dest
+      cases tail : lowerDestructureBindings middle fields headNext with
+      | error rule => simp [lowerDestructureBindings, head, tail, bind, Except.bind] at lowered
+      | ok result =>
+        obtain ⟨renamed, final, tailNext⟩ := result
+        simp [lowerDestructureBindings, head, tail, bind, Except.bind, pure, Except.pure] at lowered
+        obtain ⟨rfl, rfl, rfl⟩ := lowered
+        obtain ⟨ordered, preserve⟩ := ih tail
+        exact ⟨Nat.le_trans (lowerDest_below head).1 ordered,
+          fun h => preserve ((lowerDest_below head).2 h)⟩
+
+private theorem lowerDestructureBindings_below {slice : Slice} {env : Env slice}
+    {fields fresh bindings after next}
+    (lowered : lowerDestructureBindings env fields fresh = .ok (bindings, after, next))
+    (bounded : env.Below fresh) : after.Below next :=
+  (lowerDestructureBindings_bounds lowered).2 bounded
+
+private theorem lowerDestructureBindings_mono {slice : Slice} {env : Env slice}
+    {fields fresh bindings after next}
+    (lowered : lowerDestructureBindings env fields fresh = .ok (bindings, after, next))
+    : fresh ≤ next := (lowerDestructureBindings_bounds lowered).1
+
+private theorem allocatedParams_bounds (types : List EarlyTy) (start : Nat) :
+    start ≤ (allocFreshParams types start).2 ∧
+    ∀ entry ∈ (allocFreshParams types start).1, entry.2.id < (allocFreshParams types start).2 := by
+  induction types generalizing start with
+  | nil => exact ⟨Nat.le_refl _, fun _ h => nomatch h⟩
+  | cons ty types ih =>
+    obtain ⟨monotone, tail⟩ := ih (start + 1)
+    refine ⟨by simp only [allocFreshParams]; omega, ?_⟩
+    intro entry member
+    rcases List.mem_cons.mp member with rfl | later
+    · exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _) monotone
+    · exact tail _ later
+
+private theorem envFromSlots_below {slice : Slice} (slots : List (PlaceId × EarlyTy))
+    (params : List (Sigma (SSAValue EarlyTy))) {next : Nat}
+    (bound : ∀ entry ∈ params, entry.2.id < next) :
+    (envFromSlots (slice := slice) slots params).Below next := by
+  induction slots generalizing params with
+  | nil => intro _ _ _ found; cases found
+  | cons slot slots ih =>
+    cases params with
+    | nil => intro _ _ _ found; cases found
+    | cons entry params =>
+      obtain ⟨ty, reg⟩ := entry
+      exact (ih params (fun entry mem => bound entry (.tail _ mem))).set _ fun other eq => by
+        cases eq
+        exact bound _ (.head _)
+
+private theorem continuationPlan_bounds {slice : Slice} {classes} {env : Env slice}
+    {ty : EarlyTy} (dst : MemoryPlace _ ty) (sum : SSAValue _ ty) (first : Nat) :
+    first < (continuationPlan classes env dst sum first).nextReg ∧
+    (continuationPlan classes env dst sum first).env.Below
+      (continuationPlan classes env dst sum first).nextReg := by
+  by_cases virtual : dst.storage = .virtual
+  · simp only [continuationPlan, virtual, ite_true]
+    let slots := (carryBindings classes env (some dst.logical.root)).map fun r => (r.1, r.2.1)
+    have facts := allocatedParams_bounds (slots.map Prod.snd) (first + 1)
+    have lt := Nat.lt_of_lt_of_le (Nat.lt_succ_self first) facts.1
+    refine ⟨lt, (envFromSlots_below slots _ facts.2).set _ ?_⟩
+    intro other eq
+    cases eq
+    exact lt
+  · simp only [continuationPlan, virtual, ite_false]
+    let slots := (carryBindings classes env none).map fun r => (r.1, r.2.1)
+    have facts := allocatedParams_bounds (slots.map Prod.snd) (first + 1)
+    exact ⟨Nat.lt_of_lt_of_le (Nat.lt_succ_self first) facts.1, envFromSlots_below slots _ facts.2⟩
+
+theorem lowerRead_mono {slice : Slice} {env : Env slice} {site fresh ty loads value next}
+    {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    (lowered : lowerRead site env read fresh = .ok (loads, value, next)) : fresh ≤ next :=
+  (lowerRead_bounds lowered).1
+
+private theorem lowerRead_operand_below {slice : Slice} {env : Env slice} {site fresh ty loads value next}
+    {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    (lowered : lowerRead site env read fresh = .ok (loads, value, next))
+    (bounded : env.Below fresh) : OperandBelow value next :=
+  (lowerRead_bounds lowered).2.1 bounded
+
+private theorem lowerDest_env_below {slice : Slice} {env : Env slice} {fresh ty dest after next}
+    {place : MemoryPlace EarlyTy ty}
+    (lowered : lowerDest env place fresh = .ok (dest, after, next))
+    (bounded : env.Below fresh) : after.Below next :=
+  (lowerDest_below lowered).2 bounded
+
+private theorem continuationPlan_env_below {slice : Slice} {classes} {env : Env slice}
+    {ty : EarlyTy} (dst : MemoryPlace _ ty) (sum : SSAValue _ ty) (first : Nat) :
+    (continuationPlan classes env dst sum first).env.Below
+      (continuationPlan classes env dst sum first).nextReg :=
+  (continuationPlan_bounds dst sum first).2
+
+private theorem aggregateRead_below {slice : Slice} {env : Env slice} {n ty}
+    (h : env.Below n) (place : MemoryPlace EarlyTy ty) :
+    (if (sliceLanguage slice).operands.isCopy ty then env else env.afterRead (.move place)).Below n := by
+  split
+  · exact h
+  · exact h.afterRead (.move place)
+
+private theorem lowerDest_mono {slice : Slice} {env : Env slice} {fresh ty dest after next}
+    {place : MemoryPlace EarlyTy ty}
+    (lowered : lowerDest env place fresh = .ok (dest, after, next)) :
+    fresh ≤ next := (lowerDest_below lowered).1
+
+private theorem continuationPlan_mono {slice : Slice} {classes} {env : Env slice}
+    {ty : EarlyTy} (dst : MemoryPlace _ ty) (sum : SSAValue _ ty) (first : Nat) :
+    first ≤ (continuationPlan classes env dst sum first).nextReg :=
+  Nat.le_of_lt (continuationPlan_bounds dst sum first).1
+
+private theorem lowerRead_ordered {slice : Slice} {env : Env slice} {site fresh ty} {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    {result : Body slice × SSARead EarlyTy (EarlyLowering slice).literal ty × Nat}
+    (lowered : lowerRead site env read fresh = .ok result) : fresh ≤ result.2.2 := by
+  rcases result with ⟨_, _, next⟩
+  exact lowerRead_mono lowered
+
+private theorem lowerRead_afterRead_projection {slice : Slice} {env : Env slice} {site fresh ty} {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    {result : Body slice × SSARead EarlyTy (EarlyLowering slice).literal ty × Nat}
+    (lowered : lowerRead site env read fresh = .ok result) (bounded : env.Below fresh) :
+    (env.afterRead read).Below result.2.2 := by
+  rcases result with ⟨_, _, _⟩
+  exact lowerRead_afterRead_below lowered bounded
+
+private theorem lowerRead_operand_projection {slice : Slice} {env : Env slice} {site fresh ty} {read : MemoryRead EarlyTy (EarlyLowering slice).literal ty}
+    {result : Body slice × SSARead EarlyTy (EarlyLowering slice).literal ty × Nat}
+    (lowered : lowerRead site env read fresh = .ok result) (bounded : env.Below fresh) :
+    OperandBelow result.2.1 result.2.2 := by
+  rcases result with ⟨_, _, _⟩
+  exact lowerRead_operand_below lowered bounded
+
+private theorem lowerDest_ordered {slice : Slice} {env : Env slice} {fresh ty} {place : MemoryPlace EarlyTy ty}
+    {result : SSADest EarlyTy ty × Env slice × Nat}
+    (lowered : lowerDest env place fresh = .ok result) : fresh ≤ result.2.2 := by
+  rcases result with ⟨_, _, next⟩
+  exact lowerDest_mono lowered
+
+private theorem lowerDest_env_projection {slice : Slice} {env : Env slice} {fresh ty} {place : MemoryPlace EarlyTy ty}
+    {result : SSADest EarlyTy ty × Env slice × Nat}
+    (lowered : lowerDest env place fresh = .ok result) (bounded : env.Below fresh) :
+    (result.2.1).Below result.2.2 := by
+  rcases result with ⟨_, _, _⟩
+  exact lowerDest_env_below lowered bounded
+
+private theorem lowerArgs_ordered {slice : Slice} {env : Env slice} {site index fresh types} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {result : Body slice × Args (SSARead EarlyTy (EarlyLowering slice).literal) types × Env slice × Nat}
+    (lowered : lowerArgs site env reads fresh index = .ok result) : fresh ≤ result.2.2.2 := by
+  rcases result with ⟨_, _, _, next⟩
+  exact lowerArgs_mono lowered
+
+private theorem lowerArgs_env_projection {slice : Slice} {env : Env slice} {site index fresh types} {reads : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types}
+    {result : Body slice × Args (SSARead EarlyTy (EarlyLowering slice).literal) types × Env slice × Nat}
+    (lowered : lowerArgs site env reads fresh index = .ok result) (bounded : env.Below fresh) :
+    (result.2.2.1).Below result.2.2.2 := by
+  rcases result with ⟨_, _, _, _⟩
+  exact lowerArgs_below lowered bounded
+
+private theorem lowerOperands_ordered {slice : Slice} {env : Env slice} {site index fresh} {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {result : Body slice × List (TypedRead slice) × Env slice × Nat}
+    (lowered : lowerOperands site env reads fresh index = .ok result) : fresh ≤ result.2.2.2 := by
+  rcases result with ⟨_, _, _, next⟩
+  exact lowerOperands_mono lowered
+
+private theorem lowerOperands_env_projection {slice : Slice} {env : Env slice} {site index fresh} {reads : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal))}
+    {result : Body slice × List (TypedRead slice) × Env slice × Nat}
+    (lowered : lowerOperands site env reads fresh index = .ok result) (bounded : env.Below fresh) :
+    (result.2.2.1).Below result.2.2.2 := by
+  rcases result with ⟨_, _, _, _⟩
+  exact lowerOperands_below lowered bounded
+
+private theorem lowerDestructureBindings_ordered {slice : Slice} {env : Env slice} {fresh} {fields : List (FieldId × Sigma (MemoryPlace EarlyTy))}
+    {result : List (FieldId × Sigma (SSADest EarlyTy)) × Env slice × Nat}
+    (lowered : lowerDestructureBindings env fields fresh = .ok result) : fresh ≤ result.2.2 := by
+  rcases result with ⟨_, _, next⟩
+  exact lowerDestructureBindings_mono lowered
+
+private theorem lowerDestructureBindings_env_projection {slice : Slice} {env : Env slice} {fresh} {fields : List (FieldId × Sigma (MemoryPlace EarlyTy))}
+    {result : List (FieldId × Sigma (SSADest EarlyTy)) × Env slice × Nat}
+    (lowered : lowerDestructureBindings env fields fresh = .ok result) (bounded : env.Below fresh) :
+    (result.2.1).Below result.2.2 := by
+  rcases result with ⟨_, _, _⟩
+  exact lowerDestructureBindings_below lowered bounded
+
+private theorem lowerEdge_mono {slice : Slice} {g plans site argSite} {env : Env slice}
+    {edge fresh loads outgoing next}
+    (lowered : lowerEdge g plans site argSite env edge fresh = .ok (loads, outgoing, next)) :
+    fresh ≤ next := by
+  unfold lowerEdge at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  (repeat' split at lowered) <;> cases lowered
+  all_goals exact lowerOperands_ordered (by assumption)
+
+private theorem lowerEdgeBlock_mono {slice : Slice} {g plans site argSite} {env : Env slice}
+    {edge fresh nextBlock result}
+    (lowered : lowerEdgeBlock g plans site argSite env edge fresh nextBlock = .ok result) :
+    fresh ≤ result.nextReg := by
+  unfold lowerEdgeBlock at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  split at lowered
+  · cases lowered
+  · rename_i result' eq
+    obtain ⟨loads, outgoing, next⟩ := result'
+    cases lowered
+    exact Nat.le_trans (allocatedParams_bounds _ _).1 (lowerEdge_mono eq)
+
+private theorem lowerEdgeBlock_ordered {slice : Slice} {g plans site argSite} {env : Env slice}
+    {edge fresh nextBlock result}
+    (lowered : lowerEdgeBlock g plans site argSite env edge fresh nextBlock = .ok result) : fresh ≤ result.nextReg :=
+  lowerEdgeBlock_mono lowered
+
+private theorem lowerTerm_mono {slice : Slice} {g plans fn block} {env : Env slice}
+    {ending fresh nextBlock result}
+    (lowered : lowerTerm g plans fn block env ending fresh nextBlock = .ok result) :
+    fresh ≤ result.nextReg := by
+  rw [lowerTerm.eq_def] at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  (repeat' split at lowered) <;> cases lowered
+  all_goals
+    grind only [→ lowerRead_ordered, → lowerEdgeBlock_ordered]
+
 theorem lowerInsts_tail {slice : Slice} {classes graph plans fn block idx} {env : Env slice}
     {op rest ending fresh blockFresh segment}
     (lowered : lowerInsts classes graph plans fn block idx env (op :: rest) ending fresh blockFresh = .ok segment) :
     ∃ after nr nb tail,
       lowerInsts classes graph plans fn block (idx + 1) after rest ending nr nb = .ok tail ∧
-      segment.ContainsSegment tail := by
+      segment.ContainsSegment tail ∧ (env.Below fresh → after.Below nr) ∧
+      fresh ≤ nr ∧ segment.nextReg = tail.nextReg := by
   obtain ⟨origin, inst⟩ := op
   rw [lowerInsts.eq_def] at lowered
   simp only [bind, Except.bind, pure, Except.pure] at lowered
   (repeat' split at lowered) <;> cases lowered
   all_goals
-    refine ⟨_, _, _, _, by assumption, ?_⟩
-    refine ⟨?_, ?_⟩
-    · first
-      | exact .inl (suffix_with (by solve_by_elim only [suffix_self, suffix_cons, suffix_append]) rfl)
-      | exact .inr ⟨_, .tail _ (.head _),
-          suffix_with (by solve_by_elim only [suffix_self, suffix_cons, suffix_append]) rfl⟩
-    · intro block member
-      first | exact member | exact .tail _ (.tail _ member)
+    refine ⟨_, _, _, _, by assumption, ?_, ?_, ?_, ?_⟩
+    · refine ⟨?_, ?_⟩
+      · first
+        | exact .inl (suffix_with (by solve_by_elim only [suffix_self, suffix_cons, suffix_append]) rfl)
+        | exact .inr ⟨_, .tail _ (.head _),
+            suffix_with (by solve_by_elim only [suffix_self, suffix_cons, suffix_append]) rfl⟩
+      · intro block member
+        first | exact member | exact .tail _ (.tail _ member)
+    · intro bounded
+      try contradiction
+      all_goals grind only [→ lowerRead_afterRead_projection, Env.Below.erase, Env.Below.set,
+        → lowerRead_operand_projection, continuationPlan_env_below, → lowerDest_env_projection,
+        → lowerArgs_env_projection, → lowerOperands_env_projection, → lowerDestructureBindings_env_projection,
+        aggregateRead_below]
+    · grind only [→ lowerRead_ordered, → lowerDest_ordered, → lowerArgs_ordered, → lowerOperands_ordered,
+        → lowerDestructureBindings_ordered, continuationPlan_mono]
+    · rfl
+
+theorem lowerInsts_mono {slice : Slice} {classes graph plans fn block idx} {env : Env slice}
+    {body ending fresh blockFresh segment}
+    (lowered : lowerInsts classes graph plans fn block idx env body ending fresh blockFresh = .ok segment) :
+    fresh ≤ segment.nextReg := by
+  induction body generalizing idx env fresh blockFresh segment with
+  | nil => exact lowerTerm_mono lowered
+  | cons op rest ih =>
+    obtain ⟨_, nr, _, tail, recursive, _, _, monotone, counter⟩ := lowerInsts_tail lowered
+    rw [counter]
+    exact Nat.le_trans monotone (ih recursive)
 
 theorem lowerInsts_drop {slice : Slice} {classes graph plans fn block idx} {env : Env slice}
     {body ending fresh blockFresh segment} {offset : Nat} (inside : offset ≤ body.length)
     (lowered : lowerInsts classes graph plans fn block idx env body ending fresh blockFresh = .ok segment) :
     ∃ after nr nb tail,
       lowerInsts classes graph plans fn block (idx + offset) after (body.drop offset) ending nr nb = .ok tail ∧
-      segment.ContainsSegment tail := by
+      segment.ContainsSegment tail ∧ (env.Below fresh → after.Below nr) := by
   induction offset generalizing idx env body fresh blockFresh segment with
-  | zero => exact ⟨env, fresh, blockFresh, segment, lowered, .inl ⟨[], rfl, rfl⟩, fun _ member => member⟩
+  | zero => exact ⟨env, fresh, blockFresh, segment, lowered, ⟨.inl ⟨[], rfl, rfl⟩, fun _ member => member⟩, id⟩
   | succ offset ih =>
     cases body with
     | nil => simp at inside
     | cons op rest =>
-      obtain ⟨env', nr', nb', first, lowerTail, includes⟩ := lowerInsts_tail lowered
-      obtain ⟨after, nr, nb, tail, lowered, retained⟩ := ih (by simpa using inside) lowerTail
-      refine ⟨after, nr, nb, tail, ?_, includes.trans retained⟩
+      obtain ⟨env', nr', nb', first, lowerTail, includes, firstBound, _, _⟩ := lowerInsts_tail lowered
+      obtain ⟨after, nr, nb, tail, lowered, retained, finalBound⟩ := ih (by simpa using inside) lowerTail
+      refine ⟨after, nr, nb, tail, ?_, includes.trans retained, fun h => finalBound (firstBound h)⟩
       simpa only [List.drop_succ_cons, show idx + (offset + 1) = idx + 1 + offset by omega] using lowered
+
+private theorem blockPlans_bounds {slice : Slice} (graph : EarlyMemGraph slice)
+    (blocks : List (EarlyMemBlock slice)) (start : Nat) :
+    start ≤ (buildBlockPlansAux graph blocks start).2 ∧
+    ∀ plan ∈ (buildBlockPlansAux graph blocks start).1,
+      plan.env.Below (buildBlockPlansAux graph blocks start).2 := by
+  induction blocks generalizing start with
+  | nil => exact ⟨Nat.le_refl _, fun _ member => nomatch member⟩
+  | cons block blocks ih =>
+    let slots := incomingSlots graph block
+    have params := allocatedParams_bounds (slots.map Prod.snd) start
+    obtain ⟨ordered, bounded⟩ := ih (makePlan graph block start).2
+    refine ⟨Nat.le_trans params.1 ordered, ?_⟩
+    intro plan member
+    rcases List.mem_cons.mp member with rfl | later
+    · exact (envFromSlots_below slots _ params.2).mono ordered
+    · exact bounded _ later
 
 end Register
 
@@ -184,9 +699,10 @@ exact input to segment lowering, including its entry environment and counters. -
 theorem lowerBlocks_head {slice : Slice} {classes graph plans fn}
     {blocks : List (EarlyMemBlock slice)} {fresh blockFresh stored finalReg finalBlock}
     (lowered : lowerBlocks classes graph plans fn blocks fresh blockFresh = .ok (stored, finalReg, finalBlock))
-    {block : EarlyMemBlock slice} (member : block ∈ blocks) :
+    {block : EarlyMemBlock slice} (member : block ∈ blocks)
+    (plansBound : ∀ plan ∈ plans, plan.env.Below fresh) :
     ∃ plan nr nb segment,
-      lookupPlan plans block.id = some plan ∧
+      lookupPlan plans block.id = some plan ∧ plan.env.Below nr ∧
       lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
       (⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ :
         EarlySSABlock slice) ∈ stored ∧ ∀ extra ∈ segment.extraBlocks, extra ∈ stored := by
@@ -210,10 +726,12 @@ theorem lowerBlocks_head {slice : Slice} {classes graph plans fn}
           rw [tail] at lowered
           cases lowered
           rcases List.mem_cons.mp member with rfl | inRest
-          · exact ⟨plan, fresh, blockFresh, segment, planFound, body, .head _,
+          · exact ⟨plan, fresh, blockFresh, segment, planFound, plansBound _ (List.mem_of_find?_eq_some planFound),
+              body, .head _,
               fun extra member => .tail _ (List.mem_append_left _ member)⟩
-          · obtain ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered, inTail, extras⟩ := ih tail inRest
-            exact ⟨otherPlan, otherReg, otherBlock, otherSegment, found, lowered,
+          · obtain ⟨otherPlan, otherReg, otherBlock, otherSegment, found, bounded, lowered, inTail, extras⟩ :=
+              ih tail inRest (fun plan member => (plansBound plan member).mono (lowerInsts_mono body))
+            exact ⟨otherPlan, otherReg, otherBlock, otherSegment, found, bounded, lowered,
               .tail _ (List.mem_append_right _ inTail),
               fun extra member => .tail _ (List.mem_append_right _ (extras extra member))⟩
 
@@ -225,7 +743,7 @@ theorem lowerFunction_head {slice : Slice} {storage fn locals graph}
     let plans := (computeBlockPlans graph).1
     let classes := (AList.lookup storage fn).getD []
     ∃ plan nr nb segment,
-      lookupPlan plans block.id = some plan ∧
+      lookupPlan plans block.id = some plan ∧ plan.env.Below nr ∧
       lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
       (⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ :
         EarlySSABlock slice) ∈ stored.2.2.blocks.toList ∧
@@ -247,8 +765,9 @@ theorem lowerFunction_head {slice : Slice} {storage fn locals graph}
       split at lowered
       · cases lowered
       · cases lowered
-        obtain ⟨plan, reg, next, segment, found, lowered, inBlocks, extras⟩ := lowerBlocks_head body member
-        exact ⟨plan, reg, next, segment, found, lowered, .tail _ inBlocks,
+        obtain ⟨plan, reg, next, segment, found, bounded, lowered, inBlocks, extras⟩ :=
+          lowerBlocks_head body member (blockPlans_bounds graph graph.blocks.toList 0).2
+        exact ⟨plan, reg, next, segment, found, bounded, lowered, .tail _ inBlocks,
           fun extra member => .tail _ (extras extra member)⟩
 
 theorem buildSSA_blockIdsNodup {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
@@ -340,11 +859,11 @@ theorem buildSSA_stored_head {slice : Slice} {profile : Profile} {memory : Early
       lowerInsts classes graph plans fn block.id 0 plan.env block.body block.ending nr nb = .ok segment ∧
       stored.blocks.find? (·.id == block.id) = some
         ⟨block.id, plan.params, segment.body, segment.ending, block.boundaryOrigins ++ segment.boundaryOrigins⟩ ∧
-      ∀ extra ∈ segment.extraBlocks, extra ∈ stored.blocks.toList := by
+      (∀ extra ∈ segment.extraBlocks, extra ∈ stored.blocks.toList) ∧ plan.env.Below nr := by
   obtain ⟨physical, stored, found, lowered⟩ := buildSSA_function_lookup built source
-  obtain ⟨plan, nr, nb, segment, selected, emitted, inGraph, extras⟩ := lowerFunction_head lowered member
+  obtain ⟨plan, nr, nb, segment, selected, bounded, emitted, inGraph, extras⟩ := lowerFunction_head lowered member
   have unique := buildSSA_blockIdsNodup built (AList.lookup_mem found)
-  exact ⟨physical, stored, plan, nr, nb, segment, found, selected, emitted, findBlock_of_mem unique inGraph, extras⟩
+  exact ⟨physical, stored, plan, nr, nb, segment, found, selected, emitted, findBlock_of_mem unique inGraph, extras, bounded⟩
 
 open Register in
 /-- Find the lowering for any instruction suffix, including a suffix resumed
@@ -363,19 +882,19 @@ theorem buildSSA_stored_suffix {slice : Slice} {profile : Profile} {memory : Ear
       lowerInsts ((AList.lookup memory.storage fn).getD []) graph (computeBlockPlans graph).1
         fn block.id offset env (block.body.drop offset) block.ending nr nb = .ok segment ∧
       block'.body = prelude ++ segment.body ∧ block'.ending = segment.ending ∧
-      ∀ extra ∈ segment.extraBlocks, extra ∈ stored.blocks.toList := by
-  obtain ⟨physical, stored, plan, nr, nb, headSegment, found, _, lowered, head, extras⟩ :=
+      (∀ extra ∈ segment.extraBlocks, extra ∈ stored.blocks.toList) ∧ env.Below nr := by
+  obtain ⟨physical, stored, plan, nr, nb, headSegment, found, _, lowered, head, extras, bounded⟩ :=
     buildSSA_stored_head built source member
-  obtain ⟨env, nr, nb, segment, tail, included⟩ := lowerInsts_drop inside lowered
+  obtain ⟨env, nr, nb, segment, tail, included, suffixBound⟩ := lowerInsts_drop inside lowered
   simp only [Nat.zero_add] at tail
   have valid := buildSSA_blockIdsNodup built (AList.lookup_mem found)
   have aux := fun extra member => extras extra (included.2 extra member)
   rcases included.1 with ⟨prelude, body, ending⟩ | ⟨continuation, inExtras, prelude, body, ending⟩
   · exact ⟨_, _, ⟨block.id, plan.params, headSegment.body, headSegment.ending,
       block.boundaryOrigins ++ headSegment.boundaryOrigins⟩, env, nr, nb, segment, prelude, found, head, tail,
-      body, ending, aux⟩
+      body, ending, aux, suffixBound bounded⟩
   · exact ⟨_, _, continuation, env, nr, nb, segment, prelude, found,
-      findBlock_of_mem valid (extras continuation inExtras), tail, body, ending, aux⟩
+      findBlock_of_mem valid (extras continuation inExtras), tail, body, ending, aux, suffixBound bounded⟩
 
 theorem buildSSA_checkedResidual {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :

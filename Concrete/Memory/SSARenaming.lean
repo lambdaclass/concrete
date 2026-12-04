@@ -1,5 +1,5 @@
 import Concrete.Interfaces.Pipeline
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSAValidation
 
 /-! The instruction cases and witness fields used by the seal-fit fixtures,
 adapted from the IR1 spike at `6580b6917`. -/
@@ -71,6 +71,38 @@ theorem ReadRenames.literalOperand {site : CFGSite} {ty : language.operands.Ty}
     operand = .literal lit := by
   cases renames
   rfl
+
+theorem ReadRenames.literalEnvironment {site : CFGSite} {ty : language.operands.Ty}
+    {rho after : Rho _ lang.literal} {lit : lang.literal ty} {ops operand}
+    (rename : ReadRenames (language := language) site rho (.literal lit) ops operand after) :
+    after = rho := by
+  cases rename
+  rfl
+
+theorem ReadRenames.loads_eq_nil {site : CFGSite} {ty : language.operands.Ty}
+    {before after : Rho _ lang.literal} {read : MemoryRead _ lang.literal ty} {ops operand}
+    (rename : ReadRenames (language := language) site before read ops operand after)
+    (virtual : ∀ (place : Place _ ty), read ≠ .copy ⟨place, .materialized⟩ ∧
+      read ≠ .move ⟨place, .materialized⟩) : ops = [] := by
+  cases rename with
+  | literal | virtualCopy _ | virtualMove _ => rfl
+  | materializedCopy => exact ((virtual _).1 rfl).elim
+  | materializedMove => exact ((virtual _).2 rfl).elim
+
+/-- Reading a source operand can remove an environment entry. It cannot
+introduce a new entry. -/
+theorem ReadRenames.lookupBefore {site : CFGSite} {ty : language.operands.Ty}
+    {before after : Rho _ lang.literal} {read : MemoryRead _ lang.literal ty} {ops operand}
+    (rename : ReadRenames (language := language) site before read ops operand after)
+    {root binding} (found : after root = some binding) :
+    before root = some binding := by
+  cases rename with
+  | literal | virtualCopy _ | materializedCopy | materializedMove => exact found
+  | virtualMove _ =>
+    unfold updateRho at found
+    split at found
+    · cases found
+    · exact found
 
 inductive ArgsRename (site : Nat → CFGSite) :
     Nat → Rho language.operands.Ty lang.literal →
@@ -634,12 +666,13 @@ theorem lowerChecked_renames {slice : Slice} {memory : EarlyMem slice profile}
     {l r : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)}
     (lowered : lowerInsts classes graph plans fn block idx env
       (⟨origin, .addWithOverflow t dst flag l r⟩ :: rest) ending fresh blockFresh = .ok segment)
+    (bounded : env.Below fresh)
     (formed : ∀ sum flag lhs rhs,
       (RegOp.located origin (.addWithOverflow t sum flag lhs rhs) : SSAOp (EarlyLowering slice)) ∈ segment.body →
       SharedDestinationsDisjoint sum flag) :
     ∃ (ops tail : Body slice) (after : Env slice),
       InstRenames (language := sliceLanguage slice) memory fn block idx env
-        ⟨origin, .addWithOverflow t dst flag l r⟩ ops [] after ∧ segment.body = ops ++ tail := by
+        ⟨origin, .addWithOverflow t dst flag l r⟩ ops [] after ∧ segment.body = ops ++ tail ∧ env.AvoidsDefs ops := by
   rw [lowerInsts.eq_7] at lowered
   cases left : lowerRead (.instOperand fn block idx 0) env l fresh with
   | error rule => simp [left, bind, Except.bind] at lowered
@@ -669,10 +702,34 @@ theorem lowerChecked_renames {slice : Slice} {memory : EarlyMem slice profile}
             let op : SSAOp (EarlyLowering slice) := .located origin (.addWithOverflow t sum' flag' lhs rhs)
             have present : op ∈ leftLoads ++ rightLoads ++ op :: suffix.body :=
               List.mem_append_right _ (.head _)
-            exact ⟨_, suffix.body, after, .addWithOverflow (lowerRead_renames left) (lowerRead_renames right)
+            refine ⟨_, suffix.body, after, .addWithOverflow (lowerRead_renames left) (lowerRead_renames right)
               (lowerDest_renames sum) (lowerDest_renames overflow)
               (lowerDest_disjoint (formed _ _ _ _ present) sum overflow),
-              (List.append_assoc (leftLoads ++ rightLoads) [op] suffix.body).symm⟩
+              (List.append_assoc (leftLoads ++ rightLoads) [op] suffix.body).symm, ?_⟩
+            refine ((lowerRead_avoidsDefs left bounded).append
+              (lowerRead_avoidsDefs right (bounded.mono (lowerRead_mono left)))).append (right := [op]) ?_
+            intro root ty reg binding emitted member dest defined
+            cases List.mem_singleton.mp member
+            have old := bounded root ty reg binding
+            have leftNext := lowerRead_mono left
+            have rightNext := lowerRead_mono right
+            simp only [op, opDefs, List.mem_append] at defined
+            rcases defined with sumDef | flagDef
+            · cases sum' with
+              | place => cases sumDef
+              | reg sumReg =>
+                cases List.mem_singleton.mp sumDef
+                have allocated := ((lowerDest_fresh sum).2 sumReg rfl).1
+                change reg.id ≠ sumReg.id
+                omega
+            · cases flag' with
+              | place => cases flagDef
+              | reg flagReg =>
+                cases List.mem_singleton.mp flagDef
+                have ordered := (lowerDest_fresh sum).1
+                have allocated := ((lowerDest_fresh overflow).2 flagReg rfl).1
+                change reg.id ≠ flagReg.id
+                omega
 
 open ReferenceSSA ReferenceSSA.Register in
 /-- Inversion for the materialized aggregate case preserves the place and
@@ -793,6 +850,7 @@ theorem lowerResidual_renames {slice : Slice} {classes graph plans fn block idx}
     {op checks addresses hasResidual segment}
     (classified : classifyResidualAdd (.op dst op (.cons l (.cons r .nil)) checks addresses) =
       .residual t dst l r op checks addresses hasResidual)
+    (bounded : env.Below fresh)
     (lowered : lowerInsts classes graph plans fn block idx env
       (⟨origin, .op dst op (.cons l (.cons r .nil)) checks addresses⟩ :: rest)
       ending fresh blockFresh = .ok segment) :
@@ -803,7 +861,8 @@ theorem lowerResidual_renames {slice : Slice} {classes graph plans fn block idx}
       ResidualAddOperands (slice := slice) fn block idx env ((env.afterRead l).afterRead r)
         (.op dst op (.cons l (.cons r .nil)) checks addresses) loads t dst lhs rhs ∧
       segment.body = loads ++ [.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)] ∧
-      ResidualSegmentShape classes origin ((env.afterRead l).afterRead r) dst sum flag blockFresh segment := by
+      ResidualSegmentShape classes origin ((env.afterRead l).afterRead r) dst sum flag blockFresh segment ∧
+      env.AvoidsDefs (loads ++ [.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)]) := by
   rw [lowerInsts.eq_3 classes graph plans fn block idx env ending fresh blockFresh origin rest t dst l r op checks addresses hasResidual classified] at lowered
   cases left : lowerRead (.instOperand fn block idx 0) env l fresh with
   | error rule => simp [left, bind, Except.bind] at lowered
@@ -820,7 +879,18 @@ theorem lowerResidual_renames {slice : Slice} {classes graph plans fn block idx}
           (leftLoads ++ rightLoads) t dst lhs rhs :=
         ⟨l, r, env.afterRead l, leftLoads, rightLoads, .mk hasResidual,
           lowerRead_renames left, lowerRead_renames right, rfl⟩
-      refine ⟨leftLoads ++ rightLoads, lhs, rhs, sum, ⟨addReg + 1⟩, operands, ?_, ?_⟩
+      have avoids : env.AvoidsDefs (leftLoads ++ rightLoads ++
+          [.located origin (.addWithOverflow t (.reg sum) (.reg ⟨addReg + 1⟩) lhs rhs)]) := by
+        refine ((lowerRead_avoidsDefs left bounded).append
+          (lowerRead_avoidsDefs right (bounded.mono (lowerRead_mono left)))).append ?_
+        intro root ty reg binding emitted member dest defined
+        cases List.mem_singleton.mp member
+        have old := bounded root ty reg binding
+        have leftNext := lowerRead_mono left
+        have rightNext := lowerRead_mono right
+        simp only [opDefs, destDefs, List.singleton_append, List.mem_cons, List.not_mem_nil, or_false] at defined
+        rcases defined with rfl | rfl <;> dsimp [sum] <;> omega
+      refine ⟨leftLoads ++ rightLoads, lhs, rhs, sum, ⟨addReg + 1⟩, operands, ?_, ?_, avoids⟩
       all_goals
         cases storage : dst.storage <;> simp only [storage, pure, Except.pure] at lowered
         · split at lowered
@@ -906,6 +976,8 @@ structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLowerin
     ResidualLoadInterval stored.body loads addIdx
   destination : ResidualDestination (language := sliceLanguage slice) source.origin dst next param resume
   continuation : ResidualAddContinuation memory fn afterReads dst sum param edge next resume
+  fresh : ReferenceSSA.Register.Env.AvoidsDefs before
+    (loads ++ [.located source.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)])
 
 theorem InstRenames.ResidualAdd.checkedAddPair {slice : Slice} {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile}

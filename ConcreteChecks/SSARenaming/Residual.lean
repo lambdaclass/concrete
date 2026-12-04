@@ -171,45 +171,40 @@ private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
   obtain ⟨owners, auth⟩ := owner
   exact ⟨owners, valid, live, initializes, auth, fun _ => rfl⟩
 
-private theorem firstState :
-    ResidualAddEntry residualInput rView.metaView 0 mainFn ⟨0⟩ 1 emptyRho emptyRho rSource₁ rHead rGuard₁
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) ⟨0⟩ ⟨1⟩ := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro l r _ _ _ _ shape _ _
-    cases shape
-    exact ⟨trivial, fun _ _ _ _ _ => trivial⟩
-  · intro l r shape x y pt eval _
-    cases shape
-    change some ([byte 1, byte 2], rSource₁) = some ([byte x, byte y], pt) at eval
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
-  · intro l r shape x y pt eval _
-    cases shape
-    exact .nil
+private theorem residualBacking {p q : State}
+    (sourceFrame : p.frame = mainFn) (targetFrame : q.frame = mainFn)
+    (sourceDetached : ∀ root, VirtualRootDetached p root)
+    (targetDetached : ∀ root, VirtualRootDetached q root)
+    (sourceUnique : p.initialized.Nodup) (targetUnique : q.initialized.Nodup)
+    (unaddressed : p.addressIds = [] ∧ ∀ caller ∈ p.callers, caller.caller.addressIds = []) :
+    InstructionBacking residualInput rView.metaView p q := by
+  refine ⟨sourceFrame.trans targetFrame.symm, buildSSA_placementMetadata residualBuilt.1,
+    ?_, fun root _ => sourceDetached root, fun root _ => targetDetached root,
+    sourceUnique, targetUnique, unaddressed⟩
+  rintro root ⟨_, _, classified⟩
+  rw [sourceFrame] at classified
+  change (if ⟨0⟩ = root then some StorageClass.virtual else
+    if ⟨1⟩ = root then some StorageClass.virtual else none) = some .materialized at classified
+  split at classified
+  · cases classified
+  · split at classified <;> cases classified
 
-private theorem secondState :
-    ResidualAddEntry residualInput rView.metaView 0 mainFn ⟨0⟩ 3 continuationRho continuationRho rSource₃ rCont₁ rGuard₂
-      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
-      (.value ⟨2⟩) (.literal ⟨[3]⟩) ⟨3⟩ ⟨4⟩ := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro l r _ _ _ _ shape _ _
-    cases shape
-    exact ⟨⟨⟨rfl, rfl⟩, rfl⟩, fun _ _ _ _ _ => trivial⟩
-  · intro l r shape x y pt eval _
-    cases shape
-    change some ([byte 3, byte 3], rSource₃) = some ([byte x, byte y], pt) at eval
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    exact ⟨rfl, rfl, bareRootReady rfl rfl rfl ⟨_, rfl⟩⟩
-  · intro l r shape x y pt eval _
-    cases shape
-    change some ([byte 3, byte 3], rSource₃) = some ([byte x, byte y], pt) at eval
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj eval)
-    with_unfolding_all refine .cons ?_ (fun _ _ _ => .nil)
-    intro value read fetched
-    change some (byte 3, rGuard₂) = some (value, read) at fetched
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj fetched)
+private theorem firstPoint : InstructionPoint residualInput rView.metaView 0 emptyRho rSource₁ rHead :=
+  ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
+    (by decide) (by decide) ⟨rfl, nofun⟩, nofun⟩
+
+private theorem secondPoint : InstructionPoint residualInput rView.metaView 0 continuationRho rSource₃ rCont₁ := by
+  refine ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
+    (by decide) (by decide) ⟨rfl, nofun⟩, ?_⟩
+  intro root ty operand binding
+  change (if root = ⟨0⟩ then some (⟨u8, .value ⟨2⟩⟩ : Sigma (SSARead EarlyTy low.literal))
+    else none) = _ at binding
+  split at binding
+  · rename_i same
+    subst root
+    cases binding
     rfl
+  · cases binding
 
 private theorem checkedSourceFixed {m : Mem} {p stored next : State} {dst : MemoryPlace EarlyTy u8}
     {lhs rhs : MemoryRead EarlyTy low.literal u8} {x y sum : Int}
@@ -233,14 +228,35 @@ private theorem checkedSourceFixed {m : Mem} {p stored next : State} {dst : Memo
   cases Option.some.inj (written.symm.trans hw.2.2.1)
   exact congrArg (fun effects => { stored.advance with effects }) (List.append_nil stored.effects)
 
-private theorem residualSource : Steps (memSem.step residualInput)
+private theorem residualSource (safe : ProgramSafe memSem residualInput) : Steps (memSem.step residualInput)
     (residualInput.entryState (language := L)) rSourceEnd := by
   have firstLifetime : memSem.step residualInput rSource₀ rSource₁ := by
     apply Memory.execution_step_iff.mpr
     with_unfolding_all exact ⟨_, rfl, openVirtual rSource₀ 0, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
   have firstAdd : memSem.step residualInput rSource₁ rSource₂ := by
     apply Memory.execution_step_iff.mpr
-    have result := firstRenames.step firstState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, image⟩ :=
+      firstProducedRenaming
+    have empty : loads = [] := by
+      obtain ⟨_, _, _, _, _, shape, left, right, split⟩ := rename.operands
+      cases shape
+      rw [left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩),
+        right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)] at split
+      exact split
+    subst loads
+    subst occurrence
+    have sourcePoint : ResidualSourcePoint residualInput rSource₁
+        ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ :=
+      ⟨safe, ⟨_, Memory.execution_initial_iff.mpr rfl, .cons firstLifetime (.nil _)⟩,
+        rfl, ⟨_, rfl, rfl⟩⟩
+    have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₁) rename sourcePoint residualBuilt.1
+      (addIdx := 0) rfl firstPoint (q := rHead) (by
+        intro l r middle leftLoads rightLoads shape left right _
+        cases shape
+        rcases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
+        rcases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
+        exact .skip left rfl (.skip right rfl (.nil rfl rfl rfl)))
+    have result := rename.step entry ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₁ _ _).mpr ⟨rfl, rfl⟩)
     rcases result.2.2 with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
     · cases bad
@@ -253,7 +269,29 @@ private theorem residualSource : Steps (memSem.step residualInput)
     with_unfolding_all exact ⟨_, rfl, openVirtual rSource₂ 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
   have secondAdd : memSem.step residualInput rSource₃ rSourceEnd := by
     apply Memory.execution_step_iff.mpr
-    have result := secondRenames.step secondState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, image⟩ :=
+      secondProducedRenaming
+    have empty : loads = [] := by
+      obtain ⟨_, _, _, _, _, shape, left, right, split⟩ := rename.operands
+      cases shape
+      rw [left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩),
+        right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)] at split
+      exact split
+    subst loads
+    subst occurrence
+    have sourcePoint : ResidualSourcePoint residualInput rSource₃
+        ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ :=
+      ⟨safe, ⟨_, Memory.execution_initial_iff.mpr rfl,
+        .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.nil _)))⟩,
+        rfl, ⟨_, rfl, rfl⟩⟩
+    have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₂) rename sourcePoint residualBuilt.1
+      (addIdx := 0) rfl secondPoint (q := rCont₁) (by
+        intro l r middle leftLoads rightLoads shape left right _
+        cases shape
+        rcases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
+        rcases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
+        exact .skip left rfl (.skip right rfl (.nil rfl rfl rfl)))
+    have result := rename.step entry ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       ((rAdd₂ _ _).mpr ⟨rfl, rfl⟩) ((rBranch₂ _ _).mpr ⟨rfl, rfl⟩)
     rcases result.2.2 with ⟨bad, _⟩ | ⟨p, tick, _, _, _⟩
     · cases bad
@@ -263,8 +301,10 @@ private theorem residualSource : Steps (memSem.step residualInput)
       with_unfolding_all exact ⟨_, rfl, tick⟩
   exact .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.cons secondAdd (.nil _))))
 
-theorem residualRefines : Refinement residualInput residualOutput :=
-  closedFixture residualSource (by with_unfolding_all rfl) residualRun (by with_unfolding_all rfl) rfl
+theorem residualRefines : Refinement residualInput residualOutput := by
+  intro safe
+  exact closedFixture (residualSource safe) (by with_unfolding_all rfl)
+    residualRun (by with_unfolding_all rfl) rfl safe
 
 
 private def explicitOverflowInput : Mem :=
@@ -369,7 +409,7 @@ private theorem trapState :
     cases (CVal.int.inj (CoreValue.scalar.inj left)).2
     cases (CVal.int.inj (CoreValue.scalar.inj right)).2
     exact (noOverflow rfl).elim
-  · intro l r shape x y pt eval _
+  · intro l r shape x y pt eval _ _ _ _
     cases shape
     exact .nil
 

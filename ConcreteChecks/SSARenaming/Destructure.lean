@@ -185,7 +185,7 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
         rfl (.head _) rfl
     have structural : ∃ rho, InstRenames (language := L) destructureInput mainFn ⟨0⟩ 2 rho
         ⟨origin, .destructure emptyPlace []⟩ [.located origin (.destructure (.materialized emptyPlace.logical) [])] [] rho := by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation⟩ := stored
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation, _⟩ := stored
       exact ⟨_, derivation.emptyMaterializedDestructure⟩
     obtain ⟨_, structural⟩ := structural
     obtain ⟨p, simulated, _⟩ := point.destructureEmpty

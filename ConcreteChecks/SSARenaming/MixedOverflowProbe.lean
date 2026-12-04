@@ -1,4 +1,5 @@
 import ConcreteChecks.SSARenaming.Execution
+import Concrete.Memory.SSARenamingResidual
 
 namespace ConcreteChecks.SSARenaming
 
@@ -154,19 +155,45 @@ private theorem mixedSourceStep : ∃ final, input.InstructionStep p final false
   exact ⟨final.advance, rfl, rfl, .inl (by decide), byte 1, p, byte 2, p, 1, 2, final,
     rfl, rfl, rfl, rfl, ⟨sumSource, sumWrite, written⟩, rfl⟩
 
-private theorem mixedPremises :
-    OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
-      sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) mixedRelated := by
-  obtain ⟨_, step⟩ := mixedSourceStep
-  refine OverflowState.ofVirtualOperands (fn := mainFn) (block := ⟨0⟩) (idx := 2)
-    mixedPoint .literal .literal .materialized .virtual (fun _ eq => nomatch eq) ?_ step ?_
-  · intro reg eq
-    cases eq
-    rfl
-  · intro ps sum mid overflow stored qs qm qf qn _ flagWrite _ flagTarget
-    exact (loadValue_advance (m := input) stored flag).trans
-      (flagWrite.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
-        (loadValue_advance (m := target) qn (decodeDest 1 flagDest)).symm))
+private abbrev inputGraph : MemoryGraph low := (input.functions[0]'(by decide)).2.2
+private abbrev inputBlock : MemoryBlock low := inputGraph.blocks[0]
+private abbrev outputGraph : SSAGraph low := (output.functions[0]'(by decide)).2.2
+private abbrev outputBlock : SSABlock low := outputGraph.blocks[1]
+
+private theorem mixedRenaming : ∃ afterSum after,
+    InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
+      ⟨origin, sourceAdd⟩ [.located origin targetAdd] [] after ∧
+    DestRenames (language := L) emptyRho (bytePlace 0) sumDest afterSum ∧
+    DestRenames (language := L) afterSum flag flagDest after ∧
+    Register.Env.AvoidsDefs (slice := slice0) emptyRho [.located origin targetAdd] := by
+  let segment : Register.LoweredSegment slice0 :=
+    ⟨outputBlock.body.drop 1, outputBlock.ending, [], [], 2, 1⟩
+  have lowered : Register.lowerInsts ((AList.lookup input.storage mainFn).getD []) inputGraph
+      (Register.computeBlockPlans inputGraph).1 mainFn ⟨0⟩ 2 emptyRho
+      (inputBlock.body.drop 2) inputBlock.ending 0 1 = .ok segment := by with_unfolding_all rfl
+  have form : ∀ sum flag lhs rhs,
+      (RegOp.located origin (.addWithOverflow .u8 sum flag lhs rhs) : SSAOp low) ∈ segment.body →
+      SharedDestinationsDisjoint sum flag := by
+    intro sum overflow lhs rhs member
+    change _ ∈ ([.located origin targetAdd,
+      .synthetic (.returnVal mainFn ⟨0⟩) (.load .copy (⟨1⟩ : SSAValue EarlyTy u8) (bytePlace 0).logical)] :
+        List (SSAOp low)) at member
+    rcases List.mem_cons.mp member with eq | member
+    · cases eq
+      trivial
+    · cases List.mem_singleton.mp member
+  obtain ⟨ops, tail, after, rename, emitted, avoids⟩ :=
+    lowerChecked_renames (memory := input) (l := literalByte 1) (r := literalByte 2)
+      lowered (by intro _ _ _ h; cases h) form
+  cases rename with
+  | addWithOverflow left right sum overflow disjoint =>
+    rcases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
+    rcases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
+    have head := (List.cons.inj emitted).1
+    cases head
+    cases left.literalEnvironment
+    cases right.literalEnvironment
+    exact ⟨_, _, .addWithOverflow left right sum overflow disjoint, sum, overflow, avoids⟩
 
 /-- The registered mixed-storage output reaches the checked add, and the
 local simulation matches its materialized sum and virtual overflow flag. -/
@@ -178,15 +205,30 @@ theorem mixedOverflowTick :
     refine .cons rfl sumWrite (.cons (started := targetFlagOpen) ?_ ?_ (.nil _))
     · exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩
     · exact ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩
-  have rename : InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
-      ⟨origin, sourceAdd⟩ [.located origin targetAdd] []
-      (updateRho emptyRho ⟨10⟩ (some ⟨.scalar .bool, .value ⟨0⟩⟩)) :=
-    .addWithOverflow
-      (lowerRead_renames (fresh := 0) (read := literalByte 1) (env := emptyRho) rfl)
-      (lowerRead_renames (fresh := 0) (read := literalByte 2) (env := emptyRho) rfl)
-      (lowerDest_renames (fresh := 0) (dst := bytePlace 0) (env := emptyRho) (value := sumDest) rfl)
-      (lowerDest_renames (fresh := 0) (dst := flag) (env := emptyRho) (value := flagDest) rfl) trivial
-  exact (addWithOverflow_step rename rfl mixedPremises step).2
+  obtain ⟨_, _, rename, sum, overflow, fresh⟩ := mixedRenaming
+  have prefixLoads : StoredLoadPrefix output mainFn ⟨0⟩ 1 [] (.located origin targetAdd) :=
+    ⟨⟨_, outputGraph, outputBlock, rfl, rfl, ⟨by decide, rfl⟩, rfl⟩⟩
+  obtain ⟨_, sourceStep⟩ := mixedSourceStep
+  have run : OperandLoadRun input output mainFn ⟨0⟩ [] 1
+      0 [(⟨u8, literalByte 1⟩, none), (⟨u8, literalByte 2⟩, none)] p q q :=
+    .skip (.literal (site := .instOperand mainFn ⟨0⟩ 2 0) (rho := emptyRho)) rfl
+      (.skip (.literal (site := .instOperand mainFn ⟨0⟩ 2 1) (rho := emptyRho)) rfl
+        (.nil rfl rfl (by with_unfolding_all rfl)))
+  have premises : OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
+      sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) mixedRelated := by
+    have point : InstructionPoint input target (SSA.baseOf (language := L) output mainFn) emptyRho p q :=
+      by with_unfolding_all exact mixedPoint
+    with_unfolding_all
+      refine OverflowState.ofLoadPrefix (fn := mainFn) (leftLoads := []) (rightLoads := [])
+        mixedOverflowBuilt prefixLoads point
+        (.literal (site := .instOperand mainFn ⟨0⟩ 2 0)) (.literal (site := .instOperand mainFn ⟨0⟩ 2 1))
+        sum overflow run fresh sourceStep ?_
+    dsimp only
+    intro ps sumValue mid overflowValue saved qs qm qf qn _ flagWrite _ flagTarget
+    exact (loadValue_advance (m := input) saved flag).trans
+      (flagWrite.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
+        (loadValue_advance (m := target) qn (decodeDest 1 flagDest)).symm))
+  exact (addWithOverflow_step rename rfl premises step).2
 
 /-- A planted producer drops the materialized lifetime marker from the
 stored checked-add block. Its first operation cannot rename the source marker. -/
@@ -202,7 +244,7 @@ the materialized begin case requires a marker in the stored image. -/
 theorem missingSumLifetime_breaksRenaming :
     ¬ StoredInstRenaming input missingSumLifetime mainFn ⟨0⟩ 0
       ⟨origin, .beginLifetime ⟨0⟩⟩ := by
-  rintro ⟨locals, graph, stored, prelude, ops, tail, origins, before, after, lookup, found, body, rename⟩
+  rintro ⟨locals, graph, stored, prelude, ops, tail, origins, before, after, lookup, found, body, rename, _⟩
   let concreteGraph := (missingSumLifetime.functions[0]'(by decide)).2.2
   have targetExact : AList.lookup missingSumLifetime.functions mainFn =
       some ([(⟨0⟩, u8)], concreteGraph) := rfl
