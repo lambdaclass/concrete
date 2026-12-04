@@ -1067,8 +1067,8 @@ private theorem MaterializedState.afterVirtualWrite {memory : Memory lang profil
       exact backing.ownership
 
 private theorem memoryWrite_live_initialized {memory : Memory lang profile}
-    {p next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (write : memory.Writes p dst value next) :
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
     next.live = p.live ∧
       next.initialized = if p.initialized.contains dst.logical.root then p.initialized
         else dst.logical.root :: p.initialized := by
@@ -1094,14 +1094,43 @@ private theorem memoryWrite_live_initialized {memory : Memory lang profile}
         cases Option.some.inj eq
         exact ⟨rfl, rfl⟩
 
+theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    p.live.contains dst.logical.root = true := by
+  cases live : p.live.contains dst.logical.root with
+  | true => rfl
+  | false =>
+    have evaluated := write.2.2.1
+    simp [Memory.writeValue] at evaluated
+    have contradiction := List.contains_iff_mem.mpr evaluated.1.1
+    rw [live] at contradiction
+    cases contradiction
+
+
+private theorem initializedLive_afterWrite {memory : Memory lang profile}
+    {p saved : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {value ceiling}
+    (initializedLive : ∀ root ∈ p.initialized, root ∈ p.live)
+    (write : memory.Writes p dst value saved ceiling) :
+    ∀ root ∈ saved.initialized, root ∈ saved.live := by
+  intro root initialized
+  rw [(memoryWrite_live_initialized write).1]
+  rw [(memoryWrite_live_initialized write).2] at initialized
+  split at initialized
+  · exact initializedLive root initialized
+  · rcases List.mem_cons.mp initialized with rfl | member
+    · exact List.contains_iff_mem.mp (write_live write)
+    · exact initializedLive root member
+
 private theorem MaterializedState.afterSharedWrite {source target : Memory lang profile}
     {p q ps qs : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
-    {root : PlaceId} {value scope}
+    {root : PlaceId} {value scope ceiling}
     (sum : MaterializedState p q place.root) (other : MaterializedState p q root)
     (metadata : PlacementMetadata source target scope)
     (tracked : scope p.frame place.root)
-    (left : source.Writes p ⟨place, .materialized⟩ value ps)
-    (right : target.Writes q ⟨place, .materialized⟩ value qs) :
+    (left : source.Writes p ⟨place, .materialized⟩ value ps ceiling)
+    (right : target.Writes q ⟨place, .materialized⟩ value qs ceiling) :
     MaterializedState ps qs root := by
   obtain ⟨matching, written, after⟩ := sum.writes metadata tracked left
   have equal := Option.some.inj (written.2.2.1.symm.trans right.2.2.1)
@@ -1182,8 +1211,8 @@ private theorem virtualWrite_preserves_detached {memory : Memory lang profile}
     exact ⟨detached.zero, detached.address, fun row member => detached.fields row (List.mem_filter.mp member).1⟩
 
 private theorem write_preserves_initialized_unique {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (unique : q.initialized.Nodup) (write : memory.Writes q dst value next) :
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (unique : q.initialized.Nodup) (write : memory.Writes q dst value next ceiling) :
     next.initialized.Nodup := by
   rw [(memoryWrite_live_initialized write).2]
   split
@@ -1216,6 +1245,26 @@ private theorem read_preserves_unaddressed {memory : Memory lang profile}
     read.addressIds = [] ∧ ∀ c ∈ read.callers, c.caller.addressIds = [] := by
   rw [read_preserves_addressIds evaluated, (Memory.readValue_frame evaluated).callers]
   exact plain
+
+private theorem initializedLive_afterRead {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (initializedLive : ∀ root ∈ q.initialized, root ∈ q.live)
+    (evaluated : memory.readValue q operand = some (value, next)) :
+    ∀ root ∈ next.initialized, root ∈ next.live := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj eq).2 ▸ initializedLive
+  | copy place => exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ initializedLive
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp rest
+    split at after <;> cases (Prod.mk.inj (Option.some.inj after)).2
+    · exact initializedLive
+    · exact fun root member => initializedLive root (List.mem_of_mem_erase member)
 
 private theorem read_preserves_ownership_unaddressed {memory : Memory lang profile}
     {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
@@ -1277,6 +1326,7 @@ structure InstructionBacking (source target : Memory lang profile)
     AList.lookup p.materialized root = none
   targetUnaddressed : q.addressIds = [] ∧ ∀ c ∈ q.callers, c.caller.addressIds = []
   targetOwnershipBounded : Own.OwnIdsBounded q.ownership
+  sourceInitializedLive : ∀ root ∈ p.initialized, root ∈ p.live
 
 theorem InstructionBacking.noAddressesAfterArgs {source target : Memory lang profile}
     {p q read : MemoryRegisters language profile} {types : List language.operands.Ty}
@@ -1362,7 +1412,8 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
     (Memory.readValue_frame evaluated).materialized.trans point.sharedRanges,
     (read_preserves_bytes evaluated).trans point.sharedBytes,
     (Concrete.Memory.readValue_live source p next read evaluated).symm ▸ point.sourceLiveUnique,
-    point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded⟩
+    point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded,
+    initializedLive_afterRead point.sourceInitializedLive evaluated⟩
   · intro root tracked
     rw [frame] at tracked
     exact virtualRead_preservesBacking rename evaluated point.sourceDetached tracked.choose_spec.2
@@ -1419,7 +1470,7 @@ theorem InstructionBacking.afterTargetOperand {source target : Memory lang profi
         (Concrete.Memory.readValue_live target q next _ evaluated).symm ▸ point.targetLiveUnique, point.sourceVirtualUnallocated,
         read_preserves_unaddressed point.targetUnaddressed evaluated,
         (read_preserves_ownership_unaddressed point.targetUnaddressed.1 evaluated).symm ▸
-          point.targetOwnershipBounded⟩
+          point.targetOwnershipBounded, point.sourceInitializedLive⟩
       · intro root tracked
         have targetTracked : ∃ rootTy, source.rootType q.frame root = some rootTy ∧
             source.classAt q.frame root = some .materialized := point.frame ▸ tracked
@@ -1612,7 +1663,8 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
         exact freshState.2
     refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, shared, ?_, ?_,
       read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
-      read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes, ?_, ?_, ?_, targetOwnership.1, targetOwnership.2⟩
+      read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes, ?_, ?_, ?_, targetOwnership.1, targetOwnership.2,
+      initializedLive_afterRead point.sourceInitializedLive sourceValue⟩
     · intro root classified
       rw [sourceFrame] at classified
       exact read_preserves_detached (point.sourceDetached root classified) (fun moved movedEq => by
@@ -1760,7 +1812,8 @@ theorem InstructionPoint.afterMaterializedRead {source target : Memory lang prof
     (Concrete.Memory.readValue_live target q qs _ targetRead).symm ▸ point.targetLiveUnique, ?_,
     read_preserves_unaddressed point.targetUnaddressed targetRead,
     (read_preserves_ownership_unaddressed point.targetUnaddressed.1 targetRead).symm ▸
-      point.targetOwnershipBounded⟩, ?_⟩⟩
+      point.targetOwnershipBounded,
+    initializedLive_afterRead point.sourceInitializedLive read⟩, ?_⟩⟩
   · intro root declared
     rw [sourceFrame.frame] at declared
     exact (preserved root (point.backing root declared)).1
@@ -1880,7 +1933,8 @@ theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang pro
     refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
       point.sourceUnaddressed, ranges, heaps,
       List.nodup_cons.mpr ⟨step.1, point.sourceLiveUnique⟩,
-      List.nodup_cons.mpr ⟨fresh, point.targetLiveUnique⟩, unallocated, point.targetUnaddressed, point.targetOwnershipBounded⟩, ?_⟩
+      List.nodup_cons.mpr ⟨fresh, point.targetLiveUnique⟩, unallocated, point.targetUnaddressed, point.targetOwnershipBounded,
+      fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)⟩, ?_⟩
     · intro other declared
       have old := point.backing other declared
       exact ⟨old.frame, by simp only [List.contains_cons, old.live], old.initialized, old.moved, ranges,
@@ -2060,20 +2114,6 @@ theorem InstructionPoint.transferWithoutLoad {source target : Memory lang profil
     exact (point.afterVirtualRead readRename evaluated).toInstructionBacking.materializedDestination
       (write_tracked written)
 
-theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (write : memory.Writes p dst value next) :
-    p.live.contains dst.logical.root = true := by
-  cases live : p.live.contains dst.logical.root with
-  | true => rfl
-  | false =>
-    have evaluated := write.2.2.1
-    simp [Memory.writeValue] at evaluated
-    have contradiction := List.contains_iff_mem.mpr evaluated.1.1
-    rw [live] at contradiction
-    cases contradiction
-
-
 /-- A virtual bind or assignment changes the name in the source
 environment and uses the already prepared target operand as its value. -/
 theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
@@ -2110,7 +2150,8 @@ theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profil
     cases Option.some.inj equation
     refine ⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,
       write_preserves_initialized_unique point.sourceUnique write, point.targetUnique,
-      point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded⟩
+      point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded,
+      initializedLive_afterWrite point.sourceInitializedLive write⟩
     · intro tracked trackedClass
       have apart : tracked ≠ root := by
         intro eq
@@ -2123,8 +2164,8 @@ theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profil
 
 private theorem materializedWrite_shape {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
-    {place : Place _ ty} {value}
-    (write : memory.Writes q ⟨place, .materialized⟩ value next) :
+    {place : Place _ ty} {value ceiling}
+    (write : memory.Writes q ⟨place, .materialized⟩ value next ceiling) :
     ∃ owners zero bytes,
       next = {Memory.markWritten q ⟨place, .materialized⟩ owners with
         zeroValues := zero, bytes} ∧
@@ -2156,8 +2197,8 @@ private theorem materializedWrite_shape {memory : Memory lang profile}
 
 private theorem virtualLoad_afterMaterializedWrite {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty readTy : language.operands.Ty}
-    {place : Place _ ty} {root : PlaceId} {value}
-    (write : memory.Writes q ⟨place, .materialized⟩ value next) :
+    {place : Place _ ty} {root : PlaceId} {value ceiling}
+    (write : memory.Writes q ⟨place, .materialized⟩ value next ceiling) :
     memory.loadValue (ty := readTy) next ⟨⟨root, []⟩, .virtual⟩ =
       memory.loadValue (ty := readTy) q ⟨⟨root, []⟩, .virtual⟩ := by
   obtain ⟨owners, zero, bytes, rfl, _⟩ := materializedWrite_shape write
@@ -2183,10 +2224,10 @@ private theorem virtualLoad_afterMaterializedWrite {memory : Memory lang profile
 /-- Replaying a physical write preserves all bindings, including those
 unrelated to the destination, at the actual stored states. -/
 theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang profile}
-    {base rho p q saved} {ty : language.operands.Ty} {place : Place _ ty} {value}
+    {base rho p q saved} {ty : language.operands.Ty} {place : Place _ ty} {value ceiling}
     (point : InstructionPoint source target base rho p q)
-    (write : source.Writes p ⟨place, .materialized⟩ value saved) :
-    ∃ targetSaved, target.Writes q ⟨place, .materialized⟩ value targetSaved ∧
+    (write : source.Writes p ⟨place, .materialized⟩ value saved ceiling) :
+    ∃ targetSaved, target.Writes q ⟨place, .materialized⟩ value targetSaved ceiling ∧
       InstructionPoint source target base rho saved targetSaved := by
   have tracked := write_tracked write
   have original := point.backing _ tracked
@@ -2194,7 +2235,7 @@ theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang pro
   have leftFrame := (writesPoint write).2.2.1
   have rightFrame := (writesPoint targetWrite).2.2.1
   have preserveDetached {memory : Memory lang profile} {state next : MemoryRegisters language profile}
-      (tick : memory.Writes state ⟨place, .materialized⟩ value next) {root}
+      (tick : memory.Writes state ⟨place, .materialized⟩ value next ceiling) {root}
       (cls : memory.classAt state.frame root = some .virtual)
       (old : VirtualRootDetached state root) : VirtualRootDetached next root := by
     have apart : root ≠ place.root := by
@@ -2209,7 +2250,7 @@ theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang pro
     write_preserves_initialized_unique point.targetUnique targetWrite, ?_,
     updated.materialized, updated.bytes,
     (memoryWrite_live_initialized write).1.symm ▸ point.sourceLiveUnique,
-    (memoryWrite_live_initialized targetWrite).1.symm ▸ point.targetLiveUnique, ?_, ?_, ?_⟩, ?_⟩⟩
+    (memoryWrite_live_initialized targetWrite).1.symm ▸ point.targetLiveUnique, ?_, ?_, ?_, initializedLive_afterWrite point.sourceInitializedLive write⟩, ?_⟩⟩
   · intro root declared
     rw [leftFrame] at declared
     exact MaterializedState.afterSharedWrite original (point.backing root declared)
@@ -2242,9 +2283,9 @@ theorem InstructionPoint.advanceSource {source target : Memory lang profile}
     {base p q rho} (point : InstructionPoint source target base rho p q) :
     InstructionPoint source target base rho p.advance q := by
   rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded⟩, virtual⟩
+    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, virtual⟩
   refine ⟨⟨frame, metadata, ?_, ?_, targetDetached, sourceUnique, targetUnique,
-    sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded⟩, ?_⟩
+    sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, ?_⟩
   · intro root tracked
     rcases backing root tracked with ⟨frame, live, initialized, moved, ranges,
       values, bytes, addresses, nextId, ownership⟩
@@ -2260,7 +2301,7 @@ theorem InstructionPoint.advanceTarget {source target : Memory lang profile}
     InstructionPoint source target base rho p q.advance := by
   refine ⟨⟨point.frame, point.metadata, ?_, point.sourceDetached, ?_,
     point.sourceUnique, point.targetUnique, point.sourceUnaddressed,
-    point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded⟩, ?_⟩
+    point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded, point.sourceInitializedLive⟩, ?_⟩
   · intro root tracked
     rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
       values, bytes, addresses, nextId, ownership⟩

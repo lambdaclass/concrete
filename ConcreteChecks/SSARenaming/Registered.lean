@@ -169,6 +169,27 @@ theorem registeredPhysicalCopyAssignment :
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
 
+theorem residualVirtualBegin :
+    let view := residualOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) residualOutput mainFn
+    ∃ before targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint residualInput view.metaView registerBase before p q →
+      residualInput.InstructionStep p next false (.beginLifetime ⟨0⟩) false →
+      (next.instruction = p.instruction + 1 ∧
+        InstructionPoint residualInput view.metaView registerBase before next q) ∧
+        ¬ residualInput.BeginExhausted p ⟨0⟩ := by
+  let graph := (residualInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction residualBuilt.1 (fn := mainFn)
+    (graph := graph) (block := block) (idx := 0) (inst := ⟨origin, .beginLifetime ⟨0⟩⟩)
+    rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored => exact stored.virtualBeginStep rfl
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
 theorem residualInitialPoint :
     InstructionPoint residualInput
       (residualOutput.regView (language := sliceLanguage slice0)).metaView

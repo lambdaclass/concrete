@@ -221,7 +221,7 @@ theorem initialInstructionPoint {slice : Slice}
   constructor
   · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
         by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl,
-        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty⟩, ?_⟩
+        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun⟩, ?_⟩
     · intro root _
       exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · intro root _
@@ -381,9 +381,9 @@ theorem entryPrologueStep {slice : Slice}
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         env memory.entryState q) same.symm)
       rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded⟩, virtual⟩
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, virtual⟩
       refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
-        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded⟩, virtual⟩
+        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, virtual⟩
       · intro root tracked
         rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
           zeroValues, bytes, addresses, nextId, ownership⟩
@@ -919,6 +919,28 @@ theorem StoredLoadPrefix.atOperation
   obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q)
     (frame.symm ▸ lookup) (atBlock.symm ▸ found)
   apply (viewOutcome body header).trans
+  rw [List.getElem?_map, pc, fetched, SSA.baseOf_of_lookup lookup]
+  rfl
+
+theorem StoredLoadPrefix.observationAtOperation
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op}
+    (stored : StoredLoadPrefix ssa fn block idx loads op)
+    {q : SliceState slice profile}
+    (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = idx)
+    (running : q.resourceExhausted = false) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    view.terminalObservation q = (do
+      let (kind, origin) ← view.opTrap q (decodeRegOp (SSA.baseOf ssa fn) op)
+      let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+      return .trapped status kind origin.lexical
+        (trapDiagnostic view.metaView.project kind origin.operation origin.lexical)) := by
+  obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
+  obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q)
+    (frame.symm ▸ lookup) (atBlock.symm ▸ found)
+  dsimp only
+  unfold RegView.terminalObservation
+  rw [running, body, header]
+  simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
   rw [List.getElem?_map, pc, fetched, SSA.baseOf_of_lookup lookup]
   rfl
 

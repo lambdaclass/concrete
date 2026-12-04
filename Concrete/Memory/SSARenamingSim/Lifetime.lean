@@ -23,6 +23,17 @@ private def endedState (p : MemoryRegisters language profile) (root : PlaceId)
     movedFields := p.movedFields.filter (fun (owner, _) => owner != root)
     bytes }
 
+private theorem initializedLive_endedState {source target : Memory lang profile}
+    {base rho p q root bytes} (point : InstructionPoint source target base rho p q) :
+    ∀ other ∈ (endedState p root bytes).initialized, other ∈ (endedState p root bytes).live := by
+  intro other member
+  have different : other ≠ root := by
+    intro eq
+    subst other
+    exact point.sourceUnique.not_mem_erase member
+  exact (List.mem_erase_of_ne different).mpr
+    (point.sourceInitializedLive other (List.mem_of_mem_erase member))
+
 private theorem virtualLoad_otherEndedState {memory : Memory lang profile}
     {p : MemoryRegisters language profile} {root other : PlaceId} {bytes}
     {ty : language.operands.Ty}
@@ -70,7 +81,7 @@ private theorem endPoint {source target : Memory lang profile}
       fun row member => old.fields row (List.mem_filter.mp member).1⟩
   refine ⟨⟨point.frame, point.metadata, ?_, fun other cls => detach (point.sourceDetached other cls),
     fun other cls => detach (point.targetDetached other cls), point.sourceUnique.erase _, point.targetUnique.erase _,
-    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_⟩, ?_⟩
+    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_, initializedLive_endedState point⟩, ?_⟩
   · intro other tracked
     have old := point.backing other tracked
     refine ⟨old.frame, ?_, ?_, ?_, ?_, ?_, heaps, ?_, old.nextAddressId, ?_⟩
@@ -154,7 +165,7 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
       rfl
     refine ⟨⟨point.frame, point.metadata, ?_, ?_, point.targetDetached, point.sourceUnique.erase _,
       point.targetUnique, ?_, ?_, point.sharedBytes, point.sourceLiveUnique.erase _,
-      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded⟩, ?_⟩
+      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded, initializedLive_endedState point⟩, ?_⟩
     · intro other tracked
       have different : other ≠ root := by
         intro eq
@@ -186,6 +197,53 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
       exact (virtualLoad_otherEndedState different).trans
         (point.virtual other ty operand (by simpa [updateRho, different] using binding))
   · cases classified.symm.trans materialized
+
+/-- A virtual start adds a live, uninitialized source root. Since the
+old initialized list was contained in the old live list, no value appears. -/
+theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
+    {base rho p q root ps}
+    (point : InstructionPoint source target base rho p q)
+    (classified : source.classAt p.frame root = some .virtual)
+    (begins : source.Begins p root ps) :
+    InstructionPoint source target base rho ps q := by
+  rcases begins.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+  · refine ⟨⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,
+      point.sourceUnique, point.targetUnique, point.sourceUnaddressed, point.sharedRanges,
+      point.sharedBytes, List.nodup_cons.mpr ⟨begins.1, point.sourceLiveUnique⟩,
+      point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
+      point.targetOwnershipBounded,
+      fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)⟩, ?_⟩
+    · intro other tracked
+      have different : other ≠ root := by
+        intro eq
+        subst other
+        cases tracked.choose_spec.2.symm.trans classified
+      have old := point.backing other tracked
+      refine ⟨old.frame, ?_, old.initialized, old.moved, old.materialized, old.zeroValues,
+        old.bytes, old.addressIds, old.nextAddressId, old.ownership⟩
+      change (root :: p.live).contains other = q.live.contains other
+      rw [List.contains_cons, beq_false_of_ne different, Bool.false_or]
+      exact old.live
+    · intro other cls
+      obtain ⟨zero, address, fields⟩ := point.sourceDetached other cls
+      exact ⟨zero, address, fields⟩
+    · intro other ty operand binding
+      refine Eq.trans ?_ (point.virtual other ty operand binding)
+      by_cases same : other = root
+      · subst other
+        have absent : p.initialized.contains root = false :=
+          Bool.eq_false_iff.mpr fun present =>
+            begins.1 (point.sourceInitializedLive root (List.contains_iff_mem.mp present))
+        have uninitialized : Memory.initializedAt p root [] = false := by
+          unfold Memory.initializedAt
+          rw [absent]
+          rfl
+        change (if Memory.initializedAt p root [] then _ else none) =
+          (if Memory.initializedAt p root [] then _ else none)
+        simp only [uninitialized, Bool.false_eq_true, ↓reduceIte]
+      · simp [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.validPlace,
+          List.mem_cons, same] <;> rfl
+  · cases classified.symm.trans physical
 
 end Backing
 
@@ -252,5 +310,32 @@ theorem StoredInstRenaming.virtualEndStep {slice : Slice} {profile : Profile}
     rcases ends.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
     · rfl
     · cases classAtP.symm.trans classified
+
+theorem StoredInstRenaming.virtualBeginStep {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin root}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .beginLifetime root⟩)
+    (virtual : source.classAt (language := sliceLanguage slice) fn root = some .virtual) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        InstructionPoint source view.metaView base before p q →
+        source.InstructionStep p next false (.beginLifetime root) false →
+        (next.instruction = p.instruction + 1 ∧ InstructionPoint source view.metaView base before next q) ∧
+          ¬ source.BeginExhausted p root := by
+  obtain ⟨_, _, image, prelude, _, _, _, before, _, _, _, _, rename, _⟩ := stored
+  cases rename with
+  | beginMaterialized classified => cases virtual.symm.trans classified
+  | beginVirtual _ =>
+    refine ⟨before, image.id, prelude.length, ?_⟩
+    intro p q next frame _ _ point step
+    have classAtP : source.classAt (language := sliceLanguage slice) p.frame root = some .virtual :=
+      (point.frame.trans frame).symm ▸ virtual
+    obtain ⟨opened, begins, rfl⟩ := step
+    exact ⟨⟨congrArg (· + 1) (beginsPoint begins).2.1,
+      (point.afterVirtualBegin classAtP begins).advanceSource⟩, fun exhausted =>
+        exhausted.unavailable ⟨opened, begins⟩⟩
 
 end Concrete.Memory.SSARenaming

@@ -83,4 +83,51 @@ theorem StoredInstRenaming.materializedNullaryOperation {slice : Slice} {profile
   obtain ⟨targetNext, ran, related⟩ := replayMaterializedNullaryOp point step
   exact ⟨targetNext, (atOp.atOperation frame atBlock pc).mpr ran, related⟩
 
+/-- A nullary operation has the same trap selection at its checked
+target instruction, with the original operation and lexical sites. -/
+theorem StoredInstRenaming.nullaryOperationObservation {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin opcode ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {op : (sliceLoweringLanguage slice).operation opcode [] ty}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op .nil checks addresses⟩)
+    (static : SSAStaticCheck.StaticFacts source ssa) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ targetBlock start, ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock,
+      source.blockAt p = some sourceBlock →
+      sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op .nil checks addresses⟩ →
+      q.frame = fn → q.block = targetBlock → q.instruction = start →
+      p.resourceExhausted = false → q.resourceExhausted = false →
+      source.terminalObservation p = view.terminalObservation q := by
+  obtain ⟨_, _, _, loads, operands, dest, targetBlock, start, args, _, atOp, _⟩ := stored.operationParts
+  obtain ⟨loadEq, operandsEq, _⟩ := nullaryArguments args
+  subst loads operands
+  refine ⟨targetBlock, start, ?_⟩
+  intro p q sourceBlock sourceBlockAt sourceOp frame atBlock pc sourceRunning targetRunning
+  have targetObs := atOp.observationAtOperation frame atBlock pc targetRunning
+  have project : (ssa.regView (language := sliceLanguage slice)).metaView.project = source.project :=
+    static.header.1
+  refine Eq.trans ?_ targetObs.symm
+  unfold Memory.terminalObservation
+  rw [sourceRunning, sourceBlockAt]
+  simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+  rw [sourceOp]
+  change (do
+    let kind ← source.instructionTrap p (.op dst op .nil checks addresses)
+    let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+    return Observation.trapped status kind origin.lexical (trapDiagnostic source.project kind origin.operation origin.lexical)) = _
+  have sourceTrap : source.instructionTrap p (.op dst op .nil checks addresses) =
+      Memory.firstTrap (.operator opcode) [] checks := rfl
+  have targetTrap : (ssa.regView (language := sliceLanguage slice)).opTrap q
+      (decodeRegOp (SSA.baseOf ssa fn) (.located origin
+        (.op dest op .nil checks (addresses.map fun p => ⟨p.1, p.2.logical⟩)))) =
+        (Memory.firstTrap (.operator opcode) [] checks).map (·, origin) := rfl
+  let render (trap : Option (TrapKind × Origin)) (project : _) : Option Observation := do
+    let (kind, site) ← trap
+    let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind site.operation) | none
+    return .trapped status kind site.lexical (trapDiagnostic project kind site.operation site.lexical)
+  refine Eq.trans ?_ (Eq.trans (congrArg (render · source.project) targetTrap.symm)
+    (congrArg (render _) project.symm))
+  rw [sourceTrap]
+  cases Memory.firstTrap (.operator opcode) [] checks <;> rfl
+
 end Concrete.Memory.SSARenaming
