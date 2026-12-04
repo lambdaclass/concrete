@@ -62,11 +62,20 @@ private def ssa : Interfaces.SSA low profile :=
 source origins are identical. -/
 theorem shared_origin_has_structural_output :
     ReferenceSSA.buildSSA memory = .ok ssa ∧ ssa.WF (language := language) ∧
-    ReferenceSSA.Register.checkAdds memory ssa = true ∧
+    SSAStaticCheck.checkAdds memory ssa = true ∧
     (⟨mainFn, ⟨0⟩, .instruction 0⟩, origin) ∈ ssa.occurrences ∧
     (⟨mainFn, ⟨0⟩, .instruction 1⟩, origin) ∈ ssa.occurrences := by
   exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
     by with_unfolding_all rfl, by decide +kernel, by decide +kernel⟩
+
+/-- The residual guard is reserved before the earlier plain add at the same origin. -/
+theorem shared_origin_certificate :
+    (match ReferenceSSA.buildSSA memory with
+    | .ok output => SSAStaticCheck.addPairs memory output
+    | .error _ => none) =
+      some [(⟨mainFn, ⟨0⟩, .instruction 3⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩),
+        (⟨mainFn, ⟨0⟩, .instruction 1⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩)] := by
+  decide +kernel
 
 private def twoResidual : Interfaces.Memory low profile :=
   { memory with functions := [(mainFn, mLocals, ⟨⟨0⟩, #[{mBlock with
@@ -86,10 +95,10 @@ private def bypassFirstGuard (output : Interfaces.SSA low profile) : Interfaces.
 residual source. The one guard cannot satisfy both same-origin occurrences. -/
 theorem one_guard_cannot_cover_two_adds :
     (match ReferenceSSA.buildSSA twoResidual with
-    | .ok output => ReferenceSSA.Register.checkAdds twoResidual output &&
-        !ReferenceSSA.Register.checkAdds twoResidual (bypassFirstGuard output)
+    | .ok output => SSAStaticCheck.checkAdds twoResidual output &&
+        !SSAStaticCheck.checkAdds twoResidual (bypassFirstGuard output)
     | .error _ => false) = true := by
-  with_unfolding_all rfl
+  decide +kernel
 
 /-- Two distinct residual source positions with the same sole candidate cannot
 satisfy the injective correspondence. -/

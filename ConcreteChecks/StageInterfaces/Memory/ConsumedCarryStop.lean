@@ -353,7 +353,7 @@ theorem candidateOk : buildSSA input = .ok candidate := by
   have pre : preflightResidualChecks input = .ok () := rfl
   have lower : Register.lowerFunctions input.storage input.functions = .ok lowered := okGet _ _
   have formation : Concrete.SSA.checkHandoff (language := L) (Register.candidate input lowered) = true := by decide +kernel
-  have adds : Register.checkAdds input (Register.candidate input lowered) = true := by decide +kernel
+  have adds : Concrete.Memory.SSAStaticCheck.checkAdds input (Register.candidate input lowered) = true := by decide +kernel
   have static : Concrete.Memory.SSAStaticCheck.checkStatic input candidate = true := by decide +kernel
   rw [buildSSA.eq_1, pre]
   change (do
@@ -362,7 +362,7 @@ theorem candidateOk : buildSSA input = .ok candidate := by
     let out := Register.candidate input functions
     unless Concrete.SSA.checkHandoff (language := L) out do
       throw (StageFailure.validationFailed ⟨``Concrete.Interfaces.SSA.WF, 1⟩ .program)
-    unless Register.checkAdds input out do
+    unless Concrete.Memory.SSAStaticCheck.checkAdds input out do
       throw (StageFailure.validationFailed ⟨``Concrete.Interfaces.ResidualAddsMatch, 1⟩ .program)
     unless Concrete.Memory.SSAStaticCheck.checkStatic input out do
       throw staticRefusal

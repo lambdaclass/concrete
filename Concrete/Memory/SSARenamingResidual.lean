@@ -28,6 +28,12 @@ import ConcreteSpec.Proofs.Scalar
 -- target index by the emitted instruction count and thread the output
 -- environment. Resume a residual split with rename.resume after the leading
 -- materialized assignment, when present.
+-- Complete BuildsSSA (language := sliceLanguage slice) memory ssa by passing
+-- BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
+--   (SSA.Execution (language := sliceLanguage slice))
+--   (Memory.Execution (language := sliceLanguage slice)).result
+--   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
+-- to (buildSSA_static built).buildsSSAWith.
 -- Compose these simulations into whole-program refinement and derive the
 -- general source-trap observation lemma.
 

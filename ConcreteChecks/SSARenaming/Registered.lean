@@ -25,29 +25,27 @@ private theorem fixtureRenaming_refines {m : Mem} {s : Output} (fixture : Fixtur
   · exact edgeRefines
 
 private theorem fixtureSuccess {m : Mem} {s : Output}
-    (fixture : Fixture m s) (built : edge.run m = .ok s)
-    (adds : ResidualAddsMatch m s) :
-    edge.success m s := by
-  obtain ⟨witness⟩ := buildSSA_programRenaming built
-  have static := buildSSA_static built
-  exact ⟨structuralSuccess witness static.origins adds _ (fixtureRenaming_refines fixture), static.mutable⟩
+    (fixture : Fixture m s) (built : edge.run m = .ok s) :
+    edge.success m s :=
+  let facts := buildSSA_static built
+  ⟨facts.buildsSSAWith (fixtureRenaming_refines fixture), facts.mutable⟩
 
 theorem destructureSuccess : edge.inputInvariant destructureInput ∧
     edge.run destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput ∧
     edge.success destructureInput destructureOutput :=
   ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
-    fixtureSuccess .destructure destructureBuilt.1 destructureAdds⟩
+    fixtureSuccess .destructure destructureBuilt.1⟩
 
 theorem residualSuccess : edge.inputInvariant residualInput ∧
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput ∧
     edge.success residualInput residualOutput :=
   ⟨residualAdmitted, residualBuilt.1, residualBuilt.2,
-    fixtureSuccess .residual residualBuilt.1 residualAdds⟩
+    fixtureSuccess .residual residualBuilt.1⟩
 
 theorem edgeSuccess : edge.inputInvariant edgeInput ∧
     edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput ∧ edge.success edgeInput edgeOutput :=
   ⟨edgeAdmitted, edgeBuilt.1, edgeBuilt.2,
-    fixtureSuccess .reconciledEdge edgeBuilt.1 edgeAdds⟩
+    fixtureSuccess .reconciledEdge edgeBuilt.1⟩
 
 
 end ConcreteChecks.SSARenaming

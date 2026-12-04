@@ -92,7 +92,7 @@ for at slot one. The prologue initializes the materialized parameter separately.
 theorem classified_field_has_structural_output :
     ReferenceSSA.Register.lowerFunction (slice := slice0) memory.storage
       (base.entry, locals, ⟨⟨0⟩, #[block]⟩) = .ok (base.entry, [(root.root, record)], graph) ∧
-    ssa.WF (language := language) ∧ ReferenceSSA.Register.checkAdds memory ssa = true ∧
+    ssa.WF (language := language) ∧ SSAStaticCheck.checkAdds memory ssa = true ∧
     (⟨base.entry, ⟨0⟩, .instruction 1⟩, origin) ∈ ssa.occurrences := by
   exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
     by with_unfolding_all rfl, by decide +kernel⟩

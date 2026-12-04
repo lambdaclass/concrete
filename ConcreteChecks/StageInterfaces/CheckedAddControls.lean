@@ -1401,17 +1401,17 @@ theorem checkedAdd_mutants_rejected :
     let substOrigBIR := birAdd p 255 1 #[⟨.overflow, orig1⟩]
     -- Assertions:
     constFalseSSA.RegisterFormation (language := s0Core) ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 255 1) constFalseSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 255 1) constFalseSSA ∧
     constTrueSSA.RegisterFormation (language := s0Core) ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) constTrueSSA ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) invertedSSA ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) wrongContSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 20 22) constTrueSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 20 22) invertedSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 20 22) wrongContSSA ∧
     ¬ aliasedSSA.RegisterFormation (language := s0Core) ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) aliasedSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 20 22) aliasedSSA ∧
     wrappedJumpSSA.RegisterFormation (language := s0Core) ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 255 1) wrappedJumpSSA ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 20 22) unguardedPlainSSA ∧
-    !Concrete.Memory.ReferenceSSA.Register.checkAdds (memAdd p 255 1) substOrigSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 255 1) wrappedJumpSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 20 22) unguardedPlainSSA ∧
+    !Concrete.Memory.SSAStaticCheck.checkAdds (memAdd p 255 1) substOrigSSA ∧
     ¬ BuildsBIR (language := s0Core) (ssaAdd p 255 1) substOrigBIR := by
   intro p constFalseSSA constTrueSSA invertedSSA wrongContSSA aliasedSSA wrappedJumpSSA
     unguardedPlainSSA substOrigSSA substOrigBIR

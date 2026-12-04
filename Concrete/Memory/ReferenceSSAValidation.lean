@@ -18,7 +18,7 @@ theorem buildSSA_ne_resource {slice : Slice} {profile : Profile} (memory : Early
       | ok functions =>
         cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
             (Register.candidate memory functions) <;>
-          cases adds : Register.checkAdds memory (Register.candidate memory functions) <;>
+          cases adds : SSAStaticCheck.checkAdds memory (Register.candidate memory functions) <;>
           cases static : SSAStaticCheck.checkStatic memory (Register.candidate memory functions) <;>
           simp [formed, adds, static, staticRefusal, Except.mapError, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
     · simp [preflightResidualChecks, supported, preflightLifetimes, lifetimes,
@@ -46,7 +46,7 @@ private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : Ea
         | false =>
           simp [pre, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
         | true =>
-          cases adds : Register.checkAdds memory (Register.candidate memory functions) with
+          cases adds : SSAStaticCheck.checkAdds memory (Register.candidate memory functions) with
           | false =>
             simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
           | true =>
@@ -57,7 +57,7 @@ private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : Ea
               simp [pre, lifetimes, lowered, formed, adds, static, Except.mapError, bind, Except.bind, pure, Except.pure] at built
               subst ssa
               exact ⟨functions, rfl, rfl, (Concrete.SSA.checkHandoff_iff _).mp formed,
-                SSAStaticCheck.checkStatic_sound static⟩
+                SSAStaticCheck.checkStatic_sound static adds⟩
 
 theorem buildSSA_static {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :

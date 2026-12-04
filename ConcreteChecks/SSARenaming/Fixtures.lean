@@ -134,10 +134,23 @@ theorem edgeBuilt :
 private def checkedEdgeOutput : Output :=
   (edge.run edgeInput).toOption.get (by rw [edgeBuilt.1]; rfl)
 
+private def boundaryOrigin : Origin :=
+  { origin with operation := ⟨origin.operation.id + 1⟩ }
+
+private def boundaryInput : Mem :=
+  let functions := AList.map (fun (locals, graph) =>
+    let blocks := graph.blocks.map fun block =>
+      if block.id = ⟨0⟩ then {block with boundaryOrigins := [boundaryOrigin]} else block
+    (locals, {graph with blocks})) edgeInput.functions
+  {edgeInput with functions}
+
+private def checkedBoundaryOutput : Output :=
+  (edge.run boundaryInput).toOption.get (by decide +kernel)
+
 private def withoutOrigin (output : Output) : Output :=
   let functions := AList.map (fun (locals, graph) =>
     let blocks := graph.blocks.map fun block =>
-      if block.id = ⟨0⟩ then {block with body := []} else block
+      if block.id = ⟨0⟩ then {block with boundaryOrigins := block.boundaryOrigins.drop 1} else block
     (locals, {graph with blocks})) output.functions
   {output with functions}
 
@@ -148,34 +161,47 @@ private def withRetypedLocal (output : Output) : Output :=
     (retyped, graph)) output.functions
   {output with functions}
 
+private def withReorderedMutableLocals (output : Output) : Output :=
+  { output with mutableLocals := AList.map List.reverse output.mutableLocals }
+
+open Concrete.Memory.SSAStaticCheck in
+private def staticComponents (m : Mem) (s : Output) : List Bool :=
+  [checkHeader m s, checkOrigins m s, checkDefined m s,
+    m.functions.all (fun row => checkFrameCompat m s row.1),
+    decide (s.mutableLocals = m.materializedMutableLocals), checkAdds m s]
+
 open Concrete.Memory.SSAStaticCheck in
 theorem registeredStaticControls :
     checkStatic edgeInput checkedEdgeOutput = true ∧
-    checkStatic edgeInput (withoutOrigin checkedEdgeOutput) = false ∧
-    checkStatic edgeInput {checkedEdgeOutput with entry := ⟨mainFn.module, ⟨"other"⟩⟩} = false ∧
-    checkStatic edgeInput (withRetypedLocal checkedEdgeOutput) = false ∧
-    checkStatic edgeInput {checkedEdgeOutput with mutableLocals := []} = false ∧
+    checkStatic boundaryInput checkedBoundaryOutput = true ∧
+    (let mutant := withoutOrigin checkedBoundaryOutput
+     checkStatic boundaryInput mutant = false ∧
+       staticComponents boundaryInput mutant = [true, false, true, true, true, true]) ∧
+    (let mutant := {checkedEdgeOutput with entry := ⟨mainFn.module, ⟨"other"⟩⟩}
+     checkStatic edgeInput mutant = false ∧
+       staticComponents edgeInput mutant = [false, true, true, true, true, true]) ∧
+    (let mutant := withRetypedLocal checkedEdgeOutput
+     checkStatic edgeInput mutant = false ∧
+       staticComponents edgeInput mutant = [true, true, true, false, true, true]) ∧
+    (let mutant := withReorderedMutableLocals checkedEdgeOutput
+     checkStatic edgeInput mutant = false ∧
+       staticComponents edgeInput mutant = [true, true, true, true, false, true]) ∧
     edge.refusal edgeInput staticRefusal := by
   refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
-    by decide +kernel, Or.inr (Or.inl ⟨_, _, rfl⟩)⟩
+    by decide +kernel, by decide +kernel, Or.inr (Or.inl ⟨_, _, rfl⟩)⟩
 
 #guard_msgs (drop info) in #print axioms checkedEdgeOutput.eq_1
 #guard_msgs (drop info) in #print axioms withoutOrigin.eq_1
 #guard_msgs (drop info) in #print axioms withRetypedLocal.eq_1
 
-theorem destructureOrigins : PreservesOrigins destructureInput.origins destructureOutput.origins :=
-  (buildSSA_static destructureBuilt.1).origins
-
-theorem residualOrigins : PreservesOrigins residualInput.origins residualOutput.origins :=
-  (buildSSA_static residualBuilt.1).origins
-
-theorem edgeOrigins : PreservesOrigins edgeInput.origins edgeOutput.origins :=
-  (buildSSA_static edgeBuilt.1).origins
-
 private abbrev atInst (block idx : Nat) : Occurrence := ⟨mainFn, ⟨block⟩, .instruction idx⟩
 
-private def residualPairs : List (Occurrence × Occurrence) :=
-  [(atInst 0 1, atInst 0 0), (atInst 0 3, atInst 2 0)]
+/-- Both source adds share an origin, but the returned certificate reserves distinct guards. -/
+theorem residualCertificate :
+    (match edge.run residualInput with
+    | .ok output => Concrete.Memory.SSAStaticCheck.addPairs residualInput output
+    | .error _ => none) =
+      some [(atInst 0 1, atInst 0 0), (atInst 0 3, atInst 2 0)] := by decide +kernel
 
 abbrev emptyRho : Rho EarlyTy low.literal := fun _ => none
 
@@ -280,161 +306,6 @@ theorem secondProducedRenaming :
     exact ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename,
       location.trans (by rw [List.length_nil, Nat.zero_add]; rfl)⟩
 
--- Index the exact stored positions before computing the closed fixture inventories.
-private def instructionTable {I P T : Type}
-    (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) : List (Occurrence × I) :=
-  functions.flatMap fun (fn, _, graph) =>
-    graph.blocks.toList.flatMap fun block =>
-      block.body.zipIdx.map fun (op, idx) => (⟨fn, block.id, .instruction idx⟩, op)
-
-private theorem instructionTable_mem {I P T : Type}
-    {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)} {occ : Occurrence} {op : I}
-    (found : ∃ locals graph block idx,
-      (occ.fn, locals, graph) ∈ functions ∧ block ∈ graph.blocks.toList ∧
-      block.id = occ.block ∧ occ.slot = .instruction idx ∧ block.body[idx]? = some op) :
-    (occ, op) ∈ instructionTable functions := by
-  obtain ⟨locals, graph, block, idx, hf, hb, hid, hs, hi⟩ := found
-  apply List.mem_flatMap.mpr
-  refine ⟨(occ.fn, locals, graph), hf, List.mem_flatMap.mpr ⟨block, hb, List.mem_map.mpr ?_⟩⟩
-  refine ⟨(op, idx), ?_, ?_⟩
-  · exact List.mem_zipIdx_iff_getElem?.mpr hi
-  · cases occ
-    simp_all
-
-private theorem residualSourceInventory (occ : Occurrence) (op : LocatedOp (MemoryInst low))
-    (found : residualInput.InstructionAt occ op) (residual : op.instruction.HasResidualAdd) :
-    occ = atInst 0 1 ∨ occ = atInst 0 3 := by
-  have h := instructionTable_mem found
-  change (occ, op) ∈
-    [(atInst 0 0, ⟨origin, .beginLifetime ⟨0⟩⟩),
-     (atInst 0 1, ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩),
-     (atInst 0 2, ⟨origin, .beginLifetime ⟨1⟩⟩),
-     (atInst 0 3, ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩)] at h
-  simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
-  rcases h with ⟨_, rfl⟩ | ⟨eq, _⟩ | ⟨_, rfl⟩ | ⟨eq, _⟩
-  · exact residual.elim
-  · exact .inl eq
-  · exact residual.elim
-  · exact .inr eq
-
-private abbrev firstOp : SSAOp low :=
-  .located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))
-private abbrev secondOp : SSAOp low :=
-  .located origin (.addWithOverflow .u8 (.reg ⟨3⟩) (.reg ⟨4⟩) (.value ⟨2⟩) (.literal ⟨[3]⟩))
-
-private theorem residualTargetInventory {occ : Occurrence} {op : SSAOp low}
-    (found : residualOutput.InstructionAt occ op) :
-    (occ = atInst 0 0 ∧ op = firstOp) ∨ (occ = atInst 2 0 ∧ op = secondOp) := by
-  have h := instructionTable_mem found
-  change (occ, op) ∈ [(atInst 0 0, firstOp), (atInst 2 0, secondOp)] at h
-  simpa only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] using h
-
-private abbrev residualSource : MemoryBlock low :=
-  (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by change 0 < 1; decide)
-
-private theorem residualFixtureInstruction {idx inst}
-    (fetched : residualSource.body[idx]? = some inst) :
-    ReferenceInstructionRenames residualInput residualOutput mainFn ⟨0⟩ idx inst := by
-  obtain ⟨program⟩ := buildSSA_programRenaming residualBuilt.1
-  exact (program.renamingOf mainFn _ rfl residualSource (.head _)).2 idx inst fetched
-
-private theorem firstGuard : CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 0 0) := by
-  have structural := residualFixtureInstruction (idx := 1)
-    (inst := ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩) rfl
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, occ, _, _, _, residual⟩ :=
-    structural.residualAt ⟨_, .head _, rfl, rfl⟩
-  have pair := residual.checkedAddPair
-  have image := residualTargetInventory residual.guard.instructionAt
-  rcases image with ⟨rfl, _⟩ | ⟨_, fetched⟩
-  · exact pair
-  · obtain ⟨l, r, _, _, _, shape, left, _, _⟩ := residual.operands
-    cases shape
-    rw [left.literalOperand] at fetched
-    cases fetched
-
-private theorem secondGuard : CheckedAddPair residualInput residualOutput (atInst 0 3) (atInst 2 0) := by
-  have structural := residualFixtureInstruction (idx := 3)
-    (inst := ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩) rfl
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, occ, _, _, _, residual⟩ :=
-    structural.residualAt ⟨_, .head _, rfl, rfl⟩
-  have pair := residual.checkedAddPair
-  have image := residualTargetInventory residual.guard.instructionAt
-  rcases image with ⟨_, fetched⟩ | ⟨rfl, _⟩
-  · obtain ⟨l, r, _, _, _, shape, _, right, _⟩ := residual.operands
-    cases shape
-    rw [right.literalOperand] at fetched
-    cases fetched
-  · exact pair
-
-theorem residualAdds : ResidualAddsMatch residualInput residualOutput := by
-  refine ⟨residualPairs, by decide, by decide, ?_, ?_, ?_, ?_⟩
-  · intro pair member
-    rcases List.mem_cons.mp member with rfl | member
-    · exact .inl firstGuard
-    · cases List.mem_singleton.mp member
-      exact .inl secondGuard
-  · intro occ op found res
-    rcases residualSourceInventory occ op found res with rfl | rfl
-    · exact ⟨_, .head _, firstGuard⟩
-    · exact ⟨_, .tail _ (.head _), secondGuard⟩
-  · intro occ orig t dst flag lhs rhs found
-    rcases residualTargetInventory found with ⟨rfl, _⟩ | ⟨rfl, _⟩
-    · exact ⟨_, .head _, firstGuard⟩
-    · exact ⟨_, .tail _ (.head _), secondGuard⟩
-  · intro occ orig inst ty found plain
-    rcases residualTargetInventory found with ⟨_, op⟩ | ⟨_, op⟩ <;>
-      have eq := (RegOp.located.inj op).2 <;> subst inst <;> exact plain.elim
-
-
-private def NoTargetAdd : SSAOp low → Prop
-  | .located _ (.addWithOverflow ..) => False
-  | .located _ inst => ∀ ty, ¬ inst.IsPlainAddAt ty
-  | .synthetic .. => True
-
-private theorem emptyAdds {m : Mem} {s : Output}
-    (noSource : ∀ entry ∈ instructionTable m.functions, ¬ entry.2.instruction.HasResidualAdd)
-    (noTarget : ∀ entry ∈ instructionTable s.functions, NoTargetAdd entry.2) :
-    ResidualAddsMatch m s := by
-  refine ⟨[], .nil, .nil, ?_, ?_, ?_, ?_⟩
-  · intro _ h
-    cases h
-  · intro occ op h hr
-    exact (noSource (occ, op) (instructionTable_mem h) hr).elim
-  · intro occ o t dst flag lhs rhs h
-    exact (noTarget (occ, .located o (.addWithOverflow t dst flag lhs rhs)) (instructionTable_mem h)).elim
-  · intro occ o inst ty h plain
-    have hn := noTarget (occ, .located o inst) (instructionTable_mem h)
-    cases inst <;> first | exact hn.elim | exact (hn ty plain).elim
-
-theorem destructureAdds : ResidualAddsMatch destructureInput destructureOutput := by
-  apply emptyAdds
-  · intro entry member
-    change entry ∈ [_, _, _, _] at member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl | rfl | rfl <;> exact id
-  · intro entry member
-    change entry ∈ [_, _, _, _] at member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl | rfl | rfl
-    · exact fun _ h => h
-    · exact fun _ h => Operator.noConfusion h.1
-    · exact fun _ h => h
-    · exact fun _ h => h
-
-theorem edgeAdds : ResidualAddsMatch edgeInput edgeOutput := by
-  apply emptyAdds
-  · intro entry member
-    change entry ∈ [_] at member
-    cases List.mem_singleton.mp member
-    exact id
-  · intro entry member
-    change entry ∈ [_, _] at member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl
-    · exact fun _ h => h
-    · trivial
-
-
 -- The cross-pair uses the first guard from another producer run. Both
 -- continuations bind the same sum register and carry no other values. Static
 -- accounting cannot establish that the guard operands are the renamed source operands.
@@ -512,12 +383,6 @@ theorem wrongFieldRefused (before after : Rho EarlyTy low.literal)
   | destructure _ bindings =>
     exact different (congrArg (fun xs => (xs.map Prod.fst).head?) bindings.fields |> Option.some.inj)
 
-theorem structuralSuccess {m : Mem} {s : Output}
-    {body : FnId → MemoryBlock low → RenamingWitness EarlyTy low.literal → Prop}
-    (w : ProgramRenaming m s body) (origins : PreservesOrigins m.origins s.origins)
-    (adds : ResidualAddsMatch m s) (post : Prop) (h : post) : BuildsSSAWith m s post :=
-  ⟨w.header.1, w.header.2.1, w.header.2.2.1, w.header.2.2.2, origins, adds, h⟩
-
 abbrev Refinement (m : Mem) (s : Output) :=
   BehaviorRefinement (Interfaces.Memory.Execution (language := L)) (SSA.Execution (language := L))
     (Interfaces.Memory.Execution (language := L)).result (SSA.Execution (language := L)).result m s
@@ -534,17 +399,14 @@ theorem edgeAdmitted : edge.inputInvariant edgeInput := by
   letI := L.typeDecidableEq
   exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
 
-theorem destructureStructure : BuildsSSAWith destructureInput destructureOutput True := by
-  obtain ⟨witness⟩ := buildSSA_programRenaming destructureBuilt.1
-  exact structuralSuccess witness destructureOrigins destructureAdds True trivial
+theorem destructureStructure : BuildsSSAWith destructureInput destructureOutput True :=
+  (buildSSA_static destructureBuilt.1).buildsSSAWith trivial
 
-theorem residualStructure : BuildsSSAWith residualInput residualOutput True := by
-  obtain ⟨witness⟩ := buildSSA_programRenaming residualBuilt.1
-  exact structuralSuccess witness residualOrigins residualAdds True trivial
+theorem residualStructure : BuildsSSAWith residualInput residualOutput True :=
+  (buildSSA_static residualBuilt.1).buildsSSAWith trivial
 
-theorem edgeStructure : BuildsSSAWith edgeInput edgeOutput True := by
-  obtain ⟨witness⟩ := buildSSA_programRenaming edgeBuilt.1
-  exact structuralSuccess witness edgeOrigins edgeAdds True trivial
+theorem edgeStructure : BuildsSSAWith edgeInput edgeOutput True :=
+  (buildSSA_static edgeBuilt.1).buildsSSAWith trivial
 
 private abbrev EdgeState := MemoryRegisters L profile
 abbrev edgeView := edgeOutput.regView (language := L)
