@@ -1716,6 +1716,73 @@ theorem InstructionPoint.begins {source target : Memory lang profile}
   obtain ⟨ty, typed⟩ := declared
   exact (point.backing _ ⟨ty, typed, classified⟩).begins point.metadata.symm ⟨ty, typed, classified⟩ step
 
+/-- Starting a materialized lifetime changes shared backing and leaves
+every virtual operand untouched. Replay the same reservation on the target. -/
+theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang profile}
+    {base p q pNext root ceiling}
+    {rho : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : ∃ ty, source.rootType p.frame root = some ty ∧
+      source.classAt p.frame root = some .materialized)
+    (step : source.Begins p root pNext ceiling) :
+    ∃ qNext, target.Begins q root qNext ceiling ∧
+      InstructionPoint source target base rho pNext qNext := by
+  have sourceClass := tracked.choose_spec.2
+  have targetClass : target.classAt q.frame root = some .materialized := by
+    rw [← point.frame, point.metadata.classes _ _ tracked]
+    exact sourceClass
+  have fresh : root ∉ q.live := by
+    intro member
+    exact step.1 (List.contains_iff_mem.mp ((point.backing root tracked).live.trans
+      (List.contains_iff_mem.mpr member)))
+  have preserve (leftBytes rightBytes : Mem.Memory) (left right : AList PlaceId Hybrid.Range)
+      (ranges : left = right) (heaps : leftBytes = rightBytes) :
+      InstructionPoint source target base rho
+        {p with live := root :: p.live, bytes := leftBytes, materialized := left}
+        {q with live := root :: q.live, bytes := rightBytes, materialized := right} := by
+    refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
+      point.sourceUnaddressed, ranges, heaps⟩, ?_⟩
+    · intro other declared
+      have old := point.backing other declared
+      exact ⟨old.frame, by simp only [List.contains_cons, old.live], old.initialized, old.moved, ranges,
+        old.zeroValues, heaps, old.addressIds, old.nextAddressId, old.ownership⟩
+    · intro other cls
+      obtain ⟨zero, address, fields⟩ := point.sourceDetached other cls
+      exact ⟨zero, address, fields⟩
+    · intro other cls
+      obtain ⟨zero, address, fields⟩ := point.targetDetached other cls
+      exact ⟨zero, address, fields⟩
+    · intro other ty operand slot
+      have virtualLoad (memory : Memory lang profile) (state : MemoryRegisters language profile)
+          (bytes : Mem.Memory) (table : AList PlaceId Hybrid.Range) (place : PlaceId)
+          (cls : memory.classAt state.frame root = some .materialized) :
+          memory.loadValue (ty := ty)
+            {state with live := root :: state.live, bytes := bytes, materialized := table}
+            ⟨⟨place, []⟩, .virtual⟩ = memory.loadValue (ty := ty) state ⟨⟨place, []⟩, .virtual⟩ := by
+        by_cases same : place = root
+        · subst place
+          simp [Memory.loadValue, Memory.loadBacking, Memory.validPlace, cls]
+        · simp [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.validPlace, same, ite_not] <;> rfl
+      rw [virtualLoad source p leftBytes left other sourceClass, point.virtual _ _ _ slot]
+      cases operand with
+      | literal => rfl
+      | value reg =>
+        exact (virtualLoad target q rightBytes right (BIR.register (language := language) base reg).logical.root
+          targetClass).symm
+  have targetLayout {layout} (found : source.layoutAt p.frame root = some layout) :
+      target.layoutAt q.frame root = some layout := by
+    rw [← point.frame, point.metadata.layoutAt]
+    exact found
+  rcases step.2 with ⟨virtual, _⟩ | ⟨_, layout, found, empty | allocated⟩
+  · cases sourceClass.symm.trans virtual
+  · obtain ⟨size, rfl⟩ := empty
+    exact ⟨_, ⟨fresh, .inr ⟨targetClass, layout, targetLayout found, .inl ⟨size, rfl⟩⟩⟩,
+      preserve p.bytes q.bytes p.materialized q.materialized point.sharedRanges point.sharedBytes⟩
+  · obtain ⟨size, space, start, block, bytes, alloc, rfl⟩ := allocated
+    exact ⟨_, ⟨fresh, .inr ⟨targetClass, layout, targetLayout found,
+      .inr ⟨size, space, start, block, bytes, point.sharedBytes ▸ alloc, rfl⟩⟩⟩,
+      preserve bytes bytes _ _ (congrArg (_ :: ·) point.sharedRanges) rfl⟩
+
 theorem InstructionPoint.ends {source target : Memory lang profile}
     {base p q pNext root}
     {rho : Rho language.operands.Ty lang.literal}
@@ -1893,6 +1960,25 @@ theorem InstructionPoint.advanceSource {source target : Memory lang profile}
     exact ⟨zero, address, fields⟩
   · intro root ty operand bound
     exact (loadValue_advance (m := source) p _).trans (virtual root ty operand bound)
+
+theorem InstructionPoint.advanceTarget {source target : Memory lang profile}
+    {base p q rho} (point : InstructionPoint source target base rho p q) :
+    InstructionPoint source target base rho p q.advance := by
+  refine ⟨⟨point.frame, point.metadata, ?_, point.sourceDetached, ?_,
+    point.sourceUnique, point.targetUnique, point.sourceUnaddressed,
+    point.sharedRanges, point.sharedBytes⟩, ?_⟩
+  · intro root tracked
+    rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
+      values, bytes, addresses, nextId, ownership⟩
+    exact ⟨frame, live, initialized, moved, ranges, values, bytes, addresses, nextId, ownership⟩
+  · intro root cls
+    obtain ⟨zero, address, fields⟩ := point.targetDetached root cls
+    exact ⟨zero, address, fields⟩
+  · intro root ty operand slot
+    rw [point.virtual _ _ _ slot]
+    cases operand with
+    | literal => rfl
+    | value reg => exact (loadValue_advance (m := target) q (BIR.register base reg)).symm
 
 /-- A virtual transfer with no synthetic operand load stutters on the
 target. The source write updates the environment and advances the source PC. -/

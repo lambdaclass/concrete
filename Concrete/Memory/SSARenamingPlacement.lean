@@ -167,7 +167,7 @@ theorem buildSSA_placementMetadata {slice : Slice}
 
 variable {scope : FnId → PlaceId → Prop}
 
-private theorem PlacementMetadata.layoutAt {m s : Memory lang profile}
+theorem PlacementMetadata.layoutAt {m s : Memory lang profile}
     (h : PlacementMetadata m s scope) (fn root) : m.layoutAt fn root = s.layoutAt fn root := by
   unfold Memory.layoutAt
   rw [h.layouts]
