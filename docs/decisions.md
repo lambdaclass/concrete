@@ -610,9 +610,10 @@ Implementation is tracked separately on `wip/slice0-exit-codes`.
 Status: decided
 Source: owner delegation and unanimous agreement of Claude, Codex and agy (Gemini 4 Neon)
 
-The coordinator presented the Slice 1 grammar and recommendations under answer 2a of the
-[November 25 grammar decision](#decided-2026-11-25-freeze-and-grammar). The owner replied
-on 2026-11-25, verbatim.
+The writer summarizes the Slice 1 grammar and recommendations that the coordinator
+presented under answer 2a of the
+[November 25 grammar decision](#decided-2026-11-25-freeze-and-grammar). The writer records
+the owner’s 2026-11-25 reply as follows.
 
 ~~~text
 yeah move ahead if the other LLMS tell you yes to everything
@@ -620,16 +621,19 @@ you odn't need me, jsut speak with them
 ~~~
 
 Item 7 of the [November 25 decision](#decided-2026-11-25-freeze-and-grammar) records the
-owner's clarification that the delegation covers Slices 0 and 1. The verdicts below come
-from the original writer's record at commit `a089cdf2444b236b8e24940eceea9e910d2ddbd8`.
-That record gives the first-round positions and preserves the final `ALL-YES` replies.
+owner's clarification that the delegation covers Slices 0 and 1 and calls for recording
+all three verdicts. The presented delta and the verdicts below come from the writer’s
+summary in the unreviewed snapshot at `a089cdf24`. The coordinator’s verbatim message
+and the raw reviewer replies are absent from the repository.
 
 ### Decided
 
 #### 1. Slice 1 grammar
 
-This approves the Slice 1 projection of the one shared grammar under 2a. The per-slice
-approval requirement supersedes the full-grammar prerequisite in the [November 8 written grammar decision](#decided-2026-11-08-written-grammar).
+The delegation approves the Slice 1 projection of the shared grammar, including
+the rulings below. The per-slice approval requirement supersedes the full-grammar prerequisite
+in the [November 8 written grammar decision](#decided-2026-11-08-written-grammar). The writer
+summarized the presented productions as follows.
 
 ~~~text
   program  := decls fn NAME ( ) -> u8 { body }
@@ -705,15 +709,34 @@ runner display conflicted with the decision against a `run` command.
 The coordinator revised items 1, 2, 6 and 7 to preserve the lexical class of `abort`, limit
 the `move` rule to named linear local reads, keep console output in Slice 11 and drop the
 runner display. In round 2, Claude recommended all seven resulting items (YES on each),
-and Codex and agy each returned `ALL-YES` on the same seven items.
+and the writer summarizes the verdicts from Codex and agy as `ALL-YES` on those seven items.
 
-### Differences from the recorded grammar delta, to be ruled by Claude and Codex
+### Rulings on differences from the summarized grammar delta
 
-- The current projection adds `LetHead = WILDCARD : @Type`, which admits the syntax `let _: TYPE = expr;`. The presented production has only `let NAME letTail = expr ; body`. The prose refers to Q8.2 and OD62 for `_` but supplies no wildcard production. [Lean production](../ConcreteSpec/Spec/Surface0.lean#L436) · [Generated table](grammar/slices-0-11.grammar#L36)
-- The current projection names `decls` as `Structs` in the generated table and factors the fixed result token `u8` through `ReturnType = u8`. Inlining `ReturnType` and renaming `Structs` to `decls` gives the presented program and declaration productions. [Lean productions](../ConcreteSpec/Spec/Surface0.lean#L427) · [Generated table](grammar/slices-0-11.grammar#L25)
-- The current projection factors `NAME letTail` through `LetHead = IDENT @LetTail`. The named branch inlines to the presented binding or destructuring form, with `TYPE` rendered as `Type` and `NAME` rendered as `IDENT` throughout. [Lean productions](../ConcreteSpec/Spec/Surface0.lean#L434) · [Generated table](grammar/slices-0-11.grammar#L29)
-- The current projection calls `more` `SumTail` in the generated table and uses `Product` in place of `atom` in both the first operand and the addition tail. `Product = @Atom @ProductTail` and the epsilon-only `ProductTail` reduce to the presented atom at each position. [Lean expression productions](../ConcreteSpec/Spec/Surface0.lean#L446) · [Lean product productions](../ConcreteSpec/Spec/Surface0.lean#L470) · [Generated table](grammar/slices-0-11.grammar#L39)
-- The accompanying approval text mentions `headExpr` for the combined grammar. Main puts those productions in the shared view, with a bare identifier in `headAtom` and a parenthesized full expression. The Slice 1 projection and its generated section contain no head-expression productions, matching the scope of the displayed Slice 1 delta. [Lean shared productions](../ConcreteSpec/Spec/Surface0.lean#L458) · [Generated section](grammar/slices-0-11.grammar#L24)
+Claude and Codex agree on the following rulings under the
+[December 3 rule while agy is unavailable](#decided-2026-12-03-without-agy). These rulings
+complete approval of the Slice 1 delta.
+
+- **Typed wildcard let.** Keep `LetHead = WILDCARD : @Type`. This production adds the form
+  `let _: TYPE = expr;` to the summarized grammar. Q8.2, OD62 and token ballot item 7
+  already cover the addition. The ballot lists `let _: u8 = x;` as the decided Slice 1 form.
+  [Q8.2](#decided-2026-11-05-core) · [OD62](#od62) · [Token ballot decision](#decided-2026-11-27-token-ballot) · [Ballot example](grammar/TOKEN-BALLOT.md#decided-forms) · [Lean production](../ConcreteSpec/Spec/Surface0.lean#L436) · [Generated table](grammar/slices-0-11.grammar#L36)
+- **Wildcard token.** Keep `_` reserved as its own `WILDCARD` token. The writer’s summary
+  uses `NAME` for ordinary identifiers and refers to the wildcard rule in prose. The
+  November 27 ballot specifies the separate token. [Token ballot decision](#decided-2026-11-27-token-ballot) · [Token spelling](grammar/TOKEN-BALLOT.md#reservation-at-the-pre-slice-2-lock)
+- **Declarations and result type.** Accept `Structs` and `ReturnType = u8` as non-semantic
+  refactors. Renaming `Structs` to `decls` and inlining `ReturnType` recover the summarized
+  program and declaration productions. [Lean productions](../ConcreteSpec/Spec/Surface0.lean#L427) · [Generated table](grammar/slices-0-11.grammar#L25)
+- **Named let head.** Accept `LetHead = IDENT @LetTail` as a non-semantic refactor. Inlining
+  the named head gives the summarized binding and destructuring forms, with `IDENT` for
+  `NAME` and `Type` for `TYPE`. [Lean production](../ConcreteSpec/Spec/Surface0.lean#L435) · [Generated table](grammar/slices-0-11.grammar#L35)
+- **Expression productions.** Accept `Product`, `ProductTail` and `SumTail` as non-semantic
+  refactors. `SumTail` names the summarized `more` production. With an epsilon-only
+  `ProductTail`, each `Product` reduces to the summarized `atom`.
+  [Lean expression productions](../ConcreteSpec/Spec/Surface0.lean#L446) · [Lean product productions](../ConcreteSpec/Spec/Surface0.lean#L470) · [Generated table](grammar/slices-0-11.grammar#L39)
+- **Head expressions.** `headExpr` belongs to the shared grammar view only and introduces
+  no Slice 1 difference. The shared `headAtom` admits a bare identifier and allows a
+  parenthesized full expression. [Lean shared productions](../ConcreteSpec/Spec/Surface0.lean#L458) · [Generated Slice 1 section](grammar/slices-0-11.grammar#L24)
 
 <a id="decided-2026-11-23-slice0-and-roadmap-answers"></a>
 ## Decided 2026-11-23: Slice 0 and roadmap answers
