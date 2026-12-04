@@ -116,6 +116,38 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   echo "ok   stage-interface inventory detects omissions with a warm cache"
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
+  metering="$work/ssa-metering.lean"
+  for source in Concrete/Memory/SSAStaticCheck.lean Concrete/Memory/SSARenamingCheck/*.lean; do
+    module=${source%.lean}
+    printf 'import %s\n' "${module//\//.}"
+  done >"$metering"
+  cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
+  cat >>"$metering" <<'LEAN'
+
+def meteredControl (site : Concrete.Interfaces.Occurrence) (rows : List Nat) :=
+  Concrete.Memory.SSARenamingCheck.meteredMap site Nat.succ (fun n => pure ⟨n.succ, rfl⟩) rows
+
+#ssa_metering_plant meteredControl
+LEAN
+  build ssa-metering "$work/ssa-metering.log" bounded 60 \
+    lake lean "$metering" -- -DwarningAsError=true -DautoImplicit=false
+  cat >>"$metering" <<'LEAN'
+
+def unmeteredControl (rows : List Nat) := rows.map Nat.succ
+
+#ssa_metering_plant unmeteredControl
+LEAN
+  metering_rc=0
+  bounded 60 lake lean "$metering" -- -DwarningAsError=true -DautoImplicit=false \
+    >"$work/ssa-metering-plant.log" 2>&1 || metering_rc=$?
+  if [[ $metering_rc != 1 ]] ||
+      [[ $(awk '/error:/ { count++ } END { print count + 0 }' "$work/ssa-metering-plant.log") != 1 ]] ||
+      ! has_match -F 'unmetered SSA traversal in unmeteredControl: List.map' <"$work/ssa-metering-plant.log"; then
+    cat "$work/ssa-metering-plant.log" >&2
+    echo "FAIL SSA metering control: expected only the planted List.map diagnostic" >&2
+    exit 1
+  fi
+  echo "ok   SSA metering audit rejects the planted unmetered traversal"
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
   missing_import="$work/missing_import.lean"

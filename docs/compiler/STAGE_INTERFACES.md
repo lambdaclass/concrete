@@ -242,6 +242,15 @@ Its metered interpretation carries an equality to the specification result.
 [Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
 
 
+The compiler CI gate audits elaborated checker definitions for direct collection
+traversals and collection operations selected through instances. It uses the
+marked checker section of `SSAStaticCheck.lean` and the modules under
+`SSARenamingCheck/`, with `Work.lean` as the metering implementation. Proofs
+and specification equations are outside the audit. CI rejects new traversal
+references, including a planted `List.map`, and pins the existing references
+by declaration, operation and occurrence count.
+[Audit](../../scripts/checks/compiler/ssa_metering.lean) · [Existing references](../../scripts/checks/compiler/ssa_metering_existing.txt)
+
 The default is 1,048,576 steps, 2.18 times the largest measured budget use
 (480,361 steps). The registered entry re-entry fixture accepts at 864 steps
 and reports the first excess attempt when limited to 863. Measurements use
