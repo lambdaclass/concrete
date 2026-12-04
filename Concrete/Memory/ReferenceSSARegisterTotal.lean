@@ -7,7 +7,7 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
 
 variable {slice : Slice} {profile : Profile}
 
-private theorem allocFreshParams_types (types : List EarlyTy) (next : Nat) :
+theorem allocFreshParams_types (types : List EarlyTy) (next : Nat) :
     (allocFreshParams types next).1.map Sigma.fst = types := by
   induction types generalizing next with
   | nil => rfl

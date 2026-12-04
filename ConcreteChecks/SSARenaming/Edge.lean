@@ -14,9 +14,9 @@ set_option maxHeartbeats 4000000
 private abbrev edgeMemory := edgeInput
 private abbrev edgeMeta := edgeView.metaView
 
-private theorem edgeMetadata : PlacementMetadata (language := L) edgeMemory edgeMeta := by
-  refine ⟨?_, rfl, rfl, rfl, rfl⟩
-  intro fn root
+private theorem edgeMetadata : PlacementMetadata (language := L) edgeMemory edgeMeta (fun _ _ => True) := by
+  refine ⟨?_, fun _ _ _ => rfl, rfl, fun _ _ _ => rfl, rfl⟩
+  intro fn root _
   unfold Memory.rootType
   let locals : LocalTypes EarlyTy := [(⟨0⟩, u8), (⟨1⟩, u8)]
   have a : ∃ graph, edgeMemory.functions = [(mainFn, locals, graph)] := by with_unfolding_all exact ⟨_, rfl⟩
@@ -67,16 +67,16 @@ private theorem edgeStartRaw {n : State} {mode : Bool} :
     with_unfolding_all change edgeMemory.InstructionStepWith headState n false false (.beginLifetime ⟨1⟩) mode
     cases mode
     · obtain ⟨opened, began, eq⟩ := body
-      exact ⟨opened, edgeMetadata.symm.begins_same began, eq⟩
-    · exact edgeMetadata.symm.beginExhausted_same body
+      exact ⟨opened, edgeMetadata.symm.begins_same began trivial, eq⟩
+    · exact edgeMetadata.symm.beginExhausted_same body trivial
   · intro source
     have body := source.instructionAt (op := ⟨origin, .beginLifetime ⟨1⟩⟩) hs (by with_unfolding_all rfl)
     apply (viewOutcome (rv := edgeView) (q := headState) (n := n) (mode := mode) (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mpr
     with_unfolding_all change edgeMeta.InstructionStepWith headState n false true (.beginLifetime ⟨1⟩) mode
     cases mode
     · obtain ⟨opened, began, eq⟩ := body
-      exact ⟨opened, edgeMetadata.begins_same began, eq⟩
-    · exact edgeMetadata.beginExhausted_same body
+      exact ⟨opened, edgeMetadata.begins_same began trivial, eq⟩
+    · exact edgeMetadata.beginExhausted_same body trivial
 
 private theorem edgeStart {n : State} :
     ssaSem.step edgeOutput headState n ↔ memSem.step edgeInput headState n := by
@@ -188,7 +188,7 @@ private theorem edgeStoreAdvance {q n : State} (point : EdgePoint q 2 0)
       .inl ⟨next, rfl⟩⟩
     have outcome : edgeMemory.ParamOutcome eParams eValues arrive
         (atPoint stored ⟨1⟩ 0) false :=
-      edgeMetadata.symm.paramOutcome batch ⟨1⟩ 0
+      edgeMetadata.symm.paramOutcome batch ⟨1⟩ 0 (fun _ _ => trivial)
     simp only [Memory.Step, show (atPoint q ⟨0⟩ 1).resourceExhausted = false from point.running, show
       (atPoint stored ⟨1⟩ 0).resourceExhausted = false from next.running,
       Bool.false_eq_true, ite_false]
@@ -199,7 +199,7 @@ private theorem edgeStoreAdvance {q n : State} (point : EdgePoint q 2 0)
     refine ⟨{source with resourceExhausted := true}, Memory.execution_step_iff.mpr ?_,
       .inr ⟨rfl, rfl, rfl⟩⟩
     simp only [Memory.Step, show (atPoint q ⟨0⟩ 1).resourceExhausted = false from point.running, Bool.false_eq_true, ite_false, ite_true]
-    exact ⟨rfl, _, (edgeJumpRaw sourcePoint).mpr (edgeMetadata.symm.paramOutcome batch ⟨1⟩ 0)⟩
+    exact ⟨rfl, _, (edgeJumpRaw sourcePoint).mpr (edgeMetadata.symm.paramOutcome batch ⟨1⟩ 0 (fun _ _ => trivial))⟩
 
 private theorem edgeStoreProgress {q p : State} (point : EdgePoint q 2 0)
     (step : memSem.step edgeInput (atPoint q ⟨0⟩ 1) p) :
@@ -213,7 +213,7 @@ private theorem edgeStoreProgress {q p : State} (point : EdgePoint q 2 0)
     have batch := (edgeJumpRaw sourcePoint).mp sourceStep
     let stored := atPoint p ⟨2⟩ 0
     have writes : edgeMeta.ParamOutcome eParams eValues q stored false := by
-      have path := edgeMetadata.paramOutcome batch ⟨2⟩ 0
+      have path := edgeMetadata.paramOutcome batch ⟨2⟩ 0 (fun _ _ => trivial)
       change edgeMeta.ParamOutcome eParams eValues
         (atPoint q ⟨2⟩ 0) stored false at path
       exact point.same ▸ path
@@ -224,7 +224,7 @@ private theorem edgeStoreProgress {q p : State} (point : EdgePoint q 2 0)
   · simp only [show (atPoint q ⟨0⟩ 1).resourceExhausted = false from point.running, exhaust, Bool.false_eq_true, ite_false, ite_true] at sourceStep
     obtain ⟨_, stepAt, raw⟩ := sourceStep
     have batch := (edgeJumpRaw sourcePoint).mp raw
-    have path := edgeMetadata.paramOutcome batch ⟨2⟩ 0
+    have path := edgeMetadata.paramOutcome batch ⟨2⟩ 0 (fun _ _ => trivial)
     change edgeMeta.ParamOutcome eParams eValues
       (atPoint q ⟨2⟩ 0)
       (atPoint stepAt ⟨2⟩ 0) true at path
@@ -277,7 +277,7 @@ private theorem edgeReturnResult {q : State} (point : EdgePoint q 1 0) :
     (atPoint headState ⟨1⟩ 0) =
       some ⟨⟨1⟩, [], [], ret42, []⟩ from by with_unfolding_all rfl)
   have canEnd : q.live.all (edgeMeta.canEnd q) = q.live.all (edgeMemory.canEnd q) :=
-    congrArg (fun f => q.live.all f) (funext fun root => (edgeMetadata.canEnd_same q root).symm)
+    congrArg (fun f => q.live.all f) (funext fun root => (edgeMetadata.canEnd_same q root trivial).symm)
   have target : edgeView.terminalObservation q =
       if q.live.all (edgeMeta.canEnd q) then some (Concrete.Interfaces.Observation.returned 42 ByteArray.empty) else none := by
     unfold RegView.terminalObservation

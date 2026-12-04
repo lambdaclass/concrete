@@ -164,26 +164,31 @@ abbrev emptyRho : Rho EarlyTy low.literal := fun _ => none
 abbrev continuationRho : Rho EarlyTy low.literal :=
   updateRho emptyRho ⟨0⟩ (some (regRead 2))
 
-private abbrev finalRho : Rho EarlyTy low.literal :=
-  updateRho (updateRho emptyRho ⟨0⟩ (some (regRead 6))) ⟨1⟩ (some (regRead 5))
 
 private abbrev firstNext : SSABlock low := residualGraph.blocks[3]
-private abbrev secondNext : SSABlock low := residualGraph.blocks[5]
 private abbrev firstEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨2⟩, [regRead 0]⟩
-private abbrev secondEdge : CFGEdge (Sigma (SSARead EarlyTy low.literal)) := ⟨⟨4⟩, [regRead 3, regRead 2]⟩
 
 theorem residualSupported : residualInput.SSAResidualChecksSupported = true := rfl
 
 abbrev firstAddRho (withInit : Bool) : Rho EarlyTy low.literal :=
   if withInit then updateRho emptyRho ⟨0⟩ (some ⟨u8, .literal ⟨[7]⟩⟩) else emptyRho
 
+-- The concrete transition controls pin the exact entry environment and
+-- continuation states. The cross-pair control also reuses this guard with a
+-- different source literal to exercise the operand check independently.
 theorem firstRenamesWith (x y : UInt8) (withInit : Bool := false) :
     InstRenames.ResidualAdd (residualInputWith x y withInit) (residualOutputWith x y withInit)
       mainFn ⟨0⟩ (if withInit then 2 else 1) (firstAddRho withInit) (firstAddRho withInit)
       ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[x]⟩) (.literal ⟨[y]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
   refine ⟨?_,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by cases withInit <;> with_unfolding_all rfl), ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by cases withInit <;> with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩, (by cases withInit <;> with_unfolding_all rfl), ⟨rfl, ?_⟩, (by intro _ _ _ _ _ _ slot; cases slot; exact ⟨Nat.le_refl _, rfl⟩),
+    ⟨rfl, rfl⟩, (by cases withInit <;> with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩), by
+      intro root ty reg binding
+      cases withInit
+      · cases binding
+      · change (if root = ⟨0⟩ then some (⟨u8, .literal ⟨[7]⟩⟩ : Sigma (SSARead EarlyTy low.literal)) else none) = _ at binding
+        split at binding <;> cases binding⟩
   · cases withInit <;> exact ⟨_, _, _, _, .head _, .head _, rfl, rfl, rfl⟩
   refine ⟨[], residualGraphWith x y withInit, (residualGraphWith x y withInit).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
     .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
@@ -195,24 +200,67 @@ theorem firstRenamesWith (x y : UInt8) (withInit : Bool := false) :
 
 abbrev firstRenames := firstRenamesWith 1 2
 
-theorem secondRenames :
-    InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 3
-      continuationRho continuationRho
-      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
-      ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho := by
-  refine ⟨⟨_, _, _, 3, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .virtualCopy rfl, .literal, rfl⟩, residualSupported, ⟨rfl, ?_⟩, ⟨rfl, rfl⟩, (by with_unfolding_all exact ⟨rfl, rfl, rfl, by decide⟩)⟩
-  refine ⟨[], residualGraph, residualGraph.blocks[3], 0, rfl, .head _, rfl,
-    .tail _ (.tail _ (.tail _ (.head _))), rfl, rfl, rfl, rfl, rfl, by decide, ?_⟩
-  exact ⟨by decide, rfl, ⟨⟨3⟩, []⟩, residualGraph.blocks[4], rfl, rfl,
-    .tail _ (.tail _ (.tail _ (.tail _ (.head _)))), rfl, rfl, rfl, rfl,
-    .tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))), rfl, by decide, rfl, 0, rfl, rfl⟩
+private abbrev residualMemoryGraph : MemoryGraph low := (residualInput.functions[0]'(by decide)).2.2
+private abbrev residualMemoryBlock : MemoryBlock low := residualMemoryGraph.blocks[0]
+private abbrev residualClasses := (AList.lookup residualInput.storage mainFn).getD []
+private abbrev residualPlans := (Register.computeBlockPlans residualMemoryGraph).1
 
-private theorem firstGuard : CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 0 0) :=
-  firstRenames.checkedAddPair
+private def residualSuffix (guardIndex : Fin residualGraph.blocks.size)
+    (extras : List (SSABlock low)) : Register.LoweredSegment slice0 :=
+  let guard := residualGraph.blocks[guardIndex]
+  ⟨guard.body, guard.ending, guard.boundaryOrigins, extras, 7, 5⟩
 
-private theorem secondGuard : CheckedAddPair residualInput residualOutput (atInst 0 3) (atInst 2 0) :=
-  secondRenames.checkedAddPair
+theorem firstProducedRenaming :
+    ∃ loads lhs rhs sum flag occurrence edge next param resume,
+      InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+        ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
+        loads .u8 (virtualByte 0) sum flag lhs rhs occurrence edge next param resume ∧
+      occurrence = atInst 0 loads.length := by
+  let extras := [residualGraph.blocks[2], residualGraph.blocks[3],
+    residualGraph.blocks[4], residualGraph.blocks[5]]
+  have lowered : Register.lowerInsts residualClasses residualMemoryGraph residualPlans mainFn ⟨0⟩ 1
+      emptyRho (residualMemoryBlock.body.drop 1) residualMemoryBlock.ending 0 1 =
+        .ok {residualSuffix ⟨1, by decide⟩ extras with boundaryOrigins := []} := by with_unfolding_all rfl
+  have bounded : Register.Env.Below (slice := slice0) emptyRho 0 := by
+    intro _ _ _ binding
+    cases binding
+  with_unfolding_all
+    obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩ :=
+      buildSSA_residualRenamingAt residualBuilt.1
+          (graph := residualMemoryGraph) (block := residualMemoryBlock) (offset := 1)
+          (guard := residualGraph.blocks[1]) (prelude := []) (t := .u8)
+          rfl (.head _) rfl ⟨_, .head _, rfl, rfl⟩ lowered bounded rfl rfl rfl rfl
+          (by intro b member; exact List.mem_append_right [residualGraph.blocks[0], residualGraph.blocks[1]] member)
+    exact ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename,
+      location.trans (by rw [List.length_nil, Nat.zero_add]; rfl)⟩
+
+theorem secondProducedRenaming :
+    ∃ loads lhs rhs sum flag occurrence edge next param resume,
+      InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 3 continuationRho continuationRho
+        ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩
+        loads .u8 (virtualByte 1) sum flag lhs rhs occurrence edge next param resume ∧
+      occurrence = atInst 2 loads.length := by
+  let extras := [residualGraph.blocks[4], residualGraph.blocks[5]]
+  have lowered : Register.lowerInsts residualClasses residualMemoryGraph residualPlans mainFn ⟨0⟩ 3
+      continuationRho (residualMemoryBlock.body.drop 3) residualMemoryBlock.ending 3 3 =
+        .ok {residualSuffix ⟨3, by decide⟩ extras with boundaryOrigins := []} := by with_unfolding_all rfl
+  have bounded : Register.Env.Below (slice := slice0) continuationRho 3 := by
+    intro root ty reg binding
+    change (if root = ⟨0⟩ then some (regRead 2) else none) = _ at binding
+    split at binding <;> cases binding
+    decide
+  with_unfolding_all
+    obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩ :=
+      buildSSA_residualRenamingAt residualBuilt.1
+          (graph := residualMemoryGraph) (block := residualMemoryBlock) (offset := 3)
+          (guard := residualGraph.blocks[3]) (prelude := []) (t := .u8)
+          rfl (.head _) rfl ⟨_, .head _, rfl, rfl⟩ lowered bounded rfl rfl rfl rfl
+          (by
+            intro b member
+            exact List.mem_append_right [residualGraph.blocks[0], residualGraph.blocks[1],
+              residualGraph.blocks[2], residualGraph.blocks[3]] member)
+    exact ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename,
+      location.trans (by rw [List.length_nil, Nat.zero_add]; rfl)⟩
 
 -- Index the exact stored positions before computing the closed fixture inventories.
 private def instructionTable {I P T : Type}
@@ -262,6 +310,43 @@ private theorem residualTargetInventory {occ : Occurrence} {op : SSAOp low}
   have h := instructionTable_mem found
   change (occ, op) ∈ [(atInst 0 0, firstOp), (atInst 2 0, secondOp)] at h
   simpa only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] using h
+
+private abbrev residualSource : MemoryBlock low :=
+  (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by change 0 < 1; decide)
+
+private theorem residualFixtureInstruction {idx inst}
+    (fetched : residualSource.body[idx]? = some inst) :
+    ReferenceInstructionRenames residualInput residualOutput mainFn ⟨0⟩ idx inst := by
+  obtain ⟨program⟩ := buildSSA_programRenaming residualBuilt.1
+  exact (program.renamingOf mainFn _ rfl residualSource (.head _)).2 idx inst fetched
+
+private theorem firstGuard : CheckedAddPair residualInput residualOutput (atInst 0 1) (atInst 0 0) := by
+  have structural := residualFixtureInstruction (idx := 1)
+    (inst := ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩) rfl
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, occ, _, _, _, residual⟩ :=
+    structural.residualAt ⟨_, .head _, rfl, rfl⟩
+  have pair := residual.checkedAddPair
+  have image := residualTargetInventory residual.guard.instructionAt
+  rcases image with ⟨rfl, _⟩ | ⟨_, fetched⟩
+  · exact pair
+  · obtain ⟨l, r, _, _, _, shape, left, _, _⟩ := residual.operands
+    cases shape
+    rw [left.literalOperand] at fetched
+    cases fetched
+
+private theorem secondGuard : CheckedAddPair residualInput residualOutput (atInst 0 3) (atInst 2 0) := by
+  have structural := residualFixtureInstruction (idx := 3)
+    (inst := ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩) rfl
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, occ, _, _, _, residual⟩ :=
+    structural.residualAt ⟨_, .head _, rfl, rfl⟩
+  have pair := residual.checkedAddPair
+  have image := residualTargetInventory residual.guard.instructionAt
+  rcases image with ⟨_, fetched⟩ | ⟨rfl, _⟩
+  · obtain ⟨l, r, _, _, _, shape, _, right, _⟩ := residual.operands
+    cases shape
+    rw [right.literalOperand] at fetched
+    cases fetched
+  · exact pair
 
 theorem residualAdds : ResidualAddsMatch residualInput residualOutput := by
   refine ⟨residualPairs, by decide, by decide, ?_, ?_, ?_, ?_⟩
@@ -331,122 +416,6 @@ theorem edgeAdds : ResidualAddsMatch edgeInput edgeOutput := by
     · exact fun _ h => h
     · trivial
 
-
-private def identityWitness : RenamingWitness EarlyTy low.literal :=
-  ⟨some, fun _ => emptyRho⟩
-
-private abbrev targetBlock (s : Output) (fn : FnId) (id : BlockId) : Option (SSABlock low) := do
-  let (_, cfg) ← AList.lookup s.functions fn
-  cfg.blocks.find? (·.id == id)
-
--- The reference prologue is distinct from the image of the source entry.
--- The block derivations use both the stored graph and the decoded view.
-private structure BlockImage (ssa : Output) (fn : FnId) (m : MemoryBlock low)
-    (w : RenamingWitness EarlyTy low.literal) (s : SSABlock low) : Prop where
-  mapped : w.blockMap m.id = some s.id
-  stored : targetBlock ssa fn s.id = some s
-  decoded : (ssa.regView (language := L)).bodyAt fn s.id =
-    some (s.body.map (decodeRegOp (SSA.baseOf (language := L) ssa fn)))
-
-private structure EntryImage (ssa : Output) (fn : FnId) (body : BlockId) : Prop where
-  prologue : ∃ graph locals entry,
-    AList.lookup ssa.functions fn = some (locals, graph) ∧
-    targetBlock ssa fn graph.entry = some entry ∧
-    entry.id = graph.entry ∧ entry.id ≠ body ∧
-    entry.ending = jump body.id
-
-private def oneFunctionWitness {m : Mem} {s : Output}
-    {body : FnId → MemoryBlock low → RenamingWitness EarlyTy low.literal → Prop}
-    {ml sl : LocalTypes EarlyTy} {mg : MemoryGraph low} {sg : SSAGraph low}
-    (sourceTable : m.functions = [(mainFn, ml, mg)])
-    (targetTable : s.functions = [(mainFn, sl, sg)])
-    (header : s.project = m.project ∧ s.entry = m.entry ∧ s.layouts = m.layouts ∧
-      s.signatures = m.signatures ∧ s.declarations = m.declarations)
-    (compat : FrameCompat (language := L) m s mainFn)
-    (blocks : ∀ b ∈ mg.blocks.toList, body mainFn b identityWitness) :
-    ProgramRenaming (language := L) m s body := by
-  refine ⟨fun _ => identityWitness, header, ?_, ?_, ?_⟩
-  · intro fn found
-    by_cases h : mainFn = fn
-    · exact h ▸ compat
-    · have noneFound : m.graphAt (language := L) fn = none := by
-        unfold Interfaces.Memory.graphAt
-        rw [sourceTable]
-        simp [AList.lookup, h]
-      have impossible : false = true := (congrArg Option.isSome noneFound).symm.trans found
-      cases impossible
-  · intro fn
-    unfold Interfaces.Memory.graphAt
-    rw [sourceTable, targetTable]
-    by_cases h : mainFn = fn <;> simp [AList.lookup, h, Option.map, Option.isSome]
-  · intro fn g found b member
-    unfold Interfaces.Memory.graphAt at found
-    rw [sourceTable] at found
-    by_cases h : mainFn = fn
-    · subst fn
-      simp only [AList.lookup, ↓reduceIte] at found
-      change some mg = some g at found
-      cases Option.some.inj found
-      exact blocks b member
-    · simp [AList.lookup, h] at found
-
-private theorem destructureFrame : FrameCompat (language := L) destructureInput destructureOutput mainFn :=
-  ⟨fun _ _ => rfl, fun _ h => h, fun _ => rfl, fun _ _ => rfl⟩
-
-private theorem edgeFrame : FrameCompat (language := L) edgeInput edgeOutput mainFn :=
-  ⟨fun _ _ => rfl, fun _ h => h, fun _ => rfl, fun _ _ => rfl⟩
-
-private theorem residualFrame : FrameCompat (language := L) residualInput residualOutput mainFn := by
-  have noMaterialized : ∀ p, residualInput.classAt mainFn p ≠ some .materialized := by
-    intro p hc
-    change (if (⟨0⟩ : PlaceId) = p then some StorageClass.virtual else
-      if (⟨1⟩ : PlaceId) = p then some StorageClass.virtual else none) = some StorageClass.materialized at hc
-    split at hc
-    · cases hc
-    · split at hc <;> cases hc
-  exact ⟨fun p h => (noMaterialized p h).elim, fun p h => (noMaterialized p h).elim,
-    fun _ => rfl, fun p h => (noMaterialized p h).elim⟩
-
-private def DestructureBody (fn : FnId) (m : MemoryBlock low)
-    (w : RenamingWitness EarlyTy low.literal) : Prop :=
-  ∃ s, BlockImage destructureOutput fn m w s ∧ EntryImage destructureOutput fn m.id ∧
-    InstsRename (language := L) destructureInput fn m.id 0
-      (w.entryRho m.id) m.body s.body s.boundaryOrigins (w.entryRho m.id) ∧
-    lowerSSATerm (SSA.baseOf (language := L) destructureOutput fn) s.ending = m.ending
-
-def destructureWitness : ProgramRenaming (language := L) destructureInput destructureOutput DestructureBody := by
-  apply oneFunctionWitness rfl rfl ⟨rfl, rfl, rfl, rfl, rfl⟩ destructureFrame
-  intro b member
-  change b ∈ [_] at member
-  cases List.mem_singleton.mp member
-  let g := (destructureOutput.functions[0]'(by decide +kernel)).2.2
-  with_unfolding_all
-    exact ⟨g.blocks[1], ⟨rfl, rfl, rfl⟩, ⟨_, _, g.blocks[0], rfl, rfl, rfl, by decide, rfl⟩,
-      .cons (.beginMaterialized rfl) (.cons .closedOp
-        (.cons (.destructure .materialized .nil) (.cons (.endMaterialized rfl) .nil))), rfl⟩
-
-private def ResidualBody (fn : FnId) (m : MemoryBlock low)
-    (w : RenamingWitness EarlyTy low.literal) : Prop :=
-  ∃ first,
-    BlockImage residualOutput fn m w first ∧ EntryImage residualOutput fn m.id ∧
-    first.body = [firstOp] ∧
-    InstRenames.ResidualAdd residualInput residualOutput fn m.id 1
-      (w.entryRho m.id) (w.entryRho m.id)
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      ⟨0⟩ ⟨1⟩ (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho ∧
-    InstRenames.ResidualAdd residualInput residualOutput fn m.id 3
-      continuationRho continuationRho
-      ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ [] .u8 (virtualByte 1)
-      ⟨3⟩ ⟨4⟩ (.value ⟨2⟩) (.literal ⟨[3]⟩) (atInst 2 0) secondEdge secondNext ⟨5⟩ finalRho
-
-def residualWitness : ProgramRenaming (language := L) residualInput residualOutput ResidualBody := by
-  apply oneFunctionWitness rfl rfl ⟨rfl, rfl, rfl, rfl, rfl⟩ residualFrame
-  intro b member
-  change b ∈ [_] at member
-  cases List.mem_singleton.mp member
-  with_unfolding_all
-    exact ⟨residualGraph.blocks[1], ⟨rfl, rfl, rfl⟩,
-      ⟨_, _, _, rfl, rfl, rfl, by decide, rfl⟩, rfl, firstRenames, secondRenames⟩
 
 -- The cross-pair uses the first guard from another producer run. Both
 -- continuations bind the same sum register and carry no other values.
@@ -524,38 +493,6 @@ theorem wrongFieldRefused (before after : Rho EarlyTy low.literal)
   | destructure _ bindings =>
     exact different (congrArg (fun xs => (xs.map Prod.fst).head?) bindings.fields |> Option.some.inj)
 
-private def EdgeBody (fn : FnId) (m : MemoryBlock low) (w : RenamingWitness EarlyTy low.literal) : Prop :=
-  ∃ s, BlockImage edgeOutput fn m w s ∧
-  match m.ending with
-  | .jump e =>
-    EntryImage edgeOutput fn m.id ∧
-    ∃ middle dests args,
-      s.ending = jump middle.id.id ∧
-      targetBlock edgeOutput fn middle.id = some middle ∧
-      middle.params = [] ∧ middle.ending = jump e.target.id ∧
-      middle.body = [.synthetic (.jumpEdge fn m.id e.target) (.transfer dests args)] ∧
-      (edgeOutput.regView (language := L)).bodyAt fn middle.id =
-        some [.synthetic (.jumpEdge fn m.id e.target) (.transfer dests e.arguments)] ∧
-      ∃ dest, targetBlock edgeOutput fn e.target = some dest ∧ dest.params = []
-  | .ret _ => lowerSSATerm (SSA.baseOf (language := L) edgeOutput fn) s.ending = m.ending
-  | _ => False
-
-def edgeWitness : ProgramRenaming (language := L) edgeInput edgeOutput EdgeBody := by
-  apply oneFunctionWitness rfl rfl ⟨rfl, rfl, rfl, rfl, rfl⟩ edgeFrame
-  intro b member
-  change b ∈ [_, _] at member
-  rcases List.mem_cons.mp member with rfl | member
-  · let g := (edgeOutput.functions[0]'(by decide +kernel)).2.2
-    with_unfolding_all
-      exact ⟨g.blocks[1], ⟨rfl, rfl, rfl⟩, ⟨_, _, g.blocks[0], rfl, rfl, rfl, by decide, rfl⟩,
-        g.blocks[2], [⟨u8, (bytePlace 0).logical⟩, ⟨u8, (bytePlace 1).logical⟩],
-        [⟨u8, .literal ⟨[7]⟩⟩, ⟨u8, .literal ⟨[9]⟩⟩],
-        rfl, rfl, rfl, rfl, rfl, rfl, g.blocks[3], rfl, rfl⟩
-  · cases List.mem_singleton.mp member
-    let g := (edgeOutput.functions[0]'(by decide +kernel)).2.2
-    with_unfolding_all exact ⟨g.blocks[3], ⟨rfl, rfl, rfl⟩, rfl⟩
-
-
 theorem structuralSuccess {m : Mem} {s : Output}
     {body : FnId → MemoryBlock low → RenamingWitness EarlyTy low.literal → Prop}
     (w : ProgramRenaming m s body) (origins : PreservesOrigins m.origins s.origins)
@@ -578,14 +515,17 @@ theorem edgeAdmitted : edge.inputInvariant edgeInput := by
   letI := L.typeDecidableEq
   exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
 
-theorem destructureStructure : BuildsSSAWith destructureInput destructureOutput True :=
-  structuralSuccess destructureWitness destructureOrigins destructureAdds True trivial
+theorem destructureStructure : BuildsSSAWith destructureInput destructureOutput True := by
+  obtain ⟨witness⟩ := buildSSA_programRenaming destructureBuilt.1
+  exact structuralSuccess witness destructureOrigins destructureAdds True trivial
 
-theorem residualStructure : BuildsSSAWith residualInput residualOutput True :=
-  structuralSuccess residualWitness residualOrigins residualAdds True trivial
+theorem residualStructure : BuildsSSAWith residualInput residualOutput True := by
+  obtain ⟨witness⟩ := buildSSA_programRenaming residualBuilt.1
+  exact structuralSuccess witness residualOrigins residualAdds True trivial
 
-theorem edgeStructure : BuildsSSAWith edgeInput edgeOutput True :=
-  structuralSuccess edgeWitness edgeOrigins edgeAdds True trivial
+theorem edgeStructure : BuildsSSAWith edgeInput edgeOutput True := by
+  obtain ⟨witness⟩ := buildSSA_programRenaming edgeBuilt.1
+  exact structuralSuccess witness edgeOrigins edgeAdds True trivial
 
 private abbrev EdgeState := MemoryRegisters L profile
 abbrev edgeView := edgeOutput.regView (language := L)

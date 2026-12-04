@@ -140,6 +140,13 @@ def lowerOperands {slice : Slice} (site : Nat → CFGSite) :
     let (tail, values, after, final) ← lowerOperands site (env.afterRead arg) rest next (index + 1)
     return (loads ++ tail, ⟨ty, value⟩ :: values, after, final)
 
+#guard_msgs (drop info) in #print axioms lowerArgs.eq_1
+#guard_msgs (drop info) in #print axioms lowerArgs.eq_2
+#guard_msgs (drop info) in #print axioms lowerArgs.eq_def
+#guard_msgs (drop info) in #print axioms lowerOperands.eq_1
+#guard_msgs (drop info) in #print axioms lowerOperands.eq_2
+#guard_msgs (drop info) in #print axioms lowerOperands.eq_def
+
 /-- A located instruction writes directly to its destination. Only virtual destinations
 allocate a register and update the renaming environment. -/
 def lowerDest {slice : Slice} (env : Env slice) {ty : EarlyTy}
@@ -509,6 +516,16 @@ def lowerFunction {slice : Slice} (storage : AList FnId (AList PlaceId StorageCl
   let prologue ← lowerPrologue fn entry nr nb
   return (fn, matLocals, ⟨prologue.id, (prologue :: blocks).toArray⟩)
 
+theorem lowerFunction_metadata {slice : Slice} {storage}
+    {source : FnId × LocalTypes EarlyTy × EarlyMemGraph slice} {target}
+    (lowered : lowerFunction storage source = .ok target) :
+    target.1 = source.1 ∧ target.2.1 = physicalLocals storage source.1 source.2.1 := by
+  obtain ⟨fn, locals, graph⟩ := source
+  unfold lowerFunction at lowered
+  dsimp only at lowered
+  simp only [bind, Except.bind, pure, Except.pure] at lowered
+  (repeat' split at lowered) <;> cases lowered <;> exact ⟨rfl, rfl⟩
+
 /-- Lower an entire Memory function table into an SSA function table. -/
 def lowerFunctions {slice : Slice} (storage : AList FnId (AList PlaceId StorageClass)) :
     AList FnId (LocalTypes EarlyTy × EarlyMemGraph slice) →
@@ -592,12 +609,31 @@ def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profi
           (requested.foldlM (m := Option) (fun remaining key =>
             if remaining.contains key then some (remaining.erase key) else none) guards).isSome
 
+#guard_msgs (drop info) in #print axioms Env.set.eq_1
+#guard_msgs (drop info) in #print axioms Env.afterRead.eq_1
+#guard_msgs (drop info) in #print axioms Env.afterRead.eq_2
+#guard_msgs (drop info) in #print axioms Env.afterRead._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms continuationPlan.eq_1
 #guard_msgs (drop info) in #print axioms allocFreshParams.eq_1
 #guard_msgs (drop info) in #print axioms lowerParams.eq_1
 #guard_msgs (drop info) in #print axioms lowerPrologue.eq_1
 #guard_msgs (drop info) in #print axioms lookupPlan.eq_1
 #guard_msgs (drop info) in #print axioms buildBlockPlansAux.eq_1
+#guard_msgs (drop info) in #print axioms lowerRead.eq_1
+#guard_msgs (drop info) in #print axioms lowerRead.eq_2
+#guard_msgs (drop info) in #print axioms lowerRead.eq_3
+#guard_msgs (drop info) in #print axioms lowerDest.eq_1
+#guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_1
+#guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_2
+#guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_def
+#guard_msgs (drop info) in #print axioms lowerTerm.eq_def
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_def
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_3
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_7
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_8
+#guard_msgs (drop info) in #print axioms lowerInsts.eq_10
 #guard_msgs (drop info) in #print axioms lowerBlocks.eq_1
+#guard_msgs (drop info) in #print axioms lowerBlocks.eq_2
 #guard_msgs (drop info) in #print axioms lowerFunction.eq_1
 #guard_msgs (drop info) in #print axioms lowerFunctions.eq_1
 #guard_msgs (drop info) in #print axioms paramReads.eq_1

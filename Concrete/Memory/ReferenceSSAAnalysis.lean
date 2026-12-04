@@ -128,6 +128,19 @@ def classifyResidualAdd {slice : Slice} :
   | .destructure .. => .other (by intro h; exact h)
   | .call .. => .other (by intro h; exact h)
 
+theorem classifyResidualAdd_plain {slice : Slice}
+    {t : IntTy} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
+    {l r : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)}
+    {op checks addresses}
+    (active : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow) :
+    classifyResidualAdd (.op dst op (.cons l (.cons r .nil)) checks addresses) =
+      .residual t dst l r op checks addresses active := by
+  have residual := (hasResidualOverflow_eq_true_iff checks).mpr active
+  unfold classifyResidualAdd
+  dsimp only
+  rw [dite_eq_left residual]
+  cases t <;> with_unfolding_all rfl
+
 def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
     List (PlaceId × EarlyTy) :=
   params.filterMap fun ⟨ty, p⟩ =>
