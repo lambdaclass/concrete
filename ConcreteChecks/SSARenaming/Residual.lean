@@ -251,7 +251,7 @@ private theorem residualSource (safe : ProgramSafe memSem residualInput) : Steps
       ⟨safe, ⟨_, Memory.execution_initial_iff.mpr rfl, .cons firstLifetime (.nil _)⟩,
         rfl, ⟨_, rfl, rfl⟩⟩
     have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₁) rename sourcePoint residualBuilt.1
-      (addIdx := 0) rfl firstPoint (q := rHead) (by
+      firstPoint (q := rHead) (by
         intro l r middle leftLoads rightLoads shape left right _
         cases shape
         rcases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
@@ -286,7 +286,7 @@ private theorem residualSource (safe : ProgramSafe memSem residualInput) : Steps
         .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.nil _)))⟩,
         rfl, ⟨_, rfl, rfl⟩⟩
     have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₂) rename sourcePoint residualBuilt.1
-      (addIdx := 0) rfl secondPoint (q := rCont₁) (by
+      secondPoint (q := rCont₁) (by
         intro l r middle leftLoads rightLoads shape left right _
         cases shape
         rcases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
@@ -804,7 +804,7 @@ theorem residualLoadedWithLiveVirtual :
       [.synthetic (.instOperand mainFn ⟨0⟩ 6 0) (.load .copy temp (bytePlace 1).logical)]
       [⟨u8, .value temp⟩, ⟨u8, .value ⟨0⟩⟩] mixedLoadedEnv :=
     .cons left (.cons right .nil)
-  have prefixLoads := rename.storedLoadPrefix (by rfl)
+  have prefixLoads := rename.storedLoadPrefix
   obtain ⟨values, read, sourceReads, replay, _⟩ := prefixLoads.prepareOperands
     (buildSSA_wf mixedLoadedBuilt) operands mixedLoadedPoint rename.fresh run
   have expectedReads : mixedLoadedInput.readOperands

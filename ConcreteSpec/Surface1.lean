@@ -1,3 +1,9 @@
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.GrammarVocab
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Slice1Ownership
+import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Spec.Slice1Checker
 
@@ -118,26 +124,31 @@ private abbrev Scope := List (String × (Var × Ty))
 
 structure State where
   nextVar : Nat := 0
-  reverseBody : List Stmt := []
+  reverseStatements : List (Stmt × Span) := []
   nextSite : Nat := 0
   reverseSites : List (SiteId × Span) := []
 
-private def State.bind (state : State) (ty : Ty) (rhs : ConcreteSpec.Expr) : Var × State :=
+private def State.emit (state : State) (stmt : Stmt) (origin : Span) : State :=
+  { state with reverseStatements := (stmt, origin) :: state.reverseStatements }
+
+private def State.bind (state : State) (ty : Ty) (rhs : ConcreteSpec.Expr)
+    (origin : Span) : Var × State :=
   let var : Var := ⟨state.nextVar⟩
-  (var, { state with nextVar := state.nextVar + 1,
-                     reverseBody := .let_ (.name var) ty rhs :: state.reverseBody })
+  (var, { state.emit (.let_ (.name var) ty rhs) origin with nextVar := state.nextVar + 1 })
 
 private def State.site (state : State) (span : Span) : SiteId × State :=
   let site : SiteId := ⟨state.nextSite⟩
   (site, { state with nextSite := state.nextSite + 1,
                       reverseSites := (site, span) :: state.reverseSites })
 
-private def asU8Atom (e : ConcreteSpec.Expr) (state : State) : Atom × State :=
-  match e with
-  | .atom a => (a, state)
-  | _ =>
-    let (var, state) := state.bind u8 e
-    (.copy var, state)
+private def asU8Atom (source : Expr) (e : ConcreteSpec.Expr) (state : State) :
+    Option (Atom × State) :=
+  match source, e with
+  | _, .atom a => some (a, state)
+  | .add _ _ span, _ =>
+    let (var, state) := state.bind u8 e span
+    some (.copy var, state)
+  | _, _ => none
 
 /-- Resolve reads by their written form. Arithmetic operands expect u8, and introducing
 an A-normal temporary for a sum preserves that expected type. -/
@@ -157,10 +168,10 @@ private def lowerExpr (scope : Scope) : Expr → Ty → State → Option (Concre
   | .add left right span, expected, state => do
     if expected ≠ u8 then none else
       let (lhs, state) ← lowerExpr scope left u8 state
-      let (lhs, state) := asU8Atom lhs state
+      let (lhs, state) ← asU8Atom left lhs state
       let (_, state) := state.site span
       let (rhs, state) ← lowerExpr scope right u8 state
-      let (rhs, state) := asU8Atom rhs state
+      let (rhs, state) ← asU8Atom right rhs state
       return (.add lhs rhs, state)
 
 private def resolvesType (decls : List String) : Ty → Bool
@@ -212,23 +223,25 @@ private def lowerBodyChecked (decls : List String) (scope : Scope) :
   | [.ret rhs], state =>
     match lowerExpr scope rhs u8 state with
     | none => .error .invalid
-    | some (rhs, state) =>
-      let (atom, state) := asU8Atom rhs state
-      .ok (.ret atom, state)
+    | some (value, state) =>
+      match asU8Atom rhs value state with
+      | some (atom, state) => .ok (.ret atom, state)
+      | none => .error .invalid
   | [.call name span], state =>
     if name = "abort" then
       let (site, state) := state.site span
       .ok (.abort site, state)
     else .error .invalid
-  | .bind name (.typed ty) rhs _ :: rest, state =>
+  | .bind name (.typed ty) rhs nameSpan :: rest, state =>
     if !resolvesType decls ty then .error .invalid else
       match lowerExpr scope rhs ty state with
       | none => .error .invalid
-      | some (rhs, state) =>
+      | some (value, state) =>
+        let origin := match rhs with | .add _ _ span => span | _ => nameSpan
         if name = "_" then
-          lowerBodyChecked decls scope rest { state with reverseBody := .let_ .wild ty rhs :: state.reverseBody }
+          lowerBodyChecked decls scope rest (state.emit (.let_ .wild ty value) origin)
         else if userName name && !decls.contains name && !(AList.lookup scope name).isSome then
-          let (var, state) := state.bind ty rhs
+          let (var, state) := state.bind ty value origin
           lowerBodyChecked decls ((name, (var, ty)) :: scope) rest state
         else .error .invalid
   | .bind name .destructure rhs nameSpan :: rest, state =>
@@ -236,12 +249,14 @@ private def lowerBodyChecked (decls : List String) (scope : Scope) :
       match lowerExpr scope rhs (.struct ⟨name⟩) state with
       | none => .error .invalid
       | some (rhs, state) =>
-        lowerBodyChecked decls scope rest { state with reverseBody := .letStruct ⟨name⟩ [] rhs :: state.reverseBody }
+        lowerBodyChecked decls scope rest (state.emit (.letStruct ⟨name⟩ [] rhs) nameSpan)
   | _, _ => .error .invalid
 
 structure Elaborated where
   core : Program
   sites : List (SiteId × Span)
+  /-- Primary source span of each emitted Core statement, in execution order. -/
+  origins : List Span
 
 def elaborateChecked (src : SourceProgram) : Except ElaborationRefusal Elaborated :=
   if src.name ≠ "main" ∨ ¬ src.decls.all userName then .error .invalid else
@@ -249,7 +264,8 @@ def elaborateChecked (src : SourceProgram) : Except ElaborationRefusal Elaborate
     | .error err => .error err
     | .ok (ending, state) =>
       let decls := src.decls.map fun name => StructDecl.mk ⟨name⟩ false []
-      .ok ⟨⟨decls, state.reverseBody.reverse, ending⟩, state.reverseSites.reverse⟩
+      let (body, origins) := state.reverseStatements.reverse.unzip
+      .ok ⟨⟨decls, body, ending⟩, state.reverseSites.reverse, origins⟩
 
 def elaborate (src : SourceProgram) : Option Elaborated :=
   (elaborateChecked src).toOption
@@ -311,7 +327,11 @@ private theorem lowerBodyChecked_abort {decls scope body state site result}
       cases rest with
       | nil =>
         unfold lowerBodyChecked at h
-        cases hx : lowerExpr scope rhs u8 state <;> simp [hx] at h
+        cases hx : lowerExpr scope rhs u8 state with
+        | none => simp [hx] at h
+        | some pair =>
+          obtain ⟨value, next⟩ := pair
+          cases ha : asU8Atom rhs value next <;> simp [hx, ha] at h
       | cons _ _ => cases h
     | call name span =>
       cases rest with
