@@ -338,15 +338,95 @@ private def closures (graph : EarlyMemGraph slice) (isCopy : EarlyTy → Bool) (
   let roots := graph.bindingStarts
   facts.map fun fact => (fact, bindingClosure (requirements graph isCopy roots fact.1 fact.2))
 
+private def argumentEventsSpec {Ty : Type} {Lit : Ty → Type} :
+    {types : List Ty} → Args (MemoryRead Ty Lit) types → List (BindingEvent Ty)
+  | _, .nil => []
+  | _, .cons read rest => read.bindingEvents ++ argumentEventsSpec rest
+
+private def argumentEvents {Ty : Type} {Lit : Ty → Type}
+    (site : Occurrence) : {types : List Ty} → (args : Args (MemoryRead Ty Lit) types) →
+    CheckM { events : List (BindingEvent Ty) // events = argumentEventsSpec args }
+  | _, .nil => pure ⟨[], rfl⟩
+  | _, .cons read rest => do
+    tick site
+    let tail ← argumentEvents site rest
+    return ⟨read.bindingEvents ++ tail.val, by rw [tail.property]; rfl⟩
+
+private def instructionEvents {Ty : Type} {lang : LoweringLanguage Ty}
+    (site : Occurrence) (isCopy : Ty → Bool) : (inst : MemoryInst lang) →
+    CheckM { events : List (BindingEvent Ty) // events = inst.bindingEvents isCopy }
+  | .op dst _ args _ _ => do
+    let reads ← argumentEvents site args
+    let events ← meteredAppend site (MemoryPlace.bindingWrites dst) reads.val
+    return ⟨events.val, by
+      rw [events.property, reads.property]
+      simp only [MemoryInst.bindingEvents]
+      congr 1
+      rename_i opcode types ty operation checks addresses
+      clear events reads operation checks addresses dst
+      induction args with
+      | nil => rfl
+      | cons read rest ih =>
+        change read.bindingEvents ++ argumentEventsSpec rest = _
+        rw [ih]
+        rfl⟩
+  | .call _ dst args _ => do
+    let reads ← meteredFlatMap site (fun p => p.2.bindingEvents) (fun _ => pure ⟨_, rfl⟩) args
+    let events ← meteredAppend site (dst.toList.flatMap fun d => MemoryPlace.bindingWrites d.2) reads.val
+    return ⟨events.val, by rw [events.property, reads.property]; rfl⟩
+  | .destructure (ty := ty) src bindings => do
+    let writes ← meteredFlatMap site (fun binding => MemoryPlace.bindingWrites binding.2.2)
+      (fun _ => pure ⟨_, rfl⟩) bindings
+    let read : MemoryRead Ty lang.literal ty := if isCopy ty then .copy src else .move src
+    return ⟨read.bindingEvents ++ writes.val, by rw [writes.property]; rfl⟩
+  | .bind dst src => pure ⟨src.bindingEvents ++ MemoryPlace.bindingWrites dst, rfl⟩
+  | .assign dst src => pure ⟨src.bindingEvents ++ MemoryPlace.bindingWrites dst, rfl⟩
+  | .addWithOverflow _ dst flag lhs rhs =>
+    pure ⟨lhs.bindingEvents ++ rhs.bindingEvents ++
+      MemoryPlace.bindingWrites dst ++ MemoryPlace.bindingWrites flag, rfl⟩
+  | .beginLifetime _ => pure ⟨[], rfl⟩
+  | .endLifetime root => pure ⟨[.forget root], rfl⟩
+
+private def terminatorEvents {Ty : Type} {lang : LoweringLanguage Ty} :
+    MemoryTerm lang → List (BindingEvent Ty)
+  | .ret arg => arg.toList.flatMap (fun p => p.2.bindingEvents)
+  | .branch test _ _ => test.bindingEvents
+  | _ => []
+
+private theorem observedEvents_eq {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (block : MemoryBlock lang) (isCopy : Ty → Bool) :
+    observedEvents block isCopy =
+      (block.body.flatMap fun op => op.instruction.bindingEvents isCopy) ++
+      terminatorEvents block.ending ++
+      block.ending.successors.flatMap (fun edge => edge.arguments.flatMap fun p => p.2.bindingEvents) := by
+  cases block
+  rename_i ending
+  cases ending <;> with_unfolding_all rfl
+
+private def blockEvents {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
+    (site : Occurrence) (isCopy : Ty → Bool) (block : MemoryBlock lang) :
+    CheckM { events : List (BindingEvent Ty) // events = observedEvents block isCopy } := do
+  let body ← meteredFlatMap site (fun op => op.instruction.bindingEvents isCopy)
+    (fun op => instructionEvents site isCopy op.instruction) block.body
+  let edges ← meteredFlatMap site (fun edge => edge.arguments.flatMap fun p => p.2.bindingEvents)
+    (fun edge => meteredFlatMap site (fun p => p.2.bindingEvents) (fun _ => pure ⟨_, rfl⟩)
+      edge.arguments) block.ending.successors
+  let prefixEvents ← meteredAppend site (terminatorEvents block.ending) body.val
+  let events ← meteredAppend site edges.val prefixEvents.val
+  return ⟨events.val, by
+    rw [observedEvents_eq, events.property, prefixEvents.property, body.property, edges.property]⟩
+
 private def collectFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
-    (site : Occurrence) (graph : MemoryGraph lang) (isCopy : Ty → Bool) :
+    (site : Occurrence) (graph : MemoryGraph lang) (isCopy : Ty → Bool)
+    (blocks : { rows : List (MemoryBlock lang) // rows = graph.blocks.toList }) :
     CheckM { facts : List (PlaceId × Ty) // facts = readFacts graph isCopy } := do
-  let events := graph.blocks.toList.flatMap fun b => observedEvents b isCopy
+  let events ← meteredFlatMap site (fun b => observedEvents b isCopy)
+    (blockEvents site isCopy) blocks.val
   let reads ← meteredFilterMap site (fun
     | .read root ty => some (root, ty)
-    | _ => none) events
+    | _ => none) events.val
   let facts ← meteredDedup site reads.val
-  return ⟨facts.val, by rw [facts.property, reads.property]; rfl⟩
+  return ⟨facts.val, by rw [facts.property, reads.property, events.property, blocks.property]; rfl⟩
 
 /-- One ordered table of binding closures for the entire function. Each edge
 uses its projection, which agrees with the sealed incoming-binding specification. -/
@@ -372,9 +452,9 @@ theorem IncomingAnalysis.bindings_eq {graph : EarlyMemGraph slice} (analysis : I
 
 def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (IncomingAnalysis graph) := do
   let isCopy := (sliceLanguage slice).operands.isCopy
-  let blocks := graph.blocks.toList
-  for block in blocks do chargeBlock site block
-  let facts ← collectFacts site graph isCopy
+  let graphRows ← meteredArrayRows site graph.blocks
+  let blocks := graphRows.val
+  let facts ← collectFacts site graph isCopy graphRows
   let roots ← starts site (blocks.map Block.id)
     (blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)) graph.entry
   let table ← meteredMap site (fun (fact : Fact) =>
@@ -382,7 +462,10 @@ def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (In
     chargeRows site roots.val
     for block in blocks do chargeBlock site block
     let result ← closure site (requirements graph isCopy roots.val fact.1 fact.2)
-    return ⟨(fact, result.val), by rw [result.property, roots.property]; rfl⟩) facts.val
+    return ⟨(fact, result.val), by
+      rw [result.property, roots.property]
+      simp only [blocks, graphRows.property]
+      rfl⟩) facts.val
   return ⟨table.val, by rw [table.property, facts.property]; rfl⟩
 
 def IncomingAnalysis.atBlock {graph : EarlyMemGraph slice} (analysis : IncomingAnalysis graph)

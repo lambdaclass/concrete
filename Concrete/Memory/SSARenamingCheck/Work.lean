@@ -103,6 +103,23 @@ def meteredArrayFind (site : Occurrence) (accepts : α → Bool) (rows : Array �
   let result ← findArrayFrom site accepts rows 0
   return ⟨result.val, by simpa only [List.drop_zero, Array.find?_toList] using result.property⟩
 
+private def arrayRowsFrom (site : Occurrence) (rows : Array α) (index : Nat) :
+    CheckM { result : List α // result = rows.toList.drop index } := do
+  if h : index < rows.size then
+    tick site
+    let tail ← arrayRowsFrom site rows (index + 1)
+    return ⟨rows[index] :: tail.val, by
+      rw [tail.property, List.drop_eq_getElem_cons h]
+      rfl⟩
+  else
+    return ⟨[], (List.drop_eq_nil_iff.mpr (Nat.le_of_not_gt h)).symm⟩
+termination_by rows.size - index
+
+def meteredArrayRows (site : Occurrence) (rows : Array α) :
+    CheckM { result : List α // result = rows.toList } := do
+  let result ← arrayRowsFrom site rows 0
+  return ⟨result.val, by simpa only [List.drop_zero] using result.property⟩
+
 def requireSome (rule : RuleId) (site : Occurrence) {expected : Option α}
     (observed : { result : Option α // result = expected }) :
     CheckM { result : α // expected = some result } := do
@@ -151,6 +168,32 @@ def meteredAny (site : Occurrence) (p : α → Bool)
     else
       let tail ← meteredAny site p test rest
       return ⟨tail.val, by simp [← found.property, Bool.eq_false_iff.mpr h, tail.property]⟩
+
+def meteredAll (site : Occurrence) (p : α → Bool)
+    (test : (a : α) → CheckM { result : Bool // result = p a }) :
+    (rows : List α) → CheckM { result : Bool // result = rows.all p }
+  | [] => pure ⟨true, rfl⟩
+  | a :: rest => do
+    tick site
+    let passes ← test a
+    if h : passes.val = false then
+      return ⟨false, by simp [← passes.property, h]⟩
+    else
+      let tail ← meteredAll site p test rest
+      return ⟨tail.val, by
+        have passed : passes.val = true := by
+          rcases Bool.eq_false_or_eq_true passes.val with yes | no
+          · exact yes
+          · exact False.elim (h no)
+        simp only [List.all_cons, ← passes.property, passed, Bool.true_and, tail.property]⟩
+
+def meteredAppend (site : Occurrence) (right : List α) :
+    (left : List α) → CheckM { result : List α // result = left ++ right }
+  | [] => pure ⟨right, rfl⟩
+  | a :: rest => do
+    tick site
+    let tail ← meteredAppend site right rest
+    return ⟨a :: tail.val, by rw [tail.property]; rfl⟩
 
 def meteredContains [BEq α] (site : Occurrence) (rows : List α) (key : α) :
     CheckM { result : Bool // result = rows.contains key } := do
@@ -212,9 +255,9 @@ def meteredFlatMap (site : Occurrence) (f : α → List β)
   | a :: rest => do
     tick site
     let head ← visit a
-    chargeRows site head.val
     let tail ← meteredFlatMap site f visit rest
-    return ⟨head.val ++ tail.val, by simp [head.property, tail.property]⟩
+    let joined ← meteredAppend site tail.val head.val
+    return ⟨joined.val, by simp [joined.property, head.property, tail.property]⟩
 
 def requireAbsent [DecidableEq α] (rule : RuleId) (site : Occurrence)
     (key : α) (rows : List α) : CheckM (PLift (key ∉ rows)) := do

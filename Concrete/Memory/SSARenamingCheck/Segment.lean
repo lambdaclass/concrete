@@ -550,18 +550,83 @@ theorem CheckedSegment.instruction {memory : EarlyMem slice profile} {ssa : Earl
   cases Option.some.inj (blockAt.symm.trans blockFound)
   exact instructions idx inst fetched
 
+private def discharged (check : OperationCheck) : Bool :=
+  check.disposition != .residual
+
+private def supportedInstruction : MemoryInst (EarlyLowering slice) → Bool
+  | .call _ _ _ checks => checks.all discharged
+  | .op (opcode := opcode) (types := inputs) (ty := output) _ _ _ checks addresses =>
+    checks.all discharged ||
+      (decide (opcode = .arithmetic (.plain .add)) && addresses.isEmpty &&
+        (match inputs, output with
+        | [.scalar (.int lhs), .scalar (.int rhs)], .scalar (.int result) =>
+          decide (lhs = result ∧ rhs = result)
+        | _, _ => false) &&
+        checks.all (fun check => discharged check || (check.trap == .overflow && check.discriminator == 0)))
+  | _ => true
+
+private def checkSupportedInstruction (site : Occurrence) :
+    (inst : MemoryInst (EarlyLowering slice)) →
+      CheckM { result : Bool // result = supportedInstruction inst }
+  | .call _ _ _ checks =>
+    meteredAll site discharged (fun check => pure ⟨discharged check, rfl⟩) checks
+  | .op (opcode := opcode) (types := inputs) (ty := output) _ _ _ checks addresses => do
+    let inactive ← meteredAll site discharged (fun check => pure ⟨discharged check, rfl⟩) checks
+    if h : inactive.val = true then
+      return ⟨true, by simp [supportedInstruction, ← inactive.property, h]⟩
+    else
+      let signature := (match inputs, output with
+        | [.scalar (.int lhs), .scalar (.int rhs)], .scalar (.int result) =>
+          decide (lhs = result ∧ rhs = result)
+        | _, _ => false)
+      let eligible := decide (opcode = .arithmetic (.plain .add)) && addresses.isEmpty && signature
+      if valid : eligible = true then
+        let overflow ← meteredAll site _ (fun _ => pure ⟨_, rfl⟩) checks
+        return ⟨overflow.val, by
+          have inactiveFalse := Bool.eq_false_iff.mpr h
+          simp only [supportedInstruction, ← inactive.property, inactiveFalse, Bool.false_or]
+          change overflow.val = (eligible && _)
+          rw [valid, Bool.true_and]
+          exact overflow.property⟩
+      else
+        return ⟨false, by
+          have inactiveFalse := Bool.eq_false_iff.mpr h
+          simp only [supportedInstruction, ← inactive.property, inactiveFalse, Bool.false_or]
+          change false = (eligible && _)
+          simp [Bool.eq_false_iff.mpr valid]⟩
+  | .bind .. | .assign .. | .addWithOverflow .. | .beginLifetime .. | .endLifetime ..
+  | .destructure .. => pure ⟨true, rfl⟩
+
 /-- Check the whole-program residual policy once before walking its blocks. -/
 def checkSegmentSupport (memory : EarlyMem slice profile) (site : Occurrence) :
     CheckM (PLift (memory.SSAResidualChecksSupported = true)) := do
-  for (fn, _, graph) in memory.functions do
-    for block in graph.blocks.toList do
-      for (op, idx) in block.body.zipIdx do
-        let site : Occurrence := ⟨fn, block.id, .instruction idx⟩
-        tick site
-        if let .op _ _ _ checks addresses := op.instruction then
-          chargeRows site checks
-          chargeRows site addresses
-  require ⟨``Memory.SSAResidualChecksSupported, 1⟩ site (memory.SSAResidualChecksSupported = true)
+  let supported ← meteredAll site
+    (fun (_, _, graph) => graph.blocks.toList.all fun block =>
+      block.body.all fun op => supportedInstruction op.instruction)
+    (fun (fn, _, graph) => do
+      let blocks ← meteredArrayRows site graph.blocks
+      let checked ← meteredAll site
+        (fun block => block.body.all fun op => supportedInstruction op.instruction)
+        (fun block => meteredAll ⟨fn, block.id, .boundary 0⟩
+          (fun op => supportedInstruction op.instruction)
+          (fun op => checkSupportedInstruction ⟨fn, block.id, .boundary 0⟩ op.instruction)
+          block.body)
+        blocks.val
+      return ⟨checked.val, by rw [checked.property, blocks.property]⟩)
+    memory.functions
+  let accepted ← require ⟨``Memory.SSAResidualChecksSupported, 1⟩ site (supported.val = true)
+  return ⟨by
+    rw [supported.property] at accepted
+    unfold Memory.SSAResidualChecksSupported
+    refine Eq.trans ?_ accepted.down
+    apply congrArg (List.all memory.functions)
+    funext row
+    obtain ⟨fn, locals, graph⟩ := row
+    apply congrArg (List.all graph.blocks.toList)
+    funext block
+    apply congrArg (List.all block.body)
+    funext op
+    cases op.instruction <;> rfl⟩
 
 /-- Walk a source block using the graph and its checked uniqueness proof. -/
 def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)

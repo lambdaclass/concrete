@@ -235,14 +235,14 @@ function. Block projections equal the sealed `incomingBindings` definition.
 Entry checks, edge slots, and edge captures all use that table. The registered
 checker also uses it to reconstruct the producer's allocation witness.
 Candidate construction shares its own table before register formation.
-The metered worklist is on the checker path. Some compound operations still
-reserve work before calling specification traversals, including add-shape
-extraction and binding-event collection.
+The checker meters the worklist, binding-event collection, and residual-support
+preflight. Add-shape extraction still reserves work before invoking the
+specification traversal.
 [Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
 
-The default is 1,048,576 steps, 2.27 times the largest measured budget use
-(462,729 steps). The registered entry re-entry fixture accepts at 740 steps
-and reports the first excess attempt when limited to 739. Measurements use
+The default is 1,048,576 steps, 2.24 times the largest measured budget use
+(468,329 steps). The registered entry re-entry fixture accepts at 763 steps
+and reports the first excess attempt when limited to 762. Measurements use
 `LEAN_NUM_THREADS=4` and `bash scripts/proofs/ssa-cert-bench.sh 4` in
 `nix develop`. Compiled time includes candidate construction, formation, and
 validation. Checker time is a second validation of the emitted SSA through
@@ -250,14 +250,14 @@ the producer checker.
 
 | Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 functions | 41,119 | 50.8 | 34.1 |
-| Functions, two diamonds and four live roots each | 32 functions | 462,729 | 522.2 | 394.9 |
-| One CFG, chain | 4 blocks | 845 | 4.2 | 0.9 |
-| One CFG, chain | 32 blocks | 20,263 | 42.5 | 14.1 |
-| One CFG, chain | 64 blocks | 74,135 | 370.8 | 49.9 |
-| One function, two diamonds | 4 live roots | 9,850 | 14.9 | 8.0 |
-| One function, two diamonds | 32 live roots | 155,408 | 178.9 | 103.5 |
-| One function, 22 diamonds and four live roots | 68 blocks | 329,700 | 568.0 | 234.5 |
+| Functions, two diamonds and four live roots each | 4 functions | 41,819 | 50.8 | 33.9 |
+| Functions, two diamonds and four live roots each | 32 functions | 468,329 | 532.3 | 402.0 |
+| One CFG, chain | 4 blocks | 864 | 4.3 | 0.9 |
+| One CFG, chain | 32 blocks | 20,366 | 42.6 | 14.2 |
+| One CFG, chain | 64 blocks | 74,334 | 370.2 | 50.9 |
+| One function, two diamonds | 4 live roots | 10,025 | 15.2 | 8.1 |
+| One function, two diamonds | 32 live roots | 156,143 | 181.0 | 105.1 |
+| One function, 22 diamonds and four live roots | 68 blocks | 331,375 | 582.0 | 275.7 |
 
 The chain adds empty jump blocks to a graph with one virtual live-in.
 The worklist uses one adjacency table per graph and projects its visited set
@@ -270,23 +270,24 @@ declaration admission. The smallest chain has two blocks.
 
 | Family | Kernel time at smallest size (ms) | Kernel time at size 8 (ms) |
 | --- | ---: | ---: |
-| Functions, two diamonds and four live roots each | 5,207.8 | 46,245.0 |
-| One CFG, chain blocks | 172.1 | 850.1 |
-| One function, two diamonds, live roots | 2,102.1 | 11,759.2 |
+| Functions, two diamonds and four live roots each | 6,249.0 | 47,620.3 |
+| One CFG, chain blocks | 216.7 | 937.0 |
+| One function, two diamonds, live roots | 2,390.7 | 12,053.8 |
 
-The 64-block chain certificate took 46,190.9 ms in the kernel. Kernel timing
-for the 68-block, four-live-root case was incomplete after 120- and 240-second
-attempts. The compiled checker accepted that case in the table above.
+The 64-block chain certificate took 47,280.8 ms in the kernel. On the previous
+revision, kernel timing for the 68-block, four-live-root case was incomplete
+after 120- and 240-second attempts. The compiled checker accepted that case
+in the table above.
 
 The registered fixtures also use kernel admission of a reflexivity proof of
 producer success.
 
 | Registered fixture | Checker steps | Kernel time (ms) |
 | --- | ---: | ---: |
-| Destructure | 228 | 105.5 |
-| Residual adds | 557 | 228.1 |
-| Reconciled edge | 267 | 112.1 |
-| Entry re-entry | 740 | 327.4 |
+| Destructure | 236 | 123.4 |
+| Residual adds | 578 | 237.4 |
+| Reconciled edge | 272 | 116.2 |
+| Entry re-entry | 763 | 345.4 |
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 
