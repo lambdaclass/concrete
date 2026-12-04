@@ -64,6 +64,16 @@ theorem LinearRegisterCoverage.available {slice : Slice}
     obtain ⟨root, bound⟩ := coverage ty reg declared copy initialized
     exact (fresh root ty reg bound op member ⟨ty, reg⟩ defined rfl).elim
 
+/-- A linear register can name only one root in the checked environment.
+The same Copy register can name multiple roots. -/
+def LinearRegisterNames {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    (rho : Rho language.operands.Ty lang.literal) : Prop :=
+  ∀ {root other ty otherTy} {reg : SSAValue _ ty} {otherReg : SSAValue _ otherTy},
+    language.operands.isCopy ty = false →
+    rho root = some ⟨ty, .value reg⟩ →
+    rho other = some ⟨otherTy, .value otherReg⟩ →
+    reg.id = otherReg.id → root = other
+
 /-- A suspended pair saves the caller's register environment before the
 result write, together with the checked destination and the environment
 that the write will establish. -/
@@ -76,6 +86,7 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
         (SSA.baseOf (language := language) ssa p.frame) before p q)
       (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
         (SSA.baseOf (language := language) ssa p.frame) before q)
+      (names : LinearRegisterNames (language := language) before)
       (destination : CallDestRenames (language := language) before src dest after)
       (tail : CallStack source ssa p.callers q.callers) :
       CallStack source ssa
@@ -100,10 +111,11 @@ theorem CallStack.resume
         (Memory.ReturnAt.resume caller rest endedP) (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       LinearRegisterCoverage (ssa.regView (language := language)).metaView base before
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
+      LinearRegisterNames (language := language) before ∧
       CallStack source ssa rest targetRest := by
   cases stack with
-  | push point coverage dest tail =>
-    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, tail⟩
+  | push point coverage names dest tail =>
+    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, names, tail⟩
 
 /-- The active checked environment describes both Copy and non-Copy
 register values. Each suspended frame keeps its own environment. -/
@@ -114,6 +126,7 @@ structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang
     (SSA.baseOf (language := language) ssa p.frame) rho p q
   coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
     (SSA.baseOf (language := language) ssa p.frame) rho q
+  names : LinearRegisterNames (language := language) rho
   callers : CallStack source ssa p.callers q.callers
 
 theorem initialStackedInstructionPoint {slice : Slice}
@@ -125,7 +138,7 @@ theorem initialStackedInstructionPoint {slice : Slice}
       (memory.entryState (language := sliceLanguage slice))
       (ssa.regView (language := sliceLanguage slice)).entryState :=
   by
-    refine ⟨(initialInstructionPoint static entry).1, ?_, .nil⟩
+    refine ⟨(initialInstructionPoint static entry).1, ?_, nofun, .nil⟩
     intro _ _ _ _ impossible
     cases impossible
 

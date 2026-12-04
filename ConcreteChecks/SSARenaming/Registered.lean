@@ -155,12 +155,12 @@ load and assignment emitted by the reference producer. -/
 theorem registeredPhysicalCopyAssignment :
     let view := copyLoadOutput.regView (language := sliceLanguage slice0)
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyLoadOutput mainFn
-    ∃ before targetBlock start, ∀ p q next,
+    ∃ before after targetBlock start, ∀ p q next,
       q.frame = mainFn → q.block = targetBlock → q.instruction = start →
       StackedInstructionPoint copyLoadInput copyLoadOutput before p q →
       copyLoadInput.InstructionStep p next false (.assign (bytePlace 1) (.copy (bytePlace 0))) false →
-      ∃ loaded qNext, view.StepOutcome q loaded false ∧ view.StepOutcome loaded qNext false ∧
-        InstructionPoint copyLoadInput view.metaView registerBase before next qNext := by
+      ∃ qNext, Steps (fun a b => view.StepOutcome a b false) q qNext ∧
+        InstructionPoint copyLoadInput view.metaView registerBase after next qNext := by
   let graph := (copyLoadInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   have evidence := buildSSA_instruction copyLoadBuilt (fn := mainFn)
@@ -168,7 +168,7 @@ theorem registeredPhysicalCopyAssignment :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact StoredInstRenaming.materializedTransferWithLoad (mode := .copy) (bind := false) stored (buildSSA_wf copyLoadBuilt)
+    exact StoredInstRenaming.transfer (bind := false) stored (buildSSA_wf copyLoadBuilt) evidence.1.2
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -283,7 +283,7 @@ theorem residualVirtualBind :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact StoredInstRenaming.virtualTransfer (bind := true) stored (buildSSA_wf initializedResidualBuilt)
+    exact StoredInstRenaming.transfer (bind := true) stored (buildSSA_wf initializedResidualBuilt) evidence.1.2
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

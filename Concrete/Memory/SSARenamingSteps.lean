@@ -2122,30 +2122,6 @@ theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
     exact destructure_step (fn := fn) (block := block) (idx := idx) (origin := origin) (.destructure read fields) point.metadata.declarations.symm state parameters
       (fun _ _ shared => shared) step
 
-/-- A dropped binding or a stored assignment uses the same read
-correspondence. When an assignment is stored, the write uses the backing
-at the source state after that read. -/
-theorem InstructionPoint.transferWithoutLoad {source target : Memory lang profile}
-    {base p q ty site origin read val dst ops origins bind}
-    {rho afterRead after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
-    (readRename : ReadRenames (language := language) site rho (ty := ty) read [] val afterRead)
-    (destRename : TransferDestRenames afterRead origin dst val ops origins after)
-    (progress : ∃ next, source.InstructionStep p next false (transferInstruction bind dst read) false) :
-    ∃ value sourceRead, source.readValue p read = some (value, sourceRead) ∧
-      OperandState source target base p q read val ∧
-      match dst.storage with
-      | .virtual => True
-      | .materialized => ExistingDestinationState source target sourceRead q dst (.place dst.logical) := by
-  obtain ⟨next, step⟩ := progress
-  obtain ⟨value, sourceRead, _, evaluated, written, _⟩ := transfer_read_write step
-  refine ⟨value, sourceRead, evaluated, point.virtualOperandState readRename rfl evaluated, ?_⟩
-  cases destRename with
-  | virtual => trivial
-  | materialized =>
-    exact (point.afterVirtualRead readRename evaluated).toInstructionBacking.materializedDestination
-      (write_tracked written)
-
 /-- A virtual bind or assignment changes the name in the source
 environment and uses the already prepared target operand as its value. -/
 theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
@@ -2351,39 +2327,6 @@ theorem InstructionPoint.advanceTarget {source target : Memory lang profile}
     cases operand with
     | literal => rfl
     | value reg => exact (loadValue_advance (m := target) q (BIR.register base reg)).symm
-
-/-- A virtual transfer with no synthetic operand load stutters on the
-target. The source write updates the environment and advances the source PC. -/
-theorem InstructionPoint.virtualTransferWithoutLoad
-    {source target : Memory lang profile}
-    {base p q next ty site origin read operand root bind ops origins}
-    {before afterRead after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base before p q)
-    (readRename : ReadRenames (language := language) site before (ty := ty) read [] operand afterRead)
-    (destRename : TransferDestRenames (language := language) afterRead origin
-      (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) operand ops origins after)
-    (step : source.InstructionStep p next false
-      (transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) read) false) :
-    ops = [] ∧ next.instruction = p.instruction + 1 ∧
-      InstructionPoint source target base after next q := by
-  cases destRename
-  obtain ⟨value, evaluated, saved, read, write, rfl⟩ := transfer_read_write step
-  have agreement := point.virtualOperand readRename rfl read
-  have evaluatedPoint := point.afterVirtualRead readRename read
-  have savedPoint : InstructionPoint source target base _ saved q :=
-    ⟨evaluatedPoint.toInstructionBacking.afterVirtualWrite write,
-      evaluatedPoint.virtual.afterTransfer agreement write⟩
-  have readPC := (Memory.readValue_frame read).instruction
-  have writePC : saved.instruction = evaluated.instruction := by
-    have ran := write.2.2.1
-    simp only [Memory.writeValue] at ran
-    split at ran
-    · cases ran
-    · obtain ⟨owners, _, equation⟩ := Option.bind_eq_some_iff.mp ran
-      change some (storeVirtualRoot evaluated root ty value owners) = some saved at equation
-      cases Option.some.inj equation
-      rfl
-  exact ⟨rfl, congrArg (· + 1) (writePC.trans readPC), savedPoint.advanceSource⟩
 
 theorem InstructionBacking.afterFirstWriteBacking {source target : Memory lang profile}
     {base p q opened mid saved flagOpen}

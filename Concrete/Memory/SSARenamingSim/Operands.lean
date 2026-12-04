@@ -235,4 +235,62 @@ theorem readCopyOperands_of_values {language : CoreLanguage}
     have tail := ih (fun arg member => copies arg (.tail _ member)) agreeRest
     simp [Memory.readOperands, BIR.operand, read, tail, bind, Option.bind]
 
+theorem ReadRenames.consumePreservesNames
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {source : Memory lang profile} {p read : MemoryRegisters language profile}
+    {site ty} {before after : Rho language.operands.Ty lang.literal}
+    {src : MemoryRead _ lang.literal ty} {operand loads value}
+    (rename : ReadRenames (language := language) site before src loads operand after)
+    (evaluated : source.readValue p src = some (value, read))
+    (unique : LinearRegisterNames (language := language) before)
+    (fresh : ∀ {root otherTy} {other : SSAValue _ otherTy},
+      before root = some ⟨otherTy, .value other⟩ →
+      ∀ {reg mode place}, loads = [.synthetic site (.load mode (ty := ty) reg place)] → reg.id ≠ other.id)
+    {base root argTy} {reg : SSAValue _ argTy}
+    (bound : after root = some ⟨argTy, .value reg⟩) :
+    ∀ place, BIR.registerRead (lang := lang) base operand = .move place →
+      place.logical.root ≠ (BIR.register (language := language) base reg).logical.root := by
+  intro place moved same
+  cases operand with
+  | literal _ => cases moved
+  | value used =>
+    by_cases copy : language.operands.isCopy ty = true
+    · simp only [BIR.registerRead, copy, ↓reduceIte] at moved
+      cases moved
+    · simp only [BIR.registerRead, Bool.eq_false_iff.mpr copy, Bool.false_eq_true, ↓reduceIte] at moved
+      cases moved
+      have sameId := Nat.add_left_cancel (congrArg PlaceId.id same)
+      cases rename with
+      | virtualCopy _ => exact copy ((Memory.copyRead_iff ..).mp evaluated).1
+      | virtualMove binding =>
+        have equal := unique (Bool.eq_false_iff.mpr copy) binding (by
+          unfold updateRho at bound
+          split at bound
+          · cases bound
+          · exact bound) sameId
+        simp [updateRho, equal] at bound
+      | materializedCopy => exact fresh bound rfl sameId
+      | materializedMove => exact fresh bound rfl sameId
+
+/-- Consume a prepared operand through the decoded register view. A move
+must leave every name in the remaining environment readable as before. -/
+theorem InstructionPoint.consumeOperand
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {source target : Memory lang profile} {base p q ty value}
+    {rho : Rho language.operands.Ty lang.literal} {operand : SSARead _ lang.literal ty}
+    (point : InstructionPoint source target base rho p q)
+    (available : operandValue target base q operand = some value)
+    (apart : ∀ {root argTy} {reg : SSAValue _ argTy}, rho root = some ⟨argTy, .value reg⟩ →
+      ∀ place, BIR.registerRead (lang := lang) base operand = .move place →
+        place.logical.root ≠ (BIR.register (language := language) base reg).logical.root) :
+    ∃ next, target.readValue q (BIR.registerRead base operand) = some (value, next) ∧
+      InstructionPoint source target base rho p next := by
+  obtain ⟨next, read⟩ := registerRead_of_value point.targetUnaddressed.1 point.targetOwnershipBounded available
+  refine ⟨next, read, ⟨point.toInstructionBacking.afterTargetOperand read, ?_⟩⟩
+  intro root argTy arg bound
+  refine (point.virtual root argTy arg bound).trans ?_
+  cases arg with
+  | literal => rfl
+  | value reg => exact (virtualLoad_afterRead (ty := argTy) (apart bound) read).symm
+
 end Concrete.Memory.SSARenaming
