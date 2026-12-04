@@ -43,7 +43,10 @@ import ConcreteSpec.Proofs.Scalar
 -- At return, use the saved caller destination correspondence from the call
 -- to relate `Memory.ParamOutcome caller.destination.toList values restored next exhausting`
 -- on the two restored caller states and reestablish InstructionPoint there,
--- including an empty destination list when the result is discarded.
+-- using the empty destination list only for returns with no operands.
+-- Use returnDestinationTypes_of_safe at a reached, running return with a
+-- saved caller. Its type equality excludes a nonempty operand list when
+-- caller.destination = none before applying the return simulation.
 -- Take SegmentRenames and TermRenames from the checked block of
 -- ProgramRenaming.renamingOf and use CheckedRenaming.instruction to obtain
 -- InstructionEvidence at the fetched source instruction.
@@ -1739,7 +1742,7 @@ theorem InstructionPoint.virtualTransferWithLoad
           (mode.toMemoryRead ⟨src, .materialized⟩)) false ∧
       exhausting = false ∧
       OperandState source machine base p loaded (mode.toMemoryRead ⟨src, .materialized⟩) (.value temp) ∧
-      VirtualEnvironment source machine base (updateRho rho root (some ⟨ty, .value temp⟩)) next loaded := by
+      InstructionPoint source machine base (updateRho rho root (some ⟨ty, .value temp⟩)) next loaded := by
   obtain ⟨next, sourceStep⟩ := progress
   obtain ⟨actualValue, actualRead, saved, actual, written, advanced⟩ := transfer_read_write sourceStep
   have tracked := read_tracked actual
@@ -1758,10 +1761,12 @@ theorem InstructionPoint.virtualTransferWithLoad
   subst actualRead
   subst actualValue
   subst next
-  have environment := after.virtual.afterTransfer agrees written
-  intro other regTy operand slot
-  exact (loadValue_advance (m := source) _ _).trans
-    (environment other regTy operand slot)
+  have savedPoint : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn)
+      (updateRho rho root (some ⟨ty, .value temp⟩)) saved loaded :=
+    ⟨after.toInstructionBacking.afterVirtualWrite written,
+      after.virtual.afterTransfer agrees written⟩
+  exact savedPoint.advanceSource
 
 /-- An ordinary checked-add derivation supplies its exact load interval
 and the destination definitions of the instruction fetched after it. -/

@@ -528,6 +528,35 @@ theorem instructionOutcome_of_safe {memory : Memory lang profile}
   have executed := outcome.instructionAt found fetched
   exact ⟨_, mode, executed⟩
 
+/-- A non-hosted return in a safe execution must satisfy the return
+signature of its saved continuation. In particular a discarded destination
+admits only an empty operand list. -/
+theorem returnDestinationTypes_of_safe {memory : Memory lang profile}
+    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {operand caller rest}
+    (safe : ProgramSafe (Memory.Execution (language := language)) memory)
+    (reached : (Memory.Execution (language := language)).finite memory p)
+    (running : p.resourceExhausted = false)
+    (found : memory.blockAt p = some block)
+    (pc : p.instruction = block.body.length)
+    (ending : block.ending = .ret operand)
+    (callers : p.callers = caller :: rest) :
+    operand.toList.map Sigma.fst = caller.destination.toList.map Sigma.fst := by
+  have absent := Memory.terminalObservation_of_nonEntry_ret running found pc ending callers
+  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
+    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
+    · exact existsStep
+    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
+      intro obs result
+      have impossible := Memory.execution_result_iff.mp result
+      simp [Memory.hostedResult, absent] at impossible
+  obtain ⟨next, step⟩ := progresses
+  obtain ⟨_, _, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
+  have returned := outcome.terminatorAt found (List.getElem?_eq_none (Nat.le_of_eq pc.symm))
+  rw [ending] at returned
+  obtain ⟨saved, tail, _, _, _, savedCallers, _, _, types, _⟩ := returned
+  obtain ⟨rfl, rfl⟩ := List.cons.inj (savedCallers.symm.trans callers)
+  exact types
+
 /-- At a safe source checked add, both existing destinations have a
 successful source write. The checked add itself has no terminal trap or
 allocation choice. -/
@@ -1822,7 +1851,7 @@ theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
       (q := p) (opened := p) (by rw [write_live written]; rfl) written).trans
       (environment _ _ _ original)
 
-private theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profile}
+theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profile}
     {p q saved ty root value}
     (point : InstructionBacking source target p q)
     (write : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
@@ -1848,7 +1877,7 @@ private theorem InstructionBacking.afterVirtualWrite {source target : Memory lan
     · intro other classified
       exact virtualWrite_preserves_detached (point.sourceDetached other classified) write
 
-private theorem InstructionPoint.advanceSource {source target : Memory lang profile}
+theorem InstructionPoint.advanceSource {source target : Memory lang profile}
     {base p q rho} (point : InstructionPoint source target base rho p q) :
     InstructionPoint source target base rho p.advance q := by
   rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
