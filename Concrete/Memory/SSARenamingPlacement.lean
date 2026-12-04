@@ -673,19 +673,22 @@ theorem buildSSA_placementMetadata {slice : Slice}
     PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView memory
       (fun fn root => ∃ ty, memory.rootType (language := sliceLanguage slice) fn root = some ty ∧
         memory.classAt (language := sliceLanguage slice) fn root = some .materialized) := by
-  have frame := buildSSA_frameCompat built
-  have headers :
-      (ssa.regView (language := sliceLanguage slice)).metaView.layouts = memory.layouts ∧
-      (ssa.regView (language := sliceLanguage slice)).metaView.declarations = memory.declarations := by
-    obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
-    exact ⟨rfl, rfl⟩
-  refine ⟨?_, ?_, headers.1, ?_, headers.2⟩
+  have static := buildSSA_static built
+  have frame fn root ty (declared : memory.rootType (language := sliceLanguage slice) fn root = some ty) :=
+    static.compat fn (by
+      change ((AList.lookup memory.functions fn).bind (fun row => AList.lookup row.1 root)) =
+        some ty at declared
+      change ((AList.lookup memory.functions fn).map Prod.snd).isSome = true
+      cases found : AList.lookup memory.functions fn with
+      | none => simp [found] at declared
+      | some _ => rfl)
+  refine ⟨?_, ?_, static.header.2.2.1, ?_, static.header.2.2.2.2⟩
   · rintro fn root ⟨ty, declared, materialized⟩
-    exact ((frame fn).types root ty declared materialized).trans declared.symm
+    exact ((frame fn root ty declared).types root ty declared materialized).trans declared.symm
   · rintro fn root ⟨ty, declared, materialized⟩
-    exact ((frame fn).classes root ty declared materialized).trans materialized.symm
+    exact ((frame fn root ty declared).classes root ty declared materialized).trans materialized.symm
   · rintro fn root ⟨ty, declared, materialized⟩
-    exact (frame fn).mutable root ty declared materialized
+    exact (frame fn root ty declared).mutable root ty declared materialized
 
 variable {scope : FnId → PlaceId → Prop}
 

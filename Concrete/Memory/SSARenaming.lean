@@ -1097,18 +1097,6 @@ theorem SSA.baseOf_of_lookup {ssa : SSA lang profile} {fn locals graph}
     SSA.baseOf (language := language) ssa fn = graphBase locals graph := by
   simp [SSA.baseOf, found]
 
-/-- Register placement preserves declared materialized locals. The source
-storage table can also contain unused keys without a local declaration. -/
-structure FrameCompat (memory : Memory lang profile) (ssa : SSA lang profile) (fn : FnId) : Prop where
-  types : ∀ p ty, memory.rootType fn p = some ty → memory.classAt fn p = some .materialized →
-    (ssa.regView (language := language)).metaView.rootType fn p = some ty
-  classes : ∀ p ty, memory.rootType fn p = some ty → memory.classAt fn p = some .materialized →
-    (ssa.regView (language := language)).metaView.classAt fn p = some .materialized
-  layouts : ∀ p, (ssa.regView (language := language)).metaView.layoutAt fn p = memory.layoutAt fn p
-  mutable : ∀ p ty, memory.rootType fn p = some ty → memory.classAt fn p = some .materialized →
-    ((AList.lookup (ssa.regView (language := language)).metaView.mutableLocals fn).getD []).contains p =
-      ((AList.lookup memory.mutableLocals fn).getD []).contains p
-
 -- The checker witness carries the local derivation at each source point.
 -- The block relation is a parameter here so the port can exercise the final
 -- carrier without assuming the spike's old entry and two-block edge layout.

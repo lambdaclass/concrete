@@ -18,8 +18,9 @@ theorem buildSSA_ne_resource {slice : Slice} {profile : Profile} (memory : Early
       | ok functions =>
         cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
             (Register.candidate memory functions) <;>
-          cases adds : Register.checkAdds memory (Register.candidate memory functions) <;>
-          simp [formed, adds, Except.mapError, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+          cases adds : SSAStaticCheck.checkAdds memory (Register.candidate memory functions) <;>
+          cases static : SSAStaticCheck.checkStatic memory (Register.candidate memory functions) <;>
+          simp [formed, adds, static, staticRefusal, Except.mapError, throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
     · simp [preflightResidualChecks, supported, preflightLifetimes, lifetimes,
         lifetimeRefusal, bind, Except.bind]
   · simp [preflightResidualChecks, supported, residualCheckRefusal, bind, Except.bind]
@@ -28,7 +29,8 @@ theorem buildSSA_ne_resource {slice : Slice} {profile : Profile} (memory : Early
 private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
     ∃ functions, Register.lowerFunctions memory.storage memory.functions = .ok functions ∧
-      ssa = Register.candidate memory functions ∧ ssa.WF (language := EarlyLang slice) := by
+      ssa = Register.candidate memory functions ∧ ssa.WF (language := EarlyLang slice) ∧
+      SSAStaticCheck.StaticFacts memory ssa := by
   unfold buildSSA at built
   cases pre : preflightResidualChecks memory with
   | error => simp [pre, bind, Except.bind] at built
@@ -44,17 +46,28 @@ private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : Ea
         | false =>
           simp [pre, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
         | true =>
-          cases adds : Register.checkAdds memory (Register.candidate memory functions) with
+          cases adds : SSAStaticCheck.checkAdds memory (Register.candidate memory functions) with
           | false =>
             simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, throw] at built
           | true =>
-            simp [pre, lifetimes, lowered, formed, adds, Except.mapError, bind, Except.bind, pure, Except.pure] at built
-            exact ⟨functions, rfl, built.symm, built ▸ (Concrete.SSA.checkHandoff_iff _).mp formed⟩
+            cases static : SSAStaticCheck.checkStatic memory (Register.candidate memory functions) with
+            | false =>
+              simp [pre, lifetimes, lowered, formed, adds, static, Except.mapError, bind, Except.bind, throw] at built
+            | true =>
+              simp [pre, lifetimes, lowered, formed, adds, static, Except.mapError, bind, Except.bind, pure, Except.pure] at built
+              subst ssa
+              exact ⟨functions, rfl, rfl, (Concrete.SSA.checkHandoff_iff _).mp formed,
+                SSAStaticCheck.checkStatic_sound static adds⟩
+
+theorem buildSSA_static {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
+    SSAStaticCheck.StaticFacts memory ssa :=
+  (buildSSA_result built).choose_spec.2.2.2
 
 theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
     ssa.WF (language := EarlyLang slice) :=
-  (buildSSA_result built).choose_spec.2.2
+  (buildSSA_result built).choose_spec.2.2.1
 
 /-- Invert successful production to recover the function table actually
 passed to the handoff checker. -/
