@@ -121,7 +121,7 @@ def edgeOutput : Output :=
 private theorem registered {m : Mem} {s : Output} (run : edge.run m = .ok s) :
     s.WF (language := L) := buildSSA_wf run
 
-private theorem registeredCandidate {m : Mem} {functions} {expected : Output}
+theorem registeredCandidate {m : Mem} {functions} {expected : Output}
     (lowered : Register.lowerFunctions m.storage m.functions = .ok functions)
     (candidate : Register.candidate m functions = expected)
     (accepted : (edge.run m).isOk = true) :
