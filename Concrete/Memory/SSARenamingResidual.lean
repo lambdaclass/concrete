@@ -1019,7 +1019,7 @@ inductive OperandLoadRun
       OperandLoadRun source ssa fn block loads addIdx i
         ((⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩, some i) :: reads) p q endState
 
-private theorem StoredLoadPrefix.loadDefinitionsDistinct
+theorem StoredLoadPrefix.loadDefinitionsDistinct
     {ssa : SSA (sliceLoweringLanguage slice) profile}
     (wf : ssa.WF (language := sliceLanguage slice))
     {fn block addIdx loads op} (prefixLoads : StoredLoadPrefix ssa fn block addIdx loads op)

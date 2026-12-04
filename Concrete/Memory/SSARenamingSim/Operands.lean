@@ -14,15 +14,17 @@ private theorem materializedLoadFresh {slice : Slice}
     ∀ root ty' (other : SSAValue EarlyTy ty'), rho root = some ⟨ty', .value other⟩ → other.id ≠ reg.id :=
   fun root ty' other binding => fresh root ty' other binding _ (.head _) ⟨_, reg⟩ (by simp [opDefs])
 
-private theorem moveRead_cannot_copy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value}
-    (copy : language.operands.isCopy ty = true)
-    (read : memory.readValue p (.move place) = some (value, next)) : False := by
-  have permitted := ((Memory.moveRead_iff memory p place).mp (by rw [read]; rfl)).1
-  simp [Memory.ownerView, Own.move, Own.slot, copy] at permitted
+private def LoadAvailability {slice : Slice} {profile : Profile}
+    (target : ReferenceSSA.EarlyMem slice profile) (base : Nat)
+    (q : MemoryRegisters (sliceLanguage slice) profile)
+    (loads : List (SSAOp (sliceLoweringLanguage slice))) : Prop :=
+  ∀ {ty site mode place} (reg : SSAValue EarlyTy ty),
+    .synthetic site (.load mode reg place) ∈ loads →
+    let root := (BIR.register (language := sliceLanguage slice) base reg).logical.root
+    target.rootType q.frame root = some ty → q.initialized.contains root = true →
+      (sliceLanguage slice).operands.isCopy ty = true
 
-private theorem prependCopyLoads {slice : Slice} {profile : Profile}
+private theorem prependLoads {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx fullLoads op} (stored : StoredLoadPrefix ssa fn block idx fullLoads op)
     (formed : ssa.WF (language := sliceLanguage slice))
@@ -36,7 +38,8 @@ private theorem prependCopyLoads {slice : Slice} {profile : Profile}
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
     (fresh : ReferenceSSA.Register.Env.AvoidsDefs before (List.append loads [op]))
     (checked : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2)
-    (copies : ∀ read ∈ reads, (sliceLanguage slice).operands.isCopy read.1 = true)
+    (available : LoadAvailability (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf ssa fn) q loads)
     (evaluated : source.readOperands reads p = some (values, ps)) :
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
@@ -56,8 +59,6 @@ private theorem prependCopyLoads {slice : Slice} {profile : Profile}
     obtain ⟨⟨tailValues, finalRead⟩, evaluatedRest, equation⟩ := Option.bind_eq_some_iff.mp pending
     have checkedRest : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2 :=
       fun arg member => checked arg (.tail _ member)
-    have copyTail : ∀ arg ∈ reads, (sliceLanguage slice).operands.isCopy arg.1 = true :=
-      fun arg member => copies arg (.tail _ member)
     have skip (noLoads : loads = []) :
         ∃ final, Steps (fun a b => (ssa.regView (language := sliceLanguage slice)).StepOutcome a b false) q final ∧
           final.resourceExhausted = q.resourceExhausted ∧
@@ -72,7 +73,8 @@ private theorem prependCopyLoads {slice : Slice} {profile : Profile}
         exact fresh root ty reg (logical.lookupBefore binding) operation
           (by simpa [noLoads] using member) defined inDefs
       obtain ⟨final, steps, running, ran⟩ := ih intervalTail frame atBlock pc
-        (point.afterVirtualRead logical evaluatedFirst) freshTail checkedRest copyTail evaluatedRest
+        (point.afterVirtualRead logical evaluatedFirst) freshTail checkedRest
+          (fun reg member => available reg (by simpa [noLoads] using member)) evaluatedRest
       have tag : operandReadIndex done.length ⟨ty, read⟩ = none := logical.loadIndex.1
       exact ⟨final, steps, running, by
         change OperandLoadRun source ssa fn block fullLoads idx done.length
@@ -81,29 +83,36 @@ private theorem prependCopyLoads {slice : Slice} {profile : Profile}
               done.length + 1 else done.length) reads) p q final
         rw [tag]
         exact .skip logical evaluatedFirst ran⟩
-    cases first with
-    | literal | virtualCopy _ | virtualMove _ => exact skip rfl
-    | materializedMove =>
-      exact (moveRead_cannot_copy (copies _ (.head _)) evaluatedFirst).elim
-    | @materializedCopy place reg =>
-      let load : SSAOp (sliceLoweringLanguage slice) := RegOp.synthetic (site n) (SyntheticInst.load .copy reg place)
+    have materialized {mode : ReadMode} {place : Place EarlyTy ty} {reg : SSAValue EarlyTy ty}
+        (readEq : read = mode.toMemoryRead ⟨place, .materialized⟩)
+        (loadEq : loads = [.synthetic (site n) (.load mode reg place)])
+        (envEq : middle = before) :
+        ∃ final, Steps (fun a b => (ssa.regView (language := sliceLanguage slice)).StepOutcome a b false) q final ∧
+          final.resourceExhausted = q.resourceExhausted ∧
+          OperandLoadRun source ssa fn block fullLoads idx done.length
+            (indexedOperandReads done.length (⟨ty, read⟩ :: reads)) p q final := by
+      subst read loads middle
+      let load : SSAOp (sliceLoweringLanguage slice) := RegOp.synthetic (site n) (SyntheticInst.load mode reg place)
       have singleton : fullLoads[done.length]? = some load :=
         (congrArg (fun (body : List (SSAOp (sliceLoweringLanguage slice))) => body[done.length]?) interval).trans
           ((List.getElem?_append_right (l₁ := done) (l₂ := load :: tail) (Nat.le_refl _)).trans
             (by rw [Nat.sub_self]; rfl))
       let checkedLoad := stored.atLoad singleton
-      obtain ⟨loaded, step, loadedFrame, loadedBlock, loadedPC, loadRunning⟩ :=
-        checkedLoad.copyLoadStep formed frame atBlock pc point evaluatedFirst
+      obtain ⟨loaded, step, loadedFrame, loadedBlock, loadedPC, loadRunning, initialized⟩ :=
+        checkedLoad.stepLoad formed frame atBlock pc point
+          (available reg (.head _)) evaluatedFirst
       have tick := (checkedLoad.atOperation frame atBlock pc).mp step
       have registerClass := checkedLoad.registerClass (reg := reg) (show ⟨ty, reg⟩ ∈ opDefs load from .head _)
       have placeChecked : SSARenamingCheck.PlaceChecked source fn ⟨place, .materialized⟩ :=
-        checked ⟨ty, .copy ⟨place, .materialized⟩⟩ (.head _)
+        by
+          have evidence := checked ⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩ (.head _)
+          cases mode <;> exact evidence
       obtain ⟨rootTy, declared, classified, _⟩ := placeChecked
       have tracked : ∃ rootTy, source.rootType (language := sliceLanguage slice) p.frame place.root = some rootTy ∧
           source.classAt (language := sliceLanguage slice) p.frame place.root = some .materialized := by
         rw [point.frame, frame]
         exact ⟨rootTy, declared, classified⟩
-      have afterLoad := point.afterSyntheticLoad (mode := .copy) tracked
+      have afterLoad := point.afterSyntheticLoad (mode := mode) tracked
         (frame.symm ▸ registerClass) tick evaluatedFirst (materializedLoadFresh fresh)
       have targetInterval : fullLoads = List.append (List.append done [load]) tail :=
         interval.trans (List.append_assoc done [load] tail).symm
@@ -113,23 +122,59 @@ private theorem prependCopyLoads {slice : Slice} {profile : Profile}
       have lengthEq : (List.append done [load]).length = done.length + 1 := List.length_append
       have atPC : loaded.instruction = idx - fullLoads.length + (List.append done [load]).length :=
         loadedPC.trans ((Nat.add_assoc _ _ _).trans (congrArg (idx - fullLoads.length + ·) lengthEq.symm))
-      obtain ⟨final, steps, running, ran⟩ := ih (done := List.append done [load]) targetInterval loadedFrame loadedBlock atPC afterLoad
-        freshTail checkedRest copyTail evaluatedRest
+      have remaining : LoadAvailability (ssa.regView (language := sliceLanguage slice)).metaView
+          (SSA.baseOf ssa fn) loaded tail := by
+        dsimp only [LoadAvailability]
+        intro argTy loadSite loadMode loadPlace other later declared present
+        apply available other (.tail _ later) ((loadedFrame.trans frame.symm) ▸ declared)
+        rcases initialized _ (List.contains_iff_mem.mp present) with same | already
+        · obtain ⟨j, position⟩ := List.mem_iff_getElem?.mp later
+          have offset := Nat.le_add_right (done.length + 1) j
+          have storedLater : fullLoads[done.length + 1 + j]? =
+              some (.synthetic loadSite (.load loadMode other loadPlace)) := by
+            refine (congrArg (fun (body : List (SSAOp (sliceLoweringLanguage slice))) =>
+              body[done.length + 1 + j]?) targetInterval).trans ?_
+            refine (List.getElem?_append_right (l₁ := List.append done [load]) (l₂ := tail)
+              (by rw [lengthEq]; exact offset)).trans ?_
+            rw [lengthEq, Nat.add_sub_cancel_left]
+            exact position
+          have ordered : done.length < done.length + 1 + j := by omega
+          have distinct := stored.loadDefinitionsDistinct formed ordered singleton storedLater
+          have ids := congrArg PlaceId.id same
+          exact (distinct (by
+            change _ + other.id = _ + reg.id at ids
+            omega)).elim
+        · exact List.contains_iff_mem.mpr already
+      obtain ⟨final, steps, running, ran⟩ := ih (done := List.append done [load]) targetInterval
+        loadedFrame loadedBlock atPC afterLoad freshTail checkedRest remaining evaluatedRest
       have tailRun : OperandLoadRun source ssa fn block fullLoads idx (done.length + 1)
           (indexedOperandReads (done.length + 1) reads) sourceRead loaded final := by
         exact lengthEq ▸ ran
       refine ⟨final, .cons step steps, running.trans loadRunning, ?_⟩
+      have indexEq : operandReadIndex (Literal := (sliceLoweringLanguage slice).literal) done.length ⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩ =
+          some done.length := by cases mode <;> rfl
       change OperandLoadRun source ssa fn block fullLoads idx done.length
-        ((⟨ty, .copy ⟨place, .materialized⟩⟩, some done.length) ::
+        ((⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩,
+          operandReadIndex (Literal := (sliceLoweringLanguage slice).literal) done.length ⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩) ::
+          indexedOperandReads (if (operandReadIndex (Literal := (sliceLoweringLanguage slice).literal) done.length
+            ⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩).isSome then done.length + 1 else done.length)
+            reads) p q final
+      rw [indexEq]
+      change OperandLoadRun source ssa fn block fullLoads idx done.length
+        ((⟨ty, mode.toMemoryRead ⟨place, .materialized⟩⟩, some done.length) ::
           indexedOperandReads (done.length + 1) reads) p q final
       refine .cons frame atBlock pc singleton tracked step ?_
       intro v read alternate
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluatedFirst.symm.trans alternate))
       exact tailRun
 
-/-- Materialized Copy operands produce their checked sequence of synthetic
-loads. Virtual and literal reads advance only the source operand state. -/
-theorem StoredLoadPrefix.runCopyOperands {slice : Slice} {profile : Profile}
+    cases first with
+    | literal | virtualCopy _ | virtualMove _ => exact skip rfl
+    | materializedCopy => exact materialized (mode := .copy) rfl rfl rfl
+    | materializedMove => exact materialized (mode := .move) rfl rfl rfl
+
+/-- Replay the checked prefix in source operand order, including moves. -/
+theorem StoredLoadPrefix.runOperands {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx loads op} (stored : StoredLoadPrefix ssa fn block idx loads op)
     (formed : ssa.WF (language := sliceLanguage slice))
@@ -141,14 +186,16 @@ theorem StoredLoadPrefix.runCopyOperands {slice : Slice} {profile : Profile}
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
     (fresh : ReferenceSSA.Register.Env.AvoidsDefs before (List.append loads [op]))
     (checked : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2)
-    (copies : ∀ read ∈ reads, (sliceLanguage slice).operands.isCopy read.1 = true)
+    (coverage : LinearRegisterCoverage (language := sliceLanguage slice)
+      (ssa.regView (language := sliceLanguage slice)).metaView (SSA.baseOf ssa fn) before q)
     (evaluated : source.readOperands reads p = some (values, ps)) :
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
       final.resourceExhausted = q.resourceExhausted ∧
       OperandLoadRun source ssa fn block loads idx 0 (indexedOperandReads 0 reads) p q final :=
-  prependCopyLoads stored formed rename (done := []) rfl frame atBlock
-    (by simpa only [List.length_nil, Nat.add_zero] using pc) point fresh checked copies evaluated
+  prependLoads stored formed rename (done := []) rfl frame atBlock
+    (by simpa only [List.length_nil, Nat.add_zero] using pc) point fresh checked
+    (fun reg member => coverage.available fresh (List.mem_append_left _ member) (by simp [opDefs])) evaluated
 
 /-- Copying operands that agree with a value list leaves the register
 state untouched, including in the presence of the earlier load prefix. -/

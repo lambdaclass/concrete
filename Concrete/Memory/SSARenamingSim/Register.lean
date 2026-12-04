@@ -271,7 +271,7 @@ theorem registerParam_of_available {target : Memory lang profile}
     exact save opened rfl rfl ⟨detached.zero, detached.address, detached.fields⟩ bounded
       (by simp [opened]) (by rw [ite_eq_right openAlready]; exact begun)
 
-private theorem StoredLoadPrefix.stepLoad {slice : Slice}
+theorem StoredLoadPrefix.stepLoad {slice : Slice}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx site p q ps value ty rho mode} {place : Place EarlyTy ty} {reg : SSAValue EarlyTy ty}
     (stored : StoredLoadPrefix ssa fn block idx [] (.synthetic site (.load mode reg place)))
@@ -286,7 +286,10 @@ private theorem StoredLoadPrefix.stepLoad {slice : Slice}
     (read : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps)) :
     ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
       next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 ∧
-      next.resourceExhausted = q.resourceExhausted := by
+      next.resourceExhausted = q.resourceExhausted ∧
+      ∀ r ∈ next.initialized,
+        r = (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg).logical.root ∨
+        r ∈ q.initialized := by
   obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
   have defs : ⟨ty, reg⟩ ∈ graphDefs graph :=
     List.mem_flatMap.mpr ⟨image, by simpa using Array.mem_of_find?_eq_some found,
@@ -334,16 +337,30 @@ private theorem StoredLoadPrefix.stepLoad {slice : Slice}
     cases tail
     rename_i opened
     have started : opened.block = readTarget.block ∧ opened.instruction = readTarget.instruction ∧
-        opened.frame = readTarget.frame ∧ opened.resourceExhausted = readTarget.resourceExhausted := by
+        opened.frame = readTarget.frame ∧ opened.resourceExhausted = readTarget.resourceExhausted ∧
+        opened.initialized = readTarget.initialized := by
       split at begin
       · cases begin
-        exact ⟨rfl, rfl, rfl, rfl⟩
+        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
       · obtain ⟨blockEq, pcEq, frameEq, _, _, resource⟩ := beginsPoint begin
-        exact ⟨blockEq, pcEq, frameEq, resource⟩
+        refine ⟨blockEq, pcEq, frameEq, resource, ?_⟩
+        rcases begin.2 with ⟨_, eq⟩ | ⟨physical, _⟩
+        · cases eq
+          rfl
+        · rw [cls'] at physical
+          cases physical
     obtain ⟨blockEq, pcEq, frameEq, _, _, resource⟩ := writesPoint write
-    exact ⟨frameEq.trans (started.2.2.1.trans (control.frame.trans frame)), blockEq.trans (started.1.trans (control.block.trans atBlock)),
-      congrArg (· + 1) (pcEq.trans (started.2.1.trans (control.instruction.trans pc))), resource.trans (started.2.2.2.trans control.resourceExhausted)⟩
-
+    refine ⟨frameEq.trans (started.2.2.1.trans (control.frame.trans frame)),
+      blockEq.trans (started.1.trans (control.block.trans atBlock)),
+      congrArg (· + 1) (pcEq.trans (started.2.1.trans (control.instruction.trans pc))),
+      resource.trans (started.2.2.2.1.trans control.resourceExhausted), ?_⟩
+    intro r member
+    change r ∈ saved.initialized at member
+    rw [write_initialized write] at member
+    apply Or.imp_right (initialized _)
+    split at member
+    · exact .inr (started.2.2.2.2 ▸ member)
+    · exact (List.mem_cons.mp member).imp_right (started.2.2.2.2 ▸ ·)
 
 /-- Execute a checked materialized operand load in either read mode.
 Coverage and the checked freshness evidence rule out a stale non-Copy
@@ -364,9 +381,11 @@ theorem StoredLoadPrefix.checkedLoadStep {slice : Slice}
     (read : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps)) :
     ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
       next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 ∧
-      next.resourceExhausted = q.resourceExhausted :=
-  stored.stepLoad formed frame atBlock pc point
-    (coverage.available fresh member (by simp [opDefs])) read
+      next.resourceExhausted = q.resourceExhausted := by
+  obtain ⟨next, step, frame, block, pc, resource, _⟩ :=
+    stored.stepLoad formed frame atBlock pc point
+      (coverage.available fresh member (by simp [opDefs])) read
+  exact ⟨next, step, frame, block, pc, resource⟩
 
 /-- Copy loads can also be used at points where no linear coverage has
 yet been established. -/
@@ -381,8 +400,9 @@ theorem StoredLoadPrefix.copyLoadStep {slice : Slice}
     (read : source.readValue p (.copy ⟨place, .materialized⟩) = some (value, ps)) :
     ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
       next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 ∧
-      next.resourceExhausted = q.resourceExhausted :=
-  stored.stepLoad formed frame atBlock pc point
-    (fun _ _ => ((Memory.copyRead_iff ..).mp read).1) read
+      next.resourceExhausted = q.resourceExhausted := by
+  obtain ⟨next, step, frame, block, pc, resource, _⟩ :=
+    stored.stepLoad formed frame atBlock pc point (fun _ _ => ((Memory.copyRead_iff ..).mp read).1) read
+  exact ⟨next, step, frame, block, pc, resource⟩
 
 end Concrete.Memory.SSARenaming

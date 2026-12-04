@@ -97,7 +97,7 @@ theorem destructureConstructEmpty :
       (types := []) emptyPlace () .nil [] []
     ∃ before after targetBlock start, ∀ p q next,
       q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint destructureInput view.metaView registerBase before p q →
+      StackedInstructionPoint destructureInput destructureOutput before p q →
       destructureInput.InstructionStep p next false inst false →
       ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final qNext false ∧
@@ -216,7 +216,7 @@ theorem registeredCopyOperation :
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyOperationOutput mainFn
     ∃ before after targetBlock start, ∀ p q next,
       q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint copyOperationInput view.metaView registerBase before p q →
+      StackedInstructionPoint copyOperationInput copyOperationOutput before p q →
       copyOperationInput.InstructionStep p next false copyOperation false →
       ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final qNext false ∧

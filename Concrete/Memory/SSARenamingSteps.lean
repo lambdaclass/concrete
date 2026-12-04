@@ -1094,6 +1094,14 @@ private theorem memoryWrite_live_initialized {memory : Memory lang profile}
         cases Option.some.inj eq
         exact ⟨rfl, rfl⟩
 
+theorem write_initialized {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    next.initialized = if p.initialized.contains dst.logical.root then p.initialized
+      else dst.logical.root :: p.initialized :=
+  (memoryWrite_live_initialized write).2
+
 theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
     (write : memory.Writes p dst value next ceiling) :

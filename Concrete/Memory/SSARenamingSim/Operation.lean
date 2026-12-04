@@ -39,7 +39,7 @@ theorem StoredInstRenaming.materializedCopyOperation {slice : Slice} {profile : 
     ∃ before after targetBlock start,
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint source view.metaView base before p q →
+        StackedInstructionPoint source ssa before p q →
         source.InstructionStep p next false (.op ⟨dst, .materialized⟩ op args checks addresses) false →
         ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
           view.StepOutcome final targetNext false ∧
@@ -49,7 +49,11 @@ theorem StoredInstRenaming.materializedCopyOperation {slice : Slice} {profile : 
   have destinationEq := physicalDestination destination
   subst dest
   refine ⟨before, afterReads, targetBlock, atIndex - loads.length, ?_⟩
-  intro p q next frame atBlock pc point step
+  intro p q next frame atBlock pc stacked step
+  have callerFrame := stacked.active.frame.trans frame
+  have point := stacked.active
+  have coverage := stacked.coverage
+  rw [callerFrame] at point coverage
   obtain ⟨values, ps, resolved, result, effects, changed, pSaved, evaluated,
     normal, resolution, ran, _, sourceWrite, rfl⟩ := step
   obtain ⟨rfl, computed, rfl, rfl⟩ := ran
@@ -60,8 +64,8 @@ theorem StoredInstRenaming.materializedCopyOperation {slice : Slice} {profile : 
   let target := view.metaView
   have reads : source.readOperands (typedArgs args) p = some (values, ps) :=
     (readArgs_eq_readOperands args p).symm.trans evaluated
-  obtain ⟨final, steps, _, run⟩ := atOp.runCopyOperands formed rename.operands frame atBlock pc point fresh
-    checked.2.1 (fun arg member => copies arg.1 (typedArgs_typeIn args arg member)) reads
+  obtain ⟨final, steps, _, run⟩ := atOp.runOperands formed rename.operands frame atBlock pc point fresh
+    checked.2.1 coverage reads
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ :=
     atOp.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, evaluatedSource, agreement, prepared⟩ :=
@@ -109,21 +113,24 @@ theorem StoredInstRenaming.copyOperationTrap {slice : Slice} {profile : Profile}
     (static : SSAStaticCheck.StaticFacts source ssa)
     (copies : ∀ ty ∈ types, (sliceLanguage slice).operands.isCopy ty = true) :
     let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before targetBlock start,
       ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
         source.blockAt p = some sourceBlock →
         sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         p.resourceExhausted = false → q.resourceExhausted = false →
-        InstructionPoint source view.metaView base before p q →
+        StackedInstructionPoint source ssa before p q →
         source.instructionTrap p (.op dst op args checks addresses) = some kind →
         ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
           source.terminalObservation p = view.terminalObservation final := by
   obtain ⟨before, _, _, loads, operands, dest, targetBlock, atIndex, rename, _, atOp, fresh⟩ :=
     stored.operationParts
   refine ⟨before, targetBlock, atIndex - loads.length, ?_⟩
-  intro p q sourceBlock kind sourceFound sourceOp frame atBlock pc sourceRunning targetRunning point trap
+  intro p q sourceBlock kind sourceFound sourceOp frame atBlock pc sourceRunning targetRunning stacked trap
+  have callerFrame := stacked.active.frame.trans frame
+  have point := stacked.active
+  have coverage := stacked.coverage
+  rw [callerFrame] at point coverage
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   have trapped :
@@ -132,8 +139,8 @@ theorem StoredInstRenaming.copyOperationTrap {slice : Slice} {profile : Profile}
   obtain ⟨⟨values, ps⟩, sourceRead, first⟩ := Option.bind_eq_some_iff.mp trapped
   have evaluation : source.readOperands (typedArgs args) p = some (values, ps) :=
     (readArgs_eq_readOperands args p).symm.trans sourceRead
-  obtain ⟨final, steps, running, run⟩ := atOp.runCopyOperands formed rename.operands frame atBlock pc
-    point fresh checked.2.1 (fun arg member => copies arg.1 (typedArgs_typeIn args arg member)) evaluation
+  obtain ⟨final, steps, running, run⟩ := atOp.runOperands formed rename.operands frame atBlock pc
+    point fresh checked.2.1 coverage evaluation
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ := atOp.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, evaluated, agreement, prepared⟩ :=
     atOp.prepareOperands formed rename.operands point fresh run
