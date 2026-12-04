@@ -357,6 +357,15 @@ def metadata : Interfaces.Memory low P :=
    mutableLocals := [(input.entry, List.map Prod.fst regs)]}
 def view : RegView low P := ⟨metadata, [(input.entry, [(⟨3⟩, []), (⟨0⟩, branchOps), (⟨1⟩, []), (⟨2⟩, [])])]⟩
 
+abbrev candidate := ssa
+
+theorem candidateOk : buildSSA input = .ok candidate :=
+  ssaRoute_eq ▸ registeredAccepts.1
+
+theorem okGet {ε α : Type} (r : Except ε α) (h : r.toOption.isSome = true) :
+    r = .ok (r.toOption.get h) :=
+  except_eq_ok_get r h
+
 private theorem view_ext {a b : RegView low P} (metadata : a.metaView = b.metaView)
     (bodies : a.bodies = b.bodies) : a = b := by
   cases a
