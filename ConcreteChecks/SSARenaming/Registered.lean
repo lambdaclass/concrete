@@ -12,7 +12,7 @@ namespace ConcreteChecks.SSARenaming
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
-open StageInterfaceControls.EntryReentry (profile low L base origin u8)
+open StageInterfaceControls.EntryReentry (profile low L base origin u8 helper)
 
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
@@ -570,5 +570,107 @@ theorem registeredDormantLinearCoverage :
     obtain ⟨_, bound⟩ := covered emptyTy ⟨0⟩ declared rfl (same.symm ▸ initialized)
     rw [checked.witnessEq] at bound
     with_unfolding_all cases bound
+
+private def revisitFrom : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+private def revisitOwner : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨1⟩, []⟩, .virtual⟩
+private def revisitConstruct : MemoryInst low :=
+  .op (opcode := .named ⟨"constructEmpty"⟩) (types := []) revisitFrom () .nil [] []
+private def dormantRevisitInput : Mem :=
+  let counter := virtualByte 2
+  let entry : MemoryBlock low :=
+    ⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .beginLifetime ⟨1⟩⟩,
+      ⟨origin, .beginLifetime ⟨2⟩⟩, ⟨origin, .bind counter (literalByte 254)⟩],
+      .jump ⟨⟨1⟩, []⟩, []⟩
+  let loop : MemoryBlock low :=
+    ⟨⟨1⟩, [], [⟨origin, revisitConstruct⟩, ⟨origin, .call helper none [⟨u8, .copy counter⟩] []⟩,
+      ⟨origin, .assign revisitOwner (.move revisitFrom)⟩,
+      ⟨origin, .assign counter (literalByte 255)⟩], .jump ⟨⟨1⟩, []⟩, []⟩
+  let arg := virtualByte 0
+  let called : MemoryBlock low := ⟨⟨0⟩, [⟨u8, arg⟩],
+    [⟨origin, checkedAdd arg (.copy arg) (literalByte 1)⟩], .ret none, []⟩
+  { destructureInput with
+    signatures := [(mainFn, ⟨[], some u8⟩), (helper, ⟨[u8], none⟩)]
+    functions := [(mainFn, [(⟨0⟩, emptyTy), (⟨1⟩, emptyTy), (⟨2⟩, u8)], ⟨⟨0⟩, #[entry, loop]⟩),
+      (helper, [(⟨0⟩, u8)], ⟨⟨0⟩, #[called]⟩)]
+    layouts := [(mainFn, []), (helper, [])]
+    storage := [(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual), (⟨2⟩, .virtual)]), (helper, [(⟨0⟩, .virtual)])]
+    mutableLocals := [(mainFn, [⟨2⟩]), (helper, [⟨0⟩])] }
+
+private def dormantRevisitOutput : Output := (buildSSA dormantRevisitInput).toOption.getD destructureOutput
+
+private theorem dormantRevisitAdmitted : edge.inputInvariant dormantRevisitInput := by
+  letI := L.typeDecidableEq
+  exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
+
+private theorem dormantRevisitBuilt : buildSSA dormantRevisitInput = .ok dormantRevisitOutput := by with_unfolding_all rfl
+
+private def revisitRegister : SSAValue EarlyTy emptyTy := ⟨2⟩
+
+/-- The first pass moves the value to a different source root without
+a target move. The backedge carries only the Copy counter, leaving the
+original register initialized at its next definition. The helper's
+checked add can trap on the second pass before the source assigns to
+the dormant owner again. -/
+theorem dormantRevisitShape :
+    edge.inputInvariant dormantRevisitInput ∧
+    ∃ checked : Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantRevisitInput dormantRevisitOutput
+        (Concrete.Memory.SSARenamingCheck.producerWitness dormantRevisitInput),
+      ∃ locals graph loop glue,
+        AList.lookup dormantRevisitOutput.functions mainFn = some (locals, graph) ∧
+        graph.blocks.find? (·.id == ⟨1⟩) = some loop ∧
+        loop.params = [⟨u8, ⟨0⟩⟩] ∧
+        loop.body = [.located origin (.op (opcode := .named ⟨"constructEmpty"⟩)
+          (types := []) (.reg revisitRegister) () .nil [] []),
+          .located origin (.call helper none [⟨u8, .value ⟨0⟩⟩] [])] ∧
+        loop.ending = .jump ⟨⟨3⟩, [⟨u8, .literal ⟨[255]⟩⟩]⟩ ∧
+        graph.blocks.find? (·.id == ⟨3⟩) = some glue ∧
+        (glue.params.map Sigma.fst) = [u8] ∧ glue.body = [] ∧
+        (∃ arg : SSAValue EarlyTy u8, glue.ending = .jump ⟨⟨1⟩, [⟨u8, .value arg⟩]⟩) ∧
+        (checked.program.witnessOf mainFn).entryRho ⟨1⟩ revisitOwner.logical.root = none := by
+  obtain ⟨checked⟩ := buildSSA_renaming dormantRevisitBuilt
+  let image := (List.get dormantRevisitOutput.functions ⟨0, by with_unfolding_all decide⟩).2
+  let loop := image.2.blocks[3]'(by with_unfolding_all decide)
+  let glue := image.2.blocks[4]'(by with_unfolding_all decide)
+  refine ⟨dormantRevisitAdmitted, checked, image.1, image.2, loop, glue, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first | (with_unfolding_all rfl) | (with_unfolding_all exact ⟨_, rfl⟩) | skip
+  rw [checked.witnessEq]
+  with_unfolding_all rfl
+
+/-- The producer's fetched constructor cannot write the previous iteration's
+still-initialized register. This is a local obstruction at the loop head. -/
+theorem dormantRevisitTargetWriteRefused
+    {q next : MemoryRegisters (sliceLanguage slice0) profile}
+    (frame : q.frame = mainFn) (block : q.block = ⟨1⟩) (pc : q.instruction = 0)
+    (live : q.live.contains (BIR.register (language := sliceLanguage slice0)
+      (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister).logical.root = true)
+    (initialized : Memory.initializedAt q (BIR.register (language := sliceLanguage slice0)
+      (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister).logical.root [] = true) :
+    ¬ (dormantRevisitOutput.regView (language := sliceLanguage slice0)).StepOutcome q next false := by
+  let view := dormantRevisitOutput.regView (language := sliceLanguage slice0)
+  let dst := BIR.register (language := sliceLanguage slice0)
+    (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister
+  let op : MemoryViewOp low :=
+    .located origin (.op (opcode := .named ⟨"constructEmpty"⟩) (types := []) dst () .nil [] [])
+  have fetch : (view.bodyAt q.frame q.block).bind (·[q.instruction]?) = some op := by
+    rw [frame, block, pc]
+    with_unfolding_all rfl
+  rintro ⟨body, _, bodyAt, _, step⟩
+  rw [bodyAt] at fetch
+  change body[q.instruction]? = some op at fetch
+  rw [fetch] at step
+  change view.opStep q next op false at step
+  obtain ⟨_, afterReads, _, _, _, changed, stored, read, _, _, _, _, write, _⟩ := step
+  change some ([], q) = some (_, afterReads) at read
+  cases read
+  change view.metaView.WriteParams [⟨_, dst⟩] [_]
+    (Memory.applyOperation (Memory.prepareAddresses q []) false changed) stored false at write
+  cases write with
+  | cons begins writes _ =>
+    change (if q.live.contains dst.logical.root then _ else _) at begins
+    rw [live] at begins
+    simp only [↓reduceIte] at begins
+    subst_vars
+    have copy := writes.1.2 initialized
+    cases copy
 
 end ConcreteChecks.SSARenaming
