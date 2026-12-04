@@ -242,42 +242,48 @@ Its metered interpretation carries an equality to the specification result.
 [Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
 
 
-The compiler CI gate audits elaborated checker definitions for direct collection
-traversals and collection operations selected through instances. It uses the
-marked checker section of `SSAStaticCheck.lean` and the modules under
-`SSARenamingCheck/`, with `Work.lean` as the metering implementation. Proofs
-and specification equations are outside the audit. CI rejects new traversal
-references, including a planted `List.map`, and pins the existing references
-by declaration, operation and occurrence count.
-[Audit](../../scripts/checks/compiler/ssa_metering.lean) · [Existing references](../../scripts/checks/compiler/ssa_metering_existing.txt)
+The checker charges structural comparisons for list rows and variable-size
+fields, including projections, identifier paths, literal encodings, and
+origins. Each visit to a retained target head charges its parameter
+projections and checks the source boundary-origin prefix. Repeated use of one
+head therefore spends budget on every visit.
 
-The default is 1,048,576 steps, 2.18 times the largest measured budget use
-(480,361 steps). The registered entry re-entry fixture accepts at 864 steps
-and reports the first excess attempt when limited to 863. Measurements use
-`LEAN_NUM_THREADS=4` and `bash scripts/proofs/ssa-cert-bench.sh 4` in
-`nix develop`. Compiled time includes candidate construction, formation, and
+The compiler CI gate follows executable dependencies from both renaming
+checker entry points across module boundaries. It checks callbacks supplied to
+`Work.lean` primitives and skips erased proofs and specification indices.
+The controls plant a direct list traversal, a traversal reached through a
+wrapper in another module, and structural list equality.
+[Audit](../../scripts/checks/compiler/ssa_metering.lean)
+
+The default is 16,777,216 steps, 2.51 times the largest measured budget use
+(6,684,157 steps). The registered entry re-entry fixture accepts at 4,908 steps
+and reports the first excess attempt when limited to 4,907. Measurements use
+`LEAN_NUM_THREADS=4` in `nix develop`, with the cases and timing code from
+`scripts/proofs/ssa-cert-bench.sh 4`. The benchmark was run with only the
+fixture input definitions loaded after the fixture proof module exhausted its
+40 GiB virtual-memory limit. Compiled time includes candidate construction, formation, and
 validation. Checker time is a second validation of the emitted SSA through
 the producer checker.
 
 | Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 functions | 43,323 | 52.2 | 34.9 |
-| Functions, two diamonds and four live roots each | 32 functions | 480,361 | 536.4 | 404.8 |
-| One CFG, chain | 4 blocks | 910 | 4.3 | 0.9 |
-| One CFG, chain | 32 blocks | 20,580 | 44.3 | 14.5 |
-| One CFG, chain | 64 blocks | 74,740 | 368.1 | 50.0 |
-| One function, two diamonds | 4 live roots | 10,401 | 16.0 | 8.6 |
-| One function, two diamonds | 32 live roots | 157,751 | 182.7 | 106.3 |
-| One function, 22 diamonds and four live roots | 68 blocks | 334,931 | 574.0 | 241.1 |
+| Functions, two diamonds and four live roots each | 4 functions | 225,997 | 125.5 | 92.4 |
+| Functions, two diamonds and four live roots each | 32 functions | 6,684,157 | 1,676.1 | 1,138.0 |
+| One CFG, chain | 4 blocks | 2,691 | 6.1 | 2.0 |
+| One CFG, chain | 32 blocks | 26,827 | 70.9 | 19.9 |
+| One CFG, chain | 64 blocks | 92,811 | 405.8 | 68.6 |
+| One function, two diamonds | 4 live roots | 40,531 | 30.9 | 15.2 |
+| One function, two diamonds | 32 live roots | 948,571 | 428.9 | 227.9 |
+| One function, 22 diamonds and four live roots | 68 blocks | 886,471 | 799.1 | 361.7 |
 
 The chain adds empty jump blocks to a graph with one virtual live-in.
 The worklist uses one adjacency table per graph and projects its visited set
 in specification node order. The 68-block fixture reads the live roots in
 each diamond and carries them across its edges.
 
-Running the same families with `--kernel 1` measures kernel admission of
+Before structural equality metering, `--kernel 1` measured kernel admission of
 a reflexivity proof of producer success, timed from immediately before
-declaration admission. The smallest chain has two blocks.
+declaration admission. The smallest chain had two blocks.
 
 | Family | Kernel time at smallest size (ms) | Kernel time at size 8 (ms) |
 | --- | ---: | ---: |
@@ -289,15 +295,15 @@ Before the add-shape metering change, the 64-block chain certificate took 47,280
 for the 68-block, four-live-root case was incomplete after 120- and 240-second
 attempts. The compiled checker accepted that case in the table above.
 
-The registered fixtures also use kernel admission of a reflexivity proof of
-producer success.
+The registered runs below use the fixture inputs and the registry’s SSA entry
+point. The prior kernel measurements predate structural equality metering.
 
-| Registered fixture | Checker steps | Kernel time (ms) |
-| --- | ---: | ---: |
-| Destructure | 276 | 133.1 |
-| Residual adds | 644 | 259.3 |
-| Reconciled edge | 298 | 136.8 |
-| Entry re-entry | 864 | 437.3 |
+| Registered fixture | Checker steps | Compiled time (ms) | Checker time (ms) | Prior kernel time (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Destructure | 1,986 | 3.8 | 0.6 | 133.1 |
+| Residual adds | 2,833 | 6.6 | 2.2 | 259.3 |
+| Reconciled edge | 1,264 | 4.2 | 0.9 | 136.8 |
+| Entry re-entry | 4,908 | 9.0 | 3.5 | 437.3 |
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 
