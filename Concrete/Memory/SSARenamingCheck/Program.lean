@@ -10,7 +10,7 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming Terminal
 variable {slice : Slice} {profile : Profile}
 
 private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (fn : FnId) {locals graph physical target}
+    (fn : FnId) (tables : FunctionTables memory fn) {locals graph physical target}
     (sourceAt : AList.lookup memory.functions fn = some (locals, graph))
     (targetAt : AList.lookup ssa.functions fn = some (physical, target))
     (sourceUnique : (graph.blocks.toList.map Block.id).Nodup)
@@ -24,10 +24,10 @@ private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice 
   | block :: rest, members, seen => do
     let inGraph := members block (List.mem_cons_self ..)
     let found := Concrete.Memory.findBlock_of_mem sourceUnique inGraph
-    let segment ← checkStoredSegment memory ssa fn sourceAt targetAt targetUnique
+    let segment ← checkStoredSegment memory ssa fn tables sourceAt targetAt targetUnique
       block inGraph found witness supported seen
-    let ending ← checkTerminator memory fn block.id target (congrArg (Option.map Prod.snd) sourceAt) analysis witness segment.exit block.ending
-    let tail ← checkBlocks memory ssa fn sourceAt targetAt sourceUnique targetUnique analysis witness supported
+    let ending ← checkTerminator memory fn tables block.id target (congrArg (Option.map Prod.snd) sourceAt) analysis witness segment.exit block.ending
+    let tail ← checkBlocks memory ssa fn tables sourceAt targetAt sourceUnique targetUnique analysis witness supported
       rest (fun b member => members b (List.mem_cons_of_mem _ member)) ⟨segment.traps, segment.trapsNodup⟩
     return ⟨fun b member => by
       rcases List.mem_cons.mp member with rfl | member
@@ -63,6 +63,9 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
   | none => reject ⟨``SegmentRenames, 1⟩ site
   | some (locals, graph) =>
     have sourceAt := source.property.symm.trans sourceFound
+    let classes ← meteredLookup site fn memory.storage
+    let tables : FunctionTables memory fn :=
+      ⟨locals, classes.val, congrArg (Option.map Prod.fst) sourceAt, classes.property.symm⟩
     let destination ← meteredLookup site fn ssa.functions
     match targetFound : destination.val with
     | none => reject ⟨``SegmentRenames, 1⟩ site
@@ -72,9 +75,9 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
       let targetUnique ← checkDistinctBlocks site target.blocks
       let analysis ← checkIncoming site graph
       let ⟨localWitness, witnessEq⟩ ← provide fn graph (congrArg (Option.map Prod.snd) sourceAt) analysis
-      let entry ← checkEntry memory ssa fn (congrArg (Option.map Prod.snd) sourceAt) analysis localWitness
+      let entry ← checkEntry memory ssa fn tables (congrArg (Option.map Prod.snd) sourceAt) analysis localWitness
       let sourceRows ← meteredArrayRows site graph.blocks
-      let blocks ← checkBlocks memory ssa fn sourceAt targetAt sourceUnique.down targetUnique.down
+      let blocks ← checkBlocks memory ssa fn tables sourceAt targetAt sourceUnique.down targetUnique.down
         analysis localWitness supported sourceRows.val
         (fun _ h => sourceRows.property ▸ h) ⟨[], .nil⟩
       return ⟨⟨fun _ => witnessEq ▸ entry.down, by

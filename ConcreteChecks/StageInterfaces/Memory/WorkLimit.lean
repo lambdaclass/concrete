@@ -16,22 +16,22 @@ private def registeredWork (limit : Nat) :=
   (registry passes).buildSSA.run (workFixture limit)
 
 theorem work_fixture_succeeds_under_budget :
-    (registeredWork 4908).isOk = true := by decide +kernel
+    (registeredWork 4345).isOk = true := by decide +kernel
 
 theorem work_fixture_reports_first_excess_attempt :
-    registeredWork 4907 =
-      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 4908, 4907⟩) := by
-  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 4907 })) :=
+    registeredWork 4344 =
+      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 4345, 4344⟩) := by
+  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 4344 })) :=
     match result with
     | .error (.resource refusal) =>
       decide (refusal.rule = (⟨``Profile.maxSSAWork, 1⟩ : RuleId) ∧
-        refusal.measured = 4908 ∧ refusal.limit = 4907)
+        refusal.measured = 4345 ∧ refusal.limit = 4344)
     | _ => false
-  have reported : reportsBoundary (registeredWork 4907) = true := by decide +kernel
-  generalize registeredWork 4907 = result at reported ⊢
+  have reported : reportsBoundary (registeredWork 4344) = true := by decide +kernel
+  generalize registeredWork 4344 = result at reported ⊢
   match result with
   | .error (.resource ⟨rule, measured, limit⟩) =>
-    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 4908 ∧ limit = 4907 :=
+    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 4345 ∧ limit = 4344 :=
       of_decide_eq_true reported
     obtain ⟨rfl, rfl, rfl⟩ := exactFields
     rfl

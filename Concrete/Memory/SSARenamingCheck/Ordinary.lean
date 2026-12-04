@@ -79,19 +79,20 @@ private def checkLifetimeInst (site : Occurrence) (root : PlaceId) (beginning : 
     return ⟨congrArg SSAInst.endLifetime same.down⟩
   | _, _ => reject ⟨``InstRenames, 1⟩ site
 
-private def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+private def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (origin : Origin) (root : PlaceId) (beginning : Bool) (env : CheckEnv slice)
     (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env
       ⟨origin, if beginning then .beginLifetime root else .endLifetime root⟩ body origins) := do
   tick site
-  let rootTy ← rootTypeMetered memory site root
+  let rootTy ← rootTypeMetered memory site tables root
   let declared ← match h : rootTy.val with
     | none => reject ⟨``Memory.rootType, 1⟩ site
     | some ty => pure (⟨⟨ty, rootTy.property.symm.trans h⟩⟩ : PLift (∃ ty, memory.rootType site.fn root = some ty))
   let after ← env.eraseWhenMetered site root (!beginning)
   tick site
-  let classification ← classAtMetered memory site root
+  let classification ← classAtMetered memory site tables root
   match found : classification.val with
   | none => reject ⟨``Memory.classAt, 1⟩ site
   | some .virtual =>
@@ -145,14 +146,15 @@ def checkAssign (site : Occurrence) (origin : Origin) {ty : EarlyTy}
       rw [fetched, ho, hd, hv]⟩
   | _ => reject ⟨``TransferDestRenames, 1⟩ site
 
-private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (origin : Origin) (bind : Bool) (env : CheckEnv slice) {ty : EarlyTy}
     (dst : MemoryPlace EarlyTy ty) (read : MemoryRead EarlyTy (EarlyLowering slice).literal ty)
     (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env
       ⟨origin, if bind then .bind dst read else .assign dst read⟩ body origins) := do
-  let input ← checkRead memory site (.instOperand site.fn site.block idx 0) env read body
-  let checked ← checkPlace memory site dst
+  let input ← checkRead memory site tables (.instOperand site.fn site.block idx 0) env read body
+  let checked ← checkPlace memory site tables dst
   match h : dst.storage with
   | .materialized =>
     let tail ← checkAssign site origin dst.logical input.value input.remaining
@@ -193,7 +195,8 @@ private structure CheckedCallDest (memory : EarlyMem slice profile) (site : Occu
   renamed : CallDestRenames (language := sliceLanguage slice) (lang := EarlyLowering slice)
     before.rho dst dest after.rho
 
-private def checkCallDest (memory : EarlyMem slice profile) (site : Occurrence) (callee : FnId)
+private def checkCallDest (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (callee : FnId)
     (before : CheckEnv slice) (dst : Option (Sigma (MemoryPlace EarlyTy)))
     (dest : Option (Sigma (SSADest EarlyTy))) :
     CheckM (CheckedCallDest memory site callee before dst dest) :=
@@ -208,17 +211,18 @@ private def checkCallDest (memory : EarlyMem slice profile) (site : Occurrence) 
       let same ← requireEq ⟨``CallResultChecked, 1⟩ site signature.result (some ty)
       let eq ← requireEq ⟨``CallDestRenames, 1⟩ site actualTy ty
       have eq := eq.down
-      let checked ← checkDest memory site before target (eq ▸ result)
+      let checked ← checkDest memory site tables before target (eq ▸ result)
       return ⟨checked.envAfter, (fun _ h => Option.some.inj h ▸ checked.static),
         ⟨signature, signatureAt.property.symm.trans found, same.down⟩, by subst actualTy; exact .some checked.renamed⟩
   | _, _ => reject ⟨``CallDestRenames, 1⟩ site
 
-private def checkCall (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+private def checkCall (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (origin : Origin) (callee : FnId) (dst : Option (Sigma (MemoryPlace EarlyTy)))
     (args : List (Sigma (MemoryRead EarlyTy (EarlyLowering slice).literal)))
     (checks : List OperationCheck) (env : CheckEnv slice) (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env ⟨origin, .call callee dst args checks⟩ body origins) := do
-  let operands ← checkOperands memory site (.instOperand site.fn site.block idx) args 0 env body
+  let operands ← checkOperands memory site tables (.instOperand site.fn site.block idx) args 0 env body
   tick site
   match consumed : operands.remaining with
   | .located actualOrigin (.call actualCallee dest actualArgs actualChecks) :: tail =>
@@ -226,7 +230,7 @@ private def checkCall (memory : EarlyMem slice profile) (site : Occurrence) (idx
     let sameCallee ← requireEq ⟨``InstRenames.call, 1⟩ site actualCallee callee
     let sameArgs ← requireEq ⟨``InstRenames.call, 1⟩ site actualArgs operands.values
     let sameChecks ← requireEq ⟨``InstRenames.call, 1⟩ site actualChecks checks
-    let renamed ← checkCallDest memory site callee operands.envAfter dst dest
+    let renamed ← checkCallDest memory site tables callee operands.envAfter dst dest
     let ops ← meteredAppend site [.located origin (.call callee dest operands.values checks)] operands.loads
     return ⟨renamed.after, ops.val, tail, [], origins, by
         rw [ops.property, List.append_assoc]
@@ -253,19 +257,21 @@ private theorem typedArgs_injective {types : List EarlyTy}
       cases ih aligned.2
       rfl
 
-def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence) :
+def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) :
     (places : List (Sigma (MemoryPlace EarlyTy))) →
       CheckM (PLift (∀ p ∈ places, PlaceChecked memory site.fn p.2))
   | [] => pure ⟨fun _ h => nomatch h⟩
   | p :: rest => do
-    let head ← checkPlace memory site p.2
-    let tail ← checkPlaces memory site rest
+    let head ← checkPlace memory site tables p.2
+    let tail ← checkPlaces memory site tables rest
     return ⟨fun q member => by
       rcases List.mem_cons.mp member with rfl | h
       · exact head.down
       · exact tail.down q h⟩
 
-private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (env : CheckEnv slice) (origin : Origin) {opcode : Operator} {types : List EarlyTy} {ty : EarlyTy}
     (dst : MemoryPlace EarlyTy ty) (op : (EarlyLowering slice).operation opcode types ty)
     (args : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types)
@@ -273,8 +279,8 @@ private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
     (ordinary : ¬ (MemoryInst.op dst op args checks addresses).HasResidualAdd)
     (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env ⟨origin, .op dst op args checks addresses⟩ body origins) := do
-  let inputs ← checkArgs memory site (.instOperand site.fn site.block idx) args 0 env body
-  let addressFacts ← checkPlaces memory site addresses
+  let inputs ← checkArgs memory site tables (.instOperand site.fn site.block idx) args 0 env body
+  let addressFacts ← checkPlaces memory site tables addresses
   tick site
   match consumed : inputs.remaining with
   | .located actualOrigin (.op (opcode := actualOpcode) (types := actualTypes) (ty := actualTy)
@@ -292,7 +298,7 @@ private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
     let sameChecks ← requireEq ⟨``InstRenames.operation, 1⟩ site actualChecks checks
     let logicalAddresses ← mapRows site (fun p : Sigma (MemoryPlace EarlyTy) => ⟨p.1, p.2.logical⟩) addresses
     let sameAddresses ← requireEq ⟨``InstRenames.operation, 1⟩ site actualAddresses logicalAddresses.val
-    let checked ← checkDest memory site inputs.envAfter dst (sameTy ▸ dest)
+    let checked ← checkDest memory site tables inputs.envAfter dst (sameTy ▸ dest)
     let ops ← meteredAppend site
       [.located origin (.op (sameTy ▸ dest) op inputs.values checks logicalAddresses.val)] inputs.loads
     return ⟨checked.envAfter, ops.val, tail, [], origins, by
@@ -348,18 +354,19 @@ def checkAdd (site : Occurrence) (origin : Origin) (t : IntTy)
     else reject ⟨``InstRenames.addWithOverflow, 1⟩ site
   | _ => reject ⟨``InstRenames.addWithOverflow, 1⟩ site
 
-private def checkCheckedAdd (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+private def checkCheckedAdd (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (env : CheckEnv slice) (origin : Origin) (t : IntTy)
     (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
     (flag : MemoryPlace EarlyTy (EarlyLowering slice).bool)
     (lhs rhs : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t))
     (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ body origins) := do
-  let left ← checkRead memory site (.instOperand site.fn site.block idx 0) env lhs body
-  let right ← checkRead memory site (.instOperand site.fn site.block idx 1) left.envAfter rhs left.remaining
+  let left ← checkRead memory site tables (.instOperand site.fn site.block idx 0) env lhs body
+  let right ← checkRead memory site tables (.instOperand site.fn site.block idx 1) left.envAfter rhs left.remaining
   let add ← checkAdd site origin t left.value right.value right.remaining
-  let sum ← checkDest memory site right.envAfter dst add.sum
-  let overflow ← checkDest memory site sum.envAfter flag add.flag
+  let sum ← checkDest memory site tables right.envAfter dst add.sum
+  let overflow ← checkDest memory site tables sum.envAfter flag add.flag
   let rightOps ← meteredAppend site
     [.located origin (.addWithOverflow t add.sum add.flag left.value right.value)] right.loads
   let ops ← meteredAppend site rightOps.val left.loads
@@ -381,15 +388,16 @@ private structure CheckedAggregate (memory : EarlyMem slice profile) (site : Occ
     env.rho src aggregate after.rho
 
 private def checkAggregate (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn)
     (env : CheckEnv slice) {ty : EarlyTy} (src : MemoryPlace EarlyTy ty) (aggregate : SSAAggregate EarlyTy ty) :
     CheckM (CheckedAggregate memory site env src aggregate) :=
   match src, aggregate with
   | ⟨p, .materialized⟩, .materialized q => do
-    let checked ← checkPlace memory site ⟨p, .materialized⟩
+    let checked ← checkPlace memory site tables ⟨p, .materialized⟩
     let same ← requireEq ⟨``AggregateRenames, 1⟩ site p q
     return ⟨env, checked.down, by rw [← same.down]; exact .materialized⟩
   | ⟨⟨root, path⟩, .virtual⟩, .register reg => do
-    let checked ← checkPlace memory site (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
+    let checked ← checkPlace memory site tables (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
     let binding ← meteredLookup site root env.bindings
     let bound ← requireEq ⟨``AggregateRenames, 1⟩ site binding.val (some ⟨ty, .value reg⟩)
     let after ← env.eraseWhenMetered site root (!(sliceLanguage slice).operands.isCopy ty)
@@ -415,7 +423,8 @@ private structure CheckedBindings (memory : EarlyMem slice profile) (site : Occu
   renamed : BindingsRename (language := sliceLanguage slice) (lang := EarlyLowering slice)
     env.rho fields dests after.rho
 
-private def checkBindings (memory : EarlyMem slice profile) (site : Occurrence) (env : CheckEnv slice)
+private def checkBindings (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (env : CheckEnv slice)
     (fields : List (FieldId × Sigma (MemoryPlace EarlyTy))) (dests : List (FieldId × Sigma (SSADest EarlyTy))) :
     CheckM (CheckedBindings memory site env fields dests) :=
   match fields, dests with
@@ -426,8 +435,8 @@ private def checkBindings (memory : EarlyMem slice profile) (site : Occurrence) 
     have hf := hf.down
     let ht ← requireEq ⟨``BindingsRename, 1⟩ site actualTy ty
     have ht := ht.down
-    let checked ← checkDest memory site env place (ht ▸ dest)
-    let next ← checkBindings memory site checked.envAfter rest tail
+    let checked ← checkDest memory site tables env place (ht ▸ dest)
+    let next ← checkBindings memory site tables checked.envAfter rest tail
     return ⟨next.after, by
       intro f h
       rcases List.mem_cons.mp h with rfl | member
@@ -437,7 +446,8 @@ private def checkBindings (memory : EarlyMem slice profile) (site : Occurrence) 
       exact .cons checked.renamed next.renamed⟩
   | _, _ => reject ⟨``BindingsRename, 1⟩ site
 
-private def checkDestructure (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+private def checkDestructure (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (env : CheckEnv slice) (origin : Origin) {ty : EarlyTy} (src : MemoryPlace EarlyTy ty)
     (fields : List (FieldId × Sigma (MemoryPlace EarlyTy))) (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env ⟨origin, .destructure src fields⟩ body origins) := do
@@ -447,27 +457,28 @@ private def checkDestructure (memory : EarlyMem slice profile) (site : Occurrenc
     let ht ← requireEq ⟨``InstRenames.destructure, 1⟩ site actualTy ty
     have ht := ht.down
     let originEq ← requireEq ⟨``InstRenames.destructure, 1⟩ site actualOrigin origin
-    let checked ← checkAggregate memory site env src (ht ▸ aggregate)
-    let fields ← checkBindings memory site checked.after fields dests
+    let checked ← checkAggregate memory site tables env src (ht ▸ aggregate)
+    let fields ← checkBindings memory site tables checked.after fields dests
     return ⟨fields.after, [.located origin (.destructure (ht ▸ aggregate) dests)], tail, [], origins,
       by subst actualTy; rw [consumed, originEq.down]; rfl, rfl,
       ⟨checked.static, fields.static⟩, .destructure checked.renamed fields.renamed⟩
   | _ => reject ⟨``InstRenames.destructure, 1⟩ site
 
-def checkOrdinary (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
+def checkOrdinary (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (idx : Nat)
     (env : CheckEnv slice) (origin : Origin) (inst : MemoryInst (EarlyLowering slice))
     (ordinary : ¬ inst.HasResidualAdd) (body : Body slice) (origins : List Origin) :
     CheckM (OrdinaryCheck memory site idx env ⟨origin, inst⟩ body origins) :=
   match inst, ordinary with
-  | .bind dst read, _ => checkTransfer memory site idx origin true env dst read body origins
-  | .assign dst read, _ => checkTransfer memory site idx origin false env dst read body origins
-  | .beginLifetime root, _ => checkLifetime memory site idx origin root true env body origins
-  | .endLifetime root, _ => checkLifetime memory site idx origin root false env body origins
+  | .bind dst read, _ => checkTransfer memory site tables idx origin true env dst read body origins
+  | .assign dst read, _ => checkTransfer memory site tables idx origin false env dst read body origins
+  | .beginLifetime root, _ => checkLifetime memory site tables idx origin root true env body origins
+  | .endLifetime root, _ => checkLifetime memory site tables idx origin root false env body origins
   | .op dst op args checks addresses, ordinary =>
-    checkOperation memory site idx env origin dst op args checks addresses ordinary body origins
+    checkOperation memory site tables idx env origin dst op args checks addresses ordinary body origins
   | .addWithOverflow t dst flag lhs rhs, _ =>
-    checkCheckedAdd memory site idx env origin t dst flag lhs rhs body origins
-  | .call callee dst args checks, _ => checkCall memory site idx origin callee dst args checks env body origins
-  | .destructure src fields, _ => checkDestructure memory site idx env origin src fields body origins
+    checkCheckedAdd memory site tables idx env origin t dst flag lhs rhs body origins
+  | .call callee dst args checks, _ => checkCall memory site tables idx origin callee dst args checks env body origins
+  | .destructure src fields, _ => checkDestructure memory site tables idx env origin src fields body origins
 
 end Concrete.Memory.SSARenamingCheck
