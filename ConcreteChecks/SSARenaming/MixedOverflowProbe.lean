@@ -123,7 +123,7 @@ private theorem sumWrite : target.Writes q (bytePlace 0) (byte 3) sumStored := b
     with_unfolding_all exact ⟨by decide, by decide, rfl⟩
 
 private theorem mixedPoint : InstructionPoint input target 1 emptyRho p q := by
-  refine ⟨⟨rfl, buildSSA_placementMetadata mixedOverflowBuilt, ?_, ?_, ?_, .nil, .nil, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun⟩, ?_⟩
+  refine ⟨⟨rfl, buildSSA_placementMetadata mixedOverflowBuilt, ?_, ?_, ?_, .nil, .nil, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun, ⟨rfl, rfl⟩⟩, ?_⟩
   · rintro root ⟨_, _, classified⟩
     by_cases eq : root = ⟨0⟩
     · subst root

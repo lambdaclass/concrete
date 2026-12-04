@@ -1220,6 +1220,23 @@ private theorem write_preserves_initialized_unique {memory : Memory lang profile
   · rename_i absent
     exact List.nodup_cons.mpr ⟨fun member => absent (List.contains_iff_mem.mpr member), unique⟩
 
+private theorem read_preserves_nextAddressId {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (evaluated : memory.readValue q operand = some (value, read)) :
+    read.nextAddressId = q.nextAddressId := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj same).2 ▸ rfl
+  | copy place => rw [((Memory.copyRead_iff ..).mp evaluated).2.2.2]
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp rest
+    split at after <;> cases (Prod.mk.inj (Option.some.inj after)).2 <;> rfl
+
 private theorem read_preserves_addressIds {memory : Memory lang profile}
     {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
     {operand : MemoryRead _ lang.literal ty}
@@ -1327,6 +1344,7 @@ structure InstructionBacking (source target : Memory lang profile)
   targetUnaddressed : q.addressIds = [] ∧ ∀ c ∈ q.callers, c.caller.addressIds = []
   targetOwnershipBounded : Own.OwnIdsBounded q.ownership
   sourceInitializedLive : ∀ root ∈ p.initialized, root ∈ p.live
+  sharedIdentity : p.ownership = q.ownership ∧ p.nextAddressId = q.nextAddressId
 
 theorem InstructionBacking.noAddressesAfterArgs {source target : Memory lang profile}
     {p q read : MemoryRegisters language profile} {types : List language.operands.Ty}
@@ -1413,7 +1431,9 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
     (read_preserves_bytes evaluated).trans point.sharedBytes,
     (Concrete.Memory.readValue_live source p next read evaluated).symm ▸ point.sourceLiveUnique,
     point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded,
-    initializedLive_afterRead point.sourceInitializedLive evaluated⟩
+    initializedLive_afterRead point.sourceInitializedLive evaluated,
+    ⟨(read_preserves_ownership_unaddressed point.sourceUnaddressed.1 evaluated).trans point.sharedIdentity.1,
+      (read_preserves_nextAddressId evaluated).trans point.sharedIdentity.2⟩⟩
   · intro root tracked
     rw [frame] at tracked
     exact virtualRead_preservesBacking rename evaluated point.sourceDetached tracked.choose_spec.2
@@ -1470,7 +1490,9 @@ theorem InstructionBacking.afterTargetOperand {source target : Memory lang profi
         (Concrete.Memory.readValue_live target q next _ evaluated).symm ▸ point.targetLiveUnique, point.sourceVirtualUnallocated,
         read_preserves_unaddressed point.targetUnaddressed evaluated,
         (read_preserves_ownership_unaddressed point.targetUnaddressed.1 evaluated).symm ▸
-          point.targetOwnershipBounded, point.sourceInitializedLive⟩
+          point.targetOwnershipBounded, point.sourceInitializedLive,
+        ⟨point.sharedIdentity.1.trans (read_preserves_ownership_unaddressed point.targetUnaddressed.1 evaluated).symm,
+          point.sharedIdentity.2.trans (read_preserves_nextAddressId evaluated).symm⟩⟩
       · intro root tracked
         have targetTracked : ∃ rootTy, source.rootType q.frame root = some rootTy ∧
             source.classAt q.frame root = some .materialized := point.frame ▸ tracked
@@ -1664,7 +1686,8 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
     refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, shared, ?_, ?_,
       read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
       read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes, ?_, ?_, ?_, targetOwnership.1, targetOwnership.2,
-      initializedLive_afterRead point.sourceInitializedLive sourceValue⟩
+      initializedLive_afterRead point.sourceInitializedLive sourceValue,
+      ⟨placed.ownership, placed.nextAddressId⟩⟩
     · intro root classified
       rw [sourceFrame] at classified
       exact read_preserves_detached (point.sourceDetached root classified) (fun moved movedEq => by
@@ -1813,7 +1836,8 @@ theorem InstructionPoint.afterMaterializedRead {source target : Memory lang prof
     read_preserves_unaddressed point.targetUnaddressed targetRead,
     (read_preserves_ownership_unaddressed point.targetUnaddressed.1 targetRead).symm ▸
       point.targetOwnershipBounded,
-    initializedLive_afterRead point.sourceInitializedLive read⟩, ?_⟩⟩
+    initializedLive_afterRead point.sourceInitializedLive read,
+    ⟨shared.ownership, shared.nextAddressId⟩⟩, ?_⟩⟩
   · intro root declared
     rw [sourceFrame.frame] at declared
     exact (preserved root (point.backing root declared)).1
@@ -1934,7 +1958,7 @@ theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang pro
       point.sourceUnaddressed, ranges, heaps,
       List.nodup_cons.mpr ⟨step.1, point.sourceLiveUnique⟩,
       List.nodup_cons.mpr ⟨fresh, point.targetLiveUnique⟩, unallocated, point.targetUnaddressed, point.targetOwnershipBounded,
-      fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)⟩, ?_⟩
+      (fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)), point.sharedIdentity⟩, ?_⟩
     · intro other declared
       have old := point.backing other declared
       exact ⟨old.frame, by simp only [List.contains_cons, old.live], old.initialized, old.moved, ranges,
@@ -2151,7 +2175,7 @@ theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profil
     refine ⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,
       write_preserves_initialized_unique point.sourceUnique write, point.targetUnique,
       point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded,
-      initializedLive_afterWrite point.sourceInitializedLive write⟩
+      initializedLive_afterWrite point.sourceInitializedLive write, ?_⟩
     · intro tracked trackedClass
       have apart : tracked ≠ root := by
         intro eq
@@ -2161,6 +2185,10 @@ theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profil
         apart (point.sourceDetached _ cls) write
     · intro other classified
       exact virtualWrite_preserves_detached (point.sourceDetached other classified) write
+    · refine ⟨?_, point.sharedIdentity.2⟩
+      change (Memory.markWritten p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) owners).ownership = q.ownership
+      rw [Memory.markWritten_ownership_of_unaddressed point.sourceUnaddressed.1]
+      exact point.sharedIdentity.1
 
 private theorem materializedWrite_shape {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
@@ -2250,7 +2278,8 @@ theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang pro
     write_preserves_initialized_unique point.targetUnique targetWrite, ?_,
     updated.materialized, updated.bytes,
     (memoryWrite_live_initialized write).1.symm ▸ point.sourceLiveUnique,
-    (memoryWrite_live_initialized targetWrite).1.symm ▸ point.targetLiveUnique, ?_, ?_, ?_, initializedLive_afterWrite point.sourceInitializedLive write⟩, ?_⟩⟩
+    (memoryWrite_live_initialized targetWrite).1.symm ▸ point.targetLiveUnique, ?_, ?_, ?_, initializedLive_afterWrite point.sourceInitializedLive write,
+    ⟨updated.ownership, updated.nextAddressId⟩⟩, ?_⟩⟩
   · intro root declared
     rw [leftFrame] at declared
     exact MaterializedState.afterSharedWrite original (point.backing root declared)
@@ -2283,9 +2312,9 @@ theorem InstructionPoint.advanceSource {source target : Memory lang profile}
     {base p q rho} (point : InstructionPoint source target base rho p q) :
     InstructionPoint source target base rho p.advance q := by
   rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, virtual⟩
+    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity⟩, virtual⟩
   refine ⟨⟨frame, metadata, ?_, ?_, targetDetached, sourceUnique, targetUnique,
-    sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, ?_⟩
+    sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity⟩, ?_⟩
   · intro root tracked
     rcases backing root tracked with ⟨frame, live, initialized, moved, ranges,
       values, bytes, addresses, nextId, ownership⟩
@@ -2301,7 +2330,7 @@ theorem InstructionPoint.advanceTarget {source target : Memory lang profile}
     InstructionPoint source target base rho p q.advance := by
   refine ⟨⟨point.frame, point.metadata, ?_, point.sourceDetached, ?_,
     point.sourceUnique, point.targetUnique, point.sourceUnaddressed,
-    point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded, point.sourceInitializedLive⟩, ?_⟩
+    point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded, point.sourceInitializedLive, point.sharedIdentity⟩, ?_⟩
   · intro root tracked
     rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
       values, bytes, addresses, nextId, ownership⟩

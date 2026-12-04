@@ -81,7 +81,7 @@ private theorem endPoint {source target : Memory lang profile}
       fun row member => old.fields row (List.mem_filter.mp member).1⟩
   refine ⟨⟨point.frame, point.metadata, ?_, fun other cls => detach (point.sourceDetached other cls),
     fun other cls => detach (point.targetDetached other cls), point.sourceUnique.erase _, point.targetUnique.erase _,
-    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_, initializedLive_endedState point⟩, ?_⟩
+    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_, initializedLive_endedState point, ?_⟩, ?_⟩
   · intro other tracked
     have old := point.backing other tracked
     refine ⟨old.frame, ?_, ?_, ?_, ?_, ?_, heaps, ?_, old.nextAddressId, ?_⟩
@@ -106,6 +106,8 @@ private theorem endPoint {source target : Memory lang profile}
     simp [endedState, AList.lookup_erase, point.sourceVirtualUnallocated other cls]
   · exact ⟨by simp [endedState, point.targetUnaddressed.1, AList.erase], point.targetUnaddressed.2⟩
   · simpa only [endedState, point.targetUnaddressed.1, AList.lookup] using point.targetOwnershipBounded
+  · refine ⟨?_, point.sharedIdentity.2⟩
+    simpa only [endedState, point.sourceUnaddressed.1, point.targetUnaddressed.1, AList.lookup] using point.sharedIdentity.1
   · intro other ty operand binding
     have distinct : other ≠ root := by
       intro eq
@@ -165,7 +167,7 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
       rfl
     refine ⟨⟨point.frame, point.metadata, ?_, ?_, point.targetDetached, point.sourceUnique.erase _,
       point.targetUnique, ?_, ?_, point.sharedBytes, point.sourceLiveUnique.erase _,
-      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded, initializedLive_endedState point⟩, ?_⟩
+      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded, initializedLive_endedState point, ?_⟩, ?_⟩
     · intro other tracked
       have different : other ≠ root := by
         intro eq
@@ -190,6 +192,7 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
     · simpa only [endedState, range] using point.sharedRanges
     · intro other cls
       simpa only [endedState, range] using point.sourceVirtualUnallocated other cls
+    · exact ⟨by simpa only [endedState, old.address] using point.sharedIdentity.1, point.sharedIdentity.2⟩
     · intro other ty operand binding
       have different : other ≠ root := by
         intro eq
@@ -212,7 +215,7 @@ theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
       point.sharedBytes, List.nodup_cons.mpr ⟨begins.1, point.sourceLiveUnique⟩,
       point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
       point.targetOwnershipBounded,
-      fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)⟩, ?_⟩
+      (fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)), point.sharedIdentity⟩, ?_⟩
     · intro other tracked
       have different : other ≠ root := by
         intro eq

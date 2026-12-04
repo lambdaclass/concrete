@@ -19,7 +19,7 @@ theorem InstructionPoint.relocate {source target : Memory lang profile}
   refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
     point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique,
     point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
-    point.targetOwnershipBounded, point.sourceInitializedLive⟩, ?_⟩
+    point.targetOwnershipBounded, point.sourceInitializedLive, point.sharedIdentity⟩, ?_⟩
   · intro root tracked
     rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
       zero, bytes, addresses, next, own⟩
@@ -100,7 +100,7 @@ private theorem literalPhysicalParameters {slice : Slice}
     obtain ⟨same, valuesEq, envEq⟩ := ih (fun param member => physical param (.tail _ member))
     exact ⟨by simp only [List.map_cons, same], by rw [valuesEq], envEq⟩
 
-private theorem emptySlots {slice : Slice}
+theorem emptySlots {slice : Slice}
     {slots : List (PlaceId × EarlyTy)} {args}
     (reads : SlotsRead (ReferenceSSA.Register.Env.empty (slice := slice)) slots args) :
     slots = [] ∧ args = [] := by
@@ -120,7 +120,7 @@ private theorem InstructionPoint.emptyEnvironment {slice : Slice} {profile : Pro
     InstructionPoint source target base (ReferenceSSA.Register.Env.empty (slice := slice)) p q :=
   ⟨point.toInstructionBacking, fun _ _ _ impossible => nomatch impossible⟩
 
-private theorem emptyJump {slice : Slice} {profile : Profile}
+theorem emptyJump {slice : Slice} {profile : Profile}
     {target : ReferenceSSA.EarlyMem slice profile} {q : MemoryRegisters (sliceLanguage slice) profile}
     {block header} (existsBlock : target.blockAt (atPoint q block 0) = some header) (noParams : header.params = []) :
     target.Transfer ⟨block, []⟩ q (atPoint q block 0) false := by

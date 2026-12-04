@@ -79,7 +79,7 @@ def decodedHeader (base : Nat) (block : SSABlock lang) : MemoryBlock lang :=
   ⟨block.id, block.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
     lowerSSATerm base block.ending, block.boundaryOrigins⟩
 
-private theorem registerGraph {ssa : SSA lang profile} {fn locals graph}
+theorem registerGraph {ssa : SSA lang profile} {fn locals graph}
     (function : AList.lookup ssa.functions fn = some (locals, graph)) :
     (ssa.regView (language := language)).metaView.graphAt fn =
       some ⟨graph.entry, graph.blocks.map (decodedHeader (graphBase locals graph))⟩ := by
@@ -221,7 +221,7 @@ theorem initialInstructionPoint {slice : Slice}
   constructor
   · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
         by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl,
-        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun⟩, ?_⟩
+        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun, ⟨rfl, rfl⟩⟩, ?_⟩
     · intro root _
       exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · intro root _
@@ -302,7 +302,7 @@ private theorem registerEntryPC {ssa : SSA lang profile} {locals graph block}
     registerGraph lookup]
   simp [Array.find?_map, Function.comp_def, found, decodedHeader, empty]
 
-private theorem paramsRenameEmpty {slice : Slice}
+theorem paramsRenameEmpty {slice : Slice}
     {env updated : ReferenceSSA.Register.Env slice} {reads dests args}
     (params : SSARenamingCheck.ParamsRename env [] reads updated dests args) :
     reads = [] ∧ updated = env ∧ dests = [] ∧ args = [] := by
@@ -381,9 +381,9 @@ theorem entryPrologueStep {slice : Slice}
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         env memory.entryState q) same.symm)
       rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, virtual⟩
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity⟩, virtual⟩
       refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
-        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive⟩, virtual⟩
+        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity⟩, virtual⟩
       · intro root tracked
         rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
           zeroValues, bytes, addresses, nextId, ownership⟩

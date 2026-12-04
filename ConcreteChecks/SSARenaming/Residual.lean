@@ -181,12 +181,13 @@ private theorem residualBacking {p q : State}
     (sourceLive : p.live.Nodup) (targetLive : q.live.Nodup) (unallocated : p.materialized = [])
     (targetPlain : q.addressIds = [] ∧ ∀ c ∈ q.callers, c.caller.addressIds = [])
     (targetBound : Own.OwnIdsBounded q.ownership)
-    (sourceInitLive : ∀ root ∈ p.initialized, root ∈ p.live) :
+    (sourceInitLive : ∀ root ∈ p.initialized, root ∈ p.live)
+    (identity : p.ownership = q.ownership ∧ p.nextAddressId = q.nextAddressId) :
     InstructionBacking residualInput rView.metaView p q := by
   refine ⟨sourceFrame.trans targetFrame.symm, buildSSA_placementMetadata residualBuilt.1,
     ?_, fun root _ => sourceDetached root, fun root _ => targetDetached root,
     sourceUnique, targetUnique, unaddressed, ranges, bytes, sourceLive, targetLive,
-    (fun root _ => by rw [unallocated]; rfl), targetPlain, targetBound, sourceInitLive⟩
+    (fun root _ => by rw [unallocated]; rfl), targetPlain, targetBound, sourceInitLive, identity⟩
   rintro root ⟨_, _, classified⟩
   rw [sourceFrame] at classified
   change (if ⟨0⟩ = root then some StorageClass.virtual else
@@ -197,11 +198,11 @@ private theorem residualBacking {p q : State}
 
 private theorem firstPoint : InstructionPoint residualInput rView.metaView 0 emptyRho rSource₁ rHead :=
   ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
-    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl (by decide) (by decide) rfl ⟨rfl, nofun⟩ Own.OwnIdsBounded.empty nofun, nofun⟩
+    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl (by decide) (by decide) rfl ⟨rfl, nofun⟩ Own.OwnIdsBounded.empty nofun ⟨rfl, rfl⟩, nofun⟩
 
 private theorem secondPoint : InstructionPoint residualInput rView.metaView 0 continuationRho rSource₃ rCont₁ := by
   refine ⟨residualBacking rfl rfl (fun _ => ⟨rfl, rfl, nofun⟩) (fun _ => ⟨rfl, rfl, nofun⟩)
-    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl (by decide) (by decide) rfl ⟨rfl, nofun⟩ Own.OwnIdsBounded.empty (fun _ member => .tail _ member), ?_⟩
+    (by decide) (by decide) ⟨rfl, nofun⟩ rfl rfl (by decide) (by decide) rfl ⟨rfl, nofun⟩ Own.OwnIdsBounded.empty (fun _ member => .tail _ member) ⟨rfl, rfl⟩, ?_⟩
   intro root ty operand binding
   change (if root = ⟨0⟩ then some (⟨u8, .value ⟨2⟩⟩ : Sigma (SSARead EarlyTy low.literal))
     else none) = _ at binding
@@ -689,7 +690,7 @@ private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 
     with_unfolding_all exact checkedLoads
 
 private theorem loadedBacking : InstructionBacking loadedTrapInput loadedTrapView.metaView loadedSource loadedSource := by
-  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, ?_⟩
+  refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, ?_, ⟨rfl, rfl⟩⟩
   · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · intro root cls
     change AList.lookup [(⟨0⟩, StorageClass.materialized), (⟨1⟩, StorageClass.materialized)] root =
@@ -837,7 +838,7 @@ private theorem mixedLoadPrefix_reached : ssaSem.finite mixedLoadedOutput loaded
 
 private theorem mixedLoadedPoint : InstructionPoint mixedLoadedInput mixedLoadedView.metaView
     (SSA.baseOf (language := L) mixedLoadedOutput mainFn) mixedLoadedEnv mixedSourceRead mixedLoadStart := by
-  refine ⟨⟨rfl, buildSSA_placementMetadata mixedLoadedBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, ?_⟩, ?_⟩
+  refine ⟨⟨rfl, buildSSA_placementMetadata mixedLoadedBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, ?_, ⟨rfl, rfl⟩⟩, ?_⟩
   · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · intro _ _
     exact ⟨rfl, rfl, nofun⟩
