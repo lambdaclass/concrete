@@ -49,6 +49,14 @@ private def callFixtureOutput : Output := (buildSSA callFixture).toOption.getD e
 private theorem callFixtureBuilt : buildSSA callFixture = .ok callFixtureOutput := by
   with_unfolding_all rfl
 
+theorem registeredStackedEntry :
+    StackedInstructionPoint callFixture callFixtureOutput
+      (CheckEnv.empty (slice := slice0)).rho
+      (callFixture.entryState (language := sliceLanguage slice0))
+      (callFixtureOutput.regView (language := sliceLanguage slice0)).entryState := by
+  obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
+  exact initialStackedInstructionPoint checked.static (checked.entry callFixture.entry (by decide))
+
 /-- Instantiate the local parameterless call simulation on the retained
 result case from the checked producer. -/
 theorem registeredParameterlessCall :

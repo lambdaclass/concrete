@@ -95,12 +95,13 @@ theorem destructureConstructEmpty :
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
     let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
       (types := []) emptyPlace () .nil [] []
-    ∃ before targetBlock start, ∀ p q next,
+    ∃ before after targetBlock start, ∀ p q next,
       q.frame = mainFn → q.block = targetBlock → q.instruction = start →
       InstructionPoint destructureInput view.metaView registerBase before p q →
       destructureInput.InstructionStep p next false inst false →
-      ∃ qNext, view.StepOutcome q qNext false ∧
-        InstructionPoint destructureInput view.metaView registerBase before next qNext := by
+      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+        view.StepOutcome final qNext false ∧
+        InstructionPoint destructureInput view.metaView registerBase after next qNext := by
   let graph := (destructureInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
@@ -108,7 +109,9 @@ theorem destructureConstructEmpty :
   have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
     (graph := graph) (block := block) (idx := 1) (inst := ⟨origin, inst⟩) rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.materializedNullaryOperation
+  | ordinary stored =>
+    exact stored.materializedCopyOperation evidence.1 (buildSSA_wf destructureBuilt.1)
+      (fun _ member => nomatch member)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
