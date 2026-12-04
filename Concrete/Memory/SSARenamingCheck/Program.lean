@@ -217,7 +217,8 @@ def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slic
         return ⟨(plan.blockId, plan.blockId, env.val), by rw [env.property]⟩) plans.val.1
     return ⟨⟨rows.val⟩, by
       rw [rows.property, plans.property, producerWitness, found]
-      simp [buildWitness, computeBlockPlans_eq, CheckWitness.ofPlans]⟩)).run profile.maxSSAWork
+      simp only [Option.map_some, Option.getD_some, buildWitness, computeBlockPlans_eq]
+      rfl⟩)).run profile.maxSSAWork
 
 def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : StageFailure :=
   if failure.rule = ⟨``Validation.Checker.tick, 1⟩ then
