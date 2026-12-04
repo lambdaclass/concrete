@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.SSARenaming.Registered
 import Concrete.Memory.SSARenamingCheck.Program
 
@@ -11,10 +12,10 @@ open StageInterfaceControls.EntryReentry (profile low L origin u8 helper src)
 set_option maxRecDepth 10000
 set_option maxHeartbeats 6000000
 
-example : checkProduced destructureInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced residualInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced edgeInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced src = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced destructureInput = some (.ok ()) := by kernel_rfl
+example : checkProduced residualInput = some (.ok ()) := by kernel_rfl
+example : checkProduced edgeInput = some (.ok ()) := by kernel_rfl
+example : checkProduced src = some (.ok ()) := by kernel_rfl
 
 private def callFixture : Mem :=
   let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [] []
@@ -27,7 +28,7 @@ private def callFixture : Mem :=
     storage := [(mainFn, [(⟨0⟩, .virtual)]), (helper, [])]
     mutableLocals := [(mainFn, [⟨0⟩])] }
 
-example : checkProduced callFixture = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced callFixture = some (.ok ()) := by kernel_rfl
 
 private def updateBlock (id : BlockId) (edit : SSABlock low → SSABlock low) (output : Output) : Output :=
   { output with functions := AList.update output.functions mainFn fun (locals, graph) =>
@@ -58,9 +59,9 @@ private def loadedFixture (residual : Bool) : Mem :=
       ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]
     storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized), (⟨2⟩, .virtual)])] }
 
-example : checkProduced (loadedFixture false) = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced (loadedFixture true) = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced (residualInputWith 1 2 true) = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced (loadedFixture false) = some (.ok ()) := by kernel_rfl
+example : checkProduced (loadedFixture true) = some (.ok ()) := by kernel_rfl
+example : checkProduced (residualInputWith 1 2 true) = some (.ok ()) := by kernel_rfl
 
 private def wrongRead : Output → Output :=
   updateInstruction ⟨0⟩ 6 fun
@@ -70,7 +71,7 @@ private def wrongRead : Output → Output :=
 
 example : checkProduced (loadedFixture false) wrongRead =
     some (.error ⟨⟨``InstRenames.addWithOverflow, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 5⟩⟩) := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 private def wrongClass : Output → Output :=
   updateInstruction ⟨0⟩ 1 fun
@@ -78,7 +79,7 @@ private def wrongClass : Output → Output :=
     | inst => inst
 
 example : checkProduced destructureInput wrongClass =
-    some (.error ⟨⟨``DestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``DestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by kernel_rfl
 
 private def reusedDefinition : Output → Output :=
   updateInstruction ⟨0⟩ 1 fun
@@ -87,7 +88,7 @@ private def reusedDefinition : Output → Output :=
     | inst => inst
 
 example : checkProduced callFixture reusedDefinition =
-    some (.error ⟨⟨``Env.AvoidsDefs, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 2⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``Env.AvoidsDefs, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 2⟩⟩) := by kernel_rfl
 
 private def wrongResultType : Output → Output :=
   updateInstruction ⟨0⟩ 0 fun
@@ -96,7 +97,7 @@ private def wrongResultType : Output → Output :=
     | inst => inst
 
 example : checkProduced callFixture wrongResultType =
-    some (.error ⟨⟨``CallDestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``CallDestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by kernel_rfl
 
 private def wrongCalleeResult (memory : Mem) : Mem :=
   { memory with signatures := AList.update memory.signatures helper fun signature =>
@@ -105,7 +106,7 @@ private def wrongCalleeResult (memory : Mem) : Mem :=
 -- Build with the original signature, then change only the callee declaration.
 example : checkProduced callFixture (mutateMemory := wrongCalleeResult) =
     some (.error ⟨⟨``CallResultChecked, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 /-- Both guards have the same lexical origin. Redirecting the second guard
 to the first trap preserves that origin and must still fail. -/
@@ -115,7 +116,7 @@ private def reusedTrap : Output → Output :=
     | _ => b
 
 example : checkProduced residualInput reusedTrap =
-    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩) := by kernel_rfl
 
 private def wrongTrapOrigin : Output → Output :=
   updateBlock ⟨3⟩ fun b => match b.ending with
@@ -123,7 +124,7 @@ private def wrongTrapOrigin : Output → Output :=
     | _ => b
 
 example : checkProduced residualInput wrongTrapOrigin =
-    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨3⟩, .trap⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨3⟩, .trap⟩⟩) := by kernel_rfl
 
 
 end ConcreteChecks.SSARenaming

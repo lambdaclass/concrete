@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.SSARenaming.Registered
 import Concrete.Memory.SSARenamingCheck.Program
 import ConcreteChecks.StageInterfaces.Memory.EntryReentryTerminating
@@ -15,12 +16,12 @@ set_option maxHeartbeats 12000000
 
 private abbrev WitnessEdit := FnId → CheckWitness slice0 → CheckWitness slice0
 
-example : checkProduced destructureInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced edgeInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced src = some (.ok ()) := by with_unfolding_all rfl
-example : checkProduced residualInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced destructureInput = some (.ok ()) := by kernel_rfl
+example : checkProduced edgeInput = some (.ok ()) := by kernel_rfl
+example : checkProduced src = some (.ok ()) := by kernel_rfl
+example : checkProduced residualInput = some (.ok ()) := by kernel_rfl
 example : checkProduced StageInterfaceControls.EntryReentry.Terminating.input =
-    some (.ok ()) := by with_unfolding_all rfl
+    some (.ok ()) := by kernel_rfl
 
 private abbrev params (a b : Nat) : List (Sigma (MemoryPlace EarlyTy)) :=
   [⟨u8, virtualByte a⟩, ⟨u8, virtualByte b⟩]
@@ -120,7 +121,7 @@ private def wrongHeadType : Output → Output :=
     | first :: rest => ⟨.scalar .bool, ⟨first.2.id⟩⟩ :: rest
     | [] => []
 
-example : checkProduced virtualEdge = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced virtualEdge = some (.ok ()) := by kernel_rfl
 
 private def physicalReturn : Mem :=
   { edgeInput with functions := AList.update edgeInput.functions mainFn fun (locals, graph) =>
@@ -142,38 +143,38 @@ private def carriedIncoming : Mem :=
       (locals, { graph with blocks := graph.blocks.map fun b =>
         if b.id = ⟨1⟩ then { b with ending := .ret (some ⟨u8, .copy (virtualByte 0)⟩) } else b }) }
 
-example : checkProduced physicalReturn = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced physicalReturn = some (.ok ()) := by kernel_rfl
 example : edge.run discardedCall =
-    .error (.validationFailed ⟨``SSA.WF, 1⟩ .program) := by with_unfolding_all rfl
-example : checkProduced carriedIncoming = some (.ok ()) := by with_unfolding_all rfl
+    .error (.validationFailed ⟨``SSA.WF, 1⟩ .program) := by kernel_rfl
+example : checkProduced carriedIncoming = some (.ok ()) := by kernel_rfl
 
 example : checkProduced virtualEdge wrongReturn =
-    some (.error ⟨⟨``TermRenames, 2⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``TermRenames, 2⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by kernel_rfl
 
 example : checkProduced virtualEdge wrongParameter =
-    some (.error ⟨⟨``SlotsRead, 1⟩, ⟨helper, ⟨3⟩, .boundary 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``SlotsRead, 1⟩, ⟨helper, ⟨3⟩, .boundary 0⟩⟩) := by kernel_rfl
 
 example : checkProduced virtualEdge missingIncoming =
-    some (.error ⟨⟨``SlotsRead, 3⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``SlotsRead, 3⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by kernel_rfl
 
 example : checkProduced virtualEdge id wrongSuccessor =
     some (.error ⟨⟨``CheckEnv.rho_eq_of_comparison, 1⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 example : checkProduced residualInput wrongContinuation =
     some (.error ⟨⟨``ResidualAddContinuation, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 example : checkProduced virtualEdge aliasedGlue =
-    some (.error ⟨⟨``EdgeRenames, 2⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``EdgeRenames, 2⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by kernel_rfl
 
 example : checkProduced virtualEdge aliasedHead aliasedHeadWitness =
-    some (.error ⟨⟨``EdgeRenames, 3⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``EdgeRenames, 3⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by kernel_rfl
 
 example : checkProduced virtualEdge wrongHeadType =
-    some (.error ⟨⟨``SlotsRead, 4⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``SlotsRead, 4⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by kernel_rfl
 
 example : checkProduced virtualEdge (editSuccessorHead List.dropLast) =
-    some (.error ⟨⟨``SlotsRead, 5⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+    some (.error ⟨⟨``SlotsRead, 5⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by kernel_rfl
 
 end ConcreteChecks.SSARenaming.TerminatorChecker
