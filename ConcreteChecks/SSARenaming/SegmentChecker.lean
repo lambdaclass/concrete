@@ -12,10 +12,11 @@ set_option maxRecDepth 10000
 set_option maxHeartbeats 6000000
 
 private def checkBuilt (memory : Mem) (mutate : Output → Output := id)
-    (budget : Nat := 50000) : Option (Except CheckFailure Unit) :=
+    (budget : Nat := 50000) (mutateMemory : Mem → Mem := id) : Option (Except CheckFailure Unit) :=
   match edge.run memory with
   | .error _ => none
   | .ok output => some <| (do
+    let memory := mutateMemory memory
     let supported ← checkSegmentSupport memory ⟨memory.entry, ⟨0⟩, .boundary 0⟩
     for (fn, _, graph) in memory.functions do
       let witness := CheckWitness.ofPlans (computeBlockPlans graph).1
@@ -110,6 +111,15 @@ private def wrongResultType : Output → Output :=
 
 example : checkBuilt callFixture wrongResultType =
     some (.error ⟨⟨``CallDestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
+
+private def wrongCalleeResult (memory : Mem) : Mem :=
+  { memory with signatures := AList.update memory.signatures helper fun signature =>
+      { signature with result := some (.scalar .bool) } }
+
+-- Build with the original signature, then change only the callee declaration.
+example : checkBuilt callFixture (mutateMemory := wrongCalleeResult) =
+    some (.error ⟨⟨``CallResultChecked, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by
+  with_unfolding_all rfl
 
 /-- Both guards have the same lexical origin. Redirecting the second guard
 to the first trap preserves that origin and must still fail. -/

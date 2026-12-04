@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingCheck.Ordinary
+import Concrete.Memory.SSARenamingResidual
 
 namespace Concrete.Memory.SSARenamingCheck
 
@@ -326,11 +327,25 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
           exact residualLoadInterval_append cursor.prelude loads emitted⟩
   | _, _ => reject ⟨``ResidualGuard, 1⟩ site
 
+/-- The checker retains the target index of a residual add in its renaming
+witness and returns the ordered loads fetched immediately before it. -/
+inductive CheckedInstructionRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : BlockId) (idx : Nat)
+    (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop where
+  | ordinary : StoredInstRenaming memory ssa fn block idx inst →
+      CheckedInstructionRenames memory ssa fn block idx inst
+  | residual {before after loads t dst sum flag lhs rhs targetBlock addIdx edge next param resume} :
+      InstRenames.ResidualAdd memory ssa fn block idx before after inst loads t dst sum flag lhs rhs
+        ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume →
+      StoredLoadPrefix ssa fn targetBlock addIdx loads
+        (.located inst.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) →
+      CheckedInstructionRenames memory ssa fn block idx inst
+
 /-- Static and stored-image evidence for a fetched source instruction. The
 ordinary and residual witnesses both refer to the actual target graph. -/
 def InstructionEvidence (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (block : BlockId) (idx : Nat) (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop :=
-  InstructionChecked memory fn inst.instruction ∧ ReferenceInstructionRenames memory ssa fn block idx inst
+  InstructionChecked memory fn inst.instruction ∧ CheckedInstructionRenames memory ssa fn block idx inst
 
 private theorem storedOrdinary {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
     {fn locals graph} (functionAt : AList.lookup ssa.functions fn = some (locals, graph))
@@ -433,7 +448,7 @@ private def checkStep (memory : EarlyMem slice profile) (ssa : EarlySSA slice pr
   | _, .residual t dst lhs rhs op checks addresses active => fun sourceAt => do
     let checked ← checkResidual memory ssa fn source idx functionAt unique supported
       cursor origin t dst lhs rhs op checks addresses active sourceAt
-    return ⟨checked.next, ⟨checked.checked, .residual checked.renamed⟩, by
+    return ⟨checked.next, ⟨checked.checked, .residual checked.renamed checked.renamed.storedLoadPrefix⟩, by
       intro tail after ending prelude suffix rest
       have step := SegmentRenames.residual checked.renamed checked.leading checked.next.whole
         (checked.nextOrigins ▸ rest)
