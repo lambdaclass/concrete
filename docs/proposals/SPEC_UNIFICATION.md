@@ -763,12 +763,12 @@ plan keeps one module per concept the owner reads. Folded: observation into `Con
 
 Every decision is recorded once, as a row in `docs/decisions.md`. The spec cites the row in the doc
 comment of the definition it governs; the README and `Spec.lean` cite nothing and restate nothing.
-The rows of 2026-11-06 are recorded on `wip/decisions-followup` a0e588f59: [vertical
+The rows of 2026-11-06 are recorded in the decision ledger. See [vertical
 slices](../decisions.md#decided-project-vertical-slices-2026-11-06) (with the slice plan's six owner
 answers), [SPARK](../decisions.md#decided-project-spark-2026-11-06) (function values, struct
 invariants, `assert … by thm`, observable events) and [trap line, layout and spec
 version](../decisions.md#decided-project-runtime-2026-11-06); rule revisions are in R-0593/R-0603. A
-step cites the row once it is on main; a step that needs a row not yet on main waits for it.
+step cites the applicable decision record.
 
 | # | Decision | Module | Definition | Slice |
 |---|---|---|---|---|
@@ -827,7 +827,7 @@ feature is scheduled at slice 17 (modules). The owner approved this on 2026-11-0
 yes then as you said right"), and the SPARK row records the revision.
 
 **S3. the slice plan's owner questions.** All six recommended answers are approved ("ok do everything",
-2026-11-06) and recorded on `wip/decisions-followup` a0e588f59: the pure `classify` is slice 7's
+2026-11-06) and recorded in the [November 6 slice plan](../decisions.md#decided-project-vertical-slices-2026-11-06). The pure `classify` is slice 7's
 secret source (D12, now deferred); ARITH-9 `#[overflow_checked]` is retired (D29); `Concrete.toml` has typed,
 versioned `[policy]` and `[assumptions]` tables (D30); R-0595 lands at slice 19 (D31); RocksDB and
 ethlambda are audited before acceptance (D31); `abort()` is in slice 1 (D21).
