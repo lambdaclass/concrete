@@ -29,10 +29,17 @@ def checkPlace (memory : EarlyMem slice profile) (site : Occurrence) {ty : Early
     let declared : EarlyTy := rootTy
     let storage ← classAtMetered memory site place.logical.root
     let classified ← require ⟨``Memory.classAt, 1⟩ site (storage.val = some place.storage)
-    let whole ← require ⟨``PlaceChecked, 1⟩ site (place.logical.path ≠ [] ∨ declared = ty)
-    let virtual ← require ⟨``PlaceChecked, 1⟩ site (place.storage ≠ .virtual ∨ place.logical.path = [])
-    return ⟨⟨rootTy, root.property.symm.trans typed, storage.property.symm.trans classified.down, fun h => whole.down.resolve_left (fun ne => ne h),
-      fun h => virtual.down.resolve_left (fun ne => ne h)⟩⟩
+    let whole : PLift (place.logical.path = [] → declared = ty) ←
+      if h : place.logical.path.isEmpty then do
+        let same ← requireEq ⟨``PlaceChecked, 1⟩ site declared ty
+        pure ⟨fun _ => same.down⟩
+      else pure ⟨fun empty => (h (List.isEmpty_iff.mpr empty)).elim⟩
+    let virtual : PLift (place.storage = .virtual → place.logical.path = []) ←
+      if h : place.storage = .virtual then do
+        let empty ← requireEmpty ⟨``PlaceChecked, 1⟩ site place.logical.path
+        pure ⟨fun _ => empty.down⟩
+      else pure ⟨fun same => (h same).elim⟩
+    return ⟨⟨rootTy, root.property.symm.trans typed, storage.property.symm.trans classified.down, whole.down, virtual.down⟩⟩
 
 instance {ty : EarlyTy} : DecidableEq (Place EarlyTy ty) := fun a b =>
   if h : a.root = b.root ∧ a.path = b.path then isTrue (by
@@ -46,21 +53,21 @@ def checkLoad (site : Occurrence) (operandSite : CFGSite) (mode : ReadMode) {ty 
   tick site
   match fetched : body with
   | .synthetic actualSite (.load (ty := actualTy) actualMode reg actualPlace) :: tail =>
-    if h : actualTy = ty then
-      let actualPlace := h ▸ actualPlace
-      let reg := h ▸ reg
-      let sourced ← require ⟨``ReadRenames, 1⟩ site (actualSite = operandSite)
-      let sameMode ← require ⟨``ReadRenames, 1⟩ site (actualMode = mode)
-      let samePlace ← require ⟨``ReadRenames, 1⟩ site (actualPlace = place)
-      return ⟨(reg, tail), by
-        subst actualTy
-        have hs := sourced.down
-        have hm := sameMode.down
-        have hp := samePlace.down
-        subst actualSite
-        subst actualMode
-        exact fetched.trans (congrArg (fun p => .synthetic operandSite (.load mode reg p) :: tail) hp)⟩
-    else reject ⟨``ReadRenames, 1⟩ site
+    let h ← requireEq ⟨``ReadRenames, 1⟩ site actualTy ty
+    have h := h.down
+    let actualPlace := h ▸ actualPlace
+    let reg := h ▸ reg
+    let sourced ← requireEq ⟨``ReadRenames, 1⟩ site actualSite operandSite
+    let sameMode ← require ⟨``ReadRenames, 1⟩ site (actualMode = mode)
+    let samePlace ← requireEq ⟨``ReadRenames, 1⟩ site actualPlace place
+    return ⟨(reg, tail), by
+      subst actualTy
+      have hs := sourced.down
+      have hm := sameMode.down
+      have hp := samePlace.down
+      subst actualSite
+      subst actualMode
+      exact fetched.trans (congrArg (fun p => .synthetic operandSite (.load mode reg p) :: tail) hp)⟩
   | _ => reject ⟨``ReadRenames, 1⟩ site
 
 structure CheckedRead (memory : EarlyMem slice profile) (site : Occurrence) (operandSite : CFGSite)
@@ -139,14 +146,15 @@ def checkArgs (memory : EarlyMem slice profile) (site : Occurrence) (operandSite
   | .cons read rest => do
     let first ← checkRead memory site (operandSite index) env read body
     let tail ← checkArgs memory site operandSite rest (index + 1) first.envAfter first.remaining
-    return ⟨.cons first.value tail.values, tail.envAfter, first.loads ++ tail.loads, tail.remaining,
-      by rw [List.append_assoc, ← tail.consumed, ← first.consumed], by
+    let loads ← meteredAppend site tail.loads first.loads
+    return ⟨.cons first.value tail.values, tail.envAfter, loads.val, tail.remaining,
+      by rw [loads.property, List.append_assoc, ← tail.consumed, ← first.consumed], by
         intro r h
         change r ∈ ⟨_, read⟩ :: typedArgs rest at h
         rcases List.mem_cons.mp h with rfl | member
         · exact first.static
         · exact tail.static r member,
-      .cons first.renamed tail.renamed⟩
+      loads.property.symm ▸ .cons first.renamed tail.renamed⟩
 
 structure CheckedOperands (memory : EarlyMem slice profile) (site : Occurrence) (operandSite : Nat → CFGSite)
     (index : Nat) (env : CheckEnv slice) (args : List (Sigma (SourceRead slice))) (body : Body slice) where
@@ -166,13 +174,14 @@ def checkOperands (memory : EarlyMem slice profile) (site : Occurrence) (operand
   | ⟨ty, read⟩ :: rest => do
     let first ← checkRead memory site (operandSite index) env read body
     let tail ← checkOperands memory site operandSite rest (index + 1) first.envAfter first.remaining
-    return ⟨⟨ty, first.value⟩ :: tail.values, tail.envAfter, first.loads ++ tail.loads, tail.remaining,
-      by rw [List.append_assoc, ← tail.consumed, ← first.consumed], by
+    let loads ← meteredAppend site tail.loads first.loads
+    return ⟨⟨ty, first.value⟩ :: tail.values, tail.envAfter, loads.val, tail.remaining,
+      by rw [loads.property, List.append_assoc, ← tail.consumed, ← first.consumed], by
         intro r h
         rcases List.mem_cons.mp h with rfl | member
         · exact first.static
         · exact tail.static r member,
-      .cons first.renamed tail.renamed⟩
+      loads.property.symm ▸ .cons first.renamed tail.renamed⟩
 
 structure CheckedDest (memory : EarlyMem slice profile) (site : Occurrence)
     (env : CheckEnv slice) {ty : EarlyTy} (dst : MemoryPlace EarlyTy ty) (dest : SSADest EarlyTy ty) where
@@ -186,7 +195,7 @@ def checkDest (memory : EarlyMem slice profile) (site : Occurrence) (env : Check
   match dst, dest with
   | ⟨logical, .materialized⟩, .place place => do
     let checked ← checkPlace memory site ⟨logical, .materialized⟩
-    let same ← require ⟨``DestRenames, 1⟩ site (logical = place)
+    let same ← requireEq ⟨``DestRenames, 1⟩ site logical place
     return ⟨env, checked.down, by rw [← same.down]; exact .materialized⟩
   | ⟨⟨root, path⟩, .virtual⟩, .reg reg => do
     let checked ← checkPlace memory site (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)

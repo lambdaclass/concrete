@@ -48,7 +48,7 @@ private structure FloodResult (nodes : List α) (edges : List (α × α)) (entry
 /-- The pending list contains the entry or a successor of a visited node.
 Remaining nodes bound the number of expansions, even when a cycle enqueues
 a vertex more than once. -/
-private def flood [DecidableEq α] (site : Occurrence) (nodes : List α) (edges : List (α × α))
+private def flood [DecidableEq α] [EqualityWork α] (site : Occurrence) (nodes : List α) (edges : List (α × α))
     (entry : α) (table : AList α (List α))
     (tableEq : table = nodes.map fun n => (n, successors edges n))
     (fuel : Nat) (remaining pending visited : List α)
@@ -78,9 +78,10 @@ private def flood [DecidableEq α] (site : Occurrence) (nodes : List α) (edges 
       have outgoingEq : outgoing = successors edges node := by
         simp [outgoing, row.property, tableEq, lookup_adjacency edges inNodes]
       let unseen ← meteredEraseFirst site node remaining
-      chargeRows site outgoing
-      flood site nodes edges entry table tableEq fuel unseen.val (outgoing ++ rest) (node :: visited)
+      let pending ← meteredAppend site rest outgoing
+      flood site nodes edges entry table tableEq fuel unseen.val pending.val (node :: visited)
         (by
+          rw [pending.property]
           have bound : outgoing.length ≤ edges.length := by
             rw [outgoingEq, successors, List.length_map]
             exact List.length_filter_le ..
@@ -108,11 +109,13 @@ private def flood [DecidableEq α] (site : Occurrence) (nodes : List α) (edges 
           · exact reachable
           · exact sound x prior)
         (by
+          rw [pending.property]
           intro x hx valid
           rcases List.mem_append.mp hx with edge | queued
           · exact .snoc reachable (mem_successors.mp (outgoingEq ▸ edge)) valid (by simp)
           · exact pendingSound x (List.mem_cons_of_mem _ queued) valid)
         (by
+          rw [pending.property]
           intro valid
           rcases root valid with done | queued
           · exact .inl (List.mem_cons_of_mem _ done)
@@ -120,6 +123,7 @@ private def flood [DecidableEq α] (site : Occurrence) (nodes : List α) (edges 
             · exact .inl (List.mem_cons.mpr (.inl same))
             · exact .inr (List.mem_append_right _ later))
         (by
+          rw [pending.property]
           intro a ha b hb edge
           rcases List.mem_cons.mp ha with rfl | old
           · exact .inr (List.mem_append_left _ (outgoingEq.symm ▸ mem_successors.mpr edge))
@@ -157,14 +161,15 @@ private theorem reachLoop_filter [DecidableEq α] (nodes : List α) (edges : Lis
     · exact ⟨p, rfl⟩
     · exact ih _
 
-private def reachUsing [DecidableEq α] (site : Occurrence) (nodes : List α)
+private def reachUsing [DecidableEq α] [EqualityWork α] (site : Occurrence) (nodes : List α)
     (edges : List (α × α)) (entry : α)
     (table : { rows : AList α (List α) // rows = nodes.map fun n => (n, successors edges n) }) :
     CheckM { result : List α // result = reachGraph nodes edges none entry } := do
-  chargeRows site nodes
-  chargeRows site edges
+  let nodeCount ← meteredLength site nodes
+  let edgeCount ← meteredLength site edges
   let result ← flood site nodes edges entry table.val table.property
-    (nodes.length * (edges.length + 1) + 1) nodes [entry] [] (Nat.le_refl _)
+    (nodeCount.val * (edgeCount.val + 1) + 1) nodes [entry] []
+    (by rw [nodeCount.property, edgeCount.property]; exact Nat.le_refl _)
     (fun _ h => .inl h) (fun _ h => h) (by simp)
     (by intro x hx valid; obtain rfl : x = entry := List.mem_singleton.mp hx; exact .refl valid (by simp))
     (fun _ => .inr List.mem_cons_self) (by simp)
@@ -181,7 +186,7 @@ private def reachUsing [DecidableEq α] (site : Occurrence) (nodes : List α)
     rw [List.contains_iff_mem, ← and_iff_right (b := q x = true) hx, ← List.mem_filter, ← spec, mem_reachGraph_iff]
     exact ⟨result.sound x, result.complete x⟩⟩
 
-private def reach [DecidableEq α] (site : Occurrence) (nodes : List α)
+private def reach [DecidableEq α] [EqualityWork α] (site : Occurrence) (nodes : List α)
     (edges : List (α × α)) (entry : α) :
     CheckM { result : List α // result = reachGraph nodes edges none entry } := do
   reachUsing site nodes edges entry (← adjacency site nodes edges)
@@ -234,29 +239,6 @@ private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (Blo
     return ⟨selected.val, by
       simp [cfgBindingStarts, ← fromEntry.property, ← allEq, h, ← paths.property, selected.property]⟩
 
--- Recover the components of the sealed specification by definitional equality.
--- The equations pin the decomposition without depending on generated private names.
-private structure BindingSpec (Ty : Type) (lang : LoweringLanguage Ty) where
-  Node : Type
-  nodeEq : DecidableEq Node
-  block : BlockId → Node
-  closure : List BindingRequirement → List Node
-  reqs : MemoryGraph lang → (Ty → Bool) → List BlockId → PlaceId → Ty → List BindingRequirement
-  facts : MemoryGraph lang → (Ty → Bool) → List (PlaceId × Ty)
-
-private def bindingSpec {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
-    { spec : BindingSpec Ty lang // ∀ graph isCopy id,
-      graph.incomingBindings isCopy id = (spec.facts graph isCopy).filter fun fact =>
-        @List.contains spec.Node (@instBEqOfDecidableEq _ spec.nodeEq)
-          (spec.closure (spec.reqs graph isCopy graph.bindingStarts fact.1 fact.2)) (spec.block id) } := by
-  refine' ⟨⟨_, _, _, _, _, _⟩, _⟩
-  rotate_left 6
-  intro graph isCopy id
-  dsimp [MemoryGraph.incomingBindings]
-  rfl
-private abbrev BindingNode := (bindingSpec (Ty := EarlyTy) (lang := EarlyLowering slice0)).val.Node
-private instance : DecidableEq BindingNode :=
-  (bindingSpec (Ty := EarlyTy) (lang := EarlyLowering slice0)).val.nodeEq
 private abbrev bindingClosure := (bindingSpec (Ty := EarlyTy) (lang := EarlyLowering slice0)).val.closure
 
 private structure ClosureParts where
@@ -278,11 +260,13 @@ private def closureParts :
 private abbrev readFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
   (bindingSpec (Ty := Ty) (lang := lang)).val.facts
 
+private def readEventFact {Ty : Type} : BindingEvent Ty → Option (PlaceId × Ty)
+  | .read root ty => some (root, ty)
+  | _ => none
+
 private def obs {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
     { events : MemoryBlock lang → (Ty → Bool) → List (BindingEvent Ty) // ∀ graph isCopy,
-      readFacts graph isCopy = ((graph.blocks.toList.flatMap fun b => events b isCopy).filterMap fun
-        | .read root ty => some (root, ty)
-        | _ => none).eraseDups } := by
+      readFacts graph isCopy = ((graph.blocks.toList.flatMap fun b => events b isCopy).filterMap readEventFact).eraseDups } := by
   refine' ⟨_, _⟩
   rotate_left
   intro graph isCopy
@@ -291,8 +275,6 @@ private def obs {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
 private abbrev bindingStart := closureParts.val.start
 private abbrev bindingFailure := closureParts.val.failure
 private abbrev bindingEdge := closureParts.val.edge
-private abbrev bindingBlock :=
-  (bindingSpec (Ty := EarlyTy) (lang := EarlyLowering slice0)).val.block
 
 private abbrev requirements {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :=
   (bindingSpec (Ty := Ty) (lang := lang)).val.reqs
@@ -302,96 +284,17 @@ private abbrev observedEvents {Ty : Type} [DecidableEq Ty] {lang : LoweringLangu
 
 private def closure (site : Occurrence) (reqs : List BindingRequirement) :
     CheckM { result : List BindingNode // result = bindingClosure reqs } := do
-  chargeRows site reqs
-  let edges := reqs.map bindingEdge
-  let nodes ← meteredDedup site (bindingStart :: bindingFailure ::
-    edges.flatMap fun e => [e.1, e.2])
-  let reached ← reach site nodes.val edges bindingStart
-  return ⟨reached.val, by rw [reached.property, nodes.property]; rfl⟩
-
-private def chargeArgs (site : Occurrence) {F : EarlyTy → Type} :
-    {types : List EarlyTy} → Args F types → CheckM Unit
-  | _, .nil => pure ()
-  | _, .cons _ rest => do
-    tick site
-    chargeArgs site rest
-
--- Each parameter, instruction operand, and edge argument contributes only
--- a bounded number of binding events or requirements.
-private def chargeBlock (site : Occurrence) (block : EarlyMemBlock slice) : CheckM Unit := do
-  tick site
-  chargeRows site block.params
-  for op in block.body do
-    tick site
-    match op.instruction with
-    | .op _ _ args _ _ => chargeArgs site args
-    | .call _ _ args _ => chargeRows site args
-    | .destructure _ bindings => chargeRows site bindings
-    | _ => pure ()
-  for edge in block.ending.successors do
-    tick site
-    chargeRows site edge.arguments
+  let edges ← mapRows site bindingEdge reqs
+  let endpoints ← meteredFlatMap site (fun e => [e.1, e.2]) (fun _ => pure ⟨_, rfl⟩) edges.val
+  let nodes ← meteredDedup site (bindingStart :: bindingFailure :: endpoints.val)
+  let reached ← reach site nodes.val edges.val bindingStart
+  return ⟨reached.val, by rw [reached.property, nodes.property, endpoints.property, edges.property]; rfl⟩
 
 private abbrev Fact := PlaceId × EarlyTy
 
 private def closures (graph : EarlyMemGraph slice) (isCopy : EarlyTy → Bool) (facts : List Fact) :=
   let roots := graph.bindingStarts
   facts.map fun fact => (fact, bindingClosure (requirements graph isCopy roots fact.1 fact.2))
-
-private def argumentEventsSpec {Ty : Type} {Lit : Ty → Type} :
-    {types : List Ty} → Args (MemoryRead Ty Lit) types → List (BindingEvent Ty)
-  | _, .nil => []
-  | _, .cons read rest => read.bindingEvents ++ argumentEventsSpec rest
-
-private def argumentEvents {Ty : Type} {Lit : Ty → Type}
-    (site : Occurrence) : {types : List Ty} → (args : Args (MemoryRead Ty Lit) types) →
-    CheckM { events : List (BindingEvent Ty) // events = argumentEventsSpec args }
-  | _, .nil => pure ⟨[], rfl⟩
-  | _, .cons read rest => do
-    tick site
-    let tail ← argumentEvents site rest
-    return ⟨read.bindingEvents ++ tail.val, by rw [tail.property]; rfl⟩
-
-private def instructionEvents {Ty : Type} {lang : LoweringLanguage Ty}
-    (site : Occurrence) (isCopy : Ty → Bool) : (inst : MemoryInst lang) →
-    CheckM { events : List (BindingEvent Ty) // events = inst.bindingEvents isCopy }
-  | .op dst _ args _ _ => do
-    let reads ← argumentEvents site args
-    let events ← meteredAppend site (MemoryPlace.bindingWrites dst) reads.val
-    return ⟨events.val, by
-      rw [events.property, reads.property]
-      simp only [MemoryInst.bindingEvents]
-      congr 1
-      rename_i opcode types ty operation checks addresses
-      clear events reads operation checks addresses dst
-      induction args with
-      | nil => rfl
-      | cons read rest ih =>
-        change read.bindingEvents ++ argumentEventsSpec rest = _
-        rw [ih]
-        rfl⟩
-  | .call _ dst args _ => do
-    let reads ← meteredFlatMap site (fun p => p.2.bindingEvents) (fun _ => pure ⟨_, rfl⟩) args
-    let events ← meteredAppend site (dst.toList.flatMap fun d => MemoryPlace.bindingWrites d.2) reads.val
-    return ⟨events.val, by rw [events.property, reads.property]; rfl⟩
-  | .destructure (ty := ty) src bindings => do
-    let writes ← meteredFlatMap site (fun binding => MemoryPlace.bindingWrites binding.2.2)
-      (fun _ => pure ⟨_, rfl⟩) bindings
-    let read : MemoryRead Ty lang.literal ty := if isCopy ty then .copy src else .move src
-    return ⟨read.bindingEvents ++ writes.val, by rw [writes.property]; rfl⟩
-  | .bind dst src => pure ⟨src.bindingEvents ++ MemoryPlace.bindingWrites dst, rfl⟩
-  | .assign dst src => pure ⟨src.bindingEvents ++ MemoryPlace.bindingWrites dst, rfl⟩
-  | .addWithOverflow _ dst flag lhs rhs =>
-    pure ⟨lhs.bindingEvents ++ rhs.bindingEvents ++
-      MemoryPlace.bindingWrites dst ++ MemoryPlace.bindingWrites flag, rfl⟩
-  | .beginLifetime _ => pure ⟨[], rfl⟩
-  | .endLifetime root => pure ⟨[.forget root], rfl⟩
-
-private def terminatorEvents {Ty : Type} {lang : LoweringLanguage Ty} :
-    MemoryTerm lang → List (BindingEvent Ty)
-  | .ret arg => arg.toList.flatMap (fun p => p.2.bindingEvents)
-  | .branch test _ _ => test.bindingEvents
-  | _ => []
 
 private theorem observedEvents_eq {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
     (block : MemoryBlock lang) (isCopy : Ty → Bool) :
@@ -403,9 +306,9 @@ private theorem observedEvents_eq {Ty : Type} [DecidableEq Ty] {lang : LoweringL
   rename_i ending
   cases ending <;> with_unfolding_all rfl
 
-private def blockEvents {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
-    (site : Occurrence) (isCopy : Ty → Bool) (block : MemoryBlock lang) :
-    CheckM { events : List (BindingEvent Ty) // events = observedEvents block isCopy } := do
+private def blockEvents {lang : LoweringLanguage EarlyTy}
+    (site : Occurrence) (isCopy : EarlyTy → Bool) (block : MemoryBlock lang) :
+    CheckM { events : List (BindingEvent EarlyTy) // events = observedEvents block isCopy } := do
   let body ← meteredFlatMap site (fun op => op.instruction.bindingEvents isCopy)
     (fun op => instructionEvents site isCopy op.instruction) block.body
   let edges ← meteredFlatMap site (fun edge => edge.arguments.flatMap fun p => p.2.bindingEvents)
@@ -416,17 +319,17 @@ private def blockEvents {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty
   return ⟨events.val, by
     rw [observedEvents_eq, events.property, prefixEvents.property, body.property, edges.property]⟩
 
-private def collectFacts {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty}
-    (site : Occurrence) (graph : MemoryGraph lang) (isCopy : Ty → Bool)
+private def collectFacts {lang : LoweringLanguage EarlyTy}
+    (site : Occurrence) (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool)
     (blocks : { rows : List (MemoryBlock lang) // rows = graph.blocks.toList }) :
-    CheckM { facts : List (PlaceId × Ty) // facts = readFacts graph isCopy } := do
+    CheckM { facts : List (PlaceId × EarlyTy) // facts = readFacts graph isCopy } := do
   let events ← meteredFlatMap site (fun b => observedEvents b isCopy)
     (blockEvents site isCopy) blocks.val
-  let reads ← meteredFilterMap site (fun
-    | .read root ty => some (root, ty)
-    | _ => none) events.val
-  let facts ← meteredDedup site reads.val
-  return ⟨facts.val, by rw [facts.property, reads.property, events.property, blocks.property]; rfl⟩
+  let reads ← meteredFilterMap site readEventFact events.val
+  let facts ← meteredDedupFacts site reads.val
+  return ⟨facts.val, by
+    rw [facts.property, reads.property, events.property, blocks.property]
+    exact ((obs (lang := lang)).property graph isCopy).symm⟩
 
 /-- One ordered table of binding closures for the entire function. Each edge
 uses its projection, which agrees with the sealed incoming-binding specification. -/
@@ -455,15 +358,16 @@ def checkIncoming (site : Occurrence) (graph : EarlyMemGraph slice) : CheckM (In
   let graphRows ← meteredArrayRows site graph.blocks
   let blocks := graphRows.val
   let facts ← collectFacts site graph isCopy graphRows
-  let roots ← starts site (blocks.map Block.id)
-    (blocks.flatMap fun b => b.ending.successors.map fun e => (b.id, e.target)) graph.entry
+  let ids ← mapRows site Block.id blocks
+  let edges ← meteredFlatMap site (fun b => b.ending.successors.map fun e => (b.id, e.target))
+    (fun b => mapRows site (fun e => (b.id, e.target)) b.ending.successors) blocks
+  let roots ← starts site ids.val edges.val graph.entry
   let table ← meteredMap site (fun (fact : Fact) =>
     (fact, bindingClosure (requirements graph isCopy graph.bindingStarts fact.1 fact.2))) (fun (fact : Fact) => do
-    chargeRows site roots.val
-    for block in blocks do chargeBlock site block
-    let result ← closure site (requirements graph isCopy roots.val fact.1 fact.2)
+    let required ← bindingRequirementsMetered site graph isCopy roots.val fact.1 fact.2
+    let result ← closure site required.val
     return ⟨(fact, result.val), by
-      rw [result.property, roots.property]
+      rw [result.property, required.property, roots.property, ids.property, edges.property]
       simp only [blocks, graphRows.property]
       rfl⟩) facts.val
   return ⟨table.val, by rw [table.property, facts.property]; rfl⟩
@@ -479,13 +383,18 @@ def IncomingAnalysis.atBlock {graph : EarlyMemGraph slice} (analysis : IncomingA
 
 def checkIncomingSlots (site : Occurrence) (params : List (Sigma (MemoryPlace EarlyTy)))
     (live : List Fact) : CheckM { slots : List Fact // slots = mergeIncomingSlots (virtualParamsOf params) live } := do
-  chargeRows site params
-  let virtual := virtualParamsOf params
+  let projected ← meteredFilterMap site (fun (p : Sigma (MemoryPlace EarlyTy)) =>
+    match p.2.storage with
+    | .virtual => some (p.2.logical.root, p.1)
+    | .materialized => none) params
+  let virtual := projected.val
   let inherited ← meteredFilter site (fun fact => !(virtual.any (·.1 == fact.1)))
     (fun fact => do
       let shadowed ← meteredAny site (·.1 == fact.1) (fun _ => pure ⟨_, rfl⟩) virtual
       return ⟨!shadowed.val, by rw [shadowed.property]⟩) live
-  chargeRows site virtual
-  return ⟨virtual ++ inherited.val, by rw [inherited.property]; rfl⟩
+  let slots ← meteredAppend site inherited.val virtual
+  return ⟨slots.val, by
+    rw [slots.property, inherited.property, show virtual = virtualParamsOf params from projected.property]
+    rfl⟩
 
 end Concrete.Memory.SSARenamingCheck

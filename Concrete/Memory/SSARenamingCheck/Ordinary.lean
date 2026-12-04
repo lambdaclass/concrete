@@ -24,15 +24,18 @@ def checkFresh (site : Occurrence) (env : CheckEnv slice) (defined : List Nat) (
       Env.AvoidsDefs env.rho ops } := do
   let rule : RuleId := ⟨``Env.AvoidsDefs, 1⟩
   let new ← meteredFlatMap site (fun op => (opDefs op).map fun dst => dst.2.id)
-    (fun op => meteredMap site (fun dst => dst.2.id) (fun _ => pure ⟨_, rfl⟩) (opDefs op)) ops
+    (fun op => do
+      let defs ← meteredOpDefs site op
+      let ids ← mapRows site (fun dst => dst.2.id) defs.val
+      return ⟨ids.val, by rw [ids.property, defs.property]⟩) ops
   let used ← meteredFilterMap site (fun entry => readRegister entry.2) env.bindings
   let _ ← checkDistinct rule site new.val
   let fresh ← requireEach site (fun id => do
     let notUsed ← requireAbsent rule site id used.val
     let notDefined ← requireAbsent rule site id defined
     pure (⟨⟨notUsed.down, notDefined.down⟩⟩ : PLift (id ∉ used.val ∧ id ∉ defined))) new.val
-  chargeRows site new.val
-  return ⟨new.val ++ defined, congrArg (· ++ defined) new.property, by
+  let combined ← meteredAppend site defined new.val
+  return ⟨combined.val, combined.property.trans (congrArg (· ++ defined) new.property), by
     intro root ty reg bound op member dst definedHere eq
     have occurrence : dst.2.id ∈ new.val := by
       rw [new.property]
@@ -60,7 +63,7 @@ private def popOrigin (site : Occurrence) (origin : Origin) (origins : List Orig
   tick site
   match alignment : origins with
   | actual :: tail =>
-    let equal ← require ⟨``InstRenames, 1⟩ site (actual = origin)
+    let equal ← requireEq ⟨``InstRenames, 1⟩ site actual origin
     return ⟨tail, alignment.trans (congrArg (· :: tail) equal.down)⟩
   | [] => reject ⟨``InstRenames, 1⟩ site
 
@@ -108,7 +111,7 @@ private def checkLifetime (memory : EarlyMem slice profile) (site : Occurrence) 
     tick site
     match fetched : body with
     | .located actual instruction :: tail =>
-      let sameOrigin ← require ⟨``InstRenames, 1⟩ site (actual = origin)
+      let sameOrigin ← requireEq ⟨``InstRenames, 1⟩ site actual origin
       let sameInst ← checkLifetimeInst site root beginning instruction
       return ⟨after.val, [.located origin (if beginning then .beginLifetime root else .endLifetime root)],
         tail, [], origins, by rw [fetched, sameOrigin.down, sameInst.down]; rfl, rfl, by
@@ -129,17 +132,17 @@ def checkAssign (site : Occurrence) (origin : Origin) {ty : EarlyTy}
   tick site
   match fetched : body with
   | .located actual (.assign (ty := actualTy) actualDst actualValue) :: tail =>
-    if h : actualTy = ty then
-      let sameOrigin ← require ⟨``TransferDestRenames, 1⟩ site (actual = origin)
-      let sameDest ← require ⟨``TransferDestRenames, 1⟩ site ((h ▸ actualDst) = dst)
-      let sameValue ← require ⟨``TransferDestRenames, 1⟩ site ((h ▸ actualValue) = value)
-      return ⟨tail, by
-        subst actualTy
-        have ho := sameOrigin.down
-        have hd : actualDst = dst := sameDest.down
-        have hv : actualValue = value := sameValue.down
-        rw [fetched, ho, hd, hv]⟩
-    else reject ⟨``TransferDestRenames, 1⟩ site
+    let h ← requireEq ⟨``TransferDestRenames, 1⟩ site actualTy ty
+    have h := h.down
+    let sameOrigin ← requireEq ⟨``TransferDestRenames, 1⟩ site actual origin
+    let sameDest ← requireEq ⟨``TransferDestRenames, 1⟩ site (h ▸ actualDst) dst
+    let sameValue ← requireEq ⟨``TransferDestRenames, 1⟩ site (h ▸ actualValue) value
+    return ⟨tail, by
+      subst actualTy
+      have ho := sameOrigin.down
+      have hd : actualDst = dst := sameDest.down
+      have hv : actualValue = value := sameValue.down
+      rw [fetched, ho, hd, hv]⟩
   | _ => reject ⟨``TransferDestRenames, 1⟩ site
 
 private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
@@ -153,9 +156,11 @@ private def checkTransfer (memory : EarlyMem slice profile) (site : Occurrence) 
   match h : dst.storage with
   | .materialized =>
     let tail ← checkAssign site origin dst.logical input.value input.remaining
-    return ⟨input.envAfter, input.loads ++ [.located origin (.assign dst.logical input.value)],
-      tail.val, [], origins, by rw [List.append_assoc]; exact input.consumed.trans (congrArg (input.loads ++ ·) tail.property), rfl,
+    let ops ← meteredAppend site [.located origin (.assign dst.logical input.value)] input.loads
+    return ⟨input.envAfter, ops.val,
+      tail.val, [], origins, by rw [ops.property, List.append_assoc]; exact input.consumed.trans (congrArg (input.loads ++ ·) tail.property), rfl,
       by cases bind <;> exact ⟨checked.down, input.static⟩, by
+        rw [ops.property]
         obtain ⟨logical, storage⟩ := dst
         cases h
         cases bind
@@ -200,12 +205,12 @@ private def checkCallDest (memory : EarlyMem slice profile) (site : Occurrence) 
     match found : signatureAt.val with
     | none => reject ⟨``CallResultChecked, 1⟩ site
     | some signature =>
-      let same ← require ⟨``CallResultChecked, 1⟩ site (signature.result = some ty)
-      if eq : actualTy = ty then
-        let checked ← checkDest memory site before target (eq ▸ result)
-        return ⟨checked.envAfter, (fun _ h => Option.some.inj h ▸ checked.static),
-          ⟨signature, signatureAt.property.symm.trans found, same.down⟩, by subst actualTy; exact .some checked.renamed⟩
-      else reject ⟨``CallDestRenames, 1⟩ site
+      let same ← requireEq ⟨``CallResultChecked, 1⟩ site signature.result (some ty)
+      let eq ← requireEq ⟨``CallDestRenames, 1⟩ site actualTy ty
+      have eq := eq.down
+      let checked ← checkDest memory site before target (eq ▸ result)
+      return ⟨checked.envAfter, (fun _ h => Option.some.inj h ▸ checked.static),
+        ⟨signature, signatureAt.property.symm.trans found, same.down⟩, by subst actualTy; exact .some checked.renamed⟩
   | _, _ => reject ⟨``CallDestRenames, 1⟩ site
 
 private def checkCall (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
@@ -217,19 +222,23 @@ private def checkCall (memory : EarlyMem slice profile) (site : Occurrence) (idx
   tick site
   match consumed : operands.remaining with
   | .located actualOrigin (.call actualCallee dest actualArgs actualChecks) :: tail =>
-    let sameOrigin ← require ⟨``InstRenames.call, 1⟩ site (actualOrigin = origin)
-    let sameCallee ← require ⟨``InstRenames.call, 1⟩ site (actualCallee = callee)
-    let sameArgs ← require ⟨``InstRenames.call, 1⟩ site (actualArgs = operands.values)
-    let sameChecks ← require ⟨``InstRenames.call, 1⟩ site (actualChecks = checks)
+    let sameOrigin ← requireEq ⟨``InstRenames.call, 1⟩ site actualOrigin origin
+    let sameCallee ← requireEq ⟨``InstRenames.call, 1⟩ site actualCallee callee
+    let sameArgs ← requireEq ⟨``InstRenames.call, 1⟩ site actualArgs operands.values
+    let sameChecks ← requireEq ⟨``InstRenames.call, 1⟩ site actualChecks checks
     let renamed ← checkCallDest memory site callee operands.envAfter dst dest
-    return ⟨renamed.after, operands.loads ++ [.located origin (.call callee dest operands.values checks)],
-      tail, [], origins, by
-        rw [List.append_assoc]
+    let ops ← meteredAppend site [.located origin (.call callee dest operands.values checks)] operands.loads
+    return ⟨renamed.after, ops.val, tail, [], origins, by
+        rw [ops.property, List.append_assoc]
         apply operands.consumed.trans (congrArg (operands.loads ++ ·) _)
         rw [consumed, sameOrigin.down, sameCallee.down, sameArgs.down, sameChecks.down]
         rfl, rfl, ⟨renamed.place, renamed.resultType, operands.static⟩,
-      .call operands.renamed renamed.renamed⟩
+      ops.property.symm ▸ .call operands.renamed renamed.renamed⟩
   | _ => reject ⟨``InstRenames.call, 1⟩ site
+
+private theorem argsRows_eq_typedArgs {Ty : Type} {F : Ty → Type} {types : List Ty}
+    (args : Args F types) : argsRows args = typedArgs args := by
+  induction args <;> simp_all [argsRows, typedArgs]
 
 private theorem typedArgs_injective {types : List EarlyTy}
     {left right : Args (SSARead EarlyTy (EarlyLowering slice).literal) types}
@@ -270,30 +279,34 @@ private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
   match consumed : inputs.remaining with
   | .located actualOrigin (.op (opcode := actualOpcode) (types := actualTypes) (ty := actualTy)
       dest actualOp actualArgs actualChecks actualAddresses) :: tail =>
-    if sameOpcode : actualOpcode = opcode then
-      if sameTypes : actualTypes = types then
-        if sameTy : actualTy = ty then
-          let sameOrigin ← require ⟨``InstRenames.operation, 1⟩ site (actualOrigin = origin)
-          let sameArgs ← require ⟨``InstRenames.operation, 1⟩ site
-            (typedArgs (sameTypes ▸ actualArgs) = typedArgs inputs.values)
-          let sameChecks ← require ⟨``InstRenames.operation, 1⟩ site (actualChecks = checks)
-          let sameAddresses ← require ⟨``InstRenames.operation, 1⟩ site
-            (actualAddresses = addresses.map fun p => ⟨p.1, p.2.logical⟩)
-          let checked ← checkDest memory site inputs.envAfter dst (sameTy ▸ dest)
-          return ⟨checked.envAfter,
-            inputs.loads ++ [.located origin (.op (sameTy ▸ dest) op inputs.values checks
-              (addresses.map fun p => ⟨p.1, p.2.logical⟩))], tail, [], origins, by
-              subst actualOpcode actualTypes actualTy
-              have opEq : actualOp = op := @Subsingleton.elim Unit inferInstance _ _
-              have vals : actualArgs = inputs.values := typedArgs_injective sameArgs.down
-              rw [List.append_assoc]
-              apply inputs.consumed.trans (congrArg (inputs.loads ++ ·) _)
-              rw [consumed, sameOrigin.down, opEq, vals, sameChecks.down, sameAddresses.down]
-              rfl, rfl, ⟨checked.static, inputs.static, addressFacts.down⟩,
-            .operation ordinary inputs.renamed checked.renamed⟩
-        else reject ⟨``InstRenames.operation, 1⟩ site
-      else reject ⟨``InstRenames.operation, 1⟩ site
-    else reject ⟨``InstRenames.operation, 1⟩ site
+    let sameOpcode ← requireEq ⟨``InstRenames.operation, 1⟩ site actualOpcode opcode
+    have sameOpcode := sameOpcode.down
+    let sameTypes ← requireEq ⟨``InstRenames.operation, 1⟩ site actualTypes types
+    let sameTy ← requireEq ⟨``InstRenames.operation, 1⟩ site actualTy ty
+    have sameTypes := sameTypes.down
+    have sameTy := sameTy.down
+    let sameOrigin ← requireEq ⟨``InstRenames.operation, 1⟩ site actualOrigin origin
+    let observed ← meteredArgsRows site (sameTypes ▸ actualArgs)
+    let expected ← meteredArgsRows site inputs.values
+    let sameArgs ← requireEq ⟨``InstRenames.operation, 1⟩ site observed.val expected.val
+    let sameChecks ← requireEq ⟨``InstRenames.operation, 1⟩ site actualChecks checks
+    let logicalAddresses ← mapRows site (fun p : Sigma (MemoryPlace EarlyTy) => ⟨p.1, p.2.logical⟩) addresses
+    let sameAddresses ← requireEq ⟨``InstRenames.operation, 1⟩ site actualAddresses logicalAddresses.val
+    let checked ← checkDest memory site inputs.envAfter dst (sameTy ▸ dest)
+    let ops ← meteredAppend site
+      [.located origin (.op (sameTy ▸ dest) op inputs.values checks logicalAddresses.val)] inputs.loads
+    return ⟨checked.envAfter, ops.val, tail, [], origins, by
+        subst actualOpcode actualTypes actualTy
+        have opEq : actualOp = op := @Subsingleton.elim Unit inferInstance _ _
+        have vals : actualArgs = inputs.values := typedArgs_injective (by
+          simpa only [observed.property, expected.property, argsRows_eq_typedArgs] using sameArgs.down)
+        rw [ops.property, List.append_assoc]
+        apply inputs.consumed.trans (congrArg (inputs.loads ++ ·) _)
+        rw [consumed, sameOrigin.down, opEq, vals, sameChecks.down, sameAddresses.down]
+        rfl, rfl, ⟨checked.static, inputs.static, addressFacts.down⟩,
+      by
+        rw [ops.property, logicalAddresses.property]
+        exact .operation ordinary inputs.renamed checked.renamed⟩
   | _ => reject ⟨``InstRenames.operation, 1⟩ site
 
 instance {a b : EarlyTy} (left : SSADest EarlyTy a) (right : SSADest EarlyTy b) :
@@ -320,15 +333,18 @@ def checkAdd (site : Occurrence) (origin : Origin) (t : IntTy)
   | .located actualOrigin (.addWithOverflow actualT sum flag actualLhs actualRhs) :: tail =>
     if ht : actualT = t then
       let sum' := ht ▸ sum
-      let ho ← require ⟨``InstRenames.addWithOverflow, 1⟩ site (actualOrigin = origin)
-      let hl ← require ⟨``InstRenames.addWithOverflow, 1⟩ site ((ht ▸ actualLhs) = lhs)
-      let hr ← require ⟨``InstRenames.addWithOverflow, 1⟩ site ((ht ▸ actualRhs) = rhs)
-      let hd ← require ⟨``SSADest.Disjoint, 1⟩ site (sum'.Disjoint flag)
-      return ⟨sum', flag, tail, by
-        subst actualT
-        have l : actualLhs = lhs := hl.down
-        have r : actualRhs = rhs := hr.down
-        rw [consumed, ho.down, l, r], hd.down⟩
+      let ho ← requireEq ⟨``InstRenames.addWithOverflow, 1⟩ site actualOrigin origin
+      let hl ← requireEq ⟨``InstRenames.addWithOverflow, 1⟩ site (ht ▸ actualLhs) lhs
+      let hr ← requireEq ⟨``InstRenames.addWithOverflow, 1⟩ site (ht ▸ actualRhs) rhs
+      let hd ← meteredDisjoint site sum' flag
+      match hd with
+      | .isFalse _ => reject ⟨``SSADest.Disjoint, 1⟩ site
+      | .isTrue separated =>
+        return ⟨sum', flag, tail, by
+          subst actualT
+          have l : actualLhs = lhs := hl.down
+          have r : actualRhs = rhs := hr.down
+          rw [consumed, ho.down, l, r], separated⟩
     else reject ⟨``InstRenames.addWithOverflow, 1⟩ site
   | _ => reject ⟨``InstRenames.addWithOverflow, 1⟩ site
 
@@ -344,14 +360,18 @@ private def checkCheckedAdd (memory : EarlyMem slice profile) (site : Occurrence
   let add ← checkAdd site origin t left.value right.value right.remaining
   let sum ← checkDest memory site right.envAfter dst add.sum
   let overflow ← checkDest memory site sum.envAfter flag add.flag
-  return ⟨overflow.envAfter, left.loads ++ right.loads ++
-    [.located origin (.addWithOverflow t add.sum add.flag left.value right.value)],
-    add.tail, [], origins, by
+  let rightOps ← meteredAppend site
+    [.located origin (.addWithOverflow t add.sum add.flag left.value right.value)] right.loads
+  let ops ← meteredAppend site rightOps.val left.loads
+  return ⟨overflow.envAfter, ops.val, add.tail, [], origins, by
+      rw [ops.property, rightOps.property]
       simp only [List.append_assoc]
       exact left.consumed.trans (congrArg (left.loads ++ ·)
         (right.consumed.trans (congrArg (right.loads ++ ·) add.consumed))),
     rfl, ⟨sum.static, overflow.static, left.static, right.static⟩,
-    .addWithOverflow left.renamed right.renamed sum.renamed overflow.renamed add.disjoint⟩
+    by
+      rw [ops.property, rightOps.property, ← List.append_assoc]
+      exact .addWithOverflow left.renamed right.renamed sum.renamed overflow.renamed add.disjoint⟩
 
 private structure CheckedAggregate (memory : EarlyMem slice profile) (site : Occurrence)
     (env : CheckEnv slice) {ty : EarlyTy} (src : MemoryPlace EarlyTy ty) (aggregate : SSAAggregate EarlyTy ty) where
@@ -366,12 +386,12 @@ private def checkAggregate (memory : EarlyMem slice profile) (site : Occurrence)
   match src, aggregate with
   | ⟨p, .materialized⟩, .materialized q => do
     let checked ← checkPlace memory site ⟨p, .materialized⟩
-    let same ← require ⟨``AggregateRenames, 1⟩ site (p = q)
+    let same ← requireEq ⟨``AggregateRenames, 1⟩ site p q
     return ⟨env, checked.down, by rw [← same.down]; exact .materialized⟩
   | ⟨⟨root, path⟩, .virtual⟩, .register reg => do
     let checked ← checkPlace memory site (⟨⟨root, path⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
     let binding ← meteredLookup site root env.bindings
-    let bound ← require ⟨``AggregateRenames, 1⟩ site (binding.val = some ⟨ty, .value reg⟩)
+    let bound ← requireEq ⟨``AggregateRenames, 1⟩ site binding.val (some ⟨ty, .value reg⟩)
     let after ← env.eraseWhenMetered site root (!(sliceLanguage slice).operands.isCopy ty)
     return ⟨after.val, checked.down, by
       have empty := checked.down.choose_spec.2.2.2 rfl
@@ -402,19 +422,19 @@ private def checkBindings (memory : EarlyMem slice profile) (site : Occurrence) 
   | [], [] => pure ⟨env, (fun _ h => nomatch h), .nil⟩
   | (field, ⟨ty, place⟩) :: rest, (actual, ⟨actualTy, dest⟩) :: tail => do
     tick site
-    if hf : actual = field then
-      if ht : actualTy = ty then
-        let checked ← checkDest memory site env place (ht ▸ dest)
-        let next ← checkBindings memory site checked.envAfter rest tail
-        return ⟨next.after, by
-          intro f h
-          rcases List.mem_cons.mp h with rfl | member
-          · exact checked.static
-          · exact next.static f member, by
-          subst actual actualTy
-          exact .cons checked.renamed next.renamed⟩
-      else reject ⟨``BindingsRename, 1⟩ site
-    else reject ⟨``BindingsRename, 1⟩ site
+    let hf ← requireEq ⟨``BindingsRename, 1⟩ site actual field
+    have hf := hf.down
+    let ht ← requireEq ⟨``BindingsRename, 1⟩ site actualTy ty
+    have ht := ht.down
+    let checked ← checkDest memory site env place (ht ▸ dest)
+    let next ← checkBindings memory site checked.envAfter rest tail
+    return ⟨next.after, by
+      intro f h
+      rcases List.mem_cons.mp h with rfl | member
+      · exact checked.static
+      · exact next.static f member, by
+      subst actual actualTy
+      exact .cons checked.renamed next.renamed⟩
   | _, _ => reject ⟨``BindingsRename, 1⟩ site
 
 private def checkDestructure (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)
@@ -424,14 +444,14 @@ private def checkDestructure (memory : EarlyMem slice profile) (site : Occurrenc
   tick site
   match consumed : body with
   | .located actualOrigin (.destructure (ty := actualTy) aggregate dests) :: tail =>
-    if ht : actualTy = ty then
-      let originEq ← require ⟨``InstRenames.destructure, 1⟩ site (actualOrigin = origin)
-      let checked ← checkAggregate memory site env src (ht ▸ aggregate)
-      let fields ← checkBindings memory site checked.after fields dests
-      return ⟨fields.after, [.located origin (.destructure (ht ▸ aggregate) dests)], tail, [], origins,
-        by subst actualTy; rw [consumed, originEq.down]; rfl, rfl,
-        ⟨checked.static, fields.static⟩, .destructure checked.renamed fields.renamed⟩
-    else reject ⟨``InstRenames.destructure, 1⟩ site
+    let ht ← requireEq ⟨``InstRenames.destructure, 1⟩ site actualTy ty
+    have ht := ht.down
+    let originEq ← requireEq ⟨``InstRenames.destructure, 1⟩ site actualOrigin origin
+    let checked ← checkAggregate memory site env src (ht ▸ aggregate)
+    let fields ← checkBindings memory site checked.after fields dests
+    return ⟨fields.after, [.located origin (.destructure (ht ▸ aggregate) dests)], tail, [], origins,
+      by subst actualTy; rw [consumed, originEq.down]; rfl, rfl,
+      ⟨checked.static, fields.static⟩, .destructure checked.renamed fields.renamed⟩
   | _ => reject ⟨``InstRenames.destructure, 1⟩ site
 
 def checkOrdinary (memory : EarlyMem slice profile) (site : Occurrence) (idx : Nat)

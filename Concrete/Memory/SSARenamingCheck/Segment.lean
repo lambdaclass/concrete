@@ -1,5 +1,6 @@
 import Concrete.Memory.SSARenamingCheck.Ordinary
 import Concrete.Memory.ReferenceSSARegisterTotal
+import Concrete.Memory.SSAStaticCheck
 
 namespace Concrete.Memory.SSARenamingCheck
 
@@ -67,7 +68,7 @@ private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) 
   match ending : trap.val.ending with
   | .trap kind actual =>
     let kindEq ← require ⟨``ResidualGuard, 1⟩ trapSite (kind = .overflow)
-    let originEq ← require ⟨``ResidualGuard, 1⟩ trapSite (actual = origin)
+    let originEq ← requireEq ⟨``ResidualGuard, 1⟩ trapSite actual origin
     return ⟨trap.val, trap.property, List.isEmpty_iff.mp args.down, List.isEmpty_iff.mp params.down,
       List.isEmpty_iff.mp body.down, by rw [ending, kindEq.down, originEq.down], fresh.down⟩
   | _ => reject ⟨``ResidualGuard, 1⟩ trapSite
@@ -111,96 +112,97 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
   match params : next.params with
   | [] => reject ⟨``ResidualAddContinuation, 1⟩ site
   | ⟨firstTy, first⟩ :: rest =>
-    if ht : firstTy = (EarlyLowering slice).intTy t then
-      let param : SSAValue EarlyTy ((EarlyLowering slice).intTy t) := ht ▸ first
-      tick site
-      let table ← meteredLookup site site.fn memory.storage
-      let classes := table.val.getD []
-      have classesEq := congrArg (fun rows => rows.getD []) table.property
-      let skip := if dst.storage = .virtual then some dst.logical.root else none
-      let carried ← carryMetered site classes after skip
-      let slotsResult ← meteredMap site (fun (root, value) => (root, value.1))
-        (fun _ => pure ⟨_, rfl⟩) carried.val
-      let slots := slotsResult.val
-      let types ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) slots
-      chargeRows site types.val
-      let fresh := (allocFreshParams types.val (param.id + 1)).1
-      let expected : List (Sigma (SSAValue EarlyTy)) := ⟨_, ⟨param.id⟩⟩ :: fresh
-      let arguments ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) carried.val
-      let rule : RuleId := ⟨``ResidualAddContinuation, 1⟩
-      let args ← requireListEqual rule site (fun a b => require rule site (a = b))
-        edge.arguments (⟨_, .value sum⟩ :: arguments.val)
-      let ps ← requireListEqual rule site (fun a b => do
-        let same ← require rule site ((a.1, a.2.id) = (b.1, b.2.id))
-        return ⟨by
-          obtain ⟨aTy, ⟨aId⟩⟩ := a
-          obtain ⟨bTy, ⟨bId⟩⟩ := b
-          have eq := same.down
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
-          rfl⟩) next.params expected
-      let ids ← meteredMap site (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id)
-        (fun _ => pure ⟨_, rfl⟩) next.params
-      let unique ← checkDistinct rule site ids.val
-      have argumentEq : edge.arguments = (continuationPlan classes after.rho dst sum param.id).arguments := by
-        rw [args.down, arguments.property, carried.property]
-        rfl
-      have paramsEqual : next.params = (continuationPlan classes after.rho dst sum param.id).params := by
-        rw [ps.down]
-        simp only [expected, fresh, types.property, slots, slotsResult.property, carried.property]
-        rfl
-      have slotsEq : slots = (carryBindings classes after.rho skip).map (fun (root, value) => (root, value.1)) :=
-        slotsResult.property.trans (congrArg (List.map _) carried.property)
-      have distinct : (next.params.map fun p => p.2.id).Nodup := ids.property ▸ unique.down
-      let boundSlots ← CheckEnv.ofSlotsMetered site slots rest
-      let base := boundSlots.val
-      have restEq : rest = (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 := by
-        have all := params.symm.trans paramsEqual
-        rw [slotsEq]
-        exact (List.cons.inj all).2
-      have baseEq : base.rho = envFromSlots slots (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 :=
-        (congrArg CheckEnv.rho boundSlots.property).trans
-          ((CheckEnv.rho_ofSlots slots rest).trans (congrArg (envFromSlots slots) restEq))
-      match storage : dst.storage with
-      | .virtual =>
-        let inserted ← base.insertMetered site dst.logical.root ⟨_, .value param⟩
-        let env := inserted.val
-        return ⟨param, env, [], next.body, rfl, by rw [storage],
-          by
-            change (match dst.storage with
-              | .virtual => dst.logical.path = [] ∧ env.rho dst.logical.root = some ⟨_, .value param⟩
-              | .materialized => _)
-            rw [storage]
-            exact ⟨checked.choose_spec.2.2.2 storage, by
-              change env.rho dst.logical.root = _
-              rw [show env = _ from inserted.property]
-              rw [CheckEnv.rho_insert]
-              simp [updateRho]⟩,
-          ⟨by rw [← classesEq]; exact argumentEq, by rw [← classesEq]; exact paramsEqual, by
-            rw [← classesEq]
-            change env.rho = (continuationPlan classes after.rho dst sum param.id).env
-            rw [show env = _ from inserted.property, CheckEnv.rho_insert, baseEq]
-            unfold continuationPlan
-            have eta : (⟨param.id⟩ : SSAValue EarlyTy ((EarlyLowering slice).intTy t)) = param := by
-              cases param
-              rfl
-            simp only [slotsEq, skip, storage, ↓reduceIte, eta]
-            rfl, distinct⟩⟩
-      | .materialized =>
-        let store ← checkAssign site origin dst.logical (.value param) next.body
-        return ⟨param, base, [.located origin (.assign dst.logical (.value param))], store.val,
-          store.property, by rw [storage], by
-            change (match dst.storage with
-              | .virtual => _
-              | .materialized => next.body.head? = some (.located origin (.assign dst.logical (.value param))))
-            rw [storage, store.property]
-            rfl,
-          ⟨by rw [← classesEq]; exact argumentEq, by rw [← classesEq]; exact paramsEqual, by
-            rw [← classesEq]
-            change base.rho = (continuationPlan classes after.rho dst sum param.id).env
-            rw [baseEq]
-            unfold continuationPlan
-            simp only [slotsEq, skip, storage, reduceCtorEq, ↓reduceIte], distinct⟩⟩
-    else reject ⟨``ResidualAddContinuation, 1⟩ site
+    let ht ← requireEq ⟨``ResidualAddContinuation, 1⟩ site firstTy ((EarlyLowering slice).intTy t)
+    have ht := ht.down
+    let param : SSAValue EarlyTy ((EarlyLowering slice).intTy t) := ht ▸ first
+    tick site
+    let table ← meteredLookup site site.fn memory.storage
+    let classes := table.val.getD []
+    have classesEq := congrArg (fun rows => rows.getD []) table.property
+    let skip := if dst.storage = .virtual then some dst.logical.root else none
+    let carried ← carryMetered site classes after skip
+    let slotsResult ← meteredMap site (fun (root, value) => (root, value.1))
+      (fun _ => pure ⟨_, rfl⟩) carried.val
+    let slots := slotsResult.val
+    let types ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) slots
+    let allocated ← meteredParams site types.val (param.id + 1)
+    let fresh := allocated.val.1
+    let expected : List (Sigma (SSAValue EarlyTy)) := ⟨_, ⟨param.id⟩⟩ :: fresh
+    let arguments ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) carried.val
+    let rule : RuleId := ⟨``ResidualAddContinuation, 1⟩
+    let args ← requireListEqual rule site (requireEq rule site)
+      edge.arguments (⟨_, .value sum⟩ :: arguments.val)
+    let ps ← requireListEqual rule site (fun a b => do
+      let same ← requireEq rule site (a.1, a.2.id) (b.1, b.2.id)
+      return ⟨by
+        obtain ⟨aTy, ⟨aId⟩⟩ := a
+        obtain ⟨bTy, ⟨bId⟩⟩ := b
+        have eq := same.down
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+        rfl⟩) next.params expected
+    let ids ← meteredMap site (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id)
+      (fun _ => pure ⟨_, rfl⟩) next.params
+    let unique ← checkDistinct rule site ids.val
+    have argumentEq : edge.arguments = (continuationPlan classes after.rho dst sum param.id).arguments := by
+      rw [args.down, arguments.property, carried.property]
+      rfl
+    have paramsEqual : next.params = (continuationPlan classes after.rho dst sum param.id).params := by
+      rw [ps.down]
+      simp only [expected, fresh, allocated.property, allocatedParams_eq, types.property, slots, slotsResult.property, carried.property]
+      rfl
+    have slotsEq : slots = (carryBindings classes after.rho skip).map (fun (root, value) => (root, value.1)) :=
+      slotsResult.property.trans (congrArg (List.map _) carried.property)
+    have distinct : (next.params.map fun p => p.2.id).Nodup := ids.property ▸ unique.down
+    let boundSlots ← CheckEnv.ofSlotsMetered site slots rest
+    let base := boundSlots.val
+    have restEq : rest = (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 := by
+      have all := params.symm.trans paramsEqual
+      rw [slotsEq]
+      exact (List.cons.inj all).2
+    have baseEq : base.rho = envFromSlots slots (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 :=
+      (congrArg CheckEnv.rho boundSlots.property).trans
+        ((CheckEnv.rho_ofSlots slots rest).trans (congrArg (envFromSlots slots) restEq))
+    match storage : dst.storage with
+    | .virtual =>
+      let inserted ← base.insertMetered site dst.logical.root ⟨_, .value param⟩
+      let env := inserted.val
+      return ⟨param, env, [], next.body, rfl, by rw [storage],
+        by
+          change (match dst.storage with
+            | .virtual => dst.logical.path = [] ∧ env.rho dst.logical.root = some ⟨_, .value param⟩
+            | .materialized => _)
+          rw [storage]
+          exact ⟨checked.choose_spec.2.2.2 storage, by
+            change env.rho dst.logical.root = _
+            rw [show env = _ from inserted.property]
+            rw [CheckEnv.rho_insert]
+            simp [updateRho]⟩,
+        ⟨by rw [← classesEq]; exact argumentEq, by rw [← classesEq]; exact paramsEqual, by
+          rw [← classesEq]
+          change env.rho = (continuationPlan classes after.rho dst sum param.id).env
+          rw [show env = _ from inserted.property, CheckEnv.rho_insert, baseEq]
+          unfold continuationPlan
+          have eta : (⟨param.id⟩ : SSAValue EarlyTy ((EarlyLowering slice).intTy t)) = param := by
+            cases param
+            rfl
+          simp only [slotsEq, skip, storage, ↓reduceIte, eta]
+          rfl, distinct⟩⟩
+    | .materialized =>
+      let store ← checkAssign site origin dst.logical (.value param) next.body
+      return ⟨param, base, [.located origin (.assign dst.logical (.value param))], store.val,
+        store.property, by rw [storage], by
+          change (match dst.storage with
+            | .virtual => _
+            | .materialized => next.body.head? = some (.located origin (.assign dst.logical (.value param))))
+          rw [storage, store.property]
+          rfl,
+        ⟨by rw [← classesEq]; exact argumentEq, by rw [← classesEq]; exact paramsEqual, by
+          rw [← classesEq]
+          change base.rho = (continuationPlan classes after.rho dst sum param.id).env
+          rw [baseEq]
+          unfold continuationPlan
+          simp only [slotsEq, skip, storage, reduceCtorEq, ↓reduceIte], distinct⟩⟩
+
 
 private theorem Continuation.edgeTypes
     {memory : EarlyMem slice profile} {fn origin t dst sum after edge next}
@@ -249,7 +251,7 @@ private def checkGuard (memory : EarlyMem slice profile) (site : Occurrence)
   tick site
   match ending : stored.ending with
   | .branch test yes no =>
-    let same ← require ⟨``ResidualGuard, 1⟩ site (test = .value flag)
+    let same ← requireEq ⟨``ResidualGuard, 1⟩ site test (.value flag)
     let trap ← checkOverflowTrap site graph origin yes seen
     let next ← blockAt site graph no.target
     let split ← require ⟨``ResidualGuard, 1⟩ site (no.target ≠ yes.target)
@@ -315,17 +317,21 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
   | .reg sum, .reg flag =>
     let noOrigins ← require ⟨``ResidualGuard, 1⟩ site cursor.origins.isEmpty
     let empty ← require ⟨``ResidualGuard, 1⟩ site add.tail.isEmpty
-    let loads := left.loads ++ right.loads
+    let combined ← meteredAppend site right.loads left.loads
+    let loads := combined.val
     let emitted : SSAOp (EarlyLowering slice) :=
       .located origin (.addWithOverflow t (.reg sum) (.reg flag) left.value right.value)
-    let ops : Body slice := loads ++ [emitted]
+    let opsResult ← meteredAppend site [emitted] loads
+    let ops : Body slice := opsResult.val
     have consumed : cursor.rest = ops := by
+      rw [show ops = _ from opsResult.property, show loads = _ from combined.property]
       have addition := add.consumed
       rw [sumEq, flagEq, List.isEmpty_iff.mp empty.down] at addition
       exact (left.consumed.trans (congrArg (left.loads ++ ·)
         (right.consumed.trans (congrArg (right.loads ++ ·) addition)))).trans (List.append_assoc ..).symm
     have stored : cursor.block.body = cursor.prelude ++ loads ++ [emitted] := by
-      exact cursor.whole.trans ((congrArg (cursor.prelude ++ ·) consumed).trans (List.append_assoc ..).symm)
+      exact cursor.whole.trans ((congrArg (cursor.prelude ++ ·)
+        (consumed.trans opsResult.property)).trans (List.append_assoc ..).symm)
     have last : cursor.block.body.getLast? = some emitted := by
       rw [stored, List.getLast?_append]
       rfl
@@ -336,14 +342,17 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
     let guard ← checkGuard memory site graph cursor.block origin dst destination.down sum flag
       left.value right.value distinct last right.envAfter cursor.traps
     let fresh ← checkFresh site cursor.env cursor.defined ops
-    let params := List.map (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id) guard.next.params
-    for id in params do
-      let _ ← requireAbsent ⟨``ResidualAddContinuation, 1⟩ site id fresh.val
-    chargeRows site guard.cont.leading
+    let params ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) guard.next.params
+    eachRow site (fun id => do
+      let _ ← requireAbsent ⟨``ResidualAddContinuation, 1⟩ site id fresh.val) params.val
+    let reversed ← reverseRows site guard.cont.leading
+    let leadingLength ← meteredLength site guard.cont.leading
+    let defined ← meteredAppend site fresh.val params.val
     let next : Cursor ssa fn graph :=
-      ⟨guard.next, guard.found, guard.cont.leading.reverse, guard.cont.leading.length,
-        by simp, guard.cont.tail, guard.next.boundaryOrigins,
-        by simpa using guard.cont.whole, guard.cont.env, params ++ fresh.val, guard.cont.env, guard.trap :: cursor.traps,
+      ⟨guard.next, guard.found, reversed.val, leadingLength.val,
+        by simp [reversed.property, leadingLength.property], guard.cont.tail, guard.next.boundaryOrigins,
+        by simpa only [reversed.property, List.reverse_reverse] using guard.cont.whole,
+        guard.cont.env, defined.val, guard.cont.env, guard.trap :: cursor.traps,
         List.nodup_cons.mpr ⟨guard.freshTrap, cursor.trapsNodup⟩⟩
     return ⟨t, dst, loads, sum, flag, left.value, right.value, right.envAfter, guard.edge,
       next, guard.cont.param, ⟨destination.down, by
@@ -352,10 +361,11 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
         rcases List.mem_cons.mp member with rfl | member
         · exact left.static
         · cases List.mem_singleton.mp member
-          exact right.static, addressFacts.down⟩, List.isEmpty_iff.mp noOrigins.down, consumed, rfl, by simpa [next, Cursor.prelude] using guard.cont.store, by
+          exact right.static, addressFacts.down⟩, List.isEmpty_iff.mp noOrigins.down, consumed.trans opsResult.property, rfl,
+      by simpa [next, Cursor.prelude, reversed.property] using guard.cont.store, by
         refine ⟨sourceAt, ⟨lhs, rhs, left.envAfter.rho, left.loads, right.loads, .mk active,
-          left.renamed, right.renamed, rfl⟩, supported, ⟨rfl, ?_⟩,
-          ?_, guard.cont.dest, guard.cont.rename, fresh.property.2⟩
+          left.renamed, right.renamed, combined.property⟩, supported, ⟨rfl, ?_⟩,
+          ?_, guard.cont.dest, guard.cont.rename, opsResult.property ▸ fresh.property.2⟩
         · exact ⟨locals, graph, cursor.block, cursor.prelude.length + loads.length,
             functionAt, AList.lookup_mem functionAt, cursor.found, blockMember cursor.found, rfl, rfl,
             by
@@ -445,53 +455,60 @@ private def checkStep (memory : EarlyMem slice profile) (ssa : EarlySSA slice pr
     memory.InstructionAt ⟨fn, source, .instruction idx⟩ ⟨origin, inst⟩ →
       CheckM (CheckedStep memory ssa fn source idx graph cursor ⟨origin, inst⟩) :=
   let site : Occurrence := ⟨fn, source, .instruction idx⟩
-  match inst, classifyResidualAdd inst with
-  | _, .malformed _ => fun _ => reject ⟨``InstRenames.ResidualAdd, 1⟩ site
-  | inst, .other ordinary => fun _ => do
-    let checked ← checkOrdinary memory site idx cursor.env origin inst ordinary cursor.rest cursor.origins
-    let fresh ← checkFresh site cursor.env cursor.defined checked.ops
-    chargeRows site checked.ops
-    let next : Cursor ssa fn graph :=
-      { cursor with
-        reversed := checked.ops.reverseAux cursor.reversed
-        offset := cursor.offset + checked.ops.length
-        offsetEq := by simp [cursor.offsetEq, Nat.add_comm]
-        rest := checked.remaining
-        origins := checked.remainingOrigins
-        env := checked.after
-        defined := fresh.val
-        whole := by
-          simp only [List.reverseAux_eq, List.reverse_append, List.reverse_reverse]
-          exact cursor.whole.trans ((congrArg (cursor.prelude ++ ·) checked.consumed).trans
-            (List.append_assoc ..).symm) }
-    return ⟨next, ⟨checked.static, .ordinary (storedOrdinary functionAt cursor checked fresh.property.2)⟩, by
-      intro tail after ending prelude suffix rest
-      have avoids : StoredInstFresh inst cursor.env.rho checked.ops := by
-        cases inst <;> first | exact fresh.property.2 | trivial
-      have eq : (cursor.rest, cursor.origins) =
-          (checked.ops ++ checked.remaining, checked.dropped ++ checked.remainingOrigins) :=
-        Prod.ext checked.consumed checked.consumedOrigins
-      have nextPrelude : next.prelude = cursor.prelude ++ checked.ops := by
-        simp [next, Cursor.prelude, List.reverse_append]
-      rw [nextPrelude] at rest
-      have renamed := SegmentRenames.ordinary checked.renamed avoids rest
-      exact Eq.mpr (congrArg (fun (split : Body slice × List Origin) => SegmentRenames memory ssa fn source idx cursor.env.rho
-        (⟨origin, inst⟩ :: tail) cursor.block cursor.prelude split.1 split.2 after ending prelude suffix)
-        eq) renamed⟩
-  | _, .residual t dst lhs rhs op checks addresses active => fun sourceAt => do
-    let checked ← checkResidual memory ssa fn source idx functionAt unique supported
-      cursor origin t dst lhs rhs op checks addresses active sourceAt
-    return ⟨checked.next, ⟨checked.checked, .residual checked.renamed checked.renamed.storedLoadPrefix⟩, by
-      intro tail after ending prelude suffix rest
-      have step := SegmentRenames.residual checked.renamed checked.leading checked.next.whole
-        (checked.nextOrigins ▸ rest)
-      have eq : (cursor.rest, cursor.origins) = (checked.loads ++
-          [.located origin (.addWithOverflow checked.t (.reg checked.sum) (.reg checked.flag) checked.lhs checked.rhs)], []) :=
-        Prod.ext checked.consumed checked.noOrigins
-      exact Eq.mpr (congrArg (fun (split : Body slice × List Origin) => SegmentRenames memory ssa fn source idx cursor.env.rho
-        (⟨origin, .op dst op (.cons lhs (.cons rhs .nil)) checks addresses⟩ :: tail)
-        cursor.block cursor.prelude split.1 split.2 after ending prelude suffix)
-        eq) step⟩
+  let handle (inst : MemoryInst (EarlyLowering slice)) (view : ResidualPlainAddView slice inst) :
+      memory.InstructionAt site ⟨origin, inst⟩ →
+        CheckM (CheckedStep memory ssa fn source idx graph cursor ⟨origin, inst⟩) :=
+    match inst, view with
+    | _, .malformed _ => fun _ => reject ⟨``InstRenames.ResidualAdd, 1⟩ site
+    | inst, .other ordinary => fun _ => do
+      let checked ← checkOrdinary memory site idx cursor.env origin inst ordinary cursor.rest cursor.origins
+      let fresh ← checkFresh site cursor.env cursor.defined checked.ops
+      let reversed ← prependReversed site checked.ops cursor.reversed
+      let length ← meteredLength site checked.ops
+      let next : Cursor ssa fn graph :=
+        { cursor with
+          reversed := reversed.val
+          offset := cursor.offset + length.val
+          offsetEq := by simp [length.property, reversed.property, cursor.offsetEq, Nat.add_comm]
+          rest := checked.remaining
+          origins := checked.remainingOrigins
+          env := checked.after
+          defined := fresh.val
+          whole := by
+            simp only [reversed.property, List.reverseAux_eq, List.reverse_append, List.reverse_reverse]
+            exact cursor.whole.trans ((congrArg (cursor.prelude ++ ·) checked.consumed).trans
+              (List.append_assoc ..).symm) }
+      return ⟨next, ⟨checked.static, .ordinary (storedOrdinary functionAt cursor checked fresh.property.2)⟩, by
+        intro tail after ending prelude suffix rest
+        have avoids : StoredInstFresh inst cursor.env.rho checked.ops := by
+          cases inst <;> first | exact fresh.property.2 | trivial
+        have eq : (cursor.rest, cursor.origins) =
+            (checked.ops ++ checked.remaining, checked.dropped ++ checked.remainingOrigins) :=
+          Prod.ext checked.consumed checked.consumedOrigins
+        have nextPrelude : next.prelude = cursor.prelude ++ checked.ops := by
+          simp [next, Cursor.prelude, reversed.property, List.reverse_append]
+        rw [nextPrelude] at rest
+        have renamed := SegmentRenames.ordinary checked.renamed avoids rest
+        exact Eq.mpr (congrArg (fun (split : Body slice × List Origin) => SegmentRenames memory ssa fn source idx cursor.env.rho
+          (⟨origin, inst⟩ :: tail) cursor.block cursor.prelude split.1 split.2 after ending prelude suffix)
+          eq) renamed⟩
+    | _, .residual t dst lhs rhs op checks addresses active => fun sourceAt => do
+      let checked ← checkResidual memory ssa fn source idx functionAt unique supported
+        cursor origin t dst lhs rhs op checks addresses active sourceAt
+      return ⟨checked.next, ⟨checked.checked, .residual checked.renamed checked.renamed.storedLoadPrefix⟩, by
+        intro tail after ending prelude suffix rest
+        have step := SegmentRenames.residual checked.renamed checked.leading checked.next.whole
+          (checked.nextOrigins ▸ rest)
+        have eq : (cursor.rest, cursor.origins) = (checked.loads ++
+            [.located origin (.addWithOverflow checked.t (.reg checked.sum) (.reg checked.flag) checked.lhs checked.rhs)], []) :=
+          Prod.ext checked.consumed checked.noOrigins
+        exact Eq.mpr (congrArg (fun (split : Body slice × List Origin) => SegmentRenames memory ssa fn source idx cursor.env.rho
+          (⟨origin, .op dst op (.cons lhs (.cons rhs .nil)) checks addresses⟩ :: tail)
+          cursor.block cursor.prelude split.1 split.2 after ending prelude suffix)
+          eq) step⟩
+  fun sourceAt => do
+    let classified ← (SSAStaticCheck.classifyResidualAddPlan site inst).run
+    handle inst classified.val sourceAt
 
 private def walk (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) {sourceLocals sourceGraph} {locals graph}
@@ -565,6 +582,19 @@ private def supportedInstruction : MemoryInst (EarlyLowering slice) → Bool
         checks.all (fun check => discharged check || (check.trap == .overflow && check.discriminator == 0)))
   | _ => true
 
+private def plainAddOpcode : Operator → Bool
+  | .arithmetic (.plain .add) => true
+  | _ => false
+
+private theorem plainAddOpcode_eq (opcode : Operator) :
+    plainAddOpcode opcode = decide (opcode = .arithmetic (.plain .add)) := by
+  cases opcode with
+  | read | named => rfl
+  | arithmetic op =>
+    cases op with
+    | plain op => cases op <;> rfl
+    | _ => rfl
+
 private def checkSupportedInstruction (site : Occurrence) :
     (inst : MemoryInst (EarlyLowering slice)) →
       CheckM { result : Bool // result = supportedInstruction inst }
@@ -579,12 +609,13 @@ private def checkSupportedInstruction (site : Occurrence) :
         | [.scalar (.int lhs), .scalar (.int rhs)], .scalar (.int result) =>
           decide (lhs = result ∧ rhs = result)
         | _, _ => false)
-      let eligible := decide (opcode = .arithmetic (.plain .add)) && addresses.isEmpty && signature
+      let eligible := plainAddOpcode opcode && addresses.isEmpty && signature
       if valid : eligible = true then
         let overflow ← meteredAll site _ (fun _ => pure ⟨_, rfl⟩) checks
         return ⟨overflow.val, by
           have inactiveFalse := Bool.eq_false_iff.mpr h
           simp only [supportedInstruction, ← inactive.property, inactiveFalse, Bool.false_or]
+          rw [← plainAddOpcode_eq]
           change overflow.val = (eligible && _)
           rw [valid, Bool.true_and]
           exact overflow.property⟩
@@ -592,6 +623,7 @@ private def checkSupportedInstruction (site : Occurrence) :
         return ⟨false, by
           have inactiveFalse := Bool.eq_false_iff.mpr h
           simp only [supportedInstruction, ← inactive.property, inactiveFalse, Bool.false_or]
+          rw [← plainAddOpcode_eq]
           change false = (eligible && _)
           simp [Bool.eq_false_iff.mpr valid]⟩
   | .bind .. | .assign .. | .addWithOverflow .. | .beginLifetime .. | .endLifetime ..
@@ -650,31 +682,33 @@ def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice p
     have entryFound := entry.property.symm.trans found
     let head ← blockAt site graph headId
     let headIdEq := blockId head.property
-    let origins := head.val.boundaryOrigins.drop sourceBlock.boundaryOrigins.length
-    for _ in sourceBlock.boundaryOrigins do tick site
-    let boundary ← require ⟨``SegmentRenames, 1⟩ site
-      (head.val.boundaryOrigins = sourceBlock.boundaryOrigins ++ origins)
+    let boundary ← stripPrefix ⟨``SegmentRenames, 1⟩ site
+      sourceBlock.boundaryOrigins head.val.boundaryOrigins
+    let origins := boundary.val
+    let params ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.val.params
     let cursor : Cursor ssa fn graph := ⟨head.val, headIdEq.symm ▸ head.property, [], 0, rfl, head.val.body,
-      origins, rfl, env, head.val.params.map (fun p => p.2.id), env, seen.val, seen.property⟩
+      origins, rfl, env, params.val, env, seen.val, seen.property⟩
     let result ← walk memory ssa fn sourceFound targetFound unique supported.down sourceBlock
       member 0 cursor sourceBlock.body rfl
     let final := result.final
-    chargeRows site final.reversed
+    let prelude ← reverseRows site final.reversed
     return ⟨⟨final.env, final.defined, final.block, final.offset, final.resume⟩, final.rest,
-      final.traps, final.trapsNodup, ⟨sourceGraph, sourceBlock, locals, graph, head.val, final.prelude, origins,
+      final.traps, final.trapsNodup, ⟨sourceGraph, sourceBlock, locals, graph, head.val, prelude.val, origins,
       congrArg (Option.map Prod.snd) sourceFound, sourceBlockAt, targetFound,
       by
         change graph.blocks.find? (fun b => some b.id == (AList.lookup witness.entries source).map Prod.fst) =
           some head.val
         rw [entryFound]
         exact head.property,
-      final.found, final.whole, final.offset_eq_prelude.symm, boundary.down,
+      final.found, by simpa only [prelude.property] using final.whole,
+      by simpa only [prelude.property, Cursor.prelude] using final.offset_eq_prelude.symm, boundary.property,
       by
         have same : witness.toRenamingWitness.entryRho source = env.rho := by
           change ((AList.lookup witness.entries source).map Prod.snd |>.getD CheckEnv.empty).rho = env.rho
           rw [entryFound]
           rfl
         rw [same]
+        rw [prelude.property]
         exact result.renamed,
       by
         intro idx inst found

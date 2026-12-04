@@ -100,7 +100,17 @@ def lookupTypedMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceI
     match value with
     | some ⟨actual, operand⟩ => if h : actual = ty then some (h ▸ operand) else none
     | none => none
-  return ⟨read row.val, congrArg read row.property⟩
+  have observed : read row.val = env.lookupTyped root ty := congrArg read row.property
+  match found : row.val with
+  | none => return ⟨none, by rw [← observed, found]⟩
+  | some ⟨actual, operand⟩ =>
+    match ← meteredEq site actual ty with
+    | .isTrue same => return ⟨some (same ▸ operand), by
+        rw [← observed, found]
+        simp [read, same]⟩
+    | .isFalse different => return ⟨none, by
+        rw [← observed, found]
+        simp [read, different]⟩
 
 theorem lookupTyped_sound {env : CheckEnv slice} {root ty value}
     (found : env.lookupTyped root ty = some value) : env.rho root = some ⟨ty, value⟩ := by
@@ -202,7 +212,7 @@ private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv sl
   | key :: rest => do
     let lhs ← meteredLookup site key left.bindings
     let rhs ← meteredLookup site key right.bindings
-    let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (lhs.val = rhs.val)
+    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site lhs.val rhs.val
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by
       rcases List.mem_cons.mp member with rfl | inTail
@@ -215,10 +225,10 @@ def CheckEnv.checkEqual (site : Occurrence) (left right : CheckEnv slice) :
     CheckM (PLift (left.rho = right.rho)) := do
   let lhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) left.bindings
   let rhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) right.bindings
-  chargeRows site lhs.val
-  let checked ← left.checkBindings site right (lhs.val ++ rhs.val)
+  let keys ← meteredAppend site rhs.val lhs.val
+  let checked ← left.checkBindings site right keys.val
   return ⟨rho_eq_of_comparison (fun key member => checked.down key (by
-    rw [lhs.property, rhs.property]
+    rw [keys.property, lhs.property, rhs.property]
     exact member))⟩
 
 /-- The target cursor is local to its stored block. The definition inventory

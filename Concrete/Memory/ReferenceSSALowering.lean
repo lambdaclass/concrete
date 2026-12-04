@@ -67,6 +67,10 @@ def allocFreshParams (types : List EarlyTy) (nextReg : Nat) :
     let (tail, next') := allocFreshParams rest (nextReg + 1)
     (⟨ty, ⟨nextReg⟩⟩ :: tail, next')
 
+theorem allocatedParams_eq (types : List EarlyTy) (next : Nat) :
+    SSARenamingCheck.allocatedParams types next = allocFreshParams types next := by
+  induction types generalizing next <;> simp_all [SSARenamingCheck.allocatedParams, allocFreshParams]
+
 def envFromSlots {slice : Slice} :
     List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → Env slice
   | [], _ => Env.empty

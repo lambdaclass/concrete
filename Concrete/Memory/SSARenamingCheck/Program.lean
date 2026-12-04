@@ -36,8 +36,10 @@ private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice 
 
 private def checkDistinctBlocks {P I T : Type} (site : Occurrence) (blocks : Array (Block P I T)) :
     CheckM (PLift ((blocks.toList.map Block.id).Nodup)) := do
-  for _ in blocks do tick site
-  checkDistinct ⟨``SegmentRenames, 1⟩ site (blocks.toList.map Block.id)
+  let rows ← meteredArrayRows site blocks
+  let ids ← mapRows site Block.id rows.val
+  let distinct ← checkDistinct ⟨``SegmentRenames, 1⟩ site ids.val
+  return ⟨rows.property ▸ ids.property ▸ distinct.down⟩
 
 private structure FunctionRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (witness : CheckWitness slice) : Prop where
@@ -71,14 +73,16 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
       let analysis ← checkIncoming site graph
       let ⟨localWitness, witnessEq⟩ ← provide fn graph (congrArg (Option.map Prod.snd) sourceAt) analysis
       let entry ← checkEntry memory ssa fn (congrArg (Option.map Prod.snd) sourceAt) analysis localWitness
+      let sourceRows ← meteredArrayRows site graph.blocks
       let blocks ← checkBlocks memory ssa fn sourceAt targetAt sourceUnique.down targetUnique.down
-        analysis localWitness supported graph.blocks.toList (fun _ h => h) ⟨[], .nil⟩
+        analysis localWitness supported sourceRows.val
+        (fun _ h => sourceRows.property ▸ h) ⟨[], .nil⟩
       return ⟨⟨fun _ => witnessEq ▸ entry.down, by
         intro actual found
         have known : memory.graphAt fn = some graph := congrArg (Option.map Prod.snd) sourceAt
         have same := Option.some.inj (known.symm.trans found)
         subst actual
-        exact witnessEq ▸ blocks.down⟩⟩
+        exact witnessEq ▸ sourceRows.property ▸ blocks.down⟩⟩
 
 private def checkFunctions (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness)
@@ -109,27 +113,10 @@ private theorem functionMember {memory : EarlyMem slice profile} {fn : FnId}
     contradiction
   | some row => exact List.mem_map_of_mem (AList.lookup_mem found)
 
-/-- Charge the rows and operations traversed by the static predicates. The
-segment, terminator and entry passes charge their own checks. -/
-private def chargeStaticRows {P I T : Type}
-    (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) : CheckM Unit := do
-  for (fn, locals, graph) in functions do
-    let site : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
-    tick site
-    for _ in locals do tick site
-    for block in graph.blocks do
-      let site : Occurrence := ⟨fn, block.id, .boundary 0⟩
-      tick site
-      for _ in block.params do tick site
-      for _ in block.body do tick site
-      for _ in block.boundaryOrigins do tick site
-
 private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (witness : FnId → CheckWitness slice) (provide : WitnessProvider memory witness) :
     CheckM (CheckedRenaming memory ssa witness) := do
   let site : Occurrence := ⟨memory.entry, ⟨0⟩, .boundary 0⟩
-  chargeStaticRows memory.functions
-  chargeStaticRows ssa.functions
   let supported ← checkSegmentSupport memory site
   let functions ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) memory.functions
   let _ ← checkDistinct ⟨``Memory.functions, 1⟩ site functions.val
@@ -183,24 +170,22 @@ The checker validates every use of the witness against the emitted graph. -/
 def producerWitness (memory : EarlyMem slice profile) (fn : FnId) : CheckWitness slice :=
   ((memory.graphAt fn).map buildWitness).getD ⟨[]⟩
 
-private def checkPlans {graph : EarlyMemGraph slice} (site : Occurrence) (analysis : IncomingAnalysis graph) :
+private def checkPlanRows {graph : EarlyMemGraph slice} (site : Occurrence) (analysis : IncomingAnalysis graph) :
     (blocks : List (EarlyMemBlock slice)) → (reg : Nat) →
-    CheckM { result : List (BlockPlan slice) × Nat // result = buildBlockPlansAux graph blocks reg }
-  | [], reg => pure ⟨([], reg), rfl⟩
+    CheckM { result : AList BlockId (BlockId × CheckEnv slice) //
+      result = (CheckWitness.ofPlans (buildBlockPlansAux graph blocks reg).1).entries }
+  | [], _ => pure ⟨[], rfl⟩
   | block :: blocks, reg => do
     tick site
     let incoming ← analysis.atBlock site block.id
     let slots ← checkIncomingSlots site block.params incoming.val
-    chargeRows site slots.val
-    let here := makePlanFromSlots block incoming.val slots.val reg
-    let tail ← checkPlans site analysis blocks here.2
-    return ⟨(here.1 :: tail.val.1, tail.val.2), by
-      rw [tail.property]
-      have eq : here = makePlan graph block reg := by
-        dsimp only [here]
-        rw [slots.property, incoming.property]
-        rfl
-      rw [eq]
+    let types ← mapRows site Prod.snd slots.val
+    let params ← meteredParams site types.val reg
+    let env ← CheckEnv.ofSlotsMetered site slots.val params.val.1
+    let tail ← checkPlanRows site analysis blocks params.val.2
+    return ⟨(block.id, block.id, env.val) :: tail.val, by
+      rw [env.property, tail.property, params.property, types.property, slots.property,
+        incoming.property, allocatedParams_eq]
       rfl⟩
 
 /-- The producer's initial allocation is reconstructed from the already metered
@@ -209,16 +194,12 @@ def checkProducerRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slic
     Except CheckFailure (CheckedRenaming memory ssa (producerWitness memory) × Nat) :=
   (checkProgram memory ssa (producerWitness memory) (fun fn graph found analysis => do
     let site : Occurrence := ⟨fn, graph.entry, .boundary 0⟩
-    let plans ← checkPlans site analysis graph.blocks.toList 0
-    let rows ← meteredMap site
-      (fun plan => (plan.blockId, plan.blockId, CheckEnv.ofSlots plan.virtSlots plan.params))
-      (fun plan => do
-        let env ← CheckEnv.ofSlotsMetered site plan.virtSlots plan.params
-        return ⟨(plan.blockId, plan.blockId, env.val), by rw [env.property]⟩) plans.val.1
+    let blocks ← meteredArrayRows site graph.blocks
+    let rows ← checkPlanRows site analysis blocks.val 0
     return ⟨⟨rows.val⟩, by
-      rw [rows.property, plans.property, producerWitness, found]
+      rw [rows.property, blocks.property, producerWitness, found]
       simp only [Option.map_some, Option.getD_some, buildWitness, computeBlockPlans_eq]
-      rfl⟩)).run profile.maxSSAWork
+      ⟩)).run profile.maxSSAWork
 
 def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : StageFailure :=
   if failure.rule = ⟨``Validation.Checker.tick, 1⟩ then
