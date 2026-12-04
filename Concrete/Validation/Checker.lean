@@ -246,8 +246,10 @@ namespace Concrete.Validation.Checker
 /-- Spend one unit of a remaining-budget state, or refuse before executing the
 next check. The caller supplies the failure carrying its rule and site. -/
 def tick {Failure : Type} (failure : Failure) : StateT Nat (Except Failure) Unit :=
-  fun remaining => match remaining with
-    | 0 => .error failure
-    | n + 1 => .ok ((), n)
+  fun remaining =>
+    let charge : Checker Unit Unit Unit := .step fun () => .pure ()
+    match charge.runRemaining remaining with
+    | (.ok (), rest) => .ok ((), rest)
+    | _ => .error failure
 
 end Concrete.Validation.Checker
