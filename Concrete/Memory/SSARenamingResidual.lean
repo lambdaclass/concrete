@@ -664,54 +664,35 @@ private theorem nodupRegisterRoots (base : Nat) {ids : List Nat} (nodup : ids.No
     obtain ⟨other, inside, eq⟩ := List.mem_map.mp member
     exact fresh (Nat.add_left_cancel (PlaceId.mk.inj eq) ▸ inside)
 
-/-- Safe, reachable source execution at the located instruction. -/
-structure ResidualSourcePoint (source : Memory (sliceLoweringLanguage slice) profile)
-    (p : SliceState slice profile) (inst : LocatedOp (MemoryInst (sliceLoweringLanguage slice))) : Prop where
-  safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source
-  reached : (Memory.Execution (language := sliceLanguage slice)).finite source p
-  running : p.resourceExhausted = false
-  fetch : ∃ block, source.blockAt p = some block ∧ block.body[p.instruction]? = some inst
-
-/-- A safe source at a residual add can read its operands on either arm.
-A failed operand read permits neither a step nor an overflow observation. -/
-theorem ResidualSourcePoint.readArgs
+/-- Program safety gives whole-step progress for a fetched non-trapping
+operation. Memory's ordinary operation step cannot exhaust. -/
+theorem operation_steppable_of_safe {slice : Slice} {profile : Profile}
     {source : Memory (sliceLoweringLanguage slice) profile} {p : SliceState slice profile}
-    {inst : LocatedOp (MemoryInst (sliceLoweringLanguage slice))} {t dst l r}
-    (point : ResidualSourcePoint source p inst)
-    (shape : inst.instruction.ResidualPlainAdd t dst l r) :
-    ∃ values read, source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
-      some (values, read) := by
-  obtain ⟨block, blockAt, pc⟩ := point.fetch
-  cases operands : source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p with
-  | some pair => exact ⟨pair.1, pair.2, rfl⟩
-  | none =>
-    cases inst with
-    | mk origin inst =>
-      cases shape with
-      | @mk op checks addresses residual =>
-        have absent : source.terminalObservation p = none := by
-          unfold Memory.terminalObservation
-          rw [point.running]
-          simp only [Bool.false_eq_true, ite_false, blockAt, bind, Option.bind, pc, Memory.instructionTrap]
-          rw [operands]
-        refine (point.safe p ⟨point.reached, ?_, ?_⟩).elim
-        · intro next step
-          obtain ⟨_, _, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-          have tick := outcome.instructionAt blockAt pc
-          obtain ⟨_, _, _, _, _, _, _, read, _⟩ := tick
-          have impossible := operands.symm.trans read
-          cases impossible
-        · intro observation result
-          have eq := Memory.execution_result_iff.mp result
-          simp [Memory.hostedResult, absent] at eq
+    {block : MemoryBlock (sliceLoweringLanguage slice)} {origin opcode types ty dst args checks addresses}
+    {operation : (sliceLoweringLanguage slice).operation opcode types ty}
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (running : p.resourceExhausted = false)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .op dst operation args checks addresses⟩)
+    (noTrap : source.instructionTrap p (.op dst operation args checks addresses) = none) :
+    ∃ next, source.InstructionStep p next false (.op dst operation args checks addresses) false := by
+  obtain ⟨next, mode, tick⟩ := instructionOutcome_of_safe safe reached running found fetched noTrap
+  cases mode with
+  | false => exact ⟨next, tick⟩
+  | true =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, impossible, _⟩ := tick
+    exact impossible.elim
 
-private theorem residual_write_from_safe
+private theorem residual_write_from_progress
     {source : Memory (sliceLoweringLanguage slice) profile} {p read : SliceState slice profile}
     {t : IntTy} {dst : MemoryPlace EarlyTy ((sliceLoweringLanguage slice).intTy t)}
     {l r : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}
-    {checks : List OperationCheck} {origin : Origin} {x y : Int}
-    (point : ResidualSourcePoint source p
-      ⟨origin, .op (opcode := .arithmetic (.plain .add)) dst () (.cons l (.cons r .nil)) checks []⟩)
+    {checks : List OperationCheck} {x y : Int}
+    (progress : source.instructionTrap p
+      (.op (opcode := .arithmetic (.plain .add)) dst () (.cons l (.cons r .nil)) checks []) = none →
+      ∃ next, source.InstructionStep p next false
+        (.op (opcode := .arithmetic (.plain .add)) dst () (.cons l (.cons r .nil)) checks []) false)
     (reads : source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], read))
     (safeCheck : Memory.firstTrap (language := sliceLanguage slice) (.operator (.arithmetic (.plain .add)))
@@ -719,48 +700,26 @@ private theorem residual_write_from_safe
     (noOverflow : checked t .add x y ≠ .error .overflow)
     (unaddressed : (Memory.operationStore read false).addressedValues = []) :
     ∃ stored, source.Writes read dst (.scalar (.int t (wrapping t .add x y))) stored := by
-  obtain ⟨block, blockAt, pc⟩ := point.fetch
-  have noResult : source.hostedResult p = none := by
-    have noTrap : source.instructionTrap p
-        (.op (opcode := .arithmetic (.plain .add)) dst () (.cons l (.cons r .nil)) checks []) = none := by
-      change (source.readArgs (.cons l (.cons r .nil)) p).bind
-        (fun args => Memory.firstTrap (.operator (.arithmetic (.plain .add))) args.1 checks) = _
-      rw [reads]
-      exact safeCheck
-    have absent : source.terminalObservation p = none := by
-      unfold Memory.terminalObservation
-      rw [point.running]
-      simp only [Bool.false_eq_true, ite_false, blockAt, bind, Option.bind, pc, noTrap]
-    simp [Memory.hostedResult, absent]
-  have step : ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next := by
-    by_cases existsTick : ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next
-    · exact existsTick
-    · refine (point.safe p ⟨point.reached, fun next tick => existsTick ⟨next, tick⟩, ?_⟩).elim
-      intro o observed
-      have result := Memory.execution_result_iff.mp observed
-      rw [noResult] at result
-      cases result
-  obtain ⟨next, ticks⟩ := step
-  obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp ticks).exists_outcome
-  have tick := outcome.instructionAt blockAt pc
-  cases mode with
-  | true =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, impossible, _⟩ := tick
-    exact impossible.elim
-  | false =>
-    obtain ⟨values, after, operands, result, effects, changed, stored, eval, _, args, run, _, write, _⟩ := tick
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans eval))
-    change some [] = some operands at args
-    cases Option.some.inj args
-    obtain ⟨_, evaluated, rfl, rfl⟩ := run
-    change (if t = t ∧ t = t ∧ t = t ∧ t = t then
-      (plain t .add x y).map (CoreValue.scalar ∘ CVal.int t) else .stuck) = .ok result at evaluated
-    simp [residual_sum t x y noOverflow, Res.map, Res.bind] at evaluated
-    cases evaluated
-    change source.Writes (Memory.applyOperation read false (Memory.operationStore read false))
-      dst (.scalar (.int t (wrapping t .add x y))) stored at write
-    rw [Memory.applyOperation_id unaddressed] at write
-    exact ⟨stored, write⟩
+  have noTrap : source.instructionTrap p
+      (.op (opcode := .arithmetic (.plain .add)) dst () (.cons l (.cons r .nil)) checks []) = none := by
+    change (source.readArgs (.cons l (.cons r .nil)) p).bind
+      (fun out => Memory.firstTrap (.operator (.arithmetic (.plain .add))) out.1 checks) = _
+    rw [reads]
+    exact safeCheck
+  obtain ⟨_, tick⟩ := progress noTrap
+  obtain ⟨values, after, operands, result, effects, changed, stored, eval, _, args, run, _, write, _⟩ := tick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans eval))
+  change some [] = some operands at args
+  cases Option.some.inj args
+  obtain ⟨_, evaluated, rfl, rfl⟩ := run
+  change (if t = t ∧ t = t ∧ t = t ∧ t = t then
+    (plain t .add x y).map (CoreValue.scalar ∘ CVal.int t) else .stuck) = .ok result at evaluated
+  simp [residual_sum t x y noOverflow, Res.map, Res.bind] at evaluated
+  cases evaluated
+  change source.Writes (Memory.applyOperation read false (Memory.operationStore read false))
+    dst (.scalar (.int t (wrapping t .add x y))) stored at write
+  rw [Memory.applyOperation_id unaddressed] at write
+  exact ⟨stored, write⟩
 
 /-- The continuation consumes captures in order. At each read the source
 root and the renamed target operand agree on the value. -/
@@ -834,7 +793,7 @@ theorem ResidualCarryAgreement.values
 
 /-- Operand agreement at the fetched add uses the same ordered loads as
 the operand derivations. Only the successful arm requires destination
-readiness. A materialized write uses source safety at the fetched instruction. -/
+readiness. A materialized write uses whole-step progress at the fetched instruction. -/
 structure ResidualAddEntry
     (source target : Memory (sliceLoweringLanguage slice) profile) (base : Nat)
     (fn : FnId) (block : BlockId) (idx : Nat) (before afterReads : SliceRho slice)
@@ -860,7 +819,8 @@ structure ResidualAddEntry
     match dst.storage with
     | .virtual => dst.logical.path = [] ∧ ∃ owners, VirtualRootReady (language := sliceLanguage slice)
         source pt (ty := (sliceLoweringLanguage slice).intTy t) dst.logical.root owners
-    | .materialized => ResidualSourcePoint source p inst
+    | .materialized => source.instructionTrap p inst.instruction = none →
+        ∃ next, source.InstructionStep p next false inst.instruction false
   carry : ∀ l r, inst.instruction.ResidualPlainAdd t dst l r → ∀ x y pt,
     source.readArgs (language := sliceLanguage slice) (.cons l (.cons r .nil)) p =
       some ([.scalar (.int t x), .scalar (.int t y)], pt) →
@@ -1781,8 +1741,9 @@ theorem ResidualAddEntry.ofOperandAgreement
     {p q guard : SliceState slice profile}
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
       t dst sum flag lhs rhs ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume)
-    (point : ResidualSourcePoint source p inst)
-    (built : ReferenceSSA.buildSSA source = .ok ssa)
+    (progress : source.instructionTrap p inst.instruction = none →
+      ∃ next, source.InstructionStep p next false inst.instruction false)
+    (formed : ssa.WF (language := sliceLanguage slice))
     {loadStart : SliceState slice profile}
     (initial : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p loadStart)
@@ -1800,7 +1761,7 @@ theorem ResidualAddEntry.ofOperandAgreement
   · intro l r middle leftLoads rightLoads split shape left right
     have trace := run l r middle leftLoads rightLoads shape left right split
     obtain ⟨lv, pt, rv, ps, firstRead, secondRead, leftAgreement, rightAgreement, _⟩ :=
-      rename.storedLoadPrefix.twoOperands (ReferenceSSA.buildSSA_wf built) left right split
+      rename.storedLoadPrefix.twoOperands formed left right split
         initial rename.fresh trace
     refine ⟨OperandState.of_readValue firstRead leftAgreement, ?_⟩
     intro value read targetRead eq sameTarget
@@ -1824,12 +1785,12 @@ theorem ResidualAddEntry.ofOperandAgreement
           have supported := residualSupportAt rename.checks rename.sourceAt active
           cases supported.1
           have safeCheck := (residual_firstTrap (slice := slice) supported.2 active t x y).trans (ite_eq_right succeeds)
-          obtain ⟨_, write⟩ := residual_write_from_safe point reads safeCheck succeeds noAddr
+          obtain ⟨_, write⟩ := residual_write_from_progress progress reads safeCheck succeeds noAddr
           obtain ⟨⟨root, path⟩, storage⟩ := dst
           cases virtual
           cases destination.1
           exact VirtualRootReady.ofWrites write
-    · exact point
+    · exact progress
 
   · intro l r shape x y ps reads succeeds stored writes guardEq
     obtain ⟨l', r', middle, leftLoads, rightLoads, shape', left, right, split⟩ := rename.operands
@@ -1846,7 +1807,7 @@ theorem ResidualAddEntry.ofOperandAgreement
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     let loadPrefix := rename.storedLoadPrefix
     obtain ⟨lv, pt, rv, done, first, second, _, _, readPoint, frame⟩ :=
-      loadPrefix.twoOperands (ReferenceSSA.buildSSA_wf built) left right split
+      loadPrefix.twoOperands formed left right split
         initial rename.fresh (run l r middle leftLoads rightLoads shape left right split)
     have evaluated : source.readArgs (.cons l (.cons r .nil)) p = some ([lv, rv], done) := by
       simp only [Memory.readArgs, bind, Option.bind]
@@ -2112,7 +2073,7 @@ theorem InstRenames.ResidualAdd.step
                   exact skippedCarry member)).trans carriedEq.symm
             | materialized =>
               rw [storage] at ready
-              obtain ⟨ps, write⟩ := residual_write_from_safe ready reads
+              obtain ⟨ps, write⟩ := residual_write_from_progress ready reads
                 (by simp [residual_firstTrap supported.2 hasResidual, fails]) fails noAddresses
               refine ⟨ps, write, ?_⟩
               have same := materializedWriteTable (show source.Writes pu ⟨dst.logical, .materialized⟩ wrapped ps from by

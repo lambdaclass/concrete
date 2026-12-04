@@ -252,11 +252,14 @@ private theorem residualSource (safe : ProgramSafe memSem residualInput) : Steps
       exact split
     subst loads
     subst occurrence
-    have sourcePoint : ResidualSourcePoint residualInput rSource₁
-        ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩ :=
-      ⟨safe, ⟨_, Memory.execution_initial_iff.mpr rfl, .cons firstLifetime (.nil _)⟩,
-        rfl, ⟨_, rfl, rfl⟩⟩
-    have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₁) rename sourcePoint residualBuilt.1
+    have progress : residualInput.instructionTrap rSource₁
+        (checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)) = none →
+        ∃ next, residualInput.InstructionStep rSource₁ next false
+          (checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)) false := by
+      intro noTrap
+      exact operation_steppable_of_safe (origin := origin) safe
+        ⟨_, Memory.execution_initial_iff.mpr rfl, .cons firstLifetime (.nil _)⟩ rfl rfl rfl noTrap
+    have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₁) rename progress (buildSSA_wf residualBuilt.1)
       firstPoint (q := rHead) (by
         intro l r middle leftLoads rightLoads shape left right _
         cases shape
@@ -286,12 +289,15 @@ private theorem residualSource (safe : ProgramSafe memSem residualInput) : Steps
       exact split
     subst loads
     subst occurrence
-    have sourcePoint : ResidualSourcePoint residualInput rSource₃
-        ⟨origin, checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)⟩ :=
-      ⟨safe, ⟨_, Memory.execution_initial_iff.mpr rfl,
-        .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.nil _)))⟩,
-        rfl, ⟨_, rfl, rfl⟩⟩
-    have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₂) rename sourcePoint residualBuilt.1
+    have progress : residualInput.instructionTrap rSource₃
+        (checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)) = none →
+        ∃ next, residualInput.InstructionStep rSource₃ next false
+          (checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)) false := by
+      intro noTrap
+      exact operation_steppable_of_safe (origin := origin) safe
+        ⟨_, Memory.execution_initial_iff.mpr rfl, .cons firstLifetime (.cons firstAdd (.cons secondLifetime (.nil _)))⟩
+        rfl rfl rfl noTrap
+    have entry := ResidualAddEntry.ofOperandAgreement (guard := rGuard₂) rename progress (buildSSA_wf residualBuilt.1)
       secondPoint (q := rCont₁) (by
         intro l r middle leftLoads rightLoads shape left right _
         cases shape
