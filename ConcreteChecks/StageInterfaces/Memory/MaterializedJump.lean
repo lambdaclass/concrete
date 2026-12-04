@@ -1,4 +1,3 @@
-import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 
 open Concrete Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
@@ -26,11 +25,7 @@ theorem admitted : input.HandoffWF (language := L) := by
   letI := L.typeDecidableEq
   exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
 
-def newOutput := Register.candidate input
-  ((Register.lowerFunctions input.storage input.functions).toOption.get (by decide +kernel))
-
-theorem newOutputBuilt : (registry referencePasses).buildSSA.run input = .ok newOutput := by
-  kernel_rfl
+def newOutput := ((registry referencePasses).buildSSA.run input).toOption.get (by with_unfolding_all decide)
 def atBlock (n : Nat) : S := {s0 with block := ⟨n⟩}
 abbrev newView := newOutput.regView (language := L)
 abbrev newExec := Interfaces.SSA.Execution (language := L) (lang := low) (profile := profile)
