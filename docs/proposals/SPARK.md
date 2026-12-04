@@ -3,8 +3,8 @@
 # What Concrete should take from SPARK (v2, 2026-11-06, after the Codex, agy and Kimi reviews)
 
 **Scope.** This compares SPARK 2014 and GNATprove with Concrete's decided design on
-`origin/wip/decisions-followup` (4e75883d9):
-- `docs/decisions.md`, `docs/PHILOSOPHY.md` and `ROADMAP.md`;
+`origin/wip/decisions-followup` (4e75883d9).
+- [Decision ledger](../decisions.md), [philosophy](../PHILOSOPHY.md) and [roadmap](../../ROADMAP.md).
 - the 2026-11-06 rows: no hidden traps, facts report, predictable policy, `Concrete.toml`, memory,
   information flow and diagnostics;
 - the legacy ideas sweep.
