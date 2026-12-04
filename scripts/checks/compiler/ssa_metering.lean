@@ -16,6 +16,7 @@ private def denied (name : Name) : Bool :=
   name == `Concrete.Memory.SSARenamingCheck.WorkPlan.spec ||
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
   name == `Concrete.Memory.SSARenamingCheck.PathCodec.prepend ||
+  [`List.sum, `List.isPerm, `Nat.fold, `Nat.beq, `String.beq, `String.decEq].contains name ||
   collections.any fun ns =>
     [`find?, `findSome?, `lookup, `filter, `filterMap, `filterMapM, `map, `mapM, `flatMap,
      `foldl, `foldr, `foldlM, `foldrM, `any, `all, `elem, `contains, `erase, `eraseAll,
@@ -70,7 +71,8 @@ private def specificationArgument (name : Name) (binder : Name) : Bool :=
     (privateToUserName name == ns ++ `checkProgram && binder == `witness) ||
     (name == `Concrete.Memory.SSARenaming.ProgramRenaming.mk && binder == `witnessOf) ||
     (name == ns ++ `matchAllWith && binder == `eligible) ||
-    (name == ns ++ `WorkPlan.findWith && binder == `accepts) ||
+    ([`WorkPlan.findWith, `WorkPlan.arrayFind, `meteredArrayFind, `meteredFindWith].any
+      (fun op => name == ns ++ op) && binder == `accepts) ||
     (name == ns ++ `DistinctKey.mk && binder == `path) ||
     (privateToUserName name == ns ++ `PathCodec.mk && binder == `prepend) ||
     (privateToUserName name == ns ++ `listKeyM && binder == `encode) ||
@@ -87,13 +89,46 @@ private def transportValue (name : Name) : Option (Nat × Nat) :=
 
 private def workModule := `Concrete.Memory.SSARenamingCheck.Work
 
-private def inWork (env : Environment) (name : Name) : Bool :=
+/-- Exact entry points of the primitives that reserve traversal, comparison
+or encoding work. The call scanner still visits executable arguments. -/
+private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
   let owner := (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?)
-  owner == some workModule || owner == some `Concrete.Memory.SSARenamingCheck.KeyIndex
+  let ns := `Concrete.Memory.SSARenamingCheck
+  (owner == some workModule &&
+    [`tick, `reject, `require, `requireEach, `chargeRows, `chargeCount, `chargeNat,
+     `meteredNameChars, `meteredEq, `meteredBEq, `requireEq, `eachRow, `requireEmpty,
+     `reverseRows, `prependReversed, `meteredDisjoint, `meteredLookup, `meteredErase,
+     `meteredArrayFind, `meteredArrayRows, `requireSome, `checkDistinctSmall,
+     `requireListEqual, `requireColumnsEqual, `requireRowEqual, `meteredAny, `meteredAll,
+     `meteredAppend, `meteredContains, `meteredFilter, `meteredEraseFirst, `meteredMap,
+     `mapRows, `meteredSucc, `meteredParams, `matchAllWith, `meteredArgsRows, `dropRows,
+     `stripPrefix, `meteredFilterMapWith, `meteredFilterMap, `meteredFlatMap,
+     `meteredOpDefs, `meteredLength, `meteredGet, `meteredFindWith, `attachRows,
+     `meteredListEq, `meteredZipIdx, `meteredFilterMapOption, `requireAbsent,
+     `meteredDedup, `meteredDedupFacts,
+     `WorkPlan.all, `WorkPlan.any, `WorkPlan.arrayFind, `WorkPlan.disjoint, `WorkPlan.equal,
+     `WorkPlan.findWith, `WorkPlan.get, `WorkPlan.instMonad, `WorkPlan.length,
+     `WorkPlan.listEq, `WorkPlan.map, `WorkPlan.observe, `WorkPlan.reserve, `WorkPlan.zipIdx,
+     `instEqualityWorkOption, `instEqualityWorkProd, `instEqualityWorkSigma,
+     `instEqualityWorkNat, `instEqualityWorkBlockId, `instEqualityWorkBool,
+     `instEqualityWorkCFGSite, `instEqualityWorkDeclId, `instEqualityWorkEarlyTy,
+     `instEqualityWorkFieldId, `instEqualityWorkFnId, `instEqualityWorkName,
+     `instEqualityWorkOccurrence, `instEqualityWorkOrigin, `instEqualityWorkPlace,
+     `instEqualityWorkPlaceId, `instEqualityWorkSSAReadLiteral, `instEqualityWorkSSAValue,
+     `instEqualityWorkSTy, `instEqualityWorkList, `instEqualityWorkOperationCheck
+    ].any (fun op => name == ns ++ op)) ||
+  (owner == some (ns ++ `KeyIndex) &&
+    [`BlockIndex.build, `BlockIndex.find, `KeyBuckets.build, `KeyBuckets.find,
+     `KeyIndex.build, `KeyIndex.buildUnique, `KeyIndex.find, `KeySet.build, `KeySet.contains,
+     `KeySet.insert, `KeySet.requireMember, `checkDistinctIndexed, `dedupIndexed,
+     `instDistinctKeyBindingNode, `instDistinctKeyBlockId, `instDistinctKeyFnId,
+     `instDistinctKeyNat, `instDistinctKeyOccurrence, `instDistinctKeyOrigin,
+     `instDistinctKeyPlaceId
+    ].any (fun op => name == ns ++ op))
 
 private def metersEquality (env : Environment) (name : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
-  inWork env name ||
+  reviewedPrimitive env name ||
     ([`KeyIndex.build, `KeyIndex.buildUnique, `KeyIndex.find, `TrieIndex.buildWith,
       `checkDistinctIndexed, `KeySet.build, `KeySet.insert, `KeySet.requireMember].any fun op => privateToUserName name == ns ++ op)
 
@@ -120,7 +155,8 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
           names ← scan arg names
         return names
     let env ← getEnv
-    if !denied callee && !inWork env callee && (env.getProjectionFnInfo? callee).isSome then
+    if !denied callee && !reviewedPrimitive env callee &&
+        callee != `Concrete.Memory.SSARenamingCheck.EqualityWork.charge && (env.getProjectionFnInfo? callee).isSome then
       let reduced ← withTransparency .default (whnf term)
       if reduced != term then return ← scan reduced seen
     let mut names ← scan fn seen
@@ -153,14 +189,15 @@ private def dependencies (name : Name) : MetaM (List Name) := do
   | .opaqueInfo defn => scan defn.value runtime
   | _ => pure runtime
 
-private def isToolchain (env : Environment) (name : Name) : Bool :=
-  match (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?) with
-  | some mod => [`Init, `Lean, `Std].any (·.isPrefixOf mod)
-  | none => false
+/-- These compiler primitives bypass their logical recursion. The Nat
+operations use runtime integer limbs, and Lean.Name.hash reads a cached hash.
+Budgeting the Nat operands is a separate obligation from bounding traversal. -/
+private def toolchainPrimitive (name : Name) : Bool :=
+  [`Nat.ble, `Nat.add, `Nat.sub, `Lean.Name.hash, `Nat.log2, `Array.size, `String.utf8ByteSize].contains name
 
-/-- These checker loops spend a tick or invoke a metered comparison for each
-recursive step. Only their eliminator use is exempt. Their callbacks and other
-dependencies are still scanned. -/
+/-- The recursive definitions below pay per step, including loops paid by
+their callees. Literal operands are reserved later in checkOperands.
+Generated case projections are listed separately in boundedDependency. -/
 private def reviewedRecursion (name : Name) : Bool :=
   let check := `Concrete.Memory.SSARenamingCheck
   let static := `Concrete.Memory.SSAStaticCheck
@@ -171,7 +208,7 @@ private def reviewedRecursion (name : Name) : Bool :=
     check ++ `checkFunctions, check ++ `checkPlanRows, check ++ `walk,
     check ++ `argumentEvents, check ++ `indexClosureRows, check ++ `CheckEnv.checkBindings, check ++ `CheckEnv.ofSlotsMetered, check ++ `checkOperands,
     terminal ++ `checkParams, terminal ++ `checkSlots, terminal ++ `checkPlaces
-  ].any (·.isPrefixOf name)
+  ].contains name
 
 /-- Generated case projections consume one constructor. Plain-add
 classification uses a fixed pattern of two Args constructors and a list shape
@@ -185,6 +222,14 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     | some (.inductInfo _) => true
     | _ => false
   singleCase ||
+    (parent == `Nat.decEq && name == `Nat.beq) ||
+    (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
+    (parent == check ++ `reachUsing && name == `Nat.mul) ||
+    ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
+      `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
+      name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
+    ([`Terminal.checkParams._sparseCasesOn_3, `Terminal.checkParams._sparseCasesOn_4].any
+      (fun op => parent == check ++ op) && name == `List.rec) ||
     ([`Concrete.Memory.ReferenceSSA.classifyPlainAdd, check ++ `checkLoad, check ++ `supportedInstruction].any (·.isPrefixOf parent) &&
       (parent.toString.splitOn "." |>.getLast!).startsWith "_sparseCasesOn_" &&
       [`Concrete.Interfaces.Args.rec, `List.rec].contains name) ||
@@ -209,7 +254,7 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
     if denied name || recursiveEliminator env name || equalityDictionary env name then
       findings := (name :: path).reverse :: findings
       continue
-    if inWork env name || isToolchain env name then continue
+    if reviewedPrimitive env name || toolchainPrimitive name then continue
     let (visited, found) ← traversals (← dependencies name) seen (name :: path)
     seen := visited
     findings := found ++ findings

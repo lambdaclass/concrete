@@ -244,22 +244,22 @@ Its metered interpretation carries an equality to the specification result.
 
 Structural comparisons charge list rows, identifier paths, literal encodings,
 origins, and the bit widths of natural-number fields. The binary key encoder
-charges each emitted bit and reserves the operand width before dividing a
-multiword natural. The numeric control places the same 6,001-bit layout size
+reserves work per 32-bit word before processing a wide identifier. It emits a
+marker and 32 payload bits per full word, with a short encoding for the final
+word. The numeric control places the same 6,001-bit layout size
 in both headers of a registered producer pair and checks the exact additional
 charge.
 
-The metering audit follows project dependencies from both checker entry
-points and inspects executable callbacks supplied to the metered primitives.
-It reports named collection operations, recursive eliminators, and equality
-dictionaries for recursive data encountered on those paths. Its exceptions
-cover the metered primitives, the listed checker loops and bounded constructor
-matches, and the sealed binding-requirement evaluator after its separate
-reservation. It checks calls into the Lean toolchain for the named operations
-and eliminators, without following arbitrary toolchain implementations. The
-plants exercise direct and cross-module collection calls, list equality,
-list and project-container recursion, well-founded recursion, and derived
-project-container equality.
+The metering audit follows project and toolchain dependencies from both
+checker entry points and inspects executable callbacks supplied to the metered
+primitives. It reports named collection operations, recursive eliminators, and
+equality dictionaries for recursive data encountered on those paths. It also
+reports direct Nat Boolean equality and String equality on those paths. Its
+exceptions name the declarations implementing metered primitives, the listed
+checker loops and bounded constructor matches, runtime operations that bypass
+logical recursion, and the sealed binding-requirement evaluator after its
+separate reservation. The plants include a wrapper calling an unmetered helper
+in the Work module and a recursive declaration nested under a reviewed name.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 24,000,000 ticks. The two-diamond benchmark with 128
