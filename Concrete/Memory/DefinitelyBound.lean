@@ -1,4 +1,6 @@
 import Concrete.Memory.Execution
+import Concrete.Interfaces.Pipeline
+import Concrete.Memory.RunLemmas
 
 namespace Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.StageInterface
@@ -329,47 +331,12 @@ private theorem VirtualBacking.writes_other {memory : Memory lang profile}
         cases Option.some.inj eq
         exact marked
 
-/-- The event scan installs the backing of a successful virtual definition
-and retains the backing for every surviving root. -/
-theorem writes_bindingBacking {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile} {ty} {place : MemoryPlace _ ty}
-    {value root factTy ceiling} {available : Prop}
-    (write : memory.Writes q place value next ceiling)
-    (virtual : memory.classAt q.frame root = some .virtual)
-    (whole : place.storage = .virtual → place.logical.path = [])
-    (backed : available → VirtualBacking q root) :
-    letI := language.typeDecidableEq
-    (BindingEvent.scanFact root factTy place.bindingWrites available).1 → VirtualBacking next root := by
-  letI := language.typeDecidableEq
-  intro after
-  cases place with
-  | mk logical storage =>
-    cases storage with
-    | materialized =>
-      apply VirtualBacking.writes_other write _ (backed after)
-      intro eq
-      have valid := write.1.1
-      change decide (_ ∧ _) = true at valid
-      have physical : memory.classAt q.frame logical.root = some .materialized :=
-        (of_decide_eq_true valid).1
-      rw [eq] at virtual
-      cases virtual.symm.trans physical
-    | virtual =>
-      obtain ⟨written, path⟩ := logical
-      have flat : path = [] := whole rfl
-      subst path
-      change (if written = root then ty = factTy else available) at after
-      by_cases eq : written = root
-      · subst written
-        simp only [ite_true] at after
-        subst factTy
-        exact VirtualBacking.of_load (ceiling := ceiling) write.2.2.2.1
-      · exact VirtualBacking.writes_other write (Ne.symm eq) (backed (by simpa [eq] using after))
-
 /-- Facts in the abstract environment have live backing in the current frame. -/
 def BindingsBacked (memory : Memory lang profile) (q : MemoryRegisters language profile)
     (available : PlaceId → language.operands.Ty → Prop) : Prop :=
-  ∀ root ty, memory.classAt q.frame root = some .virtual → available root ty → VirtualBacking q root
+  ∀ root ty, available root ty →
+    memory.rootType q.frame root = some ty ∧
+    memory.classAt q.frame root = some .virtual ∧ VirtualBacking q root
 
 theorem BindingsBacked.readValue {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty value available}
@@ -379,9 +346,12 @@ theorem BindingsBacked.readValue {memory : Memory lang profile}
     letI := language.typeDecidableEq
     BindingsBacked memory next (BindingEvent.after available operand.bindingEvents) := by
   letI := language.typeDecidableEq
-  intro root factTy cls post
-  rw [(Memory.readValue_frame eval).frame] at cls
-  exact readValue_bindingBacking eval cls (old root factTy cls) post
+  intro root factTy post
+  have was := BindingEvent.after_readOnly operand.bindingEvents
+    (fun r t => operand.bindingEvents_noWrite r t) available root factTy post
+  obtain ⟨declared, cls, backed⟩ := old root factTy was
+  have frame := (Memory.readValue_frame eval).frame
+  exact ⟨frame.symm ▸ declared, frame.symm ▸ cls, readValue_bindingBacking eval cls (fun _ => backed) post⟩
 
 theorem BindingsBacked.readOperands {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ops values available}
@@ -479,9 +449,10 @@ private theorem BindingsBacked.begins {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {root ceiling available}
     (old : BindingsBacked memory q available) (h : memory.Begins q root next ceiling) :
     BindingsBacked memory next available := by
-  intro r t cls bound
-  rw [(begins_cursor h).1] at cls
-  exact VirtualBacking.begins h (old r t cls bound)
+  intro r t bound
+  obtain ⟨declared, cls, backed⟩ := old r t bound
+  have frame := (begins_cursor h).1
+  exact ⟨frame.symm ▸ declared, frame.symm ▸ cls, VirtualBacking.begins h backed⟩
 
 private theorem BindingsBacked.writes {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty} {place : MemoryPlace _ ty}
@@ -491,9 +462,38 @@ private theorem BindingsBacked.writes {memory : Memory lang profile}
     letI := language.typeDecidableEq
     BindingsBacked memory next (BindingEvent.after available place.bindingWrites) := by
   letI := language.typeDecidableEq
-  intro root factTy cls post
-  rw [(writes_cursor write).1] at cls
-  exact writes_bindingBacking write cls whole (old root factTy cls) post
+  intro root factTy post
+  have frame := (writes_cursor write).1
+  have intact (prior : available root factTy) (apart : root ≠ place.logical.root) :
+      memory.rootType next.frame root = some factTy ∧
+      memory.classAt next.frame root = some .virtual ∧ VirtualBacking next root := by
+    obtain ⟨declared, cls, backed⟩ := old root factTy prior
+    exact ⟨frame.symm ▸ declared, frame.symm ▸ cls, backed.writes_other write apart⟩
+  have valid := write.1.1
+  unfold validPlace at valid
+  obtain ⟨classified, typed⟩ := of_decide_eq_true valid
+  cases place with
+  | mk logical storage =>
+    cases storage with
+    | materialized =>
+      have prior := old root factTy post
+      apply intact post
+      intro same
+      rw [same] at prior
+      cases prior.2.1.symm.trans classified
+    | virtual =>
+      obtain ⟨written, path⟩ := logical
+      have flat : path = [] := whole rfl
+      subst path
+      change (if written = root then ty = factTy else available root factTy) at post
+      by_cases same : written = root
+      · subst written
+        simp only [ite_true] at post
+        subst factTy
+        have declared : memory.rootType q.frame root = some ty := by
+          simpa using typed
+        exact ⟨frame.symm ▸ declared, frame.symm ▸ classified, VirtualBacking.of_load write.2.2.2.1⟩
+      · exact intact (by simpa [same] using post) (Ne.symm same)
 
 private theorem BindingsBacked.ends {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {root available}
@@ -501,12 +501,13 @@ private theorem BindingsBacked.ends {memory : Memory lang profile}
     letI := language.typeDecidableEq
     BindingsBacked memory next (BindingEvent.after available [.forget root]) := by
   letI := language.typeDecidableEq
-  intro r t cls bound
-  rw [(ends_cursor ends).1] at cls
+  intro r t bound
+  have frame := (ends_cursor ends).1
   change (if root = r then False else available r t) at bound
   by_cases same : root = r
   · simp [same] at bound
-  · exact VirtualBacking.ends_other ends (Ne.symm same) (old r t cls (by simpa [same] using bound))
+  · obtain ⟨declared, cls, backed⟩ := old r t (by simpa [same] using bound)
+    exact ⟨frame.symm ▸ declared, frame.symm ▸ cls, VirtualBacking.ends_other ends (Ne.symm same) backed⟩
 
 private theorem writeParams_backed {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {params values ceiling available}
@@ -533,6 +534,603 @@ private theorem writeParams_backed {memory : Memory lang profile}
     rw [List.flatMap_cons, BindingEvent.after_append]
     exact backed
   | exhausted => cases flagEq
+
+private theorem prepareAddresses_backed {memory : Memory lang profile}
+    {q : MemoryRegisters language profile} {available}
+    (old : BindingsBacked memory q available)
+    (addresses : List (Sigma (MemoryPlace language.operands.Ty))) :
+    SameCursor q (prepareAddresses q addresses) ∧
+    BindingsBacked memory (prepareAddresses q addresses) available := by
+  induction addresses generalizing q with
+  | nil => exact ⟨.refl _, old⟩
+  | cons address rest ih =>
+    unfold prepareAddresses
+    rw [List.foldl_cons]
+    dsimp only
+    by_cases present : (q.addressIds.lookup address.2.logical.root).isSome = true
+    · rw [ite_eq_left present]
+      exact ih old
+    · rw [ite_eq_right present]
+      exact ih old
+
+private def bindingCallers (q : MemoryRegisters language profile) :=
+  q.callers.map fun c => {c with caller := {c.caller with zeroValues := []}}
+
+private theorem applyOperation_backed {memory : Memory lang profile}
+    {q : MemoryRegisters language profile} {available}
+    (old : BindingsBacked memory q available) (store : OperationStore language.operands.Val) :
+    BindingsBacked memory (applyOperation q false store) available := old
+
+private theorem applyOperation_bindingCallers
+    (q : MemoryRegisters language profile) (store : OperationStore language.operands.Val) :
+    bindingCallers (applyOperation q false store) = bindingCallers q := by
+  exact List.map_map
+
+private theorem SameCursor.bindings {q next : MemoryRegisters language profile}
+    (cursor : SameCursor q next) : bindingCallers next = bindingCallers q :=
+  congrArg (List.map _) cursor.2.2.2
+
+private theorem readValue_cursor {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty value}
+    {operand : MemoryRead _ lang.literal ty}
+    (read : memory.readValue q operand = some (value, next)) : SameCursor q next :=
+  let frame := readValue_frame read
+  ⟨frame.frame, frame.block, frame.instruction, frame.callers⟩
+
+private theorem readArgs_cursor {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {types values}
+    {operands : Args (MemoryRead _ lang.literal) types}
+    (read : memory.readArgs operands q = some (values, next)) : SameCursor q next := by
+  induction operands generalizing q values with
+  | nil => cases read; exact .refl _
+  | cons operand rest ih =>
+    obtain ⟨⟨_, read⟩, head, tail⟩ := Option.bind_eq_some_iff.mp read
+    obtain ⟨⟨_, last⟩, more, eq⟩ := Option.bind_eq_some_iff.mp tail
+    cases eq
+    exact (readValue_cursor head).trans (ih more)
+
+private theorem BindingsBacked.advance {memory : Memory lang profile}
+    {q : MemoryRegisters language profile} {available}
+    (old : BindingsBacked memory q available) : BindingsBacked memory q.advance available := old
+
+private theorem step_bindings {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {available} {inst : MemoryInst lang}
+    (old : BindingsBacked memory q available) (whole : WholeVirtual inst.promotionPlaces)
+    (noncall : ∀ callee dst args checks, inst ≠ .call callee dst args checks)
+    (tick : memory.InstructionStep q next false inst false) :
+    letI := language.typeDecidableEq
+    next.frame = q.frame ∧ next.block = q.block ∧ next.instruction = q.instruction + 1 ∧
+    bindingCallers next = bindingCallers q ∧
+    BindingsBacked memory next (BindingEvent.after available (inst.bindingEvents language.operands.isCopy)) := by
+  letI := language.typeDecidableEq
+  have finish {stored : MemoryRegisters language profile} {events}
+      (cursor : SameCursor q stored)
+      (backed : BindingsBacked memory stored (BindingEvent.after available events)) :
+      stored.advance.frame = q.frame ∧ stored.advance.block = q.block ∧
+      stored.advance.instruction = q.instruction + 1 ∧
+      bindingCallers stored.advance = bindingCallers q ∧
+      BindingsBacked memory stored.advance (BindingEvent.after available events) :=
+    ⟨cursor.1, cursor.2.1, congrArg (· + 1) cursor.2.2.1, cursor.bindings, backed.advance⟩
+  cases inst with
+  | bind dst src | assign dst src =>
+    obtain ⟨value, read, stored, eval, write, rfl⟩ := tick
+    have backed := (old.readValue eval).writes write (whole _ (.head _))
+    rw [← BindingEvent.after_append] at backed
+    exact finish ((readValue_cursor eval).trans (writes_cursor write)) backed
+  | op dst op args checks addresses =>
+    obtain ⟨values, read, operands, result, effects, changed, stored, eval, _, resolved, ran, keys, write, rfl⟩ := tick
+    have ⟨cursor, ready⟩ := prepareAddresses_backed (readArgs_backed args old eval) addresses
+    have backed := (applyOperation_backed ready changed).writes write (whole _ (.head _))
+    rw [← BindingEvent.after_append] at backed
+    simp only [operandBindingEvents, MemoryInst.bindingEvents] at backed
+    have noWrites : (⟨⟨⟨0⟩, []⟩, .materialized⟩ : MemoryPlace _ lang.bool).bindingWrites = [] := rfl
+    rw [noWrites, List.append_nil] at backed
+    have start := (readArgs_cursor eval).trans cursor
+    have saved := writes_cursor write
+    exact ⟨saved.1.trans start.1, saved.2.1.trans start.2.1,
+      congrArg (· + 1) (saved.2.2.1.trans start.2.2.1),
+      saved.bindings.trans ((applyOperation_bindingCallers _ _).trans start.bindings), backed⟩
+  | addWithOverflow t dst flag lhs rhs =>
+    obtain ⟨_, _, _, lv, afterLhs, rv, afterReads, x, y, stored, left, right, _, _, ⟨mid, sum, overflow⟩, rfl⟩ := tick
+    have backed := (((old.readValue left).readValue right).writes sum
+      (whole _ (.head _))).writes overflow (whole _ (.tail _ (.head _)))
+    simp only [← BindingEvent.after_append] at backed
+    exact finish (((readValue_cursor left).trans (readValue_cursor right)).trans
+      ((writes_cursor sum).trans (writes_cursor overflow))) backed
+  | beginLifetime root =>
+    obtain ⟨started, begin, rfl⟩ := tick
+    exact finish (begins_cursor begin) (old.begins begin)
+  | endLifetime root =>
+    obtain ⟨ended, ending, rfl⟩ := tick
+    exact finish (ends_cursor ending) (old.ends ending)
+  | destructure src bindings =>
+    obtain ⟨value, read, fields, stored, eval, _, _, writes, rfl⟩ := tick
+    have wholeDest : WholeVirtual (bindings.map Prod.snd) :=
+      fun p member => whole p (.tail _ member)
+    obtain ⟨cursor, backed⟩ := writeParams_backed writes wholeDest (old.readValue eval)
+    rw [← BindingEvent.after_append, List.flatMap_map] at backed
+    exact finish ((readValue_cursor eval).trans cursor) backed
+  | call callee dst args checks => exact (noncall callee dst args checks rfl).elim
+
+private theorem paramWrites_other {params : List (Sigma (MemoryPlace language.operands.Ty))}
+    (available : PlaceId → language.operands.Ty → Prop) (root : PlaceId) (ty : language.operands.Ty)
+    (other : ∀ p ∈ params, p.2.storage = .virtual → p.2.logical.root ≠ root) :
+    letI := language.typeDecidableEq
+    BindingEvent.after available (params.flatMap fun p => p.2.bindingWrites) root ty = available root ty := by
+  letI := language.typeDecidableEq
+  induction params generalizing available with
+  | nil => rfl
+  | cons p rest ih =>
+    rw [List.flatMap_cons, BindingEvent.after_append, ih _ (fun p hm => other p (.tail _ hm))]
+    obtain ⟨t, ⟨logical, storage⟩⟩ := p
+    cases storage
+    · change (if logical.root = root then t = ty else available root ty) = _
+      exact ite_eq_right (other _ (.head _) rfl)
+    · rfl
+
+private theorem paramWrites_reverse {params : List (Sigma (MemoryPlace language.operands.Ty))}
+    (unique : VirtualParamDestinations params) (available : PlaceId → language.operands.Ty → Prop) :
+    letI := language.typeDecidableEq
+    BindingEvent.after available (params.reverse.flatMap fun p => p.2.bindingWrites) =
+      BindingEvent.after available (params.flatMap fun p => p.2.bindingWrites) := by
+  letI := language.typeDecidableEq
+  induction params generalizing available with
+  | nil => rfl
+  | cons p rest ih =>
+    simp only [List.reverse_cons, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      BindingEvent.after_append]
+    obtain ⟨t, ⟨logical, storage⟩⟩ := p
+    cases storage
+    · have distinct := List.nodup_cons.mp (show
+          (logical.root :: ((rest.filter fun p => p.2.storage == .virtual).map
+            fun p => p.2.logical.root)).Nodup from unique)
+      rw [ih distinct.2]
+      funext root ty
+      by_cases same : logical.root = root
+      · subst root
+        have other : ∀ p ∈ rest, p.2.storage = .virtual → p.2.logical.root ≠ logical.root := by
+          intro p hp virt eq
+          exact distinct.1 (List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨hp, by simp [virt]⟩, eq⟩)
+        rw [paramWrites_other _ _ _ other]
+        change (if logical.root = logical.root then t = ty else _) =
+          (if logical.root = logical.root then t = ty else _)
+        simp
+      · change (if logical.root = root then t = ty else _) = _
+        rw [ite_eq_right same]
+        have sameInput :
+            (BindingEvent.after available (⟨logical, .virtual⟩ : MemoryPlace _ t).bindingWrites) root ty =
+              available root ty := by
+          change (if logical.root = root then t = ty else available root ty) = _
+          rw [ite_eq_right same]
+        unfold BindingEvent.after at *
+        rw [sameInput]
+    · exact ih (show VirtualParamDestinations rest from unique) available
+
+private def blockBindingPrefix (block : MemoryBlock lang) (index : Nat) :
+    List (BindingEvent language.operands.Ty) :=
+  block.params.reverse.flatMap (fun p => p.2.bindingWrites) ++
+    (block.body.take index).flatMap (fun op => op.instruction.bindingEvents language.operands.isCopy)
+
+def pointBindings (graph : MemoryGraph lang) (block : MemoryBlock lang) (index : Nat) :
+    PlaceId → language.operands.Ty → Prop :=
+  letI := language.typeDecidableEq
+  BindingEvent.after (fun r t => (r, t) ∈ graph.incomingBindings language.operands.isCopy block.id)
+    (blockBindingPrefix block index)
+
+private theorem pointBindings_succ {graph : MemoryGraph lang} {block : MemoryBlock lang}
+    {pc op} (fetch : block.body[pc]? = some op) :
+    letI := language.typeDecidableEq
+    pointBindings graph block (pc + 1) =
+      BindingEvent.after (pointBindings graph block pc) (op.instruction.bindingEvents language.operands.isCopy) := by
+  letI := language.typeDecidableEq
+  simp only [pointBindings, blockBindingPrefix, List.take_add_one, fetch, Option.toList_some,
+    List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, ← List.append_assoc,
+    BindingEvent.after_append]
+
+private theorem function_at {memory : Memory lang profile} {fn graph}
+    (found : memory.graphAt fn = some graph) :
+    ∃ locals, (fn, locals, graph) ∈ memory.functions := by
+  obtain ⟨⟨locals, g⟩, lookup, eq⟩ := Option.map_eq_some_iff.mp found
+  cases eq
+  exact ⟨locals, AList.lookup_mem lookup⟩
+
+private theorem foundBlock_mem {graph : MemoryGraph lang} {id block}
+    (found : graph.blocks.find? (·.id == id) = some block) :
+    block ∈ graph.blocks.toList ∧ block.id = id := by
+  exact ⟨by simpa using Array.mem_of_find?_eq_some found, beq_iff_eq.mp (Array.find?_some (p := fun b : MemoryBlock lang => b.id == id) found)⟩
+
+private theorem block_bindingStart {graph : MemoryGraph lang} {entry : MemoryBlock lang}
+    (fetch : graph.blocks.find? (·.id == graph.entry) = some entry) :
+    entry.id ∈ graph.bindingStarts := by
+  obtain ⟨member, id⟩ := foundBlock_mem fetch
+  unfold MemoryGraph.bindingStarts cfgBindingStarts
+  dsimp only
+  split
+  · simp [id]
+  · exact List.mem_filter.mpr ⟨List.mem_map.mpr ⟨entry, member, rfl⟩, by simp [id]⟩
+
+private theorem block_whole {memory : Memory lang profile} {fn graph id} {block : MemoryBlock lang}
+    (wf : memory.VirtualPlacesWhole) (function : memory.graphAt fn = some graph)
+    (found : graph.blocks.find? (·.id == id) = some block) :
+    WholeVirtual block.promotionPlaces := by
+  obtain ⟨_, member⟩ := function_at function
+  exact wf _ member _ (foundBlock_mem found).1
+
+private theorem block_params_whole {block : MemoryBlock lang}
+    (whole : WholeVirtual block.promotionPlaces) : WholeVirtual block.params :=
+  fun p member => whole p (List.mem_append_left _ (List.mem_append_left _ member))
+
+private theorem block_inst_whole {block : MemoryBlock lang} {op}
+    (whole : WholeVirtual block.promotionPlaces) (member : op ∈ block.body) :
+    WholeVirtual op.instruction.promotionPlaces :=
+  fun p place => whole p (List.mem_append_left _ (List.mem_append_right _
+    (List.mem_flatMap.mpr ⟨op, member, place⟩)))
+
+private theorem written_blockEntry {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {graph : MemoryGraph lang} {block : MemoryBlock lang}
+    {vals} (promoted : memory.VirtualParamsWF) (whole : memory.VirtualPlacesWhole)
+    (function : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block)
+    (writes : memory.ParamOutcome block.params vals q next false)
+    (incoming : BindingsBacked memory q
+      (letI := language.typeDecidableEq
+       fun r t => (r,t) ∈ graph.incomingBindings language.operands.isCopy block.id)) :
+    SameCursor q next ∧ BindingsBacked memory next (pointBindings graph block 0) := by
+  letI := language.typeDecidableEq
+  obtain ⟨_, inFunctions⟩ := function_at function
+  have unique := promoted _ inFunctions _ (foundBlock_mem found).1
+  obtain ⟨cursor, post⟩ := writeParams_backed (show memory.WriteParams _ _ _ _ false from writes)
+    (block_params_whole (block_whole whole function found)) incoming
+  refine ⟨cursor, ?_⟩
+  unfold pointBindings blockBindingPrefix
+  simpa only [List.take_zero, List.flatMap_nil, List.append_nil, paramWrites_reverse unique] using post
+
+private def AtBindingPoint (memory : Memory lang profile) (q : MemoryRegisters language profile) : Prop :=
+  ∃ graph block, memory.graphAt q.frame = some graph ∧
+    graph.blocks.find? (·.id == q.block) = some block ∧
+    q.instruction ≤ block.body.length ∧ BindingsBacked memory q (pointBindings graph block q.instruction)
+
+private theorem graph_binding {memory : Memory lang profile} {fn graph}
+    (checked : memory.DefinitelyBound (language := language))
+    (found : memory.graphAt fn = some graph) :
+    letI := language.typeDecidableEq
+    graph.DefinitelyBound language.operands.isCopy := by
+  obtain ⟨_, member⟩ := function_at found
+  exact checked _ member
+
+private theorem blockAt_of_find {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {graph} {block : MemoryBlock lang}
+    (fn : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block) :
+    memory.blockAt q = some block := by
+  simp [blockAt, fn, found]
+
+private theorem transfer_binding {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {graph} {block : MemoryBlock lang}
+    {edge : CFGEdge (Sigma (MemoryRead _ lang.literal))} {priorEvents}
+    (wf : memory.PromotionWF (language := language))
+    (function : memory.graphAt q.frame = some graph)
+    (member : block ∈ graph.blocks.toList)
+    (route : (priorEvents ++ edge.arguments.flatMap (fun p => p.2.bindingEvents), some edge.target) ∈
+      block.bindingRoutes language.operands.isCopy)
+    (old : letI := language.typeDecidableEq
+      BindingsBacked memory q (BindingEvent.after
+        (fun r t => (r,t) ∈ graph.incomingBindings language.operands.isCopy block.id) priorEvents))
+    (step : memory.Transfer edge q next false) :
+    AtBindingPoint memory next ∧ bindingCallers next = bindingCallers q := by
+  letI := language.typeDecidableEq
+  obtain ⟨values, read, target, eval, found, _, writes⟩ := step
+  have atTarget : graph.blocks.find? (·.id == edge.target) = some target := by
+    simpa [blockAt, function] using found
+  let arrived : MemoryRegisters language profile := {read with block := edge.target, instruction := 0}
+  have readFrame := readOperands_frame eval
+  have arrivedFunction : memory.graphAt arrived.frame = some graph := by
+    simpa only [arrived, readFrame.frame] using function
+  have ⟨_, carries⟩ := (graph_binding wf.2.2.1 function).route member route
+  have afterReads := old.readOperands eval
+  rw [← BindingEvent.after_append] at afterReads
+  have arrivedBacked : BindingsBacked memory arrived
+      (fun r t => (r,t) ∈ graph.incomingBindings language.operands.isCopy target.id) := by
+    intro root ty need
+    have id := (foundBlock_mem atTarget).2
+    exact afterReads root ty (carries _ rfl root ty (id ▸ need))
+  obtain ⟨cursor, backed⟩ := written_blockEntry wf.2.1 wf.2.2.2.1.1
+    arrivedFunction atTarget writes arrivedBacked
+  have atZero : next.instruction = 0 := cursor.2.2.1
+  refine ⟨⟨graph, target, cursor.1.symm ▸ arrivedFunction, cursor.2.1.symm ▸ atTarget,
+    atZero.symm ▸ Nat.zero_le _, atZero.symm ▸ backed⟩, ?_⟩
+  exact cursor.bindings.trans (congrArg (List.map _) readFrame.callers)
+
+private theorem control_transfer_binding {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {graph} {block : MemoryBlock lang}
+    (wf : memory.PromotionWF (language := language))
+    (function : memory.graphAt q.frame = some graph)
+    (member : block ∈ graph.blocks.toList)
+    (pc : q.instruction = block.body.length)
+    (old : BindingsBacked memory q (pointBindings graph block q.instruction))
+    (nonreturn : ∀ value, block.ending ≠ .ret value)
+    (step : memory.ControlStep q next block.ending false) :
+    AtBindingPoint memory next ∧ bindingCallers next = bindingCallers q := by
+  letI := language.typeDecidableEq
+  rw [pc] at old
+  let events := blockBindingPrefix (language := language) block block.body.length
+  cases ending : block.ending with
+  | jump edge =>
+    refine transfer_binding wf function member (edge := edge) (priorEvents := events) ?_ old ?_
+    · simp [events, blockBindingPrefix, MemoryBlock.bindingRoutes, ending]
+    · simpa only [ending, ControlStep] using step
+  | branch test yes no =>
+    rw [ending] at step
+    obtain ⟨value, read, flag, eval, tested, transfer⟩ := step
+    let edge := if flag then yes else no
+    have frame := readValue_frame eval
+    have backed := old.readValue eval
+    change BindingsBacked memory read (BindingEvent.after
+      (BindingEvent.after (fun r t => (r,t) ∈ graph.incomingBindings language.operands.isCopy block.id)
+        events) test.bindingEvents) at backed
+    rw [← BindingEvent.after_append] at backed
+    obtain ⟨point, callers⟩ := transfer_binding wf (frame.frame.symm ▸ function) member
+      (priorEvents := events ++ test.bindingEvents) (edge := edge) (q := read) (by
+        cases flag <;> simp [events, blockBindingPrefix, MemoryBlock.bindingRoutes, ending, edge])
+      backed transfer
+    exact ⟨point, callers.trans (congrArg (List.map _) frame.callers)⟩
+  | ret value => exact (nonreturn value ending).elim
+  | trap | invalid => simp_all [ControlStep]
+
+private def frameState (frame : MemoryFrame language.operands.Val) : MemoryRegisters language profile :=
+  {toMemoryFrame := frame, bytes := Mem.Memory.empty}
+
+private def SuspendedBinding (memory : Memory lang profile)
+    (continuation : MemoryContinuation language.operands.Ty language.operands.Val) : Prop :=
+  letI := language.typeDecidableEq
+  let saved := continuation.caller
+  ∃ graph block index callee args checks, memory.graphAt saved.frame = some graph ∧
+    graph.blocks.find? (·.id == saved.block) = some block ∧
+    saved.instruction = index + 1 ∧
+    (∃ located, block.body[index]? = some located ∧
+      located.instruction = .call callee continuation.destination args checks) ∧
+    BindingsBacked memory (frameState saved) (BindingEvent.after
+      (pointBindings graph block index) (args.flatMap fun op => op.2.bindingEvents))
+
+private def CallersBacked (memory : Memory lang profile) (q : MemoryRegisters language profile) : Prop :=
+  ∀ caller ∈ bindingCallers q, SuspendedBinding memory caller
+
+private theorem call_binding {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {graph} {block : MemoryBlock lang}
+    {op callee dst args checks}
+    (wf : memory.PromotionWF (language := language))
+    (function : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block)
+    (pc : block.body[q.instruction]? = some op)
+    (inst : op.instruction = .call callee dst args checks)
+    (old : BindingsBacked memory q (pointBindings graph block q.instruction))
+    (stack : CallersBacked memory q)
+    (step : memory.Call callee dst args q next false) :
+    AtBindingPoint memory next ∧ CallersBacked memory next := by
+  letI := language.typeDecidableEq
+  obtain ⟨values, read, calleeGraph, entry, eval, fn, entryFound, _, write⟩ := step
+  let caller : MemoryContinuation language.operands.Ty language.operands.Val :=
+    ⟨{read.advance.toMemoryFrame with zeroValues := []}, dst⟩
+  let calleeStart : MemoryRegisters language profile :=
+    { toMemoryFrame := ⟨callee, calleeGraph.entry, 0, [], [], [], [], [], [], []⟩
+      bytes := read.bytes
+      ownership := read.ownership
+      nextAddressId := read.nextAddressId
+      effects := read.effects
+      callers := ⟨read.advance.toMemoryFrame, dst⟩ :: read.callers }
+  have empty := (graph_binding wf.2.2.1 fn).start_empty (block_bindingStart entryFound)
+  have noIncoming : BindingsBacked memory calleeStart
+      (fun r t => (r,t) ∈ calleeGraph.incomingBindings language.operands.isCopy entry.id) := by
+    simp [BindingsBacked, empty]
+  obtain ⟨cursor, backed⟩ := written_blockEntry wf.2.1 wf.2.2.2.1.1
+    (q := calleeStart) fn entryFound write noIncoming
+  have atZero : next.instruction = 0 := cursor.2.2.1
+  refine ⟨⟨calleeGraph, entry, cursor.1.symm ▸ fn, cursor.2.1.symm ▸ entryFound,
+    atZero.symm ▸ Nat.zero_le _, atZero.symm ▸ backed⟩, ?_⟩
+  have frame := readOperands_frame eval
+  intro saved member
+  rw [cursor.bindings] at member
+  change saved ∈ caller :: bindingCallers read at member
+  rcases List.mem_cons.mp member with rfl | rest
+  · have backed := old.readOperands eval
+    exact ⟨graph, block, q.instruction, callee, args, checks,
+      frame.frame.symm ▸ function, frame.block.symm ▸ found,
+      congrArg (· + 1) frame.instruction, ⟨op, pc, inst⟩, backed⟩
+  · apply stack saved
+    have same : bindingCallers read = bindingCallers q := congrArg (List.map _) frame.callers
+    exact same ▸ rest
+
+private theorem return_binding {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {operand}
+    (whole : memory.VirtualPlacesWhole)
+    (stack : CallersBacked memory q)
+    (step : memory.Return operand q next false) :
+    AtBindingPoint memory next ∧ CallersBacked memory next := by
+  letI := language.typeDecidableEq
+  obtain ⟨caller, rest, values, read, ended, callers, eval, cleanup, types, writes⟩ := step
+  let saved : MemoryContinuation language.operands.Ty language.operands.Val :=
+    {caller with caller := {caller.caller with zeroValues := []}}
+  have hstack : bindingCallers q = saved :: rest.map
+      (fun c => {c with caller := {c.caller with zeroValues := []}}) := by
+    simp [bindingCallers, callers, saved]
+  obtain ⟨graph, block, index, callee, args, checks, function, found, pc,
+    ⟨located, fetch, instruction⟩, backed⟩ := stack saved (hstack.symm ▸ .head _)
+  let restored : MemoryRegisters language profile :=
+    { toMemoryFrame := caller.caller
+      bytes := ended.bytes
+      callers := rest
+      effects := ended.effects
+      ownership := ended.ownership
+      nextAddressId := ended.nextAddressId }
+  have wholeInst := block_inst_whole (block_whole whole function found)
+    (List.mem_of_getElem? fetch)
+  have wholeDest : WholeVirtual caller.destination.toList := by
+    rw [instruction] at wholeInst
+    exact fun p member => wholeInst p (List.mem_append_left _ member)
+  obtain ⟨cursor, post⟩ := writeParams_backed
+    (show memory.WriteParams _ _ restored next false from writes) wholeDest backed
+  have successor : pointBindings graph block next.instruction =
+      BindingEvent.after (BindingEvent.after (pointBindings graph block index)
+        (args.flatMap fun op => op.2.bindingEvents))
+        (caller.destination.toList.flatMap fun p => p.2.bindingWrites) := by
+    rw [cursor.2.2.1]
+    change pointBindings graph block saved.caller.instruction = _
+    rw [pc, pointBindings_succ fetch, instruction, MemoryInst.bindingEvents, BindingEvent.after_append]
+  refine ⟨⟨graph, block, cursor.1.symm ▸ function, cursor.2.1.symm ▸ found, ?_, successor.symm ▸ post⟩, ?_⟩
+  · exact ((cursor.2.2.1.trans pc).symm ▸ Nat.succ_le_of_lt
+      (List.getElem?_eq_some_iff.mp fetch).choose)
+  · intro c hc
+    apply stack c
+    rw [hstack]
+    have tail : c ∈ bindingCallers restored := cursor.bindings ▸ hc
+    exact .tail _ tail
+
+private def BindingInvariant (memory : Memory lang profile) (q : MemoryRegisters language profile) : Prop :=
+  (∀ graph block, memory.graphAt q.frame = some graph →
+    graph.blocks.find? (·.id == q.block) = some block → q.instruction ≤ block.body.length →
+    BindingsBacked memory q (pointBindings graph block q.instruction)) ∧ CallersBacked memory q
+
+private theorem AtBindingPoint.backed {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (point : AtBindingPoint memory q) {graph block}
+    (function : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block) :
+    BindingsBacked memory q (pointBindings graph block q.instruction) := by
+  obtain ⟨_, _, fn, fetch, _, backed⟩ := point
+  cases Option.some.inj (fn.symm.trans function)
+  cases Option.some.inj (fetch.symm.trans found)
+  exact backed
+
+private theorem binding_initial {memory : Memory lang profile}
+    (wf : memory.PromotionWF (language := language)) :
+    BindingInvariant memory (memory.entryState (language := language)) := by
+  letI := language.typeDecidableEq
+  constructor
+  · intro graph block fn found within
+    change memory.graphAt memory.entry = some graph at fn
+    have label : (memory.entryState (language := language)).block = graph.entry := by
+      simp [Memory.entryState, fn]
+    rw [label] at found
+    have pc : (memory.entryState (language := language)).instruction =
+        if block.params = [] then 0 else block.body.length + 1 := by
+      simp [Memory.entryState, fn, found]
+    have empty : block.params = [] := by
+      by_cases yes : block.params = []
+      · exact yes
+      · rw [pc, ite_eq_right yes] at within
+        omega
+    have incoming := (graph_binding wf.2.2.1 fn).start_empty (block_bindingStart found)
+    rw [pc, ite_eq_left empty]
+    intro root ty bound
+    simp [pointBindings, blockBindingPrefix, empty, incoming, BindingEvent.after, BindingEvent.scanFact] at bound
+  · intro caller h
+    cases h
+
+private theorem binding_step {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    (wf : memory.PromotionWF (language := language))
+    (old : BindingInvariant memory q) (step : memory.Step q next) :
+    BindingInvariant memory next := by
+  unfold Step at step
+  split at step
+  · contradiction
+  split at step
+  · obtain ⟨rfl, _, _⟩ := step
+    exact old
+  obtain ⟨block, atBlock, body⟩ := step
+  cases fn : memory.graphAt q.frame with
+  | none => simp [blockAt, fn] at atBlock
+  | some graph =>
+    have found : graph.blocks.find? (·.id == q.block) = some block := by
+      simpa [blockAt, fn] using atBlock
+    have nextPoint : AtBindingPoint memory next ∧ CallersBacked memory next := by
+      cases pc : block.body[q.instruction]? with
+      | some op =>
+        rw [pc] at body
+        change memory.InstructionStep q next false op.instruction false at body
+        have inside := (List.getElem?_eq_some_iff.mp pc).choose
+        have backed := old.1 graph block fn found (Nat.le_of_lt inside)
+        cases inst : op.instruction with
+        | call callee dst args checks =>
+          rw [inst] at body
+          exact call_binding wf fn found pc inst backed old.2 (show _ ∧ _ from body).2
+        | _ =>
+          all_goals
+            have whole := block_inst_whole (block_whole wf.2.2.2.1.1 fn found) (List.mem_of_getElem? pc)
+            have noncall : ∀ callee dst args checks, op.instruction ≠ .call callee dst args checks := by
+              intro callee dst args checks h
+              rw [inst] at h
+              cases h
+            obtain ⟨frame, label, nextPC, stack, post⟩ := step_bindings backed whole noncall body
+            refine ⟨⟨graph, block, frame.symm ▸ fn, label.symm ▸ found, ?_, ?_⟩, ?_⟩
+            · rw [nextPC]
+              exact inside
+            · rw [nextPC, pointBindings_succ pc]
+              exact post
+            · intro caller member
+              exact old.2 caller (stack ▸ member)
+      | none =>
+        rw [pc] at body
+        obtain ⟨index, control⟩ := body
+        cases ending : block.ending with
+        | ret operand =>
+          rw [ending] at control
+          exact return_binding wf.2.2.2.1.1 old.2 control
+        | _ =>
+          all_goals
+            have nonreturn : ∀ value, block.ending ≠ .ret value := by
+              intro value h
+              rw [ending] at h
+              cases h
+            obtain ⟨point, stack⟩ := control_transfer_binding wf fn (foundBlock_mem found).1 index
+              (old.1 graph block fn found (Nat.le_of_eq index)) nonreturn control
+            exact ⟨point, fun saved member => old.2 saved (stack ▸ member)⟩
+    exact ⟨fun _ _ fn found _ => nextPoint.1.backed fn found, nextPoint.2⟩
+
+private theorem binding_reached {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (wf : memory.PromotionWF (language := language))
+    (reached : (Memory.Execution (language := language)).finite memory q) :
+    BindingInvariant memory q := by
+  apply Concrete.Memory.finite_invariant (Memory.Execution (language := language)) memory
+    (BindingInvariant memory) _ _ reached
+  · intro q initial
+    exact (Memory.execution_initial_iff.mp initial).symm ▸ binding_initial wf
+  · intro q next old tick
+    exact binding_step wf old (Memory.execution_step_iff.mp tick)
+
+/-- The checked incoming facts, followed by block parameters and the executed
+instruction prefix, describe initialized virtual roots at every reached instruction point. -/
+theorem definitelyBound_reached {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (wf : memory.PromotionWF (language := language))
+    (reached : (Memory.Execution (language := language)).finite memory q)
+    {graph block} (function : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block)
+    (within : q.instruction ≤ block.body.length)
+    {root ty} (bound : pointBindings graph block q.instruction root ty) :
+    ∃ value, memory.loadValue q (ty := ty) ⟨⟨root, []⟩, .virtual⟩ = some value :=
+  let facts := (binding_reached wf reached).1 graph block function found within root ty bound
+  facts.2.2.load facts.1 facts.2.1
+
+/-- At the end of a reached jump block, every typed capture demanded by the
+destination or the edge argument reads has a value in the original state. -/
+theorem definitelyBound_jump {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    (wf : memory.PromotionWF (language := language))
+    (reached : (Memory.Execution (language := language)).finite memory q)
+    {graph block edge} (function : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block)
+    (pc : q.instruction = block.body.length)
+    (jump : block.ending = .jump edge) {root ty}
+    (needed : letI := language.typeDecidableEq
+      (root, ty) ∈ graph.incomingBindings language.operands.isCopy edge.target ∨
+      .read root ty ∈ edge.arguments.flatMap (fun a => a.2.bindingEvents)) :
+    memory.rootType q.frame root = some ty ∧ memory.classAt q.frame root = some .virtual ∧
+    ∃ value, memory.loadValue q (ty := ty) ⟨⟨root, []⟩, .virtual⟩ = some value := by
+  letI := language.typeDecidableEq
+  have bound : pointBindings graph block q.instruction root ty := by
+    apply (graph_binding wf.2.2.1 function).beforeEdge (foundBlock_mem found).1
+      (edge := edge) (priorEvents := blockBindingPrefix block q.instruction) _ needed
+    simp [pc, blockBindingPrefix, MemoryBlock.bindingRoutes, jump]
+  obtain ⟨declared, storage, backing⟩ := (binding_reached wf reached).1 graph block function found
+    (Nat.le_of_eq pc) root ty bound
+  exact ⟨declared, storage, backing.load declared storage⟩
 
 end Memory
 end Concrete.Interfaces
