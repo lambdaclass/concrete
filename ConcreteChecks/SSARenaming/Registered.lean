@@ -639,13 +639,13 @@ theorem dormantRevisitShape :
 /-- The producer's fetched constructor cannot write the previous iteration's
 still-initialized register. This is a local obstruction at the loop head. -/
 theorem dormantRevisitTargetWriteRefused
-    {q next : MemoryRegisters (sliceLanguage slice0) profile}
+    {q next : MemoryRegisters (sliceLanguage slice0) profile} {exhausting : Bool}
     (frame : q.frame = mainFn) (block : q.block = ⟨1⟩) (pc : q.instruction = 0)
     (live : q.live.contains (BIR.register (language := sliceLanguage slice0)
       (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister).logical.root = true)
     (initialized : Memory.initializedAt q (BIR.register (language := sliceLanguage slice0)
       (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister).logical.root [] = true) :
-    ¬ (dormantRevisitOutput.regView (language := sliceLanguage slice0)).StepOutcome q next false := by
+    ¬ (dormantRevisitOutput.regView (language := sliceLanguage slice0)).StepOutcome q next exhausting := by
   let view := dormantRevisitOutput.regView (language := sliceLanguage slice0)
   let dst := BIR.register (language := sliceLanguage slice0)
     (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister
@@ -658,19 +658,293 @@ theorem dormantRevisitTargetWriteRefused
   rw [bodyAt] at fetch
   change body[q.instruction]? = some op at fetch
   rw [fetch] at step
-  change view.opStep q next op false at step
+  change view.opStep q next op exhausting at step
   obtain ⟨_, afterReads, _, _, _, changed, stored, read, _, _, _, _, write, _⟩ := step
   change some ([], q) = some (_, afterReads) at read
   cases read
-  change view.metaView.WriteParams [⟨_, dst⟩] [_]
-    (Memory.applyOperation (Memory.prepareAddresses q []) false changed) stored false at write
-  cases write with
-  | cons begins writes _ =>
-    change (if q.live.contains dst.logical.root then _ else _) at begins
-    rw [live] at begins
-    simp only [↓reduceIte] at begins
-    subst_vars
-    have copy := writes.1.2 initialized
-    cases copy
+  change view.metaView.ParamOutcome [⟨_, dst⟩] [_]
+    (Memory.applyOperation (Memory.prepareAddresses q []) false changed) stored exhausting at write
+  cases exhausting with
+  | true =>
+    apply write.2.2
+    have member : dst.logical.root ∈ q.live := List.contains_iff_mem.mp live
+    change view.metaView.ParamSpaceFits [⟨_, dst⟩]
+      (Memory.applyOperation (Memory.prepareAddresses q []) false changed)
+    have stillLive : (Memory.applyOperation (Memory.prepareAddresses q []) false changed).live =
+        q.live := by with_unfolding_all rfl
+    simp only [Memory.ParamSpaceFits, Memory.freshLayouts, List.map_cons, List.map_nil,
+      Memory.freshLayoutsFrom, stillLive, ite_eq_left member]
+    exact True.intro
+  | false =>
+    change view.metaView.WriteParams [⟨_, dst⟩] [_]
+      (Memory.applyOperation (Memory.prepareAddresses q []) false changed) stored false at write
+    cases write with
+    | cons begins writes _ =>
+      change (if q.live.contains dst.logical.root then _ else _) at begins
+      rw [live] at begins
+      simp only [↓reduceIte] at begins
+      subst_vars
+      have copy := writes.1.2 initialized
+      cases copy
+
+private abbrev revisitView := dormantRevisitOutput.regView (language := L)
+
+private abbrev revisitSourceStep := (Memory.Execution (language := L)).step dormantRevisitInput
+private abbrev revisitTargetStep := (SSA.Execution (language := L)).step dormantRevisitOutput
+
+private theorem revisitSourceNormal {a b} (tick : dormantRevisitInput.StepOutcome a b false)
+    (before : a.resourceExhausted = false) (after : b.resourceExhausted = false) :
+    revisitSourceStep a b :=
+  Memory.execution_step_iff.mpr (by
+    simp only [Memory.Step, before, after, Bool.false_eq_true, ↓reduceIte]
+    with_unfolding_all exact tick)
+
+private theorem revisitTargetNormal {a b} (tick : revisitView.StepOutcome a b false)
+    (before : a.resourceExhausted = false) (after : b.resourceExhausted = false) :
+    revisitTargetStep a b :=
+  SSA.execution_step_iff.mpr (by
+    simp only [RegView.Step, before, after, Bool.false_eq_true, ↓reduceIte]
+    with_unfolding_all exact tick)
+
+-- Fetches and closed semantic premises are reduced in the kernel.
+local macro "revisitWrite" : tactic =>
+  `(tactic| with_unfolding_all refine ⟨⟨?_, ?_⟩, nofun, ?_, ⟨?_, nofun⟩⟩ <;>
+    first | (with_unfolding_all rfl) | (intro h; first | (with_unfolding_all rfl) | (with_unfolding_all exact Bool.noConfusion h)))
+
+local macro "revisitBegin" : tactic =>
+  `(tactic| with_unfolding_all refine ⟨?_, .inl ⟨?_, ?_⟩⟩ <;>
+    first | (with_unfolding_all rfl) | (decide +kernel))
+
+local macro "revisitParams" : tactic =>
+  `(tactic| with_unfolding_all
+    repeat (first
+      | exact .nil _
+      | refine .cons (started := ?_) (stored := ?_) ?_ ?_ ?_
+        rotate_left 2
+        · first | (with_unfolding_all rfl) | revisitBegin
+        · revisitWrite))
+
+local macro "revisitSourceFetch" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, ?_⟩
+     rotate_left 1
+     · with_unfolding_all rfl))
+
+local macro "revisitTargetFetch" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, ?_, ?_, ?_⟩
+     rotate_left 2
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl))
+
+local macro "revisitTransfer" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+     rotate_left 3
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · revisitParams))
+
+local macro "revisitJump" : tactic =>
+  `(tactic| with_unfolding_all refine ⟨?_, ?_⟩ <;> first | (with_unfolding_all rfl) | revisitTransfer)
+
+local macro "revisitConstructStep" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨[], ?_, [], .other emptyId, [], ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+     rotate_left 3
+     all_goals (first | (with_unfolding_all rfl) | revisitWrite | revisitParams)))
+
+local macro "revisitTick" : tactic =>
+  `(tactic| with_unfolding_all (refine Steps.cons (b := ?_) ?_ ?_; rotate_left 1))
+
+local macro "sourceTick " step:tactic : tactic =>
+  `(tactic|
+    (revisitTick
+     · refine revisitSourceNormal ?_ ?_ ?_
+       · revisitSourceFetch
+         $step
+       · with_unfolding_all rfl
+       · with_unfolding_all rfl))
+
+local macro "targetTick " step:tactic : tactic =>
+  `(tactic|
+    (revisitTick
+     · refine revisitTargetNormal ?_ ?_ ?_
+       · revisitTargetFetch
+         $step
+       · with_unfolding_all rfl
+       · with_unfolding_all rfl))
+
+local macro "revisitLifetime" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, ?_⟩
+     rotate_left 1
+     · revisitBegin
+     · with_unfolding_all rfl))
+
+local macro "revisitAssign" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+     rotate_left 3
+     · with_unfolding_all rfl
+     · revisitWrite
+     · with_unfolding_all rfl))
+
+local macro "revisitCall" : tactic =>
+  `(tactic| with_unfolding_all
+    (constructor
+     · with_unfolding_all rfl
+     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+     rotate_left 4
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · revisitParams))
+
+local macro "revisitReturn" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_⟩
+     · with_unfolding_all rfl
+     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+     rotate_left 5
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · repeat (first
+         | exact .nil _
+         | refine .cons (ended := ?_) ?_ ?_
+           rotate_left 1
+           · refine ⟨⟨?_, ?_⟩, .inl ⟨?_, ?_⟩⟩ <;>
+               first | (with_unfolding_all rfl) | (decide +kernel))
+     · with_unfolding_all rfl
+     · revisitParams))
+
+local macro "revisitSourceAdd" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, [], .scalar (.int .u8 255), [], ?_, ?_, ?_, ?_, ?_,
+       ⟨?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+     rotate_left 4
+     all_goals (first | (with_unfolding_all rfl) | revisitWrite)))
+
+local macro "revisitTargetAdd" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, 254, 1, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+     rotate_left 8
+     all_goals (first | (with_unfolding_all rfl) | (decide +kernel) | revisitParams)))
+
+local macro "revisitBranch" : tactic =>
+  `(tactic| with_unfolding_all
+    (refine ⟨?_, ?_⟩
+     · with_unfolding_all rfl
+     refine ⟨?_, ?_, false, ?_, ?_, ?_⟩
+     rotate_left 2
+     · with_unfolding_all rfl
+     · with_unfolding_all rfl
+     · revisitTransfer))
+
+private theorem revisitSource : ∃ p pNext : MemoryRegisters L profile,
+    Steps revisitSourceStep dormantRevisitInput.entryState p ∧
+    p.frame = mainFn ∧ p.block = ⟨1⟩ ∧ p.instruction = 0 ∧
+    Memory.initializedAt p revisitOwner.logical.root [] = true ∧
+    Memory.initializedAt p revisitFrom.logical.root [] = false ∧
+    revisitSourceStep p pNext := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rotate_left 2
+  · sourceTick revisitLifetime
+    sourceTick revisitLifetime
+    sourceTick revisitLifetime
+    sourceTick revisitAssign
+    sourceTick revisitJump
+    sourceTick revisitConstructStep
+    sourceTick revisitCall
+    sourceTick revisitSourceAdd
+    sourceTick revisitReturn
+    sourceTick revisitAssign
+    sourceTick revisitAssign
+    sourceTick revisitJump
+    exact .nil _
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · refine revisitSourceNormal ?_ ?_ ?_
+    · revisitSourceFetch
+      revisitConstructStep
+    · with_unfolding_all rfl
+    · with_unfolding_all rfl
+
+private abbrev revisitDestination :=
+  BIR.register (language := L) (SSA.baseOf dormantRevisitOutput mainFn) revisitRegister
+
+private theorem revisitTargetBlocked {q}
+    (frame : q.frame = mainFn) (block : q.block = ⟨1⟩) (pc : q.instruction = 0)
+    (live : q.live.contains revisitDestination.logical.root = true)
+    (initialized : Memory.initializedAt q revisitDestination.logical.root [] = true) :
+    ∀ next, ¬ revisitTargetStep q next := by
+  intro next tick
+  have step := SSA.execution_step_iff.mp tick
+  unfold RegView.Step at step
+  split at step
+  · exact step
+  · split at step
+    · obtain ⟨_, _, exhausted⟩ := step
+      exact dormantRevisitTargetWriteRefused frame block pc live initialized exhausted
+    · exact dormantRevisitTargetWriteRefused frame block pc live initialized step
+
+private theorem revisitTarget : ∃ q : MemoryRegisters L profile,
+    Steps revisitTargetStep revisitView.entryState q ∧
+    q.frame = mainFn ∧ q.block = ⟨1⟩ ∧ q.instruction = 0 ∧
+    Memory.initializedAt q revisitDestination.logical.root [] = true ∧
+    revisitView.hostedResult q = none ∧ ∀ next, ¬ revisitTargetStep q next := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rotate_left 1
+  · targetTick revisitJump
+    targetTick revisitJump
+    targetTick revisitJump
+    targetTick revisitConstructStep
+    targetTick revisitCall
+    targetTick revisitJump
+    targetTick revisitTargetAdd
+    targetTick revisitBranch
+    targetTick revisitReturn
+    targetTick revisitJump
+    targetTick revisitJump
+    exact .nil _
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · with_unfolding_all rfl
+  · apply revisitTargetBlocked <;> with_unfolding_all rfl
+
+/-- The admitted Memory program can execute the constructor again after
+moving its first result. Its registered SSA image reaches the same loop
+head with the constructor's register still occupied. -/
+theorem loop_definition_occupied_reachable :
+    edge.inputInvariant dormantRevisitInput ∧
+    edge.run dormantRevisitInput = .ok dormantRevisitOutput ∧
+    Nonempty (Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantRevisitInput dormantRevisitOutput
+      (Concrete.Memory.SSARenamingCheck.producerWitness dormantRevisitInput)) ∧
+    ∃ p q pNext : MemoryRegisters L profile,
+      Steps revisitSourceStep dormantRevisitInput.entryState p ∧
+      Steps revisitTargetStep revisitView.entryState q ∧
+      p.frame = mainFn ∧ q.frame = mainFn ∧ p.block = ⟨1⟩ ∧ q.block = ⟨1⟩ ∧
+      p.instruction = 0 ∧ q.instruction = 0 ∧
+      Memory.initializedAt p revisitOwner.logical.root [] = true ∧
+      Memory.initializedAt p revisitFrom.logical.root [] = false ∧
+      Memory.initializedAt q revisitDestination.logical.root [] = true ∧
+      revisitSourceStep p pNext ∧
+      revisitView.hostedResult q = none ∧
+      ∀ qNext, ¬ revisitTargetStep q qNext := by
+  obtain ⟨checked⟩ := buildSSA_renaming dormantRevisitBuilt
+  obtain ⟨p, pNext, sourcePath, sourceFrame, sourceBlock, sourcePC, owner, vacant, sourceStep⟩ :=
+    revisitSource
+  obtain ⟨q, targetPath, targetFrame, targetBlock, targetPC, occupied, noResult, blocked⟩ :=
+    revisitTarget
+  exact ⟨dormantRevisitAdmitted, dormantRevisitBuilt, ⟨checked⟩, p, q, pNext,
+    sourcePath, targetPath, sourceFrame, targetFrame, sourceBlock, targetBlock, sourcePC, targetPC,
+    owner, vacant, occupied, sourceStep, noResult, blocked⟩
 
 end ConcreteChecks.SSARenaming
