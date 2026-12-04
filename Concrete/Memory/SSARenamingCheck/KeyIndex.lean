@@ -5,48 +5,89 @@ namespace Concrete.Memory.SSARenamingCheck
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
-private def natKey (n : Nat) (tail : List Bool) : List Bool :=
+-- A continuing chunk contributes exactly 32 payload bits. The final
+-- (scalar) chunk uses the short representation, so small keys stay small.
+private def chunkBits (n : Nat) : Nat → List Bool → List Bool
+  | 0, tail => tail
+  | width + 1, tail => (n % 2 == 1) :: chunkBits (n / 2) width tail
+
+private theorem chunkBits_inj {width a b : Nat} {xs ys : List Bool}
+    (ha : a < 2 ^ width) (hb : b < 2 ^ width)
+    (same : chunkBits a width xs = chunkBits b width ys) : a = b ∧ xs = ys := by
+  induction width generalizing a b with
+  | zero => exact ⟨by simp at ha hb; omega, same⟩
+  | succ width ih =>
+    obtain ⟨bit, rest⟩ := List.cons.inj same
+    have parity : a % 2 = b % 2 := by
+      have eq : (a % 2 = 1) ↔ (b % 2 = 1) := by
+        exact (beq_iff_eq (a := a % 2) (b := 1)).symm.trans
+          ((congrArg (· = true) bit).to_iff.trans (beq_iff_eq (a := b % 2) (b := 1)))
+      omega
+    rw [Nat.pow_succ] at ha hb
+    obtain ⟨quotient, tail⟩ := ih (by omega) (by omega) rest
+    exact ⟨by omega, tail⟩
+
+private def shortKey (n : Nat) (tail : List Bool) : List Bool :=
   if n = 0 then false :: tail
-  else true :: (n % 2 == 1) :: natKey (n / 2) tail
+  else true :: (n % 2 == 1) :: shortKey (n / 2) tail
 termination_by n
 
-private theorem natKey_inj {a b : Nat} {xs ys : List Bool}
-    (same : natKey a xs = natKey b ys) : a = b ∧ xs = ys := by
+private theorem shortKey_inj {a b : Nat} {xs ys : List Bool}
+    (same : shortKey a xs = shortKey b ys) : a = b ∧ xs = ys := by
   by_cases ha : a = 0 <;> by_cases hb : b = 0 <;>
-    rw [natKey.eq_1 (n := a), natKey.eq_1 (n := b)] at same <;>
+    rw [shortKey.eq_1 (n := a), shortKey.eq_1 (n := b)] at same <;>
     simp only [ha, hb, ite_true, ite_false] at same
   · simp_all
   · exact Bool.noConfusion (List.cons.inj same).1
   · exact Bool.noConfusion (List.cons.inj same).1
-  ·
-    obtain ⟨bit, rest⟩ := List.cons.inj (List.cons.inj same).2
-    obtain ⟨quotient, tail⟩ := natKey_inj rest
+  · obtain ⟨bit, rest⟩ := List.cons.inj (List.cons.inj same).2
+    obtain ⟨quotient, tail⟩ := shortKey_inj rest
     have parity : a % 2 = b % 2 := by
-      by_cases h : a % 2 = 1
-      · have hb : b % 2 = 1 := by
-          have eq : (b % 2 == 1) = true := by simpa [h] using bit.symm
-          exact beq_iff_eq.mp eq
-        omega
-      · have hb : b % 2 ≠ 1 := by
-          intro eq
-          have eq' : (a % 2 == 1) = true := by simpa [eq] using bit
-          exact h (beq_iff_eq.mp eq')
-        omega
+      have eq : (a % 2 = 1) ↔ (b % 2 = 1) := by
+        exact (beq_iff_eq (a := a % 2) (b := 1)).symm.trans
+          ((congrArg (· = true) bit).to_iff.trans (beq_iff_eq (a := b % 2) (b := 1)))
+      omega
     exact ⟨by omega, tail⟩
 termination_by a
 
+private def natKey (n : Nat) (tail : List Bool) : List Bool :=
+  if n < 2 ^ 32 then false :: shortKey n tail
+  else true :: chunkBits (n % 2 ^ 32) 32 (natKey (n / 2 ^ 32) tail)
+termination_by n
+decreasing_by exact Nat.div_lt_self (by omega) (by decide)
+
+private theorem natKey_inj {a b : Nat} {xs ys : List Bool}
+    (same : natKey a xs = natKey b ys) : a = b ∧ xs = ys := by
+  by_cases ha : a < 2 ^ 32 <;> by_cases hb : b < 2 ^ 32 <;>
+    rw [natKey.eq_1 (n := a), natKey.eq_1 (n := b)] at same <;>
+    simp only [ha, hb, ite_true, ite_false] at same
+  · exact shortKey_inj (List.cons.inj same).2
+  · exact Bool.noConfusion (List.cons.inj same).1
+  · exact Bool.noConfusion (List.cons.inj same).1
+  · obtain ⟨low, rest⟩ := chunkBits_inj (width := 32)
+      (Nat.mod_lt a (by decide)) (Nat.mod_lt b (by decide)) (List.cons.inj same).2
+    obtain ⟨high, tail⟩ := natKey_inj rest
+    exact ⟨by omega, tail⟩
+termination_by a
+decreasing_by exact Nat.div_lt_self (by omega) (by decide)
+
 private def natKeyM (site : Occurrence) (n : Nat) (tail : List Bool) :
     CheckM { path // path = natKey n tail } := do
-  tick site
-  if h : n = 0 then
-    return ⟨false :: tail, by rw [natKey.eq_1, ite_eq_left h]⟩
+  let words := n.log2 / 32 + 1
+  chargeCount site words
+  if h : n < 2 ^ 32 then
+    -- Each bit of the scalar suffix needs at most two list cells.
+    chargeCount site (2 * (n.log2 + 1) + 2)
+    return ⟨false :: shortKey n tail, by rw [natKey.eq_1, ite_eq_left h]⟩
   else
-    -- The per-bit tick covers one-word division. Larger inputs reserve the
-    -- operand width before each division, whose cost depends on that width.
-    if n >= 2 ^ 30 then chargeNat site n else tick site
-    let rest ← natKeyM site (n / 2) tail
-    return ⟨true :: (n % 2 == 1) :: rest.val, by rw [rest.property]; exact (ite_eq_right h).symm.trans (natKey.eq_1 n tail).symm⟩
+    -- Modulo and division traverse the wide operand once per word,
+    -- with the width reserved before either operation.
+    chargeCount site (2 * words + 33)
+    let rest ← natKeyM site (n / 2 ^ 32) tail
+    return ⟨true :: chunkBits (n % 2 ^ 32) 32 rest.val, by
+      rw [rest.property, natKey.eq_1 (n := n), ite_eq_right h]⟩
 termination_by n
+decreasing_by exact Nat.div_lt_self (by omega) (by decide)
 
 private def listKey {α : Type} (encode : α → List Bool → List Bool) :
     List α → List Bool → List Bool
