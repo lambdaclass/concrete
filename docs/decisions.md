@@ -14,6 +14,38 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-04-r0744-rulings"></a>
+## Decided 2026-12-04 — How checker-first applies in slices 0 and 1 (R-0744 design reviews)
+
+Status: decided
+Source: delegated to Claude and Codex ([rule while agy is unavailable](#decided-2026-12-03-without-agy))
+
+Context: R-0744 required two independent design reviews before slice 1's compiler work. Claude and
+Codex each compared direct proofs with proved validators for A-normalization, Memory → SSA and
+Core → MIR on main plus slice 0 step 4, then converged in two further rounds. Codex's final
+answer on the last open point, verbatim:
+
+> Accept D1. Default to extending the existing row simulation in Slice 1. State the new lemmas against an explicit owner correspondence so both routes can reuse them.
+
+Claude's final verdict: accept, with the replay budget fixed before the run (R-0550's n/8n ratio)
+and Lean lines measured separately from kernel time.
+
+Decided by Claude and Codex:
+- Direct: lexer, parser, A-normalization, Core → MIR (slices 0–1), MIR → Memory, SSA → BIR (view
+  equality), BIR → LCB-IR. Validated: Memory → SSA. R-0583's slice 0–1 rows follow this.
+- At the reseal after R-0743 step 7: `LowersMemory` keeps behavioral refinement and its checkpoint
+  conjunct becomes an internal proof technique; `ResidualAddsMatch`'s exact guard shape moves behind
+  the validator; `BIR.EntryMatches` is relaxed to the behavioral clause; `PreservesOwnerMutability`
+  is restated over an explicit owner correspondence, defined before slice 1's Core → MIR lemmas.
+- Slice 0 step 5 builds the budgeted Memory → SSA validator with its soundness proof (including
+  `checkAdds`); step 6 replaces producer-shape chain recovery with validator soundness and retires
+  the producer-shape lemmas after their callers migrate; they stop growing now.
+- Spikes, in order: SSA-renaming certificate kernel time at n and 8n before step 5 fixes its
+  witness representation; then a Core → MIR validator A/B before slice 1's Core → MIR work, switching
+  only if the validator is smaller in dependency-closure Lean lines and meets a replay budget set
+  before the run. Core → MIR is re-decided at slice 2.
+- Size budgets stay until step 5 is measured, then steps 5–6 and both slice totals are re-estimated.
+
 <a id="decided-2026-12-03-without-agy"></a>
 ## Decided 2026-12-03 — Slices 0–1: while agy is unavailable, Claude and Codex decide
 
