@@ -426,10 +426,23 @@ def allocatedParams (types : List EarlyTy) (next : Nat) :
     let (tail, final) := allocatedParams rest (next + 1)
     (⟨ty, ⟨next⟩⟩ :: tail, final)
 
+/-- Reserve the input width before incrementing an identifier. -/
+def meteredSucc (site : Occurrence) (n : Nat) :
+    CheckM { result : Nat // result = n + 1 } := do
+  chargeNat site n
+  return ⟨n + 1, rfl⟩
+
 def meteredParams (site : Occurrence) (types : List EarlyTy) (next : Nat) :
-    CheckM { result // result = allocatedParams types next } := do
-  chargeRows site types
-  return ⟨allocatedParams types next, rfl⟩
+    CheckM { result // result = allocatedParams types next } :=
+  match types with
+  | [] => pure ⟨([], next), rfl⟩
+  | ty :: rest => do
+    tick site
+    let successor ← meteredSucc site next
+    let tail ← meteredParams site rest successor.val
+    return ⟨(⟨ty, ⟨next⟩⟩ :: tail.val.1, tail.val.2), by
+      rw [tail.property, successor.property]
+      rfl⟩
 
 def argsRows {Ty : Type} {F : Ty → Type} :
     {types : List Ty} → Args F types → List (Sigma F)

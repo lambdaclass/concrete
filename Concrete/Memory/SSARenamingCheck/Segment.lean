@@ -96,6 +96,7 @@ private def carryMetered (site : Occurrence) (classes : AList PlaceId StorageCla
   meteredFilterMapWith site (fun (root, _) =>
       if skip == some root then none else (env.rho root).map (root, ·))
     (fun (root, _) => do
+      EqualityWork.charge site (skip, some root)
       if same : (skip == some root) = true then
         return ⟨none, by simp [same]⟩
       else
@@ -126,7 +127,8 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
       (fun _ => pure ⟨_, rfl⟩) carried.val
     let slots := slotsResult.val
     let types ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) slots
-    let allocated ← meteredParams site types.val (param.id + 1)
+    let successor ← meteredSucc site param.id
+    let allocated ← meteredParams site types.val successor.val
     let fresh := allocated.val.1
     let expected : List (Sigma (SSAValue EarlyTy)) := ⟨_, ⟨param.id⟩⟩ :: fresh
     let arguments ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) carried.val
@@ -149,7 +151,7 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
       rfl
     have paramsEqual : next.params = (continuationPlan classes after.rho dst sum param.id).params := by
       rw [ps.down]
-      simp only [expected, fresh, allocated.property, allocatedParams_eq, types.property, slots, slotsResult.property, carried.property]
+      simp only [expected, fresh, allocated.property, successor.property, allocatedParams_eq, types.property, slots, slotsResult.property, carried.property]
       rfl
     have slotsEq : slots = (carryBindings classes after.rho skip).map (fun (root, value) => (root, value.1)) :=
       slotsResult.property.trans (congrArg (List.map _) carried.property)
