@@ -4,7 +4,14 @@ import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
 -- Establish InstructionPoint at function entry and preserve it across every
--- instruction, edge, call and return. At a reached, running source point
+-- instruction, edge, call and return. Use the checked `EntryRenames memory ssa fn witness`
+-- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
+-- at segment exit. Its `EdgeRenames.route` supplies the stored glue block, both slot
+-- transfers, and the retained successor's entry environment for the edge simulation.
+-- Use the branch and value-return cases of `TermRenames` for `ReadChecked memory fn read`
+-- and `EdgeRenames.route` for `∀ read ∈ source.arguments, ReadChecked memory fn read.2`.
+-- For copies and moves, these give PlaceChecked for OperandLoadRun.cons.
+-- At a reached, running source point
 -- with fetched instruction inst and `source.instructionTrap p inst = none`, derive from ProgramSafe
 -- the progress premise `∃ next, source.InstructionStep p next false inst false`
 -- for bind, assign, destructure, calls and ordinary operations when a local lemma needs it.
@@ -12,18 +19,29 @@ import ConcreteSpec.Proofs.Scalar
 -- `source.readValue (language := sliceLanguage slice) p
 --   (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read)`
 -- at the operand's source state p by decomposing the instruction's operand
--- evaluation. Apply read_tracked to supply the constructor's exact premise
+-- evaluation. The segment check supplies the materialized source place fact
+-- through ReadChecked and PlaceChecked in InstructionEvidence:
 -- `∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
 --   source.classAt p.frame place.root = some .materialized`.
+-- Use it for OperandLoadRun.cons, transporting the function index along
+-- InstructionPoint.frame. InstructionChecked supplies the root declaration
+-- and storage class for InstructionPoint.begins and InstructionPoint.ends.
+-- It also supplies call destination classification and
+-- `∃ signature, AList.lookup source.signatures callee = some signature ∧
+--   signature.result = some dst.1` when a result is retained.
 -- At return, use the saved caller destination correspondence from the call
 -- to relate `Memory.ParamOutcome caller.destination.toList values restored next exhausting`
 -- on the two restored caller states and reestablish InstructionPoint there,
 -- including an empty destination list when the result is discarded.
--- For each stored segment, recover an InstsRename chain from its entry
--- environment to its terminator or the next residual split. Advance the
--- target index by the emitted instruction count and thread the output
--- environment. Resume a residual split with rename.resume after the leading
--- materialized assignment, when present.
+-- Consume CheckedSegment.stored for SegmentRenames and InstructionEvidence.
+-- The ordinary cases carry StoredInstRenaming and its freshness; use
+-- transferParts, checkedParts, operationParts and callParts to obtain
+-- StoredLoadPrefix at the checked target indices. The split case carries
+-- InstRenames.ResidualAdd and StoredLoadPrefix at the checked target index
+-- through CheckedSegment.instruction. Use the indexed renaming directly with
+-- ResidualAddEntry.ofOperandAgreement.
+-- Resume at the checked continuation after its leading materialized assignment,
+-- when present, and use the segment's ending cursor to start the terminator.
 -- Compose these simulations into whole-program refinement and derive the
 -- general source-trap observation lemma.
 
@@ -671,14 +689,13 @@ structure StoredLoadPrefix {slice : Slice}
 
 theorem InstRenames.ResidualAdd.storedLoadPrefix
     {source : Memory (sliceLoweringLanguage slice) profile} {ssa : SSA (sliceLoweringLanguage slice) profile}
-    {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
+    {fn block idx before afterReads inst loads t dst sum flag lhs rhs targetBlock addIdx edge next param resume}
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
-      t dst sum flag lhs rhs occurrence edge next param resume)
-    {addIdx} (addSlot : occurrence.slot = .instruction addIdx) :
-    StoredLoadPrefix ssa fn occurrence.block addIdx loads
+      t dst sum flag lhs rhs ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume) :
+    StoredLoadPrefix ssa fn targetBlock addIdx loads
       (.located inst.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) := by
   obtain ⟨locals, graph, stored, actual, lookup, _, found, _, _, slot, _, fetched, _, _, _⟩ := rename.guard.stored
-  cases OccurrenceSlot.instruction.inj (slot.symm.trans addSlot)
+  cases OccurrenceSlot.instruction.inj slot
   exact ⟨⟨locals, graph, stored, lookup, found,
     rename.loadInterval locals graph stored _ (rename.guard.function.symm ▸ lookup) found slot, fetched⟩⟩
 
@@ -1660,14 +1677,13 @@ Readiness is then obtained from source safety, and write readiness is obtained
 only when the checked computation can succeed. -/
 theorem ResidualAddEntry.ofOperandAgreement
     {source : Memory (sliceLoweringLanguage slice) profile} {ssa : SSA (sliceLoweringLanguage slice) profile}
-    {fn block idx before afterReads inst loads t dst sum flag lhs rhs occurrence edge next param resume}
+    {fn block idx before afterReads inst loads t dst sum flag lhs rhs targetBlock addIdx edge next param resume}
     {p q guard : SliceState slice profile}
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
-      t dst sum flag lhs rhs occurrence edge next param resume)
+      t dst sum flag lhs rhs ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume)
     (point : ResidualSourcePoint source p inst)
     (built : ReferenceSSA.buildSSA source = .ok ssa)
-    {loadStart : SliceState slice profile} {addIdx : Nat}
-    (slot : occurrence.slot = .instruction addIdx)
+    {loadStart : SliceState slice profile}
     (initial : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p loadStart)
     (run : ∀ l r middle leftLoads rightLoads,
@@ -1675,7 +1691,7 @@ theorem ResidualAddEntry.ofOperandAgreement
       ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before l leftLoads lhs middle →
       ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle r rightLoads rhs afterReads →
       loads = leftLoads ++ rightLoads →
-      OperandLoadRun source ssa fn occurrence.block loads addIdx
+      OperandLoadRun source ssa fn targetBlock loads addIdx
         0 [(⟨_, l⟩, operandLoadIndex 0 leftLoads), (⟨_, r⟩, operandLoadIndex leftLoads.length rightLoads)] p loadStart q) :
     ResidualAddEntry source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) fn block idx before afterReads p q guard inst
@@ -1684,7 +1700,7 @@ theorem ResidualAddEntry.ofOperandAgreement
   · intro l r middle leftLoads rightLoads split shape left right
     have trace := run l r middle leftLoads rightLoads shape left right split
     obtain ⟨lv, pt, rv, ps, firstRead, secondRead, leftAgreement, rightAgreement, _⟩ :=
-      (rename.storedLoadPrefix slot).twoOperands (ReferenceSSA.buildSSA_wf built) left right split
+      rename.storedLoadPrefix.twoOperands (ReferenceSSA.buildSSA_wf built) left right split
         initial rename.fresh trace
     refine ⟨OperandState.of_readValue firstRead leftAgreement, ?_⟩
     intro value read targetRead eq sameTarget
@@ -1728,7 +1744,7 @@ theorem ResidualAddEntry.ofOperandAgreement
     subst r'
     let machine := (ssa.regView (language := sliceLanguage slice)).metaView
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    let loadPrefix := rename.storedLoadPrefix slot
+    let loadPrefix := rename.storedLoadPrefix
     obtain ⟨lv, pt, rv, done, first, second, _, _, readPoint, frame⟩ :=
       loadPrefix.twoOperands (ReferenceSSA.buildSSA_wf built) left right split
         initial rename.fresh (run l r middle leftLoads rightLoads shape left right split)
