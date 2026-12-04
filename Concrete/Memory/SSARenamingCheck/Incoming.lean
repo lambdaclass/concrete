@@ -192,6 +192,21 @@ private theorem lookup_node_map {nodes : List BlockId} (f : BlockId → α) {id 
     · simp [AList.lookup, same]
     · simp [AList.lookup, same, ih ((List.mem_cons.mp member).resolve_left (Ne.symm same))]
 
+/-- A class closed under incoming edges is also closed under incoming paths.
+Only the endpoints admitted by the CFG domain participate in this closure. -/
+private theorem predecessor_closed_path {nodes : List BlockId} {edges : List (BlockId × BlockId)}
+    {component : BlockId → Prop}
+    (closed : ∀ a ∈ nodes, ∀ b, (a, b) ∈ edges → component b → component a)
+    {a b : BlockId} (path : Reachable nodes edges a b) (member : component b) : component a := by
+  have sourceMem : ∀ {x y}, Reachable nodes edges x y → y ∈ nodes := by
+    intro x y reach
+    induction reach with
+    | refl hx _ => exact hx
+    | snoc _ _ hy _ _ => exact hy
+  induction path with
+  | refl => exact member
+  | snoc path edge _ _ ih => exact ih (closed _ (sourceMem path) _ edge member)
+
 private def sparsePaths (nodes : List BlockId) (edges : List (BlockId × BlockId))
     (fromEntry : List BlockId) : AList BlockId (List BlockId) :=
   nodes.map fun id => (id, if fromEntry.contains id then [] else reachGraph nodes edges none id)
@@ -199,6 +214,93 @@ private def sparsePaths (nodes : List BlockId) (edges : List (BlockId × BlockId
 private def startCandidate (paths : AList BlockId (List BlockId)) (id : BlockId) : Bool :=
   paths.all fun (other, seen) =>
     !seen.contains id || (((AList.lookup paths id).getD []).contains other && decide (id.id ≤ other.id))
+
+private theorem startCandidate_iff_source {nodes : List BlockId}
+    {edges : List (BlockId × BlockId)} {id : BlockId} (member : id ∈ nodes) :
+    startCandidate (nodes.map fun key => (key, reachGraph nodes edges none key)) id = true ↔
+      (∀ other ∈ nodes, Reachable nodes edges id other →
+        Reachable nodes edges other id → id.id ≤ other.id) ∧
+      (∀ a ∈ nodes, ∀ b, (a, b) ∈ edges →
+        Reachable nodes edges id b → Reachable nodes edges b id →
+        Reachable nodes edges id a) := by
+  have pathMem : ∀ {a b}, Reachable nodes edges a b ↔
+      b ∈ reachGraph nodes edges none a := fun {a b} => (mem_reachGraph_iff nodes edges none a b).symm
+  have endMem : ∀ {a b}, Reachable nodes edges a b → b ∈ nodes := by
+    intro a b path
+    cases path with
+    | refl hx _ => exact hx
+    | snoc _ _ hx _ => exact hx
+  have pred : startCandidate (nodes.map fun key => (key, reachGraph nodes edges none key)) id = true ↔
+      ∀ other ∈ nodes, Reachable nodes edges other id →
+        Reachable nodes edges id other ∧ id.id ≤ other.id := by
+    unfold startCandidate
+    rw [lookup_node_map _ member]
+    simp only [Option.getD_some, List.all_eq_true, List.mem_map, forall_exists_index, and_imp,
+      forall_apply_eq_imp_iff₂, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true,
+      List.contains_iff_mem, ← pathMem, decide_eq_true_eq]
+    constructor
+    · intro all other h back
+      exact (all other h).resolve_left (fun miss => (Bool.eq_false_iff.mp miss) (List.contains_iff_mem.mpr (pathMem.mp back)))
+    · intro all other h
+      by_cases back : Reachable nodes edges other id
+      · exact .inr (all other h back)
+      · exact .inl (Bool.eq_false_iff.mpr (fun hit => back (pathMem.mpr (List.contains_iff_mem.mp hit))))
+  rw [pred]
+  constructor
+  · intro prior
+    refine ⟨fun other h _ back => (prior other h back).2, ?_⟩
+    intro a ha b edge forward back
+    have step : Reachable nodes edges a b :=
+      .snoc (.refl ha (by simp)) edge (endMem forward) (by simp)
+    exact (prior a ha (reach_trans step back)).1
+  · rintro ⟨least, closed⟩ other h back
+    have forward : Reachable nodes edges id other :=
+      (predecessor_closed_path (component := fun a =>
+        Reachable nodes edges id a ∧ Reachable nodes edges a id)
+        (fun a ha b edge hb => ⟨closed a ha b edge hb.1 hb.2,
+          reach_trans (.snoc (.refl ha (by simp)) edge (endMem hb.1) (by simp)) hb.2⟩)
+        back ⟨.refl member (by simp), .refl member (by simp)⟩).1
+    exact ⟨forward, least other h forward back⟩
+
+open Classical in
+/-- The specification selects the least member of each source SCC outside
+the entry's reachable set, preserving the input order. An edge into such a
+component cannot originate in the entry's reachable set. -/
+theorem cfgBindingStarts_eq_sourceSCCs (nodes : List BlockId) (edges : List (BlockId × BlockId))
+    (entry : BlockId) :
+    cfgBindingStarts nodes edges entry =
+      if ∀ a ∈ nodes, Reachable nodes edges entry a then [entry] else
+        nodes.filter (fun id => id == entry || decide
+          (¬ Reachable nodes edges entry id ∧
+            (∀ other ∈ nodes, Reachable nodes edges id other →
+              Reachable nodes edges other id → id.id ≤ other.id) ∧
+            (∀ a ∈ nodes, ∀ b, (a, b) ∈ edges →
+              Reachable nodes edges id b → Reachable nodes edges b id →
+              Reachable nodes edges id a))) := by
+  classical
+  have pathMem : ∀ {a b}, b ∈ reachGraph nodes edges none a ↔ Reachable nodes edges a b :=
+    fun {a b} => mem_reachGraph_iff nodes edges none a b
+  have all : nodes.all (reachGraph nodes edges none entry).contains = true ↔
+      ∀ a ∈ nodes, Reachable nodes edges entry a := by
+    simp only [List.all_eq_true, List.contains_iff_mem, pathMem]
+  unfold cfgBindingStarts
+  dsimp only
+  by_cases reached : nodes.all (reachGraph nodes edges none entry).contains = true
+  · rw [ite_eq_left reached, ite_eq_left (all.mp reached)]
+  rw [ite_eq_right reached, ite_eq_right (fun h => reached (all.mpr h))]
+  apply List.filter_congr
+  intro id member
+  apply Bool.eq_iff_iff.mpr
+  change (id == entry || (!((reachGraph nodes edges none entry).contains id) &&
+    startCandidate (nodes.map fun key => (key, reachGraph nodes edges none key)) id)) = true ↔ _
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
+    startCandidate_iff_source member]
+  rw [Bool.eq_false_iff]
+  constructor
+  · exact Or.imp_right (fun ⟨miss, least, closed⟩ =>
+      ⟨fun path => miss (List.contains_iff_mem.mpr (pathMem.mpr path)), least, closed⟩)
+  · exact Or.imp_right (fun ⟨miss, least, closed⟩ =>
+      ⟨fun hit => miss (pathMem.mp (List.contains_iff_mem.mp hit)), least, closed⟩)
 
 private theorem sparseCandidate {nodes : List BlockId} {edges : List (BlockId × BlockId)}
     {entry id : BlockId} (member : id ∈ nodes) (unseen : id ∉ reachGraph nodes edges none entry) :
