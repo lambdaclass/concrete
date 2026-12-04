@@ -62,18 +62,17 @@ result case from the checked producer. -/
 theorem registeredParameterlessCall :
     let view := callFixtureOutput.regView (language := sliceLanguage slice0)
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) callFixtureOutput mainFn
-    let calleeBase := SSA.baseOf (language := sliceLanguage slice0) callFixtureOutput helper
     let destination := some (⟨u8, virtualByte 0⟩ : Sigma (MemoryPlace EarlyTy))
     ∃ before after targetBlock start targetDest, ∃ calleeWitness : RenamingWitness EarlyTy low.literal,
       CallDestRenames (language := sliceLanguage slice0) before destination targetDest after ∧
       ∀ p q next, q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint callFixture view.metaView registerBase before p q →
+        StackedInstructionPoint callFixture callFixtureOutput before p q →
         callFixture.InstructionStep p next false (.call helper destination [] []) false →
         ∃ entered targetNext, view.StepOutcome q entered false ∧ view.StepOutcome entered targetNext false ∧
           next.callers.head? = some ⟨p.advance.toMemoryFrame, destination⟩ ∧
           targetNext.callers.head? = some ⟨q.advance.toMemoryFrame,
             targetDest.map (fun d => ⟨d.1, decodeDest registerBase d.2⟩)⟩ ∧
-          InstructionPoint callFixture view.metaView calleeBase
+          StackedInstructionPoint callFixture callFixtureOutput
             (calleeWitness.entryRho next.block) next targetNext := by
   let graph := (callFixture.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
@@ -108,12 +107,11 @@ private theorem voidCallBuilt : buildSSA voidCallFixture = .ok voidCallOutput :=
 of the retained callee block. -/
 theorem registeredImmediateVoidReturn :
     let view := voidCallOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) voidCallOutput mainFn
     ∃ head : SSABlock low, ∀ p q before,
-      InstructionPoint voidCallFixture view.metaView registerBase before p q →
+      StackedInstructionPoint voidCallFixture voidCallOutput before p q →
       voidCallFixture.Return none (enterCallee p helper ⟨0⟩ none) (restoredCaller p) false ∧
       view.StepOutcome (enterCallee q helper head.id none) (restoredCaller q) false ∧
-      InstructionPoint voidCallFixture view.metaView registerBase before (restoredCaller p) (restoredCaller q) := by
+      StackedInstructionPoint voidCallFixture voidCallOutput before (restoredCaller p) (restoredCaller q) := by
   obtain ⟨checked⟩ := buildSSA_renaming voidCallBuilt
   let sourceGraph := (voidCallFixture.functions[1]'(by decide)).2.2
   let sourceBlock := sourceGraph.blocks[0]'(by decide)

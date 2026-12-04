@@ -58,26 +58,27 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
     (entry : EntryRenames source ssa callee witness) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    let calleeBase := SSA.baseOf (language := sliceLanguage slice) ssa callee
     ∃ before after targetBlock start dest,
       CallDestRenames (language := sliceLanguage slice) before srcDest dest after ∧
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint source view.metaView base before p q →
+        StackedInstructionPoint source ssa before p q →
         source.InstructionStep p next false (.call callee srcDest [] checks) false →
         ∃ entered targetNext,
           view.StepOutcome q entered false ∧ view.StepOutcome entered targetNext false ∧
           next.callers.head? = some ⟨p.advance.toMemoryFrame, srcDest⟩ ∧
           targetNext.callers.head? = some ⟨q.advance.toMemoryFrame,
             dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)⟩ ∧
-          InstructionPoint source view.metaView calleeBase
-            (witness.entryRho next.block) next targetNext := by
+          StackedInstructionPoint source ssa (witness.entryRho next.block) next targetNext := by
   obtain ⟨before, middle, after, loads, args, dest, targetBlock, start, renamed, destination, atOp, _⟩ :=
     stored.callParts
   obtain ⟨loadsEq, argsEq, middleEq⟩ := emptyOperandsRename renamed
   subst loads args middle
   refine ⟨before, after, targetBlock, start, dest, destination, ?_⟩
-  intro p q next frame block pc point step
+  intro p q next frame block pc stacked step
+  have callerFrame := stacked.active.frame.trans frame
+  have point := stacked.active
+  rw [callerFrame] at point
   obtain ⟨noTrap, values, ps, srcGraph, srcHead, evaluated, sourceFn, sourceFound, types, params⟩ := step
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluated)
   have noParams : srcHead.params = [] := List.map_eq_nil_iff.mp types.symm
@@ -150,42 +151,31 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
     (dstDest := targetDest) point
   have arrived := related.relocate srcGraph.entry outgoing.target 0 0
   refine ⟨entered, final, call, prologueTick, rfl, rfl, ?_⟩
-  exact rho.symm ▸ arrived
+  refine ⟨rho.symm ▸ arrived, ?_, ?_⟩
+  · intro _ _ _ _ impossible
+    cases impossible
+  · have saved := CallStack.push (p := p.advance) (q := q.advance)
+      stacked.active.advanceSource.advanceTarget stacked.coverage destination stacked.callers
+    change CallStack source ssa
+      (⟨p.advance.toMemoryFrame, srcDest⟩ :: p.callers)
+      (⟨q.advance.toMemoryFrame, dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)⟩ :: q.callers)
+    change CallStack source ssa
+      (⟨p.advance.toMemoryFrame, srcDest⟩ :: p.callers)
+      (⟨q.advance.toMemoryFrame, dest.map (fun d =>
+        ⟨d.1, decodeDest (SSA.baseOf (language := sliceLanguage slice) ssa p.frame) d.2⟩)⟩ :: q.callers) at saved
+    simpa only [callerFrame, base] using saved
 
 def restoredCaller {language : CoreLanguage} {profile : Profile}
     (state : MemoryRegisters language profile) : MemoryRegisters language profile :=
   {state.advance with resourceExhausted := false}
 
-private theorem restoredCallerPoint {slice : Slice} {profile : Profile}
-    {source target : ReferenceSSA.EarlyMem slice profile} {base rho p q}
-    (point : InstructionPoint source target base rho p q) :
-    InstructionPoint source target base rho (restoredCaller p) (restoredCaller q) := by
-  have advanced := point.advanceSource.advanceTarget
-  refine ⟨⟨advanced.frame, advanced.metadata, ?_, ?_, ?_, advanced.sourceUnique, advanced.targetUnique,
-    advanced.sourceUnaddressed, advanced.sharedRanges, advanced.sharedBytes, advanced.sourceLiveUnique,
-    advanced.targetLiveUnique, advanced.sourceVirtualUnallocated, advanced.targetUnaddressed,
-    advanced.targetOwnershipBounded, advanced.sourceInitializedLive, advanced.sharedIdentity⟩, ?_⟩
-  · intro root tracked
-    rcases advanced.backing root tracked with ⟨frame, live, initialized, moved, ranges,
-      zero, bytes, addresses, next, own⟩
-    exact ⟨frame, live, initialized, moved, ranges, zero, bytes, addresses, next, own⟩
-  · intro root cls
-    obtain ⟨zero, addresses, fields⟩ := advanced.sourceDetached root cls
-    exact ⟨zero, addresses, fields⟩
-  · intro root cls
-    obtain ⟨zero, addresses, fields⟩ := advanced.targetDetached root cls
-    exact ⟨zero, addresses, fields⟩
-  · intro root ty operand lookup
-    exact advanced.virtual root ty operand lookup
-
 /-- A callee which returns immediately without a value restores the saved
 caller and performs the empty destination transfer. -/
-theorem InstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
+theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {callee caller calleeLocals calleeGraph witness sourceBlock before calleeEnv suffix targetBlock}
+    {callee calleeLocals calleeGraph witness sourceBlock before calleeEnv suffix targetBlock}
     {p q : MemoryRegisters (sliceLanguage slice) profile}
-    (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa caller) before p q)
+    (point : StackedInstructionPoint source ssa before p q)
     (function : AList.lookup ssa.functions callee = some (calleeLocals, calleeGraph))
     (found : calleeGraph.blocks.find? (·.id == targetBlock.id) = some targetBlock)
     (body : targetBlock.body = [])
@@ -194,8 +184,7 @@ theorem InstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
     let view := ssa.regView (language := sliceLanguage slice)
     source.Return none (enterCallee p callee sourceBlock none) (restoredCaller p) false ∧
     view.StepOutcome (enterCallee q callee targetBlock.id none) (restoredCaller q) false ∧
-    InstructionPoint source view.metaView (SSA.baseOf (language := sliceLanguage slice) ssa caller)
-      before (restoredCaller p) (restoredCaller q) := by
+    StackedInstructionPoint source ssa before (restoredCaller p) (restoredCaller q) := by
   let view := ssa.regView (language := sliceLanguage slice)
   let entered := enterCallee q callee targetBlock.id none
   have returnEmpty : ∀ state : MemoryRegisters (sliceLanguage slice) profile,
@@ -204,7 +193,11 @@ theorem InstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
     intro state target entryId
     refine ⟨_, _, [], _, _, rfl, rfl, .nil _, rfl, ?_⟩
     exact .nil _
-  refine ⟨returnEmpty p source sourceBlock, ?_, restoredCallerPoint point⟩
+  have advanced := point.active.advanceSource.advanceTarget
+  have resumed := advanced.resume (endedP := p) (endedQ := q) (src := none) (dst := none)
+    point.active.sharedBytes point.active.sharedIdentity.1 point.active.sharedIdentity.2
+    point.active.targetOwnershipBounded
+  refine ⟨returnEmpty p source sourceBlock, ?_, ⟨resumed, point.coverage, point.callers⟩⟩
   have ending : targetBlock.ending = .ret none := by
     cases h : targetBlock.ending with
     | ret value =>

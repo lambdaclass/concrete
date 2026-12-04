@@ -9,7 +9,7 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 /-- Restore a suspended frame using the runtime state after the callee has
 released its locals. Register values belong to the frame. The byte store
 and ownership supply belong to the running machine. -/
-private theorem InstructionPoint.resume
+theorem InstructionPoint.resume
     {source target : Memory lang profile} {base rho}
     {p q endedP endedQ : MemoryRegisters language profile} {src dst}
     (point : InstructionPoint source target base rho p q)
