@@ -1,50 +1,54 @@
 import ConcreteChecks.SSARenaming.Registered
+import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Terminator
+import ConcreteChecks.StageInterfaces.Memory.EntryReentryTerminating
 
 namespace ConcreteChecks.SSARenaming.TerminatorChecker
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
+open Concrete.Memory.SSARenaming (ResidualAddContinuation)
 open Concrete.Memory.SSARenamingCheck Concrete.Memory.SSARenamingCheck.Terminal
-open StageInterfaceControls.EntryReentry (profile low base u8 helper src)
+open StageInterfaceControls.EntryReentry (low origin u8 helper src)
 
 set_option maxRecDepth 10000
-set_option maxHeartbeats 6000000
+set_option maxHeartbeats 12000000
 
-abbrev WitnessEdit := FnId → CheckWitness slice0 → CheckWitness slice0
-abbrev SegmentHandoff := Mem → Output → FnId → BlockId → CheckWitness slice0 → CheckM (SegmentExit slice0)
+private abbrev WitnessEdit := FnId → CheckWitness slice0 → CheckWitness slice0
 
-/-- The registered stage is run before any perturbation of its output or
-of the witness built from its source graph. -/
-def checkBuilt (memory : Mem) (handoff : Option SegmentHandoff)
-    (mutate : Output → Output := id) (editWitness : WitnessEdit := fun _ => id) :
-    Option (Except CheckFailure Unit) :=
+/-- Run the registered producer, then check entry, segments and their actual exits.
+Perturbations operate on the producer's output or allocation witness. -/
+private def checkBuilt (memory : Mem) (mutate : Output → Output := id)
+    (editWitness : WitnessEdit := fun _ => id) : Option (Except CheckFailure Unit) :=
   match edge.run memory with
   | .error _ => none
-  | .ok output => some <| (do
-    let output := mutate output
+  | .ok produced => some <| (do
+    let output := mutate produced
+    let supported ← checkSegmentSupport memory ⟨memory.entry, ⟨0⟩, .boundary 0⟩
     for (fn, _, source) in memory.functions do
       let witness := editWitness fn (buildWitness source)
       let _ ← checkEntry memory output fn witness
-      if let some segment := handoff then
-        let some (_, graph) := AList.lookup output.functions fn
-          | reject ⟨``SSA.functions, 1⟩ ⟨fn, source.entry, .boundary 0⟩
-        for block in source.blocks do
-          let exit ← segment memory output fn block.id witness
-          let _ ← checkTerminator memory fn block.id graph witness exit block.ending
+      let some (_, graph) := AList.lookup output.functions fn
+        | reject ⟨``SSA.functions, 1⟩ ⟨fn, source.entry, .boundary 0⟩
+      let _ ← source.blocks.toList.foldlM (fun traps block => do
+        let segment ← checkSegmentWithSupport memory output fn block.id witness supported traps
+        let _ ← checkTerminator memory fn block.id graph witness segment.exit block.ending
+        pure segment.traps) []
     pure () : CheckM Unit).run' 50000
 
-example : checkBuilt destructureInput none = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt residualInput none = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt edgeInput none = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt src none = some (.ok ()) := by with_unfolding_all rfl
+example : checkBuilt destructureInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkBuilt edgeInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkBuilt src = some (.ok ()) := by with_unfolding_all rfl
+example : checkBuilt residualInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkBuilt StageInterfaceControls.EntryReentry.Terminating.input =
+    some (.ok ()) := by with_unfolding_all rfl
 
 private abbrev params (a b : Nat) : List (Sigma (MemoryPlace EarlyTy)) :=
   [⟨u8, virtualByte a⟩, ⟨u8, virtualByte b⟩]
 
 /-- Both parameters and both incoming bindings have identical types, so a
 substitution of one register for the other passes the type checks. -/
-def virtualEdge : Mem :=
+private def virtualEdge : Mem :=
   let args : List (Sigma (MemoryRead EarlyTy low.literal)) :=
     [⟨u8, .copy (virtualByte 0)⟩, ⟨u8, .copy (virtualByte 1)⟩]
   let head : EarlyMemBlock slice0 := ⟨⟨0⟩, params 0 1, [], .jump ⟨⟨1⟩, args⟩, []⟩
@@ -58,43 +62,30 @@ def virtualEdge : Mem :=
     layouts := [(mainFn, []), (helper, [])]
     mutableLocals := [] }
 
-/-- The empty segment is the base case of the handoff protocol. Obtain its
-environment and retained block by looking them up in the witness and output. -/
-private def emptyHandoff : SegmentHandoff := fun memory output fn source witness => do
-  let site : Occurrence := ⟨fn, source, .boundary 0⟩
-  let rule : RuleId := ⟨``SegmentRenames.done, 1⟩
-  let some src := memory.graphAt fn | reject rule site
-  let some block := src.blocks.find? (·.id == source) | reject rule site
-  let _ ← require rule site (block.body = [])
-  let some (mapped, env) := AList.lookup witness.entries source | reject rule site
-  let some (_, graph) := AList.lookup output.functions fn | reject rule site
-  let some head := graph.blocks.find? (·.id == mapped) | reject rule site
-  let _ ← require rule site (head.boundaryOrigins = [])
-  return ⟨env, head.params.map (·.2.id), head, 0, env⟩
-
-def editBlock (fn : FnId) (select : EarlySSAGraph slice0 → EarlySSABlock slice0 → Bool)
+private def editBlock (fn : FnId) (select : EarlySSAGraph slice0 → EarlySSABlock slice0 → Bool)
     (edit : EarlySSABlock slice0 → EarlySSABlock slice0) (output : Output) : Output :=
   { output with functions := AList.update output.functions fn fun (locals, graph) =>
     (locals, { graph with blocks := graph.blocks.map fun b => if select graph b then edit b else b }) }
 
-def wrongReturn : Output → Output :=
+private def wrongReturn : Output → Output :=
   editBlock mainFn (fun _ block => block.id == ⟨0⟩) fun b => match b.ending with
     | .ret (some ⟨ty, _⟩) =>
       if h : u8 = ty then { b with ending := .ret (some ⟨ty, h ▸ (.literal ⟨[43]⟩ : SSARead EarlyTy low.literal u8)⟩) }
       else b
     | _ => b
 
-def wrongParameter : Output → Output :=
+private def wrongParameter : Output → Output :=
   editBlock helper (fun graph block => block.id == graph.entry) fun b => match b.ending with
     | .jump ⟨target, _ :: second :: rest⟩ => { b with ending := .jump ⟨target, second :: second :: rest⟩ }
     | _ => b
 
-def missingIncoming : Output → Output :=
+-- Preserve the first binding so the failure is the missing slot.
+private def missingIncoming : Output → Output :=
   editBlock helper (fun _ block => block.id == ⟨0⟩) fun b => match b.ending with
-    | .jump edge => { b with ending := .jump { edge with arguments := edge.arguments.drop 1 } }
+    | .jump edge => { b with ending := .jump { edge with arguments := edge.arguments.dropLast } }
     | _ => b
 
-def wrongSuccessor : WitnessEdit := fun fn witness =>
+private def wrongSuccessor : WitnessEdit := fun fn witness =>
   if fn = helper then
     { entries := AList.update witness.entries ⟨1⟩ fun (id, env) =>
       match env.bindings with
@@ -105,7 +96,7 @@ def wrongSuccessor : WitnessEdit := fun fn witness =>
 /-- Redirect only the first residual guard's non-overflow edge to its
 existing prologue. The guard still has distinct destinations, but the
 prologue has no continuation parameter. -/
-def wrongContinuation : Output → Output :=
+private def wrongContinuation : Output → Output :=
   fun output =>
     match AList.lookup output.functions mainFn with
     | none => output
@@ -114,23 +105,63 @@ def wrongContinuation : Output → Output :=
         | .branch test yes no => { b with ending := .branch test yes { no with target := graph.entry } }
         | _ => b) output
 
-private def result (run : Option (Except CheckFailure Unit)) : Option RuleId :=
-  match run with
-  | some (.error why) => some why.rule
-  | _ => none
+/-- Alias the two same-typed glue parameters and redirect both outgoing
+arguments to the surviving register. The incoming argument list is unchanged. -/
+private def aliasedGlue : Output → Output :=
+  editBlock helper (fun graph block =>
+    match graph.blocks.find? (·.id == ⟨0⟩) with
+    | some { ending := .jump incoming, .. } => block.id == incoming.target
+    | _ => false) fun b =>
+      match b.params, b.ending with
+      | first :: _ :: [], .jump ⟨target, arg :: _ :: []⟩ =>
+        { b with params := [first, first], ending := .jump ⟨target, [arg, arg]⟩ }
+      | _, _ => b
 
-example : checkBuilt virtualEdge (some emptyHandoff) = some (.ok ()) := by with_unfolding_all rfl
+example : checkBuilt virtualEdge = some (.ok ()) := by with_unfolding_all rfl
 
-example : result (checkBuilt virtualEdge (some emptyHandoff) wrongReturn) =
-    some ⟨``TermRenames, 2⟩ := by with_unfolding_all rfl
+private def physicalReturn : Mem :=
+  { edgeInput with functions := AList.update edgeInput.functions mainFn fun (locals, graph) =>
+      (locals, { graph with blocks := graph.blocks.map fun b =>
+        if b.id = ⟨1⟩ then { b with ending := .ret (some ⟨u8, .copy (bytePlace 0)⟩) } else b }) }
 
-example : result (checkBuilt virtualEdge (some emptyHandoff) wrongParameter) =
-    some ⟨``SlotsRead, 1⟩ := by with_unfolding_all rfl
+private def discardedCall : Mem :=
+  let main : MemoryBlock low := ⟨⟨0⟩, [], [⟨origin, .call helper none [] []⟩], ret42, []⟩
+  let callee : MemoryBlock low := ⟨⟨0⟩, [], [], ret42, []⟩
+  { virtualEdge with
+    signatures := [(mainFn, ⟨[], some u8⟩), (helper, ⟨[], some u8⟩)]
+    functions := [(mainFn, [], ⟨⟨0⟩, #[main]⟩), (helper, [], ⟨⟨0⟩, #[callee]⟩)]
+    storage := [(mainFn, []), (helper, [])] }
 
-example : result (checkBuilt virtualEdge (some emptyHandoff) missingIncoming) =
-    some ⟨``SlotsRead, 1⟩ := by with_unfolding_all rfl
+private def carriedIncoming : Mem :=
+  { virtualEdge with
+    signatures := [(mainFn, ⟨[], some u8⟩), (helper, ⟨[u8, u8], some u8⟩)]
+    functions := AList.update virtualEdge.functions helper fun (locals, graph) =>
+      (locals, { graph with blocks := graph.blocks.map fun b =>
+        if b.id = ⟨1⟩ then { b with ending := .ret (some ⟨u8, .copy (virtualByte 0)⟩) } else b }) }
 
-example : result (checkBuilt virtualEdge (some emptyHandoff) id wrongSuccessor) =
-    some ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ := by with_unfolding_all rfl
+example : checkBuilt physicalReturn = some (.ok ()) := by with_unfolding_all rfl
+example : edge.run discardedCall =
+    .error (.validationFailed ⟨``SSA.WF, 1⟩ .program) := by with_unfolding_all rfl
+example : checkBuilt carriedIncoming = some (.ok ()) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge wrongReturn =
+    some (.error ⟨⟨``TermRenames, 2⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge wrongParameter =
+    some (.error ⟨⟨``SlotsRead, 1⟩, ⟨helper, ⟨3⟩, .boundary 0⟩⟩) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge missingIncoming =
+    some (.error ⟨⟨``SlotsRead, 3⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge id wrongSuccessor =
+    some (.error ⟨⟨``CheckEnv.rho_eq_of_comparison, 1⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by
+  with_unfolding_all rfl
+
+example : checkBuilt residualInput wrongContinuation =
+    some (.error ⟨⟨``ResidualAddContinuation, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by
+  with_unfolding_all rfl
+
+example : checkBuilt virtualEdge aliasedGlue =
+    some (.error ⟨⟨``EdgeRenames, 2⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
 
 end ConcreteChecks.SSARenaming.TerminatorChecker

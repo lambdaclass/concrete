@@ -316,6 +316,8 @@ structure EdgeRenames (memory : EarlyMem slice profile) (fn : FnId)
     ParamsRename afterReads sourceTarget.params args updated dests values ∧
     glue.body = List.append loads (transferOps site dests values) ∧
     SlotsRead updated headSlots outgoing.arguments ∧
+    (glue.params.map fun p => p.2.id).Nodup ∧
+    (head.params.map fun p => p.2.id).Nodup ∧
     witness.entryRho source.target = envFromSlots headSlots head.params
 
 def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)

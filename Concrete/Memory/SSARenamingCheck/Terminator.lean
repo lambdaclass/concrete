@@ -209,7 +209,7 @@ private def checkSlots (site : Occurrence) (env : CheckEnv slice) :
       have same : actual = ty := typed.down
       subst actual
       exact .cons found.down rest.down⟩
-  | _, _ => reject ⟨``SlotsRead, 1⟩ site
+  | _, _ => reject ⟨``SlotsRead, 3⟩ site
 
 private def captureSlots (site : Occurrence) (env : CheckEnv slice) : List PlaceId → CheckM Slots
   | [] => pure []
@@ -259,6 +259,14 @@ private def captureRoots (graph : EarlyMemGraph slice) (edge : SourceEdge slice)
   let live := graph.incomingBindings (sliceLanguage slice).operands.isCopy edge.target
   (readRoots ++ live.map Prod.fst).eraseDups
 
+private def checkDistinct {α : Type} [DecidableEq α] (rule : RuleId) (site : Occurrence) :
+    (keys : List α) → CheckM (PLift keys.Nodup)
+  | [] => pure ⟨List.nodup_nil⟩
+  | key :: keys => do
+    let different ← requireAll (p := fun other => key ≠ other) rule site keys
+    let distinct ← checkDistinct rule site keys
+    return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
+
 private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (graph : EarlySSAGraph slice)
     (witness : CheckWitness slice) (edgeSite : CFGSite) (argSite : Nat → CFGSite) (env : CheckEnv slice)
     (source : SourceEdge slice) (target : CFGEdge (TypedRead slice)) :
@@ -281,12 +289,15 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (gra
     let bound ← checkParams site args.envAfter sourceTarget.val.params args.values
     let transfer ← checkTransfer site edgeSite bound.dests bound.values args.remaining
     let head ← checkHead site graph witness source.target outgoing headSlots bound.after
+    let uniqueGlue ← checkDistinct ⟨``EdgeRenames, 2⟩ site (glue.val.params.map (·.2.id))
+    let uniqueHead ← checkDistinct ⟨``EdgeRenames, 3⟩ site (head.block.params.map (·.2.id))
     return ⟨⟨⟨sourceGraph.val, sourceTarget.val, glue.val, head.block, outgoing, carried.rho,
       args.loads, args.values, args.envAfter.rho, bound.after.rho, bound.dests, bound.values,
       glueSlots, headSlots, sourceGraph.property, sourceTarget.property, glue.property,
       head.found, head.mapped, boundary.down, ending, types.down, head.types, incoming.down,
       CheckEnv.rho_ofSlots .., args.renamed, bound.renamed,
-      args.consumed.trans (congrArg (List.append args.loads) transfer.down), head.supplied, head.entry⟩⟩⟩
+      args.consumed.trans (congrArg (List.append args.loads) transfer.down), head.supplied,
+      uniqueGlue.down, uniqueHead.down, head.entry⟩⟩⟩
   | _ => reject ⟨``EdgeRenames, 1⟩ site
 
 private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (source : BlockId)
@@ -384,14 +395,6 @@ private def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence) :
       · exact here.down
       · exact rest.down slot member⟩
 
-private def checkDistinct {α : Type} [DecidableEq α] (site : Occurrence) :
-    (keys : List α) → CheckM (PLift keys.Nodup)
-  | [] => pure ⟨List.nodup_nil⟩
-  | key :: keys => do
-    let different ← requireAll (p := fun other => key ≠ other) ⟨``EntryRenames, 1⟩ site keys
-    let distinct ← checkDistinct site keys
-    return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
-
 /-- Check the stored function entry and the simultaneous parameter transfer
 before following the prologue's jump to the source entry's retained head. -/
 def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
@@ -404,8 +407,8 @@ def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
   let entry ← graphBlock site (src.val.blocks.find? (·.id == src.val.entry))
   let prologue ← graphBlock site (dst.val.2.blocks.find? (·.id == dst.val.2.entry))
   let places ← checkPlaces memory site entry.val.params
-  let distinct ← checkDistinct site (entry.val.params.map (·.2.logical.root))
-  let unique ← checkDistinct site (prologue.val.params.map (·.2.id))
+  let distinct ← checkDistinct ⟨``EntryRenames, 1⟩ site (entry.val.params.map (·.2.logical.root))
+  let unique ← checkDistinct ⟨``EntryRenames, 1⟩ site (prologue.val.params.map (·.2.id))
   let boundary ← require ⟨``EntryRenames, 2⟩ site (prologue.val.boundaryOrigins = [])
   let bound ← checkParams site CheckEnv.empty entry.val.params (paramReads prologue.val.params)
   let transfer ← checkTransfer site (.entryPrologue fn) bound.dests bound.values prologue.val.body
@@ -414,7 +417,7 @@ def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
   | .jump edge =>
     let slots := incomingSlots src.val entry.val
     let head ← checkHead site dst.val.2 witness src.val.entry edge slots bound.after
-    let uniqueHead ← checkDistinct site (head.block.params.map (·.2.id))
+    let uniqueHead ← checkDistinct ⟨``EntryRenames, 1⟩ site (head.block.params.map (·.2.id))
     return ⟨⟨dst.val.1, src.val, dst.val.2, entry.val, prologue.val, head.block, edge,
       bound.after.rho, bound.dests, bound.values, slots, src.property, by
         simpa only [Prod.eta] using dst.property,
