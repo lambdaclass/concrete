@@ -314,6 +314,30 @@ theorem StoredLoadPrefix.definitionReady {slice : Slice} {profile : Profile}
   rw [SSA.baseOf_of_lookup lookup]
   exact ⟨registerType_of_def lookup unique defs, registerClass_of_def lookup defs, registerMutable_of_def lookup defs⟩
 
+theorem registerParam_initialized_subset
+    {target : Memory lang profile} {q saved : MemoryRegisters language profile}
+    {base ty value} {reg : SSAValue _ ty}
+    (virtual : target.classAt q.frame (BIR.register (language := language) base reg).logical.root = some .virtual)
+    (writes : target.WriteParams [⟨ty, BIR.register base reg⟩] [value] q saved false) :
+    ∀ root ∈ saved.initialized, root ∈ q.initialized ∨
+      root = (BIR.register (language := language) base reg).logical.root := by
+  cases writes with
+  | cons begin wrote tail =>
+    cases tail
+    rename_i opened
+    have initial : opened.initialized = q.initialized := by
+      split at begin
+      · cases begin
+        rfl
+      · rcases begin.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · rfl
+        · cases virtual.symm.trans physical
+    intro root member
+    rw [write_initialized wrote, initial] at member
+    split at member
+    · exact .inl member
+    · exact (List.mem_cons.mp member).symm
+
 theorem StoredLoadPrefix.stepLoad {slice : Slice}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx site p q ps value ty rho mode} {place : Place EarlyTy ty} {reg : SSAValue EarlyTy ty}
@@ -349,6 +373,7 @@ theorem StoredLoadPrefix.stepLoad {slice : Slice}
     (control.frame.symm ▸ mutable) (related.targetDetached root cls') related.targetOwnershipBounded
     (fun present => available declared (List.contains_iff_mem.mpr
       (initialized _ (List.contains_iff_mem.mp present))))
+  have afterWrite := registerParam_initialized_subset cls' writes
   refine ⟨saved.advance, (stored.atOperation frame atBlock pc).mpr
     ⟨value, readTarget, saved, evaluated, writes, rfl⟩, ?_⟩
   cases writes with
@@ -356,30 +381,19 @@ theorem StoredLoadPrefix.stepLoad {slice : Slice}
     cases tail
     rename_i opened
     have started : opened.block = readTarget.block ∧ opened.instruction = readTarget.instruction ∧
-        opened.frame = readTarget.frame ∧ opened.resourceExhausted = readTarget.resourceExhausted ∧
-        opened.initialized = readTarget.initialized := by
+        opened.frame = readTarget.frame ∧ opened.resourceExhausted = readTarget.resourceExhausted := by
       split at begin
       · cases begin
-        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+        exact ⟨rfl, rfl, rfl, rfl⟩
       · obtain ⟨blockEq, pcEq, frameEq, _, _, resource⟩ := beginsPoint begin
-        refine ⟨blockEq, pcEq, frameEq, resource, ?_⟩
-        rcases begin.2 with ⟨_, eq⟩ | ⟨physical, _⟩
-        · cases eq
-          rfl
-        · rw [cls'] at physical
-          cases physical
+        exact ⟨blockEq, pcEq, frameEq, resource⟩
     obtain ⟨blockEq, pcEq, frameEq, _, _, resource⟩ := writesPoint write
     refine ⟨frameEq.trans (started.2.2.1.trans (control.frame.trans frame)),
       blockEq.trans (started.1.trans (control.block.trans atBlock)),
       congrArg (· + 1) (pcEq.trans (started.2.1.trans (control.instruction.trans pc))),
-      resource.trans (started.2.2.2.1.trans control.resourceExhausted), ?_⟩
+      resource.trans (started.2.2.2.trans control.resourceExhausted), ?_⟩
     intro r member
-    change r ∈ saved.initialized at member
-    rw [write_initialized write] at member
-    apply Or.imp_right (initialized _)
-    split at member
-    · exact .inr (started.2.2.2.2 ▸ member)
-    · exact (List.mem_cons.mp member).imp_right (started.2.2.2.2 ▸ ·)
+    exact (afterWrite r member).symm.imp_right (initialized r)
 
 /-- Execute a checked materialized operand load in either read mode.
 Boundary coverage rules out a stale non-Copy

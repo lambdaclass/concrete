@@ -86,7 +86,7 @@ theorem registeredParameterlessCall :
   cases evidence.2 with
   | ordinary stored =>
     obtain ⟨before, after, targetBlock, start, dest, destination, simulate⟩ :=
-      stored.parameterlessCall (checked.entry helper (by decide))
+      stored.parameterlessCall (checked.entry helper (by decide)) (buildSSA_wf callFixtureBuilt)
     exact ⟨before, after, targetBlock, start, dest, checked.program.witnessOf helper, destination, simulate⟩
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands

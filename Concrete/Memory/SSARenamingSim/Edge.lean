@@ -381,4 +381,241 @@ theorem ParamsRename.noncopyRegisterVacant {slice : Slice} {profile : Profile}
   exact readOperands_move_vacant rfl unique moved read
 
 
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+private theorem InstructionBacking.writeRegisterParams
+    {source target : Memory lang profile} {base p q}
+    {params : List (Sigma (SSAValue language.operands.Ty))}
+    {values : List language.operands.Val}
+    (point : InstructionBacking source target p q)
+    (types : params.length = values.length)
+    (unique : (params.map (·.2.id)).Nodup)
+    (declarations : ∀ row ∈ params,
+      let root := (BIR.register (language := language) base row.2).logical.root
+      target.rootType q.frame root = some row.1 ∧ target.classAt q.frame root = some .virtual ∧
+        ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true)
+    (available : ∀ row ∈ params,
+      q.initialized.contains (BIR.register (language := language) base row.2).logical.root = true →
+      language.operands.isCopy row.1 = true) :
+    ∃ done, target.WriteParams (params.map fun row => ⟨row.1, BIR.register base row.2⟩)
+      values q done false ∧ InstructionBacking source target p done ∧
+      ∀ root ∈ done.initialized, root ∈ q.initialized ∨
+        ∃ row ∈ params, root = (BIR.register (language := language) base row.2).logical.root := by
+  induction params generalizing q values with
+  | nil =>
+    cases values with
+    | nil => exact ⟨q, .nil _, point, fun _ member => .inl member⟩
+    | cons _ _ => cases types
+  | cons row rest ih =>
+    cases values with
+    | nil => cases types
+    | cons value values =>
+      obtain ⟨ty, reg⟩ := row
+      obtain ⟨declared, virtual, mutable⟩ := declarations _ (.head _)
+      obtain ⟨saved, write⟩ := registerParam_of_available declared virtual mutable
+        (point.targetDetached _ virtual) point.targetOwnershipBounded (available _ (.head _))
+      have backing := point.afterTargetDefinition virtual write
+      have frame := backing.frame.symm.trans point.frame
+      have remaining : ∀ row ∈ rest,
+          saved.initialized.contains (BIR.register (language := language) base row.2).logical.root = true →
+          language.operands.isCopy row.1 = true := by
+        intro next member initialized
+        rcases registerParam_initialized_subset virtual write _
+          (List.contains_iff_mem.mp initialized) with old | new
+        · exact available next (.tail _ member) (List.contains_iff_mem.mpr old)
+        · have ids := Nat.add_left_cancel (congrArg PlaceId.id new)
+          have inTail : next.2.id ∈ rest.map (·.2.id) := List.mem_map_of_mem member
+          rw [ids] at inTail
+          exact ((List.nodup_cons.mp unique).1 inTail).elim
+      obtain ⟨done, tail, related, initializes⟩ := ih backing (Nat.succ.inj types)
+        (List.nodup_cons.mp unique).2
+        (fun item mem => frame.symm ▸ declarations item (.tail _ mem)) remaining
+      have initialized (root) (member : root ∈ done.initialized) :
+          root ∈ q.initialized ∨ ∃ row ∈ ⟨ty, reg⟩ :: rest,
+            root = (BIR.register (language := language) base row.2).logical.root := by
+        rcases initializes root member with old | ⟨item, inRest, eq⟩
+        · rcases registerParam_initialized_subset virtual write root old with prior | head
+          · exact .inl prior
+          · exact .inr ⟨_, .head _, head⟩
+        · exact .inr ⟨item, .tail _ inRest, eq⟩
+      cases write with
+      | cons begin wrote endWrite =>
+        cases endWrite
+        exact ⟨done, .cons begin wrote tail, related, initialized⟩
+
+/-- A stored header accepts matching values whenever its non-Copy registers are
+vacant. Its written registers, classes and types come from SSA formation. -/
+theorem registerParams_of_coverage
+    {source : Memory lang profile} {ssa : SSA lang profile} {fn locals graph header}
+    {p q : MemoryRegisters language profile} {values}
+    (formed : ssa.WF (language := language))
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    (headerMem : header ∈ graph.blocks.toList)
+    (frame : q.frame = fn)
+    (point : InstructionBacking source (ssa.regView (language := language)).metaView p q)
+    (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
+      (graphBase locals graph) q)
+    (size : header.params.length = values.length) :
+    ∃ done, (ssa.regView (language := language)).metaView.WriteParams
+      (header.params.map (fun row => ⟨row.1, BIR.register (graphBase locals graph) row.2⟩))
+      values q done false ∧ InstructionBacking source (ssa.regView (language := language)).metaView p done ∧
+      ((∀ row ∈ header.params, language.operands.isCopy row.1 = true) →
+        LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) done) := by
+  have definitions : ∀ row ∈ header.params, row ∈ graphDefs graph :=
+    fun row mem => List.mem_flatMap.mpr ⟨header, headerMem, List.mem_append_left _ mem⟩
+  have unique := formed.1.formed.defsNodup _ (AList.lookup_mem found)
+  have distinct : (header.params.map (·.2.id)).Nodup := by
+    obtain ⟨pre, post, split⟩ := List.append_of_mem headerMem
+    simp only [graphDefs, split, List.flatMap_append, List.flatMap_cons, blockDefs,
+      List.map_append, List.nodup_append] at unique
+    exact unique.2.1.1.1
+  have ready : ∀ row ∈ header.params,
+      let target := (ssa.regView (language := language)).metaView
+      let root := (BIR.register (language := language) (graphBase locals graph) row.2).logical.root
+      target.rootType q.frame root = some row.1 ∧ target.classAt q.frame root = some .virtual ∧
+        ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true := by
+    intro row member
+    have defn := definitions row member
+    obtain ⟨ty, reg⟩ := row
+    exact ⟨frame.symm ▸ registerType_of_def found unique defn,
+      frame.symm ▸ registerClass_of_def found defn,
+      frame.symm ▸ registerMutable_of_def found defn⟩
+  obtain ⟨done, writes, related, initializes⟩ := point.writeRegisterParams size distinct ready
+    (fun row member initialized => coverage.available (ready row member).1 initialized)
+  refine ⟨done, writes, related, ?_⟩
+  intro allCopy ty reg declared linear
+  apply Bool.eq_false_iff.mpr
+  intro occupied
+  have sameFrame := related.frame.symm.trans point.frame
+  rcases initializes _ (List.contains_iff_mem.mp occupied) with old | ⟨row, member, rootEq⟩
+  · have vacant := coverage ty reg (sameFrame ▸ declared) linear
+    have impossible := (List.contains_iff_mem.mpr old).symm.trans vacant
+    cases impossible
+  · have typed := (ready row member).1
+    rw [sameFrame, rootEq] at declared
+    cases Option.some.inj (declared.symm.trans typed)
+    cases linear.symm.trans (allCopy row member)
+
+private theorem readOperands_resultLength
+    {target : Memory lang profile} {q read : MemoryRegisters language profile} {operands values}
+    (evaluated : target.readOperands operands q = some (values, read)) :
+    operands.length = values.length := by
+  induction operands generalizing q values with
+  | nil =>
+    cases evaluated
+    rfl
+  | cons arg rest ih =>
+    obtain ⟨⟨_, middle⟩, first, pending⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨⟨_, done⟩, tail, equal⟩ := Option.bind_eq_some_iff.mp pending
+    cases Option.some.inj equal
+    exact congrArg Nat.succ (ih tail)
+
+/-- Execute the receiving half of a stored edge after the decoded operands
+have run. Formation supplies its target and argument types, and all
+destination writes are to the declared registers of the destination block. -/
+theorem registerTransfer_of_reads
+    {source : Memory lang profile} {ssa : SSA lang profile} {fn locals graph parent edge}
+    {p q read : MemoryRegisters language profile} {values}
+    (formed : ssa.WF (language := language))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (frame : q.frame = fn)
+    (parentMem : parent ∈ graph.blocks.toList)
+    (edgeMem : edge ∈ Terminator.successors parent.ending)
+    (evaluated : (ssa.regView (language := language)).metaView.readOperands
+      (edge.arguments.map (BIR.operand (graphBase locals graph))) q = some (values, read))
+    (point : InstructionBacking source (ssa.regView (language := language)).metaView p read)
+    (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) read) :
+    ∃ done, (ssa.regView (language := language)).metaView.Transfer (lowerEdge (graphBase locals graph) edge) q done false ∧
+      InstructionBacking source (ssa.regView (language := language)).metaView p done ∧
+      ((∀ operand ∈ edge.arguments, language.operands.isCopy operand.1 = true) →
+        LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) done) := by
+  let program := (RegisterIR.ssa ssa).normalize
+  have function : (fn, locals, normalizeSSAGraph graph) ∈ program.functions := by
+    exact List.mem_map_of_mem (AList.lookup_mem lookup)
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, graphFormed⟩ := formed.1
+  obtain ⟨_, _, nodes, _, _, _, _, _, blockFormed⟩ := graphFormed _ function
+  have normalizedParent :
+      ⟨parent.id, parent.params, parent.body, RegTerminator.ofSSA parent.ending, parent.boundaryOrigins⟩
+        ∈ (normalizeSSAGraph graph).blocks :=
+    List.mem_map_of_mem parentMem
+  have normalizedEdge : edge ∈ (RegTerminator.ofSSA parent.ending).successors := by
+    cases ending : parent.ending <;> simp_all [RegTerminator.ofSSA,
+      RegTerminator.successors, Terminator.successors]
+  obtain ⟨normalizedNext, nextMem, nextId, nextTypes⟩ :=
+    (blockFormed _ normalizedParent).1 edge normalizedEdge
+  obtain ⟨next, nextMember, sameNext⟩ := List.mem_map.mp nextMem
+  subst normalizedNext
+  have unique : (graph.blocks.toList.map Block.id).Nodup := by
+    simpa [normalizeSSAGraph, List.map_map, Function.comp_def] using nodes
+  have found : graph.blocks.find? (·.id == edge.target) = some next :=
+    nextId ▸ Concrete.Memory.findBlock_of_mem unique nextMember
+  have received := (registerBlock (ssa := ssa) (q := atPoint q edge.target 0) (frame.symm ▸ lookup) found).2
+  let arrived := atPoint read edge.target 0
+  have arrivedFrame : arrived.frame = fn := (Memory.readOperands_frame evaluated).frame.trans frame
+  have empty : InstructionPoint source (ssa.regView (language := language)).metaView
+      (graphBase locals graph) (fun _ => none) p read := ⟨point, nofun⟩
+  have arrivedPoint := (empty.relocate p.block edge.target p.instruction 0).toInstructionBacking
+  rw [atPoint_self] at arrivedPoint
+  have arrivedCoverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
+      (graphBase locals graph) arrived := coverage
+  have size : next.params.length = values.length := by
+    have argsLength := congrArg List.length nextTypes
+    simp only [List.length_map] at argsLength
+    have valuesLength := readOperands_resultLength evaluated
+    rw [List.length_map] at valuesLength
+    exact argsLength.symm.trans valuesLength
+  obtain ⟨done, writes, related, vacant⟩ := registerParams_of_coverage formed lookup nextMember arrivedFrame
+    arrivedPoint arrivedCoverage size
+  refine ⟨done, ⟨values, read, decodedHeader (graphBase locals graph) next,
+    evaluated, received, ?_, writes⟩, related, ?_⟩
+  · change (edge.arguments.map (BIR.operand (graphBase locals graph))).map Sigma.fst =
+    (next.params.map fun row => ⟨row.1, BIR.register (language := language) (graphBase locals graph) row.2⟩).map Sigma.fst
+    simpa [List.map_map, Function.comp_def, BIR.operand] using nextTypes
+  · intro allCopy
+    apply vacant
+    intro row member
+    have tyMember : row.1 ∈ next.params.map Sigma.fst := List.mem_map_of_mem member
+    rw [← nextTypes] at tyMember
+    obtain ⟨operand, found, same⟩ := List.mem_map.mp tyMember
+    exact same ▸ allCopy operand found
+
+/-- Advance from a fetched SSA jump after evaluating its decoded arguments. -/
+theorem registerJump_of_reads
+    {source : Memory lang profile} {ssa : SSA lang profile} {fn locals graph parent edge}
+    {p q read : MemoryRegisters language profile} {values}
+    (formed : ssa.WF (language := language))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (frame : q.frame = fn)
+    (fetched : graph.blocks.find? (·.id == q.block) = some parent)
+    (pc : q.instruction = parent.body.length)
+    (jump : parent.ending = .jump edge)
+    (evaluated : (ssa.regView (language := language)).metaView.readOperands
+      (edge.arguments.map (BIR.operand (graphBase locals graph))) q = some (values, read))
+    (point : InstructionBacking source (ssa.regView (language := language)).metaView p read)
+    (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) read) :
+    ∃ next, (ssa.regView (language := language)).StepOutcome q next false ∧
+      (ssa.regView (language := language)).metaView.Transfer (lowerEdge (graphBase locals graph) edge) q next false ∧
+      InstructionBacking source (ssa.regView (language := language)).metaView p next ∧
+      ((∀ operand ∈ edge.arguments, language.operands.isCopy operand.1 = true) →
+        LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) next) := by
+  have parentMem : parent ∈ graph.blocks.toList := by
+    simpa using Array.mem_of_find?_eq_some fetched
+  have taken : edge ∈ Terminator.successors parent.ending := by
+    rw [jump]
+    exact .head _
+  obtain ⟨next, transfer, related, vacant⟩ := registerTransfer_of_reads formed lookup frame
+    parentMem taken evaluated point coverage
+  obtain ⟨bodyAt, blockAt⟩ := registerBlock (ssa := ssa) (frame.symm ▸ lookup) fetched
+  refine ⟨next, (viewOutcome bodyAt blockAt).mpr ?_, transfer, related, vacant⟩
+  have absent : (parent.body.map (decodeRegOp (graphBase locals graph)))[q.instruction]? = none := by
+    rw [pc]
+    apply List.getElem?_eq_none_iff.mpr
+    simp
+  rw [absent]
+  refine ⟨by simpa using pc, ?_⟩
+  change (ssa.regView (language := language)).metaView.ControlStep q next
+    (lowerSSATerm (graphBase locals graph) parent.ending) false
+  rw [jump]
+  exact transfer
+
 end Concrete.Memory.SSARenaming

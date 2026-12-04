@@ -55,7 +55,8 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin callee srcDest checks witness}
     (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .call callee srcDest [] checks⟩)
-    (entry : EntryRenames source ssa callee witness) :
+    (entry : EntryRenames source ssa callee witness)
+    (formed : ssa.WF (language := sliceLanguage slice)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before after targetBlock start dest,
@@ -120,42 +121,42 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
       rfl
     · rw [emptyHeader]
       exact .nil _
-  have fetch := registerBlock (ssa := ssa) (q := entered) targetLookup prologueFound
-  have atHead := registerBlock (ssa := ssa) (q := final) targetLookup headFound
-  have headParams : (decodeBlock head).params = [] := by
-    change List.map _ head.params = []
-    rw [noHeadParams]
-    rfl
-  have prologueTick : view.StepOutcome entered final false := by
-    have body : view.bodyAt entered.frame entered.block = some [] :=
-      fetch.1.trans (congrArg (fun body => some (body.map (decodeRegOp
-        (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals targetGraph)))) emptyPrologue)
-    apply (viewOutcome body fetch.2).mpr
-    refine ⟨rfl, ?_⟩
-    change view.metaView.ControlStep entered final (lowerSSATerm
-      (graphBase (language := sliceLanguage slice) locals targetGraph) prologue.ending) false
-    rw [prologueEnding]
-    have lowers : lowerEdge (language := sliceLanguage slice)
-        (graphBase (language := sliceLanguage slice) locals targetGraph) outgoing =
-        (⟨outgoing.target, []⟩ : CFGEdge (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))) := by
-      change (⟨outgoing.target, outgoing.arguments.map (BIR.operand (language := sliceLanguage slice)
-        (lang := sliceLoweringLanguage slice) _)⟩ : CFGEdge _) = _
-      rw [noOutgoingArgs]
-      rfl
-    change view.metaView.Transfer (lowerEdge (language := sliceLanguage slice)
-      (graphBase (language := sliceLanguage slice) locals targetGraph) outgoing) entered final false
-    exact lowers.symm ▸ emptyJump atHead.2 headParams
   have rho : witness.entryRho srcGraph.entry = ReferenceSSA.Register.Env.empty :=
     entryRho.trans (congrArg (fun xs => ReferenceSSA.Register.envFromSlots xs head.params) noSlots)
   have related := calleeInstructionPoint (calleeBase := calleeBase) (callee := callee)
     (srcEntry := srcGraph.entry) (dstEntry := targetGraph.entry) (srcDest := srcDest)
     (dstDest := targetDest) point
+  have argsRead : view.metaView.readOperands
+      (outgoing.arguments.map (BIR.operand (language := sliceLanguage slice)
+        (graphBase (language := sliceLanguage slice) locals targetGraph))) entered = some ([], entered) := by
+    rw [noOutgoingArgs]
+    rfl
+  have untouched : LinearRegisterCoverage (language := sliceLanguage slice) view.metaView
+      (graphBase (language := sliceLanguage slice) locals targetGraph) entered := by
+    unfold LinearRegisterCoverage
+    intros
+    rfl
+  obtain ⟨saved, prologueTick, ran, _, vacant⟩ := registerJump_of_reads formed targetLookup
+    (q := entered) rfl prologueFound (congrArg List.length emptyPrologue.symm) prologueEnding argsRead related.toInstructionBacking untouched
+  have atHead := (registerBlock (ssa := ssa) (q := final) targetLookup headFound).2
+  have headParams : (decodeBlock head).params = [] := by
+    change List.map _ head.params = []
+    rw [noHeadParams]
+    rfl
+  obtain ⟨returned, read, header, evaluated, found, _, writes⟩ := ran
+  change view.metaView.readOperands
+      (outgoing.arguments.map (BIR.operand (language := sliceLanguage slice)
+        (graphBase (language := sliceLanguage slice) locals targetGraph))) entered = some (returned, read) at evaluated
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (argsRead.symm.trans evaluated))
+  cases Option.some.inj (found.symm.trans atHead)
+  change view.metaView.WriteParams (decodeBlock head).params [] final saved false at writes
+  rw [headParams] at writes
+  cases writes
   have arrived := related.relocate srcGraph.entry outgoing.target 0 0
   refine ⟨entered, final, call, prologueTick, rfl, rfl, ?_⟩
   refine ⟨rho.symm ▸ arrived, ?_, declared, stacked.handoff, ?_⟩
-  · unfold LinearRegisterCoverage
-    intros
-    rfl
+  · rw [SSA.baseOf_of_lookup targetLookup]
+    exact vacant (fun row member => by rw [noOutgoingArgs] at member; cases member)
   · have saved := CallStack.push (p := p.advance) (q := q.advance)
       stacked.active.advanceSource.advanceTarget stacked.coverage stacked.declared destination stacked.callers
     change CallStack source ssa
